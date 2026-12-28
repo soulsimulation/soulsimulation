@@ -7,12 +7,12 @@ defaults: { run: { shell: 'bash -euo pipefail {0}' } }
 env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only, BRAIN_MODE: fake }
 jobs:
   tests:
-    strategy: { fail-fast: false, matrix: { what: [try, joined, unmended] } }
+    strategy: { fail-fast: false, matrix: { what: [spots, joined, spots-unmended, joined-unmended] } }
     name: tests ${{ matrix.what }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      REF: ${{ matrix.what == 'try' && 'agent/11555-acts-that-never-succeed' || 'agent/11642-joints-before-the-clock' }}
+      REF: ${{ startsWith(matrix.what, 'spots') && 'agent/11668-spots-that-pass' || 'agent/11642-joints-before-the-clock' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 0, ref: '${{ env.REF }}' }
@@ -22,35 +22,59 @@ jobs:
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
           git log -2 --format='HEAD %H %s'
       - name: Format
-        if: matrix.what != 'unmended'
+        if: matrix.what == 'spots' || matrix.what == 'joined'
         working-directory: v2
         run: cargo fmt --all -- --check
-      - name: Acts tried in a copy
-        if: always() && matrix.what == 'try'
+      - name: Spots that passed
+        if: always() && matrix.what == 'spots'
         working-directory: v2
         run: |
-          cargo test --locked -p worldd --lib -- tryout try_world edit_places closed 2>&1 | grep -E '^test |test result|panicked|^error|-->' | tail -90
-          cargo test --locked -p replica --lib -- never wire intents 2>&1 | grep -E '^test |test result|panicked|^error|-->' | tail -60
-          cargo test --locked -p worldd --test edit_served -- i11555 g1f_a1 an_operator --nocapture 2>&1 | tee out.txt | grep -E '#11555|^test |test result|panicked|^error|-->|left:|right:' | cut -c1-600
-          grep -qE 'test result: ok\. [1-9]' out.txt
+          cargo test --locked -p worldd --test edit_served -- i11668 undo_overlap shuts_off i10384 --nocapture > out.txt 2>&1 || bad=1
+          grep -E '#11668|^test |test result|panicked|^error|-->|left:|right:' out.txt | cut -c1-900
+          test "$(grep -cE 'i11668.* ok$|^ok$' out.txt)" -ge 1; test -z "${bad:-}"
+      - name: What the refusal is made of
+        if: always() && matrix.what == 'spots'
+        working-directory: v2
+        run: |
+          cargo test --locked -p sim --lib -- edit:: > out.txt 2>&1 || bad=1
+          grep -E 'test result|panicked|^error|FAILED|-->|left:|right:' out.txt | tail -60 | cut -c1-600
+          cargo test --locked -p worldd --test check_only -- --nocapture > out.txt 2>&1 || bad=1
+          grep -E '^test |test result|panicked|^error|FAILED|left:|right:' out.txt | cut -c1-600
+          cargo test --locked -p worldd --test buildsafe_rise --test undo --test setdown > out.txt 2>&1 || bad=1
+          grep -E 'test result|panicked|^error|FAILED|left:|right:' out.txt | tail -30 | cut -c1-600
+          test -z "${bad:-}"
       - name: Joined parts, and a hill under a Soul
         if: always() && matrix.what == 'joined'
         working-directory: v2
         run: |
-          cargo test --locked -p worldd --test edit_served -- defined_assembly undo_shaped --nocapture 2>&1 | tee out.txt | grep -E '#11642|^test |test result|panicked|^error|-->|left:|right:' | cut -c1-600
-          test "$(grep -c '^test .*i11642.* ok$' out.txt)" = 3 || test "$(grep -c 'i11642' out.txt)" -ge 3
-          cargo test --locked -p sim --lib -- edit:: 2>&1 | grep -E 'test result|panicked|^error|FAILED' | tail -30
-          cargo test --locked -p worldd --lib -- edit_joins decks undo buildsafe edit_places assembly 2>&1 | grep -E 'test result|panicked|^error|FAILED' | tail -30
-          cargo test --locked -p worldd --test edit --test shaped_places --test as_it_stood 2>&1 | grep -E 'test result|panicked|^error|FAILED' | tail -30
+          cargo test --locked -p worldd --test edit_served -- defined_assembly undo_shaped --nocapture > out.txt 2>&1 || bad=1
+          grep -E '#11642|^test |test result|panicked|^error|-->|left:|right:' out.txt | cut -c1-700
+          test "$(grep -c 'i11642' out.txt)" -ge 3; test -z "${bad:-}"
+      - name: The rest of its tests
+        if: always() && matrix.what == 'joined'
+        working-directory: v2
+        run: |
+          cargo test --locked -p sim --lib -- edit:: > out.txt 2>&1 || bad=1
+          grep -E 'test result|panicked|^error|FAILED' out.txt | tail -30
+          cargo test --locked -p worldd --lib -- edit_joins decks undo buildsafe edit_places assembly > out.txt 2>&1 || bad=1
+          grep -E 'test result|panicked|^error|FAILED' out.txt | tail -30
+          cargo test --locked -p worldd --test edit --test shaped_places --test as_it_stood > out.txt 2>&1 || bad=1
+          grep -E 'test result|panicked|^error|FAILED' out.txt | tail -30
+          test -z "${bad:-}"
       - name: Clippy
-        if: always() && matrix.what != 'unmended'
+        if: always() && (matrix.what == 'spots' || matrix.what == 'joined')
         working-directory: v2
         run: cargo clippy --locked -p replica -p sim -p worldd -p gatewayd --all-targets -- -D warnings
       - name: The same rows without the mend must be red
-        if: matrix.what == 'unmended'
-        working-directory: v2
+        if: endsWith(matrix.what, 'unmended')
         run: |
-          git checkout -q HEAD~1; git log -1 --format='HEAD %H %s'
-          if cargo test --locked -p worldd --test edit_served -- i11642 --nocapture > out.txt 2>&1; then grep -E '#11642|^test ' out.txt; echo "WRONG: green without the mend"; exit 1; fi
-          grep -E '#11642|^test |test result|panicked|^error|left:|right:' out.txt | cut -c1-600
-          grep -qE '^test .*i11642' out.txt
+          if [ "${{ matrix.what }}" = joined-unmended ]; then
+            git checkout -q 519a83b7babc82ab9815dc30bcd367cd22eb5840
+            git checkout -q bd30df1432ddcff5beee6c26978d2417ffc08ba1 -- v2/crates/worldd/tests; rows=i11642
+          else
+            git checkout -q HEAD~1 -- v2/crates/sim v2/crates/worldd/src; rows=i11668
+          fi
+          git log -1 --format='HEAD %H %s'; cd v2
+          if cargo test --locked -p worldd --test edit_served -- "$rows" --nocapture > out.txt 2>&1; then grep -E "^#|^test " out.txt; echo "WRONG: green without the mend"; exit 1; fi
+          grep -E '#11642|#11668|^test |test result|panicked|^error|left:|right:' out.txt | cut -c1-900
+          grep -qE "^test .*$rows" out.txt
