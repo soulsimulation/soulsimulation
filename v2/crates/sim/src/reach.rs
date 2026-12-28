@@ -18,6 +18,11 @@ pub fn flat(a: [i64; 2], b: [i64; 2]) -> i64 {
 
 /// How far point `q` is from the closed quadrilateral `ring` (convex, its corners in order), across x and z: 0 inside.
 pub fn to_ring(q: [i64; 2], ring: &[[i64; 2]; 4]) -> i64 {
+    flat(q, on_ring(q, ring))
+}
+
+/// The point of the closed quadrilateral `ring` (as [`to_ring`]'s) nearest `q`: `q` itself inside.
+pub fn on_ring(q: [i64; 2], ring: &[[i64; 2]; 4]) -> [i64; 2] {
     let edge = |a: [i64; 2], b: [i64; 2]| {
         let (d, w) = (
             [i128::from(b[0] - a[0]), i128::from(b[1] - a[1])],
@@ -27,7 +32,7 @@ pub fn to_ring(q: [i64; 2], ring: &[[i64; 2]; 4]) -> i64 {
     };
     let sides: Vec<i128> = (0..4).map(|i| edge(ring[i], ring[(i + 1) % 4]).0).collect();
     if sides.iter().all(|&c| c >= 0) || sides.iter().all(|&c| c <= 0) {
-        return 0;
+        return q;
     }
     (0..4)
         .map(|i| {
@@ -35,10 +40,10 @@ pub fn to_ring(q: [i64; 2], ring: &[[i64; 2]; 4]) -> i64 {
             let len = (d[0] * d[0] + d[1] * d[1]).max(1);
             let t = (d[0] * w[0] + d[1] * w[1]).clamp(0, len);
             let near = |k: usize| a[k] + i64::try_from(d[k] * t / len).unwrap_or(0);
-            flat(q, [near(0), near(1)])
+            [near(0), near(1)]
         })
-        .min()
-        .unwrap_or(i64::MAX)
+        .min_by_key(|p| flat(q, *p))
+        .unwrap_or(q)
 }
 
 /// Whether the straight line from `a` to `b` meets the box `ring` (its corners in order), its edge too.

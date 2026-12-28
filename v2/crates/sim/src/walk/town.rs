@@ -4918,6 +4918,41 @@ impl Grounds<'_> {
         self.water.map_or(super::water::WALKER, |w| w.has(body))
     }
 
+    /// The rings of the boxes `keep` keeps, in `node`'s frame: the open ground's that meet `bb` (x and z, µm: least, then
+    /// most), or all those of the thing whose floor `node` is.
+    fn boxes(
+        &self,
+        node: Id,
+        bb: [i64; 4],
+        keep: &dyn Fn(&crate::ground::scene::Solid) -> bool,
+    ) -> Vec<[[i64; 2]; 4]> {
+        use crate::ground::scene::{solids_under, xform_to};
+        if node == self.ground {
+            let near = self.index.solids_near(bb, node);
+            return near.filter(|s| keep(s)).map(|s| s.ring).collect();
+        }
+        let read = || {
+            let of = self
+                .buildings
+                .iter()
+                .find(|b| b.floors.contains_key(&node))?;
+            let (top, floor) = (self.tree.handle(of.thing)?, self.tree.handle(node)?);
+            let mut boxes = solids_under(self.tree, top, top).ok()?;
+            // From the thing's frame into the floor's.
+            let of = xform_to(self.tree, floor, top).ok()?;
+            for b in &mut boxes {
+                for c in &mut b.ring {
+                    let q = of.back(Vec3::new(c[0], 0, c[1])).ok()?;
+                    *c = [q.x, q.z];
+                }
+                (b.y0, b.y1) = (b.y0 - of.pos.y, b.y1 - of.pos.y);
+            }
+            Some(boxes)
+        };
+        let boxes = read().unwrap_or_default();
+        boxes.iter().filter(|s| keep(s)).map(|s| s.ring).collect()
+    }
+
     /// Whether a body of class `size` standing at `p` (µm, `node`'s frame) would be in a doorway or on a stair: within
     /// [`CLEAR`] of a link's end or of its width along its line, as a walker is kept (A3: no standing place narrows a
     /// doorway or a stair for others; #5254).
@@ -4948,7 +4983,7 @@ impl Ground for Grounds<'_> {
 
     /// The open ground's boxes, or those of the thing whose floor `node` is, on that floor's level.
     fn walls(&self, node: Id, at: Vec3, far: i64) -> Vec<[[i64; 2]; 4]> {
-        use crate::ground::scene::{Solid, solids_under, xform_to};
+        use crate::ground::scene::Solid;
         let (lo, hi) = ([at.x - far, at.z - far], [at.x + far, at.z + far]);
         let divides = |s: &Solid| {
             let p = [at.x, at.z];
@@ -4965,34 +5000,7 @@ impl Ground for Grounds<'_> {
             let high = s.y1 >= at.y + crate::spots::WALL && s.y0 < at.y + crate::spots::WALL;
             near && high && !s.loose && !holds
         };
-        if node == self.ground {
-            let near = self.index.solids_near([lo[0], lo[1], hi[0], hi[1]], node);
-            return near.filter(|s| divides(s)).map(|s| s.ring).collect();
-        }
-        let read = || {
-            let of = self
-                .buildings
-                .iter()
-                .find(|b| b.floors.contains_key(&node))?;
-            let (top, floor) = (self.tree.handle(of.thing)?, self.tree.handle(node)?);
-            let mut boxes = solids_under(self.tree, top, top).ok()?;
-            // From the thing's frame into the floor's.
-            let of = xform_to(self.tree, floor, top).ok()?;
-            for b in &mut boxes {
-                for c in &mut b.ring {
-                    let q = of.back(Vec3::new(c[0], 0, c[1])).ok()?;
-                    *c = [q.x, q.z];
-                }
-                (b.y0, b.y1) = (b.y0 - of.pos.y, b.y1 - of.pos.y);
-            }
-            Some(boxes)
-        };
-        let boxes = read().unwrap_or_default();
-        boxes
-            .iter()
-            .filter(|s| divides(s))
-            .map(|s| s.ring)
-            .collect()
+        self.boxes(node, [lo[0], lo[1], hi[0], hi[1]], &divides)
     }
 
     /// Where it stands, else the nearest point of the ground within [`AT_EDGE`] of it: the walk's own start
@@ -6210,6 +6218,49 @@ impl<'a> View<'a> {
         };
         let from = (node_of(from), from.pose.position);
         crate::spots::past_taken(&mut g, Target::new(node, at), taken, from)
+    }
+
+    /// [`crate::spots::reached_from`] over this town's ground, for a walk of `from` right before a move whose stand
+    /// point `at` (µm, floor `node`'s frame) something covers. What stands between a place and the thing is any box of
+    /// the ground's, or of the building's on its floor, taller than a step and lower than a body's height, but the
+    /// thing's own.
+    pub fn stand_beyond(
+        &self,
+        node: Id,
+        at: Vec3,
+        taken: &crate::spots::Taken,
+        from: &Body,
+    ) -> Option<Vec3> {
+        let far = taken.about([at.x, at.z]) + taken.within;
+        let (lo, hi) = ([at.x - far, at.z - far], [at.x + far, at.z + far]);
+        let (low, high) = (
+            at.y + crate::ground::STEP * 1000,
+            at.y + crate::ground::BODY_HIGH * 1000,
+        );
+        let between = |s: &crate::ground::scene::Solid| {
+            let near = (0..2).all(|i| {
+                s.ring.iter().any(|p| p[i] >= lo[i]) && s.ring.iter().any(|p| p[i] <= hi[i])
+            });
+            near && s.y1 > low && s.y0 < high && !taken.owns(&s.ring)
+        };
+        let mut scratch = self.scratch.borrow_mut();
+        let mut g = Grounds {
+            tree: self.tree,
+            map: MapRef::Shared(self.map, &mut scratch),
+            surfaces: self.surfaces,
+            buildings: self.buildings,
+            ground: self.ground,
+            index: self.index,
+            passages: self.passages,
+            door: None,
+            mouths: true,
+            water: self.water,
+        };
+        let boxes = g.boxes(node, [lo[0], lo[1], hi[0], hi[1]], &between);
+        let open =
+            |a: [i64; 2], b: [i64; 2]| !boxes.iter().any(|ring| crate::reach::crosses(ring, a, b));
+        let from = (node_of(from), from.pose.position);
+        crate::spots::reached_from(&mut g, Target::new(node, at), taken, from, &open)
     }
 
     /// [`crate::spots::within_any`] over this town's ground: a place within `reach` of `at` (µm, `node`'s frame) for

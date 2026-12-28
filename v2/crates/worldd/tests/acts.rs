@@ -2219,6 +2219,8 @@ mod shipped_hatch;
 mod sloped_ground;
 #[path = "acts/spoken_as_one_rises.rs"]
 mod spoken_as_one_rises;
+#[path = "acts/stand_covered.rs"]
+mod stand_covered;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
 #[path = "acts/turns_to_the_giver.rs"]
