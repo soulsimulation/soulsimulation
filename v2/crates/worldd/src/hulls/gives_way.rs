@@ -9,9 +9,11 @@
 //!   stand. What lies there is a boat at its home, one that holds or waits, and nothing that goes.
 //! - **Waiting** is the clock of its course at a stand ([`Course::clocked`]): one entry to brake, one to go on once its
 //!   way is free. So its riders stay with it, every reader has it where it stands, and a restart goes on from there.
-//! - **Of two that meet**, one brakes, lies there, and the other goes round it. Where there is no room to pass, one that
-//!   has waited for [`WAITS`] on its way out goes home the way it came; the other goes on behind it. One whose way home
-//!   itself is shut waits there, looking again: it never goes through what is in its way.
+//! - **Of two that meet**, one brakes, lies there, and the other goes round it. Where there is no room to pass and they wait
+//!   for each other, one on its way out goes home the way it came after [`WAITS`], and the other goes on behind it. Where
+//!   something lies there for good, one that somebody steered waits as long as it would hold where its steer ends
+//!   ([`HOLD`]), and goes home then. One whose way home itself is shut waits there, looking again: it never goes through
+//!   what is in its way.
 //! - **On a round** it is brought back to its lane, and home, by a course run once, as a steered one is
 //!   ([`replica::schedule::F_STEER`], steered by itself), and takes up its round again there
 //!   ([`crate::carrier::settle`]).
@@ -31,7 +33,7 @@ use sim::ground::scene::Solid;
 use sim::slots::Slots;
 
 use super::About;
-use crate::carrier::{entry, set};
+use crate::carrier::{HOLD, entry, set};
 use crate::courses::Waters;
 
 /// How often everything afloat is looked at, µs.
@@ -42,7 +44,7 @@ pub const BRAKES: Micros = 2_000_000;
 const NEEDS: Micros = 2 * LOOKS + BRAKES;
 /// How far ahead it sees what lies there, µs of its way.
 const SEES: Micros = 12_000_000;
-/// How long it waits on its way out before it goes home instead.
+/// How long it waits on its way out for one that waits too, or on its own round, before it goes home instead.
 pub const WAITS: Micros = 20_000_000;
 /// How long after a look for a way round found none it looks for one again.
 const AGAIN: Micros = 5_000_000;
@@ -127,6 +129,7 @@ impl Boat {
                 id: self.id,
                 solid: takes_up(a, [b.x, b.z], apart(a, b), self.hull)?,
                 lies: false,
+                waits: false,
             })
         })
     }
@@ -198,11 +201,12 @@ impl Boat {
     }
 }
 
-/// Water somebody has taken up: whose, where, and whether it lies there, going nowhere.
+/// Water somebody has taken up: whose and where; whether it lies there, going nowhere; and whether that is because it waits.
 struct Taken {
     id: Id,
     solid: Solid,
     lies: bool,
+    waits: bool,
 }
 
 /// How far `a` and `b` are apart on the water, µm.
@@ -352,6 +356,7 @@ pub fn look(
             id: b.id,
             solid: b.lies.clone()?,
             lies: !b.goes() && b.stands(now),
+            waits: b.waits().is_some(),
         })
     };
     let mut look = Look {
@@ -460,7 +465,11 @@ impl Look<'_> {
         if let Some(way) = self.round(b) {
             return Does::Way(way);
         }
-        let long = b.waits().is_some_and(|since| self.now - since >= WAITS);
+        let most = match self.taken[n].waits || b.steer.is_none() {
+            true => WAITS,
+            false => HOLD,
+        };
+        let long = b.waits().is_some_and(|since| self.now - since >= most);
         match b.back(self.now).filter(|_| long) {
             Some(way) => Does::Way(way),
             None => Does::On,
