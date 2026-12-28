@@ -3,8 +3,8 @@
 import * as THREE from 'three';
 import { layerId } from './v2-engine/entity-id.ts';
 import { placedOf } from './v2-engine/world-state.ts';
-import type { CaptureNode } from './v2-engine/capture.ts';
-import type { InsideAim, RoomPage } from './v2-engine/rooms.ts';
+import type { CaptureNode, RoomKit } from './v2-engine/capture.ts';
+import { counted, insideOf, type InsideAim, type RoomPage } from './v2-engine/rooms.ts';
 
 type Model = { entities: ReadonlyMap<string, { def: string; s?: number }>; resolvedDef(ref: string): { size?: { box?: readonly number[] } } | null | undefined };
 /** A thing smaller than this across, or lower, has no room in it, m. */
@@ -13,10 +13,10 @@ const ROOMY = 2.4, HIGH = 2.2;
 const SHORT = 0.6;
 
 export function shotRooms({ camera, controls, roots, model, nodes, lens }: { camera: THREE.PerspectiveCamera; controls: { target: THREE.Vector3 };
-  roots: () => readonly THREE.Object3D[]; model: () => unknown; nodes: () => unknown; lens: (fov: number) => void }): RoomPage {
+  roots: () => readonly THREE.Object3D[]; model: () => unknown; nodes: () => unknown; lens: (fov: number) => void }): RoomKit {
   const ray = new THREE.Raycaster(), DOWN = new THREE.Vector3(0, -1, 0), UP = new THREE.Vector3(0, 1, 0), host = globalThis as { __shotCamera?: unknown };
   const met = (from: THREE.Vector3, way: THREE.Vector3, far: number) => { ray.set(from, way); ray.near = 0; ray.far = far; ray.camera = camera; return ray.intersectObjects(roots() as THREE.Object3D[], true).filter((h) => (h.object as THREE.Mesh).isMesh); };
-  return {
+  const page: RoomPage = {
     aspect: () => camera.aspect,
     clear(a, b) { const from = new THREE.Vector3(...a), way = new THREE.Vector3(...b).sub(from), far = way.length() - SHORT; return far <= 0.05 || !met(from, way.normalize(), far).length; },
     drawn(id) {
@@ -33,4 +33,5 @@ export function shotRooms({ camera, controls, roots, model, nodes, lens }: { cam
       host.__shotCamera = { eye: aim.eye, at: aim.target, lifted: 0, closer: 0, raised: 0, fov: aim.fov, ...(aim.cut === undefined ? {} : { cut: aim.cut }) };
     },
   };
+  return { page, insideOf, counted };
 }

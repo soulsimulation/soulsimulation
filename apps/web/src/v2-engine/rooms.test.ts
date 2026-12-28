@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { installCapture, type CaptureNode, type CapturePage } from './capture.ts';
-import { aboveAim, drawnStoreys, insideAim, insideOf, roomsOf, storeysOf, within, type InsideAim, type RoomPage } from './rooms.ts';
+import { aboveAim, counted, drawnStoreys, insideAim, insideOf, roomsOf, storeysOf, within, type InsideAim, type RoomPage } from './rooms.ts';
 
 type P2 = [number, number];
 const Q = 2 ** 30, still: [number, number, number, number] = [Q, 0, 0, 0], quarter: [number, number, number, number] = [Math.round(Q * Math.SQRT1_2), 0, Math.round(Q * Math.SQRT1_2), 0];
@@ -79,18 +79,23 @@ test('a house that is one model: its storeys are read off what is drawn; a statu
   assert.equal(insideOf(all, 'w.14', page), null, 'a tree has no inside');
 });
 
-test('the hook answers a house and a room in words and pictures, and puts the camera at each; a page of its own again for `aim`', () => {
+test('the hook answers a house and a room in words and pictures, and puts the camera at each; a page of its own again for `aim`', async () => {
   const held: (InsideAim | null)[] = [], host: { v2?: { capture: ReturnType<typeof Object> } } = {}, all = nodes();
-  const page: CapturePage = { ready: () => true, t: () => 0, nodes: () => all, body: () => null, pin: (eye, target) => ({ eye, target }), rooms: { aspect: () => 1.5, clear: () => true, drawn: () => null, hold: (a) => held.push(a) } };
+  const page: CapturePage = { ready: () => true, t: () => 0, nodes: () => all, body: () => null, pin: (eye, target) => ({ eye, target }), rooms: async () => ({ insideOf, counted, page: { aspect: () => 1.5, clear: () => true, drawn: () => null, hold: (a) => { held.push(a); } } }) };
   installCapture(host, page);
-  const c = host.v2!.capture as { inside(n: string): { room: boolean; views: { shows: string }[]; storeys: { storey: number; rooms: { name: string; holds: object }[] }[] } | null; view(k: number): boolean; aim(n: string): unknown };
-  const house = c.inside('mill-house')!;
+  const c = host.v2!.capture as { inside(n: string): Promise<{ room: boolean; closed?: string; views: { shows: string }[]; storeys: { storey: number; rooms: { name: string; holds: object }[] }[] } | null>; view(k: number): boolean; aim(n: string): unknown };
+  const house = (await c.inside('mill-house'))!;
   assert.deepEqual([house.room, house.views.map((v) => v.shows)], [false, ['storey 1 of 2, cut open from above', 'storey 2 of 2, cut open from above']]);
   assert.deepEqual(house.storeys.map((s) => [s.storey, s.rooms.map((r) => [r.name, r.holds])]), [[1, [['living', { chair: 2, table: 1 }], ['bedroom', { bed: 1 }]]], [2, [['attic', { lamp: 1 }]]]]);
   assert.deepEqual([c.view(1), c.view(2), held.length, held[1]], [true, false, 2, null], 'none by that number: the camera is let go');
   assert.equal(held[0]!.cut, 1 + 2.9 + 0.1 + 2.05);
-  const room = c.inside('living')!;
+  const room = (await c.inside('living'))!;
   assert.deepEqual([room.room, room.views.map((v) => v.shows)], [true, ['cut open from above', 'from its door']]);
-  assert.equal(c.inside('tree 14'), null);
-  c.aim('mill-house'); assert.equal(held.at(-1), null);
+  assert.equal(await c.inside('tree 14'), null);
+  assert.equal(c.view(0), true); assert.ok(held.at(-1));
+  c.aim('mill-house'); assert.equal(held.at(-1), null, '`aim` lets the cut go');
+  // its file did not come: said as that, and the house is looked at from outside
+  installCapture(host, { ...page, rooms: () => Promise.reject(new Error('404')) });
+  const none = (await (host.v2!.capture as typeof c).inside('mill-house'))!;
+  assert.deepEqual([none.views, none.closed], [[], 'the page could not load what shows the inside']);
 });
