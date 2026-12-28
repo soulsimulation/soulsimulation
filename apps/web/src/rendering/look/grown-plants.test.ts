@@ -176,6 +176,24 @@ void test('while programs are linked the published plants stand; near and far co
   }
 });
 
+void test('no picture is without the plants when the near program is linked long before, for the first kind and a second', async () => {
+  const v = view(30), linked = new Set(['grown']), wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms)), second = { ...def, name: 'later one' }; (v.ctx as { shot: boolean }).shot = false;
+  (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, farShade: true }, { ...kind, of: 'later*', farShade: true }];
+  const release = setTextureRenderer({ compile: () => new Set(), properties: { get: (m: THREE.Material) => ({ currentProgram: { isReady: () => linked.has(m.name) } }) } } as unknown as THREE.WebGLRenderer, v.scene, v.ctx.camera);
+  /** One picture: each kind is drawn, by its published part or by near and far together. */
+  const picture = (published: THREE.InstancedMesh[]) => { v.run(0); const own = v.instancer.group.children.filter((o) => o.name.startsWith('grown forms')), near = own.filter((o) => o.name === 'grown forms') as THREE.BatchedMesh[], far = own.filter((o) => o.name === 'grown forms, far'), gone = published.filter((m) => copies(m) === 0).length;
+    const shown = near.filter((m) => m.visible && m.instanceCount > 0).length, all = far.length / 2; assert.equal(shown, gone, 'as many kinds shown as published ones gone'); assert.equal(far.filter((m) => m.visible).length / 2, gone, 'and their far ones with them'); return all; };
+  try {
+    for (let i = 0; i < 2000 && picture([v.clay]) < 1; i++) await wait(1);
+    assert.equal(copies(v.clay), 30, 'the far program is not linked'); for (let i = 0; i < 5; i++) { await wait(10); picture([v.clay]); }
+    linked.add('grown, far'); await wait(80); picture([v.clay]); assert.equal(copies(v.clay), 0);
+    const proto = new THREE.Group(), m = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshStandardMaterial()); m.name = 'kit:ceramic:0 foliage'; proto.add(m); const had = new Set(v.instancer.group.children);
+    v.instancer.ensure('l', proto, second); for (let i = 0; i < 20; i++) v.instancer.set('l', `l_${i}`, new THREE.Vector3(i * 10, 0, 30), 0.3, 1);
+    const clay = v.instancer.group.children.find((o) => !had.has(o)) as THREE.InstancedMesh; assert.equal(copies(clay), 20);
+    for (let i = 0; i < 2000 && picture([v.clay, clay]) < 2; i++) await wait(1); await wait(80); picture([v.clay, clay]); assert.equal(copies(clay), 0);
+  } finally { release(); v.undo(); }
+});
+
 void test('a draw that broke off half way leaves no old count of the far ones behind', () => {
   const v = view(24); (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, farShade: true }];
   const afar = () => v.instancer.group.children.filter((o): o is THREE.InstancedMesh => o.name === 'grown forms, far'), hook = (m: THREE.InstancedMesh) => m.onBeforeRender(null!, v.scene, v.ctx.camera, m.geometry, m.material as THREE.Material, null!);
