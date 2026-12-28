@@ -1049,7 +1049,7 @@ export class WorldEntityLayer {
         // children ride with a moved parent: refresh their targets without easing
         for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid) && drawNow(c)) this.tryDraw(c, this.gliding.has(cid)); }
       } finally { this.gliding = this.fromHand = NONE; }
-      for (const [joined, things] of met) for (const e of joined(this.model, things)) if (!upserted.has(e.id)) this.joins.add(e.id);
+      for (const [joined, things] of met) for (const e of joined(this.model, things)) if (!things.some((t) => t.id === e.id)) { this.dropLaidAhead(e.id); if (drawNow(e)) this.joins.add(e.id); }
       // a deck's rail opens where another thing's stair lands on it (gen-mesh deck/1): redraw decks when such a thing came or went
       const links = (e: Entity) => { const def = this.model!.resolvedDef(e.def); try { return !!def && !!this.model!.bake(def, e.params ?? {}, e.seed ?? 0, e.shape).links?.length; } catch { return false; } };
       if (d.diff.removes.length || d.diff.upserts.some(links)) for (const e of this.model.entities.values()) { const def = this.model.resolvedDef(e.def); if (!upserted.has(e.id) && drawNow(e) && def?.make.kind === 'gen' && def.make.gen === 'deck/1') this.tryDraw(e, false, true); }
@@ -1064,9 +1064,12 @@ export class WorldEntityLayer {
     for (const e of diff.upserts) { const was = m.entities.get(e.id); if (was && was.def === e.def && JSON.stringify([was.params, was.shape]) === JSON.stringify([e.params, e.shape])) continue; add(was); add(e); }
     return out;
   }
-  /** Things that meet one that changed: each is drawn again, one a picture, as a long one takes a while. */
+  /** Things that meet one that changed: each is drawn again, one a picture, as a long one takes a while. One without a
+   *  picture is among them: it may have lain wholly under the one that moved. */
   private readonly joins = new Set<string>();
-  private drawJoin() { for (const id of this.joins) { this.joins.delete(id); const e = this.model?.entities.get(id); if (e && this.drawn.has(id) && !this.toFill.has(id)) { this.tryDraw(e, false, true); return; } } }
+  private drawJoin() { for (const id of this.joins) { this.joins.delete(id); const e = this.model?.entities.get(id); if (e) { this.tryDraw(e, false, true); return; } } }
+  /** A picture made ahead of its turn is out of date: another thing changed what it shows. */
+  private dropLaidAhead(id: string) { const p = this.ahead.get(id); if (p) { dropPart(p); this.ahead.delete(id); } }
   /** #11023: the things of a diff whose drawing failed, by how often, and when each is tried again. */
   private readonly undrawn = new Map<string, { n: number; at: number }>();
   /** One thing of a diff: if it cannot be drawn the others still are, and it is tried again a few times. */
