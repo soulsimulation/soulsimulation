@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setCarryHeading } from './carry-heading.ts';
-import { CATCH_UP, caughtUp, lateStep } from './late-step.ts';
+import { CATCH_UP, caughtUp, lateStep, toItsLanding } from './late-step.ts';
 import { motionAt, positionAt, TICK_US, type Body, type WorldSample } from './takes.ts';
 
 const S = 1_000_000, V = 1400;
@@ -94,4 +94,16 @@ test('#9792 a body that carries a load with others is not late: the load is wher
   setCarryHeading((e) => (e === 'v2_b' ? 0 : null));
   try { assert.equal(lateStep(body(), KNOWN, HEAD), undefined); } finally { setCarryHeading(null); }
   assert.ok(lateStep(body(), KNOWN, HEAD));
+});
+
+test('#11303 who gets up goes on to where the world said they land when the parts that take them there come late', () => {
+  const eased = (u: number) => u * u * (3 - 2 * u), rise = { kind: 'rise' as const, start: 8 * S, contact: 9 * S, end: 9.3 * S, land: 10.4 * S, lands: [1330, 0, -50] as [number, number, number] };
+  // the world's own steps: 1.33 m in 1.4 s, eased
+  const steps = (to: number): WorldSample[] => [{ at: 5 * S, p: [0, 0, 0], seat: { height: 500, lie: true } as never }, ...Array.from({ length: Math.round((to - 9) / .05) }, (_, i): WorldSample => { const k = eased((i + 1) * .05 / 1.4); return { at: Math.round((9 + (i + 1) * .05) * S), p: [1330 * k, 0, -50 * k] }; })];
+  const all = steps(10.4);
+  for (const known of [9.05, 9.2, 9.5, 10, 10.35]) { const had = steps(known), drawn = toItsLanding(had, [rise]);
+    assert.equal(had.length, steps(known).length); // (what the page keeps stays what the world told)
+    for (let t = 9 * S + TICK_US; t < 12 * S; t += 20_000) { const [a, b] = [positionAt(drawn, t)!, positionAt(all, t)!]; assert.ok(Math.hypot(a[0] - b[0], a[2] - b[2]) < 1, `known to ${known} s, at ${t / S}: ${a[0]} mm, the world ${b[0]}`); } }
+  // nothing is made up: no landing said, given up, still in the place, or down already
+  for (const [s, m] of [[steps(9.5), { ...rise, lands: undefined }], [steps(9.5), { ...rise, cut: 9.4 * S }], [steps(9), rise], [all, rise]] as const) assert.equal(toItsLanding(s as WorldSample[], [m]), s);
 });

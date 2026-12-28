@@ -233,4 +233,22 @@ fn i11484_what_is_put_where_nobody_comes_is_named() {
     };
     let (said, _) = s.says("the board moved a little", &[Op::Move { node, at }]);
     assert_eq!(said, "", "one gets there now");
+    // Moved from where one gets to it to where nobody does: said once, not as shut off besides.
+    let (said, _) = s.says("the wall again", &[put(1, "wall", [2_800, 950])]);
+    assert!(said.contains("the chalkboard"), "{said}");
+    let away = Spot {
+        slot: None,
+        position: Vec3::new(14_000_000, 0, 25_000_000),
+        orientation: Quat::IDENTITY,
+        support: on(s.im.nodes["ground"]),
+    };
+    let (said, _) = s.says("the board out of doors", &[Op::Move { node, at: away }]);
+    assert_eq!(said, "", "one gets there now");
+    let (said, _) = s.says("and back behind it", &[Op::Move { node, at }]);
+    assert!(
+        said.starts_with("nobody can come to the chalkboard at (6.40, 2.50) m"),
+        "{said}"
+    );
+    assert!(!said.contains("shuts off"), "{said}");
+    assert_eq!(said.matches("chalkboard").count(), 1, "{said}");
 }
