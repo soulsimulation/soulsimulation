@@ -87,6 +87,8 @@ type On = { key: string; since: number; /** When the camera came to it: a second
   stirred: number; woke?: number;
   /** When several of them last went on. */
   goes?: number;
+  /** Come for somebody at work who had waited too long: shown for the time of a still scene at least, also where they only stand there. */
+  owed: boolean;
   };
 
 /** A number in [0, 1) from the seed and some text: the same at every frame rate. */
@@ -198,10 +200,10 @@ export class Newsroom implements Director {
     // (some of the Souls on screen by themselves are no other scene, but for what began among them after it was over)
     const mine = on?.scene ? this.seen(on, on.overAt ?? t) : null, others = scenes.filter((s) => s !== here && !this.bans(s));
     // (who has only just stopped is not gone to)
-    const live = others.filter((s) => lively(s) && s.level >= DOING.way && (s.ends === null || s.ends - t > R.over)), fresh = live.filter((s) => !this.returns(s, t, mine));
-    /** The next lively scene. `again`: also one left a moment ago. */
-    const next = (again: boolean, least: number = DOING.way): Scene | null => {
-      const all = (again ? live : fresh).filter((s) => s.level >= least), now = all.filter((s) => happens(s) || talking(s)), from = now.length ? now : all, late = this.overdue(from, t), seen = (s: Scene) => !fresh.includes(s);
+    const lasts = others.filter((s) => s.ends === null || s.ends - t > R.over), live = lasts.filter((s) => lively(s) && s.level >= DOING.way), fresh = live.filter((s) => !this.returns(s, t, mine));
+    /** The next lively scene. `again`: also one left a moment ago. Before it comes who has waited too long `among` these: also one at work who only stands there. */
+    const next = (again: boolean, least: number = DOING.way, among: Scene[] = lasts): Scene | null => {
+      const all = (again ? live : fresh).filter((s) => s.level >= least), now = all.filter((s) => happens(s) || talking(s)), from = now.length ? now : all, late = this.overdue(among, t), seen = (s: Scene) => !fresh.includes(s);
       for (const some of [late ? [late] : [], from.filter(starting), from.filter(talking).sort((a, b) => a.said - b.said).slice(0, 1), from.filter((s) => goes(s) && !seen(s)), from.filter(goes), from.filter((s) => s.soon), from.filter((s) => s.level >= DOING.pause && !seen(s)), from.filter((s) => s.level >= DOING.pause), from])
         if (some.length) return this.pick(some, R.band, input, t);
       return null;
@@ -250,19 +252,19 @@ export class Newsroom implements Director {
     }
     // left for a talk that is due to speak: just after a line here, or while nobody says one; after the time of a still scene, or at once where the pause has had a second picture
     const speak = ended || held < on.length && on.why !== 'pause' || t - here!.said < R.land || talking(here!) && on.woke === undefined && t - here!.said <= R.silent ? [] : live.filter(due);
-    if (speak.length && !this.waitsFor(here!, speak, held, t)) return void this.go(this.overdue(live, t) ?? speak.reduce((a, b) => b.said < a.said ? b : a), t, input, 'words');
+    if (speak.length && !this.waitsFor(here!, speak, held, t)) return void this.go(this.overdue(lasts, t) ?? speak.reduce((a, b) => b.said < a.said ? b : a), t, input, 'words');
     // (nor is it left when somebody has just spoken or moved there again after a silence)
     if (ended || (on.woke !== undefined && t - on.woke < R.least && stayed < R.last && !(talking(here!) && t - here!.said >= R.land))) return;
     if (on.lively === null) { // still: any other that is lively, but after a word of several only when the time of a still scene is up, for people breathe in a talk; else the next of the still ones then. That time counts from what happened last
       const still = t - (here!.stirred >= on.since - R.silent ? here!.stirred : on.since) - (talks ? R.still[1] : on.length);
-      if (!(talks && still < 0) && this.go(next(true), t, input, 'began')) return;
+      if (!(talks && still < 0 || on.owed && held < on.length) && this.go(next(true, DOING.way, still < 0 ? live : lasts), t, input, 'began')) return;
       if (still >= 0 && !(here!.starts && still < R.over)) return void (this.go(next(true), t, input, 'back') || quiet());
       return;
     }
     // lively: stayed with, but for one worth clearly more (in its first 25 s only one that has begun since); one alone, once shown, also for several shown before
     const stays = t - (on.lively ?? on.since), time = between(R.time, unit(this.seed, `time${on.key}`)), late = stays >= time || stayed >= R.last, bar = on.worth * (stays < R.stay[0] ? R.early : R.later);
     const better = [...fresh, ...several || stays < R.stay[0] ? [] : live.filter((s) => goes(s) && !fresh.includes(s))].filter((s) => s.worth >= bar && (stays >= R.stay[0] || s.begun.some((b) => b.at > on.since)) && (!talking(here!) || talking(s) || s.worth >= R.big * here!.worth));
-    if (better.length && !this.waitsFor(here!, better, held, t)) return void this.go(this.overdue(better, t) ?? this.pick(better, R.band, input, t), t, input, 'better');
+    if (better.length && !this.waitsFor(here!, better, held, t)) return void this.go(this.overdue(lasts, t) ?? this.pick(better, R.band, input, t), t, input, 'better');
     if (!late) {
       const to = stays >= time - R.gently && here!.until === null ? next(true) : null;
       if (to && to.worth >= R.tired * on.worth) this.go(to, t, input, 'long');
@@ -305,7 +307,7 @@ export class Newsroom implements Director {
     const v = drawLandmark(input, this.viewed, () => unit(this.seed, `view${this.n}`), new Set(this.viewed));
     if (!v) return false;
     this.views = this.on?.view ? this.views + 1 : 1; this.leave(t); this.viewed = [...this.viewed, v.id].slice(-6); this.idles = 0;
-    this.on = { key: 'landmark:' + v.id, since: t, came: t, scene: null, who: [], targets: new Set(), focus: '', level: 0, worth: 0, lively: null, stirred: -Infinity, overAt: null, view: v, length: between(RULES.view, unit(this.seed, `long${this.n++}`)), returning: false, side: false, why: 'view' };
+    this.on = { key: 'landmark:' + v.id, since: t, came: t, scene: null, who: [], targets: new Set(), focus: '', level: 0, worth: 0, lively: null, stirred: -Infinity, owed: false, overAt: null, view: v, length: between(RULES.view, unit(this.seed, `long${this.n++}`)), returning: false, side: false, why: 'view' };
     return true;
   }
 
@@ -379,8 +381,8 @@ export class Newsroom implements Director {
     return true;
   }
   private set(x: Pick<On, 'scene' | 'focus' | 'side' | 'returning' | 'why'>, t: number): void {
-    this.cuts = false;
-    this.on = { ...x, focus: this.face(x.scene!, x.focus), key: `news:${++this.n}`, since: t, came: t, who: x.scene!.core, targets: new Set(x.scene!.begun.flatMap((b) => b.target ?? [])), level: x.scene!.level, worth: x.scene!.worth, lively: t - x.scene!.stirred <= RULES.silent ? t : null, stirred: x.scene!.stirred, overAt: null, view: null, length: between(RULES.still, unit(this.seed, `still${this.n}`)) };
+    this.cuts = false; const owed = this.overdue([x.scene!], t) !== null;
+    this.on = { ...x, focus: this.face(x.scene!, x.focus), key: `news:${++this.n}`, since: t, came: t, who: x.scene!.core, targets: new Set(x.scene!.begun.flatMap((b) => b.target ?? [])), level: x.scene!.level, worth: x.scene!.worth, lively: t - x.scene!.stirred <= RULES.silent ? t : null, stirred: x.scene!.stirred, owed, overAt: null, view: null, length: between(RULES.still, unit(this.seed, `still${this.n}`)) };
   }
 
   /** What is on, as Broadcast takes it. */

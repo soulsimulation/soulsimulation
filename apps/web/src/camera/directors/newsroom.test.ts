@@ -7,6 +7,7 @@ import type { WorldFacts } from '../world-facts.ts';
 import { activity, line, talk, works, world, type Fact, type Town } from '../../../test/broadcast-town-fake.ts';
 import { Sequences } from '../broadcast-sequences.ts';
 import { LIVELY, STILL, lively, share } from './lively.ts';
+import { Scenes } from './scenes.ts';
 import { sideOf } from './side.ts';
 import { Newsroom, RULES, type Director } from './newsroom.ts';
 
@@ -260,14 +261,25 @@ test('when a group ends, another that still goes on is gone back to before one a
 const unseen = (on: Shown[], id: string, from: number, to: number) => { let most = 0, last = from; on.forEach((s, i) => { if (s.who.split('+').includes(id) && s.at < to) { most = Math.max(most, s.at - last); last = Math.max(from, on[i + 1]?.at ?? to); } }); return Math.max(most, to - last); };
 test('one who works alone is not forgotten among several who talk on and on: shown for a while where a scene ends or has had its time, before a group seen already', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [60, 0], dee: [61, 0], eve: [120, 0], fay: [121, 0], pat: [200, 0] };
-  for (const pauses of [false, true]) {
-    const lines = (from: number) => every(5, from, 1800).filter((t) => !pauses || t % 90 < 60), facts = [...talk(['ann', 'bob'], lines(0)), ...talk(['cid', 'dee'], lines(1)), ...talk(['eve', 'fay'], lines(2)), works('pat', -100, 1900, 'easel')];
+  // (at work with their hands all the time, or with one touch and then only standing there)
+  for (const still of [false, true]) for (const pauses of [false, true]) {
+    const lines = (from: number) => every(5, from, 1800).filter((t) => !pauses || t % 90 < 60), facts = [...talk(['ann', 'bob'], lines(0)), ...talk(['cid', 'dee'], lines(1)), ...talk(['eve', 'fay'], lines(2)), { ...works('pat', -100, 1900, 'easel'), still }];
     for (let seed = 1; seed <= 4; seed++) {
       const on = watch({ souls, facts, views: 3 }, seed, 1800, { fps: 4 }), visits = on.filter((s) => s.who === 'pat');
       assert.ok(unseen(on, 'pat', 0, 1800) <= 350, `seed ${seed}, ${unseen(on, 'pat', 0, 1800)} s: ${list(on)}`);
-      for (const v of visits) { const next = on.find((s) => s.at > v.at); if (next) assert.ok(next.at - v.at >= RULES.still[0], list(on)); }
+      // (who only stands there may also be shown in a silence of the others, and is left when they go on)
+      visits.forEach((v, i) => { const next = on.find((s) => s.at > v.at), before = i ? on[on.indexOf(visits[i - 1]) + 1].at : 0; if (next && !(still && v.at - before < RULES.wait)) assert.ok(next.at - v.at >= RULES.still[0], list(on)); });
       for (const id of ['ann', 'cid', 'eve']) assert.ok(unseen(on, id, 0, 1800) <= 360, `seed ${seed}: ${id} ${unseen(on, id, 0, 1800)}`);
     }
+  }
+});
+
+test('nor where slow talks take turns, or groups that begin and end: who works alone, or only stands at their work, is shown about every four minutes, for the time of a still scene', () => {
+  const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [80, 0], dee: [81, 0], pat: [300, 0] }, groups = [0, 1, 2, 3].map((g) => ['a', 'b', 'c'].slice(0, 2 + g % 2).map((x, i) => { souls[x + g] = [g * 50 + i, 200]; return x + g; }));
+  const talks = [...talk(['ann', 'bob'], every(14, 0, 1200)), ...talk(['cid', 'dee'], every(15, 5, 1200))], change = groups.flatMap((who, g) => every(80, g * 20, 1200).map((t) => activity(who, t, t + 60)));
+  for (const others of [talks, change]) for (const still of [false, true]) for (let seed = 1; seed <= 4; seed++) {
+    const on = watch({ souls, facts: [...others, { ...works('pat', -30, 1250, 'bench'), still }], views: 3 }, seed, 1200, { fps: 4 }), most = unseen(on, 'pat', 0, 1200); assert.ok(most <= RULES.wait + 60, `seed ${seed}: ${most} s: ${list(on)}`);
+    on.forEach((s, i) => { if (s.who === 'pat' && on[i + 1]) assert.ok(on[i + 1].at - s.at >= RULES.still[0], `seed ${seed}: ${list(on)}`); });
   }
 });
 
@@ -290,13 +302,21 @@ test('one who sits at a thing is busy by what they do, not by what the thing is 
 });
 
 test('one at a bench who touches it once and then only stands there is left like any still scene, however long the act goes on; with a blow every few seconds they are stayed with', () => {
-  const souls: Town['souls'] = { ann: [0, 0], bob: [80, 0], cid: [160, 0] }, touch = (t: number): Fact => ({ what: 'move', who: ['ann'], from: t, end: t + 1, limbs: ['souls:hand-left'] });
+  const souls: Town['souls'] = { ann: [0, 0], bob: [80, 0], cid: [160, 0] }, touch = (t: number): Fact => ({ what: 'move', who: ['ann'], from: t, end: t + 1, known: true, limbs: ['souls:hand-left'] });
   for (let seed = 1; seed <= 10; seed++) for (const more of [[], [works('bob', -100, 200, 'easel')]]) {
     // (the act begins while they are on screen: nobody else is lively before)
     const on = (touches: number[]) => watch({ souls, facts: [{ ...works('ann', 0, 60, 'bench'), still: true }, ...touches.map(touch), ...more.map((f) => ({ ...f, from: 4, begun: 4 }))], views: 3 }, seed, 60);
     const once = on([0]), first = once.findIndex((s) => s.who === 'ann'), left = (once[first + 1]?.at ?? 60) - Math.max(once[first].at, 1); assert.ok(left >= 6 && left <= 8 + RULES.still[1] + .5, `seed ${seed}: ${left}, ${list(once)}`);
     const blows = on(every(5, 0, 60)), from = blows.findIndex((s) => s.who === 'ann'); assert.ok((blows[from + 1]?.at ?? 60) - blows[from].at >= 25, `seed ${seed}: ${list(blows)}`);
   }
+});
+
+test('of an act its beginning, its end and every movement of the body count as something that happens, the time between them does not', () => {
+  const at = (facts: Fact[], t: number) => new Scenes().at(world({ souls: { ann: [0, 0] }, facts }).facts.happenings, t, [{ id: 'ann', node: 'ann', p: [0, 0, 0], ride: null, asleep: false }])[0].stirred;
+  const act: Fact = { ...works('ann', 10, 50, 'bench'), still: true }, touch = (limb: string): Fact => ({ what: 'move', who: ['ann'], from: 30, end: 31, known: true, limbs: [limb] });
+  for (const [t, last] of [[15, 10], [29, 10], [49, 10], [50.5, 50], [60, 50]]) assert.equal(at([act], t), last, `${t} s`);
+  for (const [t, last] of [[29, 10], [30.5, 30.5], [40, 31], [55, 50]]) assert.equal(at([act, touch('souls:hand-left')], t), last, `${t} s, with a touch`);
+  assert.equal(at([act, touch('souls:eyes')], 40), 10, 'a look is no movement');
 });
 
 test('lively is what moves or is said, whatever it is called: a circle that only looks on, sits together or shifts in its seats is still; dancers, a teller, and who works are not', () => {
@@ -570,8 +590,8 @@ test('whose shot the camera has just refused is not asked for again while anybod
 });
 
 test('half an hour among many groups: one who works alone, a pair and every group are shown in every round of a minute each; a pause of a minute does not end the wait', () => {
-  for (const [n, size] of [[4, 3], [5, 2], [7, 2]]) for (const pauses of [false, true]) {
-    const souls: Town['souls'] = { pat: [900, 0], uma: [960, 0], vic: [961, 0] }, facts: Fact[] = [works('pat', 0, 2000, 'easel')], spells = pauses ? every(180, 0, 1800).map((t) => [t, t + 120]) : [[0, 2000]];
+  for (const [n, size] of [[4, 3], [5, 2], [7, 2]]) for (const pauses of [false, true]) for (const still of [false, true]) {
+    const souls: Town['souls'] = { pat: [900, 0], uma: [960, 0], vic: [961, 0] }, facts: Fact[] = [{ ...works('pat', 0, 2000, 'easel'), still }], spells = pauses ? every(180, 0, 1800).map((t) => [t, t + 120]) : [[0, 2000]];
     const groups = Array.from({ length: n }, (_, g) => Array.from({ length: size }, (_, i) => { const id = `g${g}${i}`; souls[id] = [g * 60 + i, 0]; return id; }));
     for (const [a, b] of spells) {
       groups.forEach((who, g) => { facts.push(activity(who, a, b)); for (const id of who) for (const t of every(12 + g, a + g, b)) facts.push({ what: 'move', who: [id], from: t, end: t + 6 }); });

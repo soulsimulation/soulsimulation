@@ -166,7 +166,7 @@ export class Scenes {
         if (crew.more && at.length > 1) begun.push({ id: x.id, at: crew.at, who: at.map((i) => bodies[i].id), target: null, together: true, talk: false, of: at[0] });
       }
     }
-    // one at work is busy by what is seen to move, a short movement too, not by how long the act goes on: after its first touch most only wait (a workbench, an easel)
+    // one at work is busy by what is seen to move, a short movement too, not by how long the act goes on: after its first touch most only wait (a workbench, an easel). In company short movements count once they fill enough of the time, as for the rest (below)
     for (let i = 0; i < n; i++) if (works[i] && !joint[i]) lives(i, short[i]);
     for (const i of said) if (!joint[i] && !walks[i]) {
       let k = -1, d = NEAR;
