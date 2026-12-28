@@ -173,7 +173,8 @@ Where what lies there is a part of the build's own that everybody in it may know
 begin, two with free hands take that part up and lay it aside (#11574): at most 3 m off, over nobody, and, while there
 is another place, not where a part still to come is laid down. Then the place is tried again. A part that comes to lie
 in the way again is taken aside after a minute and once more after two. After three times the build leaves it and says
-so. Nobody takes a thing that is no part of the build, one that somebody holds or stands at, or one that only some may
+so. The place of the part that made way is open again once another place is filled, a minute on at the latest (#11678), so
+that nothing goes in before it that would shut it out. Nobody takes a thing that is no part of the build, one that somebody holds or stands at, or one that only some may
 see.
 
 A part is never set in twice from a spot where it shuts one of its crew in (#11574). Refused once, the build remembers for

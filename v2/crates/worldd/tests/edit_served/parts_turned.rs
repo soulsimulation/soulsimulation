@@ -1,7 +1,7 @@
 //! #11488: a joined build's crew brings a part to its place however it lies turned there. It comes turned as the part is
 //! seated, and turns on the way only where the part has room to.
 use super::parts_anywhere::{
-    Beside, Came, Crew, Lies, PLANS, Plan, SHADE, USUAL, goes_up, goes_up_beside,
+    Beside, Came, Crew, Lies, PLANS, Plan, SHADE, USUAL, goes_up, goes_up_beside, somewhere,
 };
 
 /// Two gates of 3 m that are stood up where they were laid down, and two lintels across them: not a rack either.
@@ -216,4 +216,27 @@ fn a_lintel_with_no_room_of_its_own_is_carried_through_nothing() {
     assert!(came.set < 4 && !came.says.is_empty(), "{came:?}");
     assert!(came.walks.looks > 1_000, "{came:?}");
     assert!(came.walks.through.is_empty(), "{came:?}");
+}
+
+/// Six put a rack up whole whose parts lie as the table's row `row` has them.
+fn rack_goes_up_whole(tag: &str, row: u64) {
+    let deck = PLANS[1];
+    let crew = Crew::of(vec![USUAL; 6]);
+    let came = goes_up(tag, deck, &somewhere(deck, row), &crew, 13);
+    assert_eq!(came.set, 13, "{came:?}");
+}
+
+/// Two turn a sheet on a short walk while one of their own stands by where it would pass if it did not turn. Their walk is
+/// judged as they go it from its first moment to its last: nobody is asked to step clear of it for nothing. Before, it
+/// was broken off as it began, and the one behind swung the sheet round into a post, three times of three.
+#[test]
+fn i11678_a_crews_walk_is_not_broken_off_for_one_it_does_not_come_near() {
+    rack_goes_up_whole("turns-past", 27);
+}
+
+/// The build carries a beam aside so that a frame can be stood up. The beam's own place is open again once the frame
+/// stands. Before, it was shut for a minute, and the beam below went in first and left it no way.
+#[test]
+fn i11678_a_part_that_made_way_goes_in_once_the_other_stands() {
+    rack_goes_up_whole("made-way", 15);
 }

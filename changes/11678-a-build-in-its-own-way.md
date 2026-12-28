@@ -1,0 +1,4 @@
+---
+type: fix
+---
+Two who carry a part together no longer break off their walk for one of their own builders whom it wouldn't have come near. Before, the one behind could swing the part round into a post, and the build stopped one part short. A part that was carried aside to make room for another goes in as soon as that one stands, no longer a minute later (#11678).

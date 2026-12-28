@@ -591,7 +591,7 @@ fn apart(a: &[Vec3; 4], b: &[Vec3; 4]) -> bool {
 
 /// Places for all parts of `plan`, by the number `row`: anywhere within 7 m of its point, turned any way, clear of the
 /// plan's own ground, of each other and of where the builders start.
-fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
+pub(super) fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let mut sizes = BTreeMap::new();
     for group in ["construction", "carpentry"] {
