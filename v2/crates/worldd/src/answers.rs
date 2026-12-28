@@ -3009,7 +3009,29 @@ pub struct WearRequest {
     surfaces: sim::walk::town::Basis,
     basis: sim::controller::BuildBasis,
     record: WearRecord,
-    preset: skills::wear::Preset,
+    puts_on: PutsOn,
+}
+/// What a body changes into: one of the world's bodies, or its own with a look, any other taken off (#11615).
+enum PutsOn {
+    Body(skills::wear::Preset),
+    Look(Vec<u8>),
+}
+impl PutsOn {
+    fn build(&self) -> Build {
+        match self {
+            PutsOn::Body(preset) => preset.build,
+            PutsOn::Look(params) => skills::wear::look_build(params),
+        }
+    }
+    fn changes(&self, body: Id) -> Vec<Change> {
+        match self {
+            PutsOn::Body(preset) => vec![skills::wear::change(body, &preset.hash)],
+            PutsOn::Look(params) => vec![
+                skills::wear::off(body),
+                skills::wear::look_change(body, params),
+            ],
+        }
+    }
 }
 impl WearRequest {
     fn check(&self, copy: &Replica) -> R<sim::mover::Body> {
@@ -3022,10 +3044,10 @@ impl WearRequest {
         {
             return Err(error("body-change-stale"));
         }
-        let mut old = self.basis.build;
+        let (mut old, build) = (self.basis.build, self.puts_on.build());
         // On the ground the town keeps cut for the class (#5540): a creator's edit waits behind this check, and
         // preparing Eden's whole open ground for it took seconds.
-        let size = self.preset.build.size;
+        let size = build.size;
         let square = |i, j| self.surfaces.open_patch(size, (i, j));
         sim::ground::sizes::change_size_on(
             copy.tree(),
@@ -3034,19 +3056,17 @@ impl WearRequest {
             self.basis.moved.id,
             self.basis.moved.pose.position,
             &mut old,
-            self.preset.build.size,
+            size,
         )?;
-        let surface = self.surfaces.surface(
-            self.preset.build.size,
-            self.basis.moved.pose.frame.node,
-            self.ground,
-        )?;
+        let surface =
+            self.surfaces
+                .surface(size, self.basis.moved.pose.frame.node, self.ground)?;
         let mut moved = surface.place_built(
             self.basis.moved.id,
             self.basis.moved.pose.frame,
             self.basis.moved.pose.position,
             self.basis.moved.pose.orientation,
-            self.preset.build,
+            build,
         )?;
         moved.linear = self.basis.moved.linear;
         Ok(moved)
@@ -7955,9 +7975,9 @@ impl Clock {
     }
 
     /// G2 (0.133, from #3998): a Soul's look put on its default body, one write of [`skills::wear::LOOK`] by the
-    /// body, answered with a receipt after its tick's sync, as a describe is. Refused `look.wears-body` while it wears
-    /// a hash, `look.worn` when it already carries these params, `look.malformed` for anything but one JSON object of
-    /// at most 2 KiB.
+    /// body, answered with a receipt after its tick's sync, as a describe is. Refused `look.worn` when it already carries
+    /// these params, `look.malformed` for anything but one JSON object of at most 2 KiB. One that wears one of the
+    /// world's bodies takes it off in the same write, checked and refused as a wear is ([`Clock::put_on`]; #11615).
     fn look(
         &mut self,
         intent: &Intent,
@@ -7967,6 +7987,12 @@ impl Clock {
     ) {
         let (actor, sequence) = (intent.actor, intent.sequence);
         let value = intent.to_value();
+        if let Ok(params) = skills::wear::look_params(&intent.parameters)
+            && self.wears_body(intent, params)
+        {
+            let look = PutsOn::Look(params.to_vec());
+            return self.put_on(intent, key, (reply, stamps), now, value, Ok(look));
+        }
         let written = (|| {
             let params = skills::wear::look_params(&intent.parameters)?;
             if expired(intent.expiry, now) {
@@ -7976,9 +8002,9 @@ impl Clock {
             let tree = self.replica.tree();
             let node = tree.handle(body).and_then(|h| tree.node(h));
             match skills::wear::look(node.ok_or("intent.no-body")?.fields(), params) {
-                skills::wear::Look::WearsBody => return Err("look.wears-body"),
                 skills::wear::Look::Worn => return Err("look.worn"),
-                skills::wear::Look::Write => {}
+                // (a worn body has gone the way of a wear above)
+                skills::wear::Look::WearsBody | skills::wear::Look::Write => {}
             }
             // The world reads the look's height (#7427): the body's standing reach follows it from this write on.
             let build = skills::wear::look_build(params);
@@ -8032,6 +8058,15 @@ impl Clock {
         self.answered(key, sequence, id, Some(value), &a, (vec![reply], stamps));
     }
 
+    /// Whether the body `intent` is of wears one of the world's bodies, asked of a look with `params`.
+    fn wears_body(&self, intent: &Intent, params: &[u8]) -> bool {
+        let tree = self.replica.tree();
+        let node = (self.body_of(intent).ok()).and_then(|b| tree.node(tree.handle(b)?));
+        node.is_some_and(|n| {
+            skills::wear::look(n.fields(), params) == skills::wear::Look::WearsBody
+        })
+    }
+
     /// B15's existing hash-only record, checked off-clock and committed without mutating refused actors.
     fn wear(
         &mut self,
@@ -8054,7 +8089,21 @@ impl Clock {
             logged.parameters.remove(&1);
         }
         let value = logged.to_value();
-        let prepared = preset.and_then(|preset| {
+        self.put_on(intent, key, (reply, stamps), now, value, preset.map(PutsOn::Body));
+    }
+
+    /// A body changes into what it `puts_on`: checked off the clock, committed by [`Clock::wears`].
+    fn put_on(
+        &mut self,
+        intent: &Intent,
+        key: Vec<u8>,
+        (reply, stamps): (Reply, Stamps),
+        now: Micros,
+        value: Value,
+        puts_on: Result<PutsOn, &'static str>,
+    ) {
+        let (actor, sequence) = (intent.actor, intent.sequence);
+        let prepared = puts_on.and_then(|puts_on| {
             if expired(intent.expiry, now) {
                 return Err("intent.expired");
             }
@@ -8068,7 +8117,7 @@ impl Clock {
                 return Err("body-change-stale");
             }
             b.town
-                .surfaces_for(preset.build.size)
+                .surfaces_for(puts_on.build().size)
                 .ok_or("body-class-unprepared")?;
             let id = Id::new(self.lineage, self.next_intent).ok_or("intent.ids-exhausted")?;
             Ok(WearRequest {
@@ -8079,7 +8128,7 @@ impl Clock {
                 surfaces: b.town.basis(),
                 basis,
                 record,
-                preset,
+                puts_on,
             })
         });
         let request = match prepared {
@@ -8171,15 +8220,14 @@ impl Clock {
                         actor,
                         request.basis.moved.id,
                     ),
-                    body: Body::Changes(vec![ChangeRec {
-                        change: skills::wear::change(request.basis.moved.id, &request.preset.hash),
-                        rest: Rest::new(),
-                    }]),
+                    body: Body::Changes(recs_of(
+                        request.puts_on.changes(request.basis.moved.id),
+                    )),
                     events: None,
                     rest: Rest::new(),
                 };
                 let live = &mut self.replica;
-                bodies.commit_wear(&request.basis, request.preset.build, moved, || {
+                bodies.commit_wear(&request.basis, request.puts_on.build(), moved, || {
                     sim::commit::write(live, &[effect])
                 })
             });
@@ -8647,7 +8695,7 @@ impl Clock {
                         let look = n.fields().get(&skills::wear::LOOK);
                         let from_births =
                             births.is_some_and(|b| look == Some(&Value::Bytes(b.clone())));
-                        n.fields().contains_key(&skills::wear::BODY)
+                        skills::wear::worn(n.fields()).is_some()
                             || look == intent.parameters.get(&1)
                             || (look.is_some() && !from_births)
                     });

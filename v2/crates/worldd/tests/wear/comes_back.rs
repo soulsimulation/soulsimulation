@@ -159,11 +159,7 @@ fn it_comes_back_in_its_body_and_the_recorded_join_births_the_same_one() {
     let (run, mut a, _) = folder.start("back-body-2", catalogue(), sent);
     a.act(JOIN, Some("Ada")).unwrap();
     assert_eq!(wears(&run, ada()), (bytes(&hash(LARGE)), None));
-    // Born at that body's size: another wear is judged against it, and a look is refused as to any worn body.
-    assert_eq!(
-        a.act(LOOK_VERB, Some(DRESSED)),
-        Err("look.wears-body".to_owned())
-    );
+    // Born at that body's size: another wear is judged against it.
     a.act(VERB, Some("tiny-sprite")).unwrap();
     // The recorded join alone, in a world that remembers nothing, births the same body.
     let join = recorded(&run, JOIN).pop().unwrap();
@@ -180,6 +176,24 @@ fn it_comes_back_in_its_body_and_the_recorded_join_births_the_same_one() {
     );
     assert_eq!(wears(&fresh, ada()), (bytes(&hash(LARGE)), None));
     fresh.stop();
+}
+
+/// #11615: a look put on over one of the world's bodies is what the Soul comes back in, not the body it took off.
+#[test]
+fn it_comes_back_in_the_look_that_took_its_body_off() {
+    let folder = Folder::new();
+    let (run, mut a, _) = folder.start("back-over", catalogue(), 0);
+    a.act(JOIN, Some("Ada")).unwrap();
+    a.act(VERB, Some("big-floater")).unwrap();
+    a.act(LOOK_VERB, Some(DRESSED)).unwrap();
+    assert_eq!(wears(&run, ada()), (bytes(b""), bytes(DRESSED.as_bytes())));
+    a.act(LEAVE, None).unwrap();
+    let sent = a.2;
+    run.stop();
+    let (run, mut a, _) = folder.start("back-over-2", catalogue(), sent);
+    a.act(JOIN, Some("Ada")).unwrap();
+    assert_eq!(wears(&run, ada()), (None, bytes(DRESSED.as_bytes())));
+    run.stop();
 }
 
 /// The words of a join's receipt that says it is not what the Soul left in ([`worldd::worn::GONE`]).

@@ -561,7 +561,7 @@ impl Run {
 }
 
 /// #7427: a look written on the default body admits its height as the body's build at once: a wear after it is judged
-/// against the 1.50 m body the record now names (stale otherwise). A body wearing a hash is refused a look.
+/// against the 1.50 m body the record now names (stale otherwise). On a body wearing a hash the look takes it off (#11615).
 #[test]
 fn a_looks_height_is_the_bodys_build_from_its_write() {
     let (run, mut a, mut b) = serve("look-live");
@@ -573,13 +573,58 @@ fn a_looks_height_is_the_bodys_build_from_its_write() {
         Ok(1)
     );
     assert_eq!(
-        b.act(skills::wear::LOOK_VERB, Some(look)),
-        Err("look.wears-body".to_owned()),
-        "a body wearing a hash keeps its preset"
+        b.act(skills::wear::LOOK_VERB, Some(look)).map(|e| e.len()),
+        Ok(1),
+        "the preset comes off as the look goes on"
     );
+    assert_eq!(run.worn(bo()), Some(Value::Bytes(Vec::new())));
     assert_eq!(a.act(VERB, Some("tiny-sprite")).map(|e| e.len()), Ok(1));
     assert_eq!(run.worn(ada()), Some(Value::Bytes(hash(SMALL).to_vec())));
     run.stop();
+}
+
+/// #11615: one of the world's bodies, a look, another body, a look again: each is written, and the live body's build is the
+/// one its record names each time (a wear or a look after it is judged against that build, and refused as stale when they
+/// differ), also in the world started again. The same look over a worn body is no `look.worn`.
+#[test]
+fn a_look_takes_a_worn_body_off_and_another_goes_on_after_it() {
+    let (run, mut a, _) = serve("look-over-body");
+    assert_eq!(a.act("life:join", Some("Ada")).map(|e| e.len()), Ok(1));
+    let look = r#"{"hair":"bob","height":1.5}"#;
+    let fields = |run: &Run| {
+        let r = run.replayed();
+        let t = r.tree();
+        let body = t.handle(body_of(&r, ada()).unwrap()).unwrap();
+        t.node(body).unwrap().fields().clone()
+    };
+    for preset in ["tiny-sprite", "tall-walker", "tiny-sprite"] {
+        assert_eq!(a.act(VERB, Some(preset)).map(|e| e.len()), Ok(1), "{preset}");
+        assert!(skills::wear::worn(&fields(&run)).is_some());
+        let put_on = a.act(skills::wear::LOOK_VERB, Some(look));
+        assert_eq!(put_on.map(|e| e.len()), Ok(1), "a look over {preset}");
+        let now = fields(&run);
+        assert_eq!(skills::wear::worn(&now), None);
+        assert_eq!(
+            now.get(&skills::wear::LOOK),
+            Some(&Value::Bytes(look.as_bytes().to_vec()))
+        );
+        assert_eq!(
+            a.act(skills::wear::LOOK_VERB, Some(look)),
+            Err("look.worn".to_owned())
+        );
+    }
+    let body = body_of(&run.replayed(), ada()).unwrap();
+    let store = run.store.clone();
+    run.stop();
+    let wearing = Wearing {
+        catalogue: catalogue(),
+        born: BTreeMap::new(),
+        looks: BTreeMap::new(),
+    };
+    let again = serve_selected("look-over-body-2", wearing, ada(), entry(), store);
+    let short = skills::wear::look_build(look.as_bytes());
+    assert_eq!(again.0.started().get(&body), Some(&short));
+    again.0.stop();
 }
 
 /// #7427 review: a world whose bodies are not class-aware starts again after a look's new height: never refused

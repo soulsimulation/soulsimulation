@@ -115,7 +115,7 @@ pub fn built(
     catalogue: Option<&Catalogue>,
     fields: &BTreeMap<u64, Value>,
 ) -> Result<Build, &'static str> {
-    match (fields.get(&BODY), fields.get(&LOOK), catalogue) {
+    match (worn(fields), fields.get(&LOOK), catalogue) {
         (Some(worn), _, Some(c)) => c.build_of(Some(worn)),
         (Some(_), _, None) => Err("body-unknown"),
         (None, Some(Value::Bytes(look)), _) => Ok(look_build(look)),
@@ -249,10 +249,27 @@ pub fn change(body: Id, hash: &[u8; 32]) -> Change {
     }
 }
 
+/// The other write: `body` wears none of the world's bodies any more (#11615). A change sets a field and never takes one
+/// away, so [`BODY`] holds no bytes then, which reads as no field at all ([`worn`]).
+pub fn off(body: Id) -> Change {
+    Change::Set {
+        node: body,
+        field: BODY,
+        to: Value::Bytes(Vec::new()),
+        by: None,
+    }
+}
+
+/// What a body whose node holds `fields` wears by [`BODY`]: nothing where the field is absent or holds no bytes ([`off`]).
+pub fn worn(fields: &BTreeMap<u64, Value>) -> Option<&Value> {
+    let nothing = |v: &&Value| !matches!(v, Value::Bytes(b) if b.is_empty());
+    fields.get(&BODY).filter(nothing)
+}
+
 /// Where a body stands for a look, from its node's fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
-    /// It wears a body by hash: a look is not put on it.
+    /// It wears a body by hash: that comes off as the look goes on, checked as a wear is ([`off`]).
     WearsBody,
     /// It already carries these very params.
     Worn,
@@ -281,7 +298,7 @@ pub fn look_params(parameters: &BTreeMap<u64, Value>) -> Result<&[u8], &'static 
 
 /// What a look `params` does to a body whose node holds `fields`.
 pub fn look(fields: &BTreeMap<u64, Value>, params: &[u8]) -> Look {
-    match (fields.get(&BODY), fields.get(&LOOK)) {
+    match (worn(fields), fields.get(&LOOK)) {
         (Some(_), _) => Look::WearsBody,
         (None, Some(Value::Bytes(b))) if b == params => Look::Worn,
         _ => Look::Write,
@@ -383,6 +400,12 @@ mod tests {
         assert_eq!(look(&fields, params), Look::Worn);
         fields.insert(BODY, Value::Bytes(vec![1; 32]));
         assert_eq!(look(&fields, params), Look::WearsBody);
+        // Taken off (#11615): it stands in its look again, and may carry another.
+        fields.insert(BODY, Value::Bytes(Vec::new()));
+        assert_eq!(worn(&fields), None);
+        assert_eq!(look(&fields, params), Look::Worn);
+        assert_eq!(look(&fields, b"{}"), Look::Write);
+        assert_eq!(built(None, &fields), Ok(look_build(params)));
         let body = Id::new(Scope([1; 16]), 7).unwrap();
         assert!(matches!(
             look_change(body, params),

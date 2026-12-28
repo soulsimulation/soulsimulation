@@ -1694,8 +1694,8 @@ fn r21_joined_principal_private_turn_uses_body_and_rejects_nonmember() {
 
 /// G2 (0.133, from #3998): a Soul's own `life:look` puts a humanoid look (its params, one JSON object of at most 2 KiB)
 /// on its default body: one write of field 33 by the body, answered with a receipt. The same look again is refused
-/// `look.worn`; anything but one JSON object, or one over 2 KiB, `look.malformed`; nothing more is written. (A body
-/// that wears a preset by hash is refused `look.wears-body`: `skills::wear`'s own test.)
+/// `look.worn`; anything but one JSON object, or one over 2 KiB, `look.malformed`; nothing more is written. (On a body
+/// that wears a preset by hash the look takes it off: `tests/wear.rs`.)
 #[test]
 fn g2_a_souls_own_look_writes_field_33_once_and_is_refused_by_name_otherwise() {
     let (run, mut a, _) = serve("g2look");
