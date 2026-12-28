@@ -2531,6 +2531,15 @@ fn says(frame: &[u8], reason: &str) -> bool {
     frame.windows(reason.len()).any(|w| w == reason.as_bytes())
 }
 
+/// What an answer says, without how long the world took over it (its measures, O4: each answer has its own).
+fn unmeasured(frame: &[u8]) -> Value {
+    let Value::Map(mut m) = decode(frame).unwrap().value else {
+        panic!("an answer")
+    };
+    m.remove(&3);
+    Value::Map(m)
+}
+
 /// The bodies of `soul` in the world `log` leaves.
 fn bodies_of(log: &[u8], soul: Id) -> Vec<Id> {
     let r = replayed(log);
@@ -2552,7 +2561,8 @@ fn i11637_asking_after_a_join_that_never_came_births_nobody() {
     ];
     let (log, told) = lockstep_run(None, None, script);
     assert!(says(&told[0], "order-not-open"));
-    assert_eq!(told[1], told[0], "the number is closed");
+    let [first, late] = [&told[0], &told[1]].map(|f| unmeasured(f));
+    assert_eq!(late, first, "the number is closed");
     assert!(bodies_of(&log, ada()).is_empty());
 }
 
@@ -2565,7 +2575,8 @@ fn i11637_a_join_waiting_for_its_birth_is_born_once_and_told_so() {
         (2, asks_after(1, ada())),
     ];
     let (log, told) = lockstep_run(None, None, script);
-    assert_eq!(told[1], told[0], "the join's own answer");
+    let [join, asked] = [&told[0], &told[1]].map(|f| unmeasured(f));
+    assert_eq!(asked, join, "the join's own answer");
     assert!(!says(&told[0], "order-not-open"));
     assert_eq!(bodies_of(&log, ada()).len(), 1);
 }
