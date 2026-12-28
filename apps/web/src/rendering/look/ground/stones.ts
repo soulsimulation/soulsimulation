@@ -79,13 +79,13 @@ const shared = { uStoneSun: { value: new THREE.Vector4(1, 0, 1, 1) }, uStoneDust
 /** From where a stone shrinks and where it is gone, metres: a value, so that all classes share one program. */
 const reachOf = (reach: number) => ({ value: new THREE.Vector2(+(reach * 0.72).toFixed(2), +reach.toFixed(2)) });
 
-/** Noise, and how it rises along x, y and z, for a skin. */
-export const STONE_NOISE = /* glsl */`float stoneHash( vec3 p ) { p = fract( p * 0.1031 ); p += dot( p, p.zyx + 31.32 ); return fract( ( p.x + p.y ) * p.z ); }
-/** Noise, and how it rises along x, y and z. Differences between neighbouring points of the screen come in blocks of 2 by 2, which show as squares. */
-vec4 stoneNoise( vec3 p ) { vec3 i = floor( p ), t = p - i, d = 6.0 * t * ( 1.0 - t ); t = t * t * ( 3.0 - 2.0 * t ); vec2 e = vec2( 0.0, 1.0 );
-  float a = stoneHash( i ), b = stoneHash( i + e.yxx ), c = stoneHash( i + e.xyx ), f = stoneHash( i + e.yyx ), g = stoneHash( i + e.xxy ), h = stoneHash( i + e.yxy ), k = stoneHash( i + e.xyy ), l = stoneHash( i + e.yyy );
-  float x0 = mix( a, b, t.x ), x1 = mix( c, f, t.x ), x2 = mix( g, h, t.x ), x3 = mix( k, l, t.x ), y0 = mix( x0, x1, t.y ), y1 = mix( x2, x3, t.y );
-  return vec4( mix( y0, y1, t.z ), d * vec3( mix( mix( b - a, f - c, t.y ), mix( h - g, l - k, t.y ), t.z ), mix( x1 - x0, x3 - x2, t.z ), y1 - y0 ) ); }
+/** Noise, and how it rises along x, y and z, for a skin. Differences between neighbouring points of the screen would come in blocks of 2 by 2,
+ *  which show as squares. Of the eight corners of a cell four are worked out at a time, and what they share only once. */
+export const STONE_NOISE = /* glsl */`vec4 stoneNoise( vec3 p ) { vec3 i = floor( p ), t = p - i, d = 6.0 * t * ( 1.0 - t ); t = t * t * ( 3.0 - 2.0 * t ); vec3 u = fract( i * 0.1031 ), w = fract( ( i + 1.0 ) * 0.1031 );
+  vec4 x = vec4( u.x, w.x, u.x, w.x ), y = vec4( u.y, u.y, w.y, w.y ), own = 31.32 * ( x + y ) + y * y, m = own + u.z * ( 31.32 + 2.0 * x ), q = own + w.z * ( 31.32 + 2.0 * x );
+  m = fract( ( x + y + 2.0 * m ) * ( u.z + m ) ); q = fract( ( x + y + 2.0 * q ) * ( w.z + q ) );
+  vec4 r = mix( m, q, t.z ), g = q - m; vec2 s = mix( r.xz, r.yw, t.x ), h = mix( g.xz, g.yw, t.x );
+  return vec4( mix( s.x, s.y, t.y ), d * vec3( mix( r.y - r.x, r.w - r.z, t.y ), s.y - s.x, mix( h.x, h.y, t.y ) ) ); }
 `;
 /** Rock: a skin, dust on what faces up. `reach`: gone at this many metres; 0: a shape that brings its own `stoneOwn` and `stoneKind`.
  *  `near`: copies within `eye.w` metres of `eye` are drawn by the finer of two such materials, the others by the coarser. */

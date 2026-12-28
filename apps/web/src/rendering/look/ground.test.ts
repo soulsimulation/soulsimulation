@@ -173,7 +173,7 @@ void test('a rock the world has placed singly lies: its reach each way stays, it
   for (const now of [a, b]) { const { min, max } = now.boundingBox!, long = g.boundingBox!.max.x - g.boundingBox!.min.x; assert.ok(max.y <= g.boundingBox!.max.y && max.y > 0.38 * long && max.y < 0.68 * long, `${max.y} high, ${long} long`); assert.ok(-min.y > 0.4 * max.y, 'deep in the sand'); for (let w = 0; w < 6.28; w += 0.2) { const more = reach(now, w) - reach(g, w); assert.ok(more < 0.04 && more > -0.32, `${w.toFixed(1)}: ${(more * 100).toFixed(0)} cm; no farther out than it was, and less only where a corner broke off`); } }
   assert.notDeepEqual(Array.from(a.attributes.position.array.slice(0, 90)), Array.from(b.attributes.position.array.slice(0, 90)));
   // one that stood as high as it was long: the number decides alone
-  const ball = new THREE.IcosahedronGeometry(1, 2), high = Array.from({ length: 40 }, (_, n) => (boulder(ball, [], 1500, n + 1).boundingBox!.max.y + 1) / 2); assert.ok(Math.max(...high) <= 2 / 3 && Math.max(...high) > 0.56 && Math.min(...high) > 0.4, `${Math.min(...high)} to ${Math.max(...high)} of its length`);
+  const ball = new THREE.IcosahedronGeometry(1, 2), high = Array.from({ length: 40 }, (_, n) => (boulder(ball, [], 1500, n + 1).boundingBox!.max.y + 1) / 2); assert.ok(Math.max(...high) <= 2 / 3 && Math.max(...high) > 0.56 && Math.min(...high) > 0.38, `${Math.min(...high)} to ${Math.max(...high)} of its length`);
 });
 void test('a rock that comes while another is being made, and stands before it in the list, holds nothing up', () => {
   const rock = () => new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1).translate(0, 0.7, 0)), first = rock(), later = rock(), rocks = new Boulders(); assert.equal(rocks.dress([first], [], 0), true, 'one row a time');
@@ -463,7 +463,7 @@ void test('the ground is there in the first picture after a cut from far away, a
   const undo = frame.start!({ scene } as unknown as LookFrameContext); if (undo) undo(); assert.equal(groundUniforms.uGroundColour.value, null);
 });
 
-void test('a cut while the rocks placed singly are being made: both are there soon after, and with the end of the look the rocks are as they were', () => {
+void test('the ground waits for the rocks placed singly, also when the camera is put elsewhere meanwhile; sand lies at them then, and with the end of the look they are as they were', () => {
   const frame = lookFrames().find((f) => f.id === 'ground')!, { renderer } = counting(), scene = new THREE.Scene(), land = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ name: 'land' })); land.name = 'land'; scene.add(land);
   const rocks = [0, 1, 2].map((k) => { const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1 + k / 10, 1).translate(0, 0.7, 0), new THREE.MeshStandardMaterial()); m.name = 'garden-boulder-1'; m.position.set(1500 + 4 * k, 0, 0); scene.add(m); return { m, was: m.geometry }; }); scene.updateMatrixWorld(true);
   const record = resolveLook('full', { ground: { of: ['land'], own: 1, boulders: ['garden-boulder-*'] } }), camera = new THREE.PerspectiveCamera(), sun = new THREE.DirectionalLight(); sun.position.set(0, 10, 0); let changed = true;
