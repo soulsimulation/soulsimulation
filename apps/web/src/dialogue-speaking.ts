@@ -77,7 +77,7 @@ const seen=new Map<string,{at:number;eligible:boolean}>();
 /** soulId → the key of its last line that was shown as a pop-up: that line leaves no dot after the pop-up closes. */
 const popped=new Map<string,string>();
 let pass={at:-Infinity,chosen:new Set<string>()};
-const phone=()=>{try{return matchMedia('(max-width: 700px)').matches;}catch{return false;}};
+const phone=()=>{try{return matchMedia('(max-width: 700px),(max-height: 500px)').matches;}catch{return false;}};
 /** The pop-ups allowed this pass: newest live lines whose speakers were near and drawn on the previous pass. */
 function chosen(now:number){
  if(now-pass.at<120)return pass.chosen;
