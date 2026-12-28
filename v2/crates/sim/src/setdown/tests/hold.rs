@@ -195,7 +195,7 @@ fn where_only_the_way_it_is_held_fits_it_is_put_down_so() {
 #[test]
 fn beside_a_thing_on_a_narrow_top_it_stays_on_that_top() {
     let mut e = holding(true);
-    let (body, shelf) = tiered(&mut e, spot(), &[[0, 0, 400, 100, 0, 0, 760]], 760);
+    let (body, shelf) = tiered(&mut e, spot(), &[[0, 0, 400, 120, 0, 0, 760]], 760);
     let mug = standing_on(&mut e, "mug", shelf, Vec3::new(0, 760_000, 0));
     let by = (Word::NextTo, Some(mug), Facing::AsItWas);
     let pan = put(&mut e, body, ("pan", false), by).unwrap();
