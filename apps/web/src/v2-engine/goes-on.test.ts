@@ -167,6 +167,15 @@ test('#9792 a walker whose parts only come late is where the world has her in ev
   }
 });
 
+test('#11507 with parts two or three seconds late nobody steps back, on a page opened for a recording too', () => {
+  for (const recorded of [true, false]) for (const by of [2000, 3000]) for (const wakes of [11.95, 14.1]) {
+    const r = page({ stops: 7.9, wakes, seconds: 20, late: () => by, ...(recorded ? { back: false } : {}) }), F = r.frames.filter((f) => f.now > 5000);
+    const what = `${recorded ? 'recorded' : 'watched'}, ${by} ms late, awake at ${wakes} s`;
+    assert.equal(back(F), 0, `${what}: the picture's time never goes back`);
+    for (const [i, f] of F.entries()) if (i) assert.ok(f.x! > F[i - 1]!.x! - 1e-3, `${what}: the walker is ${(F[i - 1]!.x! - f.x!).toFixed(2)} m back at ${r.sec(f).toFixed(1)} s`);
+  }
+});
+
 test('#9657 the world read anew while it stands is drawn at once: the chunks drawn ahead are made again from it', () => {
   // at each tenth of the half second a chunk is; the new state has her elsewhere, and she leaves where she stood
   for (let k = 0; k < 5; k++) {
