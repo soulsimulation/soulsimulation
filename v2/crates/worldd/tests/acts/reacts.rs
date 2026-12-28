@@ -143,7 +143,7 @@ fn i11548_a_fountain_wakes_as_somebody_comes_near_and_sleeps_after_the_last_has_
     walks(&mut w, w2(), 902, 5, spot(400_000, 3_600_000));
     assert_eq!(has(&w), (1, 1), "awake again");
     let woke = written(&w, pegs(), runs).into_iter().filter(|v| *v == 1);
-    assert_eq!(woke.count(), 2, "once for each time");
+    assert_eq!(woke.count(), 3, "once for each time somebody came to it alone");
     w.run.stop();
     let w = served(&made, &store, &kinds);
     ran_to(&w, 1_200);

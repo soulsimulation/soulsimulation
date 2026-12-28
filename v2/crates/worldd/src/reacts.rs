@@ -148,6 +148,14 @@ impl Known {
         mm.max().map(|mm| mm * 1_000)
     }
 
+    /// Whether `on` looks at what is tied to its thing by a link of the type `ty`.
+    fn ties(&self, on: &On, ty: &str) -> bool {
+        let On::Linked(link) = on else {
+            return false;
+        };
+        replica::audience::link_type(text(&self.entry, "kind").unwrap_or(""), link) == ty
+    }
+
     fn at_hours(&self) -> impl Iterator<Item = &Rule> {
         (self.rules.iter())
             .filter(|r| r.of.on == On::World && r.of.field.as_deref() == Some("hour"))
@@ -502,13 +510,7 @@ impl Reacts {
         }
         for tie in ties {
             let ty = w.tree.ty(tie).as_str();
-            rules(tie.other, &|t, on| match on {
-                On::Linked(link) => {
-                    let kind = text(&t.known.entry, "kind").unwrap_or("");
-                    replica::audience::link_type(kind, link) == ty
-                }
-                _ => false,
-            });
+            rules(tie.other, &|t, on| t.known.ties(on, ty));
         }
         if found.is_empty() {
             return out;
@@ -613,9 +615,16 @@ impl Reacts {
                         }));
                     }
                 }
-                Change::Link { ends, .. } if !self.tied.is_empty() => {
-                    for id in ends {
-                        self.remember(w, *id);
+                // (a tie that nothing looks through, as an act's hold of what it is done to, is none here)
+                Change::Link { ty, ends, .. } if !self.tied.is_empty() => {
+                    for (id, by) in [(ends[0], ends[1]), (ends[1], ends[0])] {
+                        let looks = |t: &Thing| {
+                            let mut rules = t.known.rules.iter();
+                            rules.any(|r| t.known.ties(&r.of.on, ty.as_str()))
+                        };
+                        if self.things.get(&by).is_some_and(looks) {
+                            self.remember(w, id);
+                        }
                     }
                 }
                 Change::Reparent { node, .. } => self.moved(w, *node, hours),
