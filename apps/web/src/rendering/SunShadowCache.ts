@@ -35,7 +35,7 @@ export function lightAxes([dx, dy, dz]: readonly [number, number, number]): [num
 }
 
 /** Why the cached map must be drawn again for the sun's box now, or null when the cache still covers it. */
-export function bakeReason(last: BakeState | null, now: BakeKey, at: number): 'first' | 'box' | 'sun' | 'step' | 'statics' | null {
+export function bakeReason(last: BakeState | null, now: BakeKey, at: number): 'first' | 'box' | 'town' | 'sun' | 'step' | 'statics' | null {
   if (!last) return 'first';
   if (last.half !== now.half || last.mapSize !== now.mapSize) return 'box';
   const [ax, ay, az] = last.dir, [bx, by, bz] = now.dir;
