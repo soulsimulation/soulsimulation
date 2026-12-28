@@ -1,0 +1,39 @@
+# Trial, never merged.
+name: trial l22 meant6
+on: { push: { branches: [trial/l22-meant6] } }
+permissions: { contents: read }
+concurrency: { group: trial-l22-meant6, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  lints:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+      - run: cd v2; cargo fmt --all -- --check
+      - run: cd v2; cargo clippy -p replica -p sim -p worldd --all-targets --locked -- -D warnings
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; bad=0
+          t() { n=$1; shift; c=0; cargo test --locked "$@" > $n.log 2>&1 || c=$?; echo "== $n rc=$c"; grep -aE '^error|^test .*FAILED|^test result|panicked at' -A9 $n.log | cut -c1-600 | head -150 || true; return $c; }
+          t rows -p sim --lib -- edit:: || bad=1
+          t shuts -p worldd --lib -- shuts || bad=1
+          t served -p worldd --test edit_served -- shuts_off || bad=1
+          # One rule off: the named row must fail, by itself and not by a build that breaks.
+          red() { n=$1; f=$2; e=$3; row=$4; shift 4; cp crates/$f /tmp/l22.keep; perl -0pi -e "$e" crates/$f
+            if cmp -s crates/$f /tmp/l22.keep; then echo "== $n CHANGED NOTHING"; bad=1; return; fi
+            t red-$n "$@" && { echo "== $n STAYED GREEN"; bad=1; }
+            grep -aqE "^test .*$row.* FAILED" red-$n.log || { echo "== $n: $row did not fail"; bad=1; }
+            cp /tmp/l22.keep crates/$f; }
+          red cover sim/src/ground/scene.rs 's/!matches!\(cover_of\(tree, \*\*c, frame, land\.as_ref\(\)\), Ok\(Some\(_\)\)\)/{ let _ = \&land; true }/' i11654_a_terrace -p sim --lib i11654
+          red flight worldd/src/shuts.rs 's/\(-long \/ 2, l\.width \/ 2\)/(0, l.width \/ 2)/' i11654_the_way_of_a_stair -p worldd --lib i11654
+          exit $bad
