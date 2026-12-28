@@ -30,6 +30,8 @@ const JUDGED = 1, WORSE = 3, LENS = [30, 62] as const;
 const TURNS = .4, SPRING = 3, LEAD = 1 / 3, ROOM = .7;
 /** A search for a place takes so long of one picture at most (ms, and the step it is at): the picture on screen stands meanwhile. */
 const PER_PICTURE = 6;
+/** Several who stand or sit together under the open sky: a place as in a room, without walls. */
+const OPEN = -1;
 /** What a back is worth (a face 2, a cheek 1.3) in a search begun because the picture shows nothing but backs: one face, the rest hidden, is better. */
 const BACK = .3;
 /** While a place shows only some of them, a better one is looked for so often (s), if none of them walks. */
@@ -92,7 +94,7 @@ export class SceneStay {
   get wanted(): boolean { return channels.wanted; }
   get turned(): boolean { return channels.wanted && channels.on !== (this.staying?.id.slice(6) ?? null); }
   /** Broadcast begins anew. (Whether the line is shown now or not: in Follow it is not, and what was stayed on is over all the same.) */
-  reset(): void { this.staying = null; this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.sight = this.path = null; this.book.clear(); this.scenesAt = -Infinity; if (channels.wanted) channels.automatic(); }
+  reset(): void { this.staying = this.group = null; this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.sight = this.path = null; this.book.clear(); this.scenesAt = -Infinity; if (channels.wanted) channels.automatic(); }
   /** Nobody is there. */
   nobody(now: number): void { if (!channels.wanted) return; channels.hear(this.book.on(now).length ? this.rows(now) : [], null); this.staying = null; }
   /** Whether the plain view is due a try before the planner's; whether the planner is asked for another framing of the same
@@ -277,17 +279,23 @@ export class SceneStay {
   /** The places for these people in their room: the indoor camera's (camera/interior.ts: it knows the walls and the things in it),
    *  those round them, and at last the ones that show the room. */
   private *places(room: number, ids: readonly string[], aspect: number): Generator<undefined, CameraPose[]> {
-    const plans = this.rooms!, plan = plans.of(room)!, f = this.frame, me = f[ids[0]], heads = ids.map(id => headOf(f[id])), p = (id: string) => f[id].p as [number, number, number];
-    const mid = [0, 1, 2].map(i => heads.reduce((a, h) => a + h[i], 0) / heads.length), aim: [number, number, number] = [mid[0], mid[1] - .2, mid[2]], middle: [number, number, number] = [plan.cx, plan.y0, plan.cz];
+    const plans = this.rooms!, f = this.frame, me = f[ids[0]], heads = ids.map(id => headOf(f[id])), p = (id: string) => f[id].p as [number, number, number];
+    const mid = [0, 1, 2].map(i => heads.reduce((a, h) => a + h[i], 0) / heads.length), aim: [number, number, number] = [mid[0], mid[1] - .2, mid[2]];
+    const ring = (y: number, far: readonly number[], n = 12) => far.flatMap(r => Array.from({ length: n }, (_, i): V3 => [aim[0] + Math.cos(me.yaw + i * 2 * Math.PI / n) * r, y, aim[2] + Math.sin(me.yaw + i * 2 * Math.PI / n) * r])).filter(q => plans.map.roomAt(q[0], q[1], q[2]) === Math.max(0, room));
+    const lens = (at: readonly V3[], to = aim) => at.map(q => ({ position: [...q], target: to, fov: Math.min(LENS[1], Math.max(LENS[0], holds(q, to, heads, aspect) + 6, 360 / Math.PI * Math.atan(ROOM / off(q, to) / aspect))) }) as unknown as CameraPose);
+    if (room === OPEN) {
+      const wide = Math.max(...heads.map(h => Math.hypot(h[0] - aim[0], h[2] - aim[2]))); // (aimed at their middle, so that they are seen from head to foot: there is room, and the names stand by the feet; twice as many places as in a room: of four in a square every twelfth of the way round hides one)
+      return lens(ring(Math.min(...ids.map(id => f[id].p[1])) + 1.6, [2.6, 3.6, 5].map(r => r + wide), 24), [mid[0], mid[1] - .75, mid[2]]); }
+    const plan = plans.of(room)!, middle: [number, number, number] = [plan.cx, plan.y0, plan.cz];
     const out: { best: Vantage | null } = { best: null }, found: (Vantage | null)[] = [], one = ids[0];
     for (const _ of plans.bodyView(room, ids.map(p), null, me.yaw, [], this.b.people.filter(x => f[x] && !ids.includes(x)).flatMap(x => [...f[x].p]), out, null, null, aspect)) yield; found.push(out.best);
     for (const ask of [() => plans.corner(room, p(one), null, me.yaw), () => plans.insideView(room, p(one), null, me.yaw), ...ids.slice(0, 2).map(id => () => plans.nearView(room, p(id), f[id].yaw, f[id].activity === 'sit')), () => plans.corner(room, middle, null, null), () => plans.insideView(room, middle, null, null, true)]) { yield; found.push(ask()); }
-    const y = Math.min(plan.y0 + 1.6, plan.y1 - .25), round = [3.4, 2.4, 1.7].flatMap(r => Array.from({ length: 12 }, (_, i): V3 => [aim[0] + Math.cos(me.yaw + i * Math.PI / 6) * r, y, aim[2] + Math.sin(me.yaw + i * Math.PI / 6) * r])).filter(q => plans.map.roomAt(q[0], q[1], q[2]) === room);
-    return [...found.flatMap(v => v ? [v.shot.anchor as V3] : []), ...round].map(q => ({ position: [...q], target: aim, fov: Math.min(LENS[1], Math.max(LENS[0], holds(q, aim, heads, aspect) + 6, 360 / Math.PI * Math.atan(ROOM / off(q, aim) / aspect))) }) as unknown as CameraPose);
+    return lens([...found.flatMap(v => v ? [v.shot.anchor as V3] : []), ...ring(Math.min(plan.y0 + 1.6, plan.y1 - .25), [3.4, 2.4, 1.7])]);
   }
-  /** The best place for these people: the likeliest first, and one from which a body takes little of the picture's height (`SMALL`) only where it shows clearly more; once none can be better than the best, nothing more is asked. */
+  /** The best place for these people: the likeliest first, and one from which a body takes little of the picture's height (`SMALL`) only where it shows clearly more; of two as good the one that shows the face of who speaks; once none can be better than the best, nothing more is asked. */
   private *find(room: number, of: string[], aspect: number, back = 1): Generator<undefined, Found> {
-    const small = (v: CameraPose) => 1.75 / (2 * off(v.position as V3, v.target as V3) * Math.tan(v.fov * Math.PI / 360)) < SMALL ? .25 : 0;
+    const speaker = this.speaker(of), told = (v: CameraPose) => speaker && turned(this.frame[speaker], v.position as V3) > .2 ? .1 : 0;
+    const small = (v: CameraPose) => 1.75 / (2 * off(v.position as V3, v.target as V3) * Math.tan(v.fov * Math.PI / 360)) < SMALL ? .25 - told(v) : -told(v);
     const all = (yield* this.places(room, of, aspect)).map(pose => ({ pose, most: this.judge(pose, of, aspect, false, back).worth - small(pose) })).sort((a, b) => b.most - a.most);
     let top: Found = null, rank = 0;
     for (const { pose, most } of all) {
@@ -320,14 +328,16 @@ export class SceneStay {
   roomShot(choice: SubjectChoice, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[], aspect: number, dt: number): { pose: CameraPose; shot: string; planned?: undefined; round?: undefined; held?: true } | null {
     const on = this.staying, plans = this.rooms, r = this.b.rendered, here = choice.members.filter(id => frame[id]);
     if (!on || !plans || !here.length || now < on.roomless) return null;
-    const roomOf = (id: string) => plans.map.roomAt(frame[id].p[0], frame[id].p[1] + 1, frame[id].p[2]), was = on.room, wait = now - this.slowPage < 1 ? SLOW : JUDGED, within = (room: number) => here.filter(id => roomOf(id) === room);
+    const roomOf = (id: string) => plans.map.roomAt(frame[id].p[0], frame[id].p[1] + 1, frame[id].p[2]), was = on.room, wait = now - this.slowPage < 1 ? SLOW : JUDGED, still = here.filter(id => !roomOf(id) && !/^(walk|jog|run)/.test(frame[id].activity ?? ''));
+    const within = (room: number) => room === OPEN ? still.length > 1 ? still : [] : here.filter(id => roomOf(id) === room), first = () => roomOf(here[0]) || (still.length > 1 ? OPEN : 0);
     const from = performance.now(), who = (of: readonly string[]) => [...of].sort().join(); let cut = false, listed = false;
-    if (on.search && (on.search.room !== (was && within(was.room).length ? was.room : roomOf(here[0])) || on.search.ids.some(id => !frame[id]))) on.search = null;
+    if (on.search && (on.search.room !== (was && within(was.room).length ? was.room : first()) || on.search.ids.some(id => !frame[id]))) on.search = null;
     if (!on.search && (!was || now - was.judged >= wait)) {
-      let room = was?.room ?? roomOf(here[0]), ids = within(room);
+      let room = was?.room ?? first(), ids = within(room);
       let is: Judged = { seen: 0, worth: 0 }, search = !was, back = 1, partly = false;
       if (was) {
-        if (now - was.listed >= 5) { r.prepare(roots); was.listed = now; } was.judged = now; is = r.drawn(() => this.judge(was.pose, was.of.filter(id => ids.includes(id)), aspect));
+        if (now - was.listed >= 5) { r.prepare(roots); was.listed = now; } was.judged = now; is = r.drawn(() => this.judge(was.pose, ids, aspect));
+        // (who has come since is judged with them: shown already, they are no reason for another place)
         // (nor do all of them turn their backs to it: seen side on at first, that is worth hardly less)
         const backs = ids.length > 0 && ids.every(id => turned(frame[id], was.pose.position as V3) < -.35);
         if (backs) { back = BACK; is = { ...is, worth: is.worth - (1 - BACK) * is.seen }; }
@@ -335,11 +345,11 @@ export class SceneStay {
         // (while as many are seen as before, somebody who turns about say, a shot has its time)
         search = was.badAt !== null && now - was.badAt >= WORSE && (is.seen < was.seen || now - was.since >= HOLD.turns);
         // (a place shows only some of them, the best there was then: one worth clearly more is taken once there is one, more people alone are no reason)
-        if (!search && was.badAt === null && is.seen < ids.length && now - was.all >= PARTLY && !ids.some(id => /^(walk|jog|run)/.test(frame[id].activity ?? ''))) { search = partly = true; was.all = now; back = BACK; is = r.drawn(() => this.judge(was.pose, was.of.filter(id => ids.includes(id)), aspect, true, BACK)); }
-        if (search && !ids.length) { room = roomOf(here[0]); ids = within(room); }
+        if (!search && was.badAt === null && is.seen < ids.length && now - was.all >= PARTLY && !ids.some(id => /^(walk|jog|run)/.test(frame[id].activity ?? ''))) { search = partly = true; was.all = now; back = BACK; is = r.drawn(() => this.judge(was.pose, ids, aspect, true, BACK)); }
+        if (search && !ids.length) { room = first(); ids = within(room); }
       }
       if (search) {
-        if (!room || !plans.of(room)) { on.room = null; return null; }
+        if (!room || room !== OPEN && !plans.of(room)) { on.room = null; return null; }
         if (!was) { r.prepare(roots); listed = true; }
         on.search = { room, ids, is, partly, steps: this.find(room, ids, aspect, back) };
       }
@@ -349,17 +359,58 @@ export class SceneStay {
       // (not at its end, or the scene was listed on this picture: what is on screen stands; the first place in a room is waited for on the picture before)
       if (best?.done) {
         on.search = null;
-        const top = best.value; if (!top) { on.room = null; on.roomless = now + 5; return null; }
-        const better = !was || room !== was.room || top.worth > is.worth * 1.3 || !partly && top.seen > is.seen;
+        const top = best.value; if (!top && !partly) { on.room = null; on.roomless = now + 5; return null; }
+        const better = !!top && (!was || room !== was.room || top.worth > is.worth * 1.3 || !partly && top.seen > is.seen);
         if (better) { on.room = { room, pose: top.pose, turn: { look: top.pose.target as V3, middle: this.middle(top.of), v: null, was: this.middle(top.of), goes: [0, 0, 0] }, since: now, who: who(ids), of: top.of, seen: top.seen, worth: top.worth, judged: now, listed: was?.listed ?? now, badAt: null, all: now }; cut = true; this.b.stage?.leave(); }
         // (nothing better: it stands; while it is worth less than it was, that is asked again when its time is up)
-        else if (!partly) Object.assign(was!, { since: now, who: who(ids), seen: is.seen, badAt: null });
+        else if (!partly) {
+          if (ids.some(id => !was!.of.includes(id))) { const middle = this.middle(ids); was!.of = ids; was!.worth = is.worth; was!.turn = { look: was!.pose.target as V3, middle, v: null, was: middle, goes: [0, 0, 0] }; }
+          Object.assign(was!, { since: now, who: who(ids), seen: is.seen, badAt: null });
+        }
       } else if (!was) { this.b.framing = this.b.rundownHeld(); return { pose: this.b.onScreen!, shot: `${choice.label}:hold`, held: true }; }
     }
     const at = on.room!; if (!cut) this.turnAfter(at, at.of.filter(id => within(at.room).includes(id)), dt); this.b.opening = null; this.b.blank = null; this.b.staged = choice.focus;
     this.b.framing = { path: 'view', id: `${choice.key}|room|${at.pose.position.map(x => x.toFixed(1))}`, cut, key: choice.key, why: 'stay', tier: 1, souls: here, move: 'still' };
     return { pose: at.pose, shot: `${choice.label}:room` };
   }
+  /** #11109: automatic, the planner cuts to several who stand or sit together outdoors: the place the search finds for them, if it
+   *  shows more of them than the planner's own, for as long as that framing lasts; the picture before stands while it is looked
+   *  for. Null: the planner's, as it is. */
+  groupShot<T extends { pose: CameraPose; shot: string; planned?: { cut: boolean } }>(made: T, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[], aspect: number, dt: number): T | { pose: CameraPose; shot: string; planned?: undefined; held: true } {
+    const f = this.b.framing!, r = this.b.rendered, plans = this.rooms;
+    // (another kind of shot came between: that one's place is over)
+    if (this.group && now - this.group.asked > .5) this.group = null;
+    const was = this.group; if (was) was.asked = now;
+    const still = (id: string) => !!frame[id] && !/^(walk|jog|run)/.test(frame[id].activity ?? '') && !plans!.map.roomAt(frame[id].p[0], frame[id].p[1] + 1, frame[id].p[2]);
+    const as = (pose: CameraPose, cut: boolean) => { this.b.framing = { ...f, cut }; return { ...made, pose, planned: { ...made.planned!, cut } }; };
+    // (another framing of the same people: the place stands)
+    if (was?.at && this.b.lastBeat?.kind === 'scene' && f.souls.length === was.ids.length && f.souls.every(id => was.ids.includes(id))) was.id = f.id;
+    if (was?.id !== f.id) {
+      // (from its place to the planner's next picture is a cut, however near)
+      this.group = null; const cut = f.cut || !!was?.at;
+      if (!cut || !plans || !this.outdoors || this.b.lastBeat?.kind !== 'scene' || f.souls.length < 2 || !f.souls.every(still)) return was?.at ? as(made.pose, true) : made;
+      this.frame = frame; r.prepare(roots); this.group = { id: f.id, ids: [...f.souls], steps: this.find(OPEN, [...f.souls], aspect), at: null, asked: now };
+      if (this.b.onScreen) { this.b.framing = this.b.rundownHeld(); return { pose: this.b.onScreen, shot: `${made.shot}:hold`, held: true }; }
+    }
+    const g = this.group; if (!g) return made;
+    this.frame = frame;
+    if (g.steps) {
+      const best = this.goOn(g.steps, performance.now(), !this.b.onScreen);
+      if (!best.done) { this.b.framing = this.b.rundownHeld(); return { pose: this.b.onScreen!, shot: `${made.shot}:hold`, held: true }; }
+      const top = best.value, own = r.drawn(() => this.judge(made.pose, g.ids, aspect)); g.steps = null;
+      if (top && top.worth > own.worth) { const middle = this.middle(g.ids); g.at = { room: OPEN, pose: top.pose, turn: { look: top.pose.target as V3, middle, v: null, was: middle, goes: [0, 0, 0] }, since: now, who: '', of: g.ids, seen: top.seen, worth: top.worth, judged: now, listed: now, badAt: null, all: now }; }
+      return as(g.at?.pose ?? made.pose, true);
+    }
+    const at = g.at; if (!at) return made;
+    if (now - at.judged >= JUDGED) {
+      if (now - at.listed >= 5) { r.prepare(roots); at.listed = now; } at.judged = now;
+      if (!g.ids.every(still) || r.drawn(() => this.judge(at.pose, g.ids, aspect)).worth < at.worth * .6) at.badAt ??= now; else at.badAt = null;
+      if (at.badAt !== null && now - at.badAt >= WORSE) { g.at = null; return as(made.pose, true); }
+    }
+    this.turnAfter(at, g.ids.filter(id => frame[id]), dt); return as(at.pose, false);
+  }
+  /** Whether automatic does so (not yet: it is measured by itself first); the framing it is for, the search, the place. */
+  outdoors = false; private group: { id: string; ids: string[]; steps: Search['steps'] | null; at: Place | null; /** When the planner's picture last came by. */ asked: number } | null = null;
   /** #10946: a scene shown plainly: from where most of its people are seen, their faces first and the speaker's most of all;
    *  never through anything. */
   plainShot(choice: SubjectChoice, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[], aspect = 16 / 9, dt = 0): { pose: CameraPose; shot: string; planned?: undefined; round?: undefined; held?: undefined } | null {

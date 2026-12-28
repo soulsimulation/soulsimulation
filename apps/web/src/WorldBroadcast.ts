@@ -137,7 +137,7 @@ const STAGE_RETRY_MS = 5000;
 /** The planner's part (camera/broadcast-page.ts, its own lazy chunk); a test hands its own. */
 export type StageLoader = { views?: () => Promise<ViewsModule>; first?: () => Promise<{ Opener: new () => Opener }>; load?: () => Promise<{ BroadcastStage: new (seed: number, sequences?: Sequences) => BroadcastStage;
   /** #6509: the sequences only (not `?shots=timetable`). */
-  sequences?: (seed: number) => Promise<Sequences> }>; retryMs?: number;
+  sequences?: (seed: number) => Promise<Sequences> }>; /** #10945. */ director?: () => Promise<Pick<typeof import('./camera/directors/newsroom.ts'), 'Newsroom'>>; retryMs?: number;
   /** #10665: ms a frame may look for the found views (Infinity: they are found in the frame that asks). */
   lookMs?: number };
 
@@ -287,7 +287,8 @@ export class WorldBroadcast {
     this.firstModule = loader.first ?? (() => import('./camera/first-move.ts'));
     const load = loader.load ?? (() => import('./camera/broadcast-page.ts'));
     void retryImport('Broadcast camera', () => load().then(async m => new m.BroadcastStage(seed, sequencesOn() && m.sequences ? await m.sequences(seed) : undefined)), loader.retryMs ?? STAGE_RETRY_MS)
-      .then(async s => { if (staysDirector()) this.picker = new (await import('./camera/directors/newsroom.ts')).Newsroom(seed, () => s.follow.world, this.picker); this.stage = s; })
+      .then(async s => { const m = staysDirector() && await retryImport('Broadcast director', loader.director ?? (() => import('./camera/directors/newsroom.ts')), loader.retryMs ?? STAGE_RETRY_MS).catch(() => broadcastLog('director-failed', '')); // (then the one from before goes on)
+        if (m) this.picker = new m.Newsroom(seed, () => s.follow.world, this.picker); this.stage = s; })
       .catch((e: unknown) => { broadcastLog('stage-failed', errorText(e)); console.warn(`Broadcast: the camera planner did not load (${errorText(e)}); showing views and rides only`); });
     // #6511: the found views (areas where Souls are, the world itself) are their own chunk; until it loads, the named views
     void (loader.views ?? (() => import('./camera/broadcast-views.ts')))().then(m => { this.viewsModule = m; }).catch((e: unknown) => broadcastLog('views-failed', errorText(e)));
@@ -591,7 +592,7 @@ export class WorldBroadcast {
     this.settled(); this.seen = null; this.stays = -Infinity; this.asked = this.chosen = this.stirs = this.unseen = this.broke = false; this.went.clear(); this.behind = null; this.over = null;
     this.rendered.reset();
     this.lastTick = this.soulsAt = -Infinity; this.souls = null; this.listed.clear();
-    this.first = this.cutFrom = null; this.shownFirst = '';
+    this.first = this.cutFrom = this.stood = null; this.shownFirst = ''; this.holdPrepared = -Infinity;
     this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.steady = null; this.looks = [];
     this.stage?.leave(); this.staged = null;
     this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.foundTour?.reset(); this.viewTours.clear(); this.viewOn = null; this.found = null; this.search = null; this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null; this.refused = null;
@@ -610,7 +611,7 @@ export class WorldBroadcast {
     // (`direct` sets the framing; read it back through its declared type, not the null it was cleared to above)
     const framing = this.framing as Framing | null;
     if (framing && this.mine.size && this.choice?.kind === 'subjects' && this.choice.members.some(id => this.mine.has(id))) this.framing = { ...framing, mine: true };
-    const held = !!shot && 'held' in shot;
+    const held = !!shot && 'held' in shot; if (!held) this.stood = null;
     // (#6577: a move round a story is the stage's beat, filmed by the tracker)
     if (!shot || !('planned' in shot) && !held && !('round' in shot)) this.stage?.leave();
     // (#10945: a director that stays, and the stage under it, reckon with the cuts on screen, not with those the hold keeps from it;
@@ -878,7 +879,9 @@ export class WorldBroadcast {
         this.framing = { path: 'planner', id: `${choice.key}|${b.kind}|${b.lead}|${b.wide}${out.scale ? '|' + out.scale : ''}`, cut: !!q.cut, key: choice.key, why: choice.why ?? b.why, tier: choice.tier ?? null, ask: out.scale, ...(out.wide ? { scale: 'W' as const } : {}), beat: b.why,
           souls: out.souls.length ? out.souls : [out.lead],
           move: out.move ?? (q.shot === 'track' || q.shot === 'lead' || q.shot === 'trail' ? q.shot : 'still') };
-        return { pose: { position: [q.eye[0], q.eye[1], q.eye[2]], target: [q.look[0], q.look[1], q.look[2]], fov: q.fov } as CameraPose, shot: `${choice.label}:${b.kind}:${q.shot}${out.move ? '+' + out.move : ''}`, planned: { shot: q.shot, reason: q.reason, high: q.high, cut: q.cut } as PlannedMark };
+        const made = { pose: { position: [q.eye[0], q.eye[1], q.eye[2]], target: [q.look[0], q.look[1], q.look[2]], fov: q.fov } as CameraPose, shot: `${choice.label}:${b.kind}:${q.shot}${out.move ? '+' + out.move : ''}`, planned: { shot: q.shot, reason: q.reason, high: q.high, cut: q.cut } as PlannedMark };
+        // (#11109: several together outdoors: from the place that shows them best)
+        return scenes && !on() ? scenes.groupShot(made, frame, wallSeconds, renderRoots, aspect, dt) : made;
       }
     }
     const plain = plainly(); if (plain) return plain;
@@ -898,14 +901,14 @@ export class WorldBroadcast {
    *  made, and how many of its Souls are seen in it. `shownFirst`: the last scene whose first picture has been on screen. `cutFrom`: the stage
    *  reckons a cut from when its picture was made, not from when it came on screen. */
   private first: { key: string; since: number; at: number; tries: number; out: StageShot['pose'] | null; n: number } | null = null;
-  private shownFirst = ''; private cutFrom: { cut: number; at: number } | null = null;
+  private shownFirst = ''; /** Since when the picture on screen has stood for such looks, whichever scenes they were at. */ private stood: number | null = null; private cutFrom: { cut: number; at: number } | null = null;
   /** #10945: the first picture of a scene its director stays with, before it is cut to: where something hides one of its Souls they are filmed from
    *  elsewhere; from nowhere free, and nothing going on there: 'reject'. A little of this in each picture (`BEFORE`), mostly all of it in the first; where
    *  it takes more, the picture on screen stands: 'look'. true: it is cut to now; false: there was nothing to look at (`begins`: the stage did not film the picture before). */
   private beforeCut(choice: DirectorChoice & { kind: 'subjects' }, out: StageShot, begins: boolean, frame: Record<string, SampledEntity>, aspect: number, now: number, roots: readonly THREE.Object3D[]): 'look' | 'reject' | boolean {
     if (this.shownFirst === choice.key) return false;
     const show = (cut: boolean) => { this.first = null; this.shownFirst = choice.key; return cut; };
-    if (!this.first) { if (!out.pose.cut && !begins) return show(false); this.first = { key: choice.key, since: now, at: now, tries: 0, out: null, n: 0 }; }
+    if (!this.first) { if (!out.pose.cut && !begins) return show(false); this.first = { key: choice.key, since: this.stood ??= now, at: now, tries: 0, out: null, n: 0 }; }
     const f = this.first; if (!f.out || out.pose.cut) { f.at = now; f.n = 0; } f.out = out.pose;
     const cut = () => { this.cutFrom = { cut: now, at: f.at }; return show(true); };
     if (now - f.since >= BEFORE.wait) return cut();

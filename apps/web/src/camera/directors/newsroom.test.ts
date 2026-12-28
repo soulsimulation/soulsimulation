@@ -373,6 +373,10 @@ test('a page opened in the middle of a drive: the two in the car are one scene, 
   for (let seed = 1; seed <= 10; seed++) { const on = watch(town, seed, 200); assert.equal(on[0].who, 'ann+bob'); assert.ok(on[1].at >= 46 && on[1].at <= 61, `seed ${seed}: ${list(on)}`); assert.equal(on[2].who, 'ann+bob'); }
 });
 
+test('nor does the list of what was left grow in a quiet world, where nobody does anything for hours', () => {
+  let n = 0; watch({ souls: { ann: [0, 0], cid: [60, 0], dee: [120, 0] }, facts: [], views: 3 }, 1, 6 * 3600, { fps: 2, each: (_t, _c, d) => { n = Math.max(n, (d as unknown as { left: unknown[] }).left.length); } });
+  assert.ok(n > 5 && n < 250, `${n}`);
+});
 test('a page that stays open for a day keeps nothing of Souls who have long gone', () => {
   let bodies: { id: string; p: number[]; activity: string }[] = [], now: Happening[] = [];
   const facts = { version: 1, of: () => ({ soul: 'some', ride: { id: 'boat', moving: true } }), at: () => null, happenings: { to: 0, now: () => now, over: () => [] } } as unknown as WorldFacts, nodeOf = new Map<string, string>();
