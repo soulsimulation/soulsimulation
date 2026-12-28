@@ -131,6 +131,7 @@ pub(crate) use headroom::Headroom;
 pub mod open;
 pub mod scene;
 pub mod sizes;
+pub mod stands;
 
 #[cfg(test)]
 mod resting_parts;
