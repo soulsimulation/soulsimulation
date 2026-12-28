@@ -24,7 +24,7 @@ import { setWeatherRule } from './weather-rule.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; origin?: string; sky?: Record<number, unknown>; fields?: Record<number, unknown>;
-  tint?: [string, number][]; slot?: number | null; pos?: [number, number, number]; rot?: [number, number, number, number]; soul?: string | null; slots?: number[][];
+  tint?: [string, number][]; weathered?: number[]; slot?: number | null; pos?: [number, number, number]; rot?: [number, number, number, number]; soul?: string | null; slots?: number[][];
   texts?: Record<number, string | null>; groundPalette?: string; tiles?: unknown; far?: unknown; gone?: true;
   def?: string; defines?: string; entry?: Uint8Array; params?: unknown; outline?: unknown; line?: unknown; lineWidth?: unknown; ownColours?: unknown };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
@@ -78,13 +78,20 @@ export function tintState(rows: [string, number][] | undefined): string | undefi
   return [...whole, ...parts].join(' ');
 }
 
-/** A thing's kind state by its entry's names (`{lit: false}`), from its v2 fields, and a creator's tint on any thing;
+/** What a creator painted on a thing of any kind: its tint, and how worn and overgrown it is (#11553), in per cent, as
+ *  `state.weathered`, `60 20`; '' for either once undone; null for a thing with neither, so its state is left as the layer has it. */
+export function paintState(n: { tint?: [string, number][]; weathered?: number[] }): Record<string, string> | null {
+  const tint = tintState(n.tint), weathered = n.weathered?.join(' ');
+  return tint === undefined && weathered === undefined ? null : { ...(tint !== undefined ? { tint } : {}), ...(weathered !== undefined ? { weathered } : {}) };
+}
+
+/** A thing's kind state by its entry's names (`{lit: false}`), from its v2 fields, and a creator's paint on any thing;
  *  null for a thing with neither, or one that holds none of its fields yet (it is drawn as the layer has it). `kinds`:
  *  the content kinds' state fields by full kind name (default the build's, `setKindFields`; else a fallback for doors,
  *  lamps and fires). */
 export function thingState(n: NodeLike, kinds?: Record<string, KindFields>): Record<string, boolean | number | string> | null {
-  const tint = tintState(n.tint), out = kindFields(n, kinds);
-  return tint === undefined ? out : { ...out, tint };
+  const paint = paintState(n), out = kindFields(n, kinds);
+  return paint ? { ...out, ...paint } : out;
 }
 
 /** #10926: the number of the place a kind's thing goes along its line from while somebody sits there; null for a kind that has none.
@@ -128,11 +135,12 @@ export type OldDef = { state?: Record<string, { type: string; values?: readonly 
 const POWER = ['on', 'lit', 'playing', 'running'];
 /** A thing's kind state (its entry's names) as its old def draws it: a key the def has, as the def's type; a burning or
  *  running bool by the def's own name for it; a lamp's brightness `level` as its `on`. A key the def does not draw is
- *  left out (no redraw for it); with no def known, the state is kept as it is. A creator's tint is always kept. */
+ *  left out (no redraw for it); with no def known, the state is kept as it is. A creator's paint is always kept. */
+const PAINT = ['tint', 'weathered'];
 export function drawnState(v2: Record<string, boolean | number | string>, def: OldDef | null | undefined): Record<string, boolean | number | string> {
   if (!def) return v2;
   const has = def.state ?? {}, out: Record<string, boolean | number | string> = {};
-  if (v2.tint !== undefined) out.tint = v2.tint;
+  for (const k of PAINT) if (v2[k] !== undefined) out[k] = v2[k];
   const put = (k: string, v: boolean | number | string) => {
     const t = has[k]?.type;
     if (t === 'bool') out[k] = typeof v === 'string' ? v !== '' : typeof v === 'number' ? v !== 0 : v;
@@ -140,7 +148,7 @@ export function drawnState(v2: Record<string, boolean | number | string>, def: O
     else if (t === 'enum' && typeof v === 'string') { const s = has[k].values?.find((x) => x === v || x === v.replace(/_/g, ' ')); if (s !== undefined) out[k] = s; }
     else if (t === 'string' && typeof v === 'string') out[k] = v;
   };
-  for (const [k, v] of Object.entries(v2)) if (k !== 'tint' && has[k]) put(k, v);
+  for (const [k, v] of Object.entries(v2)) if (!PAINT.includes(k) && has[k]) put(k, v);
   const power = POWER.find((k) => typeof v2[k] === 'boolean'), drawnBy = POWER.find((k) => has[k]?.type === 'bool');
   if (drawnBy && !(drawnBy in out)) {
     if (power) put(drawnBy, v2[power]);
@@ -483,10 +491,10 @@ export class WorldState {
   private readonly drivers = new Map<string, string>();
 
   /** A thing's state as its fields have it (`thingState`), and whether somebody drives it, for one that is driven. Of one drawn by
-   *  the world's own definition of its kind, its tint alone: its fields are read by that definition (creator-kinds.ts `look`), never
+   *  the world's own definition of its kind, its paint alone: its fields are read by that definition (creator-kinds.ts `look`), never
    *  by the library's kind of the same short name: the two would set each other right without end. */
   private stateOf(n: NodeLike): Record<string, boolean | number | string> | null {
-    const tint = tintState(n.tint), s = n.def || !this.own.has(n.kind) ? thingState(n) : tint === undefined ? null : { tint };
+    const s = n.def || !this.own.has(n.kind) ? thingState(n) : paintState(n);
     return wheelOf(n.kind) === null ? s : { ...s, driven: [...this.drivers.values()].includes(n.id) };
   }
   /** Body `id` sits where `thing` is driven from, or no longer in any such place: the things that changes are drawn so from `tick`. */

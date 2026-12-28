@@ -22,6 +22,8 @@ use sim::routes::shut::Shut;
 use sim::slots::PlaceAt;
 use sim::walk::town::{Town, View};
 
+use crate::edit_places::{Decks, places_of};
+
 /// How far from a point ground may lie that says whether a body stands near it, µm: the reach a walk to it may end within,
 /// and a body's width.
 const ABOUT: i64 = skills::form_runner::REACH + 1_000_000;
@@ -201,6 +203,7 @@ pub fn of(
     {
         let view = after.view();
         let mut frames = Frames::new(&tree, ground);
+        let decks = Decks::of(&now, Some(ground));
         let everything = guard.stands().map(|(_, stood)| stood.iter());
         let touched = guard.touched();
         for (&thing, &(on, origin)) in everything.into_iter().flatten() {
@@ -225,8 +228,7 @@ pub fn of(
                     walks.push((thing, p.clone(), why));
                 }
             }
-            for (place, reach) in crate::edit_places::places_of(&now, Some(ground), thing, entries)
-            {
+            for (place, reach) in places_of(&decks, thing, entries) {
                 // That nobody boards a boat the edit itself moved is said where it is put down
                 // ([`crate::edit_places::nobody_boards`]).
                 if moved && reach > 0 {
@@ -258,8 +260,9 @@ pub fn of(
     }
     out.forms.sort();
     let mut filed = Filed::default();
+    let decks = Decks::of(&tree, Some(ground));
     for (thing, slot) in places {
-        let was = crate::edit_places::places_of(&tree, Some(ground), thing, entries);
+        let was = places_of(&decks, thing, entries);
         let was = was.into_iter().find(|(p, _)| p.place.slot == slot);
         if was.is_some_and(|(p, reach)| filed.reached(before, p, reach)) {
             out.places.insert((thing, slot));

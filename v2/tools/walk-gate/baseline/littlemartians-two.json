@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "littlemartians-two",
-  "totals": {"things": 173, "roots": 173, "seats": 0, "unreachable": 13, "oneWay": 0, "noRoom": 0, "goalless": 22, "float": 1, "unusable": 0},
+  "totals": {"things": 173, "roots": 173, "seats": 0, "unreachable": 13, "oneWay": 0, "noRoom": 0, "goalless": 22, "float": 1, "unusable": 0, "farDown": 0},
   "places": {
     "auxiliary-temple": {"goalless": 1},
     "auxiliary-tower": {"goalless": 1},
@@ -84,5 +84,6 @@
   "float": [
     ["grotto-approach e_9b3f65b5", "0.4", "grotto-approach"]
   ],
-  "unusable": []
+  "unusable": [],
+  "farDown": []
 }
