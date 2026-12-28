@@ -550,6 +550,8 @@ can touch; each may step at most the move's reach to its place, so a pair farthe
 before anyone moves. A walk to a place ends within 5 cm of it, so a kind's places sit at least 10 cm inside its moves'
 reach.
 A role's move whose last phase holds (`hold_hand`, 0.134 T2) lasts until a member leaves or walks; then both are let go.
+So is a touch of two (a handshake, a hug; not a wave, which only aims) that one of them leaves or walks away from while its
+moves run.
 In place of `move`, a role may name `moves`, 2 to 8 in order ([#10932](https://github.com/soulsimulation/soulsimulation/issues/10932)): `"moves": ["wave", "clap", "bow"]`, common ones and the
 kind's own. All members make their first at one moment, and each next one when the one before has ended for all; whoever
 has a shorter list waits, and one refused a movement (its hands are full) goes on with the next. After the last the
