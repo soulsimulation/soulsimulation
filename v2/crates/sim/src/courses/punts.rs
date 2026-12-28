@@ -929,7 +929,8 @@ pub fn left_at(course: &Course, now: Micros) -> Course {
 }
 
 /// `s` as it is at `now` on `course`, its wake only what it has come through: a steer keeps in it every point of its way
-/// round what lay there (#11552), those it has not come to yet as well. On its way home, only what still lies before it.
+/// round what lay there (#11552), those it has not come to yet as well. On its way home, only what still lies before it; at
+/// home again there is none, and nothing left to do of the round it left.
 pub fn come(s: &Steer, course: &Course, now: Micros, hold: Micros) -> Steer {
     let mut s = s.clone();
     let Some((table, phase)) = (course.load().ok())
@@ -939,6 +940,12 @@ pub fn come(s: &Steer, course: &Course, now: Micros, hold: Micros) -> Steer {
         return s;
     };
     let last = table.legs.len().saturating_sub(1);
+    let over = table.legs.last().is_some_and(|l| l.start <= phase);
+    if over && course.stations.last().is_some_and(|p| p.at == s.home()) {
+        s.wake.clear();
+        (s.own.t0, s.left) = (now, now);
+        return s;
+    }
     let mut stands = table.legs[..last].iter().filter(|l| l.stop.is_some());
     let out = stands.find(|l| l.dur >= hold).map(|l| l.start);
     let end = out.filter(|start| *start > phase);
@@ -1381,9 +1388,14 @@ mod tests {
             (155, vec![home, a, b]),
             (165, vec![home, a]),
             (175, vec![home]),
+            (185, vec![]),
         ] {
             assert_eq!(come(&steer, &course, now * s, hold).wake, wake, "{now} s");
         }
+        // Steered again from home it comes back there, and goes no other way first.
+        let mut again = come(&steer, &course, 185 * s, hold);
+        again.wake.extend([home, a]);
+        assert_eq!(back(&again), [a, home]);
         // On a course of its own nothing is taken from it.
         let lap = Course {
             shape: Shape::Loop,

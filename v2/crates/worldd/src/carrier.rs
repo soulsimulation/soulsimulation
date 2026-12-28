@@ -318,7 +318,7 @@ pub fn act(
         && let Ok(waters) = punts::waters_of(live, ground)
         && crate::hulls::gives_way::floats(&waters, &next, home)
     {
-        let to = next.load()?.pose(crate::hulls::gives_way::BRAKES).0;
+        let to = next.load()?.pose(crate::hulls::gives_way::NEEDS).0;
         let to = (here, [to.x, to.z]);
         if crate::hulls::across(live, about, (punt, ground), to, now).is_some() {
             next.going.clock = Some(Clock {
