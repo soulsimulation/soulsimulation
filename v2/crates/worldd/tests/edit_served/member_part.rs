@@ -572,7 +572,7 @@ pub(crate) fn restart_on_time(w: &Seeded, tick: i64) -> Served {
 }
 
 /// [`restart_on_time`] with more of its environment set.
-pub(super) fn restart_on_time_as(w: &Seeded, tick: i64, envs: &[(&str, &str)]) -> Served {
+pub(crate) fn restart_on_time_as(w: &Seeded, tick: i64, envs: &[(&str, &str)]) -> Served {
     let step = w.dir.with_file_name("clock-step");
     let real = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -677,6 +677,7 @@ fn sheet_down_clear(w: &Seeded, stock: Id) {
 
 #[test]
 fn a_seated_beam_blocks_the_rear_sheet_worker() {
+    by_themselves();
     let (mut y, site, stock, _) = prepare_in(
         "ms-held",
         "s2",
@@ -937,26 +938,32 @@ fn i6499_a_step_back_gives_way_to_an_act_of_its_souls_own() {
 
 /// #9201: a body that is not of the crew stands beside where the crew's walk ends, so that the leader comes no nearer.
 /// The crew says so after 10 s with its sheet held; after 30 s the world sets the sheet down once and passes its place
-/// over until the body named has moved, which nobody makes it do. (That the sheet is seated afterwards is not asserted.)
+/// over until the body named has moved, which nobody makes it do: it is asked to make room and says that it stays, and the
+/// build says that too (#11082). (That the sheet is seated afterwards is not asserted.)
 #[test]
 fn i9201_a_body_by_the_end_of_a_crews_walk_is_named_and_its_place_passed_over() {
     let (mut y, site, stock, _) = prepared("i9201-end", "s1", 4_700, S1_Z, 2, None, false);
     y.walk(&[(2, (2_369, -1_112))], "Soul 3 beside where the walk ends");
     let three = body_of(&y.w, y.w.souls[2]);
     let stood = body_at(&y.w, three);
-    join(&mut y, site, &[0, 1], 2);
+    let build = join(&mut y, site, &[0, 1], 2);
     until(&y.w, || reason(&y.w, "member.crew-held-up").is_some());
     let (_, said) = reason(&y.w, "member.crew-held-up").unwrap();
     assert!(said.contains("has come no nearer for 10 s"), "{said}");
+    let who = replica::world_model::show(three);
+    let asked = format!("{who} was asked to make room");
+    assert!(said.contains(&asked), "{said}");
     assert!(!phase(&y.w, stock, "souls:set-down"), "still held");
+    super::super::member_wait::says_it_stays(&mut y.hands[2], build, "i9201-end");
     until(&y.w, || passed_over(&y.w, "member.crew-held-up").is_some());
     let words = passed_over(&y.w, "member.crew-held-up").unwrap();
-    let who = replica::world_model::show(three);
     assert!(
         words.contains(&format!("is passed over until {who} has moved")),
         "{words}"
     );
     assert!(words.contains("has come no nearer for 30 s"), "{words}");
+    let stays = format!("{who} says that it stays.");
+    assert!(words.contains(&stays), "{words}");
     assert!(phase(&y.w, stock, "souls:set-down"));
     until(&y.w, || where_is(&y.w, stock).0 == Some(y.w.ground));
     assert_eq!(body_at(&y.w, three), stood, "nobody moves it");
@@ -1147,7 +1154,8 @@ fn build_words(y: &Yard) -> Vec<String> {
 
 /// #9242: two hold a frame that cannot go on, for somebody stands in its way, and that would tip if it were put down, for
 /// a stud lies under one end of it. `up` of their ways aside are given up at their first step. Whoever stands in the way
-/// stays until `done`. The yard, the site, the frame, and what the build said meanwhile, in order.
+/// stays until `done`, and says so once it is asked to make room (#11082). The yard, the site, the frame, and what the
+/// build said meanwhile, in order.
 fn held_over_a_stud(
     tag: &str,
     up: &'static str,
@@ -1158,10 +1166,10 @@ fn held_over_a_stud(
     let (mut y, site, stock, _) = prepare_in(tag, "upright_a", from, 3, None, false, layout);
     // The frame lies 3,658 mm along z from its foot, held at both ends, and is carried 3.2 m along x.
     y.walk(
-        &[(2, (-1_600, -1_250)), (3, (-1_600, -5_400))],
+        &[(2, (-1_600, -1_500)), (3, (-1_600, -5_150))],
         "two into the frame's way",
     );
-    join(&mut y, site, &[0, 1], 2);
+    let build = join(&mut y, site, &[0, 1], 2);
     until(&y.w, || reason(&y.w, "member.crew-held-up").is_some());
     let [a, b] = [0, 1].map(|i| body_at(&y.w, body_of(&y.w, y.w.souls[i])));
     let (_, rules) = served_copy(&y.w);
@@ -1184,6 +1192,13 @@ fn held_over_a_stud(
         said = words.len();
         if done(&y, stock, &words) {
             return (y, site, stock, words);
+        }
+        for k in [2, 3] {
+            let who = replica::world_model::show(body_of(&y.w, y.w.souls[k]));
+            let asked = format!("{who} was asked to make room and");
+            if words.last().is_some_and(|w| w.contains(&asked)) {
+                super::super::member_wait::says_it_stays(&mut y.hands[k], build, tag);
+            }
         }
         assert!(
             world_since(&y.w, held) < Duration::from_secs(150),
@@ -1386,6 +1401,7 @@ fn i9242_a_body_where_the_other_carrier_has_to_come_is_named_and_the_sheet_is_no
 /// joist that has come meanwhile. Once the act is over the member is walked off and the sheet is seated.
 #[test]
 fn i8774_a_member_with_an_act_of_its_own_on_the_sheet_does_not_hold_up_the_other_places() {
+    by_themselves();
     let (mut y, site, stock, _) = prepare_in(
         "i8774-busy",
         "s1",
@@ -1619,11 +1635,11 @@ mod closing {
 /// #8305: a yard whose crew of two has laid a frame at its foot, stopped there on the test clock and served again on
 /// the machine's clock, stepped so that the world is `behind` behind it (the test clock's world time is real time from
 /// the epoch, rate one: the machine's clock is set to the last tick's end plus `behind`), with an edit checker that
-/// takes `delay_ms` for a seating's maps (`WORLDD_TEST_SEAT_DELAY_MS`). The yard, its site and the frame, how many
-/// parts the log held at the stop, and the tick it stopped at.
-fn laid_then_restarted(tag: &str, behind: Duration, delay_ms: &str) -> (Yard, Id, Id, usize, i64) {
+/// takes `delay_ms` for a seating's maps (`WORLDD_TEST_SEAT_DELAY_MS`). The yard, its site, the build and the frame, how
+/// many parts the log held at the stop, and the tick it stopped at.
+fn laid_then_restarted(tag: &str, behind: Duration, delay_ms: &str) -> (Yard, [Id; 3], usize, i64) {
     let (mut y, site, stock, _) = prepared(tag, "upright_a", -3_200, -1_508, 2, None, false);
-    join(&mut y, site, &[0, 1], 2);
+    let build = join(&mut y, site, &[0, 1], 2);
     until(&y.w, || {
         phase(&y.w, stock, "souls:set-down") && where_is(&y.w, stock).0 == Some(y.w.ground)
     });
@@ -1649,7 +1665,7 @@ fn laid_then_restarted(tag: &str, behind: Duration, delay_ms: &str) -> (Yard, Id
     ];
     y._s = serve_env(&y.w, &again, None, &env);
     y._s.line("listening ", 120);
-    (y, site, stock, from, tick)
+    (y, [site, build, stock], from, tick)
 }
 
 /// What the world said of `stock`'s track in the log's parts from `from` on (`souls:carry-track`), each word with the
@@ -1721,7 +1737,7 @@ fn stalls(w: &Seeded) -> (i128, i128) {
 /// the clock had got to, which the recorder is told (`Late`), so a replay counts from there too. The stall gauge
 /// stays at none through the slow checker.
 fn raised_once_while_catching_up(tag: &str, behind: Duration) {
-    let (mut y, site, stock, from, tick) = laid_then_restarted(tag, behind, "1000");
+    let (mut y, [site, _, stock], from, tick) = laid_then_restarted(tag, behind, "1000");
     let start = Instant::now();
     while !phase(&y.w, stock, "souls:raised") {
         assert!(start.elapsed() < Duration::from_secs(120), "never raised");
@@ -1749,82 +1765,203 @@ fn raised_once_while_catching_up(tag: &str, behind: Duration) {
     assert_eq!(stalled, (0, 0), "never stalled");
 }
 
-/// #8305: an edit checker that never answers. The world on time gives the stood-up frame's seating up after its wait
-/// (200 ticks), as it always did: the frame is laid down again, said once, and it is: it lies on the ground. Nothing
-/// waits for the checker: another Soul's waves are answered all the while, and the world never stalls. With no
-/// checker nothing is taken up again, so nothing more is said of the frame.
+/// The same Soul's end of the world as `from`, served again at `socket`, on the machine's clock.
+fn hand_again(w: &Seeded, socket: &str, from: &Hand) -> Hand {
+    let mut hand = Hand::new(&w.dir.with_file_name(socket), w, from.soul);
+    hand.sequence = from.sequence;
+    hand.clock = None;
+    hand
+}
+
+/// `hand` asks to leave `build` while its crew's part is with the checker: it is told that this waits, and the world
+/// keeps it.
+fn asks_to_leave(w: &Seeded, hand: &mut Hand, build: Id) {
+    let leave = "activity:leave";
+    hand.send_for(leave, Some(build), BTreeMap::new(), 600_000_000);
+    let told = socket_answer(&mut hand.s);
+    assert_eq!(told.kind, 3, "it waits: {told:?}");
+    assert_eq!(leaves_kept(w), 1);
+}
+
+/// How many leaves the world keeps until their crew's part is down or in its place.
+fn leaves_kept(w: &Seeded) -> usize {
+    let copy = served_copy(w).0;
+    worldd::engine::steps::pending_member_leave_answers(copy.tree()).len()
+}
+
+/// `hand`, out of its crew, walks clear of the yard.
+fn walks_away(y: &Yard, hand: &mut Hand) {
+    let away = v3(y.x * 1000 - 3_200_000, 0, y.z * 1000 - 4_000_000);
+    hand.walk_to(y.w.ground, away);
+    let got = socket_end(&mut hand.s);
+    assert_eq!(got.kind, 1, "free to walk: {got:?}");
+    let at = body_at(&y.w, body_of(&y.w, hand.soul));
+    assert!(
+        super::super::member_unloaded::flat(at, away) < M,
+        "where it asked to go: {at:?}"
+    );
+}
+
+/// #9242: an edit checker that never answers. The stood-up frame's seating is not given up: past the world's own minute
+/// for a build that stands still, the frame is the one its crew holds, raised once and said nothing more of, neither
+/// seated nor laid down, lost nor doubled. The world goes on for others: another Soul's waves are answered all the
+/// while, and the world never stalls. One of the crew asks to leave: it is told that this waits, and stays in the crew
+/// for as long as the checker is silent (a known limit). Its leave is not lost: once the world has started again with a
+/// checker that answers, it is out of the crew and walks away.
 #[test]
 #[cfg_attr(
     not(debug_assertions),
     ignore = "the clock step and the seat delay are a debug build's only"
 )]
-fn a_raise_whose_checker_never_answers_is_laid_down_once_and_the_world_goes_on() {
-    let (mut y, _, stock, from, _) = laid_then_restarted("ms-dead", Duration::ZERO, "3600000");
+fn a_raise_whose_checker_never_answers_stays_held_and_a_leave_waits_for_a_restart() {
+    let (mut y, [site, build, stock], from, _) =
+        laid_then_restarted("ms-dead", Duration::ZERO, "3600000");
     // The Soul that proposed the build is no member of its crew.
-    let mut other = Hand::new(&y.w.dir.with_file_name("r"), &y.w, y.hands[2].soul);
-    other.sequence = y.hands[2].sequence;
-    other.clock = None;
+    let mut other = hand_again(&y.w, "r", &y.hands[2]);
     let body = body_of(&y.w, other.soul);
-    let start = Instant::now();
     let mut waves = 0;
-    let mut lowered = None;
-    // Until the frame lies again, and 15 s more: a second wait's length and half again.
-    while lowered.is_none_or(|at: Instant| at.elapsed() < Duration::from_secs(15)) {
-        assert!(start.elapsed() < Duration::from_secs(180), "never lowered");
-        let got = other.act("eden:wave", body, BTreeMap::new());
-        assert_eq!(got.kind, 1, "a wave beside a dead checker: {got:?}");
-        waves += 1;
-        if lowered.is_none() && phase(&y.w, stock, "souls:lowered") {
-            lowered = Some(Instant::now());
+    let mut waves_on = |long: Duration| {
+        let start = Instant::now();
+        while start.elapsed() < long {
+            let got = other.act("eden:wave", body, BTreeMap::new());
+            assert_eq!(got.kind, 1, "a wave beside a dead checker: {got:?}");
+            waves += 1;
+            std::thread::sleep(Duration::from_millis(200));
         }
+    };
+    let start = Instant::now();
+    while !phase(&y.w, stock, "souls:raise") {
+        assert!(start.elapsed() < Duration::from_secs(60), "never raised");
+        waves_on(Duration::from_millis(1));
+    }
+    let held_once = || {
+        let words = track_words(&y.w, from, stock);
+        let said: Vec<&str> = words.iter().map(|w| w.0.as_str()).collect();
+        assert_eq!(said, ["souls:raise"], "raised once, and not given up");
+        let by = where_is(&y.w, stock).0;
+        assert!(
+            by.is_some_and(|by| by != y.w.ground && by != site),
+            "its crew's still: {by:?}"
+        );
+        assert_eq!(tree_members(&y.w, build), Some(2));
+        by
+    };
+    waves_on(Duration::from_secs(90));
+    let by = held_once();
+    let mut goes = hand_again(&y.w, "r", &y.hands[1]);
+    asks_to_leave(&y.w, &mut goes, build);
+    waves_on(Duration::from_secs(30));
+    assert_eq!(leaves_kept(&y.w), 1, "its leave is kept");
+    assert_eq!(held_once(), by, "in the same hands");
+    let stalled = stalls(&y.w);
+    println!("#9242 {waves} waves answered; stalled {stalled:?}");
+    assert_eq!(stalled, (0, 0), "never stalled");
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    // The world's time is the machine's with the same step: it goes on from now.
+    let step = y.w.dir.with_file_name("clock-step");
+    let env = [("WORLDD_TEST_CLOCK_STEP", step.to_str().unwrap())];
+    y._s = serve_env(&y.w, &y.w.dir.with_file_name("r2"), None, &env);
+    y._s.line("listening ", 120);
+    let start = Instant::now();
+    while tree_members(&y.w, build) != Some(1) {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "still in the crew: {:?}",
+            track_words(&y.w, from, stock)
+        );
         std::thread::sleep(Duration::from_millis(200));
     }
+    println!(
+        "#9242 out of the crew {:?} after the restart: {:?}",
+        start.elapsed(),
+        track_words(&y.w, from, stock)
+    );
+    assert_eq!(leaves_kept(&y.w), 0);
+    let mut goes = hand_again(&y.w, "r2", &goes);
+    walks_away(&y, &mut goes);
+    assert!(where_is(&y.w, stock).0.is_some(), "the frame is there");
+}
+
+/// #9242: one of the crew asks to leave while the seating of the frame they stood up is checked, which takes 30 s here.
+/// It is told that this waits. Once the check is back the frame is set in, once, and it is let go and walks away.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the clock step and the seat delay are a debug build's only"
+)]
+fn a_leave_asked_while_a_seating_is_checked_is_done_once_the_check_is_back() {
+    let (y, [site, build, stock], from, _) =
+        laid_then_restarted("ms-late-leave", Duration::ZERO, "30000");
+    let start = Instant::now();
+    while !phase(&y.w, stock, "souls:raise") {
+        assert!(start.elapsed() < Duration::from_secs(60), "never raised");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut goes = hand_again(&y.w, "r", &y.hands[1]);
+    let asked = Instant::now();
+    asks_to_leave(&y.w, &mut goes, build);
+    std::thread::sleep(Duration::from_secs(20));
+    assert_eq!(leaves_kept(&y.w), 1, "its leave is kept");
+    let left = socket_end(&mut goes.s);
+    let words = track_words(&y.w, from, stock);
+    println!(
+        "#9242 left {:?} after it asked: {left:?}; {words:?}",
+        asked.elapsed()
+    );
+    assert_eq!(left.kind, 1, "let go: {left:?}");
+    assert_eq!(leaves_kept(&y.w), 0);
+    assert_eq!(tree_members(&y.w, build), Some(1), "out of the crew");
+    let said: Vec<&str> = words.iter().map(|w| w.0.as_str()).collect();
+    assert_eq!(said, ["souls:raise", "souls:raised"]);
+    walks_away(&y, &mut goes);
+    let slot = y.slots["upright_a"];
+    let at = in_slot(served_copy(&y.w).0.tree(), site, slot);
+    assert_eq!(at, Some(stock), "the frame stays in its place");
+}
+
+/// #9242: an edit checker that takes 15 s for a seating's maps, longer than a raise once waited (200 ticks). The frame is
+/// raised once and set in its place once the check is back: said once, never given up or laid down, its place held by it
+/// alone, joined to each neighbour once, and nothing more is written of it afterwards.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the clock step and the seat delay are a debug build's only"
+)]
+fn a_seating_checked_for_15_s_is_written_once_and_its_raise_not_given_up() {
+    let (mut y, [site, _, stock], from, _) =
+        laid_then_restarted("ms-late-seat", Duration::ZERO, "15000");
+    let start = Instant::now();
+    while !phase(&y.w, stock, "souls:raised") {
+        assert!(start.elapsed() < Duration::from_secs(120), "never raised");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let slot = y.slots["upright_a"];
+    let seated = || in_slot(served_copy(&y.w).0.tree(), site, slot) == Some(stock);
+    assert!(seated(), "in its place as it is said raised");
+    // Longer than another check would take.
+    std::thread::sleep(Duration::from_secs(20));
+    assert!(seated(), "in its place still");
     let stalled = stalls(&y.w);
     y._s.child.kill().unwrap();
     y._s.child.wait().unwrap();
     let words = track_words(&y.w, from, stock);
-    println!("#8305 dead checker: {words:?}; {waves} waves answered; stalled {stalled:?}");
+    println!(
+        "#9242 a check of 15 s: {words:?}, joined to {:?}",
+        y.joined(stock)
+    );
     let said: Vec<&str> = words.iter().map(|w| w.0.as_str()).collect();
-    assert_eq!(said, ["souls:raise", "souls:lower", "souls:lowered"]);
+    assert_eq!(said, ["souls:raise", "souls:raised"]);
     assert!(
-        words[1].1 - words[0].1 > 200,
-        "laid down again after the raise and its seating's wait"
+        words[1].1 - words[0].1 > 300,
+        "set in after its check of 15 s"
     );
-    let at = where_is(&y.w, stock);
-    assert_eq!(
-        (at.0, at.1),
-        (Some(y.w.ground), None),
-        "it lies on the ground"
-    );
-    assert!(waves >= 3, "{waves} waves");
+    let mut joined = y.joined(stock);
+    let joints = joined.len();
+    joined.sort();
+    joined.dedup();
+    assert_eq!(joined.len(), joints, "joined to each neighbour once");
     assert_eq!(stalled, (0, 0), "never stalled");
-}
-
-/// #8305: an edit checker slower than the wait (15 s for a seating's maps). The seating that comes back after its
-/// raise was turned back is never written: the lowering the world said goes on and ends, the frame lying on the
-/// ground, and no raise is said ended between.
-#[test]
-#[cfg_attr(
-    not(debug_assertions),
-    ignore = "the clock step and the seat delay are a debug build's only"
-)]
-fn a_seating_back_after_its_raise_was_turned_back_is_not_written() {
-    let (mut y, _, stock, from, _) = laid_then_restarted("ms-late-seat", Duration::ZERO, "15000");
-    let start = Instant::now();
-    while !phase(&y.w, stock, "souls:lowered") {
-        assert!(start.elapsed() < Duration::from_secs(180), "never lowered");
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    y._s.child.kill().unwrap();
-    y._s.child.wait().unwrap();
-    let words = track_words(&y.w, from, stock);
-    println!("#8305 a checker slower than the wait: {words:?}");
-    let said: Vec<&str> = words.iter().map(|w| w.0.as_str()).collect();
-    assert_eq!(
-        said[..3],
-        ["souls:raise", "souls:lower", "souls:lowered"],
-        "{said:?}"
-    );
 }
 
 #[test]
@@ -1848,7 +1985,8 @@ fn a_frame_raised_while_the_world_catches_up_10_min_is_raised_once() {
 /// #8500: somebody who is no member of a build stands close behind the foot of the frame its crew raises, where the
 /// frame passes only as it comes to stand, and stays. The build says it waits, naming that body; its wait over, the
 /// frame is laid down again, once: it is not taken up again while that body stands there, the build saying its place is
-/// passed over and for whom. The body gone, the frame is raised and seated.
+/// passed over and for whom. Asked to make room, that one says that it stays (#11082). It gone, the frame is raised and
+/// seated.
 #[test]
 fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
     let (mut y, site, stock, _) = prepare_in(
@@ -1934,6 +2072,12 @@ fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
             said(&y)
         );
     }
+    let who = replica::world_model::show(stranger);
+    let hears = |words: &str| said(&y).is_some_and(|w| w.1.contains(&format!("{who} {words}")));
+    until(&y.w, || hears("was asked to make room"));
+    let got = socket_end(&mut y.hands[2].s);
+    assert_eq!(got.kind, 1, "where the frame turns through: {got:?}");
+    super::super::member_wait::says_it_stays(&mut y.hands[2], build, "i8500-stays");
     pass(&y.w, Duration::from_secs(5));
     let from = logged_all(&y.w).len();
     pass(&y.w, Duration::from_secs(40));
@@ -1963,6 +2107,8 @@ fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
         ("raise.arc-blocked", Some(stranger))
     );
     assert!(passed.1.contains("is passed over until"), "{passed:?}");
+    let stays = format!("{who} says that it stays.");
+    assert!(passed.1.contains(&stays), "{passed:?}");
     y.hands[2].walk_to(ground, behind(3_000));
     let t0 = world_tick(&y.w);
     while where_is(&y.w, stock).0 != Some(site) {
