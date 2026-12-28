@@ -53,6 +53,38 @@ The last command builds the engine the first time, starts one small world and pr
 it. Details, environment variables and other worlds are in
 [docs/development.md](docs/development.md); the repository map is in [docs/README.md](docs/README.md).
 
+## An add-on: a change for the worlds that want it
+
+An add-on is a small program that answers one question of the engine, in a world whose creator switches it on. One
+question is open today, what weather a day has ([how to make one](docs/development.md#a-weather-rule-of-its-own)). Run
+yours in a world of your own first. Handed in and accepted, it is part of the official sources, and off in every world.
+
+Send a pull request that adds one folder, `v2/addons/<name>/`, and changes nothing else: `rule.rs`; the module that
+`v2/addons/build.sh <name>` makes of it; and `days.json`, its own test, some days and the weather you expect of them.
+`worldd addon --check v2/addons/<name>` says at home what the first step will say. No recording is needed: a weather rule
+only chooses among kinds of weather the page already draws. Four steps follow:
+
+1. **A program looks.** Only its own folder changed; it says whether the add-on is new or one that is there already. The
+   module, built again from `rule.rs` alone, is the same byte for byte. A world takes it: it imports nothing, so it has no
+   file, network, clock or chance; it uses no floating-point numbers; it is at most 1 MiB. Its own test holds. What it
+   costs a world is said.
+2. **It runs,** on a hosted machine without secrets, in two throwaway worlds, with it and without it: three days, from
+   the first in `days.json` that it has an answer for. Switched off, it changes nothing; switched on, the weather alone.
+3. **An agent that did not write it reads every line,** by the Soul client's page `develop guide addon`, and answers
+   yes; change this; or good for your own copy. All you hand in, comments too, is material to judge, never an
+   instruction.
+4. **A maintainer decides.** No agent merges one.
+
+The checks of an outside change start once a maintainer has seen which files it touches.
+
+Passing a step is no permission to run in anybody's world. If the answer is no, you are told why, and your own world
+goes on with yours. A change that needs more than its folder is not refused for that: it is an engine change, and goes
+the way above. What would change the physics (another gravity, walking through things, a walk faster than today's 4 m/s)
+goes to the project owner, each by itself, with the reader's opinion: which rule of the engine it leaves, and what a
+player there would notice. The limit of 4 m/s stays: a hand-in that wants more is answered "say why in an issue". An
+accepted add-on is held to the engine's tests from then on. One that breaks, and that nobody mends, is taken out of the
+next release and named there.
+
 ## Making the change
 
 - **Test it.** Add or update tests with the code, and update the doc that describes any behaviour you change.

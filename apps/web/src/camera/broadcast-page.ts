@@ -17,6 +17,8 @@ import { bustInView, Moves, onScreen, want, type MoveKind, SHARES } from './broa
 import { INTERIOR, sizeFor, spanLens } from './interior.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
+import { loadAlone } from '../quietly.ts';
+import { errorText } from '../retry-import.ts';
 
 /** `souls` (#6883): the Souls the shot films. `scale` (#6509, the sequences only): the scale its beat asked. `move`:
  *  the stage's own move on the planner's pose, else (#6512) the planner's arc or push round a still subject, asked by the
@@ -85,7 +87,7 @@ export class BroadcastStage {
     // #6510: a Soul and a thing (tier 2), a thing alone (tier 4), from what the world says changed; none in the past
     const since = this.changed; this.changed = w.facts.version;
     // (the events load on the first call, with `?director=stories`: they are in a chunk of their own)
-    if (!this.events && !this.loading) this.loading = import('./broadcast-events.ts').then((m) => { this.events = new m.Events(); }, () => {});
+    if (!this.events && !this.loading) this.loading = loadAlone(() => import('./broadcast-events.ts')).then((m) => { this.events = new m.Events(); }, (e: unknown) => { console.warn(`Broadcast: what happens in the world did not load (${errorText(e)}); it is not shown first`); });
     if (past || since === null || !this.events) return this.tellAll = this.told;
     const bodies: EventBody[] = g.bodies.map((b) => {
       const node = nodeFor(w, b.id), r = node ? w.facts.of(node)?.reserved ?? null : null, act = entities[b.id]?.activity;
@@ -256,4 +258,4 @@ export class BroadcastStage {
 const same = (a: readonly number[], b: readonly number[]) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
 /** #6509: the sequences' programme (unless `?shots=timetable`), loaded apart: the camera chunk stays as it was. */
-export const sequences = async (seed: number): Promise<Sequences> => new (await import('./broadcast-sequences.ts')).Sequences(seed);
+export const sequences = async (seed: number): Promise<Sequences> => new (await loadAlone(() => import('./broadcast-sequences.ts'))).Sequences(seed);

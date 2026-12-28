@@ -286,10 +286,9 @@ fn motion_effects(
 }
 
 /// The events of a form run's start and its end (`sim::forms`): field 1 the run, 2 its body, and on the end 3 the
-/// ending's name. The reservation's link type, from the body to the thing.
+/// ending's name.
 const RUN_STARTED: &str = "souls:form-started";
 const RUN_ENDED: &str = "souls:form-ended";
-const RUN_RESERVES: &str = "souls:reserves";
 
 /// An intent's entries the world refused as `refusal`, split (0.133 F1b): the ends of runs that started in an earlier
 /// part, and the rest. A run that starts in `group` is written nowhere, so its end stays with the rest. A carved end
@@ -341,7 +340,7 @@ fn refused_ends(
         let held = body.and_then(|body| {
             tree.links_at(body).iter().find_map(|l| {
                 let (ty, at, ..) = tree.link(l.link)?;
-                (ty.as_str() == RUN_RESERVES && at[0] == body).then_some((l.link, at[1]))
+                (sim::forms::uses(ty.as_str()) && at[0] == body).then_some((l.link, at[1]))
             })
         });
         if !unlinked && let Some((link, thing)) = held {
@@ -10590,6 +10589,18 @@ impl Clock {
         }
     }
 
+    /// After the tick's acts: the doors that open for whoever walks through, and shut behind the last one (#11383).
+    fn passes(&mut self, now: Micros) {
+        let Some(b) = self.bodies.as_mut() else {
+            return;
+        };
+        let written = self.forms.passes(self.replica.tree(), b, now);
+        // One the world refuses takes no other's with it.
+        for one in written {
+            self.write_own(vec![one], "a door opened or shut in passing");
+        }
+    }
+
     /// Steps 1 to 3 for the bodies (I4b): their due timers, skills and controller, to world time `now`; each move that
     /// ended is answered: a receipt naming its entries when done, else its reason by name. Each utterance a step
     /// started is written with its hearers (B11, #3369): the speaker's entry, as `sim::speech::entry` makes it.
@@ -11388,6 +11399,39 @@ impl Clock {
                 }
             }
         }
+        // #10932: what the steps offered in this tick is each giver's own give, in the order the steps were done, asked
+        // of the same rules as one its client sends. Its entries are its act's: written, or refused, with them.
+        for o in self.forms.forms.take_offered() {
+            let Some(e) = self.engine.as_ref() else {
+                break;
+            };
+            let live = self.replica.tree();
+            let written = e.as_written(live);
+            let tree = written.as_ref().unwrap_or(live);
+            let Some(a) = e.give_of_step(tree, &o, now) else {
+                continue;
+            };
+            let made = match self.hidden_acted(tree, &a, false) {
+                Some(gone) => Err(acts::gone_words(gone)),
+                None => match (self.engine.as_mut(), self.bodies.as_mut()) {
+                    (Some(e), Some(b)) => e
+                        .act_told(
+                            self.replica.tree(),
+                            &mut b.runner.controller,
+                            &mut b.slots,
+                            &b.town,
+                            &a,
+                            now,
+                        )
+                        .map(|()| e.give_made(o))
+                        .map_err(|t| t.refusal.to_string()),
+                    _ => continue,
+                },
+            };
+            if let Err(why) = made {
+                eprintln!("worldd: a step's offer was not made: {why}");
+            }
+        }
         acts.append(&mut self.engine_acts);
         for a in acts {
             let Some(o) = self.open.get_mut(&a.id) else {
@@ -11639,7 +11683,7 @@ impl Clock {
         }
         self.forms.forms.counts_written();
         if let Some(e) = self.engine.as_mut() {
-            e.gives_written();
+            e.gives_written(|b| self.forms.acting(b));
         }
         // #11331: what acts begun before the start still reserve, each in a part of its own as below.
         for e in self.forms.freed(self.replica.tree(), now) {
@@ -13919,6 +13963,8 @@ impl Clock {
         self.untie(now);
         // The things the world itself moves (#10179), on the ground and among the bodies as the tick leaves them.
         self.roams(now);
+        // The doors its walkers go through (#11383), as they stand now.
+        self.passes(now);
         // The bodies as they stand after the tick's steps and starts, for the edit checker (G1d): before the tick's
         // frozen copy (6).
         // The next map the walkers get is looked at on them, and on the ground as this tick leaves it (#10418).
@@ -17638,6 +17684,15 @@ fn edit_checker(
                                         &mut e, &entries, &structure, &parts,
                                     )?;
                                     buildsafe::rest_as_kinds(&mut e, &entries, copy.tree(), &parts);
+                                    // One that brings things in as they stood keeps the heights its file says (#11249).
+                                    if stood.is_none() {
+                                        buildsafe::float_as_kinds(
+                                            &mut e,
+                                            &entries,
+                                            copy.tree(),
+                                            ground,
+                                        );
+                                    }
                                     crate::assembly::turned_into_slots(
                                         &mut e,
                                         &entries,

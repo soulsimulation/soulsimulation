@@ -1,5 +1,7 @@
 // node --test v2/tools/terrain/patch.test.ts (Engine v2 G5, #2762)
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { TILE_M, bakeTile, emptyGround, groundSchema } from '../../../packages/ground/src/index.ts';
 import { patch, type Tile } from './patch.ts';
@@ -25,4 +27,21 @@ test('a pond is carved to its bed from the ground that is there, and raised grou
   assert.ok(out);
   assert.equal(out.heights[8 * 17 + 8], -1000, 'the middle is at the bed');
   assert.equal(out.heights[0], 1500, 'a corner far from it keeps its height');
+});
+
+/** Ground of 2 x 2 tiles with swells of its own, or flat under water: the page's Ground tool shapes the same (apps/web, ground-edit.test.ts). */
+const under = (shape: string): Tile[] => [-1, 0].flatMap((tz) => [-1, 0].map((tx) => ({ tx, tz, classes: new Uint8Array(64 * 64),
+  heights: Int32Array.from({ length: 65 * 65 }, (_, k) => shape === 'water' ? 1234 : Math.round(900 * Math.sin((tx * 64 + (k % 65)) / 9) + 700 * Math.cos((tz * 64 + Math.floor(k / 65)) / 7) - 300)) })));
+
+test('the cases the page reads are what a landform makes here, to the millimetre', () => {
+  const cases = JSON.parse(readFileSync(new URL('./by-hand.cases.json', import.meta.url), 'utf8')) as { shape: string; landform: unknown; tiles: Record<string, string> }[];
+  assert.deepEqual(cases.map((c) => c.shape), ['raise', 'lower', 'flat', 'water']);
+  for (const { shape, landform, tiles } of cases) {
+    const made = patch(under(shape), 64_000, landform).map((t) => {
+      const bytes = Buffer.alloc(t.heights.length * 4);
+      t.heights.forEach((h, i) => bytes.writeInt32LE(h, i * 4));
+      return [`${t.tx},${t.tz}`, createHash('sha256').update(bytes).digest('hex')];
+    });
+    assert.deepEqual(Object.fromEntries(made), tiles, shape);
+  }
 });

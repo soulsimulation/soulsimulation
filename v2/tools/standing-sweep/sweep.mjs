@@ -50,10 +50,10 @@ export function worldsIn(dir = TEMPLATES) {
   });
 }
 
-/** The map a world's things name their entries from: Eden's for Eden (`mapFor`), Mars's for the two Mars campuses, as
+/** The map a world's things name their entries from: Eden's for Eden and Mars's for the Camp (`mapFor`), Mars's for Mars two, as
  *  `v2/tools/ci.sh` exports them; none for the rest, whose things are named by their kinds. */
 export function mapOf(w) {
-  return mapFor(w.template) ?? (['mars-camp', 'mars-two'].includes(w.name) ? join(REPO_ROOT, 'content/worlds/mars/map.json') : null);
+  return mapFor(w.template) ?? (w.name === 'mars-two' ? join(REPO_ROOT, 'content/worlds/mars/map.json') : null);
 }
 
 /** The places of a sweep no class takes, and those only some take, as table rows. */
