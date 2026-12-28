@@ -40,6 +40,7 @@ pub mod handover;
 pub mod held_way;
 pub mod kept_ways;
 pub mod lines;
+mod locks;
 pub mod loose;
 mod made_things;
 pub mod measures;

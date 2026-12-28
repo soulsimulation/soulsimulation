@@ -14066,6 +14066,9 @@ impl Clock {
         remember_orders(&mut self.order_records, &self.effects);
         // #8354: the parts this tick's effects turned, which the page draws turning for a while after.
         self.forms.turned(self.replica.tree(), &self.effects, now);
+        if let Some(b) = &mut self.bodies {
+            self.forms.locks(self.replica.tree(), b);
+        }
         // #9464: the loads this start left held and those seen since to be quick to set down, so a replay does the same
         // at the same ticks with neither the note, this build nor a trial.
         for (crew, left) in self.engine.iter_mut().flat_map(|e| e.left_now.drain(..)) {
