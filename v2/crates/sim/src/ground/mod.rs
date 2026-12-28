@@ -1061,7 +1061,8 @@ fn meets(
 ) {
     let around: Vec<[i32; 4]> = shapes.iter().map(|sh| bounds(&sh[0])).collect();
     for door in &g.doors {
-        if (door.y - door.ground - y).abs() >= BODY_LOW * 1000 {
+        // A step of exactly [`STEP`] is one ([`scene`] makes it): the ground joins it too.
+        if (door.y - door.ground - y).abs() > STEP * 1000 {
             continue;
         }
         let q0 = door.passage(g.d);
