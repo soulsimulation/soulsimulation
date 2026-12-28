@@ -10,14 +10,14 @@ import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
 import { buildingFinish, buildingJob } from './building.mesh.ts';
 
-function draw(name: string, extra: Record<string, unknown>, palette?: string) {
+function draw(name: string, extra: Record<string, unknown>, palette?: string, state?: Record<string, unknown>) {
   const w = new WorldModel({ constants: { extent: 1000, ground: 'land' }, seed: 'b1' });
   for (const d of CORE_KIT) w.defineDef(d, 'core', 0);
   if (palette) (w.state as Record<string, unknown>).ground = { palette };
   const def = w.def(`core/${name}@1`)!;
   const params = Object.fromEntries(Object.entries({ ...GENERATORS['building/1'].params, ...def.params }).filter(([, f]) => f.default !== undefined).map(([k, f]) => [k, f.default]));
   Object.assign(params, extra);
-  const e = { id: 'b1', def: def.ref, in: { parent: 'world' }, by: 'b1', born: 0, v: 1, params } as Entity;
+  const e = { id: 'b1', def: def.ref, in: { parent: 'world' }, by: 'b1', born: 0, v: 1, params, ...(state ? { state } : {}) } as Entity;
   const ctx = { def, entity: e, params, args: def.make.kind === 'gen' ? def.make.args ?? {} : {}, baked: w.bake(def, params as Record<string, Value>, 7), model: w, materials: new MaterialLib(), tint: (_k: string, f: string) => f } as unknown as MeshCtx;
   return meshFor(def)!.build(ctx)!;
 }
@@ -84,4 +84,26 @@ test('a neglected building fades inside and keeps its shape, its wall colour and
   const kept = colours(0), left = colours(1), warm = (a: number[]) => { let most = 0; for (let i = 0; i < a.length; i += 3) most = Math.max(most, a[i] - a[i + 2]); return most; };
   assert.deepEqual(left.at, kept.at, 'the same shape');
   assert.ok(warm(left.out) < warm(kept.out) * 0.7, `no fresh wood: ${warm(left.out).toFixed(2)} against ${warm(kept.out).toFixed(2)}`);
+});
+
+test('a house given another colour keeps its planks, its roof tiles and the rooms behind its panes (#11586)', () => {
+  const of = (state?: Record<string, unknown>) => {
+    const out = new Map<string, THREE.MeshStandardMaterial>();
+    draw('cottage', { material: 'wood', floors: 2 }, 'meadow', state).traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && / (wall|roof|floor|glass)$/.test(m.name)) out.set(m.name, m.material as THREE.MeshStandardMaterial); });
+    return out;
+  };
+  const drawn = (m: THREE.Material) => {
+    const sh = { uniforms: { uEdenNight: {}, uEdenWindows: {} } as Record<string, { value?: unknown }>, vertexShader: 'void main() {\n#include <begin_vertex>\n#include <project_vertex>', fragmentShader: 'void main() {\n#include <color_fragment>\n#include <emissivemap_fragment>' };
+    m.onBeforeCompile(sh as never, null as never);
+    return [m.customProgramCacheKey(), sh.vertexShader, sh.fragmentShader, sh.uniforms.edenStyle?.value, sh.uniforms.edenRealism?.value];
+  };
+  const as = of(), painted = of({ tint: '#808080' });
+  for (const part of [' wall', ' roof', ' floor', ' glass']) assert.ok([...as.keys()].some((k) => k.endsWith(part)), part);
+  assert.deepEqual([...painted.keys()], [...as.keys()]);
+  for (const [name, m] of as) {
+    const p = painted.get(name)!;
+    assert.notEqual(p, m, `${name}: a copy, the shared one keeps its colour`);
+    assert.ok(p.color.r < m.color.r * 0.5, `${name}: darker`);
+    assert.deepEqual(drawn(p), drawn(m), `${name}: drawn with the same finish`);
+  }
 });

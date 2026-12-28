@@ -3,12 +3,12 @@
 
 use super::rule_module::{ANSWERS, LOOPS, module};
 use super::*;
-use replica::addons::{F_ADDONS, Named};
+use replica::addons::{F_ADDONS, Named, Question};
 use replica::effects::{Body as EffectBody, Change};
 use replica::ids::sha256;
 use std::path::{Path, PathBuf};
 use std::slice::from_ref;
-use worldd::addons::{FOLDER, Start};
+use worldd::addons::{FOLDER, Start, Wishes};
 
 /// Rain from 18:00 to 20:00, clear otherwise.
 const EVENING: [i64; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0];
@@ -66,10 +66,22 @@ pub(super) fn ran_under(
     store.0.lock().unwrap().bytes.clone()
 }
 
+/// A start for the rules of the world folder `dir` whose `world.json` wishes nothing, or this for its weather.
 pub(super) fn asks(dir: &Path, asked: Option<Option<&Named>>) -> Option<Start> {
+    match asked {
+        Some(asked) => given(dir, Question::Weather, asked),
+        None => Some(Start {
+            dir: dir.to_owned(),
+            asked: Wishes::new(),
+        }),
+    }
+}
+
+/// A start for the rules of the world folder `dir` whose `world.json` wishes `rule` for `question`.
+pub(super) fn given(dir: &Path, question: Question, rule: Option<&Named>) -> Option<Start> {
     Some(Start {
         dir: dir.to_owned(),
-        asked: asked.map(|a| a.cloned()),
+        asked: Wishes::from([(question, rule.cloned())]),
     })
 }
 
@@ -96,7 +108,8 @@ fn written(log: &[u8]) -> Vec<(Option<String>, i64)> {
                 && field == F_ADDONS
             {
                 let said = replica::addons::read(&BTreeMap::from([(field, to)])).unwrap();
-                out.push((said.map(|(n, _)| n.name.as_str().to_owned()), e.envelope.at));
+                let named = said.named(Question::Weather);
+                out.push((named.map(|n| n.name.as_str().to_owned()), e.envelope.at));
             }
         }
     }
