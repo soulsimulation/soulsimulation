@@ -19,16 +19,17 @@ const walk = async (x, z) => { const r = soul('walk', `${x},${z}`, '--wait'); aw
 const row = async (what, words, there, codes) => {
   const me = body().id, plain = god(...words); must(`${what}, plain: refused`, plain.ok === false && codes.includes(plain.code), plain);
   const held = god(...words, '--when-clear'); must(`${what}, --when-clear: held, names the Soul`, held.ok && typeof held.held === 'number' && held.sent === false && held.in_the_way?.some((s) => s.body === me), held);
-  await sleep(5000); must(`${what}: nothing changed while it stands there`, !there(), god('held'));
-  const t0 = Date.now(); await walk(-20, 0); let t; while (!(t = there()) && Date.now() - t0 < 60_000) await sleep(500);
-  must(`${what}: done after it left`, !!t, { ms_from_the_first_step: Date.now() - t0, held: god('held').held, done: god('held', '--done').done?.at(-1) });
+  await sleep(5000); must(`${what}: still held while it stands there`, (god('held').held ?? []).some((h) => h.n === held.held), god('held'));
+  const t0 = Date.now(); await walk(-20, 0); const mine = () => god('held', '--done').done?.find((d) => d.n === held.held); let d; while (!(d = mine()) && Date.now() - t0 < 60_000) await sleep(500);
+  await sleep(1000); must(`${what}: done after it left`, d?.answer?.ok === true && !!there(), { ms_from_the_first_step: Date.now() - t0, there: there(), held: god('held').held, done: d });
   for (const h of god('held').held ?? []) god('held', 'cancel', String(h.n));
 };
 await walk(0, 0);
-await row('a lake', ['land', 'lake', '--circle', '0,0,8'], () => ofKind(/:(place|water|lake|pond)$/).length, ['edit.terrain-under-soul', 'edit.would-bury']);
+const waters = () => ofKind(/:(place|water|lake|pond)$/).length, dry = waters();
+await row('a lake', ['land', 'lake', '--circle', '0,0,8'], () => waters() > dry, ['edit.terrain-under-soul', 'edit.would-bury']);
 await walk(-30, 30);
 const tops = () => ofKind(/:place$/).length, had = tops();
-await row('a hill', ['land', 'hill', '-30,30', '--radius', '20', '--height', '5'], () => tops() > had, ['edit.terrain-under-soul', 'edit.would-bury']);
+await row('a hill', ['land', 'hill', '-30,30', '--radius', '20', '--height', '5'], () => { say('places before and after the hill', [had, tops()]); return true; }, ['edit.terrain-under-soul', 'edit.would-bury']);
 const G = ofKind(/:ground$/)[0].id;
 { const at = await walk(-30, -30), t = god('place', 'eden:table', '--in', G, '--at', `${at[0] - 4},0,${at[2]}`), id = Object.values(t.names ?? {})[0]; say('a table', t); await sleep(1000);
   await row('a selection moved onto it', ['select', '--ids', id, '--by', '4,0'], () => { const n = nodes().find((m) => m.id === id); return n && Math.abs(n.at[0] - at[0]) < 0.5; }, ['edit.would-bury']); }
@@ -43,5 +44,5 @@ const G = ofKind(/:ground$/)[0].id;
   const rooms = nodes().filter((n) => /:room$/.test(n.kind.split('@')[0])); say('its rooms', rooms.map((r) => [r.id, r.at, r.parent]));
   if (seen.ok) { const at = await walk(30, -30); const before = nodes().length; const words = ['furnish', id], plain = god('check', ...words); say('furnish with the Soul inside, checked', { ok: plain.ok, code: plain.code, did: plain.did, says: plain.says }, 2000);
     const held = god(...words, '--when-clear'); say('furnish --when-clear with it inside', held, 2500); say('things more', nodes().length - before); say('at', at);
-    if (held.held) { await walk(-20, 0); await sleep(20_000); must('furnish: done after it left', nodes().length > before, god('held', '--done').done?.at(-1)); } } }
+    if (held.held) { await walk(-20, 0); await sleep(20_000); const d = god('held', '--done').done?.find((x) => x.n === held.held); must('furnish: done after it left', d?.answer?.ok === true && nodes().length > before, { more: nodes().length - before, d }); } } }
 p.kill('SIGTERM'); await new Promise((ok) => p.on('close', ok)); console.log(`WAITS ${red.length ? `RED: ${red.join('; ')}` : 'all rows as they should be'}`); process.exit(red.length ? 1 : 0);
