@@ -367,7 +367,7 @@ impl Engine {
         eprintln!(
             "worldd: DBGW {} crew {} clear {clear} from {:?} to {:?}",
             now / 1000,
-            show(crew),
+            super::show(crew),
             ask.from,
             ask.to
         );
