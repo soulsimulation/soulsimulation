@@ -71,6 +71,14 @@ test('a slow talk is left just after a line for who works or dances elsewhere, a
   }
 });
 
+test('two who talk without any pause are left for who works elsewhere, `ends` after the last of their time', () => {
+  const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], fay: [120, 0] };
+  for (let seed = 1; seed <= 10; seed++) {
+    let on = 0, most = 0; const shown = watch({ souls, facts: [...talk(['ann', 'bob'], every(2, 0, 400)), works('fay', 0, 400, 'drum')] }, seed, 400, { fps: 4, each: (_t, c) => { on = c?.kind === 'subjects' && c.members.includes('ann') ? on + .25 : 0; most = Math.max(most, on); } });
+    assert.ok(most <= RULES.last + RULES.ends + 1, `${seed}: ${most} s without the other, ${list(shown)}`); assert.ok(shown.some((s) => s.who === 'fay'), `${seed}: ${list(shown)}`);
+  }
+});
+
 test('the first picture after a change shows where something happens at that moment, not only a while ago', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [60, 0], dee: [61, 0], eve: [62, 0], fay: [120, 0] }; let moves = 0;
   for (let seed = 1; seed <= 40; seed++) {
