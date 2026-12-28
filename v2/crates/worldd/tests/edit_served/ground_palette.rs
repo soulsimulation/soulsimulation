@@ -230,5 +230,37 @@ async fn a_creator_gives_the_world_a_mood_and_an_undo_takes_it_back() {
         holds(node, field, &Value::Array(Vec::new()));
         version = got.version;
     }
+    // A weather that stays, with a fog; then one with that same end that says nothing of the fog, which would come back
+    // with it: refused, until it says there is none.
+    const STAYS: u64 = 9_000_000_000_000_000;
+    let weather = |kind: &str, fog: Option<Vec<Value>>| {
+        use replica::{mood::F_FOG, sky};
+        let mut ops: Vec<Op> = [
+            (sky::F_WEATHER, Value::Text(Name::new(kind).unwrap())),
+            (sky::F_CLOUD, Value::Uint(90)),
+            (sky::F_RAIN, Value::Uint(0)),
+            (sky::F_WIND, Value::Uint(20)),
+            (sky::F_WEATHER_UNTIL, Value::Uint(STAYS)),
+        ]
+        .into_iter()
+        .map(|(field, to)| set(w.root, field, to))
+        .collect();
+        ops.extend(fog.map(|f| set(w.root, F_FOG, Value::Array(f))));
+        ops
+    };
+    let foggy = vec![Value::Uint(70), Value::Uint(STAYS)];
+    for (ops, refused) in [
+        (weather("souls:cloudy", Some(foggy)), false),
+        (weather("souls:clear", None), true),
+        (weather("souls:clear", Some(Vec::new())), false),
+    ] {
+        seq += 1;
+        let asked = edit_batch_intent(&w, creator, seq, version, ops);
+        let (got, _) = send(&mut ws, asked).await;
+        let want = if refused { sim::edit::weather::PARTIAL } else { "" };
+        assert_eq!(got.reason, want, "{got:?}");
+        assert_eq!(got.kind, 1 + u64::from(refused), "{got:?}");
+        version = got.version;
+    }
     drop(s);
 }
