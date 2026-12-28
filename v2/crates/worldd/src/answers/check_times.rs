@@ -108,11 +108,13 @@ mod tests {
     }
 
     #[test]
-    fn a_joined_builds_own_steps_are_not_said() {
+    fn a_joined_builds_checks_of_a_part_are_said() {
         use crate::assembly::Step;
         assert_eq!(step(Step::GenericLanding), Some("landing"));
         assert_eq!(step(Step::Laid), Some("lay-down"));
-        assert_eq!(step(Step::Seated), None);
-        assert_eq!(step(Step::Taken), None);
+        assert_eq!(step(Step::Seated), Some("put-in"));
+        assert_eq!(step(Step::Taken), Some("take"));
+        assert_eq!(step(Step::Forced), Some("step"));
+        assert_eq!(step(Step::Retired), None);
     }
 }
