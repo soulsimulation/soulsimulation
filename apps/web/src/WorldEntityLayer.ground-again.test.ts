@@ -17,12 +17,12 @@ type Inner = { model: WorldModel; seq: number; fromStream: boolean; groundShown:
 const flat = (half: number) => { const n = Math.ceil(half / TILE_M), out = new Map<string, Float32Array>(), h = new Float32Array(TILE_N * TILE_N); for (let z = -n; z < n; z++) for (let x = -n; x < n; x++) out.set(`${x},${z}`, h); return out; };
 const thing = (id: string, x = 5) => ({ id, def: 'core/bench@1', name: id, in: { parent: 'world' }, p: [x, 0, 5], r: 0, state: {}, by: 'test', at: 1 });
 
-async function layerOf(half = 120) {
+async function layerOf(half = 120, started = '') {
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture');
   const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
-  const { WorldEntityLayer } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister());
-  const model = new WorldModel({ constants: { ground: 'land', extent: half * 2 }, seed: 'ground-again' }), heights = flat(half); model.library = coreLibrary(); fixTerrain(model.terrain, heights); Object.assign(groundTime, { now: heights, past: null, named: null });
+  const { WorldEntityLayer, loadFarGround } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister()); if (half > 1000) await loadFarGround();
+  const model = new WorldModel({ constants: { ground: 'land', extent: half * 2 }, seed: 'ground-again', ...(started ? { state: { ground: { palette: started } } as never } : {}) }), heights = flat(half); model.library = coreLibrary(); fixTerrain(model.terrain, heights); Object.assign(groundTime, { now: heights, past: null, named: null });
   const layer = new WorldEntityLayer((p) => p), self = layer as unknown as Inner; Object.assign(self, { model, seq: 1, fromStream: true, groundShown: heights }); layer.active = true;
   (layer as unknown as { reducedMotion(): boolean }).reducedMotion = () => true; layer.streamFrom(new THREE.Vector3(0, 10, 0)); self.rebuildTerrain(); self.buildHorizon();
   let now = 1000, seq = 1; const log: unknown[] = [];
@@ -95,4 +95,82 @@ test('one thing that cannot be laid on new ground keeps neither the ground nor t
   const { layer, self, change, pass, fails } = await layerOf(); change({ upserts: [thing('bad'), thing('good', 9)] });
   const land = fails('rebuildTerrain', 0), laid: string[] = [], draw = self.draw; let broken = true; self.draw = function (e, ...a) { if (e.id === 'bad' && broken) throw new Error('no picture'); laid.push(e.id); return draw.call(this, e, ...a); };
   change({ tiles: ['0,0'] }, { ground: { ...self.model.ground() } }); assert.deepEqual([land.length, laid], [1, ['good']]); broken = false; pass(600); assert.deepEqual([land.length, laid], [1, ['good', 'bad']], 'it alone is tried again'); layer.dispose();
+});
+
+/** A world whose whole ground is raised, a picture at a time, and what is drawn meanwhile. */
+async function raising(half = 500, started = '', bumps = 0) {
+  const on = await layerOf(half, started), { layer, self, heights } = on, uneven = new Float32Array(TILE_N * TILE_N).map((_, v) => 9 + bumps * Math.sin(v * 0.7)), hill = new Map([...heights.keys()].map((k) => [k, uneven])); await on.to(null);
+  const host = self as unknown as { squareSteps(...a: unknown[]): Generator }, real = host.squareSteps, shapes: string[] = []; host.squareSteps = function (key, ...a) { shapes.push(key as string); return real.call(this, key, ...a); };
+  groundTime.now = hill;
+  const picture = async (one = false) => { const real = performance.now; let t = real.call(performance); if (one) performance.now = () => (t += 5); try { layer.followGround(null); } finally { performance.now = real; } await new Promise((go) => setTimeout(go)); };   // `one`: one step of the work
+  /** Every colour of every square, and of its edge. */
+  const colours = () => new Map([...self.sectors].map(([k, m]) => [k, [m, ...m.children as THREE.Mesh[]].map((o) => ({ c: [...o.geometry.getAttribute('color').array], of: o.material }))]));
+  /** What is drawn is what a page that is opened now draws, to the last corner. */
+  const asNew = (say: string) => { const was = colours(); self.rebuildTerrain(); const now = colours(); assert.equal(was.size, now.size);
+    for (const [k, parts] of now) { assert.equal(was.get(k)!.length, parts.length, `${say}, ${k}: its edge`); parts.forEach(({ c, of }, i) => { const had = was.get(k)![i]; assert.equal(had.of, of, `${say}, ${k}: its material`); let off = 0; for (let v = 0; v < c.length; v++) off = Math.max(off, Math.abs(c[v] - had.c[v])); assert.ok(had.c.length === c.length && off < 1e-6, `${say}, ${k}: ${off} off`); }); } };
+  return { ...on, hill, shapes, picture, asNew };
+}
+
+test('the ground gets another colour while its shape is still being made: every square has it, no picture shows two, and no shape is made twice', async () => {
+  for (const at of [1, 2, 3, 5, 8, 12]) {
+    const { layer, self, palette, hill, shapes, picture, asNew, high } = await raising(); for (let i = 0; i < at; i++) await picture();
+    assert.ok(self.groundMaker!.busy && self.groundShown !== hill, 'on its way'); palette('desert'); let n = 0;
+    for (; self.groundMaker!.busy; n++) { assert.deepEqual([...new Set([...self.sectors.values()].map((m) => m.userData.palette))], ['desert']); await picture(); assert.ok(n < 4000); }
+    assert.deepEqual([self.sectors.size, high(), shapes.length, new Set(shapes).size], [16, 9, 16, 16]); asNew(`after ${at} pictures`); layer.dispose();
+  }
+});
+
+test('two colours one after the other: the last wins; colours that never stop changing do not hold the shape back', async () => {
+  const { layer, self, palette, shapes, picture, asNew } = await raising(); await picture(); await picture(); palette('desert'); await picture(); await picture(); palette('snow'); while (self.groundMaker!.busy) await picture();
+  assert.equal(shapes.length, 16); asNew('the second'); assert.ok([...self.sectors.values()].every((m) => m.userData.palette === 'snow')); layer.dispose();
+  const two = await raising(); let n = 0; for (; two.self.groundShown !== two.hill; n++) { two.palette(n % 2 ? 'desert' : 'snow'); await two.picture(); assert.ok(n < 400, 'the shape came'); }
+  assert.equal(two.shapes.length, 16); two.asNew('at the end'); two.layer.dispose();
+});
+
+test('to the meadow and away from it: the square takes the other material too', async () => {
+  for (const [from, to] of [['meadow', 'desert'], ['desert', 'meadow']]) { const { layer, self, palette, picture, asNew } = await raising(500, from); for (let i = 0; i < 4; i++) await picture(); palette(to); while (self.groundMaker!.busy) await picture(); asNew(`${from} to ${to}`); layer.dispose(); }
+});
+
+test('a large world: the far form and the edges of the squares near by have the new colour as well', async () => {
+  for (const at of [1, 20]) {
+    const { layer, self, palette, picture, asNew } = await raising(1500, '', 2), far = () => [...(self as unknown as { far: { mesh: THREE.Mesh } }).far.mesh.geometry.getAttribute('color').array];
+    for (let i = 0; i < at; i++) await picture(true); assert.ok(self.groundMaker!.busy); palette('desert'); while (self.groundMaker!.busy) await picture();
+    const was = far(); assert.ok([...self.sectors.values()].some((m) => m.children.length), 'squares with an edge'); asNew(`after ${at} pictures`); const now = far(); assert.ok(now.every((v, i) => Math.abs(v - was[i]) < 1e-6), `the far form, after ${at} pictures`); layer.dispose();
+  }
+});
+
+test('a worker that answers late for the colours of before changes nothing any more, near or far', async () => {
+  const { mottleColors } = await import('./gen-mesh/playa-mottle.ts'), had = (globalThis as { Worker?: unknown }).Worker, open: (() => void)[] = [];
+  (globalThis as { Worker?: unknown }).Worker = class { onmessage?: (e: unknown) => void; terminate() {} postMessage({ id, rgb, xz, idx, base, palette }: { id: number; rgb: Float64Array; xz: Float64Array; idx: Uint32Array; base: Float32Array; palette?: string }) { open.push(() => { mottleColors(rgb, xz, base, idx, palette); this.onmessage?.({ data: { id, out: base } }); }); } };
+  const answer = () => { const n = open.length; for (const go of open.splice(0)) go(); return n; };
+  try {
+    for (const half of [500, 1500]) {
+      const { layer, self, palette, picture } = await raising(half, 'clay'), far = () => [...(self as unknown as { far: { mesh: THREE.Mesh } | null }).far?.mesh.geometry.getAttribute('color').array ?? []]; for (let i = 0; i < 6; i++) await picture();
+      assert.ok(self.groundMaker!.busy); palette('desert'); while (self.groundMaker!.busy) await picture();
+      const of = () => [...self.sectors.values()].map((m) => [...m.geometry.getAttribute('color').array]).concat([far()]), before = of(); assert.ok(answer() > 0, 'it had been asked');
+      assert.equal(of().reduce((n, list, i) => n + list.filter((v, j) => v !== before[i][j]).length, 0), 0, 'colours that changed');   // a number: the difference of two long lists, written out, takes gigabytes layer.dispose();
+    }
+  } finally { (globalThis as { Worker?: unknown }).Worker = had; }
+});
+
+test('a large world whose land cannot be drawn: tiles that keep coming do not make it try sooner, nor all of it for a few', async () => {
+  type Large = { landChanged: Set<string>; groundLeft: { n: number; tiles: Set<string> } | null; streamEyeSet: boolean };
+  const start = async (whole: boolean) => { const on = await layerOf(1500), S = on.layer as unknown as Large, asked: string[] = [], host = on.self as unknown as Record<string, unknown>, real = on.self.rebuildTerrain as (...a: unknown[]) => unknown; let good = false;
+    host.rebuildTerrain = (...a: unknown[]) => { asked.push(a[0] ? [...a[0] as Set<string>].join(' ') : 'whole'); if (!good) throw new Error('no room'); return real.apply(on.layer, a); };
+    on.pass(200); if (whole) on.palette('desert'); else { S.landChanged.add('0,1'); on.pass(50); }
+    return { ...on, S, asked, tile: (k: string) => { S.landChanged.add(k); on.pass(100); }, mend: () => { good = true; } }; };
+  const few = await start(false); for (let i = 0; i < 20; i++) few.tile(`${i % 5},1`);
+  assert.deepEqual(few.asked, ['0,1', '0,1 1,1 2,1 3,1 4,1', '0,1 1,1 2,1 3,1 4,1'], 'at 0, 0.5 and 1.5 s'); few.mend(); few.pass(2000); assert.deepEqual([few.asked.length, few.S.groundLeft], [4, null]); few.tile('2,1'); assert.deepEqual(few.asked.slice(4), ['2,1']); few.layer.dispose();
+  const all = await start(true), warn = console.warn; console.warn = () => {}; for (let i = 0; i < 100; i++) all.tile(`${i % 5},1`); console.warn = warn;
+  assert.equal(all.asked.filter((a) => a === 'whole').length, 5, 'in 10 s'); assert.ok(all.asked.slice(5).every((a) => /^\d,1$/.test(a)), 'then its own tile alone'); all.mend(); all.tile('3,1'); assert.equal(all.asked.at(-1), '3,1'); all.palette('snow'); assert.deepEqual([all.asked.at(-1), all.S.groundLeft], ['whole', null]); all.layer.dispose();
+});
+
+test('a hundred redraws that fail at their end: as much ground is held as after one', async () => {
+  const { setFlagsFromString } = await import('node:v8'), { runInNewContext } = await import('node:vm'); setFlagsFromString('--expose-gc'); const gc = runInNewContext('gc') as () => void;
+  const { layer, self, palette, pass } = await layerOf(250), host = self as unknown as Record<string, unknown> & { terrainGroup: THREE.Group }, real = self.rebuildTerrain as (...a: unknown[]) => unknown, warn = console.warn; let tries = 0, bad = true;
+  host.rebuildTerrain = (...a: unknown[]) => { tries++; real.apply(layer, a); if (bad) throw new Error('at its end'); };
+  const held = async () => { await new Promise((go) => setTimeout(go)); gc(); gc(); return process.memoryUsage().arrayBuffers / 1e6; }, one = [...self.sectors.values()].reduce((n, m) => n + Object.values(m.geometry.attributes).reduce((s, a) => s + a.array.byteLength, 0), 0) / 1e6;
+  console.warn = () => {}; try { palette('snow'); const before = await held(); for (let i = 0; i < 25; i++) { palette(i % 2 ? 'snow' : 'desert'); pass(8000); } const after = await held();
+    assert.equal(tries, 1 + 25 * 5); assert.equal(host.terrainGroup.children.length, self.sectors.size); assert.ok(after - before < one, `${before.toFixed(1)} MB, then ${after.toFixed(1)}; the ground is ${one.toFixed(1)}`); console.log(`MEM ${tries} tries: ${before.toFixed(1)} -> ${after.toFixed(1)} MB, ground ${one.toFixed(1)} MB`); } finally { console.warn = warn; }
+  bad = false; palette('grass'); pass(9000); assert.equal(tries, 127); layer.dispose();
 });

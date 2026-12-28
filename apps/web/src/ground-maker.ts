@@ -25,6 +25,7 @@ export type GroundHost = {
   readonly rising: Map<string, number>; readonly live: Set<string>; readonly scatterPools: unknown; staticRevision: number;
   draw(e: Entity, ease: boolean, force?: boolean): void; reaches(e: Entity, tiles: Set<string>): boolean;
   squareSteps(key: string, terrain: Terrain, coloured: () => void): Generator<void, THREE.Mesh>; giveBack(mesh: THREE.Mesh): void;
+  otherColours(mesh: THREE.Mesh): boolean; recolour(mesh: THREE.Mesh, terrain: Terrain): Generator<void>;
 };
 const SQUARE_TILES = 4, STEP_MS = 4, LISTED = 64;
 
@@ -98,7 +99,7 @@ export class GroundMaker {
     for (const [k] of differs(host.groundShown!, to)) owed.add(k);
     for (const k of owed) { const [x, z] = k.split(',').map(Number); if (x < tx0 || x > tx1 || z < tz0 || z > tz1) owed.delete(k); }
     if (!owed.size && !land) { host.groundShown = to; return; }
-    const tiles = new Set(owed), at = [...tiles].map((k) => k.split(',').map(Number)), next = new Terrain(ground), made: { key: string; mesh: THREE.Mesh }[] = [], coloured = new Set<string>();
+    const tiles = new Set(owed), at = [...tiles].map((k) => k.split(',').map(Number)), next = new Terrain(ground), made: { key: string; mesh: THREE.Mesh; again?: number }[] = [], coloured = new Set<string>();
     fixTerrain(next, to); let placed = false, late = 0;
     try {
       host.groundNext = next;
@@ -107,6 +108,10 @@ export class GroundMaker {
       for (;;) { // also a square that is drawn for the first time meanwhile, on the old ground
         const key = [...keys].find((k) => inside(k) && (host.sectors.has(k) || land && !host.far && !host.coarse.has(k)) && !made.some((w) => w.key === k));
         if (key) { made.push({ key, mesh: yield* host.squareSteps(key, next, () => { coloured.add(key); }) }); yield; continue; }
+        // the ground got other colours after this one was begun: it takes them, and its shape stays. From the third time on in one go:
+        // colours that change faster than that must not hold the shape back
+        const old = made.find((w) => host.otherColours(w.mesh));
+        if (old) { coloured.delete(old.key); const steps = host.recolour(old.mesh, next); if ((old.again = (old.again ?? 0) + 1) < 3) yield* steps; else while (!steps.next().done); continue; }
         const left = made.filter((w) => !coloured.has(w.key)); if (!left.length) break;
         // no answer in time: the colours they have; the finer ones may still come
         if (performance.now() > (late ||= performance.now() + COLOURS_LATE_MS)) for (const w of left) (w.mesh.userData.finish as () => void)();
