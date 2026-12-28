@@ -967,7 +967,9 @@ fn prepare_on(
         }
     }
     let mut areas = Vec::new();
-    for a in s.areas.iter().filter(|a| !a.is_empty()) {
+    // What lies on the land is no top, and the ground reaches as far as it does all the same (#11470).
+    let laid = s.laid.iter().map(|l| &l.ring);
+    for a in s.areas.iter().chain(laid).filter(|a| !a.is_empty()) {
         areas.push(bounds(
             &a.iter().map(|p| g(*p)).collect::<Result<Vec<_>, _>>()?,
         ));
