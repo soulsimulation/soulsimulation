@@ -197,9 +197,9 @@ test('somebody is hidden from everywhere: the place stands, a better one is aske
   w.play(5); const plain = w.inner.rendered.reach; w.inner.rendered.reach = (a, b) => (dark && Math.hypot(b[0]! - w.frame.ada!.p[0]!, b[2]! - w.frame.ada!.p[2]!) < .4 ? 0 : plain(a, b)); dark = true; asked = 0;
   assert.deepEqual(cuts(w.play(60)), []); assert.ok(asked >= 4 && asked <= 6, `${asked}`); dark = false; const p = w.at(), h = w.frame.ada!.p; w.put('zed', [(h[0]! + p[0]!) / 2, (h[2]! + p[2]!) / 2], [60, 60]); assert.equal(cuts(w.play(14)).length, 1); assert.ok(w.sees(w.at(), 'ada')); w.close();
 });
-test('they walk out of the room: after 1 to 2 s, not on an empty room for longer, the picture is where they are, with a cut; the planner films again', async () => {
+test('they walk out of the room: at the picture that shows none of them any more, not on an empty room for longer, the picture is where they are, with a cut; the planner films again', async () => {
   const w = await stay(TWO, [-9, 1.6, 6]); w.play(12); const asked = w.planner.asked; w.put('ada', [-9, 2.4], [-8, 2.4], 'walk'); w.put('bo', [-8, 2.4], [-9, 2.4], 'walk'); const t = clock, rows = w.play(12), at = cuts(rows);
-  assert.ok(w.planner.asked > asked); assert.ok(at[0]! - t >= 1 && at[0]! - t <= 2.2, `${at[0]! - t}`); assert.ok(rows.filter((r) => r.t > at[0]!).every((r) => !w.inside(r.pose.position))); assert.equal(at.length, 1); w.close();
+  assert.ok(w.planner.asked > asked); assert.ok(at[0]! - t <= .2, `${at[0]! - t}`); assert.ok(rows.filter((r) => r.t > at[0]!).every((r) => !w.inside(r.pose.position))); assert.equal(at.length, 1); w.close();
 });
 test('all go out of the room and come back after 1 to 6 s, once and again: no picture is shown for less than 3 s', async () => {
   const DOORSIDE: Who = { ada: { at: [1, 1.1], to: [1, 2.1] }, bo: { at: [1, 2.1], to: [1, 1.1] } }; let left = 0;
@@ -209,17 +209,25 @@ test('all go out of the room and come back after 1 to 6 s, once and again: no pi
     rows.push(...w.play(6)); const at = cuts(rows); left += at.length; assert.ok(at.every((c, i) => !i || c - at[i - 1]! >= 2.95), `${k}, out for ${gone} s, in for ${home}: ${at.map((c) => (c - rows[0]!.t).toFixed(2))}`); assert.ok(w.inside(w.at()), 'back in the room at the end'); w.close(); }
   assert.ok(left > 0, 'it is left');
 });
-test('all go out of the room and stand where no place shows them: no cut to a place that shows nobody, and the empty room is left after some 10 s', async () => {
+test('all go out of the room and stand where no place shows them: no cut to a place that shows nobody, the empty room is left after some 10 s, and that place is not taken later either', async () => {
   const DOORSIDE: Who = { ada: { at: [1, 1.1], to: [1, 2.1] }, bo: { at: [1, 2.1], to: [1, 1.1] } };
   for (let k = 0; k < 10; k++) { const w = await stay(DOORSIDE, [-9, 1.6, 6]); for (const [x, z, X, Z] of [[-16, 0, -15.8, 4], [-12.2, 0, -12, 4], [-16, 0, -12, .2], [-16, 3.8, -12, 4]]) w.boxes.push([x!, 0, z!, X!, 4, Z!]); w.boxes.push([-16, 4, 0, -12, 4.2, 4]);
     w.play(12 + k / 10); for (const id of Object.keys(DOORSIDE)) w.put(id, [-14, id === 'ada' ? 1.4 : 2.4], [-14, id === 'ada' ? 2.4 : 1.4], 'idle');
-    const t = clock, rows = w.play(14), at = cuts(rows).map((c) => c - t); assert.ok(at.length === 1 && at[0]! >= 9 && at[0]! <= 12.1, `${k}: ${at.map((c) => c.toFixed(2))}`); assert.equal((w.inner.stay.staying as unknown as { room: unknown }).room, null, 'the planner has it'); w.close(); }
+    const t = clock, rows = w.play(40), at = cuts(rows).map((c) => c - t); assert.ok(at[0]! >= 9 && at[0]! <= 12.1, `${k}: ${at.map((c) => c.toFixed(2))}`);
+    assert.ok(rows.filter((r) => r.cut).slice(1).every((r) => Object.keys(DOORSIDE).some((id) => w.sees(r.pose.position, id))), `${k}: every later cut shows one of them`); assert.equal((w.inner.stay.staying as unknown as { room: unknown }).room, null, 'the planner has it'); w.close(); }
 });
-test('all are back in the room while the picture taken instead shows none of them: the room is back after 2.5 to 3.5 s', async () => {
+test('all are back in the room while the picture taken instead shows none of them: the room is back after 2 to 2.5 s', async () => {
   for (let k = 0; k < 10; k++) { const w = await stay(TWO, [-9, 1.6, 6]); w.play(12 + k / 10); for (const id of Object.keys(TWO)) w.put(id, [-4, id === 'ada' ? 1.1 : 1.9], [-6, 1.5], 'walk'); const rows = w.play(2.2); for (const [id, x] of Object.entries(TWO)) w.put(id, x.at, x.to);
-    rows.push(...w.play(6)); const at = cuts(rows); assert.equal(at.length, 2, `${k}`); assert.ok(!Object.keys(TWO).some((id) => w.sees([-9, 1.6, 6], id)), 'the planner sees none of them'); assert.ok(at[1]! - at[0]! >= 2.45 && at[1]! - at[0]! <= 2.8, `${k}: ${(at[1]! - at[0]!).toFixed(2)}`); w.close(); }
+    rows.push(...w.play(6)); const at = cuts(rows); assert.equal(at.length, 2, `${k}`); assert.ok(!Object.keys(TWO).some((id) => w.sees([-9, 1.6, 6], id)), 'the planner sees none of them'); assert.ok(at[1]! - at[0]! >= 1.95 && at[1]! - at[0]! <= 2.5, `${k}: ${(at[1]! - at[0]!).toFixed(2)}`); w.close(); }
 });
-test('all are out of the room for less than a second: it is not left, also when one turned away or went first', async () => {
+test('the planner makes cuts of its own while they are out: the room is not back within 2 s of one', async () => {
+  let own = 0; for (let k = 0; k < 40; k++) { const w = await stay(TWO, [-9, 1.6, 6]), stage = w.inner.stage, shot = stage.shot.bind(stage); let next = Infinity;
+    stage.shot = (...a) => { const s = shot(...a); if (s?.pose && clock >= next) { (s.pose as { cut?: boolean }).cut = true; next = clock + 4; own++; } return s; };
+    w.play(12); for (const id of Object.keys(TWO)) w.put(id, [-4, id === 'ada' ? 1.1 : 1.9], [-6, 1.5], 'walk'); next = clock + 4; const rows = w.play(4 + k / 10); for (const [id, x] of Object.entries(TWO)) w.put(id, x.at, x.to); rows.push(...w.play(8));
+    const at = cuts(rows); assert.ok(at.every((c, i) => !i || c - at[i - 1]! >= 1.95), `${k}: ${at.map((c) => (c - rows[0]!.t).toFixed(2))}`); assert.ok(w.inside(w.at()), `${k}: back in the room at the end`); w.close(); }
+  assert.ok(own >= 40);
+});
+test('all are out of the room for less than a second and still seen through the door: it is not left, also when one turned away or went first', async () => {
   // (two beside the door, so that the scene stays theirs with one inside and one out; at every moment of the look once a second)
   const DOORSIDE: Who = { ada: { at: [1, 1.1], to: [1, 2.1] }, bo: { at: [1, 2.1], to: [1, 1.1] } }, out = (w: Stage, id: string) => w.put(id, [-.9, id === 'ada' ? 1.1 : 1.9], [-3, 1.5], 'walk');
   for (let k = 0; k < 10; k++) for (const before of ['nothing', 'backs', 'one first']) for (const gone of [.4, .85]) {
