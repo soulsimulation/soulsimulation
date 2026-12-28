@@ -345,7 +345,10 @@ fn i11528_whoever_sleeps_before_the_only_way_makes_way() {
 /// for them once.
 #[test]
 fn i11528_two_asleep_side_by_side_and_two_who_want_out() {
-    for (p, far) in places().iter().flat_map(|p| [250_000, 450_000].map(|far| (p, far))) {
+    for (p, far) in places()
+        .iter()
+        .flat_map(|p| [250_000, 450_000].map(|far| (p, far)))
+    {
         let beds = [
             (SLEEPER, p.outside(-320_000, far), 0),
             (SLEEPER + 1, p.outside(320_000, far), 0),
@@ -363,7 +366,11 @@ fn i11528_two_asleep_side_by_side_and_two_who_want_out() {
                 let at = |who: u64| w.at(who).1;
                 let all = [WALKER, WALKER + 1, SLEEPER, SLEEPER + 1].map(at);
                 let mm = all.map(|p| (p.x / 1_000, p.z / 1_000));
-                println!("#11528   {} s {mm:?} {:?}", (w.now - since) / S, w.b.unstuck.ladder.lie_before().len());
+                println!(
+                    "#11528   {} s {mm:?} {:?}",
+                    (w.now - since) / S,
+                    w.b.unstuck.ladder.lie_before().len()
+                );
             }
             w.tick();
         }
@@ -477,8 +484,8 @@ fn i11528_a_restart_in_the_middle_leaves_it_asleep_and_the_way_free() {
 fn i11528_nowhere_else_to_lie_or_awake_and_the_walk_says_who_is_there() {
     for p in places() {
         // Behind the sleeper and beside the hall the ground is full: others sleep there, body by body.
-        let ring =
-            (-11..=11).flat_map(|i: i64| (-6..=12).map(move |j| (i * 600_000, 450_000 + j * 600_000)));
+        let ring = (-11..=11)
+            .flat_map(|i: i64| (-6..=12).map(move |j| (i * 600_000, 450_000 + j * 600_000)));
         let full: Vec<_> = (ring
             .filter(|&(along, far)| match far {
                 450_000 => along != 0,

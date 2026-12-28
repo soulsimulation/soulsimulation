@@ -285,7 +285,9 @@ pub fn off_the_ways(runner: &Runner, town: &Town, who: Id, kept: &[Vec3]) -> Opt
             if lies_on_floor(c, b) {
                 // One it lies beside already is left as near as it is.
                 let past = mine + radius(id);
-                lying.extend(crate::host::near_points(c, b).map(|(_, p)| (p, past.min(len(from, p)))));
+                lying.extend(
+                    crate::host::near_points(c, b).map(|(_, p)| (p, past.min(len(from, p)))),
+                );
             }
         }
     }
