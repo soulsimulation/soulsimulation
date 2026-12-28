@@ -1,4 +1,5 @@
-// Trial, never merged (#11633): a Soul stands where a creator's land, furnish, select and define would change something. Plain, each is
+// Trial, never merged (#11633): land whose edge reaches a cottage keeps clear of it by itself; each command a refusal gives goes.
+// Before: a Soul stands where a creator's land, furnish, select and define would change something. Plain, each is
 // refused as now; with --when-clear each is held, names the Soul, and is done once the Soul has walked off. Red if a row isn't so.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -24,25 +25,22 @@ const row = async (what, words, there, codes) => {
   await sleep(1000); must(`${what}: done after it left`, d?.answer?.ok === true && !!there(), { ms_from_the_first_step: Date.now() - t0, there: there(), held: god('held').held, done: d });
   for (const h of god('held').held ?? []) god('held', 'cancel', String(h.n));
 };
-await walk(0, 0);
-const waters = () => ofKind(/:(place|water|lake|pond)$/).length, dry = waters();
-await row('a lake', ['land', 'lake', '--circle', '0,0,8'], () => waters() > dry, ['edit.terrain-under-soul', 'edit.would-bury']);
-await walk(-30, 30);
-const tops = () => ofKind(/:place$/).length, had = tops();
-await row('a hill', ['land', 'hill', '-30,30', '--radius', '20', '--height', '5'], () => { say('places before and after the hill', [had, tops()]); return true; }, ['edit.terrain-under-soul', 'edit.would-bury']);
-const G = ofKind(/:ground$/)[0].id;
-{ const at = await walk(-30, -30), t = god('place', 'eden:table', '--in', G, '--at', `${at[0] - 4},0,${at[2]}`), id = Object.values(t.names ?? {})[0]; say('a table', t); await sleep(1000);
-  await row('a selection moved onto it', ['select', '--ids', id, '--by', '4,0'], () => { const n = nodes().find((m) => m.id === id); return n && Math.abs(n.at[0] - at[0]) < 0.5; }, ['edit.would-bury']); }
-{ const at = await walk(-30, -45), file = join(dir, 'post.json');
-  const record = (w) => writeFileSync(file, JSON.stringify({ format: 'souls-entry/1', kind: 'yard:post', owner: 'thing', motion: { how: 'fixed' }, state: {}, forms: {}, geometry: { bounds_mm: [w, 900, w] }, text: { name: 'post' } }));
-  record(200); say('a kind', god('define', file)); await sleep(1500); say('one of it', god('place', 'yard:post', '--in', G, '--at', `${at[0] + 1},0,${at[2]}`)); await sleep(1000);
-  record(3000); const plain = god('define', file); say('grown over the Soul, plain', plain);
-  // Whether the world judges a grown kind against bodies is its own rule: said here; held only if it refuses.
-  if (!plain.ok) await row('a kind grown over it', ['define', file], () => god('define', file).ok, ['edit.would-bury', 'edit.in-use']); }
-{ await walk(-20, 0); const c = god('place', 'eden:cottage', '--in', G, '--at', '30,-30'), id = Object.values(c.names ?? {})[0]; say('a cottage', c); await sleep(3000);
-  const seen = god('check', 'furnish', id); say('what furnish would put there', seen, 4000);
-  const rooms = nodes().filter((n) => /:room$/.test(n.kind.split('@')[0])); say('its rooms', rooms.map((r) => [r.id, r.at, r.parent]));
-  if (seen.ok) { const at = await walk(30, -30); const before = nodes().length; const words = ['furnish', id], plain = god('check', ...words); say('furnish with the Soul inside, checked', { ok: plain.ok, code: plain.code, did: plain.did, says: plain.says }, 2000);
-    const held = god(...words, '--when-clear'); say('furnish --when-clear with it inside', held, 2500); say('things more', nodes().length - before); say('at', at);
-    if (held.held) { await walk(-20, 0); await sleep(20_000); const d = god('held', '--done').done?.find((x) => x.n === held.held); must('furnish: done after it left', d?.answer?.ok === true && nodes().length > before, { more: nodes().length - before, d }); } } }
+const G = ofKind(/:ground$/)[0].id, split = (c) => c.match(/'[^']*'|\S+/g).map((w) => w.replace(/^'|'$/g, ''));
+await walk(-40, 0);
+const c = god('place', 'eden:cottage', '--in', G, '--at', '40,0'), house = Object.values(c.names ?? {})[0]; must('a cottage', !!house, c); await sleep(3000);
+const at = nodes().find((n) => n.id === house)?.at; say('it stands at', at);
+/** The world takes what the client made of the words, and the first words of the answer say what differs. */
+const goes = async (what, words, first) => { const a = god(...words); must(`${what}: made, and says what differs first`, a.ok === true && first.test(a.did ?? a.says ?? JSON.stringify(a)), a); await sleep(1500); return a; };
+const exact = async (what, words) => {
+  const no = god(...words, '--exact'), ways = [...String(no.detail).matchAll(/`((?:land|place) [^`]+)`/g)].map((m) => m[1]);
+  must(`${what}, --exact: refused with its ways out`, no.ok === false && no.code === 'land.building-there' && ways.length > 0, no);
+  for (const w of ways) { const a = god(...split(w), '--exact'); must(`${what}, the command given: ${w}`, a.ok === true, a); await sleep(1500); const u = god('undo'); must('undone', u.ok === true, u); await sleep(1500); }
+};
+const words = { small: ['land', 'hill', '--at', '10,0', '--height', '6', '--radius', '32'], near: ['land', 'hill', '--at', '34,0', '--height', '5', '--radius', '18'], lake: ['land', 'lake', '--circle', '34,0,14'] };
+await exact('a hill whose edge reaches it', words.small); await exact('a hill whose middle is beside it', words.near); await exact('a lake', words.lake);
+await goes('a hill whose edge reaches it', words.small, /not 32: /); say('undone', god('undo').ok); await sleep(1500);
+await goes('a hill whose middle is beside it', words.near, /m further on/); say('undone', god('undo').ok); await sleep(1500);
+await goes('a lake', words.lake, /m further on|not 14: /);
+await goes('a hill far from it', ['land', 'hill', '--at', '-40,-60', '--height', '4', '--radius', '12'], /a hill 4 m high/);
+must('the cottage stands where it stood', JSON.stringify(nodes().find((n) => n.id === house)?.at) === JSON.stringify(at), nodes().find((n) => n.id === house)?.at);
 p.kill('SIGTERM'); await new Promise((ok) => p.on('close', ok)); console.log(`WAITS ${red.length ? `RED: ${red.join('; ')}` : 'all rows as they should be'}`); process.exit(red.length ? 1 : 0);

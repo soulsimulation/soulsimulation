@@ -3,12 +3,12 @@ name: trial-l10-waits
 on: { push: { branches: [trial/l10-waits] } }
 permissions: { contents: read }
 concurrency: { group: trial-l10-waits, cancel-in-progress: true }
-defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+defaults: { run: { shell: 'bash -euo pipefail {0}' } }
 env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   BRAIN_MODE: fake
   ENGINE_WITH: ''
-  CLIENT_WITH: origin/agent/wait-for-souls
+  CLIENT_WITH: origin/agent/11633-row10
 jobs:
   waits:
     strategy: { fail-fast: false, matrix: { engine: [main] } }
