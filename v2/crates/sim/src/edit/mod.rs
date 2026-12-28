@@ -175,6 +175,26 @@ impl Planned {
         Arc::clone(&self.guard)
     }
 
+    /// Off the clock (#11642): takes the pairs that `structure`, the world's as this edit leaves it, says are joined out of
+    /// what the edit is refused for, so that each preview before the clock judges the overlaps as the commit does. Of the
+    /// others it keeps which are of a build: nothing goes through one on purpose (#11654).
+    #[must_use]
+    pub fn joined_by(mut self, structure: &Structure) -> Planned {
+        self.overlaps.retain(|o| !o.joined_in(structure));
+        for o in &mut self.overlaps {
+            o.judged_in(structure);
+        }
+        self
+    }
+
+    /// The same edit for a preview that only asks where its things would stand: what stands through what is judged on the
+    /// edit itself, once its joints are written.
+    #[must_use]
+    pub fn only_where(mut self) -> Planned {
+        self.overlaps.clear();
+        self
+    }
+
     /// The pair it is refused for in a world whose structure rule is `structure`: the first that no joint sets aside and
     /// that the edit doesn't put through each other on purpose.
     fn through(&self, structure: &Structure) -> Option<&safety::Overlap> {
@@ -251,14 +271,6 @@ impl Planned {
         };
         let ops = self.checked.edit.ops.iter().enumerate().rev();
         ops.filter_map(|(i, op)| Some((i as u64, puts(op)?))).next()
-    }
-
-    /// Off the clock: keeps what `structure`, the world's as this edit leaves it, has for a build, so that each check before
-    /// the clock lets nothing through one, and tells nobody that he may mean it (#11654).
-    pub fn judged_in(&mut self, structure: &Structure) {
-        for o in &mut self.overlaps {
-            o.judged_in(structure);
-        }
     }
 
     /// Where the one thing that the edit puts somewhere would stand clear of `ways`, boxes on the open ground `ground` of

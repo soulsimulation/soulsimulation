@@ -17809,10 +17809,11 @@ fn edit_checker(
                                 return Err(crate::edit_places::ended());
                             }
                             let kept = p.take_map();
+                            // #11642: joined parts may stand into each other, before the clock as on it; #11654: nothing goes
+                            // through a build on purpose.
                             if let Some((_, current)) = &catalog {
-                                p.judged_in(&update.as_ref().unwrap_or(current).structure);
+                                p = p.joined_by(&update.as_ref().unwrap_or(current).structure);
                             }
-                            // Here an edit is refused for a thing that would stand through another, by no structure rule.
                             let (mut places, places_part) =
                                 crate::edit_places::Projection::prepare(
                                     &copy,
