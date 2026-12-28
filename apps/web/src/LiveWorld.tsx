@@ -182,7 +182,7 @@ function broadcastMineStandIn():readonly string[]|null{
 const loadOldKit=()=>oldKitLoad??=import('./old-scene-kit.ts').then(m=>oldKit=m,e=>{oldKitLoad=null;throw e;});
 import { cameraModeAfterGesture, createWorldViewerHandle, viewerPresentation, type WorldViewerHandle, type WorldViewerState } from './WorldViewer.ts';
 import {
-  agoText, chunkAt, clockText, Daylight, mergeWindow, MAX_PAST_CHUNKS, oldLandFor, parseSceneInfo, placeOf, plainWords, rewindWindow, recordingTick, shiftIso, validChunks, WorldGeometry,
+  agoText, chunkAt, clockText, Daylight, mergeWindow, MAX_PAST_CHUNKS, oldBoatOf, oldLandFor, parseSceneInfo, placeOf, plainWords, rewindWindow, recordingTick, shiftIso, validChunks, WorldGeometry,
   type Chunk, type LiveTakes,
 } from './WorldGeometry.ts';
 
@@ -870,7 +870,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       clearNewcomerMarkers();restMarkers?.dispose();restMarkers=null;publication=verifiedPublication??null;expansionSceneInfo=info;
       refreshCameraGround();
       people?.dispose();people=null;applied=null;
-      base=info.scene;nativeBoat=info.shore?.metadata.boat&&info.shore.appearance?{layout:info.shore.metadata.boat.layout,proposal:info.shore.appearance.boat}:undefined;dayTicks=info.clock?.dayTicks??null;dayOrigin=info.clock?.origin??null;broadcast.reset();followView.reset();followed=null;
+      base=info.scene;nativeBoat=oldBoatOf(info.shore);dayTicks=info.clock?.dayTicks??null;dayOrigin=info.clock?.origin??null;broadcast.reset();followView.reset();followed=null;
       capturedPlatforms=info.platforms??null;
       geometry.dispose();geometry=new WorldGeometry(base,info.ground,info.commons,info.shore,info.assetRoot);scene.add(geometry.group);light.fit(geometry.bounds);light.setCommonsReadability(geometry.hasAuthoredCommons);dressForkLand(geometry.group);  // MARSLAND-FORK: layer 3 around the Mars fork
       // Cosmetic paths require the verified full public capture and exact Core

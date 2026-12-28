@@ -1,4 +1,4 @@
-// The first worlds' drawn land: the captured shore, the authored commons with its paths, meadow and vines, and the Mars camp's desert.
+// The first worlds' drawn land: the captured shore, the authored commons with its paths, meadow and vines, the rowing boat at its dock, and the Mars camp's desert.
 // Only a layout that names them draws it (WorldGeometry.ts wantsOldLand), and no world on the new engine has one: a part of its own.
 export {parseWorldShore} from './WorldShore.ts';
 export {createConnectedNativeShore} from '../../../mars/viewer/app/engine-view/content/environment/connected-native-shore.ts';
@@ -10,3 +10,4 @@ export {createCommonsPaths} from '../../../mars/viewer/app/engine-view/content/e
 export {createCommonsMeadow} from '../../../mars/viewer/app/engine-view/content/environment/commons-meadow.ts';
 export {createPavilionVines} from '../../../mars/viewer/app/engine-view/content/assets/pavilion-vines.ts';
 export {MarsDesert} from './WorldMarsDesert.ts';
+export {NativeBoatViews} from '../../../mars/viewer/app/engine-view/native-boat.ts';

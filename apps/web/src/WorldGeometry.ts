@@ -72,7 +72,6 @@ const link = (x: unknown): x is Link => obj(x) && id(x.id) && ['stairs','ladder'
 const level = (x: unknown): x is SpatialScene['levels'][number] => obj(x) && num(x.id) && num(x.y) && (x.label === undefined || typeof x.label === 'string');
 const entries = <T,>(x: unknown, accepts: (entry: unknown) => entry is T): T[] => Array.isArray(x) ? x.filter(accepts) : [];
 
-/** GET /v1/scene. Malformed render entries are omitted, never repaired into supports. */
 type OldLand=typeof import('./old-land.ts');
 let oldLand:OldLand|null=null;
 /** Gives this module the first worlds' land (old-land.ts), for a page or a test that has it at hand. */
@@ -82,6 +81,9 @@ const land=():OldLand=>{if(!oldLand)throw Error('This layout draws old land, whi
 export function wantsOldLand(x:unknown):boolean{const o=obj(x)?x:{},s=o.scene;return o.shore!==undefined||obj(s)&&(s.commons!==undefined||Array.isArray(s.surfaces)&&s.surfaces.some(q=>obj(q)&&q.id==='camp-ground'));}
 /** Before parseSceneInfo and WorldGeometry: fetches the old land if this layout draws it. The layout fails with it, and is asked for again. */
 export const oldLandFor=async(x:unknown):Promise<void>=>{if(!oldLand&&wantsOldLand(x))oldLand=await import('./old-land.ts');};
+/** What makes the boat of a shore that has one, for the people who sit in it (take-replay.ts); undefined without one. */
+export const oldBoatOf=(shore?:WorldShore)=>{const boat=shore?.metadata.boat,design=shore?.appearance;return boat&&design?()=>new (land().NativeBoatViews)(boat.layout,design.boat):undefined;};
+/** GET /v1/scene. Malformed render entries are omitted, never repaired into supports. */
 export function parseSceneInfo(x: unknown): SceneInfo {
   const o = obj(x) ? x : {};
   const s = o.scene;
