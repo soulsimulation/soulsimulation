@@ -228,6 +228,13 @@ prove interrupted pending operations or crash replay.
    with it. Left out when no spot was found, when the thing is in a slot or was put there by no operation of its own
    (what holds it moved, or the other thing did), when the edit makes its parent itself, and for a door or a window in a
    wall of its building: it belongs in an opening, and the spot is in front of the wall.
+   To the world's own creator the same field says that the thing may be meant to stand so (#11654): `11: operation`, alone
+   or beside 7 to 9, is the operation to name in the edit's parameter 12 for it (rule 15). Left out for a door, a window
+   and a build's parts, and where that would not make it stand. And `10: [w, x, y, z]` beside 7 to 9 is how the thing is
+   turned in `parent`, given where that is another node than the operation has: then 8 to 10 are where the thing would be
+   already, as a thing of the building on whose floor it would stand, and not a free spot.
+   A receipt's own field 10 has the same form, 7 to 9: where the one thing that the edit put would stand clear of a doorway
+   or a stair that it shut off (`souls:shuts-off`), the nearest spot found. To take it, move the thing there.
    A refusal of a kind's need gives its words in their parts too, `13: {1: what, 2: own, 3: then, 4:
    step}`, each UTF-8 bytes, at most 240, left out when empty: what is wrong and what changes by itself (1, 3) and what to
    do next (4) are the world's words, 2 is the kind's own (its `says`). The world's words can hold
@@ -379,7 +386,7 @@ where it stepped off.
 
 15. **An edit is a creator's batch under one cause** (Engine v2 G1b, #3362; the batch and its checks are G1's,
     `replica::edit`, committed by `sim::edit`). Its verb is `souls:edit` and its parameters are `{1: [operation, ...]}`,
-    1 to 256 operations, with `6: claim id` when it is sent under a build claim (#3701, `replica::edit::claims`) and `7: 1` when it asks for a check only (#8271: planned and judged by the world's edit checker with every rule an edit meets, answered as its commit would answer it, a receipt with no entries and no names or the refusal by name, and nothing written: no part, no history, no input record, no log row; one with words is refused `edit.check-has-words`) and `10: [[id, n], ...]` when it brings things in as they stood in another world (#11065: the ids, `n` from each on, of what stands here already of the same file; two things of that file may then stand through each other, and one whose own point is on the land may reach up to 100 m past its edge; only the world's own creator, else `edit.not-as-it-stood`); its basis's sequence is the version it was planned against. It carries nothing else: no
+    1 to 256 operations, with `6: claim id` when it is sent under a build claim (#3701, `replica::edit::claims`) and `7: 1` when it asks for a check only (#8271: planned and judged by the world's edit checker with every rule an edit meets, answered as its commit would answer it, a receipt with no entries and no names or the refusal by name, and nothing written: no part, no history, no input record, no log row; one with words is refused `edit.check-has-words`) and `10: [[id, n], ...]` when it brings things in as they stood in another world (#11065: the ids, `n` from each on, of what stands here already of the same file; two things of that file may then stand through each other, and one whose own point is on the land may reach up to 100 m past its edge; only the world's own creator, else `edit.not-as-it-stood`) and `12: [operation, ...]` when what those operations put, by their places in the batch from 0 and in rising order, goes through other things on purpose, and then stands where it is sent, in a wall of its parent too and not on its top (#11654: only the world's own creator, else `edit.not-through`); its basis's sequence is the version it was planned against. It carries nothing else: no
     target, resources, fallbacks, replaced intent or body, since it drives none (`edit-not-bare`), and each operation
     is in its one byte form (`edit-not-a-batch`). The operations are place `{1: 1, 2: name, 3: kind's plain name, 4:
     kind's hash, 5: parent, 6: spot, 7: audience, 8: fields}` (7 left out for everyone, else the audience's id; 8

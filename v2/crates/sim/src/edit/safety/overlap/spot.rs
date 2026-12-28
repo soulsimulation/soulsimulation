@@ -22,6 +22,9 @@ pub struct Search<'a> {
     pub by: &'a BTreeSet<Id>,
     /// How many tests may still be made; at most [`SEARCH_TESTS`] at first.
     pub tests: &'a Cell<u64>,
+    /// Boxes on the open ground that it stands clear of, though nothing is there (ways, #11654). Where there are any, it
+    /// may stand through what is in its way at its place (`by`), as it does there.
+    pub clear_of: &'a [Solid],
 }
 
 /// What a thing may stand on: the tops of the others near it, their floors, and the open ground.
@@ -161,7 +164,7 @@ impl Side {
 }
 
 /// Whether the way from one point to the other of `way` meets the box over `ring`, its edge too.
-fn cuts(way: [[i64; 2]; 2], ring: &[[i64; 2]; 4]) -> bool {
+pub(super) fn cuts(way: [[i64; 2]; 2], ring: &[[i64; 2]; 4]) -> bool {
     let sides = (0..4).map(|k| [ring[k], ring[(k + 1) % 4]]);
     // No line along the way or along a side of the box has the two on either side of it.
     sides.chain([way]).all(|[p, q]| {
@@ -185,6 +188,7 @@ pub fn spot_near(tree: &Tree, ground: Id, id: Id, search: Search<'_>) -> Option<
         within: reach,
         by,
         tests,
+        clear_of,
     } = search;
     let (h, ga) = (tree.handle(id)?, tree.handle(ground)?);
     let n = tree.node(h)?;
@@ -230,8 +234,24 @@ pub fn spot_near(tree: &Tree, ground: Id, id: Id, search: Search<'_>) -> Option<
         let [x, z, r] = [dx, dz, reach].map(|v| i128::from(v).pow(2));
         x + z <= r
     };
+    let on_a_way = |dx: i64, dz: i64| {
+        let to = |s: &Solid| Solid {
+            ring: s.ring.map(|[x, z]| [x + dx, z + dz]),
+            ..s.clone()
+        };
+        let own = whole.own.iter().map(to);
+        let mut own = own.flat_map(|s| clear_of.iter().map(move |w| through(&s, w).is_some()));
+        let tops = whole.tops.iter().map(|(s, y)| (to(s), *y));
+        let mut tops =
+            tops.flat_map(|(s, y)| clear_of.iter().map(move |w| crosses(w, &s, y).is_some()));
+        own.any(|on| on) || tops.any(|on| on)
+    };
     let lift = |dx: i64, dz: i64| {
         if !near(dx, dz) {
+            return Ok(None);
+        }
+        spends(tests, (clear_of.len() * boxes().count()) as u64)?;
+        if on_a_way(dx, dz) {
             return Ok(None);
         }
         spends(tests, side.tests(feet.len()))?;
@@ -251,7 +271,9 @@ pub fn spot_near(tree: &Tree, ground: Id, id: Id, search: Search<'_>) -> Option<
         };
         Ok(up.filter(|up| there(*up)))
     };
-    let free = free_spot(tree, ga, id, tests, lift);
+    let none = BTreeSet::new();
+    let aside = if clear_of.is_empty() { &none } else { by };
+    let free = free_spot(tree, ga, (id, aside), tests, lift);
     let [x, y, z] = free.ok()??.at;
     // A slot's own point is not in the pose of what is in it.
     let point = n

@@ -116,6 +116,17 @@ The free spot is a fact of the refusal too, with the operation it is for (not fo
 opening and not in front of the wall), and an edit that takes something away says in
 its receipt how many things went with it and which were a Soul's own ([intents](../../v2/docs/intents.md), rule 8).
 
+The world's own creator can say that an operation's thing is meant to stand through others (parameter 12, #11654,
+`sim::edit::safety::overlap::meant`): half a ship in a house, a rock through a wall. It then stands through whatever is
+there, with all it holds. The refusal without it says so, and names the operation. It is said of one edit and stored
+nowhere: moved into something else, the thing is asked about anew, and an undo puts it back as it stood. Nothing goes
+through a build or a part of one, and nothing else an edit is refused for changes: nobody is buried or shut in. A doorway
+or a stair that it shuts off is said and not refused, as for any edit, with the nearest spot that is clear of it.
+What stands on a floor of a building in a body's height has to be in that building, for its floors are cut by its own
+things alone: anything else there would be walked through, and would bury nobody. So such a thing put on the open ground is
+refused with its place and turn in the building, which the client sends by itself; on the floors of two buildings at once it
+is refused. From a Soul, a helper or an operator the parameter is refused `edit.not-through`.
+
 The world's own creator can say of an edit which things of the same file already stand here (parameter 10 of the edit
 intent, [intents](../../v2/docs/intents.md)). A pair of the file's things that stood through each other there may stand so
 here, and one whose own point is on the land may reach past its edge, by at most 100 m. Whatever else stands here is judged
