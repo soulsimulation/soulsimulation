@@ -566,7 +566,7 @@ export function applyBuildingFinish(material:THREE.Material,layer:'wall'|'roof'|
 export function keepRealism(from:THREE.Material,to:THREE.Material){
  const p=patched.get(from),i=installed.get(from);
  if(!p||!i||i.mural||from.onBeforeCompile===p.onBeforeCompile||patched.has(to)||!(to instanceof THREE.MeshStandardMaterial))return false;
- install(to,p.cls,i.realism.w,i.realism.y,(p.names??[]).join('|'),{role:i.style.x,wall:i.style.y,roof:i.style.z,baseY:i.style.w,paint:i.paint,trim:i.trim},i.facade);return true;
+ install(to,p.cls,i.realism.w,i.realism.y,(p.names??[]).join('|'),{role:i.style.x as BuildingStyle['role'],wall:i.style.y,roof:i.style.z,baseY:i.style.w,paint:i.paint,trim:i.trim},i.facade);return true;
 }
 /** W2b: a lawn turf material (vertex-coloured) takes the meadow ground class with old Eden's mown bands along `axis`
  *  (a unit xz direction; the lawn's long side). One material per axis; same program as every ground. */
