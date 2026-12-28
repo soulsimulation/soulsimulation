@@ -49,9 +49,9 @@ export function useWordsAboveBar(root:RefObject<HTMLDivElement|null>,build:numbe
   words.forEach(({el},i)=>{if(by[i])el.style.marginTop=`${-by[i]!}px`;});
   for(const el of lifted.current)if(!up.has(el))el.style.marginTop='';
   lifted.current=up;
-  // a conversation's button that would cover them goes beside them
-  const free=up.size?words.map((w,i)=>({...w.at,top:w.at.top-by[i]!,bottom:w.at.bottom-by[i]!})).filter(w=>w.bottom<=bar!.top):[];
-  for(const el of frame.querySelectorAll<HTMLElement>('.conversation-marker')){const r=el.getBoundingClientRect(),was=Number.parseFloat(el.style.marginLeft)||0,by=besideWords({left:r.left-was,right:r.right-was,top:r.top,bottom:r.bottom},free);el.style.marginLeft=by?`${-by}px`:'';}
+  // a conversation's button that would cover them goes beside them, and beside another's that stands there
+  const free=up.size?words.map(({at},i)=>({left:at.left,right:at.right,top:at.top-by[i]!,bottom:at.bottom-by[i]!})).filter(w=>w.bottom<=bar!.top):[];
+  for(const el of frame.querySelectorAll<HTMLElement>('.conversation-marker')){const r=el.getBoundingClientRect(),was=Number.parseFloat(el.style.marginLeft)||0,at={left:r.left-was,right:r.right-was,top:r.top,bottom:r.bottom},by=besideWords(at,free);el.style.marginLeft=by?`${-by}px`:'';if(up.size)free.push({...at,left:at.left-by,right:at.right-by});}
  });
  useEffect(()=>()=>{for(const el of lifted.current)el.style.marginTop='';},[]);
 }

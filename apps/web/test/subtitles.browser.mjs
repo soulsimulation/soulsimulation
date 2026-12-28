@@ -110,15 +110,15 @@ const sideways=async()=>{
   const at=await page.evaluate(()=>{const box=e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom,text:e.textContent.slice(0,30)};};return {bar:box(document.querySelector('[data-build-bar]')),lines:[...document.querySelectorAll('.subtitles p')].map(box),bubbles:[...document.querySelectorAll('[data-speech-popup]')].filter(p=>!p.hidden).map(box)};});seen.push({what,...at});}
  summary.sideways=seen;for(const {what,bar,lines,bubbles} of seen){assert.ok(lines.length+bubbles.length>=2,what);for(const l of [...lines,...bubbles])assert.ok(!over(l,bar)&&l.y>=0,`${what}: "${l.text}" is behind the bar`);}await context.close();
 };
-// the same with four short lines and the button of their conversation: it stands beside the words that went up, and goes back when the bar closes
+// the same with four short lines and the buttons of two conversations: they stand beside the words that went up, and go back when the bar closes
 const button=async()=>{
  const {page,context}=await open({width:844,height:390}),button=()=>page.evaluate(()=>[...document.querySelectorAll('.conversation-marker')].map(e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom};}));
- for(const [who,text] of [['ada','Fresh bread!'],['kit','All aboard!'],['oona','Wait for me.'],['bram','I am in.']]){await page.evaluate(([w,t])=>window.__say(w,t),[who,text]);await page.waitForTimeout(400);}
- await page.evaluate(()=>{window.__still=true;window.__state({cameraMode:'manual',speechAnchors:['kit','oona','bram'].map((soulId,i)=>({soulId,x:390+i*30,y:165,visible:true,distance:9}))});});await page.waitForTimeout(300);const before=await button();assert.equal(before.length,1);
+ for(const [who,text] of [['basil','Any bread?'],['ada','Fresh bread!'],['kit','All aboard!'],['oona','Wait for me.'],['bram','I am in.']]){await page.evaluate(([w,t])=>window.__say(w,t),[who,text]);await page.waitForTimeout(400);}
+ await page.evaluate(()=>{window.__still=true;window.__state({cameraMode:'manual',speechAnchors:['kit','oona','bram','ada','basil'].map((soulId,i)=>({soulId,x:390+i%3*30,y:165,visible:true,distance:9}))});});await page.waitForTimeout(300);const before=await button();assert.equal(before.length,2);
  await page.evaluate(()=>window.__build('place'));await page.waitForTimeout(600);await page.screenshot({path:`${run}/sideways-button.png`});
- const bar=await page.evaluate(()=>document.querySelector('[data-build-bar]').getBoundingClientRect().top),up=(await page.evaluate(()=>[...document.querySelectorAll('.world-speech-bubble')].filter(e=>e.style.marginTop).map(e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom,text:e.textContent};}))),[b]=await button();
- summary.button={before,b,bar,up};assert.ok(up.length>=3,up.length+' lines went up');for(const w of up)assert.ok(w.bottom<=bar&&!over(w,b),`"${w.text}" is behind the button`);assert.ok(b.x>=0&&b.bottom<=bar,'the button is seen');
- await page.click('[data-build-close]');await page.waitForTimeout(400);assert.deepEqual(await button(),before,'the button is back');await context.close();
+ const bar=await page.evaluate(()=>document.querySelector('[data-build-bar]').getBoundingClientRect().top),up=(await page.evaluate(()=>[...document.querySelectorAll('.world-speech-bubble')].filter(e=>e.style.marginTop).map(e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom,text:e.textContent};}))),both=await button();
+ summary.button={before,both,bar,up};assert.ok(up.length>=3,up.length+' lines went up');for(const b of both){for(const w of up)assert.ok(w.bottom<=bar&&!over(w,b),`"${w.text}" is behind the button`);assert.ok(b.x>=0&&b.bottom<=bar,'the button is seen');}assert.ok(!over(...both),'nor one button behind the other');
+ await page.click('[data-build-close]');await page.waitForTimeout(400);assert.deepEqual(await button(),before,'the buttons are back');await context.close();
 };
 if(process.env.SUBTITLES_PART==='sideways'){await sideways();await button();}
 else if(process.env.SUBTITLES_PART){const part={build:overBuild,card:besideCard}[process.env.SUBTITLES_PART];for(const s of SIZES)await part(s);}
