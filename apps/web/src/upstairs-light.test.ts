@@ -54,8 +54,9 @@ test('the roof over a lit storey stays dark where only one floor lights its laye
   assert.deepEqual(told(lamp(0, 3), lamp(2, 3.2)), [[1, true], [1, true]], 'one storey');
   assert.deepEqual(told(lamp(0, 3), lamp(0, 6)), [[1, true], [2, true]], 'two storeys, a layer each');
   assert.deepEqual(told(lamp(0, 3), lamp(0, 6), lamp(0, 9)).map((s) => s[1]).sort(), [false, false, true], 'three: two of them share');
-  assert.deepEqual(told(lamp(0, 3, box(0)), lamp(6.4, 5, box(6.4))), [[1, true], [1, true]], 'houses side by side at different heights: each pool ends at its own walls');
-  assert.deepEqual(told(lamp(0, 3, box(0)), lamp(6.4, 5, box(6.4, Math.PI / 4))), [[1, true], [2, true]], 'one that is turned reaches over the other');
+  assert.deepEqual(told(lamp(0, 3, box(0)), lamp(6.4, 5, box(6.4))), [[1, true], [2, true]], 'houses side by side at different heights: a layer each, as before');
+  const row = [lamp(0, 3, box(0)), lamp(6.4, 5, box(6.4)), lamp(12.8, 7, box(12.8))]; assert.deepEqual(told(...row).map((s) => s[1]), [true, true, true], 'also where two of them share one: each pool ends at its own walls');
+  assert.deepEqual(told(lamp(0, 3, box(0)), lamp(0, 6, box(0)), lamp(0, 9, box(0)), lamp(6.4, 9, box(6.4))), [[1, false], [2, true], [1, false], [1, false]], 'one answer for houses that touch, for a point of the map holds light of both');
   const map = new PatternNightMap(), one = lamp(0, 3), two = { ...lamp(0, 3), sole: true }; map.setSources([one, two], { x0: -50, z0: -50, x1: 50, z1: 50 });
   const tint = (map as unknown as { geometry: THREE.InstancedBufferGeometry }).geometry.getAttribute('tint'); assert.ok(tint.getW(0) > 0); assert.equal(tint.getW(1), -tint.getW(0)); map.dispose();
   assert.match(THREE.ShaderChunk.lights_fragment_end, /if\(edenSole\)edenUpper\.rgb\*=edenUnderRoof/);

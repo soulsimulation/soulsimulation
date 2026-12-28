@@ -52,35 +52,39 @@ export type NightSource={x:number;z:number;radius:number;intensity:number;color:
  layer?:number;
  /** Indoors on an upper storey: the outline of that storey's rooms, where the pool ends (middle, half sizes, the house's turn). */
  room?:{x:number;z:number;hx:number;hz:number;yaw:number};
- /** On an upper storey: no pool that meets this one in its layer, directly or through others, stands on another floor (storeyLayers). */
+ /** On an upper storey: the pools of its layer that meet, here and in the houses next to it, stand on one floor each (storeyLayers). */
  sole?:boolean};
 type Outline=NonNullable<NightSource['room']>;
-/** Whether two outlines lie over each other, however they are turned: apart, there is a line along a side of one between them. */
-function outlinesMeet(a:Outline,b:Outline):boolean{
+/** Whether two outlines lie over each other or less than `gap` metres apart, however they are turned: farther apart, there is a line
+ *  along a side of one between them. */
+function outlinesMeet(a:Outline,b:Outline,gap:number):boolean{
  const dx=b.x-a.x,dz=b.z-a.z,c=Math.abs(Math.cos(a.yaw-b.yaw)),d=Math.abs(Math.sin(a.yaw-b.yaw));
- const apart=(o:Outline,p:Outline)=>{const co=Math.cos(o.yaw),si=Math.sin(o.yaw);return Math.abs(dx*co-dz*si)>=o.hx+p.hx*c+p.hz*d||Math.abs(dx*si+dz*co)>=o.hz+p.hx*d+p.hz*c;};
+ const apart=(o:Outline,p:Outline)=>{const co=Math.cos(o.yaw),si=Math.sin(o.yaw);return Math.abs(dx*co-dz*si)>=o.hx+p.hx*c+p.hz*d+gap||Math.abs(dx*si+dz*co)>=o.hz+p.hx*d+p.hz*c+gap;};
  return !apart(a,b)&&!apart(b,a);
 }
 /** #6678: upper-storey map layers. Two keep three stacked storeys (ground and two above) apart; a fourth stacked storey
  *  shares a layer with one of them, and where their pools overlap the layer holds their mean floor. */
 export const STOREY_LAYERS=2;
+/** Metres: pools farther apart than this never share a point of the map, whose points lie up to 1.2 m apart. */
+const MAP_GAP=2.4;
 /** #6678: give each upper-storey source (base = its floor) a layer, 1..STOREY_LAYERS: sources whose pools overlap at
  *  floors more than half a metre apart go to different layers where they can; otherwise to the layer they share least. */
 export function storeyLayers(upper:readonly NightSource[],layers=STOREY_LAYERS){
  const placed:NightSource[][]=Array.from({length:layers},()=>[]);
  const reach=(s:NightSource)=>1.5*Math.max(s.radius,s.halo??s.radius*2.5);
- const meet=(s:NightSource,t:NightSource)=>Math.hypot(t.x-s.x,t.z-s.z)<reach(s)+reach(t)&&(!s.room||!t.room||outlinesMeet(s.room,t.room));
  for(const s of [...upper].sort((a,b)=>(a.base??0)-(b.base??0))){
   let best=0,least=Infinity;
   for(let l=0;l<layers;l++){let clashes=0;
-   for(const t of placed[l])if(Math.abs((t.base??0)-(s.base??0))>.5&&meet(s,t))clashes++;
+   for(const t of placed[l])if(Math.abs((t.base??0)-(s.base??0))>.5&&Math.hypot(t.x-s.x,t.z-s.z)<reach(s)+reach(t))clashes++;
    if(clashes<least){least=clashes;best=l;}if(!clashes)break;}
   placed[best].push(s);s.layer=best+1;
  }
+ // One answer for all that stand so near each other that a point of the map holds light of both: it is a sign, and signs must not mix.
+ const beside=(s:NightSource,t:NightSource,gap:number,far:number)=>Math.hypot(t.x-s.x,t.z-s.z)<(reach(s)+reach(t))*far&&(!s.room||!t.room||outlinesMeet(s.room,t.room,gap));
  for(const all of placed){const left=new Set(all);
   for(const first of all)if(left.delete(first)){
-   const group=[first];for(const s of group)for(const t of left)if(meet(s,t)){left.delete(t);group.push(t);}
-   const floors=group.map(s=>s.base??0),sole=Math.max(...floors)-Math.min(...floors)<=.5;for(const s of group)s.sole=sole;
+   const group=[first];for(const s of group)for(const t of left)if(beside(s,t,MAP_GAP,1.5)){left.delete(t);group.push(t);}
+   const sole=!group.some((s,i)=>group.some((t,k)=>k>i&&Math.abs((t.base??0)-(s.base??0))>.5&&beside(s,t,0,1)));for(const s of group)s.sole=sole;
   }
  }
 }
