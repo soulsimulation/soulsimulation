@@ -13,7 +13,7 @@ import './gen-mesh/areas.mesh.ts';
 import { arrivalMark } from './arrival-marks.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import { fixTerrain } from './v2-engine/source/scene-offer.ts';
-import { COMES_IN_MS, ComingIn, LATER_BEYOND_M, firstUse, waits } from './later-things.ts';
+import { COMES_IN_MS, ComingIn, JUMP_M, LATER_BEYOND_M, firstUse, waits } from './later-things.ts';
 import { viewKnown } from './place-link.ts';
 
 type Drawn = { obj: THREE.Object3D; noFreeze?: boolean };
@@ -91,8 +91,53 @@ test('which addresses say where the camera opens, and that the page asks its own
   for (const [search, hash] of [['', ''], ['?at=1320,50', ''], ['?at=1320,0,50', '#'], ['?eye=1,2,3&at=4,5,6', '#watch'], ['?place=', '']]) assert.equal(viewKnown(search, hash, false), true, search + hash);
   for (const [search, hash] of [['?place=The+pier', ''], ['', '#soul/ivy'], ['?follow=1', '#soul/ivy'], ['', '#something']]) assert.equal(viewKnown(search, hash, false), false, search + hash);
   assert.equal(viewKnown('', '#t=5', true), true, 'a moment'); assert.equal(viewKnown('?place=The+pier', '#t=5', true), false);
-  const src = readFileSync(new URL('./LiveWorld.tsx', import.meta.url), 'utf8'), line = src.split('\n').find((l) => l.includes('entityLayer.buildBefore('))!;
+  const src = readFileSync(new URL('./LiveWorld.tsx', import.meta.url), 'utf8'), line = src.split('\n').find((l) => l.includes('entityLayer.buildBefore(viewFound'))!;
   assert.match(line, /compileInitialPrograms\(\).*buildBefore\(viewFound.*camera\.position.*controls\.target.*:null,abort\.signal\)\)\.then\(done,done\)/, 'the frames are held (programsPending) until it is done');
+});
+/** The page's pictures: each asks from where its camera stands, and is taken or waited for. */
+function page(f: Awaited<ReturnType<typeof world>>) {
+  const no = new AbortController().signal; let taken = 0;
+  const picture = (x: number, update = true) => { f.eye(x); if (update) f.frame(); const yes = f.layer.landStands([[x, 40], [x, 20]], no); if (yes) taken++; return yes; };
+  const waited = async (x: number, update = true) => { let n = 0; while (!picture(x, update)) { if (n++ > 2000) assert.fail(`no picture from ${x}`); await new Promise((r) => setTimeout(r)); } return n; };
+  return { picture, waited, taken: () => taken };
+}
+test('Souls that are listed after the page asked: the cut to them waits, behind the cover and after it', async () => {
+  const f = await world([ground('near', 20), ground('town', 1300), ground('away', 3200)], 7000), p = page(f); f.first();
+  await f.layer.buildBefore([[0, 0], [0, 10]], new AbortController().signal); assert.equal(f.has('town'), false, 'asked at the camp: nothing');
+  assert.ok(await p.waited(1320, false) > 0, 'the first picture from the town waits'); assert.deepEqual([f.has('town'), f.clear('town'), f.has('away')], [true, 1, false]);
+  arrivalMark('first-live-frame'); assert.equal(p.picture(1330), true, 'then none waits there'); assert.equal(p.picture(0), true, 'nor back at the camp');
+  if (!f.has('away')) assert.ok(await p.waited(3210, false) > 0, 'a jump later on waits, too'); assert.equal(p.picture(3210), true); assert.deepEqual([f.has('away'), f.clear('away')], [true, 1]); f.layer.dispose();
+});
+test('from the camp no picture ever waits, while all of them come', async () => {
+  arrivalMark('first-live-frame'); const f = await world([ground('near', 20), ground('town', 1300), ground('away', 3200)], 7000), p = page(f); f.first();
+  slowly(0.5, () => { until('all', 5000, () => !f.self.later.size && f.clear('away') === 1, () => assert.equal(p.picture(0), true)); }); f.frame(); assert.equal(f.self.drawn.get(f.id('away'))!.noFreeze, false); f.layer.dispose();
+});
+test('a jump to one that is just coming in: it is whole; who walks there sees it come', async () => {
+  arrivalMark('first-live-frame'); const f = await world([ground('near', 20), ground('town', 1300)], 7000), p = page(f); f.first(); p.picture(0);
+  until('drawn', 2000, () => f.has('town'), () => p.picture(0)); p.picture(0); for (let i = 0; i < 20; i++) p.picture(0); const half = f.clear('town'); assert.ok(half > 0 && half < 1, `${half}`);
+  let was = half; for (let x = 0; f.clear('town') < 1; x += JUMP_M / 2) { assert.ok(x < 5000); assert.equal(p.picture(x), true); assert.ok(f.clear('town') - was < 0.02, 'no step on the way'); was = f.clear('town'); }
+  const g = await world([ground('near', 20), ground('town', 1400)], 7000), q = page(g); g.first(); q.picture(0); until('drawn', 2000, () => g.has('town'), () => q.picture(0)); assert.ok(g.clear('town') < 1);
+  assert.equal(q.picture(1420), true); assert.equal(g.clear('town'), 1); for (let i = 0; i < 3; i++) q.picture(1420); assert.equal(g.self.drawn.get(g.id('town'))!.noFreeze, false, 'at rest'); f.layer.dispose(); g.layer.dispose();
+});
+test('a jump to one whose other half is still to come waits for both', async () => {
+  arrivalMark('first-live-frame'); const f = await world([ground('near', 20), ground('a', 1300, { streaks: 0.3 }), ground('b', 2600, { streaks: 0.3 })], 7000), p = page(f); f.first();
+  slowly(0.5, () => { until('a', 2000, () => f.has('a'), () => f.frame()); }); if (!f.has('b')) assert.equal(f.clear('a'), 0); await p.waited(1320); assert.deepEqual([f.clear('a'), f.clear('b')], [1, 1]); f.layer.dispose();
+});
+test('one that cannot be built, or whose land never rests, holds the pictures only for a while', async () => {
+  arrivalMark('first-live-frame'); const f = await world([ground('near', 20), ground('town', 1300)], 7000), p = page(f), warn = console.warn; f.first(); let said = 0; console.warn = () => { said++; };
+  const own = f.layer as unknown as { buildBefore: unknown }; own.buildBefore = () => Promise.reject(Error('no')); assert.equal(p.picture(1320, false), false); await new Promise((r) => setTimeout(r, 5)); const yes = p.picture(1320, false); console.warn = warn; assert.equal(yes, true); assert.equal(said, 1); f.layer.dispose();
+  const g = await onTiles(), q = page(g), inner = g.layer as unknown as { partsReady(e: Entity, until: number, at?: string): boolean }, part = inner.partsReady.bind(g.layer); let n = 0;
+  inner.partsReady = (e, u, at) => { const all = part(e, u, at); if (!all) { n++; g.self.rebuildTerrain(new Set(['0,3'])); } return all; };   // new land after every slice
+  const clock = performance.now; let t = clock.call(performance); performance.now = () => (t += 30);   // each look at the clock is 30 ms: no slice holds a whole ground
+  try { await q.waited(1020, false); } finally { performance.now = clock; } assert.ok(n > 3, `begun again ${n} times`); assert.equal(g.has('far'), true); assert.equal(g.off(), 0); g.layer.dispose(); groundTime.now = groundTime.named = null as never;
+});
+test('the page asks last before each picture, and its other cameras ask for all of it', () => {
+  const src = readFileSync(new URL('./LiveWorld.tsx', import.meta.url), 'utf8').split('\n'), at = (t: string) => { const n = src.flatMap((l, i) => l.includes(t) ? [i] : []); assert.equal(n.length, 1, t); return n[0]; }, ask = at('entityLayer.landStands(');
+  assert.match(src[ask], /landWaits=!holdDraw&&!entityLayer\.landStands\(\[\[camera\.position\.x,camera\.position\.z\],\[controls\.target\.x,controls\.target\.z\]\],abort\.signal\)/);
+  const drawn = at('if(holdDraw||rests){'), moved = src.flatMap((l, i) => i < drawn && /camera\.(position\.(copy|set|from|add)|lookAt)|controls\.update\(/.test(l) ? [i] : []).at(-1)!; assert.ok(moved < ask && ask < drawn, `${moved} ${ask} ${drawn}`);
+  assert.match(src[at('const rests=')], /rests=landWaits\|\|/); assert.match(src[at('initialGate.firstFrame(')], /!holdDraw&&!landWaits&&/, 'the cover does not go for a picture that waits');
+  assert.match(src[at('placePreviews.before=')], /buildBefore\(null,abort\.signal\)/);
+  assert.match(readFileSync(new URL('./WorldPlacePreviews.ts', import.meta.url), 'utf8'), /this\.before\?\.\(\)\)\.then\(\(\)=>alive\(\)\?render/); assert.match(readFileSync(new URL('./ContextView.ts', import.meta.url), 'utf8'), /layer\.fill;\s*await layer\.buildBefore\(null, ac\.signal\)/);
 });
 const flat = (y: number) => new Float32Array(TILE_N * TILE_N).fill(y);
 /** A world on flat tiles, and how many corners of a ground lie off the land. */

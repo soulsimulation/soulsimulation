@@ -43,6 +43,7 @@ global.contextRender = async ({ snapshot, target, detail }) => {
     try {
         await layer.start(ac.signal, undefined, snapshot);
         await layer.fill;
+        await layer.buildBefore(null, ac.signal);   // #10723: what a page puts off stands in this one picture
         releaseBuildingWorkersWhenIdle();
         await whenAssetsSettled();
         // TextureLoader completes through the shared manager. Never label a partially loaded image current.

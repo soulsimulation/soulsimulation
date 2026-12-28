@@ -27,6 +27,7 @@ export function waits<T>(list: readonly { of: T; later: Later; away: number }[])
 export class ComingIn {
   private readonly looks = new Map<string, { of: { opacity: number }; from: number | null }>();
   get size() { return this.looks.size; }
+  has(look: string) { return this.looks.has(look); }
   hold(look: string, of: { opacity: number }) { if (!this.looks.has(look)) { of.opacity = 0; this.looks.set(look, { of, from: null }); } }
   go(look: string, now: number) { const c = this.looks.get(look); if (c) c.from ??= now; }
   step(now: number) {
@@ -41,6 +42,8 @@ export class ComingIn {
   end() { for (const { of } of this.looks.values()) of.opacity = 1; this.looks.clear(); }
 }
 
+/** Further than this between two pictures is a jump, not a way: nothing of the picture before is left to compare with. */
+export const JUMP_M = 50;
 /** Drawn once wherever it lies, also behind the camera: a program's first use holds the picture, and that is to be over with the arrival. */
 export function firstUse(o: THREE.Object3D | undefined) {
   const mesh = o as THREE.Mesh | undefined; if (!mesh?.isMesh || !mesh.frustumCulled) return;

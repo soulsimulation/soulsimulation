@@ -98,10 +98,12 @@ export class WorldPlacePreviews{
   * and keeps the clearest of the 8 views of a place mostly hidden (a house among trees) rather than none. */
  forShots(){this.pacer=new ShotPacer({now:()=>performance.now(),wait:()=>Promise.resolve(),idle:()=>Promise.resolve()},0,0);this.maxHidden=.85;}
  invalidate(){this.revision++;this.images.clear();this.pending.clear();}
+ /** Asked before each picture: what the world still puts off stands first. */
+ before:(()=>Promise<void>)|null=null;
  private request(key:string,render:(alive:()=>boolean)=>Promise<string|null>):Promise<string|null>{
   if(this.closed)return Promise.resolve(null);if(this.images.has(key))return Promise.resolve(this.images.get(key)!);const pending=this.pending.get(key);if(pending)return pending;const revision=this.revision;
   const alive=()=>!this.closed&&revision===this.revision;
-  const job=this.tail.then(()=>alive()?render(alive):null).catch(()=>null).then(image=>{if(this.closed||revision!==this.revision)return null;this.pending.delete(key);if(image)this.images.set(key,image);if(this.images.size>24)this.images.delete(this.images.keys().next().value!);return image;});this.pending.set(key,job);this.tail=job;return job;
+  const job=this.tail.then(()=>this.before?.()).then(()=>alive()?render(alive):null).catch(()=>null).then(image=>{if(this.closed||revision!==this.revision)return null;this.pending.delete(key);if(image)this.images.set(key,image);if(this.images.size>24)this.images.delete(this.images.keys().next().value!);return image;});this.pending.set(key,job);this.tail=job;return job;
  }
  private async render(id:string,key:string,alive:()=>boolean,location?:WorldLocation,whole=true):Promise<string|null>{
   const served=await cdnRoute(placeShotPath(key)).catch(()=>null);if(served)return served.url;  // published per build by the release (perf owns CDN): every visitor sees the same picture
