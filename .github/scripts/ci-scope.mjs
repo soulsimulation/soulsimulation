@@ -186,11 +186,12 @@ export const JOBS = [
   // pinned editKinds decoder and the page's K41 edit batch. The job builds the package and fails if either skips.
   // `pathsOnly`: only the replica crate, the lockfile and the two tests' own files select it, and the full runs.
   { name: 'decoder', kind: 'decoder', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(v2\/crates\/replica\/|v2\/Cargo\.lock$|tools\/world-launcher\/canonical-appearance|apps\/web\/src\/v2-engine\/creator-build)/ },
-  // worldd's nightly tests (`ci.sh worldd-nightly`: the real-grips step-out, about 15 minutes), on
-  // their own runner so neither they nor tests/edit_served.rs (v2-worldd-edit-0 and -1) runs into the v2 jobs'
-  // 45-minute limit. `fullOnly`: no diff selects it, and only the daily and manual full runs (FULL_EVENTS) run it, the
+  // worldd's nightly tests (`ci.sh worldd-nightly` and `worldd-nightly-storeys`, about 28 minutes each: one leg with them
+  // all was cut at the limit on 27 Dec), on their own runners so neither they nor tests/edit_served.rs
+  // (v2-worldd-edit-0 and -1) runs into the v2 jobs' 45-minute limit. `fullOnly`: no diff selects it, and only the daily and manual full runs (FULL_EVENTS) run it, the
   // runs where ci.sh runs those tests.
   { name: 'v2-worldd-nightly', kind: 'v2', leg: 'worldd-nightly', assets: false, steps: [], fullOnly: true },
+  { name: 'v2-worldd-nightly-storeys', kind: 'v2', leg: 'worldd-nightly-storeys', assets: false, steps: [], fullOnly: true },
   // worldd's served slot exits (`ci.sh worldd-slots`: tests/slot_exits.rs's ignored tests, one at a time, about 14
   // minutes), full runs only like the nightly leg: on the worldd leg they took it past its 45-minute limit on 7 Dec (#6793).
   { name: 'v2-worldd-slots', kind: 'v2', leg: 'worldd-slots', assets: false, steps: [], fullOnly: true },
