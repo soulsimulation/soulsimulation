@@ -286,6 +286,14 @@ test('outdoors: a third is there but hidden, and the two who stand take a step a
     for (const id of ['ada', 'bo']) w.frame[id]!.activity = 'walk'; const t = clock, rows = w.play(.8); for (const id of ['ada', 'bo']) w.frame[id]!.activity = 'idle'; rows.push(...w.play(4)); const at = cuts(rows);
     assert.ok(at.every((c, i) => !i || c - at[i - 1]! >= 3), `${k}: ${at.map((c) => (c - t).toFixed(2))}`); w.close(); }
 });
+test('outdoors: two who stand take steps again and again: the place is not given up for it; they go: it is, after 3 to 4 s', async () => {
+  const PAIR: Who = { ada: { at: [30, 30], to: [31.4, 30] }, bo: { at: [31.4, 30], to: [30, 30] } };
+  for (let k = 0; k < 20; k++) for (const [step, stand] of [[.5, .5], [.8, 4.2]] as const) {
+    const w = await stay(PAIR, [30.7, 1.6, 40]); w.play(12 + k / 20); const rows: ReturnType<typeof w.play> = [], set = (a: string) => { for (const id of ['ada', 'bo']) w.frame[id]!.activity = a; };
+    for (let s = 0; s < 15; s += step + stand) { set('walk'); rows.push(...w.play(step)); set('idle'); rows.push(...w.play(stand)); }
+    assert.deepEqual(cuts(rows), [], `${k}: ${step} s of walking, ${stand} s of standing`);
+    set('walk'); const t = clock, gone = cuts(w.play(6))[0]! - t; assert.ok(gone >= 3 && gone <= 4.2, `${k}: left after ${gone}`); w.close(); }
+});
 test('automatic: somebody steps before them and stays: after 3 to 4 s the planner\'s picture, with a cut; another kind of shot between ends the place', async () => {
   const { w, beat } = await alone(LAWN, [30.8, 1.6, 33]), p = w.at(), t = clock; for (const [i, id] of Object.keys(LAWN).entries()) { const h = w.frame[id]!.p; w.put('z' + i, [(h[0]! + p[0]!) / 2, (h[2]! + p[2]!) / 2], [60, 60]); }
   const at = cuts(w.play(6)); assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.5, `${at.map((x) => x - t)}`); assert.deepEqual(w.at(), [30.8, 1.6, 33]); w.close();

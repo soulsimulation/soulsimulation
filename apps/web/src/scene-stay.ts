@@ -332,6 +332,7 @@ export class SceneStay {
     const within = (room: number) => room === OPEN ? still.length > 1 ? still : [] : here.filter(id => roomOf(id) === room), first = () => roomOf(here[0]) || (still.length > 1 ? OPEN : 0);
     const from = performance.now(), who = (of: readonly string[]) => [...of].sort().join(); let cut = false, listed = false;
     if (on.search && (on.search.room !== (was && within(was.room).length ? was.room : first()) || on.search.ids.some(id => !frame[id]))) on.search = null;
+    if (was && was.empty != null && within(was.room).length) was.empty = null; // (seen at every picture: who steps again and again isn't gone)
     if (!on.search && (!was || now - was.judged >= wait)) {
       let room = was?.room ?? first(), ids = within(room);
       let is: Judged = { seen: 0, worth: 0 }, search = !was, back = 1, partly = false;
@@ -345,7 +346,7 @@ export class SceneStay {
         // (while as many are seen as before, somebody who turns about say, a shot has its time)
         search = was.badAt !== null && now - was.badAt >= WORSE && (is.seen < was.seen || now - was.since >= HOLD.turns);
         // (nobody of them is here, or stands: all take a step at once, say. That counts by itself, or a picture that was worse before is given up for it at once)
-        if (ids.length) was.empty = null; else { was.empty ??= now; search = now - was.empty >= WORSE; }
+        if (!ids.length) { was.empty ??= now; search = now - was.empty >= WORSE; }
         // (a place shows only some of them, the best there was then: one worth clearly more is taken once there is one, more people alone are no reason)
         if (!search && was.badAt === null && is.seen < ids.length && now - was.all >= PARTLY && !ids.some(id => /^(walk|jog|run)/.test(frame[id].activity ?? ''))) { search = partly = true; was.all = now; back = BACK; is = r.drawn(() => this.judge(was.pose, ids, aspect, true, BACK)); }
         if (search && !ids.length) { room = first(); ids = within(room); }
