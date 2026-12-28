@@ -1,0 +1,413 @@
+{
+ "format": "souls-entry/1",
+ "kind": "wish:song_gate",
+ "owner": "thing",
+ "geometry": {
+  "bounds_mm": [
+   2000,
+   2200,
+   200
+  ],
+  "doorway": "open",
+  "parts": {
+   "door": {
+    "field": "open",
+    "axis": "y",
+    "pivot_mm": [
+     -850,
+     0,
+     0
+    ],
+    "edge_mm": [
+     850,
+     0,
+     0
+    ],
+    "turn_mdeg": {
+     "true": -90000,
+     "false": 0
+    }
+   }
+  }
+ },
+ "state": {
+  "open": {
+   "n": 28,
+   "type": "bool",
+   "default": false,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "step": {
+   "n": 29,
+   "type": "int",
+   "unit": "count",
+   "min": 0,
+   "max": 3,
+   "default": 0,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "reactions": {
+  "first": {
+   "when": {
+    "on": "near_changed",
+    "kind": "wish:low_bell",
+    "field": "rings",
+    "within_mm": 9000
+   },
+   "needs": [
+    {
+     "need": "state",
+     "field": "open",
+     "is": false
+    },
+    {
+     "need": "state",
+     "field": "step",
+     "at_least": 0
+    }
+   ],
+   "do": [
+    {
+     "change": "set",
+     "field": "step",
+     "to": 1
+    }
+   ]
+  },
+  "second": {
+   "when": {
+    "on": "near_changed",
+    "kind": "wish:middle_bell",
+    "field": "rings",
+    "within_mm": 9000
+   },
+   "needs": [
+    {
+     "need": "state",
+     "field": "open",
+     "is": false
+    },
+    {
+     "need": "state",
+     "field": "step",
+     "is": 1
+    }
+   ],
+   "do": [
+    {
+     "change": "set",
+     "field": "step",
+     "to": 2
+    }
+   ]
+  },
+  "second_wrong": {
+   "when": {
+    "on": "near_changed",
+    "kind": "wish:middle_bell",
+    "field": "rings",
+    "within_mm": 9000
+   },
+   "needs": [
+    {
+     "need": "state",
+     "field": "open",
+     "is": false
+    },
+    {
+     "need": "state",
+     "field": "step",
+     "not": 1
+    }
+   ],
+   "do": [
+    {
+     "change": "set",
+     "field": "step",
+     "to": 0
+    }
+   ]
+  },
+  "third": {
+   "when": {
+    "on": "near_changed",
+    "kind": "wish:high_bell",
+    "field": "rings",
+    "within_mm": 9000
+   },
+   "needs": [
+    {
+     "need": "state",
+     "field": "open",
+     "is": false
+    },
+    {
+     "need": "state",
+     "field": "step",
+     "is": 2,
+     "says": "how"
+    }
+   ],
+   "do": [
+    {
+     "change": "set",
+     "field": "step",
+     "to": 3
+    },
+    {
+     "change": "set",
+     "field": "open",
+     "to": true,
+     "event": "opened"
+    }
+   ]
+  },
+  "third_wrong": {
+   "when": {
+    "on": "near_changed",
+    "kind": "wish:high_bell",
+    "field": "rings",
+    "within_mm": 9000
+   },
+   "needs": [
+    {
+     "need": "state",
+     "field": "open",
+     "is": false
+    },
+    {
+     "need": "state",
+     "field": "step",
+     "not": 2
+    }
+   ],
+   "do": [
+    {
+     "change": "set",
+     "field": "step",
+     "to": 0
+    }
+   ]
+  }
+ },
+ "text": {
+  "card": "A gate that opens to three bells in order.",
+  "sound": "sound",
+  "how": "Ring the low bell, then the middle one, then the high one."
+ },
+ "looks": {
+  "shape": {
+   "round": 0,
+   "tags": [
+    "gate"
+   ],
+   "palette": {
+    "iron": "#3c4148",
+    "wood": "#7a5636"
+   },
+   "shapes": [
+    {
+     "kind": "box",
+     "at": [
+      -950,
+      1100,
+      0
+     ],
+     "size": [
+      140,
+      2200,
+      140
+     ],
+     "tint": "iron"
+    },
+    {
+     "kind": "box",
+     "at": [
+      950,
+      1100,
+      0
+     ],
+     "size": [
+      140,
+      2200,
+      140
+     ],
+     "tint": "iron"
+    },
+    {
+     "kind": "box",
+     "at": [
+      -680,
+      1000,
+      0
+     ],
+     "size": [
+      300,
+      1800,
+      50
+     ],
+     "tint": "wood",
+     "role": "door",
+     "pivot": [
+      -850,
+      0,
+      0
+     ]
+    },
+    {
+     "kind": "box",
+     "at": [
+      -340,
+      1000,
+      0
+     ],
+     "size": [
+      300,
+      1800,
+      50
+     ],
+     "tint": "wood",
+     "role": "door",
+     "pivot": [
+      -850,
+      0,
+      0
+     ]
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      1000,
+      0
+     ],
+     "size": [
+      300,
+      1800,
+      50
+     ],
+     "tint": "wood",
+     "role": "door",
+     "pivot": [
+      -850,
+      0,
+      0
+     ]
+    },
+    {
+     "kind": "box",
+     "at": [
+      340,
+      1000,
+      0
+     ],
+     "size": [
+      300,
+      1800,
+      50
+     ],
+     "tint": "wood",
+     "role": "door",
+     "pivot": [
+      -850,
+      0,
+      0
+     ]
+    },
+    {
+     "kind": "box",
+     "at": [
+      680,
+      1000,
+      0
+     ],
+     "size": [
+      300,
+      1800,
+      50
+     ],
+     "tint": "wood",
+     "role": "door",
+     "pivot": [
+      -850,
+      0,
+      0
+     ]
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      500,
+      40
+     ],
+     "size": [
+      1700,
+      120,
+      40
+     ],
+     "tint": "iron",
+     "role": "door",
+     "pivot": [
+      -850,
+      0,
+      0
+     ]
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      1500,
+      40
+     ],
+     "size": [
+      1700,
+      120,
+      40
+     ],
+     "tint": "iron",
+     "role": "door",
+     "pivot": [
+      -850,
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  "table": [
+   {
+    "part": "door",
+    "field": "open",
+    "do": "rotate",
+    "axis": "y",
+    "at": {
+     "true": -90000,
+     "false": 0
+    },
+    "over_us": 1500000
+   },
+   {
+    "field": "open",
+    "do": "sound",
+    "sound": "chime",
+    "mode": "once",
+    "reach_mm": 15000,
+    "at": {
+     "true": 1000,
+     "false": 0
+    }
+   }
+  ]
+ },
+ "card": {
+  "text": "card",
+  "category": "sound"
+ }
+}
