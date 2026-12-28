@@ -70,8 +70,9 @@ function paint(p: P, c: THREE.Color, y: number, slope: number, base: number): bo
 const ss = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const lum = (c: { r: number; g: number; b: number }) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
 /** Own colours lie in the soft light and dark patches of the open land (ground-field.ts), with a finer grain in them, so
- *  that one colour makes sand and not a painted sheet: the light ones warm, the dark ones cool, a very pale ground's more
- *  so, as snow's are. `turf`: the land's own shader lies over it, whose patches of green and straw are taken out beforehand. */
+ *  that one colour makes sand and not a painted sheet: the light ones warm and dusty, the dark ones cool and deeper in
+ *  colour, a very pale ground's more so, as snow's are. `turf`: the land's own shader lies over it, whose patches of green
+ *  and straw are taken out beforehand. */
 function patched(c: THREE.Color, x: number, z: number, turf: boolean) {
   const macro = realismMacro(x, z), t = ss(0.28, 0.78, macro), cool = ss(0.36, 0.5, lum(c)) * (1 - t), g = turf ? 1 : 0.91 + 0.18 * edenNoise(x * 0.43 + 3.1, z * 0.43 + 3.1);
   let r = (0.84 + 0.36 * t) * g * (1 - 0.14 * cool), n = (0.87 + 0.3 * t) * g * (1 - 0.06 * cool), b = (0.92 + 0.18 * t) * g;
@@ -79,7 +80,9 @@ function patched(c: THREE.Color, x: number, z: number, turf: boolean) {
     const warm = edenNoise(x * 0.028 + 31, z * 0.028 + 31), all = (0.82 + 0.3 * macro) * 0.85;
     r /= (0.74 + 0.5 * t) * (0.94 + 0.12 * warm) * all; n /= (0.97 + 0.11 * t) * all; b /= (0.86 - 0.16 * t) * (1.06 - 0.16 * warm) * all;
   }
-  c.r *= r; c.g *= n; c.b *= b;
+  const l = lum(c), dust = 0.8 * (t - 0.44), k = 1 - 0.3 * dust;
+  const lay = (v: number, of: number) => Math.max(0.6 * v, v * k + of * l * dust);
+  c.setRGB(lay(c.r, 0.3) * r, lay(c.g, 0.42) * n, lay(c.b, 0.4) * b);
 }
 /** Snow laid on the ground, in the same patches: under white, cool where it is dark. */
 export function laidSnow(hex: string): (x: number, z: number, grain: number) => RGB {

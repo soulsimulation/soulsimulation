@@ -26,7 +26,7 @@ test('#11569: a ground with colours of its own is drawn in them, on what it is m
     const own = withColours(palette, rows), c = drawn(own, palette === 'snow' ? 30 : 0);
     assert.equal(madeOf(own), palette);
     assert.equal(groundBaseFor(own), '#9c3b22', own);
-    for (const k of ['r', 'g', 'b'] as const) assert.ok(Math.abs(c[k] / red[k] - 1) < 0.3, `${own}: ${c.getHexString()}`);   // but for its patches of light and dark
+    for (const k of ['r', 'g', 'b'] as const) assert.ok(Math.abs(c[k] - red[k]) < 0.08, `${own}: ${c.getHexString()}`);   // but for its patches of light and dark
     assert.equal(terrainColorDeferred(own), null, 'not mottled in other tones afterwards');
     assert.equal(groundRealismFor(own), false, 'nor under the green turf\'s shader');
     assert.equal(coverPalette(own), coverPalette(palette || 'grass'), 'what grows there still does');
@@ -57,8 +57,8 @@ test('#11569: one colour of its own makes a ground with soft patches; a very pal
   const walk = (palette: string) => { const paint = terrainColorFor(palette), seen: THREE.Color[] = []; for (let x = 0; x < 120; x += 2) for (let z = 0; z < 120; z += 2) { const c = new THREE.Color(); paint(c, 0, 0, 0, x, z); seen.push(c); } return seen.sort((a, b) => a.g - b.g); };
   const mean = (cs: THREE.Color[], k: 'r' | 'g' | 'b') => cs.reduce((n, c) => n + c[k], 0) / cs.length;
   const red = new THREE.Color('#a8452a'), sand = walk(withColours('sand', [['ground:base', 0xa8452a]])), tenth = sand.length / 10;
-  for (const k of ['r', 'g', 'b'] as const) assert.ok(Math.abs(mean(sand, k) / red[k] - 1) < 0.05, `${k} on the whole as given`);
-  const spread = mean(sand.slice(-tenth), 'g') / mean(sand.slice(0, tenth), 'g');
+  for (const k of ['r', 'g', 'b'] as const) assert.ok(Math.abs(mean(sand, k) - red[k]) < 0.015, `${k} on the whole as given`);
+  const brightness = (cs: THREE.Color[]) => 0.2126 * mean(cs, 'r') + 0.7152 * mean(cs, 'g') + 0.0722 * mean(cs, 'b'), spread = brightness(sand.slice(-tenth)) / brightness(sand.slice(0, tenth));
   assert.ok(spread > 1.3 && spread < 1.65, `light and dark patches: ${spread}`);
   const snow = walk(withColours('snow', [['ground:base', 0xeef2f5]])), dark = snow.slice(0, tenth), light = snow.slice(-tenth);
   assert.ok(snow.every((c) => Math.max(c.r, c.g, c.b) < 0.7), 'under white'); assert.ok(mean(snow, 'g') > 0.45, 'yet snow');
@@ -70,8 +70,8 @@ test('#11569: a place wears its colours up to its outline, and they run out into
   const name = withAreas('grass', [{ outline: [[0, 0], [20, 0], [20, 20], [0, 20]].map((p) => p.map((v) => v * 1000)), rows: [['ground:base', 0xc01010]] }]);
   const at = (p: string, x: number, z: number) => { const c = new THREE.Color(); terrainColorFor(p)(c, 0, 0, 0, x, z); return c; };
   const redness = (x: number, z: number) => { const c = at(name, x, z); return c.r / (c.r + c.g); };
-  for (const [x, z] of [[0, 0], [20, 20], [20, 7], [7, 0]]) assert.ok(redness(x, z) > 0.95, `on the outline at ${x}, ${z}`);
-  const out = [20, 20.5, 21, 21.5, 20 + RUN_M].map((x) => redness(x, 10));
+  for (const [x, z] of [[0, 0], [20, 20], [20, 7], [7, 0], [21, 10]]) assert.ok(redness(x, z) > 0.95, `on the outline at ${x}, ${z}`);
+  const out = [21, 21.5, 22, 22.5, 20 + RUN_M].map((x) => redness(x, 10));
   for (let i = 1; i < out.length; i++) assert.ok(out[i] < out[i - 1], out.join(' '));
   assert.ok(at(name, 20 + RUN_M, 10).equals(at('grass', 20 + RUN_M, 10)), 'and beyond that the ground is as it was');
 });
