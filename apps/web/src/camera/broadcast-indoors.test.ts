@@ -364,11 +364,12 @@ test('when the subject changes in a small room without a cut, the picture turns 
 });
 
 /** Broadcast on one Soul at rest at `a`, facing `facing`, with another where `b` says: each frame's view, and how far the other stands from the lens. */
-function besides(w: number, d: number, a: Vec3, b: (t: number, eye: Vec3 | null, look: Vec3) => Vec3, seconds: number, facing: number) {
+function besides(w: number, d: number, a: Vec3, b: (t: number, eye: Vec3 | null, look: Vec3) => Vec3, seconds: number, facing: number, spent: readonly number[] = []) {
   const map = room(w, d), planner = new FollowPlanner(map, drawn([]), new Interior(map)), dt = 1 / 30, out: { t: number; cut: boolean; eye: Vec3; look: Vec3; fov: number; p: Vec3; other: number; ahead: boolean }[] = [];
   const future = Array.from({ length: 10 }, (_, i) => [(i + 1) / 10, ...a]).flat();
   let view: View = { eye: [-9, 2, 1.5], look: [1, 1, 1.5], fov: 45, aspect: 1.78 }, eye: Vec3 | null = null;
   for (let i = 0; i < seconds / dt; i++) {
+    if (spent.includes(i)) planner.noteCut(i * dt); // (a cut on another path)
     const p = b(i * dt, eye, view.look), pose = planner.update(i * dt, dt, { kind: 'soul', direct: true, members: [{ id: 'a', p: a, future, facing }], others: [p] }, view), e = pose.eye;
     view = { ...view, eye: e, look: pose.look }; eye = [e[0], e[1], e[2]];
     out.push({ t: i * dt, cut: !!pose.cut, eye, look: pose.look, fov: pose.fov, p, other: Math.hypot(e[0] - p[0], e[2] - p[2]), ahead: (p[0] - e[0]) * (pose.look[0] - e[0]) + (p[2] - e[2]) * (pose.look[2] - e[2]) > 0 });
@@ -427,6 +428,18 @@ test('somebody who sits down so near that the hands are out of the picture (#111
     assert.equal(far.filter((f) => f.cut && f.t > 20).length, 0, `${say}: it stays`);
   }
   assert.ok(seen >= 6, `${seen} cases`);
+});
+
+test('with no cut to spare (#11364): somebody who stays right before the lens is left after two seconds, one who keeps moving there after four, one who walks past never', () => {
+  const a: Vec3 = [5, 0, 4], away: Vec3 = [50, 0, 50], spent = [13 * 30, 19 * 30];
+  // (1.2 m before the lens; `sway`: how far to and fro, once in two seconds)
+  const comes = (sway: number, until = 99) => { let e0: Vec3 | null = null, u = [0, 0]; return (t: number, e: Vec3 | null, look: Vec3): Vec3 => { if (t < 20 || t >= until || !e) return away; if (!e0) { e0 = [...e]; const n = Math.hypot(look[0] - e[0], look[2] - e[2]); u = [(look[0] - e[0]) / n, (look[2] - e[2]) / n]; } const x = sway * Math.sin(t * Math.PI); return [e0[0] + u[0] * 1.2 - u[1] * x, 0, e0[2] + u[1] * 1.2 + u[0] * x]; }; };
+  for (const facing of [0, 1.5, 3, 4.5]) {
+    const left = (b: Parameters<typeof besides>[3]) => besides(10, 8, a, b, 32, facing, spent).filter((f) => f.cut && f.t > 20).map((f) => f.t - 20), stays = left(comes(0)), moves = left(comes(0.4)), past = left(comes(0, 21.8));
+    assert.ok(stays.length === 1 && stays[0] > 1.9 && stays[0] < 2.6, `facing ${facing}: one who stays, left after ${stays}`);
+    assert.ok(moves.length === 1 && moves[0] > 3.9, `facing ${facing}: one who moves, left after ${moves}`);
+    assert.deepEqual(past, [], `facing ${facing}: one who has gone again after 1.8 s`);
+  }
 });
 
 test('somebody right by the lens (#11164): in a small room too the camera gets away, as far as the room gives; one who only walks by between 1.4 and 1.6 m is let pass', () => {
