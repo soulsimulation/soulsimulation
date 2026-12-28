@@ -12,6 +12,23 @@ pub struct Physical {
     defined: BTreeMap<String, bool>,
 }
 
+/// What a creator does about a plan that names a part nobody has defined yet.
+const PARTS_FIRST: &str =
+    ": define the parts first, then the plan (or all of them in one batch, the plan last)";
+/// What makes a thing a part that a crew carries.
+const A_LOAD: &str = "a part has geometry.bounds_mm, two points of the role grip near its ends and an int \
+                      state.carry_crew of 2 or more";
+
+/// The kind of the crews that a build whose members are in the activity `kind` forms: the first child its entry lists, else
+/// its own kind, as the world forms them (`Engine::member_crew_kind`).
+fn formed_crew<'a>(entries: &'a Json, kind: &'a str) -> &'a str {
+    let entry = plain(kind).strip_suffix("_activity");
+    let entry = entry.and_then(|name| entries.get(name));
+    entry
+        .and_then(|e| e.get("children")?.obj()?.first()?.1.get("kind")?.str())
+        .unwrap_or(kind)
+}
+
 impl Physical {
     /// Writer and map projection need exactly the same names at startup.
     pub fn install(&self, tree: &Tree, rules: &mut Rules) -> R<()> {
@@ -178,8 +195,74 @@ impl Physical {
                         })
                     })
                 {
-                    return Err(format!("{at} has no admitted pair of joining kinds"));
+                    let unknown = |place| Self::admits(place).find(|k| self.unknown(k));
+                    return Err(match unknown(slot).or_else(|| unknown(dest)) {
+                        Some(k) => {
+                            format!("{at} joins {k}, which is not defined here{PARTS_FIRST}")
+                        }
+                        None => format!("{at} has no admitted pair of joining kinds"),
+                    });
                 }
+            }
+        }
+        self.buildable(name, e)
+    }
+
+    /// Whether `k` names a kind and none of that name is known here.
+    fn unknown(&self, k: &str) -> bool {
+        k.contains(':') && self.entries.get(k).is_none() && !self.defined.contains_key(k)
+    }
+
+    /// A plan its Souls build together (a child of it is an activity whose members the world gives their work on an
+    /// assembly) takes only parts that such a crew can carry, and hold while they stand. The build would stop for good at
+    /// the first other one, and nobody in it could clear that (#11640).
+    fn buildable(&self, name: &str, e: &Json) -> Result<(), String> {
+        fn children(e: &Json) -> impl Iterator<Item = &str> {
+            let rows = e.get("children").and_then(Json::obj).unwrap_or_default();
+            rows.iter().filter_map(|(_, c)| c.get("kind")?.str())
+        }
+        let worked = steps::worked_kinds(&self.entries);
+        let Some(crew) = children(e).find(|k| worked.contains(plain(k))) else {
+            return Ok(());
+        };
+        // Those who hold a part are of the crew that this activity forms: a take-apart's are a carry's.
+        let crew = formed_crew(&self.entries, crew);
+        let slots = e.get("slots").and_then(Json::obj).unwrap_or_default();
+        // One that states no joins may be there before its parts, and waits for them.
+        let joins = slots.iter().any(|(_, slot)| slot.get("joins").is_some());
+        for (key, slot) in slots {
+            let will_do = |k: &str| -> Result<(), String> {
+                let at = format!("{name}.slots.{key} takes {k}, ");
+                if joins && self.unknown(k) {
+                    return Err(format!("{at}which is not defined here{PARTS_FIRST}"));
+                }
+                // What joins nothing is no part of the assembly: a creator puts it in its place.
+                let Some(part) = self.entries.get(k).filter(|_| self.structure.is_part(k)) else {
+                    return Ok(());
+                };
+                let load = sim::activity::carry::Load::of(part)
+                    .map_err(|w| format!("{at}which no crew can carry ({w}): {A_LOAD}"))?;
+                if load.crew < 2 {
+                    return Err(format!(
+                        "{at}whose state.carry_crew (else its hold_crew) is {}: a build carries every part with two or \
+                         more; say how many in {k}'s state.carry_crew",
+                        load.crew
+                    ));
+                }
+                if self.structure.stands(k) && !children(part).any(|c| plain(c) == plain(crew)) {
+                    return Err(format!(
+                        "{at}which stands and is held by its crew, but {k}'s children admit none: add \
+                         \"children\": {{\"crew\": {{\"kind\": \"{crew}\", \"most\": 2}}}} to {k}"
+                    ));
+                }
+                Ok(())
+            };
+            // Of several kinds that a place takes, one that will do fills it.
+            let mut kinds = Self::admits(slot).filter(|k| k.contains(':')).map(will_do);
+            if let Some(Err(why)) = kinds.next()
+                && !kinds.any(|k| k.is_ok())
+            {
+                return Err(why);
             }
         }
         Ok(())
@@ -329,5 +412,113 @@ mod tests {
             vec![(k.clone(), first), (k, second)],
         );
         assert!(read.consistent().is_ok());
+    }
+
+    /// Every entry of the library, by its kind.
+    fn library() -> Json {
+        fn under(at: &std::path::Path, all: &mut Vec<(String, Json)>) {
+            for f in std::fs::read_dir(at).unwrap().map(|f| f.unwrap().path()) {
+                if f.is_dir() {
+                    under(&f, all);
+                } else if f.extension().is_some_and(|e| e == "json")
+                    && let Ok(e) =
+                        replica::rules::json::parse(&std::fs::read_to_string(&f).unwrap())
+                    && let Some(k) = e.get("kind").and_then(Json::str)
+                {
+                    all.push((k.to_owned(), e.clone()));
+                }
+            }
+        }
+        let mut all = Vec::new();
+        let kinds = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
+        under(std::path::Path::new(kinds), &mut all);
+        Json::Obj(all)
+    }
+
+    /// #11640: a creator's plan with a part that its Souls could never carry or hold is refused as it is defined, and
+    /// says what to change. The library's own plans all pass.
+    #[test]
+    fn i11640_a_plan_with_a_part_no_crew_could_carry_or_hold_is_refused_as_it_is_defined() {
+        let boot = Arc::new(library());
+        let own = Physical::read(&boot, Vec::new());
+        let worked = steps::worked_kinds(&own.entries);
+        let built = |e: &Json| {
+            let children = e.get("children").and_then(Json::obj).unwrap_or_default();
+            let mut kinds = children.iter().filter_map(|(_, c)| c.get("kind")?.str());
+            kinds.any(|k| worked.contains(k))
+        };
+        let mut plans = 0;
+        for (k, e) in boot.obj().unwrap().iter().filter(|(_, e)| built(e)) {
+            assert_eq!(own.buildable(k, e), Ok(()));
+            plans += 1;
+        }
+        assert!(plans > 3, "{plans}");
+
+        let define = |change, but| {
+            let next = shade(&boot, change, but);
+            let plan = next.entries.get("mine:shade_site").unwrap();
+            next.validate("mine:shade_site", plan)
+                .err()
+                .unwrap_or_default()
+        };
+        assert_eq!(define(("", "", ""), ""), "");
+        let says = |change, but, words: &str| {
+            let said = define(change, but);
+            assert!(said.contains(words), "{said}");
+        };
+        let two = r#""n":29,"type":"int","unit":"count","default":2"#;
+        let one = r#""n":29,"type":"int","unit":"count","default":1"#;
+        says(("timber_rail", two, one), "", "state.carry_crew");
+        let crew = r#""crew":{"kind":"mars:carry_activity","most":2}"#;
+        says(
+            ("timber_bent", crew, ""),
+            "",
+            "\"crew\": {\"kind\": \"mars:carry_activity",
+        );
+        for but in ["timber_bent", "shade_cloth"] {
+            let first = format!("mine:{but}, which is not defined here: define the parts");
+            says(("", "", ""), but, &first);
+        }
+
+        // Whichever of the two activities the plan lists first, or only a take-apart: the holders are a carry's crew.
+        let build = r#""build":{"kind":"mars:carry_activity","most":1}"#;
+        let take = r#""take_apart":{"kind":"mars:take_apart_activity","most":1}"#;
+        let (both, turned) = (format!("{build},{take}"), format!("{take},{build}"));
+        for now in [turned.as_str(), take] {
+            let listed = ("shade_site", both.as_str(), now);
+            assert_eq!(define(listed, ""), "");
+            let next = shade_with(&boot, &[listed, ("timber_bent", crew, "")], "");
+            let plan = next.entries.get("mine:shade_site").unwrap();
+            let said = next.validate("mine:shade_site", plan).unwrap_err();
+            assert!(said.contains("{\"kind\": \"mars:carry_activity"), "{said}");
+        }
+        // One kind that will do is enough for a place that takes several.
+        let cloth = r#""kinds":["mars:shade_cloth"]"#;
+        let several = r#""kinds":["mine:nobody","mars:shade_cloth"]"#;
+        assert_eq!(define(("shade_site", cloth, several), ""), "");
+    }
+
+    /// The small shade as a creator would define it, under names of their own and without `but`, `change`d in one place of
+    /// one part: that part, what stands there, and what is written in its place.
+    fn shade(boot: &Arc<Json>, change: (&str, &str, &str), but: &str) -> Physical {
+        shade_with(boot, &[change], but)
+    }
+
+    /// [`shade`], changed in several places.
+    fn shade_with(boot: &Arc<Json>, changes: &[(&str, &str, &str)], but: &str) -> Physical {
+        let parts = ["timber_bent", "timber_rail", "shade_cloth", "shade_site"];
+        let records = parts.into_iter().filter(|k| *k != but).map(|k| {
+            let mut text = boot.get(&format!("mars:{k}")).unwrap().to_json();
+            for (_, was, now) in changes.iter().filter(|c| c.0 == k) {
+                assert!(text.contains(was), "{text}");
+                text = text.replacen(was, now, 1);
+            }
+            for part in parts {
+                text = text.replace(&format!("mars:{part}"), &format!("mine:{part}"));
+            }
+            let entry = replica::rules::json::parse(&text).unwrap();
+            (format!("mine:{k}"), entry)
+        });
+        Physical::read(boot, records.collect())
     }
 }

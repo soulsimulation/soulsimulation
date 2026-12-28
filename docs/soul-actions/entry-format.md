@@ -867,6 +867,18 @@ to place parts. The carry's `member_steps` defaults to `assembly`. A carry on op
 members' commands. A place's optional `approach_mdeg` selects the lay before a raise, independently of
 `turn_mdeg`. Omit it or use 0 for the usual lay. Use 180000 for the opposite lay of a front-back symmetric part.
 
+What such a plan needs ([#11640](https://github.com/soulsimulation/soulsimulation/issues/11640)). A plan with a part that
+its crew could never carry or hold is refused as it is defined (`kind.invalid`), with the place, the part and what to
+change:
+
+- every part it takes is defined before it, or earlier in the same batch, when its places state `joins` (where a place
+  takes several kinds, one of them that will do is enough, here and below);
+- every part is carried by two or more: its `state.carry_crew`, or without one its `hold_crew`;
+- a part that stands is held by a crew until enough others join it, so its own `children` admit one:
+  `"children": {"crew": {"kind": "mars:carry_activity", "most": 2}}`.
+
+A plan that is accepted may still stop on the way up or down: whether a crew finds room for each part isn't judged here.
+
 Such a build waits for its others as long as somebody is in it ([#10038](https://github.com/soulsimulation/soulsimulation/issues/10038)).
 One that nobody joined is gone after the time its kind states, 60 s for a carry. It ends when the last one in it leaves.
 A member whose client has been gone for two minutes is taken out by the world, so one who joined alone and went away
