@@ -438,7 +438,8 @@ impl Engine {
         let m = self.activities.members(crew).and_then(|m| m.first());
         let a = at_member(m.ok_or_else(gone)?, crew, Verb::SetDown, BTreeMap::new());
         let c = &mut b.runner.controller;
-        let done = self.act(tree, c, &mut b.slots, &b.town, &a, now);
+        let left = self.may_leave(tree, c, crew, now);
+        let done = left.and_then(|()| self.act(tree, c, &mut b.slots, &b.town, &a, now));
         // Over somebody, or where it would tip, it is carried aside and set down there.
         if let Err(r) = &done
             && carried_aside::rests_elsewhere(r)
@@ -447,7 +448,7 @@ impl Engine {
                 refusal: r.clone(),
                 tested: None,
             };
-            let cause = Because::Refused(carried_aside::GOES_BY);
+            let cause = Because::Refused(carried_aside::goes_by(r));
             self.looks_aside(tree, b, (parent, crew), (why, None), cause, now);
         }
         done
