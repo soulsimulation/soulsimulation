@@ -1003,15 +1003,20 @@ impl Activities {
     }
 
     /// Why `activity`, not started, is not: the refusal its accepted pair's last start met (a member held by another
-    /// activity, say), or that no one has accepted its offer yet. None once it has started, or when it is not live.
+    /// activity, say), that no one has accepted its offer yet, or that a role it needs is still free. None once it has
+    /// started, or when it is not live.
     pub fn unstarted_why(&self, activity: Id) -> Option<String> {
-        if self.started(activity) || !self.live.contains_key(&activity) {
+        let l = self.live.get(&activity)?;
+        if self.started(activity) {
             return None;
         }
         Some(match self.offers.why.get(&activity) {
             Some(r) => format!("its start was refused {}: {}", r.name, r.detail),
             None if self.offers.pairs.contains_key(&activity) => {
                 "its pair waits behind its asker's earlier one".to_owned()
+            }
+            None if l.node.members.len() > 1 => {
+                "nobody has started it yet, or a role it needs is still free".to_owned()
             }
             None => "no one has accepted its offer yet".to_owned(),
         })
@@ -1960,14 +1965,17 @@ impl Activities {
     /// #10278: refuses a second activity of `kind` at the assembly `place` while one is open there whose members the
     /// world gives their work on it: two would have the same parts to work on. `activity-open-here`, naming the open one
     /// (one with a free place first, then the one with the most members, then the oldest) and, when it has a free
-    /// place, how to join it. Anywhere else any number may be open, and one past its expiry is not open.
+    /// place, how to join it. So is one of another kind that works on the same parts (one takes out what the other puts
+    /// in), also one with nothing left to do: there it says what ends that one, which is that all in it leave it, for
+    /// to join it is to do the other thing. Anywhere else any number may be open, and one past its expiry is not open.
     fn no_second(&self, tree: &Tree, kind: &Name, place: Id, now: Micros) -> R<()> {
         if !self.works_on(kind, kind_of(tree, place).as_ref()) {
             return Ok(());
         }
         let any = name(ANY);
+        let same = |l: &Live| plain(l.kind.as_str()) == plain(kind.as_str());
         let open = self.live.iter().filter(|(a, l)| {
-            plain(l.kind.as_str()) == plain(kind.as_str())
+            (same(l) || self.works_on(&l.kind, l.under_kind.as_ref()))
                 && parent(tree, **a) == Some(place)
                 && !self.past_expiry(**a, l, now)
         });
@@ -1976,13 +1984,28 @@ impl Activities {
                 let kind = self.kinds.get(&l.kind);
                 let full =
                     kind.is_none_or(|k| Self::place_in(k, &self.apart, *a, l, &any).is_err());
-                (full, std::cmp::Reverse(l.node.members.len()), *a)
+                let members = std::cmp::Reverse(l.node.members.len());
+                (!same(l), full, members, *a)
             })
             .min();
-        let Some((full, std::cmp::Reverse(members), a)) = first else {
+        let Some((other, full, std::cmp::Reverse(members), a)) = first else {
             return Ok(());
         };
         let (a, at) = (show(a), show(place));
+        if other {
+            let over = if members == 0 {
+                "it ends by itself when nobody joins it".to_owned()
+            } else {
+                format!("it is over once all who are in it have left it (`leave {a}`)")
+            };
+            return refuse(
+                "activity-open-here",
+                format!(
+                    "{a}, of another kind, is open at {at}, with {members} in it, and works on the same parts: one \
+                     would undo the other; {over}; next: ask again then"
+                ),
+            );
+        }
         let next = if full {
             "it has no free place; next: wait until somebody leaves it".to_owned()
         } else {
