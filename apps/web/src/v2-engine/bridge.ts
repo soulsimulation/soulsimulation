@@ -982,7 +982,10 @@ export class V2Bridge {
     for (const n of this.nodes.values()) {
       if (!n.seats || isBody(n)) continue;
       const id = n.id, plain = n.kind.split('@')[0].split(':').pop()!, slots = Object.keys(n.seats).map(Number);
-      const def = needsCar(this.rideOf(n.kind), slots.flatMap((slot) => this.slotRow(n, slot)?.[2] ?? [])) ? CABIN : OWN_SEAT;
+      // #11632: an entry the page has and that names no ride: the thing was built by an older revision of its kind (Eden's
+      // sailboats, whose seats still go between two landings), and it is nothing one rides in a cabin
+      const ride = this.rideOf(n.kind), none = ride === null && this.kindRides.has(n.kind);
+      const def = !none && needsCar(ride, slots.flatMap((slot) => this.slotRow(n, slot)?.[2] ?? [])) ? CABIN : OWN_SEAT;
       for (const slot of slots) {
         // its floor under the seat, where its rider's feet are (`sample`)
         const under = this.movingSeatHeight(n, slot) ?? seatOf(n.kind, n.slots?.find((x) => x[0] === slot)).height;
