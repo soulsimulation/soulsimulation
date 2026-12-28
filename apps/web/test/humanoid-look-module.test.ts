@@ -1,12 +1,12 @@
-// #11487: one maker of the varied look a Soul has by itself (look-seeded.mjs), which the Soul client
+// #11487: one maker of the varied look a Soul has by itself (packages/form-rules/look-seeded.mjs), which the Soul client
 // carries, held equal to the page's own. Its tables are the def's, and what it draws has not moved: a living Soul with no look of
 // its own would be another person otherwise.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import * as L from '../../../apps/web/src/humanoid/look.ts';
-import * as LS from '../../../apps/web/src/humanoid/look-seeded.ts';
-import * as M from '../look-seeded.mjs';
+import * as L from '../src/humanoid/look.ts';
+import * as LS from '../src/humanoid/look-seeded.ts';
+import * as M from '../../../packages/form-rules/look-seeded.mjs';
 
 test('the module and the page draw the same look for the same Soul', () => {
   for (let i = 0; i < 500; i++) {

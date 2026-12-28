@@ -1,7 +1,7 @@
 // The varied look a Soul has by itself, drawn from its id (#7620), in one plain module. The page dresses a Soul with no
 // look of its own so (apps/web/src/humanoid/look-seeded.ts); the client fills in with it what an owner did not say when
 // they set a look (#11487). No imports: the client carries this file byte for byte (tools/kit/pack.mjs).
-// A change to a table or to the order of the draws changes how living Souls look: src/look-seeded.test.ts holds them to the page's.
+// A change to a table or to the order of the draws changes how living Souls look: apps/web/test/humanoid-look-module.test.ts holds them to the page's.
 //
 // The tables below are those of core/humanoid@2 (packages/world-compiler/src/core-kit/humanoid2.ts), in its order; the test compares them.
 
