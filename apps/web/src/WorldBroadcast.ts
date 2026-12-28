@@ -628,7 +628,7 @@ export class WorldBroadcast {
       const film = wait.size ? bodies.filter(b => !wait.has(b.id)) : bodies, stay = scenes?.wanted ? scenes.scenes({ bodies: film, speaking, now: wallSeconds, landmarks: [], stories }, frame, records, tick, dt, !!hints?.past) : null;
       const asleep = this.souls ? new Set(people.filter(id => this.souls!.get(id))) : undefined; // (#11099)
       const go = this.owed && here.some(id => awake(frame[id]));
-      const pick = (landmarks: readonly TourView[]) => this.picker.choose({ mine: this.mine, waited: this.waiting.waited, asleep, awakeUnseen: [...wait].some(id => !asleep?.has(id)), bodies: film, speaking, now: wallSeconds, landmarks, daylight: hints?.daylight ?? null, stories, ...(stay ? { stay } : {}),
+      const pick = (landmarks: readonly TourView[]) => this.picker.choose({ mine: this.mine, waited: this.waiting.waited, asleep, awakeUnseen: [...wait].some(id => !asleep?.has(id)), bodies: film, speaking, saying: this.speaking, now: wallSeconds, landmarks, daylight: hints?.daylight ?? null, stories, ...(stay ? { stay } : {}),
         ...(this.stage && this.choice?.kind === 'subjects' && this.stage.closedOn?.(this.choice.key) ? { closed: true } : {}) });
       this.choice = pick(landmarks);
       if (go) { this.owed = false; if (this.choice?.kind === 'landmark') { this.picker.reject(this.choice.key, wallSeconds, true); this.choice = pick([]) ?? pick(landmarks); } }
