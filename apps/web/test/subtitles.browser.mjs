@@ -18,7 +18,7 @@ const KINDS='park bench,camp stove,lantern,pine tree,water tank,picnic table,ten
 let tick=20000,n=0;const HEARS={kit:['oona','bram'],oona:['kit','bram'],bram:['kit','oona'],ada:['basil'],basil:['ada'],juno:['otis'],otis:['juno']};
 const said=(who,text,more={})=>({type:'edge',kind:'speech',tick,at:Date.now(),id:'l'+ ++n,from:{soulId:who,name:names[who]},channel:{kind:'earshot',radius:5},text,heardBy:HEARS[who],...more});
 function Labels(){useEffect(()=>{const els=Object.entries(HEADS).map(([id,[name,x,y,p,distance]])=>{const bubble=document.createElement('div'),tag=document.createElement('div');
-  bubble.className='world-speech-bubble';bubble.dataset.head=id;bubble.style.cssText='position:absolute;transform:translate(-50%,-100%);z-index:1';
+  bubble.className='world-speech-bubble';bubble.dataset.head=bubble.dataset.soulId=id;bubble.style.cssText='position:absolute;transform:translate(-50%,-100%);z-index:1';
   tag.textContent=name;tag.dataset.tag=id;tag.style.cssText='position:absolute;transform:translate(-50%,-100%);font:600 11px/1.25 system-ui,sans-serif;color:#fff;background:rgba(18,20,18,.66);padding:2px 7px 3px;border-radius:5px;white-space:nowrap';
   document.querySelector('.world-viewport').append(tag,bubble);return {id,x,y,p,distance,bubble,tag};});
  const paint=()=>{const {s,x:ox}=place();headPlaces.clear();for(const e of els){const x=e.x*s+ox,y=e.y*s,away=window.__away.has(e.id),out=away||x<0||x>innerWidth;

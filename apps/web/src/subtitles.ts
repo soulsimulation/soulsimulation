@@ -32,19 +32,25 @@ export const speechLook=(c:ConversationChoice,camera:{cameraMode?:string;flyingT
  *  plate stand just above the lowest bar, right where the lines would (#11107). */
 export const noRoomOver=(up:number,wide:number,high:number,follows=false)=>up>0&&(follows&&wide<=700||high-up-(wide<=1000?130:90)<high*(wide<=700?.5:1/3));
 type Box={left:number;right:number;top:number;bottom:number};
-/** How far up, px, words over the heads have to go so that none is behind `bar`, nor those that went up behind any other. Words
- *  with no room left below `ceiling` (the page's own buttons) stay where they are. */
-export function liftOver(bar:Box|undefined,words:readonly Box[],ceiling=0,gap=3):number[]{
+/** How far up, px, words over the heads have to go so that none is behind `bar`, nor those that went up behind any other. Where not
+ *  all have room below `ceiling` (the page's own buttons), the newest (`since`) go up and the others stay where they are. */
+export function liftOver(bar:Box|undefined,words:readonly (Box&{since?:number})[],ceiling=0,gap=3):number[]{
  const by=words.map(()=>0);if(!bar)return by;
- const beside=(a:Box,b:Box)=>Math.min(a.right,b.right)<=Math.max(a.left,b.left),hidden=(w:Box)=>!beside(w,bar)&&w.bottom>bar.top-gap&&w.top<bar.bottom;
- const stood=words.filter(w=>!hidden(w)).sort((a,b)=>b.bottom-a.bottom);
+ const beside=(a:Box,b:Box)=>Math.min(a.right,b.right)<=Math.max(a.left,b.left),hidden=(w:Box)=>!beside(w,bar)&&w.bottom>bar.top-gap&&w.top<bar.bottom,lowest=(a:Box,b:Box)=>b.bottom-a.bottom;
  // the lowest first: it stands right above the bar, the others over it
- for(const i of words.map((_,i)=>i).filter(i=>hidden(words[i]!)).sort((a,b)=>words[b]!.bottom-words[a]!.bottom)){
-  const w=words[i]!,high=w.bottom-w.top;let foot=bar.top-gap;
-  for(const o of stood)if(!beside(w,o)&&o.top-gap<foot&&o.bottom+gap>foot-high)foot=o.top-gap;
-  if(foot-high<ceiling)continue;
-  by[i]=Math.ceil(w.bottom-foot);stood.push({...w,top:w.top-by[i]!,bottom:w.bottom-by[i]!});stood.sort((a,b)=>b.bottom-a.bottom);
- }
+ const raise=(some:readonly number[])=>{
+  const stood=words.filter(w=>!hidden(w)).sort(lowest),up=new Map<number,number>();
+  for(const i of [...some].sort((a,b)=>lowest(words[a]!,words[b]!))){
+   const w=words[i]!,high=w.bottom-w.top;let foot=bar.top-gap;
+   for(const o of stood)if(!beside(w,o)&&o.top-gap<foot&&o.bottom+gap>foot-high)foot=o.top-gap;
+   if(foot-high<ceiling)return null;
+   const d=Math.ceil(w.bottom-foot);up.set(i,d);stood.push({...w,top:w.top-d,bottom:w.bottom-d});stood.sort(lowest);
+  }
+  return up;
+ };
+ let all:number[]=[],up=new Map<number,number>();
+ for(const i of words.map((_,i)=>i).filter(i=>hidden(words[i]!)).sort((a,b)=>(words[b]!.since??0)-(words[a]!.since??0))){const more=raise([...all,i]);if(more){all=[...all,i];up=more;}}
+ for(const [i,d] of up)by[i]=d;
  return by;
 }
 

@@ -290,6 +290,9 @@ test('words over the heads stand above the Build tray: one over the other, and t
   assert.deepEqual(liftOver(bar, [box(333, 300)]), [144], 'a head behind the tray: its words are read above it');
   assert.deepEqual(liftOver(bar, [box(333, 169), box(300, 150)]), [58, 0], 'not over words that stand free above the tray');
   assert.deepEqual(liftOver(bar, words, 90), [13, 0, 0], 'nor over the buttons at the top: without room they stay');
+  const said = (...since: number[]) => words.map((w, i) => ({ ...w, since: since[i] }));
+  assert.deepEqual(liftOver(bar, said(1, 2, 3), 90), [0, 5, 0], 'room for one: the newest goes up');
+  assert.deepEqual(liftOver(bar, said(2, 1, 3), 90), [13, 0, 0]); assert.deepEqual(liftOver(bar, said(1, 2, 3)), [13, 44, 0], 'room for both: as they stood');
 });
 test('Off hides the lines drawn between speakers in the world as well', () => {
   const layer = new SpectatorSpeechLayer(), source = readFileSync(new URL('../src/LiveWorld.tsx', import.meta.url), 'utf8');
