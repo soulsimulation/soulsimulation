@@ -4813,6 +4813,11 @@ impl Engine {
         }
     }
 
+    /// The thing that `body` is handed when it says yes to `offer` at `now`, if it may.
+    pub(crate) fn gives_to(&self, offer: Id, body: Id, now: Micros) -> Option<Id> {
+        self.activities.gives_to(offer, body, now)
+    }
+
     /// Whether act `id` waits for its way (a lift, [`WayAsk`]): it is answered when the way comes back.
     pub fn waits(&self, id: Id) -> bool {
         self.waiting.contains_key(&id)
@@ -15625,7 +15630,7 @@ impl Engine {
     /// Before every walk a tick starts. A world that goes at the engine's own paces is told nothing: there it makes no
     /// difference.
     pub(crate) fn tell_laden(&self, b: &mut crate::bodies::Bodies) {
-        if *b.paces() == sim::gaits::Paces::default() {
+        if !b.own_paces() {
             return;
         }
         let members = (self.activities.memberships()).flat_map(|(.., m)| m.iter().map(|m| m.body));

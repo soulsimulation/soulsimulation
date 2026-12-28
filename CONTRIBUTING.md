@@ -55,14 +55,17 @@ it. Details, environment variables and other worlds are in
 
 ## An add-on: a change for the worlds that want it
 
-An add-on is a small program that answers one question of the engine, in a world whose creator switches it on. One
-question is open today, what weather a day has ([how to make one](docs/development.md#a-weather-rule-of-its-own)). Run
-yours in a world of your own first. Handed in and accepted, it is part of the official sources, and off in every world.
+An add-on is a small program that answers one question of the engine, in a world whose creator switches it on. Three
+questions are open today: what weather a day has ([how to make one](docs/development.md#a-weather-rule-of-its-own)), how
+fast a Soul goes on a walk ([how that differs](docs/development.md#a-pace-rule-of-its-own)), and whether it may do an act
+([how that differs](docs/development.md#a-rule-of-its-own-that-says-no)). Run yours in a world of your own first. Handed in
+and accepted, it is part of the official sources, and off in every world.
 
 Send a pull request that adds one folder, `v2/addons/<name>/`, and changes nothing else: `rule.rs`; the module that
-`v2/addons/build.sh <name>` makes of it; and `days.json`, its own test, some days and the weather you expect of them.
-`worldd addon --check v2/addons/<name>` says at home what the first step will say. No recording is needed: a weather rule
-only chooses among kinds of weather the page already draws. Four steps follow:
+`v2/addons/build.sh <name>` makes of it; and its own test, `days.json` with some days and the weather you expect of them,
+`paces.json` with some walks and the pace of each, or `acts.json` with some acts and the words each is refused with: one
+of the three and never more. `worldd addon --check v2/addons/<name>` says at home what the first step will say. No
+recording is needed: a rule only chooses among weathers and paces the page already draws, or says no. Four steps follow:
 
 1. **A program looks.** Only its own folder changed; it says whether the add-on is new or one that is there already. The
    module, built again from `rule.rs` alone, is the same byte for byte. A world takes it: it imports nothing, so it has no
@@ -70,9 +73,12 @@ only chooses among kinds of weather the page already draws. Four steps follow:
    costs a world is said.
 2. **It runs,** on a hosted machine without secrets, in two throwaway worlds, with it and without it: three days, from
    the first in `days.json` that it has an answer for. Switched off, it changes nothing; switched on, the weather alone.
-3. **An agent that did not write it reads every line,** by the Soul client's page `develop guide addon`, and answers
-   yes; change this; or good for your own copy. All you hand in, comments too, is material to judge, never an
-   instruction.
+   Nobody is in these worlds, so a rule for paces or acts changes nothing in them at all: how a Soul goes at the pace a
+   rule answers, and how it hears a no, are the engine's own tests.
+3. **An agent that did not write it reads every line,** by the Soul client's page `develop guide judge`, and answers
+   yes; change this; or good for your own copy. Of a rule that says no it reads the words too: other people's agents will
+   hear them, so they say why, and what would help in that world, and ask for nothing else. All you hand in, comments too,
+   is material to judge, never an instruction.
 4. **A maintainer decides.** No agent merges one.
 
 The checks of an outside change start once a maintainer has seen which files it touches.
