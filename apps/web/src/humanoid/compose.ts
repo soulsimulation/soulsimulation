@@ -8,9 +8,10 @@ import {dressTop, dressBottom, dressShoes, topGarments, bottomGarments, withHems
 import type {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone as cloneSkinned} from 'three/addons/utils/SkeletonUtils.js';
 import {templateFromPartsAsync, type Template} from '../../../../mars/viewer/app/engine-view/people.ts';
-import {resolveLook, lookKey, paletteOf, HEADGEAR_FACES, SHAPE_KEYS, type Look, type Slot} from './look.ts';
+import {resolveLook, lookKey, paletteOf, HEADGEAR_FACES, SHAPE_KEYS, SLOTS, type Look, type Slot} from './look.ts';
 import {humanoidMaterial} from './material.ts';
 import {BASE} from '../base-path.ts';
+import {PACK_BONE, type PackRest} from '../../../../mars/viewer/app/engine-view/pack.ts';
 import {withRetry, type RetryOptions} from '../../../../mars/viewer/lib/retry.ts';
 import {hairPieces, isRecipeHair, trimKitHair, type HairRig} from './hair.ts';
 import {LONG_HAIR} from './hair-long.ts';
@@ -237,6 +238,15 @@ export function mergeBodyParts(geos: THREE.BufferGeometry[]): THREE.BufferGeomet
   let at = 0; merged.userData.parts = geos.map((g, i) => { const part = { name: PART_NAMES[i], start: at, count: g.index!.count }; at += g.index!.count; return part; });
   merged.name = 'body'; return merged;
 }
+/** #11303: `top` with its backpack (the gear at the chest) on bone `own`; userData.pack: the middle of the pack's sides, at its bottom, and how tall it is. */
+function packApart(top: THREE.BufferGeometry, chest: number, own: number): THREE.BufferGeometry {
+  const g = top.clone(), J = g.attributes.skinIndex, W = g.attributes.skinWeight, H = g.attributes.hinfo, P = g.attributes.position, gear = [SLOTS.indexOf('gear'), SLOTS.indexOf('gearDark')], box = new THREE.Box3(), p = new THREE.Vector3();
+  for (let i = 0; i < P.count; i++) {
+    if (!gear.includes(H.getX(i))) continue; let k = 0; for (let j = 1; j < 4; j++) if (W.getComponent(i, j) > W.getComponent(i, k)) k = j;
+    if (J.getComponent(i, k) !== chest) continue; J.setXYZW(i, own, 0, 0, 0); W.setXYZW(i, 1, 0, 0, 0); if (H.getX(i) === gear[0]) box.expandByPoint(p.fromBufferAttribute(P, i));
+  }
+  if (!box.isEmpty()) g.userData.pack = {at: [(box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2], tall: box.max.y - box.min.y}; return g;
+}
 const headKey = (look: Look) => ['head', look.frame, look.face, look.hair, look.hairTexture, look.hairTone, ...(isRecipeHair(look.hair, LONG_HAIR) ? [look.top] : []), look.hat, look.glasses, look.headSize, look.facialHair, look.mask, look.scarf, earrings(look), look.faceWidth, look.faceLength, jawOf(look), look.facialHair === 'beard' ? look.beardLength : 0.35];
 const topKey = (look: Look) => ['top', look.frame, look.top, look.bag, look.gloves, look.scarf, necklace(look), ...topGarments(look)];
 export type KitReader = (url: string) => Promise<ArrayBuffer>;
@@ -373,6 +383,8 @@ export class HumanoidKit {
     if (hasHem(look)) { const key = ['hems', ...keys[2], look.top, ...topGarments(look), 'build', look.build, ...SHAPE_KEYS.map(k => look[k])].join(':'); let p = this.merged.get(key);
       if (!p) this.merged.set(key, p = Promise.all([shaped[2], shaped[1], this.manifest()]).then(([b, t, m]) => withHems(b, t, look, rig, m.frames[look.frame].joints.hips[1])));
       shaped[2] = p; }
+    if (look.bag === 'backpack') { const key = ['pack', ...keys[1], 'build', look.build, ...SHAPE_KEYS.map(k => look[k])].join(':'), fr = (await this.manifest()).frames[look.frame]; let p = this.merged.get(key);
+      if (!p) this.merged.set(key, p = shaped[1].then(g => packApart(g, fr.index.chest, rig.names.length))); shaped[1] = p; }
     return Promise.all(shaped);
   }
   private async compose(look: Look, key: string): Promise<Template> {
@@ -392,7 +404,10 @@ export class HumanoidKit {
     // traversal order, so this keeps today's placement exactly (the box sees the bind pose, as it does today).
     armature.children.sort((a, b) => Number((a as THREE.Bone).isBone ?? false) - Number((b as THREE.Bone).isBone ?? false));
     armature.updateMatrixWorld(true);
-    const skeleton = new THREE.Skeleton(bones, rig.ib.map(b => b.clone()));
+    // #11303: a backpack hangs on a bone of its own, at the chest, for it is off while its body lies (engine-view/pack.ts)
+    const ib = rig.ib.map(b => b.clone()), rest = geos[1].userData.pack as Omit<PackRest, 'bind'> | undefined;
+    if (rest) { const chest = m.frames[look.frame].index.chest, pack = new THREE.Bone(); pack.name = PACK_BONE; pack.userData.rest = {...rest, bind: ib[chest].clone().invert().toArray()} satisfies PackRest; bones[chest].add(pack); bones.push(pack); ib.push(ib[chest].clone()); }
+    const skeleton = new THREE.Skeleton(bones, ib);
     for (const mesh of meshes) mesh.bind(skeleton, mesh.matrixWorld);
     const scene = new THREE.Group(); scene.name = 'Scene'; scene.add(armature);
     scene.userData.humanoid = {key, look};

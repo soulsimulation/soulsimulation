@@ -1,5 +1,4 @@
 ---
 type: fix
-issue: 11408
 ---
-A building that stands in a hollow is entered like any other: the room over a doorway and under a balcony is measured from the ground there, also on slopes and terraces.
+A building that stands in a hollow, on a slope or on a terrace is entered like any other. Before, nobody could get into some of those that stood low, though the door was open. (#11408)

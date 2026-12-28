@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A creator who turns a bus round where it stands, at once or a step at a time, sees it take its line or say why it can't, as after moving it. Turned only a little, it stands so for five seconds and then goes back onto its way. Before, it kept what it had until it was moved. (#11232)
+A creator can turn a bus where it stands. Turned a little, it goes back onto its way after five seconds and drives on, also when somebody has got on meanwhile; a train does so with riders in its other wagons. Turned farther, it takes its line from there or says why it can't. Before, it kept the line it had, and with somebody in it it stood until all of them had got off. (#11232, #11250)
