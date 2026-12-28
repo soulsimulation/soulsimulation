@@ -21,7 +21,7 @@
 import * as THREE from 'three';
 import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
-import { floorSeen, HALL_DEEP, HALL_GLSL, planHall, LOOKS, outline, OUTLINE_GLSL, SEEN, onDome, onWalls, SUM_SHELL_GLSL, thickPanes, upFor, WALL_GLSL, WAYS, type HallPlan } from './hall-light.ts';
+import { floorSeen, HALL_DEEP, HALL_GLSL, planHall, LOOKS, outline, outlineGlsl, SEEN, onDome, onWalls, SUM_SHELL_GLSL, thickPanes, upFor, WALL_GLSL, WAYS, type HallPlan } from './hall-light.ts';
 import { groundUniforms } from './ground/surface.ts';
 import { plainly, programsThere, type Whole } from './first-picture.ts';
 import { lookWarn } from './material-hooks.ts';
@@ -192,11 +192,11 @@ export const FLOOR_VERTEX_GLSL = 'uniform sampler2D uGroundBend; varying vec3 vF
  *  of its colour, for the rest the sky's, as bright on a ground that `sees` so much of each. */
 export const FLOOR_LIGHT_GLSL = /* glsl */`
 varying vec3 vFloorLight; uniform float uFloorPart, uFloorHue; uniform vec2 uFloorMiddle, uFloorSides[ ${WAYS} ]; uniform vec4 uGroundLightAround; uniform float uGroundLightOn;
-${OUTLINE_GLSL}
+${outlineGlsl('uFloorSides')}
 vec3 floorFrom( vec3 sky, vec3 hall, vec3 sees, float hue ) { return mix( sky * dot( hall, sees ) / max( dot( sky, sees ), 1e-6 ), hall, hue ); }
 float floorInHall( vec3 world ) {
   float near = 1.0 - smoothstep( 0.7, 1.0, distance( world.xz, uGroundLightAround.xz ) / uGroundLightAround.w );
-  return inOutline( world.xz - uFloorMiddle, uFloorSides ) * near * uFloorPart * uGroundLightOn;
+  return inOutline( world.xz - uFloorMiddle ) * near * uFloorPart * uGroundLightOn;
 }`;
 /** Where a point stands in the grid. */
 const IN_GRID = /* glsl */`

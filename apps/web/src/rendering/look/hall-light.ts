@@ -72,11 +72,12 @@ export function outline({ nx, nz, data, middle }: Pick<HallPlan, 'nx' | 'nz' | '
   }
   return out;
 }
-/** GLSL: how much of that hall `xz` is, 0 to 1. `sides`: x the metres, y the softness. */
-export const OUTLINE_GLSL = /* glsl */`
-float inOutline( vec2 out_, vec2 sides[ ${WAYS} ] ) {
+/** GLSL: how much of that hall `xz` out of its middle is, 0 to 1. `sides`: the name of the uniform with x the metres, y the softness. It is
+ *  read where it stands and not handed over: a function takes a list as a copy of its own, for every pixel, and all 48 pairs copied cost a Mac 5 ms a picture. */
+export const outlineGlsl = (sides: string) => /* glsl */`
+float inOutline( vec2 out_ ) {
   float away = length( out_ ), way = fract( atan( out_.y, out_.x ) / 6.2831853 + 1.0 ) * ${WAYS.toFixed(1)}; int n = int( way ) % ${WAYS};
-  vec2 side = mix( sides[ n ], sides[ ( n + 1 ) % ${WAYS} ], fract( way ) );
+  vec2 side = mix( ${sides}[ n ], ${sides}[ ( n + 1 ) % ${WAYS} ], fract( way ) );
   return 1.0 - smoothstep( side.x - side.y, side.x + side.y, away );
 }`;
 /** What a cell is: a wall (0), the hall, the open, sealed off by the ball and not yet told apart, or sealed off and nearer to the open. */
