@@ -18,7 +18,9 @@ try {
   ids = Object.keys(JSON.parse(readFileSync(join(dir, 'home/.souls/config.json'), 'utf8')).souls); row(ids.length === 2, 'two Souls in the home', ids.join(' '));
   for (const id of ids) soul('start', '--soul', id);
   row(soul('rule', 'add', 'every day 08:00', 'act', 'wave', '--soul', ids[0]).ok === true, 'the first has an act by the clock');
-  row(soul('rule', 'add', 'soul-arrives', 'act', 'wave:them', '--yes', '--soul', ids[1]).added === 'h1', 'the second has a habit alone');
+  // Right after its start a client has no copy of the world yet and says so ("Run it again in a few seconds"), as an agent reads it.
+  let habit = {}; for (let i = 0; i < 20 && !habit.added; i++) { habit = soul('rule', 'add', 'soul-arrives', 'act', 'wave:them', '--yes', '--soul', ids[1]); if (habit.code !== 'no-copy-yet') break; await sleep(3000); }
+  row(habit.added === 'h1', 'the second has a habit alone');
   await end();
   const again = await begin('--dir', dir); row(/^rules .*rest/m.test(again), 'the start says that rules rest'); await sleep(5000); row(awake().length === 0, 'and starts no client by itself');
   const names = /^rules +(.*) rest/m.exec(again)?.[1] ?? ''; row(/Moss/.test(names) && names.includes(' and '), 'it names both Souls', names);
