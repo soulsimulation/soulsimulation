@@ -132,8 +132,8 @@ export const INTERIOR = {
    *  more Souls half covered by a thing beside them).
    *  `large`: a Soul, the filmed one or another, fills the picture when it is nearer the lens than `near` m or takes more
    *  than `share` of the frame from under `near` + `gain` (a standing body, `radius` and `height` m). No place is taken where one does while another
-   *  shows the lead, else the one with the least of it; and one that comes so near for over `wait` s (with the limiter's
-   *  count spent `long`, or `stays` where another than the lead has not moved over `rest` m in that time) is cut away from, at most once in `again` s, to a place it does not come near in the next `ahead` s of its known way.
+   *  shows the lead, else the one with the least of it; and one that comes so near for over `wait` s (`long` with the
+   *  limiter's count spent) is cut away from, at most once in `again` s, to a place it does not come near in the next `ahead` s of its known way.
    *  (`near`: at 1.45 m somebody seated is a head and a shoulder, #11164.) Such a place is `gain` m farther from
    *  everybody than that, so that no cut is made for a step to the side; in a room too small for it, `pass` m from
    *  everybody. Between `pass` and `near` only another than the lead who stays within `rest` m counts, not one who walks by. `behind`: what it costs there that somebody
@@ -144,7 +144,7 @@ export const INTERIOR = {
    *  smaller costs up to `cost`. `low`: what a thing on the map before the lead's feet or knees costs, each.
    *  Lines of sight: a look at the lead asks at most `lead`, at another body `body`; a search asks at most `lines` a
    *  frame, `first` in the one frame that has no shot to keep, and one that found nothing is made again after `rest` s. */
-  direct: { fov: 58, walker: 0.3, gone: 3, close: 1, tight: 2.5, long: 4, twice: 60, calm: 10, stay: 20, aside: 0.5, steep: { aim: 1.05, from: 15 * DEG, over: 5 * DEG, cost: 1 }, lead: 24, body: 9, lines: 30, first: 72, rest: 5, back: 100 * DEG, eyes: [1.55, 1.9], far: 5, tries: 10, apart: 0.8, large: { near: 1.6, share: 0.25, radius: 0.3, height: 1.75, wait: 1.5, stays: 2, again: 6, ahead: 2.5, gain: 0.4, pass: 1.4, rest: 0.3, behind: 1, apart: 10 * DEG }, size: { few: 0.4, many: 0.3, fill: 0.02, cost: 6, low: 0.4 }, cover: 0.2, coverTurns: [-20 * DEG, -10 * DEG, 0, 10 * DEG, 20 * DEG], coverTilts: [-10 * DEG, 0, 10 * DEG] },
+  direct: { fov: 58, walker: 0.3, gone: 3, close: 1, tight: 2.5, long: 4, twice: 60, calm: 10, stay: 20, aside: 0.5, steep: { aim: 1.05, from: 15 * DEG, over: 5 * DEG, cost: 1 }, lead: 24, body: 9, lines: 30, first: 72, rest: 5, back: 100 * DEG, eyes: [1.55, 1.9], far: 5, tries: 10, apart: 0.8, large: { near: 1.6, share: 0.25, radius: 0.3, height: 1.75, wait: 1.5, again: 6, ahead: 2.5, gain: 0.4, pass: 1.4, rest: 0.3, behind: 1, apart: 10 * DEG }, size: { few: 0.4, many: 0.3, fill: 0.02, cost: 6, low: 0.4 }, cover: 0.2, coverTurns: [-20 * DEG, -10 * DEG, 0, 10 * DEG, 20 * DEG], coverTilts: [-10 * DEG, 0, 10 * DEG] },
 };
 /** Broadcast's subject this frame: where its bodies stand (feet, the lead first), the places it is not filmed from, and the
  *  lens on screen (degrees tall) with the frame's width over its height. */
@@ -821,8 +821,8 @@ export class Interior {
         // (between `pass` and `near` only one who stays counts, not one who walks by; nor the lead, whom the picture is centred on)
         if (!beside || !this.nearBy || Math.hypot(beside[0] - this.nearBy[0], beside[2] - this.nearBy[2]) > L.rest) { this.nearBy = beside; this.nearSince = t; }
         this.largeSince = P.large(e, feet, all, D.lens, D.aspect, L.pass).too ? this.largeSince ?? t : null;
-        const since = Math.min(this.largeSince ?? Infinity, beside ? this.nearSince : Infinity), stays = !!beside && t - this.nearSince > L.stays;
-        if ((D.stray || t - since > (free ? L.wait : stays ? L.stays : I.direct.long) && t - this.largeAt >= L.again && t - this.at >= I.gap) && !flight) {
+        const since = Math.min(this.largeSince ?? Infinity, beside ? this.nearSince : Infinity);
+        if ((D.stray || t - since > (free ? L.wait : I.direct.long) && t - this.largeAt >= L.again && t - this.at >= I.gap) && !flight) {
           // (the one who came so near, if not the lead, is in the scene: a place that shows both, #11164)
           let by: Vec3 | null = null;
           for (let k = 0; k < s.others.length; k += 3) if (Math.abs(s.others[k + 1] - c[1]) < 1 && Math.hypot(s.others[k] - e[0], s.others[k + 2] - e[2]) < Math.min(L.near, by ? Math.hypot(by[0] - e[0], by[2] - e[2]) : Infinity)) by = [s.others[k], s.others[k + 1], s.others[k + 2]];
