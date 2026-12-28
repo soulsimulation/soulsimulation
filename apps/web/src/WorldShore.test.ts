@@ -5,7 +5,8 @@ import {hashOf} from '../../../packages/engine-contract/src/hash.ts';
 import recorded from './fixtures/connected-shore-scenes.json' with {type:'json'};
 // WorldGeometry reads the page path at import; a node test has none.
 (globalThis as {location?:unknown}).location??={pathname:'/w/eden/',search:'',hash:''};
-const {parseSceneInfo}=await import('./WorldGeometry.ts');
+const {parseSceneInfo,oldLandFor,wantsOldLand}=await import('./WorldGeometry.ts');
+await oldLandFor(recorded.connected);  // as the page does before it reads such a layout
 
 // The rules version a local Eden booted with APPLY_EDEN_EXPANSION_CHECKPOINT=1 publishes (#1518). Its shore
 // metadata hash was on no list; its spatial projection was already the qualified east/north extension.
