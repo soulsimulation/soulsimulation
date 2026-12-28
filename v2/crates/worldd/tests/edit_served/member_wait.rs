@@ -4950,11 +4950,13 @@ fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
                                 assert_eq!(kept.keys().copied().collect::<Vec<_>>(), [2, 3, 8]);
                                 assert_eq!(kept[&8], Value::Uint(slot));
                                 assert_eq!(kept[&2], f[&2]);
-                                assert!(
-                                    !wait_of(kept)
-                                        .words
-                                        .contains(&replica::world_model::show(post.unwrap()))
-                                );
+                                let short = wait_of(kept).words;
+                                let shown = replica::world_model::show(post.unwrap());
+                                assert!(!short.contains(&shown), "{short}");
+                                // It says until when as the event does, but for whose name it is.
+                                let until = |w: &str| w.split_once(": ").unwrap().0.to_owned();
+                                let said = until(&r.words).replace(&shown, "something");
+                                assert_eq!(until(&short), said);
                             }
                             let failures = &downs[&slot];
                             assert_eq!(failures.len(), 2);
@@ -5011,7 +5013,8 @@ fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
                                         .starts_with(&format!("place {target} is passed over"))
                                 );
                                 assert!(before.words.contains("blocked"));
-                                assert!(before.words.contains("minute"));
+                                let minute = |w: &str| w.contains("minute");
+                                assert_eq!(minute(&before.words), minute(&r.words));
                                 assert_eq!((before.thing, before.tested), (None, None));
                                 assert!(!before.words.contains(&replica::world_model::show(id)));
                                 edit_from(

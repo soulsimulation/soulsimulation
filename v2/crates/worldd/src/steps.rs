@@ -5908,15 +5908,7 @@ impl Engine {
         let plan = self.build_parent(tree, activity)?;
         let asm = self.asm.as_ref()?;
         if let Some((slot, _)) = asm.skipped_for(plan, reason) {
-            return Some((
-                slot,
-                refusal(
-                    reason.name,
-                    format!(
-                        "place {slot} is passed over: {cause}. The wait lasts at most a minute and can end earlier when the way changes or a member joins."
-                    ),
-                ),
-            ));
+            return Some((slot, self.in_short(tree, activity, reason, cause)));
         }
         self.activities.everyone(activity)?.iter().find_map(|m| {
             let crew = self.activities.holder(m.body)?;
