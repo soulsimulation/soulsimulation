@@ -259,7 +259,7 @@ export function positionAt(s: readonly WorldSample[], t: number): [number, numbe
 
 import { groundAt, restAt, type OnGround, type Rest } from './asleep-ground.ts';
 import { DOING } from './doing.ts';
-import { carryHeadings } from './carry-heading.ts'; // a native carry's facing; here, beside its one use
+import { carryHeadings, type CarryHeading } from './carry-heading.ts'; // a native carry's facing; here, beside its one use
 
 /** Ground speed (m/s) and heading at t: of the segment around t; heading of the last segment that moved before it.
  *  `carried`: the world's own turn for a body holding a native carry (carry-heading.ts). It is the heading, walking or
@@ -637,8 +637,9 @@ export const chunkEnd = (t: number, ticks = TICKS) => Math.floor(t / TICK_US / t
 
 /** The static part of every chunk's final state: the world clock and anything else the page reads beside entities.
  *  `drawnTo` (#9799) is not in it: the live page's answer to how far (world µs) it had drawn when it first knew of moment t, so
- *  that nothing drawn ahead of that moment begins in a chunk made without it. Unset: every chunk is made knowing all. */
-export type Frame = { rulesVersion: string; datetime: string | null; renderSceneRef?: unknown; drawnTo?: (t: number) => number };
+ *  that nothing drawn ahead of that moment begins in a chunk made without it. Unset: every chunk is made knowing all.
+ *  `carries`: how a window of the past has its carriers turned, from the holds of its own time. Unset: the page's (carry-heading.ts). */
+export type Frame = { rulesVersion: string; datetime: string | null; renderSceneRef?: unknown; drawnTo?: (t: number) => number; carries?: () => CarryHeading };
 
 /** #9788: a reach for which a body may have to go down: the hand, where its thing is from the body as it stands at the world's moment
  *  (m ahead, to its right, up), that moment (world µs), how long the body has to go down and how much of that it stands (s), and when it
@@ -677,7 +678,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
   const tracks: Record<string, number[][]> = {}, changes: [number, string, string, unknown][] = [], entities: Record<string, unknown> = {};
   const events: ReturnType<typeof markOf>[] = [];
   const endUs = (fromTick + ticks) * TICK_US;
-  const byNode = new Map(bodies.flatMap((b) => (b.node ? [[b.node, b] as const] : []))), carryHeading = carryHeadings();
+  const byNode = new Map(bodies.flatMap((b) => (b.node ? [[b.node, b] as const] : []))), carryHeading = (frame.carries ?? carryHeadings)();
   for (const body of bodies) {
     const gestures = reachesCut(body.gestures, body.seatMoves), b = gestures === body.gestures ? body : { ...body, gestures: gestures as Body['gestures'] };
     if (!b.samples.length || b.samples[0].at > endUs || (b.until !== undefined && fromTick * TICK_US >= b.until)) continue;

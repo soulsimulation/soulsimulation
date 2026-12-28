@@ -191,8 +191,10 @@ page time and passes it through `creator-kinds.ts` and `world-state.ts`. This cu
 `use-v2-souls.ts`, followed by the entity layer's ordinary world-diff easing (`WorldEntityLayer.ts`); it is not yet a
 per-frame load pose on the bodies' clock. Its turn is inferred from travel rather than a consumed full sampled
 quaternion. A lifted or set-down load keeps its old record until the page reaches the end of that part. The page's
-rewind does not draw carries yet: history chunks carry bodies and things on a course only. Carrier hand targets,
-synchronized load drawing and final contact remain unfinished; the camera must not hide these gaps.
+rewind draws a carry from its own window's record of the holds (`history-feed.ts`): the load, the carriers' hands, and the
+way the world has each of them turned (`pastCarries`, `carry-page.ts`). Live and in a rewind a carrier's arms go over to
+its hold in the 0.3 s before it begins, and back in the 0.3 s after it ends (`EASE_US`, `recorded-carry.ts`); while the
+world says a hand holds the load, it is on it. The camera must not hide what is left of these gaps.
 
 ## The next look: its switch and its record
 

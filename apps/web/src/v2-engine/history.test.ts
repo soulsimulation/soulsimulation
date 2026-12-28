@@ -410,6 +410,28 @@ test('recorded carry windows retain full pose, independent membership and exact 
  const parts=new CarriedParts({apply:()=>{}},bundledEntries({load:{kind:'fixture:load',points:{g:{at_mm:[0,0,0]}},geometry:{bounds_mm:[1000,1000,3000]}}})),h=new V2History('/history/',()=>w as unknown as Worker,{rulesVersion:'fixture'},undefined,parts),from=T0/TICK_US;await h.chunks(from,from+2*TICKS,2);const recorded=h.carry(T0+1e6)!;assert(recorded);const f=carryPageAt(T0+1e6,recorded.bodies,recorded.parts)!;assert.deepEqual(f.errors,[]);assert.equal(Object.keys(f.bodies).length,1);assert.equal(f.observations[0].members?.[0].body,'b.7');assert(Math.abs(f.observations[0].pose!.q[2]-Math.SQRT1_2)<1e-8);h.stop();
 });
 
+test('looking back, whoever carries with others is turned as the world has them, whatever way they step, and turns there before the hold, not in it', async () => {
+  const [{ CarriedParts, bundledEntries }] = await Promise.all([import('./take-parts.ts')]);
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  // stands facing +x, is turned to its hold as it takes it, steps 0.3 m one way and back with the thing, and lets go
+  const YAW = 2.5, HOLD = T0 + 5_000_000, OFF = T0 + 7_000_000, rot: [number, number, number, number] = [Math.round(Math.cos(YAW / 2) * Q), 0, Math.round(-Math.sin(YAW / 2) * Q), 0], step = TICK_US;
+  const x = (t: number) => { const s = (t - HOLD) / 1e6; return Math.round(1e6 * (s < .5 ? 0 : s < .8 ? s - .5 : s < 1 ? .3 : s < 1.3 ? 1.3 - s : 0)); };
+  const table = { ...place, id: 'table', kind: 'fixture:table', parent: 'w.0' }, crew = { ...place, id: 'crew', kind: 'mars:carry', parent: 'w.0' }, member = { body: 'b.7', role: 'souls:front', soul: 's', link: 'l', intent: 'i' };
+  const grips = (sinceUs: number, phase: string) => ({ crew: 'crew', load: 'table', phase, sinceUs, holds: [{ body: 'b.7', grip: 'point:g', gripUm: [0, 0, 0] as [number, number, number], handsUm: [[0, 0, -200000], [0, 0, 200000]] as [[number, number, number], [number, number, number]] }] });
+  const transitions = Array.from({ length: (OFF - HOLD) / step + 1 }, (_, i) => HOLD + i * step).map((at) => ({ at, removed: [], nodes: at === HOLD ? [{ ...body(0), rot, at }] : [], samples: [['b.7', 'w.0', null, at, x(at), 0, 0, rot]] as Seeked['samples'] }));
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: BUNDLE, next: null, nodes: [place, body(0), table, crew], samples: [], carryChanges: [{ at: HOLD, node: 'crew', members: [member] }, { at: HOLD, node: 'crew', grips: grips(HOLD, 'souls:carry') }, { at: OFF, node: 'crew', grips: grips(OFF, 'souls:released') }], timeline: { from: T0, transitions } };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/history/', () => w as unknown as Worker, { rulesVersion: 'fixture' }, undefined, new CarriedParts({ apply: () => {} }, bundledEntries({ table: { kind: 'fixture:table', points: { g: { at_mm: [0, 0, 0] } }, geometry: { bounds_mm: [2000, 40, 900] } } })));
+  const from = T0 / TICK_US, got = await h.chunks(from, from + 9 * TICKS, 9), apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  assert.equal(got.length, 9);
+  const yaws = got.flatMap((c) => Array.from({ length: TICKS }, (_, k) => [(c.fromTick + k) * TICK_US, sampleTake(c.take as unknown as Take, k * .05).entities[E].yaw] as const)), most = yaws.slice(1).map(([t, y], i) => [apart(y, yaws[i][1]), (t - HOLD) / 1e6]).reduce((a, b) => b[0] > a[0] ? b : a);
+  for (const [t, y] of yaws) if (t >= HOLD) assert.ok(apart(y, YAW) < .002, `${(t - HOLD) / 1e6} s into its hold it faces ${y.toFixed(2)}, the world says ${YAW}`);
+  assert.ok(apart(yaws[0][1], 0) < .002, 'and before it the way it stood');
+  assert.ok(most[0] < 23 * Math.PI / 180, `${(most[0] * 180 / Math.PI).toFixed(0)} degrees in one tick, ${most[1]} s from the hold`);
+  h.stop();
+});
 test('validated timeline preserves within-bundle birth, reparent/full rotation and removal at native times',async()=>{
  const {CarriedParts,bundledEntries}=await import('./take-parts.ts');
  (globalThis as{location?:unknown}).location??={href:'http://fixture.invalid/w/history/'};

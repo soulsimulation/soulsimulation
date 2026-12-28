@@ -2,9 +2,9 @@
 import type {CarriedParts} from './take-parts.ts';
 import {entityId} from './entity-id.ts';
 import {layerDraws} from './layer-draws.ts';
-import {worldPoint,type NativePose,type DrawingAssignment} from './recorded-carry.ts';
+import {EASE_US,worldPoint,type NativePose,type DrawingAssignment} from './recorded-carry.ts';
 import {nameOf,thingWords,type Load} from './doing.ts';
-import {setCarryHeading} from './carry-heading.ts';
+import {setCarryHeading,type CarryHeading} from './carry-heading.ts';
 import type {CarryObservation,RecordedCarry} from './recorded-carry.ts';
 import type {CarryGrips} from './source/carry-record.ts';
 import {underBetween,underOf,type Under,type Unders} from '../../../../mars/viewer/app/engine-view/plate-thing.ts';
@@ -23,16 +23,18 @@ let current:CarriedParts|null=null;
 let bodies:ReadonlyMap<string,string>=new Map();
 export const setNativeBodyEntities=(map:ReadonlyMap<string,string>)=>{bodies=map;};
 export const nativeBodyEntities=()=>bodies;
-export const setCarryPage=(parts:CarriedParts|null)=>{if(current!==parts){current?.recorded.resetDrawingAssignments();parts?.recorded.resetDrawingAssignments();}current=parts;setCarryHeading(parts?carrySays:null,()=>new Set([...bodies].flatMap(([body,entity])=>parts?.recorded.ownedBetween(body,-Infinity,Infinity)?[entity]:[])));};
+export const setCarryPage=(parts:CarriedParts|null)=>{if(current!==parts){current?.recorded.resetDrawingAssignments();parts?.recorded.resetDrawingAssignments();}current=parts;setCarryHeading(parts?(entity,at)=>carrySays(parts,bodies,entity,at):null,()=>parts?carriersIn(parts,bodies):new Set());};
 /** carry-heading.ts: the heading (atan2(dz, dx), as bridge.ts reads a turn) the world has the body drawn as
- *  `entity` turned to at `at` µs while it is in an unreleased native hold, or has let go and not stepped away, else null. The live take only: a replayed past
- *  builds its chunks in the history worker, which has no carry feed, so its carriers still face their travel. */
+ *  `entity` turned to at `at` µs while it is in an unreleased native hold, or has let go and not stepped away, else null. */
 export function carryHeadingAt(entity:string,at:number,byBody:ReadonlyMap<string,string>=bodies,source:CarriedParts|null=current):number|null{
  return source?headingOf(source,source.recorded.facing(at,b=>byBody.get(b)===entity),at):null;}
 const headingOf=(source:CarriedParts,body:string|null,at:number)=>{const pose=body?source.recorded.pose(body,at):null;return pose?-2*Math.atan2(pose.q[2],pose.q[0]):null;};
 /** The same, and whether it still holds: from the moment it lets go the page turns it as any body that stands (#9733). */
-const carrySays=(entity:string,at:number)=>{const held=current!.recorded.holder(at,b=>bodies.get(b)===entity);if(held)return headingOf(current!,held,at);
- const stands=carryHeadingAt(entity,at);return stands===null?null:{stands};};
+const carrySays=(source:CarriedParts,byBody:ReadonlyMap<string,string>,entity:string,at:number)=>{const held=source.recorded.holder(at,b=>byBody.get(b)===entity);if(held)return headingOf(source,held,at);
+ const stands=carryHeadingAt(entity,at,byBody,source);return stands===null?null:{stands};};
+const carriersIn=(source:CarriedParts,byBody:ReadonlyMap<string,string>)=>new Set([...source.recorded.carriers()].flatMap(body=>byBody.get(body)??[]));
+/** The same for a window of the past, from its own record of the holds: the page's knows nothing of that time (takes.ts `Frame.carries`). */
+export const pastCarries=(source:CarriedParts,byBody:()=>ReadonlyMap<string,string>)=>():CarryHeading=>{const by=byBody(),some=carriersIn(source,by);return(entity,at)=>some.has(entity)?carrySays(source,by,entity,at):null;};
 export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:CarriedParts|null=current):CarryPageFrame|null{
  if(!source)return null;const records=source.recorded,loads:Record<string,NativePose>={},bodies:Record<string,NativeCarryBody>={},observations=records.observations(at),errors:string[]=[],evidence:CarryPageFrame['evidence']={},ambiguous=new Set<string>();
  if(records.error)errors.push('carry-record:'+records.error);
@@ -48,7 +50,7 @@ export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:C
   if(!released&&!o.members){errors.push('crew-members:'+g.crew);continue;}
   if(!released&&(o.members!.length!==g.holds.length||o.members!.some(m=>!g.holds.some(h=>h.body===m.body))))errors.push('crew-contacts:'+g.crew);
   if(!released&&g.untilUs!==undefined&&at>=g.untilUs){for(const h of g.holds)records.drawingAssignment(g,h.body,at);errors.push('expired-phase:'+g.crew);continue;}
-  const weight=released?Math.max(0,1-(at-g.sinceUs)/300000):1;
+  const weight=released?Math.max(0,1-(at-g.sinceUs)/EASE_US):1;
   evidence[g.load]=records.evidence(g.load,at);
   if(!weight)continue;
   for(const h of g.holds){const entity=byBody.get(h.body),choice=entity?records.drawingAssignment(g,h.body,at):null,order=choice?.order;if(!entity||!order||!choice){errors.push('carrier-frame:'+h.body);continue;}
@@ -60,11 +62,11 @@ export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:C
   }
  }
  const preparing=records.preparing(at);
- for(const{grips:g,holds}of preparing){const pose=records.pose(g.load,at);if(!pose){errors.push('prepare-load-frame:'+g.load);continue;}const n=records.nodeAt(g.load,at);if(!n){errors.push('prepare-load-node:'+g.load);continue;}
+ for(const{grips:g,holds,on}of preparing){const pose=records.pose(g.load,at);if(!pose){errors.push('prepare-load-frame:'+g.load);continue;}const n=records.nodeAt(g.load,at);if(!n){errors.push('prepare-load-node:'+g.load);continue;}
   loads[layerDraws(n)&&n.origin?n.origin:entityId(g.load)]=pose;evidence[g.load]=records.evidence(g.load,at);
-  for(const h of holds){const entity=byBody.get(h.body),existing=entity?bodies[entity]:null;if(!entity||existing&&existing.phase!=='souls:released'||ambiguous.has(entity))continue;const choice=records.drawingAssignment(g,h.body,at,false),order=choice?.order;if(!order||!choice){errors.push('prepare-carrier-frame:'+h.body);continue;}const points=h.handsUm.map(p=>worldPoint(pose,p)),release=records.releaseBefore(h.body,at),prior=release&&release.sinceUs+300000>g.sinceUs-300000?release:null,start=Math.max(g.sinceUs-300000,prior?.sinceUs??-Infinity),u=Math.max(0,Math.min(1,(at-start)/(g.sinceUs-start))),blend=u*u*(3-2*u);
+  for(const h of holds){const entity=byBody.get(h.body),existing=entity?bodies[entity]:null;if(!entity||existing&&existing.phase!=='souls:released'||ambiguous.has(entity))continue;const choice=records.drawingAssignment(g,h.body,at,false),order=choice?.order;if(!order||!choice){errors.push('prepare-carrier-frame:'+h.body);continue;}const points=h.handsUm.map(p=>worldPoint(pose,p)),release=records.releaseBefore(h.body,at),prior=release&&release.sinceUs+EASE_US>on-EASE_US?release:null,start=Math.max(on-EASE_US,prior?.sinceUs??-Infinity),u=Math.max(0,Math.min(1,(at-start)/(on-start))),blend=u*u*(3-2*u);
    const hands:CarryHands={left:points[order[0]],right:points[order[1]]};let weight=blend,under=undersOf(source,n.kind,pose,h.handsUm);
-   if(prior){const oldPose=records.pose(prior.load,at),oldOrder=records.anatomical(prior,h.body),old=prior.holds[0];if(!oldPose||!oldOrder){errors.push('prepare-release-frame:'+h.body);continue;}const oldPoints=old.handsUm.map(p=>worldPoint(oldPose,p)),releaseWeight=Math.max(0,1-(at-prior.sinceUs)/300000);weight=releaseWeight+(1-releaseWeight)*blend;const left=records.nodeAt(prior.load,at),was=left?undersOf(source,left.kind,oldPose,old.handsUm):[null,null],now=under;under=[];for(const i of [0,1])under[order[i]]=underBetween(was[oldOrder[i]],now[order[i]],blend);for(const[side,i]of[['left',0],['right',1]]as const)hands[side]=oldPoints[oldOrder[i]].map((n,k)=>n+(hands[side][k]-n)*blend)as[number,number,number];}
+   if(prior){const oldPose=records.pose(prior.load,at),oldOrder=records.anatomical(prior,h.body),old=prior.holds[0];if(!oldPose||!oldOrder){errors.push('prepare-release-frame:'+h.body);continue;}const oldPoints=old.handsUm.map(p=>worldPoint(oldPose,p)),releaseWeight=Math.max(0,1-(at-prior.sinceUs)/EASE_US);weight=releaseWeight+(1-releaseWeight)*blend;const left=records.nodeAt(prior.load,at),was=left?undersOf(source,left.kind,oldPose,old.handsUm):[null,null],now=under;under=[];for(const i of [0,1])under[order[i]]=underBetween(was[oldOrder[i]],now[order[i]],blend);for(const[side,i]of[['left',0],['right',1]]as const)hands[side]=oldPoints[oldOrder[i]].map((n,k)=>n+(hands[side][k]-n)*blend)as[number,number,number];}
    bodies[entity]={body:h.body,crew:g.crew,load:g.load,grip:h.grip,phase:g.phase,sinceUs:g.sinceUs,hands,order,assignment:{source:choice.source,chosenAt:choice.chosenAt},weight,preparing:true,...sides(under,order)};
   }
  }

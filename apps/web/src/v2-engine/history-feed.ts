@@ -15,6 +15,7 @@ import { TICK_US } from './tick.ts';
 import { ROW, STEP_US, type MovedRows } from './source/moving.ts';
 import { TICKS, type RecordedChunk } from './takes.ts';
 import { isBody, weatherOf, type OldWeather } from './world-state.ts';
+export { pastCarries } from './carry-page.ts';
 
 type Transition = NonNullable<Seeked['timeline']>['transitions'][number];
 /** How far apart a step of a body under way and its next one can be, world µs. The history keeps the first step a second or more
@@ -67,7 +68,8 @@ function leftSince(s: Seeked, nodes: Seeked['nodes']): string[] {
  *  and removals: future births, frames or membership are not applied to the baseline; bridge chunks are collected as
  *  each change lands. `first`: the window's first bundle, which plays from the moment asked for. `later`: the bundle after it,
  *  once that is read. `before`: the one played before it: where the world kept nothing between the two (#10378), nothing says who left
- *  in that time, so who is not in this one goes as it begins. */
+ *  in that time, so who is not in this one goes as it begins. `parts` has the whole bundle before the bridge makes a second of it: a
+ *  body turns to its hold before it has it. */
 export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | undefined, take: () => void, first: boolean, step: number, later: Seeked | null = null, before: Seeked | null = null): void {
   const left = before?.thinned ? leftSince(before, s.nodes) : [];
   // #10161: a second of the past is made a moment after its end, but a walker's next step may be stored up to a second later. So the
@@ -97,13 +99,13 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
   };
   const feed = (time: number, nodes: Seeked['nodes'], removed: string[], samples: Seeked['samples'], carryChanges: Seeked['carryChanges'], next: HistorySample[] = [], did: GesturesAt[] = []) => {
     const message = { t: 'part' as const, p: { number: 0, from: time, to: time, nodes, removed, samples, carryChanges, ...(s.courses ? { courses: s.courses } : {}), ...movedOf(time, nodes, removed), ...(did.length ? { moves: did.flatMap((g) => g.moves), runEnds: did.flatMap((g) => g.runEnds) } : {}) } };
-    bridge.receive(ahead.length ? { ...message, p: { ...message.p, samples: [...ahead, ...samples] } } : message); ahead = next;
-    parts?.recorded.wholeTo(time); parts?.receive(message); take();
+    parts?.recorded.wholeTo(time); parts?.receive(message);
+    play.push(() => { bridge.receive(ahead.length ? { ...message, p: { ...message.p, samples: [...ahead, ...samples] } } : message); ahead = next; take(); });
   };
-  const quiet = (q: number) => {
+  const play: (() => void)[] = [], quiet = (q: number) => play.push(() => {
     bridge.receive(ahead.length ? { t: 'part', p: { number: 0, from: q, to: q, nodes: [], removed: [], samples: ahead } } : { t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: q } });
     ahead = []; take();
-  };
+  });
   if (s.timeline) {
     const origin = s.timeline.from, changes = s.carryChanges ?? [], gestures = s.gestures ?? [], next = nextSteps(s, later);
     // #10161: a later bundle begins with where each body was just before it, often past its last step in the one before: it is there at its
@@ -128,11 +130,12 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
     }
     const remaining = changes.filter((c) => c.at > last);
     if (remaining.length) feed(last = Math.max(last, ...remaining.map((c) => c.at)), [], [], [], remaining);
-    if (ahead.length) quiet(last);
+    play.push(() => { if (!ahead.length) return; bridge.receive({ t: 'part', p: { number: 0, from: last, to: last, nodes: [], removed: [], samples: ahead } }); ahead = []; take(); });
   } else {
     if (parts) throw Error('history: validated node timeline required for native carry playback');
     feed(first ? s.at : s.start, s.nodes, left, s.samples, s.carryChanges);
   }
+  for (const step of play) step();
 }
 
 /** #10286: the moves still under way as the bundle after `s` begins: those of `s` and those that were under way before it. */
