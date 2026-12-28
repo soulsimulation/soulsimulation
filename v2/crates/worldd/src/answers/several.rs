@@ -255,7 +255,14 @@ pub(super) fn check(
                         1 => {
                             openers = crate::follows::openers(copy, on.entries, &stand[0].3)?;
                             let guards = (&guard, &by_class);
-                            crate::follows::stays(found, &bodies, guards, classes, &openers)?;
+                            let locks = &on.snapshot.locks;
+                            crate::follows::stays(
+                                found,
+                                &bodies,
+                                guards,
+                                (classes, locks),
+                                &openers,
+                            )?;
                         }
                         _ => {
                             crate::setdown::part_verdict(&found).map_err(|r| r.reason)?;

@@ -1202,6 +1202,8 @@ pub struct Committed {
 pub struct BodySnapshot {
     pub bodies: Arc<Vec<Who>>,
     pub classes: BTreeMap<Id, Size>,
+    /// The locked doors and who may undo each (#11442).
+    pub locks: Arc<sim::links::locks::Locks>,
     pub movers: Vec<sim::controller::BuildBasis>,
     pub map: Option<Arc<MapBasis>>,
 }
@@ -1558,6 +1560,7 @@ impl Moving {
         let now = Arc::new(BodySnapshot {
             bodies: Arc::new(moving(bodies)),
             classes,
+            locks: Arc::clone(&bodies.town.locks),
             movers: bodies
                 .runner
                 .controller

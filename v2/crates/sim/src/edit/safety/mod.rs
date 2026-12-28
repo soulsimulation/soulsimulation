@@ -81,8 +81,9 @@ use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use crate::ground::Solid;
 use crate::ground::Versions;
 use crate::ground::scene::{Terrain, slot_points, solids_under, within, xform_to};
+use crate::links::locks::Locks;
 use crate::links::{Building, Link};
-use crate::routes::{ALL, GroundIn, LAST_NOW, Map, Mask, SWIM, Spot, WADE};
+use crate::routes::{ALL, GroundIn, LAST_NOW, Map, Mask, Past, SWIM, Spot, WADE};
 use crate::slots::{CLIMB_BOUND, Footing, Rise, find_rise, rise_bound};
 use crate::walk::town::{Basis, Fresh, Rebuilt, Town};
 use replica::edit::{BURIES, CUTS_OFF, IN_USE, Unsafe, Use};
@@ -159,7 +160,9 @@ struct Sides {
     /// What [`Guard::parts_off`] and [`Guard::walks_to`] found for a part of the ground: many bodies share one, and the
     /// commit tick asks again for those that the check asked for.
     lost: Found<(Mask, Vec<u32>, Vec<u32>)>,
-    walks: Found<(Mask, Vec<u32>, [i64; 3], i64)>,
+    walks: Found<((Mask, Doors), Vec<u32>, [i64; 3], i64)>,
+    /// The ground after the change as a body walks it, by its abilities and the locked doors it may undo.
+    past: Found<(Mask, Doors), Arc<Past>>,
     /// The things whose origin lies within [`FREE_NEAR`] of a box the change newly stands (#8544): the ones whose free
     /// places' stand points are judged ([`Guard::stand_blocked`]).
     near: BTreeSet<Id>,
@@ -176,22 +179,25 @@ pub(crate) struct Rises(Mutex<Kept>);
 type Kept = BTreeMap<(Id, u64, [i64; 2], Mask), (Arc<Rise>, Option<End>)>;
 
 /// Answers that follow from the two grounds and the question alone, each found once.
-struct Found<K>(Mutex<BTreeMap<K, bool>>);
+struct Found<K, V = bool>(Mutex<BTreeMap<K, V>>);
 
-impl<K> Default for Found<K> {
+/// The locked doors, each with whether a body may undo it.
+type Doors = Vec<(Id, bool)>;
+
+impl<K, V> Default for Found<K, V> {
     fn default() -> Self {
         Found(Mutex::new(BTreeMap::new()))
     }
 }
 
-impl<K: Ord> Found<K> {
-    fn get(&self, ask: K, find: impl FnOnce(&K) -> bool) -> bool {
+impl<K: Ord, V: Clone> Found<K, V> {
+    fn get(&self, ask: K, find: impl FnOnce(&K) -> V) -> V {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(said) = all.get(&ask) {
-            return *said;
+            return said.clone();
         }
         let said = find(&ask);
-        all.insert(ask, said);
+        all.insert(ask, said.clone());
         said
     }
 }
@@ -295,12 +301,17 @@ impl Side {
     /// The parts of this side's ground that `w` is on, or would rise onto; those at the ends of the link it is on. `places`
     /// is where things stand, `rises` this side's.
     fn parts_of(&self, places: &BTreeMap<Id, (Id, Vec3)>, rises: &Rises, w: &Who) -> Vec<u32> {
-        let (map, frame) = (&self.map, w.pose.frame);
         let parts = &self.parts[usize::from(w.has & ALL)];
-        let part = |q: &u32| parts[*q as usize];
+        let on = self.pieces_of(places, rises, w);
+        on.iter().map(|q| parts[*q as usize]).collect()
+    }
+
+    /// The pieces of [`Side::parts_of`].
+    fn pieces_of(&self, places: &BTreeMap<Id, (Id, Vec3)>, rises: &Rises, w: &Who) -> Vec<u32> {
+        let (map, frame) = (&self.map, w.pose.frame);
         if let Some(link) = w.crossing {
             let ends = self.links.get(&link);
-            return ends.map_or(Vec::new(), |(_, ends)| ends.iter().map(part).collect());
+            return ends.map_or(Vec::new(), |(_, ends)| ends.clone());
         }
         let spot = match (frame.slot, &w.rise) {
             (Some(_), Some(r)) => {
@@ -313,7 +324,7 @@ impl Side {
             }
             (None, _) => map.spot_near(frame.node, w.pose.position, AT_EDGE),
         };
-        spot.iter().map(|s| part(&s.piece)).collect()
+        spot.iter().map(|s| s.piece).collect()
     }
 
     /// Where the rise `r` of a body with abilities `has` ends on this side, by the world's own rule ([`find_rise`]) with no
@@ -679,6 +690,7 @@ impl Sides {
             rises: Rises::default(),
             lost: Found::default(),
             walks: Found::default(),
+            past: Found::default(),
         }
     }
 }
@@ -1055,33 +1067,43 @@ impl Guard {
     }
 
     /// Whether body `w`, from where it is or rises to, may walk to within `near` mm (across the ground) of `at` (µm, the
-    /// open ground's frame) once the change is made, where a hand gets to it from the ground. Lookups only.
-    pub fn walks_to(&self, w: &Who, at: Vec3, near: i64) -> bool {
+    /// open ground's frame) once the change is made, where a hand gets to it from the ground: through no door that `locks`
+    /// shut to it, and wherever else it goes first, as it goes out by such a one and not in again. Lookups
+    /// only, but for the first body with its abilities and keys.
+    pub fn walks_to(&self, w: &Who, at: Vec3, near: i64, locks: &Arc<Locks>) -> bool {
         let Some(s) = self.sides.as_ref() else {
             return false;
         };
-        let (map, parts) = (&s.after.map, &s.after.parts[usize::from(w.has & ALL)]);
-        let from = s.after.parts_of(&s.places, &s.rises, w);
-        // A body that would be shut in has few pieces left to it.
-        let ask = (w.has & ALL, from, [at.x, at.y, at.z], near);
-        s.walks.get(ask, |(_, from, ..)| {
-            let mut theirs = (0..parts.len() as u32).filter(|&q| from.contains(&parts[q as usize]));
-            theirs.any(|q| {
-                let node = map.patch_of(q).node;
-                let floor = map.is_floor(node);
-                let Some(p) = (if floor { map.local(node, at) } else { Some(at) }) else {
-                    return false;
-                };
-                let low = map
-                    .piece(q)
-                    .vertices
-                    .first()
-                    .map_or(0, |v| i64::from(v[1]) * 1000);
-                let land = s.after.tops.as_ref().filter(|_| !floor);
-                let foot = land.and_then(|t| t.height_at(p.x, p.z)).unwrap_or(low);
-                (-HAND_LOW * 1000..=HAND_HIGH * 1000).contains(&(p.y - foot))
-                    && map.off_piece(q, [p.x / 1000, p.z / 1000]) <= near
-            })
+        let map = &s.after.map;
+        let doors = locks.0.iter();
+        let doors = doors.map(|(d, l)| (*d, l.keys.contains(&w.body))).collect();
+        let by = (w.has & ALL, doors);
+        let find = |_: &(Mask, Doors)| Arc::new(map.past(w.has & ALL, (w.body, locks)));
+        let past = s.past.get(by.clone(), find);
+        let on = s.after.pieces_of(&s.places, &s.rises, w);
+        let comes = past.comes_to(on.iter().map(|q| past.part[*q as usize]));
+        let is_near = |q: u32| {
+            let node = map.patch_of(q).node;
+            let floor = map.is_floor(node);
+            let Some(p) = (if floor { map.local(node, at) } else { Some(at) }) else {
+                return false;
+            };
+            let low = map
+                .piece(q)
+                .vertices
+                .first()
+                .map_or(0, |v| i64::from(v[1]) * 1000);
+            let land = s.after.tops.as_ref().filter(|_| !floor);
+            let foot = land.and_then(|t| t.height_at(p.x, p.z)).unwrap_or(low);
+            (-HAND_LOW * 1000..=HAND_HIGH * 1000).contains(&(p.y - foot))
+                && map.off_piece(q, [p.x / 1000, p.z / 1000]) <= near
+        };
+        let ask = (by, comes.iter().copied().collect(), [at.x, at.y, at.z], near);
+        s.walks.get(ask, |_| {
+            // A body that would be shut in has few pieces left to it.
+            let theirs = (past.part.iter().zip(0..)).filter(|(p, _)| comes.contains(p));
+            let to = theirs.filter(|(_, q)| is_near(*q)).map(|(p, _)| *p);
+            past.always(&comes, &to.collect())
         })
     }
 

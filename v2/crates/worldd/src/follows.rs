@@ -10,9 +10,10 @@
 //!   that judges every edit judges them ([`Judged`]): what would bury somebody, shut them in or take the ground from under
 //!   them is refused, naming who, and nothing changes. A timer refused so asks again ([`asks_again`]).
 //! - **Who can open it again** may be shut in ([`Opener`]): a castle's gate shuts at night with its people inside. Whoever is
-//!   in there is asked the same at each further shutting that takes ground from it. Each is judged alone, by an act of the same thing that brings back what stood before: whether it gets on foot to where that is
-//!   done with the way shut ([`Judged::of`], off the clock, and again as it lands), and may do it and has what it needs
-//!   ([`Judged::still`], as it lands).
+//!   in there is asked the same at each further shutting that takes ground from it. Each is judged alone, by an act of the
+//!   same thing that brings back what stood before: whether it gets on foot to where that is done with the way shut, through
+//!   no locked door that it can't undo ([`Judged::of`], off the clock, and again as it lands), and may do it and has what it
+//!   needs ([`Judged::still`], as it lands).
 //! - **An edit** ([`with_follows`]): in the same edit, so it is judged as one, and an undo takes both back.
 //! - **What lies on it**: a thing left on a part that goes is not let fall. It is in the way ([`IN_THE_WAY`]).
 //!
@@ -37,10 +38,12 @@ use replica::world_model::{Kind, plain, show};
 use sim::edit::safety::{self, Guard, Known, Who};
 use sim::forms::amounts::field_now;
 use sim::ground::scene::{F_LINE, F_OPEN_DOOR_LINK, F_OUTLINE, FLOOR, within};
+use sim::links::locks::Locks;
 use sim::slots::hands::kind_words;
 use skills::form_runner::{self, Step};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 type R<T> = Result<T, Refusal>;
 
@@ -631,7 +634,7 @@ pub fn parts_nobody(
 fn stuck<'a>(
     mut found: Vec<Unsafe>,
     bodies: &[Who],
-    guard: &dyn Fn(Id) -> Option<&'a Guard>,
+    (guard, locks): (&dyn Fn(Id) -> Option<&'a Guard>, &Arc<Locks>),
     openers: &Openers,
     opens: &dyn Fn(Id, &Opener) -> Result<(), String>,
 ) -> Vec<(Unsafe, Option<String>)> {
@@ -645,7 +648,7 @@ fn stuck<'a>(
         };
         let walks = |o: &&Opener| {
             let near = form_runner::APPROACH_REACH / 1000;
-            guard(w.body).is_some_and(|g| o.at.iter().all(|p| g.walks_to(w, *p, near)))
+            guard(w.body).is_some_and(|g| o.at.iter().all(|p| g.walks_to(w, *p, near, locks)))
         };
         let (soul, it) = (show(u.soul), thing_or(&openers.thing, "it"));
         let by = |o: &Opener, but: String| {
@@ -696,11 +699,11 @@ pub fn stays(
     found: Vec<Unsafe>,
     bodies: &[Who],
     (guard, by_class): (&Guard, &BTreeMap<Size, Guard>),
-    classes: &BTreeMap<Id, Size>,
+    (classes, locks): (&BTreeMap<Id, Size>, &Arc<Locks>),
     openers: &Openers,
 ) -> R<()> {
     let of = |body| of_class(guard, by_class, classes, body);
-    let stuck = stuck(found, bodies, &of, openers, &|_, _| Ok(()));
+    let stuck = stuck(found, bodies, (&of, locks), openers, &|_, _| Ok(()));
     verdict(&stuck, &openers.thing)
 }
 
@@ -724,7 +727,7 @@ impl Judged {
         copy: &Replica,
         town: &mut buildsafe::TownCopy,
         (kinds, entries): (&BTreeMap<String, Kind>, &Json),
-        (moving, classes): (&[Who], &BTreeMap<Id, Size>),
+        (moving, classes, locks): (&[Who], &BTreeMap<Id, Size>, &Arc<Locks>),
         effects: &[Effect],
     ) -> R<Option<Judged>> {
         let mut shape: Vec<Effect> = effects
@@ -749,7 +752,8 @@ impl Judged {
                 detail,
             })?;
         let openers = openers(copy, entries, effects)?;
-        stays(found, &bodies, (&guard, &by_class), classes, &openers)?;
+        let of = (classes, locks);
+        stays(found, &bodies, (&guard, &by_class), of, &openers)?;
         Ok(Some(Judged {
             guard,
             by_class,
@@ -772,7 +776,7 @@ impl Judged {
             detail: u.to_string(),
         })?;
         let of = |body| of_class(&self.guard, &self.by_class, &classes, body);
-        let stuck = stuck(found, &bodies, &of, &self.openers, opens);
+        let stuck = stuck(found, &bodies, (&of, &b.town.locks), &self.openers, opens);
         verdict(&stuck, &self.openers.thing)
     }
 }

@@ -37,7 +37,7 @@ fn flat() -> String {
 
 /// Whose the lock of the gates is.
 #[derive(Clone, Copy, PartialEq)]
-enum Lock {
+pub(super) enum Lock {
     /// They have none.
     None,
     /// Whoever locked it unlocks it.
@@ -49,7 +49,7 @@ enum Lock {
 }
 
 /// A hedge, a gate that opens and shuts, with a `lock` or none, and a stool to sit on, as a creator defines them.
-fn records(lock: Lock) -> [String; 3] {
+pub(super) fn records(lock: Lock) -> [String; 3] {
     let state = |name: &str, n: u64| {
         format!(
             r#""{name}":{{"n":{n},"type":"bool","default":false,"audience":{{"rule":"everyone"}}}}"#

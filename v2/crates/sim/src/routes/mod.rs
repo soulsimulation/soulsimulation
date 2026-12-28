@@ -86,6 +86,7 @@ use crate::links::{
     Building, END_ON_EDGE, End, Kind, Link, Open, door_shut, floor_joins_on, ground_doors, shore_id,
 };
 pub use locked::By;
+pub(crate) use locked::Past;
 use replica::effects::Refusal;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
@@ -431,6 +432,14 @@ impl Route {
                 Hop::Link { .. } => None,
             })
             .collect()
+    }
+}
+
+impl LinkRec {
+    /// Whether a body with `has` may use it, a door counted as needing hands, as it may be shut.
+    fn lets(&self, has: Mask) -> bool {
+        let door = if self.door.is_some() { HANDS } else { 0 };
+        self.blocked.is_none() && (needs(self.kind) | door) & !has == 0
     }
 }
 
@@ -1747,10 +1756,7 @@ impl Map {
     /// Each piece's part of the map for a body with `has`: pieces joined by a shared portal or by a link the body may
     /// use (a door counted as needing hands, as it may be shut), each part named by its smallest piece.
     pub fn parts(&self, has: Mask) -> Vec<u32> {
-        self.parts_by(&|l| {
-            let door = if l.door.is_some() { HANDS } else { 0 };
-            l.blocked.is_none() && (needs(l.kind) | door) & !has == 0
-        })
+        self.parts_by(&|l| l.lets(has))
     }
 
     /// Each piece's part of the map, pieces joined by a shared portal or by a link `by` takes.

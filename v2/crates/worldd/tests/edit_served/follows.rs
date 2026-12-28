@@ -6,6 +6,7 @@ use replica::kinds::follows::{F_LEVEL, F_SURFACES};
 use replica::kinds::solid::F_SOLIDS;
 use replica::tree::F_SCALE;
 use replica::world_model::show;
+use sim::ground::scene::{F_LINE, F_LINE_WIDTH, F_OUTLINE};
 
 /// A cage of 4 m a side, open to +z until it is on; its bounds hold what is up to 2 m before it.
 const CAGE: &str = r#"{"bounds_mm":[4000,2400,8000],"solids_mm":[[-1950,0,50,2000,0,0,2400],[1950,0,50,2000,0,0,2400],[0,-1950,2000,50,0,0,2400]],"while":[{"field":"on","is":["true"],"solids_mm":[[0,1950,2000,50,0,0,2400]]}]}"#;
@@ -602,4 +603,104 @@ async fn i11564_a_gate_shuts_on_who_can_open_it_from_inside() {
         assert_eq!(got.kind, 1, "it opens {thing}: {got:?}");
         assert_eq!(y.walks(0, -41, z).kind, 1, "it comes out to {z}");
     }
+}
+
+/// A shut gate keeps out who comes and lets them in once it is open. And a castle's gate doesn't shut on somebody whom a
+/// locked door keeps from its winch, nor on one behind that door, who could go out by it and not in again; once the door
+/// stands open it does, and they let themselves out.
+#[tokio::test(flavor = "multi_thread")]
+async fn i11564_a_shut_gate_keeps_a_soul_out_and_no_locked_door_is_between_who_is_in_and_the_winch() {
+    let mut y = Yard::new("i11564-locked").await;
+    assert_eq!(y.walks(0, -20, -14).kind, 1, "it stands before the cage");
+    for _ in 0..2 {
+        assert_eq!(y.acts(1, "turn_on", 1).kind, 1, "it shuts");
+        let got = y.walks(0, -20, -20);
+        println!("ROW before a shut gate: {} {}", got.kind, got.reason);
+        assert_eq!(got.kind, 2, "it is in the shut cage: {got:?}");
+        assert_eq!(y.acts(1, "turn_off", 1).kind, 1, "it opens");
+        assert_eq!(y.walks(0, -20, -20).kind, 1, "it goes in");
+        assert_eq!(y.walks(0, -20, -14).kind, 1, "it comes out");
+    }
+
+    // A castle, its winch within a hedge whose gate the world alone opens.
+    let castle = r#"{"bounds_mm":[16000,2400,16000],"solids_mm":[[-7950,0,50,8000,0,0,2400],[7950,0,50,8000,0,0,2400],[0,-7950,8000,50,0,0,2400]],"while":[{"field":"on","is":["true"],"solids_mm":[[0,7950,8000,50,0,0,2400]]}]}"#;
+    let winch = Some(([1_000, 1_000, -1_000], false));
+    y.defines(&record("castle", castle, winch, "")).await;
+    let [gate, hedge, _] = super::passing::records(super::passing::Lock::World);
+    let hedge_first = [hedge, gate];
+    for text in &hedge_first {
+        y.defines(text).await;
+    }
+    y.puts(4, [-44, -12], BTreeMap::new()).await;
+    let (cx, cz) = (-44_000, -12_000);
+    let line = |points: &[[i64; 2]]| {
+        let point = |p: &[i64; 2]| Value::Array(vec![int(p[0]), int(p[1])]);
+        Value::Array(points.iter().map(point).collect())
+    };
+    let ring = [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]]
+        .map(|[x, z]| [cx + x * 2_500, cz + z * 2_500]);
+    let side = |by: i64| ring.map(|[x, z]| [x, z + by]);
+    let mut ribbon = side(1_500).to_vec();
+    ribbon.extend(side(-1_500).into_iter().rev());
+    let laid = BTreeMap::from([
+        (F_LINE, line(&ring)),
+        (F_LINE_WIDTH, int(3_000)),
+        (F_OUTLINE, line(&ribbon)),
+    ]);
+    let ground = (y.w.ground, true);
+    let hedge = place(&y.kinds[5], ground, [0; 3], laid);
+    let mut door = place(
+        &y.kinds[6],
+        ground,
+        [cx, 0, cz + 2_500],
+        BTreeMap::new(),
+    );
+    if let Op::Place { name, .. } = &mut door {
+        *name = 2;
+    }
+    let got = y.edit(vec![hedge, door]).await;
+    assert_eq!(got.kind, 1, "the winch is hedged in: {got:?}");
+    let door = got.names[&2];
+    let opens = |to: u64| {
+        vec![Op::Set {
+            node: Ref::Node(door),
+            field: STATE,
+            to: Value::Uint(to),
+        }]
+    };
+    let (open, shut) = (
+        (false, 3, Some(2_400), false),
+        (true, 4, Some(2_400), false),
+    );
+    let way = "couldn't get to where that is done";
+
+    assert_eq!(y.walks(0, -49, -12).kind, 1, "it goes into the yard");
+    let got = y.walks(0, -44, -12);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "walk.door-locked"));
+    let got = y.acts(1, "turn_on", 4);
+    println!("ROW a locked door before the winch: {} {} {}", got.kind, got.reason, got.detail);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-cut-off"));
+    assert!(got.detail.contains(way), "{} says {way}", got.detail);
+    y.until(4, open);
+
+    // By the winch, and the door shut behind it.
+    assert_eq!(y.edit(opens(1)).await.kind, 1);
+    assert_eq!(y.walks(0, -44, -12).kind, 1, "it goes to the winch");
+    assert_eq!(y.edit(opens(0)).await.kind, 1);
+    let got = y.acts(1, "turn_on", 4);
+    println!("ROW behind the locked door: {} {} {}", got.kind, got.reason, got.detail);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-cut-off"));
+    y.until(4, open);
+
+    // The door stands open: the castle shuts, and who is in the yard lets itself out.
+    assert_eq!(y.edit(opens(1)).await.kind, 1);
+    assert_eq!(y.walks(0, -49, -12).kind, 1, "it goes to the yard");
+    let got = y.acts(1, "turn_on", 4);
+    println!("ROW the door open: {} {} {}", got.kind, got.reason, got.detail);
+    assert_eq!(got.kind, 1, "it shuts on who can open it: {got:?}");
+    y.until(4, shut);
+    assert_eq!(y.walks(0, -44, -1).kind, 2, "it is shut in");
+    assert_eq!(y.acts(0, "turn_off", 4).kind, 1, "it opens it again");
+    y.until(4, open);
+    assert_eq!(y.walks(0, -44, -1).kind, 1, "it comes out");
 }

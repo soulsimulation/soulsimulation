@@ -102,6 +102,34 @@ fn spread(
     parts
 }
 
+/// The map for one body, by the doors it may open: its parts with the locked doors shut that this body can't undo, and
+/// through which of those everybody goes, from a part to a part ([`Map::past`]).
+#[derive(Debug)]
+pub(crate) struct Past {
+    pub(crate) part: Vec<u32>,
+    next: BTreeMap<u32, BTreeSet<u32>>,
+}
+
+impl Past {
+    /// The parts that the body may come to from `from`, those among them.
+    pub(crate) fn comes_to(&self, from: impl IntoIterator<Item = u32>) -> BTreeSet<u32> {
+        let mut all: BTreeSet<u32> = from.into_iter().collect();
+        let mut on: Vec<u32> = all.iter().copied().collect();
+        while let Some(p) = on.pop() {
+            let next = self.next.get(&p).into_iter().flatten();
+            on.extend(next.copied().filter(|q| all.insert(*q)));
+        }
+        all
+    }
+
+    /// Whether the body gets to one of the parts `to` from each of `comes`: a door that it goes out by and not in again
+    /// never leaves it where it can't.
+    pub(crate) fn always(&self, comes: &BTreeSet<u32>, to: &BTreeSet<u32>) -> bool {
+        let gets = |p: &u32| !self.comes_to([*p]).is_disjoint(to);
+        !comes.is_empty() && comes.iter().all(gets)
+    }
+}
+
 /// The last [`Levels`] asked of a map, kept until the map or its locked doors change.
 #[derive(Debug, Default)]
 pub(super) struct Kept(Mutex<Option<Arc<Levels>>>);
@@ -132,6 +160,33 @@ impl Map {
         let at = |l: &super::LinkRec| !l.gone && l.door == Some(door);
         let l = self.links.iter().position(at);
         l.is_none_or(|l| !self.keeps_out(by, l as u32, side))
+    }
+
+    /// The map for the body `by` names, with abilities `has`, as its locks stand.
+    pub(crate) fn past(&self, has: Mask, by: (Id, &Arc<Locks>)) -> Past {
+        let shut = |l: &super::LinkRec| {
+            let lock = l.door.and_then(|d| by.1.0.get(&d));
+            lock.is_some_and(|k| !k.keys.contains(&by.0))
+        };
+        let part = self.parts_by(&|l| l.lets(has) && !shut(l));
+        let on = |end: &[u32]| {
+            let first = end.first();
+            first.map(|&p| part[self.portals[p as usize].pieces[0] as usize])
+        };
+        let mut next: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+        for (k, l) in self.links.iter().enumerate() {
+            if l.gone || !l.lets(has) || !shut(l) {
+                continue;
+            }
+            for side in [0, 1] {
+                if let (Some(a), Some(b)) = (on(&l.ends[side]), on(&l.ends[1 - side]))
+                    && !self.keeps_out(by, k as u32, side)
+                {
+                    next.entry(a).or_default().insert(b);
+                }
+            }
+        }
+        Past { part, next }
     }
 
     /// Whether crossing link `l` from its end `side` leads toward the outside.

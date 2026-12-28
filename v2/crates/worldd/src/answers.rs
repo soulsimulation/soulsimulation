@@ -17338,7 +17338,8 @@ fn edit_checker(
                             match &snapshot.map {
                                 None => Ok(None),
                                 Some(source) => {
-                                    let of = (&snapshot.bodies[..], &snapshot.classes);
+                                    let of =
+                                        (&snapshot.bodies[..], &snapshot.classes, &snapshot.locks);
                                     // What it changes of what stands is judged first (#11564): who is in the way is
                                     // named, and no map is cut for it.
                                     crate::follows::Judged::of(
