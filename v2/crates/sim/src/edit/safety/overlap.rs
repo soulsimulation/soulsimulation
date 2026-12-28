@@ -17,7 +17,8 @@
 //!   table set over the notice. A thing on the top, or wholly under it, does not.
 //! - **Set aside, by the tree's own facts** (each is published: a node's parent, slot and boxes, and its links):
 //!   - a thing's own ancestors and descendants, in a slot or not: what holds a thing is not judged against it, at any
-//!     depth. What stands beside it under one parent is;
+//!     depth. What stands beside it under one parent is. One case is judged in a creator's edit ([`overlaps_of_edit`]): a
+//!     thing that stands on a floor of its building goes through no wall of it that stood there before ([`walls`]);
 //!   - a low thing: one whose own boxes, from the lowest foot to the highest top as it stands, are under [`LOW`] tall
 //!     (an area marked on the ground, a sheet lying flat) is no solid here, whichever of the two is new. A thing
 //!     with one low box and a tall one is not low;
@@ -44,7 +45,8 @@
 //!   left unread, though what it holds is still walked. A box whose plan bounds miss the new boxes' is not tested.
 //!   Carried things (in a slot with no point) are left out with what they hold, and so are things that are driven
 //!   ([`under_way`]): where one was put last is not where it is.
-//! - **A set-down** is judged by the same rule: it is refused only where the thing would rest inside another's box.
+//! - **A set-down** is judged by the same rule ([`overlaps`]), but for the walls of what holds the thing: it is refused only
+//!   where the thing would rest inside another's box.
 //!
 //! Not here: a body (the safety rule's bury), the ground itself, or overlaps that stood before the change.
 
@@ -63,8 +65,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod spot;
 mod stood;
+mod walls;
 pub use spot::{Search, spot_near};
 pub use stood::{Stood, from_under, stood};
+use walls::Inside;
 
 /// The refusal of a change that stands a thing's solid through another thing's solid.
 pub const OVERLAPS: &str = "edit.overlaps-thing";
@@ -85,7 +89,7 @@ pub const SEARCH_TESTS: u64 = 2_000_000;
 /// their boxes meet (the middle of the overlap, the open ground's frame, µm: x, y, z), and, when both are in slots of
 /// one parent, the types of the links between them (a joint, when the kinds declare one: [`Overlap::joined`]). `free`:
 /// where one of the two could stand instead, when a spot is near. `stopped`: the search for one reached
-/// [`SEARCH_TESTS`] first.
+/// [`SEARCH_TESTS`] first. `inside`: the thing is in the other, and goes through a wall of it ([`walls`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Overlap {
     pub thing: Id,
@@ -95,6 +99,7 @@ pub struct Overlap {
     kinds: Option<[String; 2]>,
     pub free: Option<Free>,
     pub stopped: bool,
+    pub inside: bool,
 }
 
 /// A spot where nothing is in a thing's way ([`free_spot`]): the node of the change to stand there (the thing, or the
@@ -134,10 +139,14 @@ impl Overlap {
             }
             None => format!("no free spot within {} m", SPOT_REACH / 1_000_000),
         };
-        format!(
-            "{thing} would stand through {other} at {}; {free}",
-            m(self.at)
-        )
+        let at = m(self.at);
+        if self.inside {
+            return format!(
+                "{thing} would stand through a wall of {other}, which it is in, at {at}; {free}; if it belongs in the \
+                 wall, cut its opening in the same edit"
+            );
+        }
+        format!("{thing} would stand through {other} at {at}; {free}")
     }
 
     /// The pair and its links come from the same final-state preview, before the commit tick.
@@ -169,27 +178,80 @@ pub fn overlaps(
     ground: Id,
     part: &Part,
 ) -> Result<Vec<Overlap>, String> {
-    overlaps_read(before, header, ground, part, (true, true))
+    let set_down = Reading {
+        walls: false,
+        ..Reading::EDIT
+    };
+    read(before, header, ground, part, set_down)
 }
 
-/// [`overlaps`], with no free spot looked for.
+/// [`overlaps`] of a creator's edit: a thing on a floor of its building is held to that building's walls too ([`walls`]).
+pub fn overlaps_of_edit(
+    before: &Tree,
+    header: &Header,
+    ground: Id,
+    part: &Part,
+) -> Result<Vec<Overlap>, String> {
+    read(before, header, ground, part, Reading::EDIT)
+}
+
+/// [`overlaps_of_edit`], with no free spot looked for.
 pub fn overlaps_only(
     before: &Tree,
     header: &Header,
     ground: Id,
     part: &Part,
 ) -> Result<Vec<Overlap>, String> {
-    overlaps_read(before, header, ground, part, (true, false))
+    let only = Reading {
+        spots: false,
+        ..Reading::EDIT
+    };
+    read(before, header, ground, part, only)
 }
 
-/// [`overlaps`], with `skip` false reading every node under a ground the change names again, as before #8463: the
+/// [`overlaps_of_edit`], with `skip` false reading every node under a ground the change names again, as before #8463: the
 /// slow path its tests compare it with. With `spots` false no free spot is looked for.
+#[cfg(test)]
 pub(crate) fn overlaps_read(
     before: &Tree,
     header: &Header,
     ground: Id,
     part: &Part,
     (skip, spots): (bool, bool),
+) -> Result<Vec<Overlap>, String> {
+    let reading = Reading {
+        skip,
+        spots,
+        ..Reading::EDIT
+    };
+    read(before, header, ground, part, reading)
+}
+
+/// How a change is read ([`read`]).
+#[derive(Clone, Copy)]
+struct Reading {
+    /// Whether what a ground changed only in its tiles holds, and the change does not name, is left unread ([`untouched`]).
+    skip: bool,
+    /// Whether free spots are looked for.
+    spots: bool,
+    /// Whether a thing is held to the walls of the building it is in ([`walls`]).
+    walls: bool,
+}
+
+impl Reading {
+    const EDIT: Reading = Reading {
+        skip: true,
+        spots: true,
+        walls: true,
+    };
+}
+
+fn read(
+    before: &Tree,
+    header: &Header,
+    ground: Id,
+    part: &Part,
+    Reading { skip, spots, walls }: Reading,
 ) -> Result<Vec<Overlap>, String> {
     let changed = crate::ground::changed(before, part);
     if changed.is_empty() {
@@ -292,7 +354,15 @@ pub(crate) fn overlaps_read(
             .chain(tops.iter().map(|(_, s, _)| s)),
     );
     let mut found: BTreeMap<(Id, Id), Overlap> = BTreeMap::new();
-    let mut meet = |thing: Id, other: Id, at: [i64; 3]| {
+    // Whether `thing` is on a floor of `other`, which holds it, and `w` a wall of that which stood there before.
+    let its_wall = |thing: Id, other: Id, w: &Solid| {
+        let stood = |h| boxes(before, h, gb).contains(w);
+        walls
+            && before.handle(other).is_some_and(stood)
+            && Inside::of(&after, ground, thing, other).is_some_and(|i| i.wall(w))
+    };
+    // `w`: the box of `other` that `thing` goes through, none where that is its top on legs.
+    let mut meet = |thing: Id, other: Id, at: [i64; 3], w: Option<&Solid>| {
         // Within one moved subtree only a pair whose places relative to each other the change sets.
         if let Some(r) = moved.get(&thing)
             && moved.get(&other) == Some(r)
@@ -301,8 +371,11 @@ pub(crate) fn overlaps_read(
             return;
         }
         let pair = (thing.min(other), thing.max(other));
-        if found.contains_key(&pair)
-            || holds(&after, thing, other)
+        if found.contains_key(&pair) {
+            return;
+        }
+        let inside = holds(&after, thing, other);
+        if inside && !w.is_some_and(|w| its_wall(thing, other, w))
             || stood_through(before, gb, thing, other)
         {
             return;
@@ -328,6 +401,7 @@ pub(crate) fn overlaps_read(
                 kinds,
                 free: None,
                 stopped: false,
+                inside,
             },
         );
     };
@@ -337,7 +411,7 @@ pub(crate) fn overlaps_read(
         for o in own.iter().filter(|o| meets(&plan_bounds(&o.ring), &bb)) {
             for (thing, s) in new.iter().filter(|(t, _)| *t != other) {
                 if let Some(p) = through(s, o) {
-                    meet(*thing, other, p);
+                    meet(*thing, other, p, Some(o));
                 }
             }
         }
@@ -346,7 +420,7 @@ pub(crate) fn overlaps_read(
         if let Some((under, top)) = top {
             for (thing, s) in new.iter().filter(|(t, _)| *t != other) {
                 if let Some(p) = crosses(s, under, *top) {
-                    meet(*thing, other, p);
+                    meet(*thing, other, p, None);
                 }
             }
         }
@@ -354,7 +428,7 @@ pub(crate) fn overlaps_read(
         for (thing, under, top) in tops.iter().filter(|(t, ..)| *t != other) {
             for o in own {
                 if let Some(p) = crosses(o, under, *top) {
-                    meet(*thing, other, p);
+                    meet(*thing, other, p, Some(o));
                 }
             }
         }
@@ -385,16 +459,49 @@ pub(crate) fn overlaps_read(
             id
         };
         let mut who = mover(thing);
-        if who == other || holds(&after, who, other) {
-            who = mover(other);
-        }
-        let free = free_spot(&after, ga, who, &budget, |_, _| Ok(Some(0)));
+        let free = if found[&k].inside {
+            spot_inside(&after, ground, (who, other), &budget)
+        } else {
+            if who == other || holds(&after, who, other) {
+                who = mover(other);
+            }
+            free_spot(&after, ga, who, &budget, |_, _| Ok(Some(0)))
+        };
         if let Some(o) = found.get_mut(&k) {
             o.stopped = free.is_err();
             o.free = free.unwrap_or(None);
         }
     }
     Ok(found.into_values().collect())
+}
+
+/// [`free_spot`] for `who`, which is in `holder` and goes through a wall of it, on its own side of that wall
+/// ([`spot_near`]).
+fn spot_inside(
+    tree: &Tree,
+    ground: Id,
+    (who, holder): (Id, Id),
+    tests: &Cell<u64>,
+) -> Result<Option<Free>, ()> {
+    let up = parent(tree, who);
+    let mut above = std::iter::successors(up, |p| parent(tree, *p));
+    if !above.any(|p| p == holder) {
+        return Ok(None);
+    }
+    let search = Search {
+        within: SPOT_REACH,
+        by: &BTreeSet::new(),
+        tests,
+    };
+    match spot_near(tree, ground, who, search) {
+        Some(at) => Ok(Some(Free {
+            node: who,
+            parent: up.filter(|p| *p != ground),
+            at: [at.x, at.y, at.z],
+        })),
+        None if tests.get() == 0 => Err(()),
+        None => Ok(None),
+    }
 }
 
 /// Whether [`overlaps`] reads `part` on `before` in part ([`untouched`]): its tests' check that it does.
@@ -570,7 +677,8 @@ fn spends(budget: &Cell<u64>, tests: u64) -> Result<(), ()> {
 /// The nearest spot found for the origin of node `id` (with all it holds, turned as it is, at its own height) where
 /// its boxes and tops on legs stand through no other thing's: in its parent's frame, on whole centimetres (as the
 /// refusal prints it), tried [`WAYS`] round at every 100 mm to 1 m, then every 250 mm to [`SPOT_REACH`]. What
-/// holds it counts too (the spot is never in a wall of its room), but for the parts of those it stands in as it is.
+/// holds it counts too (the spot is never in a wall of its room), but for the parts of those it stands in as it is that
+/// are no wall to it ([`walls`]).
 /// None when there is none, or it has no box; refused (`Err`) when the box tests left in `budget` ran out first. `lift`:
 /// how much higher it stands so far along x and z, in the open ground's frame, none where it can't stand; it spends of
 /// the same budget.
@@ -611,12 +719,15 @@ fn free_spot(
         b[3] + SPOT_REACH,
     ];
     let (mut others, mut other_tops) = (Vec::new(), Vec::new());
+    let ground = tree.node(ga).map(|n| n.id());
+    let inside = ground.map_or(Vec::new(), |g| Inside::all(tree, g, id));
     near(tree, ga, wide, |other, boxes, top| {
         if ids.contains(&other) {
             return;
         }
         let above = holds(tree, id, other);
-        let in_it = |o: &Solid| above && own.iter().any(|s| through(s, o).is_some());
+        let wall = |o: &Solid| inside.iter().any(|i| i.holder == other && i.wall(o));
+        let in_it = |o: &Solid| above && !wall(o) && own.iter().any(|s| through(s, o).is_some());
         others.extend(boxes.iter().filter(|o| !in_it(o)).cloned());
         if let Some((under, y)) = top
             && !(above && own.iter().any(|s| crosses(s, under, *y).is_some()))
@@ -939,6 +1050,8 @@ fn links(tree: &Tree, thing: Id, other: Id) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    mod walls;
+
     use super::*;
     use crate::edit::{commit, plan};
     use crate::ground::scene::F_SLOTS;
@@ -1720,6 +1833,7 @@ mod tests {
             kinds: None,
             free: None,
             stopped: true,
+            inside: false,
         };
         assert!(
             o.text().ends_with(&format!(
@@ -1745,7 +1859,8 @@ mod tests {
             .enumerate()
             .map(|(i, change)| {
                 let node = match &change {
-                    Change::Reparent { node, .. } => *node,
+                    Change::Reparent { node, .. } | Change::Remove { node } => *node,
+                    Change::Create { pose, .. } => pose.frame.node,
                     Change::Link { ends, .. } => ends[0],
                     _ => ground,
                 };

@@ -104,6 +104,15 @@ world's kinds declare, and a thing resting on another's top. A Soul's set-down i
 judged when the edit is planned, off the clock: a thing another edit commits between that plan and this edit's commit
 is not judged against it again.
 
+What a thing stands in is not set aside where the thing stands on a floor and goes through a wall (#11587,
+`sim::edit::safety::overlap::walls`): a sofa half in the wall of its room is refused as any overlap is, with a free spot
+in that room. The wall is a box of what holds the thing, at any depth, that rises in front of a body on that floor. What
+belongs in a wall stays right: a lamp or a shelf on it stands on no floor, a door is in its slot, and a wall whose
+opening is cut in the same edit is not there. It is asked of a creator's edit and of an undo, not of a Soul's set-down.
+
+The free spot is a fact of the refusal too, with the operation it is for, and an edit that takes something away says in
+its receipt how many things went with it and which were a Soul's own ([intents](../../v2/docs/intents.md), rule 8).
+
 The world's own creator can say of an edit which things of the same file already stand here (parameter 10 of the edit
 intent, [intents](../../v2/docs/intents.md)). A pair of the file's things that stood through each other there may stand so
 here, and one whose own point is on the land may reach past its edge, by at most 100 m. Whatever else stands here is judged

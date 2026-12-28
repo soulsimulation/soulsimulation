@@ -123,7 +123,12 @@ prove interrupted pending operations or crash replay.
    an undo or a redo that put something down where nobody can board it says so too (`souls:no-ground`, #10384: a boat
    with no ground to stand on near enough), and an edit, and its check, that shuts something off that was open
    (`souls:shuts-off`, #11342: a thing or a place nobody gets to any more, a doorway or stair nobody passes, a floor no
-   walk reaches). With those of #10401, #10422 and #10415,
+   walk reaches). So do an edit, and its check, that takes away something with things in it or on it (`souls:went-with`,
+   #11587), with `14: {1: how many went, 2: [[thing, Soul], ...], 3: how many of them are a Soul's own}` as a fact: 2
+   names those that are a Soul's own, by a mark on them or on what they are in, at most 32, left out when there are
+   none; 3 is left out where 2 has them all. Counted is every thing under those that the edit names, at any depth, as
+   the world is when the edit is made; not what it names itself, nor a floor, a room, a place or a game. What not
+   everyone may see is in 1 alone. With those of #10401, #10422 and #10415,
    `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact,
    at most 32 (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or `join`; why
    `changed` (by the body 5, when everyone may see it), `holds` (5 was put in it or on it since), `in-use` (things are
@@ -197,7 +202,7 @@ prove interrupted pending operations or crash replay.
    (#9568): its deadline stays the one it got on arrival, and its receipt or refusal follows as before.
    A refusal whose next step is one act of the asker's own, a wait, or a thing to look for first (#10067) says it as a
    fact too (#9480), `10: {1: act, 2: node, 3: [[argument, value], ...]}`, `10: {4: seconds}` or `10: {5: [kind, ...],
-   6: set}`: the act by its plain name, the thing it is done on, and its arguments (a choice or a place of the thing's
+   6: set}` (an edit's refusal has a fourth form, below): the act by its plain name, the thing it is done on, and its arguments (a choice or a place of the thing's
    own as a name, a number, or a thing by its id; 3 left out when it gives none). A wait is the seconds until the
    world itself has made the asked act possible, which is then asked again. It is made of the one value the words
    after `; next: ` are, never read out of them, so a name in the words cannot make one. It is one step, with no list
@@ -216,6 +221,12 @@ prove interrupted pending operations or crash replay.
    neither an act nor a wait in it, and reads the words. **Left out means "read the words", never "there is no
    step"**: a thing to find that no kind is named for, a hand to empty, an argument to choose, a wait of no known
    length and another Soul's act are in the words alone. The world checks the step as any act when it is sent.
+   An edit refused `edit.overlaps-thing` gives the free spot its words name as a fact too (#11587), `10: {7: operation, 8:
+   parent, 9: [x, y, z]}`: the operation of the edit, from 0, that places or moves what would stand through another
+   thing, and where in `parent` (left out on the open ground) its origin would stand clear, in micrometres. It is the
+   nearest spot found, not one the asker meant: a client that takes it says so. The edit is judged anew when it is sent
+   with it. Left out when no spot was found, when the thing is in a slot or was put there by no operation of its own
+   (what holds it moved, or the other thing did), and when the edit makes its parent itself.
    A refusal of a kind's need gives its words in their parts too, `13: {1: what, 2: own, 3: then, 4:
    step}`, each UTF-8 bytes, at most 240, left out when empty: what is wrong and what changes by itself (1, 3) and what to
    do next (4) are the world's words, 2 is the kind's own (its `says`). The world's words can hold
