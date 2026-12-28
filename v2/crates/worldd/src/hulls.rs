@@ -12,7 +12,7 @@ use replica::schedule::course::{Course, place_at};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
-use sim::courses::punts::{Hull, Shut, reach, reach_whole};
+use sim::courses::punts::{HULL, Hull, Shut, first_box, reach, reach_whole};
 use sim::ground::Terrain;
 use sim::ground::scene::{Solid, solids_there, solids_under};
 use sim::walk::town::Town;
@@ -31,17 +31,22 @@ pub struct About<'a> {
 
 /// The hull of `thing`, a boat: as large as its own boxes, its origin in the middle. `None` for what is no boat.
 fn hull(live: &Tree, entries: &Json, thing: Id) -> Option<Hull> {
-    let h = live.handle(thing)?;
-    let n = live.node(h)?;
+    let n = live.node(live.handle(thing)?)?;
     let entry = crate::edit_places::entry_of(live, entries, n.kind().as_str(), n.fields())?;
     crate::courses::boat_speed(&entry)?;
+    size(live, Some(&*entry), thing)
+}
+
+/// How large `thing` is on the water, its origin in the middle: by its own boxes, else by the bounds its `entry` says.
+fn size(live: &Tree, entry: Option<&Json>, thing: Id) -> Option<Hull> {
+    let h = live.handle(thing)?;
     let boxes = solids_under(live, h, h).unwrap_or_default();
     let far = |k: usize| {
         let all = boxes.iter().flat_map(|b| b.ring);
         all.map(|p| p[k].abs()).max()
     };
     let bounds = |k: usize| {
-        let b = entry.get("geometry")?.get("bounds_mm")?.arr()?;
+        let b = entry?.get("geometry")?.get("bounds_mm")?.arr()?;
         match b.get(k)? {
             Json::Int(n) => i64::try_from(*n).ok()?.checked_mul(500),
             _ => None,
@@ -96,6 +101,35 @@ fn boxes(
         out.extend(there.into_iter().filter(|b| meets(b)).map(|b| (id, b)));
     }
     out
+}
+
+/// The first thing `thing` meets on the straight leg of its way over the water from `from` to `to` on `ground`, with all of its
+/// width and length: `None` when it comes through (#11552). For whatever goes over water on a course, steered or on a round of
+/// its own; one that says no size is taken as large as a round is laid out for ([`HULL`]). The shore is not asked about.
+/// What is on a course of its own is where it stands at `now`, and one under way at its home.
+pub fn across(
+    live: &Tree,
+    about: About<'_>,
+    (thing, ground): (Id, Id),
+    (from, to): (Vec3, [i64; 2]),
+    now: Micros,
+) -> Option<Id> {
+    let n = live.node(live.handle(thing)?)?;
+    let entry = crate::edit_places::entry_of(live, about.entries, n.kind().as_str(), n.fields());
+    let hull = size(live, entry.as_deref(), thing).unwrap_or(Hull { half: [HULL; 2] });
+    let more = 2 * (hull.half[0] + hull.half[1]);
+    let bb = [
+        from.x.min(to[0]) - more,
+        from.z.min(to[1]) - more,
+        from.x.max(to[0]) + more,
+        from.z.max(to[1]) + more,
+    ];
+    let there = boxes(live, about.town, (thing, ground), bb, now);
+    let solids: Vec<&Solid> = there.iter().map(|(_, b)| b).collect();
+    let (n, near) = first_box(from, to, hull, &solids)?;
+    let (dx, dz) = (i128::from(to[0] - from.x), i128::from(to[1] - from.z));
+    let reached = (dx * dx + dz * dz).isqrt() + i128::from(hull.half[1]);
+    (i128::from(near) < reached).then(|| there[n].0)
 }
 
 /// A point the hull that `goes` all the way there can set off to, in the direction nearest to the one asked for (`to`), by

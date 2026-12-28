@@ -498,6 +498,67 @@ const OVERHEAD: i64 = 1_000_000;
 /// Its lanes, and the points of each, lie this far apart at most, µm.
 const LANE: i64 = 1_000_000;
 
+/// A straight way over the water: where it begins and where it goes, by how far a point lies ahead on it and to its side.
+struct Ahead {
+    from: Xz,
+    d: Xz,
+    len: i128,
+}
+
+impl Ahead {
+    /// `None` where both are one point.
+    fn of(from: Vec3, to: Xz) -> Option<Ahead> {
+        let d = [to[0] - from.x, to[1] - from.z];
+        let len = (i128::from(d[0]).pow(2) + i128::from(d[1]).pow(2)).isqrt();
+        (len > 0).then_some(Ahead {
+            from: [from.x, from.z],
+            d,
+            len,
+        })
+    }
+
+    /// `p`, so far ahead of its beginning and so far to its side.
+    fn lies(&self, p: Xz) -> Xz {
+        let part = |a: i64, b: i64| (i128::from(a) * i128::from(b)) / self.len;
+        let q = [p[0] - self.from[0], p[1] - self.from[1]];
+        [
+            part(q[0], self.d[0]) + part(q[1], self.d[1]),
+            part(q[1], self.d[0]) - part(q[0], self.d[1]),
+        ]
+        .map(|v| v as i64)
+    }
+}
+
+/// The first of `boxes` that `hull` comes to on the straight way from `from` toward `to`, however far that is, with how far
+/// ahead of `from` it begins (#11552). What begins beside or behind its front where it lies is met only when its middle
+/// would go through it.
+pub fn first_box(from: Vec3, to: Xz, hull: Hull, boxes: &[&Solid]) -> Option<(usize, i64)> {
+    let way = Ahead::of(from, to)?;
+    let [half, front] = hull.half;
+    let mut first: Option<(usize, i64)> = None;
+    for (n, b) in boxes.iter().enumerate() {
+        if b.y1 <= from.y - FLOAT_DEPTH || b.y0 >= from.y + OVERHEAD {
+            continue;
+        }
+        let ring = b.ring.map(|p| way.lies(p));
+        let over = |side: i64| within(&ring, side);
+        let Some((near, _)) = over(half + CLEAR_BESIDE) else {
+            continue;
+        };
+        let near = match near > front {
+            true => near,
+            false => match over(0) {
+                Some((a, b)) if a > 0 && b > 0 => a,
+                _ => continue,
+            },
+        };
+        if first.is_none_or(|(_, least)| near < least) {
+            first = Some((n, near));
+        }
+    }
+    first
+}
+
 /// [`reach`] for the whole of `hull`, its front ahead (#11169): as far as [`reach`] says, or less where its sides or its
 /// ends would come onto the land first, `tops` with what stands on it (a pier), or against one of `boxes`. What its
 /// side touches where it lies, its own bank and jetty, does not hold it there: a lane that is no water from its middle
@@ -516,23 +577,15 @@ pub fn reach_whole(
         return Ok(from);
     }
     let [half, front] = hull.half;
-    // `p` as it lies ahead of the hull's middle and to its side; and the point there.
     let part = |a: i64, b: i64| (i128::from(a) * i128::from(b)) / i128::from(len);
-    let lies = |p: Xz| {
-        let q = [p[0] - from.x, p[1] - from.z];
-        [
-            part(q[0], d[0]) + part(q[1], d[1]),
-            part(q[1], d[0]) - part(q[0], d[1]),
-        ]
-        .map(|v| v as i64)
-    };
+    // The point that lies so far ahead of the hull's middle and to its side.
     let point = |ahead: i64, side: i64| {
         [
             from.x + (part(d[0], ahead) - part(d[1], side)) as i64,
             from.z + (part(d[1], ahead) + part(d[0], side)) as i64,
         ]
     };
-    let wanted = lies([end.x, end.z])[0];
+    let wanted = Ahead::of(from, to).map_or(0, |a| a.lies([end.x, end.z])[0]);
     let mut far = (wanted, Shut::Land);
     let lanes = 2 * half / LANE + 1;
     for k in 0..=lanes {
@@ -554,27 +607,10 @@ pub fn reach_whole(
             at = next;
         }
     }
-    let beside = half + CLEAR_BESIDE;
-    for (n, b) in boxes.iter().enumerate() {
-        if b.y1 <= from.y - FLOAT_DEPTH || b.y0 >= from.y + OVERHEAD {
-            continue;
-        }
-        let ring = b.ring.map(lies);
-        let over = |side: i64| within(&ring, side);
-        let Some((near, _)) = over(beside) else {
-            continue;
-        };
-        // One that begins beside or behind its front where it lies holds it only when its middle would go through it.
-        let near = match near > front {
-            true => near,
-            false => match over(0) {
-                Some((a, b)) if a > 0 && b > 0 => a,
-                _ => continue,
-            },
-        };
-        if near - front - CLEAR_AHEAD < far.0 {
-            far = (near - front - CLEAR_AHEAD, Shut::Box(n));
-        }
+    if let Some((n, near)) = first_box(from, to, hull, boxes)
+        && near - front - CLEAR_AHEAD < far.0
+    {
+        far = (near - front - CLEAR_AHEAD, Shut::Box(n));
     }
     let (far, shut) = far;
     if far >= wanted {
@@ -905,6 +941,13 @@ mod tests {
                 Ok(35 * m)
             );
         }
+        // #11552: what is asked of one leg of a way: the first of two in it, and how far ahead it begins.
+        let buoy = solid([15 * m, 16 * m], [6 * m, 7 * m], [0, 2 * m]);
+        assert_eq!(
+            first_box(from, over, small, &[&stands, &buoy]),
+            Some((1, 7 * m))
+        );
+        assert_eq!(first_box(from, [8 * m, 60 * m], small, &[&stands]), None);
         // At its berth: the jetty its side lies against is left along it and away from it, never through it.
         let berth = solid([m, 15 * m], [6_600_000, 8 * m], [0, 2 * m]);
         for (to, free) in [
