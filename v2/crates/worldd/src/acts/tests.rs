@@ -6375,3 +6375,77 @@ fn i10423_a_walk_stopped_by_no_walker_says_what_to_do_next() {
         );
     }
 }
+
+/// #11708: a table stands along the wall between two rooms of a building 60 m from the origin, turned 33°, and something
+/// covers its stand point. Whoever comes from the next room, near enough to it through the wall, goes round to the
+/// table's own room; one beside it there stays where it stands. The building's boxes are read in its floor's frame:
+/// read in the world's, the wall was nowhere near and the table was reached through it.
+#[test]
+fn i11708_a_table_in_the_next_room_is_not_reached_through_the_wall() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let (ground, floor) = (imported.nodes["ground"], imported.nodes["building/floor-0"]);
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let mut town =
+        Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
+    // The south room and the north room meet at z 0, in a wall 200 mm thick; the table is on its south side.
+    let wall = testworld::WALL * 1000 / 2;
+    let table = [
+        [-600_000, -wall - 300_000],
+        [600_000, -wall - 300_000],
+        [600_000, -wall],
+        [-600_000, -wall],
+    ];
+    let taken = sim::spots::Taken {
+        rested: false,
+        by: None,
+        contact: [0, -wall - 150_000],
+        outline: Some(table),
+        within: 800_000,
+        rests: Vec::new(),
+    };
+    let soul = |n: u64, z: i64| {
+        let frame = Frame {
+            node: floor,
+            slot: None,
+        };
+        town.surfaces[&floor]
+            .place(
+                Id::new(Scope([0xd1; 16]), n).unwrap(),
+                frame,
+                Vec3::new(300_000, 0, z),
+                Quat::IDENTITY,
+            )
+            .expect("a place in the room")
+    };
+    let (next_room, beside) = (soul(1, wall + 500_000), soul(2, -wall - 900_000));
+    assert!(
+        taken.reached_at(next_room.pose.position),
+        "near enough, but for the wall"
+    );
+    let mut split = town.split(1);
+    let Split {
+        shared,
+        scratches,
+        lines,
+        spent,
+    } = &mut split;
+    let view = shared
+        .view_for(
+            Build::STANDARD.size,
+            &mut scratches[0],
+            sim::walk::town::Lines::All(lines),
+            spent,
+        )
+        .expect("the town's view");
+    let stand = Vec3::new(0, 0, -wall - 750_000);
+    let to = |who: &Moved| view.stand_beyond(floor, stand, &taken, who);
+    let (from_next, from_beside) = (to(&next_room), to(&beside));
+    println!("#11708 from the next room: {from_next:?}; from beside it: {from_beside:?}");
+    let at = from_next.expect("a place in the table's room");
+    assert!(
+        at.z < -wall && taken.reached_at(at),
+        "in the table's own room, within reach: {at:?}"
+    );
+    assert_eq!(from_beside, Some(beside.pose.position), "it stays");
+}
