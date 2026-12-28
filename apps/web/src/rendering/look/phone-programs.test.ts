@@ -146,5 +146,7 @@ void test('the page: a phone and a computer with a graphics card have it where t
   const page = readFileSync(new URL('../../LiveWorld.tsx', import.meta.url), 'utf8').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n'), made = page.split('\n').find((l) => l.includes('new m.PhonePrograms('))!;
   assert.ok(made.includes("if((quality.tier==='phone'||!softwareRenderer(rendererName(renderer)))&&newWorld&&!shotMode&&!phoneOff.has('programs'))")); assert.ok(made.includes("quality.tier==='phone'?{}:m.ON_A_COMPUTER"));
   assert.match(page, /if\(!shotMode&&!lookNext\.coming\)post\?\.ask\(renderer\);/, 'the screen passes ask first'); assert.match(page, /!lookNext\.coming&&[^;]*phonePrograms\?\.start\(\)/); assert.match(page, /!phonePrograms\?\.holds\([^;]*initialGate\.firstFrame\(/, 'the card waits for it');
+  // a computer draws nothing before the live data is there, so until then the scene is linked beside the page: on a slow line the card went a second later without this
+  assert.ok(page.includes("&&(quality.tier==='phone'||!!initialGate?.attached)&&phonePrograms?.start()")); assert.ok(page.includes("mergeClock.due(stillRevision(),now,quality.tier!=='phone'&&!!phonePrograms?.waiting)"), 'merged behind the card');
   assert.match(page, /:!!phonePrograms\?\.before\(\)\)/); assert.match(page, /phonePrograms\?\.after\(\)/);
 });
