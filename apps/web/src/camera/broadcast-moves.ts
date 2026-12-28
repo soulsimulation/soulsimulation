@@ -72,6 +72,8 @@ export type MoveIn = {
   ask?: Ask;
   /** Indoors: the widest lens drawn, degrees tall, whatever a scale, a fit or a move asks. */
   most?: number;
+  /** (the same for a shot of several Souls, where another limit holds: an upright frame) */
+  mostOf?: number;
   /** Indoors: the share of the frame's height the shot's first Soul keeps at least, unless a Soul of the shot would be cropped. */
   tall?: number;
   /** The lens on screen before this frame (degrees), whoever filmed it: a shot that opens with no cut goes on with it. */

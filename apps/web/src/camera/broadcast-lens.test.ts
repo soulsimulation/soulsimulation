@@ -217,6 +217,39 @@ test('a beat that goes on to another Soul near the first with no cut: the pictur
   }
 });
 
+test('a scene on a phone, in a room: the lens opens past the indoor limit of a wide screen where its Souls do not fit else; one Soul alone keeps that limit, and no beat without a cut changes the lens', () => {
+  const at = (lens: Lens, t: number, souls: Vec3[], cut: boolean, beat: object, shown?: number, eye: Vec3 = [0, 1.5, 5]) => lens.apply({ t, pose: { eye, look: [0, 1, 0], fov: 50, cut }, aspect: 0.46, beat: beat as never, kind: souls.length > 1 ? 'scene' : 'soul', wide: false, souls, cue: false, ask: { scale: 'M', move: 'still' }, most: INTERIOR.direct.fov, mostOf: INTERIOR.direct.upright, tall: 0.2, ...(shown ? { shown } : {}) });
+  const far: Vec3[] = [[0, 0, 0], [-1.4, 0, 0], [1.4, 0, 0]], lens = new Lens(), phone = at(lens, 0, far, true, {});
+  assert.ok(phone.fov > INTERIOR.direct.fov && phone.fov <= INTERIOR.direct.upright, `${phone.fov}`);
+  for (const p of far) assert.ok(onScreen(phone.eye, phone.look, phone.fov, 0.46, [p[0], 1.55, p[2]], 1));
+  // (the next beat is of one of them, with no cut: the lens stands; with a cut it is that one's own)
+  const next = {}; for (let t = 0.05; t < 3; t += 0.05) assert.equal(at(lens, t, [far[0]], false, next).fov, phone.fov, `${t} s`);
+  assert.ok(at(lens, 3, [far[0]], true, {}).fov < INTERIOR.direct.fov);
+  // (the stage let go for a frame: the lens on screen goes on)
+  const again = new Lens(), beat = {}; for (let t = 0; t < 2; t += 0.05) assert.equal(at(again, t, far, false, beat, phone.fov).fov, phone.fov);
+  // (4 degrees of room for one who moves aside, never past the limit; and the room alone opens nothing: they fit at 56 here)
+  const pair = (x: number) => at(new Lens(), 0, [[-x, 0, 0], [x, 0, 0]], true, {}).fov;
+  assert.ok(Math.abs(pair(1.2) - 64.5) < 0.01, `${pair(1.2)}`); assert.ok(pair(1.9) <= INTERIOR.direct.upright, `${pair(1.9)}`);
+  for (const x of [0.9, 1, 1.05, 1.1]) assert.ok(pair(x) <= INTERIOR.direct.fov, `${x} m: ${pair(x)}`);
+  // (the phone is turned over in the middle of the shot: the limit of a wide screen holds from the first picture)
+  const over = new Lens(), same = {}; assert.ok(at(over, 0, far, true, same).fov > INTERIOR.direct.fov);
+  assert.ok(Math.abs(over.apply({ t: 0.05, pose: { eye: [0, 1.5, 5], look: [0, 1, 0], fov: 50, cut: false }, aspect: 2.16, beat: same as never, kind: 'scene', wide: false, souls: far, cue: false, ask: { scale: 'M', move: 'still' }, most: INTERIOR.direct.fov, tall: 0.2 }).fov - INTERIOR.direct.fov) < 1e-9);
+  // (two who fit as it is, near enough that the size asked alone would open it further)
+  for (const z of [3, 3.4, 3.7]) { const two: Vec3[] = [[-0.4, 0, 0], [0.4, 0, 0]], out = at(new Lens(), 0, two, true, {}, undefined, [0, 1.5, z]); assert.ok(out.fov <= INTERIOR.direct.fov, `${z} m: ${out.fov}`); }
+  // (one Soul so near that more of it would show through a taller lens)
+  for (const z of [1, 1.5, 2, 3]) assert.ok(at(new Lens(), 0, [[0, 0, 0]], true, {}, undefined, [0, 1.5, z]).fov <= INTERIOR.direct.fov, `${z} m`);
+});
+
+test('several Souls near the edges of the picture, where no taller limit holds (outdoors, or a wide screen): the lens is to the number what it was before #11310', () => {
+  for (const [aspect, z, x, souls, indoors, fov] of [
+    [16 / 9, 9.3, -1, [[-4.4, 0, -0.9], [3.8, 0, -1]], true, 27.27626462631979], [1.5, 6.6, -0.8, [[4.1, 0, -0.8], [-3.5, 0, -1.2]], true, 39.7295096273436],
+    [1.5, 8, 1, [[4, 0, 0.9], [-1.7, 0, -0.1]], false, 30.490513718754467], [0.46, 6.2, 0, [[1.8, 0, 0.2], [-0.1, 0, 0]], false, 40.39712822280041], [0.46, 9.6, 0, [[-0.9, 0, -0.7], [0.9, 0, -0.7]], false, 22.828545389883875],
+  ] as [number, number, number, Vec3[], boolean, number][]) {
+    const out = new Lens().apply({ t: 0, pose: { eye: [0, 1.5, z], look: [x, 1, 0], fov: 45, cut: true }, aspect, beat: {}, kind: 'scene', wide: false, souls, cue: false, ask: { scale: 'M', move: 'still' }, ...(indoors ? { most: INTERIOR.direct.fov, tall: 0.2 } : {}) });
+    assert.ok(Math.abs(out.fov - fov) < 1e-9, `${aspect.toFixed(2)}, ${z} m: ${out.fov}, was ${fov}`);
+  }
+});
+
 test('somebody joins or leaves a scene in the middle of a beat, or the new first Soul has its head out: the picture turns there, it does not hop', () => {
   const a: Vec3 = [0, 0, 0], b: Vec3 = [1, 0, 0], c: Vec3 = [2.2, 0, 0.6], far: Vec3 = [1.5, 0, 4];
   for (const [was, now, anew] of [[[a, b], [a, b, c], false], [[a, b, c], [a, b], false], [[a], [far], true]] as const) {

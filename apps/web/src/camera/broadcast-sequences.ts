@@ -530,6 +530,8 @@ export class Lens extends Moves {
   override reset(): void { super.reset(); this.drawn = this.wanted = this.from = null; }
   /** Of how many Souls the last frame was (one more or less with no cut: indoors the camera turns, too). */
   private count = 0;
+  /** #11310: the shot is of several Souls: its lens may open to `mostOf`. Known at its cut, and so till the next: the lens stands. */
+  private several = false; private upright = false;
   /** #11216: a beat that goes on to another Soul from the same place turns the picture to it at once. Over `snap` degrees the
    *  eye takes that for a cut, so it is one: a new lens, and marked, so the spacing of cuts counts it. */
   protected override asked(m: MoveIn, a: Ask): MoveOut {
@@ -543,8 +545,8 @@ export class Lens extends Moves {
   /** #6509: a beat that asks a scale and a movement. */
   private film(m: MoveIn, a: Ask): MoveOut {
     const { t, pose } = m;
-    if (!pose.cut && m.shown! > 0) this.lens ??= m.shown!;
-    const sets = pose.cut || this.lens === null;
+    if (!pose.cut && m.shown! > 0 && this.lens === null) { this.lens = m.shown!; this.several = this.lens > (m.most ?? Infinity); }
+    const sets = pose.cut || this.lens === null; if (sets) this.several = m.souls.length > 1;
     if (pose.cut) this.lastCut = t;
     const opens = m.beat !== this.beat, turns = (opens || m.souls.length !== this.count) && !sets; this.count = m.souls.length;
     if (opens) { this.beat = m.beat; this.beatAt = t; this.run = null; }
@@ -566,7 +568,9 @@ export class Lens extends Moves {
     if (sets) { const right = this.right(m, a, look); this.lens = right > 0 ? right : pose.fov; }
     // (indoors never wider than `most`: a body or a group that does not fit is cropped; a camera that travels into a room
     // with a wider lens closes it slowly)
-    const cap = this.cap(m), over = this.lens! - cap * pose.fov, fov = this.lens = this.lens! - (over > 0 ? sets ? over : Math.min(over, ZOOM.soft * dt) : 0), k = fov / pose.fov;
+    // (a phone turned over is another picture: the lens that only an upright one may have goes at once)
+    const flat = this.upright && m.aspect >= 1; this.upright = m.aspect < 1;
+    const cap = this.cap(m), over = this.lens! - cap * pose.fov, fov = this.lens = this.lens! - (over > 0 ? sets || flat ? over : Math.min(over, ZOOM.soft * dt) : 0), k = fov / pose.fov;
     // the lens stands, so the camera turns by as little as keeps the shot's first Soul's head in the picture
     if (cap < Infinity || move !== 'pan') look = this.keep(m, look, k);
     // (a new beat with no cut, or a scene that somebody joins or leaves: the camera turns to what it is about now from where
@@ -587,11 +591,17 @@ export class Lens extends Moves {
     const most = Math.min(this.cap(m), SCALES.max, m.aspect < 1 && m.souls.length ? this.fill(m, SCALES.upright, look) : SCALES.max);
     // (a Soul that walks up to the camera must fit when it is there)
     let k = Math.min(Math.max(this.aim(m, a, look), m.nearer && m.souls.length ? this.fill(m, SCALES.near * m.nearer, look) : 0), most);
-    while (k < most && !this.seen(m, a, look, k)) k = Math.min(most, k + 0.025);
+    // (#11310: past the limit of a wide screen only where a Soul of the shot is still out of the picture as it is drawn there)
+    const first = this.several && m.mostOf && m.most ? Math.min(most, m.most / m.pose.fov) : most; k = Math.min(k, first);
+    while (k < first && !this.seen(m, a, look, k)) k = Math.min(first, k + 0.025);
+    if (k >= first && first < most && !this.seen(m, a, this.keep(m, look, k), k)) {
+      while (k < most && !this.seen(m, a, this.keep(m, look, k), k)) k = Math.min(most, k + 0.025);
+      k = Math.min(most, k + 4 / m.pose.fov); // (4 degrees of room: they move, and the lens stands)
+    }
     return k * m.pose.fov;
   }
   /** The widest lens the shot may be drawn with, as a share of the planner's (Infinity outdoors). */
-  private cap(m: MoveIn): number { return m.most ? m.most / m.pose.fov : Infinity; }
+  private cap(m: MoveIn): number { return m.most ? (this.several && m.mostOf || m.most) / m.pose.fov : Infinity; }
   /** `look` turned toward the head and chest of the shot's first Soul by as little as keeps them in the picture at lens
    *  `k` (what a capped lens crops is its feet, and the others at the sides). */
   private keep(m: MoveIn, look: Vec3, k: number): Vec3 {
