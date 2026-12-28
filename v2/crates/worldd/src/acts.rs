@@ -1962,10 +1962,10 @@ impl Sight<'_> {
         }
     }
 
-    /// Who rests on the stand point `at` of `node`, where a form's own walk of `body` at step `step` goes for the move
-    /// right after it, so that the walk cannot end there: the floor the point is on, the point there, and what the walk is
-    /// planned with instead ([`sim::spots::Taken`]). None with nobody on it, for an approach, for a move at no point its
-    /// thing's entry declares, and for a thing drawn over its own shape.
+    /// What a form's own walk of `body` at step `step` to the stand point `at` of `node` is planned with for the move
+    /// right after it: the floor the point is on, the point there, whether another body rests on it, so that the walk
+    /// cannot end there, and what the move reaches ([`sim::spots::Taken`]). None for an approach, for a move at no point
+    /// its thing's entry declares, and for a thing drawn over its own shape.
     fn taken(
         &self,
         body: Id,
@@ -2007,8 +2007,8 @@ impl Sight<'_> {
             rests.sort_unstable();
             // A walk passes a body at rest this far off, so none ends nearer.
             let on_it = sim::unstick::APART + skills::route::AT_SPOT;
-            let by = rests.first().filter(|r| r.0 < on_it)?.1;
-            let by = (self.closed.tells_of(self.tree, by, Some(body))).then_some(by);
+            let on_it = rests.first().filter(|r| r.0 < on_it).map(|r| r.1);
+            let by = on_it.filter(|by| self.closed.tells_of(self.tree, *by, Some(body)));
             let on = |p: Vec3| {
                 self.carry_now(view, next.thing, p, &|f| self.same_frame(f, floor))
                     .filter(|(f, _)| *f == floor)
@@ -2017,6 +2017,7 @@ impl Sight<'_> {
             let outline = sim::spots::footprint(&entry)
                 .and_then(|([a, b, c, d], _)| Some([on(a)?, on(b)?, on(c)?, on(d)?]));
             let taken = sim::spots::Taken {
+                rested: on_it.is_some(),
                 by,
                 contact: on(contact)?,
                 outline,
@@ -2495,7 +2496,8 @@ impl Geometry for Sight<'_> {
             self.distance(body, &Effector::Held, None, next.thing, p)
                 .is_some_and(|d| d > next.reach)
         };
-        next.point.as_ref().is_some_and(far) && self.taken(body, step, node, at).is_some()
+        next.point.as_ref().is_some_and(far)
+            && (self.taken(body, step, node, at)).is_some_and(|(_, _, t)| t.rested)
     }
 
     fn plan_walk(&self, body: Id, step: usize, node: Id, at: Vec3, reach: i64) -> WalkPlan {
@@ -2543,8 +2545,8 @@ impl Geometry for Sight<'_> {
             .then(|| self.taken(body, step, node, at))
             .flatten();
         let (node, at, taken) = match taken {
-            Some((floor, p, t)) => (floor, p, Some(t)),
-            None => (node, at, None),
+            Some((floor, p, t)) if t.rested => (floor, p, Some(t)),
+            t => (node, at, t.map(|t| t.2)),
         };
         // An approach to a move's point (#3688): a point of a thing on a building with floors (an inner door) is on
         // the building's floor nearest its height, so the walk goes in to it, and once in through a link the runner

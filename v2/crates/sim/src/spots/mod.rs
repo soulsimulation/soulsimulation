@@ -1198,11 +1198,14 @@ pub fn within_any(g: &mut dyn Ground, target: Target, reach: i64) -> Option<Vec3
     within(g, target, reach, None).or_else(|| rings(g, target, reach, None, true))
 }
 
-/// What a walk right before a move is planned with when another body rests on the stand point it goes to: where the
-/// move touches its thing and from how far, and who rests about it. The walk then ends on another place the same move
-/// reaches from ([`past_taken`]).
+/// What a walk right before a move is planned with, beside the stand point it goes to: where the move touches its thing
+/// and from how far, and who rests about it. With another body on the stand point the walk ends on another place the
+/// same move reaches from ([`past_taken`]); with something else there, so does it where the place nearest the point is
+/// out of the move's reach ([`reached_from`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Taken {
+    /// Whether another body rests on the stand point.
+    pub rested: bool,
     /// Who rests on the stand point, if the one who asks may be told; a refusal says "somebody" of any other.
     pub by: Option<Id>,
     /// Where the move touches the thing, x and z µm, on the floor the walk ends on.
@@ -1233,12 +1236,43 @@ impl Taken {
     /// Whether the move reaches from `p` ([`Taken::reaches`]) with every body at rest as far off as it keeps, or
     /// `most` where that is less.
     fn allows(&self, stand: [i64; 2], p: [i64; 2], most: i64) -> bool {
-        self.reaches(stand, p, self.within)
-            && (self.rests.iter()).all(|&(o, apart)| crate::reach::flat(p, o) >= apart.min(most))
+        self.reaches(stand, p, self.within) && self.apart(p, most)
+    }
+
+    fn apart(&self, p: [i64; 2], most: i64) -> bool {
+        (self.rests.iter()).all(|&(o, apart)| crate::reach::flat(p, o) >= apart.min(most))
+    }
+
+    /// Where a body at `p`, on any side of the thing, touches it: the nearer of the move's contact and the outline.
+    fn touches(&self, p: [i64; 2]) -> [i64; 2] {
+        (self.outline.map(|o| crate::reach::on_ring(p, &o)))
+            .filter(|e| *e != p && crate::reach::flat(p, *e) < crate::reach::flat(p, self.contact))
+            .unwrap_or(self.contact)
+    }
+
+    /// Whether the move reaches from `p`, on any side of the thing, its feet at most `within` off.
+    fn touched_within(&self, p: [i64; 2], within: i64) -> bool {
+        let inside = (self.outline).is_some_and(|o| crate::reach::to_ring(p, &o) == 0);
+        inside || crate::reach::flat(p, self.touches(p)) <= within
+    }
+
+    /// Whether the move after a walk that ends at `at` reaches from there, wherever within its tolerance it stops.
+    pub fn reached_at(&self, at: Vec3) -> bool {
+        self.touched_within([at.x, at.z], self.within)
+    }
+
+    /// Whether the box `ring` is the thing's own, or something on it: its middle lies in the thing's outline, or,
+    /// with none, it holds the point the move touches.
+    pub fn owns(&self, ring: &[[i64; 2]; 4]) -> bool {
+        let middle = [0, 1].map(|i| (ring[0][i] + ring[2][i]) / 2);
+        self.outline.map_or_else(
+            || crate::reach::to_ring(self.contact, ring) == 0,
+            |o| crate::reach::to_ring(middle, &o) == 0,
+        )
     }
 
     /// How far from `stand` a place it allows may lie, µm, at most [`TAKEN_MOST`].
-    fn about(&self, stand: [i64; 2]) -> i64 {
+    pub(crate) fn about(&self, stand: [i64; 2]) -> i64 {
         let corners = self.outline.iter().flatten().chain([&self.contact]);
         let far = corners.map(|c| crate::reach::flat(stand, *c)).max();
         (far.unwrap_or(0) + self.within).min(TAKEN_MOST)
@@ -1296,6 +1330,45 @@ pub fn past_taken(
                 beside: point.is_some(),
             };
             rings_of(g, target, taken.about(stand), from, mouths, Some(only))
+        })
+    })
+}
+
+/// Where a walk right before a move ends when the place [`within`] finds beside `target`, its stand point, is out of
+/// the move's reach (a bench stands on the point): where the asker stands, if the move reaches from there; else the
+/// place nearest as [`within`]'s is, among those the move reaches from on any side of its thing, the bodies at rest and
+/// a doorway's mouth judged as [`past_taken`] judges them. `open` says whether nothing stands between two points: a
+/// place behind a wall is none. `None` when there is no such place, or no walk to one of the nearest [`TAKEN_TRIES`].
+pub fn reached_from(
+    g: &mut dyn Ground,
+    target: Target,
+    taken: &Taken,
+    from: (Id, Vec3),
+    open: &dyn Fn([i64; 2], [i64; 2]) -> bool,
+) -> Option<Vec3> {
+    let t = target.point();
+    let here = g.stand(from.0, from.1);
+    let clear = |p: [i64; 2]| open(p, taken.touches(p));
+    let reach = taken.within + skills::route::AT_SPOT - 1_000;
+    if let Some((at, _)) = here.filter(|_| from.0 == target.node)
+        && taken.touched_within([at.x, at.z], reach)
+        && clear([at.x, at.z])
+    {
+        return Some(at);
+    }
+    let from = here.map(|(_, w)| (from.0, from.1, w));
+    let pass = crate::unstick::APART + skills::route::AT_SPOT;
+    [false, true].into_iter().find_map(|mouths| {
+        [i64::MAX, pass].into_iter().find_map(|most| {
+            let keep = |p: Vec3| {
+                let p = [p.x, p.z];
+                taken.touched_within(p, taken.within) && taken.apart(p, most) && clear(p)
+            };
+            let only = Only {
+                keep: &keep,
+                beside: false,
+            };
+            rings_of(g, target, taken.about([t.x, t.z]), from, mouths, Some(only))
         })
     })
 }

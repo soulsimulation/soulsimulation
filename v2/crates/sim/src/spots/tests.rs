@@ -1899,6 +1899,7 @@ const BESIDE: i64 = 560_000;
 /// A move at the board's middle, its reach 600 mm, with those of `at` at rest.
 fn taken_by(at: &[Vec3]) -> Taken {
     Taken {
+        rested: true,
         by: Some(node()),
         contact: [0, 65_000],
         outline: Some(box_ring(800_000, 200_000).map(|p| [p.x, p.z])),
@@ -1953,6 +1954,38 @@ fn a_stand_point_somebody_rests_on_is_passed_over_for_a_place_the_move_reaches_f
         assert!(at.iter().all(reached), "{at:?}");
     }
     assert!(all(i64::MAX).len() > all(700_000).len());
+}
+
+/// Something as wide as the board stands on its stand point, so nobody stands before it: the move is made from its near
+/// side, whichever way one comes, from where one stands if it reaches from there, never through a wall, and from
+/// nowhere when every place left is behind one.
+#[test]
+fn a_covered_stand_point_is_passed_over_for_a_place_on_any_side_the_move_reaches_from() {
+    let mut g = yard(|_| false);
+    g.wet = |p| p.z > 200_000 && p.x.abs() < 1_700_000;
+    let look = Taken {
+        rested: false,
+        by: None,
+        ..taken_by(&[])
+    };
+    for from in [[0, 4_000_000], [0, -4_000_000], [4_000_000, 0]] {
+        let from = Vec3::new(from[0], 0, from[1]);
+        let mut to = |open: &dyn Fn([i64; 2], [i64; 2]) -> bool| {
+            reached_from(&mut g, front(), &look, (node(), from), open)
+        };
+        let at = to(&|_, _| true).expect("a place");
+        assert!(look.reached_at(at) && at.z <= 200_000, "{from:?}: {at:?}");
+        // A fence along the far side leaves the two ends; one all round leaves nothing.
+        let at = to(&|a, _| a[1] > -200_000).expect("an end of it");
+        assert!(
+            at.x.abs() > 1_080_000 && at.z > -200_000,
+            "{from:?}: {at:?}"
+        );
+        assert_eq!(to(&|_, _| false), None);
+    }
+    let from = Vec3::new(300_000, 0, -700_000);
+    let stays = reached_from(&mut g, front(), &look, (node(), from), &|_, _| true);
+    assert_eq!(stays, Some(from));
 }
 
 /// A move that touches its thing at the stand point itself is made from before the thing too, never from behind it.
