@@ -488,6 +488,7 @@ fn mix(
                 .filter(|(k, _)| !out.back.contains_key(*k))
                 .map(|(k, (_, _, e))| (k.as_str(), e))
                 .collect(),
+            again: false,
         };
         let mut more = Vec::new();
         for (kind, e) in out.back.iter().filter(|(_, e)| !e.made) {
@@ -512,6 +513,7 @@ fn mix(
             let of = World {
                 things: &things,
                 kept: Vec::new(),
+                again: false,
             };
             out.lost
                 .extend(unfit(kind, &e.now, &e.entry, &of, &mut Vec::new()));

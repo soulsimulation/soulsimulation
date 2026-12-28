@@ -130,6 +130,11 @@ pub fn checked(said: Kinds) -> Kinds {
     }
 }
 
+/// The place of the kind of weather called `name` in the table's six, as a world's own rules are told it.
+pub fn place_of(name: &str) -> Option<usize> {
+    KINDS.iter().position(|k| *k == name)
+}
+
 /// A rule and what it answered for the day last asked for and the two after it.
 struct Ruled {
     rule: Rule,

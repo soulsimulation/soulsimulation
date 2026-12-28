@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import type { SetWeather } from './WorldAtmosphere.ts';
 import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
-import { nightOf, setClockNight, worldSeconds } from './gen-mesh/motion.ts';
+import { nightOf, setClockNight, setSkyPalette, worldSeconds } from './gen-mesh/motion.ts';
 import { bulbSpacing, defLights, flickers, isStrand, lightPhase, nightLightStrength, PatternNightMap, poolBase, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, setUnderRoofs, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
 import type { HaloSource } from './atmosphere/halos.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
@@ -356,9 +356,12 @@ export class GodWorldLiving {
     }
     if (!this.floorQueue.size && this.floorMoved) { this.floorMoved = false; this.scanned = null; this.checkedAt = -Infinity; }
   }
+  /** #11482: the palette the sky had at the moment looked back to (V2History `skyPalette`); null: the one of today, in the layer's state. */
+  private palette: string | null = null;
   /** Every frame: lamps follow the world clock; the night map is repainted when the god's lights change (checked 2×/s). */
-  update(nowMs: number, daylight: number | null, reducedMotion = false) {
-    if (!this.layer.active) { setClockNight(null); return; }
+  update(nowMs: number, daylight: number | null, reducedMotion = false, palette: string | null = null) {
+    if (!this.layer.active) { setClockNight(null); setSkyPalette(this.palette = null); return; }
+    if (palette !== this.palette) { this.palette = palette; setSkyPalette(palette); this.checkedAt = -Infinity; }
     setClockNight(daylight === null ? null : 1 - Math.max(0, Math.min(1, daylight)));
     setNightLightStrength(daylight, this.pools.gain);
     const moved=this.movePortable();
@@ -380,7 +383,8 @@ export class GodWorldLiving {
     if (nowMs - this.checkedAt < 500 && !changed) return;
     this.checkedSource=source; this.checkedAt = nowMs;
     // MARSLAND-FAR: the sky palette, for the atmosphere's scene scan (atmosphere/palettes.ts)
-    this.group.userData.edenSkyPalette = (entityWorldState(this.layer) as { sky?: { palette?: string } } | null)?.sky?.palette ?? null;
+    this.group.userData.edenSkyPalette = palette ?? (entityWorldState(this.layer) as { sky?: { palette?: string } } | null)?.sky?.palette ?? null;
+    this.group.userData.edenSkyMood = (entityWorldState(this.layer) as { sky?: { mood?: unknown } } | null)?.sky?.mood ?? null;   // #11569: its own colours, atmosphere/mood.ts
     const m = this.model; if (!m) return;
     this.skyThings(m);
     // P7b: before the first clock a world whose sky palette is not night shows no lamp pools, so the scan of every entity
@@ -521,7 +525,7 @@ export class GodWorldLiving {
     const probe = sharedCoverProbe(this.layer.group); if (!probe.candidates && this.layer.coverCandidates) probe.candidates = this.layer.coverCandidates;
     return { weather: setWeatherOf(then === undefined ? entityWorldState(this.layer) : then, tick), indoors: (x, y, z) => this.layer.active && probe.test(x, y, z) };
   }
-  dispose() { setClockNight(null); setUnderRoofs(false); this.patterns?.dispose(); this.patterns = null; this.group.removeFromParent(); }
+  dispose() { setClockNight(null); setSkyPalette(null); setUnderRoofs(false); this.patterns?.dispose(); this.patterns = null; this.group.removeFromParent(); }
 }
 
 // ---------------------------------------------------------------- broadcast: a god world's establishing views
