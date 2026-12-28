@@ -105,6 +105,8 @@ class Kind {
   private coarse: THREE.BufferGeometry[][] = [];
   /** Of each form the far plants as they lie in its mesh, and how many of them, the first ones, the page's own camera draws. */
   private lying: Placed[][] = []; private front: number[] = [];
+  /** New counts are coming: a draw that ended half way must not give its old one back. */
+  private counted: (() => void)[] = [];
   private readonly plain: THREE.Material | null;
   /** The eye the levels were last taken for. */
   private readonly eye = new THREE.Vector3(Infinity, 0, 0); private ppu = 0; private stray = 0;
@@ -177,14 +179,14 @@ class Kind {
   /** The far ones' meshes, with room for all. Their places are filled in by `drawFar`. */
   private roomAfar(many: number) {
     const { plain } = this; if (!plain || (this.afar.length && this.afar[0].instanceMatrix.count >= many)) return;
-    const room = Math.max(16, Math.ceil(many * 1.25)), had = this.afar.splice(0), parent = this.mesh!.parent;
+    const room = Math.max(16, Math.ceil(many * 1.25)), had = this.afar.splice(0), parent = this.mesh!.parent; this.counted = [];
     this.grown.forEach((_, v) => {
       let g = had[v]?.geometry as THREE.BufferGeometry | undefined;
       if (!g) { const parts = this.coarse[v]; g = parts.length > 1 ? mergeGeometries(parts) : parts[0]; if (parts.length > 1) for (const p of parts) p.dispose(); }
       const m = new THREE.InstancedMesh(g, plain, room); m.name = 'grown forms, far'; m.setColorAt(0, new THREE.Color()); m.count = 0; m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.visible = this.mesh!.visible;
       Object.assign(m.userData, { keepDetail: true, cameraTransparent: true }); m.raycast = () => {};
       // all of them for every other eye (the sun's, a mirror's, the light from the ground), and for one that takes no hooks
-      let all = -1; const give = () => { if (all >= 0) { m.count = all; all = -1; } };
+      let all = -1; const give = () => { if (all >= 0) { m.count = all; all = -1; } }; this.counted.push(() => { all = -1; });
       m.onBeforeRender = (_r, _s, camera) => { give(); if (this.sight.is(camera)) { all = m.count; m.count = Math.min(all, this.front[v] ?? all); } }; m.onAfterRender = give; m.onBeforeShadow = give;
       had[v]?.removeFromParent(); had[v]?.dispose(); this.afar.push(m); parent?.add(m);
     });
@@ -193,7 +195,7 @@ class Kind {
   /** Which plants are drawn as copies, after places or levels have changed. */
   private drawFar() {
     const { mesh, afar } = this; if (!mesh || !afar.length) return;
-    this.lying = afar.map(() => []); this.front = [];
+    this.lying = afar.map(() => []); this.front = []; for (const forget of this.counted) forget();
     for (const p of this.placed.values()) {
       const far = p.level.every((l) => l === COARSEST); if (far !== p.far) { p.far = far; for (const i of p.ids) mesh.setVisibleAt(i, !far && p.scale > 1e-4); }
       if (far && p.scale > 1e-4) this.lying[p.variant].push(p);
@@ -215,6 +217,12 @@ class Kind {
       const first = all.filter((p) => sight.meets(p.around, READY)), rest = all.filter((p) => !sight.meets(p.around, READY));
       lying[v] = [...first, ...rest]; front[v] = first.length; this.lay(v);
     });
+  }
+  /** Programs still being linked. Near and far are shown together, after the last of them: until then the published plants stand. */
+  private linking = 0;
+  linkFirst(mesh: THREE.Object3D) {
+    const show = (on: boolean) => { for (const m of [this.mesh, ...this.afar]) if (m) m.visible = on; };
+    this.linking++; show(false); void compileObject(mesh).finally(() => { if (--this.linking === 0) show(true); });
   }
   private start(points: number, corners: number, material: THREE.Material) {
     const mesh = new THREE.BatchedMesh(Math.max(16, (this.pool.slots.size + this.stands.size) * 2), points, corners, material);
@@ -293,7 +301,7 @@ class Kind {
     const all = (mesh.geometry.boundingSphere = new THREE.Sphere()); for (const p of this.placed.values()) for (const s of p.spheres) all.union(s);
     const first = !this.afar.length; this.roomAfar(this.placed.size);
     // their own program is linked before anything of the kind is shown, so that no picture waits for it
-    if (first && this.afar.length && !atOnce) { const all = [mesh, ...this.afar]; for (const m of all) m.visible = false; void compileObject(this.afar[0]).finally(() => { for (const m of [mesh, ...this.afar]) m.visible = true; }); }
+    if (first && this.afar.length && !atOnce) this.linkFirst(this.afar[0]);
     this.eye.x = Infinity;   // their levels, and who of them is far, anew
   }
   /** Each group's level for this eye, the coarsest at one distance for all of a plant, as only then it is drawn as a copy; `ppu`: pixels a metre fills one metre away. */
@@ -349,7 +357,7 @@ export function grownPlants(): LookFrame {
     if (seen !== instancer.revision) for (const rule of wanted!) if (rule.shapes && !kinds.has(ownKey(rule))) kinds.set(ownKey(rule), new Kind(ownPool(rule), rule, material, plain, shot || !GrowAway.able ? null : (away ??= new GrowAway()), sight));
     let fresh = false;
     // the largest first: it is the one a visitor would see change
-    for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); if (!shot) { mesh.visible = false; void compileObject(mesh).finally(() => { mesh.visible = true; }); } } if (performance.now() >= until) break; }
+    for (const k of [...kinds.values()].filter((k) => k.growing).sort((a, b) => instancer.radius(b.pool.key) - instancer.radius(a.pool.key))) { const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); if (!shot) k.linkFirst(mesh); } if (performance.now() >= until) break; }
     return fresh;
   };
   return {

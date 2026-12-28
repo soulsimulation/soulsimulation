@@ -5,6 +5,7 @@ import { EntityInstancer } from '../../EntityInstancer.ts';
 import { ScatterPools } from '../../ScatterPools.ts';
 import { partOf, type GrownKind } from './growth/plan.ts';
 import { grownPlants } from './grown-plants.ts';
+import { setTextureRenderer } from '../../gen-mesh/texture-budget.ts';
 import type { LookFrameContext } from './registry.ts';
 
 const kind: GrownKind = { of: 'made-up*', part: 'kit:ceramic:0*', variants: 2, lean: 2, stray: 0, size: 0.1, rules: [{ from: { kind: 'sphere' }, as: 'crown', extra: 0 }, { from: { kind: 'sweep' }, as: 'stem' }] };
@@ -158,4 +159,27 @@ void test('of the far ones the page draws those it can see, and every other eye 
   for (let x = -120; x < 400; x += 7) { from(x, 200, 0); const now = by(camera); for (const i of all) if (Math.abs(i * 10 - x) < 200 * Math.tan(THREE.MathUtils.degToRad(22.5)) * 1.8) assert.ok(now.includes(i), `${x}: ${i}`); }
   camera.position.x += 5; camera.updateMatrixWorld(); assert.deepEqual(by(camera), all, 'the eye moved after they were sorted: all are drawn');
   v.undo();
+});
+
+void test('while programs are linked the published plants stand; near and far come together after the last, whichever is first', async () => {
+  for (const order of [['grown', 'grown, far'], ['grown, far', 'grown']]) {
+    const v = view(30), linked = new Set<string>(), wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms)); (v.ctx as { shot: boolean }).shot = false;
+    (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, farShade: true }];
+    const release = setTextureRenderer({ compile: () => new Set(), properties: { get: (m: THREE.Material) => ({ currentProgram: { isReady: () => linked.has(m.name) } }) } } as unknown as THREE.WebGLRenderer, v.scene, v.ctx.camera);
+    const shown = () => { v.run(0); const own = v.instancer.group.children.filter((o) => o.name.startsWith('grown forms')); return { published: copies(v.clay), near: own.filter((o) => o.name === 'grown forms').map((o) => o.visible), far: own.filter((o) => o.name === 'grown forms, far').map((o) => o.visible) }; };
+    try {
+      for (let i = 0; i < 2000 && !shown().far.length; i++) await wait(0);
+      const none = { published: 30, near: [false], far: [false, false] }; assert.deepEqual(shown(), none);
+      linked.add(order[0]); await wait(80); assert.deepEqual(shown(), none, `only "${order[0]}" is linked`);
+      linked.add(order[1]); await wait(80); assert.deepEqual(shown(), { published: 0, near: [true], far: [true, true] });
+    } finally { release(); v.undo(); }
+  }
+});
+
+void test('a draw that broke off half way leaves no old count of the far ones behind', () => {
+  const v = view(24); (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, farShade: true }];
+  const afar = () => v.instancer.group.children.filter((o): o is THREE.InstancedMesh => o.name === 'grown forms, far'), hook = (m: THREE.InstancedMesh) => m.onBeforeRender(null!, v.scene, v.ctx.camera, m.geometry, m.material as THREE.Material, null!);
+  for (let i = 20; i < 24; i++) v.instancer.remove('k', `e_${i}`); v.run(5000); for (const m of afar()) hook(m);   // and no second hook
+  for (let i = 20; i < 24; i++) v.stand(i); v.run(5000); for (const m of afar()) m.onBeforeShadow(...nothing as unknown as Parameters<THREE.Object3D['onBeforeShadow']>);
+  assert.equal(afar().reduce((n, m) => n + m.count, 0), 24); v.undo();
 });
