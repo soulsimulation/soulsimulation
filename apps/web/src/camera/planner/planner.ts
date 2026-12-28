@@ -148,8 +148,9 @@ const REACH = (MOTION.slowMost * MOTION.slide) / 1.875;
 const RECENT = 180;
 /** #6512: a moving shot's whole path is checked every `step` seconds of it. An arc goes this far round a still subject
  *  (degrees, the likeliest first), a push in to this share of its distance; a move waits at most `settle` seconds for
- *  the camera to reach its shot. Of the travelling shots asked, the `few` best are checked whole. */
-export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settle: 2, few: 12 };
+ *  the camera to reach its shot. Of the travelling shots asked, the `few` best are checked whole. A move
+ *  ends with nothing within `beside` metres of the lens. */
+export const PREFER = { beside: 1.2, step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settle: 2, few: 12 };
 /** #11346: which faces count as seen: how many are enough, how far a face may be turned from the camera, from where on a body
  *  shows its back, and half its width (metres).
  *  A picture that has shown no face for `gone` s is left for one that does, `again` s after the last cut
@@ -1028,6 +1029,8 @@ export class FollowPlanner {
     const place = (b: number, d: number, move: 'arc' | 'push'): Shot => ({ kind: 'hold', az: wrap(b - s.front), frame: s.front, dist: d, height: h0, fov: shot.fov, anchor: [c[0] + Math.cos(b) * d, c[1] + h0, c[2] + Math.sin(b) * d], over: Math.max(move === 'arc' ? T.arc : T.push, (1.875 * Math.hypot(d - d0, d0 * wrap(b - b0))) / KEEP.pace), move });
     const fits = (to: Shot) => {
       if (this.crosses(s, to)) return false;
+      // (where it ends the camera stands for long: a trunk beside the lens would cross the edge of the picture all that time)
+      if (this.space.clearance(to.anchor![0], to.anchor![1], to.anchor![2], PREFER.beside) < PREFER.beside) return false;
       const v = judge(this.space, s, to, from, t, this.distrusted, true, ctx);
       if (!v.ok || v.lasts < NEVER || !this.whole(s, to, from, to.over!)) return false;
       if (this.real(s, to.anchor!)) return true;
