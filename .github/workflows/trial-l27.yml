@@ -1,8 +1,8 @@
 # Trial, never merged: what each branch meant for the next release writes, started on the engine before it.
 name: trial l27 new
-on: { push: { branches: [trial/l27-new3] } }
+on: { push: { branches: [trial/l27-new4] } }
 permissions: { contents: read, actions: read }
-concurrency: { group: trial-l27-new3, cancel-in-progress: true }
+concurrency: { group: trial-l27-new4, cancel-in-progress: true }
 env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
@@ -13,18 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { pr: '11615-as-first-written', sha: '91ab62eb3c', tests: 'new_look_over', env: '' }
-          - { pr: '11619', sha: '7e8c68ccbf', tests: 'new_weathered', env: 'NEW_FIELD=175' }
-          - { pr: '11625', sha: 'bbb7f8e074', tests: 'ground_palette::', env: '' }
-          - { pr: '11595', sha: '87a46617c8', tests: 'addons::', env: '' }
-          - { pr: '11493', sha: '715b68d8ae', tests: 'passing::', env: '' }
-          - { pr: '11169', sha: '917b48ccf2', tests: 'roams::', env: '' }
-          - { pr: '11597', sha: '9d656f8a75', tests: 'own_tower::', env: '' }
-          - { pr: '11631', sha: '30c2d825bd', tests: 'undo_places::', env: '' }
-          - { pr: '11617', sha: 'c1e3f6e7b4', tests: 'sleepers:: hand_up:: member_sheets:: stands_back::', env: '' }
-          - { pr: '11485', sha: '1328595bab', tests: 'backs_out:: parts_turned::', env: '' }
-          - { pr: '11532', sha: '01f2cac42e', tests: 'shuts_off::', env: '' }
-          - { pr: '11596', sha: '7223218a3c', tests: 'overturned::', env: '' }
+          - { pr: '11599', sha: 'b63f351a2c', tests: 'new_clock', env: 'LIVE_WORLDD=/tmp/live/worldd' }
+          - { pr: '11643', sha: '6039586fca', tests: 'new_things_that', env: 'LIVE_WORLDD=/tmp/live/worldd' }
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,3 +39,18 @@ jobs:
           ls /tmp/k/w; du -sh /tmp/k/w
           LIVE_WORLDD=/tmp/live/worldd KEPT_WORLDS=/tmp/k/w timeout 1200 cargo test -p worldd --test edit_served --locked -- --ignored --nocapture the_live_release_starts > /tmp/back 2>&1 || echo "BACK ended with $?"
           grep -av "^running\|^$" /tmp/back | cut -c1-1500 | tail -120
+  place:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: trial/l27-place }
+      - run: cd v2; rustup show active-toolchain || rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: engine of 0.202
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh run download 52205534816 -R "$GITHUB_REPOSITORY" -n worldd-202 -D /tmp/live; chmod +x /tmp/live/worldd
+      - run: |
+          cd v2; cargo test -p worldd --test edit_served --locked --no-run > /tmp/build 2>&1 || { grep -aE "^error" -A14 /tmp/build | head -120; exit 1; }
+      - run: |
+          cd v2; L27_PINS=1 LIVE_WORLDD=/tmp/live/worldd timeout 1200 cargo test -p worldd --test edit_served --locked -- --ignored --nocapture --test-threads=1 added_place::new_a_place_for > /tmp/log 2>&1 || echo "ended with $?"
+          grep -aE "^NEW|^entries|^kept|^refused|^unserved|panicked|^test |^header|^kinds" -A1 /tmp/log | cut -c1-600 | head -300
