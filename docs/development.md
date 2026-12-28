@@ -150,10 +150,11 @@ rule, and says in one line what the weather is now and when it is next another. 
 world's clock (`worldd addon --ahead`). A rule whose days hang on the world's seed is not guessed at. A creator's weather
 goes before a rule while it lasts.
 
-**To pass a rule on, send its `.wasm` file**: it is all another world needs. A pack never carries one, for a pack holds no
-code. The file does not say who made it, so the command says so before it switches one on, with all the rule may decide and
-its mark, letters and digits that you and whoever sent it can compare. It is checked apart from your world first; one that
-does not pass is never run there.
+**To pass a rule on, send its `.wasm` file and say what it is for**: weather, pace or act. Another world needs no more.
+Often the file alone does not tell; the command says so, and takes the word after the file (`rule on storm.wasm
+weather`). A pack never carries a rule, for a pack holds no code. The file does not say who made it, so the command says
+so before it switches one on, with all the rule may decide and its mark, letters and digits that you and whoever sent it
+can compare. It is checked apart from your world first; one that does not pass is never run there.
 
 By hand, and for a throwaway copy, it is `worldd addon --dir <run>/world --weather <file.wasm>`, `--state` or `--clear`. That
 counts from the world's next start (`kill -USR1 <run.sh's process>`), and there from the moment the world had stopped: a

@@ -23,6 +23,7 @@ const [, ...a] = process.argv.slice(2), of = (w) => a[a.indexOf(w) + 1], fail = 
 const here = (name) => { try { return fs.readFileSync(path.join(__dirname, name), 'utf8'); } catch { return null; } };
 if (!a.length) fail('worldd addon --dir <world folder> (--weather <file.wasm> | --pace <file.wasm> | --clear [weather | pace] | --state)' + (here('old') === null ? ', or --ahead <file> --from <day> --days <n>' : ''));
 if (a[0] === '--ahead') {
+  if (!/^[a-z][a-z0-9_-]{0,39}\\.wasm$/.test(path.basename(a[1]))) fail('a rule is called as its file is: a small letter, then small letters, digits, _ and -, at most 40');
   const days = Object.fromEntries(Array.from({ length: Number(of('--days')) }, (_, i) => [new Date(Date.parse(of('--from')) + i * 864e5).toISOString().slice(0, 10), Array(12).fill(0).with(9, 2)]));
   console.log(here('ahead') ?? JSON.stringify({ by_chance: false, days })); process.exit();
 }
@@ -118,6 +119,7 @@ test('a friend\'s file is taken as it comes: what it is and may do is said befor
   const [first, second] = w.say('on', got).said.split('\n');
   assert.equal(first, seen.said.split('\n')[0], 'the same words, before it is on');
   assert.match(second, /^on: rain_at_six_1 makes the weather: now /);
+  assert.match(w.say().said, /\nrain_at_six_1: now \w+; next /, 'the world keeps it by its mark; the engine is asked by its name');
   assert.match(w.say('on', got).said, /^on already: rain_at_six_1/);
   assert.match(w.say('look', 'evening-rain').said, /^evening_rain lies in this checkout's v2\/addons; all it may decide is what weather each day has\.\nNothing is switched on/);
   writeFileSync(got, 'no');
@@ -135,7 +137,7 @@ test('a rule for paces: what a file is for is found by the engine\'s checks, its
   assert.equal(w.say('off', 'pace').said, 'off: the world\'s own pace again');
   assert.deepEqual([w.wish().weather.name, w.wish().pace], ['evening_rain', 'none']);
   writeFileSync(file, 'both, as a module');
-  assert.match(w.say('on', file).said, /nobody can tell what it is for, weather or pace: ask whoever sent it, and put that word behind the file$/);
+  assert.match(w.say('on', file).said, /nobody can tell what it is for, weather or pace: ask whoever sent it, then put that word last: \S+\/rule look \S+\/hurry\.wasm weather$/);
   assert.match(w.say('on', file, 'pace').said, /\non: hurry sets how fast Souls go/);
   assert.equal(w.say('off').said, 'off: the world\'s own weather and the world\'s own pace again');
   assert.match(w.say('on', file, 'act').said, /this rule is for act, and this world's engine takes one for weather, pace only/);

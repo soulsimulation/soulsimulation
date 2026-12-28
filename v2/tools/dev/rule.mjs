@@ -166,7 +166,7 @@ async function passed(w, rule, then) {
     const tried = questions.map((question) => { writeFileSync(join(at, 'world.json'), '{"format":"souls/world/1"}'); return { question, ...addon(w, '--dir', at, `--${question}`, file), ...json(join(at, 'world.json')).addons?.[question] }; });
     const taken = tried.filter((t) => t.ok);
     if (!taken.length) refuse(`not switched on, the engine does not take it: ${[...new Set(tried.map((t) => (tried.length > 1 ? `for ${t.question}, ${t.said}` : t.said)))].join('; ')}. ${mend}`);
-    if (taken.length > 1) refuse(`nobody can tell what it is for, ${taken.map((t) => t.question).join(' or ')}: ask whoever sent it, and put that word behind the file`);
+    if (taken.length > 1) refuse(`nobody can tell what it is for, ${taken.map((t) => t.question).join(' or ')}: ask whoever sent it, then put that word last: ${command(w)} look ${asWord(rule.file)} ${taken[0].question}`);
     return await then({ file, mend, ...taken[0] });
   } finally { rmSync(at, { recursive: true, force: true }); }
 }
@@ -216,7 +216,10 @@ function state(w) {
   const more = Object.keys(QUESTIONS).flatMap((q) => {
     const now = told(w, q), file = now?.module && join(w.dir, 'world/addons', `${now.module}.wasm`);
     if (!file || !existsSync(file)) return [];
-    return now.skipped_since ? [`Mend it and switch it on again, or ${command(w)} off`] : [`${now.name}: ${foretell(w, q, file)}`];
+    if (now.skipped_since) return [`Mend it and switch it on again, or ${command(w)} off`];
+    // a world keeps a module by its mark; the engine names a rule after its file, so it is asked of a copy called as the rule is
+    const at = mkdtempSync(join(tmpdir(), 'rule-')), copy = join(at, `${now.name}.wasm`);
+    try { copyFileSync(file, copy); return [`${now.name}: ${foretell(w, q, copy)}`]; } finally { rmSync(at, { recursive: true, force: true }); }
   });
   return [said, ...more].join('\n');
 }
