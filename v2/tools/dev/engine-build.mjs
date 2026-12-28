@@ -38,7 +38,8 @@ const say = (line) => process.stderr.write(`engine-build: ${line}\n`);
 
 /** The folders in v2/addons that are somebody's own: the newest release or kit this checkout comes from has none of that
  *  name, committed here or not. Without such a tag, those the last commit has not. A shipped add-on that was changed is
- *  not one: it counts as any file does. */
+ *  not one: it counts as any file does. (A crate that began to `include!` one's own would change with it unseen; none
+ *  names v2/addons.) */
 export function ownAddons(checkout = HERE_CHECKOUT, env = {}) {
   const folders = (args) => new Set(git(checkout, [...args, '-z', '--', 'v2/addons/'], env).split('\0').map((f) => /^v2\/addons\/([^/]+)\//.exec(f)?.[1]).filter(Boolean));
   const here = folders(['ls-files', '--cached', '--others', '--exclude-standard']);
