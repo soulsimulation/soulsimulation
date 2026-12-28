@@ -358,6 +358,7 @@ export class Newsroom implements Director {
   private forget(t: number): void {
     for (const [id, l] of this.looks) if (t - l.at > 10 * RULES.look) this.looks.delete(id);
     for (const [id, at] of this.seenAt) if (t - at > 2 * RULES.wait) this.seenAt.delete(id);
+    this.left = this.left.filter((l) => t - l.at < RULES.back);
   }
 
   private leave(t: number): void {
