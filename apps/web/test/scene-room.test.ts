@@ -278,6 +278,14 @@ test('automatic: a picture of the planner that shows them as well stays the plan
   (off.w.inner.stay as unknown as { outdoors: boolean }).outdoors = true; off.beat.wide = false; off.w.play(3); assert.deepEqual(off.w.at(), [30.8, 1.6, 33], 'no cut'); off.w.close();
   const go = await alone(LAWN, [30.8, 1.6, 33], false); for (const [id, x] of Object.entries(LAWN)) go.w.put(id, x.at, x.to, 'walk'); (go.w.inner.stay as unknown as { outdoors: boolean }).outdoors = true; go.beat.wide = false; go.beat.cut = true; go.w.play(3); assert.deepEqual(go.w.at(), [30.8, 1.6, 33], 'they walk'); go.w.close();
 });
+test('outdoors: a third is there but hidden, and the two who stand take a step at the same moment: the place is not given up for it', async () => {
+  const PAIR: Who = { ada: { at: [30, 30], to: [31.4, 30] }, bo: { at: [31.4, 30], to: [30, 30] } };
+  for (let k = 0; k < 20; k++) { // (at every moment of the look once a second)
+    const w = await stay(PAIR, [30.7, 1.6, 40]); w.play(12 + k / 20); const p = w.at(), behind = (s: number): [number, number] => [30.7 + (30.7 - p[0]!) * s, 30 + (30 - p[2]!) * s], [x, z] = behind(.35);
+    w.put('dee', behind(.5), [30.7, 30], 'idle'); w.boxes.push([x - .3, 0, z - .3, x + .3, 2.2, z + .3]); assert.ok(!w.sees(p, 'dee')); w.play(4);
+    for (const id of ['ada', 'bo']) w.frame[id]!.activity = 'walk'; const t = clock, rows = w.play(.8); for (const id of ['ada', 'bo']) w.frame[id]!.activity = 'idle'; rows.push(...w.play(4)); const at = cuts(rows);
+    assert.ok(at.every((c, i) => !i || c - at[i - 1]! >= 3), `${k}: ${at.map((c) => (c - t).toFixed(2))}`); w.close(); }
+});
 test('automatic: somebody steps before them and stays: after 3 to 4 s the planner\'s picture, with a cut; another kind of shot between ends the place', async () => {
   const { w, beat } = await alone(LAWN, [30.8, 1.6, 33]), p = w.at(), t = clock; for (const [i, id] of Object.keys(LAWN).entries()) { const h = w.frame[id]!.p; w.put('z' + i, [(h[0]! + p[0]!) / 2, (h[2]! + p[2]!) / 2], [60, 60]); }
   const at = cuts(w.play(6)); assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.5, `${at.map((x) => x - t)}`); assert.deepEqual(w.at(), [30.8, 1.6, 33]); w.close();

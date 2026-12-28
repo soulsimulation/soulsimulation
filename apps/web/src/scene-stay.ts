@@ -62,7 +62,7 @@ const holds = (p: V3, to: V3, heads: readonly V3[], aspect: number) => {
     return Math.max(Math.atan((Math.tan(round) + .4 / d) / aspect), Math.abs(Math.atan2(h[1] - p[1], d) - tilt) + Math.atan(.35 / d)); }));
 };
 /** The camera's place in a room: since when, who was there and whom it is of, how many it showed and what it was worth then; when it was last judged, since when it is worse. `turn`: where it looked and where its people's middle was when it was chosen, and how fast it turns now (m/s; null: it stands); `was`, `goes`: where that middle was a picture ago and how fast it goes, evened out. */
-type Place = { room: number; pose: CameraPose; turn: { look: V3; middle: V3; v: V3 | null; was: V3; goes: V3 }; since: number; who: string; of: string[]; seen: number; worth: number; judged: number; listed: number; badAt: number | null; /** When a better one was last looked for because it shows only some of them. */ all: number };
+type Place = { room: number; pose: CameraPose; turn: { look: V3; middle: V3; v: V3 | null; was: V3; goes: V3 }; since: number; who: string; of: string[]; seen: number; worth: number; judged: number; listed: number; badAt: number | null; /** Since when nobody of them is there. */ empty?: number | null; /** When a better one was last looked for because it shows only some of them. */ all: number };
 type Judged = { seen: number; worth: number };
 type Found = { pose: CameraPose; of: string[]; seen: number; worth: number } | null;
 /** A search under way: in which room, for whom, and what the place on screen was worth when it began. */
@@ -344,6 +344,8 @@ export class SceneStay {
         if (backs || who(ids) !== was.who || is.worth < was.worth * .6) was.badAt ??= now; else was.badAt = null;
         // (while as many are seen as before, somebody who turns about say, a shot has its time)
         search = was.badAt !== null && now - was.badAt >= WORSE && (is.seen < was.seen || now - was.since >= HOLD.turns);
+        // (nobody of them is here, or stands: all take a step at once, say. That counts by itself, or a picture that was worse before is given up for it at once)
+        if (ids.length) was.empty = null; else { was.empty ??= now; search = now - was.empty >= WORSE; }
         // (a place shows only some of them, the best there was then: one worth clearly more is taken once there is one, more people alone are no reason)
         if (!search && was.badAt === null && is.seen < ids.length && now - was.all >= PARTLY && !ids.some(id => /^(walk|jog|run)/.test(frame[id].activity ?? ''))) { search = partly = true; was.all = now; back = BACK; is = r.drawn(() => this.judge(was.pose, ids, aspect, true, BACK)); }
         if (search && !ids.length) { room = first(); ids = within(room); }
