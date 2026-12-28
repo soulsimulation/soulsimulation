@@ -6,6 +6,7 @@ import { IN_REACH, travels, worldArrivalPose } from './arrival-shot.ts';
 import { entityArrivalPose } from './entity-arrival.ts';
 import { godTourViews } from './world-env.ts';
 import { HEART, type HeartView } from './camera/heart.ts';
+import { loadHeart } from './camera/heart-load.ts';
 import { WorldBroadcast } from './WorldBroadcast.ts';
 import { openingMove } from './WorldTour.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
@@ -38,6 +39,13 @@ const layer = {
   arrivalAt: () => null,
   awake: (): readonly Spot[] | null => [[-20, 10], [5, 0]],
 };
+
+test('#11376: where the overview\'s own part has not come when the world\'s records have, a computer opens exactly as before, and that stands', async () => {
+  const page = { ...layer }, open = (l: typeof layer, device: 'phone' | 'computer' = 'computer') => on(device, 2, '', () => worldArrivalPose(l, 16 / 9));
+  const before = open(layer, 'phone'); assert.deepEqual(before.opening, { id: 'god:e_big', tour: true });
+  assert.deepEqual(open(page), before); await loadHeart();
+  assert.deepEqual(open(page), before, 'it does not change under a visitor'); assert.equal(open({ ...layer }).opening?.id, HEART, 'the next world has it');
+});
 
 test('P7f, #11376: the arrival is one view of the heart of what is built, whoever lives there and whether or not anything has a name', () => {
   const a = worldArrivalPose(layer, 390 / 844);
@@ -119,6 +127,9 @@ test('the page\'s first part does not carry the opening camera: LiveWorld hands 
   };
   walk(new URL('./early-entry.ts', import.meta.url)); const names = [...seen].map((f) => f.slice(f.lastIndexOf('/') + 1));
   assert.ok(names.includes('WorldEntityLayer.ts') && names.includes('entity-arrival.ts') && names.length > 60, `${names.length} files`); assert.ok(!names.includes('arrival-shot.ts'));
+  // (nor a phone's early picture or the page's own script the choice of the overview: a part of its own, asked for at the very start)
+  assert.ok(names.includes('heart-load.ts')); walk(new URL('./early-render.ts', import.meta.url)); walk(new URL('./LiveWorld.tsx', import.meta.url)); assert.ok([...seen].some((f) => f.endsWith('/arrival-shot.ts')) && ![...seen].some((f) => f.endsWith('/heart.ts')));
+  assert.match(readFileSync(new URL('./early-entry.ts', import.meta.url), 'utf8'), /^try \{ if \(newWorld && opensOnHeart\(\)\) void loadHeart\(\); \}/m);
   assert.match(readFileSync(new URL('./LiveWorld.tsx', import.meta.url), 'utf8'), /const entityLayer=early\?\.layer\?\?new WorldEntityLayer\(apiPath\);entityLayer\.opensOn=worldArrivalPose;/);
 });
 

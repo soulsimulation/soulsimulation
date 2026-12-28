@@ -10,7 +10,8 @@ import type { FirstTour } from './camera/broadcast-opening.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { opensOnHeart } from './quality-tier.ts';
 import { entryWorldSouls, godTourViews } from './world-env.ts';
-import { HEART, heartOf, heartView, rangesOf, standsOf, woodsOf, type Heart, type HeartView, type Stand, type Vec3 } from './camera/heart.ts';
+import type { Heart, HeartView, Stand, standsOf, Vec3 } from './camera/heart.ts';
+import { heartPiece } from './camera/heart-load.ts';
 import type { Spot } from './camera/first-souls.ts';
 
 type Model = Parameters<typeof standsOf>[0] & { editSeq?: number; terrain?: { peek(x: number, z: number): number } };
@@ -23,17 +24,17 @@ export type WorldArrival = { target: Vec3; eye: Vec3; fov: number;
 /** What stands in a world and where its heart is: for the page's opening, which asks a few times as it is built. */
 let last: { model: object; key: string; stands: Stand[]; heart: Heart | null; view?: { aspect: string; is: HeartView | null } } | null = null;
 function standing(layer: ArrivalLayer): NonNullable<typeof last> | null {
-  const m = (layer as unknown as { model?: (Model & object) | null }).model; if (!m) return null;
+  const m = (layer as unknown as { model?: (Model & object) | null }).model, piece = heartPiece(); if (!m || !piece) return null;
   const key = `${m.editSeq ?? ''}:${m.entities.size}`; if (last?.model === m && last.key === key) return last;
-  const stands = standsOf(m); return last = { model: m, key, stands, heart: heartOf(stands, layer.arrivalAt()) };
+  const stands = piece.standsOf(m); return last = { model: m, key, stands, heart: piece.heartOf(stands, layer.arrivalAt()) };
 }
 function heart(layer: ArrivalLayer, aspect: number): HeartView | null {
-  const w = standing(layer), m = w?.model as Model | undefined, shape = aspect.toFixed(2); if (!w || !m) return null;
+  const w = standing(layer), m = w?.model as Model | undefined, shape = aspect.toFixed(2), piece = heartPiece(); if (!w || !m || !piece) return null;
   if (w.view?.aspect === shape) return w.view.is;
   // PERF-ARRIVAL (#1481): groundPeek is groundAt's height without baking a tile of terrain for each far point
   const ground = layer.groundPeek ?? layer.groundAt, at = performance.now();
   let view: HeartView | null = null;
-  try { view = heartView({ stands: w.stands, arrival: layer.arrivalAt(), woods: woodsOf(m), ranges: rangesOf(m), ground, water: (x, z) => { const y = ground(x, z), bed = m.terrain?.peek(x, z); return y !== null && bed !== undefined && y > bed + .02; }, aspect }); } catch (e) { console.warn('the opening view', e); }
+  try { view = piece.heartView({ stands: w.stands, arrival: layer.arrivalAt(), woods: piece.woodsOf(m), ranges: piece.rangesOf(m), ground, water: (x, z) => { const y = ground(x, z), bed = m.terrain?.peek(x, z); return y !== null && bed !== undefined && y > bed + .02; }, aspect }); } catch (e) { console.warn('the opening view', e); }
   Object.assign(probe(), { ms: performance.now() - at, view });
   w.view = { aspect: shape, is: view }; return view;
 }
@@ -45,7 +46,7 @@ export const IN_REACH = 170;
 const asked = new WeakMap<object, boolean>();
 /** Whether a page opens on the heart of its world, to travel from there to the first scene. Asked first when the world's records are there and nothing is
  *  built yet, and that answer stands for the page. Not where somebody who could be that scene is too far off, nor where the page doesn't know
- *  by then: it opens as it did before there was an overview, and waits for nothing. With nobody awake it is whoever comes in that is gone to: that
+ *  by then (or the overview's own part has not come, camera/heart-load.ts): it opens as it did before there was an overview, and waits for nothing. With nobody awake it is whoever comes in that is gone to: that
  *  can be anywhere in the world, so all that is built must be near. */
 export function travels(layer: ArrivalLayer, aspect: number): boolean {
   if (!opensOnHeart()) return false;
@@ -54,11 +55,11 @@ export function travels(layer: ArrivalLayer, aspect: number): boolean {
   const at = performance.now(); let is = false, souls: readonly Spot[] | null = null;
   try { souls = layer.awake?.() ?? null; } catch (e) { console.warn('who is where', e); } // (not known)
   // (Souls far from each other are not all near any one place: nothing is worked out for them)
-  if (souls && wide(souls) <= 2 * IN_REACH) try {
+  if (souls && heartPiece() && wide(souls) <= 2 * IN_REACH) try {
     const h = standing(layer)!.heart, c: Spot = h ? [h.x, h.z] : (({ target }) => [target[0], target[2]] as const)(framed(layer, aspect)), [x0, z0, x1, z1] = layer.arrivalBox?.() ?? layer.viewBounds();
     is = (souls.length ? souls : [[x0, z0], [x0, z1], [x1, z0], [x1, z1]] as const).every((p) => Math.hypot(p[0] - c[0], p[1] - c[1]) <= IN_REACH);
   } catch (e) { console.warn('the opening', e); }
-  Object.assign(probe(), { travels: is, souls: souls?.length ?? null, askedMs: performance.now() - at }); // probes
+  Object.assign(probe(), { travels: is, part: !!heartPiece(), souls: souls?.length ?? null, askedMs: performance.now() - at }); // probes
   asked.set(layer, is); return is;
 }
 const wide = (l: readonly Spot[]): number => l.length ? Math.max(...[0, 1].map((k) => Math.max(...l.map((p) => p[k])) - Math.min(...l.map((p) => p[k])))) : 0;
@@ -82,5 +83,5 @@ export function worldArrivalPose(layer: ArrivalLayer, aspect: number): WorldArri
   const linked = typeof location !== 'undefined' && leadsElsewhere(location.search ?? '', location.hash ?? ''), view = linked ? null : heart(layer, aspect);
   if (view) return { target: [...view.target], eye: [...view.p], fov: 45, opening: view };
   const a = framed(layer, aspect);
-  return { target: a.target, eye: a.eye, fov: 45, opening: linked ? null : { id: HEART, label: 'The world', p: a.eye, target: a.target } };
+  return { target: a.target, eye: a.eye, fov: 45, opening: linked ? null : { id: heartPiece()!.HEART, label: 'The world', p: a.eye, target: a.target } };
 }
