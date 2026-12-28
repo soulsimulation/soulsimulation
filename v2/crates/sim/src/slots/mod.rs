@@ -324,7 +324,7 @@ impl Risen {
 /// tried counted into `leave_clear`, whose test says which points are in the way into a place a body holds (kept clear
 /// by this first choice only). Then, as before it:
 /// the rise search's point ([`rise_search`]), off the seat's exit or for a body that stood only by a way out; then a
-/// climb out; then, for a seat with no holds, a point beside an exit that bodies take.
+/// climb out; then, for a seat with no holds, a point beside an exit that bodies take, at once or by a step off (#11169).
 pub(crate) fn find_rise(
     g: &dyn Footing,
     r: &Rise,
@@ -391,7 +391,41 @@ pub(crate) fn find_rise(
         from: Vec3::new(e.x, 0, e.z),
         ..clear
     };
-    Ok(search(&|q| free(q) && beside.way_out(q))?.map(|(p, _)| Risen::Beside(p)))
+    if let Some((p, _)) = search(&|q| free(q) && beside.way_out(q))? {
+        return Ok(Some(Risen::Beside(p)));
+    }
+    // #11169: that bound is shorter than the room a landing keeps from a body, so one standing on the exit's very point
+    // kept everybody else in their seats, on a pier with room for twenty: a boat's seats have one stand point between
+    // them, and a deck higher than a step is not climbed onto. So it steps off to the side: to the point nearest the
+    // exit's, no farther from it than a step that leaves its place clear goes ([`rise_clear`]) and within [`CLIMB_BOUND`]
+    // of the seat, level with it, that the floor reaches from it with no cut between. The way there goes over what the
+    // way to the exit may go over, and on the floor past nobody. Looked for only here, where the rise is else refused:
+    // at most some 220 points, each a line of 60 samples.
+    let most = r.build.size.room_mm(Size::Standard) * 1000 + bound;
+    let foot = g.stand(e).map(|p| p.y);
+    let level = |q: Vec3| {
+        let y = g.stand(q).map(|p| p.y);
+        foot.zip(y)
+            .is_some_and(|(a, b)| (a - b).abs() <= crate::ground::STEP * 1000)
+    };
+    let mut second = None;
+    for &(_, dx, dz) in climb_grid().iter().take_while(|p| p.0 <= most * most) {
+        let q = Vec3::new(e.x + dx, 0, e.z + dz);
+        let fits = !taken(q)
+            && clear.near(q)
+            && level(q)
+            && beside.way_out(q)
+            && clear.way_in(q)
+            && clear.past(q, taken);
+        if !fits {
+            continue;
+        }
+        if !in_way.is_some_and(|w| w(q)) {
+            return Ok(Some(Risen::Steps { to: q, way: true }));
+        }
+        second = second.or(Some(q));
+    }
+    Ok(second.map(|to| Risen::Steps { to, way: true }))
 }
 
 /// A point for the body of `r` to step off to that leaves its place free for the next body (#8853): a body standing
@@ -887,6 +921,22 @@ impl<'a> Climb<'a> {
             on |= here;
         }
         on
+    }
+
+    /// Whether the straight line from `from` to `to`, sampled as [`Climb::way_out`] samples it, passes nobody on the floor:
+    /// no sample there is `taken` (#11169).
+    fn past(&self, to: Vec3, taken: &dyn Fn(Vec3) -> bool) -> bool {
+        let from = self.from;
+        let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
+        let n = (dx * dx + dz * dz).isqrt() as i64 / CLIMB_SAMPLE + 1;
+        (0..=n).all(|k| {
+            let p = Vec3::new(
+                from.x + (dx * i128::from(k) / i128::from(n)) as i64,
+                0,
+                from.z + (dz * i128::from(k) / i128::from(n)) as i64,
+            );
+            !self.ground.holds(p) || !taken(p)
+        })
     }
 
     /// Whether a way may lead over `p`, a point off the floor: over water or wading ground, or on the boxes of the thing
