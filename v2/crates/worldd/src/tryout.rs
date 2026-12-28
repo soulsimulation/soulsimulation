@@ -188,9 +188,10 @@ pub fn start(
     Ok(tx)
 }
 
-/// The answer's own fields: `{1: [row, ...], 2: how long the copy ran, µs, 3: the stand-in's body, 4: 1 when it was
-/// still running at its end, 5: how many nodes the copy left out for its size}`, a row `{1: which act, 2: its answer as a
-/// Soul gets it, 3: when it was sent, 4: when it was answered, 5: what changed till the next, as JSON}`.
+/// The answer's own fields: `{1: [row, ...], 2: how long the copy ran, µs, 3: the stand-in's body, 4: 1 when its time was
+/// up with an act not done or a thing's timer still to come, 5: how many nodes the copy left out for its size}`, a row
+/// `{1: which act, 2: its answer as a Soul gets it, 3: when it was sent, 4: when it was answered, 5: what changed till the
+/// next, as JSON}`.
 pub const ROWS: u64 = 1;
 pub const RAN: u64 = 2;
 pub const STAND_IN: u64 = 3;

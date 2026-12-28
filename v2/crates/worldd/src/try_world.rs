@@ -216,8 +216,7 @@ pub(crate) fn tried(input: &[u8]) -> R<Value> {
     }
     // What begins by itself afterwards, in a row of its own: no act and no answer.
     let from = w.tick;
-    while !short && w.tick - from < ON_MOST {
-        short = late();
+    while !short && w.tick - from < ON_MOST && !late() {
         w.go(200, &late)?;
     }
     let last = BTreeMap::from([
@@ -225,6 +224,9 @@ pub(crate) fn tried(input: &[u8]) -> R<Value> {
         (4, tryout::int(w.tick * TICK_US)),
         (5, Value::Bytes(w.changes()?.into_bytes())),
     ]);
+    // How far it got in its time is the machine's; short is a look that ended with something still to come in it.
+    let till = from + ON_MOST;
+    short |= w.tick < till && w.waits(till * TICK_US);
     rows.push(Value::Map(last));
     let mut told = BTreeMap::from([
         (tryout::ROWS, Value::Array(rows)),
@@ -392,6 +394,15 @@ impl Copy {
             }
         }
         Ok((None, self.tick))
+    }
+
+    /// Whether a thing's own timer falls due before `till`, by what [`Copy::changes`] has read. The sky's, on the world's
+    /// node, and the stand-in's own say nothing of the acts.
+    fn waits(&self, till: i64) -> bool {
+        let tree = self.seen.tree();
+        let root = tree.node(tree.root()).map(|n| n.id());
+        let own = |node: Id| Some(node) == root || Some(node) == self.body;
+        (tree.timers().values()).any(|t| t.due < till && !own(t.node))
     }
 
     /// What the log wrote since the last call, as JSON rows: things made, gone and moved, fields and links, events.

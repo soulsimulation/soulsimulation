@@ -10,7 +10,8 @@ const GATE: &str = r#"{ "format": "souls-entry/1", "kind": "yard:gate", "owner":
   "state": {
     "step": { "n": 28, "type": "int", "unit": "count", "default": 0, "audience": { "rule": "everyone" } },
     "ringing": { "n": 29, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
-    "open": { "n": 30, "type": "bool", "default": false, "audience": { "rule": "everyone" } } },
+    "open": { "n": 30, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
+    "wound": { "n": 31, "type": "bool", "default": false, "audience": { "rule": "everyone" } } },
   "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
   "geometry": { "bounds_mm": [600, 900, 600] }, "text": { "name": "gate" },
   "forms": {
@@ -28,7 +29,13 @@ const GATE: &str = r#"{ "format": "souls-entry/1", "kind": "yard:gate", "owner":
     "open": { "who": "anyone", "starts": "act", "needs": [{ "need": "state", "field": "step", "at_least": 2 }],
       "steps": [{ "step": "walk_to", "point": "front" }],
       "effects": [{ "change": "set", "field": "open", "to": true, "event": "opened" },
-        { "change": "timer", "form": "shut", "after_us": 60000000, "event": "will_shut" }] },
+        { "change": "timer", "form": "shut", "after_us": 5000000, "event": "will_shut" }] },
+    "wind": { "who": "anyone", "starts": "act", "needs": [],
+      "steps": [{ "step": "walk_to", "point": "front" }],
+      "effects": [{ "change": "set", "field": "wound", "to": true, "event": "wound" },
+        { "change": "timer", "form": "run_down", "after_us": 540000000, "event": "will_run_down" }] },
+    "run_down": { "who": "world", "starts": "timer", "steps": [], "needs": [{ "need": "state", "field": "wound", "is": true }],
+      "effects": [{ "change": "set", "field": "wound", "to": false, "event": "ran_down" }] },
     "shut": { "who": "world", "starts": "timer", "steps": [], "needs": [{ "need": "state", "field": "open", "is": true }],
       "effects": [{ "change": "set", "field": "open", "to": false, "event": "shut" }] } } }"#;
 
@@ -117,7 +124,7 @@ async fn i11555_acts_are_tried_in_a_copy_and_the_world_is_as_it_was() {
     let began = Instant::now();
     let told = r.ask(&Asked::Try(acts.to_vec(), 1)).await;
     println!("#11555: answered in {:?}", began.elapsed());
-    let (rows, told) = rows(&told);
+    let (rows, told) = self::rows(&told);
     assert_eq!(rows.len(), 5, "four acts, and what began by itself");
     let answer = |k: usize| rows[k].answer.as_ref().expect("an answer");
     assert_eq!(rows[0].act, Some(0));
@@ -135,8 +142,20 @@ async fn i11555_acts_are_tried_in_a_copy_and_the_world_is_as_it_was() {
     assert!(is(rows[3].set("open"), on), "opened");
     assert!(rows[4].act.is_none() && rows[4].answer.is_none());
     assert!(is(rows[4].set("open"), off), "it fell shut by itself");
-    assert_eq!(told.get(&4), Some(&Value::Uint(0)), "not cut short");
+    assert_eq!(
+        told.get(&4),
+        Some(&Value::Uint(0)),
+        "all was seen, however far this machine got: {:?} µs",
+        told.get(&2)
+    );
     assert_eq!(fields(&r), before, "the world's own gate is as it was");
+
+    // What begins nine minutes later is seen by a fast machine; a slow one says that its time was up before it.
+    let told = r.ask(&Asked::Try(vec![act(&r, "wind")], 1)).await;
+    let (rows, told) = self::rows(&told);
+    let seen = is(rows[1].set("wound"), off);
+    println!("#11555: ran down {seen}, {:?} µs", told.get(&2));
+    assert_eq!(told.get(&4), Some(&Value::Uint(u64::from(!seen))));
 
     // Two times over, and an act of a thing that isn't there.
     let told = r.ask(&Asked::Try(vec![act(&r, "ring_low")], 2)).await;
