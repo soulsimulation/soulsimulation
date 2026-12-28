@@ -1,4 +1,4 @@
-// No two faces share a plane at a door or window (node --test apps/web/src/gen-mesh/building-openings.test.ts). Where they do, the
+// No two faces of different colours share a plane at a door or window (node --test apps/web/src/gen-mesh/building-openings.test.ts). Where they do, the
 // picture card takes one or the other point by point, and it changes with every step of the viewer: stone and wall colour flicker.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,8 +14,7 @@ const defaults = (fields: Record<string, { default?: unknown }>) => Object.fromE
 function doubled(L: BuildingLayout, params: Record<string, Value>) {
   const raw = buildingBuffers({ L, params, presetTrim: undefined, paint: '#888888', seed: 1 }).raw, found = new Map<string, number>(); let looks = 0;
   type Tri = { p: THREE.Vector3[]; n: THREE.Vector3; box: THREE.Box3; what: string }; const all: Tri[] = [];
-  // Floors and stairs are left out: in core/tower one step of the stair ends at the very height of a window's sill, seen from inside only.
-  for (const s of raw) if (!s.k.endsWith('|floor')) for (let i = 0; i < s.p.length; i += 9) {
+  for (const s of raw) for (let i = 0; i < s.p.length; i += 9) {
     const p = [0, 3, 6].map((k) => new THREE.Vector3(s.p[i + k], s.p[i + k + 1], s.p[i + k + 2]));
     all.push({ p, n: new THREE.Vector3(s.n[i], s.n[i + 1], s.n[i + 2]), box: new THREE.Box3().setFromPoints(p), what: `${s.k.split('|')[1]} ${[0, 1, 2].map((k) => s.c[i + k].toFixed(2)).join(' ')}` });
   }
@@ -41,11 +40,14 @@ function doubled(L: BuildingLayout, params: Record<string, Value>) {
   return { found, looks };
 }
 
-test('no face lies in the plane of another at the doors and windows of library houses', () => {
+// One step of the tower's stair ends at the very height of a window's sill. It is seen from inside only, and left as it is.
+const TOWER_STEP = /^core[-/]tower@/;
+
+test('no two faces of different colours share a plane at the doors and windows of library houses', () => {
   let looks = 0; const bad: string[] = [];
   for (const def of coreLibrary().all()) if (def.make.kind === 'gen' && def.make.gen === 'building/1') {
     const params = defaults({ ...GENERATORS['building/1'].params, ...def.params }), L = buildingLayout(params, (def.make.args ?? {}) as Record<string, unknown>), r = doubled(L, params);
-    looks += r.looks; for (const [k, n] of r.found) bad.push(`${def.ref}: ${k}, ${n} looks`);
+    looks += r.looks; for (const [k, n] of r.found) if (!(TOWER_STEP.test(def.ref) && k.startsWith('window, sill: floor '))) bad.push(`${def.ref}: ${k}, ${n} looks`);
   }
   assert.ok(looks > 100000, `${looks} looks`); assert.deepEqual(bad, []);
 });
