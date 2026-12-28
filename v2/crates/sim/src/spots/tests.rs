@@ -2325,7 +2325,11 @@ struct Nook {
     wall: bool,
     /// Whether a walk leads to the patch.
     open: bool,
+    /// Whether there is floor at one place of the rings too, 1.4 m off to the north-east ([`BY_RINGS`]).
+    ring: bool,
 }
+
+const BY_RINGS: Vec3 = Vec3::new(1_212_000, 0, 700_000);
 
 impl Nook {
     fn patch(p: Vec3) -> bool {
@@ -2335,14 +2339,15 @@ impl Nook {
 
 impl Ground for Nook {
     fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
-        (Nook::patch(p) || p.z < -3_000_000).then_some((p, p))
+        let ring = self.ring && flat(p, BY_RINGS) < 20_000;
+        (Nook::patch(p) || ring || p.z < -3_000_000).then_some((p, p))
     }
     fn passage(&self, _: Id, _: Vec3) -> bool {
         false
     }
     fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
-        let round = Nook::patch(a) != Nook::patch(b);
-        (!round || self.open).then(|| flat(a, b) + if round { 2_000_000 } else { 0 })
+        let round = (a.z > 0) != (b.z > 0);
+        (!round || self.open).then(|| flat(a, b) + if round { 1_000_000 } else { 0 })
     }
     fn walls(&self, _: Id, _: Vec3, _: i64) -> Vec<[[i64; 2]; 4]> {
         let (w, s, n) = (9_000_000, -2_900_000, -2_800_000);
@@ -2356,7 +2361,11 @@ impl Ground for Nook {
 #[test]
 fn a_place_by_a_thing_in_a_full_room_is_found_before_one_in_the_next_room() {
     for (wall, open) in [(false, true), (true, true), (true, false)] {
-        let mut g = Nook { wall, open };
+        let mut g = Nook {
+            wall,
+            open,
+            ring: false,
+        };
         let mut spots = Spots::new();
         let ask = to_divided(1, 1, 0, -5_000_000);
         spots.write(&mut g, &[ask], 0).unwrap();
@@ -2375,6 +2384,44 @@ fn a_place_by_a_thing_in_a_full_room_is_found_before_one_in_the_next_room() {
         let next = next.expect("granted");
         assert!(!Nook::patch(next.at) && next.behind == wall, "{next:?}");
     }
+}
+
+/// A place of the rings by the thing is taken when it is free. Once somebody at rest has stood there, or holds it, the
+/// closer patch is found for the next; what the one after is given never depends on whether a table nobody holds was
+/// dropped in between.
+#[test]
+fn a_closer_place_is_no_other_when_the_table_was_dropped() {
+    let run = |sweep: bool| {
+        let mut g = Nook {
+            wall: false,
+            open: true,
+            ring: true,
+        };
+        let mut spots = Spots::new();
+        let asks: Vec<Ask> = (1..=4).map(|n| to_divided(n, n, 0, -5_000_000)).collect();
+        let rests = [(asks[3].who, node(), BY_RINGS, Size::Standard)];
+        let mut at = 0;
+        let mut pass = |who: &[usize], rests: &[(Id, Id, Vec3, Size)]| {
+            let sent: Vec<_> = who.iter().map(|&i| (asks[i], Size::Standard)).collect();
+            if sweep {
+                spots.sweep();
+            }
+            at += 1;
+            spots.write_sized(&mut g, &sent, rests, at).unwrap();
+            let of = |&i: &usize| spots.granted(asks[i].who, &target(0)).unwrap().unwrap().at;
+            who.iter().map(of).collect::<Vec<_>>()
+        };
+        let first = pass(&[0], &rests);
+        pass(&[], &[]);
+        [first, pass(&[1], &[]), pass(&[1, 2], &[])]
+    };
+    let kept = run(false);
+    println!("{kept:?}");
+    let near = |p: &Vec3| flat(*p, BY_RINGS) < 20_000;
+    assert!(Nook::patch(kept[0][0]), "the rings' place is shut");
+    assert!(near(&kept[1][0]), "free again, it is given");
+    assert!(near(&kept[2][0]) && Nook::patch(kept[2][1]), "two at it");
+    assert_eq!(kept, run(true), "with every table dropped");
 }
 
 /// A thing in a room of 4 m with floor for one body by it, and the open ground outside its walls.
@@ -2402,7 +2449,8 @@ impl Ground for Hut {
     }
     fn walls(&self, _: Id, _: Vec3, _: i64) -> Vec<[[i64; 2]; 4]> {
         let (i, o) = (2_000_000, 2_100_000);
-        let side = |x: [i64; 2], z: [i64; 2]| [[x[0], z[0]], [x[1], z[0]], [x[1], z[1]], [x[0], z[1]]];
+        let side =
+            |x: [i64; 2], z: [i64; 2]| [[x[0], z[0]], [x[1], z[0]], [x[1], z[1]], [x[0], z[1]]];
         vec![
             side([-o, o], [i, o]),
             side([-o, o], [-o, -i]),
@@ -2421,7 +2469,9 @@ fn a_place_out_of_doors_for_a_thing_in_a_room_is_behind_its_wall() {
         spots.write(&mut Hut, &asks, at).unwrap();
     }
     let got = granted_all(&spots, &asks);
-    let sides: Vec<_> = (got.iter().flatten()).map(|g| (g.overflow, g.behind)).collect();
+    let sides: Vec<_> = (got.iter().flatten())
+        .map(|g| (g.overflow, g.behind))
+        .collect();
     println!("{got:?}");
     assert_eq!(sides, [(false, false), (true, true), (true, true)]);
 }

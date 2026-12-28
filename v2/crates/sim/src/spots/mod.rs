@@ -950,12 +950,14 @@ impl Table {
     /// The grounds a crowded target `t` overflows onto ([`Ground::overflow_at`]), each with its points; `own` is the
     /// target's own table. A ground with no anchor (no standing at its centre and no own place) gives none.
     fn rounds(g: &dyn Ground, t: Target, own: &mut Table) -> Vec<(Round, Table)> {
+        let mut walls = own.walls(g, t, OVERFLOW);
         if !own.clear {
+            // Every place of the rings behind a wall: the closer ones say on which side the target lies, if any.
+            let all = own.places.iter().all(|p| through(&walls, p.at, t.point()));
+            if all && !own.refine(g, t) {
+                walls.clear();
+            }
             own.sides(g, t);
-        }
-        let mut walls = own.walls(g, t);
-        if !own.clear && own.places.iter().all(|p| through(&walls, p.at, t.point())) {
-            walls.clear();
         }
         g.overflow_at(t.node, t.point())
             .into_iter()
@@ -1191,8 +1193,8 @@ impl Table {
     }
 
     /// [`Table::nearest_by`] among the places on the target's own side of every wall. Where that gives none within
-    /// [`CLOSE`] of it, and nobody holds one (a tight room, whose floor the rings a pitch apart miss), closer ones are
-    /// looked for, once a table ([`Table::refine`]), and it is asked again with them.
+    /// [`CLOSE`] of it (a tight room, whose floor the rings a pitch apart miss, or one whose places there are taken),
+    /// closer ones are looked for, once a table ([`Table::refine`]), and it is asked again with them.
     fn nearest_own(
         &mut self,
         g: &mut dyn Ground,
@@ -1203,10 +1205,9 @@ impl Table {
         let t = ask.target;
         self.sides(&*g, t);
         let found = self.nearest_by(g, ask, a, blocked, Some(false));
-        let close = |p: &Place| flat(p.at, t.point()) <= CLOSE;
+        let close = |i: usize| flat(self.places[i].at, t.point()) <= CLOSE;
         if self.refined.is_some()
-            || found.is_ok_and(|(i, _)| close(&self.places[i]))
-            || self.places.iter().any(|p| p.holder.is_some() && close(p))
+            || found.is_ok_and(|(i, _)| close(i))
             || !self.refine(&*g, t)
         {
             return found;
@@ -1223,7 +1224,7 @@ impl Table {
         if let Some(any) = self.refined {
             return any;
         }
-        let (to, walls) = (t.point(), self.walls(g, t));
+        let (to, walls) = (t.point(), self.walls(g, t, CLOSE));
         let mut found: Vec<Place> = Vec::new();
         let mut k = (1 + NEAR_EACH * NEAR_MOST / NEAR_PITCH) as u16;
         for ring in NEAR_MOST / REACH_PITCH + 1..=CLOSE / REACH_PITCH {
@@ -1283,7 +1284,7 @@ impl Table {
         if std::mem::replace(&mut self.sided, true) {
             return;
         }
-        let walls = self.walls(g, t);
+        let walls = self.walls(g, t, 0);
         let behind = |p: &Place| through(&walls, p.at, t.point());
         if !self.places.iter().all(behind) {
             for p in &mut self.places {
@@ -1292,14 +1293,19 @@ impl Table {
         }
     }
 
-    /// The walls round the target `t` ([`Ground::walls`]), as far out as its places lie.
-    fn walls(&self, g: &dyn Ground, t: Target) -> Vec<[[i64; 2]; 4]> {
+    /// Whether anybody holds one of its places.
+    fn held(&self) -> bool {
+        self.places.iter().any(|p| p.holder.is_some())
+    }
+
+    /// The walls round the target `t` ([`Ground::walls`]), as far out as its places lie, and at least `far` (µm).
+    fn walls(&self, g: &dyn Ground, t: Target, far: i64) -> Vec<[[i64; 2]; 4]> {
         let to = t.point();
         let Some(floor) = self.places.iter().map(|p| p.at.y).min() else {
             return Vec::new();
         };
-        let far = self.places.iter().map(|p| flat(p.at, to)).max();
-        g.walls(t.node, Vec3::new(to.x, floor, to.z), far.unwrap_or(0))
+        let far = self.places.iter().map(|p| flat(p.at, to)).fold(far, i64::max);
+        g.walls(t.node, Vec3::new(to.x, floor, to.z), far)
     }
 
     /// A clear target's own place, its first, when it is free, not kept for another body's room and may be reached
@@ -2091,10 +2097,7 @@ impl Spots {
                         let at = |tb: &Table| tb.places.iter().position(|p| p.at == h.at);
                         let mut index = at(table);
                         // One of the closer places is looked for as it was found ([`Table::refine`]).
-                        if index.is_none()
-                            && h.place.0 == 0
-                            && table.refine(&selected, h.target)
-                        {
+                        if index.is_none() && h.place.0 == 0 && table.refine(&selected, h.target) {
                             index = at(table);
                         }
                         index.map(|index| {
@@ -2348,6 +2351,11 @@ impl Spots {
                     .entry((*size, t))
                     .or_insert_with(|| Table::new(&g, t))
             };
+            // One with closer places that nobody holds any more is made again, as if it had been dropped
+            // ([`Spots::sweep`]): what is granted never depends on that.
+            if tb.refined == Some(true) && !tb.held() {
+                *tb = Table::new(&g, t);
+            }
             // Standard/standard keeps the existing exact table policy. Every pair involving another class
             // must retain the existing standard clearance beyond the sum of its admitted radii.
             // The room a place keeps from a body holding or standing at another (#5605, #5617), µm: two standard
@@ -2695,14 +2703,13 @@ impl Spots {
     /// [`Spots::invalidate_geometry`] makes them all again. The tables held are kept whole, so no grant moves. Public
     /// so a test may drop them at every pass (`tests/spot_drops.rs`).
     pub fn sweep(&mut self) {
-        let held = |tb: &Table| tb.places.iter().any(|p| p.holder.is_some());
         self.owners.retain(|_, m| {
-            m.retain(|_, tb| held(tb));
+            m.retain(|_, tb| tb.held());
             !m.is_empty()
         });
-        self.sized.retain(|_, tb| held(tb));
+        self.sized.retain(|_, tb| tb.held());
         self.overflow
-            .retain(|_, rounds| rounds.iter().any(|(_, tb)| held(tb)));
+            .retain(|_, rounds| rounds.iter().any(|(_, tb)| tb.held()));
     }
 
     /// How many tables are kept: the targets' own, the other body classes', and the overflow rounds'.
