@@ -15,6 +15,8 @@ import { arrivalMark } from '../src/arrival-marks.ts';
 import { fakeStage, loaded, type FakeStage } from './broadcast-stage-fake.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
+// (the cases below were written with these times; the pace itself: scene-room.test.ts, #11512)
+Object.assign(HOLD, { least: 15, quiet: 30 });
 
 // (the page's clock runs with the frames, not with the machine)
 let clock = 0; performance.now = () => clock * 1000; Date.now = () => 1.7e12 + clock * 1000;
