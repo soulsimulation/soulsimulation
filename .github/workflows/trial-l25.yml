@@ -10,7 +10,7 @@ env:
   BRAIN_MODE: fake
 jobs:
   part:
-    strategy: { fail-fast: false, matrix: { part: [rules, served, eden] } }
+    strategy: { fail-fast: false, matrix: { part: [rules, boats, served, eden] } }
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 100
@@ -53,7 +53,7 @@ jobs:
         run: |
           cargo fmt --all --check || { cargo fmt --all; echo "PATCH BEGINS"; git diff; echo "PATCH ENDS"; exit 1; }
       - name: Boats that keep off each other
-        if: matrix.part == 'served'
+        if: matrix.part == 'boats'
         working-directory: v2
         run: |
           cargo test --locked -p worldd --test edit_served -- gives_way --test-threads=2
