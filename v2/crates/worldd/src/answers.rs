@@ -17801,6 +17801,10 @@ fn edit_checker(
                                 return Err(crate::edit_places::ended());
                             }
                             let kept = p.take_map();
+                            // #11642: joined parts may stand into each other, before the clock as on it.
+                            if let Some((_, current)) = &catalog {
+                                p = p.joined_by(&update.as_ref().unwrap_or(current).structure);
+                            }
                             let (mut places, places_part) =
                                 crate::edit_places::Projection::prepare(
                                     &copy,
