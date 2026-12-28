@@ -31,6 +31,7 @@ access to the deck nor delivery to an upper floor.
 Actual support and collision checks remain binding continuously throughout executed motion, as do ownership,
 consent, admission, body exclusion and escape. No passage through fixed geometry, unsupported loads, burial,
 teleport, fabricated holders, weakened reach/support tolerance or second movement path is permitted.
+The one exception is a step that has stood for a minute ("A joined build never stands still", below).
 
 Leave is always accepted. Joined construction may keep departure pending until the next physically safe
 **operation checkpoint**, through general activity/entry semantics. It may not wait for the entire building or
@@ -103,15 +104,23 @@ the part last came nearer its place. A put whose time is up is asked once more b
 has no such end: a member who has not yet come to its place.
 Of a part that is handed up, a spot it could not go in from is not tried twice while those above stand where they did:
 the crew goes on to the next one.
-A part that is set in from the ground is carried by members who reach its holds where it goes in. With enough of them in
-the build the others do something else; with too few it says how many it takes and how tall they are at least
-(`member.nobody-reaches`), before anybody lifts it.
+A build takes all its members for one size, one weight and one reach (#9242): who goes where is chosen without looking at
+how tall or wide anybody is, and whoever holds a part reaches as high with it as anybody else.
 
 No build stands without a word (#11082). One that has got nothing done for 60 s, and has no other words for it, says
 `member.nothing-done` on the same field: which part is held, by whom, and what it is seen to wait for. A part in or out,
 taken in hand, lifted, turned or lowered is something done, and so is a carrier somewhere it has not stood yet. Holds and
 places count anew once the number of parts in it changes or it had other words. Its words change every 10 s at most. That
 only says it: nobody is moved and nothing is given up for it. The words go once something gets done.
+
+**A joined build never stands still** (#9242). When nothing of it has got done for 60 s of world time, or no part has come
+in or gone out for four minutes whatever else was done, the world does the step the build is at. Going up, the place its
+crew works on, or else the first that waits for nothing, takes the part its crew has or the nearest loose one that it
+admits, with those that brace it where it would not stand by itself. Taken down, the part in the crew's hands, or else one
+that nothing rests on, comes to lie on free ground beside the build. It is one write, judged by the rule of joined parts as
+any seating is. Nobody holds it up: whoever is in the way is moved aside. Then the crew has nothing in hand, and
+`souls:step-finished` says for each part that the world moved it. A refusal is tried again with the next part or place, and
+where no part is to be had the build says what it lacks. There are no special cases, and none are to be added.
 
 A member of the build with nothing to do who stands where its crew has to go with its part is sent back by the build
 (#11485): once nothing has got done with that part for 15 s, to the nearest point clear of the work and of the part's
