@@ -1,0 +1,30 @@
+# Trial, never merged.
+name: trial l26 d7
+on: { push: { branches: [trial/l26-d7] } }
+permissions: { contents: read }
+concurrency: { group: trial-l26-d7, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  four:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB four"
+          cat > /tmp/seeds4.rows <<'ROWS'
+          deck_single 6 6
+          deck_single 6 11
+          deck_single 6 15
+          deck_single 6 27
+          ROWS
+          cd v2
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          PARTS_ANYWHERE=/tmp/seeds4.rows PARTS_AT_ONCE=4 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > four.log 2>&1 || true
+          [ "$(grep -ac "ROW" four.log)" = "$(grep -c . /tmp/seeds4.rows)" ] || echo "== NOT EVERY LAYOUT HAS ITS ROW"
+          grep -a "ROW" four.log | cut -c1-600 | sed "s/^/up /"
+          echo "== LOG up"; grep -avE "^start-up|^walk points" four.log | cut -c1-700 | sed "s/^/up /" | tail -20000
+          [ "$(grep -ac "ROW" four.log)" = "$(grep -c . /tmp/seeds4.rows)" ]
