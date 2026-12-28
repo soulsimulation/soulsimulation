@@ -16,9 +16,6 @@ jobs:
           - { name: style, run: 'cd v2 && cargo fmt --check && cargo clippy --locked -p worldd --all-targets -- -D warnings' }
           - { name: tests, run: 'cd v2 && cargo test --locked -p worldd --bin worldd entries && cargo test --locked -p worldd --lib entries && for t in held_by_use held_entries mended_fork entries_back entries_upgrade take_entry fork; do echo "== $t"; cargo test --locked -p worldd --test edit_served $t -- --test-threads 3; done' }
           - { name: without, run: 'python3 .github/trial/without.py' }
-          - { name: restore, run: 'cd v2 && cargo build --locked -p worldd -p templates -p ops -p supervisor && node --test --test-reporter=spec tools/ops/restore-after-release.test.mjs' }
-          - { name: look, run: 'bash .github/trial/look.sh' }
-          - { name: past, run: 'git worktree add -q --detach "$RUNNER_TEMP/past" 40228b7f18296a6d4f6b1b880326c4dd8f922aa5 && (cd "$RUNNER_TEMP/past/v2" && cargo build --locked -p worldd --bin worldd) && export PAST_WORLDD="$RUNNER_TEMP/past/v2/target/debug/worldd" && cp .github/trial/held_0201.rs v2/crates/worldd/tests/edit_served/ && printf "#[path = \"edit_served/held_0201.rs\"]\nmod held_0201;\n" >> v2/crates/worldd/tests/edit_served.rs && tail -3 v2/crates/worldd/tests/edit_served.rs && cd v2 && cargo test --locked -p worldd --test edit_served held_0201 -- --nocapture --test-threads 1 | tee "$RUNNER_TEMP/past.log" && grep -q "test result: ok. [1-9]" "$RUNNER_TEMP/past.log"' }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

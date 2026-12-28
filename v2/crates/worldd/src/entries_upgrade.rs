@@ -2617,8 +2617,9 @@ mod tests {
 
     /// #10234: an entry that would give its kind another hash is kept by name, and a release's other changes go. #11664:
     /// but for places added at the end of its list, for things and for Souls: those go. One put before
-    /// another, and one that admits something else by then, are held as before; and so is every one in a world that keeps
-    /// no kinds text to take its own pin from, while the release's other changes go.
+    /// another, and one that admits something else by then, are held as before; and so is one
+    /// that changes the hash in a world that keeps no kinds text to take its own pin from, while the release's other
+    /// changes go.
     #[test]
     fn a_fork_keeps_an_entry_whose_kind_would_get_another_hash() {
         let d = scratch("pins");
@@ -2652,13 +2653,14 @@ mod tests {
         );
         let body =
             r#""beside": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [200, 300, 0]}"#;
-        for added in [
-            format!("{one}, {two}"),
-            format!("{one}, {body}"),
-            format!("{one}, {two}, {body}"),
+        // A place for a Soul alone is in no hash of a kind that joins nothing: it needs no text.
+        for (added, hashed) in [
+            (format!("{one}, {two}"), true),
+            (format!("{one}, {body}"), false),
+            (format!("{one}, {two}, {body}"), true),
         ] {
-            let both = vec!["test:rack".into(), "test:stool".into()];
-            assert_eq!(asked(&added), (both, vec![]), "{added}");
+            let both = vec!["test:rack".to_owned(), "test:stool".to_owned()];
+            assert_eq!(asked(&added), (both.clone(), vec![]), "{added}");
             // Without the text, and with one that lacks the rack.
             let others = text.lines().filter(|l| !l.contains("\"test:rack\""));
             let others: String = others.map(|l| format!("{l}\n")).collect();
@@ -2669,6 +2671,10 @@ mod tests {
                     Some(text) => std::fs::write(&kept, text).unwrap(),
                 }
                 let (changes, held) = asked(&added);
+                if !hashed {
+                    assert_eq!((changes, held), (both.clone(), vec![]), "{added}: {text:?}");
+                    continue;
+                }
                 assert_eq!(changes, ["test:stool"], "{added}: {text:?}");
                 assert_eq!(held.len(), 1, "{added}: {held:?}");
                 let why = "entries.pin-changed: test:rack: ";
