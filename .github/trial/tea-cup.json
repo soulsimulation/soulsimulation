@@ -1,0 +1,136 @@
+{
+ "format": "souls-entry/1",
+ "kind": "test:tea_cup",
+ "owner": "thing",
+ "points": {
+  "grip": {
+   "role": "grip",
+   "at_mm": [
+    62,
+    48,
+    0
+   ]
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   136,
+   92,
+   86
+  ]
+ },
+ "forms": {},
+ "motion": {
+  "how": "one_hand"
+ },
+ "loose": {
+  "ever": true
+ },
+ "looks": {
+  "model": "look:tea_cup",
+  "shape": {
+   "round": 0,
+   "shapes": [
+    {
+     "kind": "lathe",
+     "at": [
+      0,
+      0,
+      0
+     ],
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       30,
+       0
+      ],
+      [
+       34,
+       6
+      ],
+      [
+       42,
+       90
+      ],
+      [
+       38,
+       90
+      ],
+      [
+       31,
+       10
+      ],
+      [
+       0,
+       10
+      ]
+     ],
+     "segments": 20,
+     "color": "#2f6f9f"
+    },
+    {
+     "kind": "sweep",
+     "at": [
+      0,
+      0,
+      0
+     ],
+     "path": [
+      [
+       40,
+       72,
+       0
+      ],
+      [
+       60,
+       70,
+       0
+      ],
+      [
+       66,
+       50,
+       0
+      ],
+      [
+       58,
+       30,
+       0
+      ],
+      [
+       38,
+       26,
+       0
+      ]
+     ],
+     "r": 6,
+     "segments": 6,
+     "color": "#2f6f9f"
+    },
+    {
+     "kind": "cyl",
+     "at": [
+      0,
+      45,
+      0
+     ],
+     "r": 32,
+     "h": 70,
+     "segments": 20,
+     "color": "#8a5a2b"
+    }
+   ],
+   "tags": [
+    "ceremony"
+   ]
+  }
+ },
+ "text": {
+  "card": "A cup of tea, carried in one hand."
+ },
+ "card": {
+  "text": "card"
+ }
+}

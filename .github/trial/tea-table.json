@@ -1,0 +1,496 @@
+{
+ "format": "souls-entry/1",
+ "kind": "test:tea_table",
+ "owner": "thing",
+ "links": {
+  "host": {
+   "n": 1,
+   "from": "body",
+   "most": 1,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "guest": {
+   "n": 2,
+   "from": "body",
+   "most": 1,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "points": {
+  "by_host": {
+   "role": "stand",
+   "at_mm": [
+    0,
+    0,
+    550
+   ],
+   "yaw_mdeg": 180000
+  },
+  "by_guest": {
+   "role": "stand",
+   "at_mm": [
+    0,
+    0,
+    -550
+   ],
+   "yaw_mdeg": 0
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   900,
+   1000,
+   1300
+  ],
+  "solids_mm": [
+   [
+    0,
+    0,
+    380,
+    190,
+    0,
+    0,
+    700
+   ]
+  ]
+ },
+ "moves": {
+  "pour_tea": {
+   "claims": [
+    "manipulator"
+   ],
+   "blocks": [
+    "manipulator"
+   ],
+   "cancels_on": [
+    "claim_taken"
+   ],
+   "effector": "hand",
+   "reach_mm": 700,
+   "phases": {
+    "start_up_us": 500000,
+    "slide_us": 700000,
+    "recovery_us": 500000
+   },
+   "draw": {
+    "keys": [
+     {
+      "at_permille": 0,
+      "hands": [
+       null,
+       [
+        60,
+        20,
+        -600
+       ]
+      ]
+     },
+     {
+      "at_permille": 400,
+      "hands": [
+       null,
+       [
+        430,
+        40,
+        -300
+       ]
+      ]
+     },
+     {
+      "at_permille": 700,
+      "hands": [
+       null,
+       [
+        430,
+        40,
+        -250
+       ]
+      ]
+     },
+     {
+      "at_permille": 1000,
+      "hands": [
+       null,
+       [
+        260,
+        40,
+        -260
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  "hold_out": {
+   "claims": [
+    "manipulator"
+   ],
+   "blocks": [
+    "manipulator"
+   ],
+   "cancels_on": [
+    "claim_taken"
+   ],
+   "effector": "hand",
+   "reach_mm": 700,
+   "phases": {
+    "start_up_us": 500000,
+    "slide_us": 500000,
+    "recovery_us": 300000
+   },
+   "draw": {
+    "keys": [
+     {
+      "at_permille": 0,
+      "hands": [
+       null,
+       [
+        260,
+        40,
+        -260
+       ]
+      ]
+     },
+     {
+      "at_permille": 450,
+      "hands": [
+       null,
+       [
+        540,
+        -40,
+        -170
+       ]
+      ]
+     },
+     {
+      "at_permille": 1000,
+      "hands": [
+       null,
+       [
+        540,
+        -40,
+        -170
+       ]
+      ]
+     }
+    ]
+   },
+   "uses_held": true
+  }
+ },
+ "roles": {
+  "host": {
+   "need": "optional",
+   "places": {
+    "in": "here",
+    "within_mm": 3000
+   }
+  },
+  "guest": {
+   "need": "optional",
+   "places": {
+    "in": "here",
+    "within_mm": 3000
+   },
+   "handed": {
+    "kinds": [
+     "test:tea_cup"
+    ],
+    "by": "host"
+   }
+  }
+ },
+ "forms": {
+  "be_the_host": {
+   "who": "anyone",
+   "starts": "act",
+   "needs": [
+    {
+     "need": "unlinked",
+     "link": "host",
+     "end": "actor"
+    }
+   ],
+   "steps": [
+    {
+     "step": "walk_to",
+     "point": "by_host"
+    }
+   ],
+   "effects": [
+    {
+     "change": "link",
+     "link": "host",
+     "from": "actor",
+     "event": "host_came"
+    }
+   ]
+  },
+  "come_for_tea": {
+   "who": "anyone",
+   "starts": "act",
+   "needs": [
+    {
+     "need": "unlinked",
+     "link": "guest",
+     "end": "actor"
+    }
+   ],
+   "steps": [
+    {
+     "step": "walk_to",
+     "point": "by_guest"
+    }
+   ],
+   "effects": [
+    {
+     "change": "link",
+     "link": "guest",
+     "from": "actor",
+     "event": "guest_came"
+    }
+   ]
+  },
+  "leave_the_table": {
+   "who": {
+    "link": "guest"
+   },
+   "starts": "act",
+   "needs": [],
+   "steps": [],
+   "effects": [
+    {
+     "change": "unlink",
+     "link": "guest",
+     "from": "actor",
+     "event": "guest_left"
+    }
+   ]
+  },
+  "pour_a_cup": {
+   "who": {
+    "link": "host"
+   },
+   "starts": "act",
+   "needs": [
+    {
+     "need": "hand",
+     "empty": true
+    }
+   ],
+   "steps": [
+    {
+     "step": "move",
+     "move": "pour_tea"
+    }
+   ],
+   "effects": [
+    {
+     "change": "create",
+     "kind": "test:tea_cup",
+     "into": "actor_hand",
+     "event": "cup_poured"
+    }
+   ]
+  },
+  "hold_out_a_cup": {
+   "who": {
+    "link": "host"
+   },
+   "starts": "act",
+   "needs": [
+    {
+     "need": "hand",
+     "holds": "test:tea_cup"
+    }
+   ],
+   "steps": [
+    {
+     "step": "walk_to",
+     "point": "by_host"
+    },
+    {
+     "step": "move",
+     "move": "hold_out"
+    }
+   ],
+   "effects": [
+    {
+     "change": "offer",
+     "what": {
+      "held": "test:tea_cup"
+     },
+     "to": {
+      "link": "guest"
+     },
+     "event": "cup_held_out"
+    }
+   ]
+  }
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "loose": {
+  "ever": true
+ },
+ "looks": {
+  "model": "look:tea_table",
+  "shape": {
+   "round": 0,
+   "shapes": [
+    {
+     "kind": "box",
+     "at": [
+      0,
+      680,
+      0
+     ],
+     "size": [
+      760,
+      40,
+      380
+     ],
+     "color": "#a9794b"
+    },
+    {
+     "kind": "box",
+     "at": [
+      -340,
+      330,
+      -150
+     ],
+     "size": [
+      50,
+      660,
+      50
+     ],
+     "color": "#6d4a2c"
+    },
+    {
+     "kind": "box",
+     "at": [
+      340,
+      330,
+      -150
+     ],
+     "size": [
+      50,
+      660,
+      50
+     ],
+     "color": "#6d4a2c"
+    },
+    {
+     "kind": "box",
+     "at": [
+      -340,
+      330,
+      150
+     ],
+     "size": [
+      50,
+      660,
+      50
+     ],
+     "color": "#6d4a2c"
+    },
+    {
+     "kind": "box",
+     "at": [
+      340,
+      330,
+      150
+     ],
+     "size": [
+      50,
+      660,
+      50
+     ],
+     "color": "#6d4a2c"
+    },
+    {
+     "kind": "lathe",
+     "at": [
+      -230,
+      700,
+      0
+     ],
+     "profile": [
+      [
+       0,
+       0
+      ],
+      [
+       60,
+       0
+      ],
+      [
+       95,
+       50
+      ],
+      [
+       95,
+       95
+      ],
+      [
+       55,
+       140
+      ],
+      [
+       35,
+       150
+      ],
+      [
+       0,
+       165
+      ]
+     ],
+     "segments": 20,
+     "color": "#b5452f"
+    },
+    {
+     "kind": "sweep",
+     "at": [
+      -230,
+      700,
+      0
+     ],
+     "path": [
+      [
+       80,
+       50,
+       0
+      ],
+      [
+       125,
+       85,
+       0
+      ],
+      [
+       150,
+       130,
+       0
+      ]
+     ],
+     "r": 13,
+     "segments": 8,
+     "color": "#b5452f"
+    }
+   ],
+   "tags": [
+    "ceremony"
+   ]
+  }
+ },
+ "text": {
+  "card": "A tea table for two: the host pours a cup and holds it out to the guest."
+ },
+ "card": {
+  "text": "card"
+ }
+}
