@@ -86,3 +86,13 @@ test('the commons walk goes around the tea house posts and the parasol table', (
     }
   }
 });
+
+test('the pond opens at its jetty and at the landing of its punt, and nowhere else', () => {
+  const kerb = named.get('park-pond-stone-kerb'), jetty = named.get('land-park-pond-jetty').shape.path;
+  // where the engine moors the pond's punt (v2/crates/sim/src/courses/punts.rs): the dry end of its plank
+  const landing = [-6500, 103900];
+  assert.deepEqual(kerb.openings.map(o => o.state), ['open', 'open']);
+  const [bank, deck] = kerb.openings.map(o => o.at);
+  assert.ok(Math.hypot(bank[0] - landing[0], bank[1] - landing[1]) < 1800, 'the way to the landing');
+  assert.ok(deck[1] === jetty[0][1] && deck[0] < jetty[0][0] && deck[0] > jetty[1][0], 'the way to the jetty');
+});
