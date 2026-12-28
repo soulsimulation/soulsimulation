@@ -41,6 +41,6 @@ await exact('a hill whose edge reaches it', words.small); await exact('a hill wh
 await goes('a hill whose edge reaches it', words.small, /not 32: /); say('undone', god('undo').ok); await sleep(1500);
 await goes('a hill whose middle is beside it', words.near, /m further on/); say('undone', god('undo').ok); await sleep(1500);
 await goes('a lake', words.lake, /m further on|not 14: /);
-await goes('a hill far from it', ['land', 'hill', '--at', '-40,-60', '--height', '4', '--radius', '12'], /a hill 4 m high/);
+await goes('a hill far from it', ['land', 'hill', '--at', '-40,-60', '--height', '4', '--radius', '12'], /^a hill, by its size a knoll, 4 m high/);
 must('the cottage stands where it stood', JSON.stringify(nodes().find((n) => n.id === house)?.at) === JSON.stringify(at), nodes().find((n) => n.id === house)?.at);
 p.kill('SIGTERM'); await new Promise((ok) => p.on('close', ok)); console.log(`WAITS ${red.length ? `RED: ${red.join('; ')}` : 'all rows as they should be'}`); process.exit(red.length ? 1 : 0);
