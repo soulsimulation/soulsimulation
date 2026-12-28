@@ -61,7 +61,7 @@ const BANK_EDGE = 4;
 const thick = { cluster: 0.6, veins: 0.1, minHeight: 0.8, maxHeight: 2.6, grass: 4 };
 /** The open ground is the page's `clay`, the camp's with it, so no edge shows between them. Pale land lies only below the old shore:
  *  grey flats, whiter toward the water, dried salt in broken streaks along it. */
-const TONE = { dark: '#6f6a58', flat: '#9d9b96', beach: '#afb4b8', salt: '#c8ccce', wet: '#7d776b', mud: '#7e766b', weed: '#6d6b5b', worn: '#b4b2af', shell: '#d1d7de', yard: '#9e9b98', stone: '#b9bbbd', open: '#a09f9d', bed: '#aeaaa2', damp: '#867e72', burnt: '#554c43', ash: '#b4aea4' };
+const TONE = { dark: '#6f6a58', flat: '#9d9b96', beach: '#afb4b8', salt: '#c8ccce', wet: '#959389', mud: '#7e766b', weed: '#6d6b5b', rim: '#a19d92', worn: '#b4b2af', shell: '#d1d7de', yard: '#9e9b98', stone: '#b9bbbd', open: '#a09f9d', bed: '#aeaaa2', damp: '#867e72', burnt: '#554c43', ash: '#b4aea4' };
 /** The sea: a muted blue, dark from above; nothing of its bed shows. Far out it is as pale as the haze over it. */
 const SEA = '#17527a', SEA_FAR = '#5b7a8c', SEA_SHALLOW = '#6f7f6c';
 /** The library's painted ground without an outline to be seen: it begins over `fade` metres, with streaks along its edge. */
@@ -108,7 +108,7 @@ const land = [
   ...paint('salt-flats', L.FLATS, 'flat', 60, 0.35, { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }, 's', undefined, { mosaic: 0.9, close: 0.8, tracks: 0.6 }),
   ...paint('salt-crust', L.BEACH_GROUND, 'beach', 50, 0.9, { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 }, 's', undefined, { lines: 0.75, every: 17, mosaic: 0.7, close: 1, tracks: 0.8, streak: TONE.shell }),
   // wet mud, then a film of water: the land goes on under the sea
-  ...paint('wrack', L.WRACK, 'beach', 4, 0, undefined, '', undefined, { fine: true, lines: 1, every: 3, mosaic: 0.5, close: 1, mud: TONE.weed, streak: TONE.shell }),
+  ...paint('wrack', L.WRACK, 'beach', 4, 0, undefined, '', undefined, { fine: true, lines: 1, every: 3, mosaic: 0.3, close: 1, mud: TONE.rim, streak: TONE.shell }),
   ...paint('wet-rim', L.WET_RIM, 'wet', 3, 0, undefined, '', undefined, { close: 0.7, wet: 1 }),
   ...L.BANK.lines.flatMap((line, i) => area('core/plateau@1', i ? `bank-${i + 1}` : 'the-bank', band(line, L.BANK.width - 2 * BANK_EDGE), { height: L.BANK.height, edge: BANK_EDGE },
     i ? undefined : { title: 'The Bank', what: 'A long low bank of earth between Bombay Beach and its shore. From its top the whole Salton Sea lies open.', aliases: ['bank', 'dike', 'levee'], kind: 'bank', role: 'landmark', salience: 2 })),
@@ -166,7 +166,7 @@ far.params = {
   // its radius a bed bends away; the thread ends before that
   strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'mud', bed: true, c: TONE.bed })), { pts: rel(L.DAMP[0].filter(([x, z]) => Math.hypot(x - (BOX[0] + BOX[2]) / 2, z - (BOX[1] + BOX[3]) / 2) < far.params.radius - 150)), w: 9, edge: 4, m: 'mud', c: TONE.damp }],
   roads: [{ pts: rel(L.HIGHWAY), w: 12, lines: 'dashed', c: HIGHWAY.color, middle: HIGHWAY.middle }],
-  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: 4.3, under: 8 }, beach: L.CRUST, pts: rel([...L.WATERLINE, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
+  sea: { ...far.params.sea, level: L.SEA_LEVEL, c: SEA, murk: 0.98, calm: 1, shallow: SEA_SHALLOW, wet: { c: TONE.wet, up: 2.5, under: 8 }, beach: L.CRUST, pts: rel([...L.WATERLINE, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
 };
 
 const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.params.water, c: SEA, far: SEA_FAR };

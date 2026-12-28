@@ -244,7 +244,7 @@ export const WATERLINE = (() => {
   const line = [...COAST.filter(([x]) => !seam.some(([a, b]) => x > a - 6 && x < b + 6)), ...seam.flat().map(at)].sort((a, b) => a[0] - b[0]), out = right(line, 1);
   return line.map(([x, z], i) => { const o = x < west || x > east ? WATER_FROM : 0; return [r1(x + (out[i][0] - x) * o), r1(z + (out[i][1] - z) * o)]; });
 })();
-export const BEACH_GROUND = [...COAST.map(([x, z]) => [x, r1(z + UNDER)]), ...upBeach(170).reverse()], WET_RIM = [...COAST.map(([x, z]) => [x, r1(z + UNDER + 8)]), ...COAST.map(([x, z]) => [x, r1(z - 5.2 - 1.3 * Math.sin(x / 31) - 0.8 * Math.sin(x / 12 + 1))]).reverse()];
+export const BEACH_GROUND = [...COAST.map(([x, z]) => [x, r1(z + UNDER)]), ...upBeach(170).reverse()], WET_RIM = [...COAST.map(([x, z]) => [x, r1(z + UNDER + 8)]), ...COAST.map(([x, z]) => [x, r1(z - 2.2 - 1.3 * Math.sin(x / 31) - 0.8 * Math.sin(x / 12 + 1))]).reverse()];
 /** What the last high waters left behind the wet strip: broken lines of shell, foam and weed. */
 export const WRACK = [...COAST.map(([x, z]) => [x, r1(z - 2.5)]), ...COAST.map(([x, z]) => [x, r1(z - 19 - 4 * Math.sin(x / 41))]).reverse()];
 /** The flats: all the open ground between the town, the old shore and the water, in one outline. */
