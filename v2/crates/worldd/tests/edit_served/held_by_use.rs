@@ -1,12 +1,15 @@
 //! #11664: a release's entry that takes a place away waits only while somebody uses that place, and comes with the next
 //! release once nobody does. Who uses it is asked by the stage and once more at the first start on the staged entries: a
 //! Soul may sit down in between. Here: a bench that loses its right seat, and a chest that loses a state field nothing
-//! carries.
+//! carries. And a world made from a template gets a release's places added at the end of a kind's list, for a Soul and for
+//! a thing.
 
 use super::*;
 
 /// The seat that goes: `right`, the bench's second.
 const RIGHT: u64 = 2;
+/// The one a release adds after it.
+const MIDDLE: u64 = 3;
 
 struct Yard {
     d: PathBuf,
@@ -29,6 +32,23 @@ fn files(at: &Path) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
+/// The entry in `file` with its `section` changed `by`.
+fn change(file: PathBuf, section: &str, by: &dyn Fn(&mut Vec<(String, json::Value)>)) {
+    let mut e = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let json::Value::Obj(o) = &mut e else {
+        panic!("an entry")
+    };
+    if !o.iter().any(|(k, _)| k == section) {
+        o.push((section.into(), json::Value::Obj(Vec::new())));
+    }
+    let of = o.iter_mut().find(|(k, _)| k == section).unwrap();
+    let json::Value::Obj(of) = &mut of.1 else {
+        panic!("a section")
+    };
+    by(of);
+    std::fs::write(&file, e.to_json()).unwrap();
+}
+
 impl Yard {
     /// A served world with two benches and a chest, stopped again, its Soul born beside the first bench.
     fn new(tag: &str) -> Yard {
@@ -43,22 +63,6 @@ impl Yard {
                 std::fs::copy(content.join(from), f.join(to)).unwrap();
             }
         }
-        let change =
-            |file: PathBuf, section: &str, by: &dyn Fn(&mut Vec<(String, json::Value)>)| {
-                let mut e = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
-                let json::Value::Obj(o) = &mut e else {
-                    panic!("an entry")
-                };
-                if !o.iter().any(|(k, _)| k == section) {
-                    o.push((section.into(), json::Value::Obj(Vec::new())));
-                }
-                let of = o.iter_mut().find(|(k, _)| k == section).unwrap();
-                let json::Value::Obj(of) = &mut of.1 else {
-                    panic!("a section")
-                };
-                by(of);
-                std::fs::write(&file, e.to_json()).unwrap();
-            };
         change(release.join("bench.json"), "slots", &|s| {
             s.retain(|(k, _)| k != "right");
         });
@@ -136,13 +140,17 @@ impl Yard {
     }
 
     fn sits(&mut self, socket: &Path) {
+        self.sits_in(socket, RIGHT);
+    }
+
+    fn sits_in(&mut self, socket: &Path, number: u64) {
         self.asks(socket, |hand, _, bench| {
-            let seat = Value::Array(vec![bench.to_value(), Value::Uint(RIGHT)]);
+            let seat = Value::Array(vec![bench.to_value(), Value::Uint(number)]);
             let seat = Value::Array(vec![Value::Bytes(b"seat".to_vec()), seat]);
             let with = BTreeMap::from([(1, Value::Array(vec![seat]))]);
             hand.send("eden:sit", bench, with);
         });
-        assert_eq!(self.seat(), Some((self.bench, RIGHT)), "it sits there");
+        assert_eq!(self.seat(), Some((self.bench, number)), "it sits there");
     }
 
     fn rises(&mut self, socket: &Path) {
@@ -284,6 +292,48 @@ fn a_release_after_one_the_world_never_started_on_asks_first() {
     assert_eq!(yard.old_ones("entries"), [true, false]);
     assert!(yard.held().contains(&yard.why()[12..]), "{}", yard.held());
     assert_eq!(yard.seat(), Some((yard.bench, RIGHT)), "it sits on");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&yard.d);
+}
+
+/// A world made from a template keeps a kind whose hash would change, but not for places added at the end of its list: the
+/// bench that stood there has the new seat, a Soul sits in it, and sits there after another start too.
+#[test]
+fn a_world_made_from_a_template_gets_places_added_at_the_end() {
+    let mut yard = Yard::new("held-added");
+    super::mended_fork::as_made_from_a_template(&yard.w.dir);
+    let place = |text: &str| json::parse(text).unwrap();
+    for (name, slot, what) in [
+        (
+            "bench",
+            "middle",
+            r#"{"admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 465, 20], "stand": "front_left"}"#,
+        ),
+        (
+            "chest",
+            "corner",
+            r#"{"admits": "thing", "most": 1, "at_mm": [0, 0, 0]}"#,
+        ),
+    ] {
+        let file = yard.release.join(format!("{name}.json"));
+        std::fs::write(&file, &yard.old[&format!("eden.{name}.json")]).unwrap();
+        change(file, "slots", &|s| s.push((slot.into(), place(what))));
+    }
+    let said = yard.entries("plan");
+    assert!(!said.contains("kept: "), "{said}");
+    assert!(said.contains("2 would change"), "{said}");
+    yard.entries("stage");
+    yard.swap();
+
+    let (served, socket) = yard.serve();
+    served.line("listening ", 120);
+    assert_eq!(yard.old_ones("entries"), [false, false]);
+    yard.sits_in(&socket, MIDDLE);
+    drop(served);
+    let (served, socket) = yard.serve();
+    served.line("listening ", 120);
+    assert_eq!(yard.seat(), Some((yard.bench, MIDDLE)), "it sits on");
+    yard.rises(&socket);
     drop(served);
     let _ = std::fs::remove_dir_all(&yard.d);
 }

@@ -23,7 +23,9 @@
 //!   things, each held by name:
 //!   - **The kind keeps its hash.** One whose hash the release's entry would change (its slots' numbers and what they
 //!     admit, what it may hold, its roles) is `entries.pin-changed`: the header, and every record of the log, names the
-//!     old one for good, and the log replays the same because no kind it names changes.
+//!     old one for good, and the log replays the same because no kind it names changes. One hash may change: that of a
+//!     kind that only gets more places at the end of its list ([`grown`]). Every place the log names keeps its number,
+//!     and a start reads the pin by the entry of that name (`serve::kept_revisions`, #9078).
 //!   - **Nobody but a release wrote the entry.** Its bytes are the ones `boot` names or ones a release put there
 //!     ([`Changes`]); any other text is the creator's, `entries.changed-here`, and so is one the world's operator took
 //!     (`take`), for every release. A file `boot` does not name (a kind added since) counts as the release's from the
@@ -705,8 +707,31 @@ fn slot_narrowed(was: &Json, now: &Json) -> Vec<(String, Unfit)> {
     out
 }
 
+/// The entry `old` with the places `new` has after all of `old`'s, or none where it has no such place, or one of `old`'s
+/// is gone, moved in the list or another. Where they are and what they stand by comes with them: no hash reads that.
+fn grown(old: &Json, new: &Json) -> Option<Json> {
+    let (had, has) = (obj(old, "slots"), obj(new, "slots"));
+    let same = had.iter().zip(has).all(|((a, _), (b, _))| a == b);
+    if !same || has.len() <= had.len() {
+        return None;
+    }
+    let slots = had.iter().chain(&has[had.len()..]).cloned().collect();
+    let mut fields = old.obj()?.to_vec();
+    let mut put = |key: &str, value: Json| match fields.iter_mut().find(|(k, _)| k == key) {
+        Some((_, v)) => *v = value,
+        None => fields.push((key.to_owned(), value)),
+    };
+    put("slots", Json::Obj(slots));
+    for key in ["points", "geometry"] {
+        if let Some(v) = new.get(key) {
+            put(key, v.clone());
+        }
+    }
+    Some(Json::Obj(fields))
+}
+
 /// Of the entries `goes` of a fork, each with the release's, those the fork must keep because a kind would get another
-/// hash (#10234), each with why. The world is built from its facts with its own entries (`was`, built once) and with the
+/// hash (#10234) by more than places added at the end of its list ([`grown`], #11664), each with why. The world is built from its facts with its own entries (`was`, built once) and with the
 /// release's; one that does not build, or that moves another kind's hash than its own, is no matter here: the plan's
 /// last build says so and refuses it.
 fn repinned(
@@ -721,12 +746,15 @@ fn repinned(
     let own = || world.iter().map(|(k, (_, e))| (k.clone(), e.clone()));
     let was = was.get_or_init(|| serve::pins(facts, &own().collect::<Vec<_>>()));
     let was = was.as_ref().map_err(Clone::clone)?;
-    let next: Vec<_> = own()
-        .map(|(k, e)| match goes.get(k.as_str()) {
-            Some(new) => (k, (*new).clone()),
-            None => (k, e),
-        })
-        .collect();
+    let with = |entry: &dyn Fn(&str, &Json) -> Option<Json>| -> Vec<_> {
+        own()
+            .map(|(k, e)| {
+                let e = entry(&k, &e).unwrap_or(e);
+                (k, e)
+            })
+            .collect()
+    };
+    let next = with(&|k, _| goes.get(k).map(|new| (*new).clone()));
     let Ok(now) = serve::pins(facts, &next) else {
         return Ok(Vec::new());
     };
@@ -741,8 +769,23 @@ fn repinned(
             .any(|p| *p == kind || p.strip_suffix("_activity") == Some(kind))
     };
     let why = "its kind would get another hash, and the world's history names the one it has";
-    let kinds = goes.keys().copied().filter(|k| of(k));
+    let kinds: Vec<&str> = goes.keys().copied().filter(|k| of(k)).collect();
+    // The hashes the world's own entries give with nothing but the release's added places.
+    let more = |k: &str, e: &Json| kinds.contains(&k).then(|| grown(e, goes[k])).flatten();
+    let only_more = match kinds.iter().any(|k| more(k, &world[*k].1).is_some()) {
+        true => serve::pins(facts, &with(&more)).unwrap_or_default(),
+        false => Vec::new(),
+    };
+    let hashes = |pins: &[Name], kind: &str| -> BTreeSet<String> {
+        let of = |p: &str| p == kind || p.strip_suffix("_activity") == Some(kind);
+        let named = pins.iter().filter(|p| of(plain(p.as_str())));
+        named.map(|p| p.as_str().to_owned()).collect()
+    };
     Ok(kinds
+        .into_iter()
+        .filter(|k| {
+            more(k, &world[*k].1).is_none() || hashes(&only_more, k) != hashes(&now, k)
+        })
         .map(|k| {
             (
                 k.to_owned(),
@@ -2553,8 +2596,9 @@ mod tests {
         }
     }
 
-    /// #10234: an entry that would give its kind another hash is kept by name (here a place more, and another role), and
-    /// a release's other changes go.
+    /// #10234: an entry that would give its kind another hash is kept by name, and a release's other changes go. #11664:
+    /// but for places added at the end of its list, for things and for Souls: those go. One put before
+    /// another, and one that admits something else by then, are held as before.
     #[test]
     fn a_fork_keeps_an_entry_whose_kind_would_get_another_hash() {
         let d = scratch("pins");
@@ -2582,13 +2626,28 @@ mod tests {
             asked(&wider),
             (vec!["test:rack".into(), "test:stool".into()], vec![])
         );
-        let (changes, held) = asked(&format!("{one}, {two}"));
-        assert_eq!(changes, ["test:stool"]);
-        assert_eq!(held.len(), 1, "{held:?}");
-        assert!(
-            held[0].starts_with("entries.pin-changed: test:rack: "),
-            "{held:?}"
-        );
+        let body =
+            r#""beside": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [200, 300, 0]}"#;
+        for added in [
+            format!("{one}, {two}"),
+            format!("{one}, {body}"),
+            format!("{one}, {two}, {body}"),
+        ] {
+            let both = vec!["test:rack".into(), "test:stool".into()];
+            assert_eq!(asked(&added), (both, vec![]), "{added}");
+        }
+        let for_souls = body.replace("beside", "low");
+        for other in [
+            format!("{two}, {one}"),
+            for_souls.clone(),
+            format!("{for_souls}, {two}"),
+        ] {
+            let (changes, held) = asked(&other);
+            assert_eq!(changes, ["test:stool"], "{other}");
+            assert_eq!(held.len(), 1, "{other}: {held:?}");
+            let why = "entries.pin-changed: test:rack: ";
+            assert!(held[0].starts_with(why), "{other}: {held:?}");
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 
