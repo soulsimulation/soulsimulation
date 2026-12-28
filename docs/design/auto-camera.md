@@ -38,7 +38,8 @@ nothing goes back. Its seed is the time the page loads (a take may give one), so
 | A move round a group, where it has room | `broadcast-tracking.ts`, asked by the first beat (`SEQUENCES.round`) |
 | The views: named places, an aerial over each cluster of Souls, the world itself | `camera/broadcast-views.ts`, settlements in `camera/places.ts` |
 | The moves over a view | `WorldTour.ts`, `broadcast-horizon.ts` |
-| The ride shot | `WorldBroadcast.ts` (`riderPose`, `RIDER_DISTANCE` 14 m) |
+| The ride shot: of a balloon and what is as big | `WorldBroadcast.ts` (`riderPose`, `RIDER_DISTANCE` 14 m) |
+| The ride shot of a smaller thing (a bicycle, a boat): nearer by its drawn size, tried on the way ahead | `camera/ride-near.ts` (`NEAR`) |
 
 ## Whom the director chooses
 
