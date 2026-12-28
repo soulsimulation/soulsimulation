@@ -284,7 +284,7 @@ fn still(tree: &Tree, thing: Id) -> Option<replica::tree::NodeRef<'_>> {
 }
 
 /// What a body needs to come and go at both ends of the ways that `shuts` names, boxes on the open ground of `before`, the
-/// world with them open: each as wide as the way, a body's width beyond its end, and for a doorway up to its middle.
+/// world with them open: each as wide as the way, a body's width beyond its end and up to its middle.
 pub fn ways(shuts: &Shuts, before: &Town) -> Vec<Solid> {
     /// How far beyond its end a body stands clear of what is there, µm.
     const BEYOND: i64 = 2 * HUMAN_RADIUS * 1_000 + 100_000;
@@ -309,11 +309,8 @@ pub fn ways(shuts: &Shuts, before: &Town) -> Vec<Solid> {
                     to.z + (d[1] * by + d[0] * side) / long,
                 ]
             };
-            let back = match l.kind {
-                Kind::Doorway => -long / 2,
-                _ => 0,
-            };
-            let half = l.width / 2;
+            // To its middle: the two ends' boxes are the whole way, a flight of stairs too.
+            let (back, half) = (-long / 2, l.width / 2);
             out.push(Solid {
                 ring: [
                     at(back, -half),

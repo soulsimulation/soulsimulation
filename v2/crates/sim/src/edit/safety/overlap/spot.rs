@@ -246,6 +246,10 @@ pub fn spot_near(tree: &Tree, ground: Id, id: Id, search: Search<'_>) -> Option<
             tops.flat_map(|(s, y)| clear_of.iter().map(move |w| crosses(w, &s, y).is_some()));
         own.any(|on| on) || tops.any(|on| on)
     };
+    // One that is in no way already is not what shuts it.
+    if !clear_of.is_empty() && !on_a_way(0, 0) {
+        return None;
+    }
     let lift = |dx: i64, dz: i64| {
         if !near(dx, dz) {
             return Ok(None);

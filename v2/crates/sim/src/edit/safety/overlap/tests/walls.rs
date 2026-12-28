@@ -40,7 +40,7 @@ impl House {
     }
 
     /// A thing of `solids` in `parent`, as op `n` places it.
-    fn thing(&self, n: u64, parent: &str, at: [i64; 3], solids: &[&[i64]]) -> Op {
+    pub(super) fn thing(&self, n: u64, parent: &str, at: [i64; 3], solids: &[&[i64]]) -> Op {
         let parent = Ref::Node(self.id(parent));
         place(n, &self.kind, parent, None, at, fields(solids, &[]))
     }

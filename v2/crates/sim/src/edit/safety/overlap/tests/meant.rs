@@ -268,33 +268,171 @@ fn i11654_what_is_meant_buries_nobody_and_shuts_nobody_in() {
         .expect("elsewhere in the house");
 }
 
+/// A hull put into a room or on a floor node of the house, through its outer wall, would be air for people outside: it is
+/// refused with its place in the house itself. One that stays within the wall is that floor's.
+#[test]
+fn i11654_what_is_past_the_outer_wall_is_in_the_house_itself_and_not_in_a_room() {
+    let mut h = house();
+    let building = h.id("building");
+    let floor = Ref::Node(h.id("building/floor-0"));
+    let put = |h: &House, parent: Ref| {
+        let mut ops = h.hull_inside(MIDDLE);
+        let Op::Place { parent: at, .. } = &mut ops[0] else {
+            unreachable!("a place")
+        };
+        *at = parent;
+        ops
+    };
+    let ops = put(&h, floor);
+    let p = h.planned(ops.clone(), &[0]);
+    let Some(NextStep::Put { op, parent, at, .. }) = p.instead(&no_joints()) else {
+        panic!("its place in the house: {:?}", p.overlaps)
+    };
+    assert_eq!((op, parent), (0, Some(building)));
+    let there = (0..3).all(|k| (at[k] - MIDDLE[k] * 1000).abs() <= 10);
+    assert!(there, "{at:?}");
+    let r = h.said(ops, &[0], &[]).expect_err("on a floor of it");
+    let words = format!("next: put it in {} itself, at (8.00, ", show(building));
+    assert!(r.detail.contains(&words), "{}", r.detail);
+    assert!(
+        r.detail.len() <= replica::intents::DETAIL_MOST,
+        "{}",
+        r.detail
+    );
+
+    let post = place(
+        1,
+        &h.kind,
+        floor,
+        None,
+        [8_000, 0, -2_500],
+        fields(&[&[0, 0, 60, 60, 0, 0, 1_000]], &[]),
+    );
+    h.said(vec![post], &[0], &[])
+        .unwrap_or_else(|r| panic!("within the wall: {}", r.detail));
+
+    let before = h.walked(h.ground);
+    h.said(put(&h, Ref::Node(building)), &[0], &[])
+        .unwrap_or_else(|r| panic!("in the house: {}", r.detail));
+    assert!(h.walked(h.ground) < before, "people outside walk round it");
+}
+
+/// The mast of a ship is not put into the house without its ship.
+#[test]
+fn i11654_a_part_of_something_is_not_taken_out_of_it_without_a_word() {
+    let mut h = house();
+    let mut ops = h.hull(h.outside(1, [14_000, 0, 2_500], fields(&SIDES, &[])));
+    let mast = fields(&[&[0, 0, 600, 60, 0, 0, 2_000]], &[]);
+    ops.push(place(4, &h.kind, Ref::New(1), None, [0, 0, 0], mast));
+    let made = h
+        .said(ops, &[], &[])
+        .unwrap_or_else(|r| panic!("a ship: {}", r.detail));
+    let mut op = moved(made[&4], [-6_000, 0, 0]);
+    if let Op::Move { at, .. } = &mut op {
+        at.support = Support::None;
+    }
+    let next = h.planned(vec![op.clone()], &[0]).instead(&no_joints());
+    assert_eq!(next, None);
+    let r = h.said(vec![op], &[0], &[]).expect_err("the mast alone");
+    assert!(r.detail.contains("put the whole of it in"), "{}", r.detail);
+}
+
+/// What stands in no way is not sent elsewhere for one that something else shut.
+#[test]
+fn i11654_only_what_is_in_a_way_is_given_a_spot_clear_of_it() {
+    let mut h = house();
+    let post = fields(&[&[0, 0, 60, 60, 0, 0, 1_000]], &[]);
+    let post = h.outside(1, [12_000, 0, 2_500], post);
+    let post = h.said(vec![post], &[], &[]).expect("a post")[&1];
+    let tree = h.copy.tree();
+    let its = tree.handle(post).zip(tree.handle(h.ground));
+    let its = its.map(|(h, ga)| boxes(tree, h, ga)).expect("its box");
+    let spot = |by: i64| {
+        let mut way = its[0].clone();
+        for p in &mut way.ring {
+            p[0] += by;
+        }
+        let search = Search {
+            within: SPOT_REACH,
+            by: &BTreeSet::new(),
+            tests: &Cell::new(SEARCH_TESTS),
+            clear_of: &[way],
+        };
+        spot_near(tree, h.ground, post, search)
+    };
+    assert!(spot(0).is_some(), "it stands in that way");
+    assert_eq!(spot(3_000_000), None, "that way is 3 m off");
+}
+
+impl House {
+    /// A platform as op `n` and `n + 1`, `first` its place: a board across its middle, and a floor `high` mm over its foot.
+    fn platform(&self, first: Op, n: u64, high: i64) -> Vec<Op> {
+        let floor = |k: &&Name| plain(k.as_str()) == FLOOR;
+        let floor = self.copy.header().kinds.iter().find(floor);
+        let half = [[-1i64, -1], [1, -1], [1, 1], [-1, 1]].map(|p| p.map(|v| v * 1_500));
+        let ring = rows(&half.each_ref().map(|p| &p[..]));
+        let high = Value::Uint(high as u64);
+        let surface = Value::Array(vec![Value::Array(vec![high, ring])]);
+        let surface = BTreeMap::from([(F_SURFACES, surface)]);
+        let floor = place(n + 1, floor.unwrap(), Ref::New(n), None, [0; 3], surface);
+        vec![first, floor]
+    }
+}
+
+/// A board across the middle of a platform.
+const BOARD: [&[i64]; 1] = [&[0, 0, 60, 1_500, 0, 0, 1_000]];
+
+/// What lies on the ground as its cover, a terrace, is no building's floor: half a hull in a house may go through what
+/// stands on it.
+#[test]
+fn i11654_a_terrace_is_no_second_building() {
+    let mut h = house();
+    let first = h.outside(1, [10_500, 0, 2_500], fields(&BOARD, &[]));
+    h.said(h.platform(first, 1, 0), &[], &[])
+        .unwrap_or_else(|r| panic!("a terrace: {}", r.detail));
+    let next = h.planned(h.hull_outside(), &[0]).instead(&no_joints());
+    let building = Some(h.id("building"));
+    assert!(
+        matches!(next, Some(NextStep::Put { parent, .. }) if parent == building),
+        "{next:?}"
+    );
+    h.said(h.hull_inside(MIDDLE), &[0], &[])
+        .unwrap_or_else(|r| panic!("over the terrace: {}", r.detail));
+}
+
+/// A stage in the house is in the house: what goes through it there is put in the stage, and is in both.
+#[test]
+fn i11654_what_goes_through_a_stage_in_the_house_is_the_stages() {
+    let mut h = house();
+    let at = [5_600, 0, 2_500];
+    let first = h.thing(1, "building/floor-0", at, &BOARD);
+    let stage = h
+        .said(h.platform(first, 1, 400), &[], &[])
+        .unwrap_or_else(|r| panic!("a stage: {}", r.detail))[&1];
+    let rock = |parent: Ref, at: [i64; 3]| {
+        let rock = fields(&[&[0, 0, 400, 400, 0, 0, 1_500]], &[]);
+        vec![place(1, &h.kind, parent, None, at, rock)]
+    };
+    let (outer, inner) = (
+        rock(Ref::Node(h.id("building/floor-0")), at),
+        rock(Ref::Node(stage), [0; 3]),
+    );
+    let next = h.planned(outer, &[0]).instead(&no_joints());
+    assert!(
+        matches!(next, Some(NextStep::Put { parent, .. }) if parent == Some(stage)),
+        "{next:?}"
+    );
+    h.said(inner, &[0], &[])
+        .unwrap_or_else(|r| panic!("in the stage: {}", r.detail));
+}
+
 /// On the floors of two at once it is in neither: a hull through the house and a deck beside it.
 #[test]
 fn i11654_what_is_on_the_floors_of_two_is_refused() {
     let mut h = house();
-    let floor = |k: &&Name| plain(k.as_str()) == FLOOR;
-    let floor = h.copy.header().kinds.iter().find(floor).cloned().unwrap();
-    let ring = rows(&[
-        &[-1_500, -1_500],
-        &[1_500, -1_500],
-        &[1_500, 1_500],
-        &[-1_500, 1_500],
-    ]);
-    let surface = Value::Array(vec![Value::Array(vec![Value::Uint(0), ring])]);
-    let post = fields(&[&[0, 0, 60, 1_500, 0, 0, 1_000]], &[]);
-    let deck = vec![
-        h.outside(1, [10_500, 0, 2_500], post),
-        place(
-            2,
-            &floor,
-            Ref::New(1),
-            None,
-            [0, 0, 0],
-            BTreeMap::from([(F_SURFACES, surface)]),
-        ),
-    ];
+    let first = h.outside(1, [10_500, 0, 2_500], fields(&BOARD, &[]));
     let deck = h
-        .said(deck, &[], &[])
+        .said(h.platform(first, 1, 400), &[], &[])
         .unwrap_or_else(|r| panic!("a deck: {}", r.detail))[&1];
     let building = h.id("building");
     for ops in [h.hull_outside(), h.hull_inside(MIDDLE)] {
