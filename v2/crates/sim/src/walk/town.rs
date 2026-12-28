@@ -593,7 +593,8 @@ fn crossed_at(after: &Tree, basis: &Basis, filled: &[[i64; 4]]) -> Vec<Id> {
 /// that is carried, or in a thing that is (`crate::ground::scene::carried`): its floor is none until it is put down.
 fn is_building(tree: &Tree, thing: Id) -> bool {
     let up = |h: &replica::tree::Handle| tree.node(*h)?.parent().and_then(|p| tree.handle(p));
-    if std::iter::successors(tree.handle(thing), up).any(|h| crate::ground::scene::carried(tree, h)) {
+    if std::iter::successors(tree.handle(thing), up).any(|h| crate::ground::scene::carried(tree, h))
+    {
         return false;
     }
     let floor = |&c| {
@@ -1185,13 +1186,7 @@ impl Installing<'_> {
 
     /// The ground `fresh` built put in place: the whole swapped in, or its squares cut again replaced on the route map
     /// and the open ground's surface and each building read again replaced; `after` its basis.
-    fn put(
-        self,
-        ground: Id,
-        (fresh, after): (Fresh, Basis),
-        versions: &Versions,
-        left: &mut Left,
-    ) {
+    fn put(self, ground: Id, (fresh, after): (Fresh, Basis), versions: &Versions, left: &mut Left) {
         match fresh {
             Fresh::Whole(g) => {
                 let (map, surfaces, buildings, _, square_pieces) = *g;
@@ -2086,7 +2081,10 @@ impl Town {
         let mut touched = BTreeSet::new();
         grounds(base, &ids, &mut touched);
         let mut kids = basis.index.children(base, &ids);
-        let old = basis.behind.keys().filter_map(|n| Some((*n, basis.index.bounds(*n)?)));
+        let old = basis
+            .behind
+            .keys()
+            .filter_map(|n| Some((*n, basis.index.bounds(*n)?)));
         let old: BTreeMap<Id, Option<[i64; 4]>> = old.collect();
         kids.extend(old.keys());
         // How far what holds the change may reach, as it was and as it is (#9451).
@@ -3158,7 +3156,10 @@ impl Town {
     pub fn left_behind(&mut self, part: &Part) {
         let behind = Arc::make_mut(&mut self.basis.behind);
         for n in changed(&self.tree, part) {
-            let held = self.tree.handle(n).and_then(|h| self.tree.node(h)?.parent());
+            let held = self
+                .tree
+                .handle(n)
+                .and_then(|h| self.tree.node(h)?.parent());
             behind.entry(n).or_insert(held);
         }
         behind.remove(&self.ground);
