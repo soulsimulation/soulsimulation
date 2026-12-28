@@ -384,7 +384,11 @@ impl Run {
     /// [`Run::open`], with the slope deck and its own ground tile when `slope` (#9014): a world with a terrain tile judges
     /// places off it otherwise, so only the test that needs it has it.
     fn open_with(tag: &str, slope: bool) -> Run {
-        let text = facts(slope);
+        Run::of(tag, facts(slope))
+    }
+
+    /// One served world of these facts.
+    fn of(tag: &str, text: String) -> Run {
         let im = import_eden::load(&text).expect("the facts load");
         let lineage = im.nodes["world"].scope();
         let d = std::env::temp_dir().join(format!("put-floor-{tag}-{}", std::process::id()));
@@ -1174,32 +1178,17 @@ fn i11675_a_walk_to_where_a_thing_stands_ends_beside_it_on_the_same_storey() {
             high,
         ),
     ] {
-        let (ground, on) = (r.id("ground"), r.id(from.0));
-        let (soul, body) = &mut r.souls[1];
-        let body = *body;
-        soul.walk(on, from.1);
-        let to = Value::Array(vec![int(point[0] * 1_000), int(0), int(point[1] * 1_000)]);
-        let came = soul.act("eden:walk", Some(ground), BTreeMap::from([(1, to)]));
-        let (on, at) = placed(&r.dir, body).expect("the body is in the log");
-        let w = in_world(&r.im.tree, on, at).expect("placed");
-        let (x, z) = (w.x / 1_000 - point[0], w.z / 1_000 - point[1]);
-        let off = (x * x + z * z).isqrt();
-        let end = walk_end(&r.dir, body);
-        let named = |id: Id| {
-            let found = r.im.nodes.iter().find(|(_, n)| **n == id);
-            found.map_or("another node", |(k, _)| k.as_str()).to_owned()
-        };
-        let why = came.err();
+        let (on, off, end, why) = r.walk_to_point(from, point);
         println!(
             "#11675 | a point {what} | on {}, {off} mm from it | refused: {why:?} | end {end:?} |",
-            named(on)
+            r.named(on)
         );
-        let says = end.get(&2) == Some(&Value::Bytes(answers::GOAL_MOVED.into()))
-            && end.get(&9) == Some(&r.id(thing).to_value())
-            && end.get(&10) == Some(&Value::Bytes(b"thing".to_vec()))
-            && matches!(end.get(&7), Some(Value::Uint(mm)) if (*mm as i64 - off).abs() <= 2);
         // Clear of the crate's side (0.25 m) by the body's room, and no farther than its corner asks.
-        if why.is_some() || on != r.id(want) || !(530..=900).contains(&off) || !says {
+        if why.is_some()
+            || on != r.id(want)
+            || !(530..=900).contains(&off)
+            || !says_beside(&end, r.id(thing), off)
+        {
             wrong.push(what);
         }
     }
@@ -1214,7 +1203,106 @@ fn walk_end(dir: &Path, body: Id) -> BTreeMap<u64, Value> {
     ended
         .filter(|v| v.name.as_str() == answers::MOVE_ENDED)
         .filter(|v| v.fields.get(&1) == Some(&body.to_value()))
-        .last()
+        .next_back()
         .map(|v| v.fields)
         .expect("a walk of its ended")
+}
+
+/// Whether a walk's end says that it went beside `thing`, `off` mm from the point it was sent to (#11675).
+fn says_beside(end: &BTreeMap<u64, Value>, thing: Id, off: i64) -> bool {
+    end.get(&2) == Some(&Value::Bytes(answers::GOAL_MOVED.into()))
+        && end.get(&9) == Some(&thing.to_value())
+        && end.get(&10) == Some(&Value::Bytes(b"thing".to_vec()))
+        && matches!(end.get(&7), Some(Value::Uint(mm)) if (*mm as i64 - off).abs() <= 2)
+}
+
+impl Run {
+    /// The second Soul walks to `from` (a floor or the ground, mm in its frame), then is sent to `point` of the open
+    /// ground's plan, mm: what it stands on then, how far from the point, mm, its walk's end, and why it was refused.
+    fn walk_to_point(
+        &mut self,
+        from: (&str, [i64; 3]),
+        point: [i64; 2],
+    ) -> (Id, i64, BTreeMap<u64, Value>, Option<String>) {
+        let (ground, on) = (self.id("ground"), self.id(from.0));
+        let (soul, body) = &mut self.souls[1];
+        let body = *body;
+        soul.walk(on, from.1);
+        let to = Value::Array(vec![int(point[0] * 1_000), int(0), int(point[1] * 1_000)]);
+        let came = soul.act("eden:walk", Some(ground), BTreeMap::from([(1, to)]));
+        let (on, at) = placed(&self.dir, body).expect("the body is in the log");
+        let w = in_world(&self.im.tree, on, at).expect("placed");
+        let (x, z) = (w.x / 1_000 - point[0], w.z / 1_000 - point[1]);
+        let off = (x * x + z * z).isqrt();
+        (on, off, walk_end(&self.dir, body), came.err())
+    }
+
+    /// The facts' name of a node.
+    fn named(&self, id: Id) -> String {
+        let found = self.im.nodes.iter().find(|(_, n)| **n == id);
+        found.map_or("another node", |(k, _)| k.as_str()).to_owned()
+    }
+}
+
+/// Where the hut stands, mm: 4 m square inside, its floor 0.2 m up, open to its front (+z), its back wall a sill 0.9 m
+/// high, a window over it and a lintel.
+const HUT: [i64; 2] = [-16_000, 8_000];
+
+/// #11675: the test world with the hut, a table 1.2 by 0.8 m in it under the window.
+fn with_hut() -> String {
+    let mut f = json::parse(&facts(false)).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let Some((_, Json::Arr(things))) = top.iter_mut().find(|(k, _)| k == "things") else {
+        panic!("things")
+    };
+    let [x, z] = HUT;
+    let ring = "[[-2000,-2000],[2000,-2000],[2000,2000],[-2000,2000]]";
+    let hut = format!(
+        r#"{{"id":"hut","def":"core-platform@1","ref":"core-platform@1","parent":null,"pose":[{x},0,{z},0],
+            "world":[{x},0,{z},0],"scale_ppm":1000000,"name":"hut",
+            "solids":[[0,-2100,2200,100,0,0,1100,0,0],[0,-2100,2200,100,0,2300,2700,0,0],
+                      [-2100,0,100,2000,0,0,2700,0,0],[2100,0,100,2000,0,0,2700,0,0]],
+            "floors":[{{"level":0,"y":200,"polygon":{ring}}}],
+            "rooms":[{{"id":"in","name":"In","floor":0,"pose":[0,200,0,0],"height":2400,"polygon":{ring}}}]}}"#
+    );
+    let table = format!(
+        r#"{{"id":"table","def":"core-bowl@1","ref":"core-bowl@1","parent":"hut","pose":[0,200,-1590,0],
+            "world":[{x},200,{z},0],"scale_ppm":1000000,"slot":{{"room":"in"}},"name":"table",
+            "solids":[[0,0,600,400,0,0,750,0,0]]}}"#,
+        z = z - 1_590
+    );
+    things.extend([hut, table].map(|t| json::parse(&t).unwrap()));
+    f.to_json()
+}
+
+/// #11675, served: a point on a table under a window, 0.2 m in from the wall: the nearest place to stand lies outside,
+/// under the sill, and the walk still ends in the room, from the room and from outside. A building's own wall parts
+/// two sides at any height that stops a body.
+#[test]
+fn i11675_a_table_under_a_window_is_walked_to_in_its_room() {
+    let mut r = Run::of("under-window", with_hut());
+    let point = [HUT[0], HUT[1] - 1_800];
+    let mut wrong = Vec::new();
+    for (what, from) in [
+        ("from the room", ("hut/floor-0", [0, 200, 1_000])),
+        ("from outside", ("ground", [HUT[0], 0, HUT[1] + 5_000])),
+    ] {
+        let (on, off, end, why) = r.walk_to_point(from, point);
+        println!(
+            "#11675 | a table under a window, {what} | on {}, {off} mm from the point | refused: {why:?} | end {end:?} |",
+            r.named(on)
+        );
+        // The room's nearest place is past the table's front, 0.9 m from the point; the one outside 0.7 m.
+        if why.is_some()
+            || on != r.id("hut/floor-0")
+            || !(880..=1_150).contains(&off)
+            || !says_beside(&end, r.id("table"), off)
+        {
+            wrong.push(what);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
 }

@@ -5,8 +5,9 @@
 //!   table indoors is the room's, not the roof's over it or the storey's above; a bed upstairs is the walker's who is
 //!   upstairs. [`View::level_under`] reads only where a body may stand, so it went to the other storey.
 //! - **Which place.** On the first ring round the point, [`crate::spots::REACH_PITCH`] apart out to [`OUT`], with a
-//!   place the walk may reach, clear of every doorway and stair: the one nearest the walker. None with a wall, or
-//!   anything else over [`OVER`], between it and the point: never the next room, nor the ground outside.
+//!   place the walk may reach, clear of every doorway and stair: the one nearest the walker. None with a building's own
+//!   wall between it and the point, the sill under a window with it, or a thing over [`OVER`]: never the next room, nor
+//!   the ground outside.
 //! - **Only then.** A point the walk may stand on, one under which nothing stands, a wall and a thing wider than
 //!   [`OUT`] each way are answered as before.
 //!
@@ -27,8 +28,9 @@ pub const OUT: i64 = 1_500_000;
 /// How far apart two storeys lie at the least, µm: less, and the two heights are one storey's (a stage on a floor, a
 /// house's floor and the ground outside).
 const APART: i64 = 1_500_000;
-/// Higher over the floor than this and it parts one side from the other, µm: a wall, a fence, a wardrobe; not the
-/// chairs about a table.
+/// A thing higher over the floor than this parts one side from the other, µm: a fence, a wardrobe; not the chairs about
+/// a table. What is a building's own parts them at any height that stops a body: a wall is cut at each opening, and
+/// under a window only its sill is left.
 const OVER: i64 = 1_000_000;
 
 /// Where a walk to a point goes when a thing stands there ([`View::beside_thing`]).
@@ -132,7 +134,10 @@ impl View<'_> {
             .min()?
             .1;
         let walls: Vec<&Solid> = (about.boxes.iter())
-            .filter(|(of, b)| *of != Some(thing) && b.y0 < y + OVER && b.y1 > y + OVER)
+            .filter(|(of, b)| match of {
+                None => room.at_height(y, [b.y0, b.y1]),
+                Some(of) => *of != thing && b.y0 < y + OVER && b.y1 > y + OVER,
+            })
             .map(|(_, b)| b)
             .collect();
         let keyed = self.level_keyed_near(body, p, OUT);
