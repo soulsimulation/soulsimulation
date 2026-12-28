@@ -1278,6 +1278,8 @@ pub struct Engine {
     grounds: steps::Grounds,
     /// #11082: by plan and place, a part that its crew was refused stays there for now, and why.
     takes_left: BTreeMap<(Id, u64), steps::TakeLeft>,
+    /// #11640: by plan and place, a part that a take-apart was refused, and how the build was then.
+    takes_tried: BTreeMap<(Id, u64), steps::TakeTried>,
     /// The part each joined build's crew is on its way to lift (#9142).
     choices: steps::Choices,
     /// The part each joined build's crew is on its way to hand up, and who stands where for it (#9142).
@@ -4914,6 +4916,7 @@ impl Engine {
             asked_aside: steps::AskedAside::default(),
             grounds: steps::Grounds::default(),
             takes_left: BTreeMap::new(),
+            takes_tried: BTreeMap::new(),
             choices: steps::Choices::default(),
             hand_ups: BTreeMap::new(),
             hand_up_plans: Default::default(),

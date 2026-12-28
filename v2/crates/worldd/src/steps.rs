@@ -3046,6 +3046,7 @@ impl Engine {
             Some((id, at)) => !crate::assembly::moved_off(at, c.body(id).map(|m| m.pose.position)),
             None => now < left.until,
         });
+        self.takes_tried.retain(|_, tried| active(&tried.by));
         self.hand_ups.retain(|a, _| active(a));
         self.failed.retain(live, now);
         self.fetches.retain(|a| self.activities.started(*a), now);
@@ -3354,7 +3355,8 @@ impl Engine {
                             true => {
                                 let next = self.member_takes(&tree, b, a, now, &busy, walking);
                                 let why = next.as_ref().err();
-                                self.tried_where_it_is((&tree, plan), a, (why, None), now);
+                                let c = Some(&b.runner.controller);
+                                self.tried_where_it_is((&tree, c, plan), a, (why, None), now);
                                 next
                             }
                             false => self.member_part(&tree, b, a, now, &busy, walking),
@@ -6129,7 +6131,7 @@ impl Engine {
                 // #11082: a part that cannot be written out of its place is one they do not take.
                 let cut_off = || self.up_there(&tree, c?, (parent, plan));
                 let up = (r.name == replica::edit::CUTS_OFF).then(cut_off).flatten();
-                self.tried_where_it_is((&tree, plan), crew, (Some(r), up), now);
+                self.tried_where_it_is((&tree, c, plan), crew, (Some(r), up), now);
             }
             let wait = self.refused_wait(&tree, parent, r.clone());
             self.build_wait(&mut tree, parent, Some(wait), now);
@@ -7052,12 +7054,19 @@ impl Engine {
         // them besides.
         let blocks = std::cell::RefCell::new(BTreeMap::new());
         let waits_too = std::cell::RefCell::new(BTreeSet::new());
-        // Whether nothing else is left than to go where one has no place, and whether somebody from outside is waited for.
-        let (last_resort, waits_for_one) =
+        // Which parts are looked at, whether somebody from outside is waited for, and whether what is low may be in the way
+        // of what is above it.
+        let pass = std::cell::Cell::new(TakePass::Untried);
+        let (waits_for_one, in_their_way) =
             (std::cell::Cell::new(false), std::cell::Cell::new(false));
-        // #11640: whether what is low may be in the way of what is above it, and whether nothing else is left than to take it.
-        let (in_their_way, low_first) =
-            (std::cell::Cell::new(false), std::cell::Cell::new(false));
+        // #11640: whether a crew of this take-apart was refused the part in a place, and all is still as it was then.
+        let tried = |stays: &BTreeMap<u64, Refusal>, slot: &u64| {
+            let at = |id| c.body(id).map(|m| m.pose.position);
+            let was = self.takes_tried.get(&(plan, *slot));
+            let part = crate::assembly::in_slot(tree, plan, *slot);
+            let waits = stays.contains_key(slot) || part.is_some_and(|p| claims.contains(&p));
+            was.is_some_and(|t| t.same((activity, waits), keeps.keys().copied(), at))
+        };
         let consider = |stays: &BTreeMap<u64, Refusal>, slot: u64| -> R<Work> {
             let part = crate::assembly::in_slot(tree, plan, slot).ok_or_else(unread)?;
             visible(part)?;
@@ -7097,29 +7106,30 @@ impl Engine {
                     waits_too.borrow_mut().insert(slot);
                 }
                 return Err(refusal(
-                    "member.floor-needed",
+                    FLOOR_NEEDED,
                     format!(
                         "place {slot} holds the floor that place {above} above it is taken out from"
                     ),
                 ));
             }
-            // #11082: nor before one higher up that would have to hold the build up without it. #11640: unless nothing else
-            // can come out, and a crew was refused that one, or what it holds up, just now: this one may be in their way.
-            let refused = |k: &u64| {
-                let left = self.takes_left.get(&(plan, *k));
-                left.is_some_and(|l| l.up.is_none())
-            };
+            // #11082: nor before one higher up that would have to hold the build up without it. #11640: unless that one, or
+            // what it holds up, was tried, and so was all else that could come out: this one may be in their way.
             let above = (self.held_by_one_above(tree, (plan, ground), slot, &keeps)).filter(|k| {
-                let was = refused(k) || keeps.get(k).is_some_and(|on| on.iter().any(refused));
+                let held = || {
+                    keeps
+                        .get(k)
+                        .is_some_and(|on| on.iter().any(|o| tried(stays, o)))
+                };
+                let was = !stays.contains_key(k) && (tried(stays, k) || held());
                 in_their_way.set(in_their_way.get() || was);
-                !(was && low_first.get())
+                !(was && pass.get() == TakePass::Low)
             });
             if let Some(above) = above {
                 if stays.contains_key(&above) {
                     waits_too.borrow_mut().insert(slot);
                 }
                 return Err(refusal(
-                    "member.brace-needed",
+                    BRACE_NEEDED,
                     format!("without place {slot}, place {above} above it could not come out"),
                 ));
             }
@@ -7339,7 +7349,8 @@ impl Engine {
                     };
                     // #11082: where one who holds a part stands on it, or the ground has no place there, nobody goes while
                     // there is another part to take, or somebody from outside to wait for.
-                    let may = |p: &Vec3| last_resort.get() || clear(m, *p) && arrives(i, *p);
+                    let may =
+                        |p: &Vec3| pass.get() == TakePass::Anyhow || clear(m, *p) && arrives(i, *p);
                     let there = || Some(own).filter(may);
                     let point = match side {
                         Some(side) => Some(across(side)),
@@ -7376,6 +7387,15 @@ impl Engine {
             })
         };
         let consider = |stays: &BTreeMap<u64, Refusal>, slot: u64| -> R<Work> {
+            // #11640: one that was tried comes after those that were not, and after what may be in its way.
+            if tried(stays, &slot) && matches!(pass.get(), TakePass::Untried | TakePass::Low) {
+                let part = crate::assembly::in_slot(tree, plan, slot).ok_or_else(unread)?;
+                visible(part)?;
+                return Err(refusal(
+                    PART_TRIED,
+                    format!("{} was tried, and nothing has come out since", show(part)),
+                ));
+            }
             // #11082: and one that a crew was refused for a minute.
             if let Some(left) = self
                 .takes_left
@@ -7398,15 +7418,16 @@ impl Engine {
         // #11082: once more where somebody keeps a place that a part is handed down from: it stays like what they stand
         // on, with all that bears it, and the rest goes on without it.
         let mut again = false;
+        let mut seen = TakesSeen::default();
         let waiting = loop {
-            let (mut waiting, mut no_place) = (None, false);
+            let mut waiting = None;
             waits_too.take();
             for (&slot, kept) in keeps.iter().rev() {
                 if kept.is_empty() && only.is_none_or(|o| o.contains(&slot)) {
                     match consider(&stays, slot) {
                         Ok(job) => return Ok(job),
                         Err(r) => {
-                            no_place |= r.name == NO_PLACE_BESIDE;
+                            seen.refused(r.name);
                             waiting.get_or_insert(r);
                         }
                     }
@@ -7414,15 +7435,18 @@ impl Engine {
             }
             let kept = blocks.take();
             if again || kept.is_empty() {
-                let once_more = |left: bool, may: &std::cell::Cell<bool>| {
-                    left && !waits_for_one.get() && !may.replace(true)
+                seen.tried = keeps.keys().any(|k| tried(&stays, k));
+                seen.in_their_way |= in_their_way.get();
+                seen.outsider |= waits_for_one.get();
+                let Some(next) = pass.get().after(&seen) else {
+                    break waiting;
                 };
-                if once_more(no_place, &last_resort) || once_more(in_their_way.get(), &low_first) {
-                    continue;
-                }
-                break waiting;
+                pass.set(next);
+                continue;
             }
             again = true;
+            seen = TakesSeen::default();
+            in_their_way.set(false);
             stays = self.stays_for(tree, c, of, filled(), &kept);
         };
         let waits_too = waits_too.take();
@@ -8214,6 +8238,86 @@ pub(crate) struct TakeLeft {
     /// while they stand there.
     up: Option<(Id, Vec3)>,
 }
+
+/// #11640: a part that a crew of take-apart `by` was refused while these places of the build were filled, and who else
+/// stood by it then, and where. While all that is the same, trying it again comes last.
+pub(crate) struct TakeTried {
+    by: Id,
+    filled: Vec<u64>,
+    beside: Vec<(Id, Vec3)>,
+}
+
+impl TakeTried {
+    /// Whether take-apart `by` finds all as it was then: `filled` are the filled places now, `at` where a body is. One that
+    /// `waits` now, for somebody who is up on it or for another crew that has it, was not tried as that is.
+    fn same(
+        &self,
+        (by, waits): (Id, bool),
+        filled: impl Iterator<Item = u64>,
+        at: impl Fn(Id) -> Option<Vec3>,
+    ) -> bool {
+        !waits
+            && self.by == by
+            && filled.eq(self.filled.iter().copied())
+            && (self.beside.iter()).all(|(id, was)| !crate::assembly::moved_off(*was, at(*id)))
+    }
+}
+
+/// Why a take-apart leaves a part for now: it was tried ([`TakeTried`]), or what is above it comes first.
+const PART_TRIED: &str = "member.part-tried";
+const FLOOR_NEEDED: &str = "member.floor-needed";
+const BRACE_NEEDED: &str = "member.brace-needed";
+
+/// What a take-apart looks at when it chooses its next part, one after the other until there is one to take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum TakePass {
+    /// What it was not refused yet, as the build stands.
+    Untried,
+    /// #11640: also what is low and braces something that it was refused: that may be in the way.
+    Low,
+    /// Also what it was refused, once more.
+    Tried,
+    /// #11082: also a part beside which one of the two has no place, or somebody holds another.
+    Anyhow,
+}
+
+/// What the passes of one choice came upon.
+#[derive(Clone, Copy, Debug, Default)]
+struct TakesSeen {
+    /// A part was tried ([`TakeTried`]).
+    tried: bool,
+    /// A low one was left in for one that was tried, or for one that bears such a one.
+    in_their_way: bool,
+    /// One could come out that nobody was refused, and waits: too few are free for it, or somebody is in its way.
+    waits: bool,
+    /// One has no place beside it for one of the two.
+    no_place: bool,
+    /// One waits for somebody from outside.
+    outsider: bool,
+}
+
+impl TakesSeen {
+    /// A part was left for the reason `name`.
+    fn refused(&mut self, name: &str) {
+        self.no_place |= name == NO_PLACE_BESIDE;
+        self.waits |= ![PART_TRIED, FLOOR_NEEDED, BRACE_NEEDED].contains(&name);
+    }
+}
+
+impl TakePass {
+    /// The next pass where this one found no part to take. Each has its own way in, and lets through nothing that another
+    /// does. What is low comes out only where all else was tried.
+    fn after(self, seen: &TakesSeen) -> Option<Self> {
+        [
+            (Self::Low, seen.in_their_way && !seen.waits),
+            (Self::Tried, seen.tried),
+            (Self::Anyhow, seen.no_place && !seen.outsider),
+        ]
+        .into_iter()
+        .find_map(|(next, may)| (may && next > self).then_some(next))
+    }
+}
+
 /// Somebody stands where what is to be taken comes down.
 const STOOD_UNDER: &str = "part.stood-under";
 /// Nobody of a build reaches a part into its place, nor takes it over on the way (#9142).
@@ -8738,6 +8842,74 @@ fn stations(
 mod station_tests {
     use super::*;
     use replica::rules::json::parse;
+
+    /// #11640: the passes a take-apart goes through that finds no part to take in any, by why each part was left.
+    #[test]
+    fn i11640_what_is_low_comes_out_only_where_all_above_it_was_tried() {
+        let passes = |left: &[&str]| {
+            let mut seen = TakesSeen {
+                tried: left.contains(&PART_TRIED),
+                in_their_way: left.contains(&PART_TRIED) && left.contains(&BRACE_NEEDED),
+                ..TakesSeen::default()
+            };
+            left.iter().for_each(|name| seen.refused(name));
+            let next = |p: &TakePass| p.after(&seen);
+            std::iter::successors(Some(TakePass::Untried), next)
+                .skip(1)
+                .collect::<Vec<_>>()
+        };
+        use TakePass::{Anyhow, Low, Tried};
+        assert_eq!(passes(&[BRACE_NEEDED]), []);
+        assert_eq!(passes(&[PART_TRIED, BRACE_NEEDED]), [Low, Tried]);
+        assert_eq!(
+            passes(&[PART_TRIED, FLOOR_NEEDED, BRACE_NEEDED]),
+            [Low, Tried]
+        );
+        // One above waits for more hands, for somebody to come down or to step aside, or has another crew: what is low
+        // stays in, and who could take that one is asked for.
+        for waits in [
+            CREW_MISSING,
+            NOBODY_REACHES,
+            STOOD_ON,
+            STOOD_UNDER,
+            "member.lets-pass",
+            "member.part-assigned",
+        ] {
+            assert_eq!(passes(&[PART_TRIED, waits, BRACE_NEEDED]), [Tried]);
+        }
+        // Nor does it come out as one goes where it has no place, which comes last.
+        assert_eq!(
+            passes(&[PART_TRIED, NO_PLACE_BESIDE, BRACE_NEEDED]),
+            [Tried, Anyhow]
+        );
+        assert_eq!(passes(&[NO_PLACE_BESIDE]), [Anyhow]);
+    }
+
+    /// #11640: a part that was tried counts as tried while the build, and who stood by from outside, are as they were.
+    #[test]
+    fn i11640_a_part_counts_as_tried_while_all_is_as_it_was() {
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).unwrap();
+        let (by, one, stood) = (id(1), id(2), Vec3::new(1_000_000, 0, 2_000_000));
+        let tried = TakeTried {
+            by,
+            filled: vec![1, 2, 5],
+            beside: vec![(one, stood)],
+        };
+        let same = |by, filled: &[u64], at: Option<Vec3>| {
+            let filled = filled.iter().copied();
+            tried.same((by, false), filled, |b| at.filter(|_| b == one))
+        };
+        assert!(same(by, &[1, 2, 5], Some(stood)));
+        assert!(!same(id(3), &[1, 2, 5], Some(stood)), "another take-apart");
+        assert!(!same(by, &[1, 2], Some(stood)), "one came out");
+        assert!(!same(by, &[1, 2, 4], Some(stood)), "one out, another in");
+        let off = Vec3::new(stood.x + 2_000_000, 0, stood.z);
+        assert!(!same(by, &[1, 2, 5], Some(off)), "they moved off");
+        assert!(!same(by, &[1, 2, 5], None), "they left the world");
+        let filled = [1, 2, 5].into_iter();
+        let waits = tried.same((by, true), filled, |_| Some(stood));
+        assert!(!waits, "somebody is up on it now, or a crew has it");
+    }
 
     /// #9242: a part 3.6 m by 1.2 m on the ground is kept clear of along its middle, by a hold's reach and half a metre off
     /// its long sides, whichever corner its outline starts from.
@@ -12216,7 +12388,7 @@ impl Engine {
     /// stays at once, for as long as they stand there. One that stands is held.
     fn tried_where_it_is(
         &mut self,
-        (tree, plan): (&Tree, Id),
+        (tree, c, plan): (&Tree, Option<&Controller>, Id),
         crew: Id,
         (why, up): (Option<&Refusal>, Option<(Id, Vec3)>),
         now: Micros,
@@ -12240,8 +12412,46 @@ impl Engine {
         let since = *tries.kept_since.get_or_insert(now);
         if up.is_some() || now - since >= crate::assembly::STALLED_CLEARABLE {
             let (until, why) = (now + STATION_AGAIN, why.clone());
+            if up.is_none()
+                && let Some(tried) = c.and_then(|c| self.take_tried(tree, c, (plan, crew), n.id()))
+            {
+                self.takes_tried.insert((plan, slot), tried);
+            }
             (self.takes_left).insert((plan, slot), TakeLeft { until, why, up });
         }
+    }
+
+    /// #11640: how the build at `plan` is as `crew` is refused `part`, and who that does not take it apart stands still
+    /// within [`LAY_NEAR`] of it: they may have been in the way.
+    fn take_tried(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        (plan, crew): (Id, Id),
+        part: Id,
+    ) -> Option<TakeTried> {
+        let by = member_parent(tree, crew)?;
+        let members = self.activities.members(by)?;
+        let ground = tree.node(tree.handle(plan)?)?.parent()?;
+        let at = sim::ground::scene::xform_to(tree, tree.handle(part)?, tree.handle(ground)?);
+        let at = at.ok()?.pos;
+        let beside = c
+            .bodies()
+            .filter(|m| m.pose.frame.node == ground && m.linear == Vec3::ZERO)
+            .filter(|m| members.iter().all(|o| o.body != m.id))
+            .map(|m| (m.id, m.pose.position))
+            .filter(|(_, p)| apart(*p, at) <= LAY_NEAR);
+        Some(TakeTried {
+            by,
+            filled: self
+                .asm
+                .as_ref()?
+                .structure()
+                .keeps(tree, plan)?
+                .into_keys()
+                .collect(),
+            beside: beside.collect(),
+        })
     }
 
     /// #9142: where one of the two goes who are to take `part` up again off `ground`, where crew `crew` laid it down on
