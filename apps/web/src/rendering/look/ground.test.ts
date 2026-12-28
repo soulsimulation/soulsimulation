@@ -467,6 +467,12 @@ test('the classes of stones share one program, and their shades one: how far the
   const eye = { value: new THREE.Vector4() }, keys = [stoneMaterial(CLASSES[0].reach), rockMaterial({ eye, fine: true }), rockMaterial({ eye, fine: false })].map((m) => m.customProgramCacheKey()); assert.equal(new Set(keys).size, 3);
 });
 
+test('rocks of one drawing look the same whichever of them the page has first', () => {
+  const g = new THREE.DodecahedronGeometry(1, 1), lie = (x: number) => { const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial()); m.position.set(x, 0.4, 0); return m; };
+  const shape = (at: number[]) => { const s = new Strewn(), rocks = at.map(lie); while (s.dress(rocks, [], ['#977766'])); return [...rocks[0].geometry.attributes.position.array]; };
+  assert.deepEqual(shape([3, 40]), shape([40, 3])); assert.notDeepEqual(shape([3]), shape([40]));
+});
+
 test('no comment in the shaders of stones hides what stands behind it on its line', () => {
   for (const m of [stoneMaterial(CLASSES[0].reach), rockMaterial({ eye: { value: new THREE.Vector4() }, fine: true })]) {
     const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} }; m.onBeforeCompile(shader as never, null as never);

@@ -12,6 +12,8 @@ import { hash, quiet } from './stones.ts';
 /** `rock`: pieces of one outcrop share a number, and are of one stone. `lean`: tipped by so much, going down towards `over`. */
 export type Part = { box: THREE.Box3; turn: number; middle: THREE.Vector2; rock?: number; lean?: number; over?: number; /** How far it reaches each way from its box's middle, level, `WAYS` round. */ reach?: Float32Array; };
 const WAYS = 32;
+/** Of the lightness 1, linear. */
+const OCHER = new THREE.Color().setRGB(1.80, 0.85, 0.30);
 function reachOf(count: number, at: (i: number) => readonly [number, number]): Float32Array {
   const far = new Float32Array(WAYS); for (let i = 0; i < count; i++) { const [a, b] = at(i); for (let k = 0; k < WAYS; k++) far[k] = Math.max(far[k], a * Math.cos(k / WAYS * Math.PI * 2) + b * Math.sin(k / WAYS * Math.PI * 2)); } return far;
 }
@@ -108,8 +110,8 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
     const co = Math.cos(part.turn), si = Math.sin(part.turn), p = g.attributes.position, q = g.attributes.normal, back = g.attributes.hollow, rock = (part.rock === undefined ? k + 50 : 9 + parts.length) + (alone ?? 0) * 5, // one outcrop, one stone
       r = hash(rock, 3, 5), t = 0.8 * hash(rock, 3, 6) + 0.2 * hash(k, 3, 7), even = Math.min(0.16, Math.cbrt(size.x * size.y * size.z)); // its skin is as fine on a boulder as on a stone
     if (palette.length) c.copy(palette[Math.min(palette.length - 1, Math.floor(r ** 1.4 * palette.length))]).multiplyScalar(0.85 + 0.45 * t); else c.setRGB(0.2, 0.16, 0.13);
-    // one that people stand before is never coal: lighter than the sand, as clay the sun has bleached, in the hue of this world's stones, more of it
-    if (alone !== undefined) { c.multiplyScalar(1 / Math.max(0.02, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)); c.setRGB(c.r ** 1.4, 1.12 * c.g ** 1.4, c.b ** 1.4).multiplyScalar(0.30 + 0.06 * t); }
+    // one that people stand before is never coal: lighter than the sand, as clay the sun has bleached, ocher with something of this world's stones
+    if (alone !== undefined) { c.multiplyScalar(1 / Math.max(0.02, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)); c.lerp(OCHER, 0.75).multiplyScalar(0.27 + 0.05 * t); }
     tip.setFromAxisAngle(hinge.set(Math.sin(part.over ?? 0), 0, -Math.cos(part.over ?? 0)), part.lean ?? 0);
     // its outline from above laid on the one it had, by what stands out of the sand
     const now = laid || alone === undefined || !part.reach ? null : reachOf(p.count, (i) => (p.getY(i) - from.y) * scale.y < -0.19 * size.y ? [0, 0] : [(p.getX(i) - from.x) * scale.x, (p.getZ(i) - from.z) * scale.z]);
@@ -137,6 +139,8 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
 /** A number for a rock that is a thing of its own in the world, from where it stands; none for a field of them. Its place is worked out
  *  here: a mesh that has not been drawn yet does not have it, and would be another shape on another visit. */
 const single = (mesh: THREE.Mesh) => { if ((mesh as THREE.InstancedMesh).isInstancedMesh || mesh.userData.scatter) return undefined; mesh.updateWorldMatrix(true, false); const { elements: e } = mesh.matrixWorld; return 1 + Math.floor(997 * hash(Math.round(e[12] * 4), Math.round(e[14] * 4), 77)); };
+/** Rocks of one drawing share a shape: the least of their numbers, whichever of them the page has first. */
+const numberOf = (rocks: readonly THREE.Mesh[], mesh: THREE.Mesh) => { const own = single(mesh); return own === undefined ? own : Math.min(...rocks.map((r) => (r.geometry === mesh.geometry ? single(r) ?? Infinity : Infinity))); };
 const one = new THREE.Matrix4(), where = new THREE.Vector3();
 type Swapped = { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; /** Where it lay when that was last looked at. */ lay?: number[] };
 /** Has the world moved it, or one of its copies, since the last time this was asked? */
@@ -183,7 +187,7 @@ export class Strewn {
       const g = mesh.geometry, pool = (mesh as THREE.InstancedMesh).isInstancedMesh; let now = this.shapes.get(g);
       if (!now) {
         if (left++ || this.work && this.work.of !== g && rocks.some((r) => r.geometry === this.work!.of)) { left++; continue; }
-        if (this.work?.of !== g) this.work = { of: g, rows: this.broken(g, palette, pool ? (mesh as THREE.InstancedMesh).count : 0, single(mesh)) };
+        if (this.work?.of !== g) this.work = { of: g, rows: this.broken(g, palette, pool ? (mesh as THREE.InstancedMesh).count : 0, numberOf(rocks, mesh)) };
         let s = this.work.rows.next(); while (!s.done && performance.now() < until) s = this.work.rows.next(); if (!s.done) continue;
         this.work = null; left--; this.shapes.set(g, now = s.value[0]); if (s.value[1]) this.fines.set(now, s.value[1]);
       }
