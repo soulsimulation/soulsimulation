@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { HALL_DEEP, hallPlan } from './hall-light.ts';
 import { VolumeFill, volumeGrid, type VolumeBox } from './light-volume.ts';
 import { ShellMask, type ShellPart } from './shell-mask.ts';
-import { AHEAD, ASKED, ASKS_GLSL, commonLevel, FADED, floorLight, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, heights, HEIGHTS_GLSL, INDOORS_GLSL, IN_THE_HALL, LAYERS, layerHeight, leftAt, lostAt, sortScene, lightChanged, ROOF_HIGH_GLSL, SHELL_READ, WALLS_READ, WALLS_UP, wideAt } from './ground-light.ts';
+import { AHEAD, ASKED, ASKS_GLSL, commonLevel, FADED, floorLight, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, heights, HEIGHTS_GLSL, INDOORS_GLSL, IN_THE_HALL, LAYERS, layerHeight, leftAt, lostAt, sortScene, lightChanged, ROOF_HIGH_GLSL, SHELL_READ, toneOf, WALLS_READ, WALLS_UP, wideAt } from './ground-light.ts';
 import './index.ts';
 import { lookFrames, lookPatches, type LookFrameContext, type LookShader } from './registry.ts';
 import { volumeShell } from './groups/volume.ts';
@@ -359,6 +359,15 @@ void test('what the lamps give a hall beyond the reach of their grid: with it, a
   }
   assert.deepEqual([0, 20, 40, -3].map((up) => +leftAt(up, 20).toFixed(3)), [1, 0.5, 0.333, 1]);
   assert.equal(lostAt(0, reach), 0); assert.ok(Math.abs(lostAt(reach, reach) - 1) < 1e-9 && Math.abs(lostAt(99, reach) - 1) < 1e-9);
+});
+
+void test('the walls of a hall send each other light in a tone of its own by day, as bright as it was; the floor, the things and the night keep theirs', () => {
+  const sun = new THREE.DirectionalLight('#ffffff', 3), up = (y: number) => { sun.position.set(1, y, 0); return sun; }, out = new THREE.Vector4(), tone = { wallsTone: '#ffe6e1', wallsToned: 0.8 };
+  toneOf(tone, up(1), out); assert.ok(Math.abs(0.2126 * out.x + 0.7152 * out.y + 0.0722 * out.z - 1) < 1e-6, 'no brighter, no darker'); assert.ok(out.x > out.y && out.y > out.z); assert.equal(out.w, 0.8);
+  assert.equal(toneOf(tone, up(-0.1), out).w, 0, 'the lamps keep their colour'); assert.equal(toneOf({}, up(1), out).w, 0, 'nothing unless a world asks'); assert.ok(toneOf({ wallsTone: '#000000', wallsToned: 1 }, up(1), out).toArray().every(Number.isFinite));
+  const sums = (new GroundLight() as unknown as { sends: { uniforms: object; fragmentShader?: string; material?: THREE.ShaderMaterial } }).sends, text = sums.fragmentShader ?? sums.material!.fragmentShader;
+  const at = text.indexOf('gl_FragCoord.x > 1.0 && gl_FragCoord.x < 2.0'), end = text.indexOf('gl_FragColor', at), used = text.indexOf('uTone.rgb'); assert.ok(at > 0 && used > at && used < end && text.lastIndexOf('uTone.rgb') === used, 'in the light of an upright side of the walls, nowhere else');
+  assert.ok(Object.entries(WORLD_LOOKS).every(([name, w]) => name.startsWith('verdelis') || !JSON.stringify(w).includes('wallsTone')));
 });
 
 void test('the floor\'s light goes into the picture the ground shows now, once for each new light and each new picture', () => {

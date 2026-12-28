@@ -31,7 +31,7 @@ import { AsPage } from './as-page.ts';
 import { placedFiles } from './placed-files.ts';
 import type { ShellMask } from './shell-mask.ts';
 
-export type GroundLightTuning = { strength: number; lamps: number; lampsFar?: number; lampsHigh?: number; lampsTint?: string; walls: number; wallsTint?: number; wallsDay?: number; floor?: number; floorDay?: number; floorColour?: number; across: number; cut: number; roof: number; roofs: number; high: number };
+export type GroundLightTuning = { strength: number; lamps: number; lampsFar?: number; lampsHigh?: number; lampsTint?: string; walls: number; wallsTint?: number; wallsTone?: string; wallsToned?: number; wallsDay?: number; floor?: number; floorDay?: number; floorColour?: number; across: number; cut: number; roof: number; roofs: number; high: number };
 /** Pixels along a side: drawn from above; lit; cells of the grid, and its layers. */
 const DRAWN = 512, LIT = 256, CELLS = 96;
 export const LAYERS = 12;
@@ -302,6 +302,10 @@ type Hall = { mask: ShellMask; plan: HallPlan; map: THREE.DataTexture; deep: THR
  *  with a lower one, to nothing as it sets. At dusk and at night what is worked out for a hall is darker than that sky, and the
  *  floor would go black between the lamps. A stand-in, by eye. */
 export const byDay = (sun: THREE.DirectionalLight) => sun.intensity > 0 ? THREE.MathUtils.smoothstep(toSun.copy(sun.position).sub(sun.target.position).normalize().y, 0, 0.2) : 0;
+/** `wallsTone` as the sums take it: the colour at a brightness of 1, and how much of the light is to have it, none at night. */
+export const toneOf = ({ wallsTone = '#ffffff', wallsToned = 0 }: Pick<GroundLightTuning, 'wallsTone' | 'wallsToned'>, sun: THREE.DirectionalLight, out: THREE.Vector4) => {
+  const { r, g, b } = farTint.set(wallsTone), bright = Math.max(1e-5, 0.2126 * r + 0.7152 * g + 0.0722 * b); return out.set(r / bright, g / bright, b / bright, wallsToned * byDay(sun));
+};
 /** Does this light differ from that by more than `CHANGED`, measured against the brighter of the two in each group of three? */
 export function lightChanged(was: ArrayLike<number>, now: ArrayLike<number>): boolean {
   if (was.length !== now.length) return true;
@@ -685,7 +689,7 @@ export class GroundLight {
     if (h?.seen) {
       const v = this.sends.uniforms, { sun } = light; v.uFacts.value = this.facts.texture; v.uShell.value = this.shell.texture; v.uHow.value.set(tuning.walls, floorSeen(h.plan), h.thick ? 1 : 0); v.uSky.value.copy(plain);
       if (h.thick) { v.uThrough.value.copy(h.thick.through); v.uGlow.value.copy(h.thick.glow); }
-      v.uTint.value = tuning.wallsTint ?? 1; v.uFar.value.copy(this.fromLamps(now)).multiplyScalar(wideAt(h.plan, h.plan.high / 2) * leftAt(h.plan.high / 2, tuning.lampsHigh ?? Infinity));
+      v.uTint.value = tuning.wallsTint ?? 1; toneOf(tuning, light.sun, v.uTone.value); v.uFar.value.copy(this.fromLamps(now)).multiplyScalar(wideAt(h.plan, h.plan.high / 2) * leftAt(h.plan.high / 2, tuning.lampsHigh ?? Infinity));
       const up = toSun.copy(sun.position).sub(sun.target.position).normalize().y; v.uSun.value.copy(sun.color).multiplyScalar(sun.intensity * onDome(up)); v.uInside.value.copy(sun.color).multiplyScalar(up > 0 ? sun.intensity * onWalls(up) : 0); v.uFloorSun.value.copy(sun.color).multiplyScalar(sun.intensity * Math.max(0, up));
       v.uTimes.value.set(tuning.wallsDay ?? 1, tuning.floorDay ?? tuning.wallsDay ?? 1);
       this.blend(renderer, this.sends, this.sent, !h.lit || shot ? 1 : over ? 1 - Math.exp(-4 * dt / GOES_OVER) : FOLLOWS); h.lit = this.sentNew = true;
@@ -700,8 +704,8 @@ export class GroundLight {
   /** The light of the hall, from its shell and what is there: the plain `uSky` and the `uSun` on the panes the page knows by
    *  itself. Its second pixel is for an upright side of the shell itself, its third for the floor: under thick panes as much light, in the colour that comes to a wall.
    *  With the middle's a wall beside a door was black-green at noon, for it had the light of deep green panes it does not see. */
-  private readonly sends = eased(screen({ uFacts: { value: null }, uShell: { value: null }, uHow: { value: new THREE.Vector3() }, uSky: { value: new THREE.Color() }, uSun: { value: new THREE.Color() }, uThrough: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() }, uFar: { value: new THREE.Color() }, uTint: { value: 1 }, uInside: { value: new THREE.Color() }, uFloorSun: { value: new THREE.Color() }, uTimes: { value: new THREE.Vector2(1, 1) } }, /* glsl */`
-    uniform sampler2D uFacts, uShell; uniform vec3 uHow, uSky, uSun, uThrough, uGlow, uFar, uInside, uFloorSun; uniform vec2 uTimes; uniform float uTint; ${HALL_GLSL}${WALL_GLSL}
+  private readonly sends = eased(screen({ uFacts: { value: null }, uShell: { value: null }, uHow: { value: new THREE.Vector3() }, uSky: { value: new THREE.Color() }, uSun: { value: new THREE.Color() }, uThrough: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() }, uFar: { value: new THREE.Color() }, uTint: { value: 1 }, uTone: { value: new THREE.Vector4() }, uInside: { value: new THREE.Color() }, uFloorSun: { value: new THREE.Color() }, uTimes: { value: new THREE.Vector2(1, 1) } }, /* glsl */`
+    uniform sampler2D uFacts, uShell; uniform vec3 uHow, uSky, uSun, uThrough, uGlow, uFar, uInside, uFloorSun; uniform vec2 uTimes; uniform float uTint; uniform vec4 uTone; ${HALL_GLSL}${WALL_GLSL}
     vec3 fact( int i ) { return texelFetch( uFacts, ivec2( i, 0 ), 0 ).rgb; }
     void main() {
       vec4 frame = texelFetch( uShell, ivec2( 0 ), 0 ); vec3 pane = texelFetch( uShell, ivec2( 1, 0 ), 0 ).rgb, glow = vec3( 0.0 );
@@ -715,6 +719,7 @@ export class GroundLight {
       if ( uHow.z > 0.0 && gl_FragCoord.x > 1.0 && gl_FragCoord.x < 2.0 ) {
         vec3 wall, luma = vec3( 0.2126, 0.7152, 0.0722 ); for ( int i = 0; i < 3; i ++ ) wall[ i ] = wallLit( frame[ i ], frame.a, behind[ i ], ground[ i ], lamps[ i ], uHow.y );
         c = wall * dot( c, luma ) / max( dot( wall, luma ), 1e-5 );
+        c = mix( c, uTone.rgb * dot( c, luma ), uTone.a );
       }
       gl_FragColor = vec4( c, 1.0 );
     }`));
