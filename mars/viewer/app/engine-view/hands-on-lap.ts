@@ -155,12 +155,19 @@ export function handsShown(view: { eye: THREE.Vector3; frustum: THREE.Frustum },
   const [low, high] = [view.frustum.planes[2].normal, view.frustum.planes[3].normal], half = (Math.PI - Math.acos(Math.max(-1, Math.min(1, low.dot(high))))) / 2; // (the angle between the picture's lower and upper edge)
   return smooth((HAND / Math.max(1e-6, 2 * at.distanceTo(view.eye) * Math.tan(half)) - LOST) / (TOLD - LOST));
 }
+/** Moves the arm that hangs on `upper` while nothing over its shoulder moves: the shoulder stands for the whole body meanwhile,
+ *  so asking where a finger is does not work the body out again, joint by joint. The numbers are the same. */
+function alone(upper: THREE.Object3D, move: () => void) {
+  const on = upper.parent!, { parent, matrixAutoUpdate } = on; on.updateWorldMatrix(true, false); const own = on.matrix.clone();
+  on.parent = null; on.matrixAutoUpdate = false; on.matrix.copy(on.matrixWorld);
+  try { move(); } finally { on.parent = parent; on.matrixAutoUpdate = matrixAutoUpdate; on.matrix.copy(own); }
+}
 /** #11395: a hand that rests on a lap lies on the thigh as this body has it, not in it: the seat's clip knows one thickness. Lifts each arm by what it
  *  is under the skin, by the share `w`, and keeps the way the hand and the elbow point. A hand that is clear already stays where it is. */
 export function handsOnLap(arms: readonly Arm[], legs: readonly Leg[], skin: ReadonlyMap<number, Refs> | undefined, w: number, body: THREE.Object3D, hand?: ReadonlyMap<number, Refs>, idle = (_: Arm) => 1) {
   if (!skin || w <= 0) return;
   const on: Lap[] = legs.flatMap((leg) => { const refs = skin.get(leg.side); if (!refs) return []; const t = thighOf(leg, refs); leg.upper.updateWorldMatrix(true, false); return [{ t, from: leg.upper.matrixWorld, into: leg.upper.matrixWorld.clone().invert(), size: leg.upper.getWorldScale(new THREE.Vector3()).y || 1 }]; });
-  for (const arm of arms) {
+  for (const arm of arms) alone(arm.upper, () => {
     // (four joints a finger: the first, the middle and the last finger, where they leave the hand and at their ends)
     const points = ([[arm.hand, WRIST], ...[1, 5, 13].map((n) => [arm.fingers[n], KNUCKLE]), ...[3, 7, 15].map((n) => [arm.fingers[n], TIP])] as [THREE.Object3D | undefined, number][]).flatMap(([o, off]) => o ? [[o.getWorldPosition(new THREE.Vector3()), off] as const] : []);
     let up = 0; for (const lap of on) for (const [p, off] of points) up = Math.max(up, lift(lap, p, off));
@@ -170,5 +177,5 @@ export function handsOnLap(arms: readonly Arm[], legs: readonly Leg[], skin: Rea
       setWorldQuat(arm.hand, held); arm.upper.updateMatrixWorld(true);
     }
     layDown(arm, hand?.get(arm.side), on, w * idle(arm), body);
-  }
+  });
 }
