@@ -343,6 +343,8 @@ export const TURN_RATE = Math.PI / 0.6;
 const TURN_MOST = 600_000;
 /** P5d D3: a walk from rest whose travel differs from the standing facing by more than this (rad) turns into it. */
 const WALK_START_TURN = 0.35;
+/** #11618: a walk's corner sharper than this (rad) is turned over ROUND_US, µs; any other in one tick, as the walk goes. */
+const ROUND_TURN = 1, ROUND_US = 300_000;
 
 /**
  * A standing body's heading at t: the world's facing for it once the world turned it after its last step (a walk to a
@@ -499,7 +501,7 @@ function facesTravel(samples: readonly WorldSample[], glides: readonly [number, 
         || arriving.some(a => a.turn && a.turn.at <= at && at < a.stop)) { // (it turns to the thing it takes)
         most = -1; continue; }
       if (most < 0) most = Math.PI;
-      else if (at - from > most / TURN_RATE * 1e6 + 1) { found = i; most = 0; }
+      else if (at - from > most / TURN_RATE * 1e6 + 1) { most = apart(toward, to); if (most <= ROUND_TURN) { found = i; most = 0; } } // (#11618: a sharp corner it goes round)
       else {
         const change = apart(toward, to); if (change <= 1e-9) continue; // the same turn runs on
         most = Math.min(Math.PI, most - Math.abs(turnFrom({ at: from, from: 0, to: most }, 0, at)) + change);
@@ -597,6 +599,9 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
       } else if (!wasMoving && wasSeen && differ(e.toward, attained, WALK_START_TURN)) {
         // P5d D3: a walk from rest turns into its travel over the drawing's turn, not in one tick
         turn = { at: e.at, from: attained, to: e.toward };
+      } else if (wasMoving && differ(e.toward, attained, ROUND_TURN)) {
+        // #11618: who walks back the way it came, or off to its side, goes round; it was turned about between two pictures
+        turn = { at: e.at, from: attained, to: e.toward, by: e.at + ROUND_US };
       } else turn = null;
       ordinary = e.toward;
     }

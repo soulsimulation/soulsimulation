@@ -28,9 +28,22 @@ export const setCarryPage=(parts:CarriedParts|null)=>{if(current!==parts){curren
  *  `entity` turned to at `at` µs while it is in an unreleased native hold, or has let go and not stepped away, else null. */
 export function carryHeadingAt(entity:string,at:number,byBody:ReadonlyMap<string,string>=bodies,source:CarriedParts|null=current):number|null{
  return source?headingOf(source,source.recorded.facing(at,b=>byBody.get(b)===entity),at):null;}
-const headingOf=(source:CarriedParts,body:string|null,at:number)=>{const pose=body?source.recorded.pose(body,at):null;return pose?-2*Math.atan2(pose.q[2],pose.q[0]):null;};
+const headingOf=(source:CarriedParts,body:string|null,at:number)=>body?source.recorded.way(body,at):null;
+/** The world turns a body to its hold up to so long after the hold began, µs: drawn, it faces that way from the first moment, as its hands are there. */
+const TURNED_IN=150000;
+/** Round by more than this in one tick (rad), the world has turned a holder at once: a thing that passes over its head. Drawn, it goes round at the
+ *  page's own pace (half round in HALF_ROUND, takes.ts TURN_RATE), and is round by that tick. */
+const AT_ONCE=.6,HALF_ROUND=600000,TICK=50000;
+const roundTo=(from:number,to:number)=>Math.atan2(Math.sin(to-from),Math.cos(to-from));
+/** The way holder `body` is drawn at `at`. */
+function heldWay(source:CarriedParts,body:string,at:number):number|null{
+ const r=source.recorded,since=r.heldSince(body,at,TURNED_IN),t=since===null?at:since+TURNED_IN,now=r.way(body,t);if(now===null)return null;
+ for(let k=1,was=now;k<HALF_ROUND/TICK;k++){const next=r.way(body,t+k*TICK);if(next===null||!r.holder(t+k*TICK,b=>b===body))return now;
+  const by=roundTo(was,next);if(Math.abs(by)>AT_ONCE){const u=1-k*TICK/(Math.abs(by)/Math.PI*HALF_ROUND);return u<=0?now:now+roundTo(now,next)*u*u*(3-2*u);}
+  was=next;}
+ return now;}
 /** The same, and whether it still holds: from the moment it lets go the page turns it as any body that stands (#9733). */
-const carrySays=(source:CarriedParts,byBody:ReadonlyMap<string,string>,entity:string,at:number)=>{const held=source.recorded.holder(at,b=>byBody.get(b)===entity);if(held)return headingOf(source,held,at);
+const carrySays=(source:CarriedParts,byBody:ReadonlyMap<string,string>,entity:string,at:number)=>{const held=source.recorded.holder(at,b=>byBody.get(b)===entity);if(held)return heldWay(source,held,at);
  const stands=carryHeadingAt(entity,at,byBody,source);return stands===null?null:{stands};};
 const carriersIn=(source:CarriedParts,byBody:ReadonlyMap<string,string>)=>new Set([...source.recorded.carriers()].flatMap(body=>byBody.get(body)??[]));
 /** The same for a window of the past, from its own record of the holds: the page's knows nothing of that time (takes.ts `Frame.carries`). */

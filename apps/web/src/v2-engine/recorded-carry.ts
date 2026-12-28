@@ -19,7 +19,7 @@ function lastAt<T>(list:Timed<T>[]|undefined,time:number,accept?:(row:Timed<T>)=
 function putGrips(list:Timed<CarryGrips>[],at:number,value:CarryGrips){let i=list.findIndex(r=>r.at>at);if(i<0)i=list.length;const prior=list[i-1];if(prior?.at===at&&same(prior.value,value))return;list.splice(i,0,{at,value});}
 /** A body let go, or was no longer in the hold, at `at`; `stood`: where it was then, once asked for. */
 type HoldEnd={at:number;grips:CarryGrips;stood?:NativePose|null};
-type HoldIndex={named:{at:number;body:string}[];ends:Map<string,HoldEnd[]>;held:Map<number,string[]>;loads?:{at:number;by:ReadonlyMap<string,CarryGrips>}};
+type HoldIndex={named:{at:number;body:string}[];ends:Map<string,HoldEnd[]>;held:Map<number,string[]>;ways:Map<string,number|null>;loads?:{at:number;by:ReadonlyMap<string,CarryGrips>}};
 /** The drawn moment at which a half-second part of the live stream comes in: PLAY_DELAY (bridge.ts) behind its end. */
 const LIVE_PART=500000,DRAWN_BEHIND=600000;
 /** How long the arms take to go over to a hold that begins, and back from one that ended. */
@@ -200,7 +200,7 @@ export class RecordedCarry{
    for(const body of now){if(!(first.get(body)!<=at)){first.set(body,at);named.push({at,body});}if(value.phase==='souls:released')end(body,at,{...value,holds:of(value,body)});}
    for(const body of before)if(!now.has(body)){const old=h[i-1].value;end(body,at,{...old,phase:'souls:released',sinceUs:at,untilUs:undefined,holds:of(old,body)});}
    before=now;}}
-  return this.holdIndex={named,ends,held:new Map()};
+  return this.holdIndex={named,ends,held:new Map(),ways:new Map()};
  }
  /** Every body a hold on record names. */
  carriers():Set<string>{return new Set(this.holdings().named.map(n=>n.body));}
@@ -225,6 +225,12 @@ export class RecordedCarry{
   if(!bodies){if(held.size>=256)held.clear();held.set(time,bodies=[]);
    for(const h of this.grips.values()){const g=at(h,time);if(g&&g.phase!=='souls:released'&&!(g.untilUs!==undefined&&time>=g.untilUs))for(const hold of g.holds)bodies.push(hold.body);}}
   return bodies.find(is)??null;}
+ /** The way the world has `body` turned at `time` (radians, atan2(dz, dx)); null where it has no place. Kept, as a chunk asks for a tick many times. */
+ way(body:string,time:number):number|null{const{ways}=this.holdings(),key=body+' '+time,had=ways.get(key);if(had!==undefined)return had;
+  const q=this.pose(body,time)?.q,way=q?-2*Math.atan2(q[2],q[0]):null;if(ways.size>=4096)ways.clear();ways.set(key,way);return way;}
+ /** When the hold `body` is in at `time` began, if that is less than `within` µs before; else null. */
+ heldSince(body:string,time:number,within:number):number|null{const holds=(r:Timed<CarryGrips>|undefined)=>!!r&&r.value.phase!=='souls:released'&&r.value.holds.some(p=>p.body===body);
+  for(const h of this.grips.values()){let i=firstAfter(h,time)-1;if(!holds(h[i]))continue;while(holds(h[i-1])&&h[i].at>time-within)i--;return h[i].at>time-within?h[i].at:null;}return null;}
  /** `holder`, or a body that let go and still stands where it did: until it steps away the world's turn is its facing
   *  (drawn by its last step instead, the front carrier of a set-down load spun round as it let go). */
  facing(time:number,is:(body:string)=>boolean):string|null{const held=this.holder(time,is);if(held)return held;
