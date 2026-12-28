@@ -13,8 +13,10 @@
 //!   the ground outside. Beside a wall or an edge, on a floor: only what lies within a step of that floor's height, so
 //!   nobody is sent over an edge; and with no such place within [`OUT`], to the point on that floor, for the spot tables
 //!   to grant the nearest place there. Never another storey.
-//! - **Only then.** A point the walk may stand on, one in the open near no wall, one inside a wall and a thing wider
-//!   than [`OUT`] each way are answered as before.
+//! - **Only then.** A point the walk may stand on, one with no ground at it but some of the same storey within a
+//!   walker's goal tolerance (beside a post or a low beam: [`View::level_near`] and the spot tables grant the nearest
+//!   place to the point), one in the open near no wall, one inside a wall and a thing wider than [`OUT`] each way are
+//!   answered as before.
 //!
 //! Read once as a walk starts, and only for a point that is no place to stand on the walker's own level: what stands
 //! about the point, from the tree, and map lookups. No route search.
@@ -97,8 +99,9 @@ impl About {
 
 impl View<'_> {
     /// Where a walk of `body`, of `radius` mm, to the point `p` of the open ground's plan (µm; its height is not read)
-    /// goes when no body of that size may stand there: the module's rule. `None`: as [`View::level_under`] has it.
-    pub fn beside_thing(&self, body: &Body, radius: i64, p: Vec3) -> Option<Beside> {
+    /// goes when no body of that size may stand there: the module's rule, `near` (µm) a walker's goal tolerance.
+    /// `None`: as [`View::level_under`] and [`View::level_near`] have it.
+    pub fn beside_thing(&self, body: &Body, radius: i64, p: Vec3, near: i64) -> Option<Beside> {
         let found = self.level_keyed(body, p);
         // On its own level already, or within a storey of it by both heights: no other floor is nearer.
         if found.is_some_and(|(far, gap, ..)| !far && gap < APART / 2) {
@@ -144,16 +147,23 @@ impl View<'_> {
         if found.is_some_and(|(_, _, node, at)| height(node, at).is_none_or(storey)) {
             return None;
         }
+        // No ground at the point, and some of this storey as near as a walk may end: as before.
+        if found.is_none()
+            && (self.ring_near(body, p, near))
+                .is_some_and(|(far, _, node, at)| !far && height(node, at).is_some_and(storey))
+        {
+            return None;
+        }
         // The thing whose box holds the point, else one whose box keeps a body of this size off it; with none, a
         // building's own box that does, or the edge of the floor the point is on.
-        let near = |(_, b): &&(Option<Id>, Solid)| {
+        let too_near = |(_, b): &&(Option<Id>, Solid)| {
             room.at_height(y, [b.y0, b.y1]) && cut_round(&b.ring, at, radius)
         };
-        let thing = (about.boxes.iter().filter(near))
+        let thing = (about.boxes.iter().filter(too_near))
             .filter_map(|(of, b)| Some((!within(&b.ring, at, 0), (*of)?)))
             .min()
             .map(|(_, thing)| thing);
-        if thing.is_none() && on.is_none() && !about.boxes.iter().any(|b| near(&b)) {
+        if thing.is_none() && on.is_none() && !about.boxes.iter().any(|b| too_near(&b)) {
             return None;
         }
         let apart = match (thing, on) {

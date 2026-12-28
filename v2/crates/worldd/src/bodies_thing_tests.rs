@@ -1260,6 +1260,29 @@ fn only_a_walk_a_soul_is_sent_on_goes_beside_what_stands_at_the_point() {
     assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
 }
 
+/// #11675: a point at a post, with ground within a walker's goal tolerance of it, is still the walk's own goal: the
+/// spot tables grant the nearest place to it, not one beside the post on the walker's side.
+#[test]
+fn a_walk_to_a_point_by_a_post_is_still_sent_to_the_point() {
+    let post = r#"{"id": "post", "def": "core-table@1", "ref": "core-table@1", "parent": null,
+        "pose": [4000, 0, 26000, 0], "world": [4000, 0, 26000, 0], "scale_ppm": 1000000, "name": "post",
+        "solids": [[0, 0, 50, 50, 0, 0, 2000, 0, 0]]}"#;
+    let (mut b, live, closed) = bench_with(&[post.to_owned()]);
+    let (walker, ground) = (live.nodes["walker"], b.town.ground);
+    let world = World {
+        tree: &live.tree,
+        closed: &closed,
+    };
+    let at = Vec3::new(4 * M + 100_000, 0, 26 * M);
+    let view = b.town.view_for(walker).unwrap();
+    let me = *b.runner.controller.body(walker).unwrap();
+    assert_eq!(view.level_under(&me, at), None, "too near the post to stand");
+    let sent = b
+        .goal(Some(&world), walker, ground, Some(at))
+        .expect("within a goal's tolerance");
+    assert_eq!((sent.node, sent.point()), (ground, at));
+}
+
 /// #8833: a refusal's place to stand is told only to a Soul that may know it. A place on the floor of a closed
 /// container, or in it at any depth, and a place by a thing in one, are not told to a Soul the container keeps out,
 /// and are told to its owner, who sees in; a place on the open ground by a thing in the open is told to both; a node

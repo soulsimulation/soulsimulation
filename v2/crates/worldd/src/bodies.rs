@@ -2375,7 +2375,11 @@ impl Bodies {
         if self.town.passage_at(self.town.ground, p).is_some() {
             return None;
         }
-        self.town.view_for(body).ok()?.beside_thing(&b, radius, p)
+        let near = i64::try_from(STOPPED_SHORT_MM).unwrap_or(0) * 1000;
+        self.town
+            .view_for(body)
+            .ok()?
+            .beside_thing(&b, radius, p, near)
     }
 
     /// Where a walk to `node` goes: `point` in its frame, on a node a body stands on (`no-surface` on any other); with none, the stand point of `node`'s seat; else a free
