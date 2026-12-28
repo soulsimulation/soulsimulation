@@ -838,13 +838,17 @@ impl<'a> Climb<'a> {
     /// Whether the straight line from `from` to `to` is a way out, sampled every [`CLIMB_SAMPLE`]: each point off the
     /// floor lies over water or wading ground, or on the boxes of the thing climbed out of (grown by the body's
     /// clearance), never on another cut (a wall, a fence, a box, another hull); and once on the floor it stays on it.
+    /// Between the water and the floor may lie a strip that is neither, as long as it is narrower than the clearance: a
+    /// bank too steep to stand on, which a body steps over (#11181). A cut is never that narrow, since each takes the
+    /// clearance from the floor on both its sides.
     fn way_out(&self, to: Vec3) -> bool {
         let from = self.from;
         let grow = (self.build.size.radius_mm() + crate::ground::MARGIN + 10) * 1000;
         let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
         let len = (dx * dx + dz * dz).isqrt() as i64;
         let n = len / CLIMB_SAMPLE + 1;
-        let mut on = false;
+        let steep = (self.build.size.radius_mm() + crate::ground::MARGIN) * 1000 / CLIMB_SAMPLE;
+        let (mut on, mut over, mut bank) = (false, false, 0);
         for k in 0..=n {
             let p = Vec3::new(
                 from.x + (dx * i128::from(k) / i128::from(n)) as i64,
@@ -856,8 +860,12 @@ impl<'a> Climb<'a> {
                 return false;
             }
             if !here && !self.passes(p, grow) {
-                return false;
+                bank += 1;
+                if !over || bank > steep {
+                    return false;
+                }
             }
+            over |= !here && self.ground.wet(p);
             on |= here;
         }
         on

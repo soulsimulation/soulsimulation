@@ -229,7 +229,10 @@ impl Footing for Quay {
 
 /// A sample of the way that falls less than half a millimetre before the quay's edge is no wall: the water ends there by
 /// the millimetre and the floor begins by the micrometre. A film showed it in Eden: from one place on a pier the Soul went
-/// step by step, from another 4 cm beside it it stood and then sat in the boat. A real gap still leaves no way.
+/// step by step, from another 4 cm beside it it stood and then sat in the boat.
+///
+/// Nor is a strip narrower than a body's clearance: the bank of a canal, too steep to stand on, from which a canoe is
+/// boarded. A wider one leaves no way, as a wall does.
 #[test]
 fn i11181_a_way_whose_sample_falls_on_the_quays_edge_is_a_way() {
     let to = Vec3::new(0, 0, 2_000_000);
@@ -255,5 +258,9 @@ fn i11181_a_way_whose_sample_falls_on_the_quays_edge_is_a_way() {
     let at = Vec3::new(0, 0, sample);
     assert!(!quay.holds(at) && !quay.wet(at), "neither at {sample}");
     assert!(way(edge), "the way over the edge");
-    assert!(!way(edge - 100_000), "a gap of 0.1 m is no way");
+    assert!(way(edge - 200_000), "a steep bank of 0.2 m");
+    let wall = 2 * clearance();
+    assert!(!way(edge - wall), "the least a wall takes, {wall} um");
+    assert!(!way(edge - clearance() - 2 * CLIMB_SAMPLE), "nor half of it");
+    assert!(!way(-1_000_000), "and no water before it: no way at all");
 }
