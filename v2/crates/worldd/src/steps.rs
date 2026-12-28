@@ -6661,7 +6661,7 @@ impl Engine {
                 .rotate(load.middle)
                 .and_then(|v| pose.position.plus(v))
                 .map_err(|_| invalid_station())?;
-            let carry_stations = || {
+            let carry_stations = |one_side: bool| {
                 stations(
                     load,
                     grips,
@@ -6674,6 +6674,9 @@ impl Engine {
                         // side, one of them would have to stand under the build.
                         if goes.is_some() {
                             return Some([[ends[1], 0], [ends[0], 0]]);
+                        }
+                        if !one_side {
+                            return None;
                         }
                         let ph = tree.handle(plan)?;
                         let turn = asm
@@ -6760,12 +6763,36 @@ impl Engine {
                     },
                 )
             };
+            use replica::kinds::sizes::Size;
+            let kept_by = |places: &[Vec3]| {
+                let mut holders = members
+                    .iter()
+                    .filter(|m| self.activities.holder(m.body).is_some());
+                holders.any(|m| {
+                    let Ok((floor, feet)) = stands(c, m.body) else {
+                        return false;
+                    };
+                    let size = body_class(c, m.body);
+                    let mut near = places.iter().zip(&bodies);
+                    floor == ground
+                        && near.any(|(p, (_, s))| apart(feet, *p) < s.apart_mm(size) * 1000)
+                })
+            };
             let stations = match raise? {
                 Some(geo) => {
                     raise::check_sides(&bodies)?;
                     raise::crew_places(&geo, grips, part, &bodies)?
                 }
-                None => carry_stations()?,
+                None => {
+                    let first = carry_stations(true)?;
+                    // #11617: the open side of its place is a preference alone. Where one who holds up a part of the
+                    // build stands in a working place on that side of it as it lies, its crew stands to either side.
+                    let usual = |(_, s): &(Id, Size)| s.reach_more_mm() == 0;
+                    let other = (goes.is_none() && bodies.iter().all(usual) && kept_by(&first))
+                        .then(|| carry_stations(false).ok())
+                        .flatten();
+                    other.filter(|o| !kept_by(o)).unwrap_or(first)
+                }
             };
             let mut places = hands
                 .iter()
