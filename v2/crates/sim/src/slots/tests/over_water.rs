@@ -151,6 +151,40 @@ fn i11181_the_way_into_a_boat_goes_down_at_its_side_and_level_inside_it_and_back
     }
 }
 
+/// At a bank too steep to stand on, a strip between the water and the ground, a body walks out over it as it walked in:
+/// it is never set on the bank at once.
+#[test]
+fn i11181_a_body_walks_out_over_a_steep_bank_as_it_walked_in() {
+    let mut w = moored(0);
+    w.water[0][3] -= 200_000;
+    let n = ask(&mut w).expect("getting in");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    let mut t = 0;
+    let path = feet(&mut w, &mut t, contact + 1_000_000);
+    within_a_walk("in", &path);
+    let b = w.bodies[0];
+    assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
+    let up = mv("souls:rise");
+    let up = w.slots.rise(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &Near,
+        b,
+        &up,
+        t,
+    );
+    let up = w.moves.record(up.expect("rising")).expect("in progress");
+    let until = up.contact_at() + 12_000_000;
+    let path = feet(&mut w, &mut t, until);
+    within_a_walk("out", &path);
+    assert!(path[0].z < SIDE, "it sets off in the boat: {:?}", path[0]);
+    let p = w.c.body(b).expect("a body").pose;
+    assert!(matches!(p.support, Support::Surface { .. }), "on the bank");
+    assert_eq!(p.position.y, 0);
+}
+
 /// A boat moored farther off than a step is got into as before, never refused: down in one line from the rim.
 #[test]
 fn i11181_a_boat_farther_off_than_a_step_is_boarded_as_before() {

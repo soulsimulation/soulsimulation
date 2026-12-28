@@ -368,6 +368,8 @@ pub(crate) fn find_rise(
         // below, or stays. Nor is a body seated whose rise point lies off the exit (#6607) with no way out to it: it is
         // never set down beside its seat past a cut; it climbs out below instead.
         if way || (!r.stood && on_exit) {
+            // Over a steep bank it walks out as it walked in ([`Climb::way_in`], #11181), never set on the bank at once.
+            let way = way || clear.way_in(to);
             return Ok(Some(Risen::Steps { to, way }));
         }
     }
@@ -842,9 +844,10 @@ impl<'a> Climb<'a> {
         self.way(to, 0)
     }
 
-    /// [`Climb::way_out`] for a sit, whose body stands at `to` already: between the water and the floor there may lie a
-    /// strip that is neither, narrower than the body's clearance: a bank too steep to stand on, which it steps over
-    /// (#11181). A cut is never that narrow, since each takes the clearance from floor and water on both its sides.
+    /// [`Climb::way_out`] for a sit, whose body stands at `to` already, and for a rise to the seat's own exit: between
+    /// the water and the floor there may lie a strip that is neither, narrower than the body's clearance: a bank too
+    /// steep to stand on, which it steps over (#11181). A cut is never that narrow, since each takes the clearance from
+    /// floor and water on both its sides.
     fn way_in(&self, to: Vec3) -> bool {
         let clearance = (self.build.size.radius_mm() + crate::ground::MARGIN) * 1000;
         self.way(to, clearance / CLIMB_SAMPLE)
