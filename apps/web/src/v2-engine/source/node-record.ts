@@ -52,7 +52,7 @@ const READ = {
   defBodies: (rec, f) => { const own = f.get(102); if (Array.isArray(own)) rec.defBodies = own.flatMap((r) => (Array.isArray(r) && bytes(r[0]) && bytes(r[1]) ? [[text.decode(r[0]), text.decode(r[1])] as [string, string]] : [])); },
   // the open ground's palette (import-eden's field 103, `souls:<palette>`), which the page colours its ground by
   // and its own colours (177, #11569) in that name
-  groundPalette: (rec, f) => { const palette = f.get(103), named = withColours(typeof palette === 'string' ? palette : '', f.get(177)); if (named && f.has(25)) rec.groundPalette = named; },
+  groundPalette: (rec, f) => { const palette = f.get(103), named = withColours(typeof palette === 'string' ? palette : '', f.get(177)); if (named && f.has(25)) rec.groundPalette = named; else if (!f.has(25) && f.has(177)) rec.ownColours = f.get(177); },
   shape: (rec, f) => { shapeFields(rec, f); },
   solids: (rec, f) => { if (Array.isArray(f.get(12))) rec.solids = rows(f.get(12)); },
   ways: (rec, f) => { const ways = wayRows(f.get(21), key); if (ways) rec.ways = ways; }, // E205: a floor's stair and ladder links (`sim::links::F_STAIRS`)

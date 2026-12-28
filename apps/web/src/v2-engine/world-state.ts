@@ -19,13 +19,13 @@ import { KIND_SLOTS } from './source/kind-bounds.ts';
 import type { BodyPlace } from './take-bodies.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { GROUND_PALETTES } from '@souls/ground';
-import { madeOf } from '../gen-mesh/own-ground.ts';
+import { madeOf, withAreas } from '../gen-mesh/own-ground.ts';
 import { setWeatherRule } from './weather-rule.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; origin?: string; sky?: Record<number, unknown>; fields?: Record<number, unknown>;
   tint?: [string, number][]; slot?: number | null; pos?: [number, number, number]; rot?: [number, number, number, number]; soul?: string | null; slots?: number[][];
-  texts?: Record<number, string | null>; groundPalette?: string; tiles?: unknown; far?: unknown; gone?: true;
+  texts?: Record<number, string | null>; groundPalette?: string; ownColours?: unknown; tiles?: unknown; far?: unknown; gone?: true;
   def?: string; defines?: string; entry?: Uint8Array; params?: unknown; outline?: unknown; line?: unknown; lineWidth?: unknown };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 
@@ -440,6 +440,8 @@ export class WorldState {
   palette?: string;
   /** #11569: the world's own colours (null: none any more), once its node has named some. */
   mood?: unknown[] | null;
+  /** #11569: the places with ground colours of their own, by node. */
+  private readonly coloured = new Map<string, { outline?: unknown; rows: unknown }>();
   /** #8148: the open ground's palette (null: none), once the stream has shown the open ground. */
   ground: string | null | undefined = undefined;
   /** #8295: the palette the layer's captured scene came with (null: none), read once, before any diff; the ground keeps
@@ -538,6 +540,8 @@ export class WorldState {
       if (n.parent === null && n.sky && (n.sky[89] || this.palette)) this.palette = String(n.sky[89] ?? '').split(':').pop() || NO_PALETTE; // an undone one is an empty list
       if (n.parent === null && n.sky && (n.sky[F_MOOD] || this.mood)) this.mood = Array.isArray(n.sky[F_MOOD]) && (n.sky[F_MOOD] as unknown[]).length ? (n.sky[F_MOOD] as unknown[]) : null;
       if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
+      else if (n.ownColours) { this.coloured.set(n.id, { outline: n.outline, rows: n.ownColours }); this.ticks.set(GROUND, tick); }
+      else if (this.coloured.delete(n.id)) this.ticks.set(GROUND, tick);
       if (!n.origin) continue;
       const s = this.stateOf(n);
       if (s) { this.again.add(n.origin); this.things.set(n.origin, s); this.ticks.set(n.origin, tick); this.origins.set(n.id, n.origin); }
@@ -575,6 +579,7 @@ export class WorldState {
   /** A node gone from the stream: its thing is not drawn by the layer from `tick`. */
   private remove(id: string, tick: number): void {
     this.drives(id, undefined, tick);
+    if (this.coloured.delete(id)) this.ticks.set(GROUND, tick);
     this.nodes.delete(id); this.changed.delete(id); this.riders.delete(id); this.carriers.delete(id);
     const o = this.origins.get(id); if (o) { forgetText(o); this.again.delete(o); this.seen.delete(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
     const was = this.captured.get(id); if (was) { this.seen.delete(was); this.hidden.set(was, tick); this.holding.delete(was); this.captured.delete(id); }
@@ -705,7 +710,8 @@ export class WorldState {
     this.check(layer);
     if (layer?.model && this.capturedGround === undefined) this.capturedGround = layer.fromStream ? null : layer.model.state?.ground?.palette ?? null;
     // colours of its own on a ground that names no palette: over the captured one's (`~` ends the palette's name, own-ground.ts)
-    const ground = this.ground === null ? this.capturedGround : this.ground?.startsWith('~') ? `${madeOf(this.capturedGround ?? 'grass')}${this.ground}` : this.ground;
+    const open = this.ground === null ? this.capturedGround : this.ground?.startsWith('~') ? `${madeOf(this.capturedGround ?? 'grass')}${this.ground}` : this.ground;
+    const ground = this.coloured.size && open !== undefined ? withAreas(open ?? 'grass', this.coloured.values()) : open;
     // #9660: asked five times a second, and in a crowd something has nearly always changed since the last time, but only a few
     // things: those are looked at, and those the layer holds another record of. The model's maps have a new `revision` with
     // each edit (world-compiler ModelMap); records are never changed in place.

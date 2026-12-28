@@ -50,13 +50,20 @@ export function paintSky(m: Mood, zenith: THREE.Color, horizon: THREE.Color, air
 
 /** Clear air is this thick when one sees `sight` metres: a twentieth of a thing's own colour is left at that distance. */
 const thickness = (sight: number) => Math.sqrt(-Math.log(.05)) / sight;
-/** The clear air's haze for an eye at height `y`; `own` the page's, already thinned with height. What is thicker than that lies
- * low, as a weather's fog does, so that a look from above still shows the ground. */
-export function hazeOf(m: Mood | null, own: number, y: number): number {
-  if (!m?.sight) return own;
+/** The air's haze for an eye at height `y`; `own` the page's clear air, already thinned with height, `weather` what fog and
+ * rain add to it. With a sight of the world's own the thicker of that and the weather counts, not both. What is thicker than
+ * the page's own lies low, as a weather's fog does, so that a look from above still shows the ground. */
+export function hazeOf(m: Mood | null, own: number, weather: number, y: number): number {
+  if (!m?.sight) return own + weather;
   const thick = thickness(m.sight), low = 1 / (1 + Math.max(0, y - 6) / 10);
-  return thick <= own ? thick : own + (thick - own) * low;
+  return Math.max(thick <= own ? thick : own + (thick - own) * low, weather);
 }
+
+/** The light on things goes this far towards the colour given, by day; the sky goes all the way. */
+const LEAN = .65;
+/** A light's colour is at least this bright (its strongest part), so that faces stay readable under a dark one. */
+const LEAST = .5;
+const light = (c: THREE.Color): THREE.Color => { const most = Math.max(c.r, c.g, c.b); t.copy(c); return most >= LEAST ? t : most > 1e-3 ? t.multiplyScalar(LEAST / most) : t.setScalar(LEAST); };
 
 /** The colours of the sun's light and of the sky's light on things, over whoever writes them (Daylight, the light's look). */
 export class MoodLight {
@@ -70,7 +77,7 @@ export class MoodLight {
     for (const [tint, part] of this.tints) {
       const c = m[part], base = tint.sample();
       if (!base) continue;
-      if (c) tint.write(t.copy(base).lerp(c, .2 + .75 * day)); else tint.restore();
+      if (c) { const to = light(c); tint.write(to.lerp(base, 1 - LEAN * (.2 + .8 * day))); } else tint.restore();
     }
   }
   restore(): void { if (!this.on) return; this.on = false; for (const [tint] of this.tints) tint.restore(); }

@@ -4,7 +4,7 @@
 // viewer paints the same ground. Owner: L3.
 import * as THREE from 'three';
 import { col, mottled, playaMottle } from './playa-mottle.ts';
-import { coloursOf, madeOf } from './own-ground.ts';
+import { areaAt, areasOf, coloursOf, madeOf, openOf } from './own-ground.ts';
 
 import { GROUND_PALETTES } from '@souls/ground';
 // #8148: the one list (content/ground/palettes.json), which the engine checks a creator's set by; each has a colour
@@ -30,25 +30,20 @@ const PAL: Record<GroundPalette, P> = {
 };
 /** A palette's colours, or a ground's own over them (#11569, own-ground.ts): plain, neither mottled nor with the turf's
  *  shader, which paint in colours of their own; and no snow on a ground that was all snow. */
-const OWN = new Map<string, P>();
-function palOf(palette: string | undefined): P {
-  const own = coloursOf(palette), p = PAL[(madeOf(palette) as GroundPalette) || 'grass'] ?? PAL.grass;
-  if (!own) return p;
-  let mine = OWN.get(palette!);
-  if (!mine) {
-    const [low, base, high, rock] = own;
-    if (OWN.size > 63) OWN.clear();
-    OWN.set(palette!, mine = { ...p, low: low ?? p.low, base: base ?? p.base, high: high ?? p.high, rock: rock ?? p.rock, shore: low ?? base ?? p.shore, noise: p.noise || 0.05, ...(p.snow === 0 ? { snow: undefined } : {}) });
-  }
-  return mine;
+function ownOver(p: P, [low, base, high, rock]: (string | undefined)[]): P {
+  return { ...p, low: low ?? p.low, base: base ?? p.base, high: high ?? p.high, rock: rock ?? p.rock, shore: low ?? base ?? p.shore, noise: p.noise || 0.05, ...(p.snow === 0 ? { snow: undefined } : {}) };
 }
+const palOf = (palette: string | undefined): P => {
+  const own = coloursOf(palette), p = PAL[(madeOf(palette) as GroundPalette) || 'grass'] ?? PAL.grass;
+  return own ? ownOver(p, own) : p;
+};
 /** Palettes whose terrain also takes the Eden realism ground shader (presentation only). */
-export const groundRealismFor = (palette: string | undefined) => palette === 'meadow';
+export const groundRealismFor = (palette: string | undefined) => openOf(palette) === 'meadow';
 /** The level-ground colour of a palette (what a lawn's soft edge fades into). */
 export const groundBaseFor = (palette: string | undefined) => palOf(palette).base;
 /** The near colour of the generic horizon ring a world without a far-land thing gets (WorldEntityLayer.buildHorizon):
  *  grass keeps the ring's own green; any other palette its level ground, so a desert world has a desert horizon. */
-export const horizonBaseFor = (palette: string | undefined) => (!palette || palette === 'grass' || !(madeOf(palette)! in PAL) ? '#6f8f6a' : palOf(palette).base);
+export const horizonBaseFor = (palette: string | undefined) => (!palette || openOf(palette) === 'grass' || !(madeOf(palette)! in PAL) ? '#6f8f6a' : palOf(palette).base);
 function n2(x: number, z: number) { const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453; return s - Math.floor(s); }
 
 /** The palette's colour before the playa mottling (height, slope, rock, snow); returns whether this height is mottled (where the palette is). */
@@ -62,16 +57,23 @@ function paint(p: P, c: THREE.Color, y: number, slope: number, base: number): bo
   if (p.snow !== undefined && h > p.snow) c.lerp(col(p.snowC ?? '#f2f4f6'), Math.min(1, (h - p.snow) / 50));
   return h > -0.2;
 }
+/** What a sheet laid over the ground takes the colour of, at (x, z), in a place with colours of its own; null for none there. */
+export function areaColourFor(palette: string | undefined): ((x: number, z: number) => string | null) | null {
+  const areas = areasOf(palette);
+  return areas.length ? (x, z) => areaAt(areas, x, z)?.colours[1] ?? null : null;
+}
 /** Terrain vertex colour for a palette (the grass palette reproduces today's colouring plus a little noise). */
 export function terrainColorFor(palette: string | undefined): (c: THREE.Color, y: number, slope: number, base: number, x?: number, z?: number) => void {
-  const p = palOf(palette);
+  const open = palOf(palette), made = openOf(palette), dapple = mottled(made), areas = areasOf(palette), own = new Map(areas.map((a) => [a, ownOver(open, a.colours)]));
   return (c, y, slope, base, x = 0, z = 0) => {
-    if (paint(p, c, y, slope, base) && mottled(palette)) playaMottle(c, x, z, palette);
+    const area = areas.length ? areaAt(areas, x, z) : null, p = area ? own.get(area)! : open;
+    if (paint(p, c, y, slope, base) && dapple && !area) playaMottle(c, x, z, made);
     if (p.noise > 0) { const k = 1 + (n2(Math.floor(x / 4), Math.floor(z / 4)) - 0.5) * 2 * p.noise; c.r = Math.min(1, c.r * k); c.g = Math.min(1, c.g * k); c.b = Math.min(1, c.b * k); }
   };
 }
 /** Phone arrival (lane L3): for a mottled palette (no positional noise), the colour before the mottling and whether the
- *  vertex is mottled, so the mottling can run in a worker (playa-mottle.ts mottleColors); null for every other palette.
+ *  vertex is mottled, so the mottling can run in a worker (playa-mottle.ts mottleColors); null for every other palette,
+ *  and for one with places in colours of their own.
  *  `paint` then `playaMottle` where it returns true is exactly terrainColorFor. */
 export function terrainColorDeferred(palette: string | undefined): ((c: THREE.Color, y: number, slope: number, base: number) => boolean) | null {
   const p = palOf(palette);

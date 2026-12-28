@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { hazeOf, moodOf } from './mood.ts';
+import { hazeOf, moodOf, paintSky } from './mood.ts';
 
 (globalThis as unknown as { location?: URL }).location ??= new URL('http://offline.invalid/w/fixture');
 const { createWorldAtmosphere } = await import('../WorldAtmosphere.ts');
@@ -36,7 +36,7 @@ const near = (a: string, b: string) => { const x = new THREE.Color(`#${a}`), y =
 test('at a clear noon the sky, the haze and the lights are the colours given', () => {
   const plain = drawn(null), own = drawn(EVENING);
   assert.deepEqual([own.zenith, own.horizon, own.air], ['4a6fa5', 'ffb0c0', 'ffc4cc']);
-  assert.ok(near(own.sun, 'ffa070') < 0.1 && near(own.light, 'ffd8dc') < 0.1, `${own.sun} ${own.light}`);
+  for (const [part, c] of [['sun', 'ffa070'], ['light', 'ffd8dc']] as const) assert.ok(near(own[part], c) < near(plain[part], c) * 0.6, `${part}: most of the way, ${plain[part]} to ${own[part]}`);
   assert.ok(Math.abs(own.sunStrength / plain.sunStrength - 0.6) < 1e-6);
   assert.ok(own.haze > 5 * plain.haze, 'one sees 200 m');
 });
@@ -72,9 +72,12 @@ test('set, changed and taken back while the page is open, each in the next frame
 
 test('one sees as far as was said, and from above still the ground', () => {
   const left = (haze: number, d: number) => Math.exp(-((haze * d) ** 2)), mood = (sight: number) => moodOf([['mood:sight', sight]]);
-  for (const sight of [100, 500, 2000]) assert.ok(Math.abs(left(hazeOf(mood(sight), 0.0009, 2), sight) - 0.05) < 1e-9, `${sight} m`);
-  assert.ok(left(hazeOf(mood(100), 0.0007, 150), 200) > 0.7, 'the ground from 150 m up');
-  assert.equal(hazeOf(null, 0.0009, 2), 0.0009);
+  for (const sight of [100, 500, 2000]) assert.ok(Math.abs(left(hazeOf(mood(sight), 0.0009, 0, 2), sight) - 0.05) < 1e-9, `${sight} m`);
+  assert.ok(left(hazeOf(mood(100), 0.0007, 0, 150), 200) > 0.7, 'the ground from 150 m up');
+  assert.equal(hazeOf(null, 0.0009, 0.004, 2), 0.0049);
+  const clear = hazeOf(mood(500), 0.0009, 0, 2);
+  assert.equal(hazeOf(mood(500), 0.0009, clear / 2, 2), clear, 'a thin fog adds nothing to it');
+  assert.equal(hazeOf(mood(500), 0.0009, clear * 2, 2), clear * 2, 'a thicker one is what counts');
 });
 
 test('in a world whose look has a sky of its own (Mars), a creator\'s colours are the ones seen, and that sky is back without them', async () => {
@@ -97,8 +100,27 @@ test('in a world whose look has a sky of its own (Mars), a creator\'s colours ar
     return [dome.uZenith.value, dome.uHorizon.value, (scene.fog as THREE.FogExp2).color, light.sun.color, light.hemi.color].map((c) => c.getHexString());
   };
   const mars = seen(null), own = seen(EVENING), sight = seen([['mood:sight', 300]]);
-  for (const [i, c] of ['4a6fa5', 'ffb0c0', 'ffc4cc', 'ffa070', 'ffd8dc'].entries()) assert.ok(near(own[i], c) < 0.25, `${i}: ${own[i]}, not ${c}`);
+  for (const [i, c] of ['4a6fa5', 'ffb0c0', 'ffc4cc', 'ffa070', 'ffd8dc'].entries()) assert.ok(near(own[i], c) < (i < 3 ? 0.25 : 0.5), `${i}: ${own[i]}, not ${c}`);
   assert.ok(near(mars[0], own[0]) > 0.2, `${mars[0]} ${own[0]}`);
   assert.deepEqual(sight, mars, 'how far one sees changes no colour');
   look.dispose(); atmosphere.dispose(); light.dispose();
+});
+
+test('light in a colour as dark as can be still shows faces, and a dark sky stays as dark as was said', () => {
+  const plain = drawn(null), own = drawn([['mood:sun', 0x000000], ['mood:light', 0x200000], ['mood:zenith', 0x101018]]);
+  assert.equal(own.zenith, '101018');
+  for (const part of ['sun', 'light'] as const) assert.ok(bright(own[part]) >= 0.5 && bright(own[part]) <= bright(plain[part]), `${part} ${own[part]}`);
+});
+
+test('through dusk the sky goes from the colours given into the night in one tone, without a jump', () => {
+  let last = Infinity;
+  for (let day = 1; day >= -1e-9; day -= 0.05) {
+    const [zenith, horizon, air] = ['20304a', '806050', '907060'].map((c) => new THREE.Color(`#${c}`).multiplyScalar(0.05 + 0.95 * day));
+    paintSky(moodOf(EVENING)!, zenith, horizon, air, Math.max(0, day), 0, 0);
+    const b = Math.max(horizon.r, horizon.g, horizon.b);
+    assert.ok(b <= last && (last === Infinity || last - b < 0.12), `${day.toFixed(2)}: ${last} to ${b}`);
+    assert.ok(horizon.r > horizon.b && horizon.r > horizon.g, 'still its rose');
+    last = b;
+  }
+  assert.ok(last > 0.01 && last < 0.12, `night: ${last}`);
 });

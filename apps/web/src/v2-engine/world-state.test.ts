@@ -563,6 +563,19 @@ test('#11569: a ground\'s own colours lie over its palette, or over the captured
   }
 });
 
+test('#11569: a place\'s own ground colours come and go with the place, over whatever ground lies open', () => {
+  const { l, apply } = layer([]), ws = new WorldState(), shown = () => (l.model.state as { ground?: { palette?: string } }).ground?.palette;
+  (l.model.state as { ground?: unknown }).ground = { palette: 'desert' };
+  const yard = (rows?: unknown) => ({ id: 'y.1', kind: 'souls:yard@ab', parent: 'g.1', outline: [[0, 0], [4_000, 0], [4_000, 4_000]], ...(rows ? { ownColours: rows } : {}) });
+  const says = (nodes: unknown[], removed: string[] = []) => { ws.receive({ ...part(nodes as never[]), p: { ...(part(nodes as never[]) as unknown as { p: object }).p, removed } } as never); apply(ws.diff(l, 0)); };
+  says([yard([['ground:base', 0x9c3b22]]), { id: 'g.1', kind: 'eden:ground@ab', parent: 'w.1', tiles: [] }]);
+  assert.equal(shown(), 'desert~~~~~.9c3b22..@0,0 4,0 4,4');
+  assert.equal(ws.diff(l, 0), null, 'once drawn, no diff again');
+  says([yard()]); assert.equal(shown(), 'desert', 'undone');
+  says([yard([['ground:base', 0x9c3b22]])]); says([], ['y.1']);
+  assert.equal(shown(), 'desert', 'gone with its place');
+});
+
 /** A layer whose scene came with a ground palette (or none), and a stream's open ground that names one (or none). */
 function groundLayer(palette?: string, fromStream = false) {
   const { l, apply } = layer([]), state = () => (l.model.state as { ground?: { palette?: string } });
