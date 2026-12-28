@@ -1979,6 +1979,7 @@ export class WorldEntityLayer {
   /** P7: sectors drawn coarse at the arrival, still to be refined (keys `sx,sz`). */
   private coarse = new Set<string>();
   private rebuildTerrain(onlyTiles?: Set<string>, deferMottle = false, fineNear?: { at: [number, number][]; r: number; view?: ViewWedge | null }) {
+    this.groundMaker?.arrive();   // the new squares are made of the heights there are: ground that still comes up is where it goes first
     this.dropParts(); this.dropParts('streamParts');   // #7047: a thing part-built on the old ground is built again on the new
     for (const _ of this.terrainSteps(onlyTiles, deferMottle, fineNear)) { /* every sector now */ }
   }
@@ -2047,7 +2048,7 @@ export class WorldEntityLayer {
       this.terrainGroup.add(this.far.mesh);
     }
     const far = this.far!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette;
-    yield* far.lay(this.farColours(), same ? onlyTiles : undefined);
+    try { yield* far.lay(this.farColours(), same ? onlyTiles : undefined); } catch (error) { if (!same) this.dropFar(); throw error; }   // a new one half laid is none: the next try makes it whole
     if (groundRealismFor(palette)) applyWorldRealism(far.mesh, { classify: () => 'ground' });
     return new Set(from.flatMap(([x, y, z]) => far.wanted({ x, y, z }, this.perM, this.sectors)).filter((k) => !this.land || this.land.held(k)));
   }

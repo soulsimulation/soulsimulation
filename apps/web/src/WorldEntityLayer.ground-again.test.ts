@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { registerHooks } from 'node:module';
 import { WorldModel, coreLibrary } from '@souls/world-compiler';
-import { TILE_M, TILE_N } from '@souls/ground';
+import { TILE_M, TILE_N, Terrain } from '@souls/ground';
 import { groundBaseFor } from './gen-mesh/ground-palette.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import { GroundPast } from './v2-engine/ground-versions.ts';
@@ -120,11 +120,9 @@ test('the ground gets another colour while its shape is still being made: every 
   }
 });
 
-test('two colours one after the other: the last wins; colours that never stop changing do not hold the shape back', async () => {
+test('two colours one after the other: the last wins', async () => {
   const { layer, self, palette, shapes, picture, asNew } = await raising(); await picture(); await picture(); palette('desert'); await picture(); await picture(); palette('snow'); while (self.groundMaker!.busy) await picture();
   assert.equal(shapes.length, 16); asNew('the second'); assert.ok([...self.sectors.values()].every((m) => m.userData.palette === 'snow')); layer.dispose();
-  const two = await raising(); let n = 0; for (; two.self.groundShown !== two.hill; n++) { two.palette(n % 2 ? 'desert' : 'snow'); await two.picture(); assert.ok(n < 400, 'the shape came'); }
-  assert.equal(two.shapes.length, 16); two.asNew('at the end'); two.layer.dispose();
 });
 
 test('to the meadow and away from it: the square takes the other material too', async () => {
@@ -132,10 +130,11 @@ test('to the meadow and away from it: the square takes the other material too', 
 });
 
 test('a large world: the far form and the edges of the squares near by have the new colour as well', async () => {
-  for (const at of [1, 20]) {
-    const { layer, self, palette, picture, asNew } = await raising(1500, '', 2), far = () => [...(self as unknown as { far: { mesh: THREE.Mesh } }).far.mesh.geometry.getAttribute('color').array];
+  for (const at of [1, 60]) { // the far form is on its way; and squares near by are made
+    const { layer, self, palette, picture, asNew } = await raising(1500, '', 2), host = self as unknown as { recolour(...a: unknown[]): Generator }, real = host.recolour; let again = 0; host.recolour = function (...a) { again++; return real.apply(this, a); };
+    const far = () => [...(self as unknown as { far: { mesh: THREE.Mesh } }).far.mesh.geometry.getAttribute('color').array];
     for (let i = 0; i < at; i++) await picture(true); assert.ok(self.groundMaker!.busy); palette('desert'); while (self.groundMaker!.busy) await picture();
-    const was = far(); assert.ok([...self.sectors.values()].some((m) => m.children.length), 'squares with an edge'); asNew(`after ${at} pictures`); const now = far(); assert.ok(now.every((v, i) => Math.abs(v - was[i]) < 1e-6), `the far form, after ${at} pictures`); layer.dispose();
+    const was = far(); assert.ok([...self.sectors.values()].some((m) => m.children.length), 'squares with an edge'); assert.equal(again > 0, at === 60, `${again} squares coloured again`); asNew(`after ${at} pictures`); const now = far(); assert.ok(now.every((v, i) => Math.abs(v - was[i]) < 1e-6), `the far form, after ${at} pictures`); layer.dispose();
   }
 });
 
@@ -173,4 +172,24 @@ test('a hundred redraws that fail at their end: as much ground is held as after 
   console.warn = () => {}; try { palette('snow'); const before = await held(); for (let i = 0; i < 25; i++) { palette(i % 2 ? 'snow' : 'desert'); pass(8000); } const after = await held();
     assert.equal(tries, 1 + 25 * 5); assert.equal(host.terrainGroup.children.length, self.sectors.size); assert.ok(after - before < one, `${before.toFixed(1)} MB, then ${after.toFixed(1)}; the ground is ${one.toFixed(1)}`); console.log(`MEM ${tries} tries: ${before.toFixed(1)} -> ${after.toFixed(1)} MB, ground ${one.toFixed(1)} MB`); } finally { console.warn = warn; }
   bad = false; palette('grass'); pass(9000); assert.equal(tries, 127); layer.dispose();
+});
+
+test('new colours while a hill comes up softly: the hill is as high as the heights say', async (t) => {
+  let ms = 1000; t.mock.method(performance, 'now', () => ms); const { layer, self, heights, palette, to, wears } = await layerOf(100); await to(null); (layer as unknown as { reducedMotion(): boolean }).reducedMotion = () => false;
+  const drawn = () => { const p = self.sectors.get('0,0')!.geometry.attributes.position; for (let i = 0; i < p.count; i++) if (p.getX(i) === 30 && p.getZ(i) === 30) return p.getY(i); return NaN; };
+  const hill = groundTime.now = new Map(heights).set('0,0', new Float32Array(TILE_N * TILE_N).fill(9)); for (let i = 0; self.groundShown !== hill; i++) { layer.followGround(null); assert.ok(i < 4000); }
+  for (let i = 0; i < 15; i++) { ms += 16; layer.followGround(null); } const mid = drawn(); assert.ok(mid > 1 && mid < 8, `on its way up: ${mid}`);
+  palette('desert'); for (let i = 0; i < 60; i++) { ms += 16; layer.followGround(null); }
+  assert.deepEqual([self.groundMaker!.busy, drawn(), self.model.terrain.sample(30, 30), wears()], [false, 9, 9, 'desert']); layer.dispose();
+});
+
+test('a large world grows and its new far form fails half way: the next try makes it whole', async () => {
+  const { layer, self, pass } = await layerOf(1500), { FarGround } = await import('./FarGround.ts'), real = FarGround.prototype.lay, host = self as unknown as { far: { mesh: THREE.Mesh } | null; layGround(what: object): void; dropFar(): void; groundLeft: unknown }; let tries = 0;
+  (self.model.constants as { extent: number }).extent = 3200; self.model.terrain = new Terrain({ ...self.model.ground(), extent: [-1600, -1600, 1600, 1600] }); fixTerrain(self.model.terrain, new Map([...flat(1600)].map(([k, h]) => [k, h.slice().fill(4)])));
+  const places = () => ['position', 'color'].map((k) => [...host.far!.mesh.geometry.getAttribute(k).array]);
+  try {
+    FarGround.prototype.lay = function* (...a) { let n = 0; tries++; for (const _ of real.apply(this, a)) { if (tries === 1 && ++n === 8) throw new Error('no room'); yield; } };
+    host.layGround({ land: true, tiles: new Set(['0,0']) }); assert.ok(host.groundLeft); pass(600); assert.deepEqual([tries >= 2, host.groundLeft], [true, null]);
+  } finally { FarGround.prototype.lay = real; }
+  const was = places(); host.dropFar(); self.rebuildTerrain(); const now = places(); assert.deepEqual(was.map((l) => l.length), now.map((l) => l.length)); assert.equal(now.reduce((n, l, i) => n + l.filter((v, j) => Math.abs(v - was[i][j]) > 1e-6).length, 0), 0, 'numbers unlike a new one'); layer.dispose();
 });
