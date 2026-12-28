@@ -3715,26 +3715,17 @@ fn moves_made(dir: &Path) -> Vec<(String, u64)> {
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn sit_ups_are_done_on_the_bench_and_the_sky_is_watched_from_the_hammock() {
-    let bench = facts_with(
-        &[(
-            "e_c2500004",
-            "core-situp_bench@1",
-            [300_000, 347, -14_000],
-            0,
-        )],
-        "situps",
-    );
-    for (facts, born, today, verbs, name, least) in [
+    let facts = facts_path();
+    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
+    for (born, today, verbs, name, least) in [
         (
-            bench.clone(),
-            "297.5,-14.0",
-            "e_c2500004",
+            "-9.6,87.0",
+            "e_43227ac9",
             &["eden:sit_ups"][..],
             "sit_ups",
             30,
         ),
         (
-            facts_path(),
             "52.6,70.5",
             "e_ed70c839",
             &["eden:lie", "eden:watch_sky", "eden:get_up"][..],
@@ -3742,7 +3733,6 @@ fn sit_ups_are_done_on_the_bench_and_the_sky_is_watched_from_the_hammock() {
             60,
         ),
     ] {
-        let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
         let (served, mut soul, dir) = serve(&facts, born, name, im.nodes["world"].scope());
         soul.0
             .set_read_timeout(Some(Duration::from_secs(300)))
@@ -3752,10 +3742,11 @@ fn sit_ups_are_done_on_the_bench_and_the_sky_is_watched_from_the_hammock() {
             .map(|verb| soul.act(verb, Some(im.nodes[today]), BTreeMap::new()))
             .collect();
         drop(served);
-        let made = moves_made(&dir);
+        let (made, sunk) = (moves_made(&dir), sunk(&dir));
         println!("{verbs:?}: {done:?}, moves {made:?}");
         let _ = std::fs::remove_dir_all(&dir);
         assert!(done.iter().all(Result::is_ok), "{verbs:?}: {done:?}");
+        assert_eq!(sunk, 0, "{name}: a body below what it stands on");
         let first = made.iter().position(|(m, _)| m.ends_with(name));
         let first = first.unwrap_or_else(|| panic!("{name}: never made, {made:?}"));
         let up = made[first..].iter().find(|(m, _)| m.ends_with("rise"));
@@ -3763,7 +3754,6 @@ fn sit_ups_are_done_on_the_bench_and_the_sky_is_watched_from_the_hammock() {
         let took = up.1.saturating_sub(made[first].1) / 1_000_000;
         assert!(took >= least, "{name}: made for {took} s, {made:?}");
     }
-    let _ = std::fs::remove_file(&bench);
 }
 
 /// C28 (#3541) A2: from C21's original house court, the same-ground form walk keeps its door crossings and reaches
