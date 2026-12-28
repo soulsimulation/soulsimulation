@@ -1,0 +1,40 @@
+# Trial, never merged.
+name: trial l27 net led
+on: { push: { branches: [trial/l27-net-led] } }
+permissions: { contents: read }
+concurrency: { group: trial-l27-net-led, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  led:
+    runs-on: ubuntu-24.04
+    strategy: { fail-fast: false, matrix: { what: [check, geometry, rows, leg] } }
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: git checkout -q HEAD~1; git log -1 --format=%H; cd v2; rustup show active-toolchain || rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+      - if: matrix.what == 'check'
+        run: |
+          cd v2; cargo fmt --all -- --check; echo "format clean"
+          cargo clippy -p worldd --all-targets --locked -- -D warnings; echo "clippy clean"
+          cargo check --release --locked -p worldd; echo "release check clean"
+      - if: matrix.what == 'geometry'
+        run: |
+          cd v2; cargo test -p worldd --test ordinary_geometry_commands --locked
+          cargo test -p worldd --lib --locked
+      - if: matrix.what == 'rows'
+        run: |
+          cd v2; cargo test -p worldd --test edit_served --locked --no-fail-fast -- i11485 stands_back:: sleepers::
+          ROW=backs_out::i11485_a_crew_that_one_of_them_leads_is_led_nowhere_meanwhile
+          run() { cargo test -p worldd --test edit_served --locked -- --nocapture --exact $ROW > $1 2>&1; }
+          say() { grep -aE '^out-(free|led): (Came|.*backs-out)|after the first stop|^test ' $1 | cut -c1-900; }
+          run /tmp/with || { say /tmp/with; tail -30 /tmp/with | cut -c1-600; exit 1; }
+          echo "== WITH the rule"; say /tmp/with; grep -aq '^test .* ok$' /tmp/with
+          echo "== WITHOUT the rule: this row has to be red"
+          sed -i 's/let own = crew\.is_some_and/let own = false \&\& crew.is_some_and/' crates/worldd/src/engine/quiet.rs
+          git diff --unified=0 | grep '^[+-]'; [ "$(git diff --numstat | cut -f1)" = 1 ]
+          if run /tmp/without; then say /tmp/without; echo "green without the rule: the row shows nothing"; exit 1; fi
+          say /tmp/without; grep -aqE 'after the first stop, led for a minute [0-9]+ s' /tmp/without
+      - if: matrix.what == 'leg'
+        run: v2/tools/ci.sh worldd
