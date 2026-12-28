@@ -810,7 +810,7 @@ function children(table, err) {
  *  form: its take arms a world form by "timer", and that form sets the count (#6369). Free to take for now: buying, lending
  *  and debts are not here. What a stocked thing carries by reference (a book's title and first page) comes from a
  *  library the world's creator supplies; the entry only names the text fields. */
-export const STOCK_KEYS = ['kind', 'count', 'take', 'carries'];
+export const STOCK_KEYS = ['kind', 'count', 'take', 'carries', 'draw'];
 function stock(entry, err) {
   const table = section(entry, 'stock', err), state = section(entry, 'state', err), forms = section(entry, 'forms', err);
   for (const [name, s] of Object.entries(table)) {
@@ -826,6 +826,14 @@ function stock(entry, err) {
     if (!(typeof s.count === 'string' && isObj(f))) err(`${p}.count`, 'names a state field of this kind: how many are left');
     else if (!(f.type === 'int' && f.unit === 'count' && f.min === 0 && isInt(f.max) && f.max > 0 && isInt(f.default) && f.default >= 0 && f.default <= f.max)) err(`${p}.count`, `"${s.count}" is an int field in unit count with a min of 0 and a max above 0, its default within them: stock is a count and it runs out`);
     if (s.carries !== undefined && !(Array.isArray(s.carries) && s.carries.length > 0 && s.carries.length <= 4 && s.carries.every(c => typeof c === 'string' && IDENT.test(c)))) err(`${p}.carries`, 'one to four text fields of the yielded kind that come by reference from the world\'s library (a book\'s title and first page)');
+    if (s.draw !== undefined) {
+      if (!isObj(s.draw)) err(`${p}.draw`, 'what a copy holds where the world\'s stock file has no row for this kind: {"library": "books"}');
+      else {
+        only(s.draw, ['library'], `${p}.draw`, err);
+        if (!(typeof s.draw.library === 'string' && IDENT.test(s.draw.library))) err(`${p}.draw.library`, 'the name of the library its rows come from');
+        if (s.carries === undefined) err(`${p}.draw`, 'a draw gives the fields "carries" names, so this stock needs "carries"');
+      }
+    }
     const t = forms[s.take], tp = `${p}.take`;
     if (!(typeof s.take === 'string' && isObj(t))) { err(tp, 'names the form of this kind that takes one'); continue; }
     const needs = Array.isArray(t.needs) ? t.needs : [], effects = Array.isArray(t.effects) ? t.effects : [];

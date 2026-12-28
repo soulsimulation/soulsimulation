@@ -663,6 +663,14 @@ fn mint(m: &mut Minter) -> R<Id> {
     })
 }
 
+/// The name of `node`'s entry: the one it borrows ([`F_ENTRY`]), else its own kind's plain name.
+fn entry_of(view: &View, node: Id) -> Option<String> {
+    match view.field(node, F_ENTRY) {
+        Some(Value::Text(e)) => Some(plain(e.as_str()).to_owned()),
+        _ => view.kind(node).map(|k| plain(k.as_str()).to_owned()),
+    }
+}
+
 /// [`Cx::fields`], on a view alone.
 fn fields_of<'l>(
     view: &View,
@@ -1374,13 +1382,13 @@ impl Cx<'_> {
                     .collect::<R<Vec<_>>>()?;
                 let node = mint(m)?;
                 let mut fields = made_fields(self.view.tree, kind);
-                // A stock's take (#4837): the made thing carries the row at the top of the container's pile.
-                if let Some(s) = self
-                    .stocks
-                    .get(&self.node)
+                // A stock's take (#4837): the made thing carries the top row of the container's pile that is not out
+                // in the world (#11584).
+                if let Some(s) = entry_of(&self.view, self.node)
+                    .and_then(|e| self.stocks.pile(self.node, &e))
                     .filter(|s| s.kind == plain(kind.as_str()))
                 {
-                    fields.extend(s.carried(self.view.amount(self.node, s.count)));
+                    fields.extend(s.taken(self.view.amount(self.node, s.count), &self.view));
                 }
                 fields.extend(inits);
                 // Its kind's timed fields, set now (#6371), where the make writes none itself.

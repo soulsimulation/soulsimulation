@@ -678,7 +678,7 @@ world stands them up beside it, and the next one may drive. Whoever drives it st
 
 **Stock** (section 15, SA-F12, [#2851](https://github.com/soulsimulation/soulsimulation/issues/2851)). What a bookshelf, a
 wardrobe, a fridge or a stall is known to hold, made real when someone reaches for it. A stock is
-`{kind, count, take, carries}`: the kind it yields; `count`, an `int` state field in unit `count` with `min` 0
+`{kind, count, take, carries, draw}`: the kind it yields; `count`, an `int` state field in unit `count` with `min` 0
 and a `max` (so it runs out; its default is how many a copy starts with); `take`, the form that takes one; optional
 `carries`, one to four text fields of the yielded kind that come by reference from a library the world's creator
 supplies (a book's title and first page). The take form is checked: it is a Soul's act that needs the count `at_least` 1 (an empty
@@ -696,7 +696,11 @@ or a stall is always open). The cases are `packages/form-rules/cases/stock/stock
 (`worldd seed --stock content/worlds/<world>/stock.json`, `v2/crates/worldd/src/stock.rs`) works out each container's
 pile from its stock row and draw; a take gives the thing it makes the carried fields of the row at the top of the pile,
 as references to the library row's words, which the world serves beside the record as public words, and the count
-falls by one (#6369). Eden's own storage
+falls by one (#6369). `draw` (optional, `{"library": "books"}`)
+says what a copy holds where the world's stock file has no row for it: a world made before the row was written, or a
+copy put down later; its pile is as large as the count's default, and a world without that library carries nothing. A
+take passes over a row whose thing is still out in the world, so there are never two of one while another is left
+([#11584](https://github.com/soulsimulation/soulsimulation/issues/11584)). Eden's own storage
 (`content/kinds/storage/`, SA-X26 [#2916](https://github.com/soulsimulation/soulsimulation/issues/2916)) names each stock's take form `take`. Section 15 is meaning, so covered by the hash.
 
 **Links, children and lists.** Who belongs, who owns and whose turn it is are links (contract T2,

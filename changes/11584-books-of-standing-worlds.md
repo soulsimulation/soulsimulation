@@ -1,0 +1,1 @@
+Books taken from a stack have a title and a first page in every world that has the library, also in one made before 0.202 and from a stack put down later. Two readers of one stack never get the same book while another is left, in whichever order they put theirs back.
