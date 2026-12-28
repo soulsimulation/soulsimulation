@@ -704,3 +704,61 @@ async fn i11564_a_shut_gate_keeps_a_soul_out_and_no_locked_door_is_between_who_i
     y.until(4, open);
     assert_eq!(y.walks(0, -44, -1).kind, 1, "it comes out");
 }
+
+/// A gate that really shuts, whole, as the creators' guide gives it: two posts, bars that stand between them while it is
+/// shut, a winch behind it.
+const PORTCULLIS: &str = r##"{"format": "souls-entry/1", "kind": "castle:portcullis", "owner": "thing",
+ "state": {"shut": {"n": 28, "type": "bool", "default": false, "audience": {"rule": "everyone"}}},
+ "points": {"winch": {"role": "contact", "at_mm": [1400, 1000, -1400]}},
+ "geometry": {"bounds_mm": [4000, 5200, 3000],
+  "solids_mm": [[-1800, 0, 200, 200, 0, 0, 3000], [1800, 0, 200, 200, 0, 0, 3000]],
+  "while": [{"field": "shut", "is": ["true"], "solids_mm": [[0, 0, 1600, 60, 0, 0, 2600]]}]},
+ "forms": {
+  "lower": {"who": "anyone", "starts": "act", "needs": [{"need": "state", "field": "shut", "is": false}],
+   "steps": [{"step": "move", "move": "press", "at": "winch"}],
+   "effects": [{"change": "set", "field": "shut", "to": true, "event": "lowered"}]},
+  "raise": {"who": "anyone", "starts": "act", "needs": [{"need": "state", "field": "shut", "is": true}],
+   "steps": [{"step": "move", "move": "press", "at": "winch"}],
+   "effects": [{"change": "set", "field": "shut", "to": false, "event": "raised"}]}},
+ "looks": {
+  "shape": {"palette": {"stone": "#8b8578", "iron": "#3d3f42"}, "shapes": [
+   {"kind": "box", "at": [-1800, 1500, 0], "size": [400, 3000, 400], "tint": "stone"},
+   {"kind": "box", "at": [1800, 1500, 0], "size": [400, 3000, 400], "tint": "stone"},
+   {"kind": "box", "at": [0, 1300, 0], "size": [3200, 2600, 120], "tint": "iron", "role": "bars"}]},
+  "table": [{"part": "bars", "field": "shut", "do": "slide", "axis": "y", "at": {"true": 0, "false": 2600}, "over_us": 1500000}]},
+ "text": {"card": "A castle's gate: raise it or lower it at the winch."},
+ "card": {"text": "card", "category": "gate"}}"##;
+
+/// The guide's own gate before a yard with no other way in: shut from inside it keeps the one before it out, who can't
+/// raise it from there either; raised, they walk in.
+#[tokio::test(flavor = "multi_thread")]
+async fn i11564_the_gate_of_the_guide_keeps_out_who_comes_until_it_is_raised() {
+    let mut y = Yard::new("i11564-guide").await;
+    y.defines(PORTCULLIS).await;
+    // Before the open side of the cage, which stays open.
+    let op = place(
+        &y.kinds[4],
+        (y.w.ground, true),
+        [-20_000, 0, -17_800],
+        BTreeMap::new(),
+    );
+    let got = y.edit(vec![op]).await;
+    assert_eq!(got.kind, 1, "the gate stands: {got:?}");
+    y.things.push(got.names[&1]);
+    y.until(4, (false, 2, Some(3_000), false));
+    assert_eq!(y.walks(0, -20, -20).kind, 1, "it goes in");
+    assert_eq!(y.walks(1, -20, -14).kind, 1, "the other stays before it");
+    let got = y.acts(0, "lower", 4);
+    assert_eq!(got.kind, 1, "it shuts on who can raise it: {got:?}");
+    y.until(4, (true, 3, Some(3_000), false));
+    let got = y.walks(1, -20, -20);
+    println!("ROW the guide's gate shut: {} {}", got.kind, got.reason);
+    assert_eq!(got.kind, 2, "it keeps out: {got:?}");
+    let got = y.acts(1, "raise", 4);
+    println!("ROW raised from outside: {} {}", got.kind, got.reason);
+    assert_eq!(got.kind, 2, "the winch is behind it: {got:?}");
+    let got = y.acts(0, "raise", 4);
+    assert_eq!(got.kind, 1, "who is inside raises it: {got:?}");
+    y.until(4, (false, 2, Some(3_000), false));
+    assert_eq!(y.walks(1, -20, -18).kind, 1, "it lets the other in");
+}
