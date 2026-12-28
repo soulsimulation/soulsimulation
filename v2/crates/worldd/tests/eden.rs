@@ -3155,11 +3155,16 @@ fn walks_to_the_mountains_and_the_sea_end_at_their_edges_facing_them() {
     let text = std::fs::read_to_string(&facts).unwrap();
     let im = import_eden::load(&text).expect("Eden loads");
     let lineage = im.nodes["world"].scope();
-    let ground = im.nodes["ground"];
     let mut failed = Vec::new();
     // Walked onto: an area of the open ground a body can stand on (the park's sand) ends on it, at its edge. (The
     // harbour boardwalk's region lies over the boardwalk's own deck, not the open ground: a walk ends facing it.)
-    let onto = ["park-playground-sand"];
+    // So does one whose nearest corner lies under a house (the commons' lawn, its corner under a bedroom), and one that a
+    // deck covers whole, up on it.
+    let onto = [
+        "park-playground-sand",
+        "commons-mown-lawn",
+        "place-commons-deck",
+    ];
     // The north from (7.4, -296.9) m: walks north from the channel's start (-14.0, -296.0) and from the town (45.0,
     // -78.0) stop on the way, `goal-unreachable`, at (7.4, -296.9) and (27.7, -74.6) m whatever their goal (the walk
     // is held there, not the goal).
@@ -3178,6 +3183,11 @@ fn walks_to_the_mountains_and_the_sea_end_at_their_edges_facing_them() {
                 "place-region-southern-sea",
             ][..],
             "lfsea",
+        ),
+        (
+            "119.4,105.5",
+            &["commons-mown-lawn", "place-commons-deck"][..],
+            "lflawn",
         ),
     ] {
         let (served, mut soul, dir) = serve(&facts, at, tag, lineage);
@@ -3207,14 +3217,14 @@ fn walks_to_the_mountains_and_the_sea_end_at_their_edges_facing_them() {
                 }
             }
             let pose = last.expect("the body's pose");
-            let p = pose.position;
-            let gap = replica::select::gap(&im.tree, place, ground, p).unwrap();
+            let (on, p) = (pose.frame.node, pose.position);
+            let gap = replica::select::gap(&im.tree, place, on, p).unwrap();
             let ahead = pose
                 .orientation
                 .rotate(replica::pose::Vec3::new(3_000_000, 0, 0))
                 .unwrap();
             let step = replica::pose::Vec3::new(p.x + ahead.x, 0, p.z + ahead.z);
-            let gap_ahead = replica::select::gap(&im.tree, place, ground, step).unwrap();
+            let gap_ahead = replica::select::gap(&im.tree, place, on, step).unwrap();
             println!(
                 "walk to {name}: {walked:?}, ends at ({:.1}, {:.1}) m, {:.1} m from it, {:.1} m a step ahead",
                 p.x as f64 / 1e6,
@@ -3603,7 +3613,7 @@ fn sweep() -> (BTreeMap<String, Vec<String>>, Vec<String>) {
                         acts.tick(&tree, Some(&mut bodies), tick, now, |_| false);
                         let _ = acts.out();
                         how = acts
-                            .ended(&tree)
+                            .ended(&tree, now)
                             .into_iter()
                             .find(|(i, _, _)| *i == id)
                             .map(|e| e.1);

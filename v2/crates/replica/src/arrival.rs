@@ -48,7 +48,7 @@ pub const CUT_OFF: &str = "edit.arrival-cut-off";
 /// would wait for ground. `worldd` checks it on its town when the set is made.
 pub const NO_GROUND: &str = "edit.arrival-no-ground";
 /// A place's outline, `[[x, z] mm …]` (import-eden's field 11).
-const OUTLINE: u64 = 11;
+pub const OUTLINE: u64 = 11;
 /// A path's or a line place's line, `[[x, z] mm …]` (import-eden's field 16).
 const LINE: u64 = 16;
 /// The fields [`middle`] reads of a place.

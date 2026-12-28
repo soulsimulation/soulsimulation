@@ -664,6 +664,10 @@ impl<G: Reach> Reach for Over<'_, G> {
         self.geo.aimed(body, point)
     }
 
+    fn cut_off(&self, body: Id, target: Id, point: &Name) -> Option<i64> {
+        self.geo.cut_off(body, target, point)
+    }
+
     fn seen(&self, body: Id, thing: Id) -> bool {
         self.geo.seen(body, thing)
     }
