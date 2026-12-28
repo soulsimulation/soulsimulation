@@ -1931,6 +1931,9 @@ struct Held {
     /// Its size by its entry, when it has no boxes.
     bulk: Option<Bulk>,
     now: Quat,
+    /// Whether `now` is the turn to the side of the hand ([`beside_its_hand`]): so it goes only on the top it would go
+    /// on as it is held, and only wholly on it.
+    turned: bool,
     feet: Vec<Foot>,
     /// What the thing the words name stands on, when they put it beside that ([`stands_on`], #10338).
     beside: Option<Beside>,
@@ -2152,7 +2155,7 @@ fn beside_now(w: &mut World, a: &Ask, held: &Held, clock: Micros) -> R<Option<Be
         ..a.clone()
     };
     match on_top(w, &empty, held, Some(by)) {
-        Err(r) if r.name == NO_ROOM => Ok(None),
+        Err(r) if r.name == NO_ROOM && !held.turned => Ok(None),
         Err(r) => Err(r),
         Ok(_) => Ok(Some(b)),
     }
@@ -2718,6 +2721,9 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<By>) -> R<Choice> {
                 (clear, h) = ([0, 0], LOW * 1000);
             }
         }
+        if held.turned && !fits {
+            break;
+        }
         if by.is_some() && !fits {
             continue;
         }
@@ -2775,6 +2781,9 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<By>) -> R<Choice> {
         // Never a lower top because the one it goes on is out of reach.
         if let Some(c) = far {
             return Ok(c);
+        }
+        if held.turned {
+            break;
         }
     }
     refuse(
@@ -3021,6 +3030,7 @@ pub fn plan_from(
     // The order of the places tried does not depend on the turn, so `from` is good for both plans. What the first plan
     // has passed is not tried again unturned, and what is asked of a finished plan (does it cut a body off, does it
     // overlap) is asked of the turned one alone: with a thing this narrow that is a hand's width at most.
+    // On a top the turn never changes which top it is, nor lets the thing hang over an edge ([`Held::turned`]).
     if let Some(turn) = beside_its_hand(w, a)
         && let Ok(planned) = plan_turned(w, a, at, clock, from, Some(turn))
     {
@@ -3113,6 +3123,7 @@ fn plan_turned(
         o,
         bulk,
         now,
+        turned: turned.is_some(),
         feet: Vec::new(),
         beside: None,
         from,
@@ -3321,6 +3332,7 @@ pub fn plan_left(
             o,
             bulk,
             now,
+            turned: false,
             feet: feet(
                 w,
                 &BTreeSet::from([thing]),

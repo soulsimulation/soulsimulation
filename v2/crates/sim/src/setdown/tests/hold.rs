@@ -1,5 +1,6 @@
 //! What trails behind the hand that carries it (a jar held by its handle, a pan by its) is put down with its hold to
 //! that hand's own side of the body, not away from the body. On N2's small built world, with made-up things and tops.
+use super::beside::standing_on;
 use super::sized::{lying, spot, world};
 use super::*;
 use replica::bodies::{Class, F_DEFAULT_FAMILY, Family, Resource, default_family};
@@ -116,7 +117,11 @@ fn the_hold_is_to_the_side_of_the_hand_that_put_it_down() {
             for (name, ..) in HELD {
                 let here = (Word::Here, None, Facing::AsItWas);
                 let thing = put(&mut e, body, (name, right), here).unwrap();
-                let want = if matches!(name, "jar" | "pan") { side } else { 0 };
+                let want = if matches!(name, "jar" | "pan") {
+                    side
+                } else {
+                    0
+                };
                 let got = hold_seen(&e, thing, body);
                 assert_eq!(got, want, "{name}, right hand {right}, facing {turn}");
             }
@@ -131,23 +136,31 @@ fn on_a_table_the_hold_is_as_near_to_that_side_as_the_table_lets_it() {
         for (right, side) in [(false, LEFT), (true, RIGHT)] {
             let mut e = holding(true);
             let (_, table) = tiered(&mut e, spot(), &[LOW_TOP], 760);
-            let body = facing(&mut e, spot().plus(Vec3::new(1_500_000, 0, 0)).unwrap(), turn);
+            let body = facing(
+                &mut e,
+                spot().plus(Vec3::new(1_500_000, 0, 0)).unwrap(),
+                turn,
+            );
             for name in ["jar", "pan"] {
                 let on = (Word::On, Some(table), Facing::AsItWas);
                 let thing = put(&mut e, body, (name, right), on).unwrap();
                 assert_eq!(e.pos(thing).y, 760_000, "{name} on the top");
                 let off = (hold_seen(&e, thing, body) - side).rem_euclid(360);
                 let off = off.min(360 - off);
-                assert!(off <= 45, "{name}, right hand {right}, facing {turn}: {off} off");
+                assert!(
+                    off <= 45,
+                    "{name}, right hand {right}, facing {turn}: {off} off"
+                );
             }
         }
     }
 }
 
-/// A facing that is asked stays what it was: toward a thing, its front (+z) is to that thing, so its +x is not.
+/// A facing that is asked stays what it was: toward a thing behind the body its front (+z) is to that thing, so its hold
+/// is to the right, though the left hand had it.
 #[test]
 fn a_facing_that_is_asked_is_kept() {
-    let at = Vec3::new(4_000_000, 0, 0);
+    let at = Vec3::new(-4_000_000, 0, 0);
     let seen = [false, true].map(|hands| {
         let mut e = holding(hands);
         let body = facing(&mut e, spot(), 0);
@@ -176,6 +189,18 @@ fn where_only_the_way_it_is_held_fits_it_is_put_down_so() {
     let on = (Word::On, Some(shelf), Facing::AsItWas);
     let jar = put(&mut e, body, ("jar", false), on).unwrap();
     assert_eq!(hold_seen(&e, jar, body), LEFT);
+}
+
+/// Beside a mug on such a top it goes on that top as it is in the hand, not on the ground for the turn.
+#[test]
+fn beside_a_thing_on_a_narrow_top_it_stays_on_that_top() {
+    let mut e = holding(true);
+    let (body, shelf) = tiered(&mut e, spot(), &[[0, 0, 400, 100, 0, 0, 760]], 760);
+    let mug = standing_on(&mut e, "mug", shelf, Vec3::new(0, 760_000, 0));
+    let by = (Word::NextTo, Some(mug), Facing::AsItWas);
+    let pan = put(&mut e, body, ("pan", false), by).unwrap();
+    assert_eq!(e.pos(pan).y, 760_000);
+    assert_eq!(hold_seen(&e, pan, body), 0, "as it was in the hand");
 }
 
 /// Where the world does not say which hand is which, nothing is turned.

@@ -1477,12 +1477,18 @@ mod admission_tests {
         let mut got = std::collections::BTreeSet::new();
         for family in std::fs::read_dir(root).unwrap() {
             let family = family.unwrap().path();
-            for f in family.is_dir().then(|| std::fs::read_dir(&family).unwrap()).into_iter().flatten() {
+            for f in family
+                .is_dir()
+                .then(|| std::fs::read_dir(&family).unwrap())
+                .into_iter()
+                .flatten()
+            {
                 let f = f.unwrap().path();
                 if f.extension().is_none_or(|e| e != "json") {
                     continue;
                 }
-                let entry = crate::rules::json::parse(&std::fs::read_to_string(&f).unwrap()).unwrap();
+                let entry =
+                    crate::rules::json::parse(&std::fs::read_to_string(&f).unwrap()).unwrap();
                 if Sizes::of(&entry).trails() {
                     let kind = entry.get("kind").and_then(|k| k.str()).unwrap();
                     got.insert(kind.to_owned());
@@ -1522,7 +1528,11 @@ mod admission_tests {
             ("one_hand", 90, &[62, -62], false),
             ("two_hands", 90, &[62], false),
         ] {
-            assert_eq!(of(how, wide, grips).trails(), want, "{how} {wide} {grips:?}");
+            assert_eq!(
+                of(how, wide, grips).trails(),
+                want,
+                "{how} {wide} {grips:?}"
+            );
         }
         assert!(of("one_hand", 90, &[62]).scaled(500_000).trails());
         assert!(of("one_hand", 400, &[180]).scaled(500_000).trails());
