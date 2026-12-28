@@ -707,7 +707,7 @@ async fn i11564_a_shut_gate_keeps_out_and_no_locked_door_is_between_who_is_in_an
 /// shut, a winch behind it.
 const PORTCULLIS: &str = r##"{"format": "souls-entry/1", "kind": "castle:portcullis", "owner": "thing",
  "state": {"shut": {"n": 28, "type": "bool", "default": false, "audience": {"rule": "everyone"}}},
- "points": {"winch": {"role": "contact", "at_mm": [1400, 1000, -1400]}},
+ "points": {"winch": {"role": "contact", "at_mm": [900, 1000, -1400]}},
  "geometry": {"bounds_mm": [4000, 5200, 3000],
   "solids_mm": [[-1800, 0, 200, 200, 0, 0, 3000], [1800, 0, 200, 200, 0, 0, 3000]],
   "while": [{"field": "shut", "is": ["true"], "solids_mm": [[0, 0, 1600, 60, 0, 0, 2600]]}]},
@@ -753,10 +753,26 @@ async fn i11564_the_gate_of_the_guide_keeps_out_who_comes_until_it_is_raised() {
     println!("ROW the guide's gate shut: {} {}", got.kind, got.reason);
     assert_eq!(got.kind, 2, "it keeps out: {got:?}");
     let got = y.acts(1, "raise", 4);
-    println!("ROW raised from outside: {} {}", got.kind, got.reason);
+    println!(
+        "ROW raised from outside: {} {} {}",
+        got.kind, got.reason, got.detail
+    );
     assert_eq!(got.kind, 2, "the winch is behind it: {got:?}");
     let got = y.acts(0, "raise", 4);
     assert_eq!(got.kind, 1, "who is inside raises it: {got:?}");
     y.until(4, (false, 2, Some(3_000), false));
     assert_eq!(y.walks(1, -20, -18).kind, 1, "it lets the other in");
+
+    // Shut again, and its creator opens it from anywhere, by an edit of its state.
+    assert_eq!(y.walks(1, -21, -21).kind, 1, "it goes clear of the bars");
+    assert_eq!(y.acts(0, "lower", 4).kind, 1);
+    y.until(4, (true, 3, Some(3_000), false));
+    let raised = Op::Set {
+        node: Ref::Node(y.things[4]),
+        field: STATE,
+        to: Value::Uint(0),
+    };
+    assert_eq!(y.edit(vec![raised]).await.kind, 1, "its creator raises it");
+    y.until(4, (false, 2, Some(3_000), false));
+    assert_eq!(y.walks(1, -20, -14).kind, 1, "it goes out");
 }
