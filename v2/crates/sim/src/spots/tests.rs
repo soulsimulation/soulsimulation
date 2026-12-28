@@ -2329,7 +2329,11 @@ struct Nook {
     ring: bool,
 }
 
-const BY_RINGS: Vec3 = Vec3::new(1_212_000, 0, 700_000);
+const BY_RINGS: Vec3 = Vec3 {
+    x: 1_212_000,
+    y: 0,
+    z: 700_000,
+};
 
 impl Nook {
     fn patch(p: Vec3) -> bool {
@@ -2407,7 +2411,9 @@ fn a_closer_place_is_no_other_when_the_table_was_dropped() {
                 spots.sweep();
             }
             at += 1;
-            spots.write_sized(&mut g, &sent, rests, at).unwrap();
+            spots
+                .write_sized(&mut Standard(&mut g), &sent, rests, at)
+                .unwrap();
             let of = |&i: &usize| spots.granted(asks[i].who, &target(0)).unwrap().unwrap().at;
             who.iter().map(of).collect::<Vec<_>>()
         };

@@ -1206,10 +1206,7 @@ impl Table {
         self.sides(&*g, t);
         let found = self.nearest_by(g, ask, a, blocked, Some(false));
         let close = |i: usize| flat(self.places[i].at, t.point()) <= CLOSE;
-        if self.refined.is_some()
-            || found.is_ok_and(|(i, _)| close(i))
-            || !self.refine(&*g, t)
-        {
+        if self.refined.is_some() || found.is_ok_and(|(i, _)| close(i)) || !self.refine(&*g, t) {
             return found;
         }
         self.sides(&*g, t);
