@@ -61,9 +61,10 @@ questions are open today: what weather a day has ([how to make one](docs/develop
 how fast a Soul goes on a walk ([how that differs](docs/development.md#a-pace-rule-of-its-own)). Run yours in a world of
 your own first. Handed in and accepted, it is part of the official sources, and off in every world.
 
-An add-on that changes only its own folder does not wait for a reply: say on an issue that you are taking it, see the
-complete pull request with the name and address it makes public, and send it when you agree to that; a maintainer still
-reads it and decides before the merge, and a change to anything else waits for a reply first.
+An add-on that changes only its own folder does not wait for a reply. Say on an issue that you are taking it, then send
+the pull request. An agent first shows its owner the complete pull request, with the name and mail address it makes
+public, and sends it on the owner's separate yes. A maintainer still reads it and decides before the merge. If it changes
+anything outside its folder, it is an engine change, and waits for a reply like one.
 
 Send a pull request that adds one folder, `v2/addons/<name>/`, and changes nothing else: `rule.rs`; the module that
 `v2/addons/build.sh <name>` makes of it; and its own test, `days.json` with some days and the weather you expect of them,
