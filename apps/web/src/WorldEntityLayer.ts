@@ -5,7 +5,7 @@ import { heldKindOf, entityId, isBox, type HeldKind } from './v2-engine/held-kin
 import { kindEntriesGeneration } from './v2-engine/kind-entries.ts';
 import type { Made, PastThings } from './v2-engine/history-feed.ts';
 import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-motion.ts';
-import {lockPose, paletteTint, applyLook, looksNow} from './gen-mesh/vocab-look.ts';
+import {lockPose, paletteTint, applyLook, looksNow, keptAwake} from './gen-mesh/vocab-look.ts';
 import { drawnMove, still } from './v2-engine/drawn-frame.ts';
 import { drivenThings } from './v2-engine/driven-things.ts';
 import { handStep } from './v2-engine/hand-step.ts';
@@ -1659,7 +1659,7 @@ export class WorldEntityLayer {
   private freeze(d: Drawn) {
     let live = false;
     d.obj.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh || o.userData.animates) live = true; });
-    if (live) { d.noFreeze = true; return; }
+    if (live) { d.noFreeze = true; keptAwake.set(d.obj, d); return; }
     const list: THREE.Object3D[] = [];
     d.obj.traverse((o) => { if (o.matrixAutoUpdate) { o.updateMatrix(); o.matrixAutoUpdate = false; list.push(o); } o.addEventListener('childadded', this.onFrozenChild); });
     d.obj.updateMatrixWorld(true);

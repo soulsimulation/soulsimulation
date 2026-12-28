@@ -45,7 +45,7 @@ test('what does not go by itself is not kept busy, and a thing taken away is let
   const asked = { n: 0 }, count = () => { asked.n = 0; setLooksClock(() => { asked.n++; return SET; }); placeGoing(); return asked.n; }, before = count();
   try {
     clock(['needle'], table, { minute: { ...minute, per_s: 0 } }); assert.equal(count(), before, 'a stopped clock');
-    clock(['needle'], [{ part: 'needle', field: 'minute', do: 'tint', range: [0, 9], to: ['#000000', '#ffffff'] }]); assert.equal(count(), before, 'a colour');
+    clock(['needle'], [{ part: 'needle', field: 'minute', do: 'steam', range: [0, 9], to: [0, 1000] }]); assert.equal(count(), before, 'what plumes and plants read for themselves');
     const scene = new THREE.Scene(), { root } = clock(); scene.add(root); assert.equal(count(), before + 1); scene.remove(root);
     for (let i = 0; i < 400; i++) placeGoing();
     assert.ok(count() <= before, 'gone');
