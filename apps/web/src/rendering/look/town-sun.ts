@@ -28,7 +28,9 @@ const LEAST = 0.15;
 /** Still things come and go all day: the map takes them up this long after the last time, ms. Near by the page's square has them at once. */
 const GATHER = 2500;
 /** Where the world is built is looked at again this long after the last time, ms, and only when something changed. */
-const SURVEY = 15_000;
+const SURVEY = 60_000;
+/** The longest one picture is held by the search, ms. */
+const SLICE = 1;
 /** The tip of a 10 m high thing's shadow moves this far, metres, before the map is drawn anew; and the most and the least turn, radians. */
 const SHIFT = 0.3, TURN = [0.0015, 0.006] as const;
 /** The page's square is asked up to this half size, metres: from there on a chair's or a lamp's shadow is a pixel or two wide, and
@@ -102,6 +104,7 @@ export class TownSun implements TownShadow {
   private box: Box | null = null;
   private revision = NaN;
   private changed = true;
+  private search: { readonly roots: readonly THREE.Object3D[]; next: number; readonly parts: Part[]; readonly all: Set<THREE.Mesh> } | null = null;
   private surveyed = -Infinity;
   private unseen = true;
   private gathered = -Infinity;
@@ -126,31 +129,44 @@ export class TownSun implements TownShadow {
     if (!source || !(sun.intensity > 0) || !source.enabled()) return;
     const top = topOf(this.baked), revision = source.revision() + ((this.baked.userData.stillChanged as number | undefined) ?? 0);
     if (this.things.changed(top, now) || revision !== this.revision) { this.revision = revision; this.changed = true; }
-    if (this.changed && this.at < 0 && now - this.gathered > GATHER) { this.gather(top, source.statics(), now); if (!this.box) this.survey(now); }
-    else if (this.unseen && this.at < 0 && now - this.surveyed > SURVEY) this.survey(now);   // in a picture of its own
+    // each step in pictures of its own; before the first map there is nothing yet that could stutter
+    const whole = atOnce || this.surveyed === -Infinity;
+    if (this.search) this.gather(top, whole ? Infinity : SLICE);
+    else if (this.at < 0 && this.changed && now - this.gathered > GATHER) { this.begin(top, source.statics(), now); if (whole) this.gather(top, Infinity); }
+    else if (this.at < 0 && this.unseen && now - this.surveyed > SURVEY) this.survey(now);
+    if (this.unseen && whole && !this.search) this.survey(now);
     if (!this.box) return;
     const behind = this.shown ? this.now.angleTo(this.dir) : Infinity, turn = turnFor(this.now.y);
-    if (this.at < 0 && !this.stale && behind < turn) return;
+    if (this.at < 0 && (this.search || (!this.stale && behind < turn))) return;
     if (this.at < 0) {
       const l = this.spare ??= mapLight(...TOWN_MAP, 'sun (the town)'); this.stats.texel = aimAt(l, this.box, this.now); this.stats.megabytes = Math.round(TOWN_MAP[0] * TOWN_MAP[1] * 3 * (this.shown ? 2 : 1) / 1e6);
       this.drawnFor.copy(this.now); this.round = this.parts; this.roundRoots = this.roots; this.at = 0; this.stale = false;
     }
     this.hurry = atOnce ? Infinity : behind > JUMP ? HURRY : 1;
   }
-  private gather(top: THREE.Object3D, roots: readonly THREE.Object3D[], now: number) {
-    const from = performance.now(); this.changed = false; this.gathered = now;
+  /** Begins to look for all that casts and stands still. */
+  private begin(top: THREE.Object3D, roots: readonly THREE.Object3D[], now: number) {
+    const from = performance.now(); this.changed = false; this.gathered = now; this.stats.gathers++;
+    this.search = { roots: this.things.gather(top, roots, now), next: 0, parts: [], all: new Set() }; this.took('gather', from);
+  }
+  /** Goes on with it for so many ms. */
+  private gather(top: THREE.Object3D, most: number) {
+    const from = performance.now(), s = this.search!;
     // the stand-ins for heavy models are shown to the shadow pass alone: their hook says which of them cast (shadow-proxy.ts)
     const hook = top.getObjectByName('shadow-proxy hook') as THREE.Mesh | undefined, ask = (h: 'onBeforeShadow' | 'onBeforeRender') => (hook?.[h] as ((r: THREE.WebGLRenderer) => void) | undefined)?.(this.renderer);
-    ask('onBeforeShadow'); const parts: Part[] = [], all = new Set<THREE.Mesh>();
-    const still = this.things.gather(top, roots, now); this.roots = new Set(still);
-    for (const p of castersOf(still, PORTION)) {
+    ask('onBeforeShadow');
+    do for (const p of castersOf(s.roots.slice(s.next, s.next += 16), PORTION)) {
       if (isMany(p.mesh) ? !countOf(p.mesh) : reachOf(p.mesh) < LEAST) continue;
       // a copy on its way is in the sun's own map, not in this one
-      const side = this.sides.of(p.mesh, NO_BOX, this.things.of(p.mesh)); all.add(p.mesh); if (side === 'out') continue;
-      if (side === 'in') parts.push(p); else if (side.in.length) parts.push({ ...p, sides: side });
+      const side = this.sides.of(p.mesh, NO_BOX, this.things.of(p.mesh)); s.all.add(p.mesh); if (side === 'out') continue;
+      if (side === 'in') s.parts.push(p); else if (side.in.length) s.parts.push({ ...p, sides: side });
+    } while (s.next < s.roots.length && performance.now() - from < most);
+    ask('onBeforeRender');
+    if (s.next >= s.roots.length) {
+      this.search = null; this.sides.keep(s.all); this.parts = s.parts; this.roots = new Set(s.roots); this.stale = this.unseen = true;
+      this.stats.meshes = s.parts.length; this.stats.triangles = Math.round(s.parts.reduce((n, p) => n + p.triangles, 0));
     }
-    this.sides.keep(all); ask('onBeforeRender'); this.parts = parts; this.stale = this.unseen = true; this.stats.gathers++;
-    this.stats.meshes = parts.length; this.stats.triangles = Math.round(parts.reduce((n, p) => n + p.triangles, 0)); this.took('gather', from);
+    this.took('gather', from);
   }
   private survey(now: number) {
     const from = performance.now(), was = this.box; this.surveyed = now; this.unseen = false;
@@ -169,7 +185,7 @@ export class TownSun implements TownShadow {
   }
   dispose() {
     if (this.baked.userData.townShadow === this) delete this.baked.userData.townShadow;
-    for (const l of [this.shown, this.spare]) l?.shadow.dispose(); this.shown = this.spare = null; this.sides.dispose(); this.parts = this.round = []; this.roots = this.roundRoots = this.held = NONE; this.at = -1;
+    for (const l of [this.shown, this.spare]) l?.shadow.dispose(); this.shown = this.spare = null; this.sides.dispose(); this.parts = this.round = []; this.search = null; this.roots = this.roundRoots = this.held = NONE; this.at = -1;
   }
 }
 

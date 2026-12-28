@@ -54,7 +54,7 @@ void test('near by the fine square holds small things too, along the same light;
 void test('what comes is taken up once it has been quiet for a while; what stands still but is not enabled yet waits', () => {
   const { frame, drawn, state, still, mesh, town } = rig(); state.enabled = false; assert.deepEqual(drawn(frame(0), 'town'), []); assert.equal(town.ready, false);
   state.enabled = true; frame(3000); still.push(mesh('barn', -30, 0)); state.revision++;
-  assert.deepEqual(drawn(frame(3100), 'town'), []); assert.deepEqual(drawn(frame(6000), 'town'), ['barn', 'chair', 'house', 'mill']);
+  assert.deepEqual(drawn(frame(3100), 'town'), []); frame(6000); assert.deepEqual(drawn(frame(6020), 'town'), ['barn', 'chair', 'house', 'mill']);
 });
 
 void test('from high up a new still thing is in the sun\'s own map until the town\'s has it', () => {
@@ -64,7 +64,7 @@ void test('from high up a new still thing is in the sun\'s own map until the tow
 
 void test('what is built farther out is taken in a while later, and in one picture with nothing else', () => {
   const { frame, still, mesh, state, town, drawn } = rig(); frame(0); const box = town.stats.box; still.push(mesh('farm', 400, 0)); state.revision++;
-  frame(3000); assert.equal(town.stats.box, box); const seen = town.stats.gathers; const late = frame(16000); assert.equal(town.stats.gathers, seen); assert.ok(town.stats.box![3] > 400); assert.ok(drawn(late, 'town').includes('farm'));
+  frame(3000); frame(3020); assert.equal(town.stats.box, box); const seen = town.stats.gathers; const late = frame(61000); assert.equal(town.stats.gathers, seen); assert.ok(town.stats.box![3] > 400); assert.ok(drawn(late, 'town').includes('farm'));
 });
 
 void test('a low sun is followed in smaller steps', () => {
