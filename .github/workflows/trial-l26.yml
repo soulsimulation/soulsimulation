@@ -1,0 +1,24 @@
+# Trial, never merged.
+name: trial l26 alone
+on: { push: { branches: [trial/l26-alone] } }
+permissions: { contents: read }
+concurrency: { group: trial-l26-alone, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB unit"
+          cd v2
+          cargo fmt --all -- --check > fmt.log 2>&1 && echo "== FMT clean" || { echo "== FMT differs"; head -c 9000 fmt.log; }
+          cargo test -p sim --lib --test room_way --locked -- --nocapture carry e6034 a_load a_back walk > sim.log 2>&1 && echo "== SIM ok" || echo "== SIM RED"; grep -aE "^test result|FAILED|panicked|^error|^warning|posts are met" -A9 sim.log | head -160
+          cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings > clippy.log 2>&1 && echo "== CLIPPY ok" || { echo "== CLIPPY RED"; grep -aE '^(error|warning)' -A14 clippy.log | head -200; }
+          cargo test -p worldd --lib --locked > lib.log 2>&1 && echo "== LIB ok" || echo "== LIB RED"; grep -aE "^test result|FAILED|panicked" -A6 lib.log | head -80
+          cargo test -p worldd --test edit_served --locked -- --nocapture --test-threads=3 i11574 i11488 a_gateway_goes a_lintel_with > rows.log 2>&1 && echo "== ROWS ok" || echo "== ROWS RED"; grep -aE "^test result|^test .*(FAILED|ok)$|panicked" -A2 rows.log | cut -c1-600 | head -60
+          echo "== LOG whole"; grep -aE "own-way-(whole|posts)|went into" rows.log | cut -c1-420 | awk '!s[$0]++' | sed "s/^/gw /" | tail -800
