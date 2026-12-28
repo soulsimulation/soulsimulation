@@ -239,6 +239,26 @@ impl Index {
             .flat_map(|(k, p)| p.scene.solids.iter().map(move |s| (*k, s)))
     }
 
+    /// What stands on the ground in the box `bb` (x and z, µm: least, then most), for bodies that keep `room` from it.
+    pub fn built_near(&self, bb: [i64; 4], room: i64) -> Built {
+        let mut built = Built::default();
+        for (k, p) in self.parts.iter() {
+            if !p.bb.is_some_and(|b| meets(&grow(b, room), &bb)) {
+                continue;
+            }
+            let s = &p.scene;
+            let boxes = (s.solids.iter().map(|b| &b.ring[..]))
+                .chain(s.footprints.iter().map(|f| &f.ring[..]))
+                .filter_map(ring_bounds)
+                .map(|b| grow(b, room))
+                .filter(|b| meets(b, &bb))
+                .map(|b| (*k, b));
+            built.boxes.extend(boxes);
+            built.waters.extend(s.waters.iter().cloned());
+        }
+        built
+    }
+
     /// The child of the ground whose part of the scene holds the doorway `link` (a step off one of its floors, a
     /// doorway it places), if one does (#8213).
     pub fn holder(&self, link: Id) -> Option<Id> {
@@ -326,6 +346,29 @@ fn door_bb(d: &Doorway) -> [i64; 4] {
         [d.at[0], d.at[1], d.at[0], d.at[1]],
         d.width / 2 + DOOR_REACH,
     )
+}
+
+/// What stands on the open ground in a part of it ([`Index::built_near`]).
+#[derive(Default)]
+pub struct Built {
+    /// The bounds of each box and of each building's footprint, with the room a body keeps from it, and the child of
+    /// the ground whose it is.
+    boxes: Vec<(Id, [i64; 4])>,
+    waters: Vec<Water>,
+}
+
+impl Built {
+    /// Whether something stands at `q` (µm) on dry ground: what floats on a water takes no ground.
+    pub(crate) fn holds(&self, q: Xz) -> bool {
+        self.at(q).next().is_some() && !super::scene::wet(&self.waters, q)
+    }
+
+    /// The children of the ground that stand at `q` (µm), one of them once for each of its boxes there.
+    pub fn at(&self, q: Xz) -> impl Iterator<Item = Id> {
+        let over = move |b: &[i64; 4]| b[0] <= q[0] && q[0] <= b[2] && b[1] <= q[1] && q[1] <= b[3];
+        let boxes = self.boxes.iter();
+        boxes.filter(move |(_, b)| over(b)).map(|(k, _)| *k)
+    }
 }
 
 /// How far past a cover's bounds what changed may make its edge high, µm: more than [`high_edges`] looks beyond it.

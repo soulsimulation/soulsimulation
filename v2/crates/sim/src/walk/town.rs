@@ -5822,6 +5822,18 @@ impl<'a> View<'a> {
         self.index.solids_near(bb, skip).cloned().collect()
     }
 
+    /// What stands on the open ground in the box `bb` (x and z, µm: least, then most), for bodies that keep `room` from
+    /// it: for [`View::built_over`] at many points, read once.
+    pub fn built_near(&self, bb: [i64; 4], room: i64) -> crate::ground::open::Built {
+        self.index.built_near(bb, room)
+    }
+
+    /// Whether a body has no ground to stand on at `at` of the open ground because of what stands there (`built`,
+    /// [`View::built_near`]), and not because the ground there is none: water, a slope too steep.
+    pub fn built_over(&self, at: Vec3, built: &crate::ground::open::Built) -> bool {
+        !self.on_map(self.ground, at) && built.holds([at.x, at.z])
+    }
+
     /// Where a body may stand within `reach` of `at` (µm, `node`'s frame) to act there, for `from` (C15, #3447):
     /// [`crate::spots::within`] over this town's ground.
     pub fn stand_near(&self, node: Id, at: Vec3, reach: i64, from: Option<&Body>) -> Option<Vec3> {
@@ -5879,6 +5891,12 @@ impl<'a> View<'a> {
     /// may stand on lies there (a walk to a point, FOR-FABLE 14).
     pub fn level_under(&self, body: &Body, p: Vec3) -> Option<(Id, Vec3)> {
         self.level_keyed(body, p).map(|(_, _, node, at)| (node, at))
+    }
+
+    /// [`View::level_under`], only a level the walk may reach.
+    pub fn level_reached(&self, body: &Body, p: Vec3) -> Option<(Id, Vec3)> {
+        let level = self.level_keyed(body, p).filter(|(far, ..)| !far);
+        level.map(|(_, _, node, at)| (node, at))
     }
 
     /// [`View::level_under`] with the key it chose by: whether the walk may not reach it, and its height's gap from

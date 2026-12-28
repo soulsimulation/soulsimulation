@@ -307,7 +307,10 @@ target's side first, if the move is accepted so; else the hand it gets as above.
 the hand (a `hand` need that `holds` a kind, or `held_by_actor`: a planter's `pour` from the can, a book slid back), a
 move at a thing the body holds (a `consume`), a move from a held tool's tip and a move from a named held point
 (`HeldPoint`) are not steered, and a hand an activity holds (a crew's carry) stays the activity's. An aimed move has no contact, and its reach is the
-target's distance, as the geometry measures it, up to `AIM_MOST` (20 m). Every other move touches, and its reach
+target's distance, as the geometry measures it, up to `AIM_MOST` (20 m). The two ends of a
+distance are always read in one frame (#11715): the body's floor's when that floor reaches the thing, else the
+world's, with every turn and course on the way up. A touch at what stands on another floor counts only where a
+doorway or stair joins the two there; past a shut wall or a storey it is refused with the true distance. Every other move touches, and its reach
 stays at most `REACH_MOST` (700 mm), so a hand still reaches no farther than an arm. Within 20 m distance alone is
 checked; a wall between does not block an aim. Beyond it, up to `SIGHT` (60 m, the client's sight), an aim at a thing
 the body sees is made from afar (#5063): the geometry's `Reach::seen` says so (worldd: the thing stands on the floor
@@ -634,7 +637,7 @@ body at the thing it sits in. That point is fixed when the walk starts: a body t
 and `away_m` is measured from where it stands at the end. A walk to the world's root is refused `move.whole-world`.
 A walk to a place on the open ground (a child of the ground with an outline or a line and nothing built on it: a
 range, a sea, a lake, a wood, a square, a path) goes to its edge nearest the walker, worked out on the ground's frame
-from wherever the walker stands: first on it there when its middle is ground the walker may stand on and reach (an area 0.6 m inside its outline, a line on itself). An area whose middle is not (a harbour round its water) is walked into by the nearest area within it whose middle is (its boardwalk), the same way, when that area lies within 20 m of the edge the walker comes to (a river's bridge 200 m along it does not). Else, where
+from wherever the walker stands: first on it there when its middle is ground the walker may stand on and reach, or would be but for what stands there (an area 0.6 m inside its outline, a line on itself). Where something stands at that point (a house on a lawn's corner), on it at the free point nearest that one, of rings 0.7 m apart out to 30 m, else at its middle, else at the free point nearest that, else on a floor over it at the first point or the middle (a deck that covers it whole). Where none of these can be reached and things stand at every one of those points it is refused `walk.no-ground-there`: a walk to a place that can be stood on is never done from outside it. A place that one thing alone covers whole (a tower's own plot) is walked to as from outside, beside that thing. An area whose middle is not (a harbour round its water) is walked into by the nearest area within it whose middle is (its boardwalk), the same way, when that area lies within 20 m of the edge the walker comes to (a river's bridge 200 m along it does not). Else, where
 that cannot be stood on or the walker's part of the map does not reach it (a sea, a ridge), the first point a body may
 stand on that the walker may reach, stepping back toward the walker a metre at a time from 0.6 m outside the edge. A
 walker already within it, or with no such point nearer it, is there. It ends facing the nearest point of the place, or its middle when it stands on
