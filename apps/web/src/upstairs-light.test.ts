@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { installNightLighting, PatternNightMap, ROOM_EDGE_GLSL } from './WorldNightLights.ts';
-import { storeyRoom } from './world-env.ts';
+import { housesOf, storeyRoom } from './world-env.ts';
 
 const [, args, body] = /float edenRoomEdge\(([^)]*)\)\s*\{([\s\S]*?)\n\}/.exec(ROOM_EDGE_GLSL)!;
 const fn = new Function('smoothstep', 'min', 'abs', ...args.split(',').map((a) => a.trim().split(' ')[1]), body) as (s: (a: number, b: number, x: number) => number, min: typeof Math.min, abs: typeof Math.abs, ...at: number[]) => number;
@@ -21,20 +21,23 @@ test('nothing on the outer side of a house takes a lamp\'s light, a room\'s own 
     assert.equal(edge(0, 0, h, h), 1, 'the middle of the floor');
   }
 });
-const house = (yaw: number, s = 1) => {
-  const square = (w: number, d: number) => [[0, 0], [w, 0], [w, d], [0, d]];
+const world = (yaw: number, s = 1) => {
+  const square = (w: number, d: number) => [[0, 0], [w, 0], [w, d], [0, d]]; let asked = 0;
   const rooms = [{ id: 'hall', kind: 'room', floor: 0, p: [-3, 0, -2], polygon: square(9, 9) }, { id: 'bed', kind: 'room', floor: 1, p: [-3, 3, -2], polygon: square(4, 4) }, { id: 'bath', kind: 'room', floor: 1, p: [1, 3, -2], polygon: square(2, 4) }, { id: 'balcony', kind: 'floor', floor: 1, p: [3, 3, -2], polygon: square(1, 4) }];
-  const entities = new Map<string, { id: string; def: string; in?: { parent: string; slot?: string } }>([['h', { id: 'h', def: 'house', in: { parent: 'world' } }], ['desk', { id: 'desk', def: 'desk', in: { parent: 'h', slot: 'bed' } }]]);
-  return { entities, worldPose: () => ({ x: 10, y: 0, z: 20, yaw, s }), slotsOf: (e: unknown) => (e as { id: string }).id === 'h' ? rooms : [] };
+  const entities = new Map(['house', 'rock', 'far', 'broken'].map((def) => [def, { id: def, def }])), size: Record<string, number[]> = { house: [6, 5, 4], rock: [3, 1, 3], far: [6, 5, 4], broken: [6, 5, 4] };
+  const m = { entities, resolvedDef: (d: string) => ({ size: { box: size[d] } }), worldPose: (e: unknown) => ({ x: (e as { id: string }).id === 'far' ? 900 : 10, y: 5, z: 20, yaw, s }), slotsOf: (e: unknown) => { asked++; if ((e as { id: string }).id === 'broken') throw Error('no'); return rooms; } };
+  return { m, asked: () => asked };
 };
-test('the outline is that of all rooms on the lamp\'s storey, turned and scaled with the house; a lamp on a desk counts, one on a balcony doesn\'t', () => {
+test('the outline is that of all rooms on the lamp\'s storey, turned and scaled with the house; none on a balcony, on another floor or out of doors', () => {
   for (const [yaw, s] of [[0, 1], [0.7, 1], [-1.571, 2]]) {
-    const m = house(yaw, s), c = Math.cos(yaw), d = Math.sin(yaw), put = (x: number, z: number): [number, number] => [10 + (x * c + z * d) * s, 20 + (-x * d + z * c) * s];
-    const room = storeyRoom(m, { in: { parent: 'desk', slot: 'top' } }, ...put(-2, 1))!; assert.ok(room);
-    assert.ok(Math.abs(room.hx - 3 * s) < 1e-9 && Math.abs(room.hz - 2 * s) < 1e-9, `${room.hx} ${room.hz}`); const [x, z] = put(0, 0); assert.ok(Math.hypot(room.x - x, room.z - z) < 1e-9); assert.equal(room.yaw, yaw);
-    assert.equal(storeyRoom(m, { in: { parent: 'h', slot: 'bed' } }, ...put(3.4, 0)), null, 'reaches out over the balcony'); assert.equal(storeyRoom(m, { in: { parent: 'h', slot: 'balcony' } }, ...put(3.4, 0)), null);
+    const { m, asked } = world(yaw, s), c = Math.cos(yaw), d = Math.sin(yaw), put = (x: number, y: number, z: number): [number, number, number] => [10 + (x * c + z * d) * s, 5 + y * s, 20 + (-x * d + z * c) * s], read = new WeakMap();
+    const houses = housesOf(m, read, [{ x: 10, z: 20 }]); assert.deepEqual(houses.map((h) => h.id), ['house']); assert.equal(asked(), 2, 'only near things as big as a house');
+    housesOf(m, read, [{ x: 10, z: 20 }]); assert.equal(asked(), 2, 'and once');
+    const room = storeyRoom(houses, ...put(-2, 3, 1))!, [x, , z] = put(0, 3, 0); assert.ok(room);
+    assert.ok(Math.abs(room.hx - 3 * s) < 1e-9 && Math.abs(room.hz - 2 * s) < 1e-9, `${room.hx} ${room.hz}`); assert.ok(Math.hypot(room.x - x, room.z - z) < 1e-9); assert.equal(room.yaw, yaw);
+    assert.equal(storeyRoom(houses, ...put(3.4, 3, 0)), null, 'the balcony'); assert.equal(storeyRoom(houses, ...put(-2, 6, 1)), null, 'the roof'); assert.equal(storeyRoom(houses, ...put(40, 3, 0)), null, 'the street');
   }
-  assert.equal(storeyRoom(house(0), { in: { parent: 'world' } }, 0, 0), null, 'a street lamp'); assert.equal(storeyRoom(house(0), {}, 0, 0), null);
+  const none = world(0); assert.deepEqual(housesOf(none.m, new WeakMap(), []), []); assert.equal(none.asked(), 0, 'no lamp upstairs, nothing asked');
 });
 test('the map gets each lamp\'s outline, a lamp without one a boundless one; the shader reads upper layers before the surface, the ground\'s as before', () => {
   const map = new PatternNightMap(), at = { x: 0, z: 0, radius: 2, intensity: 1, color: '#fff' };

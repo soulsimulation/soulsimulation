@@ -138,7 +138,7 @@ export function sharedCoverProbe(root: THREE.Object3D): CoverProbe {
 // ---------------------------------------------------------------- the living view of a god world
 
 type ModelLike = {
-  entities: Map<string, { id: string; def: string; state?: Record<string, unknown>; in?: { parent: string; slot?: string } }>;
+  entities: Map<string, { id: string; def: string; state?: Record<string, unknown>; in?: { parent: string } }>;
   resolvedDef(ref: string): { components?: { light?: AuthoredLight; lights?: AuthoredLight[] }; tags?: string[]; size?: { box?: readonly number[] };
     make?: { args?: { shapes?: readonly { kind?: string; at?: readonly number[]; glow?: number }[] } } } | undefined;
   worldPose(e: unknown): { x: number; y: number; z: number; yaw?: number; s?: number };
@@ -151,20 +151,35 @@ type ModelLike = {
 type LayerLike = { active: boolean; groundAt(x: number, z: number): number | null; groundPeek?(x: number, z: number): number | null; lightCandidates?(): Iterable<{ id: string }> | null; group: THREE.Object3D; movingLights?():Iterable<string>; lightObject?(id:string):THREE.Object3D|undefined; coverCandidates?(x: number, z: number): THREE.Object3D[];
   stirred?: { n: number; at: [number, number, number][] } };
 
-/** #11630: the outline of the storey a thing stands on: the box, in its house's own directions, round that floor's rooms. Null
- *  when it stands in no house with rooms, or beyond the outline (a balcony). */
-export function storeyRoom(m: Pick<ModelLike, 'entities' | 'worldPose' | 'slotsOf'>, e: { in?: { parent: string; slot?: string } }, x: number, z: number): NonNullable<NightSource['room']> | null {
-  for (let n = 0, at = e; n < 4 && at.in && at.in.parent !== 'world'; n++) {
-    const house = m.entities.get(at.in.parent); if (!house) return null;
-    const slot = at.in.slot, slots = m.slotsOf?.(house) ?? [], floor = slots.find((r) => r.id === slot)?.floor, rooms = slots.filter((r) => r.kind === 'room' && r.polygon && r.floor === floor);
-    if (floor !== undefined && rooms.length) {
-      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-      for (const r of rooms) for (const [px, pz] of r.polygon!) { const a = r.p[0] + px, b = r.p[r.p.length - 1] + pz; x0 = Math.min(x0, a); x1 = Math.max(x1, a); z0 = Math.min(z0, b); z1 = Math.max(z1, b); }
-      const p = m.worldPose(house), s = p.s ?? 1, yaw = p.yaw ?? 0, c = Math.cos(yaw), d = Math.sin(yaw), lx = (x0 + x1) / 2 * s, lz = (z0 + z1) / 2 * s;
-      const room = { x: p.x + lx * c + lz * d, z: p.z - lx * d + lz * c, hx: (x1 - x0) / 2 * s, hz: (z1 - z0) / 2 * s, yaw }, ox = x - room.x, oz = z - room.z;
-      return Math.abs(ox * c - oz * d) < room.hx && Math.abs(ox * d + oz * c) < room.hz ? room : null;
+type House = { id: string; x: number; y: number; z: number; s: number; yaw: number; reach: number; storeys: { y: number; x: number; z: number; hx: number; hz: number }[] };
+/** #11630: the houses of a world and, for each floor with rooms, its height and the box round those rooms in the house's own
+ *  directions. A lamp is not told by the world which house it stands in: a house is found by its place. `read` keeps what was
+ *  read of a thing for as long as it stays the same. */
+export function housesOf(m: Pick<ModelLike, 'entities' | 'resolvedDef' | 'worldPose' | 'slotsOf'>, read: WeakMap<object, House | null>, near: readonly { x: number; z: number }[]): House[] {
+  const out: House[] = []; if (!m.slotsOf || !near.length) return out;
+  for (const e of m.entities.values()) {
+    let house = read.get(e);
+    if (house === undefined) {
+      const box = m.resolvedDef(e.def)?.size?.box; if (!box || box[1] < 2 || Math.max(box[0], box[2]) < 2) { read.set(e, null); continue; }
+      const p = m.worldPose(e); if (!near.some((l) => Math.hypot(l.x - p.x, l.z - p.z) < HOUSE_REACH)) continue;
+      const floors = new Map<number, House['storeys'][number] & { x1: number; z1: number }>(), s = p.s ?? 1; let slots: ReturnType<NonNullable<ModelLike['slotsOf']>> = []; try { slots = m.slotsOf(e); } catch { /* a thing that cannot be made has no rooms */ }
+      for (const r of slots) if (r.kind === 'room' && r.polygon && r.floor !== undefined) for (const [px, pz] of r.polygon) {
+        const a = r.p[0] + px, b = r.p[r.p.length - 1] + pz, f = floors.get(r.floor); if (!f) floors.set(r.floor, { y: r.p[1], x: a, x1: a, z: b, z1: b, hx: 0, hz: 0 }); else { f.x = Math.min(f.x, a); f.x1 = Math.max(f.x1, a); f.z = Math.min(f.z, b); f.z1 = Math.max(f.z1, b); }
+      }
+      const storeys = [...floors.values()].map((f) => ({ y: f.y * s, x: (f.x + f.x1) / 2 * s, z: (f.z + f.z1) / 2 * s, hx: (f.x1 - f.x) / 2 * s, hz: (f.z1 - f.z) / 2 * s }));
+      read.set(e, house = storeys.length ? { id: e.id, x: p.x, y: p.y, z: p.z, s, yaw: p.yaw ?? 0, reach: Math.max(...storeys.map((f) => Math.hypot(f.x, f.z) + Math.hypot(f.hx, f.hz))), storeys } : null);
     }
-    at = house;
+    if (house) out.push(house);
+  }
+  return out;
+}
+const HOUSE_REACH = 60;
+/** The outline of the storey a place stands on, its floor at `y`: null out of doors and beyond the outline (a balcony). */
+export function storeyRoom(houses: readonly House[], x: number, y: number, z: number): NonNullable<NightSource['room']> | null {
+  for (const h of houses) {
+    const dx = x - h.x, dz = z - h.z; if (Math.hypot(dx, dz) > h.reach) continue;
+    const c = Math.cos(h.yaw), d = Math.sin(h.yaw), lx = dx * c - dz * d, lz = dx * d + dz * c;
+    for (const f of h.storeys) if (Math.abs(h.y + f.y - y) < 0.6 && Math.abs(lx - f.x) < f.hx && Math.abs(lz - f.z) < f.hz) return { x: h.x + f.x * c + f.z * d, z: h.z - f.x * d + f.z * c, hx: f.hx, hz: f.hz, yaw: h.yaw };
   }
   return null;
 }
@@ -257,6 +272,7 @@ export class GodWorldLiving {
   private patterned = false;
   private portable = new Map<string,{index:number;halo:number;at:readonly number[]}[]>();
   private sourcePools:NightSource[]=[];
+  private readonly houses=new WeakMap<object,House|null>();
   private sourceHalos:HaloSource[]=[];
   /** #9600: the published light each pool belongs to (its place in sourceHalos), or -1: a light nobody publishes. */
   private poolLights:number[]=[];
@@ -469,7 +485,7 @@ export class GodWorldLiving {
         const base = (this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z)) ?? 0, range = Math.max(2, Math.min(14, light.range ?? 8));
         const pattern = light.pattern ?? (flame ? 'flicker' as const : undefined);
         const phase = lightPhase(e.id, i, lights.length, pattern);
-        if (!strand) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (open ? FIRE_RADIUS : fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: open ? FIRE_PEAK : fire ? 1.1 : POOL_LAMP, color: open ? firelight(light.color) : light.color ?? '#ffe9c4', halo: range * (open ? FIRE_HALO : POOL_HALO) * this.pools.radius, pattern, phase }; sources.push(pool); tops.push(p.y + Math.max(1, (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale)); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) { upperPools.push(pool); const room = moving ? null : storeyRoom(m, e, x, z); if (room) pool.room = room; } }
+        if (!strand) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (open ? FIRE_RADIUS : fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: open ? FIRE_PEAK : fire ? 1.1 : POOL_LAMP, color: open ? firelight(light.color) : light.color ?? '#ffe9c4', halo: range * (open ? FIRE_HALO : POOL_HALO) * this.pools.radius, pattern, phase }; sources.push(pool); tops.push(p.y + Math.max(1, (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale)); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) upperPools.push(pool); }
         // Soul Actions entry 33: a neon sign draws its own bloom, following each tube as it strikes (fx/neon.ts); its
         // lights are only the coloured pools on the ground
         if (!def?.tags?.includes('neon')) {
@@ -486,7 +502,10 @@ export class GodWorldLiving {
       if (holder && m.worldPose(holder).y - ground > UPPER_STOREY) { this.storeys = true; return; }
       if (p.y - ground > UPPER_STOREY) waiting!.add(e.id);
     } };
-    const read = () => { scan(); if (waiting && !upperPools.length) listRest(); };
+    const read = () => {
+      scan(); if (waiting && !upperPools.length) listRest();
+      const houses = housesOf(m, this.houses, upperPools); for (const pool of upperPools) { const room = storeyRoom(houses, pool.x, pool.base ?? 0, pool.z); if (room) pool.room = room; }
+    };
     if (m.readPass) m.readPass(read); else read();
     if (waiting) this.waiting = waiting;
     for (const key of this.floors.keys()) if (!usedFloors.has(key)) { this.floors.delete(key); this.floorSpots.delete(key); this.floorQueue.delete(key); }
