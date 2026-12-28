@@ -334,7 +334,7 @@ fn a_boat_keeps_clear_with_its_whole_width_and_length() {
     assert_eq!(sails(small, past).expect("round the jetty"), OUT[0]);
     // One that lies across the way with no more than its end in it, its middle 6.5 m off.
     let across = barge.replace("yard:barge", "yard:lighter");
-    y.makes(110, &across, [x + 5_000, z - 8_500]);
+    y.makes(110, &across, [x + 6_500, z - 8_500]);
     assert_eq!(sails(small, past).expect("round the end of it"), OUT[0]);
 
     // What is kept from the rider is in the way all the same, and is not named.
