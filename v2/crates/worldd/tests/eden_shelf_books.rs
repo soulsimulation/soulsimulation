@@ -77,6 +77,166 @@ fn counts(dir: &Path, shelf: Id) -> Vec<Value> {
     out
 }
 
+/// The world in `dir`, served.
+fn opens(dir: &Path) -> Served {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
+        .args(["serve", "--dir"])
+        .arg(dir)
+        .stdout(Stdio::piped())
+        .spawn_world()
+        .unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let served = Served(child);
+    let mut line = String::new();
+    while out.read_line(&mut line).unwrap() > 0 && !line.contains("listening ") {
+        line.clear();
+    }
+    assert!(line.contains("listening "), "the world opens");
+    std::thread::spawn(move || for _ in out.lines().map_while(Result::ok) {});
+    served
+}
+
+/// The world a player's New world makes of the village: published as a template and forked for the creator `ab..:1`,
+/// under the lineage `cd..`.
+fn forked(facts: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("village-fork-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let worldd = env!("CARGO_BIN_EXE_worldd");
+    let ran = |c: &mut Command| {
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    };
+    let (support, out, dir) = (d.join("support"), d.join("out"), d.join("w"));
+    let kinds = format!("{}/../../../content/kinds", env!("CARGO_MANIFEST_DIR"));
+    ran(Command::new(worldd)
+        .args(["seed", "--facts", facts, "--entries", &kinds])
+        .args(["--souls", "0", "--at", "0,0", "--dir"])
+        .arg(&support));
+    templates::publish_facts(
+        &std::fs::read_to_string(facts).unwrap(),
+        &out,
+        "village",
+        Some(&support),
+        Scope([0x5a; 16]),
+        vec![7; 32],
+        1_795_000_000_000_000,
+    )
+    .expect("the template is published");
+    let template = out.join("village");
+    ran(Command::new(worldd)
+        .args(["fork", "--from"])
+        .arg(template.join("ckpt"))
+        .arg("--template")
+        .arg(&template)
+        .arg("--to")
+        .arg(&dir)
+        .args(["--through", &format!("{}:1", "ab".repeat(16))])
+        .args(["--scope", &"cd".repeat(16)]));
+    dir
+}
+
+/// A book stack that the creator puts down at (`x`, 5) m on the open ground of the served fork in `dir`.
+fn stack(dir: &Path, ground: Id, sequence: &mut u64, x: i64) -> Id {
+    use replica::edit::{Op, Ref, Spot, wire};
+    use replica::pose::{Quat, Support};
+    let bytes = std::fs::read(dir.join("header")).unwrap();
+    let header = replica::effects::Header::read(&bytes).unwrap();
+    let kind = header
+        .kinds
+        .iter()
+        .find(|k| replica::world_model::plain(k.as_str()) == "eden:book_stack")
+        .expect("the template's kinds have the stack");
+    let mut s = UnixStream::connect(dir.join("gateway.sock")).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let mut planned = 0;
+    for _ in 0..100 {
+        *sequence += 1;
+        let op = Op::Place {
+            name: 1,
+            kind: kind.clone(),
+            parent: Ref::Node(ground),
+            at: Spot {
+                slot: None,
+                position: Vec3::new(x * 1_000_000, 0, 5_000_000),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: ground,
+                    height: 0,
+                },
+            },
+            audience: replica::world_model::Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let asked = Intent {
+            actor: Actor::Creator(Id::new(Scope([0xab; 16]), 1).unwrap()),
+            verb: name(wire::VERB),
+            target: None,
+            parameters: wire::parameters(&[op]),
+            sequence: *sequence,
+            basis: Version {
+                lineage: header.lineage,
+                zone: Id::new(header.lineage, 0).unwrap(),
+                epoch: 1,
+                sequence: planned,
+            }
+            .to_value(),
+            expiry: answers::now() + 60_000_000,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        let bytes = encode(&asked.to_value()).unwrap();
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        s.write_all(&bytes).unwrap();
+        let mut len = [0u8; 4];
+        s.read_exact(&mut len).expect("an answer");
+        let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+        s.read_exact(&mut frame).unwrap();
+        let Value::Map(m) = decode(&frame).unwrap().value else {
+            panic!("a frame")
+        };
+        if let Some(Value::Array(version)) = m.get(&1)
+            && let Some(Value::Uint(n)) = version.get(3)
+        {
+            planned = planned.max(*n);
+        }
+        let Some(Value::Map(a)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        match (a.get(&3), a.get(&4)) {
+            (Some(Value::Uint(1)), _) => return newest_stack(dir),
+            (_, Some(Value::Text(t))) if t.as_str() == "edit.stale" => {}
+            other => panic!("the creator's edit: {other:?}"),
+        }
+    }
+    panic!("the creator's edit stayed stale")
+}
+
+/// The book stack the log of the world in `dir` created last.
+fn newest_stack(dir: &Path) -> Id {
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut last = None;
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        for e in Part::read(&r).unwrap().effects {
+            let Body::Changes(cs) = e.body else { continue };
+            for c in cs {
+                if let replica::effects::Change::Create { node, kind, .. } = c.change
+                    && replica::world_model::plain(kind.as_str()) == "eden:book_stack"
+                {
+                    last = Some(node);
+                }
+            }
+        }
+    }
+    last.expect("a stack was put down")
+}
+
 /// Neither file of a stock is in the world's folder: nothing was written into it.
 fn keeps_none(dir: &Path) {
     assert!(!dir.join("stock.json").exists() && !dir.join("library").exists());
@@ -157,21 +317,7 @@ fn shelf_books_reach_a_world_saved_before_and_change_nothing_in_it() {
     let again = |served: Served, text: &str| {
         drop(served);
         std::fs::write(&kept, text).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
-            .args(["serve", "--dir"])
-            .arg(&dir)
-            .stdout(Stdio::piped())
-            .spawn_world()
-            .unwrap();
-        let mut out = BufReader::new(child.stdout.take().unwrap());
-        let served = Served(child);
-        let mut line = String::new();
-        while out.read_line(&mut line).unwrap() > 0 && !line.contains("listening ") {
-            line.clear();
-        }
-        assert!(line.contains("listening "), "the saved world opens");
-        std::thread::spawn(move || for _ in out.lines().map_while(Result::ok) {});
-        served
+        opens(&dir)
     };
     let served = again(served, &new);
     let one = takes(&mut join(&dir, 2, lineage), shelf, &dir);
@@ -190,4 +336,37 @@ fn shelf_books_reach_a_world_saved_before_and_change_nothing_in_it() {
     keeps_none(&dir);
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A world that a player makes of the template (a fork, not the seeded world itself): the shelf it came with, and two
+/// stacks its creator puts down while it runs, each give a titled book, no two the same; and after a restart the books
+/// that are out read as before, and the next one is again another.
+#[test]
+fn shelf_books_in_a_players_own_world_and_from_stacks_put_down_live() {
+    let (facts, shelf, _) = village();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let ground = import_eden::load(&text).unwrap().nodes["ground"];
+    let (dir, lineage) = (forked(&facts), Scope([0xcd; 16]));
+    let served = opens(&dir);
+    let mut sequence = 0;
+    let near = stack(&dir, ground, &mut sequence, 3);
+    let far = stack(&dir, ground, &mut sequence, 6);
+    assert_ne!(near, far);
+    let mut out = Vec::new();
+    for (n, from) in [(1, near), (2, near), (3, far), (4, shelf)] {
+        let book = takes(&mut join(&dir, n, lineage), from, &dir);
+        out.push((read(&book, &dir), book));
+    }
+    drop(served);
+    let served = opens(&dir);
+    for (words, book) in &out {
+        assert_eq!(&read(book, &dir), words, "the same after a restart");
+    }
+    let book = takes(&mut join(&dir, 5, lineage), far, &dir);
+    out.push((read(&book, &dir), book));
+    let titles: std::collections::BTreeSet<_> = out.iter().map(|(words, _)| words).collect();
+    assert_eq!(titles.len(), 5, "no two of one: {titles:?}");
+    keeps_none(&dir);
+    drop(served);
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }

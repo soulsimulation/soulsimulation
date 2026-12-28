@@ -698,7 +698,8 @@ pile from its stock row and draw; a take gives the thing it makes the carried fi
 as references to the library row's words, which the world serves beside the record as public words, and the count
 falls by one (#6369). `draw` (optional, `{"library": "books"}`)
 says what a copy holds where the world's stock file has no row for it: a world made before the row was written, or a
-copy put down later; its pile is as large as the count's default, and a world without that library carries nothing. A
+copy put down later; its pile is as large as the count's default, from the world's own library of that name, else the
+program's (`books`), else it carries nothing. A
 take passes over a row whose thing is still out in the world, so there are never two of one while another is left
 ([#11584](https://github.com/soulsimulation/soulsimulation/issues/11584)). Eden's own storage
 (`content/kinds/storage/`, SA-X26 [#2916](https://github.com/soulsimulation/soulsimulation/issues/2916)) names each stock's take form `take`. Section 15 is meaning, so covered by the hash.

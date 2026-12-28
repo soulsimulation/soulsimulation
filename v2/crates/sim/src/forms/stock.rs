@@ -62,9 +62,9 @@ pub struct Stocks {
     pub by_entry: BTreeMap<String, Stocked>,
 }
 
-/// How far apart in the pool the piles of two containers with ids next to each other begin, rows: a prime, so that they
-/// begin all over the pool and not at multiples of a pile's size.
-const APART: u64 = 61;
+/// Ids next to each other, multiplied by this (2^64 over the golden ratio, odd), have high bits far apart: their piles
+/// begin all over a pool of any size.
+const APART: u64 = 0x9e37_79b9_7f4a_7c15;
 
 impl Stocks {
     pub fn new() -> Stocks {
@@ -81,7 +81,7 @@ impl Stocks {
         let s = self.by_entry.get(entry)?;
         let size = (s.pool.len() as u64).max(1);
         Some(Cow::Owned(Stocked {
-            offset: node.counter() % size * APART % size,
+            offset: (node.counter().wrapping_mul(APART) >> 32) % size,
             ..s.clone()
         }))
     }
@@ -346,6 +346,18 @@ mod tests {
         assert_eq!(row(&s, None, &one, std::slice::from_ref(&back)), 1);
     }
 
+    /// #11584: two containers whose piles share rows: the row that one's thing has is not given by the other.
+    #[test]
+    fn a_second_container_does_not_give_what_is_out_from_the_first() {
+        let (a, b) = (pile(), Stocked { offset: 7, ..pile() });
+        let none = world("t:book", &[]);
+        assert_eq!(row(&a, None, &none, &[]), 1);
+        assert_eq!(row(&b, None, &none, &[]), 0, "rows 7, 8, 9, 0");
+        let out = world("t:book", &[(100, 0)]);
+        assert_eq!(row(&b, None, &out, &[]), 9, "taken from the first pile");
+        assert_eq!(row(&a, None, &out, &[]), 1);
+    }
+
     /// #11584: a stock that carries nothing gives nothing, and rows of the library with none of the carried texts (empty
     /// ones) are never taken for one that is out.
     #[test]
@@ -385,7 +397,15 @@ mod tests {
         let top = |n: u64| s.pile(id(n), "t:shelf").unwrap().carried(None);
         assert!(top(100).is_empty(), "its row says it carries nothing");
         assert_eq!(top(101), top(101));
-        assert_ne!(top(101), top(102));
+        // The piles of a hundred ids in a row begin all over the pool, whatever its size.
+        for size in [61u64, 100, 122, 200] {
+            s.by_entry.get_mut("t:shelf").unwrap().pool = pool(size);
+            let begins: BTreeSet<u64> = (101..=200)
+                .map(|n| s.pile(id(n), "t:shelf").unwrap().offset)
+                .collect();
+            assert!(begins.len() > 40, "{size}: {begins:?}");
+        }
+        s.by_entry.get_mut("t:shelf").unwrap().pool = pool(10);
         assert!(s.pile(id(101), "t:box").is_none());
         let most = Id::new(replica::ids::FIXTURE_SCOPE_A, u64::MAX >> 1).unwrap();
         assert!(s.pile(most, "t:shelf").is_some(), "no count overflows");

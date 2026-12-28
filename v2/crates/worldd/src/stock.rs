@@ -19,7 +19,7 @@
 //!   **A row naming none** names copies of a yielded kind placed in the world: each
 //!   carries the top row of its own pile, written into the import when the world is seeded ([`World::placed`]).
 //! - **A container no row names** has the pile its entry gives (#11584): the stock section's own `draw`, as large as the
-//!   count field's default, where the world has that library. So a world made before a row was written, whose own stock
+//!   count field's default, where there is such a library: the world's own, else the one this program brings. So a world made before a row was written, whose own stock
 //!   file nothing changes, gets it with the entry; and a container that a creator puts down later has one too.
 //! - **The pool** is the library's rows whose tags meet the draw's (all rows with none), in library order. A row's
 //!   carried fields are the yielded kind's text fields the stock names, each a reference (`{21: id}`, T8) to the row's
@@ -806,13 +806,15 @@ mod tests {
         let w = built();
         assert!(w.stocks.is_empty() && w.placed.is_empty() && w.counts.is_empty());
         assert!(w.notes.is_empty());
+        let own = json::parse(BOOKS).unwrap();
+        let rows = own.get("books").and_then(Json::arr).unwrap().len();
         let pile = &w.stocks.by_entry["eden:bookcase"];
         assert_eq!(
             (pile.kind.as_str(), pile.count, pile.start, pile.pool.len()),
-            ("eden:book", 28, 6, 200)
+            ("eden:book", 28, 6, rows)
         );
         assert!(pile.pool.iter().all(|r| r.len() == 2), "every row has both");
-        assert_eq!(w.words.len(), 400);
+        assert_eq!(w.words.len(), 2 * rows);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "none written");
         // A world with its own books of that name keeps them.
         Data {

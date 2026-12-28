@@ -2140,12 +2140,16 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
     );
     assert!(made(id(101), "t:book").is_empty(), "no stock there");
     assert!(made(id(100), "t:mug").is_empty(), "not the stock's kind");
-    // #11584: with a pile given by the entry, the container no row names has one too, from where its own id says (101 ×
-    // 61 in a pool of 10: from row 1, its top row 3), and the one with a row keeps the row's.
+    // #11584: with a pile given by the entry, the container no row names has one too, from where its own id says (its top
+    // the third row from there), and the one with a row keeps the row's.
     let mut by_entry = stocks.clone();
     let pile = by_entry[&id(100)].clone();
     by_entry.by_entry.insert("e5:linen".into(), pile);
-    assert_eq!(made_with(&by_entry, id(101), "t:book"), row(3));
+    let from = by_entry.pile(id(101), "e5:linen").unwrap().offset;
+    assert_eq!(
+        made_with(&by_entry, id(101), "t:book"),
+        row((from + 2) % 10)
+    );
     assert_eq!(made_with(&by_entry, id(100), "t:book"), row(6));
 }
 

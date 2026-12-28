@@ -1,6 +1,7 @@
 // What a stock's own `draw` may say (#11584): the library a copy's rows come from where the world's stock file names none.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as F from './format.mjs';
 
@@ -22,6 +23,13 @@ test('#11584: whatever yields a book with a title says where its books come from
     assert.deepEqual([e.stock.books.kind, e.stock.books.carries, e.stock.books.draw], ['eden:book', ['title', 'first_page'], { library: 'books' }], f);
     assert.deepEqual(F.validateEntry(e), [], f);
   }
+});
+
+test('#11584: books are only added at the end of the library: a book that is out names its row by its place, in every world', () => {
+  const ids = read('content/library/books.json').books.map((b) => b.id);
+  assert.ok(ids.length >= 200);
+  assert.equal(createHash('sha256').update(ids.slice(0, 200).join('\n')).digest('hex'), '26ddad26f222f3b95fb3c4667b352d9a31e55e55fd09e02df2907e1636205a5d');
+  assert.equal(new Set(ids).size, ids.length);
 });
 
 test('#11584: a book stack draws from the library Eden keeps, the size and the draw its row in Eden\'s stock file has', () => {
