@@ -805,6 +805,17 @@ pub fn rest_of(c: &Course, now: Micros) -> Option<Vec<Vec3>> {
     Some(pts)
 }
 
+/// The round a thing leaves at `now`, as its steer keeps it to be taken up again ([`Steer::own`]): as far gone as it is,
+/// and its time the world's, whatever its own clock did till then (#11552: it may have stood and waited).
+pub fn left_at(course: &Course, now: Micros) -> Course {
+    let gone = course.load().and_then(|t| t.phase(now));
+    let gone = gone.map_or(now - course.t0, |(gone, _)| gone);
+    let mut own = course.clone();
+    own.t0 = now - gone;
+    own.going.clock = None;
+    own
+}
+
 /// The way a steered punt rows back to its home (today's return): back along its wake, then round the rest of the lap
 /// it left (none when it left from its home), ending at its home.
 pub fn back(s: &Steer) -> Vec<Vec3> {
@@ -1113,6 +1124,45 @@ mod tests {
         assert_eq!(goes(&canal, from, on, &[&across]), None, "no room beside it");
         assert_eq!(goes(&canal, from, [25 * m, 2_500_000], &[&across]), None);
         assert_eq!(goes(&lake, Vec3::new(5 * m, m, 5 * m), [50 * m, 5 * m], &[&one]), None);
+    }
+
+    /// #11552: a round left while it stands and waits is kept as far gone as it is, with no clock of its own: the way home is
+    /// the rest of that lap, and taken up again it goes. One that never waited is kept as it is, to the byte.
+    #[test]
+    fn a_round_left_while_it_waits_goes_again() {
+        let (m, s) = (1_000_000, 1_000_000);
+        let at = |x: i64, z: i64| Vec3::new(x * m, m, z * m);
+        let ring = [at(0, 0), at(12, 0), at(12, 12), at(0, 12)];
+        let stop = |(n, &at): (usize, &Vec3)| Station {
+            at,
+            dwell: if n == 0 { 30 * s } else { 0 },
+        };
+        let own = Course {
+            stations: ring.iter().enumerate().map(stop).collect(),
+            shape: Shape::Loop,
+            speed: 600_000,
+            t0: 5 * s,
+            within: 200 * s,
+            going: Default::default(),
+        };
+        assert_eq!(left_at(&own, 40 * s), own);
+        // On its second side it brakes to a stand; it waits a minute.
+        let waits = own.clocked(60 * s, 0, 2 * s).unwrap();
+        let now = 122 * s;
+        let kept = left_at(&waits, now);
+        assert_eq!(kept.going.clock, None);
+        let here = waits.load().unwrap().at(now).unwrap().0;
+        assert_eq!(kept.load().unwrap().at(now).unwrap().0, here);
+        let steer = Steer {
+            by: Id::new(replica::ids::Scope([0x36; 16]), 1).unwrap(),
+            own: kept.clone(),
+            left: now,
+            wake: vec![here],
+        };
+        assert_eq!(back(&steer), [here, at(12, 12), at(0, 12), at(0, 0)]);
+        let again = Course { t0: now, ..kept };
+        let later = again.load().unwrap().at(now + 40 * s).unwrap().0;
+        assert_eq!(later, at(6, 0), "10 s after its stop's half minute");
     }
 
     /// Whether `hull` meets one of `boxes` before its front has come to `to`.
