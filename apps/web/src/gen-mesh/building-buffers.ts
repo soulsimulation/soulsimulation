@@ -237,10 +237,10 @@ function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: Wa
     return;
   }
   if (op.kind !== 'door') return;
-  // jambs and head on both faces
-  const jc = w.exterior ? o.trim : '#d8cbb1';
-  for (const sd of [-1, 1]) b.box(cx + sd * (hw + 0.035), o.base, 0, 0.07, op.height + 0.07, T + 0.04, jc);
-  b.box(cx, o.base + op.height, 0, op.width + 0.14, 0.08, T + 0.04, jc);
+  // jambs and head on both faces; they stand a little into the opening: in the plane of the wall's own edge the two flicker
+  const jc = w.exterior ? o.trim : '#d8cbb1', into = 0.004;
+  for (const sd of [-1, 1]) b.box(cx + sd * (hw + 0.035 - into), o.base, 0, 0.07, op.height + 0.07, T + 0.04, jc);
+  b.box(cx, o.base + op.height - into, 0, op.width + 0.14, 0.08, T + 0.04, jc);
   // the leaf, standing open into the room (hinged on the left jamb); a bare doorway (op.leaf false) has none: a door
   // thing set in it is the door (#2282)
   if (op.leaf !== false) {
