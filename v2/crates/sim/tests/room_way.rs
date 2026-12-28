@@ -521,7 +521,16 @@ fn a_load_that_swings_into_a_post_is_led_round_it() {
         let goes = |p: &[Ends]| way(fixed, &load, p[0], p[1], &[]).is_ok();
         poses.windows(2).all(goes)
     };
-    let really = |a: Ends, b: Ends| [vec![a], trailing(a, b, ask.pace)].concat();
+    // Its back is at its place once it is a tick from it, its front there.
+    let near = |a: [i64; 2], b: [i64; 2]| {
+        let d = [a[0] - b[0], a[1] - b[1]].map(|d| d.unsigned_abs().pow(2));
+        d[0] + d[1] <= (ask.pace / 20).unsigned_abs().pow(2)
+    };
+    let really = |a: Ends, b: Ends| -> Vec<Ends> {
+        let real = trailing(a, b, ask.pace).into_iter();
+        let on = real.take_while(|e| e.0 != b.0 || !near(e.1, b.1));
+        std::iter::once(a).chain(on).chain([b]).collect()
+    };
     let (by_place, real) = (led(from, ask.to, 100).unwrap(), really(from, ask.to));
     let posts = (0..60).flat_map(|x| (0..50).map(move |z| (61_000 + x * 100, -25_000 + z * 100)));
     let swung: Vec<Fixed> = posts
