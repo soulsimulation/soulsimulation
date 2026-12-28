@@ -6976,6 +6976,16 @@ impl Clock {
                 }
                 checked = Err(changed.into());
             }
+            // The world's own step for a build that stood still: the build may have gone on by itself since.
+            if r.step == crate::assembly::Step::Forced
+                && let Some(e) = &self.engine
+                && let Err(changed) = e.still_forced(self.replica.tree(), &r)
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                checked = Err(changed.into());
+            }
             // #8725: a body may have taken a place of what a crew lifts or takes since its check: refused by that name,
             // also where the guard above saw it, so the refusal says the way out.
             let crew: Vec<Id> = members

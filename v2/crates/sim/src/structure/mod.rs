@@ -809,9 +809,20 @@ impl Structure {
         Ok(())
     }
 
-    /// The first thing on part `part` that is not in `leaving`: a child that is no crew holding it, or a child of a
-    /// floor it holds that is not the floor's own room, window or place.
+    /// The first thing on part `part` that is not in `leaving` ([`Structure::lie_on`]).
     fn on_it(tree: &Tree, part: Id, leaving: &BTreeSet<Id>) -> Option<Id> {
+        Self::all_on(tree, part)
+            .into_iter()
+            .find(|id| !leaving.contains(id))
+    }
+
+    /// What hangs on part `part`, as the rule that takes no part from under anything reads it: a child that is no crew
+    /// holding it, or a child of a floor it holds that is not the floor's own room, window or place.
+    pub fn lie_on(&self, tree: &Tree, part: Id) -> Vec<Id> {
+        Self::all_on(tree, part)
+    }
+
+    fn all_on(tree: &Tree, part: Id) -> Vec<Id> {
         use crate::ground::scene::{DOORWAY, FLOOR, PLACE, ROOM, WINDOW};
         let kids = |id: Id| -> Vec<(Id, String)> {
             tree.handle(id)
@@ -820,23 +831,20 @@ impl Structure {
                 .iter()
                 .filter_map(|c| tree.node(*c))
                 .map(|n| (n.id(), plain(n.kind().as_str()).to_owned()))
-                .filter(|(id, _)| !leaving.contains(id))
                 .collect()
         };
+        let mut on = Vec::new();
         for (child, kind) in kids(part) {
             if kind == FLOOR {
                 let own = [ROOM, WINDOW, PLACE, DOORWAY];
-                if let Some((on, _)) = kids(child)
-                    .into_iter()
-                    .find(|(_, k)| !own.contains(&k.as_str()))
-                {
-                    return Some(on);
-                }
+                let things = kids(child).into_iter();
+                let things = things.filter(|(_, k)| !own.contains(&k.as_str()));
+                on.extend(things.map(|(id, _)| id));
             } else if Self::act(tree, child).is_none() {
-                return Some(child);
+                on.push(child);
             }
         }
-        None
+        on
     }
 
     /// An assembly as the tree holds it now (empty when it is not there yet).

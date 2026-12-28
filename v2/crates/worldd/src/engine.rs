@@ -1256,6 +1256,8 @@ pub struct Engine {
     unfinished: BTreeSet<Id>,
     /// #11082: when each joined build last got something done, and what it says once that is long ago.
     quiets: BTreeMap<Id, steps::Quiet>,
+    /// How each joined build gets on, and the step the world does for one that stands still ([`steps::Pace`]).
+    forcing: BTreeMap<Id, steps::Pace>,
     /// #9242: by crew, the body its part's last put was refused for, and the ways that put needs clear.
     put_needs: BTreeMap<Id, (Id, Vec<steps::Way>)>,
     /// #9201: each crew of a joined build whose leader walks its lifted part to a place: the place, how near the
@@ -4911,6 +4913,7 @@ impl Engine {
             step_clears: BTreeMap::new(),
             unfinished: BTreeSet::new(),
             quiets: BTreeMap::new(),
+            forcing: BTreeMap::new(),
             put_needs: BTreeMap::new(),
             led_stalls: BTreeMap::new(),
             led_near: BTreeMap::new(),
@@ -15566,6 +15569,10 @@ impl Engine {
         }
         if r.step == crate::assembly::Step::LetDown {
             self.let_down_written(r, written);
+            return;
+        }
+        if r.step == crate::assembly::Step::Forced {
+            self.forced_written(r, written, now, live);
             return;
         }
         let Some((intent, soul)) = r.by else {

@@ -18,6 +18,9 @@ pub(super) use lies_there::{Lies, OwnWay};
 #[path = "engine/quiet.rs"]
 mod quiet;
 pub(super) use quiet::Quiet;
+#[path = "engine/forced.rs"]
+mod forced;
+pub(super) use forced::Pace;
 #[path = "engine/backs_out.rs"]
 mod backs_out;
 #[path = "engine/stands_back.rs"]
