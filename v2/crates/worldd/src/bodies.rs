@@ -4731,6 +4731,13 @@ impl Bodies {
             if keep(a, body, joined.then_some(*id)) {
                 return true;
             }
+            eprintln!(
+                "worldd: DBGR {} crew {} body {} place walk dropped, live {}",
+                self.runner.now / 1000,
+                replica::world_model::show(a),
+                replica::world_model::show(body),
+                self.live.get(&body).is_some_and(|(i, _)| *i == *id)
+            );
             if self.live.get(&body).is_some_and(|(i, _)| *i == *id) {
                 self.runner.end_order(body);
                 self.live.remove(&body);
@@ -4852,6 +4859,17 @@ impl Bodies {
                     if !(live && astray) {
                         continue;
                     }
+                    eprintln!(
+                        "worldd: DBGA {} crew {} body {} astray: goal {:?} to {:?} granted {:?} overflow {} displaced {displaced:?} stands {stands} obsolete {obsolete} at {:?}",
+                        self.runner.now / 1000,
+                        replica::world_model::show(activity),
+                        replica::world_model::show(body),
+                        [goal.x / 1000, goal.z / 1000],
+                        [to.x / 1000, to.z / 1000],
+                        self.runner.granted.get(&body).map(|g| [g.x / 1000, g.z / 1000]),
+                        self.runner.overflow.contains(&body),
+                        self.pose(body).map(|p| [p.1.x / 1000, p.1.z / 1000])
+                    );
                     self.runner.end_order(body);
                     self.live.remove(&body);
                     self.place_moves.remove(&key);
