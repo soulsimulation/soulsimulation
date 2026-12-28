@@ -17,21 +17,34 @@ const BASE: Record<string, string> = { asphalt: '#4d5054', cobble: '#a49b8c', gr
 const GROUT: Record<string, string> = { cobble: '#6f685d', stone: '#8a8273' };
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
-type Other = { id: string; L: Line; w: number; bb: [number, number, number, number]; look: string; bridged: boolean };
+type Other = { id: string; L: Line; w: number; side: number; bb: [number, number, number, number]; look: string; bridged: boolean };
 /** What a surface looks like: two of the same look are one surface where they lie on each other. */
 const lookOf = (mat: unknown, color: unknown) => `${String(mat)} ${typeof color === 'string' ? color : ''}`;
+/** A road or a path as the others see it; null: `e` is none, or nothing of it is drawn. */
+function wayOf(model: WorldModel, e: Entity): Other | null {
+  if (!e.shape || !('path' in e.shape) || e.params?.surface === false) return null;
+  const d = model.resolvedDef(e.def); if (!d || d.make.kind !== 'gen' || (d.make.gen !== 'road/1' && d.make.gen !== 'path/1')) return null;
+  const road = d.make.gen === 'road/1', w = num(e.params?.width, num(d.params.width?.default, road ? 6 : 1.6)), side = num(e.params?.shoulder, num(d.params.shoulder?.default, road ? 0.6 : 0));
+  const c = centreLine(e.shape); const L = line(c);
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const [x, z] of c) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+  const mat = e.params?.material ?? d.params.material?.default ?? (road ? 'cobble' : 'gravel');
+  return { id: e.id, L, w, side, bb: [x0 - w, z0 - w, x1 + w, z1 + w], look: lookOf(mat, e.params?.color), bridged: !!gradeOf(e.params ?? {}, e.shape)?.spans?.length };
+}
 /** Other roads and paths in the world (for junctions and kerb cuts). */
 function otherRoads(model: WorldModel, self: Entity): Other[] {
   const out: Other[] = [];
-  for (const e of model.entities.values()) {
-    if (e.id === self.id || !e.shape || !('path' in e.shape) || e.params?.surface === false) continue;
-    const d = model.resolvedDef(e.def); if (!d || d.make.kind !== 'gen' || (d.make.gen !== 'road/1' && d.make.gen !== 'path/1')) continue;
-    const w = num(e.params?.width, typeof d.params.width?.default === 'number' ? d.params.width.default : d.make.gen === 'road/1' ? 6 : 1.6);
-    const c = centreLine(e.shape); const L = line(c);
-    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const [x, z] of c) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
-    const mat = e.params?.material ?? d.params.material?.default ?? (d.make.gen === 'road/1' ? 'cobble' : 'gravel');
-    out.push({ id: e.id, L, w, bb: [x0 - w, z0 - w, x1 + w, z1 + w], look: lookOf(mat, e.params?.color), bridged: !!gradeOf(e.params ?? {}, e.shape)?.spans?.length });
-  }
+  for (const e of model.entities.values()) { const o = e.id === self.id ? null : wayOf(model, e); if (o) out.push(o); }
+  return out;
+}
+/** The world's ways that meet one of `things`, or lie on it or on its verge: what is drawn of them there follows from both. */
+function joined(model: WorldModel, things: readonly Entity[]): Entity[] {
+  const ways = things.flatMap((e) => wayOf(model, e) ?? []), out: Entity[] = []; if (!ways.length) return out;
+  const touch = (a: Other, b: Other) => {
+    const near = (a.w + b.w) / 2 + a.side + b.side + 0.5, far = near + 2.5;
+    if (a.bb[0] > b.bb[2] + far || b.bb[0] > a.bb[2] + far || a.bb[1] > b.bb[3] + far || b.bb[1] > a.bb[3] + far) return false;
+    return junctions(a.id, a.L, a.w, [b]).length > 0 || a.L.c.some(([x, z]) => nearestOn(b.L, x, z).d < near) || b.L.c.some(([x, z]) => nearestOn(a.L, x, z).d < near);
+  };
+  for (const e of model.entities.values()) { const a = wayOf(model, e); if (a && ways.some((b) => b.id !== a.id && touch(a, b))) out.push(e); }
   return out;
 }
 /** A line's pieces in runs of `RUN`, each with its bounds [x0, z0, x1, z1]: what is far from a run is not measured against its
@@ -384,6 +397,6 @@ export function buildRailway(ctx: MeshCtx): THREE.Object3D | null {
 }
 registerMesh({ gen: 'railway/1', world: true, build: buildRailway });
 
-registerMesh({ gen: 'road/1', world: true, build: (ctx) => buildRoad(ctx, 'road') });
-registerMesh({ gen: 'path/1', world: true, build: (ctx) => buildRoad(ctx, 'path') });
+registerMesh({ gen: 'road/1', world: true, joined, build: (ctx) => buildRoad(ctx, 'road') });
+registerMesh({ gen: 'path/1', world: true, joined, build: (ctx) => buildRoad(ctx, 'path') });
 export type { RGB };
