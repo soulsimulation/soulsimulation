@@ -338,8 +338,7 @@ impl Engine {
                 continue;
             };
             // #11617: the crew comes round it, so it stays.
-            let mut rounds = self.put_rounds.values();
-            if rounds.any(|((who, ..), by)| *who == body && by.is_some()) {
+            if self.put_rounds.values().any(|r| r.past(body)) {
                 continue;
             }
             let t = all.entry(body).or_insert_with(|| Tried {

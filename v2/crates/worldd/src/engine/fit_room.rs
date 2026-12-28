@@ -102,6 +102,21 @@ fn clear_in_pieces(
 const ROUND_STEP: i64 = 50_000;
 const ROUND_TRIES: i64 = 12;
 
+/// What a crew looked for once, its put refused for a holder of its build (#11617): that holder, where they stood and
+/// where its part was, and how far it shifts to set it in past them, if it can ([`Fit::further_round`]).
+#[derive(Clone, Copy)]
+pub(super) struct Round {
+    pub(super) at: (Id, Vec3, Vec3),
+    pub(super) by: Option<Vec3>,
+}
+
+impl Round {
+    /// Whether the crew comes round `who`, who stays meanwhile.
+    pub(super) fn past(&self, who: Id) -> bool {
+        self.at.0 == who && self.by.is_some()
+    }
+}
+
 /// From `start`, a set-in's to `end`, to each place as far from `end` that lies further round it, on the side away
 /// from `who`: the nearest first.
 fn round_shifts(start: Vec3, end: Vec3, who: Vec3) -> Vec<Vec3> {
@@ -255,7 +270,10 @@ impl<'a> Fit<'a> {
             Some([a, b])
         };
         let start = s.start.0.plus(off);
-        let mut from = (start.map_err(|_| way_blocked(None, "its start"))?, s.start.1);
+        let mut from = (
+            start.map_err(|_| way_blocked(None, "its start"))?,
+            s.start.1,
+        );
         for to in s.legs() {
             self.room(&path, s, [from, to], false)?;
             from = to;

@@ -1253,9 +1253,8 @@ pub struct Engine {
     quiets: BTreeMap<Id, steps::Quiet>,
     /// #9242: by crew, the body its part's last put was refused for, and the ways that put needs clear.
     put_needs: BTreeMap<Id, (Id, Vec<steps::Way>)>,
-    /// #11617: by crew, the holder its put was refused for, where they and its part were, and how far the crew shifts to
-    /// set it in past them, if it can ([`fit_room::Fit::further_round`]).
-    put_rounds: BTreeMap<Id, ((Id, Vec3, Vec3), Option<Vec3>)>,
+    /// #11617: by crew, how it comes round the holder its last put was refused for.
+    put_rounds: BTreeMap<Id, fit_room::Round>,
     /// #9201: each crew of a joined build whose leader walks its lifted part to a place: the place, how near the
     /// leader has come to it, and since when it has come no nearer ([`steps::LED_SAID`], [`steps::LED_GIVEN_UP`]).
     led_stalls: BTreeMap<Id, (Vec3, i64, Micros)>,
@@ -6966,7 +6965,7 @@ impl Engine {
                     let looked = self.put_rounds.remove(&activity);
                     let round = |fit: &fit_room::Fit<'_>, s: &crate::assembly::Setting, id| {
                         let at = (id, stands(bodies, id).ok()?.1, s.start.0);
-                        if let Some(l) = looked.filter(|(was, _)| *was == at) {
+                        if let Some(l) = looked.filter(|l| l.at == at) {
                             return Some(l);
                         }
                         let (start, end) = (s.start, s.end);
@@ -6987,7 +6986,8 @@ impl Engine {
                                 && clear(&tree, start, from).is_ok()
                                 && straight(&tree, from, end).is_ok()
                         };
-                        Some((at, fit.further_round(s, id, &may)))
+                        let by = fit.further_round(s, id, &may);
+                        Some(fit_room::Round { at, by })
                     };
                     // #9242: what a body it is refused for has to stand clear of.
                     let (mut needs, mut rounds) = (None, None);
@@ -7006,7 +7006,7 @@ impl Engine {
                     });
                     self.put_needs.remove(&activity);
                     self.put_needs.extend(needs.map(|n| (activity, n)));
-                    if let (Some((_, Some(d))), Some(slot)) = (rounds, slot)
+                    if let (Some(d), Some(slot)) = (rounds.and_then(|r| r.by), slot)
                         && let Ok(front) = f.plus(d)
                     {
                         let joins = members.iter().map(|m| m.intent).collect();
