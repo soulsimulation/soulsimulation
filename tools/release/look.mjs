@@ -85,8 +85,50 @@ const cbor = () => import(pathToFileURL(join(dirname(fileURLToPath(import.meta.u
 
 /** The test Soul's name: one word, so a page or an agent never reads it as two. */
 export const SOUL_NAME = 'Lookout';
-/** Where the test Soul is told to walk, in order; a refusal's own `try` is followed once, as an agent would. */
-export const WALK_TO = ['walk:fountain', 'walk:windmill'];
+/** What the test Soul may be told to walk to, as `find` knows it, and how far off (m) it must be: Eden's Souls are born 3 m from the
+ *  fountain, and the whole way to it was 0.56 m, which no look could tell from standing still. */
+export const WALK_TO = ['windmill', 'fountain', 'barn craft table'];
+export const WALK_FAR = 6;
+
+/** The walks to send, one for each of `names`: to the nearest thing `find(name)` gives that is at least `far` metres from the Soul by
+ *  the client's own measure. One with no distance is passed over. → ['walk:<id>'] */
+export async function farWalks(names, find, far = WALK_FAR) {
+  const out = [];
+  for (const name of names) {
+    const rows = ((await find(name))?.found ?? []).filter((r) => typeof r.id === 'string' && r.metres >= far).sort((a, b) => a.metres - b.metres);
+    if (rows.length && !out.includes(`walk:${rows[0].id}`)) out.push(`walk:${rows[0].id}`);
+  }
+  return out;
+}
+
+/** How far, on the ground plane, the drawn place `b` is from the drawn place `a` ([x, y, z]); null while either is missing. */
+export const wentFar = (a, b) => ([a?.[0], a?.[2], b?.[0], b?.[2]].every(Number.isFinite) ? Math.hypot(b[0] - a[0], b[2] - a[2]) : null);
+
+/** The walk an owner sees: each of `acts` in turn, until the page draws the Soul at least `metres` from where it drew it first. Only the
+ *  drawn place counts: the page's word for it, walking, is there for a turn on the spot too. A walk that is refused, or that the
+ *  world ends before the Soul has got that far, is no answer: the next is sent, and `tried` says so. `at()` → the drawn place;
+ *  `send(act)` → {sent, sequence, why}; `ended(sequence)` → endOf's answer; `left()` → ms still allowed. */
+export async function walkSeen(acts, { at, send, ended, left, metres = 1, every = 1000 }) {
+  const tried = [], from = await until(async () => { const p = await at(); return wentFar(p, p) === null ? null : p; }, Math.min(10 * every, left()), every);
+  if (!from) return { seen: false, tried: ['the page does not draw it anywhere'] };
+  const seen = async () => (wentFar(from, await at()) ?? 0) >= metres;
+  for (const [i, act] of acts.entries()) {
+    if (left() <= 0) break;
+    const { sent, sequence, why } = await send(act);
+    if (!sent) { tried.push(`walk ${i + 1} refused: ${why}`); continue; }
+    const got = await until(async () => {
+      if (await seen()) return { seen: true };
+      const end = await ended(sequence);
+      if (!end) return null;
+      // the page draws a little behind the world: one more look after the end
+      await new Promise((r) => setTimeout(r, 2 * every));
+      return (await seen()) ? { seen: true } : { end };
+    }, left(), every);
+    if (got?.seen) return { seen: true, tried };
+    tried.push(`walk ${i + 1} ${!got ? 'sent, no end yet' : got.end.done ? 'done, and it stood where it was' : `refused: ${got.end.why}`}`);
+  }
+  return { seen: false, tried };
+}
 
 /** #7548: an owner's words for a look, and the settings an agent takes from them (the client's `help looks`). */
 export const LOOK_WORDS = 'tall, auburn hair in a bob, a beard, round glasses and a jacket';
@@ -364,18 +406,19 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
         : ['fail', `"${LOOK_WORDS}": set by the client; the page's look of ${SOUL_NAME} did not change in ${LIMITS.look} s`];
     });
     await run('instruct it: a walk, seen on the page (a Soul moves)', async () => {
-      const before = (await souls(page)).filter((x) => x.name === SOUL_NAME);
-      let sent = null;
-      for (const act of WALK_TO) {
-        const w = await home.cli('act', act);
-        const tried = w.ok === true ? null : [w.try?.act, ...(w.try?.acts ?? [])].find((x) => typeof x === 'string');
-        if (w.ok === true) { sent = act; break; }
-        if (tried && (await home.cli('act', tried)).ok === true) { sent = tried; break; }
-      }
-      if (!sent) return ['fail', 'no walk was accepted'];
-      const moved = await until(async () => movedSoul(before, (await souls(page)).filter((x) => x.name === SOUL_NAME), 1), LIMITS.instruct * 1000, 1000);
+      const acts = await farWalks(WALK_TO, (name) => home.cli('find', name));
+      if (!acts.length) return ['fail', `nothing to walk to: no ${WALK_TO.join(', ')} at least ${WALK_FAR} m away`];
+      const t0 = Date.now();
+      const walk = await walkSeen(acts, {
+        at: async () => (await souls(page)).find((x) => x.name === SOUL_NAME)?.p ?? null,
+        send: (act) => actFollowing(home, act),
+        ended: async (sequence) => (sequence === undefined ? null : endOf(await home.cli('receipt', String(sequence)).catch(() => null))),
+        left: () => LIMITS.instruct * 1000 - (Date.now() - t0),
+      });
       await shot('first-day-walk');
-      return moved ? ['pass', `${sent.split(':')[0]} sent; the page shows it moving`] : ['fail', `${sent.split(':')[0]} sent; it did not move on the page in ${LIMITS.instruct} s`];
+      const before = walk.tried.join('; ');
+      return walk.seen ? ['pass', `walk sent; the page draws it 1 m on${before ? ` (before it: ${before})` : ''}`]
+        : ['fail', `it did not move 1 m on the page in ${secs(t0)} s: ${before}`];
     });
   } catch (e) {
     rows.push({ part: 'first day', step: 'run', result: 'fail', s: null, note: String(e?.message ?? e).split('\n')[0].slice(0, 200) });

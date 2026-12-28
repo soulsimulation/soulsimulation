@@ -127,8 +127,9 @@ export function Subtitles({root,screen:s,state,threads,held,look,build,readInCar
   const f=frame.getBoundingClientRect(),panel=frame.querySelector<HTMLElement>('.human-panel:not([hidden])')?.getBoundingClientRect(),dock=frame.querySelector<HTMLElement>('.dialogue-dock.contextual')?.getBoundingClientRect();
   const wide=!media('(max-width: 700px)'),set=(k:string,v:number)=>{const t=v>0?`${Math.ceil(v)}px`:'0px';if(el.style.getPropertyValue(k)!==t)el.style.setProperty(k,t);};
   set('--right',wide&&panel?.width?f.right-panel.left:0);set('--left',wide&&dock?.width?dock.right-f.left:0);set('--above',Math.max(build,!wide&&panel?.height?f.bottom-panel.top:0));
-  // on a phone also above the chip at the foot, when there is one; lines that stand don't sink when it goes
-  if(!wide)foot.current=Math.max(foot.current??0,...[...frame.querySelectorAll('.soul-chip')].map(e=>e.getBoundingClientRect()).filter(r=>r.height>0).map(r=>f.bottom-r.top));
+  // on a phone also above the chip at the foot, when there is one; lines that stand don't sink when it goes. Where the chip rests, not where it is
+  // while it slides in from above: the highest is kept
+  if(!wide)foot.current=Math.max(foot.current??0,...[...frame.querySelectorAll<HTMLElement>('.soul-chip')].filter(e=>e.offsetParent&&e.offsetHeight>0).map(e=>{const p=e.offsetParent!;return f.bottom-p.getBoundingClientRect().top-p.clientTop-e.offsetTop;}));
   set('--foot',wide?0:foot.current!);
   // a plate that lies under its own Soul's words goes until they are said: the name is at their front
   const words=[...el.querySelectorAll('p')].map(p=>p.getBoundingClientRect());

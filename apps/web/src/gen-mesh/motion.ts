@@ -179,6 +179,9 @@ function distToPath(x: number, z: number, path: [number, number][], within = Inf
  *  any clock. Lamps then light at dusk and go out at dawn on their own, whatever the sky palette says. */
 let clockNight: number | null = null;
 export function setClockNight(n: number | null) { clockNight = n === null || !Number.isFinite(n) ? null : Math.max(0, Math.min(1, n)); }
+/** The sky's palette at the moment the page shows; null: the one the model's state came with. Set with the clock above. */
+let skyPalette: string | null = null;
+export function setSkyPalette(name: string | null) { skyPalette = name; }
 export function nightOf(model: WorldModel | null): number {
   // r2.1: a world of kits and buildings binds no motion model (only meshes and animals do); its lamps still follow the clock
   if (!model) return clockNight ?? 0;
@@ -186,9 +189,9 @@ export function nightOf(model: WorldModel | null): number {
   return paletteNight(model);
 }
 function paletteNight(model: WorldModel): number {
-  const sky = model.state.sky as { palette?: string; sun?: number };
-  if (/night|midnight/.test(sky.palette ?? '')) return 1;
-  if (/dusk|dawn|twilight|sunset/.test(sky.palette ?? '')) return 0.6;
+  const sky = model.state.sky as { palette?: string; sun?: number }, palette = skyPalette ?? sky.palette ?? '';
+  if (/night|midnight/.test(palette)) return 1;
+  if (/dusk|dawn|twilight|sunset/.test(palette)) return 0.6;
   return Math.min(1, Math.max(0, (0.3 - (sky.sun ?? 0.6)) / 0.2));
 }
 

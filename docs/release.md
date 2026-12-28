@@ -178,6 +178,10 @@ after the look, as in a real ship. When a check is red again, nothing is publish
 same run id, or roll back. Right before the tag, publish reads once more that the site still serves this build. The
 changelog gets that run's day (UTC); `-f date=` changes it.
 
+One file is main's in such a run, the look's own script (`tools/release/look.mjs`), so that a look that was red by its own
+fault can be mended first. What it looks at, and what is tagged and published, stays the release's commit; the job prints
+both. Main is read when the command is given: after a mend give it anew, a re-run of the older run keeps the older script.
+
 preflight refuses, with the reason, whatever these checks can't make up for (`ship/go-on.mjs`): the site serves another
 build, the engine's move or a step of ship.sh did not pass, the probe failed (it watches edits while the page switches,
 so nobody can repeat it), or the tag is there already.
