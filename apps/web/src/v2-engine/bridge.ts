@@ -35,7 +35,7 @@ import { givenUp, holdClimbFrom, isLadderClimb, recordHoldClimb, toTopHold, type
 import { kindEntry } from './kind-entries.ts';
 import { inTheWay, roomAngle, SWUNG } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
-import { holdOf, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
+import { holdOf, lentGrips, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
 import { KIND_BOUNDS, KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
 import { rowOnOutline } from '../gen-mesh/on-outline.ts';
 import { localIsoAt } from './source/sky-record.ts';
@@ -713,9 +713,11 @@ export class V2Bridge {
   private gripAt(id: string, holder: string, inHand: [number, number, number], t: number, slot: number | null | undefined): [number, number, number] | null {
     const n = this.nodes.get(id), b = this.world(holder, 0, t);
     if (!n || !b) return null;
-    const grips = [...this.pointsOf(n.kind).values()].filter((p) => p.role === 'grip').map((p): HoldPoint => [p.at[0] / 1000, p.at[1] / 1000, p.at[2] / 1000]);
-    const size = this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0]), [w, h, d] = (size ?? []).map((v) => v / 1000);
-    const hold = holdOf(grips, size && { min: [-w / 2, 0, -d / 2], max: [w / 2, h, d / 2] }), hand = handIn(this.tracks.get(holder)?.drawn?.drawn.look, slot);
+    // #11542: a kind with no entry of its own is held as the one it borrows (field 27: a Mars cup's `eden:cup`), as it is drawn (creator-kinds.ts)
+    const lent = n.fields?.[27], kind = typeof lent === 'string' && !this.kindEntryBytes.has(n.kind) && !kindEntry(n.kind.split('@')[0]) ? lent : n.kind;
+    const grips = [...this.pointsOf(kind).values()].filter((p) => p.role === 'grip').map((p): HoldPoint => [p.at[0] / 1000, p.at[1] / 1000, p.at[2] / 1000]);
+    const size = this.kindBounds.get(kind) ?? this.kindBounds.get(kind.split('@')[0]), [w, h, d] = (size ?? []).map((v) => v / 1000);
+    const box = size && { min: [-w / 2, 0, -d / 2] as const, max: [w / 2, h, d / 2] as const }, hold = holdOf(kind === n.kind ? grips : lentGrips(grips, box), box), hand = handIn(this.tracks.get(holder)?.drawn?.drawn.look, slot);
     const g = (hold.pair && hand ? hold.pair[hand === 'left' ? 0 : 1] : hold.grip).map((v) => v * 1000);
     const at = this.worldMm(id, [g[0] * 1000, g[1] * 1000, g[2] * 1000], t), off = rotate(b.q, inHand);
     return at ? [at[0] - off[0] / 1000, at[1] - off[2] / 1000, at[2] - off[1] / 1000] : null;
@@ -982,7 +984,10 @@ export class V2Bridge {
     for (const n of this.nodes.values()) {
       if (!n.seats || isBody(n)) continue;
       const id = n.id, plain = n.kind.split('@')[0].split(':').pop()!, slots = Object.keys(n.seats).map(Number);
-      const def = needsCar(this.rideOf(n.kind), slots.flatMap((slot) => this.slotRow(n, slot)?.[2] ?? [])) ? CABIN : OWN_SEAT;
+      // #11632: an entry the page has and that names no ride: the thing was built by an older revision of its kind (Eden's
+      // sailboats, whose seats still go between two landings), and it is nothing one rides in a cabin
+      const ride = this.rideOf(n.kind), none = ride === null && this.kindRides.has(n.kind);
+      const def = !none && needsCar(ride, slots.flatMap((slot) => this.slotRow(n, slot)?.[2] ?? [])) ? CABIN : OWN_SEAT;
       for (const slot of slots) {
         // its floor under the seat, where its rider's feet are (`sample`)
         const under = this.movingSeatHeight(n, slot) ?? seatOf(n.kind, n.slots?.find((x) => x[0] === slot)).height;
@@ -993,8 +998,16 @@ export class V2Bridge {
     return out;
   }
 
+  /** The places a thing's entry declares, and that entry's size. As the world has it (import-eden `slots_on`): a thing with no places of its
+   *  own that borrows an entry (field 27: a ride drawn its own way) has that one's; without them everybody in it stood on its middle. */
+  private placesOf(n: NodeRec): [BodyPlace[] | undefined, number[] | undefined] {
+    const lent = n.slots?.length ? undefined : n.fields?.[27], of = <T>(m: Map<string, T>, kind: string) => m.get(kind) ?? m.get(kind.split('@')[0]);
+    const kind = typeof lent === 'string' && of(this.kindSlots, lent) ? lent : n.kind;
+    return [of(this.kindSlots, kind), of(this.kindBounds, kind)];
+  }
+
   private declaredSlot(n: NodeRec | undefined, slot: number | null): BodyPlace | undefined {
-    return n && slot !== null ? (this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]))?.find((s) => s.row[0] === slot) : undefined;
+    return n && slot !== null ? this.placesOf(n)[0]?.find((s) => s.row[0] === slot) : undefined;
   }
 
   /** The world's own row of a place, else its entry's, laid on the outline a thing is placed on (as the world lays it). */
@@ -1002,7 +1015,7 @@ export class V2Bridge {
     const own = n?.slots?.find((s) => s[0] === slot);
     if (own) return own;
     const row = this.declaredSlot(n, slot)?.row;
-    return row && n?.outline ? rowOnOutline(row, n.outline, this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])) : row;
+    return row && n?.outline ? rowOnOutline(row, n.outline, this.placesOf(n)[1]) : row;
   }
 
   /** A frame moved to its declared/recorded slot; slot yaw does not turn the child frame. */

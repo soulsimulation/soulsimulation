@@ -5663,6 +5663,8 @@ fn serve(args: &[String]) -> R<()> {
     let classes: Vec<_> = catalogue.classes().collect();
     let facts = dir.join("facts.json");
     let mut kinds = Vec::new();
+    // The first start on a release's entries: who uses what goes with them is asked once more.
+    crate::entries_upgrade::again::at_start(&dir);
     let mut read = crate::missing_entries::put_back(&dir);
     // #10024: before a fork's entries are read and its support is checked, one that was changed is put back by its hash.
     if meta.get("fork") == Some(&Json::Bool(true)) && crate::entries_mend::at_start(&dir)? {
@@ -6507,14 +6509,11 @@ fn serve(args: &[String]) -> R<()> {
         eprintln!("worldd: paces-refused: {e}; the world keeps the paces it had");
         None
     });
-    // A rule of its own for the weather (#10895), as `worldd addon` left it, where this server is started for them. A wish
-    // that does not read asks for none.
+    // The rules of its own (#10895), as `worldd addon` left them, where this server is started for them. A wish that does
+    // not read asks for none.
     cfg.addons = (args.iter().any(|a| a == "--addons")).then(|| worldd::addons::Start {
         dir: dir.clone(),
-        asked: worldd::addons::wished(&meta).unwrap_or_else(|e| {
-            eprintln!("worldd: add-on: {e}; the core's own weather");
-            Some(None)
-        }),
+        asked: worldd::addons::wishes(&meta),
     });
     let ground = built.ground;
     cfg.join = Some(Join {

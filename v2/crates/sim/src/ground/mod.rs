@@ -967,7 +967,9 @@ fn prepare_on(
         }
     }
     let mut areas = Vec::new();
-    for a in s.areas.iter().filter(|a| !a.is_empty()) {
+    // What lies on the land is no top, and the ground reaches as far as it does all the same (#11470).
+    let laid = s.laid.iter().map(|l| &l.ring);
+    for a in s.areas.iter().chain(laid).filter(|a| !a.is_empty()) {
         areas.push(bounds(
             &a.iter().map(|p| g(*p)).collect::<Result<Vec<_>, _>>()?,
         ));
@@ -1059,7 +1061,8 @@ fn meets(
 ) {
     let around: Vec<[i32; 4]> = shapes.iter().map(|sh| bounds(&sh[0])).collect();
     for door in &g.doors {
-        if (door.y - door.ground - y).abs() >= BODY_LOW * 1000 {
+        // A step of exactly [`STEP`] is one ([`scene`] makes it): the ground joins it too.
+        if (door.y - door.ground - y).abs() > STEP * 1000 {
             continue;
         }
         let q0 = door.passage(g.d);

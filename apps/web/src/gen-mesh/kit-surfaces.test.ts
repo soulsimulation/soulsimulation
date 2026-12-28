@@ -203,6 +203,18 @@ test('the god program binds no Eden textures, reads the surface attribute and ca
   assert.match(nf, /texture2D\(edenPatA/); assert.notEqual(native.customProgramCacheKey(), marble.customProgramCacheKey());
 });
 
+test('a shape\'s seed is set back on its step once, where the program reads it, and keeps its written value', () => {
+  // Some cards give a constant other last digits in every pixel; unrounded, the hashes scatter stone joints and tones.
+  const f = preprocess(compile(meshes(draw(kit([{ material: 'stone', pattern: 'ashlar' }])))[0].material).fragmentShader, new Set(['EDEN_GOD_SURFACE']));
+  const step = f.match(/#define edenKS vec2\(floor\(vEdenKS\.x\+\.5\),floor\(vEdenKS\.y\*(\d+)\.\+\.5\)\*(\.\d+)\)/); assert.ok(step, 'one definition rounds both');
+  const rest = f.split('\n').filter(l => !l.startsWith('#define edenKS') && !l.startsWith('//')).join('\n');
+  assert.equal(rest.match(/vEdenKS/g)?.length, 1, 'only its declaration names the raw value'); assert.ok(rest.match(/edenKS\.y/g)!.length >= 3);
+  const many = meshes(draw(kit(Array.from({ length: 200 }, (_, i) => ({ kind: i % 2 ? 'cyl' : 'box', material: 'stone', at: [i * 0.37, 0.5, i % 7], ...(i % 2 ? { size: undefined, r: 0.3 + i / 100, h: 1 } : {}) })), 2, { surfaces: true })));
+  const words = new Set(many.flatMap(m => { const w = m.geometry.attributes.edenSurf; return Array.from({ length: w.count }, (_, i) => w.getW(i)); })); assert.ok(words.size > 100);
+  for (const w of words) { const ring = Math.floor(w + 1e-3), seed = w - ring; // as in the vertex program
+    for (const off of [0, -2e-5, 2e-5]) { const back = Math.floor((seed + off) * Number(step[1]) + 0.5) * Number(step[2]); assert.ok(Math.abs(back - seed) < 5e-5 && back >= 0 && back < 0.99, `${w}: ${back}`); } }
+});
+
 test('a pattern skips the class work, and the god program carries no terrain, flower, skin or water branch', () => {
   const god = preprocess(compile(meshes(draw(kit([{ material: 'stone', pattern: 'ashlar' }])))[0].material).fragmentShader, new Set(['EDEN_GOD_SURFACE']));
   const native = new THREE.MeshStandardMaterial(), mesh = new THREE.Mesh(new THREE.BoxGeometry(), native); mesh.name = 'stone plinth';

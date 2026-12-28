@@ -18,7 +18,7 @@ import {entityId} from './entity-id.ts';
 // gatewayd #3930). A record with neither draws its bounds as one box, so the thing is never invisible; so does a thing
 // of a kind the page has no entry for at all (#7242: a content kind newer than the page's build), from its solids.
 import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-compiler';
-import { KIT_OWN_PIVOT, KIT_ROLES } from '@souls/generators';
+import { KIT_OWN_PIVOT, KIT_PART_NAME, KIT_ROLES } from '@souls/generators';
 import { same as sameRecord } from './source/same-record.ts';
 import { earlyIn } from './source/early-rows.ts';
 import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, within, type LayerLike, type WorldDiff } from './world-state.ts';
@@ -32,6 +32,7 @@ import { kindState, listOf, type Fields, type StateDef } from './source/kinds-st
 import { isBox, setHeldKindResolver, type HeldKind } from './held-kind.ts';
 import { kindEntry } from './kind-entries.ts';
 import type { HeldEntry } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { lentGrips } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { forgetLaid, showLaid, type Laid, type LaidRow } from '../gen-mesh/kits/laid.ts';
 import { boardOf, boardWords } from './board-words.ts';
@@ -45,6 +46,8 @@ import { followedText, type Follow, type FollowKind } from './followed-text.ts';
 import { borrowedSign, hasTextFaces, otherLook, panelFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
 import { writtenFields } from './written-fields.ts';
 import { boxOnly, built, tellBox } from './bad-shape.ts';
+import { drawnFull, fullKit } from './full-kit.ts';
+import { ownLights, saidLights, shines } from './own-lights.ts';
 export { heldKindOf } from './held-kind.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
@@ -65,10 +68,12 @@ const UPLOAD = /^upload:(1220([0-9a-f]{64}))$/;
 const isBody = (n: NodeLike) => !!n.soul || /:(humanoid|body)$/.test(plain(n.kind));
 /** A kind's plain name: `ns:name`, without its revision. */
 const plain = (k: string) => k.split('@')[0];
+/** The namespaces of the library's own kinds (content/kinds): they keep the look they were made with. */
+const LIBRARY: ReadonlySet<string> = new Set(['eden', 'mars']);
 
 /** Entry shape lengths in mm (kit/2: metres); angles in millidegrees (kit/2: radians); `scale` and `glow` in permille. */
 const LENGTH = new Set(['r', 'r2', 'h', 'round', 'width', 'depth', 'thickness', 'tube']);
-const POINTS = new Set(['path', 'profile', 'polygon']);
+const POINTS = new Set(['path', 'profile', 'polygon', 'top']);
 const ANGLE = new Set(['pitch', 'yaw', 'roll', 'arc']);
 const mm = (v: number) => v / 1000;
 
@@ -88,6 +93,7 @@ export function kitShape(p: Json): Json | null {
   for (const [k, v] of Object.entries(s)) {
     if (k === 'at' || k === 'size' || k === 'pivot') out[k] = Array.isArray(v) ? v.map((x) => mm(Number(x))) : v;
     else if (POINTS.has(k) && Array.isArray(v)) out[k] = v.map((q) => (Array.isArray(q) ? q.map((x) => mm(Number(x))) : q));
+    else if (k === 'holes' || k === 'faces') out[k] = Array.isArray(v) ? v.flatMap((x) => { try { return [inMetres(x, k)]; } catch { return []; } }) : v; // one with a number of no known unit is left out
     else if (LENGTH.has(k) && typeof v === 'number') out[k] = mm(v);
     else if (ANGLE.has(k) && typeof v === 'number') out[k] = (v / 1000) * (Math.PI / 180);
     else if ((k === 'scale' || k === 'glow') && (typeof v === 'number' || Array.isArray(v))) out[k] = Array.isArray(v) ? v.map((x) => Number(x) / 1000) : v / 1000;
@@ -99,7 +105,7 @@ export function kitShape(p: Json): Json | null {
 // A kind's own look (`looks.shape`, the content kinds' and a whole entry's): kit shapes in whole mm, millidegrees and
 // permille, made metres, radians and fractions as the look gate makes them (tools/entry/look.mjs `shapeInMetres`, copied:
 // the page imports nothing from tools/). A number under a key whose unit is not known here makes no look (the bounds box).
-const SHAPE_LENGTH = new Set(['at', 'size', 'r', 'r2', 'h', 'round', 'profile', 'path', 'polygon', 'p', 'pivot', 'width', 'height', 'depth']);
+const SHAPE_LENGTH = new Set(['at', 'size', 'r', 'r2', 'h', 'round', 'profile', 'path', 'polygon', 'p', 'pivot', 'width', 'height', 'depth', 'holes', 'top', 'w']);
 const SHAPE_ANGLE = new Set(['roll', 'arc', 'yaw', 'pitch']);
 const ROLES: ReadonlySet<string> = new Set(KIT_ROLES);
 function inMetres(v: unknown, key = ''): unknown {
@@ -108,7 +114,7 @@ function inMetres(v: unknown, key = ''): unknown {
   if (typeof v !== 'number') return v;
   if (SHAPE_LENGTH.has(key)) return v / 1000;
   if (SHAPE_ANGLE.has(key)) return (v * Math.PI) / 180_000;
-  if (key === 'segments') return v;
+  if (key === 'segments' || key === 'seed' || key === 'cells') return v;
   if (key === 'scale' || key === 'glow') return v / 1000;
   throw new Error(`looks.shape: no unit for ${key}`);
 }
@@ -195,8 +201,10 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
   const looks = obj(entry.looks), shape = obj(looks?.shape);
   if (!shape || !Array.isArray(shape.shapes) || !shape.shapes.length) return null;
   let args: Json;
-  // a role the old page's kit does not know draws still, as a fixed part (kit/2 refuses the def otherwise)
-  const parts = shape.shapes.map((p) => { const q = obj(p); if (!q || typeof q.role !== 'string' || ROLES.has(q.role)) return p; const { role: _r, pivot: _p, ...rest } = q; return rest; });
+  // a part a row of the table names moves, whatever its name; one that no row names and the kit does not know is fixed,
+  // and so is one whose name is none
+  const named = new Set(Array.isArray(looks!.table) ? looks!.table.flatMap((r) => { const row = obj(r); return [row?.part, ...Object.values(row?.do === 'pick' ? obj(row.at) ?? {} : {})]; }) : []);
+  const parts = shape.shapes.map((p) => { const q = obj(p); if (!q || typeof q.role !== 'string' || ROLES.has(q.role) || (named.has(q.role) && KIT_PART_NAME.test(q.role))) return p; const { role: _r, pivot: _p, ...rest } = q; return rest; });
   try { args = inMetres({ ...(typeof shape.round === 'number' ? { round: shape.round } : {}), shapes: parts }) as Json; } catch (e) { tellBox(String(entry.kind), e); return null; }
   const fields = pictured(entry.state);
   // A row of a field the kind keeps to some is left out: the page is told no such field, so its part is drawn as built,
@@ -231,7 +239,7 @@ export function kindDef(full: string, bytes: Uint8Array, ours = false): KindDef 
   try { return readKind(full, bytes, ours); }
   catch (e) { tellBox(full, e); try { return readKind(full, boxOnly(bytes)); } catch { return null; } }
 }
-type KindDef = { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; border?: Border; points?: Record<string, { role: string; at: [number, number, number] }> ; cover?: CoverFact };
+type KindDef = { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; border?: Border; points?: Record<string, { role: string; at: [number, number, number] }> ; cover?: CoverFact; /** The parts whose glow is the kind's own light (own-lights.ts). */ shine?: (string | null)[] };
 function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null {
   let entry: Json | null;
   try { entry = obj(JSON.parse(new TextDecoder().decode(bytes))); } catch { return null; }
@@ -247,8 +255,14 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   const own = upload || shapes.length ? null : shapeLook(entry), boxed = !upload && !shapes.length && !own;
   const make = upload ? { kind: 'mesh' as const, asset: upload[2], ...piecesOf(entry) } : own ? own.make
     : { kind: 'gen' as const, gen: 'kit/2', args: { shapes: shapes.length ? shapes : [{ kind: 'box', at: [0, box[1] / 2, 0], size: box, color: '#b8a58a' }] } };
-  if (make.kind === 'gen' && !boxed && !ours) built(make.args);
   const colours = own ? { ...palette, ...own.palette } : palette;
+  // a creator's own shapes with all the kit can do, and the light their glow throws (full-kit.ts says for which)
+  const whole = make.kind === 'gen' && !boxed && !ours && !LIBRARY.has(m[1]) && drawnFull(own ? obj(obj(entry.looks)?.shape)?.v : g.v);
+  if (whole) make.args = fullKit(make.args as Parameters<typeof fullKit>[0]);
+  const shine = whole ? ownLights((make.args as { shapes: unknown[] }).shapes, colours as Record<string, string>, (make.args as Json).looks_table) : null;
+  if (shine && shine.gain > 1) make.args = { ...(make.args as Json), glow_gain: shine.gain };
+  const lights = shine?.lights ?? (upload ? saidLights(obj(entry.looks)!.lights) : []);
+  if (make.kind === 'gen' && !boxed && !ours) built(make.args);
   // The layer caches definitions by ref. A late world appearance can replace a build's board
   // for the same kind and revision, so both the kind and the actual entry identify the mesh.
   const card = obj(entry.text)?.card;
@@ -260,7 +274,7 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   try {
     def = defSchema.parse({ schema: 'def/1', name: named, version: 1, description: typeof card === 'string' ? card.slice(0, 4000) : '', form: 'point', make,
       size: { box }, ...(Object.keys(colours).length ? { palette: colours } : {}), ...(own && Object.keys(own.state).length ? { state: own.state } : {}),
-      ...(tags.length ? { tags } : {}), ...(boat ? { anchor: 'float' } : {}), ...(own?.components ? { components: own.components } : {}) });
+      ...(tags.length ? { tags } : {}), ...(boat ? { anchor: 'float' } : {}), ...(own?.components || lights.length ? { components: { ...own?.components, ...(lights.length ? { lights } : {}) } } : {}) });
   } catch (e) { if (boxed) return null; throw e; }
   const { budget: _b, ...hashable } = def;
   const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;
@@ -270,7 +284,7 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   const plan = !upload && (!shapes.length || g.frame === true) && planPlaces(entry) !== null;
   const cover = coverFact(entry.ground), border = borderOf(g); // #11141: how a thing of it stands along its line
   return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null, ...(plan ? { plan: true as const } : {}),
-    ...(cover ? { cover } : {}), ...(border ? { border } : {}),
+    ...(shine?.lights.length ? { shine: shine.parts } : {}), ...(cover ? { cover } : {}), ...(border ? { border } : {}),
     ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}), ...(followed.textFields || followed.follows || followed.decks || followed.board || followed.laid ? { follow: followed } : {}),
     points: Object.fromEntries(Object.entries(obj(entry.points) ?? {}).flatMap(([name, value]) => { const p = obj(value); return p && typeof p.role === 'string' && point(p.at_mm) ? [[name, { role: p.role, at: p.at_mm.map(mm) as [number, number, number] }]] : []; })) };
 }
@@ -330,6 +344,10 @@ function lit(d: Drawn | null, was: { light?: unknown; lights?: unknown } | undef
 /** `lookState`, and for a kind that lights the room, whether it runs: `on`, from its field that can be `off`. */
 function shownState(fields: Fields | undefined, d: Drawn): Record<string, boolean | number | string> {
   const out = lookState(fields, d.fields!), c = d.def.components as { light?: unknown; lights?: unknown } | undefined;
+  if (d.shine) {
+    const args = (d.def.make as { args?: Json }).args ?? {}, held = { ...Object.fromEntries(Object.entries(d.def.state ?? {}).map(([k, f]) => [k, (f as { default?: unknown }).default])), ...out };
+    return shines(d.shine, args.looks_table, held, args.looks_units as Record<string, string>) ? out : { ...out, on: false };
+  }
   const power = c?.light || c?.lights ? Object.keys(d.fields!).find((k) => d.fields![k].values?.includes('off')) : undefined;
   return power && !('on' in out) ? { ...out, on: out[power] !== 'off' } : out;
 }
@@ -498,17 +516,22 @@ export class CreatorKinds {
     if (d) return { def: d.def, points: d.points ?? {}, state: heldState(entry, d) };
     if (!def) return null;
     const tint = heldTint(entry);
-    return { def, points: this.pointsOf(entry.kind), state: { ...(node ? this.signed(node, def, undefined) : null), ...drawnState(entry.state ?? {}, def), ...(tint !== undefined ? { tint } : {}) } };
+    return { def, points: this.pointsOf(entry.kind, entry.fields?.[27] ?? node?.fields?.[27]), state: { ...(node ? this.signed(node, def, undefined) : null), ...drawnState(entry.state ?? {}, def), ...(tint !== undefined ? { tint } : {}) } };
   }
-  /** The points a kind's entry names, for one drawn by a def that has none of its own: where hands hold it (its grips). */
-  private pointsOf(kind: string): NonNullable<Drawn['points']> {
-    const bytes = kindEntry(plain(kind));
+  /** The points a kind's entry names, for one drawn by a def that has none of its own: where hands hold it (its grips). A kind
+   *  with no entry has those of the one it borrows (field 27, world-state.ts `F_ENTRY`: a Mars cup's `eden:cup`). */
+  private pointsOf(kind: string, borrows?: unknown): NonNullable<Drawn['points']> {
+    const from = kindEntry(plain(kind)) || typeof borrows !== 'string' ? plain(kind) : plain(borrows), bytes = kindEntry(from);
     if (!bytes) return {}; // the build's looks file is not here yet
-    let points = this.entryPoints.get(bytes);
-    if (!points) this.entryPoints.set(bytes, points = kindDef(kind, bytes)?.points ?? {});
-    return points;
+    let known = this.entryPoints.get(bytes);
+    if (!known) {
+      const own = kindDef(from + kind.slice(plain(kind).length), bytes), points = own?.points ?? {}, [w, h, d] = own?.def.size.box ?? [0, 0, 0];
+      const grips = Object.values(points).filter((p) => p.role === 'grip').map((p) => p.at), kept = lentGrips(grips, { min: [-w / 2, 0, -d / 2], max: [w / 2, h, d / 2] });
+      this.entryPoints.set(bytes, known = { points, lent: kept.length === grips.length ? points : {} });
+    }
+    return from === plain(kind) ? known.points : known.lent;
   }
-  private readonly entryPoints = new WeakMap<Uint8Array, NonNullable<Drawn['points']>>();
+  private readonly entryPoints = new WeakMap<Uint8Array, { points: NonNullable<Drawn['points']>; lent: NonNullable<Drawn['points']> }>();
 
   /** #7242: a thing of a kind the page holds no entry for (a content kind newer than the page's build): the box the world
    *  gives it to walk round (its solids, from its entry's `bounds_mm`), as its bounds box, so it is never invisible. Its
