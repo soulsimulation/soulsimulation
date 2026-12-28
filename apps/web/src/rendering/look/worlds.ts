@@ -32,7 +32,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     light: { sun: 1.45, hemi: 0.72, wholeShadows: true }, // shadows: #10211
 
     // light from the sky and the ground, #9591
-    environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, ground: '#b79a6f', bounce: 0.4,
+    environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, ground: '#efeae0', bounce: 0.4,
       // the neutral curve keeps a quarter of what is this dark: the open land needs that least light to be as light by night as
       // without the look
       nightSky: 2.1, nightLeast: 0.07, nightColour: '#d4e2ff', anisotropy: tiered(8, 0) },
@@ -65,7 +65,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
 
     // ceramic, #9607
     ceramic: {
-      of: ['eden-ceramic'],
+      of: ['eden-ceramic'], lift: 1.5, // bars and arches as pale as bone, as in the artist's picture
       // the Little Martians' heads; off until the pictures are approved; 0.5 is meant
       scans: { of: ['verdelis', 'kalama', 'kweku', 'mycos', 'ada', 'shuijing', 'nyx'].map((of) => `body:${of}`), share: 0, rough: 0.28, matt: [0.65, 0.9] },
       trim: [{ of: 'eden-seal', colour: '#8c9080', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#8c8274', rough: 0.8, metal: 0.15 }],
