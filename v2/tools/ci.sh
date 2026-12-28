@@ -270,8 +270,9 @@ older_run() {
 }
 # Whether the live release's engine starts on the worlds this build's served tests leave (#11651,
 # tests/edit_served/goes_back.rs): a rollback puts that engine back, and the worlds stay as this one wrote them. Part <0 to
-# 3> of edit_served, every fourth test, the restart scenes with the last. Whether a test passes counts on
-# its own leg, so a red one is only said here: its world is asked all the same.
+# 3> of edit_served, every fourth test, the restart scenes with 1, the shortest (28 Dec: 22, 23, 33 and 39 minutes with
+# them in 3; the job's limit is 45). Whether a test passes counts on its own leg, so a red one is only said here: its
+# world is asked all the same.
 goes_back() {
   local at live all mine
   at=$(mktemp -d "${TMPDIR:-/tmp}/b.XXXXXX"); mkdir "$at/w" "$at/t"
@@ -281,7 +282,7 @@ goes_back() {
   mine=$(awk -v k="$1" 'NR % 4 == k' <<<"$all")
   # shellcheck disable=SC2086 # one filter per name
   step "worlds-of-the-tests-$1" worlds_of "$at" --test edit_served -- --exact $mine
-  [[ $1 != 3 ]] || step worlds-of-the-rest worlds_of "$at" --test stage_restart
+  [[ $1 != 1 ]] || step worlds-of-the-rest worlds_of "$at" --test stage_restart
   step "goes-back-$1" env LIVE_WORLDD="$live" KEPT_WORLDS="$at/w" TMPDIR="$at/t" cargo test -p worldd --locked --test edit_served -- \
     --ignored --nocapture --exact goes_back::the_live_release_starts_on_every_world_the_tests_left
   rm -rf "${at:?}"
