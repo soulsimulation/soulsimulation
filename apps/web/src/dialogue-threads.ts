@@ -1,5 +1,5 @@
 import type {TalkLine} from '@souls/protocol';
-import {EDEN_VIEWER_PLACES} from './WorldEdenPlaceData.ts';
+import {EDEN_PLACE_NAMES} from './eden-place-names.ts';
 import {conversationColour} from './WorldSpectatorSpeech.ts';
 /** DLG2 dialogue threads: the spectator's edge feed (doc 26 §10: spectators see every channel) folded into
  * one thread per conversation. A private `converse` conversation is one thread; aloud `say` lines group into
@@ -32,7 +32,7 @@ export const ALOUD_GAP_MS=4*60_000;
 /** Recent lines whose speakers define "the people in this scene". */
 const SCENE_LINES=8;
 
-const placeNames=new Map(EDEN_VIEWER_PLACES.filter(p=>p.kind!=='world').map(p=>[p.id,p.name]));  // "Eden" itself says nothing
+const placeNames=new Map(Object.entries(EDEN_PLACE_NAMES).filter(([id])=>id!=='eden'));  // "Eden" itself says nothing
 export const placeName=(id:string|null|undefined)=>id?placeNames.get(id)??null:null;
 
 export function createDialogueStore():DialogueStore{return {seen:new Set(),seenOrder:[],threads:new Map(),byConversation:new Map(),version:0};}

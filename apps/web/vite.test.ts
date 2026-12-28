@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { checkPhaseOne, grownSinceMain, kindBounds, kindModels, phaseOne, PHASE_ONE_CEILING } from './vite.config.ts';
+import { checkPhaseOne, grownSinceMain, kindBounds, kindModels, phaseOne, PHASE_ONE_CEILING, withoutDracoDefaults } from './vite.config.ts';
 import { LOOKS } from './src/creatures/looks.ts';
 import { thingFront } from './src/camera/place-shot.ts';
 import { movedLook } from './src/v2-engine/moved-bodies.ts';
@@ -208,4 +208,18 @@ test('a development build says which field its copy has left out, and the shippe
     assert.deepEqual(said.map((l) => l.split(' is read')[0]), ['eden:big_wheel: "ride.seats"', 'eden:big_wheel: "howtos"']);
     kindDef('eden:big_wheel@00000000000000000001', bytes); await Promise.resolve(); assert.equal(said.length, 2, `the drawing does without: ${said.slice(2)}`);
   } finally { JSON.parse = parse; }
+});
+
+// three's loader names five decoder files beside itself, and the build copied all of them (1.3 MB) into every release, though each
+// loader of the page is told where its decoder is.
+test('the build takes no copy of three\'s own model decoders, and every loader says where its decoder is', () => {
+  const three = readFileSync(new URL('./node_modules/three/examples/jsm/loaders/DRACOLoader.js', import.meta.url), 'utf8');
+  assert.match(three, /libs\/draco\//);
+  const out = withoutDracoDefaults(three);
+  assert.doesNotMatch(out, /libs\/draco\//);
+  assert.equal(out.length < three.length && out.includes('setDecoderPath'), true);
+  const files = (d: URL): URL[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(new URL(`${e.name}/`, d)) : /\.tsx?$/.test(e.name) && !/\.test\./.test(e.name) ? [new URL(e.name, d)] : []));
+  let made = 0;
+  for (const f of files(new URL('./src/', import.meta.url))) for (const line of readFileSync(f, 'utf8').split('\n')) if (/new DRACOLoader\(/.test(line)) { made++; assert.match(line, /new DRACOLoader\(\w*\)\.setDecoderPath\(/, f.pathname.split('/src/')[1]); }
+  assert.ok(made >= 2, `${made} loaders`);
 });

@@ -27,3 +27,15 @@ test('a pool bounds its instances after set and remove; an empty pool is never c
   assert.equal(mesh.frustumCulled, false); assert.equal(mesh.boundingSphere, null);
   inst.dispose();
 });
+
+test('#10998: a picture nobody uses any more is not drawn, and is there again for the next', () => {
+  const inst = new EntityInstancer(), at = new THREE.Vector3(5, 0, 5);
+  for (let n = 0; n < 60; n++) { inst.ensure(`state ${n}`, proto()); inst.set(`state ${n}`, 'chalk', at, 0, 1); if (n) inst.remove(`state ${n - 1}`, 'chalk'); }
+  inst.updateBounds();
+  const drawn = () => (inst.group.children as THREE.InstancedMesh[]).filter((m) => m.count > 0).length;
+  assert.equal(drawn(), 1, 'one thing after 60 states is drawn once');
+  inst.set('state 3', 'chalk', at, 0, 1); inst.remove('state 59', 'chalk'); inst.set('state 3', 'other', at, 0, 1); inst.updateBounds();
+  assert.equal(drawn(), 1); assert.equal((inst.group.children[3] as THREE.InstancedMesh).count, 2, 'back in its first place, the next beside it');
+  const m = new THREE.Matrix4(); assert.ok(inst.matrixOf('state 3', 'other', m)); assert.ok(m.getMaxScaleOnAxis() > 0.99);
+  inst.dispose();
+});
