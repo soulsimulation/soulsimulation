@@ -124,17 +124,17 @@ export class SceneStay {
   plainly(now: number): boolean { return !!this.staying && now - this.staying.plainAt >= PLAIN_TRIES; }
   stoodLong(now: number): boolean { const on = this.staying; if (!on || this.hold.age(now) < HOLD.long || now - on.anew < PLAIN_HOLD) return false; on.anew = now; return true; }
   waited(seconds: number, now: number): boolean { const on = this.staying; if (!on || seconds < STAY_WAIT) return false; on.plain = now + PLAIN_HOLD; on.plainAt = now; return true; }
-  /** The picture on its way to the screen: while the viewer stays, its shots last longer and change calmly (a ride's shot is one
-   *  long one already); null: as Broadcast has it. */
   /** The last cut on screen, whoever made it: the planner, a place, the hold itself. */
   private cutAt = -Infinity;
+  /** The picture on its way to the screen: while the viewer stays, its shots last longer and change calmly (a ride's shot is one
+   *  long one already); null: as Broadcast has it. */
   picture(...a: Parameters<SceneStay['calm']>): CameraPose | null { const made = this.calm(...a); if (this.b.framing?.cut) this.cutAt = a[6]; return made; }
   private calm(pose: CameraPose | null, held: boolean, planned: boolean, cut: boolean, frame: Record<string, SampledEntity>, aspect: number, now: number, dt: number): CameraPose | null {
     const b = this.b;
     // (a ride that starts has its own place and lens: the picture jumps there)
     const starts = !!this.staying && !!pose && !!b.onScreen && b.framing?.path === 'ride' && b.rundownHeld()?.path !== 'ride' && differs(b.onScreen, pose);
-    // (a place from before a ride is over)
-    if (this.staying && b.framing?.path === 'ride') this.staying.room = this.staying.search = null;
+    // (a place from before a ride is over, and what comes after it stands its time too)
+    if (this.staying && b.framing?.path === 'ride') { this.staying.room = this.staying.search = null; this.staying.left = now; this.staying.stood = undefined; }
     if (!this.staying || b.framing?.path === 'ride') { if ((this.steadied || starts) && b.framing && !held) b.framing = { ...b.framing, cut: true }; this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }
     // (in a room the place is the hold's own already)
     if (this.staying.room) { this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }

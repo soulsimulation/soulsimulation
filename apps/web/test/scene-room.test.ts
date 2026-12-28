@@ -73,7 +73,7 @@ const TWO: Who = { ada: { at: [3.4, 2.4], to: [4.8, 2.4] }, bo: { at: [4.8, 2.4]
 const roofed = (p: V) => reach(HOUSE, p, [p[0]!, p[1]! + 40, p[2]!]) < 39;
 /** From outside, through the open door. */
 const OUTSIDE: V = [-3, 1.6, 1.2];
-const cuts = (rows: { t: number; cut: boolean }[]) => rows.filter((r) => r.cut).map((r) => r.t), apart = (at: number[]) => at.every((t, i) => !i || t - at[i - 1]! >= HOLD.turns - .1);
+const cuts = (rows: { t: number; cut: boolean }[]) => rows.filter((r) => r.cut).map((r) => r.t), apart = (at: number[]) => at.every((t, i) => !i || t - at[i - 1]! >= HOLD.turns - .1), apartBy = (at: number[], by: number) => at.every((t, i) => !i || t - at[i - 1]! >= by);
 
 /** Whose head is whole in the picture and hidden by nothing. */
 const whole = (w: Awaited<ReturnType<typeof stay>>, id: string) => { const pose = w.play(.05)[0]!.pose as unknown as CameraPose, h = headOf(w.frame[id]!.p); return w.sees(pose.position, id) && [.2, -.2].every((y) => inFrame(pose, 16 / 9, [h[0]!, h[1]! + y, h[2]!])); };
@@ -236,6 +236,17 @@ test('they are somewhere else from one picture to the next, a viewer jumps ahead
   for (const a of spots) for (const b of spots) { if (a === b) continue; const at = (p: V): Who => ({ ada: { at: [p[0]!, p[1]!], to: [p[0]! + 1.4, p[1]!] }, bo: { at: [p[0]! + 1.4, p[1]!], to: [p[0]!, p[1]!] } });
     const w = await stay(at(a), [a[0]!, 1.6, a[1]! + 8]); w.play(12); w.planner.eye = [b[0]!, 1.6, b[1]! + (b === spots[0] ? 2 : 8)]; for (const [id, x] of Object.entries(at(b))) w.put(id, x.at, x.to); const t = clock, rows = w.play(3), c = cuts(rows);
     assert.ok(c.length && c[0]! - t <= .3, `${a} to ${b}: ${c.map((x) => (x - t).toFixed(2))}`); assert.ok(rows.filter((r) => r.t - t > .3).every((r) => ['ada', 'bo'].some((id) => w.sees(r.pose.position, id))), `${a} to ${b}: one of them is seen`); w.close(); }
+});
+test('two ride off and get out elsewhere: their old place is not shown again, one of them is seen, and no two cuts come within 2 s', async () => {
+  const LAWN2: Who = { ada: { at: [30.8, 30], to: [32, 30] }, bo: { at: [32, 30], to: [30.8, 30] } };
+  for (let k = 0; k < 12; k++) { const w = await stay(LAWN2, [30.8, 1.6, 40]), hints = w.b.hints!; let car: { id: string; p: V; yaw: number } | null = null; w.b.hints = () => ({ ...hints(), carriers: car ? [car] : [] }) as never; w.play(12);
+    const t0 = clock; let rode = false; w.play(10 + k / 10, () => { const x = 30.8 + 4 * (clock - t0); car = { id: 'car', p: [x + .4, 0, 30], yaw: 0 }; Object.keys(LAWN2).forEach((id, i) => w.put(id, [x + i * .8, 30], [x + 9, 30])); rode ||= w.inner.framing?.path === 'ride'; }); assert.ok(rode, 'it is shown as a ride');
+    car = null; const x = 30.8 + 4 * (clock - t0); w.planner.eye = [x + .8, 1.6, 40]; const out = clock, takes = .3 + k / 8, rows = w.play(12, () => { const part = Math.min(1, (clock - out) / takes); Object.keys(LAWN2).forEach((id, i) => w.put(id, [x + i * 1.6, 30 + 2 * part], part < 1 ? [x + i * 1.6, 40] : [x + 1.6 - i * 1.6, 32], part < 1 ? 'walk' : 'idle')); }), at = cuts(rows);
+    assert.ok(apartBy(at, 1.95), `${k}: ${at.map((c) => (c - rows[0]!.t).toFixed(2))}`); assert.ok(rows.slice(4).every((r) => Object.keys(LAWN2).some((id) => w.sees(r.pose.position, id)) && Math.hypot(r.pose.position[0]! - x, r.pose.position[2]! - 32) < 15), `${k}: near them`); w.close(); }
+});
+test('a plain view from before they were in the room does not come back when it is left: one cut, to the planner\'s picture', async () => {
+  const w = await stay(TWO, [-9, 1.6, 6]); w.play(12); const on = w.inner.stay.staying as unknown as { badAt: number | null; plain: number; view: unknown }; Object.assign(on, { badAt: clock - 50, plain: clock + 1e3, view: { position: [-30, 1.6, -30], target: [-3, 1.5, 3], fov: 45 } }); w.play(1);
+  w.planner.eye = [-6, 1.6, 6]; for (const id of Object.keys(TWO)) w.put(id, [-3, id === 'ada' ? 2.4 : 3.4], [-9, 3], 'walk'); const rows = w.play(5); assert.equal(cuts(rows).length, 1); assert.ok(rows.slice(4).every((r) => r.pose.position[0]! > -12), 'not the old view'); w.close();
 });
 test('all are out of the room for less than a second and still seen through the door: it is not left, also when one turned away or went first', async () => {
   // (two beside the door, so that the scene stays theirs with one inside and one out; at every moment of the look once a second)
