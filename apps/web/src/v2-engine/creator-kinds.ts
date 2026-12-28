@@ -271,7 +271,7 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
       ...(tags.length ? { tags } : {}), ...(boat ? { anchor: 'float' } : {}), ...(own?.components || lights.length ? { components: { ...own?.components, ...(lights.length ? { lights } : {}) } } : {}) });
   } catch (e) { if (boxed) return null; throw e; }
   // what it gives off (steam, smoke, sparks, drops: fx/given-off.ts), with the state its rows read, for a model of its own too
-  const gives = boxed ? [] : drawable(obj(entry.looks)?.gives_off), told = pictured(entry.state), asked = new Set(gives.map((r) => r.field));
+  const gives = boxed ? [] : drawable(obj(entry.looks)?.gives_off, obj(entry.geometry)?.bounds_mm), told = pictured(entry.state), asked = new Set(gives.map((r) => r.field));
   if (gives.length) Object.assign(def, { gives_off: { rows: gives, units: Object.fromEntries(told.filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit])) } }, own ? {} : { state: Object.fromEntries(told.filter(([k]) => asked.has(k)).map(([k, f]) => [k, { default: drawnValue(f, defaultOf(f)), ...(f.type === 'timed' ? { min: (f as Json).min, max: (f as Json).max } : {}) }])) });
   const { budget: _b, ...hashable } = def;
   const fields = own ? Object.fromEntries(told) : asked.size ? Object.fromEntries(told.filter(([k]) => asked.has(k))) : undefined;

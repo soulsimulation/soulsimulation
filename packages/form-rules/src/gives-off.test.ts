@@ -44,6 +44,10 @@ test('what is wrong is named with its place, and the other rows are drawn', () =
   assert.match(said({ like: 'steam', from: [0, 0, 0], range: [0, 1] }), /\.range: only with a field/);
   assert.match(checkGivesOff(Array(9).fill({ like: 'steam', from: [0, 0, 0] })).join(), /more than 8 rows/);
   assert.match(checkGivesOff({}).join(), /is a list/);
+  const near = (r: object) => checkGivesOff([{ like: 'steam', ...r }], undefined, [2000, 1000, 2000]).join('; ');
+  assert.equal(near({ from: [4000, 4000, -4000] }), ''); assert.match(near({ from: [4001, 0, 0] }), /\.from: at most 3000 mm outside/); assert.match(near({ from: [0, -3001, 0] }), /outside/);
+  assert.match(near({ from: [3000, 0, 0], over: [2002, 0] }), /outside/); assert.equal(near({ from: [0, 0, 0], over: [8000, 8000] }), '');
+  assert.match(said({ like: 'smoke', from: [0, 0, 0], rise_mm_s: 20_000, lasts_ms: 30_000 }), /\.lasts_ms: one would go 600 m, 60 at most/); assert.equal(said({ like: 'smoke', from: [0, 0, 0], rise_mm_s: 6000 }), '');
   assert.deepEqual(drawable([{ like: 'fog', from: [0, 0, 0] }, kettle]), [kettle]);
   assert.deepEqual([drawable(undefined), drawable('smoke')], [[], []]);
 });

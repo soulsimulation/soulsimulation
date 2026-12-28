@@ -335,7 +335,9 @@ function clears(l, p, state, err) {
 const GIVEN = {like: ['steam', 'smoke', 'sparks', 'drops'], most: 8,
   numbers: {amount: [0, 1000], glow: [0, 1000], size_mm: [1, 5000], spread_mm: [0, 20000], rise_mm_s: [-20000, 20000], lasts_ms: [100, 30000]},
   lists: {from: [3, -1e6, 1e6, 'the spot on the thing, [x, y, z] in whole mm'], over: [2, 0, 50000, '[x, z] in whole mm, 0 to 50000 each'],
-    out_mm_s: [3, -20000, 20000, '[x, y, z] in whole mm a second, 20000 at most each way']}};
+    out_mm_s: [3, -20000, 20000, '[x, y, z] in whole mm a second, 20000 at most each way']},
+  // how far outside the thing's size a spot may be, and how far one may go by its own speed, mm; how fast, how thrown and how long as usual
+  near: 3000, far: 60000, usual: {steam: [260, 0, 2400], smoke: [420, 0, 10000], sparks: [0, 1800, 1100], drops: [0, 0, 1200]}};
 function givesOff(entry, state, err) {
   const list = entry.looks?.gives_off, whole = (v, lo, hi) => Number.isSafeInteger(v) && v >= lo && v <= hi;
   if (list === undefined) return;
@@ -348,6 +350,13 @@ function givesOff(entry, state, err) {
     if (!GIVEN.like.includes(r.like)) err(`${p}.like`, `one of ${GIVEN.like.join(', ')}`);
     for (const [k, [n, lo, hi, what]] of Object.entries(GIVEN.lists)) if ((k === 'from' || r[k] !== undefined) && !(Array.isArray(r[k]) && r[k].length === n && r[k].every(v => whole(v, lo, hi)))) err(`${p}.${k}`, what);
     for (const [k, [lo, hi]] of Object.entries(GIVEN.numbers)) if (r[k] !== undefined && !whole(r[k], lo, hi)) err(`${p}.${k}`, `a whole number, ${lo} to ${hi}`);
+    const wrongSoFar = () => !GIVEN.like.includes(r.like) || Object.entries(GIVEN.lists).some(([k, [n, lo, hi]]) => (k === 'from' || r[k] !== undefined) && !(Array.isArray(r[k]) && r[k].length === n && r[k].every(v => whole(v, lo, hi)))) || Object.entries(GIVEN.numbers).some(([k, [lo, hi]]) => r[k] !== undefined && !whole(r[k], lo, hi));
+    if (!wrongSoFar()) {
+      const [x, y, z] = r.from, [ox, oz] = r.over ?? [0, 0], size = entry.geometry?.bounds_mm, [rise, thrown, lasts] = GIVEN.usual[r.like];
+      if (Array.isArray(size) && size.length === 3 && size.every(v => whole(v, 0, 1e9)) && (Math.abs(x) + ox / 2 > size[0] / 2 + GIVEN.near || Math.abs(z) + oz / 2 > size[2] / 2 + GIVEN.near || y < -GIVEN.near || y > size[1] + GIVEN.near)) err(`${p}.from`, `at most ${GIVEN.near} mm outside the thing's own size (geometry.bounds_mm), with what it comes off ("over")`);
+      const secs = (r.lasts_ms ?? lasts) / 1000, goes = Math.abs(r.rise_mm_s ?? rise) * secs + (r.out_mm_s ? Math.hypot(...r.out_mm_s) : thrown) * (['sparks', 'drops'].includes(r.like) ? secs : Math.min(secs, 1 / 3));
+      if (goes > GIVEN.far) err(`${p}.lasts_ms`, `one would go ${Math.round(goes / 1000)} m, ${GIVEN.far / 1000} at most: a shorter time, or less rise_mm_s or out_mm_s`);
+    }
     if (r.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(r.color)) err(`${p}.color`, 'a colour, "#rrggbb"');
     if (r.part !== undefined && !(entry.looks.shape?.shapes ?? [{role: r.part}]).some(s => s?.role === r.part)) err(`${p}.part`, 'the role of one of the thing\'s shapes');
     if (r.field === undefined) { for (const k of ['at', 'range', 'to']) if (r[k] !== undefined) err(`${p}.${k}`, 'only with a field'); return; }

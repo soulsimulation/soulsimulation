@@ -24,14 +24,22 @@ test('a kettle of a creator\'s own steams while it is hot, where it stands', asy
   const frames = (n = 60) => { for (let i = 0; i < n; i++) { now += 33; inner.now = now; layer.update(0.033, now); scene.updateMatrixWorld(); } };
   const tell = (upserts: unknown[], removes: string[] = [], defs: unknown[] = []) => { layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: seq++, by: 'engine', diff: { upserts, removes, defs, tiles: [] } } as never]); frames(); };
   const kettle = (id: string, x: number, hot: boolean) => ({ id, def: def.ref, p: [x, 0, 0], in: { parent: 'world' }, state: { hot } });
-  const drawn = () => { let p: THREE.Points | undefined; scene.traverse((o) => { if (o.name.startsWith('given off')) p = o as THREE.Points; }); return p; };
-  const rows = () => { const t = (drawn()!.material as THREE.ShaderMaterial).uniforms.uSources.value.image.data as Float32Array; return [0, 1].map((i) => Array.from(t.subarray(i * 28, i * 28 + 4)).map((v) => Math.round(v * 100) / 100)); };
+  const drawn = () => { let p: THREE.Mesh | undefined; scene.traverse((o) => { if (o.name.startsWith('given off')) p = o as THREE.Mesh; }); return p; };
+  const rowsOf = (i: number) => { const t = (drawn()!.material as THREE.ShaderMaterial).uniforms.uSources.value.image.data as Float32Array; return Array.from(t.subarray(i * 28, i * 28 + 4)).map((v) => Math.round(v * 100) / 100); }, rows = () => [0, 1].map(rowsOf);
   tell([kettle('k1', 1, false), kettle('k2', 4, true)], [], [def]);
   assert.equal(layer.stats.lastError ?? null, null);
   assert.ok(drawn(), 'one draw for all'); assert.equal(drawn()!.visible, true);
   assert.deepEqual(rows(), [[1, 0.24, 0, 0], [4, 0.24, 0, 1]], 'the cold one gives nothing off, the hot one does');
   tell([kettle('k1', 1, true), kettle('k2', 7, false)]);
   assert.deepEqual(rows(), [[1, 0.24, 0, 1], [7, 0.24, 0, 0]]);
+  // drawn as one of many: hidden while a look back shows it in a hand, or before it was there
+  layer.pastThings({ k1: { pose: null } }); frames(3); assert.equal(drawn()!.visible, false, 'not there then: nothing off it'); layer.pastThings(); frames(3); assert.equal(drawn()!.visible, true);
+  // a look back at the other one, hot then and cold now: the puffs of then, as long as its picture stands there
+  const then = layer.pictureThen({ e: kettle('k2', 7, true) as never, defs: [] })!, all = () => [0, 1, 2].map((i) => rowsOf(i)); frames(2);
+  assert.equal(all().filter((r) => r[3] === 1).length, 1, 'a picture that is not shown gives nothing off');
+  layer.pastThings({ 'k2@then': { pose: { p: [9, 0, 0], q: [1, 0, 0, 0] }, made: then } as never }); frames(3);
+  assert.ok(all().some((r) => r[0] === 9 && r[3] === 1), JSON.stringify(all()));
+  layer.pastThings(); then.dispose(); frames(3); assert.deepEqual(rows(), [[1, 0.24, 0, 1], [7, 0.24, 0, 0]]);
   tell([], ['k1']); assert.equal(drawn()!.visible, false, 'the hot one is gone');
   layer.dispose(); setLooksClock(() => null);
 });

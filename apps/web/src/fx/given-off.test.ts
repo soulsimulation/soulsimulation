@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { GivenOffLayer, MOST, ROUND, lifeOf, pointsOf, secondsOf, type GivesOffDef } from './given-off.ts';
+import { GivenOffLayer, MOST, ROUND, lifeOf, mostOf, pointsOf, secondsOf, type GivesOffDef } from './given-off.ts';
 import { kindDef } from '../v2-engine/creator-kinds.ts';
 
 const ROW = 7 * 4;
@@ -76,6 +76,28 @@ test('many share one draw and one number of points, fewer on a phone; one that g
   const many = all(400); assert.equal(many.counts.rows, 800); assert.ok(many.counts.points > MOST.points * 0.95 && many.counts.points <= MOST.points, 'each has fewer, none has nothing');
   assert.equal(many.data[799 * ROW + 3], 1, 'the last row is told to the card too');
   assert.deepEqual(pointsOf([{ like: 'steam', over: [0, 0] }, { like: 'steam', over: [2000, 2000] }], 1e6), [90, 200]);
+});
+test('one thing\'s thick smoke can\'t paint the picture over and over, and takes nothing from the others', () => {
+  const eye = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1000); eye.position.set(0, 3, 20); eye.updateMatrixWorld(); eye.updateProjectionMatrix();
+  const smoke = (size_mm?: number) => ({ like: 'smoke', from: [0, 200, 0], ...(size_mm ? { size_mm } : {}) });
+  const of = (n: number, rows: object[], phone = false) => { const w = world({ us: 0 }, { phone }); for (let i = 0; i < n; i++) { const o = w.thing([(i % 10) - 5, 0, -Math.floor(i / 10)]); w.layer.put(`t${i}`, said(rows).def as GivesOffDef, {}, () => o); } w.layer.step(); return w.layer; };
+  const most = (l: GivenOffLayer) => l.points.material.uniforms.uMost.value as number;
+  const fifty = of(50, [smoke()]), usual = fifty.fit(eye, 1920, 1080); assert.ok(usual > 0.5 && usual < 10, `fifty chimneys paint ${usual} screens`); assert.equal(most(fifty), 1e30, 'and show all their puffs');
+  const heavy = of(60, Array(8).fill(smoke(5000))), all = heavy.fit(eye, 1920, 1080); assert.ok(all <= MOST.screens + 1e-6 && all > MOST.screens * 0.9, String(all));
+  assert.ok(of(60, Array(8).fill(smoke(5000)), true).fit(eye, 1170, 2532) <= MOST.phoneScreens + 1e-6);
+  // a chimney beside three of them: what it paints is less than a row may, so it shows all of it
+  const three = of(3, Array(8).fill(smoke(5000))); assert.ok(Math.abs(three.fit(eye, 1920, 1080) - MOST.screens) < 1e-6);
+  const one = of(1, [smoke()]), its = one.fit(eye, 1920, 1080) * 1920 * 1080; assert.ok(its < most(three), `${its} of ${most(three)}`);
+  assert.deepEqual([mostOf([1, 1, 1], 5), mostOf([1, 1, 100], 5), mostOf([10, 10], 5), mostOf([], 5), mostOf([0, 9], 5)], [Infinity, 3, 2.5, Infinity, 5]);
+});
+test('thousands of rows fit the smallest phone\'s textures', () => {
+  const w = world(), o = w.thing(), def = said(Array(8).fill(steam)).def as GivesOffDef; for (let i = 0; i < 700; i++) w.layer.put(`t${i}`, def, {}, () => o); w.layer.step();
+  const { width, height } = w.layer.points.material.uniforms.uSources.value.image; assert.ok(width <= 4096 && height <= 4096, `${width} x ${height}`); assert.equal(w.row(5599)[3], 1);
+});
+test('a part of a model that comes later is found then', () => {
+  const w = world(), o = w.thing(), built = new THREE.Group(), lid = new THREE.Group(); o.add(built); lid.userData.role = 'lid';
+  w.layer.put('a', said([{ like: 'steam', from: [0, 1200, 0], part: 'lid' }]).def as GivesOffDef, {}, () => o, built); w.layer.step(); assert.equal(w.row(0)[1], 1.2);
+  built.add(lid); for (let i = 0; i < 40; i++) w.layer.step(); lid.position.y = 1; w.layer.step(); assert.equal(w.row(0)[1], 2.2);
 });
 test('it hides nothing from the camera, the pointer, the shadows or the rain', () => {
   const p = world().layer.points; assert.equal(p.userData.cameraTransparent, true); assert.equal(p.castShadow, false); assert.equal(p.material.depthWrite, false);

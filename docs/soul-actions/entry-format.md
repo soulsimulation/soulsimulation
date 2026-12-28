@@ -1885,16 +1885,19 @@ row says what comes off, from which spot, and, if it isn't always the same, by w
 ```
 
 `like` is `steam`, `smoke`, `sparks` or `drops`: how one of them looks and moves, and what every value left out is. `from` is
-the spot, `[x, y, z]` in millimetres in the record's own frame (as `looks.shape`). All else may be left out: `over` `[x, z]`, a patch around the
+the spot, `[x, y, z]` in millimetres in the record's own frame (as `looks.shape`), at most 3 m outside the thing's own size with
+the patch it comes off. All else may be left out: `over` `[x, z]`, a patch around the
 spot it comes off (a bath's water, an eave's edge); `part`, the role of a part the spot moves with; `amount` in permille, or a
 `field` with `at`, or with `range` and `to`, as in the looks table; `color` (by day; it darkens with the evening) and `glow`
 in permille, a light of its own; `size_mm`, how large one is as it leaves; `spread_mm`, how far they wander apart; `rise_mm_s`,
 up, or below 0 down (drops and sparks fall by their own weight, and with a speed given keep to it: petals, bubbles);
-`out_mm_s` `[x, y, z]`, thrown this way at first; `lasts_ms`, how long one is seen.
+`out_mm_s` `[x, y, z]`, thrown this way at first; `lasts_ms`, how long one is seen. By its speed and time one goes 60 m at most.
 
 Only the page draws it: nobody gets wet, warm or burnt by it, and nothing catches fire. Smoke and steam go with
 the world's wind. Each puff's place is worked out from the world's time, so a still, a look back and every viewer show the
-same. A phone draws half as many of each, and a page that shows hundreds of such things fewer of every one. A row that can't
+same, also of a thing that is gone now or stood otherwise then. A thing in a hand gives nothing off while it is held. A phone draws
+half as many of each, a page that shows hundreds of such things fewer of every one, and where thick smoke would cover the picture
+many times over, the rows that cover most show fewer, denser puffs. A row that can't
 be read is left out and the rest is drawn; the check of a record (`tools/entry/format.mjs`) names the row and the reason
 before it is sent. The plain rules:
 `packages/form-rules/src/gives-off.ts`; the drawing: `apps/web/src/fx/given-off.ts`.

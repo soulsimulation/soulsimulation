@@ -686,7 +686,7 @@ export class WorldEntityLayer {
   private plantTweens = new Map<string, { from: PlantLook; to: PlantLook; t0: number; dur: number }>();
   private pours = new Map<string, THREE.Points>();
   /** Entry 43: steam over kettles and cups of tea (world space, placed each frame); the depicted tick their heat is read at. */
-  private givenOff?: GivenOffLayer;
+  private givenOff?: GivenOffLayer; private picturesThen = 0;
   private givesOff() { return this.givenOff ??= (() => { const g = new GivenOffLayer({ clock: looksNow, day: () => EDEN_WATER_DAYLIGHT.value, phone: () => this.freezeSettled, still: () => this.reducedMotion() }); this.thingsGroup.add(g.points); return g; })(); }
   private steamers = new Map<string, { pts: THREE.Points; kind: 'kettle' | 'cup' | 'part'; lamp?: THREE.Mesh; part?: THREE.Object3D }>();
   private depictedTick = Infinity;
@@ -1123,8 +1123,10 @@ export class WorldEntityLayer {
     // of one that moves otherwise (a car) its lamps alone: lit as they were then (#11079)
     const step=runs?(t:number)=>animate(object,e,def,t,{y:0,yaw:0}):c.light||c.lights?(t:number)=>syncLightGlow(object,e,def,m,t):undefined;step?.(this.now/1000);
     this.retainGeometry(object);
+    // what it gave off then, in puffs of its own time; only while the picture stands in the scene
+    const gave=(def as GivesOffDef).gives_off?`then ${this.picturesThen++}`:null;if(gave)this.givesOff().put(gave,def as GivesOffDef,e.state,()=>{for(let o:THREE.Object3D|null=object;o;o=o.parent)if(o===this.thingsGroup)return object;return null;},object,e.id);
     const stand=new THREE.Group();stand.name=object.name;stand.userData.laid=!!meshFor(def)?.world;stand.add(object);
-    return{object:stand,...(step?{step}:{}),dispose:()=>{stand.removeFromParent();disposeObject(object);
+    return{object:stand,...(step?{step}:{}),dispose:()=>{stand.removeFromParent();if(gave)this.givenOff?.drop(gave);disposeObject(object);
       if(!this.ring)object.traverse(o=>{const g=(o as THREE.Mesh).geometry;if(g)this.loose.add(g);});
       stand.remove(object);this.releaseGeometry(object);}};
   }
@@ -2326,7 +2328,7 @@ export class WorldEntityLayer {
     }
     { const grip = (def as unknown as { slots?: { kind: string; p: number[] }[] }).slots?.find((x) => x.kind === 'carry'); if (grip) { built.userData.handleGrip = [...grip.p]; delete built.userData.instanceKey; } }
     // what its kind says it gives off (fx/given-off.ts), from where it stands as it is drawn, in one draw with all others
-    if ((def as GivesOffDef).gives_off) this.givesOff().put(e.id, def as GivesOffDef, e.state, () => { const d = this.drawn.get(e.id); return d && !d.removing ? d.obj : null; }, built); else this.givenOff?.drop(e.id);
+    if ((def as GivesOffDef).gives_off) this.givesOff().put(e.id, def as GivesOffDef, e.state, () => { const d = this.drawn.get(e.id); return d && !d.removing && d.shown !== false ? d.obj : null; }, built); else this.givenOff?.drop(e.id);
     // SA-D2: a thing whose looks table has a steam row steams from that part (by the table, not by what the thing is called)
     { const sp = built.userData.lookSteamPart as THREE.Object3D | undefined, old = this.steamers.get(e.id);
       if (sp) { delete built.userData.instanceKey; if (old) old.part = sp; else { const pts = steam('cup'); this.thingsGroup.add(pts); this.steamers.set(e.id, { pts, kind: 'part', part: sp }); } }
