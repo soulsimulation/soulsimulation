@@ -1,0 +1,161 @@
+diff --git a/v2/crates/worldd/tests/edit_served/parts_anywhere.rs b/v2/crates/worldd/tests/edit_served/parts_anywhere.rs
+index 07ffa23..de0847f 100644
+--- a/v2/crates/worldd/tests/edit_served/parts_anywhere.rs
++++ b/v2/crates/worldd/tests/edit_served/parts_anywhere.rs
+@@ -64,7 +64,7 @@ impl Crew {
+ }
+ 
+ /// Where the builders stand when they join, in the order in which they join, mm from the plan's point.
+-const STARTS: [(i64, i64); 6] = [
++pub(super) const STARTS: [(i64, i64); 6] = [
+     (-3_000, -7_000),
+     (-3_500, -6_130),
+     (-4_500, -6_130),
+@@ -690,6 +690,20 @@ fn i9242_a_builder_where_a_part_would_turn_steps_clear() {
+     a_builder_steps_clear("clear-turn", 1, 4, "site.occupied");
+ }
+ 
++/// Where a row's `words` lay the parts of `plan`: by a number, or each by its place's name.
++pub(super) fn laid(plan: Plan, words: &[&str]) -> Vec<(String, Lies)> {
++    match words[0].parse() {
++        Ok(number) => somewhere(plan, number),
++        Err(_) => (words.iter())
++            .map(|w| {
++                let (label, at) = w.split_once(':').unwrap();
++                let at: Vec<i64> = at.split(',').map(|n| n.parse().unwrap()).collect();
++                (label.to_owned(), (at[0], at[1], at[2]))
++            })
++            .collect(),
++    }
++}
++
+ /// A table of builds, by hand. Each line of the file `PARTS_ANYWHERE`: a plan, the number of builders (or how tall each
+ /// is, `1700,1800`), and either a row's number or the parts' places (`<label>:<x>,<z>,<yaw>`, spaces between; a part
+ /// left out isn't there; they are placed in the row's order). `from=<x>,<z>;...` says where the builders stand when they
+@@ -731,17 +745,7 @@ fn table_of_places() {
+                     if let Some(after) = said("after=") {
+                         crew.after = after.split(',').map(|n| n.parse().unwrap()).collect();
+                     }
+-                    let lay: Vec<(String, Lies)> = match words[2].parse() {
+-                        Ok(number) => somewhere(plan, number),
+-                        Err(_) => (words[2..].iter())
+-                            .map(|w| {
+-                                let (label, at) = w.split_once(':').unwrap();
+-                                let at: Vec<i64> =
+-                                    at.split(',').map(|n| n.parse().unwrap()).collect();
+-                                (label.to_owned(), (at[0], at[1], at[2]))
+-                            })
+-                            .collect(),
+-                    };
++                    let lay = laid(plan, &words[2..]);
+                     let tag = format!("anywhere-{n}");
+                     let came = std::panic::catch_unwind(|| {
+                         goes_up(&tag, plan, &lay, &crew, enough)
+diff --git a/v2/crates/worldd/tests/edit_served/storeys_down.rs b/v2/crates/worldd/tests/edit_served/storeys_down.rs
+index 30e8053..3d3f847 100644
+--- a/v2/crates/worldd/tests/edit_served/storeys_down.rs
++++ b/v2/crates/worldd/tests/edit_served/storeys_down.rs
+@@ -1994,3 +1994,32 @@ fn i11485_a_deck_comes_down_whose_beam_cannot_lie_where_it_lay() {
+     let plan = ("deck_single", &[][..]);
+     set_up_as("11485-deck", plan, (13, 6, None), &lay, false, on).all_down(&|_| true, false);
+ }
++
++/// One row of a table of take-aparts, by hand: `DOWN_ROW` is a plan, how many take it apart, and where its parts lay as in
++/// `parts_anywhere`'s table, or `usual` for the row's own piles.
++#[test]
++#[ignore = "by hand: one row of a table"]
++fn down_row() {
++    use super::parts_anywhere::{PLANS, STARTS, laid};
++    let row = std::env::var("DOWN_ROW").unwrap();
++    let words: Vec<&str> = row.split_whitespace().collect();
++    let plan = *(PLANS.iter().find(|p| p.file.ends_with(words[0]))).expect("a plan");
++    let file = plan.file.rsplit('/').next().unwrap();
++    let souls: usize = words[1].parse().unwrap();
++    let usual = words[2] == "usual";
++    let all = match usual {
++        true => Vec::new(),
++        false => laid(plan, &words[2..]),
++    };
++    let of = if usual { 43 } else { all.len() };
++    let lay = |label: &str| match usual {
++        true => Some(lies(label)),
++        false => all.iter().find(|(l, _)| l == label).map(|(_, at)| *at),
++    };
++    let from = (&(|_: &str| None) as Lay<'_>, &STARTS[..souls], 0);
++    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
++    let text = std::fs::read_to_string(kinds.join(format!("{}.json", plan.file))).unwrap();
++    let plan = (file, &[(file, text)][..]);
++    let size = (of, souls as u64, None);
++    set_up_as("down-row", plan, size, &lay, false, from).all_down(&|_| true, false);
++}
+diff --git a/v2/crates/worldd/src/answers.rs b/v2/crates/worldd/src/answers.rs
+index 5abea919dd..0aa1945074 100644
+--- a/v2/crates/worldd/src/answers.rs
++++ b/v2/crates/worldd/src/answers.rs
+@@ -13634,6 +13634,7 @@ impl Clock {
+     }
+ 
+     fn tick(&mut self, n: i64, now: Micros) {
++        let _took = crate::took::timed("tick");
+         let on = self.measures.is_some();
+         let mark = || on.then(measures::steady_us);
+         let mut at = [None; measures::NPHASES + 1];
+diff --git a/v2/crates/worldd/src/engine/route.rs b/v2/crates/worldd/src/engine/route.rs
+index 06d317d177..c01c61819e 100644
+--- a/v2/crates/worldd/src/engine/route.rs
++++ b/v2/crates/worldd/src/engine/route.rs
+@@ -62,6 +62,7 @@ pub type CrewWay = Result<Vec<Ends>, (Refusal, Option<Stop>)>;
+ impl CrewAsk {
+     /// A slice of its search ([`room::SLICE`]): the way or why there is none, once that is known.
+     pub fn go_on(&mut self) -> Option<CrewWay> {
++        let _took = crate::took::timed("slice");
+         let said = self.search.go(&self.ask, &self.fixed, room::SLICE)?;
+         Some(said.map_err(|why| (why, room::stopped_by(&self.ask, &self.fixed))))
+     }
+@@ -363,7 +364,10 @@ impl Engine {
+             return Some(*clear);
+         }
+         let (ask, fixed, _) = self.crew_ask(tree, c, (crew, now), at, to)?;
+-        let clear = room::walk_clear(&ask, &fixed);
++        let clear = {
++            let _took = crate::took::timed("clear");
++            room::walk_clear(&ask, &fixed)
++        };
+         self.ways_judged.insert(crew, (errand, at, to, read, clear));
+         Some(clear)
+     }
+diff --git a/v2/crates/worldd/src/lib.rs b/v2/crates/worldd/src/lib.rs
+index e2a27a83a7..944b81c9d1 100644
+--- a/v2/crates/worldd/src/lib.rs
++++ b/v2/crates/worldd/src/lib.rs
+@@ -78,3 +78,30 @@ pub mod view_out;
+ pub mod views;
+ pub mod words;
+ pub mod worn;
++
++pub mod took {
++    type Took = std::collections::BTreeMap<&'static str, Vec<u32>>;
++    static TOOK: std::sync::Mutex<Took> = std::sync::Mutex::new(Took::new());
++    pub struct Timed(pub &'static str, pub std::time::Instant);
++    pub fn timed(what: &'static str) -> Timed {
++        Timed(what, std::time::Instant::now())
++    }
++    impl Drop for Timed {
++        fn drop(&mut self) {
++            let us = self.1.elapsed().as_micros() as u32;
++            let mut all = TOOK.lock().unwrap();
++            all.entry(self.0).or_default().push(us);
++            if self.0 == "tick" && all["tick"].len() % 1000 == 0 {
++                let mut line = String::from("TOOK");
++                for (k, v) in all.iter() {
++                    let mut v = v.clone();
++                    v.sort_unstable();
++                    let sum: u64 = v.iter().map(|x| u64::from(*x)).sum();
++                    let at = |p: usize| v[(v.len() - 1) * p / 1000];
++                    line += &format!(" | {k} n {} sum {} ms p50 {} p99 {} p999 {} max {} us", v.len(), sum / 1000, at(500), at(990), at(999), at(1000));
++                }
++                eprintln!("{line}");
++            }
++        }
++    }
++}

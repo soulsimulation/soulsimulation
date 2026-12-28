@@ -1,0 +1,52 @@
+# Trial, never merged: the forty taken down; and what a tick costs in the row of 43.
+name: trial l21 rest
+on: { push: { branches: [trial/l21-rest] } }
+permissions: { contents: read }
+concurrency: { group: trial-l21-rest, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  took:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '4051fba362bac298a20fafb933b2b6f90cda45c7' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          git fetch -q --depth 1 origin "$GITHUB_SHA"; git show FETCH_HEAD:.github/trace.patch | git apply
+          cd v2; red=0
+          cargo test -p worldd --test edit_served --locked -- --include-ignored --nocapture --test-threads=1 storeys_down::i11082_a_row_goes_up_where_one_who_says_nothing_stands > row.log 2>&1 || red=1
+          { grep -aE '^test result|panicked at|^error' -A3 row.log || true; } | cut -c1-900; grep -aq '^running 1 test$' row.log || red=1; echo "== ROW43 red=$red"; { grep -a 'TOOK' row.log || true; } | sed 's/^/ALL /'
+          for n in 1 2 3 5 8 21 30; do echo "deck_single 6 $n" > /tmp/rows
+            PARTS_ANYWHERE=/tmp/rows PARTS_AT_ONCE=1 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > one.log 2>&1 || true
+            { grep -a '^ROW' one.log || true; } | cut -c1-120; { grep -a 'TOOK' one.log || true; } | tail -1; done
+          exit $red
+  down:
+    name: down ${{ matrix.p }}
+    strategy: { fail-fast: false, matrix: { p: [1, 2, 3] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '4051fba362bac298a20fafb933b2b6f90cda45c7' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          git fetch -q --depth 1 origin "$GITHUB_SHA"; git show FETCH_HEAD:.github/trace.patch | git apply
+          for k in $(seq ${{ matrix.p }} 3 40); do echo "deck_single 6 $k"; done > /tmp/down.rows
+          cd v2; cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$(cargo test -p worldd --test edit_served --locked --no-run --message-format=json 2>/dev/null | python3 -c 'import sys,json
+          for l in sys.stdin:
+              if l[0]=="{":
+                  d=json.loads(l)
+                  if d.get("executable") and d["target"]["name"]=="edit_served": print(d["executable"])' | tail -1); echo "binary $B"; cd crates/worldd
+          "$B" --list --ignored > /tmp/listed; grep -q '^storeys_down::down_row: test$' /tmp/listed || { echo "== NOTHING TO RUN: this commit has no storeys_down::down_row"; exit 1; }
+          n=0; while IFS= read -r l; do printf '%s\t%s\n' "$(cut -d' ' -f3 <<<"$l")" "$l"; done < /tmp/down.rows > /tmp/nrows
+          one() { n=${1%%$'\t'*}; f=/tmp/down.$n; DOWN_ROW="${1#*$'\t'}" timeout 1500 "$B" --nocapture --ignored storeys_down::down_row > $f 2>&1; c=$?
+            real=no; r=$(grep -a '^RESULT' $f | head -1); [ $c = 0 ] && grep -aq '^running 1 test$' $f && grep -aq '^START' $f && awk '{exit !($2 > 0 && $2 == $4 && $2 == $6)}' <<<"$r" && real=yes
+            echo "ROW $n $(cut -d' ' -f1-3 <<<"${1#*$'\t'}") | complete $real | out $(grep -ac '^tick [0-9]* OUT' $f) lies $(grep -ac '^tick [0-9]* LIES' $f) of $(grep -a '^START' $f | cut -d' ' -f2) | last $(grep -a '^tick [0-9]* LIES' $f | tail -1 | cut -d' ' -f2) ticks | backs-out $(grep -ac 'member.backs-out' $f) | $(grep -a '^RESULT' $f | head -1 | cut -c1-500) | $(grep -aE 'panicked' -A2 $f | tr '\n' ' ' | cut -c1-300)"; }
+          export -f one; export B; xargs -P 4 -d '\n' -I{} bash -c 'one "$1"' _ {} < /tmp/nrows > /tmp/table || true
+          sort -t' ' -k2n /tmp/table | sed 's/^ROW/down ROW/'
+          for f in /tmp/down.*[0-9]; do echo "== LOG $f"; grep -avE '^start-up|^walk points' $f | cut -c1-420 | tail -500; done
+          want=$(grep -c . /tmp/down.rows); ran=$(grep -lx 'running 1 test' /tmp/down.*[0-9] | wc -l); began=$(grep -la '^START' /tmp/down.*[0-9] | wc -l)
+          echo "== DOWN: $(grep -c '| complete yes |' /tmp/table || true) really taken down of $want, ran $ran, began $began"; [ "$ran" = "$want" ] && [ "$began" = "$want" ] && [ "$want" -gt 0 ]; [ "$(grep -c '| complete yes |' /tmp/table || true)" = "$want" ]
