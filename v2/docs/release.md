@@ -444,7 +444,8 @@ dies when served (`plant`), or one that never serves (`mute`).
 
 ## Known limits
 
-- `rollback-v2.yml` has never been dispatched. The steps it runs were run on a scratch machine.
+- `rollback-v2.yml` has never been dispatched. The rollback and the undo it runs were run on a scratch
+  machine; its look (`rollback check`) only with stand-ins.
 - `install.sh apply` with an older bundle writes its own page, directoryd, origin and their units over released ones.
 - The scratch machine runs no directory and no origin (`scratch.sh` sets `RELEASE_SERVICES` empty), so its move skips
   them; `release.test.mjs` proves that step with stand-ins for `systemctl` and `curl`.
