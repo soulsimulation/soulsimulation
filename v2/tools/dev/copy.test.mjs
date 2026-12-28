@@ -8,7 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { began, clean, end, holder, running, script, watch } from './copy.mjs';
+import { began, clean, end, holder, pictures, running, script, watch } from './copy.mjs';
 import { fresh, keyOf, record } from './copy-page.mjs';
 import { kept, leftWords, readExport, takeModels } from './export-file.mjs';
 import { at, born, hold, past, weighs } from './stays.mjs';
@@ -286,6 +286,15 @@ test('the drawn page is built again when something it is built from changed, and
   rmSync(join(repo, 'content/kinds/new.json')); assert.equal(fresh(repo), true);
   const before = keyOf(repo); put('content/kinds/sign.json', '4'); record(repo, before); assert.equal(fresh(repo), false, 'saved while it was built');
   record(repo); put('apps/web/dist/index.html', 'page 2'); assert.equal(fresh(repo), false, 'another build lies there');
+});
+
+test('the copy\'s Soul draws with the picture helper its person has already', () => {
+  const home = '/people/ann', at = (env, platform = 'linux') => pictures(env, platform);
+  assert.equal(at({ HOME: home }), '/people/ann/.cache/souls-pictures');
+  assert.equal(at({ HOME: home, XDG_CACHE_HOME: '/cache' }), '/cache/souls-pictures');
+  assert.equal(at({ HOME: home, XDG_CACHE_HOME: '/cache' }, 'darwin'), '/people/ann/Library/Caches/souls-pictures');
+  assert.equal(at({ HOME: home, SOULS_PICTURES: '/helper' }, 'darwin'), '/helper');
+  assert.equal(at({}), null);
 });
 
 test('the copy\'s command opens no other home and asks no other world, and its answers name it', () => {
