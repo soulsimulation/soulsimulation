@@ -191,9 +191,9 @@ float edenRough=1.,edenBump=0.,edenBumpAmt=0.,edenAged=1.;vec3 edenTilt=vec3(0.)
    n=normalize(fl+vec3(0.,1e-12,0.))*(dot(fw,vEdenN)<0.?-1.:1.);w=vEdenL+vEdenKS.y*vec3(41.,0.,29.);obj=edenHash(vec2(vEdenKS.y*97.,7.1));}
  #endif
  // What years without upkeep leave on plaster and roofs: stains, streaks, moss. A kit house has it by its own 'wear': none at 0, all of it from .3 on, where nothing of the kept-up look is left; everything else as ever.
- float soil=1.;
+ float soil=1.;bool trim=false;
  #ifndef EDEN_GOD_SURFACE
- if(edenStyle.x>6.5)edenAged=soil=smoothstep(0.,.29,edenStyle.w);
+ if(edenStyle.x>6.5){edenAged=soil=smoothstep(0.,.29,edenStyle.w);trim=edenStyle.y>4.5;}
  #endif
  // Shared countryside macro field: lush and sun-dried patches agree between turf and blades.
  float macro=.5;if(cls<1.5||(cls>3.5&&cls<4.5))macro=edenNoise(w.xz*.045)*.65+edenNoise(w.xz*.14+7.3)*.35;
@@ -249,7 +249,7 @@ ${GOD_PATTERNS}
   edenRough=.86+.16*g;
  }else if(cls<8.5){ // plaster/render: soft stains, rain streaks, settled dust
   tint=vec3(.985,.97,.95); // their mean, on a wall that is kept up
-  if(soil>0.){vec2 p=edenPlane(w,n);float st=edenNoise(p*.55+obj*9.),rain=.5;if(detail)rain=mix(edenNoise(vec2(p.x*2.6,w.y*.35)),.5,far);
+  if(soil>0.&&!trim){vec2 p=edenPlane(w,n);float st=edenNoise(p*.55+obj*9.),rain=.5;if(detail)rain=mix(edenNoise(vec2(p.x*2.6,w.y*.35)),.5,far);
    tint=mix(tint,vec3(.92+.12*st)*(.96+.07*rain)*mix(vec3(1.),vec3(1.03,1.,.95),st),soil);}
   tint*=mix(1.,.9,smoothstep(.6,1.,n.y))*(.95+.08*obj);
  }else if(cls<9.5){ // stone: two-scale mottle, per-stone tone, lichen on upward faces
@@ -329,10 +329,10 @@ ${GOD_PATTERNS}
      if(detail){vec2 sd=normalize(n.xz+vec2(1e-5));vec2 r=vec2(dot(w.xz,vec2(-sd.y,sd.x)),w.y*1.6);vec4 B=texture2D(edenPatB,r/(pat<.5?2.:pat<1.5?1.6:2.4));v=mix(pat<.5?B.r:B.g,.6,far);edenBump=v*.03;edenBumpAmt=near;
       float row=floor(r.y*5.),t=pat<.5?edenOwn(floor(r.x*6.+.5*mod(row,2.)),row):B.g*1.6-.46;own=mix(vec3(1.),vec3(.93+.14*t)*mix(vec3(.98,1.,1.03),vec3(1.03,1.,.96),t),near*(1.-soil)*(1.-smoothstep(.25,.7,px*5.)));}
      diffuseColor.rgb=paint*(.5+.7*v)*own;edenRough=mix(1.,.82,v);}
-   }else if(edenStyle.y>4.5){ // sills, frames, quoins, cornices: what is pale is dressed stone, what has a colour is painted wood with a light sheen
+   }else if(trim){ // sills, frames, quoins, cornices: what is pale is dressed stone, what has a colour is painted wood with a light sheen
     float hi=max(max(paint.r,paint.g),paint.b),stone=smoothstep(.45,.6,min(min(paint.r,paint.g),paint.b)/max(hi,1e-3))*smoothstep(.12,.25,hi);vec2 q=edenPlane(w,n);
     if(detail){float a=edenNoise(q*13.+obj*7.),b=edenNoise(q*47.);diffuseColor.rgb=paint*mix(1.,1.+mix(.03,.05,stone)*(a-.5)+mix(.02,.08,stone)*(b-.5)*(1.+stone),near*(1.-soil));}
-    edenRough=mix(mix(.62,1.,stone),1.,soil);
+    tint=mix(tint,vec3(1.),soil);edenRough=mix(mix(.62,1.,stone),1.,soil); // its years are its paint's alone: no stains, and from .3 on it is plain
    }else{
     float face=vEdenFace;vec2 h=normalize(vec2(-n.z,n.x)+vec2(1e-5)),q=vec2(dot(w.xz,h),w.y),lean=vec2(0.);
     if(abs(face-${FOOT})<.05){if(soil<1.){ // the foot of the house: dressed blocks, paler than the wall
@@ -364,7 +364,7 @@ ${GOD_PATTERNS}
        else old=pat<3.5?paint*(.66+.42*A.a):paint*(.82+.3*texture2D(edenPatB,q/tile).b);
        c=mix(c,old,soil);}
       col=mix(c,mean,far);}
-     if(pat>2.5&&pat<3.5&&detail)edenRough=mix(.78,edenRough,soil);
+     if(pat>2.5&&pat<3.5)edenRough=mix(edenRough,.78,near*(1.-soil));
      diffuseColor.rgb=col;
     }
     edenTilt=vec3(h.x*lean.x,lean.y,h.y*lean.x)*near*(1.-soil)*(1.-smoothstep(.006,.02,px)); // a joint is 1 cm wide: its relief goes before a pixel covers it, or it sparkles at a sharp angle

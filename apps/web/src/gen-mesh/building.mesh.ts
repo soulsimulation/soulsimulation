@@ -156,7 +156,7 @@ export function buildingFinish(mat: string, paint: string, roofCol: string, seed
     wall = warm ? (pick < 0.45 ? 0 : pick < 0.6 ? 1 : pick < 0.75 ? 2 : 4) : hsl.l > 0.82 ? (pick < 0.5 ? 3 : 4) : pick < 0.45 ? 3 : pick < 0.6 ? 2 : 4;
   }
   const hue = hueOf(roofCol), roof = hsl.s < 0.22 || hsl.l < 0.2 ? 1 : hue < 40 || hue > 330 ? 0 : 2;
-  return { wall, roof, ...(wear > 0.05 ? { wear: Math.round(Math.min(1, wear) * 10) / 10 } : {}) };
+  return { wall, roof, ...(wear >= 0.1 ? { wear: Math.min(3, Math.floor(wear * 10 + 1e-6)) / 10 } : {}) };
 }
 
 export function buildingJob(ctx: Pick<MeshCtx, 'def' | 'params' | 'args'>, L: BuildingLayout, paint: string): BuildingJob {

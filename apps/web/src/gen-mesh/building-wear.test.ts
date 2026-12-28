@@ -23,7 +23,7 @@ function house(extra: Record<string, unknown>) {
 test('a house without a wear of its own is drawn with its world\'s, in its own colours; its own word wins, 0 too', () => {
   assert.equal(pageWorldId, 'mars-2027-1');
   const plain = house({}), kept = house({ wear: 0 }), worn = house({ wear: 0.5 });
-  assert.deepEqual([plain.wear, plain.finished], [[0.3], false], 'as houses were drawn before'); assert.deepEqual([kept.wear, kept.finished], [[0], true], 'kept up: it says so'); assert.deepEqual(worn.wear, [0.5]);
+  assert.deepEqual([plain.wear, plain.finished], [[0.3], false], 'as houses were drawn before'); assert.deepEqual([kept.wear, kept.finished], [[0], true], 'kept up: it says so'); assert.deepEqual([worn.wear, worn.finished], [[0.3], false], 'more is drawn alike');
   assert.deepEqual(plain.colours, kept.colours, 'the world\'s word fades no colour'); assert.notDeepEqual(plain.colours, worn.colours, 'its own does');
   assert.equal(plain.text, kept.text, 'one program for both');
   assert.deepEqual([houseWear(undefined, 'eden-2026-1'), houseWear(undefined, null), houseWear(0, 'mars-2027-1'), houseWear(0.7, 'mars-2027-1'), houseWear(undefined, 'mars-2027-1')], [0, 0, 0, 0.7, 0.3]);
