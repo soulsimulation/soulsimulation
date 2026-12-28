@@ -120,6 +120,8 @@ export const SEQUENCES = {
   /** #10945: a picture of a scene its director stays with is on screen so long before the next is made: a second less than the hold keeps it
    *  (scene-hold.ts `least`), so that the planner stands there when the hold lets go. */
   picture: 14,
+  /** #10948: and one of them all, a second less than directors/lively.ts `STANDS`. */
+  side: 29,
   /** #6509: a close held through a spoken line ends this long after it began, line or not (seconds; the owner: no
    *  framing held longer than 30 s). */
   line: 30,
@@ -209,7 +211,6 @@ export class Sequences {
   /** #6510: the choice whose place beat was filmed (once a choice). */
   private placed: string | null = null;
   /** #10945: the choice whose last picture of them all was the wide one. */
-  private wideOn: string | null = null;
   /** #6509: what the stage knew of the Souls at the last call. */
   private talk: ProgrammeTalk = {};
   private readonly seed: number;
@@ -422,19 +423,19 @@ export class Sequences {
   /** #10945: a scene its director stays with: all of them, then from near who speaks or acts, then all of them again from another side; with
    *  nobody to go near to, all of them each time. One gone near to who has fallen silent before that picture came on screen, or whose face it
    *  would not show (`faceless`), is not shown: all of them instead. A picture gives way when it has been on screen (`held`) for its time, so none is
-   *  made that nobody sees; half of those of them all have twice the time, but not the widest. */
+   *  made that nobody sees; one of them all has twice the time, but not the widest. */
   private whole(t: number, choice: ProgrammeChoice, group: ProgrammeGroup, drawn: (id: string) => boolean): Held {
     const cur = this.cur, on = !!cur && cur.key === choice.key && cur.scene === group.id && cur.kind !== 'soul' && drawn(cur.lead), [establish, medium, close] = SEQUENCES.sequence;
-    const held = choice.held ?? (cur ? t - cur.at : 0);
+    const held = choice.held ?? (cur ? t - cur.at : 0), least = cur?.kind === 'scene' && cur.scale !== establish.scale ? SEQUENCES.side : SEQUENCES.picture;
     // (the picture on screen is this beat's when it began after the beat did; one made elsewhere has no second time)
     const none = on && cur.kind === 'member' && (cur === this.blank || t - held < cur.at - .1 && !this.active(choice, cur.lead));
-    if (on && !none && (held < SEQUENCES.picture || t - held < cur.at - .1 || t - cur.at < SEQUENCES.picture + (cur.stays ? cur.until - cur.at : 0))) return cur;
+    if (on && !none && (held < least || t - held < cur.at - .1 || t - cur.at < least)) return cur;
     this.sceneMembers.set(group.id, group.members);
     const first = !on && this.lastShown(group, t) === -Infinity, n = on ? cur.n + 1 : 0, near = on && (none ? cur !== this.blank : cur.kind === 'scene') ? this.near(choice, group, drawn, t) : null;
     if (near) return { ...this.held(t, choice, close, 2, n, 'member', near, group.id, group.cast, 'scene'), until: t, stays: true };
-    const step = (on ? this.wideOn !== choice.key : first) ? establish : medium; this.wideOn = step === establish ? choice.key : null;
+    const step = first ? establish : medium;
     // (none on the high wide: with the lens for the people it is a steep look down on them, with no sky)
-    return { ...this.held(t, choice, step, 0, n, 'scene', group.id, group.id, group.cast, 'scene'), until: t + (step !== establish && unit(this.seed, group.id + '*' + n) < .5 ? SEQUENCES.picture : 0), stays: true, ...(on ? { fresh: true as const } : {}) };
+    return { ...this.held(t, choice, step, 0, n, 'scene', group.id, group.id, group.cast, 'scene'), until: t, stays: true, ...(on ? { fresh: true as const } : {}) };
   }
   /** The picture from near just made shows no face. */
   faceless(): void { this.blank = this.cur; }

@@ -206,7 +206,7 @@ export class BroadcastStage {
     let input: SubjectIn | null;
     const faces = (g: { members: readonly { id: string }[] }, first: string) => g.members.map((m) => m.id).sort((x, y) => +(y === first) - +(x === first)).flatMap((id) => { const o = f.entities[id]; return o?.p && typeof o.yaw === 'number' ? [o.p[0], o.p[2], o.yaw, 1] : []; });
     if (b.kind === 'scene') {
-      if (scene) { this.follow.asScene(); input = { ...scene.input, direct: true, scene: { ...scene.scene, faces: faces(scene, choice.focus), ...(b.wide ? { wide: true } : {}) } }; }
+      if (scene) { this.follow.asScene(); input = { ...scene.input, direct: true, scene: { ...scene.scene, faces: faces(scene, choice.focus), ...(b.wide ? { wide: true } : {}), ...(choice.stays && made.n! > 0 ? { turns: true as const } : {}) } }; }
       else input = null;
     } else {
       const own = this.follow.subject({ ...f, id: b.lead });

@@ -40,7 +40,7 @@ export const RULES = {
   /** A lively scene is stayed with for `stay[0]` s, but for one worth clearly more; its time is up after `time` s (drawn in the range), `gently` s sooner where
    *  nobody is in the middle of a line or a movement and another is worth `tired` of it; after `last` s on screen in any case where
    *  it falls still and comes to life again and again. A still one is left after so long, drawn in the range (s). */
-  stay: [25, 60] as const, /** After the last word of a talk the answer is waited for so long where nobody stirs anywhere else (s): idle people elsewhere are nothing to miss it for. */ answer: 30, time: [52, 60] as const, gently: 6, tired: .7, last: 90, still: [8, 13.5] as const,
+  stay: [25, 60] as const, /** After the last word of a talk the answer is waited for so long where nobody stirs anywhere else (s): idle people elsewhere are nothing to miss it for. */ answer: 30, /** And so long where others do something but nobody speaks: in a slow talk 10 to 20 s lie between two lines (s). */ pause: 20, time: [52, 60] as const, gently: 6, tired: .7, last: 90, still: [8, 13.5] as const,
   /** A scene is lively for so long after somebody in it last stirred (s). Something happens in it `now` when that was no longer ago, or the last word of several no longer than a `breath` (s). */
   silent: 8, now: 1, breath: 4,
   /** Nor before the camera has stood for so long after a slow move (s). */
@@ -55,7 +55,7 @@ export const RULES = {
    *  A pause of up to `off` s does not end the wait (s). */
   wait: 240, off: 90,
   /** A line or a movement that ends within this long is waited for, unless what waits is worth `big` times as much (s). */
-  mid: 4, big: 2,
+  mid: 4, big: 2, ends: 10,
   /** The same Souls come back after this long, or when something new began among them (s). */
   back: 120,
   /** Where nothing is lively, Souls seen within this long come only when there are no others (s). */
@@ -211,11 +211,14 @@ export class Newsroom implements Director {
       if (up.length || !this.look(input, t)) this.go(this.pick(scenes, R.opening, input, t), t, input, 'opening');
       return;
     }
-    // (several who talk: where nobody else stirs, a pause of theirs is part of the talk)
+    // (several who talk: a pause of theirs is part of the talk, longer where nobody else stirs; for people who speak elsewhere they are left all the same)
     const talks = here !== null && here.core.length > 1 && here.said > -Infinity && here.said >= here.stirred;
-    if (here && (lively(here) || talks && !live.length && t - here.said <= R.answer)) on.lively ??= t; else on.lively = null;
+    const waits = here !== null && here.core.length > 1 && t - here.said <= (live.some(says) ? 0 : live.length ? R.pause : R.answer);
+    if (here && (lively(here) || waits)) on.lively ??= t; else on.lively = null;
     const held = t - on.since, rejected = !!on.refused || gone;
     if (!rejected && (held < R.least || input.now - this.cutAt < R.least + .01 || (here && input.now - this.movedAt < R.stood))) return;
+    // (nobody is cut off in the middle of a line, but for something worth twice as much; people who never stop are left `ends` s after the last of their time)
+    if (!rejected && here && here.said === t && held < R.last + R.ends && !live.some((s) => s.worth >= R.big * here.worth)) return;
     if (on.view) {
       if (this.go(next(true), t, input, 'began')) return;
       if ((rejected || held >= on.length) && !quiet() && rejected) this.go(this.pick(scenes, 0, input, t), t, input, 'nobody else');

@@ -23,7 +23,7 @@ async function open(stays: boolean, clear = false, every = 8, lenses: [number, n
   inner.stage.shot = (...a) => { const s = shot(...a), who = late ? 'ann' : on, x = frame[who].p[0]; s.pose.cut = was !== who || t - cutAt >= every || t >= turned && t < turned + .05; if (s.pose.cut) { was = who; cutAt = t; deg = deg === half ? -half : half; }
     s.souls = who === 'ann' ? (gone < Infinity ? [t >= gone ? 'bob' : 'ann'] : ['ann', 'bob']) : [who]; s.lead = who; (s as { move?: string | null }).move = move; s.pose.look = [x, 1.4, aim && t >= aim[0] ? aim[1] : 0]; const k = deg === half ? 0 : 1, far = near[k] + (glide ? glide[2] * Math.max(0, Math.min(t, glide[1]) - glide[0]) : 0); s.pose.eye = [x + far * Math.cos(deg * Math.PI / 180), 1.6, far * Math.sin(deg * Math.PI / 180)]; (s.pose as { fov?: number }).fov = lenses[k]; if (flip && t >= flip[0]) { s.pose.eye[0] = 1.5 - s.pose.eye[0]; if (t - flip[0] < .05) s.pose.cut = true; } return s; };
   const play = (seconds: number) => { for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; if (walk && t >= walk[0]) { frame.cid.p = [60, 0, walk[1] * (t - walk[0])]; frame.cid.activity = 'walk'; } if (gone < Infinity) frame.ann.activity = frame.bob.activity = 'walk'; if (t >= turned) frame.cid.yaw = 110 * Math.PI / 180; if (flip?.[1] && t >= flip[0] - .5) for (const id of ['ann', 'bob']) frame[id].yaw = Math.PI; const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05); if (inner.framing?.cut) cuts.push(t); if (s?.pose) { eyes.push([...s.pose.position] as V); looks.push([...s.pose.target] as V); at.push(t); fovs.push(s.pose.fov); } } };
-  return { looks, walks: (from: number, z: number, block = false) => { walk = [from, z]; blocked = block; }, turns: (from: number) => { turned = from; }, leaves: (from: number) => { gone = from; }, aims: (from: number, z: number) => { aim = [from, z]; }, flips: (from: number, turn: boolean) => { flip = [from, turn]; }, spoils: (is: () => boolean) => Object.defineProperty(inner.stage, 'spoilt', { get: is, set() {} }), glides: (from: number, to: number, v: number) => { glide = [from, to, v]; }, play, cuts, moves, at, eyes, fovs, told, go: (id: string, slow = false) => { on = id; late = slow; }, arrive: () => { late = false; }, now: () => t };
+  return { looks, says: (is: (t: number) => boolean) => Object.defineProperty(b, 'speaking', { get: () => new Map(is(t) ? [['ann', t]] : []), set() {} }), walks: (from: number, z: number, block = false) => { walk = [from, z]; blocked = block; }, turns: (from: number) => { turned = from; }, leaves: (from: number) => { gone = from; }, aims: (from: number, z: number) => { aim = [from, z]; }, flips: (from: number, turn: boolean) => { flip = [from, turn]; }, spoils: (is: () => boolean) => Object.defineProperty(inner.stage, 'spoilt', { get: is, set() {} }), glides: (from: number, to: number, v: number) => { glide = [from, to, v]; }, play, cuts, moves, at, eyes, fovs, told, go: (id: string, slow = false) => { on = id; late = slow; }, arrive: () => { late = false; }, now: () => t };
 }
 const gaps = (c: number[]) => c.slice(1).map((x, i) => x - c[i]);
 
@@ -33,6 +33,12 @@ test('held: no picture under 15 s while its director stays; not held without `st
   assert.ok(gaps(plain.cuts).every((g) => g < 9), 'automatic has the planner\'s own cuts');
   // (told of the cuts on screen only: it may not leave within 6 s of one)
   assert.deepEqual(held.told.map((t) => t.toFixed(2)), held.cuts.slice(-held.told.length).map((t) => t.toFixed(2)));
+});
+test('#10948: a picture of two in talk stands 30 s, up to 4 more till a line is over; a side they were filmed from is not gone back to for a minute', async () => {
+  const first = async (says: (t: number) => boolean) => { const w = await open(true, false, 25); w.says(says); w.play(150); return gaps(w.cuts); };
+  const silent = await first(() => false), line = await first((t) => t > 28 && t < 33), long = await first(() => true), show = (g: number[]) => g.map((x) => x.toFixed(1)).join();
+  assert.ok(silent[0] >= 30 && silent[0] < 32, show(silent)); assert.ok(line[0] > 32 && line[0] < 34.1, show(line)); assert.ok(long[0] >= 34 && long[0] < 35, show(long));
+  for (const g of [silent, line, long]) assert.ok(g.length >= 2 && g.slice(1).every((x) => x >= 60), `there are two sides only: ${show(g)}`);
 });
 test('the next choice is on screen at once, by one cut, and not before the planner films it', async () => {
   const w = await open(true); w.play(20); const n = w.cuts.length, at = w.now(); w.go('cid', true); w.play(3);
@@ -56,14 +62,14 @@ test('#11216: the lens on screen stands from cut to cut, also on the slow way to
   assert.ok(lenses(w).every((x) => x.length === 1), JSON.stringify(lenses(w)));
 });
 test('#11216: a picture of clearly another size is cut to when the one on screen has had its time, never gone to with the wrong lens', async () => {
-  const w = await open(true, true, 20, [45, 24]); w.play(100);
+  const w = await open(true, true, 20, [45, 24]); w.play(170);
   assert.equal(w.moves.length, 0); assert.ok(gaps(w.cuts).length >= 2 && gaps(w.cuts).every((g) => g >= 15), gaps(w.cuts).map((g) => g.toFixed(1)).join());
   assert.deepEqual([...new Set(lenses(w).flat())].sort(), ['24.00', '45.00']); assert.ok(lenses(w).every((x) => x.length === 1));
 });
 test('#11216: a picture that shows them far too large is not held for its time once there is a good one; one that began as a wide has its time', async () => {
   const longest = async (far: number, is: (d: number) => boolean) => { const w = await open(true, false, 8, [45, 45], [far, 6]); w.play(60); let run = 0, most = 0; for (const e of w.eyes) { run = is(Math.hypot(e[0], e[2])) ? run + .05 : 0; most = Math.max(most, run); } return most; };
   const large = await longest(1, (d) => d < 2), wide = await longest(30, (d) => d > 20);
-  assert.ok(large > 0 && large < 11, `${large.toFixed(1)} s`); assert.ok(wide >= 14.9 && wide < 17, `${wide.toFixed(1)} s`);
+  assert.ok(large > 0 && large < 11, `${large.toFixed(1)} s`); assert.ok(wide >= 29.9 && wide < 32, `${wide.toFixed(1)} s`);
 });
 test('no two cuts within 6 s, also while the camera arrives: the next picture of the same choice waits', async () => {
   for (const every of [1, 1.9, 4]) { const w = await open(true, false, every); w.play(40); const g = gaps(w.cuts); assert.ok(g.length >= 1 && g.every((x) => x >= 5.95), `${every}: ${g.map((x) => x.toFixed(1))}`); }
@@ -71,7 +77,7 @@ test('no two cuts within 6 s, also while the camera arrives: the next picture of
 test('#11298: round Souls who stay the camera keeps under 0.5 m/s, whatever glide the planner is on; to a place far off it cuts', async () => {
   const pace = (w: { cuts: number[]; at: number[]; eyes: V[] }) => Math.max(...w.eyes.slice(1).map((e, i) => w.cuts.some((c) => Math.abs(c - w.at[i + 1]) < .001) ? 0 : Math.hypot(e[0] - w.eyes[i][0], e[1] - w.eyes[i][1], e[2] - w.eyes[i][2]) / .05));
   for (const from of [.5, 2, 4, 9]) { const w = await open(true, true, 100); w.glides(from, from + 3, 2); w.play(30); assert.ok(pace(w) <= .51, `a glide from ${from} s: ${pace(w).toFixed(2)} m/s`); }
-  const far = await open(true, true, 10); far.play(60); assert.ok(far.cuts.length >= 3 && pace(far) < .5, `${far.cuts.length} cuts, ${pace(far).toFixed(2)} m/s`);
+  const far = await open(true, true, 10); far.play(170); assert.ok(far.cuts.length >= 3 && pace(far) < .5, `${far.cuts.length} cuts, ${pace(far).toFixed(2)} m/s`);
   // (a slow one is on screen as it is, whether the shot is about it or not)
   for (const move of ['push', null]) { const w = await open(true, true, 100, [45, 45], [6, 6], 50, move); w.glides(3, 8, .4); w.play(9); assert.equal(Math.hypot(w.eyes.at(-1)![0], w.eyes.at(-1)![2]) > 7.8, true, `${move}`); }
   // (a faster one is slowed, and goes to its end: 2 m/s for 2 s are 4 m)

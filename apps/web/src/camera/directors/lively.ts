@@ -3,6 +3,8 @@
 // two bounds it stays what it was, so that nothing goes to and fro. Plain data: no page, no clock; times are the world's, in seconds.
 /** Looked at over WEIGH s: lively from LIVELY of that time on, still again under STILL of it. */
 export const WEIGH = 10, LIVELY = .5, STILL = .25;
+/** While something goes on a picture of them all stands STANDS s at least, and up to PAUSE more till a line is over. */
+export const STANDS = 30, PAUSE = 4;
 export type Span = readonly [from: number, to: number];
 /** How much of the last WEIGH s before `t` at least one of these movements was on, 0 to 1. */
 export function share(spans: readonly Span[], t: number): number {
