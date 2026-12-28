@@ -207,7 +207,24 @@ async function client(dir, world) {
   renameSync(join(home, 'soul.mjs.new'), join(home, 'soul.mjs'));
 }
 
-/** One test Soul paired with the copy, its client started. */
+/** The Souls of this home with rules of their own (`soul rule`), `[name, how many]`, read from what their client saved:
+ *  they rest until a client runs. One its owner quit is not among them. */
+export function rules(dir, now = Date.now()) {
+  const root = join(dir, 'home/.souls'), read = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')) ?? {}; } catch { return {}; } }, list = (r) => (Array.isArray(r?.rules) ? r.rules : []);
+  let ids = [];
+  try { ids = readdirSync(join(root, 'souls')).filter((id) => id.startsWith('s_') && !existsSync(join(root, 'souls', id, 'runtime/quit.json'))); } catch { /* no Soul yet */ }
+  const names = read(join(root, 'config.json')).souls;
+  return ids.map((id) => {
+    const at = join(root, 'souls', id), kept = read(join(at, 'runtime/daemon.json'));
+    let timed = ''; try { timed = readFileSync(join(at, 'memory/schedule.md'), 'utf8'); } catch { /* none by the clock */ }
+    const own = [...list(kept.habits), ...list(kept.wake), ...list(kept.reflex).filter((r) => !(r?.fired >= r?.max))].filter((r) => !Number.isFinite(r?.expiresAt) || r.expiresAt > now);
+    // a name is its owner's words: one line, nothing a terminal obeys
+    return [String(names?.[id]?.name ?? id).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').slice(0, 60) || id, own.length + timed.split('\n').filter((l) => l.startsWith('- ')).length];
+  }).filter(([, n]) => n);
+}
+const said = (all) => all.map(([name, n]) => `${name}'s ${n === 1 ? 'rule' : `${n} rules`}`).join(', ').replace(/, ([^,]*)$/, ' and $1');
+
+/** One test Soul paired with the copy, its client started, and with it every other Soul's here that has rules of its own. */
 async function soul(dir, base, world) {
   await client(dir, world);
   // Paired once: a copy that stays keeps its Soul, whose home holds the world's address.
@@ -218,6 +235,9 @@ async function soul(dir, base, world) {
   }
   const started = cli(dir, 'start');
   if (!started.started) throw new Error(`the Soul did not start: ${JSON.stringify(started).slice(0, 300)}`);
+  if (rules(dir).length < 2) return;
+  const woken = cli(dir, 'automation', 'startup', 'run');
+  if (!woken.ok) console.error(`copy: not every Soul with rules is awake: ${JSON.stringify(woken).slice(0, 300)}`);
 }
 
 /** The copy's creator (the test person the copy was made for), paired once and connected once a run, in the test Soul's home. */
@@ -242,8 +262,11 @@ if (isMain(import.meta.url)) {
     else if (what === 'read') readExport(own(dir), rest[0]);
     else if (what === 'models') takeModels(own(dir), rest[0]);
     else if (what === 'commands') commands(dir, ...rest);
-    else if (what === 'soul') await once(own(dir), 'soul.up', () => soul(own(dir), ...rest));
+    else if (what === 'rules') {
+      const all = rules(own(dir)), many = all.reduce((sum, [, n]) => sum + n, 0) > 1;
+      if (all.length) console.log(`rules  ${said(all)} ${rest[0] === 'awake' ? (many ? 'are awake' : 'is awake') : `${many ? 'rest' : 'rests'} until you wake ${many ? 'them' : 'it'}: ${join(dir, 'soul')} look`}`);
+    } else if (what === 'soul') await once(own(dir), 'soul.up', () => soul(own(dir), ...rest));
     else if (what === 'creator') await once(own(dir), 'god.up', () => creator(own(dir), ...rest));
-    else throw new Error('usage: copy.mjs clean|end|guard|read|models|commands|soul|creator <folder> ...');
+    else throw new Error('usage: copy.mjs clean|end|guard|read|models|commands|rules|soul|creator <folder> ...');
   } catch (e) { console.error(`copy: ${e.message}`); process.exitCode = 1; }
 }
