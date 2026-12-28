@@ -1635,11 +1635,11 @@ mod closing {
 /// #8305: a yard whose crew of two has laid a frame at its foot, stopped there on the test clock and served again on
 /// the machine's clock, stepped so that the world is `behind` behind it (the test clock's world time is real time from
 /// the epoch, rate one: the machine's clock is set to the last tick's end plus `behind`), with an edit checker that
-/// takes `delay_ms` for a seating's maps (`WORLDD_TEST_SEAT_DELAY_MS`). The yard, its site and the frame, how many
-/// parts the log held at the stop, and the tick it stopped at.
-fn laid_then_restarted(tag: &str, behind: Duration, delay_ms: &str) -> (Yard, Id, Id, usize, i64) {
+/// takes `delay_ms` for a seating's maps (`WORLDD_TEST_SEAT_DELAY_MS`). The yard, its site, the build and the frame, how
+/// many parts the log held at the stop, and the tick it stopped at.
+fn laid_then_restarted(tag: &str, behind: Duration, delay_ms: &str) -> (Yard, [Id; 3], usize, i64) {
     let (mut y, site, stock, _) = prepared(tag, "upright_a", -3_200, -1_508, 2, None, false);
-    join(&mut y, site, &[0, 1], 2);
+    let build = join(&mut y, site, &[0, 1], 2);
     until(&y.w, || {
         phase(&y.w, stock, "souls:set-down") && where_is(&y.w, stock).0 == Some(y.w.ground)
     });
@@ -1665,7 +1665,7 @@ fn laid_then_restarted(tag: &str, behind: Duration, delay_ms: &str) -> (Yard, Id
     ];
     y._s = serve_env(&y.w, &again, None, &env);
     y._s.line("listening ", 120);
-    (y, site, stock, from, tick)
+    (y, [site, build, stock], from, tick)
 }
 
 /// What the world said of `stock`'s track in the log's parts from `from` on (`souls:carry-track`), each word with the
@@ -1737,7 +1737,7 @@ fn stalls(w: &Seeded) -> (i128, i128) {
 /// the clock had got to, which the recorder is told (`Late`), so a replay counts from there too. The stall gauge
 /// stays at none through the slow checker.
 fn raised_once_while_catching_up(tag: &str, behind: Duration) {
-    let (mut y, site, stock, from, tick) = laid_then_restarted(tag, behind, "1000");
+    let (mut y, [site, _, stock], from, tick) = laid_then_restarted(tag, behind, "1000");
     let start = Instant::now();
     while !phase(&y.w, stock, "souls:raised") {
         assert!(start.elapsed() < Duration::from_secs(120), "never raised");
@@ -1765,82 +1765,203 @@ fn raised_once_while_catching_up(tag: &str, behind: Duration) {
     assert_eq!(stalled, (0, 0), "never stalled");
 }
 
-/// #8305: an edit checker that never answers. The world on time gives the stood-up frame's seating up after its wait
-/// (200 ticks), as it always did: the frame is laid down again, said once, and it is: it lies on the ground. Nothing
-/// waits for the checker: another Soul's waves are answered all the while, and the world never stalls. With no
-/// checker nothing is taken up again, so nothing more is said of the frame.
+/// The same Soul's end of the world as `from`, served again at `socket`, on the machine's clock.
+fn hand_again(w: &Seeded, socket: &str, from: &Hand) -> Hand {
+    let mut hand = Hand::new(&w.dir.with_file_name(socket), w, from.soul);
+    hand.sequence = from.sequence;
+    hand.clock = None;
+    hand
+}
+
+/// `hand` asks to leave `build` while its crew's part is with the checker: it is told that this waits, and the world
+/// keeps it.
+fn asks_to_leave(w: &Seeded, hand: &mut Hand, build: Id) {
+    let leave = "activity:leave";
+    hand.send_for(leave, Some(build), BTreeMap::new(), 600_000_000);
+    let told = socket_answer(&mut hand.s);
+    assert_eq!(told.kind, 3, "it waits: {told:?}");
+    assert_eq!(leaves_kept(w), 1);
+}
+
+/// How many leaves the world keeps until their crew's part is down or in its place.
+fn leaves_kept(w: &Seeded) -> usize {
+    let copy = served_copy(w).0;
+    worldd::engine::steps::pending_member_leave_answers(copy.tree()).len()
+}
+
+/// `hand`, out of its crew, walks clear of the yard.
+fn walks_away(y: &Yard, hand: &mut Hand) {
+    let away = v3(y.x * 1000 - 3_200_000, 0, y.z * 1000 - 4_000_000);
+    hand.walk_to(y.w.ground, away);
+    let got = socket_end(&mut hand.s);
+    assert_eq!(got.kind, 1, "free to walk: {got:?}");
+    let at = body_at(&y.w, body_of(&y.w, hand.soul));
+    assert!(
+        super::super::member_unloaded::flat(at, away) < M,
+        "where it asked to go: {at:?}"
+    );
+}
+
+/// #9242: an edit checker that never answers. The stood-up frame's seating is not given up: past the world's own minute
+/// for a build that stands still, the frame is the one its crew holds, raised once and said nothing more of, neither
+/// seated nor laid down, lost nor doubled. The world goes on for others: another Soul's waves are answered all the
+/// while, and the world never stalls. One of the crew asks to leave: it is told that this waits, and stays in the crew
+/// for as long as the checker is silent (a known limit). Its leave is not lost: once the world has started again with a
+/// checker that answers, it is out of the crew and walks away.
 #[test]
 #[cfg_attr(
     not(debug_assertions),
     ignore = "the clock step and the seat delay are a debug build's only"
 )]
-fn a_raise_whose_checker_never_answers_is_laid_down_once_and_the_world_goes_on() {
-    let (mut y, _, stock, from, _) = laid_then_restarted("ms-dead", Duration::ZERO, "3600000");
+fn a_raise_whose_checker_never_answers_stays_held_and_a_leave_waits_for_a_restart() {
+    let (mut y, [site, build, stock], from, _) =
+        laid_then_restarted("ms-dead", Duration::ZERO, "3600000");
     // The Soul that proposed the build is no member of its crew.
-    let mut other = Hand::new(&y.w.dir.with_file_name("r"), &y.w, y.hands[2].soul);
-    other.sequence = y.hands[2].sequence;
-    other.clock = None;
+    let mut other = hand_again(&y.w, "r", &y.hands[2]);
     let body = body_of(&y.w, other.soul);
-    let start = Instant::now();
     let mut waves = 0;
-    let mut lowered = None;
-    // Until the frame lies again, and 15 s more: a second wait's length and half again.
-    while lowered.is_none_or(|at: Instant| at.elapsed() < Duration::from_secs(15)) {
-        assert!(start.elapsed() < Duration::from_secs(180), "never lowered");
-        let got = other.act("eden:wave", body, BTreeMap::new());
-        assert_eq!(got.kind, 1, "a wave beside a dead checker: {got:?}");
-        waves += 1;
-        if lowered.is_none() && phase(&y.w, stock, "souls:lowered") {
-            lowered = Some(Instant::now());
+    let mut waves_on = |long: Duration| {
+        let start = Instant::now();
+        while start.elapsed() < long {
+            let got = other.act("eden:wave", body, BTreeMap::new());
+            assert_eq!(got.kind, 1, "a wave beside a dead checker: {got:?}");
+            waves += 1;
+            std::thread::sleep(Duration::from_millis(200));
         }
+    };
+    let start = Instant::now();
+    while !phase(&y.w, stock, "souls:raise") {
+        assert!(start.elapsed() < Duration::from_secs(60), "never raised");
+        waves_on(Duration::from_millis(1));
+    }
+    let held_once = || {
+        let words = track_words(&y.w, from, stock);
+        let said: Vec<&str> = words.iter().map(|w| w.0.as_str()).collect();
+        assert_eq!(said, ["souls:raise"], "raised once, and not given up");
+        let by = where_is(&y.w, stock).0;
+        assert!(
+            by.is_some_and(|by| by != y.w.ground && by != site),
+            "its crew's still: {by:?}"
+        );
+        assert_eq!(tree_members(&y.w, build), Some(2));
+        by
+    };
+    waves_on(Duration::from_secs(90));
+    let by = held_once();
+    let mut goes = hand_again(&y.w, "r", &y.hands[1]);
+    asks_to_leave(&y.w, &mut goes, build);
+    waves_on(Duration::from_secs(30));
+    assert_eq!(leaves_kept(&y.w), 1, "its leave is kept");
+    assert_eq!(held_once(), by, "in the same hands");
+    let stalled = stalls(&y.w);
+    println!("#9242 {waves} waves answered; stalled {stalled:?}");
+    assert_eq!(stalled, (0, 0), "never stalled");
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    // The world's time is the machine's with the same step: it goes on from now.
+    let step = y.w.dir.with_file_name("clock-step");
+    let env = [("WORLDD_TEST_CLOCK_STEP", step.to_str().unwrap())];
+    y._s = serve_env(&y.w, &y.w.dir.with_file_name("r2"), None, &env);
+    y._s.line("listening ", 120);
+    let start = Instant::now();
+    while tree_members(&y.w, build) != Some(1) {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "still in the crew: {:?}",
+            track_words(&y.w, from, stock)
+        );
         std::thread::sleep(Duration::from_millis(200));
     }
+    println!(
+        "#9242 out of the crew {:?} after the restart: {:?}",
+        start.elapsed(),
+        track_words(&y.w, from, stock)
+    );
+    assert_eq!(leaves_kept(&y.w), 0);
+    let mut goes = hand_again(&y.w, "r2", &goes);
+    walks_away(&y, &mut goes);
+    assert!(where_is(&y.w, stock).0.is_some(), "the frame is there");
+}
+
+/// #9242: one of the crew asks to leave while the seating of the frame they stood up is checked, which takes 30 s here.
+/// It is told that this waits. Once the check is back the frame is set in, once, and it is let go and walks away.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the clock step and the seat delay are a debug build's only"
+)]
+fn a_leave_asked_while_a_seating_is_checked_is_done_once_the_check_is_back() {
+    let (y, [site, build, stock], from, _) =
+        laid_then_restarted("ms-late-leave", Duration::ZERO, "30000");
+    let start = Instant::now();
+    while !phase(&y.w, stock, "souls:raise") {
+        assert!(start.elapsed() < Duration::from_secs(60), "never raised");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut goes = hand_again(&y.w, "r", &y.hands[1]);
+    let asked = Instant::now();
+    asks_to_leave(&y.w, &mut goes, build);
+    std::thread::sleep(Duration::from_secs(20));
+    assert_eq!(leaves_kept(&y.w), 1, "its leave is kept");
+    let left = socket_end(&mut goes.s);
+    let words = track_words(&y.w, from, stock);
+    println!(
+        "#9242 left {:?} after it asked: {left:?}; {words:?}",
+        asked.elapsed()
+    );
+    assert_eq!(left.kind, 1, "let go: {left:?}");
+    assert_eq!(leaves_kept(&y.w), 0);
+    assert_eq!(tree_members(&y.w, build), Some(1), "out of the crew");
+    let said: Vec<&str> = words.iter().map(|w| w.0.as_str()).collect();
+    assert_eq!(said, ["souls:raise", "souls:raised"]);
+    walks_away(&y, &mut goes);
+    let slot = y.slots["upright_a"];
+    let at = in_slot(served_copy(&y.w).0.tree(), site, slot);
+    assert_eq!(at, Some(stock), "the frame stays in its place");
+}
+
+/// #9242: an edit checker that takes 15 s for a seating's maps, longer than a raise once waited (200 ticks). The frame is
+/// raised once and set in its place once the check is back: said once, never given up or laid down, its place held by it
+/// alone, joined to each neighbour once, and nothing more is written of it afterwards.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the clock step and the seat delay are a debug build's only"
+)]
+fn a_seating_checked_for_15_s_is_written_once_and_its_raise_not_given_up() {
+    let (mut y, [site, _, stock], from, _) =
+        laid_then_restarted("ms-late-seat", Duration::ZERO, "15000");
+    let start = Instant::now();
+    while !phase(&y.w, stock, "souls:raised") {
+        assert!(start.elapsed() < Duration::from_secs(120), "never raised");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let slot = y.slots["upright_a"];
+    let seated = || in_slot(served_copy(&y.w).0.tree(), site, slot) == Some(stock);
+    assert!(seated(), "in its place as it is said raised");
+    // Longer than another check would take.
+    std::thread::sleep(Duration::from_secs(20));
+    assert!(seated(), "in its place still");
     let stalled = stalls(&y.w);
     y._s.child.kill().unwrap();
     y._s.child.wait().unwrap();
     let words = track_words(&y.w, from, stock);
-    println!("#8305 dead checker: {words:?}; {waves} waves answered; stalled {stalled:?}");
+    println!(
+        "#9242 a check of 15 s: {words:?}, joined to {:?}",
+        y.joined(stock)
+    );
     let said: Vec<&str> = words.iter().map(|w| w.0.as_str()).collect();
-    assert_eq!(said, ["souls:raise", "souls:lower", "souls:lowered"]);
+    assert_eq!(said, ["souls:raise", "souls:raised"]);
     assert!(
-        words[1].1 - words[0].1 > 200,
-        "laid down again after the raise and its seating's wait"
+        words[1].1 - words[0].1 > 300,
+        "set in after its check of 15 s"
     );
-    let at = where_is(&y.w, stock);
-    assert_eq!(
-        (at.0, at.1),
-        (Some(y.w.ground), None),
-        "it lies on the ground"
-    );
-    assert!(waves >= 3, "{waves} waves");
+    let mut joined = y.joined(stock);
+    let joints = joined.len();
+    joined.sort();
+    joined.dedup();
+    assert_eq!(joined.len(), joints, "joined to each neighbour once");
     assert_eq!(stalled, (0, 0), "never stalled");
-}
-
-/// #8305: an edit checker slower than the wait (15 s for a seating's maps). The seating that comes back after its
-/// raise was turned back is never written: the lowering the world said goes on and ends, the frame lying on the
-/// ground, and no raise is said ended between.
-#[test]
-#[cfg_attr(
-    not(debug_assertions),
-    ignore = "the clock step and the seat delay are a debug build's only"
-)]
-fn a_seating_back_after_its_raise_was_turned_back_is_not_written() {
-    let (mut y, _, stock, from, _) = laid_then_restarted("ms-late-seat", Duration::ZERO, "15000");
-    let start = Instant::now();
-    while !phase(&y.w, stock, "souls:lowered") {
-        assert!(start.elapsed() < Duration::from_secs(180), "never lowered");
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    y._s.child.kill().unwrap();
-    y._s.child.wait().unwrap();
-    let words = track_words(&y.w, from, stock);
-    println!("#8305 a checker slower than the wait: {words:?}");
-    let said: Vec<&str> = words.iter().map(|w| w.0.as_str()).collect();
-    assert_eq!(
-        said[..3],
-        ["souls:raise", "souls:lower", "souls:lowered"],
-        "{said:?}"
-    );
 }
 
 #[test]
