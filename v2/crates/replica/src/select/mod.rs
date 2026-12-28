@@ -346,6 +346,22 @@ pub fn gap(tree: &Tree, target: Id, frame: Id, at: Vec3) -> R<i64> {
     Ok(gap_to(&v.shape_from(target, p)?, p))
 }
 
+/// [`gap`] of each of `at`, the target's shape read once: for a search over many points.
+pub fn gaps(tree: &Tree, target: Id, frame: Id, at: &[Vec3]) -> R<Vec<i64>> {
+    let v = View { tree };
+    let (x, own) = (v.to_root(frame)?, v.shape(target)?);
+    at.iter()
+        .map(|at| {
+            let p = x.xz([at.x, at.z])?;
+            Ok(match own {
+                // It may have surfaces instead, another nearest each point.
+                Shape::Point(_) => gap_to(&v.shape_from(target, p)?, p),
+                _ => gap_to(&own, p),
+            })
+        })
+        .collect()
+}
+
 /// The point of `target`'s edge (its outline, its line or its point) nearest `at`, and its shape's middle, both in
 /// `frame`'s own frame on the level (`at` a point there): where a body that walked to a place (a range, a sea) stands
 /// back from, and what it turns to face.
