@@ -13,7 +13,7 @@ let ids = []; const awake = () => { const a = running(dir).map((id) => spawnSync
 const both = async () => { for (let i = 0; i < 300 && awake().length < 2; i++) await sleep(200); return awake().length === 2; };
 try {
   const out = await begin('--copy', 'pond-village', '--dir', dir, '--port', String(await freePorts(undefined, undefined, 5))), world = /^world (\S+)/m.exec(out)[1];
-  const asks = soul('pair', world, '--name', 'Moss'), yes = await fetch(new URL('/v1/pair/approve', world), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: asks.code, confirm: true, test_person: 'Ada' }) });
+  const asks = soul('pair', world, '--name', 'Moss', '--another'), yes = await fetch(new URL('/v1/pair/approve', world), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: asks.code, confirm: true, test_person: 'Ada' }) });
   assert.ok(yes.ok, `the approval answered ${yes.status}`); soul('start');
   ids = Object.keys(JSON.parse(readFileSync(join(dir, 'home/.souls/config.json'), 'utf8')).souls); row(ids.length === 2, 'two Souls in the home', ids.join(' '));
   for (const id of ids) soul('start', '--soul', id);
