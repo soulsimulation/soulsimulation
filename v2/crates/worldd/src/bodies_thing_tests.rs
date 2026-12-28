@@ -1491,7 +1491,11 @@ fn i11708_a_walk_to_a_table_in_a_full_room_is_told_who_stands_there() {
         filled("south", (-25, -1_750), (2_375, 1_150), 2_000),
     ];
     for taken in [false, true] {
-        let holder = if taken { (1_550, 3_000) } else { (7_000, -4_700) };
+        let holder = if taken {
+            (1_550, 3_000)
+        } else {
+            (7_000, -4_700)
+        };
         let (mut b, live, closed) = bench_on(&full, "building/floor-0", [(6_000, 3_000), holder]);
         b.closed = Arc::new(closed);
         let n = |name: &str| live.nodes[name];

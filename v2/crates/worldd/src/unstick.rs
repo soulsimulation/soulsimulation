@@ -227,6 +227,104 @@ pub fn in_way(w: &sim::forms::InWay, thing: bool, place: bool) -> Effect {
     e
 }
 
+/// #11082: somebody asked aside from where a joined build needs the ground: the event a stalled walk writes for a still
+/// body (`souls:make-way`), on the member who waits: 1 the member, 2 its join, 3 the body asked, 5 until when it is left to
+/// go by itself, world time µs, 6 the place that is needed, 7 where it may step to, when there is such a place a step or two
+/// away (6 and 7 as [`in_way`] writes a place), and 8 the build, which it tells that it stays (`activity:decline`). 9 is 1
+/// where it is asked the second time, being at something still: to finish that, or to let go of what it holds.
+pub struct AsksAside {
+    pub at: Micros,
+    pub waiter: (Id, Id),
+    pub by: Id,
+    pub until: Micros,
+    pub place: (Id, Vec3),
+    pub step_to: Option<(Id, Vec3)>,
+    pub build: Id,
+    pub again: bool,
+}
+
+impl AsksAside {
+    pub fn entry(&self) -> Effect {
+        let (who, order) = self.waiter;
+        let mut e = entry(&Record {
+            at: self.at,
+            who,
+            order,
+            rung: Rung::MakeWay { to: self.by },
+        });
+        let stand = |(on, p): (Id, Vec3)| {
+            let at = [p.x, p.y, p.z];
+            replica::intents::Stand {
+                on,
+                at,
+                again: false,
+                carried: false,
+            }
+            .to_value()
+        };
+        if let Some(ev) = e.events.as_mut().and_then(|v| v.first_mut()) {
+            let until = Value::Uint(u64::try_from(self.until).unwrap_or(0));
+            ev.fields.extend([
+                (5, until),
+                (6, stand(self.place)),
+                (8, self.build.to_value()),
+            ]);
+            ev.fields.extend(self.step_to.map(|p| (7, stand(p))));
+            ev.fields.extend(self.again.then_some((9, Value::Uint(1))));
+        }
+        e
+    }
+}
+
+/// #11082: the entry for one whom build `build` asked aside and who answers, under intent `by.0` of Soul `by.1`, that it
+/// stays: `souls:stays` at its body, 1 the body, 2 the build.
+pub fn stays(at: Micros, by: (Id, Id), (body, build): (Id, Id)) -> Effect {
+    Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at,
+            cause: Cause::Intent(by.0),
+            actor: Actor::Soul(by.1),
+            audience: Audience::Everyone,
+            node: body,
+        },
+        body: Body::Changes(Vec::new()),
+        events: Some(vec![Event {
+            name: Name::new("souls:stays").unwrap_or_else(|| unreachable!("a name")),
+            fields: BTreeMap::from([(1, body.to_value()), (2, build.to_value())]),
+            changes: Vec::new(),
+            rest: Rest::new(),
+        }]),
+        rest: Rest::new(),
+    }
+}
+
+/// #11082: the world's entry for one who was asked aside and is led there: a step aside for `walker` under its join, as
+/// [`entry`] writes it, with 6 why, in one sentence.
+pub fn led_aside(
+    at: Micros,
+    (who, order): (Id, Id),
+    (body, node): (Id, Id),
+    (from, to): (Vec3, Vec3),
+    why: &str,
+) -> Effect {
+    let mut e = entry(&Record {
+        at,
+        who,
+        order,
+        rung: Rung::StepAside {
+            body,
+            node,
+            from,
+            to,
+        },
+    });
+    if let Some(ev) = e.events.as_mut().and_then(|v| v.first_mut()) {
+        ev.fields.insert(6, text(why));
+    }
+    e
+}
+
 /// #8853: what the one who waits is told in its receipt: the thing, who stands in its way (`None`: one it may not
 /// see, or who may not see it, so "somebody", no id), and the bound.
 pub fn way_waits(thing: Id, by: Option<Id>) -> String {
