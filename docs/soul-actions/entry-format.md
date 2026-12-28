@@ -596,8 +596,9 @@ How much room there is under a bridge is not looked at. With no room to go by, o
 once (`carrier:land`), and returns to its mooring the way it came. A restart changes none of this.
 **Under way it keeps off the other boats** ([#11552](https://github.com/soulsimulation/soulsimulation/issues/11552),
 `v2/crates/worldd/src/hulls/gives_way.rs`), on its own round too: it goes round one that lies in its way, seen 12 s ahead, and
-stands and waits for one that comes across. Where two wait for each other with no room to pass, the one on its way out goes home as
-it came after 20 s; before one that lies there for good, a steered one waits two minutes. The entry says nothing for this.
+stands and waits for one that comes across. The oars of both are clear of each other (`bounds_mm`) where they have the room, their
+hulls (`solids_mm`) always. Where two wait for each other with no room to pass, the one on its way out goes home as it came after
+20 s; before one that lies there for good, a steered one waits two minutes. The entry says nothing for this.
 **Driven over level ground** ([#4932](https://github.com/soulsimulation/soulsimulation/issues/4932),
 `v2/crates/worldd/src/engine/driven.rs`). Whoever sits in the drive seat steers it to a point on the open ground
 (`carrier:steer`, `x` and `z`), and it goes there with everybody in it, by one rule for every such thing: only where there
