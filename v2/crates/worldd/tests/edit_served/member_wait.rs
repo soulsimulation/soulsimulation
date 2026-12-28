@@ -4504,12 +4504,18 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
             assert_eq!(got.kind, 1, "{got:?}");
             let replacement = worker_join();
             assert_ne!(replacement, join);
-            // Carried over 33 m and seated: 65 or 68 s, by the way that is found for it.
-            let joined = world_tick(&w);
+            // The sheet goes 33 m, and is seated there. How long it takes hangs on where along the way its crew
+            // turns; the way itself is no detour, and its end is the place.
+            let (joined, mut at, mut walked) = (world_tick(&w), body_at(&w, worker), 0);
             while in_slot(served_copy(&w).0.tree(), ids[&2], 13).is_none() {
-                assert!(world_tick(&w) - joined < 72 * 20, "the sheet is not seated");
+                assert!(world_tick(&w) - joined < 120 * 20, "never seated");
                 pass(&w, Duration::from_secs(1));
+                let now = body_at(&w, worker);
+                walked += flat(std::mem::replace(&mut at, now), now);
             }
+            let took = (world_tick(&w) - joined) / 20;
+            eprintln!("{tag}: seated {took} s after the join, the worker walked {walked} um");
+            assert!(walked < 45_000_000, "{walked}");
             assert!(!steps_for(since, replacement).is_empty());
             assert_eq!(
                 in_slot(served_copy(&w).0.tree(), ids[&2], 13),
