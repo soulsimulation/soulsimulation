@@ -1,8 +1,10 @@
 // Offline: node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/later-things.test.ts
 // #10723: the wide grounds far from the arrival come after the first picture: a little work in each picture, the nearest first,
 // from nothing to what they are. Near ones, and one of each program, are in the first picture; other worlds are drawn as before.
+// Compared here are names, numbers, hashes and true or false, never a mesh or a record: a failing assert writes out all it was given.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { WorldModel, applyBatch, coreLibrary, type Entity } from '@souls/world-compiler';
 import './gen-mesh/areas.mesh.ts';
@@ -24,13 +26,15 @@ async function world(ops: { op: string; name: string; soft?: object; [k: string]
   const all = [...model.entities.values()], id = (name: string) => model.get(name)!.id;
   let now = 1000; const frame = (ms = 16) => { now += ms; layer.update(ms / 1000, now); };
   const eye = (x: number) => layer.streamFrom(new THREE.Vector3(x, 10, 0)); eye(0);
-  const mesh = (name: string) => self.drawn.get(id(name))?.obj as THREE.Mesh | undefined, clear = (name: string) => (mesh(name)!.material as THREE.Material).opacity;
+  const has = (name: string) => !!mesh(name), mesh = (name: string) => self.drawn.get(id(name))?.obj as THREE.Mesh | undefined, clear = (name: string) => (mesh(name)!.material as THREE.Material).opacity;
   const first = () => { const list = self.putOff(model, all, [0, 0], [0, 0]); for (const e of list) self.draw(e, false); return list; };
-  return { layer, self, model, all, id, frame, eye, mesh, clear, first };
+  return { layer, self, model, all, id, frame, eye, has, mesh, clear, first };
 }
 /** Runs with a clock that goes on by `ms` each time it is read: work stops where its time is over, on any machine. */
 function slowly(ms: number, run: () => void) { const clock = performance.now; let t = clock.call(performance); performance.now = () => (t += ms); try { run(); } finally { performance.now = clock; } }
-const bytes = (m: THREE.Mesh) => Object.entries(m.geometry.attributes).map(([k, a]) => [k, Array.from(a.array)]);
+const bytes = (m: THREE.Mesh) => { const h = createHash('sha256'), { attributes, index } = m.geometry; for (const [k, a] of [...Object.entries(attributes), ['index', index] as const]) if (a) { const { buffer, byteOffset, byteLength } = a.array as Float32Array; h.update(k).update(new Uint8Array(buffer, byteOffset, byteLength)); } return h.digest('hex'); };
+/** Pictures until `done`, `most` of them at most. */
+function until(what: string, most: number, done: () => boolean, frame: () => void): number { let n = 0; while (!done()) { if (n++ >= most) assert.fail(`${what}: not after ${most} pictures`); frame(); } return n; }
 
 test('a look near the arrival stays whole, and of each program the nearest', () => {
   const at = (of: string, look: string, program: string, away: number) => ({ of, away, later: { look, program } }), far = LATER_BEYOND_M + 1;
@@ -45,33 +49,35 @@ test('one that came goes from nothing to all of it without a step anybody sees',
 test('far grounds come after the first picture, nearest first, a little in each picture, and are what they would have been', async () => {
   const f = await world([ground('near', 20), ground('far', 1500), ground('farther', 1700), ground('plain', 1000, { close: 0 })]);
   assert.deepEqual(f.first().map((e) => e.id).sort(), [f.id('near'), f.id('plain')].sort()); assert.deepEqual([...f.self.later.keys()].sort(), [f.id('far'), f.id('farther')].sort());
-  f.frame(); f.frame(); assert.equal(f.mesh('far'), undefined, 'not before the page is live'); arrivalMark('first-live-frame');
-  let frames = 0; slowly(0.5, () => { while (!f.mesh('far') && frames < 5000) { f.frame(); frames++; assert.equal(f.mesh('farther'), undefined); } });
+  f.frame(); f.frame(); assert.equal(f.has('far'), false, 'not before the page is live'); arrivalMark('first-live-frame');
+  let frames = 0; slowly(0.5, () => { frames = until('the nearest', 5000, () => f.has('far'), () => { f.frame(); assert.equal(f.has('farther'), false, 'the nearest first'); }); });
   assert.ok(frames > 3, `built over ${frames} pictures`); assert.equal(f.clear('far'), 0, 'nothing of it is seen in its first picture');
   let was = 0; for (let i = 0; i < 400 && (f.self.later.size || was < 1); i++) { f.frame(); assert.ok(f.clear('far') - was < 0.02); was = f.clear('far'); }
   for (let i = 0; i < 200; i++) f.frame();
   assert.equal(f.clear('far'), 1); assert.equal(f.clear('farther'), 1); assert.equal(f.self.drawn.get(f.id('far'))!.noFreeze, false);
   const g = await world([ground('near', 20), ground('far', 1500), ground('farther', 1700), ground('plain', 1000, { close: 0 })]); for (const e of g.all) g.self.draw(e, false);
-  for (const n of ['far', 'farther']) { assert.deepEqual(bytes(f.mesh(n)!), bytes(g.mesh(n)!)); assert.equal(f.mesh(n)!.renderOrder, g.mesh(n)!.renderOrder); }
+  for (const n of ['far', 'farther']) { assert.equal(bytes(f.mesh(n)!), bytes(g.mesh(n)!), n); assert.equal(f.mesh(n)!.renderOrder, g.mesh(n)!.renderOrder); }
   f.layer.dispose(); g.layer.dispose();
 });
 test('who goes there meanwhile gets the ground there first; two of one look come together', async () => {
+  arrivalMark('first-live-frame');
   const f = await world([ground('near', 20), ground('a', 1000, { streaks: 0.3 }), ground('b', 1200, { streaks: 0.3 }), ground('far', 1800)]); f.first(); f.eye(1850);
-  f.frame(); f.frame(); f.frame(); assert.ok(f.mesh('far')); while (!f.mesh('b')) f.frame();
-  if (!f.mesh('a')) { f.frame(200); assert.equal(f.clear('b'), 0, 'waits for the other half'); }
-  while (!f.mesh('a')) f.frame(); assert.equal(f.mesh('a')!.material, f.mesh('b')!.material); for (let i = 0; i < 120; i++) f.frame(); assert.equal(f.clear('a'), 1); f.layer.dispose();
+  until('the one at the eye', 200, () => f.has('far'), () => { f.frame(); assert.equal(f.has('a') || f.has('b'), false, 'the one at the eye first'); }); until('b', 200, () => f.has('b'), () => f.frame());
+  if (!f.has('a')) { f.frame(200); assert.equal(f.clear('b'), 0, 'waits for the other half'); }
+  until('a', 200, () => f.has('a'), () => f.frame()); assert.ok(f.mesh('a')!.material === f.mesh('b')!.material, 'one material'); for (let i = 0; i < 120; i++) f.frame(); assert.equal(f.clear('a'), 1); f.layer.dispose();
 });
 test('one that is changed, taken away, or whose land is shaped while it waits', async () => {
+  arrivalMark('first-live-frame');
   const f = await world([ground('near', 20), ground('a', 1000, { streaks: 0.3 }), ground('b', 1200, { streaks: 0.3 }), ground('gone', 1500), ground('last', 1800)]); f.first();
-  f.self.settle(new Set(Array.from({ length: 40 }, (_, i) => `${i},0`))); assert.equal(f.mesh('last'), undefined, 'the land under it is no reason to build it at once');
+  f.self.settle(new Set(Array.from({ length: 40 }, (_, i) => `${i},0`))); assert.equal(f.has('last'), false, 'the land under it is no reason to build it at once');
   f.self.draw(f.model.get('b')!, false); const gone = f.id('gone'); f.model.delete(gone);
   for (let i = 0; i < 20 && f.self.later.size; i++) { f.frame(); assert.equal(f.clear('b'), 1, 'one that is seen never vanishes'); }
-  assert.equal(f.self.later.size, 0); assert.equal(f.self.drawn.has(gone), false); assert.ok(f.mesh('a')); assert.ok(f.mesh('last'));
+  assert.equal(f.self.later.size, 0); assert.equal(f.self.drawn.has(gone), false); assert.ok(f.has('a')); assert.ok(f.has('last'));
   assert.ok(f.clear('last') < 1); const of = f.mesh('last')!.material as THREE.Material; f.layer.dispose(); assert.equal(of.opacity, 1, 'its material is used again by the next page');
 });
 test('a world without such grounds is asked nothing more and drawn as before', async () => {
   const f = await world([{ op: 'place', def: 'core/lawn@1', name: 'lawn', shape: { area: [[2000, 0], [2100, 0], [2100, 90], [2000, 90]] } }]);
-  assert.equal(f.first(), f.all); assert.equal(f.self.later.size, 0); assert.equal(f.self.firstOnes.length, 0); f.layer.dispose();
+  assert.ok(f.first() === f.all, 'the same list'); assert.equal(f.self.later.size, 0); assert.equal(f.self.firstOnes.length, 0); f.layer.dispose();
 });
 test('the one that stays for its program is drawn once wherever it lies, then as any other', () => {
   const m = new THREE.Mesh(); let had = 0; m.onAfterRender = () => { had++; }; firstUse(m); assert.equal(m.frustumCulled, false);
