@@ -41,7 +41,7 @@ test('in the library a floor is found where two feet stand on one, and nowhere e
     const feet = new Set(bodySlotsOf({ ...e, points: {} }).flatMap((p) => p.posture === 'sit' && p.feet !== undefined ? [p.feet] : []));
     return feet.size ? [[e.kind, [...feet]]] : [];
   }).sort();
-  assert.deepEqual(found, [['eden:locomotive', [750]], ['eden:motorboat', [400]], ['eden:narrowboat', [730]], ['eden:open_bus', [620]], ['eden:open_car', [380]], ['eden:rail_wagon', [510]],
+  assert.deepEqual(found, [['eden:family_car', [330]], ['eden:locomotive', [750]], ['eden:motorboat', [400]], ['eden:narrowboat', [730]], ['eden:open_bus', [620]], ['eden:open_car', [380]], ['eden:rail_wagon', [510]],
     ['eden:round_carpet', [15]], ['eden:rowing_punt', [125]], ['eden:sailboat', [730]], ['eden:tram_stop', [230]]]);
 });
 
