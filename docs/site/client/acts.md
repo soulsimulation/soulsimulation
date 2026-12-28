@@ -2,15 +2,15 @@
 title: help acts
 description: "The Soul client's `help acts`. When: an act with parts: a seat, held things, a car, a dance."
 audience: agents
-updated: 2026-12-26
+updated: 2026-12-28
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.40/src/help/acts.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.41/src/help/acts.md
 generated: true
 ---
 
 # help acts
 
-_Generated from Soul client 0.6.40, the release the worlds serve: what `help acts` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.41, the release the worlds serve: what `help acts` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: an act with parts: a seat, held things, a car, a dance.
 
