@@ -1180,7 +1180,10 @@ export class V2Bridge {
         : (m.kind === 'lie' && s.climbed ? 1e6 : 0) + Math.hypot(to[0] - at[0], m.kind === 'rise' ? to[1] + seat!.height - at[1] - (was!.seat?.height ?? seat!.height) : 0, to[2] - at[2]); if (off >= best) continue;
       const other = m.kind === 'lie' ? [at[0] / 1000, at[1] / 1000, at[2] / 1000] as [number, number, number] : lands, out = (q: readonly number[]) => [q[0] - p[0] / 1000, q[2] - p[2] / 1000];
       const [a, b] = [stand && out(stand), other && out(other)];
-      const by = rung ? rung.top.map((v) => v / 1000) as [number, number, number] : a && (!b || a[0] * b[0] + a[1] * b[1] > .7 * Math.hypot(...a) * Math.hypot(...b)) ? stand : other; if (!by) continue;
+      const along = a && b ? (a[0] * b[0] + a[1] * b[1]) / (Math.hypot(...a) * Math.hypot(...b)) : 1;
+      // set down farther off than an edge can be: out by the place's own point, if that is on the same side
+      const sameSide = along > (b && !overAnEdge(seat!.height / 1000, Math.hypot(...b)) ? 0 : .7);
+      const by = rung ? rung.top.map((v) => v / 1000) as [number, number, number] : a && sameSide ? stand : other; if (!by) continue;
       best = off; m.by = by; faces = seat!.heading; goes = overAnEdge(rung ? (p[1] + seat!.height - rung.top[1]) / 1000 : seat!.height / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
     }
     if (rung && !goes) delete m.by;
