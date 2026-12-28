@@ -1435,17 +1435,19 @@ const SHELTER: super::parts_anywhere::Plan = super::parts_anywhere::Plan {
     hash: "0f62f2aa8705d5725749d827588388453553b58adbdfaea20969c43b54e7114a",
 };
 
+/// The entry `name` of [`SHELTER`]'s folder, as it is written there.
+fn own_entry(name: &str) -> String {
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entry = kinds.join(SHELTER.file).with_file_name(name);
+    std::fs::read_to_string(entry.with_extension("json")).unwrap()
+}
+
 /// #11640: a building that a creator wrote is put up by six out of parts that lie anywhere (`row`), and taken down by them
 /// in the same world. None of its parts says where its carriers stand. A roof panel lies across both its rails, so it has
 /// no way straight down, and the two who stand at its ends stand right for sliding it out: before, it was refused.
 fn a_creators_own_building(tag: &str, row: u64) {
     use super::parts_anywhere::{STARTS, somewhere};
-    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-    let own = ["frame", "rail", "roof", "shelter"].map(|name| {
-        let entry = kinds.join(SHELTER.file).with_file_name(name);
-        let text = std::fs::read_to_string(entry.with_extension("json")).unwrap();
-        (name, text)
-    });
+    let own = ["frame", "rail", "roof", "shelter"].map(|name| (name, own_entry(name)));
     let lies = somewhere(SHELTER, row);
     let lay = |label: &str| lies.iter().find(|(l, _)| l == label).map(|(_, at)| *at);
     let from = (&(|_: &str| None) as Lay<'_>, &STARTS[..], 0);
@@ -1469,6 +1471,61 @@ fn i11640_a_creators_own_building_goes_up_and_comes_down_wherever_its_parts_lie(
             });
         }
     });
+}
+
+/// #11640: the shelter with a low rail at its back and one at its front. They brace the frames as the high ones do, so a
+/// take-apart leaves them for last; but the roof panels are slid out along their own length, and past a low rail nobody
+/// steps clear of them. Refused that once, the crew takes the low rails first: before, it came back to the panels for good.
+#[test]
+fn i11640_what_is_low_comes_out_first_where_it_is_in_the_way_of_what_is_above() {
+    let seat = |name: &str, x: i64, z: i64, yaw: i64, brace: &str| {
+        format!(
+            r#""low_{name}": {{"role": "joint", "connector": "rail_seat", "mates": "rail_end", "at_mm": [{x}, 900, {z}],
+                "yaw_mdeg": {yaw}, "brace": "{brace}"}}, "#
+        )
+    };
+    let seats = [
+        seat("a_l", -900, 50, 0, "l"),
+        seat("b_l", -900, -50, 180_000, "l"),
+        seat("a_r", 900, 50, 0, "r"),
+        seat("b_r", 900, -50, 180_000, "r"),
+    ];
+    let rail = |place: &str, z: i64, side: &str| {
+        format!(
+            r#", "{place}": {{"admits": "thing", "kinds": ["garden:rail"], "most": 1, "at_mm": [0, 900, {z}],
+                "joins": [{{"to": "a_frame_1", "own": "end_w", "its": "low_a_{side}"}},
+                          {{"to": "b_frame_2", "own": "end_e", "its": "low_b_{side}"}}]}}"#
+        )
+    };
+    let rails = rail("h_low_back", -900, "r") + &rail("i_low_front", 900, "l");
+    let once = |text: String, at: &str, with: String| {
+        assert_eq!(text.matches(at).count(), 1, "{at}");
+        text.replace(at, &with)
+    };
+    let stand = r#""stand": {"#;
+    let frame = once(own_entry("frame"), stand, seats.concat() + stand);
+    let end = "\n },\n \"children\"";
+    let plan = once(own_entry("shelter"), end, rails + end);
+    let own = [
+        ("frame", frame),
+        ("rail", own_entry("rail")),
+        ("roof", own_entry("roof")),
+        ("shelter", plan),
+    ];
+    let lay = |label: &str| {
+        Some(match label {
+            "a_frame_1" => (-6_000, -2_000, 90_000),
+            "b_frame_2" => (-6_000, 1_000, 90_000),
+            "c_rail_back" => (5_500, -3_000, 0),
+            "d_rail_front" => (5_500, -2_000, 0),
+            "e_roof_1" => (-3_000, 6_000, 0),
+            "f_roof_2" => (0, 6_000, 0),
+            "g_roof_3" => (3_000, 6_000, 0),
+            "h_low_back" => (5_500, -1_000, 0),
+            _ => (5_500, 0, 0),
+        })
+    };
+    set_up("11640-low", ("shelter", &own), (9, 6, None), &lay, false).all_down(&|_| true, false);
 }
 
 /// The two-storey row's first `set` places, taken down by six joins.

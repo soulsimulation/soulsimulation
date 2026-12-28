@@ -7097,8 +7097,15 @@ impl Engine {
                     ),
                 ));
             }
-            // #11082: nor before one higher up that would have to hold the build up without it.
-            if let Some(above) = self.held_by_one_above(tree, (plan, ground), slot, &keeps) {
+            // #11082: nor before one higher up that would have to hold the build up without it. #11640: unless a crew was
+            // refused that one, or what it holds up, just now: this one may be what is in their way.
+            let refused = |k: &u64| {
+                let left = self.takes_left.get(&(plan, *k));
+                left.is_some_and(|l| l.up.is_none())
+            };
+            let above = (self.held_by_one_above(tree, (plan, ground), slot, &keeps))
+                .filter(|k| !refused(k) && !keeps.get(k).is_some_and(|on| on.iter().any(refused)));
+            if let Some(above) = above {
                 if stays.contains_key(&above) {
                     waits_too.borrow_mut().insert(slot);
                 }
