@@ -1276,7 +1276,11 @@ fn a_walk_to_a_point_by_a_post_is_still_sent_to_the_point() {
     let at = Vec3::new(4 * M + 100_000, 0, 26 * M);
     let view = b.town.view_for(walker).unwrap();
     let me = *b.runner.controller.body(walker).unwrap();
-    assert_eq!(view.level_under(&me, at), None, "too near the post to stand");
+    assert_eq!(
+        view.level_under(&me, at),
+        None,
+        "too near the post to stand"
+    );
     let sent = b
         .goal(Some(&world), walker, ground, Some(at))
         .expect("within a goal's tolerance");
