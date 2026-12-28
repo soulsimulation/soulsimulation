@@ -64,6 +64,7 @@ const SIZES=[['desktop',{width:1280,height:720}],['phone',{width:390,height:844}
 // #11103: God Mode's Build open. The world stands still meanwhile, so nothing but the bar itself can tell the lines to move
 const overBuild=async([name,size])=>{
  const {page,context}=await open(size),phone=name==='phone',bar=()=>page.evaluate(()=>{const r=document.querySelector('[data-build-bar]')?.getBoundingClientRect();return r?{y:r.top,bottom:r.bottom}:null;});
+ if(phone)await page.waitForFunction(()=>{const c=document.querySelector('.soul-chip');return c&&!c.getAnimations().length;}); // (its chip rests before the first line stands above it)
  for(const i of [1,3]){await page.evaluate(([w,t])=>window.__say(w,t),LINES[i]);await page.waitForTimeout(500);}await page.evaluate(()=>{window.__still=true;});await page.waitForTimeout(300);
  const low=await read(page);assert.equal(low.lines.length,2);const bottom=s=>Math.max(...s.lines.map(l=>l.bottom)),heights=[];
  const clear=async what=>{await page.waitForTimeout(250);const s=await read(page),b=await bar();await page.screenshot({path:`${run}/${name}-build-${what}.png`});heights.push([what,Math.round(b.y),s.lines.map(l=>[Math.round(l.y),Math.round(l.bottom)]),s.bubbles.length]);assert.equal(s.lines.length,2,what);assert.ok(bottom(s)<=b.y,`${what}: the lines end at ${bottom(s)}, the bar begins at ${b.y}`);assert.ok(b.y-bottom(s)<60,what+': just above it');return s;};
