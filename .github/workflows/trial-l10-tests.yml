@@ -1,0 +1,56 @@
+# Trial, never merged: the engine's own tests of two changes, and the rows of one of them without its mend.
+name: trial-l10-tests
+on: { push: { branches: [trial/l10-tests] } }
+permissions: { contents: read }
+concurrency: { group: trial-l10-tests, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -euo pipefail {0}' } }
+env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only, BRAIN_MODE: fake }
+jobs:
+  tests:
+    strategy: { fail-fast: false, matrix: { what: [try, joined, unmended] } }
+    name: tests ${{ matrix.what }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      REF: ${{ matrix.what == 'try' && 'agent/11555-acts-that-never-succeed' || 'agent/11642-joints-before-the-clock' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0, ref: '${{ env.REF }}' }
+      - name: Toolchain
+        working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+          git log -2 --format='HEAD %H %s'
+      - name: Format
+        if: matrix.what != 'unmended'
+        working-directory: v2
+        run: cargo fmt --all -- --check
+      - name: Acts tried in a copy
+        if: always() && matrix.what == 'try'
+        working-directory: v2
+        run: |
+          cargo test --locked -p worldd --lib -- tryout try_world edit_places closed 2>&1 | grep -E '^test |test result|panicked|^error|-->' | tail -90
+          cargo test --locked -p replica --lib -- never wire intents 2>&1 | grep -E '^test |test result|panicked|^error|-->' | tail -60
+          cargo test --locked -p worldd --test edit_served -- i11555 g1f_a1 an_operator --nocapture 2>&1 | tee out.txt | grep -E '#11555|^test |test result|panicked|^error|-->|left:|right:' | cut -c1-600
+          grep -qE 'test result: ok\. [1-9]' out.txt
+      - name: Joined parts, and a hill under a Soul
+        if: always() && matrix.what == 'joined'
+        working-directory: v2
+        run: |
+          cargo test --locked -p worldd --test edit_served -- defined_assembly undo_shaped --nocapture 2>&1 | tee out.txt | grep -E '#11642|^test |test result|panicked|^error|-->|left:|right:' | cut -c1-600
+          test "$(grep -c '^test .*i11642.* ok$' out.txt)" = 3 || test "$(grep -c 'i11642' out.txt)" -ge 3
+          cargo test --locked -p sim --lib -- edit:: 2>&1 | grep -E 'test result|panicked|^error|FAILED' | tail -30
+          cargo test --locked -p worldd --lib -- edit_joins decks undo buildsafe edit_places assembly 2>&1 | grep -E 'test result|panicked|^error|FAILED' | tail -30
+          cargo test --locked -p worldd --test edit --test shaped_places --test as_it_stood 2>&1 | grep -E 'test result|panicked|^error|FAILED' | tail -30
+      - name: Clippy
+        if: always() && matrix.what != 'unmended'
+        working-directory: v2
+        run: cargo clippy --locked -p replica -p sim -p worldd -p gatewayd --all-targets -- -D warnings
+      - name: The same rows without the mend must be red
+        if: matrix.what == 'unmended'
+        working-directory: v2
+        run: |
+          git checkout -q HEAD~1; git log -1 --format='HEAD %H %s'
+          if cargo test --locked -p worldd --test edit_served -- i11642 --nocapture > out.txt 2>&1; then grep -E '#11642|^test ' out.txt; echo "WRONG: green without the mend"; exit 1; fi
+          grep -E '#11642|^test |test result|panicked|^error|left:|right:' out.txt | cut -c1-600
+          grep -qE '^test .*i11642' out.txt
