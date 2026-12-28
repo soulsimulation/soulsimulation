@@ -4039,18 +4039,18 @@ const STONE: &str = r#"{"format": "souls-entry/1", "kind": "yard:stone", "owner"
   "geometry": {"bounds_mm": [300, 240, 300]},
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
-/// Two sides of a pen, 14 m each.
+/// The sides of a pen.
 const FENCES: [(&str, &str); 2] = [
     (
         "yard_fence.json",
         r#"{"format": "souls-entry/1", "kind": "yard:fence", "owner": "thing",
-  "geometry": {"bounds_mm": [200, 2400, 14000]},
+  "geometry": {"bounds_mm": [200, 2400, 16000]},
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#,
     ),
     (
         "yard_fence_across.json",
         r#"{"format": "souls-entry/1", "kind": "yard:fence_across", "owner": "thing",
-  "geometry": {"bounds_mm": [14000, 2400, 200]},
+  "geometry": {"bounds_mm": [10000, 2400, 200]},
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#,
     ),
 ];
@@ -4944,12 +4944,15 @@ fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
                                 at_second = Some(e.envelope.at);
                                 if !shade {
                                     // The beam itself has room to be led round the post to another place. A pen round
-                                    // its crew leaves it no way to any, as many as are tried.
+                                    // its crew leaves it no way to any, as many as are tried. A body has a way out: a
+                                    // passage 850 mm wide with a corner, round which no 2.7 m beam goes.
                                     let pen = [
-                                        ("yard:fence", -3150, 1000),
-                                        ("yard:fence", -17_350, 1000),
-                                        ("yard:fence_across", -10_250, -6100),
-                                        ("yard:fence_across", -10_250, 8100),
+                                        ("yard:fence", -3150, 0),
+                                        ("yard:fence", -14_200, 0),
+                                        ("yard:fence_across", -8250, -6100),
+                                        ("yard:fence_across", -9100, -6300),
+                                        ("yard:fence_across", -8250, 6100),
+                                        ("yard:fence_across", -9100, 7150),
                                     ];
                                     let sides: Vec<Op> = (1..)
                                         .zip(pen)

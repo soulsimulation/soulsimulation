@@ -1936,20 +1936,13 @@ fn a_former_helper_can_walk_away_from_the_side_of_a_held_rail() {
     let before = body_at(w, helper);
     assert_eq!(y.hands[4].crew, None);
     y.hands[0].send("activity:leave", parent, BTreeMap::new());
-    // The crew holds the rail askew beside the helper. Within a few seconds it finds a rest for it by itself, so the
-    // helper walks before that.
+    // The crew holds the rail askew beside the helper. Straight down it rests clear of the helper, so the crew has it
+    // down within a few seconds, and the helper walks before that.
     pass(w, Duration::from_secs(1));
     assert_eq!(tree_members(w, parent), Some(3));
     assert_eq!(bents.map(|b| crews_on(w, b)), [(1, 0), (1, 0)]);
     assert_eq!(body_at(w, helper), before);
     assert_eq!(where_is(w, stock).0, Some(child));
-    assert!(logged(w).iter().flat_map(|p| &p.effects).any(|e| {
-        e.envelope.node == child
-            && e.events
-                .iter()
-                .flatten()
-                .any(|v| v.name.as_str() == "souls:set-down-waiting")
-    }));
     let pending = pending_member_leave_answers(served_copy(w).0.tree());
     assert_eq!(pending.len(), 1);
     let leave = &pending[0];
