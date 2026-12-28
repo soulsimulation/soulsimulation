@@ -145,6 +145,58 @@ fn follower_bound(p: Vec3, want: Vec3, tick: Micros, near: &[(Vec3, i64)], round
     Vec3::new(v[0] as i64, 0, v[1] as i64)
 }
 
+/// The points to go by from `from` to `to` round `by`, a body that stands still in the short way: eight points about
+/// `to`, twice as far from it as bodies push, each stretch one that `walks` allows and as far from `by` as the two keep at
+/// rest (`apart`). The first may begin nearer, never lead nearer. `None` when nobody is held there, when somebody
+/// stands on the place itself, or with no such way at most six times that far.
+fn around_still(
+    from: Vec3,
+    to: Vec3,
+    by: Vec3,
+    apart: i64,
+    walks: impl Fn([i64; 2], [i64; 2]) -> bool,
+) -> Option<Vec<Leg>> {
+    use skills::route::{AT_GOAL, CROWDED, RANGE};
+    let keep = apart + AT_GOAL;
+    let start = flat(from, by);
+    if start > RANGE
+        || flat(from, to) > CROWDED
+        || flat(by, to) < keep
+        || !way_held(from, to, &[(by, crate::unstick::APART)])
+    {
+        return None;
+    }
+    let here = [from.x, from.z];
+    let end = [to.x, to.z];
+    let v = |[x, z]: [i64; 2]| Vec3::new(x, from.y, z);
+    let r = 2 * RANGE;
+    let via = [[-r, 0], [r, 0], [0, -r], [0, r], [-r, -r], [-r, r], [r, -r], [r, r]]
+        .map(|[x, z]| [to.x + x, to.z + z]);
+    let edges = |a, b| {
+        // The first leg can begin inside the room at rest. It may only lead away.
+        // At every turn leave the distance at which a way point is passed.
+        let room = if a == here { keep.min(start) } else { keep };
+        flat(v(a), v(b)) > AT_GOAL
+            && flat(v(b), by) >= keep
+            && to_segment(by, v(a), v(b)) >= room
+            && walks(a, b)
+    };
+    let points = super::under::round(here, end, &via, edges)?;
+    let distance: i64 = points.windows(2).map(|w| flat(v(w[0]), v(w[1]))).sum();
+    if points.len() <= 2 || distance > 6 * r {
+        return None;
+    }
+    Some(
+        points[1..points.len() - 1]
+            .iter()
+            .map(|&p| Leg {
+                to: v(p),
+                link: None,
+            })
+            .collect(),
+    )
+}
+
 /// Whether one of `near` stands in the straight way from `p` to `to`: ahead, and nearer the way than its room.
 pub(crate) fn way_held(p: Vec3, to: Vec3, near: &[(Vec3, i64)]) -> bool {
     let d = |a: i64, b: i64| i128::from(a) - i128::from(b);
@@ -6560,6 +6612,29 @@ impl<'a> View<'a> {
         Ok(true)
     }
 
+    /// [`around_still`] over this town's ground, for a leg on floor `floor` with no link: every point on dry ground, out
+    /// of every passage. Never on the clock.
+    pub(crate) fn past_still(
+        &self,
+        body: &Body,
+        floor: Id,
+        to: Vec3,
+        by: Vec3,
+        room: i64,
+    ) -> Option<Vec<Leg>> {
+        crate::commit::off_clock();
+        if node_of(body) != floor || self.ground_of(body) != crate::gaits::Ground::Dry {
+            return None;
+        }
+        let from = body.pose.position;
+        around_still(from, to, by, room, |a, b| {
+            let at = Vec3::new(b[0], from.y, b[1]);
+            self.on_map(floor, at)
+                && !self.in_passage_by(floor, at, skills::route::AT_GOAL)
+                && self.walks(body, a, b)
+        })
+    }
+
     /// Whether `body`, were it at `from`, walks straight to `to` on the surface it stands on (x and z, µm): the
     /// controller's dry run, as [`View::straight`] from its own place.
     pub(crate) fn walks(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
@@ -7846,5 +7921,53 @@ mod shared_ground_tests {
                 "the routes copied no shared piece"
             );
         }
+    }
+}
+
+#[test]
+fn a_wider_way_keeps_the_blocker_clear_and_falls_back_when_shut() {
+    use std::cell::Cell;
+    let from = Vec3::new(-1_500_000, 0, 0);
+    let to = Vec3::ZERO;
+    let by = Vec3::new(-1_100_000, 0, 0);
+    let room = 560_000;
+    let tries = Cell::new(0);
+    let open = |_, _| {
+        tries.set(tries.get() + 1);
+        true
+    };
+    assert!(around_still(from, to, Vec3::new(100_000, 0, 0), room, open).is_none());
+    assert!(around_still(from, to, Vec3::new(-1_900_000, 0, 0), room, open).is_none());
+    assert_eq!(tries.get(), 0, "no search for an occupied goal or somebody behind");
+    let first = around_still(from, to, by, room, open).expect("open on both sides");
+    assert!(!first.is_empty() && first.len() <= 8 && tries.get() <= 45);
+    assert_eq!(Some(first.clone()), around_still(from, to, by, room, |_, _| true));
+    let mut p = from;
+    for leg in first {
+        assert!(leg.link.is_none() && leg.to != to);
+        assert!(to_segment(by, p, leg.to) >= flat(from, by));
+        p = leg.to;
+    }
+    assert!(to_segment(by, p, to) >= room + skills::route::AT_GOAL);
+    assert!(around_still(from, to, by, room, |_, _| false).is_none());
+}
+
+#[test]
+fn a_wider_way_can_back_out_of_a_lane_and_enter_the_other_end() {
+    use skills::route::RANGE;
+    let r = 2 * RANGE;
+    for side in [-1, 1] {
+        let from = Vec3::new(-1_500_000, 0, 0);
+        let to = Vec3::ZERO;
+        let by = Vec3::new(-1_100_000, 0, 0);
+        // Only the two ends of this lane give onto a parallel lane.
+        let lanes = |[x, z]: [i64; 2], [u, v]: [i64; 2]| {
+            (z == v && (z == 0 || z == side * r))
+                || (x == u && x.abs() == r && z * side >= 0 && v * side >= 0)
+        };
+        let route = around_still(from, to, by, 560_000, lanes).unwrap();
+        assert_eq!(route.first().unwrap().to.x, -r);
+        assert!(route.iter().any(|leg| leg.to.z == side * r));
+        assert_eq!(route.last().unwrap().to, Vec3::new(r, 0, 0));
     }
 }

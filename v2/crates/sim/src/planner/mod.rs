@@ -176,6 +176,9 @@ pub enum FormQuery {
         /// [`crate::commit::bind::NONE_FREE`]; where something else covers it and the place beside it is out of the
         /// move's reach, on one it reaches from, on whichever side ([`crate::spots::reached_from`]).
         taken: Option<Box<crate::spots::Taken>>,
+        /// A still body that held two walks to the same place off it, and how far apart the two keep at rest, µm: the
+        /// walk goes round it where there is a way. Part of the question, so an answer out is dropped once it leaves.
+        around: Option<Box<(Vec3, i64)>>,
     },
     Line {
         to: Vec3,
@@ -561,6 +564,7 @@ impl Planner {
                 ref ring,
                 aim,
                 ref taken,
+                ref around,
             } => {
                 let view = match self.town.view_for(body.id) {
                     Ok(v) => v,
@@ -607,7 +611,18 @@ impl Planner {
                 };
                 let on = replica::world_model::show(floor);
                 match view.plan(&body, floor, to) {
-                    Ok(legs) if !legs.is_empty() => FormResult::Walk(Ok(legs)),
+                    Ok(mut legs) if !legs.is_empty() => {
+                        // An alternative to the last approach alone. The endpoint and every crossing stay authoritative.
+                        if let Some(&(by, room)) = around.as_deref()
+                            && floor == node
+                            && legs.len() == 1
+                            && legs[0].link.is_none()
+                            && let Some(via) = view.past_still(&body, floor, legs[0].to, by, room)
+                        {
+                            legs.splice(..0, via);
+                        }
+                        FormResult::Walk(Ok(legs))
+                    }
                     Ok(_) => {
                         FormResult::Walk(Err(no_way(format!("no route to {} in {on}", mm(to)))))
                     }
@@ -1037,6 +1052,7 @@ mod tests {
                         ring: None,
                         aim: None,
                         taken: None,
+                        around: None,
                     },
                 },
                 FormQuestion {

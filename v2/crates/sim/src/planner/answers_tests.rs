@@ -105,6 +105,7 @@ fn wants(bodies: &[Body], to: Vec3, ask: bool, map: &Arc<crate::ground::Versions
                             ring: None,
                             aim: None,
                             taken: None,
+                            around: None,
                         },
                     },
                     FormQuestion {

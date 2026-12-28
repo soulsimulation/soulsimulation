@@ -416,7 +416,10 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   thing, 5 until (world time, µs), 6 the place the line runs to (#8941: `{1: floor, 2: [x, y, z] µm in its frame}`,
   a place to stand's value without `again`; left out when that floor or the thing is a closed container or in
   one, `Closed::holds`, and field 4 too when the thing is), so its Soul steps off
-  that line. The world moves nobody. At the bound the request is refused `place-way-taken`,
+  that line. The world moves nobody. One held off its place farther out, out of the sit's reach, walks on to it by
+  itself for as long (#10315); held twice by the same still body with less than 0.25 m gained between, its next walk
+  goes round that body and comes to the same place from another side, once, where the dry floor has such a way at most
+  14.4 m long. At the bound the request is refused `place-way-taken`,
   naming the body then in the way. A queue's head keeps its own wait (`souls:order-waits`), and the still body is
   told by the same `souls:make-way`, 5 being its order's expiry, the head's longest wait (#8995). With either body
   kept from the other by a closed kind's rule (read in the world's tree as it is now) no `souls:make-way` is
