@@ -389,6 +389,11 @@ impl Run {
 
     /// One served world of these facts.
     fn of(tag: &str, text: String) -> Run {
+        Run::sized(tag, text, "0,14", None)
+    }
+
+    /// [`Run::of`], its Souls born at `at` (`x,z`, m), with a catalogue of one body of the size class `class` to wear.
+    fn sized(tag: &str, text: String, at: &str, class: Option<&str>) -> Run {
         let im = import_eden::load(&text).expect("the facts load");
         let lineage = im.nodes["world"].scope();
         let d = std::env::temp_dir().join(format!("put-floor-{tag}-{}", std::process::id()));
@@ -404,12 +409,20 @@ impl Run {
             .arg(&dir)
             .arg("--entries")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"))
-            .args(["--souls", "0", "--at", "0,14", "--creator"])
+            .args(["--souls", "0", "--at", at, "--creator"])
             .arg(format!("{}-1", to_hex(&creator.scope().0)))
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&seeded.stderr);
         assert!(seeded.status.success(), "seed: {said}");
+        if let Some(class) = class {
+            let body = format!(
+                r#"{{"preset":"{class}","hash":"{}","size":"{class}","height":1750,"hover":0}}"#,
+                "66".repeat(32)
+            );
+            let all = format!(r#"{{"format":"souls/bodies/1","bodies":[{body}]}}"#);
+            std::fs::write(dir.join("bodies.json"), all).unwrap();
+        }
         let served = serve(&dir);
         let soul = |n| {
             let id = Id::new(Scope([0xc1; 16]), n).unwrap();
@@ -1236,6 +1249,24 @@ impl Run {
         (on, off, walk_end(&self.dir, body), came.err())
     }
 
+    /// The second Soul puts on the catalogue's body of the size class `class`.
+    fn wear(&mut self, class: &str) {
+        let words = Value::Bytes(class.as_bytes().to_vec());
+        let words = BTreeMap::from([(worldd::words::WORDS, words)]);
+        let ask = BTreeMap::from([(1, Value::Map(words))]);
+        let mut worn = Err(String::new());
+        for _ in 0..10 {
+            let soul = &mut self.souls[1].0;
+            worn = soul.act(skills::wear::VERB, None, ask.clone()).map(|_| ());
+            // Its body moved between the asking and the change: ask again.
+            if !(worn.as_ref()).is_err_and(|e| e.starts_with("body-change-stale")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        worn.unwrap_or_else(|e| panic!("wear {class}: {e}"));
+    }
+
     /// The facts' name of a node.
     fn named(&self, id: Id) -> String {
         let found = self.im.nodes.iter().find(|(_, n)| **n == id);
@@ -1301,6 +1332,66 @@ fn i11675_a_table_under_a_window_is_walked_to_in_its_room() {
         {
             wrong.push(what);
         }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
+}
+
+/// The first cottage of the template Pond village, and the round table in its living room.
+const COTTAGE: &str = "eden-house-1";
+const COTTAGE_TABLE: &str = "living-table";
+
+/// The template Pond village's facts, and the ids of its first cottage's lower floor and of the table in it.
+fn village() -> (String, String, String) {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(format!("{root}/worlds/templates/pond-village/facts.json"));
+    let text = text.expect("the template's facts");
+    let f = json::parse(&text).unwrap();
+    let things = f.get("things").and_then(Json::arr).unwrap();
+    let of = |t: &Json, key: &str| t.get(key).and_then(Json::str).unwrap_or_default().to_owned();
+    let house = things.iter().find(|t| of(t, "name") == COTTAGE);
+    let house = of(house.expect("the cottage"), "id");
+    let inside = |t: &&Json| of(t, "name") == COTTAGE_TABLE && of(t, "parent") == house;
+    let table = things.iter().find(inside);
+    let table = of(table.expect("the cottage's table"), "id");
+    (text, format!("{house}/floor-0"), table)
+}
+
+/// #11675, served: a body of the medium class walks from outside through a cottage's front door (1.2 m wide; it needs
+/// 0.9 m) to a point beside the table, and out again.
+///
+/// - **Where it fits**, 1 m from the table: it ends there.
+/// - **A little too close for it**, 0.41 m from the table's leg, where a standard body fits: it ends beside the table in
+///   the same room and says so. Before, the only floor found at that point for its size was the flat roof, and the walk
+///   was refused `spot-none-free`.
+#[test]
+fn i11675_a_medium_body_walks_through_a_cottage_door_to_a_point_beside_a_table() {
+    let (text, room, table) = village();
+    let mut r = Run::sized("cottage", text, "35,24", Some("medium"));
+    r.wear("medium");
+    let outside = ("ground", [35_175, 0, 22_000]);
+    let mut wrong = Vec::new();
+    for (what, point, moved) in [
+        ("where it fits", [35_175, 16_500], false),
+        ("too close to its leg", [35_175, 15_000], true),
+    ] {
+        let (on, off, end, why) = r.walk_to_point(outside, point);
+        println!(
+            "#11675 | a medium body, a point beside the table, {what} | on {}, {off} mm from it | refused: {why:?} | end {end:?} |",
+            r.named(on)
+        );
+        let said = says_beside(&end, r.id(&table), off);
+        if why.is_some() || on != r.id(&room) || off > 200 || said != moved {
+            wrong.push(what);
+        }
+    }
+    let (on, off, _, why) = r.walk_to_point((&room, [1_175, 100, 1_500]), [35_175, 22_000]);
+    println!(
+        "#11675 | a medium body, out again | on {}, {off} mm from it | refused: {why:?} |",
+        r.named(on)
+    );
+    if why.is_some() || on != r.id("ground") || off > 200 {
+        wrong.push("out again");
     }
     assert!(wrong.is_empty(), "{wrong:?}");
     let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
