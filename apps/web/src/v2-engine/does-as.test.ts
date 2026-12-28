@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import type { StoredDef } from '@souls/world-compiler';
 import { animate, hasMotion } from '../gen-mesh/motion.ts';
 import { defSpecs } from '../gen-mesh/sound-plan.ts';
-import { lightOn } from '../gen-mesh/light-on.ts';
+import { LIGHT, lightOn } from '../gen-mesh/light-on.ts';
 import { standing } from '../camera/places.ts';
 import { rideMotionDef } from '../gen-mesh/kits/ride-balloon.ts';
 import { CreatorKinds, kindDef, shownState } from './creator-kinds.ts';
@@ -151,7 +151,7 @@ test('the camera takes a mill for lit by its lamp, not by its turning; a moment 
     const m = { entities: new Map([['a', { def: d.def.ref, in: { parent: 'world' }, state }]]), resolvedDef: () => d.def, worldPose: () => ({ x: 0, z: 0 }), footprint: () => [{ y0: 0, y1: 9 }] };
     assert.deepEqual(standing(m), [{ x: 0, z: 0, lit: lamp }]);
     const then = kinds.stateOf({ id: 'a', kind: id, parent: 'root', pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], slot: null, fields } as never, { def: d.def.ref }, () => undefined);
-    assert.deepEqual([then.on, then.shines], [true, lamp]);
+    assert.deepEqual([then.on, then[LIGHT]], [true, lamp]);
   }
 });
 
@@ -164,4 +164,15 @@ test('a boat\'s lamp is drawn shining with its engine off, and dark with it on w
     return (mesh.material as THREE.MeshStandardMaterial).emissiveIntensity > 0;
   };
   assert.deepEqual([glow(false, true), glow(true, true), glow(true, false), glow(false, false)], [true, true, false, false]);
+});
+
+test('a field a maker names `shines`, or any other word, is only a field: the light goes by its lamp', () => {
+  for (const like of [false, true]) {
+    const r = copyOf(named('eden:bench'), (x) => { if (!like) delete x.looks.like; withLamp(x); x.state!.shines = { n: 92, type: 'bool', default: false, audience: { rule: 'everyone' } }; }), d = drawn(r);
+    for (const lamp of [true, false]) for (const shines of [true, false]) {
+      const s = shownState(fieldsOf(r, { lamp, shines }), d);
+      assert.deepEqual([lightOn(s), s.shines], [lamp, shines], `like ${like}, lamp ${lamp}, shines ${shines}`);
+    }
+  }
+  assert.doesNotMatch(LIGHT, /^[a-z][a-z0-9_]*$/i, 'no field of a record can have the light\'s own key');
 });
