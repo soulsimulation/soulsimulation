@@ -204,6 +204,9 @@ impl Engine {
         at: &[At],
         now: Micros,
     ) {
+        if self.no_minute {
+            return;
+        }
         let full = filled(tree, plan).len();
         let pace = self.forcing.entry(build);
         let pace = pace.or_insert_with(|| Pace::new(full, now));

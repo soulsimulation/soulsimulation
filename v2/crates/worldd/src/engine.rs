@@ -1230,6 +1230,8 @@ pub struct Engine {
     /// The builds' own parts that lie so, and who takes them aside (#11574).
     own_way: steps::OwnWay,
     no_asides: bool,
+    /// Whether the world leaves a build that stands still to its members ([`steps::Pace`]).
+    no_minute: bool,
     /// The same, `near` or `all` of it: it may still go back to where its part lay.
     test_no_ground: Option<String>,
     /// Whether the first crew that looks for a place aside has its walk broken off, its carriers too far apart, once:
@@ -4897,6 +4899,9 @@ impl Engine {
             own_way: Default::default(),
             // A debug build's switch, so that a test can hold a crew where it finds no place aside.
             no_asides: cfg!(debug_assertions) && std::env::var_os("WORLDD_TEST_NO_ASIDE").is_some(),
+            // The same, so that a test sees what those who build do by themselves, however long it takes them.
+            no_minute: cfg!(debug_assertions)
+                && std::env::var_os("WORLDD_TEST_NO_MINUTE").is_some(),
             test_no_ground: (std::env::var("WORLDD_TEST_NO_GROUND").ok())
                 .filter(|_| cfg!(debug_assertions)),
             test_apart: cfg!(debug_assertions) && std::env::var_os("WORLDD_TEST_APART").is_some(),

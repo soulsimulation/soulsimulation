@@ -62,6 +62,7 @@ fn acts(came: &Came) -> usize {
 /// with that part too.
 #[test]
 fn i11485_a_build_stopped_for_good_sets_its_part_down_and_goes_on() {
+    by_themselves();
     for (tag, what, stops) in [("out-shade", shade(), "3:1"), ("out-deck", deck(), "3:1")] {
         let came = built(tag, what, &[("WORLDD_TEST_STOPS", stops)]);
         assert_eq!(came.set, came.of, "{tag}: {came:?}");
@@ -74,6 +75,7 @@ fn i11485_a_build_stopped_for_good_sets_its_part_down_and_goes_on() {
 /// fro for a minute, over the same ground, it finds its way out a minute later.
 #[test]
 fn i11485_a_crew_that_one_of_them_leads_is_led_nowhere_meanwhile() {
+    by_themselves();
     let (plan, lay) = shade();
     let mut crew = Crew::of(vec![USUAL; 5]);
     crew.env = vec![("WORLDD_TEST_STOPS", "3:1")];
@@ -107,6 +109,7 @@ fn i11485_a_tidy_build_never_needs_a_way_out() {
 /// A place that fails twice, each time with another of its like parts: the build backs out each time, and then fills it.
 #[test]
 fn i11485_a_place_that_fails_again_is_backed_out_of_again() {
+    by_themselves();
     let came = built("out-again", deck(), &[("WORLDD_TEST_STOPS", "3:2")]);
     assert_eq!((came.set, acts(&came)), (came.of, 2), "{came:?}");
 }
@@ -114,6 +117,7 @@ fn i11485_a_place_that_fails_again_is_backed_out_of_again() {
 /// With no ground to set it down on, the build says that once, in plain words, and nobody lets go of the part.
 #[test]
 fn i11485_with_nowhere_to_set_it_down_the_build_says_so_once() {
+    by_themselves();
     let env = [("WORLDD_TEST_STOPS", "3:99"), ("WORLDD_TEST_NO_ASIDE", "1")];
     let came = built("out-nowhere", deck(), &env);
     assert!(came.set < 5, "{came:?}");

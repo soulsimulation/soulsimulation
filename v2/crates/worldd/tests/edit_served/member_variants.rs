@@ -273,6 +273,7 @@ fn i9356_a_carrier_carries_its_part_back_in_a_build_turned_30_degrees() {
 /// waits again and can be cancelled. Hands, feet and part never move.
 #[test]
 fn i9356_a_carrier_with_no_place_to_rest_its_part_keeps_hold_and_is_told_at_expiry() {
+    by_themselves();
     let (stock, no_rest) = (Stock::Off(200, 1), true);
     let v = Variant {
         stock,
@@ -2999,6 +3000,7 @@ fn way_back(name: &'static str, tag: &str, meets: Meets) {
 /// down there, its hands free.
 #[test]
 fn i9242_a_frame_that_would_tip_is_put_down_aside_once_nobody_waits_to_leave() {
+    by_themselves();
     let v = Variant {
         stock: Stock::Off(200, 1),
         no_rest: true,
@@ -3019,6 +3021,7 @@ fn i9428_a_frame_carried_back_to_a_place_a_like_frame_lies_on_rests_on_it() {
 /// holds with both hands on and each carrier's leave is refused at its own expiry.
 #[test]
 fn i9428_a_frame_is_not_carried_back_to_a_place_it_would_not_rest_on() {
+    by_themselves();
     way_back("a way back to a beam across", "i9428a", Meets::Across);
 }
 
@@ -3026,6 +3029,7 @@ fn i9428_a_frame_is_not_carried_back_to_a_place_it_would_not_rest_on() {
 /// out.
 #[test]
 fn i9428_a_frame_is_not_carried_back_to_where_a_wall_stands() {
+    by_themselves();
     way_back("a way back to a wall", "i9428w", Meets::Wall);
 }
 

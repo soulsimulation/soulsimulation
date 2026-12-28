@@ -252,6 +252,7 @@ fn i9242_no_part_is_lifted_again_against_what_nobody_can_carry() {
 /// the first place for good, and the second gate never went up.
 #[test]
 fn i9142_a_place_with_no_way_for_anybody_is_left_for_another() {
+    super::by_themselves();
     let parts = [
         ("gate_1", (-6_000, -2_500, 0)),
         ("gate_1", (-6_000, 3_000, 0)),

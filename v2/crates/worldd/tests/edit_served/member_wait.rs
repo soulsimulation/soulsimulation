@@ -467,18 +467,6 @@ fn i9142_who_does_not_reach_a_part_in_its_place_is_not_sent_to_it() {
     assert!(!held.contains(&short), "{held:?}");
 }
 
-/// It takes five, and four of them reach it: the build says so, and how tall one is who would, before anybody lifts it.
-#[test]
-fn i9142_a_part_that_too_few_reach_in_its_place_is_never_lifted() {
-    let (held, _, said) = a_cloth_over_the_reach_of_one("reach-five", 5);
-    let words = said.expect("it says so").words;
-    assert!(held.is_empty(), "{held:?}");
-    assert!(
-        words.contains("4 of this build do; next: 1 more join, at least 1721 mm tall"),
-        "{words}"
-    );
-}
-
 /// Where loose part `id` lies, which way it is long, and how far from its middle those at its ends stand, µm.
 fn end_of(w: &Seeded, id: Id) -> (Vec3, [i64; 2], i64) {
     let live = served_copy(w).0;

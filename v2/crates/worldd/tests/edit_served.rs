@@ -500,6 +500,17 @@ fn serve_args(
     serve_by(this_build(), w, socket, store, args, envs)
 }
 
+thread_local! {
+    /// Whether the worlds of this row leave a build that stands still to its members.
+    static NO_MINUTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// This row shows what those who build do by themselves, for longer than the minute after which the world does their
+/// step (#9242): its worlds don't.
+fn by_themselves() {
+    NO_MINUTE.set(true);
+}
+
 /// [`serve_args`], by the build `worldd`.
 fn serve_by(
     worldd: &Path,
@@ -510,6 +521,9 @@ fn serve_by(
     envs: &[(&str, &str)],
 ) -> Served {
     let mut command = Command::new(worldd);
+    if NO_MINUTE.get() {
+        command.env("WORLDD_TEST_NO_MINUTE", "1");
+    }
     command.envs(envs.iter().copied());
     command
         .args(["serve", "--dir"])
