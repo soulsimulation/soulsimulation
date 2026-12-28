@@ -1019,6 +1019,11 @@ pub struct Runner {
     pub granted: BTreeMap<Id, Vec3>,
     /// The walks granted an overflow point round a crowded target, until they end (A2-5).
     pub overflow: BTreeSet<Id>,
+    /// The links each order's walk is planned round, if there is another way (#11528: somebody lies there whom no walk
+    /// moves), and whether its last plan found none. The ladder says so; an order whose ask has ended is dropped.
+    keeps_off: BTreeMap<Id, (BTreeSet<Id>, bool)>,
+    /// The orders whose walk is timed anew from its next plan, or from now ([`Runner::timed_anew`]).
+    anew: BTreeSet<Id>,
     /// The bodies held in a place (a seat, a bed) since their spot was granted (#7640): off that spot, never settled
     /// on it again until a new one is granted.
     left_spot: BTreeSet<Id>,
@@ -1220,6 +1225,8 @@ pub struct Wants {
     pub places: Vec<(Moved, Target, Id)>,
     /// Only larger walks whose refusal may name a smaller preset. Keyed by order.
     pub narrow: BTreeMap<Id, crate::planner::NarrowAsk>,
+    /// The links a walk is planned round if it can be ([`Runner::keeps_off`]). Keyed by order.
+    pub off: BTreeMap<Id, BTreeSet<Id>>,
     /// The walkers that need a new line and whose straight way to the leg's end was not clear: the body as it stood
     /// and the leg's end.
     pub lines: Vec<(Moved, Vec3)>,
@@ -1252,6 +1259,8 @@ pub struct Planned {
     pub places: BTreeMap<Id, (Id, Placed)>,
     /// Optional width evidence belonging to the same walk refusal, keyed by body.
     pub narrow: BTreeMap<Id, crate::planner::Narrow>,
+    /// The orders whose way leads over a link they were to keep off ([`Wants::off`]): there is no other.
+    pub only_way: BTreeSet<Id>,
     /// The walks whose granted place a change of the ground took away in the planner's spot tables (A2-5): planned
     /// again.
     pub revoked: Vec<Id>,
@@ -1295,6 +1304,7 @@ impl Planned {
         {
             self.places.clear();
             self.narrow.clear();
+            self.only_way.clear();
             self.lines.clear();
             self.reach.clear();
             self.forms.clear();
@@ -1321,6 +1331,10 @@ impl Planned {
                 self.narrow.remove(body);
             }
         }
+        for (order, _) in later.places.values() {
+            self.only_way.remove(order);
+        }
+        self.only_way.extend(later.only_way);
         self.places.extend(later.places);
         self.narrow.extend(later.narrow);
         self.lines.extend(later.lines);
@@ -1799,6 +1813,8 @@ impl Runner {
             asks: BTreeMap::new(),
             granted: BTreeMap::new(),
             overflow: BTreeSet::new(),
+            keeps_off: BTreeMap::new(),
+            anew: BTreeSet::new(),
             left_spot: BTreeSet::new(),
             route_metrics: BTreeMap::new(),
             refused: Vec::new(),
@@ -1888,6 +1904,45 @@ impl Runner {
         self.overflow.remove(&body);
         self.route_metrics.remove(&body);
         Ok(())
+    }
+
+    /// `body`'s walk is planned again, over another link than `link` if there is one (#11528). [`Runner::only_way`] says so
+    /// once it is.
+    pub(crate) fn keep_off(&mut self, body: Id, link: Id) {
+        let Some(&(_, order)) = self.asks.get(&body) else {
+            return;
+        };
+        let (off, only) = self.keeps_off.entry(order).or_default();
+        off.insert(link);
+        *only = false;
+        self.anew.insert(order);
+        self.route_metrics.remove(&body);
+        self.granted.remove(&body);
+        self.overflow.remove(&body);
+    }
+
+    /// Nobody lies on `link` any more: `body`'s walk may be planned over it.
+    pub(crate) fn off_no_more(&mut self, body: Id, link: Id) {
+        if let Some((_, order)) = self.asks.get(&body)
+            && let Some((off, only)) = self.keeps_off.get_mut(order)
+            && off.remove(&link)
+        {
+            *only = false;
+            self.anew.insert(*order);
+        }
+    }
+
+    /// Whether `order`'s walk, which stood before a way somebody lay before, is to be timed anew: once each time it is
+    /// led by another way, or its way is free (#11528).
+    pub fn timed_anew(&mut self, order: Id) -> bool {
+        self.anew.remove(&order)
+    }
+
+    /// Whether `body`'s walk has no other way than over a link it was to keep off, as its last plan found.
+    pub(crate) fn only_way(&self, body: Id) -> bool {
+        (self.asks.get(&body))
+            .and_then(|(_, order)| self.keeps_off.get(order))
+            .is_some_and(|&(_, only)| only)
     }
 
     /// The world gives `body`'s walk a route (`F_ROUTE`), walked from its first leg.
@@ -2239,6 +2294,14 @@ impl Runner {
         self.holders = bodies;
     }
 
+    /// Whether `body` takes part in anything now, as the world last said ([`Runner::activity_memberships`],
+    /// [`Runner::crews`]), or holds somebody.
+    pub fn takes_part(&self, body: Id) -> bool {
+        self.crews.contains(&body)
+            || (self.activity_memberships.get(&body)).is_some_and(|of| !of.is_empty())
+            || self.held_pairs.iter().any(|&(a, b)| a == body || b == body)
+    }
+
     /// Whether the world's contacts last said `body` holds something ([`Runner::holders`]).
     pub fn holding(&self, body: Id) -> bool {
         self.holders.contains(&body)
@@ -2522,14 +2585,23 @@ impl Runner {
                 self.out_lines.clear();
             }
         }
+        if !self.keeps_off.is_empty() || !self.anew.is_empty() {
+            let orders: BTreeSet<Id> = self.asks.values().map(|&(_, o)| o).collect();
+            self.keeps_off.retain(|o, _| orders.contains(o));
+            self.anew.retain(|o| orders.contains(o));
+        }
         for (who, target, order) in waiting {
             let Some(body) = self.controller.body(who).copied() else {
                 continue;
             };
+            let off = self.keeps_off.get(&order).map(|(off, _)| off.clone());
             if let Some(planned) = planned {
                 // The planner's answer to the last tick's ask, for this order; else asked again.
                 match planned.places.get(&who) {
                     Some((o, Ok((p, legs, metrics)))) if *o == order => {
+                        if let Some((_, only)) = self.keeps_off.get_mut(&order) {
+                            *only = planned.only_way.contains(&order);
+                        }
                         self.route_metrics.insert(who, (order, *metrics));
                         self.granted.insert(who, p.at);
                         self.left_spot.remove(&who);
@@ -2548,17 +2620,24 @@ impl Runner {
                                 .is_some_and(|&(o, sent)| o == order && b.out(sent))
                             {
                                 self.out_places.insert(who, (order, b.next));
+                                wants.off.extend(off.map(|o| (order, o)));
                                 wants.places.push((body, target, order));
                             }
                         }
-                        None => wants.places.push((body, target, order)),
+                        None => {
+                            wants.off.extend(off.map(|o| (order, o)));
+                            wants.places.push((body, target, order));
+                        }
                     },
                 }
                 continue;
             }
             match town.spot(who, &target) {
-                Some(Ok(p)) => match town.plan_with_metrics(&body, p.node, p.at) {
-                    Ok((legs, metrics)) => {
+                Some(Ok(p)) => match town.plan_off(&body, p.node, p.at, off.as_ref()) {
+                    (Ok((legs, metrics)), only) => {
+                        if let Some((_, was)) = self.keeps_off.get_mut(&order) {
+                            *was = only;
+                        }
                         self.route_metrics.insert(who, (order, metrics));
                         self.granted.insert(who, p.at);
                         self.left_spot.remove(&who);
@@ -2567,7 +2646,7 @@ impl Runner {
                         }
                         self.route(who, &legs);
                     }
-                    Err(e) => self.end(who, named(e.name)),
+                    (Err(e), _) => self.end(who, named(e.name)),
                 },
                 Some(Err(name)) => self.end(who, named(name)),
                 None => {}

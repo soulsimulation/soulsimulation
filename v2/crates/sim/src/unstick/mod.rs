@@ -26,9 +26,9 @@
 //!   order ends by name, `goal-unreachable`, naming what it
 //!   waited for and a next step ([`UNREACHABLE_NEXT`]); one that ends inside another body's room is then stepped back
 //!   out of it, as a step aside of its own body, so it stands with the room a walk answered done keeps ([`back_out`],
-//!   #5711). Each is a [`Record`] in [`Ladder::log`]. Where somebody lies at the far end of its way out with no room
-//!   beside ([`lies_beyond`], #11528), no rung helps: they are not asked, and a way planned again is the same one, as
-//!   no plan counts who is where. Its order ends at 3 s and says so.
+//!   #5711). Each is a [`Record`] in [`Ladder::log`]. Where somebody lies at an end of its way with no room
+//!   beside, no rung helps: it is planned round them, or the world walks one who sleeps aside, or its order ends and
+//!   says who lies there ([`lying`], #11528).
 //! - **Still bodies** (Gene's decision, 0.132 A2-3: no Soul is left stuck). When the only way is blocked, the world
 //!   moves a still body aside by the smallest step that clears the walker's line: across that line, to
 //!   [`CLEAR`] from it, onto legal ground and clear of every other body, the nearer side first, at walking speed and
@@ -72,6 +72,7 @@
 //!
 //! Integers only: µm and µs. Not here: the order to stay (E3), refusing edits (G2), the auditor (K11), births (K10).
 
+pub mod lying;
 pub mod town;
 
 use crate::controller::{Controller, Track};
@@ -84,6 +85,7 @@ use crate::routes::Mask;
 use crate::walk::stall::OnLine;
 use crate::walk::town::{LYING_NEAR, Town};
 use crate::walk::{Leg, World, node_of};
+use lying::{LYING_BY, Past};
 use replica::effects::Refusal;
 use replica::encode::Value;
 use replica::host::{F_HELD, F_SHOULDER, Progress};
@@ -600,27 +602,6 @@ fn rests_at(
 /// Each body's place and class (body, point, class), by node.
 type PlacesByNode = BTreeMap<Id, Vec<(Id, Vec3, Size)>>;
 
-/// Who lies so near the far end of `link` that `who`, at its near end, lands nowhere there (#11528), each with how far from
-/// its landing ([`Town::lies_before`]).
-fn lies_beyond(runner: &Runner, town: &Town, who: Id, link: Id) -> OnLine {
-    let c = &runner.controller;
-    let far = (c.body(who)).and_then(|b| town.far_side(link, node_of(b), b.pose.position));
-    let Some((k, node, end)) = far else {
-        return OnLine::new();
-    };
-    let near = c.near().bodies_within(node, [end.x, end.z], LYING_NEAR);
-    let lying: Vec<_> = (near.into_iter())
-        .filter_map(|(id, _)| Some((id, c.body(id)?)))
-        .filter(|(id, b)| *id != who && lies_on_floor(c, b))
-        .map(|(id, b)| (id, b.pose.position))
-        .collect();
-    if lying.is_empty() {
-        return OnLine::new();
-    }
-    let by = town.lies_before(who, link, k, &lying);
-    by.into_iter().map(|(id, d)| (id, d, true)).collect()
-}
-
 /// A body's size class, as its controller slot holds it (standard for one it does not hold).
 fn size_of(runner: &Runner, body: Id) -> Size {
     runner
@@ -1079,6 +1060,11 @@ pub struct Ladder {
     /// Who stands for something on its way that goes by, as long as an end of that is known (#4932): no rung for them,
     /// and their time without progress begins anew after it. The caller says who.
     pub let_by: BTreeSet<Id>,
+    /// The walks that stand before a way at whose end somebody lies ([`lying`], #11528).
+    lying: BTreeMap<Id, lying::Lying>,
+    /// Whether the caller answers [`Ladder::lie_before`]: the world walks one who sleeps out of a way. Else such a walk
+    /// ends.
+    pub asks_who_lies: bool,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -1211,6 +1197,8 @@ impl Ladder {
             .retain(|who, _| running.contains(who) || outs.contains(who));
         let walkers = &self.walkers;
         self.clocks.retain(|who, _| walkers.contains_key(who));
+        let walks = |who: &Id, order: Id| walkers.get(who).is_some_and(|w| w.order == order);
+        self.lying.retain(|who, l| walks(who, l.order));
     }
 
     /// Who closes the way of `who`'s walk (#9344, [`crate::walk::stall::closers`]): those on the line to the corner it
@@ -1950,12 +1938,30 @@ impl Ladder {
                 }
             }
             let idle = c.idle;
+            // Before a link, or as near it as whoever lies there lets it come.
             let link = waits
                 .map(|(l, _)| l)
-                .or(leg.link.filter(|_| gap <= skills::route::NEAR_LINK));
+                .or(leg.link.filter(|_| gap <= LYING_BY));
             let lies = match link {
-                Some(l) if idle >= REROUTE && !held => lies_beyond(runner, town, who, l),
+                Some(l) if !held && (idle >= REROUTE || self.lying.contains_key(&who)) => {
+                    let to = (l, leg.link.map(|_| leg.to));
+                    lying::lie_at(runner, town, who, to, &BTreeSet::new())
+                }
                 _ => OnLine::new(),
+            };
+            let lies = match self.past_lying(runner, town, (who, order), link, lies) {
+                Past::Shut(by) => by,
+                Past::Open(false) => OnLine::new(),
+                Past::Open(true) => {
+                    self.clocks.insert(who, fresh);
+                    continue;
+                }
+                Past::Waits => {
+                    if let Some(c) = self.clocks.get_mut(&who) {
+                        c.at = now;
+                    }
+                    continue;
+                }
             };
             if idle >= END || !lies.is_empty() {
                 // E16: the ending names a next step, as every refusal does.
@@ -1981,7 +1987,7 @@ impl Ladder {
                 };
                 let detail = match link {
                     Some(l) if !lies.is_empty() => format!(
-                        "somebody lies at the other end of {}, with no room beside; {LIES_NEXT}",
+                        "somebody lies at {}, with no room beside; {LIES_NEXT}",
                         way(l)
                     ),
                     _ => format!(

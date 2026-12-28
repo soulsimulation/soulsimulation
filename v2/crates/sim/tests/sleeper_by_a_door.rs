@@ -11,6 +11,7 @@ use replica::pose::{Frame, Quat, Vec3};
 use sim::controller::{Part, Stance};
 use sim::host::Runner;
 use sim::links::{End, Kind, Link};
+use sim::unstick::lying::off_the_ways;
 use sim::unstick::{LIES_NEXT, Ladder, Rung};
 use sim::walk::town::Town;
 
@@ -341,30 +342,52 @@ fn i11528_three_leave_one_after_another_past_one_asleep() {
     }
 }
 
-/// Whoever is in a house gets out of it, though somebody fell asleep before its door (#11528), in its middle, wherever
-/// they set out: a house's front door as a served village has it, 1.2 m wide with the sleeper 0.45 m before it, and a
-/// narrower one.
+/// Whoever is walked out of a way in their sleep is led where they shut none (#11528): on the same floor, the nearest such
+/// place, with their middle, head and feet clear of every end of every way there; never beside one door to lie before
+/// the next.
 #[test]
-fn i11528_one_asleep_before_a_house_door_shuts_nobody_in() {
-    let at = [(0, 0), (0, 250_000), (0, 450_000), (0, 600_000), (0, 900_000)];
-    let mut shut = Vec::new();
-    for way in [(None, 900_000), (Some(1_200), 1_200_000)] {
-        for bed in beds(LEGS, &at) {
-            let went = walks_out(way, &[bed], &[LEGS]);
-            let not: Vec<_> = went.iter().filter(|w| w.how.is_err()).collect();
-            println!(
-                "#11528 house door, {} wide, asleep {:?} turned {}: {} walks, {} shut in, said {:?}",
-                way.1,
-                bed.at,
-                bed.turned,
-                went.len(),
-                not.len(),
-                not.first().map(|w| (&w.how, w.after))
-            );
-            shut.extend(not.iter().map(|w| format!("{}: {:?} after {}", w.of, w.how, w.after)));
+fn i11528_whoever_makes_way_lies_where_it_shuts_no_way() {
+    let (mut asked, mut none, mut far) = (0, 0, 0);
+    for deck in [None, Some(1_200)] {
+        let mut t = town(deck);
+        for (l, out, inn) in doorways(&t) {
+            for (e, s, at) in [out, inn].into_iter().flat_map(|e| {
+                [1, -1].into_iter().flat_map(move |s| {
+                    [0, 250_000, 450_000, 900_000].map(move |far| (e, s, off(&e, s, 0, far)))
+                })
+            }) {
+                let (mut c, who) = (Runner::new(TICK), id(7));
+                if put((&mut t, &mut c), (who, LEGS), (e.floor, at, Quat::IDENTITY)).is_none() {
+                    continue;
+                }
+                asleep(&mut c, who);
+                asked += 1;
+                let Some((node, to)) = off_the_ways(&c, &t, who, &[]) else {
+                    println!("#11528 {l:?}: none from {at:?} on side {s}", l = l.id);
+                    none += 1;
+                    continue;
+                };
+                assert_eq!(node, e.floor);
+                let len = |a: Vec3, b: Vec3| {
+                    ((i128::from(a.x - b.x)).pow(2) + (i128::from(a.z - b.z)).pow(2)).isqrt() as i64
+                };
+                far = far.max(len(at, to));
+                let (dx, dz) = (to.x - at.x, to.z - at.z);
+                let long = len(at, to);
+                for k in [0, 570_000, -570_000] {
+                    let p = Vec3::new(to.x + dx * (k / 1_000) / (long / 1_000), to.y, to.z + dz * (k / 1_000) / (long / 1_000));
+                    for (l, a, b) in doorways(&t) {
+                        for e in [a, b].into_iter().filter(|e| e.floor == node) {
+                            let gap = sim::spots::to_segment(p, e.a, e.b);
+                            assert!(gap >= 560_000, "{:?}: {gap} from {:?}", l.id, e.middle());
+                        }
+                    }
+                }
+            }
         }
     }
-    assert!(shut.is_empty(), "{} shut in:\n{}", shut.len(), shut.join("\n"));
+    println!("#11528 led off: {asked} asked, {none} have no place, the farthest goes {far}");
+    assert!(asked > 40 && none * 10 < asked, "{none} of {asked}");
 }
 
 /// Where nobody fits past whoever sleeps there, a walk ends as soon as it has stood still for 3 s, and says who is in the
@@ -376,7 +399,7 @@ fn i11528_with_no_room_beside_one_asleep_a_walk_says_so_at_once() {
         let mut beds = beds(LEGS, &BEFORE);
         for w in walks_out(way, &beds, &[LEGS]) {
             let said = w.how.expect_err(&w.of);
-            assert!(said.starts_with("goal-unreachable: somebody lies at the other end of the "));
+            assert!(said.starts_with("goal-unreachable: somebody lies at the "));
             assert!(said.ends_with(LIES_NEXT), "{said}");
             assert!(w.after < 7_000_000, "{}: {}", w.of, w.after);
             walks += 1;

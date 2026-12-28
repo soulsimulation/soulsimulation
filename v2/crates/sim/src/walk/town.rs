@@ -96,7 +96,7 @@ const AT_EDGE: i64 = 20;
 /// How near its end a straight walk [`Town::walks_straight`] checks must come, µm: the mover's rounding.
 pub const STRAIGHT_WITHIN: i64 = 10_000;
 /// How far a crossing's landing may be moved onto the far surface, µm: less than a body's radius (#3168).
-const LAND: i64 = HUMAN_RADIUS * 1000;
+pub(crate) const LAND: i64 = HUMAN_RADIUS * 1000;
 /// What a landing beside one who lies keeps besides both radii, µm: the ground's rounding (#11528).
 const LANDS_APART: i64 = 20_000;
 /// How near an end's middle those who lie there are looked at, µm: more than half of any end and both radii (#11528).
@@ -5296,6 +5296,41 @@ pub struct RouteMetrics {
 }
 
 impl Town {
+    /// [`Town::plan_with_metrics`] by another way than the links `off`, on which somebody lies whom no walk moves
+    /// (#11528); the way over them when there is no other, and whether it is the only one.
+    #[allow(clippy::type_complexity)]
+    pub fn plan_off(
+        &mut self,
+        body: &Body,
+        node: Id,
+        goal: Vec3,
+        off: Option<&BTreeSet<Id>>,
+    ) -> (Result<(Vec<Leg>, RouteMetrics), Refusal>, bool) {
+        let Some(off) = off.filter(|o| !o.is_empty()) else {
+            return (self.plan_with_metrics(body, node, goal), false);
+        };
+        let size = self.size_of(body.id);
+        let other = |t: &mut Town, off: &BTreeSet<Id>| match size {
+            Size::Standard => t.map.keep_off(off),
+            _ => {
+                if let Some(g) = t.classes.get_mut(&size) {
+                    g.map.keep_off(off);
+                }
+            }
+        };
+        other(self, off);
+        let by_another = self.plan_with_metrics(body, node, goal);
+        other(self, &BTreeSet::new());
+        match by_another {
+            Ok(way) => (Ok(way), false),
+            Err(_) => {
+                let way = self.plan_with_metrics(body, node, goal);
+                let only = way.is_ok();
+                (way, only)
+            }
+        }
+    }
+
     /// The existing route search, with its metrics retained. Called by the planner, never by the clock.
     pub fn plan_with_metrics(
         &mut self,
@@ -6941,6 +6976,37 @@ fn link_seen(
     })
 }
 
+/// An end of a way between two floors, in the frame of the floor it is on ([`Town::ends_near`]).
+pub(crate) struct WayEnd {
+    a: Vec3,
+    b: Vec3,
+    /// Square to it, thousandths.
+    square: [i64; 2],
+    inner: Option<Vec3>,
+}
+
+impl WayEnd {
+    /// How far `p` is from it, µm, and from the ground `ahead` µm before it, on either side the way may leave it by.
+    pub(crate) fn far_from(&self, p: Vec3, ahead: i64) -> i64 {
+        let mid = |a: i64, b: i64| a + (b - a) / 2;
+        let m = Vec3::new(mid(self.a.x, self.b.x), p.y, mid(self.a.z, self.b.z));
+        let [sx, sz] = self.square;
+        let out = |side: i64| {
+            Vec3::new(m.x + side * sx * ahead / 1_000, p.y, m.z + side * sz * ahead / 1_000)
+        };
+        let end = to_segment(p, self.a, self.b);
+        let sides = [1, -1].into_iter().filter(|&side| {
+            // Not the side the way itself is on.
+            (self.inner).is_none_or(|o| {
+                i128::from(o.x - m.x) * i128::from(side * sx)
+                    + i128::from(o.z - m.z) * i128::from(side * sz)
+                    <= 0
+            })
+        });
+        sides.map(|side| to_segment(p, m, out(side))).fold(end, i64::min)
+    }
+}
+
 impl Town {
     /// Where a crossing of `link` to its end `k` stands a body of `size` there, as [`Town::track_of`] lands it, and the
     /// other spots along that end, the nearest first, that a crossing may take instead ([`crate::host::landing_offs`]).
@@ -6974,6 +7040,25 @@ impl Town {
             })
             .collect();
         Some((at, others))
+    }
+
+    /// Every end on `node` of a way between two floors, within `reach` (µm) of `at`.
+    pub(crate) fn ends_near(&self, node: Id, at: Vec3, reach: i64) -> Vec<WayEnd> {
+        let links = self.buildings.iter().flat_map(|b| &b.links);
+        let ends = links.flat_map(|l| [(l.ends[0], l.ends[1]), (l.ends[1], l.ends[0])]);
+        ends.filter_map(|(e, other)| {
+            let e = e.filter(|e| e.floor == node && flat2(e.middle(), at) <= sq128(reach))?;
+            // Square to the end, away from the way: the side the other end isn't on, where that is in one frame.
+            let (dx, dz) = (e.b.x - e.a.x, e.b.z - e.a.z);
+            let long = i64::try_from((sq128(dx) + sq128(dz)).isqrt()).ok()?.max(1);
+            Some(WayEnd {
+                a: e.a,
+                b: e.b,
+                square: [-dz * 1_000 / long, dx * 1_000 / long],
+                inner: other.filter(|o| o.floor == node).map(|o| o.middle()),
+            })
+        })
+        .collect()
     }
 
     /// The far end of `link` for a body on `node` at `at`: which it is, its floor and its middle.

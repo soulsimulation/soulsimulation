@@ -390,7 +390,10 @@ impl Planner {
         }
         for (body, target, order) in &w.places {
             let placed = self.isolated(
-                |me| me.place(body, target, *order, trace, &mut out.searched),
+                |me| {
+                    let off = w.off.get(order);
+                    me.place((body, target, *order), off, trace, &mut out)
+                },
                 || Some(Err(FAILED)),
             );
             if let Some(r) = placed {
@@ -450,22 +453,23 @@ impl Planner {
     /// purpose (S13d).
     fn place(
         &mut self,
-        body: &crate::mover::Body,
-        target: &crate::spots::Target,
-        order: Id,
+        (body, target, order): (&crate::mover::Body, &crate::spots::Target, Id),
+        off: Option<&BTreeSet<Id>>,
         trace: &mut GroundTrace,
-        searched: &mut u64,
+        out: &mut Planned,
     ) -> Option<crate::host::Placed> {
         self.fault(body.id);
         let key = || format!("key={}", GroundTrace::key(body.id, order));
         let r = match self.town.spot(body.id, target) {
             Some(Ok(p)) => {
                 trace.line("lookup-grant", key);
-                *searched += 1;
+                out.searched += 1;
                 trace.line("route-start", key);
-                let result = self
-                    .town
-                    .plan_with_metrics(body, p.node, p.at)
+                let (way, only) = self.town.plan_off(body, p.node, p.at, off);
+                if only {
+                    out.only_way.insert(order);
+                }
+                let result = way
                     .map(|(legs, metrics)| (p, legs, metrics))
                     .map_err(|e| e.name);
                 trace.line("route-end", || {

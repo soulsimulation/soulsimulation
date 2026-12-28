@@ -369,6 +369,8 @@ impl Walk {
             return (None, false);
         }
         let mut planned = None;
+        // One that stood before a way somebody slept before is timed from where it goes on (#11528).
+        self.planned &= !b.runner.timed_anew(self.order);
         if !self.planned
             && let Some(metrics) = b.runner.route_metrics(self.body, self.order)
         {
