@@ -390,14 +390,9 @@ pub fn look(
         let Some(course) = course else { continue };
         let mut changes = vec![set(b.id, F_COURSE, course.to_value())];
         if off && b.steer.is_none() {
-            let own = Course {
-                t0: now - b.phase,
-                going: Default::default(),
-                ..b.course.clone()
-            };
             let itself = Steer {
                 by: b.id,
-                own,
+                own: punts::left_at(&b.course, now),
                 left: now,
                 wake: vec![b.at],
             };

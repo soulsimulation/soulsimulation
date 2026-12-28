@@ -341,7 +341,7 @@ pub fn plan(
     let steered = steering.is_some();
     let mut s = steering.unwrap_or(Steer {
         by: body,
-        own: course.clone(),
+        own: punts::left_at(course, now),
         left: now,
         wake: Vec::new(),
     });
