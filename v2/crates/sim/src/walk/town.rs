@@ -1184,11 +1184,10 @@ impl Installing<'_> {
     }
 
     /// The ground `fresh` built put in place: the whole swapped in, or its squares cut again replaced on the route map
-    /// and the open ground's surface and each building read again replaced; `after` its basis, `tree` the tree as the
-    /// part left it.
+    /// and the open ground's surface and each building read again replaced; `after` its basis.
     fn put(
         self,
-        (tree, ground): (&Tree, Id),
+        ground: Id,
         (fresh, after): (Fresh, Basis),
         versions: &Versions,
         left: &mut Left,
@@ -1232,7 +1231,7 @@ impl Installing<'_> {
                     self.map,
                     self.surfaces,
                     self.buildings,
-                    (tree, ground),
+                    (&after.known, ground),
                     bs,
                     versions,
                 );
@@ -1241,7 +1240,7 @@ impl Installing<'_> {
                 self.map,
                 self.surfaces,
                 self.buildings,
-                (tree, ground),
+                (&after.known, ground),
                 bs,
                 versions,
             ),
@@ -1252,13 +1251,14 @@ impl Installing<'_> {
     }
 }
 
-/// Each building read again replaced on the route map, its floors' surfaces with it; `tree` as the part left it, and
-/// its open ground (whose gates are a building of its own, never one that left).
+/// Each building read again replaced on the route map, its floors' surfaces with it; `known` as the rebuild left it,
+/// which has each of them that is one still: this town's own tree may lack what was written without its ground
+/// ([`Town::left_behind`]); and the open ground (whose gates are a building of its own, never one that left).
 fn put_buildings(
     map: &mut Map,
     surfaces: &mut BTreeMap<Id, Surface>,
     buildings: &mut Vec<Building>,
-    (tree, ground): (&Tree, Id),
+    (known, ground): (&BTreeMap<Id, BTreeSet<Id>>, Id),
     bs: Vec<(Building, BTreeMap<Id, Surface>)>,
     versions: &Versions,
 ) {
@@ -1274,7 +1274,7 @@ fn put_buildings(
         surfaces.extend(floors);
         let at = list.get(&b.thing).copied();
         // A building removed (S13), or left with no floor (#5216): it leaves the list, with its floors' surfaces.
-        if b.thing != ground && !is_building(tree, b.thing) {
+        if b.thing != ground && !known.contains_key(&b.thing) {
             if let Some(i) = at {
                 for f in buildings.remove(i).floors.keys() {
                     surfaces.remove(f);
@@ -3311,7 +3311,7 @@ impl Town {
             let (Some(g), Some(b)) = (self.classes.get_mut(&size), after.classes.get(&size)) else {
                 unreachable!("check_install matched the prepared classes");
             };
-            Installing::of(g).put((&self.tree, ground), (f, b.clone()), &versions, &mut left);
+            Installing::of(g).put(ground, (f, b.clone()), &versions, &mut left);
         }
         Installing {
             map: &mut self.map,
@@ -3322,7 +3322,7 @@ impl Town {
             passages: &mut self.passages,
             square_pieces: &mut self.square_pieces,
         }
-        .put((&self.tree, ground), (fresh, after), &versions, &mut left);
+        .put(ground, (fresh, after), &versions, &mut left);
         self.versions = versions;
         // The wet surfaces follow the map's wet pieces (#3225).
         if self.water.built {
