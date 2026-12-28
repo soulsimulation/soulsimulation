@@ -69,7 +69,7 @@ Add `-f reseed=fresh` when the new build cannot read Eden's store. The inputs:
 | `dry_run` | true | Build, stage and check against the live build; nothing moves or goes live, nothing is published |
 | `date` | today (UTC) | The changelog date; give a real ship the date of its dry run of the same head, or stage refuses |
 | `v2` | true | Also release the engine (the jobs `v2` and `v2-move`); `false` releases the page alone |
-| `reseed` | none | `fresh`, or a label to resume: Eden's reseed on this build before the move (`rollback-v2.yml -f reseed=<label>` undoes it) |
+| `reseed` | none | `fresh`, or a label to resume: Eden's reseed on this build before the move (`rollback-v2.yml -f reseed=<label> -f dry_run=false` undoes it) |
 | `eyes` | `gpu-runner` | Where the browser checks run: the `eyes` job on a `souls-timed` GPU runner, a GPU workstation (`laptop`), or the hosted runner (`runner`, no GPU) |
 | `gate` | `report` | `required` makes a real ship need the receipts release (the old path) |
 | `accept_host_codes`, `unload_still` | none | Passed to ship.sh (`--accept-host-codes`, such as `halted`; `--unload-still 0\|1`) |
@@ -385,7 +385,8 @@ Code rolls back; data never does.
   [-f dry_run=true]`, the command a failed ship's summary prints. It refuses, changing nothing, unless the live build
   is `from` and `build` is the previous one ([history](history/release-until-0.157.md#rollback-without-ssh)).
 - **The engine:** `gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live build> -f
-  worlds="<world> ..." -f target=production`; a reseed's undo is `-f reseed=<label>`
+  worlds="<world> ..." -f dry_run=false`; a reseed's undo is `-f reseed=<label> -f dry_run=false`. Without
+  `dry_run=false` either only looks
   ([a rollback](../v2/docs/release.md#a-rollback)).
 
 ## Accepted exceptions
