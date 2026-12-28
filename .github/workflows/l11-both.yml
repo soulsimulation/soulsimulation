@@ -16,6 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: the rule command
+            commit: 62ebfcee12e858ca7e0982bee6500ad8ca17a13e
+            run: bash .trial/.github/trial/rule-start.sh
           - name: both halves of the waking
             commit: 225e7cc79ce08722049ea8e0a8222040d2f3b71f
             client: d75f55d970eb6e80eea0feaf59ef86bab63edc6d
