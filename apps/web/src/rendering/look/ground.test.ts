@@ -467,10 +467,14 @@ test('the classes of stones share one program, and their shades one: how far the
   const eye = { value: new THREE.Vector4() }, keys = [stoneMaterial(CLASSES[0].reach), rockMaterial({ eye, fine: true }), rockMaterial({ eye, fine: false })].map((m) => m.customProgramCacheKey()); assert.equal(new Set(keys).size, 3);
 });
 
-test('rocks of one drawing look the same whichever of them the page has first', () => {
-  const g = new THREE.DodecahedronGeometry(1, 1), lie = (x: number) => { const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial()); m.position.set(x, 0.4, 0); return m; };
-  const shape = (at: number[]) => { const s = new Strewn(), rocks = at.map(lie); while (s.dress(rocks, [], ['#977766'])); return [...rocks[0].geometry.attributes.position.array]; };
-  assert.deepEqual(shape([3, 40]), shape([40, 3])); assert.notDeepEqual(shape([3]), shape([40]));
+test('a rock looks the same on every visit, whatever became of the others of its drawing; it is pale and warm, and no wider than it was', () => {
+  const drawn = (size: number) => new THREE.DodecahedronGeometry(size, 1), g = drawn(1), lie = (x: number, of = g) => { const m = new THREE.Mesh(of, new THREE.MeshStandardMaterial()); m.position.set(x, 0.4, 0); return m; };
+  const visit = (rocks: THREE.Mesh[]) => { const s = new Strewn(); for (const n of rocks.keys()) while (s.dress(rocks.slice(0, n + 1), [], ['#6b5c55'])); return rocks.at(-1)!.geometry; }, at = (of: THREE.BufferGeometry) => [...of.attributes.position.array];
+  const first = visit([lie(3), lie(20), lie(40)]), p = first.attributes.position, c = first.attributes.color;
+  for (const others of [[lie(20)], [lie(4), lie(20)], [lie(20), lie(3)], []]) assert.deepEqual(at(visit([...others, lie(40)])), at(first));
+  assert.notDeepEqual(at(visit([lie(40, drawn(1.1))])), at(first), 'another drawing is another rock');
+  for (let i = 0; i < c.count; i++) assert.ok(c.getX(i) > 0.45 && c.getX(i) > 1.25 * c.getY(i) && c.getY(i) > 1.4 * c.getZ(i), 'pale clay, though the stones of the ground are grey');
+  for (let i = 0; i < p.count; i++) if (p.getY(i) > -0.7) assert.ok(Math.hypot(p.getX(i), p.getZ(i)) < 1, 'above the crumbs it stays inside its outline');
 });
 
 test('no comment in the shaders of stones hides what stands behind it on its line', () => {

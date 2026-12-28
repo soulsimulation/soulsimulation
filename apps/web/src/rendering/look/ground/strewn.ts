@@ -12,8 +12,8 @@ import { hash, quiet } from './stones.ts';
 /** `rock`: pieces of one outcrop share a number, and are of one stone. `lean`: tipped by so much, going down towards `over`. */
 export type Part = { box: THREE.Box3; turn: number; middle: THREE.Vector2; rock?: number; lean?: number; over?: number; /** How far it reaches each way from its box's middle, level, `WAYS` round. */ reach?: Float32Array; };
 const WAYS = 32;
-/** Of the lightness 1, linear. */
-const OCHER = new THREE.Color().setRGB(1.80, 0.85, 0.30);
+/** Clay the sun has bleached: of the lightness 1, linear. */
+const PALE = new THREE.Color().setRGB(1.34, 0.95, 0.57);
 function reachOf(count: number, at: (i: number) => readonly [number, number]): Float32Array {
   const far = new Float32Array(WAYS); for (let i = 0; i < count; i++) { const [a, b] = at(i); for (let k = 0; k < WAYS; k++) far[k] = Math.max(far[k], a * Math.cos(k / WAYS * Math.PI * 2) + b * Math.sin(k / WAYS * Math.PI * 2)); } return far;
 }
@@ -58,11 +58,11 @@ export function beds(parts: readonly Part[]): Part[] {
   });
 }
 /** The same bodies, broken from rock. `most`: triangles to spend; the larger a body, the finer. `alone`: a number of its own for a
- *  rock that the world has placed singly: people walk round it, so it reaches as far each way as it did, and breaks as no other.
+ *  rock that the world has placed singly: people walk round it, so it reaches as far each way as it did.
  *  `inset`: metres it is drawn smaller all round, for a coarse shape that casts the shadow of a finer one and must not shade it. */
 export const restone = (geometry: THREE.BufferGeometry, palette: readonly THREE.Color[], most: number, alone?: number, inset = 0): THREE.BufferGeometry => finish(restoneWork(geometry, palette, most, alone, inset));
 /** A rock that stands alone: a round body inside each outline, at most three fifths as high as long, and what has come off it, at its
- *  foot: one or two stones of its own, half in the sand, and crumbs. All of it lies where the world has the rock. */
+ *  foot: one or two stones of its own, half in the sand, and crumbs. The stones lie at its outline, crumbs a step beside it: all of it low enough to walk over. */
 function crumbled(stand: Part[], floor: number, alone: number): Part[] {
   const r = (k: number, s: number) => hash(k, alone, s), long = (p: Part) => Math.max(p.box.max.x - p.box.min.x, p.box.max.z - p.box.min.z), out = [...stand].sort((a, b) => long(b) - long(a));
   for (const [k, p] of out.entries()) p.box.max.y = Math.min(p.box.max.y, floor + (0.52 + 0.12 * r(k, 91)) * long(p));
@@ -110,8 +110,8 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
     const co = Math.cos(part.turn), si = Math.sin(part.turn), p = g.attributes.position, q = g.attributes.normal, back = g.attributes.hollow, rock = (part.rock === undefined ? k + 50 : 9 + parts.length) + (alone ?? 0) * 5, // one outcrop, one stone
       r = hash(rock, 3, 5), t = 0.8 * hash(rock, 3, 6) + 0.2 * hash(k, 3, 7), even = Math.min(0.16, Math.cbrt(size.x * size.y * size.z)); // its skin is as fine on a boulder as on a stone
     if (palette.length) c.copy(palette[Math.min(palette.length - 1, Math.floor(r ** 1.4 * palette.length))]).multiplyScalar(0.85 + 0.45 * t); else c.setRGB(0.2, 0.16, 0.13);
-    // one that people stand before is never coal: lighter than the sand, as clay the sun has bleached, ocher with something of this world's stones
-    if (alone !== undefined) { c.multiplyScalar(1 / Math.max(0.02, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)); c.lerp(OCHER, 0.75).multiplyScalar(0.27 + 0.05 * t); }
+    // one that people stand before is never coal: lighter than the sand, as clay the sun has bleached, nearly bone, with something of this world's stones; the rust is the skin's (rock-skin.ts)
+    if (alone !== undefined) { c.multiplyScalar(1 / Math.max(0.02, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)); c.lerp(PALE, 0.8).multiplyScalar(0.40 + 0.06 * t); }
     tip.setFromAxisAngle(hinge.set(Math.sin(part.over ?? 0), 0, -Math.cos(part.over ?? 0)), part.lean ?? 0);
     // its outline from above laid on the one it had, by what stands out of the sand
     const now = laid || alone === undefined || !part.reach ? null : reachOf(p.count, (i) => (p.getY(i) - from.y) * scale.y < -0.19 * size.y ? [0, 0] : [(p.getX(i) - from.x) * scale.x, (p.getZ(i) - from.z) * scale.z]);
@@ -136,11 +136,10 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
   out.userData.feet = feet; out.computeBoundingBox(); out.computeBoundingSphere(); return out;
 }
 
-/** A number for a rock that is a thing of its own in the world, from where it stands; none for a field of them. Its place is worked out
- *  here: a mesh that has not been drawn yet does not have it, and would be another shape on another visit. */
-const single = (mesh: THREE.Mesh) => { if ((mesh as THREE.InstancedMesh).isInstancedMesh || mesh.userData.scatter) return undefined; mesh.updateWorldMatrix(true, false); const { elements: e } = mesh.matrixWorld; return 1 + Math.floor(997 * hash(Math.round(e[12] * 4), Math.round(e[14] * 4), 77)); };
-/** Rocks of one drawing share a shape: the least of their numbers, whichever of them the page has first. */
-const numberOf = (rocks: readonly THREE.Mesh[], mesh: THREE.Mesh) => { const own = single(mesh); return own === undefined ? own : Math.min(...rocks.map((r) => (r.geometry === mesh.geometry ? single(r) ?? Infinity : Infinity))); };
+/** A number for a rock that is a thing of its own in the world, from what the world has drawn there, its points; none for a field of them.
+ *  Not from its place, nor from the others like it: those of one drawing share a shape, and one that is moved, taken away or comes later
+ *  would give all of them another on the next visit. */
+const single = (mesh: THREE.Mesh) => { if ((mesh as THREE.InstancedMesh).isInstancedMesh || mesh.userData.scatter) return undefined; const p = mesh.geometry.attributes.position; let n = p.count; for (let i = 0; i < p.count; i++) n = Math.floor(2 ** 31 * hash(Math.round(p.getX(i) * 500) + 7 * Math.round(p.getZ(i) * 500), Math.round(p.getY(i) * 500), n)); return 1 + n % 997; };
 const one = new THREE.Matrix4(), where = new THREE.Vector3();
 type Swapped = { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; /** Where it lay when that was last looked at. */ lay?: number[] };
 /** Has the world moved it, or one of its copies, since the last time this was asked? */
@@ -187,7 +186,7 @@ export class Strewn {
       const g = mesh.geometry, pool = (mesh as THREE.InstancedMesh).isInstancedMesh; let now = this.shapes.get(g);
       if (!now) {
         if (left++ || this.work && this.work.of !== g && rocks.some((r) => r.geometry === this.work!.of)) { left++; continue; }
-        if (this.work?.of !== g) this.work = { of: g, rows: this.broken(g, palette, pool ? (mesh as THREE.InstancedMesh).count : 0, numberOf(rocks, mesh)) };
+        if (this.work?.of !== g) this.work = { of: g, rows: this.broken(g, palette, pool ? (mesh as THREE.InstancedMesh).count : 0, single(mesh)) };
         let s = this.work.rows.next(); while (!s.done && performance.now() < until) s = this.work.rows.next(); if (!s.done) continue;
         this.work = null; left--; this.shapes.set(g, now = s.value[0]); if (s.value[1]) this.fines.set(now, s.value[1]);
       }

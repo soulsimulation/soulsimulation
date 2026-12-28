@@ -50,8 +50,10 @@ vec4 stoneSkin( vec3 p, float px ) {
   show = smoothstep( 0.45, 0.20, px * 13.0 ); if ( show > 0.0 ) skin += ( 0.15 - 0.06 * fine ) * show * ( stoneAt( p, vec3( 13.0 ), 3.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
   if ( vStoneHigh.z > 0.5 ) skin += 0.35 * ( stoneAt( p, vec3( 4.0 ), 0.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.9 * ( stoneAt( p, vec3( 0.75 ), 9.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.55 * smoothstep( 0.16, 0.05, px ) * ( stoneAt( bent, vec3( 0.9, 5.0, 0.9 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ); // in the open its beds are weathered out
   if ( clay > 0.5 ) { // coarse as a biscuit: knobs as broad as a hand, crumbs down to a finger's breadth, and here and there a pit
-    skin += 0.50 * ( stoneAt( bent, vec3( 1.1 ), 31.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.42 * smoothstep( 0.45, 0.20, px * 2.7 ) * ( stoneAt( bent, vec3( 2.7 ), 37.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.34 * smoothstep( 0.60, 0.30, px * 6.1 ) * ( stoneAt( bent, vec3( 6.1 ), 41.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
-    vec4 n = stoneAt( bent, vec3( 1.9 ), 43.0 ); float t = clamp( ( n.x - 0.66 ) / 0.30, 0.0, 1.0 ); skin -= 0.50 * smoothstep( 0.45, 0.20, px * 1.9 ) * torn * vec4( t * t * ( 3.0 - 2.0 * t ), 6.0 * t * ( 1.0 - t ) / 0.30 * n.yzw );
+    skin += 0.50 * ( stoneAt( bent, vec3( 1.1 ), 31.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
+    show = smoothstep( 0.45, 0.20, px * 2.7 ); if ( show > 0.0 ) skin += 0.42 * show * ( stoneAt( bent, vec3( 2.7 ), 37.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
+    show = smoothstep( 0.60, 0.30, px * 6.1 ); if ( show > 0.0 ) skin += 0.34 * show * ( stoneAt( bent, vec3( 6.1 ), 41.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
+    show = smoothstep( 0.45, 0.20, px * 1.9 ); if ( show > 0.0 ) { vec4 n = stoneAt( bent, vec3( 1.9 ), 43.0 ); float t = clamp( ( n.x - 0.66 ) / 0.30, 0.0, 1.0 ); skin -= 0.50 * show * torn * vec4( t * t * ( 3.0 - 2.0 * t ), 6.0 * t * ( 1.0 - t ) / 0.30 * n.yzw ); }
   }
   show = smoothstep( 0.45, 0.20, px * 29.0 ); if ( show > 0.0 ) skin += 0.12 * show * ( stoneAt( p, vec3( 29.0 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
   return skin; }`)
@@ -80,11 +82,18 @@ vec3 stoneFromSand = vec3( 0.0 );
   // sand blown against it, thinning upwards, in tongues; on one that lies singly only where the wind meets it
   float met = vStoneHigh.z > 0.5 ? 1.0 : smoothstep( -0.1, 0.8, - dot( inverseTransformDirection( normal, viewMatrix ).xz, uGroundMore.yz ) );
   float foot = 0.95 * ( 1.0 - smoothstep( 0.04, 0.12 + 0.28 * met, high + ( 0.25 + 0.75 * met ) * ( 0.46 * broad + 0.26 * less - 0.16 * low + ( vStoneHigh.z > 0.5 ? 0.0 : 0.30 * torn ) ) ) );
+  if ( vStoneHigh.z < 0.5 ) { // sand has run up against worn clay in tongues, and lies as sand does: a low sun that strikes the stone only grazes it
+    foot = max( foot, 0.92 * ( 1.0 - smoothstep( 0.02, 0.17, high + 0.30 * broad + 0.22 * less + 0.10 * torn ) ) );
+    normal = normalize( mix( normal, normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ), 0.85 * foot ) );
+  }
   stoneFromSand = 0.8 * exp( - max( 0.0, high ) / 0.7 ) * mix( vec3( 0.75 ), dust / max( 0.02, max( dust.r, max( dust.g, dust.b ) ) ), 0.55 );
   float field = vStoneHigh.z > 0.5 ? 1.0 : 0.4; // no stone has one colour; one seen from near is all but of one
   diffuseColor.rgb *= ( 1.0 + 0.45 * field * broad ) * mix( vec3( 1.0 ), vec3( 1.10, 0.97, 0.86 ), field * smoothstep( -0.1, 0.2, less + 0.6 * broad ) );
   if ( vStoneHigh.z > 0.5 ) diffuseColor.rgb *= clamp( 1.0 - 0.25 * max( 0.0, vStoneHigh.y ) - 0.40 * smoothstep( 0.55, 1.0, - vStoneHigh.y ) * ( 0.8 + 1.2 * less ), 0.5, 1.0 ); // worn edges are bare and dark
-  else diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.66, 0.38, 0.24 ), max( smoothstep( -0.10, 0.55, vStoneHigh.y - 0.40 * up + 0.5 * less ), 0.70 * smoothstep( 0.10, -0.40, skin ) ) ) * ( 1.0 + 0.25 * max( 0.0, - vStoneHigh.y ) ); // rust in its folds, its pits and below, its crests pale
+  else { // its crests pale; rust in its folds and pits, on what faces down, and up from the foot
+    float rust = max( smoothstep( -0.05, 0.42, vStoneHigh.y - 0.32 * up + 0.45 * less ), max( 0.75 * smoothstep( 0.12, -0.35, skin ), 0.8 * ( 1.0 - smoothstep( 0.05, 0.50, high + 0.5 * broad + 0.35 * less ) ) ) );
+    diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.47, 0.21, 0.11 ), rust ) * ( 1.0 + 0.25 * max( 0.0, - vStoneHigh.y ) );
+  }
   diffuseColor.rgb *= mix( 1.0, clamp( 0.92 + 1.25 * ( skin - 0.30 ), 0.35, 1.35 ), near ); diffuseColor.rgb = mix( diffuseColor.rgb, dust, max( dusty * 0.8, foot ) );
   diffuseColor.rgb *= 1.0 - 0.28 * ( 1.0 - smoothstep( 0.05, 0.24, high + 0.16 * broad + 0.08 * less ) ); // where it stands little of the sky reaches it, as the ground before it
 }`);
