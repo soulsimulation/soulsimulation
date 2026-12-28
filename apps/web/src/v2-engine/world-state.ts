@@ -390,6 +390,8 @@ export class WorldState {
   private readonly returned = new Set<string>();
   /** Things first shown and not yet compared with the captured scene (the layer's world pose of their entity). */
   private readonly unchecked = new Set<string>();
+  /** A temporary picture installed by the page and the source definition behind it. */
+  projectionSource?: (id: string, shown: string) => string | undefined;
   /** What a captured scene had of the things drawn otherwise since, by old entity id: an edit that is undone gives its own looks
    *  back. With each its node, and the layer's entity that was last found to be as its record says: the layer may load that scene
    *  again (`resync`), and they are drawn otherwise again. */
@@ -686,10 +688,13 @@ export class WorldState {
 
   /** A thing of a captured scene by that scene and its record of now. */
   private told(o: string, e: EntityLike, n: NodeLike): EntityLike {
+    const source = e.def && this.projectionSource?.(o, e.def);
     let h = this.had.get(o);
-    if (!h) this.had.set(o, h = { id: n.id, own: { def: e.def, params: e.params, shape: e.shape } });
+    if (!h) this.had.set(o, h = { id: n.id, own: { def: source ?? e.def, params: e.params, shape: e.shape } });
     h.id = n.id;
-    return toldNow({ ...e, ...h.own }, n);
+    // Reconcile captured parameters and shape as usual. While a projection owns the
+    // picture it also handles releasing it when the record or its definition changes.
+    return toldNow({ ...e, ...h.own, ...(source ? { def: e.def } : {}) }, n);
   }
 
   private changes(layer: LayerLike | null | undefined, at: number): WorldDiff | null {

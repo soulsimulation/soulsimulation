@@ -281,7 +281,7 @@ export function coverFact(v: unknown): CoverFact | undefined {
   return { cover: g.cover, palettes: p as string[] };
 }
 
-type Drawn = NonNullable<ReturnType<typeof kindDef>> & { appearance?: {ref:string;hash:string;origins:readonly string[]} };
+type Drawn = NonNullable<ReturnType<typeof kindDef>> & { appearance?: {ref:string;hash:string;origins:readonly string[]}; growth?: { defaults: ReturnType<typeof lookState>; bounds: number[] } };
 /** Whether the layer has a value as it was sent (it keeps the record of the diff it applied). */
 /** #11029: a surface the library draws along a line (a bridge, a pier, a path), laid over an area instead: along the area's
  *  middle from one short end to the other, as wide as it. Four corners as they lie, else the area's box. So it is one
@@ -323,8 +323,47 @@ function lit(d: Drawn | null, was: { light?: unknown; lights?: unknown } | undef
 /** `lookState`, and for a kind that lights the room, whether it runs: `on`, from its field that can be `off`. */
 function shownState(fields: Fields | undefined, d: Drawn): Record<string, boolean | number | string> {
   const out = lookState(fields, d.fields!), c = d.def.components as { light?: unknown; lights?: unknown } | undefined;
+  // Invalid or missing observations must never leave the previous stage on screen.
+  if (d.growth) for (const [k, value] of Object.entries(d.growth.defaults)) {
+    const values = d.fields![k].values;
+    if (!(k in out) || (values && !values.includes(String(out[k])))) out[k] = value;
+  }
   const power = c?.light || c?.lights ? Object.keys(d.fields!).find((k) => d.fields![k].values?.includes('off')) : undefined;
   return power && !('on' in out) ? { ...out, on: out[power] !== 'off' } : out;
+}
+
+// Keep only public fields that actually drive this picture. A timed field's initial value
+// would freeze it at that value instead of showing it at the world time being drawn.
+function publicGrowth(entry: Json, rows: unknown[], parts: unknown[]): Drawn | undefined {
+  const fields = obj(entry.state), looks = obj(entry.looks);
+  if (!fields || !looks || (looks.model && !String(looks.model).startsWith('look:'))) return;
+  const table = rows.filter(row => {
+    const r = obj(row), field = obj(fields[String(r?.field)]);
+    if (!r || typeof r.part !== 'string' || !ROLES.has(r.part) || !parts.some(p => obj(p)?.role === r.part)
+      || !field || typeof field.n !== 'number' || obj(field.audience)?.rule !== 'everyone') return false;
+    if (r.do === 'grow') {
+      const at = obj(r.at), values = field.values;
+      return field.type === 'enum' && typeof field.default === 'string' && Array.isArray(values) && values.includes(field.default)
+        && at && Object.keys(at).length && Object.entries(at).every(([name, amount]) => values.includes(name) && typeof amount === 'number' && amount >= 0);
+    }
+    return (r.do === 'show' || r.do === 'scale') && ((field.type === 'int' && Number.isSafeInteger(field.default))
+      || (field.type === 'bool' && typeof field.default === 'boolean'));
+  });
+  if (!table.some(row => obj(row)?.do === 'grow')) return;
+  const keys = new Set(table.map(r => obj(r)?.field));
+  const state = Object.fromEntries(Object.entries(fields).filter(([k]) => keys.has(k)));
+  const picture = { format: entry.format, kind: entry.kind, geometry: entry.geometry, state, looks: { shape: looks.shape, table } };
+  const d = kindDef('view:growth@' + hashOf(picture), new TextEncoder().encode(JSON.stringify(picture)));
+  if (!d?.fields) return;
+  // The declared box may omit fixed side supports. Include them without moving any contact points.
+  const bounds = [...d.def.size.box];
+  for (const part of parts) {
+    const p = obj(part);
+    if (!p || p.role) continue;
+    if (p.kind !== 'box' || !point(p.at) || !point(p.size) || p.yaw || p.pitch || p.roll) return;
+    for (const i of [0, 2]) bounds[i] = Math.max(bounds[i], mm(2 * Math.abs(p.at[i]) + p.size[i]));
+  }
+  return { ...d, growth: { defaults: lookState(undefined, d.fields), bounds } };
 }
 
 /** A thing in a hand, its tint and its state as its kind's own shape shows them. A large whole number is kept there as `{big}`
@@ -441,6 +480,8 @@ export class CreatorKinds {
     }
     if (sourcesChanged) {
       this.sourceHashes.clear();
+      // A source definition can change while its scene entities stand still.
+      if (this.due && this.growth.size) for (const n of this.nodes.values()) if (this.borrowedGrowth(n)) this.due.add(n.id);
       for (const n of this.nodes.values()) for (const [ref, body] of n.defBodies ?? []) {
         let hash: string | null = null;
         try { const d = JSON.parse(body); if (d?.ref === ref && /^[a-f0-9]{64}$/.test(d?.hash)) hash = d.hash; } catch { /* Malformed declarations remain unknown. */ }
@@ -551,19 +592,52 @@ export class CreatorKinds {
     this.followers = this.due = null;
     this.selfs.clear();
     this.showing.clear();
+    this.growth.clear();
     this.looked.clear();
     for (const [kind, e] of Object.entries(entries)) {
       if (!obj(e)) continue;
       const f = followKind(e as Json);
       this.looked.set(kind, f);
+      const looks = obj((e as Json).looks), parts = obj(looks?.shape)?.shapes;
+      if (!f.laid && Array.isArray(parts) && Array.isArray(looks?.table) && looks.table.some(row => obj(row)?.do === 'grow')) {
+        const d = publicGrowth(e as Json, looks.table, parts);
+        if (d) this.growth.set(kind, d);
+      }
       if (f.laid || textFaces(e as Json).some((x) => x.shows !== 'board')) this.showing.set(kind, new TextEncoder().encode(JSON.stringify(e)));
     }
   }
   /** A laid list, or (#9330) a face that shows words, needs the entry's own shape in preference to a matching library
    *  model, which has no such list or face: an act that wrote the words would change nothing a viewer sees. */
   private readonly showing = new Map<string, Uint8Array>();
+  /** Public pictures by borrowed entry (import field 27), separate from the host's own kind. */
+  private readonly growth = new Map<string, Drawn>();
+  borrowedGrowth(n: NodeLike): Drawn | undefined {
+    const entry = n.fields?.[27];
+    return typeof entry === 'string' ? this.growth.get(entry) : undefined;
+  }
+  /** The same choice for the scene and an object rebuilt from a past snapshot. Preserve custom
+   *  appearances, working models and anything other than the matching, unmodified library kit. */
+  growthOf(n: NodeLike, model: StoredDef | undefined, params?: unknown): Drawn | undefined {
+    const d = this.borrowedGrowth(n);
+    if (!d?.growth || !model || this.defined(n.kind) || n.line || n.outline || n.surfaces?.length
+      || model.slots?.length || Object.keys(model.components ?? {}).length
+      // Never replace a larger shared bed or a small pot. Keep the picture inside its host,
+      // with at most 10 cm of clearance on either side for a rim or overhang.
+      || d.growth.bounds.some((size, i) => size > model.size.box[i] || model.size.box[i] - size > 0.2)
+      // Imported kits repeat their default palette as parameters. Preserve real overrides.
+      || Object.entries(obj(params) ?? {}).some(([k, v]) => typeof v !== 'string' || model.palette?.[k] !== v)
+      || model.form !== 'point' || model.make?.kind !== 'gen' || model.make.gen !== 'kit/2' || Object.keys(model.state ?? {}).length
+      || !model.hash || model.hash !== placedDef(n.kind)?.hash || (n.def && coreLibrary().get(n.def)?.hash !== model.hash)
+      || (n.def && this.sourceHashes.has(n.def) && this.sourceHashes.get(n.def) !== model.hash)) return;
+    return d;
+  }
   private readonly selfs = new Map<string, Drawn | null>();
-  private readonly replaced = new Map<string, { original: string; state?: Json; shown: string }>();
+  private readonly replaced = new Map<string, { original: string; state?: Json; shown: string; growth: boolean }>();
+  /** The original model behind a frozen scene projection, even after the public entry changes. */
+  growthSource(id: string, ref: string): string | undefined {
+    const prior = this.replaced.get(id);
+    return prior?.growth && prior.shown === ref ? prior.original : undefined;
+  }
   private onBoard = new Set<string>();
   // #9660: the page asks for a diff five times a second, and nearly always nothing has changed: a thing is looked at again
   // only when what its last look read has. That is its record, a frame it is in or on, the entity the layer draws it by,
@@ -644,7 +718,7 @@ export class CreatorKinds {
   /** #10372: the state a thing of this record, today's or another moment's, is drawn by as the layer's `e` (`look` gives a
    *  thing its state so); its words are not in it. */
   stateOf(n: NodeLike, e: { def?: string }, resolvedDef: (ref: string) => unknown): Record<string, boolean | number | string> {
-    const d = [this.defs.get(n.kind), this.selfDrawn(n.kind), this.shapes.get(n.kind)].find((x) => x?.def.ref === e.def);
+    const d = [this.defs.get(n.kind), this.selfDrawn(n.kind), this.shapes.get(n.kind), this.borrowedGrowth(n)].find((x) => x?.def.ref === e.def);
     // without its origin: `thingState` hands on the words of a thing that has one
     const state = d ? (d.fields ? Object.fromEntries(Object.entries(shownState(n.fields as Fields | undefined, d)).filter(([k]) => reads(d, k))) : {}) : drawnState(thingState({ ...n, origin: undefined }) ?? {}, (e.def ? resolvedDef(e.def) : null) as Parameters<typeof drawnState>[1]);
     return { ...state, tint: tintState(n.tint) ?? '' };
@@ -749,7 +823,7 @@ export class CreatorKinds {
       if (layerDraws(n)) { // the world's own scene: the layer has it, and world-state.ts moves it
         const eid = n.origin, e = eid ? m.entities.get(eid) : undefined;
         if (!eid || !e?.def) return;
-        const prior = this.replaced.get(eid);
+        const was = this.replaced.get(eid), prior = was?.shown === e.def ? was : undefined;
         // one of the creator's own kind (it says where it came from once it has a size of its own): by its definition, in its state
         const mine = this.defs.get(n.kind);
         if (!self && mine && !('plan' in mine) && !n.def && e.def.startsWith('v2-')) self = mine;
@@ -758,21 +832,29 @@ export class CreatorKinds {
         const model = self && !self.follow?.laid ? m.resolvedDef?.(prior?.original ?? e.def) as StoredDef | undefined : undefined;
         const params = obj((e as Json).params) ?? undefined;
         if (self && otherLook(model as SignDef, params)) self = this.onPanel(model!, params, self, n);
+        if (!self && this.borrowedGrowth(n)) self = this.growthOf(n, m.resolvedDef?.(prior?.original ?? e.def) as StoredDef | undefined, params);
         if (!self) {
-          if (prior && prior.shown === e.def) { upserts.push({ ...e, id: eid, def: prior.original, state: prior.state }); return; }
+          if (prior) {
+            const state = prior.growth && e.state?.tint !== undefined ? { ...prior.state, tint: e.state.tint } : prior.state;
+            upserts.push({ ...e, id: eid, def: prior.original, state });
+            return;
+          }
           this.replaced.delete(eid);
           // #9330: a library sign says what the world's copy of the thing says, as its def reads it
           const says = this.signed(n, m.resolvedDef?.(e.def), e.state);
           if (says && !saysAlready(e.state, says)) upserts.push({ ...e, id: eid, state: { ...e.state, ...says } });
           return;
         }
-        if (!prior || prior.shown !== e.def) this.replaced.set(eid, { original: e.def, state: e.state, shown: self.def.ref });
-        else prior.shown = self.def.ref;
+        if (!prior) this.replaced.set(eid, { original: e.def, state: e.state, shown: self.def.ref, growth: !!self.growth });
+        else { prior.shown = self.def.ref; prior.growth = !!self.growth; }
         faces(eid, n, self);
         const state = self.fields ? shownState(n.fields as Fields | undefined, self) : {};
         if (e.def !== self.def.ref || need(self.def) || Object.keys(state).some(k => e.state?.[k] !== state[k])) {
           if (need(self.def)) defs.push(self.def);
-          upserts.push({ ...e, id: eid, def: self.def.ref, state: { ...e.state, ...state } });
+          // A revised projection can drop a public row. Do not carry its old value into the new picture.
+          const previous = self.growth && prior && e.def !== self.def.ref
+            ? { ...prior.state, ...(e.state?.tint !== undefined ? { tint: e.state.tint } : {}) } : e.state;
+          upserts.push({ ...e, id: eid, def: self.def.ref, state: { ...previous, ...state } });
         }
         return;
       }

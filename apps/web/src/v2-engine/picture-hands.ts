@@ -29,6 +29,7 @@ export function handsNow(parts: CarriedParts, world: WorldState, kinds: CreatorK
  *  Gives the 200 ms timer's step: the moving frames where the page draws now (`at`, µs) go to the creator's kinds and the
  *  world's own things both, and what each then changes into the one log of diffs. `setHandStep(null)` ends it. */
 export function wireHands(parts: CarriedParts, world: WorldState, kinds: CreatorKinds, edges: EdgeLog, chunks: () => Parameters<typeof bodiesTick>[0]) {
+  world.projectionSource = (id, ref) => kinds.growthSource(id, ref);
   world.keeps = kinds.keeps = (id) => parts.keeps(id);
   world.removing = (id, after) => edges.removes(id, after); // #8874: a thing's kept copy goes once no removal in the log can apply
   setHandStep((layer, tick, again) => handsNow(parts, world, kinds, layer, bodiesTick(chunks(), tick), again));
