@@ -45,7 +45,8 @@ import {wateringDiffAhead} from './watering-diff-clock.ts';
 import {defLights} from './WorldNightLights.ts';
 import {pourJets, spoutJets, waterJets} from './fx/water-jets.ts';
 import {setSteam, steam} from './fx/steam.ts';
-import {GivenOffLayer, type GivesOffDef} from './fx/given-off.ts';
+import {LateGivenOff} from './fx/given-off-late.ts';
+import type {GivesOffDef} from './fx/given-off.ts';
 import {EDEN_WATER_DAYLIGHT} from '../../../mars/viewer/app/engine-view/content/environment/eden-water-readability/daylight.ts';
 import {isGrowingDef, plantGroup, plantLookOf, posePlants, type PlantGroup, type PlantLook} from './fx/plant-growth.ts';
 import {itemDiffAhead} from './item-diff-clock.ts';
@@ -686,8 +687,8 @@ export class WorldEntityLayer {
   private plantTweens = new Map<string, { from: PlantLook; to: PlantLook; t0: number; dur: number }>();
   private pours = new Map<string, THREE.Points>();
   /** Entry 43: steam over kettles and cups of tea (world space, placed each frame); the depicted tick their heat is read at. */
-  private givenOff?: GivenOffLayer; private picturesThen = 0;
-  private givesOff() { return this.givenOff ??= (() => { const g = new GivenOffLayer({ clock: looksNow, day: () => EDEN_WATER_DAYLIGHT.value, phone: () => this.freezeSettled, still: () => this.reducedMotion(), things: this.thingsNear, stirred: () => this.stirred, floor: (x, z) => this.groundPeek(x, z) }); this.thingsGroup.add(g.points); return g; })(); }
+  private givenOff?: LateGivenOff; private picturesThen = 0;
+  private givesOff() { return this.givenOff ??= new LateGivenOff(this.thingsGroup, { clock: looksNow, day: () => EDEN_WATER_DAYLIGHT.value, phone: () => this.freezeSettled, still: () => this.reducedMotion(), things: this.thingsNear, stirred: () => this.stirred, floor: (x, z) => this.groundPeek(x, z) }); }
   private steamers = new Map<string, { pts: THREE.Points; kind: 'kettle' | 'cup' | 'part'; lamp?: THREE.Mesh; part?: THREE.Object3D }>();
   private depictedTick = Infinity;
   private figures = new Map<string, Figure>();

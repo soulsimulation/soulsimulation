@@ -27,6 +27,7 @@ test('a kettle of a creator\'s own steams while it is hot, where it stands', asy
   const drawn = () => { let p: THREE.Mesh | undefined; scene.traverse((o) => { if (o.name.startsWith('given off')) p = o as THREE.Mesh; }); return p; };
   const rowsOf = (i: number) => { const t = (drawn()!.material as THREE.ShaderMaterial).uniforms.uSources.value.image.data as Float32Array; return Array.from(t.subarray(i * 32, i * 32 + 4)).map((v) => Math.round(v * 100) / 100); }, rows = () => [0, 1].map(rowsOf);
   tell([kettle('k1', 1, false), kettle('k2', 4, true)], [], [def]);
+  assert.equal(drawn(), undefined, 'its drawing is fetched at the first thing that needs it'); await (layer as unknown as { givenOff: { ready: Promise<void> } }).givenOff.ready; frames(1);
   assert.equal(layer.stats.lastError ?? null, null);
   assert.ok(drawn(), 'one draw for all'); assert.equal(drawn()!.visible, true);
   assert.deepEqual(rows(), [[1, 0.24, 0, 0], [4, 0.24, 0, 1]], 'the cold one gives nothing off, the hot one does');

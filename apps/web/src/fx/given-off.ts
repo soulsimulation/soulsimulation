@@ -9,6 +9,7 @@ import { declaredState, type Value } from '../../../../packages/form-rules/src/l
 import { givesOff, type GivenOff, type GivesOffRow, type Like } from '../../../../packages/form-rules/src/gives-off.ts';
 import { WIND } from '../atmosphere/wind.ts';
 import { BELOW, GivenOffBelow, TILES, type Near } from './given-off-below.ts';
+import { partFor, type SpotOnPart } from './given-off-part.ts';
 
 /** Points in all, on a computer and on a phone (past that every row has fewer), a phone's share of a row's points, how large
  *  a puff may get on the screen, px (and never more than a third of its height: `CAP`), and how many screens full all of them
@@ -117,7 +118,7 @@ void main(){
 }`;
 
 type Fields = Record<string, { default?: unknown; min?: number; max?: number }>;
-type Held = { obj: () => THREE.Object3D | null; rows: GivesOffRow[]; fields: Fields; state: Record<string, Value>; given: GivenOff[]; timed: boolean; seed: number; first: number; part: ({ role: THREE.Object3D; at: THREE.Vector3 } | null)[]; last: Float64Array; shown: boolean; built?: THREE.Object3D; under: (Under | null)[] };
+type Held = { obj: () => THREE.Object3D | null; rows: GivesOffRow[]; fields: Fields; state: Record<string, Value>; given: GivenOff[]; timed: boolean; seed: number; first: number; part: SpotOnPart[]; last: Float64Array; shown: boolean; built?: THREE.Object3D; under: (Under | null)[] };
 /** Where a row was looked under (`given-off-below.ts`), at which step (-1: not yet), and of how much that stirred it has heard. */
 type Under = { row: number; tile: number; at: number; heard: number; stale: boolean; x: number; y: number; z: number; half: number };
 /** A spot looked at is left for so many pictures, however it moves. */
@@ -125,7 +126,7 @@ const AGAIN = 20;
 export type GivesOffDef = { gives_off?: { rows: GivesOffRow[]; units: Record<string, string> }; state?: Fields };
 const hash01 = (n: number) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
 const seedOf = (id: string) => { let h = 2166136261; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619); return ((h >>> 0) % 997) / 997; };
-const colour = new THREE.Color(), v = new THREE.Vector3(), m = new THREE.Matrix4(), m3 = new THREE.Matrix3(), size = new THREE.Vector2(), eye = new THREE.Vector3(), NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
+const colour = new THREE.Color(), v = new THREE.Vector3(), m3 = new THREE.Matrix3(), size = new THREE.Vector2(), eye = new THREE.Vector3(), NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
 
 export class GivenOffLayer {
   readonly points: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
@@ -200,14 +201,14 @@ export class GivenOffLayer {
   }
 
   /** A thing as it is drawn now: what its kind gives off in its state, or nothing. `obj`: what stands where it is, at any moment; `built`: its parts; `as`: the
-   *  thing whose puffs they are, for a picture of it as it was (the same puffs then). */
-  put(id: string, def: GivesOffDef, state: Record<string, unknown> | undefined, obj: () => THREE.Object3D | null, built?: THREE.Object3D, as = id) {
+   *  thing whose puffs they are, for a picture of it as it was (the same puffs then); `part`: its spots on their parts, if measured before. */
+  put(id: string, def: GivesOffDef, state: Record<string, unknown> | undefined, obj: () => THREE.Object3D | null, built?: THREE.Object3D, as = id, part?: SpotOnPart[]) {
     const rows = def.gives_off?.rows ?? [], was = this.held.get(id), fields = def.state ?? {};
     if (!rows.length) { this.drop(id); return; }
     const begun = Object.fromEntries(Object.entries(fields).filter(([, f]) => f.default !== undefined).map(([k, f]) => [k, f.default]));
     const now = declaredState({ ...begun, ...state }, def.gives_off!.units);
     const same = JSON.stringify(was?.rows) === JSON.stringify(rows); if (!same) this.laid = false;
-    this.held.set(id, { obj, rows, fields, state: now, given: givesOff(rows, { state: now, fields, now_us: this.clock() ?? undefined }), timed: Object.values(now).some((x) => typeof x === 'object'), seed: seedOf(as), first: was?.first ?? 0, part: rows.map((r) => partFor(r, built)), last: new Float64Array(16).fill(NaN), shown: true, built, under: same && was ? was.under : [] });
+    this.held.set(id, { obj, rows, fields, state: now, given: givesOff(rows, { state: now, fields, now_us: this.clock() ?? undefined }), timed: Object.values(now).some((x) => typeof x === 'object'), seed: seedOf(as), first: was?.first ?? 0, part: part ?? rows.map((r) => partFor(r, built)), last: new Float64Array(16).fill(NaN), shown: true, built, under: same && was ? was.under : [] });
   }
   drop(id: string) { if (this.held.delete(id)) this.laid = false; }
   clear() { this.held.clear(); this.laid = false; this.points.visible = false; }
@@ -272,7 +273,3 @@ export class GivenOffLayer {
   }
   dispose() { this.clear(); this.points.removeFromParent(); this.points.geometry.dispose(); this.points.material.dispose(); this.texture.dispose(); this.below.dispose(); }
 }
-function partOf(built: THREE.Object3D | undefined, role: string): THREE.Object3D | undefined { let found: THREE.Object3D | undefined; built?.traverse((x) => { if (x !== built && x.userData.role === role) found ??= x; }); return found; }
-function partFor(r: GivesOffRow, built: THREE.Object3D | undefined) { const role = r.part === undefined ? undefined : partOf(built, r.part); return role ? { role, at: restIn(built!, role, new THREE.Vector3(...r.from).multiplyScalar(0.001)) } : null; }
-/** A spot given on the whole thing, in the frame of the part it moves with. */
-function restIn(built: THREE.Object3D, part: THREE.Object3D, at: THREE.Vector3): THREE.Vector3 { built.updateWorldMatrix(true, true); return at.applyMatrix4(built.matrixWorld).applyMatrix4(m.copy(part.matrixWorld).invert()); }
