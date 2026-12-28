@@ -50,3 +50,21 @@ jobs:
           EDEN_FACTS="$RUNNER_TEMP/eden.json" cargo test --locked --release -p worldd --test edit_served -- trial_how_long --nocapture > out.txt 2>&1 || bad=1
           grep -E "^(TIME|GAPS|STAGES|error|test )|panicked|^ *-->|left:|right:" out.txt | cut -c1-900
           test "$(grep -c '^TIME ' out.txt)" = 6; test "$(grep -c '^GAPS ' out.txt)" = 5; test -z "${bad:-}"
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0, ref: agent/11668-spots-that-pass }
+      - working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+          git log -1 --format='HEAD %H %s'; bad=0; cargo fmt --all -- --check || bad=1
+          cargo test --locked -p worldd --test edit_served -- i11668 undo_overlap --nocapture > out.txt 2>&1 || bad=1
+          grep -E '#11668|^test |test result|panicked|^error|-->|left:|right:' out.txt | cut -c1-900
+          test "$(grep -c '^test .*i11668' out.txt)" = 3 || bad=1
+          cargo test --locked -p sim --lib -- edit:: courses:: > out.txt 2>&1 || bad=1
+          grep -E 'test result|panicked|^error|FAILED|-->|left:|right:' out.txt | tail -40 | cut -c1-600
+          cargo clippy --locked -p sim -p worldd --all-targets -- -D warnings || bad=1
+          test "$bad" = 0
