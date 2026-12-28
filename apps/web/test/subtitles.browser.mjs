@@ -117,10 +117,12 @@ const apart=async([name,size])=>{
  const seen={},bad=[],ok=(yes,what)=>{if(!yes)bad.push(what);},clear=async(what,n)=>{await page.waitForTimeout(700);const at=await lines(),bar=await page.evaluate(()=>{const r=document.querySelector('[data-build-bar]')?.getBoundingClientRect();return r?{x:r.left,y:r.top,right:r.right,bottom:r.bottom}:null;});await page.screenshot({path:`${run}/apart-${name}-${what}.png`});seen[what]=at.map(l=>[l.text,Math.round(l.y),l.up]);
   assert.equal(at.length,n,what);for(const [i,a] of at.entries()){for(const b of at.slice(0,i))ok(!over(a,b),`${name}, ${what}: "${a.text}" and "${b.text}" lie over each other`);if(bar)ok(!over(a,bar),`${name}, ${what}: "${a.text}" is behind the bar`);}return at;};
  const say=async(w,t)=>{await page.evaluate(([w,t])=>window.__say(w,t),[w,t]);await page.waitForTimeout(150);};
+ // every picture: how many lie over another
+ await page.evaluate(()=>{window.__over=0;const look=()=>{const l=[...document.querySelectorAll('.world-speech-bubble:has(>.dialogue-popup:not([hidden]))')].map(e=>e.getBoundingClientRect());l.forEach((a,i)=>l.slice(0,i).forEach(b=>{if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>6&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>6)window.__over++;}));requestAnimationFrame(look);};look();});
  await say('kit','All aboard, off we go!');assert.deepEqual((await clear('one',1)).map(l=>l.up),[0]);
  await say('oona','Wait for me.');ok((await clear('two',2)).filter(l=>!l.up).length===1,'two: the lowest stays on its head');
  await page.evaluate(()=>{window.__still=true;window.__build('place');});await clear('two-tray',2);await page.click('[data-build-close]');await clear('two-again',2);
- await say('bram','I am in, Kit.');await say('ada','Fresh bread!');ok((await clear('four',4)).filter(l=>!l.up).length===1,'four: the lowest stays on its head');
+ await say('bram','I am in, Kit.');await say('ada','Fresh bread!');ok((await clear('four',4)).filter(l=>!l.up).length===1,'four: the lowest stays on its head');{const n=await page.evaluate(()=>window.__over);ok(!n,`${name}: a line lay over another in ${n} pictures before it was placed`);}
  await page.evaluate(()=>window.__build('place'));if(name==='desktop')await clear('four-tray',4);
  else{// room for some only: those over the tray lie clear of each other, the newest among them, the older stay on their heads behind it
   await page.waitForTimeout(700);await page.screenshot({path:`${run}/apart-${name}-four-tray.png`});const at=await lines(),bar=await page.evaluate(()=>document.querySelector('[data-build-bar]').getBoundingClientRect().top),up=at.filter(l=>l.bottom<=bar);seen['four-tray']=at.map(l=>[l.text,Math.round(l.y),l.up]);

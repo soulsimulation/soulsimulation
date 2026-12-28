@@ -39,11 +39,11 @@ export function useBuildBar(root:RefObject<HTMLDivElement|null>):number{
  return up;
 }
 /** Words over the heads of Souls who stand close together stand one over the other, and above the Build bar or its tray (#11039). Read a few
- *  times a second, when the dock is told of the world; in between each line rides on its head. Raised by their margin, which glides
+ *  times a second, when the dock is told of the world, and at once when a line begins; in between each line rides on its head. Raised by their margin, which glides
  *  (DialogueDock.css): `translate` is LiveWorld's, in every picture. A conversation's button stands beside raised words. Nothing is read with subtitles, or with one line on its head and no bar. */
 export function useWordsApart(root:RefObject<HTMLDivElement|null>,build:number,look:SpeechLook){
- const stood=useRef(new Map<HTMLElement,{line:string|undefined;up:number}>()),open=useRef(false),aside=useRef(false);
- useEffect(()=>{const place=()=>{
+ const stood=useRef(new Map<HTMLElement,{line:string|undefined;up:number}>()),open=useRef(false),aside=useRef(false),placed=useRef(()=>{});
+ useEffect(()=>{const place=placed.current=()=>{
   const frame=root.current,was=stood.current;if(!frame||look!=='bubbles'&&!was.size)return;
   const bar=build>0?frame.querySelector('[data-build-bar]')?.getBoundingClientRect():undefined,same=open.current===!!bar;open.current=!!bar;
   // the lines that stand, and how far up each was put; all are new when the bar comes or goes
@@ -53,7 +53,7 @@ export function useWordsApart(root:RefObject<HTMLDivElement|null>,build:number,l
    const words=lines.map(l=>{const r=l.el.getBoundingClientRect(),up=Number.parseFloat(getComputedStyle(l.el).marginTop)||0;return {...l,left:r.left,right:r.right,top:r.top-up,bottom:r.bottom-up,since:speakingNow.get(l.el.dataset.soulId??'')?.since};}).filter(w=>w.right>w.left);
    liftOver(bar,words,frame.querySelector('.world-hud')?.getBoundingClientRect().bottom,frame.clientHeight/3).forEach((up,i)=>{const w=words[i]!;now.get(w.el)!.up=up;if(!bar||w.bottom-up<=bar.top||w.right<=bar.left||w.left>=bar.right)free.push({left:w.left,right:w.right,top:w.top-up,bottom:w.bottom-up});});
   }
-  for(const el of new Set([...was.keys(),...now.keys()])){const up=now.get(el)?.up??0;if(up!==(was.get(el)?.up??0))el.style.marginTop=up?`${-up}px`:'';}
+  for(const el of new Set([...was.keys(),...now.keys()])){const up=now.get(el)?.up??0;if(up===(was.get(el)?.up??0))continue;const fresh=now.has(el)&&now.get(el)!.line!==was.get(el)?.line;/* begins in its place, only who stands glides */if(fresh)el.style.transition='none';el.style.marginTop=up?`${-up}px`:'';if(fresh){void el.offsetWidth;el.style.transition='';}}
   stood.current=now;
   // a conversation's button that would cover them goes beside them, and beside another's that stands there; back when none is raised
   const raised=[...now.values()].some(l=>l.up);if(!raised&&!aside.current)return;aside.current=false;
@@ -63,6 +63,8 @@ export function useWordsApart(root:RefObject<HTMLDivElement|null>,build:number,l
   // once more when the world stands still: a line is painted a moment after the dock is told of it
   place();const again=look==='bubbles'?setTimeout(place,300):undefined;return()=>clearTimeout(again);
  });
+ // a line that begins is placed before it is first drawn
+ useEffect(()=>{const frame=root.current;if(!frame||look!=='bubbles')return;const seen=new MutationObserver(all=>{if(all.some(m=>(m.target as Element).classList.contains('dialogue-popup')))placed.current();});seen.observe(frame,{subtree:true,attributes:true,attributeFilter:['data-key','hidden']});return()=>seen.disconnect();},[look]);
  useEffect(()=>()=>{for(const el of stood.current.keys())el.style.marginTop='';},[]);
 }
 /** How speech is shown now, and whose places in the picture the subtitles need. `noRoom`: subtitles have no place, bubbles do. */
