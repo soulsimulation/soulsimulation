@@ -1,0 +1,119 @@
+//! A joined build always gets done: whatever holds a step up, after a minute the world does it. Up and down, with too few
+//! hands, with people and things in the way, over a restart.
+use super::parts_anywhere::{
+    Beside, Came, Crew, FORCED, PLANS, SHADE, USUAL, goes_up_beside, somewhere,
+};
+
+/// How often the world did a step.
+fn forced(came: &Came) -> usize {
+    came.told.get(FORCED).copied().unwrap_or_default()
+}
+
+fn done(came: &Came) {
+    assert_eq!(came.set, came.of, "{came:?}");
+    eprintln!(
+        "ROW {} of {} after {} s, longest {} s, {} by the world",
+        came.set,
+        came.of,
+        came.after,
+        came.longest,
+        forced(came)
+    );
+}
+
+/// One member alone lifts nothing: two storeys of two bays go up all the same.
+#[test]
+fn two_storeys_go_up_round_one_who_cannot_lift() {
+    let plan = PLANS[2];
+    let crew = Crew::of(vec![USUAL]);
+    let lay = somewhere(plan, 3);
+    let came = goes_up_beside("still-up", plan, &lay, &crew, &Beside::default(), usize::MAX);
+    done(&came);
+    assert!(forced(&came) >= came.of, "{came:?}");
+}
+
+/// And come down again.
+#[test]
+fn two_storeys_come_down_round_one_who_cannot_lift() {
+    let crew = Crew::of(vec![USUAL]);
+    let down = Beside {
+        down: true,
+        ..Beside::default()
+    };
+    let came = goes_up_beside("still-down", PLANS[2], &[], &crew, &down, usize::MAX);
+    done(&came);
+    assert!(forced(&came) >= came.of, "{came:?}");
+}
+
+/// Three strangers stand where the deck goes for good, and stools stand all about, that nobody takes away.
+#[test]
+fn a_deck_goes_up_where_people_and_stools_stand_for_good() {
+    let plan = PLANS[1];
+    let crew = Crew::of(vec![USUAL; 4]);
+    // Close about the frames, open to the west: the strangers come in there.
+    let stools = [
+        (1_500, -1_400),
+        (1_500, -700),
+        (1_500, 0),
+        (1_500, 700),
+        (1_500, 1_400),
+        (-1_500, -1_400),
+        (-1_500, 1_400),
+        (1_000, -1_750),
+        (1_000, 1_750),
+        (-1_000, -1_750),
+        (-1_000, 1_750),
+    ]
+    .map(|(x, z)| ("eden:stool", (x, z, 0)));
+    let beside = Beside {
+        things: stools.to_vec(),
+        souls: vec![(0, 1_448), (0, -1_448), (0, 0)],
+        ..Beside::default()
+    };
+    let lay = somewhere(plan, 5);
+    done(&goes_up_beside("still-pen", plan, &lay, &crew, &beside, usize::MAX));
+}
+
+/// A deck comes down with a stranger on the ground under it.
+#[test]
+fn a_deck_comes_down_with_somebody_under_it() {
+    let crew = Crew::of(vec![USUAL; 4]);
+    let beside = Beside {
+        souls: vec![(0, 0)],
+        down: true,
+        ..Beside::default()
+    };
+    done(&goes_up_beside("still-under", PLANS[1], &[], &crew, &beside, usize::MAX));
+}
+
+/// The first of three leaves in the middle of it: the others finish.
+#[test]
+fn a_shade_goes_up_when_one_leaves_in_the_middle() {
+    let crew = Crew::of(vec![USUAL; 3]);
+    let beside = Beside {
+        leaves_at: Some(1),
+        ..Beside::default()
+    };
+    let lay = somewhere(SHADE, 2);
+    done(&goes_up_beside("still-left", SHADE, &lay, &crew, &beside, usize::MAX));
+}
+
+/// The world ends and starts again between two steps that it did itself: it has what it had, and goes on.
+#[test]
+fn a_build_that_stands_still_goes_on_after_a_restart() {
+    let plan = PLANS[1];
+    let crew = Crew::of(vec![USUAL]);
+    for down in [false, true] {
+        let beside = Beside {
+            down,
+            again_at: Some(4),
+            ..Beside::default()
+        };
+        let (tag, lay) = match down {
+            true => ("still-again-down", Vec::new()),
+            false => ("still-again-up", somewhere(plan, 7)),
+        };
+        let came = goes_up_beside(tag, plan, &lay, &crew, &beside, usize::MAX);
+        assert!(came.set > 4, "{came:?}");
+    }
+}
