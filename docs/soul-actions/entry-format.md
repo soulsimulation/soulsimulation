@@ -886,7 +886,11 @@ Taken apart, a low part that braces what is above it stays in until that is out.
 come out was tried by a crew and refused, and none of them waits for more hands or for somebody to move, is the low one
 taken out first, for it may be what is in the way. While somebody stays up on a part, that part waits for them, and so
 does the low one.
-A building on frames (two legs and a bar) comes down again; one on single posts may go up, but does not all come down.
+
+What is tried: one bay on frames (two legs and a bar) with a roof goes up and comes down again, from ten layouts. With a
+second bay, or with walls, most stop on the way up, some at the last part (`carry-load-blocked`): a part carried from beside
+is read by a box round it along its carriers' line, much wider than it is, and that box meets what the part would pass
+([#11617](https://github.com/soulsimulation/soulsimulation/issues/11617)). One on single posts does not all come down.
 
 Such a build waits for its others as long as somebody is in it ([#10038](https://github.com/soulsimulation/soulsimulation/issues/10038)).
 One that nobody joined is gone after the time its kind states, 60 s for a carry. It ends when the last one in it leaves.
