@@ -240,9 +240,9 @@ ${GOD_PATTERNS}
    tint=mix(tint,vec3(.92+.12*st)*(.96+.07*rain)*mix(vec3(1.),vec3(1.03,1.,.95),st),soil);}
   tint*=mix(1.,.9,smoothstep(.6,1.,n.y))*(.95+.08*obj);
  }else if(cls<9.5){ // stone: two-scale mottle, per-stone tone, lichen on upward faces
-  vec2 p=edenPlane(w,n);float m=edenNoise(p*1.3+obj*7.),f=.5;if(detail)f=mix(edenNoise(p*6.2),.5,far);
+  vec2 p=edenPlane(w,n);float m=mix(.6,edenNoise(p*1.3+obj*7.),mix(.12,1.,soil)),f=.5;if(detail)f=mix(edenNoise(p*6.2),.5,far*soil+1.-soil);
   tint=vec3(.82+.26*m)*(.94+.1*f)*(.88+.22*obj);
-  if(detail)tint=mix(tint,tint*vec3(.86,.98,.76),smoothstep(.55,.85,edenNoise(p*.8+3.))*smoothstep(.2,.8,n.y)*.8*near);
+  if(detail)tint=mix(tint,tint*vec3(.86,.98,.76),smoothstep(.55,.85,edenNoise(p*.8+3.))*smoothstep(.2,.8,n.y)*.8*near*soil);
   edenRough=.9+.15*f;
  }else if(cls<10.5){ // roof: weathered courses and moss
   vec2 p=edenPlane(w,n);tint=vec3(.94);
@@ -272,7 +272,7 @@ ${GOD_PATTERNS}
  }
  #endif
  else{ // generic painted/built surfaces
-  vec2 p=edenPlane(w,n);tint=vec3(.94+.12*obj)*(.95+.08*edenNoise(p*.7));
+  vec2 p=edenPlane(w,n);tint=vec3(.94+.12*obj)*(.95+.08*mix(.5,edenNoise(p*.7),soil));
  }
  #ifndef EDEN_GOD_SURFACE
  // Building identity: per-building finish (brick/stone/siding/limewash, tile/slate roofs, mural) from generated tiling patterns.
@@ -318,12 +318,12 @@ ${GOD_PATTERNS}
      diffuseColor.rgb=paint*(.5+.7*v)*own;edenRough=mix(1.,.82,v);}
    }else if(edenStyle.y>4.5){ // sills, frames, quoins, cornices: what is pale is dressed stone, what has a colour is painted wood with a light sheen
     float hi=max(max(paint.r,paint.g),paint.b),stone=smoothstep(.45,.6,min(min(paint.r,paint.g),paint.b)/max(hi,1e-3))*smoothstep(.12,.25,hi);vec2 q=edenPlane(w,n);
-    if(detail){float a=edenNoise(q*13.+obj*7.),b=edenNoise(q*47.);diffuseColor.rgb=paint*mix(1.,1.+mix(.03,.09,stone)*(a-.5)+mix(.02,.09,stone)*(b-.5),near);}
+    if(detail){float a=edenNoise(q*13.+obj*7.),b=edenNoise(q*47.);diffuseColor.rgb=paint*mix(1.,1.+mix(.03,.05,stone)*(a-.5)+mix(.02,.08,stone)*(b-.5),near);}
     edenRough=mix(.62,1.,stone);
    }else{
     float face=vEdenFace;vec2 h=normalize(vec2(-n.z,n.x)+vec2(1e-5)),q=vec2(dot(w.xz,h),w.y);
-    if(abs(face-${FOOT})<.05){ // the foot of the house: dressed blocks
-     vec3 mean=paint*.95;if(detail){float v=texture2D(edenPatA,vec2(q.x,w.y-vEdenO.y)/2.52).b;diffuseColor.rgb=mix(paint*mix(.62,.80+.27*v+.08*(edenNoise(q*41.)-.5),smoothstep(.18,.28,v)),mean,far);}else diffuseColor.rgb=mean;
+    if(abs(face-${FOOT})<.05){ // the foot of the house: dressed blocks, paler where the house is kept up
+     paint*=mix(1.5,1.,soil);vec3 mean=paint*.95;if(detail){float v=texture2D(edenPatA,vec2(q.x*.6,w.y-vEdenO.y)/2.52).b;diffuseColor.rgb=mix(paint*mix(.62,.80+.27*v+.08*(edenNoise(q*41.)-.5),smoothstep(.18,.28,v)),mean,far);}else diffuseColor.rgb=mean;
     }else if(face>.5&&up<.45){
      float pat=edenStyle.y,tile=pat<1.5?2.:pat<2.5?3.:pat<3.5?2.4:6.;
      vec3 mortar=mix(paint,vec3(.82,.79,.73),.65),mean=pat<1.5?mix(mortar,paint,.8):pat<2.5?mix(mortar*.85,paint*.95,.92):pat<3.5?paint*.885:paint*.97,col=mean;
@@ -333,8 +333,8 @@ ${GOD_PATTERNS}
        // derivative bump sparkles there) and a low per-brick tone
        if(pat<1.5){float v=pat<.5?A.r:A.g,m=smoothstep(.18,.28,v),row=floor(q.y*16.),at=q.x*4.+.5*mod(row,2.),i=floor(at); // a course is 1/16 m, a brick 1/4 m, or a long and a short one together
         if(pat>.5)i=i*2.+step(.6667,fract(at));
-        vec2 t=mix(vec2(.5),vec2(edenOwn(i,row),edenOwn(row+.5,i)),1.-smoothstep(.25,.7,px*16.)); // each brick its own tone and a little of its own colour, gone before a course is a pixel
-        c=mix(mortar,paint*(.92+.17*t.x-.12*smoothstep(.86,.9,t.x)+.1*v-.05)*vec3(.965+.07*t.y,1.,1.045-.09*t.y),m);}
+        vec2 t=mix(vec2(.5),vec2(edenOwn(i,row),edenOwn(row+.5,i)),1.-smoothstep(.08,.30,px*16.)); // each brick its own tone and a little of its own colour, gone while a course is still three pixels high: later they run into stains
+        c=mix(mortar,paint*(.88+.24*t.x-.16*smoothstep(.86,.9,t.x)+.1*v-.05)*vec3(.95+.10*t.y,1.,1.06-.12*t.y),m);}
        else if(pat<2.5){float v=A.b,m=smoothstep(.18,.28,v);c=mix(mortar*.9,paint*(.77+.3*v+.06*(edenNoise(q*43.)-.5))*mix(vec3(.985,1.,1.02),vec3(1.015,1.,.975),v),m);}
        else{c=paint*(.66+.42*A.a)*(.98+.04*edenOwn(floor(q.y*5.),3.));edenRough=.78;}}
       else c=paint*(.97+mix(.06,.3,soil)*(texture2D(edenPatB,q/tile).b-.5)+.07*(edenNoise(q*vec2(21.,25.))-.5)+.05*(edenNoise(q*59.+5.)-.5)); // plaster: a fine, even grain
