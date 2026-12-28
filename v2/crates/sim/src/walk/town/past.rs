@@ -126,7 +126,9 @@ impl Town {
             let stands = |e: &End, d: Vec3| {
                 let m = e.middle();
                 let at = Vec3::new(m.x + d.x, m.y, m.z + d.z);
-                self.landing(body, e.floor, at).is_some()
+                // Where it is asked, not at the nearest edge: that may be beside whoever stays.
+                self.landing(body, e.floor, at)
+                    .is_some_and(|q| flat(q, at) <= NEXT)
             };
             stands(&a, p) && stands(&b, q)
         };
