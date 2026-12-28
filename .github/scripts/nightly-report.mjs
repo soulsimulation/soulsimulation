@@ -105,10 +105,11 @@ const expected = {
       'one leaves, a fifth joins', 'bystander', 'a stranger by the way', 'stock 0.2 m off',
       'stock 0.2 m off, a quarter round', 'stock 0.2 m off, half round', 'stock 0.2 m off, three quarters round',
       'stock 0.3 m off, half round', 'bay turned by 37 degrees', 'somebody walks into the way', 'somebody just beyond the place',
-      'onlookers', 'two inside', 'two at one end', 'two at the other end', 'two at the side'],
+      'onlookers', 'two inside', 'two at one end', 'two at the other end', 'two at the side',
+      "one frame on the other's place"],
     [SHADE]: ['the shade', 'the shade, its cloth behind it', 'the shade, stock from the plan',
       'shade turned by 37 degrees', 'the shade, one leaves, a fifth joins', 'the shade, somebody in the way',
-      'onlookers, the shade', 'two inside the shade'],
+      'onlookers, the shade', 'two inside the shade', "two at the shade's side"],
   },
   [CLIENT]: { [BAY]: ['1', '2', '3', '4', '5'], [SHADE]: ['1'] },
 };
@@ -118,8 +119,6 @@ const gaps = new Map([
   ['variant 12 somebody stands just beyond a crews place for a minute', 'somebody just beyond the place'],
   ['variant 12 two stand inside the plan for two minutes', 'two inside'],
   ['variant shade somebody walks into a rails way for a minute', 'the shade, somebody in the way'],
-  ['variant 12 two stand by the other end of the plan for two minutes', 'two at the other end'],
-  ['variant 12 two stand at the side of the plan for two minutes', 'two at the side'],
 ]);
 const required = Object.values(expected).flatMap(plans => Object.values(plans).flat()).length;
 const NIGHTS = /<!-- bay nights: (\[.*\]) -->/, KEPT = 14;
