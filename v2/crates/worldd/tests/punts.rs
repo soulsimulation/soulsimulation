@@ -258,11 +258,13 @@ fn eden_boats_and_the_ways_they_have() {
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file"]
 fn eden_rounds_and_what_a_look_takes() {
-    use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest};
+    use replica::effects::{
+        Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest,
+    };
     use replica::rules::json::{self, Value as Json};
+    use replica::schedule::course::{Course, Shape};
     use replica::schedule::{F_COURSE, F_STEER};
     use sim::courses::punts;
-    use replica::schedule::course::{Course, Shape};
     use worldd::hulls::{About, gives_way};
     let mut entries = Vec::new();
     let mut dirs = vec![std::path::PathBuf::from(concat!(
@@ -381,7 +383,10 @@ fn eden_rounds_and_what_a_look_takes() {
             kind.1 = json::parse(&format!("{}{hull}{}", &text[..from], &text[to..])).unwrap();
             let boats = all.iter().filter(|(_, k, _)| k == long);
             for ((_, _, round), (boat, _, berth)) in rounds.iter().zip(boats) {
-                let (a, b) = (round.stations[1].at, round.stations[2 % round.stations.len()].at);
+                let (a, b) = (
+                    round.stations[1].at,
+                    round.stations[2 % round.stations.len()].at,
+                );
                 let mid = replica::pose::Vec3::new((a.x + b.x) / 2, a.y, (a.z + b.z) / 2);
                 let mut lies = berth.clone();
                 lies.stations.iter_mut().for_each(|s| s.at = mid);
@@ -397,7 +402,10 @@ fn eden_rounds_and_what_a_look_takes() {
         let mut slots = sim::slots::Slots::new();
         let mut steered = worldd::carrier::restore(&live, &mut slots).unwrap();
         let mut known = gives_way::Afloat::default();
-        let lap = rounds.iter().map(|(_, _, c)| c.load().unwrap().period).max();
+        let lap = rounds
+            .iter()
+            .map(|(_, _, c)| c.load().unwrap().period)
+            .max();
         let ends = lap.expect("a round") + 60_000_000;
         let (mut took, mut wrote) = (Vec::new(), std::collections::BTreeMap::new());
         for now in (0..ends).step_by(1_000_000) {
