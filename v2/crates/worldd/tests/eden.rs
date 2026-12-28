@@ -2793,6 +2793,59 @@ fn a_soul_boards_the_second_rowing_boat_from_its_pier_and_gets_off_onto_it() {
     );
 }
 
+/// #11181: two in that boat: with one at the oars the other takes the bow and then the stern, asked for by its number, and
+/// each gets out onto the pier again, whichever side of the pier they come from.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn two_board_the_second_rowing_boat_from_either_side_of_its_pier() {
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let boat = im.nodes[&facts_id(&text, "harbour-rowing-boat-2")];
+    let (ground, lineage) = (im.nodes["ground"], im.nodes["world"].scope());
+    for (at, tag) in [("62.8,170.0", "seattwoeast"), ("61.2,170.0", "seattwowest")] {
+        let (served, mut rower, dir) = serve(&facts, at, tag, lineage);
+        let mut other = join(&dir, 2, lineage);
+        let rode = rower.act("eden:ride", Some(boat), BTreeMap::new());
+        println!("from {at}: the oars: {rode:?}");
+        let mut seats = Vec::new();
+        for seat in [2, 3] {
+            let of = args(&[("seat", Value::Uint(seat))]);
+            let boarded = other.act("eden:board", Some(boat), of);
+            let sits: Vec<_> = last_places(&dir).into_values().collect();
+            let rose = other.act("eden:rise", None, BTreeMap::new());
+            std::thread::sleep(Duration::from_secs(5));
+            let off: Vec<_> = last_places(&dir).into_values().collect();
+            println!("from {at}: seat {seat}: {boarded:?} {sits:?}; up: {rose:?} {off:?}");
+            seats.push((seat, boarded, sits, rose, off));
+        }
+        let rose = rower.act("eden:rise", None, BTreeMap::new());
+        std::thread::sleep(Duration::from_secs(5));
+        let end = last_places(&dir);
+        println!("from {at}: the rower gets up: {rose:?} {end:?}");
+        drop(served);
+        let _ = std::fs::remove_dir_all(&dir);
+        rode.expect("took the oars");
+        let on_the_pier = |f: &(Id, Option<u64>, f64, f64)| {
+            f.0 == ground && (59.4..=64.6).contains(&f.2) && (138.0..=177.6).contains(&f.3)
+        };
+        for (seat, boarded, sits, up, off) in seats {
+            boarded.unwrap_or_else(|e| panic!("from {at}: seat {seat}: {e}"));
+            let mut held: Vec<_> = sits.iter().map(|f| (f.0 == boat, f.1)).collect();
+            held.sort();
+            assert_eq!(held, [(true, Some(1)), (true, Some(seat))], "from {at}");
+            up.unwrap_or_else(|e| panic!("from {at}: up from seat {seat}: {e}"));
+            let on = off.iter().filter(|f| on_the_pier(f)).count();
+            assert_eq!(
+                on, 1,
+                "from {at}: out of seat {seat} onto the pier: {off:?}"
+            );
+        }
+        rose.expect("the rower got up");
+        assert!(end.values().all(on_the_pier), "both on the pier: {end:?}");
+    }
+}
+
 /// #11181: the lake's rowing boat (at (-130.4, 36.6) m) lies along the bank at the corner of the punt's steps (#10448),
 /// clear of the punt's loop: the jetty's platform is 2.15 m above the lake, too far to step down from.
 #[test]

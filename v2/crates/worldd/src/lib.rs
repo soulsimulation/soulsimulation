@@ -19,6 +19,7 @@ pub mod answers;
 pub mod assembly;
 pub mod away;
 pub mod backup_claim;
+pub mod berths;
 pub mod bodies;
 pub mod boot;
 pub mod buildsafe;

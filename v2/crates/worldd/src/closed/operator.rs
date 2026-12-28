@@ -542,18 +542,21 @@ impl Closed {
 
     /// What an edit's or an undo's receipt says of what it `filed` in their places: what nobody can board
     /// ([`crate::edit_places::nobody_boards`]) and what lies farther off than a step
-    /// ([`crate::edit_places::far_to_board`]), of what `actor` is told of.
+    /// ([`crate::edit_places::far_to_board`]), and what has no water to be of use on ([`crate::berths`]), of what `actor` is told of.
     pub(crate) fn filed_to_operator(
         &self,
         actor: Actor,
         tree: &Tree,
         filed: crate::edit_places::Filed,
-    ) -> [Option<(&'static str, String)>; 2] {
+    ) -> [Option<(&'static str, String)>; 3] {
         let nobody = self.told_to_operator(actor, tree, filed.nobody);
         let mut apart = filed.apart;
         apart.retain(|thing, _| !self.kept_from_operator(actor, tree, *thing));
+        let mut wrong = filed.wrong;
+        wrong.retain(|thing, _| !self.kept_from_operator(actor, tree, *thing));
         [
-            crate::edit_places::nobody_boards(tree, &nobody),
+            crate::berths::no_water(wrong.iter().map(|(id, w)| (Some(*id), w))),
+            crate::edit_places::nobody_boards(tree, &nobody, &wrong),
             crate::edit_places::far_to_board(&apart),
         ]
     }
