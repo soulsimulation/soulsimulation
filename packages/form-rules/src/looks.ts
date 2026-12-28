@@ -274,7 +274,7 @@ export function tuneNotes(t: Tune, from_us: number, to_us: number, started_us = 
 /** Where each part is for this state (and, with `prev` and `t_us`, part-way there). A part no row names is not in the answer. */
 export function looks(input: LooksInput): Record<string, Placement> {
   const out: Record<string, Placement> = {};
-  const part = (name: string) => (out[name] ??= {});
+  const part = (name: string): Placement => (Object.hasOwn(out, name) ? out[name] : (out[name] = {}));
   const at = (row: LookRow): number | string | undefined => {
     const now = amountOf(row, input.state, input);
     if (now === undefined || !row.over_us || !input.prev || input.t_us === undefined || typeof now !== 'number') return now;

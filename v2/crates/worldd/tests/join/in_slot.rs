@@ -73,6 +73,7 @@ fn lecture() -> ActivityKind {
         place: name("souls:here"),
         claims: Vec::new(),
         mv: None,
+        then: Vec::new(),
         stands: Vec::new(),
         shape: None,
         within,

@@ -499,6 +499,7 @@ fn role_kinds(kinds: &J) -> BTreeMap<String, ActivityKind> {
                 place: name("souls:here"),
                 claims: vec![Want::One(Class::Manipulator)],
                 mv: None,
+                then: Vec::new(),
                 stands: Vec::new(),
                 shape: None,
                 within: None,

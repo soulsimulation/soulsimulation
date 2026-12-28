@@ -6016,8 +6016,18 @@ fn serve(args: &[String]) -> R<()> {
     // #7320: every revision's activity is known (one started under an older revision runs on after a restart); the
     // newest is the one served.
     let defined = worldd::activity_kinds::definitions(&town.tree);
-    let made =
-        worldd::activity_kinds::of_definitions(&worldd::activity_kinds::revisions(&town.tree));
+    // #11180: a kind made in a newer version of the world stays; what of it is refused here is said once, where a
+    // rehearsal keeps what its build says (`supervisor::deploy::newer_words_said`). Every revision's: a thing keeps the
+    // acts of the one it was made of.
+    let revisions = worldd::activity_kinds::revisions(&town.tree);
+    let newer = worldd::activity_kinds::with_newer_words(&revisions);
+    if !newer.is_empty() {
+        eprintln!(
+            "kinds with words this version doesn't know: {}",
+            newer.join(", ")
+        );
+    }
+    let made = worldd::activity_kinds::of_definitions(&revisions);
     let older: Vec<Name> = {
         let newest = worldd::activity_kinds::of_definitions(&defined);
         made.iter()
@@ -6147,22 +6157,12 @@ fn serve(args: &[String]) -> R<()> {
     );
     let holds = worldd::places::holds(&town, &kinds);
     let runs = worldd::places::runs(&town, &kinds, &places);
-    let mut trips = worldd::places::ride_trips(&town, &kinds, &places);
-    // A ride that flies a loop from its stop and has no course in the tree (a world seeded before its rides flew: Eden's
-    // launch balloon on soul.game) is given its course at the first tick, and its trips end at home as a seeded one's.
+    // A thing whose kind has a course of its own and that has none in the tree from where it stands (a world seeded before
+    // its rides flew: Eden's launch balloon on soul.game; a boat put down before #11169) is given it at the first tick, and
+    // a ride's trips end at home as a seeded one's.
     let given = worldd::places::rides_given(&town, &kinds);
-    for (thing, _) in &given {
-        let node = town.tree.handle(*thing).and_then(|h| town.tree.node(h));
-        let ends = node
-            .and_then(|n| {
-                let name = import_eden::entry_name(n.kind().as_str(), n.fields());
-                kinds.iter().find(|(k, _)| k == name)
-            })
-            .map(|(_, e)| sim::courses::rides::trip_ends(e))
-            .unwrap_or_default();
-        if !ends.is_empty() && places.iter().any(|p| p.thing == *thing) {
-            trips.push((*thing, ends));
-        }
+    let trips = worldd::places::ride_trips(&town, &kinds, &places, &given);
+    for (thing, _) in given.iter().filter(|(_, c)| c.is_some()) {
         println!(
             "ride given its course at the first tick: {}",
             replica::world_model::show(*thing)

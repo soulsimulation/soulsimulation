@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-In a give, both hands keep their fingers round the thing while the arms reach out, and a cup with a handle stays beside the forearm; before, the fingers stood straight and the cup turned into the arm. (#11242)
+When one Soul hands a thing to another, both keep their fingers round it while their arms reach out; before, the fingers stood straight. (#11242)

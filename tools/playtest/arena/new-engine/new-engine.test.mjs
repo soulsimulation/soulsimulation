@@ -4,13 +4,15 @@ import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { addresses, mapFor, runArgs, stockFor, stopWorld, WORLD } from './world.mjs';
+import { addresses, exportFacts, mapFor, runArgs, stockFor, stopWorld, WORLD } from './world.mjs';
 import { lastJson, pairArgs, seatEnv } from './seat.mjs';
 import { noOldServer } from './smoke.mjs';
 import { frontDoor, genesisFor, templateName, withRoute, bindCanonicalAppearance, canonicalAppearanceNamed, localCreate, pinnedClient } from './old-page.mjs';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+
+const REPO = resolve(import.meta.dirname, '../../../..');
 
 test("a scene's own genesis, or a template with things added, is the run's own template for both sides", () => {
   const dir = mkdtempSync(join(tmpdir(), 'genesis-'));
@@ -58,6 +60,17 @@ test('#10339: a copy of Eden with things added, under another name, has Eden\'s 
       assert.equal(of(join(dir, 'none.json'), '/r'), null);
       assert.equal(of(null, '/r'), null);
     }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the Camp, and a copy of it under another name, is made with the Mars map, so its spoons can be picked up', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'camp-'));
+  try {
+    const camp = JSON.parse(readFileSync(join(REPO, 'worlds/templates/mars-camp.json'), 'utf8')), copy = join(dir, 'copy.json');
+    writeFileSync(copy, JSON.stringify(camp));
+    for (const t of ['worlds/templates/mars-camp.json', copy]) assert.equal(mapFor(t, REPO), join(REPO, 'content/worlds/mars/map.json'));
+    const spoons = JSON.parse(readFileSync(exportFacts(copy, join(dir, 'facts.json'), mapFor(copy)), 'utf8')).things.filter((t) => t.ref === 'mars-spoon@2');
+    assert.deepEqual(spoons.map((s) => [s.name, s.entry]).sort(), ['prep-spoon', 'spoon-1', 'spoon-2', 'spoon-3', 'spoon-4'].map((n) => [n, 'eden:spoon']));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

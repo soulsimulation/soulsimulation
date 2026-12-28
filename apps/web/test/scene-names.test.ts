@@ -103,6 +103,9 @@ test('read from the stream: the smallest named place around them, an activity be
 test('read from the stream: a bench walked to, then sat on', () => {
   const go = read([...WORLD, body('a', 'Ada', { links: [['souls:reserves', 'bench']] })], ['a'], { a: { p: [30, 0, 0], activity: 'walk' } });
   assert.deepEqual(name(go), ['Ada walking', 'Going to the bench']);
+  // (#11327: one who pushes a swing takes no place of it, and is at it all the same)
+  const push = (link: string) => name(read([...WORLD, body('a', 'Ada', { links: [[link, 'bench']] })], ['a'], { a: { p: [30, 0, 0], activity: 'push' } }));
+  assert.deepEqual(push('souls:moves-at'), push('souls:reserves')); assert.match(push('souls:moves-at').join(), /the bench/);
   const sat = read([...WORLD, body('a', 'Ada', { parent: 'bench' })], ['a'], { a: { p: [30, 0, 0], activity: 'sit' } });
   assert.deepEqual(name(sat), ['Ada at the bench', 'Garden']);
 });

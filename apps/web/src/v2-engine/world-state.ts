@@ -186,6 +186,24 @@ const stays = (a: NodeLike, b: NodeLike) => a.parent === b.parent && (a.slot ?? 
 /** Whether two records of a node make another picture: what it was made from, its params, its outline or its line. */
 const MAKE = ['def', 'params', 'outline', 'line', 'lineWidth'] as const;
 const remade = (a: NodeLike, b: NodeLike) => MAKE.some((k) => a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+const FINE_M = 0.0015; // the records are in whole mm
+/** A thing of a captured scene as the world's record has it now. What the record says wins: its def, its params, its line or
+ *  outline and their width. What it leaves out stays the scene's: a world that came over from the old engine keeps the looks
+ *  its records do not carry. The same object where both say one thing. */
+export function toldNow(e: EntityLike, n: NodeLike): EntityLike {
+  const was = e.shape as { path?: number[][]; area?: number[][]; width?: number } | undefined, to: EntityLike = { ...e };
+  if (n.def && n.def !== e.def && !e.def?.startsWith('v2-')) to.def = n.def; // `v2-`: a picture made of its kind here (creator-kinds.ts)
+  if (n.params) { if (JSON.stringify(n.params) !== JSON.stringify(e.params)) to.params = n.params; }
+  else if (to.def?.split('@')[0] !== e.def?.split('@')[0]) delete to.params; // another thing's
+  const key = was?.path ? 'path' : 'area', had = was?.[key], line = (key === 'path' ? n.line : n.outline) as number[][] | undefined;
+  if (had && line && line.length >= (key === 'path' ? 2 : 3)) {
+    const now = line.map((p) => p.map((v) => v / 1000));
+    if (had.length !== now.length || now.some((p, i) => p.some((v, k) => Math.abs(v - had[i][k]) > FINE_M))) to.shape = { ...was, [key]: now };
+    const width = key === 'path' && n.lineWidth ? (n.lineWidth as number) / 1000 : undefined, params = to.params as { width?: number } | undefined;
+    if (width && !n.params && params?.width !== width) to.params = { ...params, width };
+  }
+  return (['def', 'params', 'shape'] as const).some((k) => to[k] !== e[k]) ? to : e;
+}
 /** Whether a node is in a hand: a frame it rides in, at any depth, is a body. */
 export function inHand(nodes: ReadonlyMap<string, NodeLike>, id: string): boolean {
   let n = nodes.get(id);
@@ -240,10 +258,10 @@ export const turnOf = (to: Placed, was: boolean): number | number[] => (to.tilt 
 /** The entity layer, the parts read here (WorldEntityLayer's model and diff sequence, private there, read as world-env.ts
  *  reads them). */
 type EntityLike = { id: string; def?: string; params?: unknown; shape?: unknown; state?: Record<string, unknown>; in?: { parent: string; slot?: string }; p?: number[]; r?: number | number[]; s?: number };
-export type LayerLike = { seq?: unknown; fromStream?: unknown; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
+export type LayerLike = { seq?: unknown; fromStream?: unknown; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string }; sky?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
   worldPose?(e: EntityLike): { x: number; y: number; z: number; yaw: number; s: number }; readPass?<T>(fn: () => T): T } | null };
 export type WorldDiff = { type: 'edge'; kind: 'world-diff'; seq: number; at: number; by: 'engine'; tick?: number; handed?: string[]; glides?: string[];
-  diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather?: OldWeather; ground?: { palette?: string } } } };
+  diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather?: OldWeather; ground?: { palette?: string }; sky?: { palette?: string } } } };
 
 /** #8148: the open ground's palette as the layer's `state.ground.palette` names it (import-eden's field 103,
  *  `souls:<palette>`, a creator's edit may set): one of the one list, or null for none (the layer's default). */
@@ -290,7 +308,7 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
   ticks: ReadonlyMap<string, number> = new Map(), moved: ReadonlyMap<string, Placed> = new Map(), tilted: Set<string> = new Set(),
   hidden: ReadonlyMap<string, number> = new Map(), stash: Map<string, EntityLike> = new Map(), ground?: string | null,
   holding: ReadonlySet<string> = new Set(), handOut: Set<string> = new Set(), only?: ReadonlySet<string>, removing: (id: string, after: number) => boolean = () => false,
-  look: ReadonlySet<string> | undefined = only): WorldDiff | null {
+  look: ReadonlySet<string> | undefined = only, palette?: string): WorldDiff | null {
   const m = layer?.model, seq = layer?.seq;
   if (!m || typeof seq !== 'number') return null;
   const upserts: unknown[] = [], removes: string[] = [], handed: string[] = [];
@@ -346,13 +364,18 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
   // #8148: the open ground's palette, once the stream has shown the ground; the layer redraws its ground when it changes
   const floor = !only && ground !== undefined && (m.state?.ground?.palette ?? null) !== ground;
   if (floor) tick = Math.max(tick, ticks.get(GROUND) ?? 0);
-  const world = sky || floor ? { ...(sky ? { weather: weather! } : {}), ...(floor ? { ground: ground ? { palette: ground } : {} } : {}) } : undefined;
+  // #11318: the sky's palette, as the ground's: a creator's is seen on a page that is open
+  const hue = palette && (m.state?.sky?.palette ?? NO_PALETTE) !== palette;
+  if (hue) tick = Math.max(tick, ticks.get('') ?? 0); // read with the weather, off the same record
+  const world = sky || floor || hue ? { ...(sky ? { weather: weather! } : {}), ...(floor ? { ground: ground ? { palette: ground } : {} } : {}), ...(hue ? { sky: { ...m.state?.sky, palette } } : {}) } : undefined;
   if (!upserts.length && !removes.length && !world) return null;
   return { type: 'edge', kind: 'world-diff', seq: seq + 1, at, by: 'engine', ...(tick > 0 ? { tick } : {}), ...(handed.length ? { handed } : {}), diff: { upserts, removes, defs: [], tiles: [], ...(world ? { world } : {}) } };
 }
 
 /** The key of the open ground's palette in WorldState's ticks. */
 const GROUND = ':ground';
+/** The sky's palette of a world that names none (source/stream-scene.ts `stateOf`). */
+const NO_PALETTE = 'clear-day';
 
 /** What the v2 stream says of things' state and the weather, kept from the reader worker's messages. */
 export class WorldState {
@@ -367,6 +390,10 @@ export class WorldState {
   private readonly returned = new Set<string>();
   /** Things first shown and not yet compared with the captured scene (the layer's world pose of their entity). */
   private readonly unchecked = new Set<string>();
+  /** What a captured scene had of the things drawn otherwise since, by old entity id: an edit that is undone gives its own looks
+   *  back. With each its node, and the layer's entity that was last found to be as its record says: the layer may load that scene
+   *  again (`resync`), and they are drawn otherwise again. */
+  private readonly had = new Map<string, { id: string; own: Pick<EntityLike, 'def' | 'params' | 'shape'>; seen?: EntityLike }>();
   /** Old entity id → where v2 has a thing that has moved since, while it is not in a hand. */
   readonly moved = new Map<string, Placed>();
   /** K5: the things this has drawn tilted (worldDiff stands them up again when v2 does). */
@@ -388,6 +415,8 @@ export class WorldState {
    *  land, a tree an undo puts back that was gone when the page opened. Their pictures are made as the first scene's are; so are
    *  those of its things that are made from something else since (`remade`): the far land beyond a town that was added. */
   private readonly later = new Set<string>();
+  /** The take tick from which each of them is so, by old entity id: in a captured scene it is not drawn before. */
+  private readonly remadeAt = new Map<string, number>();
   makes: ((ids: ReadonlySet<string>, nodes: ReadonlyMap<string, NodeLike>) => { entities: readonly EntityLike[]; defs: readonly { ref: string }[] }) | null = null;
   /** Node id → its old entity id, for every thing of the captured world the stream has shown. */
   private readonly captured = new Map<string, string>();
@@ -401,6 +430,8 @@ export class WorldState {
   /** The sequence number of the last diff handed to the page: each is sent once (the layer applies the first of a seq). */
   private sent: number | null = null;
   weather: OldWeather | null = null;
+  /** #11318: the sky's palette, once the world's node has named one. */
+  palette?: string;
   /** #8148: the open ground's palette (null: none), once the stream has shown the open ground. */
   ground: string | null | undefined = undefined;
   /** #8295: the palette the layer's captured scene came with (null: none), read once, before any diff; the ground keeps
@@ -490,12 +521,13 @@ export class WorldState {
       }
       if (n.origin && n.pos && !n.origin.includes('/')) this.captured.set(n.id, n.origin);
       const before = this.nodes.get(n.id);
-      if (begun && this.captured.has(n.id) && (!before || remade(before, n))) this.later.add(n.id);
+      if (begun && this.captured.has(n.id) && (!before || remade(before, n))) { this.later.add(n.id); this.remadeAt.set(n.origin!, tick); }
       if ((before ? !stays(before, n) : this.returned.has(n.id)) && !isBody(n)) shifted.push(n.id);
       this.nodes.set(n.id, n); this.changed.add(n.id);
       wheel ||= !before && wheelOf(n.kind) !== null;
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
       if (n.parent === null) setWeatherRule(n.sky);
+      if (n.parent === null && n.sky && (n.sky[89] || this.palette)) this.palette = String(n.sky[89] ?? '').split(':').pop() || NO_PALETTE; // an undone one is an empty list
       if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
       if (!n.origin) continue;
       const s = this.stateOf(n);
@@ -594,14 +626,17 @@ export class WorldState {
   private check(layer: LayerLike | null | undefined): void {
     const m = layer?.model;
     if (!m?.worldPose || !this.unchecked.size) return;
+    const captured = !layer!.fromStream;
     const pass = () => {
       for (const id of this.unchecked) {
         if (inHand(this.nodes, id)) continue; // once it is set down
         this.unchecked.delete(id);
         // a thing removed and placed again under its origin in a later part: its entity is stashed, not in the layer
         const n = this.nodes.get(id), e = n?.origin ? m.entities.get(n.origin) ?? this.stash.get(n.origin) : undefined;
+        if (!n?.origin || !e) continue;
+        if (captured && toldNow(e, n) !== e) this.later.add(id); // made from something else since that scene
         // a path or an area is world-frame geometry, not a thing set down
-        if (!n?.origin || !e || (e as { shape?: unknown }).shape) continue;
+        if (e.shape) continue;
         let was: ReturnType<NonNullable<typeof m.worldPose>>;
         try { was = m.worldPose!(e); } catch { continue; }
         const w = placedOf(this.nodes, id);
@@ -618,14 +653,16 @@ export class WorldState {
     if (!made) return d;
     const to = d ?? { type: 'edge', kind: 'world-diff', seq: (layer!.seq as number) + 1, at, by: 'engine', diff: { upserts: [], removes: [], defs: [], tiles: [] } } satisfies WorldDiff;
     to.diff.upserts.push(...made.entities); to.diff.defs.push(...made.defs);
+    if (made.tick > (to.tick ?? 0)) to.tick = made.tick;
     return to;
   }
 
-  /** The pictures of the things of `later` that the layer is to draw now, with the defs it does not hold; null: none. Only in a
-   *  scene made from the stream: a captured one says itself what is in it. */
-  private newcomers(layer: LayerLike | null | undefined): { entities: readonly EntityLike[]; defs: readonly { ref: string }[] } | null {
+  /** The pictures of the things of `later` that the layer is to draw now, with the defs it does not hold; null: none. In a
+   *  captured scene only of things it has, and only what their records say (`toldNow`): it says itself what else is in it. */
+  private newcomers(layer: LayerLike | null | undefined): { entities: readonly EntityLike[]; defs: readonly { ref: string }[]; tick: number } | null {
     const m = layer?.model;
-    if (!this.later.size || !this.makes || !layer?.fromStream || !m || typeof layer.seq !== 'number' || layer.seq + 1 === this.sent) return null;
+    if (m && !layer!.fromStream) for (const [o, h] of this.had) { const e = m.entities.get(o); if (e && e !== h.seen) this.later.add(h.id); }
+    if (!this.later.size || !this.makes || !layer || !m || typeof layer.seq !== 'number' || layer.seq + 1 === this.sent) return null;
     const ids = new Set<string>();
     for (const id of this.later) {
       const o = this.captured.get(id);
@@ -633,16 +670,26 @@ export class WorldState {
     }
     if (!ids.size) return null;
     const made = this.makes(ids, this.nodes), drawn = new Map(made.entities.map((e) => [e.id, e])), held = (m as { defs?: { has(ref: string): boolean } }).defs, entities: EntityLike[] = [];
+    let tick = 0, looks = !!layer.fromStream; // the defs go with a thing that has another now, or other params, which may name some
     for (const id of ids) {
-      const o = this.captured.get(id)!, e = drawn.get(o), kept = this.stash.get(o), had = m.entities.get(o) ?? kept;
+      const o = this.captured.get(id)!, kept = this.stash.get(o), had = m.entities.get(o) ?? kept, e = layer.fromStream ? drawn.get(o) : had && this.told(o, had, this.nodes.get(id)!);
       if (!e) { this.later.delete(id); continue; } // nothing draws it, as in the first scene
       if (!had) { entities.push(e); continue; }
       // one the layer has: where it is and how it is stay as they are drawn, what it is made from changes
       const now = { ...had }; for (const k of ['def', 'params', 'shape'] as const) if (e[k] === undefined) delete now[k]; else (now as Record<string, unknown>)[k] = e[k];
-      if (!(['def', 'params', 'shape'] as const).some((k) => JSON.stringify(had[k]) !== JSON.stringify(now[k]))) { this.later.delete(id); continue; }
+      if (!(['def', 'params', 'shape'] as const).some((k) => JSON.stringify(had[k]) !== JSON.stringify(now[k]))) { this.later.delete(id); const h = this.had.get(o); if (h) h.seen = had; continue; }
+      if (!layer.fromStream) { tick = Math.max(tick, this.remadeAt.get(o) ?? 0); looks ||= had.def !== now.def || had.params !== now.params; }
       if (m.entities.has(o)) entities.push(now); else this.stash.set(o, now); // kept to be drawn again (worldDiff)
     }
-    return entities.length ? { entities, defs: made.defs.filter((d) => !held?.has(d.ref)) } : null;
+    return entities.length ? { entities, defs: looks ? made.defs.filter((d) => !held?.has(d.ref)) : [], tick } : null;
+  }
+
+  /** A thing of a captured scene by that scene and its record of now. */
+  private told(o: string, e: EntityLike, n: NodeLike): EntityLike {
+    let h = this.had.get(o);
+    if (!h) this.had.set(o, h = { id: n.id, own: { def: e.def, params: e.params, shape: e.shape } });
+    h.id = n.id;
+    return toldNow({ ...e, ...h.own }, n);
   }
 
   private changes(layer: LayerLike | null | undefined, at: number): WorldDiff | null {
@@ -655,7 +702,7 @@ export class WorldState {
     const m = layer?.model, entities = (m?.entities as { revision?: object } | undefined)?.revision, defs = (m as { defs?: { revision?: object } } | null | undefined)?.defs?.revision;
     const q = this.quiet, look = q && m && q.defs === defs ? this.again : undefined;
     if (look && q!.entities !== entities) for (const known of [this.things, this.moved]) for (const id of known.keys()) if (m!.entities.get(id) !== this.seen.get(id)) look.add(id);
-    const d = worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, undefined, this.removing, look);
+    const d = worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, undefined, this.removing, look, this.palette);
     this.quiet = m && typeof layer?.seq === 'number' && entities && defs ? { entities, defs } : null;
     if (!this.quiet) return d;
     if (look) for (const id of look) this.seen.set(id, m!.entities.get(id));
