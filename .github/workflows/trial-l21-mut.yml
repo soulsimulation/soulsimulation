@@ -1,0 +1,26 @@
+# Trial, never merged: each row goes red without its own rule.
+name: trial l21 mut
+on: { push: { branches: [trial/l21-mut] } }
+permissions: { contents: read }
+concurrency: { group: trial-l21-mut, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  crossing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '65afa1a152bbc6d99feef3a5bd59ffe047095323' }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          git fetch -q --depth 1 origin "$GITHUB_SHA"; git show FETCH_HEAD:.github/trace.patch | git apply; git add -A
+          cd v2; bad=0;  cargo test -p worldd --test edit_served --locked --no-run
+          one() { TRACE=1 cargo test -p worldd --test edit_served --locked -- --exact --nocapture --test-threads=1 $1 > one.log 2>&1 && got=green || got=red
+            grep -aq '^running 1 test$' one.log || got=none; echo "== $2 $got $1"
+            { grep -aE '^TR |^test result|panicked at|^worldd: |second set-down|with it' -A1 one.log || true; } | { grep -avE '^--$|public stream|^worldd: (backup|clock|started|on a test|edit-check)|carry.check|carry-grips|activity-|^start-up|^walk points' || true; } | cut -c1-500 | awk '!s[$0]++' | head -400 || true; }
+          for r in member_wait::i9363_leaving_the_sheet_crew_gives_the_other_build_no_authority; do one $r WITH; [ $got = green ] || bad=1; done
+          if [ -n "x" ]; then perl -0pi -e 's/self\.clear_crossing\(&tree, b, \(activity, plan\), &free, walking, now\)/None::<(usize, Spot)>/' crates/worldd/src/steps.rs; git diff --stat | grep -q 'crates/worldd/src'
+            for r in member_wait::i9363_leaving_the_sheet_crew_gives_the_other_build_no_authority; do one $r WITHOUT; [ $got = red ] || bad=1; done; fi
+          cargo test -p worldd --lib --locked -- stationary_points_follow > u.log 2>&1 && echo "== UNIT WITHOUT green" || echo "== UNIT WITHOUT red"; { grep -aE '^test |panicked' u.log || true; }
+          echo "== BAD $bad"; exit $bad
