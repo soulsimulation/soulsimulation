@@ -9743,7 +9743,10 @@ mod tests {
         (w.asm).retry_skipped(&w.tree, place.0, &joins, &|_| None, now);
         let about = About::new(&w.tree, w.crew, [], Vec::new(), now);
         let said = (w.asm).skip_no_way(&w.tree, place, reason, joins, None, about);
-        assert!(said.detail.contains("until a minute has passed"), "{said:?}");
+        assert!(
+            said.detail.contains("until a minute has passed"),
+            "{said:?}"
+        );
     }
 
     /// #6034: a place its crew had no way to is tried again once a thing that lay about its way, and that no reason
