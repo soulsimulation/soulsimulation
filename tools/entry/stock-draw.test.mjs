@@ -25,11 +25,24 @@ test('#11584: whatever yields a book with a title says where its books come from
   }
 });
 
-test('#11584: books are only added at the end of the library: a book that is out names its row by its place, in every world', () => {
-  const ids = read('content/library/books.json').books.map((b) => b.id);
-  assert.ok(ids.length >= 200);
-  assert.equal(createHash('sha256').update(ids.slice(0, 200).join('\n')).digest('hex'), '26ddad26f222f3b95fb3c4667b352d9a31e55e55fd09e02df2907e1636205a5d');
+// A book that is out names its row by its place in the library, in every world: so a published row keeps its place, its
+// title and its first page. When books are added, lengthen the prefix and its digest together; `dealt` stays.
+const published = (books) => createHash('sha256').update(JSON.stringify(books.slice(0, 200).map((b) => [b.id, b.title, b.first_page]))).digest('hex');
+const PUBLISHED = '69c2ebe9fae50c847019fb858104eb29cd4164fb784a9eb92c0cb3fd836cbca9';
+
+test('#11584: a published row of the library keeps its id, title and first page, and books are only added at the end', () => {
+  const library = read('content/library/books.json'), rows = library.books, ids = rows.map((b) => b.id);
+  assert.equal(library.library, 'books');
+  assert.equal(published(rows), PUBLISHED);
   assert.equal(new Set(ids).size, ids.length);
+  assert.equal(published([...rows, { id: 'book:new', title: 'New', first_page: 'A page.' }]), PUBLISHED, 'one more at the end');
+  assert.notEqual(published(rows.map((b, i) => i === 5 ? { ...b, first_page: rows[4].first_page } : b)), PUBLISHED, 'the page of another under the same id');
+  assert.notEqual(published(rows.map((b, i) => i === 5 ? { ...b, title: rows[4].title } : b)), PUBLISHED);
+  assert.notEqual(published([rows[1], rows[0], ...rows.slice(2)]), PUBLISHED, 'two in another order');
+});
+
+test('#11584: a stand no stock row names deals from the same rows for good', () => {
+  assert.equal(read('content/library/books.json').dealt, 200, 'another number gives every such stand another pile');
 });
 
 test('#11584: a book stack draws from the library Eden keeps, the size and the draw its row in Eden\'s stock file has', () => {

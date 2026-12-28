@@ -289,7 +289,8 @@ fn pool_of(
 }
 
 /// The piles the entries themselves give (#11584), by entry: a stock whose section says what it draws from, as large as
-/// its count field's default. A library this world lacks gives none, and its takes carry nothing.
+/// its count field's default. A library this world lacks gives none, and its takes carry nothing. The library says how
+/// many of its first rows are dealt so (`dealt`; all without it): a row added later changes no pile.
 fn by_entry(data: &Data, entries: &[(String, Json)]) -> BTreeMap<String, Stocked> {
     let pile = |e: &Json| -> Option<Stocked> {
         e.get("stock")?.obj()?.iter().find_map(|(_, s)| {
@@ -302,7 +303,12 @@ fn by_entry(data: &Data, entries: &[(String, Json)]) -> BTreeMap<String, Stocked
                 .filter_map(|c| c.str().map(str::to_owned))
                 .collect();
             let yielded = entries.iter().find(|(k, _)| k == kind).map(|(_, y)| y)?;
-            let pool = pool_of(data, s.get("draw")?, yielded, &carries).ok()??;
+            let draw = s.get("draw")?;
+            let mut pool = pool_of(data, draw, yielded, &carries).ok()??;
+            let library = data.libraries.get(draw.get("library")?.str()?)?;
+            if let Some(n) = int(library.get("dealt")) {
+                pool.truncate(usize::try_from(n).unwrap_or(0));
+            }
             let start = int(e.get("state")?.get(field)?.get("default"))?.max(1);
             (!pool.is_empty()).then(|| Stocked {
                 kind: kind.to_owned(),
@@ -769,14 +775,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #11584: a world's folder with no stock file has the library this program brings and no row, and nothing is
-    /// written into it; one that keeps a library of that name has its own.
-    #[test]
-    fn a_world_that_keeps_no_library_has_the_programs_own() {
-        let dir = std::env::temp_dir().join(format!("worldd-stock-none-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let entries = vec![
+    /// A bookcase that says what it draws from, and the book it yields.
+    fn shelf_and_book() -> Vec<(String, Json)> {
+        vec![
             (
                 "eden:bookcase".to_owned(),
                 json::parse(
@@ -793,7 +794,17 @@ mod tests {
                 )
                 .unwrap(),
             ),
-        ];
+        ]
+    }
+
+    /// #11584: a world's folder with no stock file has the library this program brings and no row, and nothing is
+    /// written into it; one that keeps a library of that name has its own.
+    #[test]
+    fn a_world_that_keeps_no_library_has_the_programs_own() {
+        let dir = std::env::temp_dir().join(format!("worldd-stock-none-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let entries = shelf_and_book();
         let im = import_eden::load(TINY).expect("the tiny world imports");
         let built = || {
             let data = Data::read(&dir).expect("it reads").expect("some data");
@@ -831,5 +842,43 @@ mod tests {
         assert_eq!(w.stocks.by_entry["eden:bookcase"].pool.len(), 1);
         assert_eq!(w.words.len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #11584: books added at the end of a library change nothing that is there: every reference given out opens the
+    /// same words, and a container no row names has the same pile, wherever in the library it starts.
+    #[test]
+    fn books_added_later_change_no_reference_and_no_pile() {
+        let entries = shelf_and_book();
+        let im = import_eden::load(TINY).expect("the tiny world imports");
+        let of = |text: &str| {
+            let library = ("books".to_owned(), json::parse(text).unwrap());
+            let data = Data {
+                stock: Json::Obj(Vec::new()),
+                libraries: BTreeMap::from([library]),
+            };
+            let facts = json::parse(TINY).unwrap();
+            World::of(&data, &facts, &im.nodes, &im.tree, &entries).expect("the stock")
+        };
+        let end = BOOKS
+            .trim_end()
+            .strip_suffix("]\n}")
+            .expect("the rows end the file");
+        let more = format!(
+            "{},\n{{\"id\": \"book:new\", \"title\": \"New\", \"first_page\": \"A page.\"}}]\n}}",
+            end.trim_end()
+        );
+        let (now, later) = (of(BOOKS), of(&more));
+        assert_eq!(later.words.len(), now.words.len() + 2);
+        for (reference, words) in &now.words {
+            assert_eq!(later.words.get(reference), Some(words));
+        }
+        assert_eq!(later.stocks.by_entry, now.stocks.by_entry);
+        for n in 1..2000 {
+            let node = Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
+            assert_eq!(
+                later.stocks.pile(node, "eden:bookcase"),
+                now.stocks.pile(node, "eden:bookcase")
+            );
+        }
     }
 }

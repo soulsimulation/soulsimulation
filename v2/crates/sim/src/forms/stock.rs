@@ -18,7 +18,8 @@
 //!   so two takes in a row never give the same row. A take from an empty stock is refused by its form's need.
 //! - **Never two of one while another is there** (#11584): a take passes over a row whose thing is still out in the
 //!   world (of the yielded kind, holding all of the row's references, made this tick or before) and gives the highest
-//!   row that is not. So what a Soul puts back is what the next one takes, in whichever order two of them return.
+//!   row that is not. So what a Soul puts back on its own pile is what the next one takes there, in whichever order two
+//!   of them return. A book put on another container's pile counts there and stays a row of the pile it came from.
 //!   Every row out: the row its count names, as above. Nothing is written for it; it is read off the world at the take.
 //! - **Said by the kind** (#11584): a container no stock row names has the pile its entry's own `draw` gives
 //!   ([`Stocks::by_entry`]): one of a world made before the row was, and one a creator puts down later.

@@ -699,7 +699,9 @@ as references to the library row's words, which the world serves beside the reco
 falls by one (#6369). `draw` (optional, `{"library": "books"}`)
 says what a copy holds where the world's stock file has no row for it: a world made before the row was written, or a
 copy put down later; its pile is as large as the count's default, from the world's own library of that name, else the
-program's (`books`), else it carries nothing. A
+program's (`books`), else it carries nothing. Such piles are dealt from as many of the library's first rows as its
+`dealt` says (all without it), so rows added at its end change none of them. A published row keeps its place, its title
+and its first page: a book that is out names its row by its place. A
 take passes over a row whose thing is still out in the world, so there are never two of one while another is left
 ([#11584](https://github.com/soulsimulation/soulsimulation/issues/11584)). Eden's own storage
 (`content/kinds/storage/`, SA-X26 [#2916](https://github.com/soulsimulation/soulsimulation/issues/2916)) names each stock's take form `take`. Section 15 is meaning, so covered by the hash.
