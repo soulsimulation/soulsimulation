@@ -6848,13 +6848,11 @@ mod leaves_clear {
         let taken = |p: Vec3| far(p, 0, STAND) < ROOM;
         let r = rise(square(50_000), false);
         let lines = Cell::new(0);
-        let at = std::time::Instant::now();
         let aside = step_aside(&g, &r, &taken, &|_| false, &lines).expect("an answer");
         println!(
-            "refused beside too: {} ways, {} ground tests, {} us",
+            "refused beside too: {} ways, {} ground tests",
             lines.get(),
-            g.tests.get(),
-            at.elapsed().as_micros()
+            g.tests.get()
         );
         assert_eq!(aside, None);
         assert_eq!(lines.get(), RISE_LINES);
