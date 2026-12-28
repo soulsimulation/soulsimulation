@@ -7078,6 +7078,14 @@ impl Clock {
                     self.turns.0.insert(t.crew, t);
                 }
             }
+            // #11574: a part whose seating would leave a body no way out is refused in words that say so.
+            let done = done.map_err(|e| {
+                let c = self.bodies.as_ref().map(|b| &b.runner.controller);
+                match self.engine.as_mut() {
+                    Some(g) => g.shut_in_said(self.replica.tree(), &r, e, (c, now)),
+                    None => e,
+                }
+            });
             say_checked(
                 &r,
                 of,
