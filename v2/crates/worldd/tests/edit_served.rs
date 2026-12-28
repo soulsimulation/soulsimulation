@@ -4424,6 +4424,8 @@ mod field_audience;
 mod helper_area;
 #[path = "edit_served/kinds_shown.rs"]
 mod kinds_shown;
+#[path = "edit_served/library_use.rs"]
+mod library_use;
 #[path = "edit_served/lines.rs"]
 mod lines;
 #[path = "edit_served/live_cut_off.rs"]
