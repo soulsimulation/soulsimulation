@@ -79,7 +79,7 @@ const STOPPED: i64 = 240_000_000 / TICK_US;
 
 /// What came of a build: how many places hold their part, of how many, after how long (seconds of world time), and
 /// what the build said last. Also the longest time between two places filled, what it said most often, how often, and
-/// how often it told each thing by name (`souls:member-waiting`).
+/// how often it told each thing by name (`souls:member-waiting`), and how often a load was lifted and let go.
 #[derive(Debug)]
 pub(super) struct Came {
     pub(super) set: usize,
@@ -89,6 +89,18 @@ pub(super) struct Came {
     pub(super) longest: i64,
     pub(super) most_said: (usize, String),
     pub(super) told: BTreeMap<String, usize>,
+    pub(super) lifted: usize,
+    pub(super) released: usize,
+}
+
+/// What else there is about a plan: things that belong to none of its places (each its kind and where it lies), and
+/// Souls who stand somewhere (mm from the plan's point) and never join. They go away once so many seconds of world time
+/// have passed since the builders joined.
+#[derive(Default)]
+pub(super) struct Beside<'a> {
+    pub(super) things: Vec<(&'a str, Lies)>,
+    pub(super) souls: Vec<(i64, i64)>,
+    pub(super) until: Option<i64>,
 }
 
 /// `crew` joins `plan`, whose parts lie as `lay` says, placed in its order (one it doesn't name isn't there), and the
@@ -100,15 +112,29 @@ pub(super) fn goes_up(
     crew: &Crew,
     enough: usize,
 ) -> Came {
+    goes_up_beside(tag, plan, lay, crew, &Beside::default(), enough)
+}
+
+/// [`goes_up`] with `beside` about it.
+pub(super) fn goes_up_beside(
+    tag: &str,
+    plan: Plan,
+    lay: &[(String, Lies)],
+    crew: &Crew,
+    beside: &Beside<'_>,
+    enough: usize,
+) -> Came {
     let tall = &crew.tall;
-    let souls = tall.len() as u64;
+    let souls = (tall.len() + beside.souls.len()) as u64;
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
     let slots = entry.get("slots").and_then(J::obj).unwrap();
     let entries = d.join("entries");
     std::fs::create_dir(&entries).unwrap();
-    for group in ["construction", "carpentry"] {
+    // A plan of a test's own lies with the kinds of its parts.
+    let own = Path::new(plan.file).parent().unwrap().to_str().unwrap();
+    for group in ["construction", "carpentry", own] {
         for f in std::fs::read_dir(kinds.join(group)).unwrap() {
             let f = f.unwrap();
             if f.path().extension().is_some_and(|x| x == "json") {
@@ -158,6 +184,9 @@ pub(super) fn goes_up(
         let (_, slot) = (slots.iter().find(|(l, _)| l == label)).expect("a place of the plan");
         ops.push(loose(slot_kind(slot), *at, ops.len() + 1));
     }
+    for (kind, at) in &beside.things {
+        ops.push(loose(kind, *at, ops.len() + 1));
+    }
     // The test world's open ground ends with the last 16 m square a thing reaches: stools far out keep it open.
     for dx in [-12_500, 0, 12_500] {
         for dz in [-13_000, 11_000] {
@@ -171,11 +200,14 @@ pub(super) fn goes_up(
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     for (k, h) in (0i64..).zip(&mut hands) {
         // Each has its body from its first intent on.
-        let (dx, dz) = crew.from[k as usize];
+        let k = k as usize;
+        let (dx, dz) = (crew.from.iter().chain(&beside.souls).nth(k))
+            .copied()
+            .unwrap();
         h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z + dz) * 1000));
         let got = socket_end(&mut h.s);
         assert_eq!(got.kind, 1, "Soul {k} to its place: {got:?}");
-        if tall[k as usize] != USUAL {
+        if tall.get(k).is_some_and(|high| *high != USUAL) {
             wear_preset(h, &format!("soul-{k}"));
         }
     }
@@ -184,7 +216,7 @@ pub(super) fn goes_up(
     // The heights as the world has them, never as they were asked for.
     let (seen, _) = served_copy(&w);
     let catalogue = Catalogue::read(&looks).unwrap();
-    let high: Vec<i64> = (bodies.iter())
+    let high: Vec<i64> = (bodies.iter().take(tall.len()))
         .map(|b| {
             let body = seen.tree().handle(*b).and_then(|h| seen.tree().node(h));
             built(Some(&catalogue), body.unwrap().fields())
@@ -209,7 +241,7 @@ pub(super) fn goes_up(
     let got = hands[0].act("activity:propose", site, BTreeMap::from([(1, pin)]));
     assert_eq!(got.kind, 1, "{got:?}");
     let build = created_by(&w, &got.entries, "mars:carry_activity@");
-    for (k, h) in hands.iter_mut().enumerate() {
+    for (k, h) in hands.iter_mut().take(tall.len()).enumerate() {
         let wait = crew.after[k] - crew.after[k.saturating_sub(1)];
         if wait > 0 {
             pass(&w, Duration::from_millis(wait));
@@ -225,9 +257,21 @@ pub(super) fn goes_up(
     let mut longest = 0;
     let mut said: BTreeMap<String, usize> = BTreeMap::new();
     let mut told: BTreeMap<String, usize> = BTreeMap::new();
+    let (mut lifted, mut released) = (0, 0);
     let enough = enough.min(of);
     let mut feet: Vec<Vec3> = bodies.iter().map(|b| body_at(&w, *b)).collect();
+    let mut until = beside.until;
     loop {
+        if until.is_some_and(|s| (world_tick(&w) - from) * TICK_US >= s * 1_000_000) {
+            until = None;
+            for (h, (dx, dz)) in hands[tall.len()..].iter_mut().zip(&beside.souls) {
+                h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z + dz - 6_000) * 1000));
+                let got = socket_end(&mut h.s);
+                assert_eq!(got.kind, 1, "who stood by goes: {got:?}");
+            }
+            // Counted from here: nothing was to be done before.
+            last = world_tick(&w);
+        }
         let mut tail = Vec::new();
         log.read_to_end(&mut tail).unwrap();
         let chunk = sim::log::recover_from(&base, &tail, cursor)
@@ -269,6 +313,10 @@ pub(super) fn goes_up(
                         *told.entry(name).or_default() += 1;
                     }
                     if ev.name.as_str() == "souls:carry-track" {
+                        if let Some(Value::Text(what)) = ev.fields.get(&3) {
+                            lifted += usize::from(what.as_str() == "souls:lifted");
+                            released += usize::from(what.as_str() == "souls:released");
+                        }
                         let at: Vec<_> = (feet.iter())
                             .map(|p| (p.x / 1000 - x, p.z / 1000 - z))
                             .collect();
@@ -316,6 +364,8 @@ pub(super) fn goes_up(
             most_said: (said.iter().max_by_key(|(_, n)| **n))
                 .map_or((0, String::new()), |(words, n)| (*n, words.clone())),
             told: told.clone(),
+            lifted,
+            released,
         };
         if set >= enough {
             return came(says, longest);
@@ -405,20 +455,28 @@ fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
                 continue;
             };
             let mm = |v: &J| v.to_json().parse::<f64>().unwrap() as i64;
-            sizes.insert(field(&entry, "kind").to_owned(), [mm(&b[0]), mm(&b[2])]);
+            sizes.insert(
+                field(&entry, "kind").to_owned(),
+                [0, 1, 2].map(|i| mm(&b[i])),
+            );
         }
     }
     let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
     let slots = entry.get("slots").and_then(J::obj).unwrap();
     let mut numbers = Numbers(row);
+    let [wide, _, deep] = sizes[field(&entry, "kind")];
     'all: loop {
         let mut full = vec![
-            taken(sizes[field(&entry, "kind")], (0, 0, 0), 300),
+            taken([wide, deep], (0, 0, 0), 300),
             taken([3_000, 2_700], (-4_000, -7_000, 0), 300),
         ];
         let mut lay = Vec::new();
         for (label, slot) in slots {
-            let size = sizes[slot_kind(slot)];
+            // A part taller than it is wide lies on its side, its height along its x.
+            let size = match sizes[slot_kind(slot)] {
+                [x, y, z] if y > x.max(z) => [y, x],
+                [x, _, z] => [x, z],
+            };
             let found = (0..200).find_map(|_| {
                 let at = (
                     numbers.one(-7_000, 7_000),
