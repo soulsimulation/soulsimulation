@@ -103,13 +103,19 @@ fn i11485_cost() {
     let (plan, lay) = deck();
     let mut crew = Crew::of(vec![USUAL; 5]);
     crew.env = vec![("WORLDD_TEST_STOPS", "3:3")];
+    let start: i64 = std::env::var("CROWD").unwrap().parse().unwrap();
     // A crowd on one side of the work, near enough for every look; the builders come from the other side.
     let mut free: Vec<(i64, i64)> = (-15..=15)
-        .flat_map(|i: i64| (0..=9).map(move |j: i64| (i * 800, 3_200 + j * 800)))
+        .flat_map(|i: i64| (0..=9).map(move |j: i64| (i * 800, start + j * 800)))
+        // Not on the stools that keep the ground open.
+        .filter(|(x, z)| [-12_500, 0, 12_500].iter().all(|s| (x - s).abs() > 900 || (z - 11_000).abs() > 900))
         .collect();
     free.sort_by_key(|(x, z)| x * x + z * z);
-    eprintln!("COST == {n} people, none {none}: {} places", free.len());
-    let beside = Beside { souls: free.into_iter().take(n).collect(), ..Beside::default() };
+    eprintln!("COST == {n} people from {start}, none {none}: {} places", free.len());
+    free.truncate(n);
+    // Those who stand farthest off go first, so nobody has to pass one who stands already.
+    free.sort_by_key(|(x, z)| (-*z, -x.abs()));
+    let beside = Beside { souls: free, ..Beside::default() };
     assert_eq!(beside.souls.len(), n);
     let came = goes_up_beside(&format!("cost-{n}-{none}"), plan, &lay, &crew, &beside, usize::MAX);
     eprintln!("COST == {n} {none}: {} of {}, says {}", came.set, came.of, came.says);
