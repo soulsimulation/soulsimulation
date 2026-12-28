@@ -5,6 +5,7 @@ import { EntityInstancer } from '../../EntityInstancer.ts';
 import { ScatterPools } from '../../ScatterPools.ts';
 import { partOf, type GrownKind } from './growth/plan.ts';
 import { grownPlants } from './grown-plants.ts';
+import { sortScene } from './ground-light.ts';
 import { setTextureRenderer } from '../../gen-mesh/texture-budget.ts';
 import type { LookFrameContext } from './registry.ts';
 
@@ -204,15 +205,17 @@ void test('of the far ones the page draws those it can see, and every other eye 
 
 void test('while programs are linked the published plants stand; near and far come together after the last, whichever is first', async () => {
   for (const order of [['grown, plain', 'grown, far'], ['grown, far', 'grown, plain']]) {
-    const v = view(30), linked = new Set<string>(), wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms)); (v.ctx as { shot: boolean }).shot = false;
+    const asked = new Set<boolean>(), v = view(30), linked = new Set<string>(), wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms)); (v.ctx as { shot: boolean }).shot = false;
     (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, woods: true }];
-    const release = setTextureRenderer({ compile: () => new Set(), properties: { get: (m: THREE.Material) => ({ currentProgram: { isReady: () => linked.has(m.name) } }) } } as unknown as THREE.WebGLRenderer, v.scene, v.ctx.camera);
+    const release = setTextureRenderer({ compile: (o: THREE.Object3D) => { const m = o as unknown as { isBatchedMesh?: boolean; _colorsTexture: unknown }; if (m.isBatchedMesh) asked.add(!!m._colorsTexture); return new Set(); }, properties: { get: (m: THREE.Material) => ({ currentProgram: { isReady: () => linked.has(m.name) } }) } } as unknown as THREE.WebGLRenderer, v.scene, v.ctx.camera);
     const shown = () => { v.run(0); const own = v.instancer.group.children.filter((o) => o.name.startsWith('grown forms')); return { published: copies(v.clay), near: own.filter((o) => o.name === 'grown forms').map((o) => o.visible), far: own.filter((o) => o.name === 'grown forms, far').map((o) => o.visible) }; };
     try {
       for (let i = 0; i < 2000 && !shown().far.length; i++) await wait(0);
       const none = { published: 30, near: [false], far: [false, false] }; assert.deepEqual(shown(), none);
       linked.add(order[0]); await wait(80); assert.deepEqual(shown(), none, `only "${order[0]}" is linked`);
-      linked.add(order[1]); await wait(80); assert.deepEqual(shown(), { published: 0, near: [true], far: [true, true] });
+      assert.deepEqual([...asked], [true], 'its shades are there when its program is asked for');
+      const kept = v.instancer.revision; linked.add(order[1]); await wait(80); assert.deepEqual(shown(), { published: 0, near: [true], far: [true, true] });
+      assert.ok(v.instancer.revision > kept, 'the kept shadows are told'); shown(); const calm = v.instancer.revision; for (let i = 0; i < 30; i++) shown(); assert.equal(v.instancer.revision, calm);
     } finally { release(); v.undo(); }
   }
 });
@@ -250,6 +253,8 @@ void test('a shadow map gets every plant from the one draw that stands still, an
   const cast = () => { m.onBeforeShadow({} as never, scene as never, camera, sun, m.geometry, new THREE.MeshDepthMaterial(), null!); const n = there(); m.onAfterShadow({} as never, scene as never, camera, sun, m.geometry, new THREE.MeshDepthMaterial(), null!); return n; };
   const near = there(), still = version(); assert.ok(near > 0 && near < 60); assert.equal(cast(), 60, 'all cast'); assert.equal(there(), near, 'and the far ones are out of the draw again');
   for (const f of afar()) assert.equal(f.castShadow, false, 'never twice');
-  for (let x = 0; x < 300; x += 20) { camera.rotation.y = x; v.run(x, 40); assert.equal(cast(), 60); } assert.equal(version(), still, 'no plant moved');
+  const light = () => sortScene(v.scene).key, was = light();
+  for (let x = 0; x < 300; x += 20) { camera.rotation.y = x; v.run(x, 40); assert.equal(cast(), 60); assert.equal(light(), was, 'and the light from the ground is not drawn anew'); } assert.equal(version(), still, 'no plant moved');
+  v.stand(30); v.run(0); assert.notEqual(light(), was, 'one more is');
   v.undo();
 });

@@ -195,7 +195,7 @@ class Kind {
       let g = had[v]?.geometry as THREE.BufferGeometry | undefined;
       if (!g) { const parts = this.coarse[v]; g = parts.length > 1 ? mergeGeometries(parts) : parts[0]; if (parts.length > 1) for (const p of parts) p.dispose(); }
       const m = new THREE.InstancedMesh(g, plain, room); m.name = 'grown forms, far'; m.renderOrder = FAR; m.setColorAt(0, new THREE.Color()); m.count = 0; m.receiveShadow = true; m.frustumCulled = false; m.visible = this.mesh!.visible;   // their shadows are the big draw's (start)
-      Object.assign(m.userData, { keepDetail: true, cameraTransparent: true }); m.raycast = () => {};
+      Object.assign(m.userData, { keepDetail: true, cameraTransparent: true, levelCopies: true }); m.raycast = () => {};
       // all of them for every other eye (the sun's, a mirror's, the light from the ground), and for one that takes no hooks
       let all = -1; const give = () => { if (all >= 0) { m.count = all; all = -1; } }; this.counted.push(() => { all = -1; });
       m.onBeforeRender = (_r, _s, camera) => { give(); if (this.sight.is(camera)) { all = m.count; m.count = Math.min(all, this.front[v] ?? all); } }; m.onAfterRender = give;
@@ -237,6 +237,7 @@ class Kind {
   }
   private start(points: number, corners: number, material: THREE.Material) {
     const mesh = new THREE.BatchedMesh(Math.max(16, (this.pool.slots.size + this.stands.size) * 2), points, corners, material);
+    (mesh as unknown as { _initColorsTexture(): void })._initColorsTexture();   // each plant has its shade: with it from the first, only one program is linked
     mesh.name = 'grown forms'; mesh.renderOrder = BEFORE; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;   // each plant is tested on its own
     mesh.userData.keepDetail = true; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};
     // for a shadow map every plant is in this one draw, the far ones too: it stands still, while the copies change places as one turns, and a map of still things would take those for moving
@@ -271,9 +272,10 @@ class Kind {
   /** Is this one of the shared meshes (ScatterPools.ts) that draw what it stands in for? A scattered thing that has come
    *  to rest hands its copies to one, by its geometry and material, and hides its own mesh. */
   private shares(m: THREE.InstancedMesh) { return this.over.some((o) => o.geometry === m.geometry && o.material === m.material); }
-  /** The published parts: not drawn while this is (it waits for its shader). A pool that grew has new meshes. */
-  cover(shared: readonly THREE.InstancedMesh[]) {
-    if (!this.ready || !this.mesh?.visible) return;
+  /** The published parts: not drawn while this is (it waits for its shader). A pool that grew has new meshes. True: this kind shows from now on. */
+  cover(shared: readonly THREE.InstancedMesh[]): boolean {
+    if (!this.ready || !this.mesh?.visible) return false;
+    const had = this.hidden.size;
     for (const m of this.pool.meshes) if (!this.hidden.has(m) && this.replaces(m)) this.hidden.set(m, undrawn(m));
     for (const m of this.over) if (!this.hidden.has(m)) this.hidden.set(m, undrawn(m));
     for (const m of shared) if (!this.hidden.has(m) && this.shares(m)) this.hidden.set(m, undrawn(m));
@@ -284,6 +286,7 @@ class Kind {
     }
     for (const m of this.rounded.keys()) if (!this.pool.meshes.includes(m)) { this.square(m); }
     for (const [m, undo] of this.hidden) if (!this.pool.meshes.includes(m) && !this.over.includes(m) && !(shared.includes(m) && this.shares(m))) { undo(); this.hidden.delete(m); }
+    return !had && this.hidden.size > 0;
   }
   private square(m: THREE.InstancedMesh) { const old = this.rounded.get(m); if (old && m.geometry !== old) { m.geometry.dispose(); m.geometry = old; } this.rounded.delete(m); }
   private replaces(m: THREE.InstancedMesh) { return m.userData.shadowProxy === true || lookMatches([`instances:${this.rule.part}`], null, m); }
@@ -401,9 +404,10 @@ export function grownPlants(): LookFrame {
       const moved = seen !== instancer.revision;
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)) * (camera.zoom || 1);
       sight.aim(camera);
+      let shown = false;
       // placed first: that may begin a wait for a program, and the published ones go only when there is none
-      for (const k of kinds.values()) { if (moved || fresh) k.place(instancer, shot); k.cover((shared?.children ?? []) as THREE.InstancedMesh[]); k.levels(camera.position, ppu, plants.strayPx); k.look(); }
-      if (fresh) instancer.revision++;
+      for (const k of kinds.values()) { if (moved || fresh) k.place(instancer, shot); if (k.cover((shared?.children ?? []) as THREE.InstancedMesh[])) shown = true; k.levels(camera.position, ppu, plants.strayPx); k.look(); }
+      if (fresh || shown) instancer.revision++;   // shown: they were placed while their program was linked, so the kept shadows are still the published plants'
       if (arrivalOver()) away?.forget();
       seen = instancer.revision;
       const u = surfaceUniforms;
