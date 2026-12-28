@@ -586,7 +586,11 @@ fn stand_as_written(w: &Seeded, bodies: &[Id]) {
     let t = copy.tree();
     for (k, b) in bodies.iter().enumerate() {
         let parent = t.handle(*b).and_then(|h| t.node(h)?.parent());
-        assert_eq!(on.get(b).copied(), parent, "Soul {k} is where it is written");
+        assert_eq!(
+            on.get(b).copied(),
+            parent,
+            "Soul {k} is where it is written"
+        );
     }
 }
 

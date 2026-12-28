@@ -945,17 +945,29 @@ impl Down {
             if !said {
                 assert_ne!(on, Some(self.w.ground), "SETUP: up on it");
                 let hand = self.hands.last_mut().unwrap();
-                said = hand.act("activity:decline", self.apart, BTreeMap::new()).kind == 1;
+                said = hand
+                    .act("activity:decline", self.apart, BTreeMap::new())
+                    .kind
+                    == 1;
             }
             let t = self.read.copy.tree();
             let parts = self.parts.iter();
-            let now = parts.filter(|(k, _)| in_slot(t, self.site, **k).is_some()).count();
+            let now = parts
+                .filter(|(k, _)| in_slot(t, self.site, **k).is_some())
+                .count();
             let long = world_since(&self.w, from);
             if now != left {
-                println!("{} of {n} out after {long:?}, on {:?}", n - now, on.map(show));
+                println!(
+                    "{} of {n} out after {long:?}, on {:?}",
+                    n - now,
+                    on.map(show)
+                );
             }
             left = now;
-            assert!(long < Duration::from_secs(120 * n as u64), "{left} of {n} left");
+            assert!(
+                long < Duration::from_secs(120 * n as u64),
+                "{left} of {n} left"
+            );
             pass(&self.w, Duration::from_secs(1));
         }
         pass(&self.w, Duration::from_secs(2));

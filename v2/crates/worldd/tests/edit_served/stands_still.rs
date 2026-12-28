@@ -34,7 +34,14 @@ fn two_storeys_go_up_round_one_who_cannot_lift() {
     let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
     let slots = entry.get("slots").and_then(J::obj).unwrap();
     let lay: Vec<_> = slots.iter().map(|(l, _)| (l.clone(), lies(l))).collect();
-    let came = goes_up_beside("still-up", plan, &lay, &crew, &Beside::default(), usize::MAX);
+    let came = goes_up_beside(
+        "still-up",
+        plan,
+        &lay,
+        &crew,
+        &Beside::default(),
+        usize::MAX,
+    );
     done(&came);
     assert!(forced(&came) >= came.of, "{came:?}");
 }
@@ -78,7 +85,14 @@ fn a_deck_goes_up_where_people_and_stools_stand_for_good() {
         ..Beside::default()
     };
     let lay = somewhere(plan, 5);
-    done(&goes_up_beside("still-pen", plan, &lay, &crew, &beside, usize::MAX));
+    done(&goes_up_beside(
+        "still-pen",
+        plan,
+        &lay,
+        &crew,
+        &beside,
+        usize::MAX,
+    ));
 }
 
 /// A deck comes down with a stranger on the ground under it.
@@ -90,7 +104,14 @@ fn a_deck_comes_down_with_somebody_under_it() {
         down: true,
         ..Beside::default()
     };
-    done(&goes_up_beside("still-under", PLANS[1], &[], &crew, &beside, usize::MAX));
+    done(&goes_up_beside(
+        "still-under",
+        PLANS[1],
+        &[],
+        &crew,
+        &beside,
+        usize::MAX,
+    ));
 }
 
 /// Both sheets of a deck have somebody on them who never moves: they are carried off, and the deck goes up.
@@ -112,7 +133,14 @@ fn a_deck_goes_up_whose_sheets_somebody_stands_on() {
         ..Beside::default()
     };
     let crew = Crew::of(vec![USUAL]);
-    done(&goes_up_beside("still-sheets", plan, &lay, &crew, &beside, usize::MAX));
+    done(&goes_up_beside(
+        "still-sheets",
+        plan,
+        &lay,
+        &crew,
+        &beside,
+        usize::MAX,
+    ));
 }
 
 /// The first of three leaves in the middle of it: the others finish.
@@ -124,7 +152,14 @@ fn a_shade_goes_up_when_one_leaves_in_the_middle() {
         ..Beside::default()
     };
     let lay = somewhere(SHADE, 2);
-    done(&goes_up_beside("still-left", SHADE, &lay, &crew, &beside, usize::MAX));
+    done(&goes_up_beside(
+        "still-left",
+        SHADE,
+        &lay,
+        &crew,
+        &beside,
+        usize::MAX,
+    ));
 }
 
 /// The world ends and starts again between two steps that it did itself: it has what it had, and goes on.

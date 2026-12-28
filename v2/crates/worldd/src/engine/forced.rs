@@ -951,7 +951,7 @@ impl Engine {
             if from.node == going.plan
                 && let Some(ask) = &ask
             {
-                said.push(self.unkeep(&mut tree, *part, build, ask.clone()));
+                said.push(self.unkeep(&mut tree, *part, build, *ask));
             }
             self.activities.next = tree.next();
             let acts = &mut self.activities;
@@ -1094,6 +1094,9 @@ mod tests {
             assert!(!e.retry(late(step), 0, &tree), "{step:?}");
         }
         e.forced_for(&[], MOST);
-        assert!(e.ready_current(&late(Step::Laid)).is_ok(), "its time is over");
+        assert!(
+            e.ready_current(&late(Step::Laid)).is_ok(),
+            "its time is over"
+        );
     }
 }

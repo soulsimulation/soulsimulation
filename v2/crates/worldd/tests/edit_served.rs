@@ -4485,12 +4485,12 @@ mod restart_overlap;
 mod roams;
 #[path = "edit_served/set_clear.rs"]
 mod set_clear;
-#[path = "edit_served/stands_still.rs"]
-mod stands_still;
 #[path = "edit_served/sleepers.rs"]
 mod sleepers;
 #[path = "edit_served/stands_back.rs"]
 mod stands_back;
+#[path = "edit_served/stands_still.rs"]
+mod stands_still;
 #[path = "edit_served/state_values.rs"]
 mod state_values;
 #[path = "edit_served/step_out.rs"]
