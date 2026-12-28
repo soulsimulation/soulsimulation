@@ -74,3 +74,16 @@ test('a thing taken into a hand and set down while the page fills is drawn where
   hand([], ['last']); hand([thing('last', 70)], []); assert.equal(p.at('last'), 70);
   await p.filled(); assert.deepEqual([p.at('last'), p.drew.filter((d) => d.startsWith('last'))], [70, ['last 70']]); p.layer.dispose();
 });
+
+test('a thing that goes into a hand while a diff names it does not stop the log', async (t) => {
+  const p = await page(); let due: object[] = [{ type: 'edge', kind: 'world-diff', seq: 0, at: 0, by: 'engine', handed: ['last'], diff: { upserts: [], removes: ['last'], defs: [], tiles: [] } }];
+  let held = false; setHandStep((_, __, again) => { const d = due; due = []; if (d.length) held = true; return (d.length ? d : again && held && p.self.model.entities.has('last') ? [{ type: 'edge', kind: 'world-diff', seq: 0, at: 0, by: 'engine', handed: ['last'], diff: { upserts: [], removes: ['last'], defs: [], tiles: [] } }] : []) as never; }); t.after(() => setHandStep(null));
+  p.say([thing('last', 60)]); p.say([thing('near', 90)]); p.say([thing('far', 91)]);
+  assert.deepEqual([p.at('near'), p.self.seq, p.self.model.entities.has('last')], [90, 13, false]);
+  await p.filled(); assert.deepEqual([p.at('far'), p.self.drawn.has('last')], [91, false]); p.layer.dispose();
+});
+
+test('one thing that cannot be drawn does not end the filling', async () => {
+  const p = await page(), draw = p.self.draw; p.self.draw = function (e, ...a) { if (e.id === 'held') throw new Error('no picture'); return draw.call(this, e, ...a); };
+  await p.filled(); assert.deepEqual([p.drew, p.self.stats.lastError], [['near 0', 'far 8', 'gone 12', 'last 16'], 'held: Error: no picture']); p.layer.dispose();
+});

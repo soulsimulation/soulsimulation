@@ -936,11 +936,13 @@ export class WorldEntityLayer {
   fill: Promise<void> = Promise.resolve();
   /** The things whose turn in the fill is still to come: a diff changes their record, and the fill draws them from that. */
   private toFill = new Set<string>();
+  /** What a change has taken out since the fill began (into a hand, away): when it comes back it is nothing new. */
+  private readonly wentInFill = new Set<string>();
   /** #7047: `inView` = the things up to it are in the arrival camera's view (viewFirst's shown and next): the fill draws
    *  them first, before it refines coarse ground, in longer slices (VIEW_FILL_SLICE_MS), so what the visitor looks at
    *  is not held back by the parts the big things are now built in. */
   private async fillRest(m: WorldModel, all: readonly Entity[], from: number, pending: Map<string, Promise<void>>, signal: AbortSignal, workersNow: boolean, inView = from) {
-    const left = this.toFill = new Set(all.slice(from).map((e) => e.id));
+    const left = this.toFill = new Set(all.slice(from).map((e) => e.id)); this.wentInFill.clear();
     try {
       // the arrival's own last steps (first frame, shaders, the card, the Live pill's preparation) go first: the fill starts
       // at the first live frame, not when the card goes (it took the 4x phone's main thread from Live's preparation)
@@ -956,7 +958,7 @@ export class WorldEntityLayer {
         const until = performance.now() + (viewing ? VIEW_FILL_SLICE_MS : FILL_SLICE_MS);
         m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) {
           const { id } = all[i], e = left.has(id) ? m.entities.get(id) : undefined;   // as the world has it by now: gone, or drawn already
-          if (e) { if (!this.groundReady(e, until) || !this.partsReady(e, until)) break; this.draw(e, false); this.dropParts(); }
+          if (e) { if (!this.groundReady(e, until) || !this.partsReady(e, until)) break; this.tryDraw(e, false); this.dropParts(); }
           left.delete(id); i++; if (performance.now() >= until) break;
         } });
         const wait = i < all.length ? pending.get(all[i].id) : undefined;
@@ -988,7 +990,7 @@ export class WorldEntityLayer {
   }
   /** Whether a diff waits, with all behind it, until the fill is done: one that brings a thing the layer does not have, or
    *  another ground. What it says of things the layer has is right at once, or the page would show them as they were saved. */
-  private afterFill(d: DiffMsg): boolean { return !!d.ground || 'ground' in (d.diff.world ?? {}) || d.diff.upserts.some((e) => !this.model!.entities.has(e.id)); }
+  private afterFill(d: DiffMsg): boolean { return !!d.ground || 'ground' in (d.diff.world ?? {}) || d.diff.upserts.some((e) => !this.model!.entities.has(e.id) && !this.wentInFill.has(e.id)); }
   /** #8364, #8850: a thing into or out of a hand changes on the tick the hand does: what the stream has for the frame about to
    *  be drawn, outside the log of diffs, so it waits for none (picture-hands.ts). */
   private hands(tick: number, again = false) {
@@ -1019,7 +1021,7 @@ export class WorldEntityLayer {
       const planning = !this.elsewhere && !!(this.opening ?? this.opensOn) && lateModels() && d.diff.upserts.some((e) => this.model!.resolvedDef(e.def)?.make.kind === 'mesh');
       if (planning) this.opening ??= this.opensOn!(this, innerWidth / Math.max(1, innerHeight));   // before they count in what was built, as LiveWorld framed it
       const handed = new Set(d.handed ?? []), inPlace = new Set(d.inPlace ?? []); // #8653: `inPlace` things appear where they are, with no drop
-      for (const id of d.diff.removes) { this.touched.add(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
+      for (const id of d.diff.removes) { this.touched.add(id); if (this.filling) this.wentInFill.add(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
       const alone = covered() || this.lookedBack ? NONE : this.placedAlone(d.diff.upserts, (id) => handed.has(id) || inPlace.has(id));   // #10759: nobody sees a thing fall into place behind the cover, but they would see it hang there when the cover goes
       const existingParents = new Set(d.diff.upserts.map(e => e.in.parent).filter(id => this.model!.entities.has(id)));
       for (const e of d.diff.upserts) this.touched.add(e.id);
