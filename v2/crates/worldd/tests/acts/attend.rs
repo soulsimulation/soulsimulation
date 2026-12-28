@@ -33,7 +33,7 @@ const CHEST: &str = "eden:chest";
 const LOCKERS: &str = "eden:lockers";
 const VIOLIN: &str = "eden:music_stand_violin";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 22] = [
+const KINDS: [&str; 23] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -56,6 +56,7 @@ const KINDS: [&str; 22] = [
     ones_seat::TABLE,
     ones_seat::CHAIR,
     ones_seat::WALL,
+    ones_seat::READING,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -255,6 +256,7 @@ fn pinned(kind: &str) -> String {
         ones_seat::TABLE => 0x54,
         ones_seat::CHAIR => 0x55,
         ones_seat::WALL => 0x56,
+        ones_seat::READING => 0x57,
         _ => 0x42,
     };
     full(kind, n)
@@ -287,6 +289,7 @@ fn entry(kind: &str) -> Json {
         ones_seat::TABLE => include_str!("../../../../../content/kinds/hall/panel_table.json"),
         ones_seat::CHAIR => include_str!("../../../../../content/kinds/seating/chair.json"),
         ones_seat::WALL => ones_seat::WALL_ENTRY,
+        ones_seat::READING => ones_seat::READING_ENTRY,
         QUESTION => {
             include_str!("../../../../../content/kinds/conference/conference_question.json")
         }

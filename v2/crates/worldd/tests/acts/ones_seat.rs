@@ -29,6 +29,47 @@ pub(super) const WALL_ENTRY: &str = r#"{
   }
 }"#;
 
+pub(super) const READING: &str = "test:reading";
+/// A reading one may take part in two ways at once, both from a seat about it: as a listener and as one who takes notes.
+pub(super) const READING_ENTRY: &str = r#"{
+  "format": "souls-entry/1",
+  "kind": "test:reading",
+  "owner": "thing",
+  "links": {
+    "listener": { "n": 1, "from": "body", "most": 60, "audience": { "rule": "everyone" } },
+    "noting_listener": { "n": 2, "from": "body", "most": 60, "audience": { "rule": "everyone" } }
+  },
+  "geometry": { "bounds_mm": [300, 1200, 300] },
+  "roles": {
+    "listener": { "need": "optional", "places": { "in": "here", "posture": "sit", "within_mm": 12000 } },
+    "noting_listener": { "need": "optional", "places": { "in": "here", "posture": "sit", "within_mm": 12000 } }
+  },
+  "forms": {
+    "join_listener": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": { "seat": { "type": "slot", "select": { "of": "free_slots", "in": "parent", "anchor": "this", "order": "nearest", "rank": 1 } } },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "seat" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "seat" } }, { "step": "sit", "slot": { "arg": "seat" } }],
+      "effects": [
+        { "change": "link", "link": "listener", "from": "actor", "event": "sat_in_to_listen" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "sat_down" }
+      ]
+    },
+    "join_noting_listener": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": { "seat": { "type": "slot", "select": { "of": "free_slots", "in": "parent", "anchor": "this", "order": "nearest", "rank": 1 } } },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "seat" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "seat" } }, { "step": "sit", "slot": { "arg": "seat" } }],
+      "effects": [
+        { "change": "link", "link": "noting_listener", "from": "actor", "event": "sat_in_to_note" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "sat_down" }
+      ]
+    }
+  }
+}"#;
+
 fn band() -> Id {
     id(120)
 }
@@ -61,6 +102,11 @@ fn ferry() -> Id {
     id(127)
 }
 
+/// 4.5 m before the chair, a little to its side.
+fn reading() -> Id {
+    id(128)
+}
+
 /// The fields of thing `n`: the ferry's course.
 pub(super) fn fields(n: Id) -> BTreeMap<u64, Value> {
     use replica::schedule::course::{Course, Shape, Station};
@@ -84,7 +130,7 @@ fn by(x: i64, z: i64) -> Vec3 {
     Vec3::new(at1().x + x * 1_000_000, 0, at1().z + z * 1_000_000)
 }
 
-pub(super) fn things() -> [(Id, &'static str, Vec3); 8] {
+pub(super) fn things() -> [(Id, &'static str, Vec3); 9] {
     [
         (band(), BAND, by(0, 24)),
         (table(), TABLE, by(8, 24)),
@@ -94,6 +140,7 @@ pub(super) fn things() -> [(Id, &'static str, Vec3); 8] {
         (far_bench(), BENCH, by(-14, 23)),
         (turned_chair(), CHAIR, by(0, 31)),
         (ferry(), BENCH, by(-4, 19)),
+        (reading(), READING, by(10, 24)),
     ]
 }
 
@@ -342,6 +389,42 @@ fn i11308_two_memberships_in_one_seat_end_as_it_walks_off() {
         let left = (listeners(&r, table()), listeners(&r, band()));
         println!("#11308 {tag}: walked off, listeners {left:?}");
         assert_eq!(left, (0, 0), "{tag}: no link left behind");
+        h.world.stop();
+    }
+}
+
+/// Two parts in one thing from one chair: both links are its while it sits and both end as it gets up and walks off,
+/// also after a restart, and with the first asked again.
+#[test]
+fn i11308_two_parts_in_one_thing_end_as_it_walks_off() {
+    for (tag, restart, asked_again) in [
+        ("seat-parts", false, false),
+        ("seat-parts-asked", false, true),
+        ("seat-parts-restart", true, false),
+    ] {
+        let mut h = Hall::new(tag);
+        h.ok("eden:sit", Some(chair()), BTreeMap::new());
+        h.ok("eden:join_listener", Some(reading()), BTreeMap::new());
+        h.ok(
+            "eden:join_noting_listener",
+            Some(reading()),
+            BTreeMap::new(),
+        );
+        if asked_again {
+            h.ok("eden:join_listener", Some(reading()), BTreeMap::new());
+        }
+        if restart {
+            h = h.again(tag);
+        }
+        let r = h.now();
+        assert_eq!(parent(&r, w1()), (Some(chair()), Some(1)), "{tag}: sits");
+        assert_eq!(listeners(&r, reading()), 2, "{tag}: has both parts");
+        h.ok("eden:walk", Some(ground()), point(by(0, 0)));
+        let t = h.t + 100;
+        let _ = run_to(&h.world, t, None);
+        let left = listeners(&h.now(), reading());
+        println!("#11308 {tag}: walked off, links {left}");
+        assert_eq!(left, 0, "{tag}: no link left behind");
         h.world.stop();
     }
 }
