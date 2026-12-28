@@ -8,7 +8,7 @@ import {WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 // given t (spec §18: the take plays identically with any camera).
 import { LIES, ONCE_DOWN } from './asleep-pose.ts';
 import {CLIP_BODY,CLIP_FADE} from './clip-library.ts';
-import {PIANO_FADE,RETURNS,activityFrame} from './activity-poses.ts';
+import {LYING,PIANO_FADE,RETURNS,activityFrame} from './activity-poses.ts';
 import {ACT_BLEND,lastPostureChange,postureKind,type PostureChange} from './posture-transition.ts';
 import {RISE_LEAN, overAnEdge, seatTransition} from './seat-transition.ts';
 import {recordedBody,admittedBodyUrl} from './recorded-body.ts';
@@ -499,7 +499,8 @@ export class TakePeople {
     // #9684: and how long it had been back from one, for speech that was only coming back to its hands (planLibrary)
     // #9684: and of a clip of the whole body a reach cuts short: it fades from as far as it had come
     // #11275: and of the clip that takes a body down to the ground or up from it
-    if(history.prevActivity==='reach'||a.v[k-2]==='reach'||act==='reach'&&k>1&&CLIP_BODY.has(a.v[k-1])||ONCE_DOWN.has(a.v[k-1])){
+    // and of one way of lying that goes over into another: broken off halfway it goes back from as far as it had come
+    if(history.prevActivity==='reach'||a.v[k-2]==='reach'||act==='reach'&&k>1&&CLIP_BODY.has(a.v[k-1])||ONCE_DOWN.has(a.v[k-1])||LYING.has(act)&&LYING.has(a.v[k-1])){
       history.prevActivityDuration=(a.t[k]-a.t[k-1])*this.take.dt;if(k>1)history.prevActivityFrom=a.v[k-2];
     }
     // #10503: a move drawn with one arm goes out on the arm that made it

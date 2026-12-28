@@ -133,6 +133,10 @@ export function pointAimOf(value: unknown): PointAim | undefined {
 }
 type Snap = { p: [number, number, number]; yaw: number; walkW: number; walkT: number; idleT: number; sitW: number; warmW: number; expressionT: number; pose: Posture; hands: Hands; pr: ProneState | null };
 const POSTURE_ORIGINS = new Set(['idle','pushups','situps','stargaze','lie','nap','jumping-jacks','stretch','yoga']);
+/** Whether it goes from one way of lying to another, one of them a clip that lays the bones down, the other the whole body tipped over: faded
+ *  into each other the body turned twice and stood on its head. It goes from the pose as drawn to the next instead (`blendPostureOrigin`). */
+const liesOver = (v: View): boolean => v.prevAct !== undefined && v.prevAct !== v.activity && POSTURE_ORIGINS.has(v.prevAct) && POSTURE_ORIGINS.has(v.activity)
+  && CLIP_BODY.has(v.prevAct) !== CLIP_BODY.has(v.activity) && postureKind(v.prevAct, v.prevBase) === 'back' && postureKind(v.activity, v.base) === 'back';
 export type ClipOrigin = {
   age: number; sample: SampledHuman;
   /** Earlier contributing boundaries, newest first; no recursive sampled-human tree. */
@@ -384,6 +388,8 @@ type View = {
   into?: number;
   /** #9684: how long the activity before was drawn, s, where what came right before that one is drawn by no clip (absent: not known, or by one). */
   prevDrawn?: number;
+  /** What it did before `prevAct`, where the record says it (a change broken off halfway). */
+  prevFrom?: string;
   formPress?: readonly FormPress[];
   pointAim?: PointAim;
   pointAimTime?: number;
@@ -1424,6 +1430,7 @@ export class HumanViews {
       v.restAgeAtReach = f.restAgeAtReach; v.prevReach = f.prevReach;
       v.prevAct = f.prevActivity ?? (spanBack ? span!.activity : undefined);v.prevInstrument=f.prevInstrument;v.prevMoveHand=f.prevMoveHand;v.prevSpan=f.prevSpan;
       v.prevDuration = spanOn && spanNow! >= span!.end && v.prevAct === span!.activity ? (span!.end - span!.start) / 1e6 : f.prevActivityDuration;
+      v.prevFrom = f.prevActivityFrom;
       v.prevDrawn = f.prevActivityFrom !== undefined && !CLIP_BODY.has(f.prevActivityFrom) ? f.prevActivityDuration : undefined;
       v.prevWaveDuration=f.prevWaveDuration;v.waveRestAge=f.waveRestAge;v.waveSamples=spanOn?gestureWaves(f.waveSamples,span!,spanNow!):f.waveSamples;v.waveClock=f.waveClock;
       v.prevBase = v.prevAct === undefined ? undefined : baseOf(v.prevAct, f.prevBaseActivity ?? (f.postureChange ? undefined : f.baseActivity)); // #8653: no base recorded in the windows kept and no change of posture: the same one
@@ -1632,7 +1639,7 @@ export class HumanViews {
     const own = floorTransition || freeBody && !engineHands && armsFree && !waveClip && !interactClip && !lib.sleep && lib.rise === undefined && !letGo && !fluteRelease && !gestureBack && !pianoRelease && !waveActive;
     // #9684: what a clip drew fades with the clip, and the arms of a body that holds something from the record (below): never from the frame that clip stood in for
     const clipLeft = v.heldArmOrigin?.sample.activity === v.prevAct && CLIP_BODY.has(v.prevAct ?? 'idle') && !!lib.prev;
-    const into = v.into ?? v.since, blendFrom = own && !pn && !clipLeft && into !== undefined && into < ACT_BLEND && v.prevAct !== undefined && v.prevAct !== v.activity && !OWN_FADE.has(v.prevAct) && !OWN_FADE.has(v.activity) && !(recordedPress && (v.activity === 'operate' || v.prevAct === 'operate'))
+    const into = v.into ?? v.since, blendFrom = own && !pn && !clipLeft && !liesOver(v) && into !== undefined && into < ACT_BLEND && v.prevAct !== undefined && v.prevAct !== v.activity && !OWN_FADE.has(v.prevAct) && !OWN_FADE.has(v.activity) && !(recordedPress && (v.activity === 'operate' || v.prevAct === 'operate'))
       && postureKind(v.prevAct, v.prevBase) === postureKind(v.activity, v.base) ? v.prevAct : null;
     let act: ActivityFrame | null = !own ? act0
       : pn?.tilt ? pn.frame ?? activityFrame(pn.tilt.act, v.base, tSec, phaseOf(pn.tilt.act), { actorId: h.name })
@@ -2522,7 +2529,12 @@ export class HumanViews {
     const walkingOrigin=!!pc&&GAIT_ACTS.has(pc.from)&&!!pc.fromWalk&&freeFloor&&pc.age<ACT_BLEND;
     // A known floor-phase endpoint is safe to sample even when its original entry came from locomotion.
     const noOwner = (floorTransition || (POSTURE_ORIGINS.has(pc?.from ?? v.activity)||walkingOrigin||phase!==undefined&&freeFloor) && (POSTURE_ORIGINS.has(v.activity)||floorToMove)) && freeBody && !engineHands && !gripping && !v.handHold && !v.rps && !v.partner && !v.propWanted && !v.prop?.obj.visible && !v.shore && !waterFrom && sitW === 0 && (w < .01 || floorToMove || freeFloor);
+    const lain = v.into ?? v.since, over = lain !== undefined && lain < ACT_BLEND && freeBody && !engineHands && !gripping && sitW === 0 && liesOver(v);
+    if (over) { this.blendPostureOrigin(v, { from: v.prevAct!, ...(v.prevBase ? { fromBase: v.prevBase } : {}), to: v.activity, age: lain, ...(v.prevDuration !== undefined ? { fromAge: v.prevDuration } : {}),
+      // broken off halfway: from as far as the change before it had come
+      ...(v.prevFrom !== undefined && v.prevDuration !== undefined && v.prevDuration < ACT_BLEND ? { before: { from: v.prevFrom, to: v.prevAct!, age: lain + v.prevDuration } } : {}) }, tSec, alpha, reach, sourcePose, 0); faces(); }
     if (v.layGlide) { this.overTheEdge(v, v.layGlide, tSec, sourcePose); faces(); }
+    else if (over) { /* drawn already */ }
     else if (pc && pc.age >= 0 && (pc.age < ACT_BLEND || phase !== undefined) && noOwner && ['stand','back','front'].includes(postureKind(pc.from,pc.fromBase)) && ['stand','back','front'].includes(postureKind(v.activity,v.base))) {
       this.blendPostureOrigin(v, pc, tSec, alpha, reach, sourcePose, phase ?? 0); faces();
     } else if (!noOwner) v.postureOrigins?.clear();
@@ -3010,7 +3022,7 @@ export class HumanViews {
     const fades = turns ? SITS_TO_LIES : !offGround ? CLIP_FADE : upFirst ? rises.fit! : CLIP_FADE + (halfDown ? ran / BACK_UP : Math.max(0, ASLEEP_UP - (ran ?? ASLEEP_UP)));
     // #11290: lying down, lying there and getting up are one clip, which goes on from where it was: nothing fades
     const goesOn = LAYS.has(was) && LAYS.has(v.activity), gone = !goesOn || was === LIES || ran === undefined ? 0 : v.activity === LIES_UP ? ASLEEP_UP * Math.max(0, 1 - ran / ASLEEP_DOWN) : v.activity === LIES_DOWN ? ASLEEP_DOWN * Math.max(0, 1 - ran / ASLEEP_UP) : 0;
-    const into = v.into ?? v.since, changing = !goesOn && into !== undefined && into < fades && v.prevAct !== undefined && v.prevAct !== v.activity;
+    const into = v.into ?? v.since, changing = !goesOn && !liesOver(v) && into !== undefined && into < fades && v.prevAct !== undefined && v.prevAct !== v.activity;
     const before = (speaking: boolean) => changing ? libraryPick(ctx(v.prevAct!, v.prevBase ?? 'idle', onGround(v.prevAct!, v.prevBase), speaking)) : null;
     if (changing) out.fade = turns ? smooth(into! / fades) : smooth((into! - fades) / CLIP_FADE + 1);
     if (offGround) { out.fromGround = true; if (changing) out.up = out.fade; }

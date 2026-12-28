@@ -172,3 +172,34 @@ test('whoever gets onto a raised thing or off it, tall or short, swings close ov
   }
   setHumanGround(null);
 });
+
+test('from plain lying into sit-ups or watching the sky and back the body goes from the one pose to the other, never folded over with its hips above its head',async()=>{
+  const drawn=[await template()],fresh=()=>{const v=new HumanViews();v.setTemplates(drawn);return v;},p=new THREE.Vector3();setHumanGround(()=>0);
+  type Pose={head:THREE.Vector3;hips:THREE.Vector3};
+  const mean=(from:HumanViews,re:RegExp)=>{const sum=new THREE.Vector3();let n=0;
+    from.bodyObject('over')!.traverse(o=>{const m=o as THREE.SkinnedMesh;if(!m.isSkinnedMesh||m.userData.bodyDraw)return;
+      const pos=m.geometry.getAttribute('position'),si=m.geometry.getAttribute('skinIndex'),sw=m.geometry.getAttribute('skinWeight');if(!si||!sw)return;
+      for(let i=0;i<pos.count;i++){let k=0;for(let j=1;j<4;j++)if(sw.getComponent(i,j)>sw.getComponent(i,k))k=j;
+        if(!re.test(m.skeleton.bones[si.getComponent(i,k)]?.name??''))continue;m.getVertexPosition(i,p).applyMatrix4(m.matrixWorld);sum.add(p);n++;}});
+    assert.ok(n>50,`${re} measured`);return sum.divideScalar(n);};
+  let views=fresh();
+  const pose=(time:number,up:number,does:Partial<SampledHuman>,on=views):Pose=>{
+    on.setFrame([{id:'over',p:[1,0,0],yaw:0,walk:0,walkDist:0,...(up?{seatHeight:up}:{}),...does} as SampledHuman],time);on.render(1);return{head:mean(on,/^Head/),hips:mean(on,/^(Hips|Pelvis|Body|Abdomen)/)};};
+  const drop=(q:Pose)=>q.head.y-q.hips.y,apart=(a:Pose,b:Pose)=>Math.max(a.head.distanceTo(b.head),a.hips.distanceTo(b.hips));
+  // on the gym's bench, in the hammock and on the ground; left lying flat and at four moments of a sit-up
+  for(const [up,act] of [[.46,'situps'],[.8,'stargaze'],[0,'stargaze']] as const)for(const [from,to] of [['lie',act],[act,'lie']])for(const at of [20,20.45,20.9,21.35]){
+    views.clear();views=fresh();const left=pose(at,up,{activity:from,activityAge:4});let was=left;
+    for(let k=0;k<=30;k++){
+      const age=k/60,next=pose(at+age,up,{activity:to,activityAge:age+1}),now=pose(at+age,up,{activity:to,activityAge:age,prevActivity:from}),what=`${from} to ${to} on ${up} m, left at ${at}, after ${age.toFixed(2)} s`;
+      assert.ok(drop(now)>=Math.min(drop(left),drop(next))-.03,`${what}: head ${drop(now).toFixed(2)} m over the hips, the two poses ${drop(left).toFixed(2)} and ${drop(next).toFixed(2)}`);
+      assert.ok(now.hips.distanceTo(was.hips)<.06,`${what}: hips jump ${now.hips.distanceTo(was.hips).toFixed(3)} m`);was=now;
+      if(age>.35)assert.ok(apart(now,next)<1e-4,`${what}: all the way there`);
+    }
+    // a page that opens in the middle of it draws the same
+    const mid={activity:to,activityAge:.14,prevActivity:from},other=fresh();assert.ok(apart(pose(at+.14,up,mid),pose(at+.14,up,mid,other))<1e-4,`${from} to ${to}, opened in the middle`);other.clear();
+    // broken off halfway, and back again: from as far as it had come
+    const half=pose(at+.12,up,{activity:to,activityAge:.12,prevActivity:from}),back=pose(at+.121,up,{activity:from,activityAge:.001,prevActivity:to,prevActivityDuration:.12,prevActivityFrom:from});
+    assert.ok(apart(half,back)<.03,`${from} to ${to} on ${up} m, left at ${at}, broken off: ${apart(half,back).toFixed(3)} m`);
+  }
+  views.clear();setHumanGround(null);
+});
