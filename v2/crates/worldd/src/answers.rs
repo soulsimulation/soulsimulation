@@ -8699,6 +8699,28 @@ impl Clock {
         reads(words::NAME, &w.name) && reads(words::DESCRIPTION, &w.description)
     }
 
+    /// `words`, a refusal's, with each of `bodies` they name called by the name everyone reads of it (#11564).
+    fn called(&self, mut words: String, bodies: impl Iterator<Item = Id>) -> String {
+        let tree = self.replica.tree();
+        for body in bodies {
+            if !words.contains(&show(body)) {
+                continue;
+            }
+            let n = tree.handle(body).and_then(|h| tree.node(h));
+            let name = n.and_then(|n| replica::audience::reference(n.fields().get(&crate::words::NAME)?));
+            let name = name.and_then(|r| String::from_utf8(self.text.read(r, &[]).ok()?).ok());
+            // A name that would read as more of the refusal than a name leaves the id.
+            let fits = |n: &String| {
+                let odd = |c: char| c.is_control() || ";:`".contains(c);
+                !n.trim().is_empty() && n.chars().count() <= 60 && !n.contains(odd)
+            };
+            if let Some(name) = name.filter(fits) {
+                words = crate::unstick::said_as(&words, body, name.trim());
+            }
+        }
+        words
+    }
+
     /// This tick's births (C3, K10): each body born, its node and link written, a join among its Soul's waiting
     /// intents answered with that entry, and its other intents taken now.
     fn births(&mut self, now: Micros) {
@@ -11957,8 +11979,9 @@ impl Clock {
                     // Who is in the way is named to one who may see it.
                     if let Some(b) = &self.bodies {
                         let bodies = buildsafe::moving(b);
-                        let bodies = bodies.iter().map(|w| w.body);
-                        r = self.forms.named_to(self.replica.tree(), id, r, bodies);
+                        let bodies = || bodies.iter().map(|w| w.body);
+                        r = self.forms.named_to(self.replica.tree(), id, r, bodies());
+                        r.detail = self.called(r.detail, bodies());
                     }
                     self.forms.unwritten(&first);
                     self.forms.committed(

@@ -34,7 +34,7 @@ struct Shared {
     maps: Option<buildsafe::PreparedMaps>,
     guard: Option<(Guard, BTreeMap<Size, Guard>)>,
     /// What opens again what one alone shuts (#11564), and whether one of them changes what stands.
-    openers: Vec<crate::follows::Opener>,
+    openers: crate::follows::Openers,
     shapes: bool,
 }
 
@@ -224,7 +224,7 @@ pub(super) fn check(
         let said = ("several", check_jobs::HELD);
         let shared: R<Shared> = on.jobs.on_town(town, said, |town| {
             let p = Arc::new(numbered(header, copy.version(), &mut effects)?);
-            let (mut openers, one_shapes) = (Vec::new(), stand.iter().any(shapes));
+            let (mut openers, one_shapes) = (Default::default(), stand.iter().any(shapes));
             let guard = match town.on(copy, ground, false) {
                 Some(t) if judged => {
                     let (tree, known) = (copy.tree(), Known::of(t));

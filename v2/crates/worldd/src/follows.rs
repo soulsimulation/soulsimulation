@@ -37,6 +37,7 @@ use replica::world_model::{Kind, plain, show};
 use sim::edit::safety::{self, Guard, Known, Who};
 use sim::forms::amounts::field_now;
 use sim::ground::scene::{F_LINE, F_OPEN_DOOR_LINK, F_OUTLINE, FLOOR, within};
+use sim::slots::hands::kind_words;
 use skills::form_runner::{self, Step};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -477,13 +478,20 @@ pub struct Opener {
     at: Vec<Vec3>,
 }
 
-/// The acts that bring back what stands on `copy` of the things that `effects` change it of.
-pub fn openers(copy: &Replica, entries: &Json, effects: &[Effect]) -> R<Vec<Opener>> {
+/// What opens again what is changed: that thing as a refusal calls it (`the gate`; empty for several), and its acts.
+#[derive(Default)]
+pub struct Openers {
+    thing: String,
+    acts: Vec<Opener>,
+}
+
+/// The acts that bring back what stands on `copy` of the thing that `effects` change it of.
+pub fn openers(copy: &Replica, entries: &Json, effects: &[Effect]) -> R<Openers> {
     let (mut written, mut after) = (effects.to_vec(), copy.frozen());
     after.apply(&numbered(copy.header(), copy.version(), &mut written)?)?;
     let (was, tree) = (copy.tree(), after.tree());
     let Some(ground) = buildsafe::ground_in(tree).and_then(|g| tree.handle(g)) else {
-        return Ok(Vec::new());
+        return Ok(Openers::default());
     };
     let mut things = BTreeSet::new();
     for e in effects.iter().filter(|e| says_what_stands(e)) {
@@ -498,9 +506,9 @@ pub fn openers(copy: &Replica, entries: &Json, effects: &[Effect]) -> R<Vec<Open
     }
     // An act of one thing brings back only its own.
     if things.len() != 1 {
-        return Ok(Vec::new());
+        return Ok(Openers::default());
     }
-    let mut found = Vec::new();
+    let mut found = Openers::default();
     for id in things {
         let (Some(h), Some(before)) = (tree.handle(id), was.handle(id)) else {
             continue;
@@ -511,6 +519,10 @@ pub fn openers(copy: &Replica, entries: &Json, effects: &[Effect]) -> R<Vec<Open
         let Some(entry) = crate::acts::entry_in(entries, tree, &n) else {
             continue;
         };
+        let words = kind_words(n.kind().as_str());
+        if !words.is_empty() {
+            found.thing = format!("the {words}");
+        }
         let stood = |now: &Now| {
             let none = Value::Array(Vec::new());
             then.fields().get(&F_SOLIDS).unwrap_or(&none) == &now.solids
@@ -534,7 +546,7 @@ pub fn openers(copy: &Replica, entries: &Json, effects: &[Effect]) -> R<Vec<Open
             let at = to.and_then(|to| at.into_iter().map(|p| to.point(p)).collect());
             if let Ok(at) = at {
                 let form = form.clone();
-                found.push(Opener { node: id, form, at });
+                found.acts.push(Opener { node: id, form, at });
             }
         }
     }
@@ -611,7 +623,7 @@ pub fn parts_nobody(
 ) -> R<()> {
     let of = |body| of_class(guard, by_class, classes, body);
     let parted = parted(bodies, &of).into_iter().map(|u| (u, None));
-    verdict(&parted.collect::<Vec<_>>())
+    verdict(&parted.collect::<Vec<_>>(), "")
 }
 
 /// Those of `found`, and of who is [`parted`], that may not stay, each with why none of `openers` lets it: one that would be shut in may, when it
@@ -620,14 +632,14 @@ fn stuck<'a>(
     mut found: Vec<Unsafe>,
     bodies: &[Who],
     guard: &dyn Fn(Id) -> Option<&'a Guard>,
-    openers: &[Opener],
+    openers: &Openers,
     opens: &dyn Fn(Id, &Opener) -> Result<(), String>,
 ) -> Vec<(Unsafe, Option<String>)> {
     found.extend(parted(bodies, guard));
     let mut stuck = Vec::new();
     for u in found {
         let who = bodies.iter().find(|w| w.soul == u.soul);
-        let (Some(w), true) = (who, u.name == CUTS_OFF && !openers.is_empty()) else {
+        let (Some(w), true) = (who, u.name == CUTS_OFF && !openers.acts.is_empty()) else {
             stuck.push((u, None));
             continue;
         };
@@ -635,23 +647,26 @@ fn stuck<'a>(
             let near = form_runner::APPROACH_REACH / 1000;
             guard(w.body).is_some_and(|g| o.at.iter().all(|p| g.walks_to(w, *p, near)))
         };
-        let mut why = Some(format!(
-            "it couldn't get to where `{}` is done",
-            openers[0].form
+        let (soul, it) = (show(u.soul), thing_or(&openers.thing, "it"));
+        let by = |o: &Opener, but: String| {
+            format!("{it} is opened again by `{}`, and Soul {soul} {but}", o.form)
+        };
+        let mut why = Some(by(
+            &openers.acts[0],
+            "couldn't get to where that is done".into(),
         ));
-        for o in openers.iter().filter(walks) {
+        for o in openers.acts.iter().filter(walks) {
             match opens(w.body, o) {
                 Ok(()) => why = None,
                 Err(no) => {
                     let no = no.split("; next:").next().unwrap_or_default();
-                    let no = match no.strip_prefix("you hold ") {
-                        Some(what) => format!("it holds {what}"),
-                        None => no.to_owned(),
+                    let no = plainly(no);
+                    let but = match no.strip_prefix("you hold ") {
+                        Some(what) => format!("holds {what}"),
+                        None if no.is_empty() => "couldn't do that".to_owned(),
+                        None => format!("couldn't do that ({no})"),
                     };
-                    why = Some(match no.is_empty() {
-                        true => "it couldn't open it again from there".to_owned(),
-                        false => format!("it couldn't do `{}` ({no})", o.form),
-                    });
+                    why = Some(by(o, but));
                 }
             }
             if why.is_none() {
@@ -670,7 +685,7 @@ pub struct Judged {
     pub guard: Guard,
     pub by_class: BTreeMap<Size, Guard>,
     pub souls: Vec<Who>,
-    pub openers: Vec<Opener>,
+    pub openers: Openers,
 }
 
 /// Off the clock: refused for the first of `found` that is stuck however the acts that open it again stand to it.
@@ -679,10 +694,11 @@ pub fn stays(
     bodies: &[Who],
     (guard, by_class): (&Guard, &BTreeMap<Size, Guard>),
     classes: &BTreeMap<Id, Size>,
-    openers: &[Opener],
+    openers: &Openers,
 ) -> R<()> {
     let of = |body| of_class(guard, by_class, classes, body);
-    verdict(&stuck(found, bodies, &of, openers, &|_, _| Ok(())))
+    let stuck = stuck(found, bodies, &of, openers, &|_, _| Ok(()));
+    verdict(&stuck, &openers.thing)
 }
 
 /// The guard that judges `body`.
@@ -753,13 +769,42 @@ impl Judged {
             detail: u.to_string(),
         })?;
         let of = |body| of_class(&self.guard, &self.by_class, &classes, body);
-        verdict(&stuck(found, &bodies, &of, &self.openers, opens))
+        let stuck = stuck(found, &bodies, &of, &self.openers, opens);
+        verdict(&stuck, &self.openers.thing)
     }
 }
 
-/// The refusal for the first of `found`, by the name an edit's has: who is in the way, why it couldn't open it again, and
-/// what to do.
-fn verdict(found: &[(Unsafe, Option<String>)]) -> R<()> {
+/// `thing`, else `other` where it has no words of its own.
+fn thing_or<'a>(thing: &'a str, other: &'a str) -> &'a str {
+    if thing.is_empty() { other } else { thing }
+}
+
+/// `words` with each kind in them as a person reads it (`you hold no eden:chair` reads `you hold no chair`). A node's
+/// short id has a number behind its colon, a kind never.
+fn plainly(words: &str) -> String {
+    let part = |c: char| c.is_ascii_alphanumeric() || "_-:@".contains(c);
+    let kind = |w: &str| {
+        let own = w.split_once(':');
+        own.is_some_and(|(of, k)| !of.is_empty() && k.starts_with(|c: char| c.is_ascii_alphabetic()))
+    };
+    let mut out = String::with_capacity(words.len());
+    let mut left = words;
+    while let Some(c) = left.chars().next() {
+        let end = left.find(|c: char| !part(c)).unwrap_or(left.len());
+        let end = left[..end].trim_end_matches(':').len();
+        let (word, rest) = left.split_at(end.max(c.len_utf8()));
+        match kind(word) {
+            true => out.push_str(&kind_words(word)),
+            false => out.push_str(word),
+        }
+        left = rest;
+    }
+    out
+}
+
+/// The refusal for the first of `found`, by the name an edit's has: who is in the way of `thing`, why it couldn't open it
+/// again, and what to do.
+fn verdict(found: &[(Unsafe, Option<String>)], thing: &str) -> R<()> {
     let Some((first, stuck)) = found.first() else {
         return Ok(());
     };
@@ -768,22 +813,23 @@ fn verdict(found: &[(Unsafe, Option<String>)]) -> R<()> {
         return Err(Refusal {
             name: first.name,
             detail: format!(
-                "it would shut Soul {soul} in: {why}; nothing changed; next: ask again once {soul} is out"
+                "Soul {soul} would be shut in: {why}; nothing changed; next: ask again once Soul {soul} is out"
             ),
         });
     }
+    let thing = thing_or(thing, "it");
     let why = match first.name {
         "edit.would-bury" => {
-            format!("Soul {soul} stands where it would close, or on what would go")
+            format!("Soul {soul} stands where {thing} would close, or on what would go")
         }
         "edit.would-cut-off" => {
-            format!("it would take the ground from under Soul {soul} or leave it no way out")
+            format!("{thing} would take the ground from under Soul {soul}, or leave no way out")
         }
-        _ => format!("Soul {soul} is where it would close"),
+        _ => format!("Soul {soul} is where {thing} would close"),
     };
     Err(Refusal {
         name: first.name,
-        detail: format!("{why}; nothing changed; next: ask again once {soul} is clear of it"),
+        detail: format!("{why}; nothing changed; next: ask again once Soul {soul} is clear of it"),
     })
 }
 
@@ -934,3 +980,6 @@ pub fn with_follows(edit: &mut Edit, entries: &Json, tree: &Tree) -> Result<(), 
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

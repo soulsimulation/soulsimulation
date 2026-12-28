@@ -122,13 +122,23 @@ fn stands(w: &Seeded, thing: Id) -> (bool, usize, Option<u64>, bool) {
     (on, boxes.len(), high, floor)
 }
 
-/// Asks `verb` of `body` on its own socket; [`socket_end`] hears how it ends.
-fn asks(s: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, verb: &str, on: Id) {
+/// Asks `verb` of `body` on its own socket, of a thing or with words; [`socket_end`] hears how it ends.
+fn asks(
+    s: &mut UnixStream,
+    w: &Seeded,
+    (body, sequence): (Id, u64),
+    verb: &str,
+    of: Result<Id, &str>,
+) {
+    let words = |t: &str| {
+        let words = Value::Bytes(t.as_bytes().to_vec());
+        BTreeMap::from([(1, Value::Map(BTreeMap::from([(worldd::words::WORDS, words)])))])
+    };
     let i = Intent {
         actor: Actor::Soul(body),
         verb: Name::new(verb).unwrap(),
-        target: Some(Target::Node(on)),
-        parameters: BTreeMap::new(),
+        target: of.ok().map(Target::Node),
+        parameters: of.err().map(words).unwrap_or_default(),
         sequence,
         basis: basis(w.root.scope(), 0),
         expiry: answers::now() + 120_000_000,
@@ -297,7 +307,16 @@ impl Yard {
         let (body, n) = (self.w.souls[who], self.asked[who]);
         let verb = format!("mine:{verb}");
         let on = self.things[thing];
-        asks(&mut self.souls[who], &self.w, body, n, &verb, on);
+        asks(&mut self.souls[who], &self.w, (body, n), &verb, Ok(on));
+    }
+
+    /// Soul `who` takes `name`, which everybody reads.
+    fn names(&mut self, who: usize, name: &str) {
+        self.asked[who] += 1;
+        let (body, n) = (self.w.souls[who], self.asked[who]);
+        let s = &mut self.souls[who];
+        asks(s, &self.w, (body, n), answers::DESCRIBE, Err(name));
+        assert_eq!(self.hears(who).kind, 1, "it is called {name}");
     }
 
     fn hears(&mut self, who: usize) -> Got {
@@ -515,10 +534,14 @@ async fn i11564_a_gate_shuts_on_who_can_open_it_from_inside() {
 
     // Not while it stands under it; once it is inside, where the winch is.
     assert_eq!(y.walks(0, -20, -38).kind, 1, "it stands in the gate");
-    let named = show(body_of(&y.w, y.w.souls[0]));
+    y.names(0, "Wren");
+    let id = show(body_of(&y.w, y.w.souls[0]));
     let got = y.acts(1, "turn_on", 4);
     println!("ROW under it: {} {} {}", got.kind, got.reason, got.detail);
     assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-bury"));
+    let says = "Wren stands where the keep would close";
+    assert!(got.detail.starts_with(says), "{} says {says}", got.detail);
+    assert!(!got.detail.contains(&id), "{} has no id", got.detail);
     y.until(4, open);
     assert_eq!(y.walks(0, -20, -40).kind, 1, "it goes in");
     let got = y.acts(1, "turn_on", 4);
@@ -537,9 +560,8 @@ async fn i11564_a_gate_shuts_on_who_can_open_it_from_inside() {
     let got = y.acts(1, "turn_on", 5);
     println!("ROW no key: {} {} {}", got.kind, got.reason, got.detail);
     assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-cut-off"));
-    for says in [named.as_str(), "turn_off", "it holds no"] {
-        assert!(got.detail.contains(says), "{} says {says}", got.detail);
-    }
+    let says = "Wren would be shut in: the vault is opened again by `turn_off`, and Wren holds no chair; nothing changed; next: ask again once Wren is out";
+    assert_eq!(got.detail, says);
     y.until(5, open);
 
     // In a castle whose gate is shut, a cell whose winch is outside it shuts on nobody either, though who is in it had no
@@ -565,7 +587,7 @@ async fn i11564_a_gate_shuts_on_who_can_open_it_from_inside() {
         got.kind, got.reason, got.detail
     );
     assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-cut-off"));
-    assert!(got.detail.contains(&named), "{} names {named}", got.detail);
+    assert!(got.detail.contains("Wren"), "{} names it", got.detail);
     y.until(7, open);
     assert_eq!(y.walks(0, -41, -15).kind, 1, "it goes into the other");
     let got = y.acts(1, "turn_on", 8);
