@@ -924,8 +924,8 @@ test('#6512 A2: a still circle of four on a medium beat gets an arc of 20 to 40 
 test('a slow move does not end beside a trunk: it takes another arc, or none', () => {
   const start: View = { eye: [0, 2, 6], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, plain = staged(rosed(mapOf()), () => ring(), 12, start, { until: 12 }).frames, end = plain[plain.length - 1].eye;
   assert.ok(plain.some((f) => f.shot === 'arc'), 'an arc');
-  // (a trunk outside the way, 0.8 m from where that arc ends)
-  const l = Math.hypot(end[0], end[2]), x = end[0] * (1 + 0.9 / l), z = end[2] * (1 + 0.9 / l), space = rosed(mapOf(box('trunk', x, z, 0.2, 0.2, 4)));
+  // (a trunk outside the way on either side, 0.8 m from where such an arc ends)
+  const l = Math.hypot(end[0], end[2]), x = end[0] * (1 + 0.9 / l), z = end[2] * (1 + 0.9 / l), space = rosed(mapOf(box('trunk', x, z, 0.2, 0.2, 4), box('other', -x, z, 0.2, 0.2, 4)));
   const e = staged(space, () => ring(), 12, start, { until: 12 }).frames.at(-1)!.eye;
   assert.ok(space.clearance(end[0], end[1], end[2], 2) < 1, 'the first arc would end beside it'); assert.ok(space.clearance(e[0], e[1], e[2], 2) >= 1.1, `${space.clearance(e[0], e[1], e[2], 2)} m of room`);
 });
