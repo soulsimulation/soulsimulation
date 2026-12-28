@@ -944,3 +944,143 @@ fn i8991_a_withdrawn_offer_is_forgotten_at_its_lapse_time() {
         show(ended)
     );
 }
+
+impl World {
+    /// Soul `who` joins `activity` in a free place, with no offer to it.
+    fn comes_in(&mut self, who: usize, activity: Id, at: Micros) {
+        self.comes_in_as(who, activity, replica::activity::ANY, at);
+    }
+
+    /// The same, in `role`.
+    fn comes_in_as(&mut self, who: usize, activity: Id, role: &str, at: Micros) {
+        let ask = self.ask(who, at);
+        let (tree, mint) = (&mut self.tree, &mut self.mint);
+        let body = self.bodies[who];
+        self.acts
+            .join(tree, mint, &mut self.c, ask, body, activity, &n(role), 1)
+            .expect("joined");
+    }
+
+    fn members(&self, activity: Id) -> Vec<Id> {
+        let all = self.acts.members(activity).unwrap_or_default();
+        all.iter().map(|m| m.body).collect()
+    }
+}
+
+/// #11433: an offer nobody accepted ends without its activity once that has begun: at its lapse, and when all have said
+/// no. One who says yes then makes a pair of its own with the asker, and is not put into the running one.
+#[test]
+fn i11433_an_unanswered_offer_ends_alone_when_its_activity_runs() {
+    for no in [false, true] {
+        let mut w = world(4, 0xef);
+        let (b0, b1, b2, b3) = (w.bodies[0], w.bodies[1], w.bodies[2], w.bodies[3]);
+        let offer = w.offer(0, BTreeSet::from([b1, b3]), 1_000);
+        w.comes_in(2, offer, 2_000);
+        let ask = w.ask(2, 2_000);
+        w.acts
+            .start(&mut w.tree, &mut w.c, ask, offer)
+            .expect("begun by the two in it");
+        if no {
+            for k in [1, 3] {
+                let (ask, body) = (w.ask(k, 3_000), w.bodies[k]);
+                w.acts
+                    .decline(&mut w.tree, &mut w.due, ask, body, offer)
+                    .expect("declined");
+            }
+        }
+        w.lapse_until(1_000 + LASTS + 1);
+        assert!(w.acts.started(offer) && w.tree.handle(offer).is_some());
+        assert_eq!(w.members(offer), [b0, b2]);
+        assert!(!w.free(b0) && !w.free(b2) && w.free(b1));
+        let told = event(w.last()).name.as_str() == OFFER_LAPSED;
+        assert_eq!(told, !no, "a lapse is said while somebody had not answered");
+    }
+
+    let mut w = world(3, 0xef);
+    let (b0, b1, b2) = (w.bodies[0], w.bodies[1], w.bodies[2]);
+    let offer = w.offer(0, BTreeSet::from([b1]), 1_000);
+    w.comes_in(2, offer, 2_000);
+    let ask = w.ask(2, 2_000);
+    w.acts
+        .start(&mut w.tree, &mut w.c, ask, offer)
+        .expect("begun");
+    let own = w.accept(1, offer, 3_000).expect("accepted");
+    assert_ne!(own, offer);
+    assert_eq!(w.members(offer), [b0, b2]);
+    assert_eq!(w.members(own), [b0, b1]);
+    assert!(w.acts.started(offer) && !w.acts.started(own));
+    w.leave(0, offer, 4_000);
+    assert!(w.tree.handle(own).is_some(), "it waits for the asker");
+}
+
+/// #11433: the one who offered it leaves the running activity before the offer's time is out: it goes on for those in it.
+#[test]
+fn i11433_a_running_activity_goes_on_without_its_asker_past_the_offers_end() {
+    let mut w = crew_world(4, 4, 0xef);
+    let (b0, b1, b2, b3) = (w.bodies[0], w.bodies[1], w.bodies[2], w.bodies[3]);
+    let offer = w.offer(0, BTreeSet::from([b1]), 1_000);
+    w.comes_in(2, offer, 2_000);
+    w.comes_in(3, offer, 2_000);
+    let ask = w.ask(2, 2_000);
+    w.acts
+        .start(&mut w.tree, &mut w.c, ask, offer)
+        .expect("begun by those in it");
+    w.leave(0, offer, 3_000);
+    w.lapse_until(1_000 + LASTS + 1);
+    assert!(w.acts.started(offer) && w.tree.handle(offer).is_some());
+    assert_eq!(w.members(offer), [b2, b3]);
+    assert!(w.free(b0) && !w.free(b2) && !w.free(b3));
+}
+
+/// #11433: offered to one alone, joined by two others by themselves: the one asked says no and it goes on for the three,
+/// whether it has begun or not.
+#[test]
+fn i11433_the_no_of_the_only_one_asked_ends_nothing_others_joined() {
+    for begun in [false, true] {
+        let mut w = crew_world(4, 4, 0xef);
+        let (b0, b1, b2, b3) = (w.bodies[0], w.bodies[1], w.bodies[2], w.bodies[3]);
+        let offer = w.offer(0, BTreeSet::from([b1]), 1_000);
+        w.comes_in(2, offer, 2_000);
+        w.comes_in(3, offer, 2_000);
+        if begun {
+            let ask = w.ask(2, 2_000);
+            w.acts
+                .start(&mut w.tree, &mut w.c, ask, offer)
+                .expect("begun by those in it");
+        }
+        let ask = w.ask(1, 3_000);
+        w.acts
+            .decline(&mut w.tree, &mut w.due, ask, b1, offer)
+            .expect("declined");
+        assert!(w.tree.handle(offer).is_some());
+        assert_eq!(w.acts.started(offer), begun);
+        assert_eq!(w.members(offer), [b0, b2, b3]);
+    }
+}
+
+/// #11433: whoever accepts is one of the crew at once, also when somebody joined in a role apart from it before.
+#[test]
+fn i11433_who_accepts_is_of_the_crew() {
+    let mut k = super::crew(6);
+    let mut stay = k.roles[2].clone();
+    stay.name = n("test:stay");
+    if let Some(link) = &mut stay.link {
+        (link.ty, link.most) = (n("test:stay"), Some(1));
+    }
+    k.roles.push(stay);
+    let mut w = with_kind(k, 4, 0xef);
+    w.acts.set_apart(BTreeSet::from([n("test:stay")]));
+    let (b0, b1, b2, b3) = (w.bodies[0], w.bodies[1], w.bodies[2], w.bodies[3]);
+    let offer = w.offer(0, BTreeSet::from([b1, b3]), 1_000);
+    w.comes_in_as(2, offer, "test:stay", 2_000);
+    assert_eq!(w.members(offer), [b0]);
+    for (who, crew) in [(1, vec![b0, b1]), (3, vec![b0, b1, b3])] {
+        assert_eq!(w.accept(who, offer, 3_000).expect("accepted"), offer);
+        assert_eq!(w.members(offer), crew);
+    }
+    let all = w.acts.everyone(offer).expect("live");
+    assert_eq!(
+        all.iter().map(|m| m.body).collect::<Vec<_>>(),
+        [b0, b2, b1, b3]
+    );
+}
