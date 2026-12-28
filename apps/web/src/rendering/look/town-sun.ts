@@ -17,7 +17,6 @@ import { lookProbe, type LookFrame, type LookFrameContext, type LookPatch } from
 import { countOf, isMany, matricesOf, printOf, slotsOf, StillThings } from './still-things.ts';
 import { StillSides, type Box } from './still-sides.ts';
 import { aimAt, castersOf, drawParts, mapLight, topOf, type Part } from './still-sun.ts';
-import { SUN_FOUR } from './sun-shade.ts';
 
 /** The map's height, of its width. */
 const HIGH = 3 / 4;
@@ -196,48 +195,48 @@ export class TownSun implements TownShadow {
 
 export const townUniforms = {
   tTown: { value: null as THREE.Texture | null }, uTownAt: { value: new THREE.Matrix4() },
-  /** Its size in texels, how much nearer to the sun a point asks at least, and how far off its surface that must bring it, both in the map's depth. */
-  uTownMap: { value: new THREE.Vector4(1, 1, 0, 0) },
+  /** Half a texel of it, across and down; how much nearer to the sun a point asks at least, and how far off its surface that must bring it, both in the map's depth. */
+  uTownMap: { value: new THREE.Vector4(0, 0, 0, 0) },
   /** How much of it is there; how much of the page's fine square; that one's radius and the width of its fade, of the square's half size. */
   uTown: { value: new THREE.Vector4(0, 1, 1, 0.2) },
 };
 function tellTown(shadow: THREE.DirectionalLightShadow, texel: number) {
   const { far, near } = shadow.camera; townUniforms.tTown.value = shadow.map!.depthTexture; townUniforms.uTownAt.value.copy(shadow.matrix);
-  townUniforms.uTownMap.value.set(shadow.mapSize.x, shadow.mapSize.y, -0.06 / (far - near), 1.2 * texel / (far - near));
+  townUniforms.uTownMap.value.set(0.5 / shadow.mapSize.x, 0.5 / shadow.mapSize.y, -0.06 / (far - near), 1.2 * texel / (far - near));
 }
 
 /** One answer from two maps. The fine one counts up to a circle round what the camera looks at, whose radius goes with the
- *  distance and not in the steps of the square it lies in; the coarse one from there on. Neither is asked where the other
- *  counts alone. What moves fades out towards the end of its square. */
-const GLSL = /* glsl */`
-#if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && NUM_DIR_LIGHT_SHADOWS == 2 && ! defined( USE_REVERSED_DEPTH_BUFFER )
+ *  distance and not in the steps of the square it lies in; the coarse one from there on. What moves fades out towards the end
+ *  of its square. The text is as short as it can be, and the point's place in the coarse map comes from the vertices: a driver
+ *  works a tenth of a second on each program that has it, and all of that is in front of a first visit's picture. */
+const WHEN = '#if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && NUM_DIR_LIGHT_SHADOWS == 2 && ! defined( USE_REVERSED_DEPTH_BUFFER )';
+const PLACE = /* glsl */`${WHEN}
+uniform mat4 uTownAt; uniform vec4 uTownMap; varying vec3 vTown;
+#endif`;
+// it asks from nearer to the sun, along the sun's own ray: off the surface along its normal, every shadow would end too soon
+const PUT = /* glsl */`${WHEN}
+	vTown = ( uTownAt * worldPosition ).xyz;
+	vTown.z += uTownMap.z - uTownMap.w / max( abs( dot( shadowWorldNormal, normalize( vec3( uTownAt[ 0 ].z, uTownAt[ 1 ].z, uTownAt[ 2 ].z ) ) ) ), 0.3 );
+#endif`;
+const GLSL = /* glsl */`${WHEN}
 #define LOOK_SUN_SHADE townSunShade()
-uniform highp sampler2DShadow tTown; uniform mat4 uTownAt; uniform vec4 uTownMap, uTown;
-${SUN_FOUR}
-float townFar() {
-	#ifdef FLAT_SHADED
-		vec3 n = normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) );
-	#else
-		vec3 n = normalize( vNormal );
-	#endif
-	n = dot( n, vViewPosition ) < 0.0 ? - n : n;
-	// it asks from nearer to the sun, along the sun's own ray: off the surface along its normal, every shadow would end too soon
-	mat3 toView = mat3( viewMatrix ); vec3 sun = - normalize( vec3( uTownAt[ 0 ].z, uTownAt[ 1 ].z, uTownAt[ 2 ].z ) );
-	return sunFour( tTown, uTownMap.xy, uTownMap.z - uTownMap.w / max( dot( n * toView, sun ), 0.3 ), 0.0, ( uTownAt * vec4( cameraPosition - vViewPosition * toView, 1.0 ) ).xyz );
-}
+uniform highp sampler2DShadow tTown; uniform vec4 uTownMap, uTown; varying vec3 vTown;
 float townSunShade() {
-	float away = 2.0 * length( vDirectionalShadowCoord[ 0 ].xy - 0.5 ), fine = 1.0 - uTown.x * ( 1.0 - uTown.y * ( 1.0 - smoothstep( uTown.z - uTown.w, uTown.z, away ) ) ), lit = 0.0;
-	if ( fine > 0.0 ) lit += fine * getShadow( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, directionalLightShadows[ 1 ].shadowIntensity, directionalLightShadows[ 1 ].shadowBias, directionalLightShadows[ 1 ].shadowRadius, vDirectionalShadowCoord[ 1 ] );
-	if ( fine < 1.0 ) lit += ( 1.0 - fine ) * townFar();
+	float away = 2.0 * length( vDirectionalShadowCoord[ 0 ].xy - 0.5 ), fine = 1.0 - uTown.x * ( 1.0 - uTown.y * ( 1.0 - smoothstep( uTown.z - uTown.w, uTown.z, away ) ) );
+	vec3 a = vec3( uTownMap.xy, 0.0 ), b = vec3( - a.x, a.yz );
+	float far = 0.25 * ( texture( tTown, vTown + a ) + texture( tTown, vTown - a ) + texture( tTown, vTown + b ) + texture( tTown, vTown - b ) );
+	far = max( far, step( 0.5, max( abs( vTown.x - 0.5 ), abs( vTown.y - 0.5 ) ) ) );
+	float lit = mix( far, getShadow( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, directionalLightShadows[ 1 ].shadowIntensity, directionalLightShadows[ 1 ].shadowBias, directionalLightShadows[ 1 ].shadowRadius, vDirectionalShadowCoord[ 1 ] ), fine );
 	float held = 1.0 - uTown.x * smoothstep( 0.85, 1.0, max( abs( vDirectionalShadowCoord[ 0 ].x - 0.5 ), abs( vDirectionalShadowCoord[ 0 ].y - 0.5 ) ) * 2.0 );
-	return lit > 0.0 && held > 0.0 ? min( lit, mix( 1.0, getShadow( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ].shadowMapSize, directionalLightShadows[ 0 ].shadowIntensity, directionalLightShadows[ 0 ].shadowBias, directionalLightShadows[ 0 ].shadowRadius, vDirectionalShadowCoord[ 0 ] ), held ) ) : lit;
+	return min( lit, mix( 1.0, getShadow( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ].shadowMapSize, directionalLightShadows[ 0 ].shadowIntensity, directionalLightShadows[ 0 ].shadowBias, directionalLightShadows[ 0 ].shadowRadius, vDirectionalShadowCoord[ 0 ] ), held ) );
 }
 #endif`;
 const LIT = new Set(['MeshStandardMaterial', 'MeshPhysicalMaterial', 'MeshLambertMaterial', 'MeshPhongMaterial', 'MeshToonMaterial']);
 export const townShadePatch: LookPatch = {
   id: 'town-shade', order: 5, uniforms: townUniforms,
   applies: (material, _object, { light, subjects }, tier) => tier === 'full' && light.townShadows > 0 && !(light.wholeShadows && subjects.box) && LIT.has(material.type),
-  patch: (shader) => insertShaderText(shader, 'fragmentShader', '#include <shadowmap_pars_fragment>', GLSL),
+  patch: (shader) => insertShaderText(shader, 'vertexShader', '#include <shadowmap_pars_vertex>', PLACE) && insertShaderText(shader, 'vertexShader', '#include <shadowmap_vertex>', PUT)
+    && insertShaderText(shader, 'fragmentShader', '#include <shadowmap_pars_fragment>', GLSL),
 };
 
 export function townSun(): LookFrame {

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { SunShadowCache, stillMap } from '../SunShadowCache.ts';
-import { builtBox, NEAR_MOST, placesOf, TownSun, turnFor } from './town-sun.ts';
+import { builtBox, NEAR_MOST, placesOf, townShadePatch, TownSun, turnFor } from './town-sun.ts';
 
 /** A renderer that only notes which shadow map is drawn and what is handed to it. */
 function rig() {
@@ -87,4 +87,11 @@ void test('where a world is built: strays do not widen it, small changes do not 
 void test('every copy counts where it stands', () => {
   const many = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 3), at = new THREE.Matrix4(); many.setMatrixAt(0, at.makeTranslation(10, 0, 5)); many.setMatrixAt(1, at.makeTranslation(-20, 0, 7)); many.setMatrixAt(2, at.makeScale(0, 0, 0)); many.position.set(100, 0, 0); many.updateMatrixWorld();
   const p = placesOf([{ mesh: many }]); assert.equal(p.length, 10); assert.deepEqual([p[0], p[1], p[5], p[6]], [110, 5, 80, 7]);
+});
+
+void test('the shader has the coarse map in one short text, its place from the vertices', () => {
+  const { vertexShader, fragmentShader } = THREE.ShaderLib.standard, shader = { vertexShader, fragmentShader, uniforms: {} } as unknown as Parameters<NonNullable<typeof townShadePatch.patch>>[0];
+  assert.equal(townShadePatch.patch!(shader, {} as never), true); const { vertexShader: v, fragmentShader: f } = shader;
+  assert.ok(v.indexOf('varying vec3 vTown') < v.indexOf('void main') && v.indexOf('#include <worldpos_vertex>') < v.indexOf('vTown =') && v.indexOf('#include <shadowmap_vertex>') < v.indexOf('vTown ='));
+  assert.equal(f.split('varying vec3 vTown').length, 2); assert.equal(f.split('texture( tTown').length - 1, 4); assert.ok(f.length - fragmentShader.length < 2200, 'a first visit waits for the driver\'s work on it');
 });
