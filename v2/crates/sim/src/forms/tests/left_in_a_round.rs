@@ -33,7 +33,7 @@ fn at_work(legs: bool) -> (Bench, Id, Id) {
     let steps = vec![
         Step::Move {
             name: Name::new("test:work").expect("a name"),
-            at: Some(Name::new("souls:button").expect("a name")),
+            at: Some(Name::new("button").expect("a name")),
             on: None,
             repeat: Some(28_000_000),
         },
