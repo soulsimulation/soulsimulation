@@ -117,7 +117,7 @@ impl Boat {
     /// The water it takes up in the next `by` µs of its way.
     fn takes(&self, by: Micros) -> impl Iterator<Item = Taken> {
         let legs = self.legs(by).into_iter();
-        legs.filter_map(|(a, b)| {
+        legs.filter_map(move |(a, b)| {
             Some(Taken {
                 id: self.id,
                 solid: takes_up(a, [b.x, b.z], apart(a, b), self.hull)?,
@@ -495,7 +495,10 @@ fn way_round(
     );
     let more = 4 * (b.hull.half[0] + b.hull.half[1]);
     let rest = b.rest();
-    rest.iter().enumerate().take(3).find_map(|(n, &(to, _))| {
+    // Never past a place it is to stand at: there it was steered.
+    let holds = rest.iter().position(|(_, stands)| *stands > 0);
+    let far = holds.map_or(3, |n| 3.min(n + 1));
+    rest.iter().enumerate().take(far).find_map(|(n, &(to, _))| {
         let bb = [
             b.at.x.min(to.x) - more,
             b.at.z.min(to.z) - more,

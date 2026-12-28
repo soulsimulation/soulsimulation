@@ -20,7 +20,7 @@ const SKIFF: &str = r#"{"format":"souls-entry/1","kind":"yard:NAME","owner":"thi
   "vehicle":{"drive":"oars","steer":"steer","speed_mm_s":1500,"ground":"deep_water"}}"#;
 
 /// Another berth on the first water, across from [`MOORED`].
-const ACROSS: [i64; 2] = [44_000, -96_000];
+const ACROSS: [i64; 2] = [45_000, -96_000];
 
 fn skiff(name: &str, half: i64) -> String {
     let long = SKIFF.replace("3400", &(2 * half).to_string());
@@ -212,6 +212,9 @@ fn a_boat_on_its_round_goes_round_what_lies_in_it() {
     let all = [punt, other];
     let shape = || y.course(punt).unwrap().shape;
     y.apart_until(&all, "off its round", || shape() == Shape::Once);
+    let way = y.course(punt).unwrap().stations;
+    let on = way.iter().any(|s| s.at == leg.to);
+    assert!(on, "by it, and on to the end of that leg: {way:?}");
     y.apart_until(&all, "on it again", || shape() == Shape::Loop);
     let on = y.course(punt).unwrap();
     assert_eq!(on.stations, own.stations, "the round it left");
