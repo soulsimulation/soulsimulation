@@ -5,8 +5,8 @@ import {participants} from './dialogue-threads.ts';
 import {coloursFor,soulColours} from './soul-colours.ts';
 import {session,watchSession} from './auth-session.ts';
 import {playSpeed} from './v2-engine/history.ts';
-import {bubbleCould,headPlaces,POPUP_NEAR_M,showSpeech} from './dialogue-speaking.ts';
-import {arrowOf,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,noRoomOver,onConversationChoice,RECENT_MS,rowsOf,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
+import {bubbleCould,headPlaces,POPUP_NEAR_M,showSpeech,speakingNow} from './dialogue-speaking.ts';
+import {arrowOf,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,liftOver,noRoomOver,onConversationChoice,RECENT_MS,rowsOf,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
 import {TICK_US} from './v2-engine/tick.ts';
 import './Subtitles.css';
 
@@ -37,6 +37,20 @@ export function useBuildBar(root:RefObject<HTMLDivElement|null>):number{
  });
  useEffect(()=>()=>{watched.current.stop();watched.current={home:null,stop:()=>{}};},[]);
  return up;
+}
+/** Words over a head that would lie behind the Build bar or its tray stand above it, one over the other (#11039: a phone on its side, where the
+ *  subtitles have no room and the tray covers half the picture). Raised by their margin: `translate` is LiveWorld's, in every picture. */
+export function useWordsAboveBar(root:RefObject<HTMLDivElement|null>,build:number){
+ const lifted=useRef(new Set<HTMLElement>());
+ useEffect(()=>{
+  const frame=root.current,bar=build>0?frame?.querySelector('[data-build-bar]')?.getBoundingClientRect():undefined;if(!frame||!bar&&!lifted.current.size)return;
+  const words=bar?[...frame.querySelectorAll<HTMLElement>('.world-speech-bubble:has(>.dialogue-popup:not([hidden]))')].map(el=>{const r=el.getBoundingClientRect(),up=Number.parseFloat(getComputedStyle(el).marginTop)||0;return {el,at:{left:r.left,right:r.right,top:r.top-up,bottom:r.bottom-up,since:speakingNow.get(el.dataset.soulId??'')?.since}};}):[];
+  const by=liftOver(bar,words.map(w=>w.at),frame.querySelector('.world-hud')?.getBoundingClientRect().bottom),up=new Set(words.filter((_,i)=>by[i]).map(w=>w.el));
+  words.forEach(({el},i)=>{if(by[i])el.style.marginTop=`${-by[i]!}px`;});
+  for(const el of lifted.current)if(!up.has(el))el.style.marginTop='';
+  lifted.current=up;
+ });
+ useEffect(()=>()=>{for(const el of lifted.current)el.style.marginTop='';},[]);
 }
 /** How speech is shown now, and whose places in the picture the subtitles need. `noRoom`: subtitles have no place, bubbles do. */
 export function useSpeechLook(state:WorldViewerState|null,threads:readonly DialogueThread[],held:boolean,noRoom:boolean):{look:SpeechLook;wanted:readonly string[]}{
@@ -98,8 +112,9 @@ export function Subtitles({root,screen:s,state,threads,held,look,build,readInCar
   const f=frame.getBoundingClientRect(),panel=frame.querySelector<HTMLElement>('.human-panel:not([hidden])')?.getBoundingClientRect(),dock=frame.querySelector<HTMLElement>('.dialogue-dock.contextual')?.getBoundingClientRect();
   const wide=!media('(max-width: 700px)'),set=(k:string,v:number)=>{const t=v>0?`${Math.ceil(v)}px`:'0px';if(el.style.getPropertyValue(k)!==t)el.style.setProperty(k,t);};
   set('--right',wide&&panel?.width?f.right-panel.left:0);set('--left',wide&&dock?.width?dock.right-f.left:0);set('--above',Math.max(build,!wide&&panel?.height?f.bottom-panel.top:0));
-  // on a phone also above the chip at the foot, when there is one; lines that stand don't sink when it goes
-  if(!wide)foot.current=Math.max(foot.current??0,...[...frame.querySelectorAll('.soul-chip')].map(e=>e.getBoundingClientRect()).filter(r=>r.height>0).map(r=>f.bottom-r.top));
+  // on a phone also above the chip at the foot, when there is one; lines that stand don't sink when it goes. Where the chip rests, not where it is
+  // while it slides in from above: the highest is kept
+  if(!wide)foot.current=Math.max(foot.current??0,...[...frame.querySelectorAll<HTMLElement>('.soul-chip')].filter(e=>e.offsetParent&&e.offsetHeight>0).map(e=>{const p=e.offsetParent!;return f.bottom-p.getBoundingClientRect().top-p.clientTop-e.offsetTop;}));
   set('--foot',wide?0:foot.current!);
   // a plate that lies under its own Soul's words goes until they are said: the name is at their front
   const words=[...el.querySelectorAll('p')].map(p=>p.getBoundingClientRect());

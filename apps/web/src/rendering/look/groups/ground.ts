@@ -8,7 +8,7 @@ import { compileUnderLook, dressing, keyUnderLook } from '../first-load.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { lookProbe, registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
 import { GroundDetail } from '../ground/detail.ts';
-import { GroundMap, regionFor, type MapThing } from '../ground/map.ts';
+import { GroundMap, leapt, regionFor, type MapThing } from '../ground/map.ts';
 import { Drift } from '../ground/drift.ts';
 import { landColours, ofEarth } from '../ground/earth.ts';
 import { meets, Still, type Square } from '../ground/still.ts';
@@ -93,6 +93,9 @@ let skyline: Skyline | null = null, plain: THREE.MeshStandardMaterial | null = n
 type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material; /** A thing of earth, which stands on the ground all the same. */ thing: boolean };
 let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
 let strewn: Strewn | null = null, boulders: Boulders | null = null, breaking = false, still = new Still(), changes: Square[] = [], shown = -1, afresh = true;
+/** Where the camera was in the last frame, and whether it was put elsewhere since the pictures were last begun. */
+/** `leaps`: frames in a row that each came so far. Three are a flight and no cut. */
+const stoodAt = new THREE.Vector3(); let cut = false, leaps = 0;
 /** For the probe: script time of the last frame, and why the last picture from above was begun. */
 /** How far the land far off has come in (-1: it isn't there), when it began to, and when the look did. */
 let stood = -1, drawn = 0, began = 0, since = 0, came = '';
@@ -212,7 +215,7 @@ function forget(scene?: THREE.Scene) {
   strewn?.dispose(scene); strewn = null; if (boulders) { boulders.dispose(scene); tellExchanged(); boulders = null; told = 0; } showBeyond(null);
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
   undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
-  detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; laidAt = 0; lookedAt = -Infinity; stood = -1; since = 0; came = '';
+  detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; cut = false; leaps = 0; shown = -1; laidAt = 0; lookedAt = -Infinity; stood = -1; since = 0; came = '';
   const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = u.uGroundLand.value = u.uGroundFar.value = u.uGroundBend.value = null; u.uGroundRegion.value.w = 0;
 }
 /** The first pictures of the ground come seconds after the page shows the world: laid on over this time, not from one frame to the next. */
@@ -262,16 +265,20 @@ registerLookFrame({
       }
     }
     strewn?.nearest(camera.position, anew); boulders?.nearest(camera.position, anew);
-    // the pictures from above, a piece a frame: when the camera has gone on, and when something was built, moved or taken away
-    if (worn.length && !map.busy && !breaking && grained) {
+    const flown = leaps; leaps = map.region && leapt(stoodAt, camera.position, v.square) ? leaps + 1 : 0; stoodAt.copy(camera.position);
+    if (leaps ? leaps < 3 : flown > 2) cut = true; // of a flight its first frames and where it ends, not each one between: all pieces at once in every frame would hold it up
+    // the pictures from above, a piece a frame: when the camera has gone on, and when something was built, moved or taken away;
+    // after a cut to a place that they don't show, all pieces at once, or its ground would be bare and too bright until they are there
+    if (worn.length && (!map.busy || cut) && !breaking && grained) {
       const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2;
       if (region !== last || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h }))) {
-        why = afresh ? 'first' : region !== last ? 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
-        map.start(renderer, region, worn.filter((w) => !w.thing).map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind }, detail.texture, changes, camera.position);
+        why = afresh ? 'first' : region !== last ? cut ? 'cut' : 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
+        map.start(renderer, region, worn.filter((w) => !w.thing).map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind }, detail.texture, changes, camera.position, cut && region !== last);
         if (!wear) { wear = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); wear.name = 'look ground drift'; grounds.add(wear); }
         if (!drift) { drift = new Drift(wear); scene.add(drift.group); }
-        drift.touch(changes); still.drew(); changes = [];
+        drift.touch(changes); still.drew(); changes = []; cut = false;
       }
+      if (!map.drawing) cut = false; // one back to where they are shown, while others are made: those are done first
     }
     const first = !laidAt || now - laidAt < LAYS_MS; // the first stones wait for the notes as well
     map.step(shot ? Infinity : now + (first ? FIRST_MS : NOTES_MS), whole);
