@@ -2306,10 +2306,16 @@ impl Bodies {
     /// clearance, ended `walk.goal-moved`), and so is one with no ground under it within a walker's goal tolerance
     /// of ground a body stands on ([`STOPPED_SHORT_MM`]), on that ground's level (#5596: a raised floor's, not the
     /// open ground cut out under it). One where a thing stands goes beside it on the same storey (#11675,
-    /// [`Bodies::beside_thing`]). Any other is refused `walk.no-ground-there`, naming the
+    /// [`Bodies::beside_thing`]), when `sent` there by an order: a place the world gives (a member's in an activity, a
+    /// seat's stand point) is that place or none. Any other is refused `walk.no-ground-there`, naming the
     /// nearest point the walker may stand on and reach on the spot tables' rings out to 7 m (map lookups only). With the
     /// target, what stands at the point when the walk goes beside it, read once here for the walk's end.
-    fn ground_point(&mut self, body: Id, p: Vec3) -> R<(Target, Option<Beside>)> {
+    fn ground_point(
+        &mut self,
+        body: Id,
+        p: Vec3,
+        sent: bool,
+    ) -> R<(Target, Option<Beside>)> {
         let ground = self.town.ground;
         let Some(b) = self.runner.controller.body(body).cloned() else {
             return Ok((Target::new(ground, p), None));
@@ -2317,7 +2323,7 @@ impl Bodies {
         // A point in a passage's clearance on the open ground (#5254) as before: the spot tables move it out. One on
         // a floor above the ground goes to that floor (the top of a frame's ladder is in the ladder's clearance).
         let passage = self.town.passage_at(ground, p).is_some();
-        if let Some(by) = self.beside_thing(body, p) {
+        if sent && let Some(by) = self.beside_thing(body, p) {
             return Ok((Target::new(by.node, by.at), Some(by)));
         }
         let view = self.town.view_for(body)?;
@@ -2392,7 +2398,8 @@ impl Bodies {
         }
         if let Some(p) = point {
             if node == self.town.ground {
-                return self.ground_point(body, p).map(|(to, _)| to);
+                let sent = world.is_some();
+                return self.ground_point(body, p, sent).map(|(to, _)| to);
             }
             if !self.town.surfaces.contains_key(&node) && !self.town.map.is_floor(node) {
                 return Err(refusal("no-surface", node));
@@ -3232,10 +3239,12 @@ impl Bodies {
                 Ask::Walk { node, point, gait } => {
                     // #11675: what stands at a point of the open ground is read once, with the walk's goal.
                     let (mut goal, by) = match point {
-                        Some(p) if node == self.town.ground => match self.ground_point(a.body, p) {
-                            Ok((to, by)) => (Ok(to), by),
-                            Err(why) => (Err(why), None),
-                        },
+                        Some(p) if node == self.town.ground => {
+                            match self.ground_point(a.body, p, true) {
+                                Ok((to, by)) => (Ok(to), by),
+                                Err(why) => (Err(why), None),
+                            }
+                        }
                         _ => (self.goal(world, a.body, node, point), None),
                     };
                     // #9242: one that would end where others put `node` up ends beside it.

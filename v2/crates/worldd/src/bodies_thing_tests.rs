@@ -1216,6 +1216,28 @@ fn a_walk_to_a_point_on_a_node_asks_the_hiding_rule_and_for_a_floor() {
         .expect("a point on the open ground");
 }
 
+/// #11675: a Soul sent to a point where a table stands goes beside it. A place the world gives there (a member's in an
+/// activity, a seat's stand point) is that place or none: nobody sets out for a spot beside it.
+#[test]
+fn only_a_walk_a_soul_is_sent_on_goes_beside_what_stands_at_the_point() {
+    let table = r#"{"id": "desk", "def": "core-table@1", "ref": "core-table@1", "parent": null,
+        "pose": [4000, 0, 26000, 0], "world": [4000, 0, 26000, 0], "scale_ppm": 1000000, "name": "desk",
+        "solids": [[0, 0, 600, 400, 0, 0, 750, 0, 0]]}"#;
+    let (mut b, live, closed) = bench_with(&[table.to_owned()]);
+    let (walker, ground) = (live.nodes["walker"], b.town.ground);
+    let world = World {
+        tree: &live.tree,
+        closed: &closed,
+    };
+    let at = Vec3::new(4 * M, 0, 26 * M);
+    let sent = b.goal(Some(&world), walker, ground, Some(at)).expect("beside it");
+    let off = level(sent.point(), at);
+    assert_eq!(sent.node, ground);
+    assert!((600_000..=1_500_000).contains(&off), "{off} µm");
+    let given = b.goal(None, walker, ground, Some(at)).unwrap_err();
+    assert_eq!(given.name, "walk.no-ground-there", "{}", given.detail);
+}
+
 /// #8833: a refusal's place to stand is told only to a Soul that may know it. A place on the floor of a closed
 /// container, or in it at any depth, and a place by a thing in one, are not told to a Soul the container keeps out,
 /// and are told to its owner, who sees in; a place on the open ground by a thing in the open is told to both; a node
