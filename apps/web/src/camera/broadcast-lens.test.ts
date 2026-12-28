@@ -564,3 +564,42 @@ test('a wide of something going on shows its first Soul at a quarter of the fram
   const far = [[0, 0, 0], [-6, 0, 0], [6, 0, 0]] as Vec3[], o = new Lens().apply({ t: 0, pose: { eye: [0, 1.6, 10], look: [0, 1, 0], fov: 45, cut: true }, aspect: 16 / 9, beat: {}, kind: 'scene', wide: false, souls: far, cue: false, ask: { scale: 'W', move: 'still', least: 0.27 } });
   assert.ok(far.every((p) => onScreen([0, 1.6, 10], o.look, o.fov, 16 / 9, p)), `${o.fov}`);
 });
+
+test('a covered face is left within six seconds, also while they talk, and across the line of their talk where this side has no place', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts'), bad: string[] = [];
+  // (`who`: the one filmed is covered; or, of the others, one with their back to the camera covers the other)
+  for (const who of ['filmed', 'other'] as const) for (let k = 0; k < 12; k++) {
+    const a = ((k * 30 + 15) * Math.PI) / 180, planner = new FollowPlanner(new SpaceMap()), dt = 1 / 30, p: Vec3 = [0, 0, 0]; let hid = 0, cut = false;
+    let view = { eye: [Math.cos(a) * 5, 1.6, Math.sin(a) * 5] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 }, two = [1.4, -1.2, 0], three = [-1.4, -1.2, 0];
+    for (let i = 0; i < 40 * 30; i++) {
+      const e = view.eye, to = (x: number, z: number) => Math.atan2(e[2] - z, e[0] - x);
+      if (i < 25 * 30) { two[2] = to(two[0], two[1]); three[2] = to(three[0], three[1]); }
+      // (after 25 s the third stands before one of them, with their back to the camera)
+      if (i === 25 * 30) { const [x, z] = who === 'filmed' ? [p[0], p[2]] : two, l = Math.hypot(e[0] - x, e[2] - z); three = [x + ((e[0] - x) / l) * 0.9, z + ((e[2] - z) / l) * 0.9, to(x, z) + Math.PI]; hid = 0; }
+      const face = i < 25 * 30 ? to(0, 0) : a;
+      const pose = planner.update(i * dt, dt, { kind: 'soul', members: [{ id: 'a', p, future: [], facing: face }], scene: { id: 's', line: 0, at: [0, 0], faces: [0, 0, face, 1, ...two, 1, ...three, 1] }, direct: true, same: true, lens: 45, first: { p, share: 0.42, busy: true } }, view);
+      if (i >= 25 * 30 && !cut) { if (pose.cut) cut = true; else hid += dt; }
+      view = { ...view, eye: [...pose.eye], look: [...pose.look] };
+    }
+    if (hid > 6) bad.push(`${who} from ${k * 30 + 15}: ${hid.toFixed(1)} s`);
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('of three who stand together no picture begins with a back before a face, from whichever side the camera comes', async () => {
+  const { FollowPlanner } = await import('./planner/planner.ts'), bad: string[] = [];
+  const at = [90, 210, 330].map((d) => { const a = (d * Math.PI) / 180; return [Math.cos(a) * 0.9, Math.sin(a) * 0.9, a + Math.PI]; });
+  const turned = (e: readonly number[], q: readonly number[]) => { const d = Math.atan2(e[2] - q[1], e[0] - q[0]) - q[2]; return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI; };
+  const hides = (e: readonly number[]) => at.some((b) => turned(e, b) > 105 && at.some((f) => {
+    if (f === b || turned(e, f) > 75) return false;
+    const x = f[0] - e[0], z = f[1] - e[2], u = ((b[0] - e[0]) * x + (b[1] - e[2]) * z) / (x * x + z * z);
+    return u > 0 && u < 0.97 && Math.hypot(e[0] + x * u - b[0], e[2] + z * u - b[1]) < 0.29;
+  }));
+  for (const kind of ['group', 'soul'] as const) for (let k = 0; k < 24; k++) {
+    const a = (k * 15 * Math.PI) / 180, planner = new FollowPlanner(new SpaceMap()), view = { eye: [Math.cos(a) * 30, 1.6, Math.sin(a) * 30] as Vec3, look: [0, 1, 0] as Vec3, fov: 45, aspect: 16 / 9 }, first: Vec3 = [at[0][0], 0, at[0][1]];
+    const all = at.map(([x, z, f], i) => ({ id: `s${i}`, p: [x, 0, z] as Vec3, future: [], facing: f }));
+    const pose = planner.update(0, 1 / 30, { kind, members: kind === 'soul' ? [all[0]] : [{ id: 'group:1', p: [0, 0, 0] as Vec3, future: [], facing: 0 }, ...all], scene: { id: 's', line: null, at: [0, 0], faces: at.flatMap((q) => [...q, 1]) }, direct: true, lens: 45, ...(kind === 'soul' ? { close: true as const } : {}), first: { p: first, share: kind === 'soul' ? 0.8 : 0.42 } }, view);
+    if (hides(pose.eye)) bad.push(`${kind} from ${k * 15}`);
+  }
+  assert.deepEqual(bad, []);
+});

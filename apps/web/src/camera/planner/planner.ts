@@ -152,8 +152,8 @@ const RECENT = 180;
 export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settle: 2, few: 12 };
 /** #11346: which faces count as seen: how many are enough, how far a face may be turned from the camera, from where on a body
  *  shows its back, and half its width (metres).
- *  A picture that has shown no face for `gone` s is left for one that does, `again` s after the last cut
- *  (`lively` s while something goes on); one of a scene in
+ *  A picture that has shown no face, or one hidden by somebody's back, for `gone` s is left for one without that fault, `again` s
+ *  after the last cut (a beat's own cut away from it: `lively` s while something goes on); one of a scene in
  *  which something goes on, with two faces or more in it, is not left for a beat's wish before `stay` s. */
 export const FACES = { most: 3, turn: 75 * DEG, back: 105 * DEG, wide: 0.3, gone: 4, again: 11, lively: 20, stay: 45 };
 /** #11369: a shot of one Soul of a scene, another body nearer to the camera: half its width (metres); it is in the way as far as
@@ -683,7 +683,9 @@ export class FollowPlanner {
     // (#6939: back from a close, a fresh shot is from another side than the medium the close replaced)
     const back = !near && this.fresh ? this.beforeClose : null;
     const aside = (c: { shot: Shot }) => !back || from(back)(c);
-    const fresh = this.fresh ? rest.filter((c) => this.clearly(s, c.shot, view.eye)) : [];
+    // (of a scene: from another side, where there is one)
+    let fresh = this.fresh ? rest.filter((c) => this.clearly(s, c.shot, view.eye)) : [];
+    if (this.direct && !s.moving && (this.sceneIn?.faces?.length ?? 0) > 4) { const l = fresh.filter((c) => this.aside(s, c.shot, view.eye)); if (l.length) fresh = l; }
     let best = near ?? (back ? pick(fresh.filter((c) => aside(c) && anew(c))) ?? pick(fresh.filter(aside)) : null) ?? (this.fresh ? pick(fresh.filter(anew)) ?? pick(fresh) : null) ?? pick(rest);
     // #6512: the travelling shot the stage asks, where one passes the planner's checks and its whole path is clear (a
     // fresh one where one stands)
@@ -757,18 +759,35 @@ export class FollowPlanner {
     }
     return off <= FACES.turn ? (beside ? 1 : 0) : off <= FACES.back && !beside ? 2 : 3;
   }
+  /** Whether one of the scene with their back to `eye` stands before the face of another. */
+  private blocked(s: Subject, eye: readonly number[]): boolean {
+    const f = this.sceneIn?.faces ?? []; if (!this.direct || s.moving || f.length <= 4) return false;
+    const off = (i: number) => Math.abs(wrap(Math.atan2(eye[2] - f[i + 1], eye[0] - f[i]) - f[i + 2]));
+    for (let k = 0; k < f.length; k += 4) if (off(k) > FACES.back) for (let i = 0; i < f.length; i += 4) if (i !== k && off(i) <= FACES.turn) {
+      const dx = f[i] - eye[0], dz = f[i + 1] - eye[2], u = ((f[k] - eye[0]) * dx + (f[k + 1] - eye[2]) * dz) / (dx * dx + dz * dz || 1);
+      if (u > 0 && u < 0.97 && Math.hypot(eye[0] + dx * u - f[k], eye[2] + dz * u - f[k + 1]) < FACES.wide) return true;
+    }
+    return false;
+  }
+  /** The order of the places of a scene, best first: 0 and 1 its own face and nobody's back before the others' faces, 2 and 3 its
+   *  own face, 4 and 5 it is seen from the side, 6 its back, 7 it is hidden (`veiled`, `blocked`). */
+  private rank(s: Subject, eye: readonly number[]): number {
+    const v = this.veiled(s, eye), hides = v < 3 && this.blocked(s, eye);
+    return v > 2 ? v + 3 : v === 2 ? (hides ? 5 : 4) : v + (hides ? 2 : 0);
+  }
   /** Of `list`, for a shot of one Soul of a scene: the closes that show its face with nobody in front, and of the others those
    *  that show it best. */
   private unveiled<C extends { shot: Shot }>(s: Subject, from: readonly number[], list: C[]): C[] {
-    const c = s.centre, f = this.facesOf(s); if (!this.direct || s.moving || s.faces.length !== 4 || f.length <= 4) return list;
+    const c = s.centre, f = this.facesOf(s), one = s.faces.length === 4; if (!this.direct || s.moving || f.length <= 4) return list;
     // (of two: from the camera's side of the line between them, where a place is there, so that they don't change places in the picture)
-    if (f.length === 8) {
+    if (one && f.length === 8) {
       const side = (e: readonly number[]) => Math.sin(Math.atan2(e[2] - (f[1] + f[5]) / 2, e[0] - (f[0] + f[4]) / 2) - Math.atan2(f[5] - f[1], f[4] - f[0])), on = side(from);
       const same = Math.abs(on) > Math.sin(FRONT.line) ? list.filter((x) => side(eyeOf(x.shot, c[0], c[1], c[2], [0, 0, 0])) * on > 0) : [];
       if (same.length) list = same;
     }
-    const l = list.map((x) => ({ x, veil: this.veiled(s, eyeOf(x.shot, c[0], c[1], c[2], [0, 0, 0])) })), least = Math.min(...l.filter((q) => q.x.shot.kind !== 'close').map((q) => q.veil));
-    return l.filter((q) => q.veil <= (q.x.shot.kind === 'close' ? 0 : least)).map((q) => q.x);
+    const l = list.map((x) => ({ x, rank: this.rank(s, eyeOf(x.shot, c[0], c[1], c[2], [0, 0, 0])) })), least = Math.min(...l.filter((q) => q.x.shot.kind !== 'close').map((q) => q.rank));
+    // (a close: only with its face, and nobody before it; with a back before another's only where no other place is without)
+    return l.filter((q) => (q.x.shot.kind !== 'close' ? q.rank <= least : q.rank === 0 || (q.rank === 2 && least > 1))).map((q) => q.x);
   }
   /** The faces of the scene: of its Souls where the page says them, else the subject's own. */
   private facesOf(s: Subject): number[] { return this.sceneIn?.faces?.length ? this.sceneIn.faces : s.faces; }
@@ -1060,6 +1079,7 @@ export class FollowPlanner {
   private decide(t: number, s: Subject, all: { shot: Shot; v: Verdict }[], ctx: Scene): void {
     const T = TUNING, shot = this.shot!, eye = this.rig.eye;
     // (C19: never a shot from the far side of a scene's line)
+    const both = all;
     if (this.sceneSide) all = all.filter((c) => !this.crosses(s, c.shot));
     all = this.unveiled(s, eye, all);
     // a close shot is only ever taken on purpose, at its moment (below): never as a successor or an answer to a cut view
@@ -1156,20 +1176,23 @@ export class FollowPlanner {
     this.failAt = cur.lasts < NEVER ? t + cur.lasts : Infinity;
     if (!list.length) return;
     const age = t - this.since;
-    // (#11369: another body has come between the camera and the one Soul the shot is about: another place is cut to)
-    this.hid = !shot.high && this.veiled(s, eye) === 4 ? this.hid ?? t : null;
-    if (this.hid !== null && t - this.hid >= FACES.gone && t - this.cutAt >= (this.busy ? FACES.lively : FACES.again) && this.rig.cuts.urgent(t) && !this.entering(s, true)) {
+    // (#11369: another body has come between the camera and the one Soul the shot is about, or it shows its back, or a
+    // back stands before one of the others' faces: another place is cut to, also while they talk; where this side of the scene has none, on the other)
+    const rank = shot.high ? 0 : this.rank(s, eye); this.hid = rank > 1 && rank !== 4 ? this.hid ?? t : null;
+    if (this.hid !== null && t - this.hid >= FACES.gone && t - this.cutAt >= FACES.again && this.rig.cuts.urgent(t) && !this.entering(s, true)) {
       const c0 = s.centre, at = (c: { shot: Shot }) => eyeOf(c.shot, c0[0], c0[1], c0[2], [0, 0, 0]);
-      const l = list.filter((c) => !c.shot.high && c.v.lasts >= NEVER && this.aside(s, c.shot, [eye[0], eye[1], eye[2]]) && this.veiled(s, at(c)) < 3).map((c) => ({ ...c, n: this.facesFrom(s, at(c), this.aspect) })).sort((a, b) => b.n - a.n || b.v.quality - a.v.quality);
+      const free = (from: { shot: Shot; v: Verdict }[]) => from.filter((c) => c.shot.kind !== 'close' && !c.shot.high && c.v.lasts >= NEVER && this.aside(s, c.shot, [eye[0], eye[1], eye[2]])).map((c) => ({ ...c, rank: this.rank(s, at(c)), n: this.facesFrom(s, at(c), this.aspect) }))
+        .filter((c) => c.n >= 1 && c.rank < (rank < 6 ? 2 : 6)).sort((a, b) => a.rank - b.rank || b.n - a.n || b.v.quality - a.v.quality);
+      const here = free(list), l = here.length && here[0]!.rank < 2 ? here : free(both);
       const to = l.length ? this.confirmed(t, s, l) : null;
-      if (to) { this.take(t, to.shot, 'better'); this.pendingCut = true; this.hid = this.faceless = null; return; }
+      if (to) { if (this.sceneSide && this.crosses(s, to.shot)) this.sceneSide = 0; this.take(t, to.shot, 'better'); this.pendingCut = true; this.hid = this.faceless = null; return; }
     }
     // (#11346: Broadcast: they have turned, and no face has been seen for a while: a picture that shows one is cut to)
     if (this.direct && !shot.high && !this.near) {
       const m = this.facesOf(s), alone = m.length === 4, mine = this.sees = this.facesFrom(s, [eye[0], eye[1], eye[2]], this.aspect, true);
       const from = alone && Math.abs(wrap(Math.atan2(eye[2] - m[1], eye[0] - m[0]) - m[2])) <= FACES.back;
       this.faceless = mine >= 1 || from || !m.length || s.moving || s.kind === 'ride' || s.roam ? null : this.faceless ?? t;
-      if (this.faceless !== null && t - this.faceless >= FACES.gone && t - this.cutAt >= (this.busy ? FACES.lively : FACES.again) && this.rig.cuts.urgent(t) && !this.entering(s, true)) {
+      if (this.faceless !== null && t - this.faceless >= FACES.gone && t - this.cutAt >= FACES.again && this.rig.cuts.urgent(t) && !this.entering(s, true)) {
         const c0 = s.centre, l = list.filter((c) => !c.shot.high && c.v.lasts >= NEVER && this.aside(s, c.shot, [eye[0], eye[1], eye[2]])).map((c) => ({ ...c, n: this.facesFrom(s, eyeOf(c.shot, c0[0], c0[1], c0[2], [0, 0, 0]), this.aspect, true) })).filter((c) => c.n >= mine + 1).sort((a, b) => b.n - a.n || b.v.quality - a.v.quality);
         // (#11329: as in `faced`: not for a place that hides one of them, where this one shows them all)
         const to = l.length ? this.confirmed(t, s, l, undefined, false, this.dullAt([eye[0], eye[1], eye[2]])?.fair !== false) : null;

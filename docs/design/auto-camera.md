@@ -96,8 +96,8 @@ or behind it, as there is room), and a Soul that stands may get one slow arc rou
 | Round a Soul that stands the camera stands: no move over 0.6 m but out of a bad picture, to a close, or as a beat's one arc, at most 0.45 m a second | `KEEP.rest`, `pace` |
 | A beat that wants another picture gets a cut 20 s after the last one; 30 s where something goes on; 45 s where two or more faces are seen as well | `KEEP.still`, `KEEP.stay`, `FACES.stay` |
 | A bad picture is left early: the Soul too large or too small for 1 s, 6 s after the last cut; under a third of the size asked for 6 s, 8 s after it | `KEEP.big`, `tiny`, `wrong`, `gap`, `dim`, `dimGap`, `small` |
-| A picture with no face for 4 s is left for one with a face, 11 s after the last cut (20 s where something goes on) | `FACES.gone`, `again`, `lively` |
-| Nobody stands before the Soul a shot is about | `FRONT` |
+| Of several Souls, the place with the face of whom the shot is about comes first, then one where nobody's back hides another's face | `rank`, `FRONT` in `camera/planner/planner.ts` |
+| A picture with no face, or with a face hidden by somebody's back, for 4 s is left for one without that fault, 11 s after the last cut, across the line of their talk where this side has none | `FACES.gone`, `again` |
 | Nothing drawn stands close before the lens where a shot begins | `OPEN` |
 | Souls out of the camera's reach (about 17 m) are cut to, not travelled to | `REACH` |
 | People fill 20 % of a wide's height, 27 % where something goes on, 42 % of a medium, 80 % of a close | `SHARES` in `camera/broadcast-moves.ts` |
