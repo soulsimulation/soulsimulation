@@ -4039,10 +4039,21 @@ const STONE: &str = r#"{"format": "souls-entry/1", "kind": "yard:stone", "owner"
   "geometry": {"bounds_mm": [300, 240, 300]},
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
-/// A fence across the way of a crew, longer than it is led round.
-const FENCE: &str = r#"{"format": "souls-entry/1", "kind": "yard:fence", "owner": "thing",
+/// Two sides of a pen, 14 m each.
+const FENCES: [(&str, &str); 2] = [
+    (
+        "yard_fence.json",
+        r#"{"format": "souls-entry/1", "kind": "yard:fence", "owner": "thing",
   "geometry": {"bounds_mm": [200, 2400, 14000]},
-  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#,
+    ),
+    (
+        "yard_fence_across.json",
+        r#"{"format": "souls-entry/1", "kind": "yard:fence_across", "owner": "thing",
+  "geometry": {"bounds_mm": [14000, 2400, 200]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#,
+    ),
+];
 
 /// A low wall, as long as the places beside a body are searched along one line.
 const WALL: &str = r#"{"format": "souls-entry/1", "kind": "yard:wall", "owner": "thing",
@@ -4504,18 +4515,20 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
             assert_eq!(got.kind, 1, "{got:?}");
             let replacement = worker_join();
             assert_ne!(replacement, join);
-            // The sheet goes 33 m, and is seated there. How long it takes hangs on where along the way its crew
-            // turns; the way itself is no detour, and its end is the place.
+            // The sheet goes 34 m, and is seated there. How long it takes hangs on where along the way its crew
+            // turns; the way with it is no detour, at most a quarter longer, and its end is the place.
             let (joined, mut at, mut walked) = (world_tick(&w), body_at(&w, worker), 0);
             while in_slot(served_copy(&w).0.tree(), ids[&2], 13).is_none() {
                 assert!(world_tick(&w) - joined < 120 * 20, "never seated");
+                let lies = where_is(&w, ids[&13]).0 == Some(w.ground);
                 pass(&w, Duration::from_secs(1));
                 let now = body_at(&w, worker);
-                walked += flat(std::mem::replace(&mut at, now), now);
+                let step = flat(std::mem::replace(&mut at, now), now);
+                walked += if lies { 0 } else { step };
             }
             let took = (world_tick(&w) - joined) / 20;
-            eprintln!("{tag}: seated {took} s after the join, the worker walked {walked} um");
-            assert!(walked < 45_000_000, "{walked}");
+            eprintln!("{tag}: seated {took} s after the join, the worker walked {walked} um with it");
+            assert!(walked < 42_500_000, "{walked}");
             assert!(!steps_for(since, replacement).is_empty());
             assert_eq!(
                 in_slot(served_copy(&w).0.tree(), ids[&2], 13),
@@ -4790,7 +4803,9 @@ fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
         (file, slots),
         |entries| {
             std::fs::write(entries.join("yard_post.json"), POST).unwrap();
-            std::fs::write(entries.join("yard_fence.json"), FENCE).unwrap();
+            for (name, entry) in FENCES {
+                std::fs::write(entries.join(name), entry).unwrap();
+            }
         },
         None,
         |w, stock, _, edit| {
@@ -4838,8 +4853,11 @@ fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
     let mut downs: BTreeMap<u64, Vec<(Id, i64)>> = BTreeMap::new();
     let mut work = Vec::new();
     let mut at_second = None;
+    // How long it is watched after the second set-down: less than the minute after which the place is tried again. A
+    // way for the beam to three other places is looked for meanwhile, each in full.
+    let watched = if shade { 10_000_000 } else { 40_000_000 };
     let start = world_tick(w);
-    while world_tick(w) - start < 1800 {
+    while world_tick(w) - start < 2400 {
         let stop_at_second = matches!(access, PostAccess::Changed | PostAccess::Restart)
             && work.len() == 2
             && at_second.is_none();
@@ -4925,10 +4943,27 @@ fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
                                 assert_ne!(failures[0].0, failures[1].0);
                                 at_second = Some(e.envelope.at);
                                 if !shade {
-                                    // The beam is short enough to be led round the post to another place. The fence
-                                    // leaves it no way to any, as many as are tried.
-                                    let fence = ground("yard:fence", -3150);
-                                    edit_from(w, socket, author, 20_205, &[fence], true);
+                                    // The beam itself has room to be led round the post to another place. A pen round
+                                    // its crew leaves it no way to any, as many as are tried.
+                                    let pen = [
+                                        ("yard:fence", -3150, 1000),
+                                        ("yard:fence", -17_350, 1000),
+                                        ("yard:fence_across", -10_250, -6100),
+                                        ("yard:fence_across", -10_250, 8100),
+                                    ];
+                                    let sides: Vec<Op> = (1..)
+                                        .zip(pen)
+                                        .map(|(n, (kind, dx, dz))| {
+                                            let at = ((x + dx) * 1000, (z + dz) * 1000);
+                                            let mut op = on_ground(w, &rules, kind, at);
+                                            let Op::Place { name, .. } = &mut op else {
+                                                unreachable!()
+                                            };
+                                            *name = n;
+                                            op
+                                        })
+                                        .collect();
+                                    edit_from(w, socket, author, 20_205, &sides, true);
                                 }
                             }
                             if slot == target && failures.len() == 1 {
@@ -4984,7 +5019,13 @@ fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
                             let failures = &downs[&slot];
                             assert_eq!(failures.len(), 2);
                             let second = failures[1].1;
-                            assert!((second..=second + 10_000_000).contains(&e.envelope.at));
+                            // Said at once, and again after each other place that is tried.
+                            let within = if reasons.contains_key(&slot) {
+                                watched
+                            } else {
+                                10_000_000
+                            };
+                            assert!((second..=second + within).contains(&e.envelope.at));
                             assert_eq!(r.body, None);
                             assert_eq!(r.thing, post.filter(|_| !private));
                             assert_eq!(r.tested, (!private).then_some(0));
@@ -5075,7 +5116,7 @@ fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
                 }
             }
         }
-        if at_second.is_some_and(|at| world_tick(w) * TICK_US > at + 10_000_000) {
+        if at_second.is_some_and(|at| world_tick(w) * TICK_US > at + watched) {
             break;
         }
     }
