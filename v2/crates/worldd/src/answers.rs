@@ -8092,6 +8092,14 @@ impl Clock {
         self.put_on(intent, key, (reply, stamps), now, value, preset.map(PutsOn::Body));
     }
 
+    /// Whether `body` keeps the build it has until it has left what it takes part in (#7427): a look changes no body under
+    /// a hold it keeps or a part it plays, one that takes a worn body off no more than another.
+    fn kept_as_it_is(&self, body: Id, puts_on: &PutsOn) -> bool {
+        matches!(puts_on, PutsOn::Look(_))
+            && (self.bodies.as_ref()).is_some_and(|b| b.height_changes(body, puts_on.build()))
+            && (self.engine.as_ref()).is_some_and(|e| e.takes_part(self.replica.tree(), body))
+    }
+
     /// A body changes into what it `puts_on`: checked off the clock, committed by [`Clock::wears`].
     fn put_on(
         &mut self,
@@ -8115,6 +8123,9 @@ impl Clock {
             let basis = b.wear_basis(body).map_err(|r| r.name)?;
             if basis.build != old {
                 return Err("body-change-stale");
+            }
+            if self.kept_as_it_is(body, &puts_on) {
+                return Err("body-change-in-use");
             }
             b.town
                 .surfaces_for(puts_on.build().size)
@@ -8203,6 +8214,9 @@ impl Clock {
                     != request.record
                 {
                     return Err(error("body-change-stale"));
+                }
+                if self.kept_as_it_is(request.basis.moved.id, &request.puts_on) {
+                    return Err(error("body-change-in-use"));
                 }
                 let bodies = self
                     .bodies
