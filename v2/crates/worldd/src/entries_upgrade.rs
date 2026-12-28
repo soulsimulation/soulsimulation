@@ -785,9 +785,8 @@ fn repinned(
         let named = pins.iter().filter(|p| of_kind(plain(p.as_str()), kind));
         named.map(|p| p.as_str().to_owned()).collect()
     };
-    let grows = |k: &str| {
-        more(k, &world[k].1).is_some() && hashes(&only_more, k) == hashes(&now, k)
-    };
+    let grows =
+        |k: &str| more(k, &world[k].1).is_some() && hashes(&only_more, k) == hashes(&now, k);
     // The pins of the header a start would neither make nor take from the fork's kept kinds text.
     let lost: Vec<&Name> = match header {
         Some(header) if kinds.iter().any(|k| grows(k)) => {
