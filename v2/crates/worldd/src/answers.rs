@@ -4729,8 +4729,14 @@ impl Clock {
                     && !self.progress.iter().any(|p| p.0 == id)
                     && let Some(due) = self.deadlines.of(id)
                 {
-                    self.progress
-                        .push((id, vec![reply], actor, sequence, (due - now).max(0), None));
+                    self.progress.push((
+                        id,
+                        vec![reply],
+                        actor,
+                        sequence,
+                        (due - now).max(0),
+                        None,
+                    ));
                 }
             }
             return;

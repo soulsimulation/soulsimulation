@@ -1544,8 +1544,9 @@ fn what_asks_after_an_own_act_is_told_and_does_nothing() {
     let p = pairs();
     let (walker, switcher, lamp) = (p[0].0, p[1].0, p[1].1);
     let asks = |body: Id, sequence: u64| {
-        let mut i = Intent::read(&intent(body, sequence, "souls:cancel", None, None)).unwrap();
-        i.replaces = Some(sequence);
+        // A cancel without what it ends is not read, so it is made of an order that is.
+        let mut i = Intent::read(&intent(body, sequence, "souls:hold", None, None)).unwrap();
+        (i.verb, i.replaces) = (name("souls:cancel"), Some(sequence));
         encode(&i.to_value()).unwrap()
     };
     let lamp_goes = |sequence: u64, on: bool| {

@@ -1624,7 +1624,7 @@ mod tests {
             Err(AGENT_REPLACED)
         );
         // One this gateway still waits for: it says so, and sends nothing more under that number.
-        gw.link.set_wake(Arc::new(|| {}));
+        gw.link.set_wake(Arc::new(|_| {}));
         let Grant::Actor(actor) = soul;
         let kept = (gw.link).submit(soul.key(), actor, 6, vec![6], times::stamp(), 60_000_000);
         assert_eq!(kept, world_link::Sent::Sent);
