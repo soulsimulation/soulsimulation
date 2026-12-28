@@ -1,5 +1,5 @@
-//! #11552, served: boats under way keep off each other. One goes round a boat that is put down in its way while it is out,
-//! and comes to where it was steered; two whose ways cross, and two that meet head on, both come to where they were
+//! #11552, served: boats under way keep off each other. One is steered round those that lie in its way; one goes round a boat
+//! that is put down in its way while it is out, and comes to where it was steered; two whose ways cross, and two that meet head on, both come to where they were
 //! steered and home again; a boat on its round goes round a boat that lies in it, before its berth too, and takes its round
 //! up again. Where a boat has no room to go by, it stands before what lies there, through a restart too, as long as it would
 //! hold where it was steered to, and then goes home the way it came; one on its way home stands there, however often it is
@@ -178,6 +178,46 @@ fn a_boat_goes_round_one_that_is_put_in_its_way() {
     assert_eq!(y.at(other)[0], OUT[0], "the other lies where it lay");
 }
 
+/// Two that lie one behind the other on its way when it is steered: it goes round both, and home the same way, from where it
+/// was to come to and from between them alike.
+#[test]
+fn a_boat_is_steered_round_what_lies_in_its_way() {
+    let y = seeded("way-moored");
+    let _server = y.serve();
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    // Off the round of the punt that is moored in the middle of that bank.
+    let (moored, to) = ([11_000, -117_000], [42_000, -117_000]);
+    let boat = y.makes(1, &skiff("skiff", 1_700), moored);
+    let mut all = y.punts();
+    all.push(boat);
+    for (seq, name, at) in [
+        (50, "dory", [21_000, -117_300]),
+        (80, "wherry", [30_000, -116_500]),
+    ] {
+        all.push(y.makes(seq, &skiff(name, 1_700), at));
+    }
+    y.boards(&mut ada, boat);
+    y.steers(&mut ada, boat, to);
+    let steered = y.course(boat).unwrap();
+    y.apart_until(&all, "out", || y.there(boat, to));
+    // Nothing lay in its way that was not seen as it set off: it is on the course it was given.
+    assert_eq!(y.course(boat).unwrap(), steered);
+    y.lands(&mut ada, boat);
+    y.apart_until(&all, "home", || y.there(boat, moored));
+    // Between the two it is sent home.
+    y.steers(&mut ada, boat, to);
+    y.apart_until(&all, "out again", || y.at(boat)[0] > 25_500);
+    y.lands(&mut ada, boat);
+    let most = std::cell::Cell::new(0);
+    y.apart_until(&all, "home from there", || {
+        most.set(most.get().max(y.at(boat)[0]));
+        y.there(boat, moored)
+    });
+    assert!(most.get() < 27_500, "it goes no farther: {}", most.get());
+    pass(&y.w, Duration::from_secs(3));
+    y.gets_off(&mut ada, boat);
+}
+
 #[test]
 fn boats_that_meet_under_way_both_come_there() {
     let y = seeded("way-both");
@@ -317,15 +357,14 @@ fn a_boat_whose_way_home_is_shut_waits_there_however_often_it_lands() {
         pass(&y.w, Duration::from_millis(700));
     }
     assert_eq!(y.at(boat), stands, "it gained nothing by asking");
-    // Nor by stopping and landing in turn, but for what it is braked in.
+    // Nor by stopping and landing in turn.
     for _ in 0..5 {
         let got = ada.act("carrier:stop", boat, BTreeMap::new());
         assert_eq!(got.kind, 1, "it holds: {got:?}");
         y.lands(&mut ada, boat);
         pass(&y.w, Duration::from_millis(700));
     }
-    let gained = stands[0] - y.at(boat)[0];
-    assert!((0..1_000).contains(&gained), "{gained} mm nearer");
+    assert_eq!(y.at(boat), stands, "nor by that");
     let node = Ref::Node(boom);
     y.edit(90, Op::Remove { node });
     y.apart_until(&[boat], "home", || y.there(boat, MOORED));

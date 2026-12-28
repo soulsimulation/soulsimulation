@@ -5542,8 +5542,8 @@ impl Engine {
             .map_err(|r| crate::carrier::aground(live, entries, a.target, r))?;
             if let Some(t) = a.target {
                 self.steered.insert(t);
+                self.afloat.look_soon(t, now);
             }
-            self.afloat.look_soon();
             self.out.push(e);
             return Ok(());
         }

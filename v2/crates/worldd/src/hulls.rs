@@ -13,7 +13,7 @@ use replica::schedule::course::{Course, place_at};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
-use sim::courses::punts::{HULL, Hull, Shut, first_box, reach, reach_whole};
+use sim::courses::punts::{ASIDE, HULL, Hull, Shut, first_box, reach, reach_whole, through};
 use sim::ground::Terrain;
 use sim::ground::scene::{Solid, solids_there, solids_under};
 use sim::walk::town::Town;
@@ -153,9 +153,10 @@ fn instead(here: Vec3, to: [i64; 2], goes: impl Fn([i64; 2]) -> bool) -> Option<
         .find(|to| goes(*to))
 }
 
-/// Where `thing`, on `ground` at `here`, comes on its way toward `to` over `waters`, all of it clear; else why it cannot
-/// set off and what `rider`, who steers it, can do: `None` when it has no more to say than that there is no water that
-/// way.
+/// The points `thing`, on `ground` at `here`, comes through on its way toward `to` over `waters`, all of it clear, round what
+/// lies there ([`through`]); else why it does not set off and what `rider`, who steers it, can do: `None` when it has no more
+/// to say than that there is no water that way. It is not sent off to end before what it cannot come round either, but told
+/// how far it would come.
 pub fn way(
     live: &Tree,
     about: About<'_>,
@@ -164,10 +165,10 @@ pub fn way(
     (waters, terrain): &Waters,
     (here, to): (Vec3, [i64; 2]),
     now: Micros,
-) -> Result<Vec3, Option<Refusal>> {
+) -> Result<Vec<Vec3>, Option<Refusal>> {
     let terrain = terrain.as_ref();
     let Some(hull) = hull(live, about.entries, thing) else {
-        return reach(waters, terrain, here, to).ok_or(None);
+        return reach(waters, terrain, here, to).map(|p| vec![p]).ok_or(None);
     };
     let tops = about.town.open_ground().and_then(|(_, tops)| tops);
     let tops: Option<&Terrain> = tops.as_deref().or(terrain);
@@ -177,30 +178,54 @@ pub fn way(
         let solids: Vec<&Solid> = near.iter().map(|(_, b)| b).collect();
         reach_whole((waters, terrain, tops), here, to, hull, &solids)
     };
+    let aside = ASIDE + more;
     let there = near([
-        here.x.min(to[0]) - more,
-        here.z.min(to[1]) - more,
-        here.x.max(to[0]) + more,
-        here.z.max(to[1]) + more,
+        here.x.min(to[0]) - aside,
+        here.z.min(to[1]) - aside,
+        here.x.max(to[0]) + aside,
+        here.z.max(to[1]) + aside,
     ]);
-    let shut = match go(to, &there) {
-        Ok(end) => return Ok(end),
+    let named = |n: usize| {
+        let closed = crate::closed::Closed::of(about.entries.obj().unwrap_or(&[]));
+        let id = there[n].0;
+        match closed.tells_of(live, id, Some(rider)) {
+            true => show(id),
+            false => "something".to_owned(),
+        }
+    };
+    let m = |um: i64| um as f64 / 1e6;
+    let size = format!(
+        "{}, {:.1} m wide and {:.1} m long,",
+        show(thing),
+        m(2 * hull.half[0]),
+        m(2 * hull.half[1])
+    );
+    let solids: Vec<&Solid> = there.iter().map(|(_, b)| b).collect();
+    let shut = match through((waters, terrain, tops), here, to, hull, &solids) {
+        Ok((points, None)) => return Ok(points),
+        Ok((points, Some(n))) => {
+            let end = points.last().unwrap_or(&here);
+            return Err(Some(Refusal {
+                name: "no-water-route",
+                detail: format!(
+                    "{size} has no room to go by {}, which lies in its way toward ({:.0}, {:.0}) m; next: steer it to \
+                     ({:.1}, {:.1}), as far as it comes that way, or another way",
+                    named(n),
+                    m(to[0]),
+                    m(to[1]),
+                    m(end.x),
+                    m(end.z),
+                ),
+            }));
+        }
         Err(shut) => shut,
     };
     let what = match shut {
         Shut::Land => "the shore or a pier".to_owned(),
-        Shut::Box(n) => {
-            let closed = crate::closed::Closed::of(about.entries.obj().unwrap_or(&[]));
-            let id = there[n].0;
-            match closed.tells_of(live, id, Some(rider)) {
-                true => show(id),
-                false => "something".to_owned(),
-            }
-        }
+        Shut::Box(n) => named(n),
     };
     let far = NEAR + more;
     let round = near([here.x - far, here.z - far, here.x + far, here.z + far]);
-    let m = |um: i64| um as f64 / 1e6;
     let open = |to: [i64; 2]| go(to, &round).is_ok_and(|end| [end.x, end.z] == to);
     let next = match instead(here, to, open) {
         Some(p) => format!(
@@ -214,11 +239,7 @@ pub fn way(
     Err(Some(Refusal {
         name: "no-water-route",
         detail: format!(
-            "{}, {:.1} m wide and {:.1} m long, has no room to go toward ({:.0}, {:.0}) m: {what} is in its way; next: \
-             {next}",
-            show(thing),
-            m(2 * hull.half[0]),
-            m(2 * hull.half[1]),
+            "{size} has no room to go toward ({:.0}, {:.0}) m: {what} is in its way; next: {next}",
             m(to[0]),
             m(to[1]),
         ),

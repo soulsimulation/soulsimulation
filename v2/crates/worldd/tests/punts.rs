@@ -133,6 +133,11 @@ fn eden_boats_and_the_ways_they_have() {
                 continue;
             };
             told += u32::from(why.detail.contains("next: steer it to ("));
+            // As far as it comes that way, before what it has no room to go by.
+            if why.detail.contains("as far as it comes") {
+                now += 1;
+                continue;
+            }
             if was.is_some() {
                 let what = why.detail.split_once(" m: ").unwrap().1;
                 let what = what.split_once(" is in its way").unwrap().0;
@@ -167,7 +172,8 @@ fn eden_boats_and_the_ways_they_have() {
         (id, worldd::carrier::home_of(n.fields()).expect("afloat"))
     };
     let goes = |(id, here): (_, replica::pose::Vec3), to| {
-        hulls::way(tree, about, id, (id, ground), &waters, (here, to), 0)
+        let way = hulls::way(tree, about, id, (id, ground), &waters, (here, to), 0);
+        way.map(|points| *points.last().expect("an end"))
     };
     let mut failed = Vec::new();
     for (name, to, comes) in [
@@ -176,11 +182,11 @@ fn eden_boats_and_the_ways_they_have() {
             [16_000_000, 182_000_000],
             [16_000_000, 182_000_000],
         ),
-        // Before, it went on through the boat moored ahead of it (marina-sailboat-8, at z 163 m).
+        // Before, it went on through the boat moored ahead of it (marina-sailboat-8, at z 163 m); now round it.
         (
             "marina-sailboat-6",
             [126_600_000, 175_000_000],
-            [126_600_000, 162_380_000],
+            [126_600_000, 175_000_000],
         ),
     ] {
         let (id, here) = boat(name);
@@ -199,10 +205,10 @@ fn eden_boats_and_the_ways_they_have() {
         ("harbour-rowing-boat-2", 60.0),
         ("marina-sailboat-6", 60.0),
         ("land-harbour-sailboat", 60.0),
-        // Under the canal's two bridges, as before, but no longer through the boats that are moored in it.
-        ("land-canal-canoe-north", 45.0),
-        ("land-canal-boat-south", 25.0),
-        ("canal-rowing-boat", 20.0),
+        // Under the canal's two bridges, as before, and round the boats that are moored in it.
+        ("land-canal-canoe-north", 70.0),
+        ("land-canal-boat-south", 40.0),
+        ("canal-rowing-boat", 70.0),
         ("canal-narrowboat-1", 50.0),
         ("park-pond-rowing-boat", 5.0),
     ] {
@@ -243,4 +249,197 @@ fn eden_boats_and_the_ways_they_have() {
         }
     }
     assert!(failed.is_empty(), "{failed:?}");
+}
+
+/// #11552: Eden's rounds, a lap of the longest and a minute: who turns off its round or waits, how many entries an hour that
+/// is, and what a look at everything afloat takes. As they are; then with a boat 40 m long across each round, that nobody
+/// gets round: every look looks for a way in vain. Then two boats that meet in the canal, each on its way home from beside
+/// the other's berth: both come home.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file"]
+fn eden_rounds_and_what_a_look_takes() {
+    use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest};
+    use replica::rules::json::{self, Value as Json};
+    use replica::schedule::{F_COURSE, F_STEER};
+    use sim::courses::punts;
+    use replica::schedule::course::{Course, Shape};
+    use worldd::hulls::{About, gives_way};
+    let mut entries = Vec::new();
+    let mut dirs = vec![std::path::PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../content/kinds"
+    ))];
+    while let Some(dir) = dirs.pop() {
+        for f in std::fs::read_dir(dir).unwrap() {
+            let f = f.unwrap().path();
+            if f.is_dir() {
+                dirs.push(f);
+            } else if f.extension().is_some_and(|e| e == "json") {
+                let entry = json::parse(&std::fs::read_to_string(&f).unwrap()).unwrap();
+                if let Some(kind) = entry.get("kind").and_then(Json::str) {
+                    entries.push((kind.to_owned(), entry));
+                }
+            }
+        }
+    }
+    let facts = std::env::var("EDEN_FACTS").expect("EDEN_FACTS");
+    let facts = std::fs::read_to_string(facts).unwrap();
+    let facts = worldd::courses::facts(&facts, &entries, |_| ()).unwrap();
+    for (n, what) in ["as they are", "each round shut", "two home in the canal"]
+        .into_iter()
+        .enumerate()
+    {
+        let (shut, canal) = (n == 1, n == 2);
+        let im = import_eden::load(&facts).expect("Eden loads");
+        let log = Header::read(&im.log.0).unwrap();
+        let ground = im.nodes["ground"];
+        let mut live = im.tree;
+        let town = import_eden::load(&facts).expect("Eden loads");
+        let header = import_eden::header(town.nodes["world"], &town.rules).unwrap();
+        let doors = sim::links::Doors::new(header, town.rules, town.tree.to_state().next);
+        let town = sim::walk::town::Town::new(town.tree, ground, doors).expect("the town");
+        let mut kinds = entries.clone();
+        let on = |t: &replica::tree::Tree, id| {
+            let n = t.node(t.handle(id).unwrap()).unwrap();
+            n.fields().get(&F_COURSE).and_then(Course::read)
+        };
+        let all: Vec<_> = (live.children(live.handle(ground).unwrap()).unwrap().iter())
+            .filter_map(|&h| {
+                let n = live.node(h).unwrap();
+                let course = n.fields().get(&F_COURSE).and_then(Course::read)?;
+                let named = import_eden::entry_name(n.kind().as_str(), n.fields());
+                Some((n.id(), named.to_owned(), course))
+            })
+            .collect();
+        let rounds: Vec<_> = (all.iter())
+            .filter(|(_, _, c)| c.shape == Shape::Loop && c.stations.len() > 2)
+            .collect();
+        let write = |live: &mut replica::tree::Tree, mut effects: Vec<Effect>| {
+            for (n, e) in effects.iter_mut().enumerate() {
+                e.envelope.sequence = live.next() + n as u64;
+            }
+            let part = Part::of_effects(log.hash().to_bytes(), effects).unwrap();
+            live.apply(&log, &part).unwrap();
+        };
+        let set = |live: &replica::tree::Tree, node, fields: Vec<(u64, replica::encode::Value)>| {
+            let changes = fields.into_iter().map(|(field, to)| ChangeRec {
+                change: Change::Set {
+                    node,
+                    field,
+                    to,
+                    by: None,
+                },
+                rest: Rest::new(),
+            });
+            Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: live.node(live.handle(node).unwrap()).unwrap().audience(),
+                    node,
+                },
+                body: Body::Changes(changes.collect()),
+                events: None,
+                rest: Rest::new(),
+            }
+        };
+        let mut homeward = Vec::new();
+        if canal {
+            let rows = json::parse(&facts).unwrap();
+            let rows = rows.get("things").and_then(Json::arr).unwrap();
+            for (name, z) in [
+                ("land-canal-canoe-north", -7_000_000),
+                ("canal-narrowboat-1", 41_000_000),
+            ] {
+                let row = (rows.iter()).find(|r| r.get("name").and_then(Json::str) == Some(name));
+                let id = im.nodes[row.expect(name).get("id").and_then(Json::str).unwrap()];
+                let (_, _, own) = all.iter().find(|(boat, ..)| *boat == id).expect(name);
+                let home = own.stations[0].at;
+                let from = replica::pose::Vec3::new(home.x, home.y, z);
+                let way = punts::once_through(from, &[(home, 0)], 0, punts::ROWING).unwrap();
+                let steer = punts::Steer {
+                    by: im.nodes["world"],
+                    own: own.clone(),
+                    left: 0,
+                    wake: vec![home],
+                };
+                let fields = vec![(F_COURSE, way.to_value()), (F_STEER, steer.to_value())];
+                let put = set(&live, id, fields);
+                write(&mut live, vec![put]);
+                homeward.push((id, name, own.clone()));
+            }
+        }
+        if shut {
+            let long = "eden:rowing_boat";
+            let kind = kinds.iter_mut().find(|(k, _)| k == long).unwrap();
+            let text = kind.1.to_json();
+            let from = text.find("\"solids_mm\":").expect("its hull");
+            let to = from + text[from..].find("]]").expect("its end") + 2;
+            let hull = "\"solids_mm\":[[0,0,700,20000,0,0,500]]";
+            kind.1 = json::parse(&format!("{}{hull}{}", &text[..from], &text[to..])).unwrap();
+            let boats = all.iter().filter(|(_, k, _)| k == long);
+            for ((_, _, round), (boat, _, berth)) in rounds.iter().zip(boats) {
+                let (a, b) = (round.stations[1].at, round.stations[2 % round.stations.len()].at);
+                let mid = replica::pose::Vec3::new((a.x + b.x) / 2, a.y, (a.z + b.z) / 2);
+                let mut lies = berth.clone();
+                lies.stations.iter_mut().for_each(|s| s.at = mid);
+                let put = set(&live, *boat, vec![(F_COURSE, lies.to_value())]);
+                write(&mut live, vec![put]);
+            }
+        }
+        let kinds = Json::Obj(kinds);
+        let about = About {
+            entries: &kinds,
+            town: &town,
+        };
+        let mut slots = sim::slots::Slots::new();
+        let mut steered = worldd::carrier::restore(&live, &mut slots).unwrap();
+        let mut known = gives_way::Afloat::default();
+        let lap = rounds.iter().map(|(_, _, c)| c.load().unwrap().period).max();
+        let ends = lap.expect("a round") + 60_000_000;
+        let (mut took, mut wrote) = (Vec::new(), std::collections::BTreeMap::new());
+        for now in (0..ends).step_by(1_000_000) {
+            let home = worldd::carrier::settle(&live, &mut slots, &mut steered, now);
+            write(&mut live, home);
+            let clock = std::time::Instant::now();
+            let kept = (&mut known, &mut steered);
+            let effects = gives_way::look(&live, about, &mut slots, kept, now);
+            took.push(clock.elapsed().as_micros());
+            for e in &effects {
+                *wrote.entry(e.envelope.node).or_insert(0) += 1;
+            }
+            write(&mut live, effects);
+        }
+        took.sort_unstable();
+        println!(
+            "{} things on a course, {} of them on a round, {} s, {}: a look takes {} us in the middle, {} us at 99 of 100, {} us at \
+             the worst",
+            all.len(),
+            rounds.len(),
+            ends / 1_000_000,
+            what,
+            took[took.len() / 2],
+            took[took.len() * 99 / 100],
+            took[took.len() - 1]
+        );
+        for (id, named, own) in &rounds {
+            let n: i64 = wrote.get(id).copied().unwrap_or(0);
+            let as_it_was = on(&live, *id).is_some_and(|c| c.stations == own.stations);
+            println!(
+                "{named} {}: a lap of {} s, {n} entries, {} an hour; on its round at the end: {as_it_was}",
+                replica::world_model::show(*id),
+                own.load().unwrap().period / 1_000_000,
+                n * 3_600_000_000 / ends
+            );
+            assert!(shut || (n == 0 && as_it_was), "it keeps its round");
+        }
+        for (id, name, own) in &homeward {
+            let at = on(&live, *id).unwrap();
+            let home = at.stations == own.stations;
+            println!("{name}: {:?} entries; home: {home}", wrote.get(id));
+            assert!(home, "it lies at its berth again: {at:?}");
+        }
+    }
 }
