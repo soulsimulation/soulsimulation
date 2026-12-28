@@ -5,7 +5,7 @@ import { setPreviewed } from './previewed.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldModel } from '@souls/world-compiler';
-import { CreatorKinds, entityId, kindDef } from './creator-kinds.ts';
+import { CreatorKinds, entityId, kindDef, lookState } from './creator-kinds.ts';
 import { WorldState, type LayerLike } from './world-state.ts';
 import { CarriedParts } from './take-parts.ts';
 
@@ -531,6 +531,14 @@ test('a value that changes with time goes to the picture as its three numbers, a
   const sent: Record<string, unknown>[] = [], next = () => { const d = k.next(layer as never, 2); for (const e of (d?.diff.upserts ?? []) as unknown as Record<string, unknown>[]) { sent.push(e); layer.model.entities.set(e.id as string, e); } for (const x of (d?.diff.defs ?? []) as { ref: string }[]) layer.model.defs.set(x.ref, x); };
   next(); next(); next();
   assert.equal(sent.length, 1); assert.deepEqual((sent[0].state as Record<string, unknown>).minute, held);
+});
+
+test('a thing of the library is drawn as it was, whatever its values that change with time are', () => {
+  const minute = { n: 28, type: 'timed', unit: 'permille', min: 0, max: 1000, default: { value: 1000, per_s: -6, set_us: 0 } };
+  const entry = (kind: string) => new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind, text: { card: 'A pot.' }, geometry: { bounds_mm: [300, 300, 300] }, state: { wet: minute }, looks: { shape: { shapes: [{ kind: 'box', at: [0, 100, 0], size: [200, 200, 200], role: 'leaf' }] }, table: [{ part: 'leaf', field: 'wet', do: 'tint', range: [0, 1000], to: ['#806040', '#40a040'] }] } }));
+  const ofKind = (ns: string) => { const d = kindDef(`${ns}:pot@${'c'.repeat(16)}`, entry(`${ns}:pot`))!; return [lookState({ 28: { value: 0, per_s: 0, set_us: 5 } }, d.fields!, d.goes), (d.def.state as Record<string, object>).wet]; };
+  for (const ns of ['eden', 'mars']) assert.deepEqual(ofKind(ns), [{}, { type: 'number', default: 1000 }]);
+  assert.deepEqual(ofKind('mine'), [{ wet: { value: 0, per_s: 0, set_us: 5 } }, { type: 'number', default: 1000, min: 0, max: 1000 }]);
 });
 
 test('#9130: a face that follows a thing draws that thing\'s words as the stream holds them: a talk\'s slide on a display, both off once cleared', async () => {
