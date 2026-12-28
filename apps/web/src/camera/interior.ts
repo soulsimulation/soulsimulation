@@ -116,7 +116,8 @@ export const INTERIOR = {
   ask: 0.3,
   /** Floor sampled every `sample` m (coarser in big rooms, at most `samples` points), seen within `half` of the aim. */
   sample: 0.5, samples: 400, half: 50 * DEG,
-  /** Broadcast indoors: the widest lens drawn (degrees tall); the lens's heights over the floor, in order; the distance
+  /** Broadcast indoors: the widest lens drawn (degrees tall), and in an upright frame, for Souls that do not fit else (#11310:
+   *  75 tall is 39 wide on a phone, and its corners are stretched less than those of 58 on a wide screen); the lens's heights over the floor, in order; the distance
    *  past which farther is no better; at most `tries` places are looked from, each `apart` m from those that failed. A
    *  thing near the lens covers the shot when it stops more than `cover` of the lines to `coverTurns` by `coverTilts`
    *  round the lead.
@@ -144,7 +145,7 @@ export const INTERIOR = {
    *  smaller costs up to `cost`. `low`: what a thing on the map before the lead's feet or knees costs, each.
    *  Lines of sight: a look at the lead asks at most `lead`, at another body `body`; a search asks at most `lines` a
    *  frame, `first` in the one frame that has no shot to keep, and one that found nothing is made again after `rest` s. */
-  direct: { fov: 58, walker: 0.3, gone: 3, close: 1, tight: 2.5, long: 4, twice: 60, calm: 10, stay: 20, aside: 0.5, steep: { aim: 1.05, from: 15 * DEG, over: 5 * DEG, cost: 1 }, lead: 24, body: 9, lines: 30, first: 72, rest: 5, back: 100 * DEG, eyes: [1.55, 1.9], far: 5, tries: 10, apart: 0.8, large: { near: 1.6, share: 0.25, radius: 0.3, height: 1.75, wait: 1.5, again: 6, ahead: 2.5, gain: 0.4, pass: 1.4, rest: 0.3, behind: 1, apart: 10 * DEG }, size: { few: 0.4, many: 0.3, fill: 0.02, cost: 6, low: 0.4 }, cover: 0.2, coverTurns: [-20 * DEG, -10 * DEG, 0, 10 * DEG, 20 * DEG], coverTilts: [-10 * DEG, 0, 10 * DEG] },
+  direct: { fov: 58, upright: 75, walker: 0.3, gone: 3, close: 1, tight: 2.5, long: 4, twice: 60, calm: 10, stay: 20, aside: 0.5, steep: { aim: 1.05, from: 15 * DEG, over: 5 * DEG, cost: 1 }, lead: 24, body: 9, lines: 30, first: 72, rest: 5, back: 100 * DEG, eyes: [1.55, 1.9], far: 5, tries: 10, apart: 0.8, large: { near: 1.6, share: 0.25, radius: 0.3, height: 1.75, wait: 1.5, again: 6, ahead: 2.5, gain: 0.4, pass: 1.4, rest: 0.3, behind: 1, apart: 10 * DEG }, size: { few: 0.4, many: 0.3, fill: 0.02, cost: 6, low: 0.4 }, cover: 0.2, coverTurns: [-20 * DEG, -10 * DEG, 0, 10 * DEG, 20 * DEG], coverTilts: [-10 * DEG, 0, 10 * DEG] },
 };
 /** Broadcast's subject this frame: where its bodies stand (feet, the lead first), the places it is not filmed from, and the
  *  lens on screen (degrees tall) with the frame's width over its height. */

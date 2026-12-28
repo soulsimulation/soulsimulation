@@ -296,6 +296,21 @@ test('people in a long room are not filmed small: two at about 40 percent of the
   }
 });
 
+test('in a room the stage hands the lens the taller limit on an upright screen, and on no other (#11310)', async () => {
+  for (const aspect of [0.46, 0.99, 1, 16 / 9]) {
+    const { stage, roots } = await stageIn(room(6, 5), [], false), entities = { a: { p: [3, 0, 2.5], yaw: 0, activity: 'idle' } }, asked: { most?: number; mostOf?: number }[] = [];
+    const moves = (stage as unknown as { moves: { apply: (m: object) => unknown } }).moves, apply = moves.apply.bind(moves); moves.apply = (m) => { asked.push(m); return apply(m); };
+    let eye: Vec3 = [-9, 2, 1.5], look: Vec3 = [1, 1, 1.5], cutAt = -Infinity;
+    for (let i = 0; i < 90; i++) {
+      const t = i / 30, out = stage.shot({ key: 'soul:a', focus: 'a', members: ['a'] }, { id: 'a', entities, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, aspect, roots }, eye, look, t, cutAt, () => true);
+      if (!out || out === 'reject' || 'round' in out) continue;
+      if (out.pose.cut) cutAt = t; eye = out.pose.eye; look = out.pose.look;
+    }
+    const inside = asked.filter((m) => m.most !== undefined); assert.ok(inside.length > 60);
+    for (const m of inside) { assert.equal(m.most, INTERIOR.direct.fov); assert.equal(m.mostOf, aspect < 1 ? INTERIOR.direct.upright : undefined, `${aspect}`); }
+  }
+});
+
 test('a table between the lens and a Soul counts against a place', () => {
   // (a low wide table on the map; the drawn scene has none of it: only the legs are behind it)
   const plan = (table: boolean) => { const map = new SpaceMap(); map.apply(new SpaceWorkerState().receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]),
