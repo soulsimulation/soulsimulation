@@ -171,8 +171,10 @@ pub enum FormQuery {
         /// body may stand there, else near `at`. Chosen here, not on the clock: finding a place to stand is a route
         /// search.
         aim: Option<Vec3>,
-        /// Another body rests on `at`, on floor `node`, and a move follows the walk: it ends on another place that move
-        /// reaches from ([`crate::spots::past_taken`]), or is refused [`crate::commit::bind::NONE_FREE`].
+        /// A move follows the walk to `at`, its stand point. Where another body rests on that, the walk
+        /// ends on another place the move reaches from ([`crate::spots::past_taken`]), or is refused
+        /// [`crate::commit::bind::NONE_FREE`]; where something else covers it and the place beside it is out of the
+        /// move's reach, on one it reaches from, on whichever side ([`crate::spots::reached_from`]).
         taken: Option<Box<crate::spots::Taken>>,
     },
     Line {
@@ -569,7 +571,8 @@ impl Planner {
                 // within reach of it (the one rule for a walk's end, `View::walk_end`, #7671), or no route there. A
                 // form's approach still tries its move from where it stands.
                 let ring = ring.as_ref().map(|r| (&r.0[..], r.1));
-                let past = (taken.as_ref()).map(|t| (t.by, view.stand_past(node, at, t, &body)));
+                let past = (taken.as_ref().filter(|t| t.rested))
+                    .map(|t| (t.by, view.stand_past(node, at, t, &body)));
                 let end = match past {
                     Some((_, Some(to))) => Ok((node, to)),
                     // The point itself is on a way: it is who stands there that keeps this body off, not the ground.
@@ -578,6 +581,16 @@ impl Planner {
                     }
                     _ => view.walk_end(node, at, reach, ring, door, aim, Some(&body)),
                 };
+                // Something covers the stand point, and the place beside it is out of the move's reach.
+                let other = (taken.as_ref().filter(|t| !t.rested)).and_then(|t| {
+                    let (floor, stand, _) = view.on_floor(node, at)?;
+                    let there = |p: Vec3| crate::spots::flat(p, stand) <= 1_000;
+                    if (end.as_ref()).is_ok_and(|&(_, p)| there(p) || t.reached_at(p)) {
+                        return None;
+                    }
+                    Some((floor, view.stand_reached(floor, stand, t, &body)?))
+                });
+                let end = other.map_or(end, Ok);
                 let (floor, to) = match end {
                     Ok(end) => end,
                     Err(why) => {

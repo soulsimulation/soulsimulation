@@ -6145,6 +6145,59 @@ impl<'a> View<'a> {
         crate::spots::past_taken(&mut g, Target::new(node, at), taken, from)
     }
 
+    /// [`crate::spots::reached_from`] over this town's ground, for a walk of `from` right before a move whose stand
+    /// point `at` (µm, floor `node`'s frame) something covers. What stands between a place and the thing is any box of
+    /// the ground's, or of the building's on its floor, taller than a step and lower than a body's height, but the
+    /// thing's own.
+    pub fn stand_reached(
+        &self,
+        node: Id,
+        at: Vec3,
+        taken: &crate::spots::Taken,
+        from: &Body,
+    ) -> Option<Vec3> {
+        let far = taken.about([at.x, at.z]) + taken.within;
+        let (lo, hi) = ([at.x - far, at.z - far], [at.x + far, at.z + far]);
+        let (low, high) = (
+            at.y + crate::ground::STEP * 1000,
+            at.y + crate::ground::BODY_HIGH * 1000,
+        );
+        let between = |s: &crate::ground::scene::Solid| {
+            let near = (0..2).all(|i| {
+                s.ring.iter().any(|p| p[i] >= lo[i]) && s.ring.iter().any(|p| p[i] <= hi[i])
+            });
+            (near && s.y1 > low && s.y0 < high && !taken.owns(&s.ring)).then_some(s.ring)
+        };
+        let boxes: Vec<[[i64; 2]; 4]> = if node == self.ground {
+            let near = self.index.solids_near([lo[0], lo[1], hi[0], hi[1]], node);
+            near.filter_map(between).collect()
+        } else {
+            let of = self
+                .buildings
+                .iter()
+                .find(|b| b.floors.contains_key(&node));
+            let top = self.tree.handle(of.map_or(node, |b| b.thing))?;
+            let all = crate::ground::scene::solids_under(self.tree, top, top).ok()?;
+            all.iter().filter_map(between).collect()
+        };
+        let open =
+            |a: [i64; 2], b: [i64; 2]| !boxes.iter().any(|ring| crate::reach::crosses(ring, a, b));
+        let mut scratch = self.scratch.borrow_mut();
+        let mut g = Grounds {
+            tree: self.tree,
+            map: MapRef::Shared(self.map, &mut scratch),
+            surfaces: self.surfaces,
+            buildings: self.buildings,
+            ground: self.ground,
+            passages: self.passages,
+            door: None,
+            mouths: true,
+            water: self.water,
+        };
+        let from = (node_of(from), from.pose.position);
+        crate::spots::reached_from(&mut g, Target::new(node, at), taken, from, &open)
+    }
+
     /// [`crate::spots::within_any`] over this town's ground: a place within `reach` of `at` (µm, `node`'s frame) for
     /// any walker of this view's class, a doorway's mouth included.
     fn stand_near_any(&self, node: Id, at: Vec3, reach: i64, door: Option<Id>) -> Option<Vec3> {

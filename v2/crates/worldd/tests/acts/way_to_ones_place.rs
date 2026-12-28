@@ -907,7 +907,10 @@ fn a_free_place_is_come_to_from_its_other_side_when_one_stands_on_the_way() {
         );
         assert_eq!(fared[0].step, 0, "the one at {by:?} stayed");
         assert!(me.step <= STEP_MOST, "on its own feet: {}", me.step);
-        let sat = me.answer.as_ref().is_some_and(|(t, a)| a.is_ok() && *t <= most);
+        let sat = me
+            .answer
+            .as_ref()
+            .is_some_and(|(t, a)| a.is_ok() && *t <= most);
         if !sat || me.place != (Some(reel()), Some(1)) {
             late.push((by, me.answer.clone(), me.words.clone()));
         }

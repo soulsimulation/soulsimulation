@@ -84,9 +84,18 @@ fn wipes(walls: &[[i64; 4]], from: [i64; 2]) -> (Result<Vec<u64>, String>, Strin
 #[test]
 fn a_table_with_a_bench_before_it_is_wiped_whichever_way_one_comes() {
     for bench in [950, 922] {
-        for from in [[-1_500, 4_200], [0, 4_200], [1_800, 3_600], [-3_500, -2_650], [0, -3_000]] {
+        for from in [
+            [-1_500, 4_200],
+            [0, 4_200],
+            [1_800, 3_600],
+            [-3_500, -2_650],
+            [0, -3_000],
+        ] {
             let (answer, words, at) = wipes(&[[0, bench, 615, 135]], from);
-            assert!(answer.is_ok(), "bench at {bench}, from {from:?}: {answer:?} {words}, stood at {at:?}");
+            assert!(
+                answer.is_ok(),
+                "bench at {bench}, from {from:?}: {answer:?} {words}, stood at {at:?}"
+            );
         }
     }
 }
@@ -94,7 +103,11 @@ fn a_table_with_a_bench_before_it_is_wiped_whichever_way_one_comes() {
 /// The near side and both ends shut off: it is wiped from the far side.
 #[test]
 fn a_table_shut_off_on_its_near_side_is_wiped_from_the_far_side() {
-    let shut = [[0, 950, 2_300, 150], [-2_150, 300, 150, 500], [2_150, 300, 150, 500]];
+    let shut = [
+        [0, 950, 2_300, 150],
+        [-1_650, 300, 150, 500],
+        [1_650, 300, 150, 500],
+    ];
     let (answer, words, at) = wipes(&shut, [0, 4_200]);
     assert!(answer.is_ok(), "{answer:?} {words}, stood at {at:?}");
     assert!(at[1] < 0, "on its far side: {at:?}");
@@ -104,12 +117,16 @@ fn a_table_shut_off_on_its_near_side_is_wiped_from_the_far_side() {
 /// refusal says so.
 #[test]
 fn a_table_nobody_can_come_to_is_refused_as_before() {
-    let near = [[0, 950, 2_300, 150], [-2_150, 0, 150, 1_100], [2_150, 0, 150, 1_100]];
+    let near = [
+        [0, 950, 2_300, 150],
+        [-2_150, 0, 150, 1_100],
+        [2_150, 0, 150, 1_100],
+    ];
     for far in [[0, -950, 2_300, 150], [0, -480, 6_000, 25]] {
         let walls: Vec<[i64; 4]> = near.iter().chain([&far]).copied().collect();
         let (answer, words, at) = wipes(&walls, [0, 4_200]);
         let no = answer.expect_err("nobody reaches it");
-        assert!(["no-place-to-stand", "out-of-reach", "place.none-free"].contains(&no.as_str()), "{no}: {words}");
+        assert_eq!(no, "no-place-to-stand", "{words}");
         assert!(at[1] > 0, "not behind it: {at:?}");
     }
 }
