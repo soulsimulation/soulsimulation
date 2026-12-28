@@ -72,8 +72,9 @@ export const CREATION_LIMITS = Object.freeze({
   worldExtentM: 16_000,
   /** JSON parameter/state object serialisation limit. */
   fieldJSONBytes: 8192,
-  /** Authored entries in a kit definition (before program expansion). */
-  kitShapes: 96,
+  /** Authored entries in a kit definition (before program expansion): as many as one may expand to, since an agent writes
+   *  a fence's pickets out one by one. What a page draws of them is bounded by `defTris`. */
+  kitShapes: 512,
   /** Maximum primitives after kit program expansion. */
   kitExpandedShapes: 512,
   /** Existing aggregate-box optimisation applies only to upright kits. */

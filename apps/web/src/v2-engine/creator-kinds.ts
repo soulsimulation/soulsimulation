@@ -18,7 +18,7 @@ import {entityId} from './entity-id.ts';
 // gatewayd #3930). A record with neither draws its bounds as one box, so the thing is never invisible; so does a thing
 // of a kind the page has no entry for at all (#7242: a content kind newer than the page's build), from its solids.
 import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-compiler';
-import { KIT_ROLES } from '@souls/generators';
+import { KIT_PART_NAME, KIT_ROLES } from '@souls/generators';
 import { same as sameRecord } from './source/same-record.ts';
 import { earlyIn } from './source/early-rows.ts';
 import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, within, type LayerLike, type WorldDiff } from './world-state.ts';
@@ -193,8 +193,10 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
   const looks = obj(entry.looks), shape = obj(looks?.shape);
   if (!shape || !Array.isArray(shape.shapes) || !shape.shapes.length) return null;
   let args: Json;
-  // a role the old page's kit does not know draws still, as a fixed part (kit/2 refuses the def otherwise)
-  const parts = shape.shapes.map((p) => { const q = obj(p); if (!q || typeof q.role !== 'string' || ROLES.has(q.role)) return p; const { role: _r, pivot: _p, ...rest } = q; return rest; });
+  // a part a row of the table names moves, whatever its name; one that no row names and the kit does not know is fixed,
+  // and so is one whose name is none
+  const named = new Set(Array.isArray(looks!.table) ? looks!.table.flatMap((r) => { const row = obj(r); return [row?.part, ...Object.values(row?.do === 'pick' ? obj(row.at) ?? {} : {})]; }) : []);
+  const parts = shape.shapes.map((p) => { const q = obj(p); if (!q || typeof q.role !== 'string' || ROLES.has(q.role) || (named.has(q.role) && KIT_PART_NAME.test(q.role))) return p; const { role: _r, pivot: _p, ...rest } = q; return rest; });
   try { args = inMetres({ ...(typeof shape.round === 'number' ? { round: shape.round } : {}), shapes: parts }) as Json; } catch (e) { tellBox(String(entry.kind), e); return null; }
   const fields = pictured(entry.state);
   // A row of a field the kind keeps to some is left out: the page is told no such field, so its part is drawn as built,

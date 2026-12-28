@@ -5,8 +5,8 @@
 //
 //   node packages/generators/src/shapes-list.ts    writes the file
 //
-// A creator's kind is drawn by kit contract 1 (creator-kinds.ts names none): a primitive or a field that contract refuses, or
-// takes and does not draw, is listed under `not_drawn`.
+// A creator's kind is drawn by kit contract 2 (apps/web/src/v2-engine/full-kit.ts): a primitive or a field that contract
+// refuses is listed under `not_drawn`.
 import { realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -15,27 +15,24 @@ import { KIT_GEOMETRY_FIELDS, KIT_PRIMITIVES, kitPrimitiveFields, plainKitArgs }
 
 export const SHAPES_FILE = fileURLToPath(new URL('../../form-rules/shapes.json', import.meta.url));
 
-/** What contract 1 takes without a word and does not draw: every arc but a ring's and a torus's, and these two fields. The kit
- *  rules do not say it, so the page's own meshes are held to it by apps/web/src/gen-mesh/kit-contract-1.test.ts. */
-const DRAWS_ARC: readonly string[] = ['ring', 'torus'], UNDRAWN: readonly string[] = ['pattern', 'faces'];
-
-type Schema = { type?: string; minimum?: number; exclusiveMinimum?: number; minItems?: number; items?: Schema; prefixItems?: Schema[] };
-/** The least value a field's schema takes; its points all differ, so that an outline has an area. */
-function least(s: Schema, n = 1): unknown {
-  if (s.prefixItems) return s.prefixItems.map((p, i) => least(p, n ** (i + 1)));
-  if (s.type === 'array') return Array.from({ length: s.minItems ?? 1 }, (_, i) => least(s.items ?? {}, i + 1));
-  return Math.max(n, s.minimum ?? 0);
-}
+type Schema = { type?: string; anyOf?: Schema[] };
+const SQUARE = [[0, 0], [1, 0], [1, 1], [0, 1]], IN = [[0.2, 0.2], [0.4, 0.2], [0.4, 0.4], [0.2, 0.4]];
+/** A value of each geometry field that every primitive which reads it takes. */
+const VALUES: Record<string, unknown> = { size: [1, 1, 1], r: 0.5, r2: 0.2, h: 1, round: 0.02, segments: 6, arc: 1, profile: [[0.1, 0], [0.2, 0], [0.2, 0.2]], polygon: SQUARE, top: SQUARE, holes: [IN], path: [[0, 0, 0], [0, 1, 0]] };
 
 /** The lists: `shapes_most`, what each primitive reads of the geometry fields, each field's own rule (JSON Schema; lengths in
- *  metres, angles in radians, glow and scale as fractions, as the kit has them), and what is not drawn. */
+ *  metres, angles in radians, glow and scale as fractions, as the kit has them), and what is not drawn. The page's own meshes
+ *  are held to them by apps/web/src/gen-mesh/kit-drawn.test.ts. */
 export function shapesList() {
   const shape = (plainKitArgs.shape.shapes as unknown as z.ZodArray<z.ZodObject>).element;
   const fields = z.toJSONSchema(shape, { io: 'input' }).properties as Record<string, Schema>;
-  const drawn = (sh: Record<string, unknown>) => plainKitArgs.safeParse({ v: 1, shapes: [{ kind: 'box', at: [0, 0, 0], ...sh }] }).success;
-  const kinds = KIT_PRIMITIVES.filter((kind) => drawn({ kind }));
-  const reads = (kind: string) => kitPrimitiveFields({ kind }).filter((f) => drawn({ kind, [f]: least(fields[f]) }) && (f !== 'arc' || DRAWS_ARC.includes(kind)));
-  const not = [...KIT_GEOMETRY_FIELDS.filter((f) => !drawn({ [f]: least(fields[f]) })), ...UNDRAWN];
+  fields.faces = fields.faces.anyOf![0]; // its other form is contract 1's: anything, and never read
+  const taken = (sh: Record<string, unknown>) => plainKitArgs.safeParse({ v: 2, shapes: [{ at: [0, 0, 0], ...sh }] }).success;
+  // a loft is its two outlines; a sweep has its own round section, or a `profile` in its place
+  const whole = (kind: string) => (kind === 'loft' ? { kind, polygon: SQUARE, top: SQUARE } : { kind });
+  const kinds = KIT_PRIMITIVES.filter((kind) => taken(whole(kind)));
+  const reads = (kind: string) => [...new Set([...kitPrimitiveFields({ kind }), ...(kind === 'sweep' ? ['profile'] : [])])].filter((f) => taken({ ...whole(kind), [f]: VALUES[f] }));
+  const not: string[] = KIT_GEOMETRY_FIELDS.filter((f) => !kinds.some((kind) => reads(kind).includes(f)));
   return {
     shapes_most: CREATION_LIMITS.kitShapes,
     kinds: Object.fromEntries(kinds.map((kind) => [kind, reads(kind)])),

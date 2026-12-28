@@ -114,9 +114,10 @@ test('pointed arches and filled lancet outlines expand to ordinary kit shapes', 
   refusal({ kind: 'extrude', at: [0, 0, 0], outline: 'lancet', size: [4, 1, .1] }, 'shapes.0');
   refusal({ ...box, outline: 'lancet' }, 'outline');
 });
-test('96 authored entries and 512 expanded primitives have separate hard limits', () => {
+test('a kit has at most 512 authored entries and 512 expanded primitives', () => {
   assert.equal(expand({ ...box, repeat: { n: L.kitExpandedShapes, step: [1, 0, 0] } }).shapes.length, 512);
-  assert.throws(() => expandKitProgram({ shapes: Array.from({ length: 97 }, () => box) }));
+  assert.equal(expandKitProgram({ shapes: Array.from({ length: L.kitShapes }, () => box) }).shapes.length, 512);
+  assert.throws(() => expandKitProgram({ shapes: Array.from({ length: L.kitShapes + 1 }, () => box) }));
   refusal({ ...box, repeat: { n: 512, step: [1, 0, 0] }, mirror: true }, 'shapes.0');
   refusal({ ...box, repeat: { n: 1e9, step: [1, 0, 0] } }, 'repeat.n');
   for (const n of [0, -1, .5]) refusal({ ...box, repeat: { n, step: [1, 0, 0] } }, 'repeat.n');
@@ -132,7 +133,7 @@ test('v2 programs retain authored instructions and expanded shapes get K1 field/
   assert.throws(() => expandKitProgram({ v: 2, shapes: [{ ...box, repeat: { n: 2, step: [1, 0, 0] }, mystery: 1 }] }), e => e instanceof z.ZodError && e.issues.some(i => i.path.join('.') === 'shapes.0.mystery' && /fix:/.test(i.message)));
   const expanded = expandKitProgram({ v: 2, shapes: [{ kind: 'sphere', at: [0, 1, 0], repeat: { n: 100, step: [2, 0, 0] } }] });
   assert.equal(expanded.shapes.length, 100); assert.equal(plainKitArgs.safeParse(expanded).success, true);
-  assert.equal(kitArgs.safeParse(expanded).success, false, 'plain arrays are still authored entries at admission');
+  assert.equal(kitArgs.safeParse(expanded).success, true, 'what a program expands to may also be written out');
 });
 test('expanded v2 shapes obey the K1 triangle bound and the served viewer contract', () => {
   const input = { v: 2, shapes: [{ kind: 'rbox', at: [0, 1, 0], segments: 8, repeat: { n: 24, step: [2, 0, 0] } }] };
