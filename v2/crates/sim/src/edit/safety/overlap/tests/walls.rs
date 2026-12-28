@@ -15,14 +15,14 @@ const HALF: i64 = 915;
 /// How far the outer wall's inner face is from the middle of the east room, mm.
 const FACE: i64 = 2_400;
 
-struct House {
-    copy: Replica,
-    ground: Id,
-    kind: Name,
+pub(super) struct House {
+    pub(super) copy: Replica,
+    pub(super) ground: Id,
+    pub(super) kind: Name,
     nodes: BTreeMap<String, Id>,
 }
 
-fn house() -> House {
+pub(super) fn house() -> House {
     let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
     let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
     let next = im.tree.to_state().next;
@@ -35,7 +35,7 @@ fn house() -> House {
 }
 
 impl House {
-    fn id(&self, name: &str) -> Id {
+    pub(super) fn id(&self, name: &str) -> Id {
         self.nodes[name]
     }
 
@@ -260,7 +260,7 @@ fn i11587_a_door_beside_its_opening_is_given_no_spot_as_a_fact() {
         let p = plan(checked(ops), &h.copy, Some(h.ground)).expect("a plan");
         let words = p.overlaps[0].text();
         assert!(words.contains("; free spot: ("), "{kind:?}: {words}");
-        let fact = p.free_spot(&crate::structure::Structure::default());
+        let fact = p.instead(&crate::structure::Structure::default());
         assert_eq!(fact.is_some(), a_fact, "{kind:?}: {fact:?}");
     }
 }

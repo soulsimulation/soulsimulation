@@ -31,7 +31,7 @@ use crate::ids::{Id, Scope};
 use crate::intents::Intent;
 use crate::pose::{Frame, Pose};
 use crate::world_model::{Audience, End};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The verb of an edit intent.
 pub const VERB: &str = "souls:edit";
@@ -71,6 +71,11 @@ pub const OF: u64 = 9;
 pub const STOOD: u64 = 10;
 /// The most rows of [`STOOD`].
 pub const STOOD_MOST: usize = 4096;
+
+/// The parameter that says which of a batch's operations put something through other things on purpose (#11654), left out
+/// when none does: `{12: [operation, ...]}`, each by its place in the batch, in rising order. A batch only, and only of
+/// the world's own creator ([`super::Checked::with_through`]). (11 is another's.)
+pub const THROUGH: u64 = 12;
 
 /// What an edit intent asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -535,6 +540,42 @@ pub fn stood(parameters: &BTreeMap<u64, Value>) -> R<Option<Stood>> {
     rows.map(|r| Some(Stood(r))).ok_or_else(not)
 }
 
+/// `parameters` with the operations that put something through others on purpose ([`THROUGH`]), when there are any.
+pub fn with_through(
+    mut parameters: BTreeMap<u64, Value>,
+    through: &BTreeSet<u64>,
+) -> BTreeMap<u64, Value> {
+    if !through.is_empty() {
+        let ops = through.iter().map(|op| Value::Uint(*op)).collect();
+        parameters.insert(THROUGH, Value::Array(ops));
+    }
+    parameters
+}
+
+/// The operations a batch says put something through others on purpose ([`THROUGH`]), none for a batch that says it of
+/// none; `Err` when parameter 12 is of another form, or names an operation the batch does not have.
+pub fn through(parameters: &BTreeMap<u64, Value>) -> R<BTreeSet<u64>> {
+    let not = "what an edit puts through others is {12: [operation, ...]}, in rising order, each one of its own";
+    let Some(v) = parameters.get(&THROUGH) else {
+        return Ok(BTreeSet::new());
+    };
+    let (Value::Array(named), Some(Value::Array(ops))) = (v, parameters.get(&OPS)) else {
+        return Err(not.into());
+    };
+    let mut out = BTreeSet::new();
+    for op in named {
+        match op {
+            Value::Uint(op)
+                if *op < ops.len() as u64 && out.last().is_none_or(|last| last < op) =>
+            {
+                out.insert(*op);
+            }
+            _ => return Err(not.into()),
+        }
+    }
+    (!out.is_empty()).then_some(out).ok_or_else(|| not.into())
+}
+
 /// The page of kept edits the parameters ask for, when they ask that ([`KEPT`]): before which edit's `first`, or none
 /// for the newest.
 pub fn kept_asked(parameters: &BTreeMap<u64, Value>) -> Option<Option<u64>> {
@@ -619,11 +660,14 @@ pub fn asked(parameters: &BTreeMap<u64, Value>) -> R<Asked> {
         _ => return Err("a build's step is {3: build, 4: step}, both bytes".into()),
     };
     let named = if step.is_some() { 3 } else { 1 };
-    let extra = extra + usize::from(check) + usize::from(stood(parameters)?.is_some());
+    let extra = extra
+        + usize::from(check)
+        + usize::from(stood(parameters)?.is_some())
+        + usize::from(!through(parameters)?.is_empty());
     let (Some(Value::Array(a)), true) = (parameters.get(&OPS), parameters.len() == named + extra)
     else {
         return Err(
-            "an edit's parameters are {1: [operation, ...], 6: claim?, 7: check?, 10: stood?}"
+            "an edit's parameters are {1: [operation, ...], 6: claim?, 7: check?, 10: stood?, 12: through?}"
                 .into(),
         );
     };
@@ -782,6 +826,38 @@ mod tests {
         }
         let undo = with_stood(parameters_of(&Asked::Undo), Some(&here));
         assert!(asked(&undo).is_err(), "an undo brings nothing in");
+    }
+
+    /// #11654: a batch that puts something through others on purpose reads as the batch it is, with a claim, a check or
+    /// what stood beside it; it names operations of its own, in rising order, and never goes with an undo.
+    #[test]
+    fn a_batch_put_through_others_reads_as_its_batch() {
+        let ops = vec![Op::Remove { node: Ref::New(1) }; 3];
+        let plain = parameters(&ops);
+        assert_eq!(through(&plain), Ok(BTreeSet::new()));
+        assert_eq!(with_through(plain.clone(), &BTreeSet::new()), plain);
+        for named in [BTreeSet::from([0]), BTreeSet::from([0, 2])] {
+            let p = with_through(plain.clone(), &named);
+            assert_eq!(asked(&p), Ok(Asked::Batch(ops.clone(), None)));
+            assert_eq!(through(&p), Ok(named));
+            let p = with_check(with_claim(p, Name::new("c:house").as_ref()), true);
+            let p = with_stood(p, Some(&Stood::default()));
+            assert_eq!(asked(&p), Ok(Asked::Batch(ops.clone(), None)));
+        }
+        let list = |ops: &[u64]| Value::Array(ops.iter().map(|op| Value::Uint(*op)).collect());
+        for bad in [
+            Value::Uint(1),
+            list(&[]),
+            list(&[3]),
+            list(&[1, 0]),
+            list(&[1, 1]),
+        ] {
+            let mut p = plain.clone();
+            p.insert(THROUGH, bad);
+            assert!(asked(&p).is_err());
+        }
+        let undo = with_through(parameters_of(&Asked::Undo), &BTreeSet::from([0]));
+        assert!(asked(&undo).is_err(), "an undo puts nothing");
     }
 
     /// #8271: a batch marked check only reads as the batch it marks, with or without a claim; parameter 7 is `{7: 1}`

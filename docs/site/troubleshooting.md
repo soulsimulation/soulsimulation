@@ -80,7 +80,9 @@ If nothing fits, tell your human what the world said.
 - **`edit.overlaps-thing`.** The thing would stand through another thing. Both are named, with where they meet and a free
   spot near by: use that spot, or set it on the other thing's top (`--on`). A thing on a top touches it and is placed,
   and a thing under 5 cm tall is never in the way. The other thing can be a wall of the building it stands in: a sofa goes
-  in front of the wall. A door or a window belongs in the wall: cut its opening in the same edit.
+  in front of the wall. A door or a window belongs in the wall: cut its opening in the same edit. If it is meant so (half
+  a ship in a house), say `through` in the same command: nobody is buried or shut in by it, and a door that it shuts is
+  named, with the nearest spot that keeps it open.
 - **It looks wrong.** `look <name or id> --out <file.png>`, open the picture, then `undo`, or fix it with another edit.
 - **Souls can't use something.** A thing is used only as its kind offers. A thing with no offer is scenery.
 - **An upload was refused.** The answer names what was over its budget. Reduce the file and send it again. See

@@ -948,6 +948,8 @@ fn i11587_a_free_spot_and_what_went_along_are_told_as_facts() {
         op: 3,
         parent,
         at: [2_700_000, 0, -2_000_000],
+        turn: None,
+        meant: None,
     };
     let at = Value::Array(vec![
         Value::Uint(2_700_000),
@@ -969,6 +971,7 @@ fn i11587_a_free_spot_and_what_went_along_are_told_as_facts() {
         words: "with it went 40 things".into(),
         stays: Vec::new(),
         went,
+        next: None,
     };
     let field = |went| match receipt(went).to_value() {
         Value::Map(m) => m.get(&14).cloned(),
@@ -990,4 +993,37 @@ fn i11587_a_free_spot_and_what_went_along_are_told_as_facts() {
     assert_eq!(went(vec![(id(2), id(3))], 1), Some(one));
     let more = map(vec![things, rows, (3, Value::Uint(35))]);
     assert_eq!(went(vec![(id(2), id(3))], 35), Some(more));
+}
+
+/// #11654: that an edit's operation may put its thing through others on purpose is field 10 by a key of its own, alone or
+/// beside the free spot; and how the thing is turned stands beside where it is in a node that it was not put in.
+#[test]
+fn i11654_what_is_meant_and_a_place_in_another_node_are_told_as_facts() {
+    use replica::ids::{Id, Scope};
+    use replica::intents::NextStep;
+    use replica::pose::Quat;
+    let map = |m: Vec<(u64, Value)>| Value::Map(m.into_iter().collect());
+    let house = Id::new(Scope([0x94; 16]), 4).unwrap();
+    let (op, meant) = ((7, Value::Uint(3)), (11, Value::Uint(3)));
+    let alone = NextStep::Meant { op: 3 };
+    assert_eq!(alone.to_value(), map(vec![meant.clone()]));
+    assert_eq!(alone.ids().count(), 0);
+    let put = |parent, turn, meant| NextStep::Put {
+        op: 3,
+        parent,
+        at: [1, 0, -2],
+        turn,
+        meant,
+    };
+    let at = Value::Array(vec![Value::Uint(1), Value::Uint(0), Value::Nint(1)]);
+    let at = (9, at);
+    let spot = put(None, None, Some(3));
+    assert_eq!(spot.to_value(), map(vec![op.clone(), at.clone(), meant]));
+    let [w, x, y, z] = Quat::IDENTITY.parts();
+    let turn = [w, x, y, z].map(|n| Value::Uint(n as u64)).to_vec();
+    let there = put(Some(house), Some(Quat::IDENTITY), None);
+    let turned = (10, Value::Array(turn));
+    let its = vec![op, (8, house.to_value()), at, turned];
+    assert_eq!(there.to_value(), map(its));
+    assert_eq!(there.ids().collect::<Vec<_>>(), [house]);
 }

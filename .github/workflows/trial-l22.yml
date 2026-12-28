@@ -1,0 +1,32 @@
+# Trial, never merged.
+name: trial l22 meant
+on: { push: { branches: [trial/l22-meant] } }
+permissions: { contents: read }
+concurrency: { group: trial-l22-meant, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+      - run: |
+          cd v2; bad=0
+          t() { n=$1; shift; c=0; cargo test --locked "$@" > $n.log 2>&1 || c=$?; [ $c = 0 ] || bad=1; echo "== $n rc=$c"; grep -aE '^(error|warning: unused)|^test .*FAILED|^test result|panicked at' -A9 $n.log | cut -c1-600 | head -150 || true; }
+          m() { n=$1; f=$2; e=$3; shift 3; cp crates/$f /tmp/l22.keep; perl -0pi -e "$e" crates/$f; cmp -s crates/$f /tmp/l22.keep && echo "== $n CHANGED NOTHING"; L=400 t red-$n "$@" | grep -a "^==\|FAILED\|^error" | sort -u; cp /tmp/l22.keep crates/$f; }
+          S="-p sim --lib i11654"
+          m word sim/src/edit/safety/overlap.rs 's/\.any\(\|id\| meant::is\(&after, ground, \*id, meant\)\)/.any(|id| meant::is(&after, ground, *id, meant) && false)/' $S
+          m build sim/src/edit/safety/overlap/meant.rs 's/self\.apart\.is_none\(\) && !self\.built_in\(structure\)/self.apart.is_none() \&\& (!self.built_in(structure) || true)/' $S
+          m offered sim/src/edit/mod.rs 's/may && !o\.opening && !o\.built_in\(structure\)/may \&\& !o.opening \&\& (!o.built_in(structure) || true)/' $S
+          m apart sim/src/edit/safety/overlap/meant.rs 's/looked\.apart\(a, b\)\);/looked.apart(a, b).filter(|_| false));/' $S
+          m two sim/src/edit/safety/overlap/meant.rs 's/a\.to = To::Two\(other\);/let _ = other;/' $S
+          m other sim/src/edit/safety/overlap/meant.rs 's/\(Some\(other\), _\) => To::Two\(other\),/(Some(_), _) => To::Stays,/' $S
+          m height sim/src/edit/safety/overlap/meant.rs 's/\|s\| s\.y1 > low && s\.y0 < high/|s| (s.y1 > low \&\& s.y0 < high) || true/' $S
+          m owner replica/src/edit/mod.rs 's/if !own && /if false \&\& !own \&\& /' -p worldd --test as_it_stood
+          m clear worldd/src/answers.rs 's/clear_of: ways,/clear_of: \&[],/' -p worldd --test edit_served -- i11654
+          m judged sim/src/edit/safety/overlap/meant.rs 's/self\.built = self\.built_in\(structure\);/let _ = structure;/' -p worldd --test edit_served -- undo_overlap shuts_off
+          m written sim/src/edit/mod.rs 's/&& !meant\.is_some_and\(/\&\& !meant.filter(|_| false).is_some_and(/' $S
+          exit $bad

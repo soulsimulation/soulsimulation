@@ -119,7 +119,7 @@ fn newly<T: Ord + Clone>(
 /// neither its name nor its number.
 fn words(shuts: &crate::shuts::Shuts, towns: (&Town, &Town), guard: &Guard, what: &str) {
     let to = |hidden: bool| {
-        let said = crate::shuts::said(shuts, towns, guard, &|_| hidden);
+        let said = crate::shuts::said(shuts, towns, guard, &|_| hidden, None);
         assert_eq!(said.is_none(), shuts.is_empty(), "{what}");
         said.map(|(_, words)| words).unwrap_or_default()
     };

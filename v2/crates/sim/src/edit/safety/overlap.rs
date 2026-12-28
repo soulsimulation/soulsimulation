@@ -63,9 +63,11 @@ use replica::world_model::{plain, show};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod meant;
 mod spot;
 mod stood;
 mod walls;
+pub use meant::{Apart, To};
 pub use spot::{Search, spot_near};
 pub use stood::{Stood, from_under, stood};
 use walls::Inside;
@@ -90,18 +92,25 @@ pub const SEARCH_TESTS: u64 = 2_000_000;
 /// one parent, the types of the links between them (a joint, when the kinds declare one: [`Overlap::joined`]). `free`:
 /// where one of the two could stand instead, when a spot is near. `stopped`: the search for one reached
 /// [`SEARCH_TESTS`] first. `inside`: the thing is in the other, and goes through a wall of it ([`walls`]). `opening`: it is
-/// a door or a window of that wall, which belongs in an opening and not where the free spot is.
+/// a door or a window of that wall, which belongs in an opening and not where the free spot is. `whole`: the outermost
+/// that the change places or moves with the thing in it, or the thing. `meant`: the edit puts one of the two through the
+/// other on purpose ([`meant`]). `apart`: it can't, for one would stand on a floor of a building that it is not in.
+/// `built`: nor can it, for the world's structure rule has one for an assembly or a part ([`Overlap::judged_in`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Overlap {
     pub thing: Id,
     pub other: Id,
     pub at: [i64; 3],
     pub links: Vec<String>,
-    kinds: Option<[String; 2]>,
+    kinds: [String; 2],
     pub free: Option<Free>,
     pub stopped: bool,
     pub inside: bool,
     pub opening: bool,
+    pub whole: Id,
+    pub meant: bool,
+    pub apart: Option<Apart>,
+    pub built: bool,
 }
 
 /// A spot where nothing is in a thing's way ([`free_spot`]): the node of the change to stand there (the thing, or the
@@ -142,6 +151,9 @@ impl Overlap {
             None => format!("no free spot within {} m", SPOT_REACH / 1_000_000),
         };
         let at = m(self.at);
+        if let Some(apart) = &self.apart {
+            return apart.text_as(name);
+        }
         if self.inside {
             return format!(
                 "{thing} would stand through a wall of {other}, which it is in, at {at}; {free}; if it belongs in the \
@@ -153,9 +165,8 @@ impl Overlap {
 
     /// The pair and its links come from the same final-state preview, before the commit tick.
     pub fn joined_in(&self, structure: &crate::structure::Structure) -> bool {
-        self.kinds
-            .as_ref()
-            .is_some_and(|[a, b]| self.joined(|ty| structure.declares(a, b, ty)))
+        let [a, b] = &self.kinds;
+        self.joined(|ty| structure.declares(a, b, ty))
     }
 
     /// Whether the pair are parts of one assembly joined to each other: linked by a type `joining` says is a joint
@@ -184,7 +195,7 @@ pub fn overlaps(
         walls: false,
         ..Reading::EDIT
     };
-    read(before, header, ground, part, set_down)
+    read(before, header, ground, part, (set_down, &BTreeSet::new()))
 }
 
 /// [`overlaps`] of a creator's edit: a thing on a floor of its building is held to that building's walls too ([`walls`]).
@@ -194,7 +205,18 @@ pub fn overlaps_of_edit(
     ground: Id,
     part: &Part,
 ) -> Result<Vec<Overlap>, String> {
-    read(before, header, ground, part, Reading::EDIT)
+    overlaps_meant(before, header, ground, part, &BTreeSet::new())
+}
+
+/// [`overlaps_of_edit`] of one that puts the things `meant` through others on purpose ([`meant`]).
+pub fn overlaps_meant(
+    before: &Tree,
+    header: &Header,
+    ground: Id,
+    part: &Part,
+    meant: &BTreeSet<Id>,
+) -> Result<Vec<Overlap>, String> {
+    read(before, header, ground, part, (Reading::EDIT, meant))
 }
 
 /// [`overlaps_of_edit`], with no free spot looked for.
@@ -208,7 +230,7 @@ pub fn overlaps_only(
         spots: false,
         ..Reading::EDIT
     };
-    read(before, header, ground, part, only)
+    read(before, header, ground, part, (only, &BTreeSet::new()))
 }
 
 /// [`overlaps_of_edit`], with `skip` false reading every node under a ground the change names again, as before #8463: the
@@ -226,7 +248,7 @@ pub(crate) fn overlaps_read(
         spots,
         ..Reading::EDIT
     };
-    read(before, header, ground, part, reading)
+    read(before, header, ground, part, (reading, &BTreeSet::new()))
 }
 
 /// How a change is read ([`read`]).
@@ -253,7 +275,7 @@ fn read(
     header: &Header,
     ground: Id,
     part: &Part,
-    Reading { skip, spots, walls }: Reading,
+    (Reading { skip, spots, walls }, meant): (Reading, &BTreeSet<Id>),
 ) -> Result<Vec<Overlap>, String> {
     let changed = crate::ground::changed(before, part);
     if changed.is_empty() {
@@ -386,15 +408,10 @@ fn read(
         }
         let types = links(&after, thing, other);
         let kind = |id| Some(plain(after.node(after.handle(id)?)?.kind().as_str()).to_owned());
-        let kinds = if types.is_empty() {
-            None
-        } else {
-            kind(thing).zip(kind(other)).map(|(a, b)| {
-                let mut pair = [a, b];
-                pair.sort();
-                pair
-            })
-        };
+        let mut kinds = [thing, other].map(|id| kind(id).unwrap_or_default());
+        kinds.sort();
+        let above = std::iter::successors(Some(thing), |p| parent(&after, *p));
+        let whole = above.filter(|p| posed.contains(p)).last();
         found.insert(
             pair,
             Overlap {
@@ -407,6 +424,12 @@ fn read(
                 stopped: false,
                 inside,
                 opening: inside && walls::for_an_opening(&after, thing),
+                whole: whole.unwrap_or(thing),
+                meant: [thing, other]
+                    .iter()
+                    .any(|id| meant::is(&after, ground, *id, meant)),
+                apart: None,
+                built: false,
             },
         );
     };
@@ -438,17 +461,26 @@ fn read(
             }
         }
     });
+    if !meant.is_empty() {
+        meant::apart(&after, ground, meant, &mut found);
+    }
     if !spots {
         return Ok(found.into_values().collect());
     }
     // Only the first pair in each group could be the first refusal. The same link type can
-    // join one pair of kinds and leave another unrelated.
+    // join one pair of kinds and leave another unrelated. One the edit means is refused for its kinds alone, and after
+    // every other.
     let mut sets = BTreeSet::new();
-    let firsts: Vec<(Id, Id)> = found
+    let mut firsts: Vec<(Id, Id)> = found
         .iter()
-        .filter(|(_, o)| sets.insert((&o.kinds, &o.links)))
+        .filter(|(_, o)| o.apart.is_none())
+        .filter(|(_, o)| {
+            let kinds = (o.meant || !o.links.is_empty()).then_some(&o.kinds);
+            sets.insert((o.meant, kinds, &o.links))
+        })
         .map(|(k, _)| *k)
         .collect();
+    firsts.sort_by_key(|k| found[k].meant);
     let budget = Cell::new(SEARCH_TESTS);
     for k in firsts {
         let (thing, other) = (found[&k].thing, found[&k].other);
@@ -470,7 +502,9 @@ fn read(
             if who == other || holds(&after, who, other) {
                 who = mover(other);
             }
-            free_spot(&after, ga, who, &budget, |_, _| Ok(Some(0)))
+            free_spot(&after, ga, (who, &BTreeSet::new()), &budget, |_, _| {
+                Ok(Some(0))
+            })
         };
         if let Some(o) = found.get_mut(&k) {
             o.stopped = free.is_err();
@@ -497,6 +531,7 @@ fn spot_inside(
         within: SPOT_REACH,
         by: &BTreeSet::new(),
         tests,
+        clear_of: &[],
     };
     match spot_near(tree, ground, who, search) {
         Some(at) => Ok(Some(Free {
@@ -686,11 +721,11 @@ fn spends(budget: &Cell<u64>, tests: u64) -> Result<(), ()> {
 /// are no wall to it ([`walls`]).
 /// None when there is none, or it has no box; refused (`Err`) when the box tests left in `budget` ran out first. `lift`:
 /// how much higher it stands so far along x and z, in the open ground's frame, none where it can't stand; it spends of
-/// the same budget.
+/// the same budget. It may stand through what is `aside`.
 fn free_spot(
     tree: &Tree,
     ga: Handle,
-    id: Id,
+    (id, aside): (Id, &BTreeSet<Id>),
     budget: &Cell<u64>,
     lift: impl Fn(i64, i64) -> Result<Option<i64>, ()>,
 ) -> Result<Option<Free>, ()> {
@@ -727,7 +762,7 @@ fn free_spot(
     let ground = tree.node(ga).map(|n| n.id());
     let inside = ground.map_or(Vec::new(), |g| Inside::all(tree, g, id));
     near(tree, ga, wide, |other, boxes, top| {
-        if ids.contains(&other) {
+        if ids.contains(&other) || aside.contains(&other) {
             return;
         }
         let above = holds(tree, id, other);
@@ -1055,6 +1090,7 @@ fn links(tree: &Tree, thing: Id, other: Id) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    mod meant;
     mod walls;
 
     use super::*;
@@ -1258,6 +1294,7 @@ mod tests {
             parents: Vec::new(),
             geometry: BTreeMap::new(),
             stood: None,
+            through: None,
         }
     }
 
@@ -1835,11 +1872,15 @@ mod tests {
             other: id(2),
             at: [0, 0, 0],
             links: Vec::new(),
-            kinds: None,
+            kinds: [String::new(), String::new()],
             free: None,
             stopped: true,
             inside: false,
             opening: false,
+            whole: id(1),
+            meant: false,
+            apart: None,
+            built: false,
         };
         assert!(
             o.text().ends_with(&format!(

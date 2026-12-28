@@ -13,10 +13,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use replica::ids::Id;
+use replica::intents::NextStep;
+use replica::kinds::solid::Solid;
 use replica::pose::Vec3;
 use replica::rules::json::Value as Json;
 use replica::tree::Tree;
+#[cfg(doc)]
+use sim::edit::Planned;
 use sim::edit::safety::Guard;
+use sim::ground::{BODY_HIGH, HUMAN_RADIUS, STEP};
 use sim::links::Kind;
 use sim::routes::shut::Shut;
 use sim::slots::PlaceAt;
@@ -278,6 +283,52 @@ fn still(tree: &Tree, thing: Id) -> Option<replica::tree::NodeRef<'_>> {
     runs.is_none().then_some(n)
 }
 
+/// What a body needs to come and go at both ends of the ways that `shuts` names, boxes on the open ground of `before`, the
+/// world with them open: each as wide as the way, a body's width beyond its end, and for a doorway up to its middle.
+pub fn ways(shuts: &Shuts, before: &Town) -> Vec<Solid> {
+    /// How far beyond its end a body stands clear of what is there, µm.
+    const BEYOND: i64 = 2 * HUMAN_RADIUS * 1_000 + 100_000;
+    let mut frames = Frames::new(&before.tree, before.ground);
+    let links = before.buildings.iter().flat_map(|b| &b.links);
+    let mut out = Vec::new();
+    for l in links.filter(|l| shuts.links.contains(&l.id)) {
+        let mut end = |k: usize| {
+            let e = l.ends[k].as_ref()?;
+            frames.on_ground(e.floor, e.middle())
+        };
+        let (Some(a), Some(b)) = (end(0), end(1)) else {
+            continue;
+        };
+        for (from, to) in [(a, b), (b, a)] {
+            let d = [to.x - from.x, to.z - from.z];
+            let long = (d[0] * d[0] + d[1] * d[1]).isqrt().max(1);
+            // `by` along the way and `side` across it.
+            let at = |by: i64, side: i64| {
+                [
+                    to.x + (d[0] * by - d[1] * side) / long,
+                    to.z + (d[1] * by + d[0] * side) / long,
+                ]
+            };
+            let back = match l.kind {
+                Kind::Doorway => -long / 2,
+                _ => 0,
+            };
+            let half = l.width / 2;
+            out.push(Solid {
+                ring: [
+                    at(back, -half),
+                    at(BEYOND, -half),
+                    at(BEYOND, half),
+                    at(back, half),
+                ],
+                y0: to.y + STEP * 1_000,
+                y1: to.y + BODY_HIGH * 1_000,
+            });
+        }
+    }
+    out
+}
+
 /// What a receipt or a check names beside its words when the edit shuts something off.
 pub const SHUTS_OFF: &str = "souls:shuts-off";
 /// The most that the words name; the rest is counted.
@@ -285,12 +336,13 @@ const NAMED: usize = 3;
 
 /// `shuts` in words for whoever asked for the edit or for its check, and the name they go by ([`SHUTS_OFF`]): each floor,
 /// link and thing in turn, with what the edit puts, moves or takes away nearest to it. `hidden` ones are counted and not
-/// named. None for none.
+/// named. `clear`: where the edit can put its thing instead ([`Planned::clear_of`]). None for none.
 pub fn said(
     shuts: &Shuts,
     (before, after): (&Town, &Town),
     guard: &Guard,
     hidden: &dyn Fn(Id) -> bool,
+    clear: Option<&NextStep>,
 ) -> Option<(&'static str, String)> {
     let mut frames = Frames::new(&before.tree, before.ground);
     let stood = guard.stands().map(|(_, stood)| stood);
@@ -363,8 +415,15 @@ pub fn said(
     };
     let by = by.first().cloned().flatten().filter(|_| one);
     let by = by.map(|by| format!("; nearest change: {by}"));
+    let to = match clear {
+        Some(NextStep::Put { at, .. }) => {
+            let [x, y, z] = at.map(crate::edit_places::metres);
+            format!("put it at ({x}, {y}, {z}) m")
+        }
+        _ => "put that elsewhere".to_owned(),
+    };
     let words = format!(
-        "it shuts off, open until now: {words}{}; next: put that elsewhere, or leave it",
+        "it shuts off, open until now: {words}{}; next: {to}, or leave it",
         by.unwrap_or_default()
     );
     let words = replica::intents::answer_detail(&words)?;

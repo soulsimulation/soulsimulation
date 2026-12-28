@@ -29,6 +29,7 @@ pub mod weather;
 
 use crate::commit::{off_clock, write_guarded};
 use crate::ground::Versions;
+use crate::ground::scene::F_LINE;
 use crate::structure::Structure;
 use crate::timed::Defaults;
 use crate::walk::town::{Basis, Rebuilt};
@@ -40,11 +41,13 @@ use replica::ids::{Id, Minter, Scope};
 use replica::intents::NextStep;
 use replica::kinds::defined;
 use replica::kinds::sizes::Size;
-use replica::pose::{Frame, Support};
+use replica::kinds::solid::Solid;
+use replica::pose::{Frame, Quat, Support};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, plain, show};
 use safety::{Guard, Known, Who, guard, guard_kept_classes, guard_on};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -172,17 +175,70 @@ impl Planned {
         Arc::clone(&self.guard)
     }
 
-    /// The pair it is refused for in a world whose structure rule is `structure`: the first that no joint sets aside.
+    /// The pair it is refused for in a world whose structure rule is `structure`: the first that no joint sets aside and
+    /// that the edit doesn't put through each other on purpose.
     fn through(&self, structure: &Structure) -> Option<&safety::Overlap> {
-        self.overlaps.iter().find(|o| !o.joined_in(structure))
+        let stands = |o: &safety::Overlap| o.joined_in(structure) || o.on_purpose(structure);
+        self.overlaps.iter().find(|o| !stands(o))
     }
 
-    /// The free spot that its refusal names for that pair, as a fact (#11587): none where there is no such pair or no spot,
-    /// where the edit doesn't give what would stand there a position itself, or puts it in something it makes, and for a
-    /// door or a window, which belongs in an opening.
-    pub fn free_spot(&self, structure: &Structure) -> Option<NextStep> {
-        let through = self.through(structure).filter(|o| !o.opening)?;
-        let safety::Free { node, parent, at } = through.free.clone()?;
+    /// What can be sent instead when it is refused for that pair, as a fact beside the refusal's words. That is the free
+    /// spot they name (#11587): none where there is no spot, where the edit doesn't give what would stand there a position
+    /// itself, or puts it in something it makes, and for a door or a window, which belongs in an opening. And that it is
+    /// meant so (#11654), or where it is in the building on a floor of which it would stand.
+    pub fn instead(&self, structure: &Structure) -> Option<NextStep> {
+        let o = self.through(structure)?;
+        let meant = self.may_mean(o, structure);
+        let there = match (&o.apart, &o.free) {
+            (Some(apart), _) => match apart.to {
+                safety::To::Here(at, turn) => {
+                    let at = [at.x, at.y, at.z];
+                    self.put(apart.thing, Some(apart.building), at, Some(turn))
+                }
+                _ => None,
+            },
+            (None, Some(free)) if !o.opening => self.put(free.node, free.parent, free.at, None),
+            _ => None,
+        };
+        match there {
+            Some(NextStep::Put {
+                op,
+                parent,
+                at,
+                turn,
+                ..
+            }) => Some(NextStep::Put {
+                op,
+                parent,
+                at,
+                turn,
+                meant,
+            }),
+            _ => Some(NextStep::Meant { op: meant? }),
+        }
+    }
+
+    /// The edit with the operation that puts `node` putting it at `at` in `parent` instead, turned by `turn` there.
+    fn put(
+        &self,
+        node: Id,
+        parent: Option<Id>,
+        at: [i64; 3],
+        turn: Option<Quat>,
+    ) -> Option<NextStep> {
+        let (op, free) = self.puts(node)?;
+        let made = parent.is_some_and(|p| self.placed.contains_key(&p));
+        (free && !made).then_some(NextStep::Put {
+            op,
+            parent,
+            at,
+            turn,
+            meant: None,
+        })
+    }
+
+    /// The last operation that says where `node` goes, and whether it says so itself: in a slot its holder does.
+    fn puts(&self, node: Id) -> Option<(u64, bool)> {
         let new = self.placed.get(&node);
         let named = |r: &Ref| match r {
             Ref::Node(id) => *id == node,
@@ -193,19 +249,97 @@ impl Planned {
             Op::Move { node, at } if named(node) => Some(at.slot.is_none()),
             _ => None,
         };
-        // The last that says where it goes.
         let ops = self.checked.edit.ops.iter().enumerate().rev();
-        let (op, _) = ops
-            .filter_map(|(i, op)| Some((i, puts(op)?)))
-            .next()
-            .filter(|(_, free)| *free)?;
-        let made = parent.is_some_and(|p| self.placed.contains_key(&p));
-        (!made).then_some(NextStep::Put {
-            op: op as u64,
-            parent,
-            at,
-        })
+        ops.filter_map(|(i, op)| Some((i as u64, puts(op)?))).next()
     }
+
+    /// Off the clock: keeps what `structure`, the world's as this edit leaves it, has for a build, so that each check before
+    /// the clock lets nothing through one, and tells nobody that he may mean it (#11654).
+    pub fn judged_in(&mut self, structure: &Structure) {
+        for o in &mut self.overlaps {
+            o.judged_in(structure);
+        }
+    }
+
+    /// Where the one thing that the edit puts somewhere would stand clear of `ways`, boxes on the open ground `ground` of
+    /// `after`, the world it leaves: the nearest spot found, for the same operation to put it there (#11654). It may go on
+    /// through what the edit puts it through. None where the edit puts no thing or several, or lays it along a line.
+    pub fn clear_of(&self, after: &Tree, ground: Id, ways: &[Solid]) -> Option<NextStep> {
+        let named = |r: &Ref| match r {
+            Ref::Node(id) => Some(*id),
+            Ref::New(name) => {
+                let mut placed = self.placed.iter();
+                placed.find(|(_, n)| *n == name).map(|(id, _)| *id)
+            }
+        };
+        let put = |op: &Op| match op {
+            Op::Place { name, .. } => named(&Ref::New(*name)),
+            Op::Move { node, .. } => named(node),
+            _ => None,
+        };
+        let put: BTreeSet<Id> = self.checked.edit.ops.iter().filter_map(put).collect();
+        let node = |id: Id| after.handle(id).and_then(|h| after.node(h));
+        let up = |id: &Id| node(*id).and_then(|n| n.parent());
+        let in_another = |id: &Id| {
+            let mut above = std::iter::successors(up(id), up);
+            above.any(|p| put.contains(&p))
+        };
+        let mut whole = put.iter().filter(|id| !in_another(id));
+        let (Some(&thing), None) = (whole.next(), whole.next()) else {
+            return None;
+        };
+        if node(thing)?.fields().contains_key(&F_LINE) {
+            return None;
+        }
+        let pairs = self.overlaps.iter().flat_map(|o| [o.thing, o.other]);
+        let search = safety::Search {
+            within: safety::SPOT_REACH,
+            by: &pairs.collect(),
+            tests: &Cell::new(safety::SEARCH_TESTS),
+            clear_of: ways,
+        };
+        let at = safety::spot_near(after, ground, thing, search)?;
+        let parent = up(&thing).filter(|p| *p != ground);
+        self.put(thing, parent, [at.x, at.y, at.z], None)
+    }
+
+    /// The operation whose sender may say that it puts through on purpose what it is refused for with the pair `o`: the one
+    /// that puts there the whole of what goes through. None where nobody may ([`replica::edit::Through`]), where it is said
+    /// already or nothing sent puts it there, for a build, and for a door or a window.
+    fn may_mean(&self, o: &safety::Overlap, structure: &Structure) -> Option<u64> {
+        let said = self.checked.through.as_ref()?;
+        let shapes = |op: &Op| matches!(op, Op::Set { node: Ref::Node(id), .. } if *id == o.whole);
+        let shaped = || {
+            self.checked
+                .edit
+                .ops
+                .iter()
+                .position(shapes)
+                .map(|i| i as u64)
+        };
+        let op = self.puts(o.whole).map(|(op, _)| op).or_else(shaped)?;
+        let may = op < said.sent && !said.ops.contains(&op) && !o.meant;
+        (may && !o.opening && !o.built_in(structure)).then_some(op)
+    }
+}
+
+/// The things that the operations of `checked` put through others on purpose ([`replica::edit::Through`]), its new ones
+/// under `names`: what each places, moves or changes.
+fn meant(checked: &Checked, names: &BTreeMap<u64, Id>) -> BTreeSet<Id> {
+    let Some(through) = &checked.through else {
+        return BTreeSet::new();
+    };
+    let ops = checked.edit.ops.iter().take(through.sent as usize);
+    let said = (0..).zip(ops).filter(|(i, _)| through.ops.contains(i));
+    said.filter_map(|(_, op)| match op {
+        Op::Place { name, .. } => names.get(name).copied(),
+        Op::Move { node, .. } | Op::Set { node, .. } => match node {
+            Ref::Node(id) => Some(*id),
+            Ref::New(n) => names.get(n).copied(),
+        },
+        _ => None,
+    })
+    .collect()
 }
 
 fn refused(name: &'static str, detail: impl Into<String>) -> Refused {
@@ -338,8 +472,11 @@ fn plan_with(
     // A solid through another thing's solid (#8001): found here, off the clock; refused on the commit tick, where the
     // world's joint types set joined parts aside, after the bodies the guard judges there.
     let mut overlaps = match ground {
-        Some(g) => safety::overlaps_of_edit(copy.tree(), copy.header(), g, &part)
-            .map_err(|e| refused("edit.unchecked", e))?,
+        Some(g) => {
+            let meant = meant(&checked, &names);
+            safety::overlaps_meant(copy.tree(), copy.header(), g, &part, &meant)
+                .map_err(|e| refused("edit.unchecked", e))?
+        }
         None => Vec::new(),
     };
     // Things of one file stand through each other as they stood in the world they come from (#11065): two the edit
@@ -655,12 +792,15 @@ fn guarded(
                     _ => false,
                 })
             });
+        let mut detail =
+            o.text_as(|id| new(id).map_or_else(|| show(id), |n| format!("the edit's place {n}")));
+        if planned.may_mean(o, structure).is_some() {
+            detail += "; if meant so, say \"through\"";
+        }
         return Err(Refused {
             op,
             name: safety::OVERLAPS,
-            detail: o.text_as(|id| {
-                new(id).map_or_else(|| show(id), |n| format!("the edit's place {n}"))
-            }),
+            detail,
         });
     }
     let names = names(checked, minter)?;
@@ -925,8 +1065,11 @@ fn effects(
                 // #7503: a thing put in another thing with neither a slot nor a support named, standing inside one of
                 // that thing's boxes (a toast at a table's origin), rests on its top, as a set-down on it would. A
                 // parent placed in the same edit is left as written: its boxes are not in the tree yet, and a new
-                // building's own parts (floors, doors) are placed in it this way.
+                // building's own parts (floors, doors) are placed in it this way. So is one that is meant to stand
+                // through its parent (#11654): in the wall there, not on the wall's top.
+                let meant = checked.through.as_ref();
                 if spot.slot.is_none()
+                    && !meant.is_some_and(|t| t.ops.contains(&(index as u64)))
                     && spot.support == Support::None
                     && let Some(y) = crate::setdown::rest_on(tree, p, pose.position)
                 {
@@ -1278,6 +1421,7 @@ mod doorway_lowering_tests {
             parents: Vec::new(),
             geometry: BTreeMap::new(),
             stood: None,
+            through: None,
         };
         let link = Id::new(Scope([0xee; 16]), 1).unwrap();
         let lowered = effects(
@@ -1378,6 +1522,7 @@ mod doorway_lowering_tests {
             parents: Vec::new(),
             geometry: BTreeMap::new(),
             stood: None,
+            through: None,
         };
         let lowered = effects(
             &im.tree,
@@ -1427,6 +1572,7 @@ mod doorway_lowering_tests {
             parents: Vec::new(),
             geometry: BTreeMap::new(),
             stood: None,
+            through: None,
         };
         let (names, timed) = (BTreeMap::new(), Defaults::default());
         let lowered = effects(tree, tree.next(), &checked, &names, 0, &timed).unwrap();
@@ -1586,6 +1732,7 @@ mod doorway_lowering_tests {
                 },
             )]),
             stood: None,
+            through: None,
         };
         let link = Id::new(Scope([0xee; 16]), 1).unwrap();
         let lowered = effects(
@@ -1787,6 +1934,7 @@ mod on_top_tests {
             parents: Vec::new(),
             geometry: BTreeMap::new(),
             stood: None,
+            through: None,
         };
         let made = Id::new(Scope([0xee; 16]), 1).unwrap();
         let mut names = BTreeMap::from([(1, made)]);
