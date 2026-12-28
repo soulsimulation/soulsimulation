@@ -144,6 +144,8 @@ impl Engine {
             .retain(|a, _| builds.iter().any(|(build, _)| build == a));
         self.put_needs
             .retain(|crew, _| self.carries.contains_key(crew));
+        self.put_rounds
+            .retain(|crew, _| self.carries.contains_key(crew));
         for (build, members) in builds {
             let Some(plan) = self.build_parent(tree, build) else {
                 continue;

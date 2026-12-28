@@ -6700,6 +6700,23 @@ impl Assembly {
         Ok(())
     }
 
+    /// Crew `key`, refused its put at `goal` for one who holds beside it, is led on to where its front comes to `front`,
+    /// turned as it is, and puts its part from there (#11617).
+    pub(crate) fn comes_round(&mut self, key: Id, goal: (Id, u64), joins: Vec<Id>, front: Vec3) {
+        if let Some(&part) = self.held.get(&key) {
+            let approach = Approach::Straight(front);
+            self.approaches.insert(
+                key,
+                Admitted {
+                    part,
+                    goal,
+                    joins,
+                    approach,
+                },
+            );
+        }
+    }
+
     /// Only the forward step actually admitted for this part. In particular,
     /// neither the return nor an interrupted attempt owns a passage.
     pub(crate) fn passing(&self, crew: Id, part: Id, ground: Id, walk: Walk) -> bool {

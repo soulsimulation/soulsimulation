@@ -1253,6 +1253,9 @@ pub struct Engine {
     quiets: BTreeMap<Id, steps::Quiet>,
     /// #9242: by crew, the body its part's last put was refused for, and the ways that put needs clear.
     put_needs: BTreeMap<Id, (Id, Vec<steps::Way>)>,
+    /// #11617: by crew, the holder its put was refused for, where they and its part were, and how far the crew shifts to
+    /// set it in past them, if it can ([`fit_room::Fit::further_round`]).
+    put_rounds: BTreeMap<Id, ((Id, Vec3, Vec3), Option<Vec3>)>,
     /// #9201: each crew of a joined build whose leader walks its lifted part to a place: the place, how near the
     /// leader has come to it, and since when it has come no nearer ([`steps::LED_SAID`], [`steps::LED_GIVEN_UP`]).
     led_stalls: BTreeMap<Id, (Vec3, i64, Micros)>,
@@ -4904,6 +4907,7 @@ impl Engine {
             unfinished: BTreeSet::new(),
             quiets: BTreeMap::new(),
             put_needs: BTreeMap::new(),
+            put_rounds: BTreeMap::new(),
             led_stalls: BTreeMap::new(),
             led_near: BTreeMap::new(),
             lift_holds: BTreeMap::new(),
@@ -6952,20 +6956,63 @@ impl Engine {
                         }),
                         now,
                     );
+                    // #11617: whoever holds another part of the crew's own build stays where they are needed: the crew
+                    // comes round them. Looked for once for as long as it and they stand there.
+                    let build = steps::member_parent(&tree, activity);
+                    let holds = |id: Id| {
+                        let of = self.activities.holder(id);
+                        build.is_some() && of.and_then(|a| steps::member_parent(&tree, a)) == build
+                    };
+                    let looked = self.put_rounds.remove(&activity);
+                    let round = |fit: &fit_room::Fit<'_>, s: &crate::assembly::Setting, id| {
+                        let at = (id, stands(bodies, id).ok()?.1, s.start.0);
+                        if let Some(l) = looked.filter(|(was, _)| *was == at) {
+                            return Some(l);
+                        }
+                        let (start, end) = (s.start, s.end);
+                        let may = |d: Vec3| {
+                            let Ok(from) = start.0.plus(d).map(|p| (p, start.1)) else {
+                                return false;
+                            };
+                            let reaches = |k| crate::assembly::out_of_reach(&[k], end).is_ok();
+                            let goes = |k: &crate::assembly::Carrier| {
+                                let feet = k.feet.plus(d).ok()?;
+                                let on = match s.walks.iter().find(|w| w.body == k.body) {
+                                    Some(w) => walkable(k.body, feet, w.to),
+                                    None => reaches(crate::assembly::Carrier { feet, ..*k }),
+                                };
+                                Some(on && walkable(k.body, k.feet, feet))
+                            };
+                            carriers.iter().all(|k| goes(k) == Some(true))
+                                && clear(&tree, start, from).is_ok()
+                                && straight(&tree, from, end).is_ok()
+                        };
+                        Some((at, fit.further_round(s, id, &may)))
+                    };
                     // #9242: what a body it is refused for has to stand clear of.
-                    let mut needs = None;
+                    let (mut needs, mut rounds) = (None, None);
                     let fits = asm.check_fit(activity, |s, closed| {
-                        fit_room::Fit::new(&tree, bodies, activity, &load, &places_at, closed)
-                            .preview(s)
-                            .inspect_err(|why| {
-                                if let Some(sim::activity::Tested::Body(id)) = &why.tested {
-                                    let ways = steps::put_ways(&tree, bodies, (activity, s), &load);
-                                    needs = ways.map(|ways| (*id, ways));
+                        let fit =
+                            fit_room::Fit::new(&tree, bodies, activity, &load, &places_at, closed);
+                        fit.preview(s).inspect_err(|why| {
+                            if let Some(sim::activity::Tested::Body(id)) = &why.tested {
+                                let ways = steps::put_ways(&tree, bodies, (activity, s), &load);
+                                needs = ways.map(|ways| (*id, ways));
+                                if holds(*id) {
+                                    rounds = round(&fit, s, *id);
                                 }
-                            })
+                            }
+                        })
                     });
                     self.put_needs.remove(&activity);
                     self.put_needs.extend(needs.map(|n| (activity, n)));
+                    if let (Some((_, Some(d))), Some(slot)) = (rounds, slot)
+                        && let Ok(front) = f.plus(d)
+                    {
+                        let joins = members.iter().map(|m| m.intent).collect();
+                        asm.comes_round(activity, (to, slot), joins, front);
+                    }
+                    self.put_rounds.extend(rounds.map(|r| (activity, r)));
                     fits?;
                     if asm.feeding(activity)
                         && let Some(h) = holds_on(&tree, activity)

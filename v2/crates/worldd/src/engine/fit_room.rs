@@ -98,6 +98,30 @@ fn clear_in_pieces(
     Some(true)
 }
 
+/// How far apart the starts are that [`Fit::further_round`] tries, µm, and how many it tries.
+const ROUND_STEP: i64 = 50_000;
+const ROUND_TRIES: i64 = 12;
+
+/// From `start`, a set-in's to `end`, to each place as far from `end` that lies further round it, on the side away
+/// from `who`: the nearest first.
+fn round_shifts(start: Vec3, end: Vec3, who: Vec3) -> Vec<Vec3> {
+    let flat = |a: Vec3| [i128::from(a.x - end.x), i128::from(a.z - end.z)];
+    let ([x, z], h) = (flat(start), flat(who));
+    let far = (x * x + z * z).isqrt();
+    let side = -(x * h[1] - z * h[0]).signum();
+    if far == 0 || side == 0 {
+        return Vec::new();
+    }
+    let to = |k: i64| {
+        let t = side * i128::from(k * ROUND_STEP);
+        let long = (far * far + t * t).isqrt();
+        // The way there from `end` with `t` across it, as long as the way was.
+        let on = |along: i128, across: i128| (along * far + across * t) / long - along;
+        Vec3::new(on(x, -z) as i64, 0, on(z, x) as i64)
+    };
+    (1..=ROUND_TRIES).map(to).collect()
+}
+
 pub(super) struct Fit<'a> {
     tree: &'a Tree,
     c: &'a Controller,
@@ -212,21 +236,56 @@ impl<'a> Fit<'a> {
     /// The actual body roots and the whole proposed path of the held material, including
     /// the rise of a feed and every short sideways step. Bodies outside the crew stand as observed.
     pub(super) fn preview(&self, s: &Setting) -> Result<(), Stated> {
+        self.preview_off(s, Vec3::ZERO)
+    }
+
+    /// [`Fit::preview`] with the crew and its part `off` from where they are as it begins.
+    fn preview_off(&self, s: &Setting, off: Vec3) -> Result<(), Stated> {
         let c = self.c;
+        let crew = s.workers();
         let path = |id| {
-            let a = *c.body(id)?;
+            let mut a = *c.body(id)?;
+            if off != Vec3::ZERO && crew.contains(&id) {
+                a.pose.position = a.pose.position.plus(off).ok()?;
+            }
             let mut b = a;
             if let Some(w) = s.paths().find(|w| w.body == id) {
                 b.pose.position = super::root_at(c, id, w.to).ok()?;
             }
             Some([a, b])
         };
-        let mut from = s.start;
+        let start = s.start.0.plus(off);
+        let mut from = (start.map_err(|_| way_blocked(None, "its start"))?, s.start.1);
         for to in s.legs() {
             self.room(&path, s, [from, to], false)?;
             from = to;
         }
         Ok(())
+    }
+
+    /// How far a crew shifts, as it stands and holds its part, to set it in past `who`, who holds another part of its
+    /// build and is in the way of the straight set-in `s` (#11617): it sets off from as far away, further round the
+    /// place on the side away from them. It `may` stand there and set in from there; and a step short of it as well,
+    /// as a walk ends a little off its goal. None when no such start is clear, or `s` is no straight one.
+    pub(super) fn further_round(
+        &self,
+        s: &Setting,
+        who: Id,
+        may: &dyn Fn(Vec3) -> bool,
+    ) -> Option<Vec3> {
+        if s.legs().count() != 1 {
+            return None;
+        }
+        let (ground, at) = super::stands(self.c, who).ok()?;
+        if ground != s.ground {
+            return None;
+        }
+        let shifts = round_shifts(s.start.0, s.end.0, at);
+        let clear: Vec<bool> = (shifts.iter())
+            .map(|d| self.preview_off(s, *d).is_ok() && may(*d))
+            .collect();
+        let k = clear.windows(2).position(|two| two[0] && two[1])?;
+        shifts.get(k + 1).copied()
     }
 
     /// An interruption holds from the last admitted sample. Keep the first refusal across any
@@ -291,6 +350,26 @@ mod tests {
     use replica::pose::{Frame, Pose, Support};
     use sim::ground::Piece;
     use sim::mover::Surface;
+
+    /// A crew that sets its beam in slantwise, its end over whoever holds the post beside the place, comes further round
+    /// on the side away from them, as far off as it was; from the other side it is the other way round (#11617).
+    #[test]
+    fn i11617_the_starts_further_round_lead_away_from_the_holder_and_stay_as_far_off() {
+        let (start, end) = (Vec3::new(-900_000, 0, 250_000), Vec3::ZERO);
+        for z in [1_400_000, -1_400_000] {
+            let shifts = round_shifts(start, end, Vec3::new(-390_000, 0, z));
+            assert_eq!(shifts.len() as i64, ROUND_TRIES);
+            for (k, d) in shifts.iter().enumerate() {
+                assert_eq!(d.z.signum(), -z.signum(), "{d:?}");
+                let at = start.plus(*d).unwrap();
+                let off = sim::spots::flat(at, end) - sim::spots::flat(start, end);
+                assert!(off.abs() < 1_000, "{off} at {k}");
+            }
+            let step = sim::spots::flat(shifts[0], Vec3::ZERO);
+            assert!((step - ROUND_STEP).abs() < 1_000, "{step}");
+        }
+        assert!(round_shifts(end, end, start).is_empty());
+    }
 
     /// #9097 (R112): a Soul seated in a place its thing lists no point for no longer stalls every fitting put. Where its
     /// place's entry puts it (`places_at`), under the part it holds the fit up, named; 6 m off it is in nobody's way;
