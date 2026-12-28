@@ -13485,7 +13485,7 @@ impl Engine {
                 eprintln!(
                     "DBG4 {} slot {slot} {} node {center:?} yaw {} load {} front {front:?} back {back:?} held {:?} middle {:?} span {} {h}",
                     now / 1_000_000, show(crew), yaw(turn), yaw(orientation),
-                    k.held.map(|(d, t)| (d, yaw(t))), load.middle, k.span
+                    k.held.map(|(d, t)| (d, yaw(t))), k.load.middle, k.span
                 );
             }
             let (at, face) = match hint {
