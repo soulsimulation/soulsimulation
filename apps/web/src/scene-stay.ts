@@ -28,6 +28,8 @@ const JUDGED = 1, WORSE = 3, LENS = [30, 62] as const;
 /** An empty room is left at the picture that shows none of its people any more, for one that does. The picture taken instead stands this long before a room's can come back; `BLIND`:
  *  so long if it shows none of them, and so long stands every picture before that cut (s). A place that shows none of them isn't taken then: what is on screen stands. */
 const STANDS = 3, BLIND = 2;
+/** Nobody goes so far from one picture to the next (m). */
+const JUMP = 8;
 /** The camera of a room stands, and turns after its people: from so far off its middle (m), with this spring (1/s: no jerk at its
  *  start or its end), until they are in the middle again. Who only shifts about does not move it. It looks a little ahead of who walks
  *  (`LEAD`, s), and its lens leaves them so much room to each side (m): a phone's picture is narrow. */
@@ -108,7 +110,7 @@ export class SceneStay {
   scenesAt = -Infinity;
   staying: { id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
     /** Since when it is shown plainly; the planner's own shot came soon after; how long each of its Souls was the one shown, s. */
-    plainAt: number; settled: boolean; /** When a plain view was last looked for; another one is wanted; since when it is bad. */ sought: number; again: boolean; badAt: number | null; room: Place | null; search: Search | null; /** No place in their room: asked again then. */ roomless: number; /** When a place was left for the planner. */ left?: number; seen: Map<string, number>; /** When the planner was last asked for another framing of them. */ anew: number;
+    plainAt: number; settled: boolean; /** When a plain view was last looked for; another one is wanted; since when it is bad. */ sought: number; again: boolean; badAt: number | null; room: Place | null; search: Search | null; /** No place in their room: asked again then. */ roomless: number; /** When a place was left for the planner. */ left?: number; /** Where the first of them was in the last picture. */ stood?: { id: string; p: V3 }; seen: Map<string, number>; /** When the planner was last asked for another framing of them. */ anew: number;
     /** The Soul shown, where it was a frame ago, and how fast it goes, m/s. */ went?: { id: string; p: number[]; v: number; fast: boolean } } | null = null;
   /** The page shows the line; and another scene is asked for than the one that is on. */
   get wanted(): boolean { return channels.wanted; }
@@ -131,6 +133,8 @@ export class SceneStay {
     const b = this.b;
     // (a ride that starts has its own place and lens: the picture jumps there)
     const starts = !!this.staying && !!pose && !!b.onScreen && b.framing?.path === 'ride' && b.rundownHeld()?.path !== 'ride' && differs(b.onScreen, pose);
+    // (a place from before a ride is over)
+    if (this.staying && b.framing?.path === 'ride') this.staying.room = this.staying.search = null;
     if (!this.staying || b.framing?.path === 'ride') { if ((this.steadied || starts) && b.framing && !held) b.framing = { ...b.framing, cut: true }; this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }
     // (in a room the place is the hold's own already)
     if (this.staying.room) { this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }
@@ -393,6 +397,8 @@ export class SceneStay {
   roomShot(choice: SubjectChoice, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[], aspect: number, dt: number): { pose: CameraPose; shot: string; planned?: undefined; round?: undefined; held?: true } | null {
     const on = this.staying, plans = this.rooms, r = this.b.rendered, here = choice.members.filter(id => frame[id]);
     if (!on || !plans || !here.length || now < on.roomless) return null;
+    // (somebody is somewhere else from one picture to the next, a viewer who jumps ahead in the past say: the place is over)
+    const p = frame[here[0]].p as unknown as V3, then = on.stood; on.stood = { id: here[0], p: [...p] }; if (then?.id === here[0] && off(then.p, p) > JUMP) { on.room = on.search = null; on.left = undefined; }
     const fresh = now - this.cutAt < BLIND, blind = (v: CameraPose | null | undefined) => !v || !r.drawn(() => this.judge(v, here, aspect)).seen, stands = (since: number, v: CameraPose | null | undefined) => now - since < STANDS && (now - since < BLIND || !blind(v));
     if (on.left !== undefined && (fresh || stands(on.left, this.b.onScreen))) return null;
     const roomOf = (id: string) => plans.map.roomAt(frame[id].p[0], frame[id].p[1] + 1, frame[id].p[2]), was = on.room, wait = now - this.slowPage < 1 ? SLOW : JUDGED, still = here.filter(id => !roomOf(id) && !/^(walk|jog|run)/.test(frame[id].activity ?? ''));
@@ -450,6 +456,8 @@ export class SceneStay {
       } else if (!was) { // (a room was left: the planner films on meanwhile)
         if (on.left !== undefined) return null; this.b.framing = this.b.rundownHeld(); return { pose: this.b.onScreen!, shot: `${choice.label}:hold`, held: true }; }
     }
+    // (a plain view from before is over too: the planner starts anew after a place)
+    on.badAt = null; on.plain = -Infinity; on.view = null;
     const at = on.room!, way = at.goes, k = way ? Math.min(1, (now - way.at) / NEARER) : 1; if (way) at.pose = { ...at.pose, position: at3(way.from, way.to, k * k * k * (k * (6 * k - 15) + 10)) };
     if (!cut) this.turnAfter(at, at.of.filter(id => within(at.room).includes(id)), dt); this.b.opening = null; this.b.blank = null; this.b.staged = choice.focus;
     this.b.framing = { path: 'view', id: `${choice.key}|room|${(way?.from ?? at.pose.position as V3).map(x => x.toFixed(1))}`, cut, key: choice.key, why: 'stay', tier: 1, souls: here, move: 'still' };
