@@ -92,6 +92,19 @@ fn a_walk_to_a_thing_behind_a_wall_goes_round_it() {
     }
 }
 
+/// A thing in a full corner: the only floor within 1.5 m of it is a strip a quarter of a metre wide between its own
+/// furniture and a screen. The walk ends there, not at the end of the furniture 2.1 m off.
+#[test]
+fn a_walk_to_a_thing_in_a_narrow_corner_ends_beside_it() {
+    let corner = [[0, 0, 1_100, 500], [0, 1_490, 2_000, 50]];
+    for from in [[0, 2_400], [2_600, 0]] {
+        let (answer, words, at) = walks(thing_at(), &corner, from, true);
+        assert!(answer.is_ok(), "from {from:?}: {answer:?} {words}");
+        let off = (at[0].pow(2) + at[1].pow(2)).isqrt();
+        assert!(off <= 1_400, "from {from:?}: {off} mm off, {at:?}");
+    }
+}
+
 /// The room about the thing is shut: the walk ends outside it and is no arrival.
 #[test]
 fn a_walk_to_a_thing_in_a_shut_room_is_never_done_outside_it() {

@@ -25,7 +25,10 @@
 //!   within [`DETOUR`] times their straight gap plus a pitch. A target that is not (in a box, a wall, a doorway, on a
 //!   stair, on water, off the ground) is bound to the nearest clear place beside it the same way, and so is a clear
 //!   target the asker's walk does not reach (a pocket of ground walled in by a desk's legs and the chairs round it,
-//!   #4072).
+//!   #4072). Where the rings have no such place within [`CLOSE`] of it on its own side of every wall (a small room
+//!   full of furniture), the floor that near is looked over on rings [`REACH_PITCH`] apart before one farther out is
+//!   given ([`Table::refine`], #11708). A place of the overflow with a wall between it and the target is behind that wall
+//!   ([`Granted::behind`]): a walk that ends out of doors is no arrival at a thing in a room.
 //! - **From where its walk leaves** (0.137 trial): an asker not on a standing point (a body left a little inside an
 //!   obstacle's cut, over a stump or against a basin) asks from the nearest point of the ground its walk leaves from
 //!   ([`Ground::start`]), so it is never refused every target for where it stands.
@@ -97,6 +100,11 @@ pub const CLEAR: i64 = 700_000;
 pub const NEAR_PITCH: i64 = 100_000;
 pub const NEAR_MOST: i64 = 400_000;
 pub const NEAR_EACH: i64 = 12;
+/// Beside a target nobody stands on: how far off, µm, its places are looked for on finer rings ([`Table::refine`]) before
+/// one farther out is taken; and how far apart those lie at least, half a [`PITCH`].
+pub const CLOSE: i64 = 2 * PITCH;
+/// How many places of the overflow, the cheapest first, are asked which side of a wall they are on.
+const SIDES_MOST: usize = 256;
 /// The fine rings around a target, in table order. Distances in µm.
 /// Used also to explain a refused station, within its arrival tolerance.
 pub fn fine_places(t: Vec3, within: i64) -> impl Iterator<Item = Vec3> {
@@ -666,6 +674,8 @@ pub struct Table {
     pub places: Vec<Place>,
     /// Whether its places know their side of the walls ([`Table::sides`]).
     sided: bool,
+    /// Whether closer places were looked for ([`Table::refine`]), and any were found.
+    refined: Option<bool>,
 }
 
 /// An asker, as its mark of the last tick says: where it stands (µm, its node's frame), what it asks, for which order,
@@ -758,12 +768,35 @@ pub struct Spots {
 /// Where a crowded target's overflow points lie on one ground (A2-5): its centre there (the target's point in that
 /// node's frame) and in the ground's frame, and the anchor each point must be joined to on foot: the centre where a
 /// body may stand on it, else the target's own place nearest it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Round {
     centre: Target,
     centre_world: Vec3,
     anchor: (Id, Vec3),
     anchor_world: Vec3,
+    /// The target itself, in its own node's frame, and the walls round it there: none when they divide it from every
+    /// place of its own ([`Table::sides`]).
+    target: Target,
+    walls: Vec<[[i64; 2]; 4]>,
+}
+
+impl Round {
+    /// Whether a wall stands between the target and the point `at` of the overflow's node, at `world` in the ground's
+    /// frame. One the ground cannot place beside the target is behind none.
+    fn behind(&self, g: &dyn Ground, at: Vec3, world: Vec3) -> bool {
+        let of = self.target.node;
+        let p = match self.walls.is_empty() {
+            true => None,
+            false if self.centre.node == of => Some(at),
+            false => g.local(of, world),
+        };
+        p.is_some_and(|p| through(&self.walls, p, self.target.point()))
+    }
+}
+
+/// Whether the straight line between two points of a floor crosses one of its `walls` ([`Ground::walls`]).
+fn through(walls: &[[[i64; 2]; 4]], a: Vec3, b: Vec3) -> bool {
+    (walls.iter()).any(|w| crate::reach::crosses(w, [a.x, a.z], [b.x, b.z]))
 }
 
 #[derive(Clone, Copy)]
@@ -909,6 +942,8 @@ impl Table {
             clear,
             places,
             sided: false,
+            // One in a passage has its fine rings as far out already.
+            refined: passage.then_some(false),
         }
     }
 
@@ -917,6 +952,10 @@ impl Table {
     fn rounds(g: &dyn Ground, t: Target, own: &mut Table) -> Vec<(Round, Table)> {
         if !own.clear {
             own.sides(g, t);
+        }
+        let mut walls = own.walls(g, t);
+        if !own.clear && own.places.iter().all(|p| through(&walls, p.at, t.point())) {
+            walls.clear();
         }
         g.overflow_at(t.node, t.point())
             .into_iter()
@@ -942,6 +981,8 @@ impl Table {
                         centre_world,
                         anchor,
                         anchor_world,
+                        target: t,
+                        walls: walls.clone(),
                     },
                     tb,
                 ))
@@ -951,7 +992,9 @@ impl Table {
 
     /// The free overflow point of round `r` nearest `ask` (whose place on the ground's frame is `a`), by the cost of
     /// [`Table::nearest`] measured to the centre, joined on foot to the anchor within [`DETOUR`] times their straight
-    /// gap plus a pitch, and clear of every body in `held` (the ground's frame, and how far each keeps others off).
+    /// gap plus a pitch, and clear of every body in `held` (the ground's frame, and how far each keeps others off). Where
+    /// a wall stands between that one and the target ([`Round::behind`]), the nearest with none, of the [`SIDES_MOST`]
+    /// cheapest; without one, that one, marked so.
     fn nearest_round(
         &mut self,
         g: &mut dyn Ground,
@@ -960,7 +1003,6 @@ impl Table {
         r: &Round,
         held: &[(Vec3, i64)],
     ) -> Option<(usize, i64)> {
-        let node = r.centre.node;
         let gap = |p: &Place| flat(p.world, r.centre_world);
         let mut order: Vec<(i64, u16, u16, usize)> = self
             .places
@@ -970,9 +1012,33 @@ impl Table {
             .map(|(i, p)| (flat(p.world, a) + WEIGHT * gap(p), p.ring, p.k, i))
             .collect();
         order.sort_unstable();
+        let found = self.nearest_of(g, ask, r, held, &order)?;
+        let behind = |g: &dyn Ground, p: &Place| r.behind(g, p.at, p.world);
+        if !behind(&*g, &self.places[found.0]) {
+            self.places[found.0].behind = false;
+            return Some(found);
+        }
+        order.truncate(SIDES_MOST);
+        order.retain(|o| !behind(&*g, &self.places[o.3]));
+        let (i, cost) = self.nearest_of(g, ask, r, held, &order).unwrap_or(found);
+        self.places[i].behind = i == found.0;
+        Some((i, cost))
+    }
+
+    /// [`Table::nearest_round`] among the places `order` (by a bound below their cost, sorted), whatever their side.
+    fn nearest_of(
+        &mut self,
+        g: &mut dyn Ground,
+        ask: &Ask,
+        r: &Round,
+        held: &[(Vec3, i64)],
+        order: &[(i64, u16, u16, usize)],
+    ) -> Option<(usize, i64)> {
+        let node = r.centre.node;
+        let gap = |p: &Place| flat(p.world, r.centre_world);
         let mut best: Option<(i64, u16, u16, usize)> = None;
         let mut misses = 0;
-        for (bound, ring, k, i) in order {
+        for &(bound, ring, k, i) in order {
             if best.is_some_and(|b| bound > b.0) {
                 break;
             }
@@ -1078,6 +1144,7 @@ impl Table {
             clear: false,
             places,
             sided: false,
+            refined: Some(false),
         }
     }
 
@@ -1104,26 +1171,95 @@ impl Table {
         }
         // Of a target nobody stands on (in a box, in a doorway's clearance), those on its own side of every wall.
         if !self.clear {
-            self.sides(&*g, ask.target);
+            return self.nearest_own(g, ask, a, blocked);
         }
-        let side = (!self.clear).then_some(false);
-        let found = self.nearest_by(g, ask, a, blocked, side);
+        let found = self.nearest_by(g, ask, a, blocked, None);
         // A clear target the asker's walk does not reach (a pocket under a desk, #4072) is bound to the nearest place
         // beside it, as a target in a box is. A crowd that holds every joined place of a reached target is still
         // refused. The walk to the target is not measured again when it found no way above.
         match found {
             Err(_)
-                if self.clear
-                    && (unreached
-                        || g.walk(ask.node, ask.from, ask.target.node, ask.target.point())
-                            .is_none()) =>
+                if unreached
+                    || g.walk(ask.node, ask.from, ask.target.node, ask.target.point())
+                        .is_none() =>
             {
-                self.sides(&*g, ask.target);
-                (self.nearest_by(g, ask, a, blocked, Some(false)))
+                (self.nearest_own(g, ask, a, blocked))
                     .or_else(|no| self.nearest_behind(g, ask, blocked).ok_or(no))
             }
             r => r,
         }
+    }
+
+    /// [`Table::nearest_by`] among the places on the target's own side of every wall. Where that gives none within
+    /// [`CLOSE`] of it, and nobody holds one (a tight room, whose floor the rings a pitch apart miss), closer ones are
+    /// looked for, once a table ([`Table::refine`]), and it is asked again with them.
+    fn nearest_own(
+        &mut self,
+        g: &mut dyn Ground,
+        ask: &Ask,
+        a: Vec3,
+        blocked: &Kept,
+    ) -> Result<(usize, i64), &'static str> {
+        let t = ask.target;
+        self.sides(&*g, t);
+        let found = self.nearest_by(g, ask, a, blocked, Some(false));
+        let close = |p: &Place| flat(p.at, t.point()) <= CLOSE;
+        if self.refined.is_some()
+            || found.is_ok_and(|(i, _)| close(&self.places[i]))
+            || self.places.iter().any(|p| p.holder.is_some() && close(p))
+            || !self.refine(&*g, t)
+        {
+            return found;
+        }
+        self.sides(&*g, t);
+        self.nearest_by(g, ask, a, blocked, Some(false))
+    }
+
+    /// Looks for places closer to a target `t` nobody stands on, once: on rings [`REACH_PITCH`] apart out to [`CLOSE`],
+    /// on walkable ground, out of doorways and off stairs, with no wall between them and it, the nearest first and none
+    /// within half a [`PITCH`] of another, so there are few to walk to. They are numbered after the fine places on its
+    /// ring 0, and keep a fine place's room. Whether it has any.
+    fn refine(&mut self, g: &dyn Ground, t: Target) -> bool {
+        if let Some(any) = self.refined {
+            return any;
+        }
+        let (to, walls) = (t.point(), self.walls(g, t));
+        let mut found: Vec<Place> = Vec::new();
+        let mut k = (1 + NEAR_EACH * NEAR_MOST / NEAR_PITCH) as u16;
+        for ring in NEAR_MOST / REACH_PITCH + 1..=CLOSE / REACH_PITCH {
+            let n = 6_283 * ring / 1_000;
+            for j in 0..n {
+                k += 1;
+                let off = Quat::from_yaw_mdeg(j * 360_000 / n)
+                    .and_then(|q| q.rotate(Vec3::new(0, 0, ring * REACH_PITCH)))
+                    .unwrap_or(Vec3::ZERO);
+                let p = Vec3::new(to.x + off.x, to.y, to.z + off.z);
+                if found.iter().any(|q| flat(q.at, p) < PITCH / 2) {
+                    continue;
+                }
+                let Some((at, world)) = g.stand(t.node, p) else {
+                    continue;
+                };
+                if through(&walls, at, to) || g.passage(t.node, at) {
+                    continue;
+                }
+                found.push(Place {
+                    ring: 0,
+                    k,
+                    at,
+                    holder: None,
+                    world,
+                    joined: None,
+                    behind: false,
+                    ways: Default::default(),
+                });
+            }
+        }
+        let any = !found.is_empty();
+        self.refined = Some(any);
+        self.sided &= !any;
+        self.places.append(&mut found);
+        any
     }
 
     /// The nearest place behind a wall from a target nobody stands on, for an asker whom neither a place on the target's
@@ -1147,21 +1283,23 @@ impl Table {
         if std::mem::replace(&mut self.sided, true) {
             return;
         }
-        let to = t.point();
-        let Some(floor) = self.places.iter().map(|p| p.at.y).min() else {
-            return;
-        };
-        let far = self.places.iter().map(|p| flat(p.at, to)).max();
-        let walls = g.walls(t.node, Vec3::new(to.x, floor, to.z), far.unwrap_or(0));
-        let behind = |p: &Place| {
-            let line = ([p.at.x, p.at.z], [to.x, to.z]);
-            (walls.iter()).any(|w| crate::reach::crosses(w, line.0, line.1))
-        };
+        let walls = self.walls(g, t);
+        let behind = |p: &Place| through(&walls, p.at, t.point());
         if !self.places.iter().all(behind) {
             for p in &mut self.places {
                 p.behind = behind(p);
             }
         }
+    }
+
+    /// The walls round the target `t` ([`Ground::walls`]), as far out as its places lie.
+    fn walls(&self, g: &dyn Ground, t: Target) -> Vec<[[i64; 2]; 4]> {
+        let to = t.point();
+        let Some(floor) = self.places.iter().map(|p| p.at.y).min() else {
+            return Vec::new();
+        };
+        let far = self.places.iter().map(|p| flat(p.at, to)).max();
+        g.walls(t.node, Vec3::new(to.x, floor, to.z), far.unwrap_or(0))
     }
 
     /// A clear target's own place, its first, when it is free, not kept for another body's room and may be reached
@@ -1949,10 +2087,21 @@ impl Spots {
                 };
                 // An overflow point is kept as any place is: found again, on its node, in the rebuilt rounds (A2-5).
                 let kept = match h.overflow {
-                    None => table.places.iter().position(|p| p.at == h.at).map(|index| {
-                        table.places[index].holder = Some(who);
-                        Held { index, ..h }
-                    }),
+                    None => {
+                        let at = |tb: &Table| tb.places.iter().position(|p| p.at == h.at);
+                        let mut index = at(table);
+                        // One of the closer places is looked for as it was found ([`Table::refine`]).
+                        if index.is_none()
+                            && h.place.0 == 0
+                            && table.refine(&selected, h.target)
+                        {
+                            index = at(table);
+                        }
+                        index.map(|index| {
+                            table.places[index].holder = Some(who);
+                            Held { index, ..h }
+                        })
+                    }
                     Some(_) => {
                         let rounds = self
                             .overflow
@@ -2434,8 +2583,17 @@ impl Spots {
                     }
                 }
             }
-            // Behind a wall only when the target's own side and the overflow round it gave none.
-            if found.is_err() {
+            // Behind a wall only when the target's own side and the overflow round it gave none: a place of its own
+            // before one of the overflow (out of doors, for a thing in a room).
+            let outside = |k: usize, i: usize| {
+                (self.overflow.get(&(*size, t))).is_some_and(|o| o[k].1.places[i].behind)
+            };
+            let last = match found {
+                Ok((i, _, Some(k))) => outside(k, i),
+                Ok(_) => false,
+                Err(_) => true,
+            };
+            if last {
                 let tb = match *size {
                     Size::Standard => self.owners.get_mut(&t.node).and_then(|m| m.get_mut(&t.at)),
                     _ => self.sized.get_mut(&(*size, t)),

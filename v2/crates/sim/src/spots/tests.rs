@@ -2318,3 +2318,110 @@ fn a_crowd_behind_a_wall_is_told_so_and_does_not_overflow() {
         assert!(p.behind && !p.overflow, "behind the wall: {p:?}");
     }
 }
+
+/// A thing in a small room full of furniture: the only floor by it is a patch 0.3 m wide, 1.05 m north of it, which the
+/// rings a pitch apart miss. South of 3 m lies the next room, seen through the open doorway, or behind a wall.
+struct Nook {
+    wall: bool,
+    /// Whether a walk leads to the patch.
+    open: bool,
+}
+
+impl Nook {
+    fn patch(p: Vec3) -> bool {
+        p.x.abs() <= 150_000 && (p.z - 1_050_000).abs() <= 150_000
+    }
+}
+
+impl Ground for Nook {
+    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        (Nook::patch(p) || p.z < -3_000_000).then_some((p, p))
+    }
+    fn passage(&self, _: Id, _: Vec3) -> bool {
+        false
+    }
+    fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        let round = Nook::patch(a) != Nook::patch(b);
+        (!round || self.open).then(|| flat(a, b) + if round { 2_000_000 } else { 0 })
+    }
+    fn walls(&self, _: Id, _: Vec3, _: i64) -> Vec<[[i64; 2]; 4]> {
+        let (w, s, n) = (9_000_000, -2_900_000, -2_800_000);
+        let wall = [[-w, s], [w, s], [w, n], [-w, n]];
+        self.wall.then_some(wall).into_iter().collect()
+    }
+}
+
+/// The patch by the thing is found, and the same again after a change of the ground; with no way to it, a place behind
+/// the wall is said to be so, though every place of the rings lies there.
+#[test]
+fn a_place_by_a_thing_in_a_full_room_is_found_before_one_in_the_next_room() {
+    for (wall, open) in [(false, true), (true, true), (true, false)] {
+        let mut g = Nook { wall, open };
+        let mut spots = Spots::new();
+        let ask = to_divided(1, 1, 0, -5_000_000);
+        spots.write(&mut g, &[ask], 0).unwrap();
+        let got = spots.granted(ask.who, &target(0)).expect("answered");
+        let got = got.expect("granted");
+        println!("wall {wall}, open {open}: {got:?}");
+        assert_eq!((Nook::patch(got.at), got.behind), (open, !open), "{got:?}");
+        spots.invalidate_geometry();
+        spots.write(&mut g, &[ask], 1).unwrap();
+        assert_eq!(spots.granted(ask.who, &target(0)), Some(Ok(got)), "kept");
+        assert!(spots.revoked().is_empty(), "not sent again");
+        // Two at the thing: the second finds no room on the patch, and is given the next room as before.
+        let second = to_divided(2, 2, 0, -5_000_000);
+        spots.write(&mut g, &[ask, second], 2).unwrap();
+        let next = spots.granted(second.who, &target(0)).expect("answered");
+        let next = next.expect("granted");
+        assert!(!Nook::patch(next.at) && next.behind == wall, "{next:?}");
+    }
+}
+
+/// A thing in a room of 4 m with floor for one body by it, and the open ground outside its walls.
+struct Hut;
+
+impl Ground for Hut {
+    fn stand(&self, n: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        let ok = match n == deck() {
+            true => flat(p, Vec3::new(0, 0, 700_000)) < 100_000,
+            false => p.x.abs().max(p.z.abs()) > 2_400_000,
+        };
+        ok.then_some((p, p))
+    }
+    fn local(&self, _: Id, w: Vec3) -> Option<Vec3> {
+        Some(w)
+    }
+    fn passage(&self, _: Id, _: Vec3) -> bool {
+        false
+    }
+    fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        Some(flat(a, b))
+    }
+    fn overflow_at(&self, _: Id, p: Vec3) -> Vec<(Id, Vec3)> {
+        vec![(open_ground(), p)]
+    }
+    fn walls(&self, _: Id, _: Vec3, _: i64) -> Vec<[[i64; 2]; 4]> {
+        let (i, o) = (2_000_000, 2_100_000);
+        let side = |x: [i64; 2], z: [i64; 2]| [[x[0], z[0]], [x[1], z[0]], [x[1], z[1]], [x[0], z[1]]];
+        vec![
+            side([-o, o], [i, o]),
+            side([-o, o], [-o, -i]),
+            side([i, o], [-o, o]),
+            side([-o, -i], [-o, o]),
+        ]
+    }
+}
+
+/// The room is full: the next one waits outside its wall, and the grant says that a wall stands between.
+#[test]
+fn a_place_out_of_doors_for_a_thing_in_a_room_is_behind_its_wall() {
+    let asks: Vec<Ask> = deck_asks(3);
+    let mut spots = Spots::new();
+    for at in 0..5 {
+        spots.write(&mut Hut, &asks, at).unwrap();
+    }
+    let got = granted_all(&spots, &asks);
+    let sides: Vec<_> = (got.iter().flatten()).map(|g| (g.overflow, g.behind)).collect();
+    println!("{got:?}");
+    assert_eq!(sides, [(false, false), (true, true), (true, true)]);
+}
