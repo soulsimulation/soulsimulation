@@ -6,7 +6,7 @@
 // on without that past too. An engine that cannot read it leaves it as it was, and --back puts one from before in its place.
 // Run as pair.smoke.mjs is; V2_BIN, V2_REPLICA_PKG and V2_WEB name prebuilt ones.
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
@@ -106,8 +106,13 @@ async function nothingLeft(c, how) {
 let c = await copy('pond-village', '--page');
 assert.ok(c.ids.length >= 6, `the page's launcher is one more: ${c.ids}`);
 assert.match(c.out, /^soul .*\(not started: .*--with-soul/m); assert.match(c.out, /^god .*\(not started: /m);
-const status = soul(c, 'status');
-assert.ok(c.ids.length >= 7, `and with its first command its Soul's client: ${c.ids}`);
+// The first command of each at once, as agents send them: the two clients share a home, and neither start breaks the other's.
+const [status, creator] = await Promise.all([['soul', 'status'], ['god', 'status']].map(([of, ...words]) => new Promise((ok, no) => {
+  execFile(join(c.dir, of), words, { timeout: 120_000, maxBuffer: 1 << 26 }, (e, out, err) => (e ? no(new Error(`${of}: ${err}`)) : ok(JSON.parse(out.trim().split('\n').at(-1)))));
+})));
+Object.assign(c, { used: true, ids: running(c.dir) });
+assert.ok(creator.connected, JSON.stringify(creator).slice(0, 300));
+assert.ok(c.ids.length >= 8, `and with those commands its Soul's client and its creator's: ${c.ids}`);
 const slug = new URL(c.world).pathname.split('/')[2];
 assert.equal(slug, `pond-village-copy-${c.build.slice(4, 12)}`);
 if (process.env.V2_BIN) assert.equal(c.build, `1220${createHash('sha256').update(readFileSync(join(process.env.V2_BIN, 'worldd'))).digest('hex')}`);
@@ -138,7 +143,7 @@ assert.equal(soul(c, 'act', 'life:join', '--wait').phase, 'done');
 const t0 = Date.now(), walked = soul(c, 'act', 'bank-bench', '--wait');
 assert.equal(walked.phase, 'done', JSON.stringify(walked).slice(0, 500));
 console.log(`the Soul walked ${walked.resolved?.metres} m to ${walked.resolved?.name} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-// Its creator's commands, the first of which starts its client: a thing put into the copy is there for its Soul, and they pair no other world.
+// Its creator's commands, whose client the first of them started: a thing put into the copy is there for its Soul, and they pair no other world.
 const put = god(c, 'place', 'eden:bench', '--at', '-6,0,-4', '--in', god(c, 'describe').nodes?.find((n) => n.kind === 'eden:ground')?.id, '--title', 'Bench of the copy');
 assert.ok(put.ok, JSON.stringify(put));
 for (const end = Date.now() + 10_000; soul(c, 'find', 'Bench of the copy').found?.[0]?.name !== 'Bench of the copy'; await sleep(100)) assert.ok(Date.now() < end, 'the Soul does not see it');
