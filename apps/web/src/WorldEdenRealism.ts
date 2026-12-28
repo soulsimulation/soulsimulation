@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FOOT } from './gen-mesh/building-foot.ts';
 import {surfaceKit} from './WorldEdenSurfaceKit.ts';
 /** Presentation-only surface realism. Patches the fragment colour/roughness of
  * existing MeshStandardMaterials with cheap world-space procedural variation
@@ -87,13 +88,15 @@ float edenHash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return f
 float edenNoise(vec2 p){vec2 i=floor(p),f=fract(p),d=fwidth(p);f=f*f*(3.-2.*f);
  float n=mix(mix(edenHash(i),edenHash(i+vec2(1.,0.)),f.x),mix(edenHash(i+vec2(0.,1.)),edenHash(i+vec2(1.,1.)),f.x),f.y);
  return mix(n,.5,smoothstep(.3,.9,max(d.x,d.y)));}
+// One brick's, board's or tile's own number, 0 to 1, out of its place in the wall.
+float edenOwn(float i,float row){return edenHash(vec2(i*.137+row*.731,row*.419+i*.053+.3));}
 uniform sampler2D edenPatA;
 uniform sampler2D edenPatB;
 uniform sampler2D edenMuralMap;
 uniform sampler2D edenPatC;
 uniform float edenTime;
 uniform vec4 edenStyleU;
-#define edenStyle vec4(vEdenStyle,edenStyleU.w) // building role, wall pattern, roof pattern, building base y
+#define edenStyle vec4(vEdenStyle,edenStyleU.w) // building role, wall pattern, roof pattern, building base y (a kit house: its 'wear')
 uniform vec3 edenPaint;
 uniform vec3 edenTrim;
 uniform vec4 edenMuralA; // mural centre xyz, width
@@ -160,7 +163,7 @@ const GOD_PATTERNS=/* glsl */`
 const FRAGMENT_BODY=/* glsl */`
 float edenRough=1.,edenBump=0.,edenBumpAmt=0.;
 {
- float cls=edenRealism.x,amt=edenRealism.y;vec3 w=vEdenW,n=normalize(vEdenN);vec3 tint=vec3(1.);
+ float cls=edenRealism.x,amt=edenRealism.y;vec3 w=vEdenW,n=normalize(vEdenN),dw=fwidth(w);float px=max(dw.x,max(dw.y,dw.z));vec3 tint=vec3(1.); // px: metres a pixel covers here
  // Distance LOD: full detail (texture taps, fine noise, bump) within 26 m, faded out by 40 m; beyond that only
  // the broad fields and the textures' mean tone remain. Branches are coherent per screen region.
  float far=smoothstep(26.,40.,length(cameraPosition-w)),near=1.-far;bool detail=far<.999;
@@ -173,6 +176,11 @@ float edenRough=1.,edenBump=0.,edenBumpAmt=0.;
   // the interpolated world normal.
   {vec3 fl=cross(dFdx(vEdenL),dFdy(vEdenL)),fw=cross(dFdx(vEdenW),dFdy(vEdenW));
    n=normalize(fl+vec3(0.,1e-12,0.))*(dot(fw,vEdenN)<0.?-1.:1.);w=vEdenL+vEdenKS.y*vec3(41.,0.,29.);obj=edenHash(vec2(vEdenKS.y*97.,7.1));}
+ #endif
+ // What years without upkeep leave on plaster and roofs: stains, streaks, moss. A kit house has it by its own 'wear', none at 0; everything else as ever.
+ float soil=1.;
+ #ifndef EDEN_GOD_SURFACE
+ if(edenStyle.x>6.5)soil=smoothstep(0.,.3,edenStyle.w);
  #endif
  // Shared countryside macro field: lush and sun-dried patches agree between turf and blades.
  float macro=.5;if(cls<1.5||(cls>3.5&&cls<4.5))macro=edenNoise(w.xz*.045)*.65+edenNoise(w.xz*.14+7.3)*.35;
@@ -227,8 +235,9 @@ ${GOD_PATTERNS}
   tint=vec3(.84+.3*obj)*mix(vec3(1.),vec3(1.05,.98,.9),obj)*(.88+.2*g)*(.94+.1*m);
   edenRough=.86+.16*g;
  }else if(cls<8.5){ // plaster/render: soft stains, rain streaks, settled dust
-  vec2 p=edenPlane(w,n);float st=edenNoise(p*.55+obj*9.),rain=.5;if(detail)rain=mix(edenNoise(vec2(p.x*2.6,w.y*.35)),.5,far);
-  tint=vec3(.92+.12*st)*(.96+.07*rain)*mix(vec3(1.),vec3(1.03,1.,.95),st);
+  tint=vec3(.985,.97,.95); // their mean, on a wall that is kept up
+  if(soil>0.){vec2 p=edenPlane(w,n);float st=edenNoise(p*.55+obj*9.),rain=.5;if(detail)rain=mix(edenNoise(vec2(p.x*2.6,w.y*.35)),.5,far);
+   tint=mix(tint,vec3(.92+.12*st)*(.96+.07*rain)*mix(vec3(1.),vec3(1.03,1.,.95),st),soil);}
   tint*=mix(1.,.9,smoothstep(.6,1.,n.y))*(.95+.08*obj);
  }else if(cls<9.5){ // stone: two-scale mottle, per-stone tone, lichen on upward faces
   vec2 p=edenPlane(w,n);float m=edenNoise(p*1.3+obj*7.),f=.5;if(detail)f=mix(edenNoise(p*6.2),.5,far);
@@ -236,9 +245,10 @@ ${GOD_PATTERNS}
   if(detail)tint=mix(tint,tint*vec3(.86,.98,.76),smoothstep(.55,.85,edenNoise(p*.8+3.))*smoothstep(.2,.8,n.y)*.8*near);
   edenRough=.9+.15*f;
  }else if(cls<10.5){ // roof: weathered courses and moss
-  vec2 p=edenPlane(w,n);float m=edenNoise(p*.8+obj*5.);
-  tint=vec3(.82+.28*m)*(.9+.18*obj);
-  if(detail){float c=mix(edenNoise(vec2(p.x*.6,p.y*4.)),.5,far);tint*=.92+.12*c;tint=mix(tint,tint*vec3(.82,.95,.72),smoothstep(.62,.9,edenNoise(p*.45+9.))*.75*near);
+  vec2 p=edenPlane(w,n);tint=vec3(.94);
+  if(soil>0.){vec3 old=vec3(.82+.28*edenNoise(p*.8+obj*5.));if(detail){old*=.92+.12*mix(edenNoise(vec2(p.x*.6,p.y*4.)),.5,far);old=mix(old,old*vec3(.82,.95,.72),smoothstep(.62,.9,edenNoise(p*.45+9.))*.75*near);}tint=mix(tint,old,soil);}
+  tint*=.9+.18*obj;
+  if(detail){
    // Pitched roofs only: shingle/tile courses as soft shadow lines, faded once rows approach pixel size.
    float rows=w.y*5.5,rw=fwidth(rows),course=mix(smoothstep(0.,.18,fract(rows)),.85,max(smoothstep(.25,.7,rw),far));
    tint*=mix(1.,.86+.14*course,smoothstep(.3,.45,n.y)*(1.-smoothstep(.93,.98,n.y)));}
@@ -302,22 +312,32 @@ ${GOD_PATTERNS}
    vec3 paint=diffuseColor.rgb;
    if(cls>9.5&&cls<10.5){
     if(up>.2&&up<.97){float pat=edenStyle.z,v=.6;
-     if(detail){vec2 sd=normalize(n.xz+vec2(1e-5));vec2 r=vec2(dot(w.xz,vec2(-sd.y,sd.x)),w.y*1.6);vec4 B=texture2D(edenPatB,r/(pat<.5?2.:pat<1.5?1.6:2.4));v=mix(pat<.5?B.r:B.g,.6,far);edenBump=v*.03;edenBumpAmt=near;}
-     diffuseColor.rgb=paint*(.5+.7*v);edenRough=mix(1.,.82,v);}
+     vec3 own=vec3(1.); // each tile a touch its own: clay by its place in the course, slate and shingle as their pattern has it
+     if(detail){vec2 sd=normalize(n.xz+vec2(1e-5));vec2 r=vec2(dot(w.xz,vec2(-sd.y,sd.x)),w.y*1.6);vec4 B=texture2D(edenPatB,r/(pat<.5?2.:pat<1.5?1.6:2.4));v=mix(pat<.5?B.r:B.g,.6,far);edenBump=v*.03;edenBumpAmt=near;
+      float row=floor(r.y*5.),t=pat<.5?edenOwn(floor(r.x*6.+.5*mod(row,2.)),row):B.g*1.6-.46;own=mix(vec3(1.),vec3(.93+.14*t)*mix(vec3(.98,1.,1.03),vec3(1.03,1.,.96),t),near*(1.-smoothstep(.25,.7,px*5.)));}
+     diffuseColor.rgb=paint*(.5+.7*v)*own;edenRough=mix(1.,.82,v);}
+   }else if(edenStyle.y>4.5){ // sills, frames, quoins, cornices: what is pale is dressed stone, what has a colour is painted wood with a light sheen
+    float hi=max(max(paint.r,paint.g),paint.b),stone=smoothstep(.45,.6,min(min(paint.r,paint.g),paint.b)/max(hi,1e-3))*smoothstep(.12,.25,hi);vec2 q=edenPlane(w,n);
+    if(detail){float a=edenNoise(q*13.+obj*7.),b=edenNoise(q*47.);diffuseColor.rgb=paint*mix(1.,1.+mix(.03,.09,stone)*(a-.5)+mix(.02,.09,stone)*(b-.5),near);}
+    edenRough=mix(.62,1.,stone);
    }else{
-    float face=vEdenFace;
-    if(face>.5&&up<.45){
+    float face=vEdenFace;vec2 h=normalize(vec2(-n.z,n.x)+vec2(1e-5)),q=vec2(dot(w.xz,h),w.y);
+    if(abs(face-${FOOT})<.05){ // the foot of the house: dressed blocks
+     vec3 mean=paint*.95;if(detail){float v=texture2D(edenPatA,vec2(q.x,w.y-vEdenO.y)/2.52).b;diffuseColor.rgb=mix(paint*mix(.62,.80+.27*v+.08*(edenNoise(q*41.)-.5),smoothstep(.18,.28,v)),mean,far);}else diffuseColor.rgb=mean;
+    }else if(face>.5&&up<.45){
      float pat=edenStyle.y,tile=pat<1.5?2.:pat<2.5?3.:pat<3.5?2.4:6.;
-     vec2 h=normalize(vec2(-n.z,n.x)+vec2(1e-5)),q=vec2(dot(w.xz,h),w.y);
      vec3 mortar=mix(paint,vec3(.82,.79,.73),.65),mean=pat<1.5?mix(mortar,paint,.8):pat<2.5?mix(mortar*.85,paint*.95,.92):pat<3.5?paint*.885:paint*.97,col=mean;
      if(detail){vec3 c;
       if(pat<3.5){vec4 A=texture2D(edenPatA,q/tile);
        // gentler than the old district finish: kit walls are large and often seen at a grazing angle, so tone only (a
        // derivative bump sparkles there) and a low per-brick tone
-       if(pat<1.5){float v=pat<.5?A.r:A.g,m=smoothstep(.18,.28,v);c=mix(mortar,paint*(.8+.3*v),m);}
-       else if(pat<2.5){float v=A.b,m=smoothstep(.18,.28,v);c=mix(mortar*.9,paint*(.74+.36*v),m);}
-       else c=paint*(.66+.42*A.a);}
-      else c=paint*(.82+.3*texture2D(edenPatB,q/tile).b);
+       if(pat<1.5){float v=pat<.5?A.r:A.g,m=smoothstep(.18,.28,v),row=floor(q.y*16.),at=q.x*4.+.5*mod(row,2.),i=floor(at); // a course is 1/16 m, a brick 1/4 m, or a long and a short one together
+        if(pat>.5)i=i*2.+step(.6667,fract(at));
+        vec2 t=mix(vec2(.5),vec2(edenOwn(i,row),edenOwn(row+.5,i)),1.-smoothstep(.25,.7,px*16.)); // each brick its own tone and a little of its own colour, gone before a course is a pixel
+        c=mix(mortar,paint*(.92+.17*t.x-.12*smoothstep(.86,.9,t.x)+.1*v-.05)*vec3(.965+.07*t.y,1.,1.045-.09*t.y),m);}
+       else if(pat<2.5){float v=A.b,m=smoothstep(.18,.28,v);c=mix(mortar*.9,paint*(.77+.3*v+.06*(edenNoise(q*43.)-.5))*mix(vec3(.985,1.,1.02),vec3(1.015,1.,.975),v),m);}
+       else{c=paint*(.66+.42*A.a)*(.98+.04*edenOwn(floor(q.y*5.),3.));edenRough=.78;}}
+      else c=paint*(.97+mix(.06,.3,soil)*(texture2D(edenPatB,q/tile).b-.5)+.07*(edenNoise(q*vec2(21.,25.))-.5)+.05*(edenNoise(q*59.+5.)-.5)); // plaster: a fine, even grain
       col=mix(c,mean,far);}
      diffuseColor.rgb=col;
     }
@@ -554,12 +574,12 @@ export function applySceneryRealism(scene:THREE.Object3D,skip:readonly THREE.Obj
  *  faces its geometry marks with an `edenFace` attribute (brick/ashlar/clapboard/limewash by `wall`), the roof material
  *  its sloped faces (clay tile/slate/shingle by `roof`); floors keep the timber class. The paint stays the vertex colour.
  *  Idempotent; phones keep their plain materials. */
-export function applyBuildingFinish(material:THREE.Material,layer:'wall'|'roof'|'floor',finish:{wall:number;roof:number}={wall:4,roof:0}){
+export function applyBuildingFinish(material:THREE.Material,layer:'wall'|'roof'|'floor'|'trim',finish:{wall:number;roof:number;wear?:number}={wall:4,roof:0}){
  if(patched.has(material)||!(material instanceof THREE.MeshStandardMaterial))return false;
  if((globalThis as {__soulsQuality?:{tier?:string}}).__soulsQuality?.tier==='phone'){patched.set(material,{cls:'generic',onBeforeCompile:material.onBeforeCompile,key:material.customProgramCacheKey});return false;}
  if(layer==='floor'){install(material,'wood',1,STRENGTH.wood,'building floor');return true;}
- const style:BuildingStyle={role:7,wall:finish.wall,roof:finish.roof,baseY:0,paint:new THREE.Color(1,1,1),trim:new THREE.Color(1,1,1)};
- install(material,layer==='wall'?'plaster':'roof',1,1,`building ${layer} ${layer==='wall'?finish.wall:finish.roof}`,style,layer==='wall');return true;
+ const style:BuildingStyle={role:7,wall:layer==='trim'?5:finish.wall,roof:finish.roof,baseY:finish.wear??0,paint:new THREE.Color(1,1,1),trim:new THREE.Color(1,1,1)};
+ install(material,layer==='roof'?'roof':'plaster',1,1,`building ${layer} ${layer==='roof'?finish.roof:layer==='wall'?finish.wall:''}`.trimEnd(),style,layer==='wall');return true;
 }
 /** W2b: a lawn turf material (vertex-coloured) takes the meadow ground class with old Eden's mown bands along `axis`
  *  (a unit xz direction; the lawn's long side). One material per axis; same program as every ground. */

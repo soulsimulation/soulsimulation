@@ -248,7 +248,7 @@ function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: Wa
 function facade(b: Builder, L: BuildingLayout, o: { trim: string; quoin: string; base: string; mat: string; r: () => number; detail: number; ext: string; lighthouse: boolean }) {
   if (L.round) {
     const R = L.round.R + L.t / 2;
-    b.group = 'level-0'; b.cyl(0, 0, 0, R + 0.06, R + 0.08, 0.45, o.base, 'wall', L.round.sides);
+    b.group = 'level-0'; const { sides } = L.round; b.foot(() => b.cyl(0, 0, 0, R + 0.06, R + 0.08, 0.45, o.base, 'wall', sides));
     for (let k = 1; k <= L.floors; k++) { b.group = k === L.floors ? `slab-${L.floors}` : `level-${k}`; /* capped bands: the top one hides with the ceiling (interior view), the others with the storey above */ b.cyl(0, k * L.fh - 0.12, 0, R + 0.07, R + 0.07, 0.14, k === L.floors ? o.base : o.quoin, 'trim', L.round.sides); }
     return;
   }
@@ -263,7 +263,7 @@ function facade(b: Builder, L: BuildingLayout, o: { trim: string; quoin: string;
     b.group = 'level-0';
     const cuts = doorsOn(s.out, 0).map((d) => (d[0] - s.a[0]) * ux + (d[1] - s.a[1]) * uz).sort((a, c) => a - c);
     let t0 = -0.05;
-    for (const c of [...cuts.map((c) => [c - 0.62, c + 0.62]), [len + 0.05, len + 0.05]]) { if (c[0] - t0 > 0.05) { const m = P((t0 + c[0]) / 2, 0.035); b.box(m[0], 0, m[1], c[0] - t0, 0.42, 0.07, o.base, 'wall', yaw); } t0 = c[1]; }
+    for (const c of [...cuts.map((c) => [c - 0.62, c + 0.62]), [len + 0.05, len + 0.05]]) { if (c[0] - t0 > 0.05) { const m = P((t0 + c[0]) / 2, 0.035), w = c[0] - t0; b.foot(() => b.box(m[0], 0, m[1], w, 0.42, 0.07, o.base, 'wall', yaw)); } t0 = c[1]; }
     // string courses and the cornice
     for (let k = 1; k < L.floors; k++) { b.group = `level-${k}`; const m = P(len / 2, 0.03); b.box(m[0], k * L.fh - 0.06, m[1], len + 0.08, 0.12, 0.06, o.trim, 'trim', yaw); }
     b.group = `level-${L.floors - 1}`;
