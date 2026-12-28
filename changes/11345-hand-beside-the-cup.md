@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A cup held by its handle stands beside the hand, and the hand is closed at the handle; before, the edge of the hand went through the cup. (#11345)
+A cup with a handle stands beside the closed hand that holds it, also while it is handed over; before, the edge of the hand went through the cup, or the cup turned into the arm. (#11345)

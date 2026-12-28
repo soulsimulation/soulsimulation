@@ -1,0 +1,127 @@
+// #11275, #11290: the figure of a body that sits or lies on the ground by its own posture, from the world's records through the page's own bridge, takes and people
+// onto the real rigs: it sits down, nods, falls asleep, wakes and gets up again without a jump, and is never under the ground nor over it.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { V2Bridge } from './bridge.ts';
+import { seededLooksReady } from './take-bodies.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import { type HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
+import { RecordedGaitContinuity } from '../../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
+import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
+
+await seededLooksReady();
+const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+async function template(name: keyof typeof CHARACTER_WIRE) {
+  const loader = new GLTFLoader(); loader.register(() => ({ name: 'on-the-ground-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }) as never);
+  const read = async (file: string) => { const b = await readFile(`${rigDir}/${file}`); return loader.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, ''); };
+  const mesh = await read(CHARACTER_WIRE[name].mesh); mesh.animations = (await read(CHARACTER_WIRE[name].clips)).animations;
+  return templateFromGltf(name, mesh);
+}
+/** A sample without the look its id picks, in the poses it comes from too: each figure is drawn in turn. */
+function plain<T extends object>(p: T): T {
+  const { bodyModel: _, ...o } = p as Record<string, unknown>;
+  for (const k of ['seatOrigin', 'clipOrigin', 'heldArmOrigin']) { const from = o[k] as { sample?: object; history?: { sample: object }[] } | undefined; if (from) o[k] = { ...from, ...(from.sample ? { sample: plain(from.sample) } : {}), ...(from.history ? { history: from.history.map((h) => ({ ...h, sample: plain(h.sample) })) } : {}) }; }
+  return o as T;
+}
+const BODY = 'souls:humanoid@1', APPLE = 'fixture:apple@1', family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as const, slot: 1 }, { name: 'souls:hand-right', class: 2 as const, slot: 2 }] };
+const APPLE_ENTRY = new TextEncoder().encode(JSON.stringify({ owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, 40, 0] } } }));
+type Says = { posture?: string; word?: string; nods?: true; walks?: true; stops?: true };
+/** Every picture, 60 a second, of a body of which the world says this at these seconds; `holds`: the hand it has a thing in. */
+function play(tpl: Awaited<ReturnType<typeof template>>, says: [number, Says][], seconds: number, phase: number, holds: number | undefined, each: (s: number, activity: string, views: HumanViews, id: string) => void) {
+  const b = new V2Bridge({ rulesVersion: 'on-the-ground/1' }), rot = [Q, 0, 0, 0]; const kept = new Map<number, { take: Take }>(); let posture = 'souls:stand', windDown: object | undefined, walks = Infinity, stops = Infinity; const along = (t: number) => Math.max(0, Math.round((Math.min(t, stops) - walks) * 1.3));
+  const body = () => ({ id: 'b.7', kind: BODY, soul: 'fixture-soul', parent: 'w.0', slot: null, pos: [stops < Infinity ? along(stops) : 0, 0, 0], rot, at: stops < Infinity ? stops : T0, fields: { 28: posture }, ...(windDown ? { windDown } : {}) });
+  b.receive({ t: 'snapshot', s: { nodes: [{ id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null, family }, body(), ...(holds ? [{ id: 'k.1', kind: 'souls:kind@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null, defines: APPLE, entry: APPLE_ENTRY }, { id: 'c.1', kind: APPLE, parent: 'b.7', slot: holds, pos: [0, 0, 0], rot, at: T0 }] : [])], removed: [] } } as never);
+  for (let n = 0; n < seconds * 2 + 8; n++) {
+    const from = T0 + n * PART, moves: object[] = [], samples: unknown[] = []; let told = false;
+    for (const [s, x] of says) if (s * 2 === n) { if (x.posture) [posture, told] = [x.posture, true]; if (x.word) [windDown, told] = [{ at: from, word: x.word }, true]; if (x.walks) walks = from; if (x.stops) stops = from; if (x.nods) moves.push({ body: 'b.7', name: 'souls:nod', start: from, ends: [from + 500_000, from + 1_500_000], target: null, run: 'n' }); }
+    for (let t = from; t < from + PART; t += 50_000) if (t >= walks && t <= stops) samples.push(['b.7', 'w.0', null, t, along(t), 0, 0]);
+    b.receive({ t: 'part', p: { number: n, from, to: from + PART, nodes: told && (walks > from || stops < Infinity) ? [body()] : [], removed: [], samples, moves, runEnds: [] } } as never);
+    for (const c of b.view.takes.chunks as unknown as { take: Take }[]) kept.set(c.take.startTick, c); // (the page keeps the last seconds)
+  }
+  const chunks = [...kept.values()].sort((x, y) => x.take.startTick - y.take.startTick), takes = chunks.map((c) => c.take), gait = new RecordedGaitContinuity(), walked = chunks.map((c) => gait.offsets(chunks as never, c as never)), people = new TakePeople(takes[0]), views = (people as unknown as { humans: HumanViews }).humans;
+  const setFrame = views.setFrame.bind(views); views.setFrame = (s, ...more) => setFrame(s.map(plain), ...more); people.setTemplates([tpl]);
+  if (holds) views.setHeldPictureFactory(() => { const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .1, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, 0, 0], bounds: { min: [-.04, -.05, -.04], max: [.04, .05, .04] }, dispose() { object.geometry.dispose(); } } as never; });
+  try {
+    for (let k = 0; k < seconds * 60; k++) {
+      const tick = T0 / 50_000 + k / 3, take = takes.find((x) => x.startTick <= tick && tick < x.startTick + x.ticks); if (!take) continue; // before the first window
+      people.setTake(take, walked[takes.indexOf(take)]); people.setWaterHistory(takes.filter((x) => x.startTick <= take.startTick + take.ticks && x.startTick + x.ticks >= tick - 80));
+      people.show((tick - take.startTick) * .05, T0 / 1e6 + k / 60 + phase);
+      const id = Object.keys(views.bones())[0]; each(k / 60, people.frame!.entities[id].activity!, views, id);
+    }
+  } finally { people.dispose(); }
+}
+const bones = (views: HumanViews, id: string) => { const out = new Map<string, THREE.Vector3>(), body = views.bodyObject(id)!; body.updateMatrixWorld(true); body.traverse((o) => { if ((o as THREE.Bone).isBone && !/\d|^PT/.test(o.name)) out.set(o.name, o.getWorldPosition(new THREE.Vector3())); }); return out; };
+/** Of each leg: how far its foot is from the end of its shin (it hangs on the root, not on the shin), and how high the lowest of its shoe is, m. */
+const feet = (views: HumanViews, id: string) => { const body = views.bodyObject(id)!, p = new THREE.Vector3(); return ['L', 'R'].map((k) => {
+  let apart = 0, low = Infinity; body.traverse((o) => { const m = o as THREE.SkinnedMesh; if (!m.isSkinnedMesh || m.userData.bodyDraw) return;
+    const n = m.skeleton.bones.findIndex((b) => b.name === `Foot${k}`), { skinIndex, skinWeight, position } = m.geometry.attributes; if (n < 0) return;
+    const shin = m.skeleton.bones.find((b) => b.name === `LowerLeg${k}`)!, made = m.skeleton.boneInverses[m.skeleton.bones.indexOf(shin)].clone().multiply(m.skeleton.boneInverses[n].clone().invert());
+    apart = Math.max(apart, m.skeleton.bones[n].getWorldPosition(new THREE.Vector3()).distanceTo(shin.localToWorld(p.setFromMatrixPosition(made))));
+    for (let i = 0; i < position.count; i++) if (skinIndex.getX(i) === n && skinWeight.getX(i) > .9) low = Math.min(low, m.getVertexPosition(i, p).applyMatrix4(m.matrixWorld).y); });
+  return { apart, low }; }); };
+const lowest = (views: HumanViews, id: string) => { let y = Infinity; const p = new THREE.Vector3(); views.bodyObject(id)!.traverse((o) => { const m = o as THREE.SkinnedMesh; if (m.isSkinnedMesh && !m.userData.bodyDraw) for (let i = 0; i < m.geometry.attributes.position.count; i += 2) y = Math.min(y, m.getVertexPosition(i, p).applyMatrix4(m.matrixWorld).y); }); return y; };
+
+/** What the world says, for how many seconds, how far into its idle turns the body is (s; an arm is up at 5), and the hand that holds a thing (1 left, 2 right).
+ *  A walk less than a quarter of a second ahead takes the arm out of its turn at once, as for every act: the one case without that turn. */
+const WAYS: [string, [number, Says][], number, number[]?, number?][] = [
+  ['it sits, nods and gets up', [[2, { posture: 'souls:sit' }], [6, { nods: true }], [9, { posture: 'souls:stand' }]], 13],
+  ['it sits, falls asleep, wakes and walks off', [[2, { posture: 'souls:sit' }], [6, { word: 'asleep' }], [11, { word: 'awake' }], [14, { walks: true, posture: 'souls:stand' }]], 17],
+  ['it stands up again at once', [[2, { posture: 'souls:sit' }], [2.5, { posture: 'souls:stand' }]], 6],
+  ['it falls asleep standing and wakes', [[2, { word: 'asleep' }], [7, { word: 'awake' }]], 10],
+  ['it is told to go while it sits', [[2, { posture: 'souls:sit' }], [5, { walks: true, posture: 'souls:stand' }]], 8],
+  ['it is told to go as it sits down', [[2, { posture: 'souls:sit' }], [3.5, { walks: true, posture: 'souls:stand' }]], 6],
+  ['it is told to go just after it began to sit down', [[2, { posture: 'souls:sit' }], [3, { walks: true, posture: 'souls:stand' }]], 6, [2.5, 17.5]],
+  ['it is woken right after it fell asleep', [[2, { word: 'asleep' }], [3, { word: 'awake' }]], 6],
+  ['it walks up and sits down at once', [[1, { walks: true }], [3, { stops: true, posture: 'souls:sit' }]], 7],
+  ['it lies down and gets up', [[2, { posture: 'souls:lie' }], [7, { posture: 'souls:stand' }]], 11],
+  ['it lies down again at once and stands', [[2, { posture: 'souls:lie' }], [2.5, { posture: 'souls:stand' }]], 6],
+  ['it lies down, and stands up before it lies', [[2, { posture: 'souls:lie' }], [3.5, { posture: 'souls:stand' }]], 7],
+  ['it gets up, and lies down again before it stands', [[2, { posture: 'souls:lie' }], [6, { posture: 'souls:stand' }], [7, { posture: 'souls:lie' }]], 10],
+  ['it sits down, and stands up before it sits', [[2, { posture: 'souls:sit' }], [3.5, { posture: 'souls:stand' }]], 7],
+  ['it is told to go while it lies', [[2, { posture: 'souls:lie' }], [6, { walks: true, posture: 'souls:stand' }]], 9],
+  ['it is told to go as it lies down', [[2, { posture: 'souls:lie' }], [3.5, { walks: true, posture: 'souls:stand' }]], 6],
+  ['it falls asleep as it lies, and wakes', [[2, { posture: 'souls:lie' }], [6, { word: 'asleep' }], [8, { word: 'awake' }]], 10],
+  ['it sits, lies down, sits up again', [[2, { posture: 'souls:sit' }], [5, { posture: 'souls:lie' }], [8, { posture: 'souls:sit' }]], 10],
+  ['it walks up and lies down at once', [[1, { walks: true }], [3, { stops: true, posture: 'souls:lie' }]], 7],
+  // (#11275: the hand that holds goes over into sitting, a gesture, lying and the walk like the other: it went 24 to 27 cm in one picture)
+  ['it sits, nods and gets up with a thing in the left hand', [[2, { posture: 'souls:sit' }], [6, { nods: true }], [9, { posture: 'souls:stand' }]], 13, undefined, 1],
+  ['it is told to go while it sits with a thing in the left hand', [[2, { posture: 'souls:sit' }], [5, { walks: true, posture: 'souls:stand' }]], 8, undefined, 1],
+  ['it sits, lies down, sits up again with a thing in the right hand', [[2, { posture: 'souls:sit' }], [5, { posture: 'souls:lie' }], [8, { posture: 'souls:sit' }]], 10, undefined, 2],
+  ['it is told to go while it lies with a thing in the right hand', [[2, { posture: 'souls:lie' }], [6, { walks: true, posture: 'souls:stand' }]], 9, undefined, 2],
+  ['it is told to go as it gets up', [[2, { posture: 'souls:sit' }], [6, { posture: 'souls:stand' }], [7, { walks: true }]], 10],
+];
+/** MOST=1: every figure, from three points of its idle turns, with the numbers. */
+const MOST = !!process.env.MOST;
+/** The farthest a joint goes in one picture, m, in the body's own place: an arm out of an idle turn peaks at 0.106, a foot of one told to go as it lies down at 0.111, all else at 0.08. */
+const ONE_FRAME = .11, ONE_FRAME_FOOT = .115;
+test('#11275, #11290: sitting or lying down on the ground, a gesture there, falling asleep, waking, getting up and walking off are drawn without a jump, on the ground', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE).filter((x) => MOST || x !== 'punk') as (keyof typeof CHARACTER_WIRE)[]) { // (that one is the casual figure in other clothes)
+      const tpl = await template(name);
+      for (const [what, says, seconds, turns = MOST ? [2.5, 5, 17.5] : [5], holds] of WAYS) await t.test(`${name}: ${what}`, () => {
+        for (const phase of turns) {
+          let last = new Map<string, THREE.Vector3>(), act = '', most = 0, down = false, since = 0; const far: string[] = [], hips = new Map<string, number>();
+          play(tpl, says, seconds, phase, holds, (s, activity, views, id) => {
+            const now = bones(views, id), x = views.bodyObject(id)!.position.x;
+            for (const [n, p] of now) { p.x -= x; const d = last.has(n) ? p.distanceTo(last.get(n)!) : 0; most = Math.max(most, d); if (d > (n.startsWith('Foot') ? ONE_FRAME_FOOT : ONE_FRAME)) far.push(`${n} ${(d * 100).toFixed(1)} cm at ${s.toFixed(2)} s, ${act} to ${activity}`); }
+            if (down || /^(get-down|sleep)$/.test(activity)) { down = true; const at = feet(views, id), still = activity === act && s - since > 1;
+              if (activity !== act) since = s; for (const f of at) { if (f.apart > .02) far.push(`a foot ${(f.apart * 100).toFixed(0)} cm off its shin at ${s.toFixed(2)} s, ${activity}`); if (still && /^(sit-ground|nod)$/.test(activity) && f.low > .035) far.push(`a shoe ${(f.low * 100).toFixed(0)} cm over the ground at ${s.toFixed(2)} s, ${activity}`); }
+              if (activity === 'idle' && still) down = false; }
+            last = now; act = activity; hips.set(activity, now.get('Body')!.y);
+            if (Math.round(s * 60) % 20 === 0) { const y = lowest(views, id); if (y < -.03 || y > (activity === 'walk' ? .07 : .04)) far.push(`${(y * 1000).toFixed(0)} mm over the ground at ${s.toFixed(2)} s, ${activity}`); }
+          });
+          if (MOST) console.log(name, what, phase, (most * 100).toFixed(1), [...hips].map(([a, y]) => `${a} ${y.toFixed(2)}`).join(' '));
+          assert.deepEqual(far, [], `${phase} s into the idle turns`);
+          for (const [a, y] of hips) if (['sit-ground', 'lie-ground', 'nod', 'sleep'].includes(a) && !what.includes('right after')) assert.ok(y < (a === 'lie-ground' ? .17 : .12), `${a}: its hips ${y.toFixed(2)} m up`);
+        }
+      });
+    }
+  } finally { setHumanGround(null); }
+});
