@@ -1903,7 +1903,7 @@ fn a_floor_is_as_far_as_its_nearest_point_never_as_its_record() {
     assert_eq!(ended, Some((id, Ok(()))));
     assert_eq!(b.away_of.get(&id), Some(&(floor, 0)), "on it");
 
-    // On the ground 22 m east of the deck's edge and 30 m from its record's line, facing +x.
+    // On the ground 22 m east of the deck's edge and 36 m from its record, facing +x.
     let (mut b, live, closed) = bench_with(&more);
     let world = World {
         tree: &live.tree,

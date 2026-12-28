@@ -436,6 +436,13 @@ fn gap_to(s: &Shape, p: Xz) -> i64 {
     }
 }
 
+/// The area of `rings` nearest `p`, the first on a tie. One of fewer than three points is no ground and is left out: an
+/// edit may write a floor with an empty one.
+fn nearest_ring(rings: Vec<Vec<Xz>>, p: Xz) -> Option<Shape> {
+    let areas = rings.into_iter().filter(|r| r.len() > 2).map(Shape::Area);
+    areas.min_by_key(|a| gap_to(a, p))
+}
+
 /// The node a body standing at `id`'s origin stands in (as [`Resolved::frame`]) and that origin in its frame.
 pub fn standing(tree: &Tree, id: Id) -> R<(Id, Vec3)> {
     let v = View { tree };
@@ -853,16 +860,13 @@ impl<'a> View<'a> {
             .and_then(|n| n.parent())
             .unwrap_or(id);
         let x = self.to_root(thing)?;
-        let mut best: Option<(i64, Shape)> = None;
-        for s in surfaces {
-            let [_, ring] = row(s) else { continue };
-            let s = Shape::Area(self.points(ring, &x)?);
-            let d = gap_to(&s, p);
-            if best.as_ref().is_none_or(|(b, _)| d < *b) {
-                best = Some((d, s));
-            }
-        }
-        Ok(best.map_or(own, |(_, s)| s))
+        let rings = (surfaces.iter())
+            .filter_map(|s| match row(s) {
+                [_, ring] => Some(self.points(ring, &x)),
+                _ => None,
+            })
+            .collect::<R<Vec<_>>>()?;
+        Ok(nearest_ring(rings, p).unwrap_or(own))
     }
 
     /// The footprint of centred square boxes.
@@ -1037,6 +1041,19 @@ mod tests {
             gap_to(&Shape::Point([0, 0]), [3_000_000, 4_000_000]),
             5_000_000
         );
+    }
+
+    /// #11708: a floor's distance is to the nearest of its surfaces; an empty one, or one of two points, is none.
+    #[test]
+    fn a_floors_nearest_surface_is_one_with_an_area() {
+        let m = |x: i64, z: i64| [x * 1_000_000, z * 1_000_000];
+        let far = vec![m(20, 0), m(24, 0), m(24, 4), m(20, 4)];
+        let near = vec![m(8, 0), m(12, 0), m(12, 4), m(8, 4)];
+        let rings = vec![vec![], vec![m(0, 0), m(1, 0)], far, near];
+        let s = nearest_ring(rings, m(2, 2)).expect("a surface");
+        assert_eq!(gap_to(&s, m(2, 2)), 6_000_000);
+        assert_eq!(nearest_on(&s, m(2, 2)), m(8, 2));
+        assert!(nearest_ring(vec![vec![], vec![m(0, 0)]], m(2, 2)).is_none());
     }
 
     /// First-day round 2: an area is within another when its corners are inside it and no side of it crosses the

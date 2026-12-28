@@ -2959,12 +2959,13 @@ impl Bodies {
     /// origin or another Soul's body (the thing it sits in, when seated), on the level. A walk to a place it ends in
     /// (the ground, a floor, a room, a building's main room, a point on one) turns it to what is there instead: the
     /// nearest thing standing within [`NOTABLE_NEAR`] of it ([`notable_near`]), its facing kept when there is none. A
-    /// walk to a place on the ground that ends outside it (at a range's or a sea's edge) turns it to the nearest point of
-    /// that place's shape, or its middle when it stands right at it. One ending within [`sim::controller::FACE_NEAR`] of what it faces keeps its facing ([`sim::controller::facing_toward`], the
-    /// one rule a form's walk keeps too). One who leads another by the hand to a point on the ground or in a
-    /// room keeps the way it went (#11335): the other stands at its side, and a turn to what is there would leave them
-    /// back to front; it still ends a walk to a thing facing the thing. The turn is its legs' facing input, set by a
-    /// driver of them, as a place's facing is ([`Self::take_places`]).
+    /// walk to a place on the ground that ends outside it (at a range's or a sea's edge) turns it to the nearest point
+    /// of that place's shape, or its middle when it stands right at it. One ending within
+    /// [`sim::controller::FACE_NEAR`] of what it faces keeps its facing ([`sim::controller::facing_toward`], the one
+    /// rule a form's walk keeps too). One who leads another by the hand to a point on the ground or in a room keeps the
+    /// way it went (#11335): the other stands at its side, and a turn to what is there would leave them back to front;
+    /// it still ends a walk to a thing facing the thing. The turn is its legs' facing input, set by a driver of them,
+    /// as a place's facing is ([`Self::take_places`]).
     fn face(&mut self, world: Option<&World<'_>>, body: Id, target: Id) {
         use sim::ground::scene::{GROUND, PLACE, ROOM};
         let Some((frame, at)) = self.pose(body) else {
@@ -3040,9 +3041,8 @@ impl Bodies {
     }
 
     /// Where `target`, a thing or another Soul's body, is in `frame`'s axes, on the level: its origin, or the thing it
-    /// sits in when it is seated or lying ([`Bodies::face`]); a floor's nearest point
-    /// to `at`, never its record, and nothing for the one `at` is on.
-    /// `tree` is the tree the thing is read in: the world's (#8513).
+    /// sits in when it is seated or lying ([`Bodies::face`]); a floor's nearest point to `at`, never its record, and
+    /// nothing for the one `at` is on. `tree` is the tree the thing is read in: the world's (#8513).
     fn toward(&self, tree: &Tree, target: Id, frame: Id, at: Vec3) -> Option<Vec3> {
         match self.pose(target) {
             Some((f, p)) if f == frame => Some(p),
