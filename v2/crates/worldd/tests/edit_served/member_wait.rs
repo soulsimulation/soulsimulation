@@ -4527,7 +4527,9 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
                 walked += if lies { 0 } else { step };
             }
             let took = (world_tick(&w) - joined) / 20;
-            eprintln!("{tag}: seated {took} s after the join, the worker walked {walked} um with it");
+            eprintln!(
+                "{tag}: seated {took} s after the join, the worker walked {walked} um with it"
+            );
             assert!(walked < 42_500_000, "{walked}");
             assert!(!steps_for(since, replacement).is_empty());
             assert_eq!(

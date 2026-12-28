@@ -1937,7 +1937,8 @@ fn a_former_helper_can_walk_away_from_the_side_of_a_held_rail() {
     assert_eq!(y.hands[4].crew, None);
     y.hands[0].send("activity:leave", parent, BTreeMap::new());
     // The crew holds the rail askew beside the helper. Straight down it rests clear of the helper, so the crew has it
-    // down within a few seconds, and the helper walks before that.
+    // down within a few seconds, and the helper walks before that. That a rail held still askew is tested as it lies is
+    // shown by `stationary_points_follow_the_rail_at_either_angle_and_only_at_rest`, not here.
     pass(w, Duration::from_secs(1));
     assert_eq!(tree_members(w, parent), Some(3));
     assert_eq!(bents.map(|b| crews_on(w, b)), [(1, 0), (1, 0)]);
