@@ -12,6 +12,7 @@ use common::{Piece, id, land, town_of};
 use replica::effects::{Actor, Effect};
 use replica::encode::Value;
 use replica::ids::Id;
+use replica::kinds::sizes::Build;
 use replica::pose::{Frame, Quat, Vec3};
 use sim::controller::Stance;
 use sim::links::{End, Kind, Link};
@@ -344,10 +345,10 @@ fn i11528_whoever_sleeps_before_the_only_way_makes_way() {
 /// for them once.
 #[test]
 fn i11528_two_asleep_side_by_side_and_two_who_want_out() {
-    for p in places() {
+    for (p, far) in places().iter().flat_map(|p| [250_000, 450_000].map(|far| (p, far))) {
         let beds = [
-            (SLEEPER, p.outside(-320_000, 450_000), 0),
-            (SLEEPER + 1, p.outside(320_000, 450_000), 0),
+            (SLEEPER, p.outside(-320_000, far), 0),
+            (SLEEPER + 1, p.outside(320_000, far), 0),
         ];
         let who = [
             (WALKER, p.inside(0, 900_000)),
@@ -356,9 +357,19 @@ fn i11528_two_asleep_side_by_side_and_two_who_want_out() {
         let mut w = World::new(p.town.copy().unwrap(), &who, &beds);
         w.walk(1, WALKER, p.outside(-600_000, 4 * S));
         w.walk(2, WALKER + 1, p.outside(600_000, 4 * S));
-        let took = w.until(40 * S, |w| w.ended.len() == 2);
+        let since = w.now;
+        while w.ended.len() < 2 && w.now - since < 40 * S {
+            if (w.now - since) % S == 0 {
+                let at = |who: u64| w.at(who).1;
+                let all = [WALKER, WALKER + 1, SLEEPER, SLEEPER + 1].map(at);
+                let mm = all.map(|p| (p.x / 1_000, p.z / 1_000));
+                println!("#11528   {} s {mm:?} {:?}", (w.now - since) / S, w.b.unstuck.ladder.lie_before().len());
+            }
+            w.tick();
+        }
+        let took = w.now - since;
         println!(
-            "#11528 two of each, {} wide: {took:?} {:?} {} {}, made way {:?}",
+            "#11528 two of each, {} wide, {far} off: {took} {:?} {} {}, made way {:?}",
             p.way.width,
             w.ended,
             w.why(1),
@@ -375,7 +386,7 @@ fn i11528_two_asleep_side_by_side_and_two_who_want_out() {
         went.sort();
         went.dedup();
         assert_eq!(went.len(), asked, "nobody goes twice");
-        assert!((1..=2).contains(&asked), "{asked}");
+        assert!(asked <= 2 && (asked > 0 || far > 250_000), "{asked}");
     }
 }
 
@@ -384,7 +395,7 @@ fn i11528_two_asleep_side_by_side_and_two_who_want_out() {
 #[test]
 fn i11528_an_agent_back_in_the_middle_has_its_body() {
     for p in places() {
-        let bed = (SLEEPER, p.outside(0, 450_000), 0);
+        let bed = (SLEEPER, p.outside(0, 250_000), 0);
         let who = [(WALKER, p.inside(0, 900_000))];
         let mut w = World::new(p.town.copy().unwrap(), &who, &[bed]);
         w.walk(1, WALKER, p.outside(0, 5 * S));
@@ -430,9 +441,9 @@ fn i11528_a_restart_in_the_middle_leaves_it_asleep_and_the_way_free() {
         let mut b = Bodies::new(p.town.copy().unwrap(), TICK).unwrap();
         for (body, (pose, _)) in &placed {
             let node = pose.frame.node;
-            let at = b.town.surfaces[&node]
-                .place(*body, pose.frame, pose.position, pose.orientation)
-                .unwrap();
+            let (on, build) = (&b.town.surfaces[&node], Build::STANDARD);
+            let (at, facing) = (pose.position, pose.orientation);
+            let at = sim::slots::placed_off(on, *body, pose.frame, at, facing, build).unwrap();
             b.add_body_at(common::humanoid(), at, &placed).unwrap();
         }
         let now = w.now + 5 * S;
@@ -465,16 +476,19 @@ fn i11528_a_restart_in_the_middle_leaves_it_asleep_and_the_way_free() {
 #[test]
 fn i11528_nowhere_else_to_lie_or_awake_and_the_walk_says_who_is_there() {
     for p in places() {
-        // Behind the sleeper the ground is full: others sleep there, body by body.
+        // Behind the sleeper and beside the hall the ground is full: others sleep there, body by body.
         let ring =
-            (-11..=11).flat_map(|i| (0..=12).map(move |j| (i * 600_000, 450_000 + j * 600_000)));
+            (-11..=11).flat_map(|i: i64| (-6..=12).map(move |j| (i * 600_000, 450_000 + j * 600_000)));
         let full: Vec<_> = (ring
-            .filter(|&(along, far)| along != 0 || far > 450_000)
+            .filter(|&(along, far)| match far {
+                450_000 => along != 0,
+                _ => far > 450_000 || along.abs() >= 3_600_000,
+            })
             .enumerate())
         .map(|(k, (along, far))| (SLEEPER + 1 + k as u64, p.outside(along, far), 0))
         .collect();
         for (others, awake) in [(full, false), (Vec::new(), true)] {
-            let bed = p.outside(0, 450_000);
+            let bed = p.outside(0, 250_000);
             let mut beds = vec![(SLEEPER, bed, 0)];
             beds.extend(others);
             let mut w = World::new(
@@ -536,8 +550,8 @@ fn i11528_two_doors_side_by_side_and_nobody_goes_to_and_fro() {
     assert_eq!(doors.len(), 2);
     let before = |e: &End, far: i64| (e.floor, Vec3::new(e.middle().x, 0, e.middle().z + far));
     let beds = [
-        (SLEEPER, before(&doors[0], 450_000), 0),
-        (SLEEPER + 1, before(&doors[1], 450_000), 0),
+        (SLEEPER, before(&doors[0], 250_000), 0),
+        (SLEEPER + 1, before(&doors[1], 250_000), 0),
     ];
     let (inside, outside) = (p.inside(-800_000, 2 * S), p.outside(-800_000, 4 * S));
     let mut w = World::new(
@@ -583,20 +597,21 @@ fn i11528_two_doors_side_by_side_and_nobody_goes_to_and_fro() {
 #[test]
 fn i11528_a_place_far_off_is_waited_for() {
     for p in places() {
-        let ring =
-            (-6..=6).flat_map(|i: i64| (0..=6).map(move |j| (i * 600_000, 450_000 + j * 600_000)));
-        // A lane straight out from the door is free, too narrow to lie beside.
-        let full = ring.filter(|&(along, _)| along.abs() > 600_000);
+        // A lane straight out from the door is free, wide enough to walk and too narrow to lie down in. Beside the crowd
+        // there is room, nearer than the lane's end, and only over others.
+        let full = (-6..=6)
+            .filter(|&i: &i64| i != 0)
+            .flat_map(|i| (0..=6).map(move |j| (i * 640_000, 450_000 + j * 600_000)));
         let mut beds: Vec<_> = (full.enumerate())
             .map(|(k, (along, far))| (SLEEPER + 1 + k as u64, p.outside(along, far), 0))
             .collect();
-        beds.push((SLEEPER, p.outside(0, 450_000), 0));
+        beds.push((SLEEPER, p.outside(0, 250_000), 0));
         let mut w = World::new(
             p.town.copy().unwrap(),
             &[(WALKER, p.inside(0, 2 * S))],
             &beds,
         );
-        w.walk(1, WALKER, p.outside(0, 7 * S));
+        w.walk(1, WALKER, p.outside(0, 9 * S));
         let mut anew = Vec::new();
         for _ in 0..60 * S / TICK {
             w.tick();
@@ -604,14 +619,14 @@ fn i11528_a_place_far_off_is_waited_for() {
                 anew.push((
                     w.now,
                     w.lies(SLEEPER),
-                    dist(w.at(SLEEPER).1, p.outside(0, 450_000).1),
+                    dist(w.at(SLEEPER).1, p.outside(0, 250_000).1),
                 ));
             }
         }
         let took = w.ended_at.get(&id(1)).map(|at| at - 100 * S);
         println!("#11528 timed anew at {anew:?}");
         assert!(anew.last().is_some_and(|a| a.2 > 300_000), "{anew:?}");
-        let far = dist(w.at(SLEEPER).1, p.outside(0, 450_000).1);
+        let far = dist(w.at(SLEEPER).1, p.outside(0, 250_000).1);
         println!(
             "#11528 a far place: {took:?} {:?} {}, {far} off",
             w.ended,

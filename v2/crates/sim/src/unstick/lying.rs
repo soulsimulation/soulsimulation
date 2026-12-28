@@ -26,6 +26,8 @@ const ENDS: i64 = 570_000;
 /// there is room.
 const APART: i64 = 100_000;
 const AHEAD: i64 = 1_200_000;
+/// How much nearer than both radii its way goes past others who lie there, µm: the ground's rounding.
+const ROUNDS: i64 = 10_000;
 /// How near a way's end one who comes up to it stands when somebody lies there, µm.
 pub(super) const LYING_BY: i64 = 1_500_000;
 
@@ -260,7 +262,8 @@ pub fn before_a_way(runner: &Runner, town: &Town, who: Id) -> bool {
 /// The nearest place on its own floor where `who`, who lies there, shuts no way out: its middle, head and feet clear of
 /// every end of a doorway, a step or stairs, with the ground just before each free as well where there is such a place;
 /// clear of every other body, of where walks are on their way to, and of `kept`; where a walk may end, and straight
-/// ahead: a few steps in its sleep, round no corner and over no step. None within [`FAR`].
+/// ahead: a few steps in its sleep, round no corner, over no step and over nobody else who lies there. None within
+/// [`FAR`].
 pub fn off_the_ways(runner: &Runner, town: &Town, who: Id, kept: &[Vec3]) -> Option<(Id, Vec3)> {
     let c = &runner.controller;
     let body = c.body(who)?;
@@ -271,12 +274,19 @@ pub fn off_the_ways(runner: &Runner, town: &Town, who: Id, kept: &[Vec3]) -> Opt
     // Each way's end here, where a body stands who has crossed it, and that point a little farther out.
     let ways = town.ends_near(node, from, reach);
     let mut others: Vec<(Vec3, i64)> = Vec::new();
+    // Who lies on this floor as well: nobody is walked over them.
+    let mut lying: Vec<(Vec3, i64)> = Vec::new();
     for (id, _) in c.near().bodies_within(node, [from.x, from.z], reach) {
         if id != who
             && let Some(b) = c.body(id)
         {
             let far = mine + radius(id) + APART;
             others.extend(crate::host::near_points(c, b).map(|(_, p)| (p, far)));
+            if lies_on_floor(c, b) {
+                // One it lies beside already is left as near as it is.
+                let past = mine + radius(id);
+                lying.extend(crate::host::near_points(c, b).map(|(_, p)| (p, past.min(len(from, p)))));
+            }
         }
     }
     let on_their_way = runner.granted.iter().filter(|&(&id, _)| {
@@ -313,7 +323,8 @@ pub fn off_the_ways(runner: &Runner, town: &Town, who: Id, kept: &[Vec3]) -> Opt
             let stands = |p: Vec3| town.walk_spot(body, node, p);
             (clear && lies[1..].iter().all(|&p| stands(p).is_some())).then_some(())?;
             let to = stands(to)?;
-            town.walks_straight(body, to).then_some((node, to))
+            let past = |&(o, far): &(Vec3, i64)| to_segment(from, to, o) >= far - ROUNDS;
+            (lying.iter().all(past) && town.walks_straight(body, to)).then_some((node, to))
         })
     };
     place(AHEAD).or_else(|| place(0))
