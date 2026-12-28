@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { exportFacts, mapFor } from './world.mjs';
-import { entriesIn } from '../../../../v2/tools/import-eden/export/with.ts';
 import { effects, apply, parentOf } from '../../../../packages/form-rules/src/effects.ts';
 
 const root = resolve(import.meta.dirname, '../../../..');
@@ -34,7 +33,6 @@ test('the Camp pencil keeps its place and points along the hand when carried', (
 test('the same pencil picks up in one free hand and stays put when both are full', () => {
   const dir = mkdtempSync(join(tmpdir(), 'camp-pencil-'));
   try {
-    const entries = entriesIn(join(root, 'content/kinds'));
     const body = read(join(root, 'content/kinds/body/humanoid.json'));
     const facts = read(exportFacts(camp, join(dir, 'mapped.json'), mapFor(camp)));
     const original = read(exportFacts(camp, join(dir, 'plain.json')));
@@ -50,7 +48,8 @@ test('the same pencil picks up in one free hand and stays put when both are full
     assert.equal(pencil.slot.id, 'top');
     assert.deepEqual(pencil.pose, [150, 760, -300, 90000]);
     assert.deepEqual(pencil, { ...original.things.find(t => t.name === pencil.name), entry: kind });
-    const entry = entries.get(kind).entry;
+    const entry = read(join(root, 'content/kinds/art/drawing_pencil.json'));
+    assert.equal(entry.kind, kind);
     assert.equal(entry.motion.how, 'one_hand');
     assert.deepEqual(entry.forms, {});
     for (const full of [false, true]) {
