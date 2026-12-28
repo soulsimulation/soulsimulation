@@ -8,6 +8,7 @@ import { registerHooks } from 'node:module';
 import { WorldModel, coreLibrary } from '@souls/world-compiler';
 import { TILE_M, TILE_N, Terrain } from '@souls/ground';
 import { groundBaseFor } from './gen-mesh/ground-palette.ts';
+import { OWN_GROUND } from './gen-mesh/own-ground-shader.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import { GroundPast } from './v2-engine/ground-versions.ts';
 import { fixTerrain } from './v2-engine/source/scene-offer.ts';
@@ -103,8 +104,8 @@ async function raising(half = 500, started = '', bumps = 0) {
   const host = self as unknown as { squareSteps(...a: unknown[]): Generator }, real = host.squareSteps, shapes: string[] = []; host.squareSteps = function (key, ...a) { shapes.push(key as string); return real.call(this, key, ...a); };
   groundTime.now = hill;
   const picture = async (one = false) => { const real = performance.now; let t = real.call(performance); if (one) performance.now = () => (t += 5); try { layer.followGround(null); } finally { performance.now = real; } await new Promise((go) => setTimeout(go)); };   // `one`: one step of the work
-  /** Every colour of every square, and of its edge. */
-  const colours = () => new Map([...self.sectors].map(([k, m]) => [k, [m, ...m.children as THREE.Mesh[]].map((o) => ({ c: [...o.geometry.getAttribute('color').array], of: o.material }))]));
+  /** Every colour of every square, and of its edge, and where a place has its own. */
+  const colours = () => new Map([...self.sectors].map(([k, m]) => [k, [m, ...m.children as THREE.Mesh[]].map((o) => ({ c: [...o.geometry.getAttribute('color').array, ...o.geometry.getAttribute(OWN_GROUND)?.array ?? []], of: o.material }))]));
   /** What is drawn is what a page that is opened now draws, to the last corner. */
   const asNew = (say: string) => { const was = colours(); self.rebuildTerrain(); const now = colours(); assert.equal(was.size, now.size);
     for (const [k, parts] of now) { assert.equal(was.get(k)!.length, parts.length, `${say}, ${k}: its edge`); parts.forEach(({ c, of }, i) => { const had = was.get(k)![i]; assert.equal(had.of, of, `${say}, ${k}: its material`); let off = 0; for (let v = 0; v < c.length; v++) off = Math.max(off, Math.abs(c[v] - had.c[v])); assert.ok(had.c.length === c.length && off < 1e-6, `${say}, ${k}: ${off} off`); }); } };
@@ -120,13 +121,22 @@ test('the ground gets another colour while its shape is still being made: every 
   }
 });
 
+test('a lawn that cannot be drawn in the new colours keeps nothing else from them, and is tried again by itself', async () => {
+  const { layer, self, change, palette, pass, wears } = await layerOf(); change({ upserts: [thing('lawn'), thing('other', 9)] });
+  const model = self.model as unknown as { resolvedDef(id: string): Record<string, unknown> }, real = model.resolvedDef, draw = self.draw, drawn: string[] = []; let broken = true;
+  self.draw = (e) => { if (e.id === 'lawn' && broken) throw new Error('no picture'); drawn.push(e.id); }; model.resolvedDef = function (id) { return { ...real.call(this, id), make: { kind: 'gen', gen: 'lawn/1' } }; };
+  palette('desert', { removes: ['other'], upserts: [thing('new', 12)] }); model.resolvedDef = real; assert.deepEqual([wears(), self.model.entities.has('other'), drawn.includes('new'), drawn.includes('lawn')], ['desert', false, true, false]);
+  broken = false; pass(600); assert.ok(drawn.includes('lawn')); self.draw = draw; layer.dispose();
+});
+
 test('two colours one after the other: the last wins', async () => {
   const { layer, self, palette, shapes, picture, asNew } = await raising(); await picture(); await picture(); palette('desert'); await picture(); await picture(); palette('snow'); while (self.groundMaker!.busy) await picture();
   assert.equal(shapes.length, 16); asNew('the second'); assert.ok([...self.sectors.values()].every((m) => m.userData.palette === 'snow')); layer.dispose();
 });
 
 test('to the meadow and away from it: the square takes the other material too', async () => {
-  for (const [from, to] of [['meadow', 'desert'], ['desert', 'meadow']]) { const { layer, self, palette, picture, asNew } = await raising(500, from); for (let i = 0; i < 4; i++) await picture(); palette(to); while (self.groundMaker!.busy) await picture(); asNew(`${from} to ${to}`); layer.dispose(); }
+  const place = (of: string) => `${of}~~~~~221913.2a1f18.4a413b.221913@-20,-20 30,-20 30,40 -20,40`;   // one place in it with colours of its own
+  for (const [from, to] of [['meadow', 'desert'], ['desert', 'meadow'], ['meadow', place('meadow')], [place('meadow'), 'meadow'], [place('meadow'), 'desert'], ['desert', place('meadow')], ['desert', place('desert')]]) { const { layer, self, palette, picture, asNew } = await raising(500, from); for (let i = 0; i < 4; i++) await picture(); palette(to); while (self.groundMaker!.busy) await picture(); asNew(`${from} to ${to}`); layer.dispose(); }
 });
 
 test('a large world: the far form and the edges of the squares near by have the new colour as well', async () => {
