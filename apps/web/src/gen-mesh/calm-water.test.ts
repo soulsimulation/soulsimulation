@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
 import { seaCalm, seaEnds, shoreWater, waterMaterial } from './water.ts';
+import { beyond } from './beyond.ts';
 
 const facts = (area: [number, number][], world: [number, number, number, number]) => {
   const g = shoreWater(area, world), p = g.attributes.position, u = g.attributes.waterUv, idx = g.index!; let m2 = 0, least = Infinity;
@@ -26,9 +27,14 @@ test('a pond has shore all round', () => {
 });
 test('only a sea that asks for it is calm, and it has a program of its own', () => {
   assert.equal(seaCalm({}), null); assert.equal(seaCalm({ calm: 0 }), null); assert.deepEqual(seaCalm({ calm: 2 }), { calm: 1, shallow: '#6f7a68' });
-  assert.equal(waterMaterial({ color: '#123456' }).customProgramCacheKey(), 'l3-water-still'); const calm = [null, { x: 0, z: 0, r: 2400 }, 'past' as const].map((way) => { const m = waterMaterial({ color: '#123456', still: seaCalm({ calm: 1 }), ...(way === 'past' ? { past: true } : { letGo: way }) }), t = { uniforms: {} as Record<string, { value: unknown }>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }; m.onBeforeCompile(t as never, null as never); return { key: m.customProgramCacheKey(), text: t.vertexShader + t.fragmentShader, bed: (t.uniforms.uBed.value as THREE.Vector3).z, cap: t.uniforms.uAirCap.value as number }; });
-  assert.deepEqual(calm.map((c) => c.key), ['l3-water-still-calm/2', 'l3-water-still-calm/2', 'l3-water-still-calm/2']); assert.equal(new Set(calm.map((c) => c.text)).size, 1, 'one key, one text: the lake and the sea beyond it are one program');
-  assert.deepEqual(calm.map((c) => c.bed), [0, 2400, 0]); assert.equal(calm[2].cap, calm[1].cap, 'both parts of a sea have the same air, or a line lies between them'); assert.ok(calm[0].cap >= 1e9, 'the lake takes the whole air'); assert.equal(calm[1].cap, 2100); assert.match(calm[0].text, /if \(uBed\.z > 0\.0\) \{ vec2 wo/);
+  assert.equal(waterMaterial({ color: '#123456' }).customProgramCacheKey(), 'l3-water-still'); const calm = [null, { x: 0, z: 0, r: 2400 }].map((letGo) => { const m = waterMaterial({ color: '#123456', still: seaCalm({ calm: 1 }), letGo }), t = { uniforms: {} as Record<string, { value: unknown }>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }; m.onBeforeCompile(t as never, null as never); return { key: m.customProgramCacheKey(), text: t.vertexShader + t.fragmentShader, bed: (t.uniforms.uBed.value as THREE.Vector3).z, cap: t.uniforms.uAirCap.value as number }; });
+  assert.deepEqual(calm.map((c) => c.key), ['l3-water-still-calm/2', 'l3-water-still-calm/2']); assert.equal(calm[0].text, calm[1].text, 'one key, one text: the lake and the sea beyond it are one program');
+  assert.deepEqual(calm.map((c) => c.bed), [0, 2400]); assert.ok(calm[0].cap >= 1e9, 'the lake takes the whole air'); assert.equal(calm[1].cap, 2100); assert.match(calm[0].text, /if \(uBed\.z > 0\.0\) \{ vec2 wo/);
+});
+test('the sea past the view\'s end is greyed by the air as the sea before it, or a line lies between the two (#10723)', () => {
+  const cap = (m: THREE.Material) => { const t = { uniforms: {} as Record<string, { value: unknown }>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }; m.onBeforeCompile(t as never, null as never); return t.uniforms.uAirCap?.value; };
+  const still = seaCalm({ calm: 1 }), before = waterMaterial({ color: '#123457', still, letGo: { x: 0, z: 0, r: 2400 } }), past = beyond(waterMaterial({ color: '#123457', still, opacity: 0.97 }), 0, true);
+  assert.equal(cap(past), cap(before)); assert.equal(cap(before), 2100); assert.equal(cap(beyond(waterMaterial({ color: '#123457' }), 0, true)), undefined, 'any other sea has no such number');
 });
 test('small points and bays in the shore do not fold the strips far in over each other, and the water beyond is all deep', () => {
   const coast = Array.from({ length: 121 }, (_, i): [number, number] => { const x = -1300 + i * 22; return [x, 3.4 * Math.sin(x / 47) + 1.7 * Math.sin(x / 19 + 2) + 0.7 * Math.sin(x / 8.3 + 1)]; }), f = facts([...coast, [1340, 900], [-1300, 900]], [-1200, -500, 1200, 800]);

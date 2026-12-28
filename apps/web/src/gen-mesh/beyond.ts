@@ -61,6 +61,7 @@ export function beyond<M extends THREE.MeshStandardMaterial>(near: M, base: numb
   m.depthWrite = !over; m.polygonOffset = false; m.name = 'far land beyond';
   m.onBeforeCompile = (sh, renderer) => {
     own.call(m, sh, renderer);
+    if (sh.uniforms.uAirCap) sh.uniforms.uAirCap = { value: AIR_CAP_M };   // a calm sea: the air greys this part as it does the one before it (water.ts), or a line lies between the two
     Object.assign(sh.uniforms, LONG_AIR, FAR_SKY, { uSkyDepth: SKY_DEPTH, uBase: { value: base } });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uSkyDepth, uBase;\nvarying float vPastView;\nvarying vec3 vFarTo;')
       .replace('#include <project_vertex>', /* glsl */`float farP = projectionMatrix[3][2] / (projectionMatrix[2][2] + 1.0), farAway = max(length(transformed.xz - cameraPosition.xz), 1.0), eyeUp = max(cameraPosition.y - uBase, 0.5), falls = farAway * farAway * ${FALLS.toExponential(5)};
