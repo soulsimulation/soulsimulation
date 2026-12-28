@@ -14,6 +14,8 @@ import { speakingNow } from '../src/dialogue-speaking.ts';
 import { fakeStage, loaded, type FakeStage } from './broadcast-stage-fake.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
+// (the cases below were written with these times; the pace itself: scene-room.test.ts, #11512)
+Object.assign(HOLD, { least: 15, quiet: 30 });
 
 // (the page's clock runs with the frames, not with the machine)
 let clock = 0; performance.now = () => clock * 1000; Date.now = () => 1.7e12 + clock * 1000;
@@ -123,7 +125,8 @@ test('where the drawn scene is never looked at the camera does not wait for a wa
 });
 test('staying on a ride: another side within a minute, the rider on it all along; automatic\'s ride keeps its one side', async () => {
   const w = await onAda(), hints = w.b.hints!, sides: number[] = []; w.put('bo', .4, 'paint'); w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never }); const inner = w.b as unknown as { ride: { azimuth: number; near?: number } | null };
-  const rows = w.play(180, () => { if (inner.ride) sides.push(inner.ride.azimuth); }), changes = rows.filter((r, i) => i && r.path === 'ride' && inner.ride && Math.abs(sides[i]! - sides[i - 1]!) > .004).length; assert.ok(rows.slice(60).every((r) => r.path === 'ride')); assert.ok(changes > 200, `${changes}`);
+  // (4.5 s and not 3 before every picture is the ride's: by the boarding rule the picture on the ground stands 4 s before the shot of a ride that hasn't set off, scene-stay.ts `BOARDING.stands`)
+  const rows = w.play(180, () => { if (inner.ride) sides.push(inner.ride.azimuth); }), changes = rows.filter((r, i) => i && r.path === 'ride' && inner.ride && Math.abs(sides[i]! - sides[i - 1]!) > .004).length; assert.ok(rows.slice(90).every((r) => r.path === 'ride')); assert.ok(changes > 200, `${changes}`);
   assert.ok(Math.max(...sides) - Math.min(...sides) > 2); assert.ok(Math.max(...sides.slice(1).map((s, i) => Math.abs(s - sides[i]!))) < .02, 'slowly'); w.close();
 });
 test('somebody stayed on turns their back: the camera goes to the planner\'s view of the face within 5 s, though the shot is young', async () => {

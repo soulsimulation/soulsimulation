@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { besides, goingRound, HOLD, otherSide, SceneHold, type HeldView, type HoldFrame } from '../src/scene-hold.ts';
+// (the cases below were written with these times; the pace itself: scene-room.test.ts, #11512)
+Object.assign(HOLD, { least: 15, quiet: 30 });
 
 type V3 = [number, number, number];
 /** A view of somebody at `c` from `deg` round them, `r` m away. */
@@ -29,6 +31,11 @@ test('hidden, walked off, or measured as empty: the view is lost and left at onc
   hid.play(1, from(30)); const rows = hid.play(3, from(30), null, { sees: () => { k++; return false; } }); assert.equal(rows.filter((r) => r.cut).length, 1); assert.ok(rows.findIndex((r) => r.cut) <= 21);
   const off = film({ way: () => false }); off.play(4, from(0), 'cut'); off.play(2, from(30), 'cut'); assert.equal(off.play(3, from(30, 5, [20, 1, 0]), null, { at: [20, 1, 0] }).filter((r) => r.cut).length, 1);
   const empty = film(); empty.play(4, from(0), 'cut'); empty.h.lose(); assert.equal(empty.play(1, from(30), 'cut')[0]!.cut, true);
+});
+test('the planner gives a shot up after 1 s: it stands its 2.5 s while its people are seen, then one cut; hidden or empty, it is left at once', () => {
+  const cuts = (say: (f: ReturnType<typeof film>) => void, more: Partial<HoldFrame> = {}) => { const f = film(); f.play(1, from(0), 'cut', { walks: true }); say(f); f.play(5, from(120), 'cut', { walks: true, ...more }); return f.seen.slice(1).filter((r) => r.cut).map((r) => Math.round(r.t * 10) / 10); };
+  const [at, ...more] = cuts((f) => f.h.lose(true)); assert.ok(at! >= HOLD.shot && at! < HOLD.shot + .2, `${at}`); assert.deepEqual(more, []);
+  for (const other of [cuts((f) => f.h.lose(true), { sees: () => false }), cuts((f) => { f.h.lose(true); f.h.lose(); }), cuts((f) => { f.h.lose(); f.h.lose(true); })]) assert.ok(other[0]! < 1.2, `${other}`);
 });
 test('a planner whose camera goes round them by itself, with no cut: a little way in a shot, softly slowed, then it stands its time', () => {
   const f = film(); f.play(1, from(0), 'cut'); for (let i = 0; i < 600; i++) f.play(.05, from(i * .6)); const deg = f.seen.map((r) => Math.atan2(r.view.position[2], r.view.position[0]) * 180 / Math.PI);
@@ -89,4 +96,7 @@ test('the lens belongs to the shot: a slow move keeps it, and it stands there un
   const cut = f.play(3, lens(from(170), 30), 'cut', { sees: () => false }), at = cut.findIndex((r) => r.cut); assert.ok(at > 0); assert.ok(cut.slice(0, at).every((r) => r.view.fov === 40) && cut.slice(at).every((r) => r.view.fov === 30));
   // a much wider lens there (who is whole in it is not in this one), or a much narrower: no move; a cut once the shot has its time
   for (const fov of [50, 20]) { const g = film(); g.play(8, lens(from(0), 40), 'cut'); const all = g.play(20, lens(from(90), fov), 'cut'), i = all.findIndex((r) => r.cut); assert.ok(i > 0); assert.ok(all.slice(0, i).every((r) => r.view.fov === 40 && r.view.position[0] === 5)); assert.equal(all.at(-1)!.view.fov, fov); }
+});
+test('#11512: a shot whose time is up in the middle of a line waits for its end, some seconds at most', () => {
+  for (const [says, t] of [[false, HOLD.least], [true, HOLD.least + HOLD.pause]] as const) { const f = film({ way: () => false, says }); f.play(8, from(0), 'cut'); f.play(30, from(120), 'cut'); assert.equal(Math.round(f.seen.slice(1).find((r) => r.cut)!.t), t); }
 });

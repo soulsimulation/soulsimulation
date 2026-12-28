@@ -6,12 +6,17 @@
  */
 export type HeldView = { position: readonly [number, number, number]; target: readonly [number, number, number]; fov: number };
 export const HOLD = {
-  /** A shot lasts this long at least, `quiet` where little happens; a change that would only jump a little waits until `long` (s). */
-  least: 15, quiet: 30, long: 60,
+  /** #11512, the pace while staying: a picture has this long while somebody of it speaks or does something, and `quiet` where
+   *  little happens, for there only another side is new; and up to `pause` more till a line or a throw is over (s). */
+  least: 30, quiet: 12, pause: 4,
+  /** A change that would only jump a little waits until then (s). */
+  long: 60,
   /** Within a shot Broadcast's camera may move by itself so far round them (radians); more is another angle, and waits for its time. */
   drift: .3,
   /** The people hidden or out of the picture for this long are a view lost: left at once (s). */
   lost: 1,
+  /** No shot is shorter than this (s) while its people are still seen in it, whatever the planner gave up: a second's shot reads as a stumble. */
+  shot: 2.5,
   /** Nobody in it turns so much as a cheek to it for this long, while Broadcast's own view shows a face: its time is up; but
    *  never twice within `turns` (s), or one who dances would keep the camera going. */
   away: 3, turns: 10,
@@ -29,7 +34,7 @@ export type HoldFrame = {
   /** What Broadcast shows now; `change`: it cut, or began another framing without a cut. */
   view: HeldView; change: 'cut' | 'framing' | null;
   /** Where the first of the shot's people is (chest height), whether they walk, and whether little happens. */
-  at: readonly [number, number, number]; walks: boolean; quiet: boolean;
+  at: readonly [number, number, number]; walks: boolean; quiet: boolean; /** Somebody of it is in the middle of a line, or of something short. */ says?: boolean;
   /** They go faster than anybody walks (in a car): no camera that stands keeps them, so Broadcast's own shot goes on. */
   fast?: boolean;
   /** Whether they are seen from a view; whether the camera can go through these places with them in sight. */
@@ -55,7 +60,7 @@ const apart = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! -
 
 export class SceneHold {
   private mode: 'with' | 'hold' | 'move' = 'with'; private since: number | null = null; private view: HeldView | null = null;
-  private at: V3 = [0, 0, 0]; private far = 1; private asked = -Infinity; private lostAt: number | null = null; private awayAt: number | null = null; private turnedAt = -Infinity; private gone = false;
+  private at: V3 = [0, 0, 0]; private far = 1; private asked = -Infinity; private lostAt: number | null = null; private awayAt: number | null = null; private turnedAt = -Infinity; private gone = false; private stands = false;
   private from: HeldView | null = null; private began = 0; private lasts = 0;
   /** How far round them the move goes: who walks through between its two ends does not turn it about. */
   private round = 0;
@@ -68,26 +73,28 @@ export class SceneHold {
   /** How long the shot on screen has run (s). */
   age(now: number): number { return this.since === null ? 0 : now - this.since; }
   reset(): void { this.turnedAt = -Infinity; this.anew(); }
-  private anew(): void { this.mode = 'with'; this.since = this.view = this.lostAt = this.awayAt = null; this.gone = false; this.first = this.lens = null; this.speed = { eye: [0, 0, 0], look: [0, 0, 0] }; }
-  /** The shot on screen shows nothing (Broadcast measured it): it is left at once. */
-  lose(): void { this.gone = true; }
+  private anew(): void { this.mode = 'with'; this.since = this.view = this.lostAt = this.awayAt = null; this.gone = this.stands = false; this.first = this.lens = null; this.speed = { eye: [0, 0, 0], look: [0, 0, 0] }; }
+  /** The shot on screen shows nothing (Broadcast measured it): it is left at once. `stands`: it is only given up by the planner, and
+   *  has its `HOLD.shot` first while its people are seen. */
+  lose(stands = false): void { this.stands = stands && (this.stands || !this.gone); this.gone = true; }
   /** The view for the screen. `own`: not Broadcast's (it stands, or moves over to it); `cut`: the picture jumps on this frame. */
   step(f: HoldFrame): { view: HeldView; own: boolean; cut: boolean } {
     if (this.since === null || !this.view) return this.take(f, f.change === 'cut');
-    const least = f.quiet ? HOLD.quiet : HOLD.least, dark = f.blind !== undefined && f.blind !== false;
+    const least = (f.quiet ? HOLD.quiet : HOLD.least) + (f.says ? HOLD.pause : 0), dark = f.blind !== undefined && f.blind !== false;
+    const gone = this.gone && !(this.stands && f.now - this.since < HOLD.shot && f.sees(this.view) && !f.covered?.(this.view));
     if (this.mode === 'with') {
       const a = polar(this.first!.position, f.at), b = polar(f.view.position, f.at), goes = Math.abs(turn(b.a - a.a)) > HOLD.drift;
       const passes = f.fast || f.change !== 'cut' && (f.walks || !goes && f.change === null);
-      if (passes && !this.gone) { if (f.change) this.since = f.now; if (f.change || f.walks || f.fast) this.first = f.view; if (f.change === 'cut') this.lens = null; const v = this.lens === null ? f.view : { ...f.view, fov: this.lens }; this.went(v, f.dt); this.view = v; return { view: v, own: v.fov !== f.view.fov, cut: f.change === 'cut' }; }
+      if (passes && !gone) { if (f.change) this.since = f.now; if (f.change || f.walks || f.fast) this.first = f.view; if (f.change === 'cut') this.lens = null; const v = this.lens === null ? f.view : { ...f.view, fov: this.lens }; this.went(v, f.dt); this.view = v; return { view: v, own: v.fov !== f.view.fov, cut: f.change === 'cut' }; }
       this.stand(f);
     } else if (this.mode === 'move') {
       // (they walk through a place at either end: there is no way round them from there)
       const near = Math.min(polar(this.from!.position, f.at).r, polar(f.view.position, f.at).r) < 1;
-      if (near || f.change === 'cut' || dark && !this.gone && this.lostAt !== null && f.now - this.lostAt >= HOLD.lost) this.stand(f);
+      if (near || f.change === 'cut' || dark && !gone && this.lostAt !== null && f.now - this.lostAt >= HOLD.lost) this.stand(f);
       else {
         // (what the way was clear of may have come since: a door, somebody)
         if (f.sees(this.view)) this.lostAt = null; else this.lostAt ??= f.now;
-        if (this.gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost) return this.take(f, true);
+        if (gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost) return this.take(f, true);
         const k = (f.now - this.began) / this.lasts, e = ease(Math.min(1, k)), a = this.from = this.slow(this.from!, f.dt);
         // (there: the shot goes on, with the lens it had)
         if (k >= 1) { this.anew(); this.since = f.now; this.first = f.view; this.lens = a.fov === f.view.fov ? null : a.fov; this.view = { ...f.view, fov: a.fov }; return { view: this.view, own: this.lens !== null, cut: false }; }
@@ -106,7 +113,7 @@ export class SceneHold {
     const back = f.now - this.turnedAt >= HOLD.turns && this.awayAt !== null && f.now - this.awayAt >= HOLD.away;
     const age = f.now - this.since, worse = dark || !!f.covered?.(f.view) && !f.covered(v);
     // (hidden or gone: no looking for a way first)
-    if (this.gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost && !dark) return this.take(f, true);
+    if (gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost && !dark) return this.take(f, true);
     if (!worse && (back || age >= least) && f.now - this.asked >= .5) {
       const p = polar(v.position, f.at), q = polar(f.view.position, f.at), round = Math.abs(turn(q.a - p.a)), way = apart(f.view.position, v.position), lens = Math.tan(v.fov * Math.PI / 360) / Math.tan(f.view.fov * Math.PI / 360);
       const free = round <= HOLD.round && way <= HOLD.far && lens >= HOLD.lens[0] && lens <= HOLD.lens[1] && f.way(Array.from({ length: 9 }, (_, i) => between(v.position, f.view.position, f.at, i / 8)));
