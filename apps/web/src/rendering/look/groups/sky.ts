@@ -97,11 +97,12 @@ registerLookFrame({
     dome.uDusk.value.set(air.around.r, air.around.g, air.around.b, k.drawn ? band : band * 0.4);
     dome.uSunColor.value.copy(mine ? light.sun.color : air.near).multiplyScalar(k.drawn || mine ? 1 : 1 - 0.65 * low); dome.uMoon.value.w = 0; dome.uBow.value.y = w.stars;
 
-    // the lights, each as bright as the page has it
+    // the lights, each as bright as the page has it; one a creator gave a colour keeps it
+    const asked = scene.userData.lightMine as { sun: boolean; light: boolean } | null | undefined;
     const sun = h.sun.sample()!, hemi = h.hemi.sample()!, fill = h.fill.sample()!;
-    h.sun.write(asBrightAs(grey.copy(sun).lerp(asBrightAs(air.light, sun, hue), clear), sun, hue));
+    h.sun.write(asBrightAs(grey.copy(sun).lerp(asBrightAs(air.light, sun, hue), asked?.sun ? 0 : clear), sun, hue));
     hue.copy(air.zenith).add(air.horizon); const l = luma(hue); hue.lerp(grey.setRGB(l, l, l), 1 - k.fill);
-    asBrightAs(hue, hemi, grey); h.hemi.write(hue.copy(hemi).lerp(grey, clear).multiplyScalar(lift));
+    asBrightAs(hue, hemi, grey); h.hemi.write(hue.copy(hemi).lerp(grey, asked?.light ? 0 : clear).multiplyScalar(lift));
     asBrightAs(NIGHT_FILL, fill, grey); h.fill.write(hue.copy(fill).lerp(grey, 1 - day));
     h.soft.apply(1 + (k.soft - 1) * open * (1 + w.dust));
 

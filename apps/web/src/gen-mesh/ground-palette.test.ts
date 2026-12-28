@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { areaColourFor, GROUND_PALETTES, groundBaseFor, groundRealismFor, horizonBaseFor, terrainColorDeferred, terrainColorFor } from './ground-palette.ts';
+import { areaColourFor, GROUND_PALETTES, groundBaseFor, groundRealismFor, horizonBaseFor, terrainColorDeferred, terrainColorFor, laidSnow } from './ground-palette.ts';
 import { coverPalette } from './ground-cover-recipe.ts';
 import { areaAt, areasOf, coloursOf, madeOf, openOf, RUN_M, withAreas, withColours } from './own-ground.ts';
 
@@ -26,7 +26,7 @@ test('#11569: a ground with colours of its own is drawn in them, on what it is m
     const own = withColours(palette, rows), c = drawn(own, palette === 'snow' ? 30 : 0);
     assert.equal(madeOf(own), palette);
     assert.equal(groundBaseFor(own), '#9c3b22', own);
-    for (const k of ['r', 'g', 'b'] as const) assert.ok(Math.abs(c[k] / red[k] - 1) < 0.2, `${own}: ${c.getHexString()}`);   // but for its patches of light and dark
+    for (const k of ['r', 'g', 'b'] as const) assert.ok(Math.abs(c[k] / red[k] - 1) < 0.3, `${own}: ${c.getHexString()}`);   // but for its patches of light and dark
     assert.equal(terrainColorDeferred(own), null, 'not mottled in other tones afterwards');
     assert.equal(groundRealismFor(own), false, 'nor under the green turf\'s shader');
     assert.equal(coverPalette(own), coverPalette(palette || 'grass'), 'what grows there still does');
@@ -59,9 +59,10 @@ test('#11569: one colour of its own makes a ground with soft patches; a very pal
   const red = new THREE.Color('#a8452a'), sand = walk(withColours('sand', [['ground:base', 0xa8452a]])), tenth = sand.length / 10;
   for (const k of ['r', 'g', 'b'] as const) assert.ok(Math.abs(mean(sand, k) / red[k] - 1) < 0.05, `${k} on the whole as given`);
   const spread = mean(sand.slice(-tenth), 'g') / mean(sand.slice(0, tenth), 'g');
-  assert.ok(spread > 1.12 && spread < 1.4, `light and dark patches: ${spread}`);
+  assert.ok(spread > 1.3 && spread < 1.65, `light and dark patches: ${spread}`);
   const snow = walk(withColours('snow', [['ground:base', 0xeef2f5]])), dark = snow.slice(0, tenth), light = snow.slice(-tenth);
-  assert.ok(snow.every((c) => Math.max(c.r, c.g, c.b) < 0.8), 'under white'); assert.ok(mean(snow, 'g') > 0.55, 'yet snow');
+  assert.ok(snow.every((c) => Math.max(c.r, c.g, c.b) < 0.7), 'under white'); assert.ok(mean(snow, 'g') > 0.45, 'yet snow');
+  const laid = laidSnow('#f2f4f6'), some = [0, 9, 23, 40, 71].map((x) => laid(x, 2 * x, 1)); assert.ok(some.every((c) => Math.max(...c) < 0.7 && c[2] > c[0]), 'and snow laid on a place, without a colour given, too');
   assert.ok(mean(dark, 'b') / mean(dark, 'r') > 1.08 * (mean(light, 'b') / mean(light, 'r')), 'the dark patches are cooler');
 });
 

@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import type { WorldModel } from '@souls/world-compiler';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { landGoesOn } from './beyond.ts';
-import { areaColourFor, areaPaintFor, groundBaseFor, groundRealismFor } from './ground-palette.ts';
+import { areaColourFor, areaPaintFor, groundBaseFor, groundRealismFor, laidSnow } from './ground-palette.ts';
 import { areasOf, mostlyOwn } from './own-ground.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
 import { EDGE_M, SOFT_LIFT, softAlong, softAway, softGround, softOrder, softSides } from './soft-ground.ts';
@@ -114,14 +114,14 @@ registerMesh({
       return mesh;
     }
     const edge = num(ctx.params.edge, 1), stripes = ctx.params.stripes === true && mat === 'grass', fr = areaFrame(poly), soup = new Soup(true);
-    const ground = rgb(groundBaseFor(pal)), turf = groundRealismFor(pal) && !stripes && (mat === 'grass' || mat === 'moss') && !(own && mostlyOwn(areasOf(pal), poly)), wear = areaPaintFor(pal, turf);
+    const ground = rgb(groundBaseFor(pal)), turf = groundRealismFor(pal) && !stripes && (mat === 'grass' || mat === 'moss') && !(own && mostlyOwn(areasOf(pal), poly)), wear = areaPaintFor(pal, turf), snow = mat === 'snow' ? laidSnow(typeof ctx.params.color === 'string' ? ctx.params.color : PAINT.snow) : null;
     // the squares of the land itself (`TERRAIN_STEP`): in smaller ones the land rose through the paint wherever a hollow began
     yield* drapeAreaSteps(soup, poly, 2, G(ctx), 0.02, (x, z, d) => {
-      let c = scale(base, 0.92 + hf(x, z) * 0.14);
+      let c = snow ? snow(x, z, 0.97 + hf(x, z) * 0.06) : scale(base, 0.92 + hf(x, z) * 0.14);
       if (mat === 'rock') c = scale(c, 0.85 + h01(Math.floor(x / 1.5), Math.floor(z / 1.5), 3) * 0.3);
       // mown stripes read from a height like old Eden's commons: 3.5 m bands, light 1.2x / dark 0.9x
       if (stripes) { const a = (x - fr.c[0]) * fr.u[0] + (z - fr.c[1]) * fr.u[1]; c = scale(c, Math.floor(a / 3.5) % 2 === 0 ? 1.2 : 0.9); }
-      if (edge > 0 && d < edge) c = mix(ground, c, Math.min(1, d / edge * (0.7 + hf(x, z, 2) * 0.6)));
+      if (edge > 0 && d < edge) c = mix(ground, c, Math.min(1, Math.max(snow ? 0.7 : 0, d / edge * (0.7 + hf(x, z, 2) * 0.6))));   // snow lies up to its outline
       return wear ? wear(c, x, z, 0.97 + hf(x, z) * 0.06) : c;
     });   // every square, none joined (`far`): sheets that overlap lie at the same height only while their triangles are the same
     const mesh = soupMesh(soup, `lawn ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false, layer: layerOf(poly, ctx.entity.born ?? 0) });

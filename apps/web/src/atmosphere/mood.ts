@@ -30,9 +30,10 @@ export function moodOf(rows: unknown): Mood | null {
   return any ? m : null;
 }
 
-/** Whether the sky, the haze or the lights have a colour of the world's own: then no look draws a sky of its own over it
- * (rendering/look/groups/sky.ts reads it as `scene.userData.skyMine`). */
-export const hasColours = (m: Mood | null): boolean => !!m && !!(m.zenith || m.horizon || m.haze || m.sun || m.light);
+/** Whether the sky or the haze has a colour of the world's own: then no look draws a sky of its own over it
+ * (rendering/look/groups/sky.ts reads it as `scene.userData.skyMine`). Light asked for alone leaves a look its
+ * sky, and the look leaves that light as it was asked (`scene.userData.lightMine`). */
+export const hasSky = (m: Mood | null): boolean => !!m && !!(m.zenith || m.horizon || m.haze);
 
 const t = new THREE.Color();
 /** How bright a colour of the sky is drawn at `day` (0 night, 1 day), and how far it takes the place of the page's own. */

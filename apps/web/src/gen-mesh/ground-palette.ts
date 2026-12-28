@@ -30,10 +30,12 @@ const PAL: Record<GroundPalette, P> = {
   clay: { low: '#8d8479', base: '#aaa298', high: '#9c9185', rock: '#8a7764', rockFrom: 0.5, noise: 0, shore: '#a29a90' },
   playa: { low: '#aaa8a2', base: '#b2b2b3', high: '#aaa392', rock: '#978d78', rockFrom: 0.5, noise: 0, shore: '#b4b4b1' },
 };
-/** A colour as ground can have it: a very pale one lies a shade under white, or the sun burns every form out of it. */
+/** A colour as ground can have it: a very pale one lies well under white, or the sun burns every form out of it, and leans
+ *  to blue as snow under a sky does. */
 function underWhite(hex: string): string {
-  const c = new THREE.Color(hex), l = lum(c);
-  return l > 0.45 ? `#${c.multiplyScalar((0.45 + (l - 0.45) * 0.45) / l).getHexString()}` : hex;
+  const c = new THREE.Color(hex), l = lum(c); if (l <= 0.4) return hex;
+  const to = 0.4 + (l - 0.4) * 0.25, k = to / l, cool = ss(0.4, 0.8, l);
+  return `#${c.setRGB(c.r * k * (1 - 0.05 * cool), c.g * k, c.b * k * (1 + 0.05 * cool)).getHexString()}`;
 }
 /** A palette's colours, or a ground's own over them (#11569, own-ground.ts): plain, neither mottled nor with the turf's
  *  shader, which paint in colours of their own; and no snow on a ground that was all snow. */
@@ -67,16 +69,22 @@ function paint(p: P, c: THREE.Color, y: number, slope: number, base: number): bo
 }
 const ss = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const lum = (c: { r: number; g: number; b: number }) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
-/** Own colours lie in the soft light and dark patches of the open land (ground-field.ts), so that one colour makes sand and
- *  not a painted sheet; the dark ones of a very pale ground are cool, as snow is. `turf`: the land's own shader lays the
- *  patches there, and its greens and straw tones are taken out beforehand. */
+/** Own colours lie in the soft light and dark patches of the open land (ground-field.ts), with a finer grain in them, so
+ *  that one colour makes sand and not a painted sheet: the light ones warm, the dark ones cool, a very pale ground's more
+ *  so, as snow's are. `turf`: the land's own shader lies over it, whose patches of green and straw are taken out beforehand. */
 function patched(c: THREE.Color, x: number, z: number, turf: boolean) {
-  const macro = realismMacro(x, z), t = ss(0.28, 0.78, macro), cool = ss(0.4, 0.62, lum(c)) * (1 - t);
-  if (turf) {
-    const warm = edenNoise(x * 0.028 + 31, z * 0.028 + 31), v = { r: (0.74 + 0.5 * t) * (0.94 + 0.12 * warm), g: 0.97 + 0.11 * t, b: (0.86 - 0.16 * t) * (1.06 - 0.16 * warm) }, l = lum(v) * 1.15;
-    c.r *= l / v.r; c.g *= l / v.g; c.b *= l / v.b;
-  } else c.multiplyScalar(0.89 + 0.2 * t);
-  c.r *= 1 - 0.12 * cool; c.g *= 1 - 0.05 * cool; c.b *= 1 + 0.02 * cool;
+  const macro = realismMacro(x, z), t = ss(0.28, 0.78, macro), cool = ss(0.36, 0.5, lum(c)) * (1 - t), g = turf ? 1 : 0.91 + 0.18 * edenNoise(x * 0.43 + 3.1, z * 0.43 + 3.1);
+  let r = (0.84 + 0.36 * t) * g * (1 - 0.14 * cool), n = (0.87 + 0.3 * t) * g * (1 - 0.06 * cool), b = (0.92 + 0.18 * t) * g;
+  if (turf) {   // WorldEdenRealism.ts, its countryside: `tint` and, on the whole, what its blades and its grain leave
+    const warm = edenNoise(x * 0.028 + 31, z * 0.028 + 31), all = (0.82 + 0.3 * macro) * 0.85;
+    r /= (0.74 + 0.5 * t) * (0.94 + 0.12 * warm) * all; n /= (0.97 + 0.11 * t) * all; b /= (0.86 - 0.16 * t) * (1.06 - 0.16 * warm) * all;
+  }
+  c.r *= r; c.g *= n; c.b *= b;
+}
+/** Snow laid on the ground, in the same patches: under white, cool where it is dark. */
+export function laidSnow(hex: string): (x: number, z: number, grain: number) => RGB {
+  const base = new THREE.Color(underWhite(hex)), c = new THREE.Color();
+  return (x, z, grain) => { patched(c.copy(base), x, z, false); return [c.r * grain, c.g * grain, c.b * grain]; };
 }
 /** A colour given for level ground at (x, z) in a place with colours of its own; null where there is none. */
 export function areaColourFor(palette: string | undefined): ((x: number, z: number) => string | null) | null {

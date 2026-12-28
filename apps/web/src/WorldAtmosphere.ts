@@ -14,7 +14,7 @@ import {desertDustAt,parseDustOverride,DESERT_DUST_SEED,type DustSample} from '.
 import {SkyDome,bowSunGate} from './atmosphere/sky.ts';
 import {RainbowThings} from './atmosphere/rainbow-things.ts';
 import {skyLook,type SkyLook} from './atmosphere/palettes.ts';
-import {hasColours,hazeOf,moodOf,MoodLight,paintSky,type Mood} from './atmosphere/mood.ts';
+import {hasSky,hazeOf,moodOf,MoodLight,paintSky,type Mood} from './atmosphere/mood.ts';
 import {COVER_A,updateRainCover,rainCoverRendering,disposeRainCover} from './atmosphere/rain-cover.ts';
 import {MotionPatches,ROTOR,RIPPLE,SKY_OBJECTS} from './atmosphere/motion.ts';
 import {Rain} from './atmosphere/rain.ts';
@@ -165,7 +165,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
   if(worldBalloons)balloons.setTracks(tracks as number[][]);else balloons.setTracks(null);
   fogBanks.setBand(worldFog?(band as number[]).slice(0,4):null,worldFog?Number((band as number[])[4]??0):0);palAt=at;setPalette(pal);setMood(own);
  }
- function setMood(rows:unknown){if(rows===moodShown)return;moodShown=rows;mood=moodOf(rows);scene.userData.skyMine=hasColours(mood);}
+ function setMood(rows:unknown){if(rows===moodShown)return;moodShown=rows;mood=moodOf(rows);scene.userData.skyMine=hasSky(mood);scene.userData.lightMine=mood&&(mood.sun||mood.light)?{sun:!!mood.sun,light:!!mood.light}:null;}
  function setPalette(pal:unknown){palShown=pal;palLook=skyLook(pal);desert=pal==='mars-desert';}
  function scanLighthouses(){
   // W2: a god world's lighthouses (GodWorldLiving publishes their lanterns); at most four beam pairs
@@ -399,7 +399,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
   },
   onLightning:null as ((strength:number,dir:THREE.Vector3)=>void)|null,
   inspect(){return {bow:sky.uniforms.uBow.value.x,rainbowThings:rainbowThings.count,rainbowThing:rainbowThings.strength,sun:sunDir.toArray(),rainCover:COVER_A.value.w,profile,dust:desert?{profile:'mars-desert' as const,seed:DESERT_DUST_SEED,...dustSample}:null,set:!!setWeather,lightning:lastFlash,active,kind,state:{...state},rotor:motion.rotorFound,fountainWater:motion.waterFound,skyClouds:motion.skyClouds,windMaterials:wind.count,windModes:wind.modes(),smokeSources:smoke.sourceCount,flowers:lastFound.flowers,meadow:lastFound.meadow,roofs:lastFound.roofs,water:lastFound.water,harbour:lastFound.harbour,scans,lightCollects,lightRefreshes,drawCalls:root.children.filter(o=>o.visible).length};},
-  dispose(){if(closed)return;closed=true;if(scene.userData.skyNow===skyNow)delete scene.userData.skyNow;delete scene.userData.skyMine;if(review&&(globalThis as Record<string,unknown>).edenAtmosphere===api)delete (globalThis as Record<string,unknown>).edenAtmosphere;deactivate();wind.dispose();motion.dispose();fauna.dispose();balloons.dispose();fireflies.dispose();smoke.dispose();sky.dispose();rain.dispose();halos.dispose();lighthouse.dispose();for(const b of beacons)b.dispose();fogBanks.dispose();root.removeFromParent();if(ownsFog&&scene.fog===fog)scene.fog=null;if(scene.onBeforeRender===beforeRender)scene.onBeforeRender=previousBeforeRender;},
+  dispose(){if(closed)return;closed=true;if(scene.userData.skyNow===skyNow)delete scene.userData.skyNow;delete scene.userData.skyMine;delete scene.userData.lightMine;if(review&&(globalThis as Record<string,unknown>).edenAtmosphere===api)delete (globalThis as Record<string,unknown>).edenAtmosphere;deactivate();wind.dispose();motion.dispose();fauna.dispose();balloons.dispose();fireflies.dispose();smoke.dispose();sky.dispose();rain.dispose();halos.dispose();lighthouse.dispose();for(const b of beacons)b.dispose();fogBanks.dispose();root.removeFromParent();if(ownsFog&&scene.fog===fog)scene.fog=null;if(scene.onBeforeRender===beforeRender)scene.onBeforeRender=previousBeforeRender;},
  };
  // Review hook (only with ?weather=… or ?atmos in the URL): window.edenAtmosphere.inspect() in the console.
  const review=typeof location!=='undefined'&&/[?&](weather|dust|atmos)\b/.test(location.search);
