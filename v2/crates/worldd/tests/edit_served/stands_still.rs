@@ -86,6 +86,28 @@ fn a_deck_comes_down_with_somebody_under_it() {
     done(&goes_up_beside("still-under", PLANS[1], &[], &crew, &beside, usize::MAX));
 }
 
+/// Both sheets of a deck have somebody on them who never moves: they are carried off, and the deck goes up.
+#[test]
+fn a_deck_goes_up_whose_sheets_somebody_stands_on() {
+    let plan = PLANS[1];
+    let mut lay = somewhere(plan, 5);
+    let mut on = Vec::new();
+    for (label, at) in &mut lay {
+        if label.starts_with("sheet") {
+            // Out of the others' way, and with nothing about them.
+            *at = (9_500, 3_000 * on.len() as i64, 0);
+            on.push((at.0, at.1));
+        }
+    }
+    assert_eq!(on.len(), 2);
+    let beside = Beside {
+        souls: on,
+        ..Beside::default()
+    };
+    let crew = Crew::of(vec![USUAL]);
+    done(&goes_up_beside("still-sheets", plan, &lay, &crew, &beside, usize::MAX));
+}
+
 /// The first of three leaves in the middle of it: the others finish.
 #[test]
 fn a_shade_goes_up_when_one_leaves_in_the_middle() {

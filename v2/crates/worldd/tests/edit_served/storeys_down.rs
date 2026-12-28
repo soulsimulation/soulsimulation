@@ -927,6 +927,44 @@ impl Down {
         (on, to)
     }
 
+    /// Who stands up on it says that it stays, and all of it comes down all the same: they are on the ground then.
+    fn comes_down_from_under(mut self) {
+        let who = *self.bodies.last().unwrap();
+        let (from, n) = (world_tick(&self.w), self.parts.len());
+        let mut on = None;
+        let (mut said, mut left) = (false, n);
+        while left > 0 || on != Some(self.w.ground) {
+            for part in self.read.read_on() {
+                if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                    let rows = rows.iter().filter_map(worldd::bodies::read_row);
+                    for (_, pose, _) in rows.filter(|(b, ..)| *b == who) {
+                        on = Some(pose.frame.node);
+                    }
+                }
+            }
+            if !said {
+                assert_ne!(on, Some(self.w.ground), "SETUP: up on it");
+                let hand = self.hands.last_mut().unwrap();
+                said = hand.act("activity:decline", self.apart, BTreeMap::new()).kind == 1;
+            }
+            let t = self.read.copy.tree();
+            let parts = self.parts.iter();
+            let now = parts.filter(|(k, _)| in_slot(t, self.site, **k).is_some()).count();
+            let long = world_since(&self.w, from);
+            if now != left {
+                println!("{} of {n} out after {long:?}, on {:?}", n - now, on.map(show));
+            }
+            left = now;
+            assert!(long < Duration::from_secs(120 * n as u64), "{left} of {n} left");
+            pass(&self.w, Duration::from_secs(1));
+        }
+        pass(&self.w, Duration::from_secs(2));
+        self.read.read_on();
+        let t = self.read.copy.tree();
+        let parent = t.handle(who).and_then(|h| t.node(h)?.parent());
+        assert_eq!(parent, on, "the tree has it where it stands");
+    }
+
     /// Everything of `out` comes out of its place and lies on the ground again, and nobody is left on a floor when that is
     /// all there was: over what stays they may stand still.
     /// `leaves`: the first who is one of three or more at a standing part asks to leave there, and is let go.
@@ -1859,6 +1897,14 @@ fn row_opened(tag: &str, parts: usize, at: (i64, i64), invites: bool) -> Down {
     let lay = |label: &str| Some(lies(label));
     let on = (&(|_: &str| None) as Lay<'_>, &stand[..], 1);
     comes_up_first(tag, plan, (parts, 7, None), &lay, None, on, invites).expect("all of it stands")
+}
+
+/// The lower storey of two bays with somebody on its deck who stays there.
+#[test]
+fn a_deck_comes_down_from_under_one_who_stays_on_it() {
+    let mut down = row_with("still-up-there", LOWER, (0, 700));
+    down.up = true;
+    down.comes_down_from_under();
 }
 
 /// Its no answers both: the build that asked it aside, and the one who invited it to that build and still waits for it.

@@ -534,6 +534,7 @@ pub(super) fn goes_up_beside(
         if set >= enough || again {
             let asked = beside.again || beside.again_at.is_some();
             assert_eq!(again, asked, "SETUP: the world starts again");
+            stand_as_written(&w, &bodies);
             return came(says, longest);
         }
         if world_tick(&w) - last > STOPPED {
@@ -566,6 +567,26 @@ pub(super) fn goes_up_beside(
             continue;
         }
         pass(&w, Duration::from_secs(1));
+    }
+}
+
+/// Everybody of `bodies` is where the world's tree has them: on the node that their last row in the log names.
+fn stand_as_written(w: &Seeded, bodies: &[Id]) {
+    pass(w, Duration::from_secs(5));
+    let mut on: BTreeMap<Id, Id> = BTreeMap::new();
+    for p in logged_all(w) {
+        let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) else {
+            continue;
+        };
+        for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+            on.insert(body, pose.frame.node);
+        }
+    }
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    for (k, b) in bodies.iter().enumerate() {
+        let parent = t.handle(*b).and_then(|h| t.node(h)?.parent());
+        assert_eq!(on.get(b).copied(), parent, "Soul {k} is where it is written");
     }
 }
 

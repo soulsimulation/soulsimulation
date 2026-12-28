@@ -528,13 +528,6 @@ impl Engine {
         }
     }
 
-    /// Whether `id` is somebody's body: no thing, wherever it hangs.
-    fn is_body(&self, tree: &Tree, id: Id) -> bool {
-        let n = tree.handle(id).and_then(|h| tree.node(h));
-        let kind = n.and_then(|n| self.rules.kinds.get(n.kind().as_str()));
-        kind.is_some_and(|k| k.owner == "family")
-    }
-
     fn structure(&self) -> R<&sim::structure::Structure> {
         Ok(self.asm.as_ref().ok_or_else(no_parts)?.structure())
     }
