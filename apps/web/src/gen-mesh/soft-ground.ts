@@ -5,31 +5,11 @@
 import { areaFrame } from '../../../../packages/generators/src/areas.ts';
 import * as THREE from 'three';
 import { smallThings } from './small-scatter.ts';
-import { drapeAreaSteps, Soup } from './soup.ts';
+import { EDGE_M } from './soft-lay.ts';
+export * from './soft-lay.ts';
 
-/** The corners carry two distances in these units, since a colour is what they have: to the outline (red), and to the sides
- *  where the ground only runs out, without a streak (green). */
-export const EDGE_M = 256;
-const BLOCK_M = 32;
-/** How high it lies over the ground. Its joined squares may be 5 mm off (soup.ts `far`): it is still over the ground and under
- *  every ordinary painted ground (2 cm). Which of two soft ones is on top their `softOrder` says, not their height. */
-export const SOFT_LIFT = 0.014;
 /** A wide soft edge lies under a narrower one, and of two alike the larger under the smaller. */
 export const softOrder = (fade: number, m2: number) => -1 - fade / 1000 - Math.min(m2, 9e6) / 1e11;
-/** The pieces of a ground in several: its outline goes from one to the next on a line and back on the same one, so it closes a piece wherever it comes to a point again. */
-export const softPieces = (poly: V2[]): V2[][] => {
-  const open: V2[] = [], at = new Map<string, number>(), out: V2[][] = [];
-  for (const p of poly) {
-    const k = `${p[0]},${p[1]}`, i = at.get(k);
-    if (i === undefined) { at.set(k, open.length); open.push(p); continue; }
-    const ring = open.splice(i + 1); for (const q of ring) at.delete(`${q[0]},${q[1]}`);
-    if (ring.length > 1) out.push([p, ...ring]);
-  }
-  if (open.length > 2) out.push(open);
-  return out.length ? out : [poly];
-};
-/** The squares a ground of this half length and half width is laid in, metres: a small patch or a footpath has no corner inside it in squares of 2 m, and would not be seen. */
-export const softCell = (hl: number, hw: number) => (Math.min(hl, hw) < 3 ? 0.5 : 2);
 export type SoftGround = { color: string; fade: number; streaks: number; streak: string; along: [number, number]; more?: Partial<SoftMore> };
 /** #10681: what else such a ground can have, each 0 (none) unless its kind or the world gives it.
  *  `lines`: how strong the lines are that a falling water left one below the other, `every` so many metres from the edge;
@@ -40,24 +20,11 @@ export type SoftGround = { color: string; fade: number; streaks: number; streak:
  *  ground there along `way` (x, z and half its width, at most `WAY` points): some faint tracks that cross, part and fade, paler
  *  or darker than the ground, which shows between them. */
 export type SoftMore = { lines: number; every: number; mosaic: number; close: number; wet: number; tracks: number; web: number; gravel: number; way: [number, number, number][]; mud: string };
+type V2 = [number, number];
 export const WAY = 24;
 const share = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0);
 const wayOf = (v: unknown): SoftMore['way'] => { const w = Array.isArray(v) ? v.filter((p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)) as SoftMore['way'] : []; return w.length > 1 && w.length <= WAY ? w : []; };
 export const softMore = (p: Record<string, unknown>): SoftMore => ({ way: wayOf(p.way), lines: share(p.lines), every: typeof p.every === 'number' && p.every >= 2 ? p.every : 10, mosaic: share(p.mosaic), close: share(p.close), wet: share(p.wet), tracks: share(p.tracks), gravel: share(p.gravel), web: wayOf(p.way).length ? share(p.web) : 0, mud: typeof p.mud === 'string' ? p.mud : '#8a7a66' });
-type V2 = [number, number];
-const FACES: Record<string, V2> = { e: [1, 0], w: [-1, 0], s: [0, 1], n: [0, -1] };
-/** The pieces of an outline that it fades to: all but those that face a side in `whole` (letters of e, w, s, n) and its
- *  ends toward a side in `out`: what lies farthest there and squarely faces it (`past`). */
-export function softSides(poly: V2[], whole = '', out = ''): { fade: [V2, V2][]; past: [V2, V2][] } {
-  let turn = 0; poly.forEach((a, i) => { const b = poly[(i + 1) % poly.length]; turn += a[0] * b[1] - b[0] * a[1]; });
-  const far = new Map([...out].map((s) => [s, Math.max(...poly.map((p) => p[0] * FACES[s][0] + p[1] * FACES[s][1]))])), fade: [V2, V2][] = [], past: [V2, V2][] = [];
-  poly.forEach((a, i) => {
-    const b = poly[(i + 1) % poly.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, to = (s: string) => Math.sign(turn) * ((b[1] - a[1]) * FACES[s][0] - (b[0] - a[0]) * FACES[s][1]) / l;
-    if ([...far].some(([s, most]) => to(s) > 0.95 && most - ((a[0] + b[0]) * FACES[s][0] + (a[1] + b[1]) * FACES[s][1]) / 2 < 15)) past.push([a, b]);
-    else if (![...whole].some((s) => to(s) > 0.7)) fade.push([a, b]);
-  });
-  return { fade, past };
-}
 /** The pieces of the line a ground runs out toward (`end`: 2 to 40 points), where that is not its own sides. */
 export const softEnd = (v: unknown): [V2, V2][] | null => { const l = Array.isArray(v) ? v.filter((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) as V2[] : []; return l.length > 1 && l.length <= 40 ? l.slice(1).map((b, i): [V2, V2] => [l[i], b]) : null; };
 /** Where feet and wheels went, as a narrow strip along the middle of `way`: all a phone draws of it, with the plain program. */
@@ -65,34 +32,6 @@ export const softStrip = (way: [number, number, number][], half = 2.5): V2[] => 
   const side = (d: number) => way.map(([x, z, w], i): V2 => { const a = way[Math.max(0, i - 1)], b = way[Math.min(way.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, h = Math.min(w, half) * d; return [x + ((b[1] - a[1]) / l) * h, z - ((b[0] - a[0]) / l) * h]; });
   return [...side(1), ...side(-1).reverse()];
 };
-const reachOf = (x: number, z: number, [p, q]: [V2, V2]): number => { const vx = q[0] - p[0], vz = q[1] - p[1], n = vx * vx + vz * vz, t = n ? Math.max(0, Math.min(1, ((x - p[0]) * vx + (z - p[1]) * vz) / n)) : 0, a = x - p[0] - vx * t, b = z - p[1] - vz * t; return a * a + b * b; };
-/** How far a point is from them, at most `EDGE_M`; that far from an outline that fades nowhere. Asked for thousands of
- *  points, so each block of `BLOCK_M` keeps the pieces that can be nearest to a point in it. */
-export function softAway(sides: [V2, V2][]): (x: number, z: number) => number {
-  const near = new Map<number, [V2, V2][]>();
-  return (x, z) => {
-    const bx = Math.floor(x / BLOCK_M), bz = Math.floor(z / BLOCK_M), key = bx * 65_536 + bz; let list = near.get(key);
-    if (!list) { const d = sides.map((s) => Math.sqrt(reachOf((bx + 0.5) * BLOCK_M, (bz + 0.5) * BLOCK_M, s))), most = Math.min(EDGE_M + BLOCK_M, ...d) + BLOCK_M * 1.42; near.set(key, list = sides.filter((_, i) => d[i] <= most)); }
-    let b = EDGE_M * EDGE_M; for (const s of list) b = Math.min(b, reachOf(x, z, s)); return Math.sqrt(b);
-  };
-}
-/** All that the corners of such a ground hang on besides the land, as plain data: it crosses to soft-ground.worker.ts. */
-export type SoftLay = { poly: V2[]; fade: number; whole: string; out: string; end: [V2, V2][] | null };
-/** Its corners, a row of squares a step: the same ones here and in the worker. */
-export function* laySoft(lay: SoftLay, sample: (x: number, z: number) => number): Generator<void, Soup> {
-  const soup = new Soup();
-  for (const piece of softPieces(lay.poly)) {
-    const sides = lay.end ? { fade: lay.end, past: [] } : softSides(piece, lay.whole, lay.out), away = softAway(sides.fade), past = softAway(sides.past), { hl, hw } = areaFrame(piece);
-    yield* drapeAreaSteps(soup, piece, softCell(hl, hw), sample, SOFT_LIFT, (x, z) => [away(x, z) / EDGE_M, past(x, z) / EDGE_M, 0], { cells: 8, edge: 0, bend: Math.min(0.25, lay.fade / 40) / EDGE_M });
-  }
-  return soup;
-}
-/** The same as plain arrays, to cross from the worker. */
-export type SoftCorners = { position: Float32Array<ArrayBuffer>; normal: Float32Array<ArrayBuffer>; color: Float32Array<ArrayBuffer>; index: Uint32Array<ArrayBuffer> | null };
-export function cornersOf(g: THREE.BufferGeometry | null): SoftCorners | null {
-  if (!g) return null; const of = (k: string) => g.attributes[k].array as Float32Array<ArrayBuffer>;
-  return { position: of('position'), normal: of('normal'), color: of('color'), index: g.index ? g.index.array as Uint32Array<ArrayBuffer> : null };
-}
 /** The way its streaks run: along its longer side, to an eighth of a turn, so that two halves of one ground agree. */
 export const softAlong = (poly: V2[]): V2 => { const { u, v, hl, hw } = areaFrame(poly), w = hl >= hw ? u : v, a = (Math.round(Math.atan2(w[1], w[0]) / (Math.PI / 4) + 4) % 4) * (Math.PI / 4); return [Math.cos(a), Math.sin(a)]; };
 /** The program of a ground that only begins and has streaks, and of every ground on a phone: 8 sums of noise at a point, no picture. */

@@ -256,7 +256,7 @@ export class WorldEntityLayer {
       for (const id of leave) this.unloadQueue.push(id);
       const fresh: Entity[] = [];
       for (const id of enter) if (!this.streamQueued.has(id)) { this.streamQueued.add(id); this.streamQueue.push(id); const e = m.entities.get(id); if (e) fresh.push(e); }
-      this.prefetchBuildings(m, fresh, this.streamPending);   // their geometry starts in the building workers now
+      this.prefetchBuildings(m, fresh, this.streamPending, false);   // their geometry starts in the building workers now
     }
     // unloads first (they free what the builds need), then builds to their own budget
     let k = 0;
@@ -926,10 +926,10 @@ export class WorldEntityLayer {
     }
     } finally { this.building = false; if (!this.filling) { clearBuildingPrefetch(); clearSoftAhead(); } }
   }
-  private prefetchBuildings(m: WorldModel, entities: readonly Entity[], pending: Map<string, Promise<void>>) {
+  private prefetchBuildings(m: WorldModel, entities: readonly Entity[], pending: Map<string, Promise<void>>, grounds = true) {
     for (const e of entities) {
       const def = m.resolvedDef(e.def); if (!def || def.make.kind !== 'gen') continue; const builder = meshFor(def);
-      if (builder?.ahead) { try { const p = builder.ahead(this.ctxFor(e, def)); if (p) { pending.set(e.id, p); void p.then(() => pending.delete(e.id)); } } catch { /* built in place */ } continue; }
+      if (builder?.ahead) { if (grounds) try { const p = builder.ahead(this.ctxFor(e, def)); if (p) { pending.set(e.id, p); void p.then(() => pending.delete(e.id)); } } catch { /* built in place */ } continue; }
       if (builder?.gen !== 'building/1') continue;
       try { const p = prefetchBuilding({ def, entity: e, params: paramsOf(e, def), args: (def.make.args ?? {}) as Record<string, unknown> }); if (p) { pending.set(e.id, p); void p.then(() => pending.delete(e.id)); } } catch { /* built in place */ }
     }

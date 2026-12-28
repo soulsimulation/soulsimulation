@@ -103,7 +103,7 @@ registerMesh({
   gen: 'lawn/1', world: true,
   ahead(ctx) {
     const poly = areaOf(ctx), fade = num(ctx.params.fade, 0);
-    return poly && fade > 0 && !(softMore(ctx.params).web > 0 && !smallThings()) && !(ctx.params.fine === true && !smallThings()) ? softAhead(layOf(ctx, poly, fade), ctx.model.terrain.ground) : null;
+    return poly && fade > 0 && !(softMore(ctx.params).web > 0 && !smallThings()) && !(ctx.params.fine === true && !smallThings()) ? softAhead(layOf(ctx, poly, fade), ctx.model.terrain) : null;
   },
   *buildSteps(ctx) {
     let poly = areaOf(ctx); if (!poly) return null;
@@ -113,7 +113,7 @@ registerMesh({
     if (fade > 0) {   // no outline to be seen (soft-ground.ts): the corners say how far it is, in squares of 8 m where the ground is flat
       const more = softMore(ctx.params); if (more.web > 0 && !smallThings()) { poly = softStrip(more.way); fade = 1.5; }
       const color = typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass, whole = areaFrame(poly), lay = layOf(ctx, poly, fade);
-      const g = takeSoft(lay) ?? (yield* laySoft(lay, G(ctx))).made(); if (!g) return null;   // made beside the page already (soft-ahead.ts), or here
+      const g = takeSoft(lay, ctx.model.terrain) ?? (yield* laySoft(lay, G(ctx))).made(); if (!g) return null;   // made beside the page already (soft-ahead.ts), or here
       const mesh = groundMesh(g, false, `soft ground ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false });
       mesh.material = softGround({ color, fade, streaks: num(ctx.params.streaks, 0), streak: typeof ctx.params.streak === 'string' ? ctx.params.streak : '#dcdcd6', along: softAlong(poly), more });
       mesh.renderOrder = softOrder(fade, 4 * whole.hl * whole.hw);
