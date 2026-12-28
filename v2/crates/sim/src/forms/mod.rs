@@ -5138,7 +5138,11 @@ impl Forms {
                     };
                     return self.refused(w, run, r, now);
                 }
-                if standing || (found.seated && held.is_some()) {
+                // A move that is made lying on a thing too (`Move::lying`: sit-ups on a bench, the sky from a hammock)
+                // by a body lying in a slot, whatever thing that is: the same, its legs stay the slot's. One who sits
+                // there gets nothing by it.
+                let lies = in_slot && held == Some(Some(crate::controller::Stance::Lie));
+                if standing || (found.seated && held.is_some()) || (found.lying && lies) {
                     use replica::bodies::{Class, Want};
                     found.claims.retain(|c| {
                         !matches!(

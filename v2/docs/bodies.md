@@ -501,7 +501,8 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   (handed in on its feet, `Stance::Stand`, once it is in the slot) makes any move so (a move changes no place and no support): its legs stay the slot's, so it
   stays on its point and standing (#5430: a speaker at a lectern gestures, a Soul on a floor's place dances). A move
   done on the ground (`ground` in `content/moves`: push-ups, sit-ups, stargazing, yoga) is refused it
-  `move-needs-ground`, the move and the slot's thing in its words (#5729): the slot keeps it on its feet. On open ground
+  `move-needs-ground`, the move and the slot's thing in its words (#5729): the slot keeps it on its feet. One marked `lying` as well (sit-ups, stargazing) is made by a body lying in a slot, on a
+  bench or in a hammock, its legs the slot's; a body that sits is refused it `resource-held`. On open ground
   or a floor, not in a slot, it makes them as any move. A form
   whose last walk is to the standing slot it hands the actor into, followed only by moves with no point and pauses,
   is handed in right after that walk, before its moves; its effect lands at that hand-off, and its run holds only that
