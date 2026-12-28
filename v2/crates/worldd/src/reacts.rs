@@ -13,9 +13,10 @@
 //!   of reactions is refused (`reactions::ring`).
 //! - **What would change nothing** isn't begun: a lamp that is lit is not lit again.
 //! - **An hour of the day** is a timer of its own, set as the thing is there and again as it was.
-//! - **The world comes to them one after another** (#11677): each thing sees its light, weather and hours up to
-//!   [`SHARES`] ticks late, by its id. So however many look at it, a tick has a share of them; and a timer on the
-//!   world's node says after a restart which of them still have it before them.
+//! - **The world comes to them one after another** (#11677), in an order by their ids: its light, weather and hours come
+//!   to a share of them each tick, over [`SHARES`] ticks, and over twice as many as often as a share would be more than
+//!   [`A_TICK`]. So however many look at it, a tick has no more to do; and a timer on the world's node says after a
+//!   restart which of them still have it before them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -42,9 +43,10 @@ use crate::roam::floor_of;
 /// How many begin in one tick, and how much later those past them do, µs.
 const A_TICK: usize = 64;
 const TICK: Micros = 50_000;
-/// The ticks over which a change of the world comes to all that look at it: 2 s.
+/// The ticks over which a change of the world comes to all that look at it, 2 s, where they are not too many for it
+/// ([`Reacts::shares`]).
 const SHARES: i64 = 40;
-/// What the name of the timer that says so begins with; then what changed, and to what.
+/// What the name of the timer that says so begins with; then in how many shares, what changed, and to what.
 const COMES: &str = "souls:comes-";
 /// How many reactions may begin one after the other.
 const CHAIN_MOST: u8 = 8;
@@ -233,7 +235,8 @@ struct Coming {
     now: Json,
     cause: Cause,
     since: Micros,
-    /// The next share that it comes to.
+    /// The shares it comes in, one a tick, and the next of them.
+    shares: i64,
     next: i64,
     /// Its timer on the world's node, due when it has come to all; none before it is written.
     timer: Option<Id>,
@@ -317,6 +320,16 @@ impl<'a> Now<'a> {
             r.takes(&of_day).then(due)?
         })
     }
+
+    /// Whether `at` is no more than `late` µs after an hour that `r` begins at.
+    fn at_hour(&self, r: &Reaction, at: Micros, late: Micros) -> Option<bool> {
+        let root = self.tree.node(self.tree.root())?;
+        let c = Calendar::read(root.fields())?;
+        let hour = c.local(at).ok()?.div_euclid(HOUR);
+        let began = c.line().ok()?.x_of(hour * HOUR - c.segment(at).0).ok()?;
+        let of_day = Json::Int(i128::from(hour.rem_euclid(HOURS)));
+        Some(r.takes(&of_day) && at - began <= late)
+    }
 }
 
 fn cell(at: i64) -> i64 {
@@ -336,12 +349,20 @@ fn within(a: Vec3, b: Vec3, r: i64) -> bool {
     x * x + z * z <= i128::from(r) * i128::from(r)
 }
 
-/// How many ticks late thing `id` sees a change of the world. Ids made one after another come apart by it.
-fn share(id: Id) -> i64 {
+/// Where thing `id` is in the order in which the world comes to them, of [`ORDERS`]. Ids made one after another come
+/// apart by it.
+fn order(id: Id) -> i64 {
     let mut b = id.scope().0.to_vec();
     b.extend(id.counter().to_be_bytes());
     let h = replica::ids::sha256(&b);
-    i64::from(u16::from_be_bytes([h[0], h[1]])) % SHARES
+    i64::from(u16::from_be_bytes([h[0], h[1]]))
+}
+
+const ORDERS: i64 = 1 << 16;
+
+/// How many ticks late what is at `order` sees a change of the world that comes in `shares`.
+fn late(order: i64, shares: i64) -> i64 {
+    order * shares / ORDERS
 }
 
 /// Whether a timer of this name is [`Reacts`]' own, to be fired by nobody: it ends with its change ([`COMES`]).
@@ -361,8 +382,10 @@ pub struct Reacts {
     gestures: BTreeSet<Id>,
     /// Who looks at what is tied to them.
     tied: BTreeSet<Id>,
-    /// Who looks at the world, by how many ticks late; and the changes of it on their way to them.
+    /// Who looks at the world, by the order in which it comes to them ([`order`]), and how many; and the changes of it
+    /// that are on their way to them.
     world: BTreeMap<i64, BTreeSet<Id>>,
+    worldly: usize,
     coming: Vec<Coming>,
     /// What each field somebody looks at last held.
     seen: BTreeMap<(Id, String), Json>,
@@ -473,7 +496,8 @@ impl Reacts {
                     self.tied.insert(id);
                 }
                 On::World => {
-                    self.world.entry(share(id)).or_default().insert(id);
+                    let new = self.world.entry(order(id)).or_default().insert(id);
+                    self.worldly += usize::from(new);
                 }
                 On::Gesture(..) => {
                     self.gestures.insert(id);
@@ -518,11 +542,11 @@ impl Reacts {
     fn let_go(&mut self, id: Id) -> Option<Thing> {
         let t = self.things.remove(&id)?;
         self.tied.remove(&id);
-        let late = share(id);
-        if let Some(who) = self.world.get_mut(&late) {
-            who.remove(&id);
+        let order = order(id);
+        if let Some(who) = self.world.get_mut(&order) {
+            self.worldly -= usize::from(who.remove(&id));
             if who.is_empty() {
-                self.world.remove(&late);
+                self.world.remove(&order);
             }
         }
         self.gestures.remove(&id);
@@ -782,6 +806,15 @@ impl Reacts {
         }
     }
 
+    /// In how many shares, one a tick, a change of the world comes to those that look at it now.
+    fn shares(&self) -> i64 {
+        let mut shares = SHARES;
+        while i64::try_from(self.worldly / A_TICK).is_ok_and(|n| n >= shares) {
+            shares *= 2;
+        }
+        shares
+    }
+
     /// Field `field` of the world's own node, which this tick wrote: from now on it comes to those that look at it.
     fn sky(&mut self, w: &Now<'_>, field: u64, cause: Cause) {
         if self.world.is_empty() {
@@ -804,11 +837,14 @@ impl Reacts {
             }
             (*name, now)
         };
+        // (nothing overtakes what is on its way: a lamp sees the night after the dusk)
+        let before = self.coming.iter().map(|c| c.shares).max();
         self.coming.push(Coming {
             what: what.to_owned(),
             now,
             cause,
             since: w.at,
+            shares: self.shares().max(before.unwrap_or_default()),
             next: 0,
             timer: None,
         });
@@ -823,14 +859,19 @@ impl Reacts {
             let Some(name) = t.name.as_str().strip_prefix(COMES) else {
                 continue;
             };
-            let (what, now) = name.split_once('-').unwrap_or((name, ""));
-            let since = t.due - SHARES * TICK;
+            let mut name = name.splitn(3, '-');
+            let shares = name.next().and_then(|n| n.parse::<i64>().ok());
+            let (Some(shares), Some(what)) = (shares.filter(|n| *n > 0), name.next()) else {
+                continue;
+            };
+            let since = t.due - shares * TICK;
             self.coming.push(Coming {
                 what: what.to_owned(),
-                now: Json::s(now),
+                now: Json::s(name.next().unwrap_or_default()),
                 cause: Cause::World,
                 since,
-                next: (w.at - since).max(0) / TICK,
+                shares,
+                next: ((w.at - since) / TICK).clamp(0, shares),
                 timer: Some(timer),
             });
         }
@@ -840,9 +881,11 @@ impl Reacts {
     /// The share of those that look at the world to which each change of it comes in this tick, in the order it changed.
     fn come(&mut self, w: &Now<'_>, begun: &mut Vec<Begun>, hours: &mut BTreeSet<Id>) {
         for c in &mut self.coming {
-            let to = ((w.at - c.since) / TICK + 1).min(SHARES);
-            let who = (c.next..to).filter_map(|n| self.world.get(&n)).flatten();
-            c.next = c.next.max(to);
+            let to = ((w.at - c.since) / TICK + 1).clamp(c.next, c.shares);
+            let first = |share: i64| (share * ORDERS + c.shares - 1) / c.shares;
+            let who = self.world.range(first(c.next)..first(to));
+            let who = who.flat_map(|(_, who)| who);
+            c.next = to;
             if c.what == HOURS_MOVE {
                 hours.extend(who);
                 continue;
@@ -868,23 +911,24 @@ impl Reacts {
     fn keep_coming(&mut self, w: &Now<'_>, mint: &mut Minter, out: &mut Vec<Effect>) {
         let mut timers = Vec::new();
         for c in &mut self.coming {
-            if c.next >= SHARES {
+            if c.next >= c.shares {
                 timers.extend(c.timer.map(|timer| TimerRec::Clear { timer }));
             } else if c.timer.is_none() {
                 // (one whose value makes no name goes on, and ends with a restart)
+                let (what, shares) = (&c.what, c.shares);
                 let name = match &c.now {
-                    Json::Str(now) => format!("{COMES}{}-{now}", c.what),
-                    _ => format!("{COMES}{}", c.what),
+                    Json::Str(now) => format!("{COMES}{shares}-{what}-{now}"),
+                    _ => format!("{COMES}{shares}-{what}"),
                 };
                 let set = Name::new(&name).zip(mint.mint().ok());
                 timers.extend(set.map(|(name, timer)| {
                     c.timer = Some(timer);
-                    let due = c.since + SHARES * TICK;
+                    let due = c.since + c.shares * TICK;
                     TimerRec::Set { timer, due, name }
                 }));
             }
         }
-        self.coming.retain(|c| c.next < SHARES);
+        self.coming.retain(|c| c.next < c.shares);
         if let Some(root) = w.tree.node(w.tree.root()).filter(|_| !timers.is_empty()) {
             out.push(timers_of(w, &root, timers));
         }
@@ -1031,16 +1075,20 @@ impl Reacts {
 
     /// The timers of the hours that the things `who` wait for: each at the next of them.
     fn set_hours(&self, w: &Now<'_>, who: BTreeSet<Id>, mint: &mut Minter, out: &mut Vec<Effect>) {
+        let shares = self.shares();
         for id in who {
             let Some((t, n)) = self.things.get(&id).zip(w.node(id)) else {
                 continue;
             };
             let mut timers = Vec::new();
             for rule in t.known.at_hours() {
-                let due = w.hour(&rule.of, share(id) * TICK);
+                let due = w.hour(&rule.of, late(order(id), shares) * TICK);
                 let pending = w.tree.timers_on(id).filter(|(_, t)| t.name == rule.timer);
                 let pending: Vec<(Id, Micros)> = pending.map(|(timer, t)| (timer, t.due)).collect();
-                if matches!(pending[..], [(_, at)] if Some(at) == due) {
+                // (one that is set for its hour stays, though the world comes in more shares by now, or in half as many)
+                let its = |at| w.at_hour(&rule.of, at, 2 * shares * TICK) == Some(true);
+                let stays = |at| Some(at) == due || (at > w.at && its(at));
+                if matches!(pending[..], [(_, at)] if stays(at)) {
                     continue;
                 }
                 // (one that is due is done first)

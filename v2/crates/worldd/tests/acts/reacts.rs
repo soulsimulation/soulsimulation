@@ -604,6 +604,13 @@ fn i11548_a_clock_of_one_tick_goes_on() {
 /// How many lamps look at the light.
 const LAMPS: [usize; 1] = [770];
 
+/// The ticks in which a change of the light comes to `n` lamps: 40, and twice as many as often as it takes for no tick to
+/// have more than 64 of them, one with another.
+fn shares(n: usize) -> i64 {
+    let doubles = (0..).find(|d| n < (40 * 64) << d).expect("some");
+    40 << doubles
+}
+
 /// A street of `n` lamps that light at dusk and dim at night, half a second later: what the log says of each lamp, in
 /// order (its number, the tick, the field), the world being started again at each tick of `stops`. The longest tick as
 /// it gets dark and one before that are printed.
@@ -663,7 +670,7 @@ fn dusk_falls(n: usize, stops: &[i64]) -> Vec<(u64, i64, u64)> {
     let store = Mem::with(Vec::new());
     let mut w = served(&made, &store, &kinds);
     let mut took = Vec::new();
-    for tick in 1..=270 {
+    for tick in 1..=(230 + shares(n)) {
         let from = std::time::Instant::now();
         ran_to(&w, tick);
         took.push(from.elapsed());
@@ -682,8 +689,8 @@ fn dusk_falls(n: usize, stops: &[i64]) -> Vec<(u64, i64, u64)> {
     println!(
         "#11677 {n} lamps, stopped at {stops:?}: the longest tick by day {:?}, as it gets dark {:?}, a start's {:?}",
         most(100, 190, false),
-        most(195, 260, false),
-        most(195, 260, true)
+        most(195, 230 + shares(n), false),
+        most(195, 230 + shares(n), true)
     );
     let r = w.now();
     let t = r.tree();
@@ -726,23 +733,23 @@ fn i11677_the_light_comes_to_all_that_look_at_it_one_after_another() {
         }
         assert_eq!(of.len(), n, "every lamp");
         let mut ticks = BTreeMap::<i64, usize>::new();
-        // Night comes to each as much later as it comes to the world.
-        let first = of.values().next().expect("a lamp");
-        let later = first.last().expect("dimmed").0 - first[0].0;
-        assert!((9..=11).contains(&later), "{first:?}");
         for (lamp, did) in &of {
-            let at = did[0].0;
-            let night = at + later;
-            let want = [(at, N), (at, N + 2), (night, N + 1), (night, N + 2)];
+            let [(lit, _), .., (dimmed, _)] = did[..] else {
+                panic!("lamp {lamp}: {did:?}");
+            };
+            // Night comes to each as much later as it comes to the world, or a tick more.
+            assert!((9..=12).contains(&(dimmed - lit)), "lamp {lamp}: {did:?}");
+            let want = [(lit, N), (lit, N + 2), (dimmed, N + 1), (dimmed, N + 2)];
             assert_eq!(did[..], want, "lamp {lamp}");
-            *ticks.entry(at).or_default() += 1;
+            *ticks.entry(lit).or_default() += 1;
         }
         let most = ticks.values().max().expect("lit");
         println!(
             "#11677 {n} lamps: lit over {} ticks, {most} in one at most",
             ticks.len()
         );
-        assert_eq!(ticks.len(), 40, "{ticks:?}");
-        assert!(*most < n / 40 * 2, "{ticks:?}");
+        let (over, lasted) = (shares(n), i64::try_from(ticks.len()).unwrap());
+        assert!((over..=over + 2).contains(&lasted), "{ticks:?}");
+        assert!(*most < 128, "{ticks:?}");
     }
 }

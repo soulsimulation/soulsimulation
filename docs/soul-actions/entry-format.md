@@ -1490,7 +1490,8 @@ of its own, and has the same needs and changes as a form:
   world started again goes on with what was due, and holds what was changed. `body_left` begins at a start only where
   nobody is near and a plain `set` of it is not so yet: that field tells that somebody was there.
 - **The world comes to them one after another.** Each thing sees the light, the weather and the hours up to two seconds
-  late, always as late for the same thing. So a street of lamps lights lamp by lamp, however many there are.
+  late, always in the same order. So a street of lamps lights lamp by lamp. There may be as many as you like: over 2,560
+  that look at the world it takes four seconds, over 5,120 eight, and so on.
 - **Its limits.** 32 to a kind. At most 1000 things of a world look at what is near; one more is refused
   `kind.too-many`. At most 64 begin in one tick, the others in those after it. A thing nothing happens near costs nothing.
 
