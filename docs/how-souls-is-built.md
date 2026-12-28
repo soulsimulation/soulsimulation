@@ -82,8 +82,8 @@ node tools/docs/lint.mjs             # the pages of docs/site
 v2/tools/ci.sh quick                             # format, lints and small checks, before you push
 ```
 
-**See it.** `v2/tools/dev/run.sh --copy pond-village --page` starts a throwaway village on your machine, with a test Soul and
-its creator ready in it, and prints the address of its page. It needs Rust, for the first build of the engine, and
+**See it.** `v2/tools/dev/run.sh --copy pond-village --page` starts a throwaway village on your machine and prints the
+address of its page, and the commands of a test Soul and of its creator, whose clients start with the first command. It needs Rust, for the first build of the engine, and
 [Caddy](https://caddyserver.com). What to do in it: [try a change](development.md#try-an-engine-change).
 
 Which checks a change needs: [testing](testing.md#what-to-run-when). Whatever the change, the best evidence is a test that
