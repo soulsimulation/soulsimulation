@@ -53,6 +53,12 @@ export function liftOver(bar:Box|undefined,words:readonly (Box&{since?:number})[
  for(const [i,d] of up)by[i]=d;
  return by;
 }
+/** How far to the left, px, `button` has to go to stand beside the words it covers; 0 where there is no room for it. */
+export function besideWords(button:Box,words:readonly Box[],gap=3):number{
+ const wide=button.right-button.left;let left=button.left;
+ for(const w of [...words].sort((a,b)=>b.left-a.left))if(w.top<button.bottom&&w.bottom>button.top&&w.left<left+wide&&w.right>left)left=w.left-gap-wide;
+ return left<gap?0:button.left-left;
+}
 
 /* ---- one line ---- */
 /** The world's voice: letters a second, and the shortest line (v2/crates/replica/src/speech.rs RATE, SHORTEST). */

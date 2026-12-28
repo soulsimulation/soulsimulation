@@ -6,7 +6,7 @@ import { createDialogueStore, ingestDialogue, type DialogueThread } from '../src
 import { headPlaces, paintSpeakingDot, placeHeads, showSpeech, speakingClock, speakingNow, speakNow } from '../src/dialogue-speaking.ts';
 import { SpectatorSpeechLayer } from '../src/WorldSpectatorSpeech.ts';
 import { alike, COLOURS, coloursFor, SoulColours } from '../src/soul-colours.ts';
-import { arrowOf, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/subtitles.ts';
+import { arrowOf, besideWords, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/subtitles.ts';
 
 const TICK = 50, sec = (s: number) => Math.round(s * 1000 / TICK);
 const line = (soulId: string, at: number, text: string): Spoken => ({ key: `${soulId}@${at}`, tick: sec(at), soulId, name: soulId, text });
@@ -293,6 +293,12 @@ test('words over the heads stand above the Build tray: one over the other, and t
   const said = (...since: number[]) => words.map((w, i) => ({ ...w, since: since[i] }));
   assert.deepEqual(liftOver(bar, said(1, 2, 3), 90), [0, 5, 0], 'room for one: the newest goes up');
   assert.deepEqual(liftOver(bar, said(2, 1, 3), 90), [13, 0, 0]); assert.deepEqual(liftOver(bar, said(1, 2, 3)), [13, 44, 0], 'room for both: as they stood');
+});
+test('the button of a conversation stands beside the words that went up, not over them', () => {
+  const button = { left: 400, right: 438, top: 118, bottom: 156 }, line = (left: number, bottom: number) => ({ left, right: left + 130, top: bottom - 29, bottom });
+  assert.equal(besideWords(button, [line(420, 154), line(350, 122), line(300, 90)]), 91, 'left of both lines at its height; the one above does not count');
+  assert.equal(besideWords(button, [line(300, 90), line(460, 154)]), 0, 'it covers none: it stays'); assert.equal(besideWords(button, []), 0);
+  assert.equal(besideWords(button, [line(20, 154), line(140, 154), line(270, 154), line(398, 154)]), 0, 'no room beside them: it stays');
 });
 test('Off hides the lines drawn between speakers in the world as well', () => {
   const layer = new SpectatorSpeechLayer(), source = readFileSync(new URL('../src/LiveWorld.tsx', import.meta.url), 'utf8');
