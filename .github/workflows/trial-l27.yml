@@ -38,3 +38,29 @@ jobs:
           ls /tmp/k/w; du -sh /tmp/k/w
           LIVE_WORLDD=/tmp/live/worldd KEPT_WORLDS=/tmp/k/w timeout 1200 cargo test -p worldd --test edit_served --locked -- --ignored --nocapture the_live_release_starts > /tmp/back 2>&1 || echo "BACK ended with $?"
           grep -av "^running\|^$" /tmp/back | cut -c1-1500 | tail -120
+  place:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env: { HEAD_TRIED: 055d9c99584e2a8aa1f3e7d8a468beb365252af0 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: the branch, with the two scenes on it
+        run: |
+          T=origin/trial/l27-place; git checkout -q "$HEAD_TRIED"
+          F=v2/crates/worldd/tests/edit_served/added_place.rs
+          git diff --stat c67003a760 HEAD -- $F
+          git checkout -q "$T" -- $F
+          ! grep -rn L27_PINS v2/crates/worldd/src
+          git status --short; git log --oneline -1
+      - run: cd v2; rustup show active-toolchain || rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: engine of 0.202
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh run download 52205534816 -R "$GITHUB_REPOSITORY" -n worldd-202 -D /tmp/live; chmod +x /tmp/live/worldd
+      - run: |
+          cd v2; cargo test -p worldd --test edit_served --locked --no-run > /tmp/build 2>&1 || { grep -aE "^error" -A14 /tmp/build | head -120; exit 1; }
+      - run: |
+          cd v2; rc=0
+          LIVE_WORLDD=/tmp/live/worldd timeout 1200 cargo test -p worldd --test edit_served --locked -- --ignored --nocapture --test-threads=1 added_place::new_a_place > /tmp/log 2>&1 || rc=$?
+          grep -aE "^NEW|^entries|^kept|^refused|^unserved|^held|pin-changed|panicked|^test |^header|^kinds" -A1 /tmp/log | cut -c1-600 | head -500
+          [ $rc = 0 ]; [ "$(grep -ac '^NEW .*to_middle.*: done' /tmp/log)" -ge 12 ]; ! grep -a "pin-changed" /tmp/log
