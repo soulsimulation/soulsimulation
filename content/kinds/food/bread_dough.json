@@ -1,0 +1,39 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:bread_dough",
+  "owner": "thing",
+  "points": {
+    "grip": { "role": "grip", "at_mm": [0, 45, 0] }
+  },
+  "geometry": { "bounds_mm": [220, 95, 160] },
+  "forms": {
+    "take": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "hand", "free": true }],
+      "steps": [{ "step": "take" }],
+      "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }]
+    }
+  },
+  "motion": { "how": "one_hand" },
+  "loose": { "ever": true },
+  "looks": {
+    "model": "look:bread_dough",
+    "shape": {
+      "round": 40,
+      "shapes": [
+        { "kind": "box", "at": [0, 43, 0], "size": [220, 86, 160], "tint": "dough" },
+        { "kind": "box", "at": [-14, 82, -5], "size": [134, 24, 96], "tint": "flour" }
+      ],
+      "palette": { "dough": "#e2c48d", "flour": "#f1dfba" },
+      "tags": ["kitchen", "bread", "object"]
+    }
+  },
+  "text": {
+    "card": "Kneaded bread dough. Hold it and bake a whole loaf at a lit stove.",
+    "food": "food",
+    "dough": "dough",
+    "bread_dough": "bread dough"
+  },
+  "card": { "text": "card", "category": "food", "synonyms": ["dough", "bread_dough"] }
+}

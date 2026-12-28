@@ -13,7 +13,8 @@
     },
     "cooking": { "n": 29, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
     "ingredients": { "n": 30, "type": "int", "unit": "count", "default": 3, "min": 0, "max": 3, "audience": { "rule": "everyone" } },
-    "food": { "n": 31, "type": "int", "unit": "count", "default": 12, "min": 0, "max": 12, "audience": { "rule": "everyone" } }
+    "food": { "n": 31, "type": "int", "unit": "count", "default": 12, "min": 0, "max": 12, "audience": { "rule": "everyone" } },
+    "baking": { "n": 32, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
   },
   "points": {
     "knob": {
@@ -44,6 +45,13 @@
         50
       ],
       "places_mm": [[-177, 900, 50], [178, 900, 50]]
+    },
+    "oven": {
+      "admits": "thing",
+      "kinds": ["eden:loaf"],
+      "most": 1,
+      "at_mm": [0, 1330, 0],
+      "fits_mm": [400, 200, 250]
     }
   },
   "geometry": {
@@ -143,6 +151,50 @@
         { "change": "set", "field": "cooking", "to": false, "event": "cooking_ended" }
       ]
     },
+    "bake": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "dough": { "type": "thing", "select": { "of": "things", "kind": "eden:bread_dough", "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } }
+      },
+      "needs": [
+        { "need": "state", "field": "lit", "is": true, "says": "cold_oven" },
+        { "need": "state", "field": "baking", "is": false, "says": "already_baking" },
+        { "need": "slot_free", "slot": "oven", "says": "oven_full" },
+        { "need": "held_by_actor", "thing": { "arg": "dough" }, "says": "take_dough" }
+      ],
+      "steps": [{ "step": "walk_to", "point": "front" }],
+      "effects": [
+        { "change": "remove", "what": { "arg": "dough" }, "event": "dough_loaded" },
+        { "change": "set", "field": "baking", "to": true, "event": "baking_started" },
+        { "change": "timer", "form": "loaf_ready", "after_us": 30000000, "event": "loaf_due" }
+      ]
+    },
+    "resume_bake": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "baking", "is": true, "says": "no_batch" },
+        { "need": "slot_free", "slot": "oven", "says": "oven_full" }
+      ],
+      "steps": [{ "step": "walk_to", "point": "front" }],
+      "effects": [
+        { "change": "timer", "form": "loaf_ready", "after_us": 30000000, "keep_pending": true, "event": "bake_checked" }
+      ]
+    },
+    "loaf_ready": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [
+        { "need": "state", "field": "baking", "is": true },
+        { "need": "slot_free", "slot": "oven" }
+      ],
+      "steps": [],
+      "effects": [
+        { "change": "set", "field": "baking", "to": false, "event": "baking_finished" },
+        { "change": "create", "kind": "eden:loaf", "into": "oven", "event": "loaf_baked" }
+      ]
+    },
     "bring_ingredients": {
       "who": "anyone",
       "starts": "act",
@@ -182,10 +234,18 @@
         }
       }
     ],
-    "shape": {"round":15,"shapes":[{"kind":"extrude","at":[0,15,0],"polygon":[[-385,-285],[385,-285],[385,285],[-385,285]],"h":810,"tint":"iron"},{"kind":"extrude","at":[0,855,0],"polygon":[[-405,-305],[405,-305],[405,305],[-405,305]],"h":10,"tint":"top"},{"kind":"cyl","at":[-200,890,50],"r":130,"h":25,"segments":10,"tint":"plate","role":"light"},{"kind":"cyl","at":[200,890,50],"r":130,"h":25,"segments":10,"tint":"plate","role":"light"},{"kind":"cyl","at":[-200,903,50],"r":112,"h":6,"segments":10,"tint":"hot","role":"screen","glow":1000},{"kind":"cyl","at":[200,903,50],"r":112,"h":6,"segments":10,"tint":"hot","role":"screen","glow":1000},{"kind":"box","at":[0,400,302],"size":[560,420,10],"round":0,"tint":"door"},{"kind":"cyl","at":[0,630,320],"r":12,"h":400,"segments":5,"tint":"brass","roll":90000},{"kind":"cyl","at":[280,1500,-220],"r":70,"h":1300,"segments":6,"tint":"iron"},{"kind":"cyl","at":[300,830,312],"r":25,"h":20,"segments":8,"tint":"brass","pitch":90000,"role":"knob"}],"palette":{"iron":"#2f3236","top":"#3c4046","plate":"#1d1f22","hot":"#d8431a","door":"#45494f","brass":"#b8913f"},"tags":["kitchen","stove","object"]}
+    "shape": {"round":15,"shapes":[{"kind":"extrude","at":[0,15,0],"polygon":[[-385,-285],[385,-285],[385,285],[-385,285]],"h":810,"tint":"iron"},{"kind":"extrude","at":[0,855,0],"polygon":[[-405,-305],[405,-305],[405,305],[-405,305]],"h":10,"tint":"top"},{"kind":"cyl","at":[-200,890,50],"r":130,"h":25,"segments":10,"tint":"plate","role":"light"},{"kind":"cyl","at":[200,890,50],"r":130,"h":25,"segments":10,"tint":"plate","role":"light"},{"kind":"cyl","at":[-200,903,50],"r":112,"h":6,"segments":10,"tint":"hot","role":"screen","glow":1000},{"kind":"cyl","at":[200,903,50],"r":112,"h":6,"segments":10,"tint":"hot","role":"screen","glow":1000},{"kind":"box","at":[0,400,302],"size":[560,420,10],"round":0,"tint":"door"},{"kind":"cyl","at":[0,630,320],"r":12,"h":400,"segments":5,"tint":"brass","roll":90000},{"kind":"cyl","at":[280,1500,-220],"r":70,"h":1300,"segments":6,"tint":"iron"},{"kind":"cyl","at":[300,830,312],"r":25,"h":20,"segments":8,"tint":"brass","pitch":90000,"role":"knob"},{"kind":"box","at":[0,1320,-45],"size":[400,20,340],"tint":"top","round":0,"collide":false},{"kind":"box","at":[0,1087,-200],"size":[300,446,20],"tint":"iron","round":0,"collide":false}],"palette":{"iron":"#2f3236","top":"#3c4046","plate":"#1d1f22","hot":"#d8431a","door":"#45494f","brass":"#b8913f"},"tags":["kitchen","stove","object"]}
   },
   "text": {
-    "card": "A stove: stand a pot on it, switch it on and cook 12 spoonfuls into that pot.",
+    "card": "Knead dough at a bread board. Turn the stove on to bake a loaf or cook in a pot.",
+    "bake_bread": "bake bread",
+    "bake_loaf": "bake a loaf",
+    "cold_oven": "The oven is cold. Switch the stove on first.",
+    "already_baking": "A loaf is baking. Wait 30 seconds. If another loaf blocks it, take that loaf out and resume the bake.",
+    "no_batch": "No dough is baking. To start a loaf, knead dough at a bread board and bake at a lit stove.",
+    "oven_full": "Take the loaf out of the oven before starting or resuming a bake.",
+    "take_dough": "Knead dough at a bread board or take a portion already kneaded.",
+    "howto_loaf": "Knead dough at a bread board. Carry it to a lit stove and bake for 30 seconds. The hot oven finishes even if you leave or switch off. Take the loaf out and halve or quarter it to share.",
     "burner": "burner",
     "hotplate": "hotplate",
     "cooking": "cooking",
@@ -212,7 +272,9 @@
       "oven",
       "burner",
       "hotplate",
-      "cooking"
+      "cooking",
+      "bake_loaf",
+      "bake_bread"
     ],
     "parts": [
       {
@@ -224,5 +286,8 @@
       }
     ]
   },
-  "howtos": { "supper": { "text": "howto_supper", "steps": [{ "form": "switch_on" }, { "form": "cook" }, { "form": "switch_off" }] } }
+  "howtos": {
+    "loaf": { "text": "howto_loaf", "steps": [{ "form": "switch_on" }, { "form": "bake" }] },
+    "supper": { "text": "howto_supper", "steps": [{ "form": "switch_on" }, { "form": "cook" }, { "form": "switch_off" }] }
+  }
 }
