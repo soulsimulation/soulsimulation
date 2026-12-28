@@ -137,9 +137,11 @@ const GORES=16,RED='#c8382c',CREAM='#f2ebdb',GOLD='#e0b040',WICKER='#b98a52',WIC
 /** Half the door gap in the back wall (BALLOON.door.width / 2); the cabin's canopy valance (its bottom edge = the door's lintel,
  *  2.08 m) and the burner frame stand above the head of the tallest Soul at its place (Gene 2026-10-23: no head through the "ceiling"). */
 const DOOR_HALF=BALLOON.door.width/2,CANOPY_Y=2.3,FRAME_Y=2.75;
-/** `basketOnly`: the cabin without the envelope (a god's balloon keeps its own envelope; its load tapes reach `mouthY`). */
-export function buildBalloon(o:{basketOnly?:boolean;mouthY?:number}={}){
- const b=new Builder(),L=BALLOON.basket.length,W=BALLOON.basket.width,H=BALLOON.basket.height,mouthY=o.mouthY??PROFILE[0][0];
+/** `basketOnly`: the cabin without the envelope (a god's balloon keeps its own envelope; its load tapes reach `mouthY`). `floorY`: how high
+ *  the riders' feet are over the basket's origin; the floor's top is there, and the floor goes as far below the origin as it stands above it
+ *  (the ground at a wall may lie that much higher or lower). */
+export function buildBalloon(o:{basketOnly?:boolean;mouthY?:number;floorY?:number}={}){
+ const b=new Builder(),L=BALLOON.basket.length,W=BALLOON.basket.width,H=BALLOON.basket.height,mouthY=o.mouthY??PROFILE[0][0],F=o.floorY??0,under=Math.max(.075,F);
  if(!o.basketOnly)for(let j=0;j<PROFILE.length-1;j++){const [h0,r0]=PROFILE[j],[h1,r1]=PROFILE[j+1];
   // smooth normals across gores from the profile slope
   const nrm=(k:number):[number,number]=>{const [ha,ra]=PROFILE[Math.max(0,k-1)],[hb,rb]=PROFILE[Math.min(PROFILE.length-1,k+1)],dh=hb-ha,dr=rb-ra,l=Math.hypot(dh,dr)||1;return [dh/l,-dr/l];};
@@ -160,7 +162,8 @@ export function buildBalloon(o:{basketOnly?:boolean;mouthY?:number}={}){
  const cy=CANOPY_Y,vh=.22;for(const z of [-g,g])b.box(WOOD,x0,0,z,.07,cy-vh,.06);// door posts
  for(const [sx,sz] of [[-1,-1],[1,-1],[1,1],[-1,1]] as const)b.box(WOOD,sx*(L/2-.03),0,sz*(W/2-.03),.06,cy,.06);
  for(const [x,z,w,d] of [[0,z1,L+.06,.03],[0,z0,L+.06,.03],[x1,0,.03,W+.06],[x0,0,.03,W+.06]] as const){b.box(RED,x,cy-vh,z,w,vh,d);b.box(CREAM,x,cy-vh-.005,z,w+.01,.045,d+.01);}
- b.quad(WICKER_DARK,[x0,.005,z1],[x1,.005,z1],[x1,.005,z0],[x0,.005,z0]);b.box(WICKER_DARK,0,-.075,0,L+.04,.08,W+.04);// floor top at y 0 = Core's floorY
+ // the floor, its edge outside the walls and in the doorway as the sill; its underside is seen in flight
+ b.box(WICKER_DARK,0,-under,0,L+.04,under+F,W+.04);b.quad(WICKER_DARK,[x0-.02,-under,z0-.02],[x1+.02,-under,z0-.02],[x1+.02,-under,z1+.02],[x0-.02,-under,z1+.02]);
  const side=(W/2-g),mid=(W/2+g)/2;for(const [x,z,w,d] of [[0,z1,L+.08,.09],[0,z0,L+.08,.09],[x1,0,.09,W],[x0,-mid,.09,side],[x0,mid,.09,side]] as const)b.box(LEATHER,x,H-.02,z,w,.09,d);
  // wicker weave bands so the basket reads as woven, not as a crate
  for(const y of [.28,.56,.84])for(const [x,z,w,d] of [[0,z1+.006,L,.01],[0,z0-.006,L,.01],[x1+.006,0,.01,W],[x0-.006,-mid,.01,side],[x0-.006,mid,.01,side]] as const)b.box(WICKER_DARK,x,y,z,w,.05,d);
@@ -169,7 +172,7 @@ export function buildBalloon(o:{basketOnly?:boolean;mouthY?:number}={}){
  for(const [a,c] of [[[-.45,-.4],[.45,-.4]],[[.45,-.4],[.45,.4]],[[.45,.4],[-.45,.4]],[[-.45,.4],[-.45,-.4]]] as const)b.rope(STEEL,[a[0],fy,a[1]],[c[0],fy,c[1]],.04);
  b.box(STEEL,0,fy-.18,0,.42,.28,.3);b.box('#2e2e30',-.1,fy+.1,0,.14,.12,.14);b.box('#2e2e30',.1,fy+.1,0,.14,.12,.14);
  // fuel tanks in the back corners, below the rim, clear of the door
- for(const z of [-.44,.44])b.box('#7a8590',-.5,.005,z,.3,.75,.24);
+ for(const z of [-.44,.44])b.box('#7a8590',-.5,F,z,.3,.75,.24);
  return b.geometry();
 }
 /** Launch-site ground kit, world space: a board at the gate, sandbag ring, four tether stakes. */
