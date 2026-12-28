@@ -7,9 +7,9 @@
     "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
   },
   "points": {
-    "user": { "role": "stand", "at_mm": [-620, 0, 700], "yaw_mdeg": 180000 },
+    "user": { "role": "stand", "at_mm": [-1010, 0, 200], "yaw_mdeg": 100000 },
     "power": { "role": "contact", "at_mm": [-100, 1080, -150] },
-    "keys": { "role": "contact", "at_mm": [-280, 775, 80] },
+    "keys": { "role": "contact", "at_mm": [-320, 775, 80] },
     "grip_left": { "role": "grip", "at_mm": [-700, 730, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] },
     "grip_right": { "role": "grip", "at_mm": [700, 730, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] }
   },
