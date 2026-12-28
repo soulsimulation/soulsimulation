@@ -8,6 +8,7 @@ mod common;
 
 use std::collections::BTreeMap;
 
+use common::yard::{Thing, Way, yard};
 use common::{Piece, id, land, town_of};
 use replica::effects::{Actor, Effect};
 use replica::encode::Value;
@@ -341,6 +342,88 @@ fn i11528_whoever_sleeps_before_the_only_way_makes_way() {
     println!("#11528 the slowest {slowest}, {moved} made way, nearest {nearest}");
     assert!(bad.is_empty(), "{}:\n{}", bad.len(), bad.join("\n"));
     assert!(moved > 20, "{moved}");
+}
+
+/// At a ladder's foot, the only way onto a loft and off it, somebody sleeps: whoever is up gets down, whoever is below gets
+/// up, and the sleeper makes way at most once. The ladder is climbed straight up against the loft's edge.
+#[test]
+fn i11528_at_the_foot_of_the_only_ladder() {
+    let ladder = Way {
+        name: "ladder",
+        kind: "ladder",
+        levels: [0, 1],
+        path: vec![[-300, 0], [-300, 0], [0, 0]],
+        width: 600,
+        y: [0, 3_000],
+    };
+    let loft = Thing {
+        name: "loft",
+        floors: vec![(1, 3_000, [0, 4_000], [-1_500, 1_500])],
+        ways: vec![ladder],
+        solids: vec!["[2000, 0, 2000, 1500, 0, 2981, 3000]"],
+        ..Thing::default()
+    };
+    let town = town_of(yard(&[loft]), b"souls/sleeper-makes-way/3").0;
+    let ground = town.ground;
+    let links = town.buildings.iter().flat_map(|b| &b.links);
+    let link = links
+        .filter(|l| l.kind == Kind::Ladder && l.blocked.is_none())
+        .max_by_key(|l| l.width)
+        .expect("the ladder");
+    let [Some(a), Some(b)] = link.ends else {
+        panic!("{:?}", link.ends)
+    };
+    let (foot, top) = if a.floor == ground { (a, b) } else { (b, a) };
+    assert!(foot.floor == ground && top.floor != ground);
+    let (way, foot) = (link.id, foot.middle());
+    // The loft lies to larger x from its ladder.
+    let below = |far: i64| (ground, Vec3::new(foot.x - far, foot.y, foot.z));
+    let above = (top.floor, {
+        let m = top.middle();
+        Vec3::new(m.x + 2 * S, m.y, m.z)
+    });
+    let (mut bad, mut moved) = (Vec::new(), 0);
+    for (far, turn, down) in BEFORE.iter().flat_map(|&far| {
+        [0, 90_000]
+            .into_iter()
+            .flat_map(move |turn| [true, false].map(|down| (far, turn, down)))
+    }) {
+        let (from, to) = match down {
+            true => (above, below(4 * S)),
+            false => (below(4 * S), above),
+        };
+        let bed = below(far);
+        let mut w = World::new(
+            town.copy().unwrap(),
+            &[(WALKER, from)],
+            &[(SLEEPER, bed, turn)],
+        );
+        w.walk(1, WALKER, to);
+        let took = w.until(60 * S, |w| !w.ended.is_empty());
+        let lies = w.until(10 * S, |w| w.lies(SLEEPER)).is_some();
+        let made = w.made_way();
+        let said = format!(
+            "asleep {far} from a ladder's foot turned {turn}, {}: {:?} {} after {took:?}, {made:?}",
+            if down { "down" } else { "up" },
+            w.ended.get(&id(1)),
+            w.why(1),
+        );
+        println!("#11528 {said}");
+        moved += made.len();
+        let right = w.ended.get(&id(1)) == Some(&Ok(()))
+            && lies
+            && w.b.wind.word(id(SLEEPER)) == Some(Word::Asleep)
+            && made.len() <= 1
+            && made
+                .iter()
+                .all(|m| *m == (id(SLEEPER), id(WALKER), way))
+            && (made.len() == 1 || w.at(SLEEPER) == bed);
+        if !right {
+            bad.push(said);
+        }
+    }
+    assert!(bad.is_empty(), "{}:\n{}", bad.len(), bad.join("\n"));
+    assert!(moved > 0, "nobody had to make way");
 }
 
 /// Two who sleep side by side before one way: as many go as it takes, each once, and two who want through at once have it
