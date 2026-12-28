@@ -56,6 +56,8 @@ const POINTS: usize = 8;
 #[derive(Default)]
 pub struct Afloat {
     looked: Option<Micros>,
+    /// When one was last steered, until it has been looked at.
+    asked: Option<Micros>,
     /// Whether each floats, by where its home is; for the ground of this version.
     floats: (u64, BTreeMap<Id, (Vec3, bool)>),
     /// When each last found no way round.
@@ -63,9 +65,10 @@ pub struct Afloat {
 }
 
 impl Afloat {
-    /// Somebody has just steered one: everything is looked at in the next tick, not only in the next second.
-    pub fn look_soon(&mut self) {
-        self.looked = None;
+    /// Somebody steers one at `now`: everything is looked at in the tick after, where its new course is seen, not only in
+    /// the next second.
+    pub fn look_soon(&mut self, now: Micros) {
+        self.asked = Some(now);
     }
 }
 
@@ -361,10 +364,12 @@ pub fn look(
     now: Micros,
 ) -> Vec<Effect> {
     let turn = |t: Micros| t.div_euclid(LOOKS);
-    if known.looked.is_some_and(|l| turn(l) == turn(now)) {
+    let asked = known.asked.is_some_and(|asked| asked < now);
+    if known.looked.is_some_and(|l| turn(l) == turn(now)) && !asked {
         return Vec::new();
     }
     known.looked = Some(now);
+    known.asked = known.asked.filter(|_| !asked);
     let version = about.town.versions.of(about.town.ground);
     if known.floats.0 != version {
         known.floats = (version, BTreeMap::new());

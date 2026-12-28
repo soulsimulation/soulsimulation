@@ -5543,7 +5543,7 @@ impl Engine {
             if let Some(t) = a.target {
                 self.steered.insert(t);
             }
-            self.afloat.look_soon();
+            self.afloat.look_soon(now);
             self.out.push(e);
             return Ok(());
         }
