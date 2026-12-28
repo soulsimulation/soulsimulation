@@ -113,6 +113,16 @@ test('#11662: a round hull is stood on inside, not on its keel nor on its side',
   for (const profile of [undefined, 'deep', [[0, 0], 7], [[0, 0], [300, Number.NaN]]]) assert.equal(feet([{ ...hull, profile }]), undefined);
 });
 
+test('#11662: a flat hull, a round hull, a chair on a sloping lawn: the feet rest on what is drawn under them, or on nothing of the thing', () => {
+  const at = { ...seat, at_mm: [0, 450, 0] }, walls = [box([-560, 250, 0], [80, 500, 2400]), box([560, 250, 0], [80, 500, 2400])];
+  const legs = [-200, 200].flatMap((x) => [-200, 200].map((z) => box([x, 215, z], [50, 430, 50]))), chair = [box([0, 440, 0], [460, 20, 460]), box([0, 700, -220], [460, 500, 30]), ...legs];
+  const rows: [string, unknown[], number | undefined][] = [
+    ['a flat hull', [box([0, 60, 0], [1200, 60, 2400]), ...walls], 90],
+    ['a round hull', [{ kind: 'lathe', at: [0, 0, 0], profile: [[0, 0], [500, 300], [500, 500], [450, 500], [280, 110], [0, 100]], scale: [2000, 1000, 3000] }], 105],
+    ['a chair', chair, undefined], ['a chair on a lawn that slopes', [...chair, box([0, -20, 0], [4000, 40, 4000], { pitch: 10_000 })], undefined]];
+  for (const [what, shapes, floor] of rows) for (const yaw_mdeg of [0, 180_000]) assert.equal(feet(shapes, { ...at, yaw_mdeg } as typeof seat), floor, `${what}, facing ${yaw_mdeg / 1000}`);
+});
+
 test('a contact point says it first, and a shape with faults in it is no floor', () => {
   const floor = box([0, 300, 400], [1000, 100, 1000]);
   assert.equal(feet([floor], seat, { rest: { role: 'contact', at_mm: [0, 250, 400] } }), 250);
