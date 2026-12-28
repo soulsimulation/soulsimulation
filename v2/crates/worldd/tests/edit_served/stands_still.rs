@@ -28,7 +28,7 @@ fn done(came: &Came) {
 /// Where a check of a part takes long, nothing is given up for it: two storeys of two bays go up in a large world and come
 /// down again, on the machine's own clock (#9242).
 #[test]
-#[ignore = "needs --release (a debug build reads a large ground over and over to check itself) and a large world's exported facts (LARGE_FACTS, and LARGE_AT: a flat clear yard in it, \"x,z\" m); up to 2 hours"]
+#[ignore = "by hand, with --release (a debug build reads a large ground over and over to check itself): a large world's exported facts in LARGE_FACTS, and in LARGE_AT a flat clear yard in it, \"x,z\" m; up to 2 hours"]
 fn two_storeys_go_up_and_come_down_in_a_large_world() {
     let facts = std::fs::read_to_string(std::env::var("LARGE_FACTS").unwrap()).unwrap();
     let at = std::env::var("LARGE_AT").unwrap();
