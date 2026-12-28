@@ -19,8 +19,8 @@
 //! - **Then** the crews that had a hand in it hold nothing and have nothing to do, and their members leave them as after any
 //!   finished step. The record says for each part that the world did it ([`DONE`]).
 //!
-//! A refusal is said and the next candidate tried a second later. With no part to be had nothing is done: the build's own
-//! words say what it waits for.
+//! A refusal is said and the next candidate tried a second later. With no part to be had nothing is done, and the time
+//! counts anew: the build's own words say what it waits for.
 //!
 //! [`Structure::check`]: sim::structure::Structure::check
 use super::quiet::{At, How};
@@ -56,7 +56,7 @@ const ROOM: i64 = 400_000;
 /// How near the top of a thing another's underside is for it to lie on it, µm.
 const LIES_ON: i64 = 60_000;
 /// The word in the record for a part that the world moved, and why.
-const DONE: &str = "souls:step-finished";
+pub(crate) const DONE: &str = "souls:step-finished";
 const WHY: &str = "souls:nothing-done";
 
 /// A step sent to be written.
@@ -226,8 +226,8 @@ impl Engine {
                     holders: b.runner.controller.ids().collect(),
                 });
             }
-            // Finished, or no part is to be had.
-            Ok(None) => pace.next = now + LATER,
+            // Finished, or no part is to be had: it stands still from when one is.
+            Ok(None) => *pace = Pace::new(full, now),
             Err(r) => {
                 let goes = !self.carried_off.is_empty();
                 pace.tries += 1;
