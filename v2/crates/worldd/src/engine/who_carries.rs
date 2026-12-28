@@ -95,7 +95,7 @@ fn side([from, to]: [[i64; 2]; 2]) -> &'static str {
 
 /// What a build says of the `parts` that were brought to a place in vain: how many, from which sides, and, if there is a
 /// `next`, what its members can do, those of a crew being `carry`. Only what is known: nothing of sides where that of one
-/// of them isn't.
+/// of them isn't. That one was brought and did not get there is what the reason says already.
 fn tried(parts: &Brought, carry: usize, next: bool) -> String {
     let list = |of: &[&str], last: &str| match of.split_last() {
         Some((one, [])) => (*one).to_owned(),
@@ -109,12 +109,14 @@ fn tried(parts: &Brought, carry: usize, next: bool) -> String {
         true => format!(", from the {},", list(&from, "and")),
         false => String::new(),
     };
+    let next = next && known && !not.is_empty();
     let mut said = match parts.len() {
         0 => return String::new(),
+        1 if !next => return String::new(),
         1 => format!("; one part that would do was tried{from} and did not get there"),
         n => format!("; {n} parts like it were tried{from} and none got there"),
     };
-    if next && known && !not.is_empty() {
+    if next {
         said.push_str(&format!(
             "; next: one from the {} of it may get there: {carry} of you leave the build, carry one to that side and join again",
             list(&not, "or")
@@ -566,10 +568,12 @@ fn i9242_a_build_says_from_which_sides_its_parts_were_tried() {
         tried(&of(&[east, south, east]), 2, true),
         "; 3 parts like it were tried, from the east and south, and none got there; next: one from the north or west of it may get there: 2 of you leave the build, carry one to that side and join again"
     );
-    assert_eq!(
-        tried(&of(&[east]), 2, false),
-        "; one part that would do was tried, from the east, and did not get there"
-    );
+    let one = tried(&of(&[east]), 2, true);
+    let from = "; one part that would do was tried, from the east, and did not get there; next: ";
+    assert!(one.starts_with(from), "{one}");
+    // Of a single one there is no more to say than the reason does, but for what somebody can do.
+    assert_eq!(tried(&of(&[east]), 2, false), "");
+    assert_eq!(tried(&of(&[None]), 2, true), "");
     // Of one it isn't known from where: then nothing is said of sides.
     assert_eq!(
         tried(&of(&[east, None]), 2, true),

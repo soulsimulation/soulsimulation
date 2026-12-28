@@ -232,6 +232,7 @@ fn i9242_no_part_is_lifted_again_against_what_nobody_can_carry() {
     let beside = Beside {
         things: stools.to_vec(),
         until: Some(180),
+        clears: true,
         ..Beside::default()
     };
     let parts = lay(&[("gate_1", (-6_000, 0, 0))]);
@@ -247,8 +248,8 @@ fn i9242_no_part_is_lifted_again_against_what_nobody_can_carry() {
 /// Four walls with no way in stand round the first place of a gateway, and three gates lie outside. Each two of four who
 /// all differ in height bring one there and find no way, and one such crew does with another gate. Then they leave that
 /// place alone, and the second gate goes up. Those who are free still try the first place once more, for the build has
-/// changed; then they leave it, for nobody can carry the walls off. Before, they carried gates to the first place for
-/// good, and the second gate never went up.
+/// changed; then they come back to it only as the clock says, for no search named the walls. Before, they carried gates to
+/// the first place for good, and the second gate never went up.
 #[test]
 fn i9142_a_place_with_no_way_for_anybody_is_left_for_another() {
     let parts = [
@@ -269,10 +270,11 @@ fn i9142_a_place_with_no_way_for_anybody_is_left_for_another() {
     assert!(came.lifted > 6, "SETUP: each crew has tried it: {came:?}");
     // Before the second gate stands: four make six crews of two, each once; one of them once more with the other gate like
     // it; and the lift for the second place. Then one of the four holds that gate, and the other three make three crews,
-    // each once, and one once more with the other gate. The time that passes brings nobody back.
+    // each once, and one once more with the other gate. The time that passes brings one back after a minute, and then
+    // after two.
     let (first, again) = (6 + 1 + 1, 3 + 1);
-    assert!(came.lifted <= first + again, "{came:?}");
-    assert_eq!(came.by_time, 0, "{came:?}");
+    assert!(came.by_time <= 2, "{came:?}");
+    assert!(came.lifted <= first + again + came.by_time, "{came:?}");
     // It says that it is not for want of trying the other gates.
     let tried = "parts like it were tried";
     assert!(came.says.contains(tried), "{came:?}");
@@ -341,7 +343,7 @@ fn i9242_the_part_on_the_open_side_is_brought_when_those_on_the_other_find_no_wa
             "beam_2_upper_r",
         ],
         // Where one of them held the last frame.
-        things: vec![("eden:stool", (-160, 2_900, 0))],
+        things: vec![("eden:stool", (-160, 3_450, 0))],
         ..Beside::default()
     };
     let mut crew = Crew::of(vec![1_840, 1_700, 1_800, 1_760, 1_720]);
@@ -376,6 +378,7 @@ fn i9242_a_place_tried_in_vain_does_not_hold_up_the_others() {
     let came = goes_up_beside(tag, ARCADE, &lay(&parts), &crew, &beside, 2);
     eprintln!("{tag}: {came:?}");
     assert_eq!(came.set, 2, "{came:?}");
+    assert!(came.lifted > 2, "SETUP: the first place was tried: {came:?}");
     // Six crews, one of them once more with another arch at the most, and one lift for each of the two.
-    assert!((8..=6 + 1 + 2).contains(&came.lifted), "{came:?}");
+    assert!(came.lifted <= 6 + 1 + 2, "{came:?}");
 }

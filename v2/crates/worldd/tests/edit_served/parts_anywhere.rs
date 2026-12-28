@@ -112,6 +112,8 @@ pub(super) struct Beside<'a> {
     pub(super) things: Vec<(&'a str, Lies)>,
     pub(super) souls: Vec<(i64, i64)>,
     pub(super) until: Option<i64>,
+    /// The world's creator takes the things away then, too.
+    pub(super) clears: bool,
     /// From when the build tells this first, by its name, and for so many seconds, one of the crew that holds its part,
     /// not the one who took it up, leads that crew to and fro: the one thing of their own that is let while they hold it.
     pub(super) leads: Option<(&'a str, i64)>,
@@ -304,6 +306,11 @@ pub(super) fn goes_up_beside(
     let enough = enough.min(of);
     let mut feet: Vec<Vec3> = bodies.iter().map(|b| body_at(&w, *b)).collect();
     let mut until = beside.until;
+    let mut things = Vec::new();
+    for k in 0..beside.things.len() {
+        let node = Ref::Node(ids[&((2 + of + k) as u64)]);
+        things.push(Op::Remove { node });
+    }
     let in_hand = |t: &replica::tree::Tree| {
         let held_by = |part: Id| t.node(t.handle(part)?)?.parent();
         let crew_of = |part: Id| held_by(part).filter(|by| ![w.ground, site].contains(by));
@@ -317,6 +324,9 @@ pub(super) fn goes_up_beside(
                 h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z + dz - 6_000) * 1000));
                 let got = socket_end(&mut h.s);
                 assert_eq!(got.kind, 1, "who stood by goes: {got:?}");
+            }
+            if beside.clears {
+                edit_more(&w, &socket, author, &things);
             }
             // Counted from here: nothing was to be done before.
             last = world_tick(&w);

@@ -1812,6 +1812,14 @@ impl About {
         Self { awaited, ..self }
     }
 
+    /// Whether nothing about the way can move: there are things, nobody can carry any of them, and no body stands there
+    /// holding something (#9242).
+    fn stands_fixed(&self, tree: &Tree) -> bool {
+        // (a world always knows which of its kinds are carried)
+        let known = !tree.carried_kinds().is_empty() && !self.things.is_empty();
+        known && self.bodies.is_empty() && !self.things.keys().any(|t| can_be_carried(tree, *t))
+    }
+
     /// Whether `body` was a member of the build then and is one still, by the `joins` it has now.
     fn member(&self, body: Id, joins: &std::collections::BTreeSet<Id>) -> bool {
         self.members.get(&body).is_some_and(|j| joins.contains(j))
@@ -8548,7 +8556,8 @@ impl Assembly {
     /// no other is filled meanwhile, and the build would stand for good; and one that is passed over because its crew got
     /// no further, whatever it was ([`About::timed`]). With nothing changed since, each such wait is longer than the last
     /// ([`minutes_after`]). #9242: none of these goes by the time where all that is in the way is known and nobody can carry
-    /// it: that is looked at ([`Stands`]), and no part is lifted against it again.
+    /// it: that is looked at ([`Stands`]), and no part is lifted against it again. It is known too where nothing is named,
+    /// but the search tried all there is to try and nothing about the way can move ([`About::stands_fixed`]).
     pub(crate) fn skip_no_way(
         &mut self,
         tree: &Tree,
@@ -8567,7 +8576,15 @@ impl Assembly {
         // A place that waits for more members (`Tested::Members`, #10180) is refused as it is chosen and is not passed
         // over, so it is not met here; if one were, a join would have it tried again.
         // What is being built may be passed from elsewhere, or with others (#11020).
-        let fixed = stands_fixed(reason.tested) && thing.is_none_or(|t| t.0 != plan);
+        let named = stands_fixed(reason.tested) && thing.is_none_or(|t| t.0 != plan);
+        let unnamed = Tested::AtRest {
+            thing: None,
+            loose: false,
+        };
+        // (a search that was cut short says `carry-unproven`)
+        let all_tried =
+            reason.tested == Some(unnamed) && reason.refusal.name == "carry-load-blocked";
+        let fixed = named || (all_tried && about.stands_fixed(tree));
         let timed = !fixed && (reason.tested.is_none() || about.awaited || about.timed);
         let wait = minutes_after(self.rounds.get(&(plan, slot)).copied().unwrap_or(0));
         let again = timed.then_some(about.since + wait * TRIED_AGAIN_AFTER);
@@ -9534,6 +9551,51 @@ mod tests {
                 let creator = said.detail.contains("the world's creator can move");
                 assert_eq!(creator, !shelf, "{no_way}: {}", said.detail);
                 assert_eq!(w.asm.has_untimed(plan), shelf, "{no_way}");
+            }
+        }
+    }
+
+    /// #9242: no way was found, and nothing is named. Where the search tried all there is and nobody can carry anything about
+    /// the way, no part is lifted again for the time that has passed. It is where the search was cut short, where
+    /// something there can be carried, and where somebody stands there holding something.
+    #[test]
+    fn i9242_where_all_was_tried_among_what_nobody_can_carry_no_clock_lifts() {
+        let at = Vec3::new(8_000_000, 0, 3_000_000);
+        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+        let (plan, slot, thing, other) = (w.ground, 7, w.holders[0], w.crew);
+        let kind = |id| {
+            let node = w.tree.node(w.tree.handle(id).unwrap()).unwrap();
+            replica::world_model::plain(node.kind().as_str()).to_owned()
+        };
+        let other = (other, kind(other));
+        let joins = std::collections::BTreeSet::from([w.bodies[0]]);
+        let open = std::collections::BTreeSet::from([slot]);
+        let (all, cut) = ("carry-load-blocked", "carry-unproven");
+        for (name, carried, holds, fixed) in [
+            (all, false, false, true),
+            (cut, false, false, false),
+            (all, true, false, false),
+            (all, false, true, false),
+        ] {
+            w.tree
+                .set_carried_kinds(BTreeMap::from([(other.1.clone(), carried)]));
+            for awaited in [false, true] {
+                let why = format!("{name} {carried} {holds} {awaited}");
+                let reason = Stated {
+                    refusal: refusal(name, "no way".to_owned()),
+                    tested: Some(Tested::AtRest {
+                        thing: None,
+                        loose: false,
+                    }),
+                };
+                let stand = holds.then_some((w.bodies[1], at)).into_iter().collect();
+                let about = About::new(&w.tree, w.bodies[0], [thing, other.0], stand, 0);
+                let (about, place) = (about.before(awaited), (plan, slot));
+                (w.asm).skip_no_way(&w.tree, place, reason, joins.clone(), None, about);
+                w.asm.goes_by_time(plan, &open, 0);
+                let still = |_: Id| Some(at);
+                (w.asm).retry_skipped(&w.tree, plan, &joins, &still, 100 * TRIED_AGAIN_AFTER);
+                assert_eq!(w.asm.skipped(plan, slot).is_some(), fixed, "{why}");
             }
         }
     }
