@@ -6674,7 +6674,7 @@ mod leaves_clear {
 
     use super::super::{
         Around, Climb, Footing, Footprint, OwnCut, PlaceAt, RISE_LINES, Rise, Risen,
-        STANDARD_BUILD, find_rise,
+        STANDARD_BUILD, find_rise, step_aside,
     };
 
     fn id(n: u64) -> Id {
@@ -6818,6 +6818,46 @@ mod leaves_clear {
             g.tests.get()
         );
         assert_eq!(clear, before, "a body on the stand point");
+    }
+
+    /// #11169: with somebody on the exit's point the step ends beside them, on the floor that point lies on; never behind
+    /// a wall or a table that stands beside the exit, though the floor there is free and as near.
+    #[test]
+    fn a_step_beside_somebody_on_the_exit_never_ends_behind_a_wall() {
+        let taken = |p: Vec3| far(p, 0, STAND) < ROOM;
+        let r = rise(square(STAND), false);
+        let aside = |walled: bool| {
+            let g = floor(|p| {
+                let wall = walled && (200_000..500_000).contains(&p.x);
+                p.x >= -100_000 && p.z >= STAND && !wall
+            });
+            step_aside(&g, &r, &taken, &|_| false, &Cell::new(0)).expect("an answer")
+        };
+        let open = aside(false).expect("room beside them").to();
+        println!("beside somebody on the exit: {open:?}");
+        assert!(open.x >= 500_000 && far(open, 0, STAND) >= ROOM);
+        assert_eq!(aside(true), None, "behind the wall");
+    }
+
+    /// What a rise refused beside its exit too costs beyond what it did (#11169): there is floor enough free of bodies and
+    /// no way to it passes, so it looks at as many ways as it may, and no more.
+    #[test]
+    fn a_step_beside_looks_at_no_more_ways_than_a_rise_may() {
+        // To its sides the place has ground that is no floor and no water: only the way over the exit's point passes.
+        let g = floor(|p| p.z >= STAND);
+        let taken = |p: Vec3| far(p, 0, STAND) < ROOM;
+        let r = rise(square(50_000), false);
+        let lines = Cell::new(0);
+        let at = std::time::Instant::now();
+        let aside = step_aside(&g, &r, &taken, &|_| false, &lines).expect("an answer");
+        println!(
+            "refused beside too: {} ways, {} ground tests, {} us",
+            lines.get(),
+            g.tests.get(),
+            at.elapsed().as_micros()
+        );
+        assert_eq!(aside, None);
+        assert_eq!(lines.get(), RISE_LINES);
     }
 
     /// A point in the way into another place (#6718) is never the first choice.
