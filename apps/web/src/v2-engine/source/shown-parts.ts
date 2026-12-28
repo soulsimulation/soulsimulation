@@ -42,7 +42,7 @@ function rowsOf(entry: Json): Json[] {
 }
 const RUNS = ['on', 'lit', 'playing', 'running'];
 const named = (rows: Json[]) => new Set(rows.flatMap((r) => [r.part, ...(r.do === 'pick' ? Object.values(obj(r.at) ?? {}) : [])]).filter((x): x is string => typeof x === 'string'));
-export type Why = 'nothing changes' | 'not made of shapes' | 'has a table' | 'shows it already' | 'looks different at rest';
+export type Why = 'nothing changes' | 'drawn by its entry' | 'not made of shapes' | 'has a table' | 'shows it already' | 'looks different at rest';
 
 /** What `def` gets from `entry`, or why it gets nothing. */
 export function partsOf(def: Def, entry: Json): ShownParts | Why {
@@ -50,6 +50,7 @@ export function partsOf(def: Def, entry: Json): ShownParts | Why {
   if (!rows.length || !theirs.length) return 'nothing changes';
   const args = obj(def.make.args) ?? {}, ours = Array.isArray(args.shapes) ? args.shapes as Json[] : null;
   if (args.looks_table) return 'has a table';
+  if (def.form === 'point' && (def.make.kind === 'parts' || def.make.kind === 'none')) return 'drawn by its entry'; // (stream-scene.ts NO_DRAWING)
   if (def.form !== 'point' || def.make.kind !== 'gen' || def.make.gen !== 'kit/2' || !ours) return 'not made of shapes';
   const names = named(rows), comps = obj(def.components), has = (k: string) => Object.hasOwn(def.state ?? {}, k);
   // as world-state.ts `drawnState` hands a thing's state to it: a field by its own name, and whether it runs by any name for that
