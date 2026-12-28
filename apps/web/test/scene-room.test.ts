@@ -244,6 +244,31 @@ test('two ride off and get out elsewhere: their old place is not shown again, on
     car = null; const x = 30.8 + 4 * (clock - t0); w.planner.eye = [x + .8, 1.6, 40]; const out = clock, takes = .3 + k / 8, rows = w.play(12, () => { const part = Math.min(1, (clock - out) / takes); Object.keys(LAWN2).forEach((id, i) => w.put(id, [x + i * 1.6, 30 + 2 * part], part < 1 ? [x + i * 1.6, 40] : [x + 1.6 - i * 1.6, 32], part < 1 ? 'walk' : 'idle')); }), at = cuts(rows);
     assert.ok(apartBy(at, 1.95), `${k}: ${at.map((c) => (c - rows[0]!.t).toFixed(2))}`); assert.ok(rows.slice(4).every((r) => Object.keys(LAWN2).some((id) => w.sees(r.pose.position, id)) && Math.hypot(r.pose.position[0]! - x, r.pose.position[2]! - 32) < 15), `${k}: near them`); w.close(); }
 });
+/** Two on the lawn beside a ride that stands there. From `walks` s on Ada gets in, in 3 s; Bo goes a way of their own (seconds, x, z), and the
+ *  ride moves by `drives` (m, by seconds). The page knows a second ahead. When the ride's shot begins; the cuts; and whom the camera is on. */
+async function gettingIn(bo: (s: number) => [number, number], seconds: number, drives: (s: number) => number = () => 0, knows = true) {
+  const w = await stay({ ada: { at: [30, 34], to: [31, 34] }, bo: { at: [31, 34], to: [30, 34] } }, [30, 1.6, 44]), hints = w.b.hints!, seat = 30; let from = Infinity;
+  const at = (id: string, t: number): V => { const s = t - from; if (id === 'ride') return [seat + drives(Math.max(0, s)), seat]; if (s < 0) return id === 'ada' ? [30, 34] : [31, 34]; const [x, z] = bo(s); return id === 'ada' ? [seat + drives(s), Math.max(seat, 34 - 1.34 * s)] : [z === seat ? x + drives(s) : x, z]; };
+  const ids = ['ada', 'bo', 'ride'], tracks = () => Object.fromEntries(ids.map((id) => [id, Array.from({ length: 24 }, (_, i) => { const t = clock + (i - 2) / 20, p = at(id, t); return [100 + t * 20, p[0]! * 1000, 0, p[1]! * 1000]; })]));
+  w.b.hints = () => ({ ...hints(), carriers: [{ id: 'ride', p: [at('ride', clock)[0], 0, seat], yaw: 0 }], chunks: knows ? [{ fromTick: 0, toTick: 100 + (clock + 1) * 20, take: { startTick: 0, tracks: tracks() } }] : [] }) as never;
+  w.play(20); from = clock; let rides: number | null = null; const focus: string[] = [];
+  const rows = w.play(seconds, () => { for (const id of ['ada', 'bo']) { const p = at(id, clock); w.put(id, p, [p[0]! + 1, p[1]!], 'walk'); } if (w.inner.framing?.path === 'ride') rides ??= clock - .05 - from; focus.push(w.inner.stay.staying?.focus ?? ''); });
+  w.close(); return { rides, cuts: cuts(rows).map((t) => t - from), focus };
+}
+/** The last of them is in after so many seconds. */
+const comesIn = (s: number): [number, number] => [30.4, Math.max(30, 36 - 1.2 * s)], IN = 5, late = (s: number): [number, number] => [30.4, Math.max(32.5, 36 - .6 * s)];
+test('one of two sits in a ride and the other still comes: the picture stays on the ground with that one; the ride is shown when both are in, and no picture before it stood less than 4 s', async () => {
+  const r = await gettingIn(comesIn, 14); assert.equal(r.focus[80], 'bo'); assert.ok(r.rides! >= IN - .5 && r.rides! < IN + 4, `the ride's shot after ${r.rides} s`);
+  assert.ok(r.cuts.length <= 2 && r.cuts.every((t, i) => !i || t - r.cuts[i - 1]! >= 3.95), `cuts at ${r.cuts}`);
+});
+test('it sets off before both are in, or as soon as they are: the ride is shown then, and what was cut to just before stands 2 s all the same', async () => {
+  for (const [bo, at, fast] of [[late, 5, 2], [late, 5, .4], [comesIn, IN, 1], [comesIn, 3.2, 1]] as const) { const r = await gettingIn(bo, 14, (s) => Math.max(0, s - at) * fast);
+    assert.ok(r.rides! >= at - 1.1 && r.rides! < at + 2.1, `sets off after ${at} s: ${r.rides}`); if (at !== IN || bo === late) assert.equal(r.focus.at(-1), 'ada'); assert.ok(r.cuts.every((t, i) => !i || t - r.cuts[i - 1]! >= 1.95), `cuts at ${r.cuts}`); }
+});
+test('the other stops on the way, turns away or never came, or the page knows nothing ahead: the ride is shown all the same', async () => {
+  const cases: [string, (s: number) => [number, number], boolean][] = [['stops', (s) => [30.4, Math.max(33, 36 - 1.2 * s)], true], ['goes away', (s) => [30.4, 34 + s], true], ['stands there', () => [31, 34], true], ['not known', late, false]];
+  for (const [what, bo, knows] of cases) { const r = await gettingIn(bo, 14, () => 0, knows); assert.ok(r.rides !== null && r.rides < 8.5, `${what}: ${r.rides}`); assert.ok(r.cuts.every((t, i) => !i || t - r.cuts[i - 1]! >= 1.95), `${what}: cuts at ${r.cuts}`); }
+});
 test('after a ride the planner gives nothing and there is no plain view: the ride\'s last picture does not stay, their room is shown after 2 to 3.5 s', async () => {
   for (let k = 0; k < 6; k++) { const w = await stay(TWO, [-9, 1.6, 6]), hints = w.b.hints!; let car: { id: string; p: V; yaw: number } | null = null; w.b.hints = () => ({ ...hints(), carriers: car ? [car] : [] }) as never; w.play(12);
     const t0 = clock; let rode = false; w.play(8 + k / 5, () => { const x = -60 + 4 * (clock - t0); car = { id: 'car', p: [x + .4, 0, 30], yaw: 0 }; Object.keys(TWO).forEach((id, i) => w.put(id, [x + i * .8, 30], [x + 9, 30])); rode ||= w.inner.framing?.path === 'ride'; }); assert.ok(rode, 'it is shown as a ride');

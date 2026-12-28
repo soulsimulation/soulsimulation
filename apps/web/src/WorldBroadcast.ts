@@ -21,7 +21,7 @@ import type { Sequences } from './camera/broadcast-sequences.ts';
 import { FIGURE_WAIT, FIRST, firstPose, Waiting, wantedOf, type FirstPicture } from './camera/broadcast-opening.ts';
 import { errorText, retryImport } from './retry-import.ts';
 import { loadAlone } from './quietly.ts';
-import type { ChunkLike } from './camera/follow-page.ts';
+import type { ChunkLike } from './camera/future.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
 import { COVER_AREA, COVER_GRID, EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, acrossShare, bodyPoints, coverShare, type EmptyWhy } from './broadcast-empty.ts';
@@ -44,7 +44,7 @@ const VIEW_MOVED = 15;
 export type PlannedMark = { shot: string; reason: string; high: boolean; cut: boolean };
 
 export type WorldCameraMode = 'broadcast' | 'manual' | 'follow';
-export type CarrierPose = { p: readonly number[]; yaw: number };
+export type CarrierPose = { p: readonly number[]; yaw: number; /** What the world's record of its ways calls it. */ id?: string };
 /** A body standing in a carrier's basket (within its footprint, at its floor) rides it. */
 export function ridingCarrier(p: readonly number[], carriers: readonly CarrierPose[]): CarrierPose | null {
   const { length, width, height } = BALLOON.basket, reach = Math.hypot(length, width) / 2 + .15;
@@ -592,7 +592,7 @@ export class WorldBroadcast {
       this.souls = told && new Map([...[...this.souls ?? []].filter(([id]) => wallSeconds - this.listed.get(id)! < LISTED), ...told]);
     }
     const people = Object.keys(frame).filter(id => isSoul(records[id], id, this.souls)).sort(); this.people = this.wait.size ? people.filter(id => !this.wait.has(id)) : people;
-    const scenes = this.stay ??= scenesPiece() ? new (scenesPiece()!.SceneStay)(this, { activityScore, candidates, inFrame, maxHold: MAX_HOLD, fov: PLANNER_FOV }) : null; if (!people.length) scenes?.nobody(wallSeconds);
+    const scenes = this.stay ??= scenesPiece() ? new (scenesPiece()!.SceneStay)(this, { activityScore, candidates, inFrame, ridingCarrier, maxHold: MAX_HOLD, fov: PLANNER_FOV }) : null; if (!people.length) scenes?.nobody(wallSeconds);
     // (#10946: a channel the viewer presses comes before the page's first picture; back to automatic, that begins anew)
     const asked = !!scenes && (scenes.turned || !!scenes.staying); if (asked) this.first = null;
     const first = asked ? null : this.firstShot(wallSeconds, tick, dt, people, frame, records); if (first) return first;
@@ -668,7 +668,8 @@ export class WorldBroadcast {
     const ridden = frame[focus] && records[focus]?.body?.family !== 'floater' ? ridingCarrier(frame[focus].p, this.hints?.().carriers ?? []) : null;
     // (C21 fix round: while the planner films, a Soul getting on a ride is a switch to the ride shot, a cut: it waits
     // MIN_CUT after the last cut on screen, and the planner films the rider meanwhile)
-    if (ridden && !(this.stage?.filming && !on() && wallSeconds - this.cutClock < MIN_CUT)) { this.lastTick = tick; this.opening = null; this.blank = null;
+    // (while the viewer stays, the picture waits on the ground for who of the scene is still getting in)
+    if (ridden && !(this.stage?.filming && !on() && wallSeconds - this.cutClock < MIN_CUT) && !(on() && !this.ride && scenes!.boarding(ridden, focus, frame, tick, dt, wallSeconds))) { this.lastTick = tick; this.opening = null; this.blank = null;
       this.framing = { path: 'ride', id: choice.key, cut: false, key: choice.key, why: 'ride', tier: choice.tier ?? null, souls: [focus], move: 'drift' };
       const pose = this.riderShot(ridden, frame[focus].p, wallSeconds, movementDt, renderRoots);
       if (on() && this.ride) this.framing = { ...this.framing, id: `${choice.key}|ride|${this.ride.n ?? 0}`, cut: !!this.ride.cut };

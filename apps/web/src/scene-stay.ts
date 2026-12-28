@@ -9,11 +9,12 @@ import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import { speakingNow } from './dialogue-speaking.ts';
 import { lively, share, WEIGH, type Span } from './camera/directors/lively.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
-import type { inFrame, WorldBroadcast } from './WorldBroadcast.ts';
+import type { CarrierPose, inFrame, ridingCarrier, WorldBroadcast } from './WorldBroadcast.ts';
 import type { activityScore, candidates, DirectorInput, SubjectChoice } from './WorldDirector.ts';
 import { besides, goingRound, HOLD, otherSide, RIDE_ANEW, SceneHold, type HeldView, type RideSide } from './scene-hold.ts';
 import { channels, groupScenes, SceneBook, type Scene } from './scene-channels.ts';
 import { distinctNames, sceneName, SceneReader } from './scene-names.ts';
+import { futureOf } from './camera/future.ts';
 import { buildNodes } from './v2-engine/creator-build.ts';
 import { entityOf } from './v2-engine/bridge.ts';
 import type { NodeRec } from './v2-engine/source/source.ts';
@@ -24,6 +25,10 @@ import type { RoomPlans, Vantage } from './camera/interior.ts';
 const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = 30, PLAIN_TRIES = 2, FAST = 3.5, SLOWER = 2.5, WAY_WAIT = 2.5, SLOW = 2;
 /** In a room: how often the picture is judged (s; `SLOW` on a page that does not keep time), how long it may be worse before
  *  another place is looked for, and the lens (degrees tall), from the closest to the widest. */
+/** Somebody comes to a ride: from so near and on its level (m), nearer by so much a second; who stops at its door gets so long (s).
+ *  A ride that moves farther than `off` (m) has set off; who takes less than `step` (m) in the next second is in. Until it sets
+ *  off the picture on the ground stands so long before the ride's own (s), and `least` s all the same. */
+const BOARDING = { near: 12, level: 3, nearer: .3, pause: 2, off: .5, step: .3, stands: 4, least: 2 } as const;
 const JUDGED = 1, WORSE = 3, LENS = [30, 62] as const;
 /** An empty room is left at the picture that shows none of its people any more, for one that does. The picture taken instead stands this long before a room's can come back; `BLIND`:
  *  so long if it shows none of them, and so long stands every picture before that cut (s). A place that shows none of them isn't taken then: what is on screen stands. */
@@ -62,7 +67,7 @@ const bare = (s: Scene) => ({ id: s.id, name: '', detail: '', mine: false, idle:
 
 /** What Broadcast hands over of itself and its director: imported here, both would leave the page's first file for one that
  *  every piece shares. */
-export type Handed = { activityScore: typeof activityScore; candidates: typeof candidates; inFrame: typeof inFrame; maxHold: number; fov: number };
+export type Handed = { activityScore: typeof activityScore; candidates: typeof candidates; inFrame: typeof inFrame; ridingCarrier: typeof ridingCarrier; maxHold: number; fov: number };
 
 type V3 = readonly [number, number, number];
 const off = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -116,7 +121,7 @@ export class SceneStay {
   get wanted(): boolean { return channels.wanted; }
   get turned(): boolean { return channels.wanted && channels.on !== (this.staying?.id.slice(6) ?? null); }
   /** Broadcast begins anew. (Whether the line is shown now or not: in Follow it is not, and what was stayed on is over all the same.) */
-  reset(): void { this.staying = this.group = null; this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.sight = this.path = null; this.book.clear(); this.scenesAt = -Infinity; if (channels.wanted) channels.automatic(); }
+  reset(): void { this.staying = this.group = this.waits = this.served = this.door = null; this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.sight = this.path = null; this.book.clear(); this.scenesAt = -Infinity; if (channels.wanted) channels.automatic(); }
   /** Nobody is there. */
   nobody(now: number): void { if (!channels.wanted) return; channels.hear(this.book.on(now).length ? this.rows(now) : [], null); this.staying = null; }
   /** Whether the plain view is due a try before the planner's; whether the planner is asked for another framing of the same
@@ -231,13 +236,17 @@ export class SceneStay {
     if (!on) {
       // a press (or the scene its people joined): the picture goes there at once, whatever was cut to a moment ago
       if (came) { this.b.stage?.leave(); this.b.cutClock = -Infinity; this.b.blank = null; this.b.refused = null; this.b.round = null; this.b.tracker.reset(); }
+      this.waits = this.served = this.door = null;
       on = this.staying = { id: 'scene:' + id, focus: here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, sought: -Infinity, again: false, badAt: null, room: null, search: null, roomless: -Infinity, seen: new Map(), anew: -Infinity };
     }
     // (nobody of it is here any more: the last picture stays while the line counts down)
     if (!here.length) return this.b.choice?.kind === 'subjects' && this.b.choice.key === on.id ? this.b.choice : null;
-    if (!here.includes(on.focus)) { on.focus = here[0]; on.since = now; }
-    // (Souls the planner films one at a time take turns, as long as the director holds one)
-    else if (!on.room && here.length > 1 && this.b.lastBeat?.kind === 'soul' && now - on.since >= this.of.maxHold) { on.focus = here[(here.indexOf(on.focus) + 1) % here.length]; on.since = now; }
+    // (who still comes to a ride is filmed, also where the two are too far apart for one scene; a ride that set off, or for which
+    // nobody comes any more, is shown with who sits in it)
+    if (this.waits && !this.stillWaits(frame, tick, dt, now)) { const w = this.waits; this.waits = null; if (!this.aboard(w.who, frame)) { this.served = w.of; on.focus = w.of; on.since = now; } }
+    if (!this.waits && !here.includes(on.focus)) { on.focus = here[0]; on.since = now; }
+    // (Souls the planner films one at a time take turns, as long as the director holds one; a ride's shot stays with who sits in it)
+    else if (!this.waits && !this.b.ride && !on.room && here.length > 1 && this.b.lastBeat?.kind === 'soul' && now - on.since >= this.of.maxHold) { on.focus = here[(here.indexOf(on.focus) + 1) % here.length]; on.since = now; }
     const c = scene.choice, members = [on.focus, ...here.filter(m => m !== on.focus)].slice(0, 6);
     return { kind: 'subjects', key: on.id, label: c.label, score: c.score, focus: on.focus, members, phase: c.phase, twoShot: c.twoShot && members.length === 2, tier: 1, why: 'stay' };
   }
@@ -288,7 +297,7 @@ export class SceneStay {
     return out.view as unknown as CameraPose;
   }
   /** #10946: the Soul the camera has shown most while the viewer stays: when its people part, the scene goes on with that one. */
-  mostSeen(): string | null { const on = this.staying; return on ? [...on.seen].sort((a, b) => b[1] - a[1])[0]?.[0] ?? on.focus : null; }
+  mostSeen(): string | null { const on = this.staying; return this.waits ? this.waits.of : on && this.b.ride ? on.focus : on ? [...on.seen].sort((a, b) => b[1] - a[1])[0]?.[0] ?? on.focus : null; }
   /** Who said something a moment ago (the director's own window for a talk), and whether it was for everyone. */
   said() {
     const out = new Map<string, { private: boolean; ago: number }>(), hints = this.b.hints?.(), now = performance.now();
@@ -528,6 +537,43 @@ export class SceneStay {
     this.b.opening = null; this.b.blank = null; this.b.staged = choice.focus;
     this.b.framing = { path: 'view', id: `${choice.key}|plain|${view.position.map(x => x.toFixed(1))}`, cut, key: choice.key, why: 'stay', tier: 1, souls: choice.members, move: 'still' };
     return { pose: view, shot: `${choice.label}:plain` };
+  }
+  /** Who sits in a ride that waits for who else of the scene, and when that one last came nearer. `served`: whose ride was waited
+   *  for already, once is enough. `door`: the ride somebody got into, where it stood then. */
+  private waits: { of: string; who: string; came: number } | null = null; private served: string | null = null; private door: { of: string; at: V3; last: number } | null = null;
+  private aboard(id: string, frame: Record<string, SampledEntity>): CarrierPose | null { return frame[id] ? this.of.ridingCarrier(frame[id].p, this.b.hints?.().carriers ?? []) : null; }
+  /** Where somebody is as far ahead as the page knows, about a second, and in how many seconds. */
+  private soon(id: string, tick: number, dt: number): { s: number; p: number[] } | null { const [s, ...p] = futureOf(this.b.hints?.().chunks ?? [], id, tick, dt).slice(-4); return p.length ? { s, p } : null; }
+  private comes(id: string, ride: CarrierPose, frame: Record<string, SampledEntity>, tick: number, dt: number): boolean {
+    const p = frame[id]?.p, then = p && this.soon(id, tick, dt), far = (q: readonly number[]) => Math.hypot(q[0] - ride.p[0], q[2] - ride.p[2]);
+    if (!then || far(p) > BOARDING.near || Math.abs(p[1] - ride.p[1]) > BOARDING.level) return false;
+    return far(p) - far(then.p) > BOARDING.nearer * then.s || !!this.of.ridingCarrier(then.p, [ride]);
+  }
+  /** The ride somebody sits in has set off: from where it stood when they got in, or by the end of what the page knows. */
+  private setsOff(id: string, ride: CarrierPose, tick: number, dt: number, now: number): boolean {
+    const d = this.door?.of === id && now >= this.door.last && now - this.door.last < 1 ? this.door : this.door = { of: id, at: [...ride.p] as unknown as V3, last: now }, then = ride.id ? this.soon(ride.id, tick, dt)?.p : null; d.last = now;
+    return off((then ?? ride.p) as unknown as V3, d.at) > BOARDING.off || off(ride.p as V3, d.at) > BOARDING.off;
+  }
+  /** The ride still stands there, and that one still comes. */
+  private stillWaits(frame: Record<string, SampledEntity>, tick: number, dt: number, now: number): boolean {
+    const w = this.waits, ride = w && this.aboard(w.of, frame);
+    if (!w || !ride || !frame[w.who] || this.aboard(w.who, frame) || this.setsOff(w.of, ride, tick, dt, now)) return false;
+    if (this.comes(w.who, ride, frame, tick, dt)) w.came = now;
+    return now >= w.came && now - w.came < BOARDING.pause;
+  }
+  /** The one the camera is on sits in a ride: the picture stays on the ground while they still get in (or out), or somebody else of the scene is
+   *  on the way to it (then with that one), and for its own time. The ride's shot begins when all are in, when it sets off, or when
+   *  nobody comes any more; only what was cut to a moment ago stands `least` s all the same. */
+  boarding(ride: CarrierPose, focus: string, frame: Record<string, SampledEntity>, tick: number, dt: number, now: number): boolean {
+    const on = this.staying!, gone = this.setsOff(focus, ride, tick, dt, now), age = this.b.rundownHeld()?.key === on.id ? now - this.cutAt : Infinity;
+    if (this.waits?.of === focus) { if (this.stillWaits(frame, tick, dt, now)) return true; this.waits = null; this.served = focus; on.focus = focus; on.since = now; }
+    if (this.served && !this.aboard(this.served, frame)) this.served = null;
+    if (age < BOARDING.least) return true;
+    if (gone) return false;
+    const p = frame[focus].p, then = this.soon(focus, tick, dt)?.p; if (then && Math.hypot(then[0] - p[0], then[2] - p[2]) > BOARDING.step) return true;
+    const who = this.served === focus ? undefined : this.book.get(on.id.slice(6))?.members.find(id => id !== focus && !this.aboard(id, frame) && this.comes(id, ride, frame, tick, dt));
+    if (who) { this.waits = { of: focus, who, came: now }; on.focus = who; on.since = now; return true; }
+    return age < BOARDING.stands;
   }
   /** Something stands before the rider: for `WORSE` s, and the shot has lasted, the other side is due now. */
   rideBlocked(r: NonNullable<WorldBroadcast['ride']>, now: number, blocked: boolean) {
