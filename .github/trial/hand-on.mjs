@@ -15,7 +15,7 @@ const code = (a) => (a?.ok === true ? 'ok' : JSON.stringify(a ?? null).slice(0, 
 let page; const seats = [];
 try {
   const c = await seatClient();
-  say('runs on', { client: JSON.parse(readFileSync(join(c.src, '../package.json'), 'utf8')).version, pinned: JSON.parse(readFileSync('v2/client/release.json', 'utf8')).version, own_client: process.env.SOUL_CLIENT_SRC ?? null });
+  say('runs on', { client: /client[/]([0-9.]+)-/.exec(c.src)?.[1] ?? 'unknown', pinned: JSON.parse(readFileSync('v2/client/release.json', 'utf8')).version, own_client: process.env.SOUL_CLIENT_SRC ?? null });
   const t = JSON.parse(readFileSync('worlds/templates/mars-camp.json', 'utf8')); delete t.hidden;
   const template = join(dir, 'template.json'); writeFileSync(template, JSON.stringify(t));
   page = await startOldPage({ template, dir: join(dir, 'world'), timeoutMs: 400_000, log: (m) => say('start', { m: String(m).slice(0, 120) }) });
