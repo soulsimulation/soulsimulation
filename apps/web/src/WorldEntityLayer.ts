@@ -687,7 +687,7 @@ export class WorldEntityLayer {
   private pours = new Map<string, THREE.Points>();
   /** Entry 43: steam over kettles and cups of tea (world space, placed each frame); the depicted tick their heat is read at. */
   private givenOff?: GivenOffLayer; private picturesThen = 0;
-  private givesOff() { return this.givenOff ??= (() => { const g = new GivenOffLayer({ clock: looksNow, day: () => EDEN_WATER_DAYLIGHT.value, phone: () => this.freezeSettled, still: () => this.reducedMotion(), things: () => this.group, floor: (x, z) => this.groundPeek(x, z) }); this.thingsGroup.add(g.points); return g; })(); }
+  private givesOff() { return this.givenOff ??= (() => { const g = new GivenOffLayer({ clock: looksNow, day: () => EDEN_WATER_DAYLIGHT.value, phone: () => this.freezeSettled, still: () => this.reducedMotion(), things: this.thingsNear, stirred: () => this.stirred, floor: (x, z) => this.groundPeek(x, z) }); this.thingsGroup.add(g.points); return g; })(); }
   private steamers = new Map<string, { pts: THREE.Points; kind: 'kettle' | 'cup' | 'part'; lamp?: THREE.Mesh; part?: THREE.Object3D }>();
   private depictedTick = Infinity;
   private figures = new Map<string, Figure>();
@@ -1755,6 +1755,12 @@ export class WorldEntityLayer {
       if (s) { const dx = s.center.x - x, dz = s.center.z - z; if (dx * dx + dz * dz > s.radius * s.radius) continue; }
       out.push(o);
     }
+    return out;
+  };
+  /** What stands within `r` m of (x, z), but for the ground and the water: for what drips (fx/given-off-below.ts). */
+  private readonly thingsNear = (x: number, z: number, r: number): THREE.Object3D[] => {
+    const out = this.group.children.filter((g) => g !== this.thingsGroup && g !== this.terrainGroup && g !== this.waterGroup);
+    for (const d of this.drawn.values()) { const s = d.frozen ? d.sphere : undefined; if (d.obj.parent === this.thingsGroup && (!s || Math.hypot(s.center.x - x, s.center.z - z) <= s.radius + r)) out.push(d.obj); }
     return out;
   };
   private baseGround: THREE.Object3D | null = null; private baseChildren = -1;

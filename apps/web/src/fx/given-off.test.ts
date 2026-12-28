@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { GivenOffLayer, MOST, ROUND, lifeOf, mostOf, pointsOf, secondsOf, type GivesOffDef } from './given-off.ts';
+import { GivenOffBelow } from './given-off-below.ts';
 import { kindDef } from '../v2-engine/creator-kinds.ts';
 
 const ROW = 8 * 4;
@@ -59,27 +60,36 @@ test('a world\'s hour comes round without a jump', () => {
     const lives = ROUND / lifeOf({ like, lasts_ms, falls: false, out_mm_s: [0, 0, 0] }, 0); assert.ok(Math.abs(lives - Math.round(lives)) < 1e-6);
   }
 });
-test('what drips is looked under once, again when it moves, and never by what is over it; all is put back', () => {
-  const things = new THREE.Group(), scene = new THREE.Scene(), roof = new THREE.Mesh(new THREE.BoxGeometry(2, 0.1, 2), new THREE.MeshStandardMaterial()), glass = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false }));
-  scene.add(things); things.add(roof, glass); const now = 5e6, o = new THREE.Object3D(); o.position.set(3, 4, 0); scene.add(o);
-  const layer = new GivenOffLayer({ clock: () => now, things: () => things, floor: () => -1 }); things.add(layer.points);
-  const seen: { box: number[]; roof: boolean; glass: boolean; own: boolean; parent: boolean }[] = [], first = { target: null }; let target: unknown = first.target;
-  let inside = false, hooks = 0; roof.onBeforeRender = () => { hooks++; }; const hook = roof.onBeforeRender;
-  const renderer = { autoClear: true, shadowMap: { autoUpdate: true, needsUpdate: true }, xr: { enabled: true }, getActiveCubeFace: () => 3, getActiveMipmapLevel: () => 2, getRenderTarget: () => target, setRenderTarget: (t: unknown, face?: number, level?: number) => { target = t; if (!t) assert.deepEqual([face, level], [3, 2]); }, getClearAlpha: () => 1, getClearColor: (c: THREE.Color) => c, setClearColor() {}, clear() {}, getDrawingBufferSize: (v: THREE.Vector2) => v.set(1920, 1080),
-    render: (s: THREE.Scene) => { assert.equal(inside, false, 'never inside a picture'); assert.equal(renderer.shadowMap.needsUpdate, false); roof.onBeforeRender(null as never, s, null as never, null as never, null as never, null as never); seen.push({ box: ((s.overrideMaterial as THREE.ShaderMaterial).uniforms.uBox.value as THREE.Vector4).toArray(), roof: roof.visible, glass: glass.visible, own: layer.points.visible, parent: things.parent === scene }); } };
-  const camera = new THREE.PerspectiveCamera(), frame = () => { layer.step(); inside = true; layer.points.onBeforeRender(renderer as never, scene, camera, null as never, null as never, null as never); inside = false; };
-  const rain = { like: 'drops', from: [0, 2000, 0], over: [2000, 1000] }, row = (i: number) => Array.from(layer.data.subarray(i * ROW, (i + 1) * ROW)).map((x) => Math.round(x * 100) / 100);
+test('what drips is looked under once, again when it moves or something comes under it, and never by what is over it', () => {
+  const things = new THREE.Group(), mat = () => new THREE.MeshStandardMaterial(), box = (w: number, h: number, d: number, at: [number, number, number], of = mat()) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), of); b.position.set(...at); things.add(b); b.updateMatrixWorld(true); return b; };
+  box(2, 0.1, 2, [3, 7, 0]); box(1, 1, 1, [3, 3, 0], new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false })); box(1, 1, 4, [2.6, 0.5, 0]);   // a roof over it, glass, a table
+  const o = new THREE.Object3D(); o.position.set(3, 4, 0); const asked: number[] = [], stirred = { n: 0, at: [] as [number, number, number][] };
+  const layer = new GivenOffLayer({ clock: () => 5e6, things: (x) => { asked.push(x); return [things]; }, stirred: () => stirred, floor: () => -1 }); things.add(layer.points);
+  const rain = { like: 'drops', from: [0, 2000, 0], over: [2000, 1000] }, row = (i: number) => Array.from(layer.data.subarray(i * ROW, (i + 1) * ROW)).map((x) => Math.round(x * 100) / 100), pictures = (n: number) => { for (let i = 0; i < n; i++) layer.step(); };
   layer.put('cloud', said([steam, rain]).def as GivesOffDef, {}, () => o); layer.step(); assert.equal(row(1)[23], 4, 'not looked at yet: down to its own foot');
   assert.deepEqual([row(0)[3], row(1)[3]], [1, 0], 'and no drop is seen before that, so no picture shows one fall through a roof');
-  for (let i = 0; i < 4; i++) frame(); assert.deepEqual([seen.length, row(1)[3]], [1, 1], 'some pictures later it drips');
-  for (let i = 0; i < 100; i++) frame();
-  assert.equal(seen.length, 1); assert.deepEqual([hooks, roof.onBeforeRender === hook, renderer.shadowMap.needsUpdate, renderer.xr.enabled], [0, true, true, true], 'what follows the picture\'s camera is left alone'); assert.deepEqual([seen[0].roof, seen[0].glass, seen[0].own, seen[0].parent], [true, false, false, true]); assert.ok(Math.abs(seen[0].box[3] - 5.98) < 1e-6 && seen[0].box[2] >= 1, String(seen[0].box));
-  assert.deepEqual([glass.visible, layer.points.visible, renderer.autoClear, renderer.shadowMap.autoUpdate, target], [true, true, true, true, null]);
-  assert.equal(row(1)[23], -1, 'then to the open ground'); assert.deepEqual([row(1)[28], row(1)[30], row(1)[31], row(0)[28]], [1, 3, 0, 0], 'steam is not looked under');
-  o.position.x = 9; for (let i = 0; i < 100; i++) frame(); assert.equal(seen.length, 2); assert.equal(row(1)[30], 9);
+  pictures(400); assert.deepEqual([asked.length, row(1)[3]], [1, 1], 'then it drips, and it is not looked at again'); assert.equal(row(1)[23], -1, 'down to the open ground'); assert.equal(row(0)[28], 0, 'steam is not looked under');
+  // what the card reads at (x, z)
+  const under = (i: number, x: number, z: number) => { const [t, half, cx, cz] = row(i).slice(28, 32), px = Math.floor(((x - cx) / (2 * half) + 0.5) * 16), pz = Math.floor(((z - cz) / (2 * half) + 0.5) * 16), v = layer.points.material.uniforms.uBelow.value.image.data[(Math.floor((t - 1) / 8) * 16 + pz) * 128 + ((t - 1) % 8) * 16 + px]; return Math.round(v * 100) / 100; };
+  assert.deepEqual([under(1, 2.6, 0.2), under(1, 3.6, 0.2)], [5, -1], 'on the table 5 m below, and past it');
+  o.position.x = 3.08; pictures(400); assert.equal(asked.length, 1, 'less than 10 cm is the same place'); o.position.x = 9; pictures(400); assert.deepEqual(asked, [3, 9]); assert.deepEqual([row(1)[30], under(1, 9, 0)], [9, -1]);
+  stirred.at[stirred.n++] = [40, 0, 2]; pictures(400); assert.equal(asked.length, 2, 'something came to rest far off'); box(3, 0.2, 3, [9, 2.9, 0]); stirred.at[stirred.n++] = [9, 0, 2.2]; pictures(400); assert.deepEqual([asked.length, under(1, 9, 0)], [3, 3], 'a roof put up under it');
   // another comes that is laid before it: what was looked under stays, and it goes on dripping
-  layer.put('attic', said([rain]).def as GivesOffDef, {}, () => o); layer.step(); assert.deepEqual([row(0)[3], row(2)[3], row(2)[28]], [0, 1, 1]); for (let i = 0; i < 4; i++) frame(); assert.deepEqual([row(0)[3], row(0)[28], seen.length], [1, 2, 3]);
+  layer.put('attic', said([rain]).def as GivesOffDef, {}, () => o); layer.step(); assert.deepEqual([row(0)[3], row(2)[3], row(2)[28]], [0, 1, 1]); pictures(400); assert.deepEqual([row(0)[3], row(0)[28], asked.length], [1, 2, 4]);
   layer.dispose();
+});
+test('while it is looked the old depths stay; one picture does no more than its share; copies drawn as one count each', () => {
+  const below = new GivenOffBelow(), many = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial(), 3), m = new THREE.Matrix4(); [0, 30, 60].forEach((x, i) => many.setMatrixAt(i, m.makeTranslation(x, 1, 0)));
+  many.computeBoundingSphere(); many.updateMatrixWorld(true); const data = below.texture.image.data as Float32Array, spot = { tile: 0, x: 0, y: 5, z: 0, half: 0.4, a: [0, 0], b: [0, 0], aside: 0.4 } as const;
+  below.begin(spot, [many]); let pictures = 1; while (!below.run(0)) { pictures++; assert.equal(data[5 * 128 + 5], -1); } assert.ok(pictures > 1, String(pictures)); assert.ok(Math.abs(data[5 * 128 + 5] - 3.5) < 1e-4); assert.equal(below.last.things, 1);
+  // a large model packed small (whole numbers), turned over by a mirror, is gone through in shares as well, and seen from above alone
+  const knot = new THREE.SphereGeometry(1, 200, 100), at = knot.attributes.position, small = new Int16Array(at.count * 3); for (let i = 0; i < small.length; i++) small[i] = Math.round(at.array[i] * 32767);
+  knot.setAttribute('position', new THREE.BufferAttribute(small, 3, true)); const ball = new THREE.Mesh(knot, new THREE.MeshStandardMaterial()); ball.scale.x = -1; ball.updateMatrixWorld(true);
+  below.begin(spot, [ball]); pictures = 1; while (!below.run(0)) pictures++; assert.ok(pictures >= knot.index!.count / 3 / 256, String(pictures)); assert.ok(Math.abs(data[8 * 128 + 8] - 4) < 0.01, String(data[8 * 128 + 8]));
+  const inside = { ...spot, y: 0 }; below.begin(inside, [ball]); while (!below.run()); assert.equal(data[8 * 128 + 8], -1, 'from within it, its far side is seen from behind: no ground');
+  // a long eave along a slant: only the cells the drops come over are kept
+  below.begin({ ...spot, half: 3, a: [2.5, 2.5], aside: 0.2 }, [many]); while (!below.run()); assert.equal(data[0], -1, 'far off the line nothing is kept'); assert.ok(Math.abs(data[8 * 128 + 8] - 3.5) < 1e-4); assert.equal(below.run(), false);
+  below.dispose();
 });
 test('a drop is seen until it is on the ground', () => {
   const life = (high: number) => lifeOf({ like: 'drops', lasts_ms: 500, falls: true, out_mm_s: [0, 0, 0] }, high);

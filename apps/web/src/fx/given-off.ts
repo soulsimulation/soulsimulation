@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { declaredState, type Value } from '../../../../packages/form-rules/src/looks.ts';
 import { givesOff, type GivenOff, type GivesOffRow, type Like } from '../../../../packages/form-rules/src/gives-off.ts';
 import { WIND } from '../atmosphere/wind.ts';
-import { BELOW, FROM, GivenOffBelow, TILES } from './given-off-below.ts';
+import { BELOW, GivenOffBelow, TILES, type Near } from './given-off-below.ts';
 
 /** Points in all, on a computer and on a phone (past that every row has fewer), a phone's share of a row's points, how large
  *  a puff may get on the screen, px (and never more than a third of its height: `CAP`), and how many screens full all of them
@@ -82,7 +82,8 @@ void main(){
     if (g == 0.) p += side * sin(a * 2.3 + r1 * 20.) * spread * .35;
     if (vBody == 2) { p.y = max(p.y, ground + .01); alpha = (1. - q * q) * (.7 + .3 * sin(uSecs * (9. + 7. * r1) + r2 * 50.)); }
     else { float under = below(a7, p.xz); if (under >= 0.) ground = max(ground, a0.y - under);
-      px = max(size, length(v - vec3(0., g * a, 0.)) * .03); vThin = size / px; alpha = .8 * smoothstep(0., .05, a) * smoothstep(-.02, .01, p.y - ground); if (g == 0.) alpha *= 1. - smoothstep(.85, 1., q); }
+      // no two alike: as long as it falls in 8 to 26 ms, and some fainter
+      px = max(size, length(v - vec3(0., g * a, 0.)) * (.008 + .018 * r4)); vThin = size / px; alpha = (.4 + .4 * r3) * smoothstep(0., .05, a) * smoothstep(-.02, .01, p.y - ground); if (g == 0.) alpha *= 1. - smoothstep(.85, 1., q); }
   }
   vec4 mvPosition = viewMatrix * vec4(p, 1.);
   float far = -mvPosition.z, wide = px * projectionMatrix[1][1] * uPx / max(.05, far);
@@ -108,7 +109,7 @@ void main(){
   // by night as dark as the page's smoke, but for what shines of itself
   vec3 lit = vC.rgb * max(mix(vec3(.15, .15, .175), vec3(1.), .15 + .85 * uDay), vec3(vAdd));
   if (vBody == 2) lit = mix(lit, lit * vec3(1., .45, .3), vAge);
-  gl_FragColor = vec4(lit, vC.a * soft);
+  gl_FragColor = vec4(lit, vC.a * soft * (vBody == 3 ? 1. - .35 * uDay : 1.));   // by day water is seen through
   #include <colorspace_fragment>
   #include <fog_fragment>
   // what shines adds its light, what doesn't covers: both in one draw
@@ -117,8 +118,10 @@ void main(){
 
 type Fields = Record<string, { default?: unknown; min?: number; max?: number }>;
 type Held = { obj: () => THREE.Object3D | null; rows: GivesOffRow[]; fields: Fields; state: Record<string, Value>; given: GivenOff[]; timed: boolean; seed: number; first: number; part: ({ role: THREE.Object3D; at: THREE.Vector3 } | null)[]; last: Float64Array; shown: boolean; built?: THREE.Object3D; under: (Under | null)[] };
-/** Where a row was looked under (`given-off-below.ts`), and at which step; -1: not yet. */
-type Under = { row: number; tile: number; at: number; x: number; y: number; z: number; half: number };
+/** Where a row was looked under (`given-off-below.ts`), at which step (-1: not yet), and of how much that stirred it has heard. */
+type Under = { row: number; tile: number; at: number; heard: number; stale: boolean; x: number; y: number; z: number; half: number };
+/** A spot looked at is left for so many pictures, however it moves. */
+const AGAIN = 20;
 export type GivesOffDef = { gives_off?: { rows: GivesOffRow[]; units: Record<string, string> }; state?: Fields };
 const hash01 = (n: number) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
 const seedOf = (id: string) => { let h = 2166136261; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619); return ((h >>> 0) % 997) / 997; };
@@ -131,45 +134,53 @@ export class GivenOffLayer {
   data = new Float32Array(TEXELS * 4 * COLUMNS);
   private texture = new THREE.DataTexture(this.data, TEXELS * COLUMNS, 1, THREE.RGBAFormat, THREE.FloatType);
   private rows = 0; private steps = 0; private nextLook = 0;
-  private below = new GivenOffBelow(); private renderer: THREE.WebGLRenderer | null = null;
+  private below = new GivenOffBelow(); private looking: { u: Under; x: number; y: number; z: number; half: number; heard: number } | null = null; private stirs = 0;
   private laid = false;
-  private things: () => THREE.Object3D | null; private floor: (x: number, z: number) => number | null;
+  private things: Near | null; private stirred: () => { n: number; at: readonly (readonly [number, number, number])[] } | null; private floor: (x: number, z: number) => number | null;
   private phone: () => boolean; private still: () => boolean; private clock: () => number | bigint | null; private day: () => number;
   /** `clock`: the world's time at the moment the picture is made from, µs; null while the page doesn't know it: nothing is drawn.
-   *  `day`: 0 by night to 1; `still`: less motion is asked for; `things`: what a drop can fall on;
-   *  `floor`: the open ground's height. */
-  constructor({ clock, day = () => 1, phone = () => false, still = () => false, things = () => null, floor = () => null }: { clock: () => number | bigint | null; day?: () => number; phone?: () => boolean; still?: () => boolean; things?: () => THREE.Object3D | null; floor?: (x: number, z: number) => number | null }) {
-    this.clock = clock; this.things = things; this.floor = floor; this.day = day; this.phone = phone; this.still = still;
+   *  `day`: 0 by night to 1; `still`: less motion is asked for; `things`: what a drop can fall on, by where;
+   *  `stirred`: where things came to rest or went, circles [x, z, radius], the last 1,024 of `n`; `floor`: the open ground's height. */
+  constructor({ clock, day = () => 1, phone = () => false, still = () => false, things = null, stirred = () => null, floor = () => null }: { clock: () => number | bigint | null; day?: () => number; phone?: () => boolean; still?: () => boolean; things?: Near | null; stirred?: () => { n: number; at: readonly (readonly [number, number, number])[] } | null; floor?: (x: number, z: number) => number | null }) {
+    this.clock = clock; this.things = things; this.stirred = stirred; this.floor = floor; this.day = day; this.phone = phone; this.still = still;
     const weather = Object.fromEntries(Object.entries(THREE.ShaderLib.physical.uniforms).filter(([k]) => k.startsWith('uEden')));
     const material = new THREE.ShaderMaterial({ name: 'given off', vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, toneMapped: false, fog: true,
-      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...weather, uSources: { value: this.texture }, uSecs: { value: 0 }, uPx: { value: 500 }, uWide: { value: 900 }, uCap: { value: MOST.px }, uMost: { value: 1e30 }, uBelow: { value: this.below.target.texture }, uDay: { value: 1 }, uWindNow: WIND },
+      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...weather, uSources: { value: this.texture }, uSecs: { value: 0 }, uPx: { value: 500 }, uWide: { value: 900 }, uCap: { value: MOST.px }, uMost: { value: 1e30 }, uBelow: { value: this.below.texture }, uDay: { value: 1 }, uWindNow: WIND },
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
     const p = this.points = new THREE.Mesh(new THREE.InstancedBufferGeometry(), material);
     p.name = 'given off: steam, smoke, sparks, drops'; p.frustumCulled = false; p.visible = false; p.renderOrder = 4; p.matrixAutoUpdate = false;
     p.castShadow = p.receiveShadow = false; p.raycast = () => {}; p.userData.cameraTransparent = true; p.userData.noRainCover = true;
     p.onBeforeRender = (renderer, _scene, camera) => {
       const to = renderer.getRenderTarget(); if (to) size.set(to.width, to.height); else renderer.getDrawingBufferSize(size);
-      this.fit(camera, size.x, size.y); this.renderer = renderer;
+      this.fit(camera, size.x, size.y);
     };
   }
   /** How much is drawn: things, rows and points. */
   get counts() { let rows = 0; for (const h of this.held.values()) rows += h.rows.length; return { things: this.held.size, rows, points: this.points.geometry.getAttribute('aSource')?.count ?? 0 }; }
 
-  /** One spot that drips and has not been looked under yet, or has moved, or was long ago: seldom, for each costs a small drawing;
-   *  the new ones sooner, since their drops wait for it. Between two pictures, by the renderer the last one was made with. */
+  /** Whether something came to rest, was taken up or went over the ground `u` was looked at. */
+  private stirredBy(u: Under): boolean {
+    const s = this.stirred(), from = u.heard, to = Math.min(this.stirs, s?.n ?? 0); u.heard = to; if (!s || to < from) return to < from; if (s.n - from > 1024) return true;
+    for (let i = from; i < to; i++) { const [x, z, r] = s.at[i % 1024]; if (Math.hypot(x - u.x, z - u.z) < r + u.half * 1.42) return true; }
+    return false;
+  }
+  /** A picture's share of looking what is under the spots that drip, one spot at a time: one not looked at yet, for its drops
+   *  wait for it, else one that has moved by more than 10 cm or has something new under it. Else what was found stands. */
   private look() {
-    const things = this.things(), { renderer } = this; if (!things || !renderer) return;
-    let due: Under | null = null, late = 0;
-    for (const h of this.held.values()) if (h.shown) for (const [i, u] of h.under.entries()) if (u) {
-      const d = this.data, o = u.row * TEXELS * 4, by = u.at < 0 ? 1e9 : Math.hypot(d[o] - u.x, d[o + 1] - u.y, d[o + 2] - u.z) > 0.1 ? 1e6 + this.steps - u.at : this.steps - u.at;
-      if (h.given[i].amount > 0 && by > 900 && by > late) { late = by; due = u; }
+    const d = this.data;
+    if (this.looking) {
+      if (!this.below.run()) return; const { u, ...at } = this.looking; this.looking = null; Object.assign(u, at); u.at = this.steps;
+      for (const h of this.held.values()) if (h.under.includes(u)) h.last.fill(NaN); return;
     }
-    if (!due || (due.at >= 0 && this.steps < this.nextLook)) return;
-    this.nextLook = this.steps + (this.phone() ? 30 : 8); const d = this.data, o = due.row * TEXELS * 4;
-    due.at = this.steps; due.x = d[o]; due.y = d[o + 1]; due.z = d[o + 2];
+    let due: Under | null = null, most = 0;
+    for (const h of this.held.values()) if (h.shown) for (const [i, u] of h.under.entries()) if (u && h.given[i].amount > 0) {
+      const o = u.row * TEXELS * 4, since = this.steps - u.at, by = u.at < 0 ? 1e9 : since < AGAIN ? 0 : u.stale || Math.hypot(d[o] - u.x, d[o + 1] - u.y, d[o + 2] - u.z) > 0.1 || (u.stale = this.stirredBy(u)) ? since : 0;
+      if (by > most) { most = by; due = u; }
+    }
+    this.stirs = this.stirred()?.n ?? 0; if (!due || !this.things) return; const o = due.row * TEXELS * 4, [x, y, z] = [d[o], d[o + 1], d[o + 2]];
     // as wide as it comes off, and what it is thrown and blown aside on its way down
-    due.half = Math.min(40, Math.max(Math.abs(d[o + 4]) + Math.abs(d[o + 8]), Math.abs(d[o + 6]) + Math.abs(d[o + 10])) + Math.hypot(d[o + 12], d[o + 14]) * Math.min(2, d[o + 7]) * 1.35 + d[o + 20] + 0.3);
-    this.below.draw(renderer, things, due.tile, due.x, due.y - FROM, due.z, due.half); for (const h of this.held.values()) if (h.under.includes(due)) h.last.fill(NaN);
+    const aside = Math.hypot(d[o + 12], d[o + 14]) * Math.min(2, d[o + 7]) * 1.35 + d[o + 20] + 0.1, half = Math.min(40, Math.max(Math.abs(d[o + 4]) + Math.abs(d[o + 8]), Math.abs(d[o + 6]) + Math.abs(d[o + 10])) + aside), near = this.things(x, z, half * 1.42);
+    due.stale = false; this.below.begin({ tile: due.tile, x, y, z, half, a: [d[o + 4], d[o + 6]], b: [d[o + 8], d[o + 10]], aside }, near); this.looking = { u: due, x, y, z, half, heard: this.stirs };
   }
   private under(u: Under) { this.data.set(u.at < 0 ? [0, 0, 0, 0] : [u.tile + 1, u.half, u.x, u.z], u.row * TEXELS * 4 + 28); }
 
@@ -205,7 +216,7 @@ export class GivenOffLayer {
   step() {
     const us = this.held.size ? this.clock() : null;
     if (us === null) { this.points.visible = false; return; }
-    if (!this.laid) this.lay(); else if (this.steps % 2 === 0) this.look();
+    if (!this.laid) this.lay(); else this.look();
     const u = this.points.material.uniforms;
     u.uSecs.value = this.still() ? 0 : secondsOf(us); u.uDay.value = this.day();
     let wrote = false, any = false; const look = this.steps++ % 32 === 0;
@@ -226,10 +237,10 @@ export class GivenOffLayer {
   }
   /** Which row of the texture is whose, and the points of each; the same whatever order the things came in. */
   private lay() {
-    this.laid = true; let row = 0, tile = 0;
+    this.laid = true; this.looking = null; this.below.stop(); let row = 0, tile = 0;
     const kept: GivenOff[] = [], taken = new Set<number>(); for (const h of this.held.values()) for (const u of h.under) if (u) taken.add(u.tile);   // what was looked under stays so when another comes
     for (const [, h] of [...this.held.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      h.last.fill(NaN); h.first = row; h.under = h.rows.map((r, i) => { if (r.like !== 'drops') return null; const was = h.under[i]; if (was) return { ...was, row: row + i }; while (taken.has(tile)) tile++; if (tile >= TILES) return null; taken.add(tile); return { x: 0, y: 0, z: 0, half: 1, at: -1, row: row + i, tile }; }); row += h.rows.length; kept.push(...h.given);
+      h.last.fill(NaN); h.first = row; h.under = h.rows.map((r, i) => { if (r.like !== 'drops') return null; const was = h.under[i]; if (was) return { ...was, row: row + i }; while (taken.has(tile)) tile++; if (tile >= TILES) return null; taken.add(tile); return { x: 0, y: 0, z: 0, half: 1, at: -1, heard: 0, stale: false, row: row + i, tile }; }); row += h.rows.length; kept.push(...h.given);
     }
     if (row * TEXELS * 4 > this.data.length) {
       const high = 2 ** Math.ceil(Math.log2(row / COLUMNS)); this.data = new Float32Array(high * COLUMNS * TEXELS * 4); this.texture.dispose();
@@ -250,7 +261,7 @@ export class GivenOffLayer {
       const p = h.part[i], own = p ? p.role.matrixWorld : at, o = (h.first + i) * TEXELS * 4;
       const put = (k: number, x: number, y: number, z: number, w: number) => { d[o + k * 4] = x; d[o + k * 4 + 1] = y; d[o + k * 4 + 2] = z; d[o + k * 4 + 3] = w; };
       (p ? v.copy(p.at) : v.set(...g.from).multiplyScalar(0.001)).applyMatrix4(own);
-      const u = h.under[i], ground = u && u.at >= 0 ? low : foot, life = lifeOf(g, v.y - low), waits = !!u && u.at < 0 && !!this.things(); // no drop is seen before it is known what stops it
+      const u = h.under[i], ground = u && u.at >= 0 ? low : foot, life = lifeOf(g, v.y - low), waits = !!u && u.at < 0 && !!this.things; // no drop is seen before it is known what stops it
       put(0, v.x, v.y, v.z, shown && !waits ? g.amount / 1000 : 0); m3.setFromMatrix4(own);
       v.set(g.over[0] / 2000, 0, 0).applyMatrix3(m3); put(1, v.x, v.y, v.z, life);
       v.set(0, 0, g.over[1] / 2000).applyMatrix3(m3); put(2, v.x, v.y, v.z, g.size_mm / 1000 * scale);
