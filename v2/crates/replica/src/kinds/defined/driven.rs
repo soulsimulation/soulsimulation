@@ -46,6 +46,15 @@ pub fn check(entry: &Json) -> Result<(), String> {
     if entry.get("owner").and_then(Json::str) != Some("thing") {
         return at("owner", "\"thing\", for one that is driven".into());
     }
+    // Whoever is in its rooms would go with it.
+    if entry.get("building").is_some() {
+        return at(
+            SECTION,
+            "not together with a building section: a building stands where it is placed; leave one of the \
+             two out"
+                .into(),
+        );
+    }
     let sized = |v: &Json| matches!(v, Json::Int(n) if *n > 0);
     let bounds = entry.get("geometry").and_then(|g| g.get("bounds_mm"));
     if !matches!(bounds.and_then(Json::arr), Some(b) if b.len() == 3 && b.iter().all(sized)) {
@@ -227,6 +236,17 @@ mod tests {
             (
                 cart("thing", r#""front":true"#, &level, "sit", steers),
                 "geometry.bounds_mm",
+            ),
+            // A house on wheels: whoever is in its rooms would go with it, and a building stands where it is placed.
+            (
+                cart(
+                    "thing",
+                    size,
+                    &format!(r#"{level}"building":{{"rooms":[]}},"#),
+                    "sit",
+                    steers,
+                ),
+                "vehicle",
             ),
             (
                 cart("thing", size, &v("3000", "0"), "sit", steers),
