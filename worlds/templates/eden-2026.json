@@ -67590,9 +67590,10 @@
           "def": "core/rowing-boat@1",
           "name": "land-west-lake-rowboat",
           "p": [
-            -130,
-            23
+            -130.4,
+            36.6
           ],
+          "r": 2.3562,
           "params": {
             "hull": "#3f6f8a"
           }
@@ -67602,7 +67603,7 @@
           "def": "core/rowing-boat@1",
           "name": "land-canal-boat-south",
           "p": [
-            136.5,
+            134.75,
             12
           ],
           "params": {
@@ -67614,7 +67615,7 @@
           "def": "core/canoe@1",
           "name": "land-canal-canoe-north",
           "p": [
-            136.5,
+            134.5,
             42
           ],
           "params": {
@@ -72266,8 +72267,8 @@
           "def": "core/motorboat@1",
           "name": "harbour-motorboat",
           "p": [
-            4,
-            168
+            6.1,
+            169.5
           ],
           "params": {
             "hull": "#2f5f8a"
@@ -72278,8 +72279,8 @@
           "def": "core/rowing-boat@1",
           "name": "harbour-rowing-boat-1",
           "p": [
-            16,
-            166
+            13.75,
+            169.5
           ]
         },
         {
@@ -72287,8 +72288,8 @@
           "def": "core/rowing-boat@1",
           "name": "harbour-rowing-boat-2",
           "p": [
-            56,
-            170
+            58.25,
+            177.5
           ]
         }
       ]
@@ -72315,7 +72316,7 @@
           "def": "core/rowing-boat@1",
           "name": "canal-rowing-boat",
           "p": [
-            137.8,
+            138.25,
             42
           ]
         },
@@ -72324,8 +72325,8 @@
           "def": "core/rowing-boat@1",
           "name": "park-pond-rowing-boat",
           "p": [
-            -12,
-            109
+            -16.8,
+            112
           ]
         },
         {
