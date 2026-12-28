@@ -726,7 +726,7 @@ const PORTCULLIS: &str = r##"{"format": "souls-entry/1", "kind": "castle:portcul
    {"kind": "box", "at": [1800, 1500, 0], "size": [400, 3000, 400], "tint": "stone"},
    {"kind": "box", "at": [0, 1300, 0], "size": [3200, 2600, 120], "tint": "iron", "role": "bars"}]},
   "table": [{"part": "bars", "field": "shut", "do": "slide", "axis": "y", "at": {"true": 0, "false": 2600}, "over_us": 1500000}]},
- "text": {"card": "A castle's gate: raise it or lower it at the winch."},
+ "text": {"card": "A castle's gate: raise it or lower it at the winch.", "gate": "gate"},
  "card": {"text": "card", "category": "gate"}}"##;
 
 /// The guide's own gate before a yard with no other way in: shut from inside it keeps the one before it out, who can't
