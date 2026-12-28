@@ -1,0 +1,35 @@
+# Trial, never merged (#11668): how long a refusal takes in a world of the public map's size, before, now, and with no end to the tries.
+name: trial-l10-spots-time
+on: { push: { branches: [trial/l10-spots-time] } }
+permissions: { contents: read }
+concurrency: { group: trial-l10-spots-time, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -euo pipefail {0}' } }
+jobs:
+  time:
+    strategy: { fail-fast: false, matrix: { what: [before, now, long] } }
+    name: time ${{ matrix.what }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: |
+          cp v2/tools/dev/l10-spots-time.rs "$RUNNER_TEMP/"; git checkout -q origin/agent/11668-spots-that-pass; git log -1 --format='HEAD %H %s'
+          if [ "${{ matrix.what }}" = before ]; then git checkout -q 145f012dfdc19b44379a8f8c2a7212902d43c5e9 -- v2/crates/sim v2/crates/worldd/src; rm v2/crates/worldd/src/spots.rs; fi
+          if [ "${{ matrix.what }}" = long ]; then sed -i 's|MICROS_PER_SECOND / 2;|60 * MICROS_PER_SECOND;|' v2/crates/worldd/src/spots.rs; grep -n "60 \* MICROS" v2/crates/worldd/src/spots.rs; fi
+          cat "$RUNNER_TEMP/l10-spots-time.rs" >> v2/crates/worldd/tests/edit_served/spots.rs
+          sed -i 's|seed_entries(&d, text, 2, at|seed_entries(\&d, text, 30, at|' v2/crates/worldd/tests/edit_served/undo_places.rs; grep -n "text, 30, at" v2/crates/worldd/tests/edit_served/undo_places.rs
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: pnpm install --frozen-lockfile > /dev/null
+      - name: The public map's facts
+        run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json --out "$RUNNER_TEMP/eden.json"
+      - name: Time
+        working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          EDEN_FACTS="$RUNNER_TEMP/eden.json" cargo test --locked --release -p worldd --test edit_served -- trial_how_long --nocapture > out.txt 2>&1 || bad=1
+          grep -E "^(TIME|error|test )|panicked|^ *-->|left:|right:" out.txt | cut -c1-900
+          test "$(grep -c '^TIME ' out.txt)" = 5; test -z "${bad:-}"
