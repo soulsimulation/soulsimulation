@@ -399,11 +399,28 @@ test('the pace: two who talk keep their sides of the picture', async () => {
   const w = await paced(TWO, OUTSIDE, 'idle'); let n = 0, next = 0; const left = (p: V) => { const a = w.frame.ada!.p, b = w.frame.bo!.p; return (a[0]! - p[0]!) * (b[2]! - p[2]!) - (a[2]! - p[2]!) * (b[0]! - p[0]!) > 0; };
   const rows = w.play(200, () => { if (clock >= next) { w.says(n++ % 2 ? 'ada' : 'bo'); next = clock + 9; } }); assert.ok(cuts(rows).length >= 4); assert.equal(new Set(rows.map((r) => left(r.pose.position))).size, 1); w.close();
 });
+// (as on the page: the last line of each is kept while others speak)
+test('the pace: two who talk keep their sides of the picture in the pauses between their lines too, by themselves and among others', async () => {
+  const LAWN_TWO: Who = { ada: { at: [30, 30], to: [31.4, 30] }, bo: { at: [31.4, 30], to: [30, 30] } };
+  for (const [who, eye] of [[TWO, OUTSIDE], [LAWN_TWO, [30.7, 1.6, 40]], [SQUARE, [17.5, 1.6, 56]]] as [Who, V][]) for (const pauses of [[6], [6, 19], [10, 8, 12]]) {
+    const w = await paced(who, eye, 'sit'); let n = 0, next = 0; const left = (p: V) => { const a = w.frame.ada!.p, b = w.frame.bo!.p; return (a[0]! - p[0]!) * (b[2]! - p[2]!) - (a[2]! - p[2]!) * (b[0]! - p[0]!) > 0; };
+    const rows = w.play(300, () => { if (clock >= next) { speakingNow.set(n % 2 ? 's_ada' : 's_bo', { colour: '', since: clock * 1000, thread: 't', text: 'a line of nine seconds' }); next = clock + 9 + pauses[n++ % pauses.length]!; } }), of = rows.filter((r, i) => i > 25 * 20 && r.t > 0); w.close();
+    assert.ok(cuts(rows).length >= 5, `${pauses}: ${cuts(rows)}`); assert.equal(new Set(of.map((r) => left(r.pose.position))).size, 1, `${Object.keys(who).length} of them, pauses of ${pauses} s`);
+  }
+});
 test('the pace: no other side shows them all, or as well: no cut; once slowly nearer, both heads whole and the lens as it is, and there it stays', async () => {
   const w = await paced(TWO, OUTSIDE, 'idle'), p = w.at() as V, wall: Box = p[2]! > 2.4 ? [0, 0, 1.9, 6, 2.6, 1.95] : [0, 0, 2.85, 6, 2.6, 2.9]; w.boxes.push(wall, [3, 0, 0, 3.05, 2.6, 5], [5.2, 0, 0, 5.25, 2.6, 5]); assert.ok(w.sees(p, 'ada') && w.sees(p, 'bo'));
   const rows = w.play(120), far = rows.map((r) => Math.hypot(...r.pose.position.map((x, i) => x - p[i]!))), step = far.slice(1).map((d, i) => Math.abs(d - far[i]!)); assert.deepEqual(cuts(rows), []); assert.ok(!sidesOf(w, ['ada', 'bo'], rows).lens);
   assert.ok(Math.max(...far) > .1, `${Math.max(...far)}`); assert.ok(Math.max(...step) < .004, `slowly: ${Math.max(...step)}`); assert.ok(step.every((d, i) => !i || Math.abs(d - step[i - 1]!) < .0002), 'it begins and ends unnoticed'); assert.ok(far.every((d, i) => !i || d >= far[i - 1]! - 1e-6), 'never back'); assert.equal(far[60 * 20], far.at(-1)); assert.equal(new Set(rows.map(() => w.inner.framing!.cut)).size, 1);
   for (const r of rows.filter((_, i) => i % 20 === 0)) for (const id of ['ada', 'bo']) { const h = headOf(w.frame[id]!.p); assert.ok(w.sees(r.pose.position, id) && [.2, -.2].every((y) => inFrame(r.pose as unknown as CameraPose, 16 / 9, [h[0]!, h[1]! + y, h[2]!])), `${id} ${r.t}`); } w.close();
+});
+test('the pace: nearer, but no name that can be read goes under the bar at the top of the page', async () => {
+  // (as filmed: two at a table in a room, 2.5 m away; a plate hangs 23 cm over a sitter's head)
+  const w = await paced(TWO, OUTSIDE, 'sit'), of = w.inner.stay as unknown as { nearer(at: object, ids: string[], aspect: number, now: number): void }, p: V = [35.12, 1.7, 10.4], to: V = [37.2, 1.142, 11.6], l = Math.hypot(...to.map((x, i) => x - p[i]!));
+  const top = (q: V, h: V) => { const f = to.map((x, i) => (x - p[i]!) / l), flat = Math.hypot(f[0]!, f[2]!), d = h.map((x, i) => x - q[i]!), a = (d[0]! * f[0]! + d[2]! * f[2]!) / flat; return .5 - (d[1]! * flat - a * f[1]!) / (a * flat + d[1]! * f[1]!) / Math.tan(31.87 * Math.PI / 360) / 2; };
+  w.put('ada', [36.57, 11.6], [37.8, 11.6], 'sit'); w.put('bo', [37.83, 11.6], [36.5, 11.6], 'sit'); w.boxes.length = 0; for (const id of ['ada', 'bo']) w.frame[id]!.p = [w.frame[id]!.p[0], .1, w.frame[id]!.p[2]];
+  const at = { pose: { position: p, target: to, fov: 31.87 } } as { pose: object; goes?: { to: V } }; of.nearer(at, ['ada', 'bo'], 16 / 9, 0); assert.ok(at.goes, 'it goes nearer');
+  for (const id of ['ada', 'bo']) { const e = w.frame[id]!.p, y = top(at.goes!.to, [e[0]!, e[1]! + 1.35 * .92 + .23, e[2]!]) * 720; assert.ok(y - 9 >= 98, `${id}: ${y.toFixed(0)} px`); } w.close();
 });
 test('who tells the others something: the first place shows that face, and so does the next side; nobody is hidden for it', async () => {
   for (const [ring, n] of [[1.2, 3], [1.6, 5]] as const) for (const aspect of [16 / 9, .4615]) for (const tells of ['tell-story', 'idle']) {
@@ -435,6 +452,7 @@ const CASES: Case[] = [
   { name: 'a talk that ends', lively: (s) => s < 59 + 30, act: (w, s, ids) => { all(w, ids, 'sit'); line(w, s, ids, 60); } },
   { name: 'a dance with breaks of 5 s', lively: () => true, act: (w, s, ids) => all(w, ids, s % 17 < 12 ? 'dance' : 'idle') },
   { name: 'one works, the others watch', lively: () => true, act: (w, _, ids) => { all(w, ids, 'idle'); w.frame[ids[0]!]!.activity = 'operate'; } },
+  { name: 'they read, wait and look at the stars', lively: () => false, act: (w, _, ids) => ids.forEach((id, i) => { w.frame[id]!.activity = ['read', 'wait', 'stargaze'][i % 3]!; }) },
   { name: 'a story circle', lively: () => true, act: (w, _, ids) => { all(w, ids, 'listen'); w.frame[ids[0]!]!.activity = 'tell-story'; } },
   { name: 'a game in turns', lively: () => true, act: (w, s, ids) => { all(w, ids, 'sit'); for (const id of ids) w.frame[id]!.state = { baseActivity: 'sit' } as never; if (s % 8 < 6) w.frame[ids[Math.floor(s / 8) % ids.length]!]!.activity = 'play-game'; } },
   { name: 'throws of 3 s, 3 s between', lively: () => true, act: (w, s, ids) => { all(w, ids, 'idle'); if (s % 6 < 3) w.frame[ids[Math.floor(s / 6) % ids.length]!]!.activity = 'throw'; } },

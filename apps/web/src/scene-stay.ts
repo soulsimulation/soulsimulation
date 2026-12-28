@@ -62,6 +62,10 @@ const at3 = (a: V3, b: V3, k: number): [number, number, number] => [a[0] + (b[0]
 const seated = (s: SampledEntity) => s.activity === 'sit' || s.state?.baseActivity === 'sit', tall = (s: SampledEntity) => seated(s) ? 1.35 : 1.75, headOf = (s: SampledEntity): [number, number, number] => [s.p[0], s.p[1] + tall(s) * .92, s.p[2]];
 /** Whether two pictures are not one that moved on: another place, or another way it looks (from 8 degrees on), or another lens. */
 const differs = (a: CameraPose, b: CameraPose) => { const way = (v: CameraPose) => { const d = [0, 1, 2].map(i => (v.target as V3)[i] - (v.position as V3)[i]), l = Math.hypot(...d) || 1; return d.map(x => x / l) as unknown as V3; }; return off(a.position as V3, b.position as V3) > .3 || off(way(a), way(b)) > .14 || Math.abs(a.fov - b.fov) > 5; };
+/** How far down the picture a point is seen from `p`, looking at `to` with this lens: 0 its top, 1 its bottom. */
+const down = (p: V3, to: V3, fov: number, q: V3) => { const f = [0, 1, 2].map(i => to[i] - p[i]), flat = Math.hypot(f[0], f[2]) || 1e-6, d = [0, 1, 2].map(i => q[i] - p[i]), along = (d[0] * f[0] + d[2] * f[2]) / flat; return .5 - (d[1] * flat - along * f[1]) / (along * flat + d[1] * f[1]) / Math.tan(fov * Math.PI / 360) / 2; };
+/** The page's own bar takes so much of the picture's top, half a name plate with it (wide, upright); a plate hangs so far over a head (sitting, standing; WorldTagAnchor.ts), m. */
+const BAR = [.15, .08] as const, PLATE = [.23, .42] as const;
 /** How far somebody turns to a place: 1 into it, 0 side on, -1 their back. */
 const turned = (s: SampledEntity, p: V3) => { const dx = p[0] - s.p[0], dz = p[2] - s.p[2]; return (dx * Math.cos(s.yaw) + dz * Math.sin(s.yaw)) / Math.max(.01, Math.hypot(dx, dz)); };
 /** The lens (degrees tall) that holds these heads whole from `p`, looking at `to`. */
@@ -162,7 +166,7 @@ export class SceneStay {
     return rest.length === of.length ? undefined : rest.length === 1 ? rest[0] : busy.length === 1 ? busy[0] : undefined;
   }
   /** Somebody of them does something at this moment: by what each does, not by what the director calls it. */
-  private doing(of: readonly string[]): boolean { return of.some(x => !/^(idle|stand|turn|look|sit|warm|rest|lie|sleep|nap|listen|$)/.test(this.frame[x]?.activity ?? '')); }
+  private doing(of: readonly string[]): boolean { return of.some(x => !/^(idle|stand|wait|turn|look|stargaze|sit|read|warm|rest|lie|sleep|nap|listen|$)/.test(this.frame[x]?.activity ?? '')); }
   /** Little happens: nobody of them has done much lately, or has spoken for a while. It goes by what each does, never by
    *  what the director calls it: to him four who sit together are at work, and so is every joint activity. */
   private quiet(choice: SubjectChoice, now: number): boolean {
@@ -328,7 +332,9 @@ export class SceneStay {
   private *find(room: number, of: string[], aspect: number, back = 1, other: { at: Place; is: Judged; now: number } | null = null): Generator<undefined, Found> {
     // (`other`: only from a clearly other side of them than `at`, and none that shows them worse)
     const mid = this.middle(of), from = other?.at.pose.position as V3, way = (p: V3) => Math.atan2(p[2] - mid[2], p[0] - mid[0]), near = (p: V3, q: V3) => { const a = way(p) - way(q); return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < HOLD.side; };
-    const talk = other ? of.filter(x => other.now - (this.b.speaking.get(x) ?? -Infinity) < 20) : [], pair = talk.length > 1 ? talk : talk.length && of.length === 2 ? of : [];
+    const said = (x: string, s: number) => { const d = other!.now - (this.lines.get(x)?.at ?? -Infinity); return d >= 0 && d < s; };
+    // (also in the pause between two lines, and who spoke before the last one: they are the two who talk)
+    const talk = other && of.some(x => said(x, TALK)) ? of.filter(x => said(x, 2 * TALK)) : [], pair = talk.length > 1 ? talk : talk.length && of.length === 2 ? of : [];
     // (who of two stands to the left, seen from there)
     const left = (p: V3, a: string, b: string) => { const x = this.frame[a].p, y = this.frame[b].p; return (x[0] - p[0]) * (y[2] - p[2]) - (x[2] - p[2]) * (y[0] - p[0]) > 0; };
     const kept = (v: CameraPose) => { const p = v.position as V3; return (pair.every((x, i) => !i || left(p, pair[i - 1], x) === left(from, pair[i - 1], x)) ? SIDES : 0) - (other?.at.before && near(p, other.at.before) ? BEFORE : 0); };
@@ -363,10 +369,13 @@ export class SceneStay {
     if (Math.hypot(...d) < .03 && Math.hypot(...v) < .03) { T.v = null; return; }
     const next = softTurn(is, is.map((x, i) => x - d[i]) as unknown as V3, v, SPRING, dt); T.v = next.v; at.pose = { ...at.pose, target: next.at };
   }
-  /** #11512: they have no other side: once, slowly nearer (`NEARER`), as far as every head stays whole with the lens as it is; there it stays till the next cut. */
+  /** #11512: they have no other side: once, slowly nearer (`NEARER`), as far as every head stays whole and every name clear of the page's bar with the lens as it is; there it stays till the next cut. */
   private nearer(at: Place, ids: readonly string[], aspect: number, now: number): void {
-    const p = at.pose.position as V3, to = at.pose.target as V3, heads = ids.map(id => headOf(this.frame[id])), fits = (q: V3) => holds(q, to, heads, aspect) <= at.pose.fov && heads.every(h => off(q, h) > 1.3) && this.b.rendered.clear(q, .25);
-    const on = at.goes ? undefined : this.b.rendered.drawn(() => [.2, .14, .08].map(k => at3(p, to, k)).find(fits)); if (on) at.goes = { from: p, to: on, at: now };
+    const p = at.pose.position as V3, to = at.pose.target as V3, heads = ids.map(id => headOf(this.frame[id])), bar = BAR[aspect < 1 ? 1 : 0];
+    // (nor does a name that can be read go under the page's bar)
+    const plate = (q: V3, i: number) => down(q, to, at.pose.fov, [heads[i][0], heads[i][1] + PLATE[seated(this.frame[ids[i]]) ? 0 : 1], heads[i][2]]), named = (q: V3) => ids.every((_, i) => plate(p, i) < bar || plate(q, i) >= bar);
+    const fits = (q: V3) => holds(q, to, heads, aspect) <= at.pose.fov && heads.every(h => off(q, h) > 1.3) && named(q) && this.b.rendered.clear(q, .25);
+    const on = at.goes ? undefined : this.b.rendered.drawn(() => [.2, .14, .07].map(k => at3(p, to, k)).find(fits)); if (on) at.goes = { from: p, to: on, at: now };
   }
   /** #10946: a scene in a room: the best place for all of its people there at once, kept, the camera turning after them, until they are gone or hidden; then,
    *  after some seconds, the best one by then, with a cut. The planner is not asked. Null: they are in no room. */
