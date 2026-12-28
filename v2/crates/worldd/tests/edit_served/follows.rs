@@ -227,6 +227,8 @@ impl Yard {
 
     async fn ask(&mut self, asked: Asked) -> Got {
         self.edits += 1;
+        // The creator has looked again: Souls have changed things since its last edit.
+        self.version = self.version.max(served_copy(&self.w).0.version());
         let i = asked_intent(&self.w, self.actor, self.edits, self.version, &asked);
         let got = send(self.ws.as_mut().unwrap(), i).await.0;
         self.version = got.version.max(self.version);

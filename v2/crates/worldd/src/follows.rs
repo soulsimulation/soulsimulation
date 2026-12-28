@@ -273,7 +273,7 @@ pub fn missing(
 
 /// `sets` of the node `id` as an entry of its own, written with `like`, the last entry before it.
 fn entry(like: &Effect, tree: &Tree, id: Id, sets: Vec<Set>) -> Effect {
-    let mut envelope = like.envelope.clone();
+    let mut envelope = like.envelope;
     envelope.node = id;
     if let Some(n) = tree.handle(id).and_then(|h| tree.node(h)) {
         envelope.audience = n.audience();
