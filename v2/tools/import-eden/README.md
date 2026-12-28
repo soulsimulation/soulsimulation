@@ -72,6 +72,8 @@ lamp that is on today starts on, and a fire that is burning starts lit. A world 
 same state once from `v2/tools/ops/seed-captured-state.mjs --template <template> [--dry-run]`, run as its creator. It
 sends creator edits that set only fields the world has never set, so it leaves alone anything a Soul has changed, and
 running it twice is safe.
+With `--map`, a row's `state` may say what every copy of its kind starts with, `"stage": {"is": "flowering"}`: that goes
+over the def's default and under the copy's own state (#11687). A `state` value without `is` only documents the field.
 
 A thing whose def has params (a building's size, storeys, material and roof, a tree's species, a door's size) keeps them
 as field 19, today's JSON text as bytes, as the exporter writes them (`params`, W3): the old page draws a world from its
