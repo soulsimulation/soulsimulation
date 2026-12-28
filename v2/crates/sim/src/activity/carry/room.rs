@@ -9,6 +9,9 @@
 //!   there no way leads there, and that is proven.
 //! - **One walk** straight there is tried first ([`led`]: the front goes straight, the heading turns with it). Else the
 //!   search of [`super::turn`] over the same lattice, its way then shortened to the fewest such walks found clear.
+//! - **As the crew really goes.** On a walk its back trails its place ([`trailing`]), and the load is turned with it. A walk
+//!   longer than a step of the lattice is asked for that way too ([`Room::really_goes`]); where it is not clear, the way
+//!   is walked in shorter ones.
 //! - **Its estimate knows the way round.** How far the middle has yet to go past the boxes the load meets, by a flood from
 //!   the end ([`Room::left`]), and how far the crew has yet to turn, whichever is more. The front's distance alone, which
 //!   a turn through a door asks for, fills the whole pocket before a post that stands between the carriers first.
@@ -47,6 +50,10 @@ pub const SLICE: usize = 200;
 /// The longest piece of a walk checked at once, µm: of the front's way and the back's turn together. The load is swept
 /// within it as finely as a step sweeps it, the carriers' bodies are checked at its end.
 const PIECE: i64 = 2 * SWEEP_STEP;
+
+/// How far past where a walk's poses have it anything of the crew may come while its back trails, µm: with no box so near,
+/// how it trails is not worked out.
+const TRAILS: i64 = 1_000_000;
 
 /// A body that stands still while the crew passes: where, how near the load's outline may come to it, and how near a
 /// carrier may, µm.
@@ -225,8 +232,10 @@ pub fn stopped_by(ask: &Ask, fixed: &Fixed) -> Option<Stop> {
         let poses = led(ask.from, ask.to, 100)?;
         let on = poses.windows(2).find_map(|w| room.stop(w[0], w[0], w[1]));
         let swung = || room.swings_into(ask.from, ask.to).ok()?;
+        let real = || room.trail(ask.from, ask.to);
         on.or_else(|| room.ahead(&poses).map(|(k, f)| Stop::Carrier(k, f)))
             .or_else(|| swung().map(Stop::Standing))
+            .or_else(|| (real().windows(2)).find_map(|w| room.stop(w[0], w[0], w[1])))
     })
 }
 
@@ -595,7 +604,44 @@ impl<'a> Room<'a> {
             self.ahead(&poses).is_none()
                 && poses.windows(2).all(|w| self.goes(w[0], w[1]))
                 && matches!(self.swings_into(a, b), Ok(None))
+                && self.really_goes(a, b)
         })
+    }
+
+    /// Whether the crew goes from `a` to `b` clear of every box as it really does, its back trailing: with little room to
+    /// spare its load is turned enough to meet a post, or its back walks at a box, that its places clear. True of a walk
+    /// no longer than a step of the lattice: its back is hardly off its place, and a way may always be walked in those.
+    fn really_goes(&self, a: Ends, b: Ends) -> bool {
+        let middle = |e: Ends| [(e.0[0] + e.1[0]) / 2, (e.0[1] + e.1[1]) / 2];
+        let (m, n) = (middle(a), middle(b));
+        let turned = [
+            (b.0[0] - b.1[0]) - (a.0[0] - a.1[0]),
+            (b.0[1] - b.1[1]) - (a.0[1] - a.1[1]),
+        ];
+        // A step goes at most 1.42 [`STEP`] or turns by 15 degrees, a chord of 0.26 of the span.
+        if len([n[0] - m[0], n[1] - m[1]]) <= STEP * 3 / 2 && len(turned) <= self.ask.span * 3 / 10 {
+            return true;
+        }
+        let far = self.round.max(self.ask.span) + TRAILS;
+        let near = |i: usize| [m[i].min(n[i]) - far, m[i].max(n[i]) + far];
+        let ([x0, x1], [z0, z1]) = (near(0), near(1));
+        if self.fixed.near([x0, z0, x1, z1]).is_empty() && self.seated.is_empty() {
+            return true;
+        }
+        (self.trail(a, b).windows(2)).all(|w| {
+            self.load_goes(w[0], w[1]).is_ok()
+                && self.kept(w[0], w[1]).is_ok_and(|stop| stop.is_none())
+        })
+    }
+
+    /// Where the crew really is on one walk from `a` to `b`, a tick at a time ([`trailing`]), and there at its end. Nothing
+    /// where its front only turns.
+    fn trail(&self, a: Ends, b: Ends) -> Vec<Ends> {
+        let real = trailing(a, b, self.ask.pace);
+        match real.is_empty() {
+            true => real,
+            false => [vec![a], real, vec![b]].concat(),
+        }
     }
 
     /// What the load meets where it is sent, or on its one walk there.

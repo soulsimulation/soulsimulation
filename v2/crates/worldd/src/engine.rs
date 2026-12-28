@@ -17569,8 +17569,12 @@ fn blocked_by(
 ) -> (Option<Id>, Vec<[i64; 2]>) {
     use sim::activity::carry::way;
     let but = carry.began_in.clone().unwrap_or_default();
+    // #11617: what it lay right beside is on that list and it was not in it: that is what stopped it, if nothing else is.
+    let beside: Vec<_> = (but.iter().zip(&carry.began_deep))
+        .filter_map(|(f, deep)| (*deep > 0).then_some(*f))
+        .collect();
     // #5571: a part seated on the ground, by the thing that holds it (its assembly).
-    let part = || {
+    let part = |but: &[sim::activity::carry::Quad]| {
         seated
             .parts
             .iter()
@@ -17580,11 +17584,12 @@ fn blocked_by(
                     vec![seated.fixed.quads[k]],
                     vec![[y0 - floor, y1 - floor]],
                 );
-                (*holder != carry.activity && way(&g, &carry.load, from, to, &but).is_err())
+                (*holder != carry.activity && way(&g, &carry.load, from, to, but).is_err())
                     .then_some(*holder)
             })
     };
-    let thing = tree.handle(carry.ground).and_then(|gh| {
+    let lies = |but: &[sim::activity::carry::Quad]| {
+        let gh = tree.handle(carry.ground)?;
         tree.children(gh)?.iter().find_map(|h| {
             let id = tree.node(*h)?.id();
             let solids = sim::ground::scene::solids_under(tree, *h, gh).ok()?;
@@ -17593,10 +17598,11 @@ fn blocked_by(
                 .map(|s| [s.y0 - floor, s.y1 - floor])
                 .collect();
             let g = Fixed::with_heights(solids.iter().map(|s| s.ring).collect(), heights);
-            (id != carry.activity && way(&g, &carry.load, from, to, &but).is_err()).then_some(id)
+            (id != carry.activity && way(&g, &carry.load, from, to, but).is_err()).then_some(id)
         })
-    });
-    let thing = thing.or_else(part);
+    };
+    let of = |but: &[sim::activity::carry::Quad]| lies(but).or_else(|| part(but));
+    let thing = of(&but).or_else(|| if beside.len() < but.len() { of(&beside) } else { None });
     let Some((l, bodies)) = lead else {
         return (thing, Vec::new());
     };
