@@ -1,0 +1,58 @@
+# Trial, never merged: two rows that were red on slower machines, with the files they stand in.
+name: trial-l10-red-rows
+on: { push: { branches: [trial/l10-red-rows] } }
+permissions: { contents: read }
+concurrency: { group: trial-l10-red-rows, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -euo pipefail {0}' } }
+env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only, BRAIN_MODE: fake }
+jobs:
+  rows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: says, ref: agent/11484-says-no-way, rows: 'shuts_off i11342 i11484', must: i11484_what_is_put_where_nobody_comes_is_named }
+          - { what: try, ref: agent/11555-acts-that-never-succeed, rows: 'tryout operator', must: i11555_acts_are_tried_in_a_copy_and_the_world_is_as_it_was }
+    name: rows ${{ matrix.what }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0, ref: '${{ matrix.ref }}' }
+      - name: Rows
+        working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+          git log -1 --format='HEAD %H %s'; bad=0
+          cargo fmt --all -- --check || bad=1
+          cargo test --locked -p worldd --bins --test edit_served -- ${{ matrix.rows }} --nocapture > out.txt 2>&1 || bad=1
+          grep -E '#11342|#11484|#11555|^test |test result|panicked|^error|-->|left:|right:|gets|come to' out.txt | cut -c1-600
+          grep -qE "^test .*${{ matrix.must }} \.\.\. ok$|^ok$" out.txt || bad=1
+          test "$bad" = 0
+      - name: The same row with the machine busy
+        if: matrix.what == 'try'
+        working-directory: v2
+        run: |
+          for _ in 1 2 3 4 5 6 7 8; do (while :; do :; done) & done; bad=0
+          cargo test --locked -p worldd --test edit_served -- ${{ matrix.must }} --nocapture > out.txt 2>&1 || bad=1
+          kill $(jobs -p); grep -E '#11555: (answered|ran)|^test |test result|panicked|^error|left:|right:' out.txt | cut -c1-300; test "$bad" = 0
+      - name: Clippy
+        if: always()
+        working-directory: v2
+        run: cargo clippy --locked -p worldd --all-targets -- -D warnings
+  unmended:
+    name: a raised floor without its change must be red
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: |
+          git checkout -q d7d7ba8d2f7139144bcd62395a53d361c61f916f; cd v2
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          row=what_stands_on_a_raised_floor_is_solid_there_and_equals_the_whole
+          cargo test --locked -p sim --lib -- "$row" > with.txt 2>&1 || { tail -40 with.txt; exit 1; }
+          grep -E "^test " with.txt; grep -q "$row ... ok" with.txt
+          git checkout -q f617b2536bedea4b020b50daf310d4eae3aab4e7 -- crates/sim/src/ground; git diff --cached --stat | cat
+          if cargo test --locked -p sim --lib -- "$row" > without.txt 2>&1; then echo "WRONG: green without the change"; exit 1; fi
+          grep -E "^test |panicked|^error|left:|right:|test result" without.txt; grep -q "$row ... FAILED" without.txt
