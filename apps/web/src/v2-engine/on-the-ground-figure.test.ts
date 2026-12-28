@@ -103,6 +103,8 @@ const WAYS: [string, [number, Says][], number, number[]?, number?][] = [
   ['it kneels, lies down, kneels again', [[2, { posture: 'souls:kneel' }], [5, { posture: 'souls:lie' }], [9, { posture: 'souls:kneel' }]], 13],
   ['it falls asleep as it kneels, and wakes', [[2, { posture: 'souls:kneel' }], [5, { word: 'asleep' }], [10, { word: 'awake' }]], 14],
   ['it kneels and gets up with a thing in the right hand', [[2, { posture: 'souls:kneel' }], [6, { posture: 'souls:stand' }]], 9, undefined, 2],
+  ['it kneels and gets up with a thing in the left hand', [[2, { posture: 'souls:kneel' }], [6, { posture: 'souls:stand' }]], 9, undefined, 1],
+  ['it kneels and nods before it is down with a thing in the left hand', [[2, { posture: 'souls:kneel' }], [3, { nods: true }]], 7, undefined, 1],
 ];
 /** MOST=1: every figure, from three points of its idle turns, with the numbers. */
 const MOST = !!process.env.MOST;
