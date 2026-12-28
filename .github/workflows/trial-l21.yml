@@ -1,0 +1,26 @@
+# Trial, never merged: how six rows go with and without a load's own outline.
+name: trial l21 why
+on: { push: { branches: [trial/l21-why] } }
+permissions: { contents: read }
+concurrency: { group: trial-l21-why, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1', TRACE: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  why:
+    name: why ${{ matrix.w.n }}
+    strategy: { fail-fast: false, matrix: { w: [{ n: base, r: 'd3f3510b7e16af4062ce0bc7ba8d74b06be330b0' }, { n: own, r: 'ff4a5a4c286ce6dc22a2b73f8fbace9ca1155ef6' }] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.w.r }}' }
+      - run: git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          git fetch -q --depth 1 origin "$GITHUB_SHA"; git show FETCH_HEAD:.github/trace.patch | git apply
+          cd v2; red=0
+          cargo test -p worldd --test edit_served --locked --no-run
+          for r in member_wait::i9202_a_beam_set_down_on_the_way_twice_says_why member_wait::i9202_a_newly_private_post_disappears_from_current_and_later_waits member_wait::i9202_a_private_post_is_not_identified_on_the_build member_wait::i9202_a_rail_set_down_on_the_way_twice_says_why member_wait::i9363_leaving_the_sheet_crew_gives_the_other_build_no_authority deck_kinds::member_beam::a_former_helper_can_walk_away_from_the_side_of_a_held_rail; do
+            cargo test -p worldd --test edit_served --locked -- --exact --nocapture --test-threads=1 $r > one.log 2>&1 || red=1
+            grep -aq '^running 1 test$' one.log || red=1
+            echo "== ROW $r"; { grep -aE '^TR |^test result|panicked at|^worldd: |second set-down' -A1 one.log || true; } | { grep -avE '^--$|public stream|^worldd: (backup|clock|started|on a test|edit-check)|carry.check|^start-up|^walk points' || true; } | cut -c1-900 | awk '!s[$0]++' | head -900; done
+          echo "== RED red=$red"; exit $red
