@@ -356,7 +356,8 @@ export function shownState(fields: Fields | undefined, d: Drawn): Record<string,
   const has = lookState(fields, d.fields!, d.goes), out = d.like ? { ...drawnState(has as Parameters<typeof drawnState>[0], d.like), ...has } : has, c = d.def.components as { light?: unknown; lights?: unknown } | undefined;
   if (d.shine) {
     const args = (d.def.make as { args?: Json }).args ?? {}, held = { ...Object.fromEntries(Object.entries(d.def.state ?? {}).map(([k, f]) => [k, (f as { default?: unknown }).default])), ...out };
-    return shines(d.shine, args.looks_table, held, args.looks_units as Record<string, string>) ? out : { ...out, on: false };
+    const lit = shines(d.shine, args.looks_table, held, args.looks_units as Record<string, string>);
+    return d.like ? { ...out, shines: lit } : lit ? out : { ...out, on: false }; // light-on.ts
   }
   const power = c?.light || c?.lights ? Object.keys(d.fields!).find((k) => d.fields![k].values?.includes('off')) : undefined;
   return power && !('on' in out) ? { ...out, on: out[power] !== 'off' } : out;
@@ -377,7 +378,7 @@ const reads = (d: Drawn, k: string): boolean => {
   const make = d.def.make as unknown as { args?: Record<string, unknown> };
   let text = looksText.get(make);
   if (text === undefined) { const { looks_units: _u, ...args } = make.args ?? {}; looksText.set(make, text = JSON.stringify([args, (d.def as { gives_off?: unknown }).gives_off])); }
-  return !!d.def.tags?.length || k === 'on' || k === 'lit' || !!d.like?.state?.[k] || new RegExp(`(?<![\\w-])${k}(?![\\w-])`).test(text); // `"field":"full"` in a table, `@full&!open` in a `when`
+  return !!d.def.tags?.length || k === 'on' || k === 'lit' || k === 'shines' || new RegExp(`(?<![\\w-])${k}(?![\\w-])`).test(text); // `"field":"full"` in a table, `@full&!open` in a `when`
 };
 
 /** What the look of a thing reads of a frame it is in or on, at any depth: where that stands (`placedOf`), whether it is a

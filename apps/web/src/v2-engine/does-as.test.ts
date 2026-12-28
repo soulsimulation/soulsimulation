@@ -6,8 +6,10 @@ import * as THREE from 'three';
 import type { StoredDef } from '@souls/world-compiler';
 import { animate, hasMotion } from '../gen-mesh/motion.ts';
 import { defSpecs } from '../gen-mesh/sound-plan.ts';
+import { lightOn } from '../gen-mesh/light-on.ts';
+import { standing } from '../camera/places.ts';
 import { rideMotionDef } from '../gen-mesh/kits/ride-balloon.ts';
-import { kindDef, shownState } from './creator-kinds.ts';
+import { CreatorKinds, kindDef, shownState } from './creator-kinds.ts';
 import { libraryDef } from './source/stream-scene.ts';
 import { drawnState } from './world-state.ts';
 
@@ -17,7 +19,7 @@ const library = readdirSync(KINDS, { recursive: true, encoding: 'utf8' }).filter
   .filter((e) => e.owner !== 'place' && e.looks?.shape?.shapes?.length && libraryDef(e.kind)?.form === 'point');
 /** What `god make --like <kind>` writes: the record under a name of its own, without the library's look, with `like`. */
 const copyOf = (e: Rec, change: (r: Rec) => void = () => {}): Rec => {
-  const { model: _m, ...looks } = structuredClone(e.looks), r = { ...structuredClone(e), kind: `mine:copy_${e.kind.split(':')[1]}`, looks: { ...looks, like: e.kind } } as Rec;
+  const { model: _m, ...looks } = structuredClone(e.looks), r = { ...structuredClone(e), kind: 'mine:thing', looks: { ...looks, like: e.kind } } as Rec;
   change(r);
   return r;
 };
@@ -93,4 +95,73 @@ test('a name that is no library thing\'s changes nothing', () => {
     const d = drawn(copyOf(mill, (r) => { (r.looks as Record<string, unknown>).like = like; }));
     assert.deepEqual([d.def.components.spin, d.def.components.sound], [undefined, undefined], String(like));
   }
+});
+
+/** `r` with a lamp of its own on a switch of its own. */
+const withLamp = (r: Rec) => {
+  r.state = { ...r.state, lamp: { n: 91, type: 'bool', default: false, audience: { rule: 'everyone' } } };
+  r.looks.shape.shapes = [...r.looks.shape.shapes, { kind: 'sphere', at: [0, 2500, 900], r: 200, color: '#ffdd88', glow: 1000, role: 'light', pivot: [0, 2500, 900] }];
+  r.looks.table = [...(r.looks.table ?? []), { part: 'light', field: 'lamp', do: 'glow', at: { false: 0, true: 1000 } }];
+};
+const fieldsOf = (r: Rec, now: Record<string, boolean>) => Object.fromEntries(Object.entries(now).map(([k, v]) => [Number(r.state![k].n), v ? 1n : 0n])) as never;
+
+test('the light and the doing of a copy each follow their own switch', () => {
+  const mill = copyOf(named('eden:windmill'), withLamp), d = drawn(mill);
+  for (const lamp of [true, false]) {
+    const s = shownState(fieldsOf(mill, { on: true, lamp }), d);
+    assert.notDeepEqual(at(d.def, 0, s).slice(4), at(d.def, 1.5, s).slice(4), `the mill turns, its lamp ${lamp}`);
+    assert.equal(lightOn(s), lamp);
+    const still = shownState(fieldsOf(mill, { on: false, lamp }), d);
+    assert.deepEqual(at(d.def, 0, still).slice(4), at(d.def, 1.5, still).slice(4), 'and stands when it is stopped');
+    assert.equal(lightOn(still), lamp, 'its lamp as it was');
+  }
+  const boat = copyOf(named('eden:motorboat'), withLamp), b = drawn(boat);
+  for (const running of [true, false]) for (const lamp of [true, false]) {
+    const s = shownState(fieldsOf(boat, { running, lamp }), b);
+    assert.deepEqual([s.on, lightOn(s)], [running, lamp], `engine ${running}, lamp ${lamp}`);
+  }
+});
+
+test('a ride the world turns is not turned by the page\'s clock', () => {
+  assert.equal(drawn(copyOf(named('eden:carousel'))).def.components.spin?.rpm, 0);
+});
+
+test('what lit before this lights as it did: a library thing with a lamp and a doing, a creator\'s own from before', () => {
+  for (const on of [undefined, true, false]) for (const lit of [undefined, true, false]) {
+    const s = { ...(on === undefined ? {} : { on }), ...(lit === undefined ? {} : { lit }) };
+    assert.equal(lightOn(s), on !== false && lit !== false, JSON.stringify(s));
+  }
+  assert.equal(lightOn(undefined), true);
+  const own = copyOf(named('eden:bench'), (r) => { delete r.looks.like; withLamp(r); }), d = drawn(own);
+  assert.ok(d.def.components.lights?.length);
+  for (const lamp of [true, false]) assert.equal(lightOn(shownState(fieldsOf(own, { lamp }), d)), lamp);
+});
+
+test('one that is silent until it is switched on is silent as a copy too', () => {
+  const d = drawn(copyOf(named('mars:generator')));
+  assert.equal((d.def.state as Record<string, { default?: unknown }>).on.default, false);
+});
+
+test('the camera takes a mill for lit by its lamp, not by its turning; a moment gone by tells its lamp too', () => {
+  const mill = copyOf(named('eden:windmill'), (r) => { withLamp(r); delete (r.looks.shape as Record<string, unknown>).tags; }), d = drawn(mill), id = `${mill.kind}@1a2b3c4d5e6f7a8b`;
+  const kinds = new CreatorKinds(() => '');
+  kinds.apply([{ id: 'k', kind: 'souls:kind', parent: null, defines: id, entry: new TextEncoder().encode(JSON.stringify(mill)) }] as never, []);
+  for (const lamp of [true, false]) {
+    const fields = fieldsOf(mill, { on: true, lamp }), state = shownState(fields, d);
+    const m = { entities: new Map([['a', { def: d.def.ref, in: { parent: 'world' }, state }]]), resolvedDef: () => d.def, worldPose: () => ({ x: 0, z: 0 }), footprint: () => [{ y0: 0, y1: 9 }] };
+    assert.deepEqual(standing(m), [{ x: 0, z: 0, lit: lamp }]);
+    const then = kinds.stateOf({ id: 'a', kind: id, parent: 'root', pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], slot: null, fields } as never, { def: d.def.ref }, () => undefined);
+    assert.deepEqual([then.on, then.shines], [true, lamp]);
+  }
+});
+
+test('a boat\'s lamp is drawn shining with its engine off, and dark with it on when its own switch is off', () => {
+  const boat = copyOf(named('eden:motorboat'), withLamp), d = drawn(boat);
+  const glow = (running: boolean, lamp: boolean) => {
+    const obj = new THREE.Group(), mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ emissive: '#ffdd88', emissiveIntensity: 1 }));
+    obj.add(mesh);
+    animate(obj, { id: 'a', seed: 7, def: d.def.ref, in: { parent: 'world' }, state: shownState(fieldsOf(boat, { running, lamp }), d) } as never, d.def, 1.8e9, { y: 0, yaw: 0 });
+    return (mesh.material as THREE.MeshStandardMaterial).emissiveIntensity > 0;
+  };
+  assert.deepEqual([glow(false, true), glow(true, true), glow(true, false), glow(false, false)], [true, true, false, false]);
 });

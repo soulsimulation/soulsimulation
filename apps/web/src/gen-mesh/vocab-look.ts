@@ -15,6 +15,7 @@ import { foldCanopy } from '../opening-motion.ts';
 import { variantOf } from './material-variants.ts';
 import { fitOutline, type OnOutline } from './on-outline.ts';
 import { declaredState, isTimed, looks as tableLooks, TIME_OF_DAY, type LookRow, type Placement } from '../../../../packages/form-rules/src/looks.ts';
+import { glowOut } from './light-on.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const declared = (ctx: MeshCtx, k: string) => Object.hasOwn(ctx.def.params ?? {}, k);
@@ -193,7 +194,7 @@ function beatRoles(root: THREE.Object3D, ctx: MeshCtx) {
 
 /** State only changes the picture when it differs from what the plain build shows (doors closed, flames on, glow on, full). */
 function stateMatters(s: Record<string, unknown>, ctx: MeshCtx) {
-  return s.open === true || s.locked === true || s.lit === false || (s.on === false && !ctx.def.components.light) || (typeof s.level === 'number' && s.level < 1) || (typeof s.moisture === 'number' && s.moisture < 1) || typeof s.station === 'string';
+  return s.open === true || s.locked === true || s.lit === false || (glowOut(s) && !ctx.def.components.light) || (typeof s.level === 'number' && s.level < 1) || (typeof s.moisture === 'number' && s.moisture < 1) || typeof s.station === 'string';
 }
 
 /** A material changed for a look, shared by every instance with the same look (a variant of the source material,
@@ -225,7 +226,7 @@ function paintSubtree(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   if (look.condition === 'damaged') mul.multiply(new THREE.Color(0.64, 0.6, 0.56));
   if (look.condition === 'construction') mul.multiply(new THREE.Color(0.93, 0.9, 0.86));
   const dh = look.vary ? (r - 0.5) * 0.08 * look.vary : 0, dl = look.vary ? (hashSeed(String(seed) + 'l') - 0.5) * 0.24 * look.vary : 0;
-  const glowOff = look.state.on === false && !ctx.def.components.light;
+  const glowOff = glowOut(look.state) && !ctx.def.components.light;
   const key = `${mul.getHexString()}|${dh.toFixed(3)}|${dl.toFixed(3)}|${look.condition}|${glowOff}`;
   if (key === `ffffff|0.000|0.000|new|false` && !partNames.length) return;
   root.traverse((o) => {
@@ -300,7 +301,7 @@ function stateRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
       const q = Math.round(dry * 4) / 4; if (q > 0) o.traverse((c) => { const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m?.color) (c as THREE.Mesh).material = lookMaterial(m, 'dry' + q, (x) => x.color.lerp(new THREE.Color('#8a7246'), 0.7 * q)); }); }
     if (role === 'needle' && tuned !== null) { o.userData.restX ??= o.position.x; o.position.x = (o.userData.restX as number) + tuned * RADIO_NEEDLE_STEP; }
     if (role === 'knob' && tuned !== null) o.rotation.z = (tuned + 1) * RADIO_KNOB_TURN;
-    if ((role === 'light' || role === 'screen') && s.on === false) o.traverse((c) => { const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m?.emissive) (c as THREE.Mesh).material = lookMaterial(m, 'off', (x) => { x.emissiveIntensity = 0; }); });
+    if ((role === 'light' || role === 'screen') && glowOut(s)) o.traverse((c) => { const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m?.emissive) (c as THREE.Mesh).material = lookMaterial(m, 'off', (x) => { x.emissiveIntensity = 0; }); });
   });
 }
 
