@@ -149,6 +149,10 @@ part still to come is laid down. Then the place is tried again. A part that come
 after a minute and once more after two. After three times the build leaves it and says so. Nobody takes a thing that is no
 part of the build, one that somebody holds or stands at, or one that only some may see.
 
+A part is never set in twice from a spot where it shuts one of its crew in (#11574). Refused once, the build remembers for
+a minute where that one stood; the crew ends nobody there and looks for another place to set the part in from. With no such
+place, the build says who would have no way out and by which part.
+
 A part being raised over somebody stays leaning, held, and is lowered once they have gone. While they stay, its crew
 stands it up again when its place allows it, at most three times. A crew that is refused the turn or the lowering at the
 spot where it lays such a part down waits with the same end as a refused put: a minute, then the part is set down and
