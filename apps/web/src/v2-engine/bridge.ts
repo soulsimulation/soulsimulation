@@ -1182,7 +1182,7 @@ export class V2Bridge {
       const [a, b] = [stand && out(stand), other && out(other)];
       const along = a && b ? (a[0] * b[0] + a[1] * b[1]) / (Math.hypot(...a) * Math.hypot(...b)) : 1;
       // set down farther off than an edge can be: out by the place's own point, if that is on the same side
-      const sameSide = along > (b && !overAnEdge(seat!.height / 1000, Math.hypot(...b)) ? 0 : .7);
+      const h = seat!.height / 1000, far = m.kind === 'rise' && !!b && overAnEdge(h, 0) && !overAnEdge(h, Math.hypot(...b)), sameSide = along > (far ? 0 : .7);
       const by = rung ? rung.top.map((v) => v / 1000) as [number, number, number] : a && sameSide ? stand : other; if (!by) continue;
       best = off; m.by = by; faces = seat!.heading; goes = overAnEdge(rung ? (p[1] + seat!.height - rung.top[1]) / 1000 : seat!.height / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
     }

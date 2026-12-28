@@ -11,11 +11,13 @@ const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos:
 const entry = JSON.parse(readFileSync(new URL('../../../../content/kinds/rest/bed.json', import.meta.url), 'utf8'));
 const [x, up, z] = entry.slots.left.at_mm.map((v: number) => v / 1000), [sx, , sz] = entry.points.left_side.at_mm.map((v: number) => v / 1000);
 
-/** The point beside the bed's left place the page takes them out by, m, when the world lands them `dx`, `dz` from that place. */
-function outBy(dx: number, dz: number): readonly number[] {
+/** The point beside the bed's left place the page takes them out by, m, when the world lands them `dx`, `dz` from that place; `high`: the
+ *  place that high instead, mm. */
+function outBy(dx: number, dz: number, high?: number): readonly number[] {
+  const made = high === undefined ? entry : { ...entry, slots: Object.fromEntries(Object.entries(entry.slots as Record<string, { at_mm: number[] }>).map(([k, s]) => [k, { ...s, at_mm: [s.at_mm[0], high, s.at_mm[2]] }])) };
   const b = new V2Bridge({ rulesVersion: 'lying-out/1' }), S = us(2), C = us(2.8);
   const body = { ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada' }, off = [Math.round(x * 1e6), 0, Math.round(z * 1e6)];
-  b.receive({ t: 'snapshot', s: { nodes: [world, { ...world, id: 'w.k', kind: 'souls:kind', defines: `${entry.kind}@1`, entry: Buffer.from(JSON.stringify(entry)) },
+  b.receive({ t: 'snapshot', s: { nodes: [world, { ...world, id: 'w.k', kind: 'souls:kind', defines: `${entry.kind}@1`, entry: Buffer.from(JSON.stringify(made)) },
     { ...world, id: 'w.5', kind: `${entry.kind}@1`, parent: 'w.0', origin: 'e_thing' }, { ...body, parent: 'w.5', slot: 1 }], removed: [] } } as never);
   let by: readonly number[] | undefined;
   for (let n = 0; n < 12; n++) {
@@ -38,3 +40,6 @@ test('set down straight out or near by: as before', () => {
   assert.ok(near(outBy(sx - x, 0), sx, sz)); assert.ok(near(outBy(-.6, -.65), x - .6, z - .65));
 });
 test('set down on the other side: never out by the near one', () => { assert.ok(!near(outBy(1.4, 0), sx, sz)); });
+test('set down near by, 60 degrees off its side, from a high bunk or a mat on the floor: as before', () => {
+  for (const high of [1300, 100]) assert.ok(near(outBy(-.4, -.7, high), x - .4, z - .7), `from ${high} mm`);
+});
