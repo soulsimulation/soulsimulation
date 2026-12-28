@@ -6,7 +6,7 @@ concurrency: { group: trial-l10-spots-time, cancel-in-progress: true }
 defaults: { run: { shell: 'bash -euo pipefail {0}' } }
 jobs:
   time:
-    strategy: { fail-fast: false, matrix: { what: [before, now, long] } }
+    strategy: { fail-fast: false, matrix: { what: [before, now] } }
     name: time ${{ matrix.what }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -17,6 +17,23 @@ jobs:
           cp v2/tools/dev/l10-spots-time.rs "$RUNNER_TEMP/"; git checkout -q origin/agent/11668-spots-that-pass; git log -1 --format='HEAD %H %s'
           if [ "${{ matrix.what }}" = before ]; then git checkout -q 145f012dfdc19b44379a8f8c2a7212902d43c5e9 -- v2/crates/sim v2/crates/worldd/src; rm v2/crates/worldd/src/spots.rs; fi
           if [ "${{ matrix.what }}" = long ]; then sed -i 's|MICROS_PER_SECOND / 2;|60 * MICROS_PER_SECOND;|' v2/crates/worldd/src/spots.rs; grep -n "60 \* MICROS" v2/crates/worldd/src/spots.rs; fi
+          python3 - <<'P'
+          p='v2/crates/worldd/src/measures.rs'; t=open(p).read()
+          old="    pub fn ticked(&self, s: &sim::clock::Stats) {\n        if self.tick_lag.ticks.swap(s.ticks, Ordering::Relaxed) == s.ticks {\n            return;\n        }\n"
+          assert t.count(old)==1
+          new=old+"""        {
+                      use std::io::Write as _;
+                      static OUT: std::sync::LazyLock<std::sync::Mutex<Option<std::fs::File>>> = std::sync::LazyLock::new(|| {
+                          std::sync::Mutex::new(std::env::var("WORLDD_TRIAL_TICKS").ok().and_then(|p| std::fs::File::create(p).ok()))
+                      });
+                      if let Some(f) = OUT.lock().unwrap().as_mut() {
+                          let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros();
+                          let _ = f.write_all(format!("{at}\\n").as_bytes());
+                      }
+                  }
+          """
+          open(p,'w').write(t.replace(old,new))
+          P
           cat "$RUNNER_TEMP/l10-spots-time.rs" >> v2/crates/worldd/tests/edit_served/spots.rs
           sed -i 's|seed_entries(&d, text, 2, at|seed_entries(\&d, text, 30, at|' v2/crates/worldd/tests/edit_served/undo_places.rs; grep -n "text, 30, at" v2/crates/worldd/tests/edit_served/undo_places.rs
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -31,5 +48,5 @@ jobs:
         run: |
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
           EDEN_FACTS="$RUNNER_TEMP/eden.json" cargo test --locked --release -p worldd --test edit_served -- trial_how_long --nocapture > out.txt 2>&1 || bad=1
-          grep -E "^(TIME|error|test )|panicked|^ *-->|left:|right:" out.txt | cut -c1-900
-          test "$(grep -c '^TIME ' out.txt)" = 5; test -z "${bad:-}"
+          grep -E "^(TIME|GAPS|STAGES|error|test )|panicked|^ *-->|left:|right:" out.txt | cut -c1-900
+          test "$(grep -c '^TIME ' out.txt)" = 6; test "$(grep -c '^GAPS ' out.txt)" = 5; test -z "${bad:-}"
