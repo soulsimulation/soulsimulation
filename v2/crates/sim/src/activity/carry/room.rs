@@ -12,7 +12,8 @@
 //! - **Its estimate knows the way round.** How far the middle has yet to go past the boxes the load meets, by a flood from
 //!   the end ([`Room::left`]), and how far the crew has yet to turn, whichever is more. The front's distance alone, which
 //!   a turn through a door asks for, fills the whole pocket before a post that stands between the carriers first.
-//! - **Two tries:** with [`turn::MARGIN`] of room round the load, then with none.
+//! - **Three tries:** with [`turn::MARGIN`] of room round the load, then with none, both with the load as it really goes too,
+//!   its back trailing ([`trailing`]); then by its carriers' places alone, so that a crew with no better way still goes.
 //! - **Two names for no way.** `carry-load-blocked` is proven: every pose the crew can reach was tried, or its end is
 //!   not clear. `carry-unproven` is not: the search gave up, or left its band.
 //! - **Poses are its two end carriers' own places.** The load is where it is held off them ([`super::Carry::held`]: one
@@ -40,7 +41,7 @@ const AROUND: i64 = 6_000_000;
 const CLOSE: i64 = STEP * 3 / 4;
 /// How many poses are tried before the search gives up, and says so.
 pub const BUDGET: usize = 10_000;
-/// The most of them tried with room to spare round the load.
+/// The most of them tried in each of the tries before the last.
 const SPARE: usize = 2_000;
 /// How many are tried in one go of a search that shares its thread ([`Search::go`]).
 pub const SLICE: usize = 200;
@@ -136,6 +137,7 @@ pub fn walks_into(q: &Quad, from: Xz, to: Xz, r: i64) -> bool {
 /// A search for a crew's way, gone on with a slice at a time, so that a long one keeps no other crew waiting.
 pub struct Search {
     margin: i64,
+    trails: bool,
     budget: usize,
     seek: Option<Seek>,
     /// The poses tried at the margin before.
@@ -157,6 +159,7 @@ impl Search {
     pub fn new(budget: usize) -> Search {
         Search {
             margin: MARGIN,
+            trails: true,
             budget,
             seek: None,
             before: 0,
@@ -166,12 +169,12 @@ impl Search {
     /// At most `slice` more poses of the way for `ask` on `fixed`, the same two each time. The answer, once there is one.
     pub fn go(&mut self, ask: &Ask, fixed: &Fixed, slice: usize) -> Option<R<Vec<Ends>>> {
         crate::commit::off_clock();
-        let room = match Room::new(ask, fixed, self.margin) {
+        let room = match Room::new(ask, fixed, self.margin, self.trails) {
             Ok(room) => room,
             Err(why) => return Some(Err(why)),
         };
-        let spare = self.margin > 0;
-        let budget = if spare {
+        let first = self.trails;
+        let budget = if first {
             self.budget.min(SPARE)
         } else {
             self.budget
@@ -187,9 +190,9 @@ impl Search {
                 Err(why) => Some(Err(why)),
             },
         };
-        if spare && matches!(said, Some(Err(_))) {
+        if first && matches!(said, Some(Err(_))) {
             self.before = self.tried();
-            (self.margin, self.seek) = (0, None);
+            (self.margin, self.trails, self.seek) = (0, self.margin > 0, None);
             return None;
         }
         said
@@ -214,13 +217,18 @@ pub fn room_way(ask: &Ask, fixed: &Fixed, budget: usize) -> R<Vec<Ends>> {
 
 /// Whether the crew's one walk from where it stands to `to` is clear, as [`room_way`] judges one with no room to spare.
 pub fn walk_clear(ask: &Ask, fixed: &Fixed) -> bool {
-    Room::new(ask, fixed, 0).is_ok_and(|room| room.walks(ask.from, ask.to))
+    Room::new(ask, fixed, 0, false).is_ok_and(|room| room.walks(ask.from, ask.to))
+}
+
+/// Whether that walk is clear for the load as it really goes too, its back trailing ([`trailing`]).
+pub fn walk_clear_trailing(ask: &Ask, fixed: &Fixed) -> bool {
+    Room::new(ask, fixed, 0, true).is_ok_and(|room| room.walks(ask.from, ask.to))
 }
 
 /// The first thing that keeps the crew from where it is sent: there, or else on its one walk there. None where only the
 /// way round is closed, or what stops the load is not one box.
 pub fn stopped_by(ask: &Ask, fixed: &Fixed) -> Option<Stop> {
-    let room = Room::new(ask, fixed, 0).ok()?;
+    let room = Room::new(ask, fixed, 0, false).ok()?;
     room.stop(ask.from, ask.to, ask.to).or_else(|| {
         let poses = led(ask.from, ask.to, 100)?;
         let on = poses.windows(2).find_map(|w| room.stop(w[0], w[0], w[1]));
@@ -299,10 +307,12 @@ struct Room<'a> {
     close: Vec<(i64, i64)>,
     /// No corner of the load is further from its node than this, however the crew is turned.
     round: i64,
+    /// Whether a walk is judged with the load as it really goes too ([`Room::trail`]).
+    trails: bool,
 }
 
 impl<'a> Room<'a> {
-    fn new(ask: &'a Ask, fixed: &'a Fixed, margin: i64) -> R<Room<'a>> {
+    fn new(ask: &'a Ask, fixed: &'a Fixed, margin: i64, trails: bool) -> R<Room<'a>> {
         let h = ask.load.half;
         let fat = Load {
             half: Vec3::new(h.x + margin, h.y + margin, h.z + margin),
@@ -331,6 +341,7 @@ impl<'a> Room<'a> {
             near: Vec::new(),
             close: Vec::new(),
             round: 0,
+            trails,
         };
         // A way strays at most [`AROUND`] and a pose from the straight line between its ends, the crew about it.
         let far = 2 * AROUND + 2 * ask.span + room.body + ask.ahead;
@@ -594,8 +605,22 @@ impl<'a> Room<'a> {
         led(a, b, far / PIECE + 1).is_some_and(|poses| {
             self.ahead(&poses).is_none()
                 && poses.windows(2).all(|w| self.goes(w[0], w[1]))
+                && (self.trail(a, b).windows(2)).all(|w| self.load_goes(w[0], w[1]).is_ok())
                 && matches!(self.swings_into(a, b), Ok(None))
         })
+    }
+
+    /// Where the crew really is on one walk from `a` to `b`, its back a little off its place all the way ([`trailing`]).
+    /// Nothing where that is not asked, or its front only turns.
+    fn trail(&self, a: Ends, b: Ends) -> Vec<Ends> {
+        let real = match self.trails {
+            true => trailing(a, b, self.ask.pace),
+            false => Vec::new(),
+        };
+        match real.is_empty() {
+            true => real,
+            false => [vec![a], real, vec![b]].concat(),
+        }
     }
 
     /// What the load meets where it is sent, or on its one walk there.

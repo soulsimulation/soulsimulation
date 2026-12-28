@@ -4,7 +4,7 @@
 use replica::rules::json::parse;
 use sim::activity::carry::room::{
     Ask, BUDGET, Search, Standing, Stop, led, quad_distance, room_way, stopped_by, walk_clear,
-    walks_into,
+    walk_clear_trailing, walks_into,
 };
 use sim::activity::carry::trail::trailing;
 use sim::activity::carry::turn::Ends;
@@ -508,6 +508,44 @@ fn a_load_that_swings_into_a_holder_is_led_round_it() {
     // As if every carrier stood at its place at once, the same walk was clear.
     ask.pace = 0;
     assert!(walk_clear(&ask, &fixed));
+}
+
+/// The same crew past a post its frame clears only while every carrier is at its place. With its back trailing, the frame
+/// swings into the post: the crew looks for a better way first, and each walk of that is clear as the crew really goes.
+/// Where it finds none in time, it goes the one it has.
+#[test]
+fn a_load_that_swings_into_a_post_is_led_round_it_where_there_is_a_way() {
+    let load = load("rack_upright_12ft.json");
+    let from = ends([62_699, -21_126], [66_419, -21_126]);
+    let ask = ask(load, (from, ends([62_043, -23_241], [64_673, -20_610])));
+    let clear = |fixed: &Fixed, poses: &[Ends]| {
+        let goes = |p: &[Ends]| way(fixed, &load, p[0], p[1], &[]).is_ok();
+        poses.windows(2).all(goes)
+    };
+    let really = |a: Ends, b: Ends| [vec![a], trailing(a, b, ask.pace)].concat();
+    let (by_place, real) = (led(from, ask.to, 100).unwrap(), really(from, ask.to));
+    let posts = (0..60).flat_map(|x| (0..50).map(move |z| (61_000 + x * 100, -25_000 + z * 100)));
+    let swung: Vec<Fixed> = posts
+        .map(|(x, z)| Fixed::new(vec![rect(x, z, x + 76, z + 76)]))
+        .filter(|post| clear(post, &by_place) && !clear(post, &real))
+        .collect();
+    assert!(
+        !swung.is_empty(),
+        "no post is met only as the crew really goes"
+    );
+    println!("{} posts are met only as the crew really goes", swung.len());
+    for post in &swung {
+        assert!(walk_clear(&ask, post), "by its carriers' places");
+        assert!(!walk_clear_trailing(&ask, post));
+    }
+    for post in swung.iter().step_by(swung.len().div_ceil(6)) {
+        let way = room_way(&ask, post, BUDGET).unwrap();
+        assert!(way.len() > 2, "{way:?}");
+        for w in way.windows(2) {
+            assert!(clear(post, &really(w[0], w[1])), "{post:?}: {w:?}");
+        }
+        assert_eq!(room_way(&ask, post, 1).unwrap(), [ask.from, ask.to]);
+    }
 }
 
 #[test]
