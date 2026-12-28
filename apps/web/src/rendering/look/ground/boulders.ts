@@ -114,20 +114,20 @@ export class Boulders {
   /** A closed body throws its shadow with the side the sun sees: with the far one, light shone in under its foot, and its shaded side was dotted. */
   constructor() { this.clay.shadowSide = THREE.FrontSide; this.clay.vertexColors = true; this.group.name = 'look ground boulders'; this.group.userData.lookGround = true; this.group.userData.cameraTransparent = true; }
   private back(s: Swapped) { s.mesh.geometry = s.geometry; s.mesh.material = s.material; this.exchanged++; }
-  /** Other `colours` start afresh. One new shape is made at a time, until `until`; true while some are left. */
+  /** Other `colours` start afresh. One new shape is made at a time, until `until`, the one already begun first; true while some are left. */
   dress(rocks: readonly THREE.Mesh[], colours: readonly string[], until = Infinity): boolean {
     if (this.made !== `${colours}`) { this.undress(); this.made = `${colours}`; }
     // what the page took away, itself or a group round it, or what is no longer asked for, has its own shape back, and no sand is laid for it
     const here = new Set<THREE.Object3D>(rocks); this.swapped = this.swapped.filter((s) => { if (s.mesh.material !== this.clay) return false; if (here.has(s.mesh)) return true; this.back(s); return false; });
-    const palette = colours.map((c) => new THREE.Color(c)); let left = 0;
+    const palette = colours.map((c) => new THREE.Color(c)); let left = 0, busy = false, begun = this.work && rocks.some((r) => r.geometry === this.work!.of) ? this.work.of : null;
     for (const mesh of rocks) {
       if (mesh.material === this.clay) continue;
       const g = mesh.geometry; let now = this.shapes.get(g);
       if (!now) {
-        if (left++ || this.work && this.work.of !== g && rocks.some((r) => r.geometry === this.work!.of)) { left++; continue; }
+        left++; if (busy || begun && begun !== g) continue;
         if (this.work?.of !== g) this.work = { of: g, rows: boulderWork(g, palette, Math.max((g.index ? g.index.count : g.attributes.position.count) / 3, MOST), numberOf(g)) };
-        let s = this.work.rows.next(); while (!s.done && performance.now() < until) s = this.work.rows.next(); if (!s.done) continue;
-        this.work = null; left--; this.shapes.set(g, now = s.value);
+        let s = this.work.rows.next(); while (!s.done && performance.now() < until) s = this.work.rows.next(); if (!s.done) { busy = true; continue; }
+        this.work = begun = null; left--; this.shapes.set(g, now = s.value);
       }
       this.exchanged++; this.swapped.push({ mesh, geometry: g, material: mesh.material }); mesh.geometry = now; mesh.material = this.clay;
     }
