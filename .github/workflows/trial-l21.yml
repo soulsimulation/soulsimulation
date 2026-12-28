@@ -1,0 +1,76 @@
+# Trial, never merged.
+name: trial l21 forty
+on: { push: { branches: [trial/l21-forty] } }
+permissions: { contents: read }
+concurrency: { group: trial-l21-forty, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  up:
+    name: ${{ matrix.w.n }}
+    strategy: { fail-fast: false, matrix: { w: [{ n: again, r: 2e98a17a75ee35f09b63ecabeee436eb64c04f80 }] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.w.r }}' }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          echo "== JOB up"
+          cat > /tmp/forty.rows <<'ROWS'
+          deck_single 6 1
+          deck_single 6 2
+          deck_single 6 3
+          deck_single 6 4
+          deck_single 6 5
+          deck_single 6 6
+          deck_single 6 7
+          deck_single 6 8
+          deck_single 6 9
+          deck_single 6 10
+          deck_single 6 11
+          deck_single 6 12
+          deck_single 6 13
+          deck_single 6 14
+          deck_single 6 15
+          deck_single 6 16
+          deck_single 6 17
+          deck_single 6 18
+          deck_single 6 19
+          deck_single 6 20
+          deck_single 6 21
+          deck_single 6 22
+          deck_single 6 23
+          deck_single 6 24
+          deck_single 6 25
+          deck_single 6 26
+          deck_single 6 27
+          deck_single 6 28
+          deck_single 6 29
+          deck_single 6 30
+          deck_single 6 31
+          deck_single 6 32
+          deck_single 6 33
+          deck_single 6 34
+          deck_single 6 35
+          deck_single 6 36
+          deck_single 6 37
+          deck_single 6 38
+          deck_single 6 39
+          deck_single 6 40
+          ROWS
+          cat > /tmp/labels.py <<'ROWS'
+          # in v2: the table also says which places hold their part when one more does
+          p='crates/worldd/tests/edit_served/parts_anywhere.rs'; s=open(p).read()
+          a='eprintln!("{tag}: {s} s {now} of {of} set");'
+          assert s.count(a)==1
+          s=s.replace(a,'let full: Vec<u64> = (1u64..=slots.len() as u64).filter(|k| in_slot(t, site, *k).is_some()).collect(); eprintln!("{tag}: {s} s {now} of {of} set, places {full:?}");')
+          open(p,'w').write(s)
+          s=open(p).read().replace('7849929daba2813aefa1a378b9afde9abcaa3c58db7576f26202611170d704d7','396c1e76a6886870fb81c83419dcbd95c409ee3c4cb0049ef616d66dfea6a589'); open(p,'w').write(s)
+          ROWS
+          cd v2
+          python3 /tmp/labels.py
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          PARTS_ANYWHERE=/tmp/forty.rows PARTS_AT_ONCE=4 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > forty.log 2>&1 || true
+          grep -a "^ROW" forty.log | awk '{split($0,a," "); print a[5] "\t" $0}' | sort -n | cut -f2- | awk '{$2=$5-1; print}' | sed "s/^ROW/up ROW/"
+          echo "== LOG up"; grep -avE "^start-up|^walk points" forty.log | cut -c1-420 | sed "s/^/up /" | tail -12000
