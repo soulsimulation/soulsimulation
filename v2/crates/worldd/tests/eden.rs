@@ -2846,7 +2846,10 @@ fn i11181_edens_moored_boats_lie_within_a_step() {
         });
         let slots = said.get(entry).and_then(|e| e.get("slots")?.obj());
         if slots.is_some_and(|s| s.iter().any(|(_, s)| s.get("board_mm").is_some())) {
-            boards.insert(p.thing, (entry.to_owned(), boxes.len(), own.last().unwrap().len()));
+            boards.insert(
+                p.thing,
+                (entry.to_owned(), boxes.len(), own.last().unwrap().len()),
+            );
         }
     }
     // What is boarded, by its entry: how many, how many of them have no boxes of their own, how many no sides at all.

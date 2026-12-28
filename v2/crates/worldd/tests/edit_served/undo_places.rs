@@ -592,24 +592,36 @@ fn i11181_a_boat_farther_off_than_a_step_says_where_it_would_lie_right() {
 /// told as well when they move it too far out, by the boxes its entry gives a new one.
 #[test]
 fn i11181_a_boat_out_of_a_template_says_it_too() {
-    let text = pond().replace("canoe", "rowing_boat");
-    let at = text.find(r#","solids":"#).unwrap();
-    let end = at + text[at..].find("]]").unwrap() + 2;
-    let text = [&text[..at], &text[end..]].concat();
-    let s = Seats::of("i11181-template", &text, "moored", (0, 0));
+    // The pond's canoe, and south of it a rowing boat without boxes.
+    let pond = pond();
+    let cut = |from: &str, until: &str| {
+        let at = pond.find(from).unwrap() + from.len();
+        pond[at..].split(until).next().unwrap().to_owned()
+    };
+    let named = |row: &str| row.replace("canoe", "rowing_boat").replace("moored", "old");
+    let kind = cut(r#""kinds":["#, "]");
+    let canoe = cut(r#""things":["#, r#","solids""#);
+    let old = named(&canoe).replace("-14000", "14000") + "}";
+    let text = pond
+        .replace(&kind, &format!("{kind},{}", named(&kind)))
+        .replace(r#"],"doors""#, &format!(r#",{old}],"doors""#));
+    let s = Seats::of("i11181-template", &text, "old", (0, 0));
     let _served = s.serve();
-    let boat = s.im.nodes["moored"];
+    let boat = s.im.nodes["old"];
     let copy = served_copy(&s.w).0;
     let node = copy.tree().node(copy.tree().handle(boat).unwrap()).unwrap();
     let boxes = node.fields().get(&replica::kinds::solid::F_SOLIDS);
     assert_eq!(boxes, None, "no boxes recorded");
     let show = replica::world_model::show(boat);
     let moves = |x: i64| {
-        let mut at = s.spot([0, -8]);
+        let mut at = s.spot([0, 8]);
         at.position.x = x;
         let node = Ref::Node(boat);
         let got = socket_end(&mut s.sends(vec![Op::Move { node, at }]));
-        println!("#11181 out of a template, at x {x}: {} {}", got.reason, got.detail);
+        println!(
+            "#11181 out of a template, at x {x}: {} {}",
+            got.reason, got.detail
+        );
         assert_eq!(got.kind, 1, "{got:?}");
         got.detail
     };
