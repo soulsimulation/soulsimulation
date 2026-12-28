@@ -56,11 +56,11 @@ function drawnUnder(shape: { round?: number; shapes: any[] }, at: readonly numbe
     return Math.round((ray.intersectObject(kit, true)[0]?.point.y ?? 0) * 1000);
   })));
 }
-test('the floor of every seat in the library is where the page draws it, to 5 mm (a round one is drawn in flat pieces)', () => {
+test('the floor of every seat in the library is where the page draws it, a round one to 5 mm (it is drawn in flat pieces)', () => {
   const off: string[] = []; let seats = 0;
   for (const e of all) if (e.owner === 'thing' && e.slots && e.looks?.shape?.shapes) for (const p of bodySlotsOf({ ...e, points: {} })) if (p.posture === 'sit') {
     seats++; const at = p.row.slice(1, 4), drawn = drawnUnder(e.looks.shape as { shapes: any[] }, at, p.row[4]), reach = drawn >= at[1] - 600 && drawn > 0 ? Math.min(drawn, at[1] - 20) : undefined;
-    if (Math.abs((p.feet ?? 0) - (reach ?? 0)) > 5) off.push(`${e.kind} ${p.row[0]}: seat ${at[1]}, feet ${p.feet}, drawn ${drawn}`);
+    if (Math.abs((p.feet ?? 0) - (reach ?? 0)) > (e.looks.shape.shapes.some((s: { kind?: unknown }) => s.kind === 'lathe') ? 5 : 0)) off.push(`${e.kind} ${p.row[0]}: seat ${at[1]}, feet ${p.feet}, drawn ${drawn}`);
   }
   assert.ok(seats > 100); assert.deepEqual(off, []);
 });
