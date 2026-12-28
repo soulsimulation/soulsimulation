@@ -70,15 +70,15 @@ function paint(p: P, c: THREE.Color, y: number, slope: number, base: number): bo
 const ss = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const lum = (c: { r: number; g: number; b: number }) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
 /** Own colours lie in soft light and dark patches, so that one colour makes sand and not a painted sheet: patches of 3 to
- *  8 m, seen an eighth lighter and darker, in the wide ones of the open land (ground-field.ts). The light ones are dusty
- *  (a dark earth's browner), the dark ones deeper in colour. A very pale ground, snow, has the wide ones alone, softer, and
- *  cool where it is dark. `turf`: the land's own shader lies over it, whose patches of green and straw are taken out
- *  beforehand. */
+ *  8 m in the wide ones of the open land (ground-field.ts), an eighth lighter and darker as one sees them (the page's tone
+ *  curve takes a quarter of that away). The light ones are dusty (a dark earth's browner), the dark ones deeper in colour.
+ *  A very pale ground, snow, has the wide ones alone, softer, and cool where it is dark. `turf`: the land's own shader lies
+ *  over it, whose patches of green and straw are taken out beforehand. */
 function patched(c: THREE.Color, x: number, z: number, turf: boolean) {
   const l = lum(c), pale = ss(0.36, 0.5, l), dark = 1 - ss(0.02, 0.1, l), macro = realismMacro(x, z), wide = ss(0.28, 0.78, macro);
   const near = ss(0.25, 0.75, edenNoise(x * 0.16 + 7.3, z * 0.16 + 7.3) * 0.6 + edenNoise(x * 0.31 + 3.1, z * 0.31 + 3.1) * 0.4), t = pale * wide + (1 - pale) * (0.3 * wide + 0.7 * near), of = t - 0.46;
-  const cool = pale * (1 - t), dust = 1.2 * (1 - 0.35 * pale) * of, k = 1 - 0.3 * dust;
-  let r = (1 + (0.52 - 0.16 * pale) * of) * (1 - 0.14 * cool), g = (1 + (0.48 - 0.18 * pale) * of) * (1 - 0.06 * cool), b = 1 + (0.42 - 0.24 * pale) * of;
+  const cool = pale * (1 - t), dust = (1.9 - 1.12 * pale) * of, k = 1 - 0.3 * dust;
+  let r = (1 + (0.72 - 0.36 * pale) * of) * (1 - 0.14 * cool), g = (1 + (0.68 - 0.38 * pale) * of) * (1 - 0.06 * cool), b = 1 + (0.62 - 0.44 * pale) * of;
   if (turf) {   // WorldEdenRealism.ts, its countryside: `tint` and, on the whole, what its blades and its grain leave
     const warm = edenNoise(x * 0.028 + 31, z * 0.028 + 31), all = (0.82 + 0.3 * macro) * 0.85;
     r /= (0.74 + 0.5 * wide) * (0.94 + 0.12 * warm) * all; g /= (0.97 + 0.11 * wide) * all; b /= (0.86 - 0.16 * wide) * (1.06 - 0.16 * warm) * all;
