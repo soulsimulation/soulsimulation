@@ -261,6 +261,9 @@ fn i11181_a_way_whose_sample_falls_on_the_quays_edge_is_a_way() {
     assert!(way(edge - 200_000), "a steep bank of 0.2 m");
     let wall = 2 * clearance();
     assert!(!way(edge - wall), "the least a wall takes, {wall} um");
-    assert!(!way(edge - clearance() - 2 * CLIMB_SAMPLE), "nor half of it");
+    assert!(
+        !way(edge - clearance() - 2 * CLIMB_SAMPLE),
+        "nor half of it"
+    );
     assert!(!way(-1_000_000), "and no water before it: no way at all");
 }
