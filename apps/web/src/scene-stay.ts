@@ -158,7 +158,11 @@ export class SceneStay {
     return rest.length === of.length ? undefined : rest.length === 1 ? rest[0] : busy.length === 1 ? busy[0] : undefined;
   }
   /** Little happens: nobody of them does anything, or has spoken for a while. */
-  private quiet(choice: SubjectChoice, now: number): boolean { return choice.phase === 'idle' && !choice.members.some(x => now - (this.b.speaking.get(x) ?? -Infinity) < 20); }
+  private quiet(choice: SubjectChoice, now: number): boolean {
+    // (a joint activity counts as work to the director whatever it is: four at a picnic table may only sit there, so it goes by what each does)
+    const rests = (x: string) => /^(idle|stand|sit|warm|rest|lie|sleep|$)/.test(this.frame[x]?.activity ?? '');
+    return (choice.phase === 'idle' || (choice.label === 'together' && choice.members.every(rests))) && !choice.members.some(x => now - (this.b.speaking.get(x) ?? -Infinity) < 20);
+  }
   /** Who of them spoke last, while their line is up. */
   private speaker(of: readonly string[]): string | undefined { const line = (x: string) => this.b.speaking.get(x) ?? -Infinity; return of.filter(x => line(x) > -Infinity).sort((a, b) => line(b) - line(a))[0]; }
   private frame: Record<string, SampledEntity> = {};

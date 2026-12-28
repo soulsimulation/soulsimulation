@@ -363,6 +363,11 @@ const sidesOf = (w: Awaited<ReturnType<typeof stay>>, ids: string[], rows: Retur
 };
 const HELD: [string, Who, V][] = [['two in a room', TWO, OUTSIDE], ['three in a room', THREE, OUTSIDE], ['a group outdoors', LAWN, [30.8, 1.6, 40]], ['a square outdoors', SQUARE, [17.5, 1.6, 56]]];
 const paced = async (who: Who, eye: V, activity: string) => { const w = await stay(who, eye, true, 16 / 9, true); for (const [id, x] of Object.entries(who)) w.put(id, x.at, x.to, activity); return w; };
+test('a joint activity is as still as those in it: four who only sit at one table are, not while one of them does something, walks or has just spoken', async () => {
+  const w = await paced(SQUARE, [17.5, 1.6, 56], 'sit'), ids = Object.keys(SQUARE), still = () => { w.play(1); return (w.inner.stay as unknown as { quiet(c: object, now: number): boolean }).quiet({ phase: 'working', label: 'together', members: ids }, clock); };
+  assert.equal(still(), true); for (const does of ['tell-story', 'jumping-jacks', 'walk', 'paint']) { w.frame[ids[1]!]!.activity = does; assert.equal(still(), false, does); }
+  w.frame[ids[1]!]!.activity = 'sit'; assert.equal(still(), true); w.says(ids[0]!); assert.equal(still(), false); w.close();
+});
 test('the pace: everybody still, another side of the same people about every 12 s; they do something, about every 30 s; all of them seen, and the lens changes with a cut only', async () => {
   assert.ok(PACE.quiet < PACE.least);
   for (const [name, who, eye] of HELD) for (const [activity, time] of [['idle', PACE.quiet], ['paint', PACE.least]] as const) {
