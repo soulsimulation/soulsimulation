@@ -6,6 +6,7 @@ import type { Happening, Over } from '../happenings.ts';
 import type { WorldFacts } from '../world-facts.ts';
 import { activity, line, talk, works, world, type Fact, type Town } from '../../../test/broadcast-town-fake.ts';
 import { Sequences } from '../broadcast-sequences.ts';
+import { LIVELY, STILL, lively, share } from './lively.ts';
 import { sideOf } from './side.ts';
 import { Newsroom, RULES, type Director, type Name } from './newsroom.ts';
 
@@ -266,6 +267,24 @@ test('lively is what moves or is said, whatever it is called: a circle that only
     for (const extra of [[], [move('ann', -50, 300, ['souls:eyes']), move('bob', -50, 300, ['souls:eyes'])], [move('eve', 3, 3.8), { what: 'walk', who: ['fay'], from: -30, end: -20 } as Fact]]) { const left = first([sit, ...extra], seed); assert.ok(Number.isNaN(left) || left >= 8 && left <= 14.5, `${seed}: ${left}`); }
     for (const extra of [[move('ann', -50, 300, ['souls:leg-left'])], [move('bob', -50, 300, ['souls:voice', 'souls:hand-left'])], talk(who, every(5, 0, 60))]) assert.equal(first([sit, ...extra], seed), Infinity);
   }
+});
+
+test('four at a table: one who only sips now and then leaves it still, and the others elsewhere are shown within a minute; one at work while three watch is stayed with', () => {
+  const four = { ann: [0, 0], bob: [1.2, 0], cid: [0, 1.2], dee: [1.2, 1.2] } as const, else_ = { eve: [60, 45], fay: [61.5, 45], gus: [0, 90], hal: [90, 0] } as const, who = Object.keys(four), table: Fact = { ...activity(who, -500), still: true };
+  const now_and_then = (id: string, n: number, len: number, from = -40): Fact[] => every(n, from, 600).map((t) => ({ what: 'move', who: [id], from: t, end: t + len }));
+  const stays = (facts: Fact[], seed: number) => { const on = watch({ souls: { ...four, ...else_ }, facts: [table, ...facts] }, 'newsroom', seed, 300, { fps: 10 }), out: number[] = []; let other = Infinity;
+    on.forEach((s, i) => { if (s.who === who.join('+')) { if (on[i + 1]) out.push(on[i + 1].at - s.at); } else other = Math.min(other, s.at); }); return { mean: out.reduce((a, b) => a + b, 0) / out.length, most: Math.max(...out), other, on }; };
+  for (let seed = 1; seed <= 10; seed++) {
+    for (const facts of [[], now_and_then('ann', 10, 1.5), now_and_then('ann', 30, 1.5), [...now_and_then('ann', 20, 1.5), ...now_and_then('cid', 20, 1.5, -30)]]) { const x = stays(facts, seed); assert.ok(x.other < 60 && x.most < 20 && x.mean < 16, `${seed}: ${x.mean}, ${list(x.on)}`); }
+    // (at work with one long act, or blow after blow; and a dance that pauses)
+    for (const facts of [[works('ann', -30, 600, 'easel')], now_and_then('ann', 2, 1.5), [...now_and_then('ann', 15, 10), ...now_and_then('bob', 15, 10)]]) { const x = stays(facts, seed); assert.ok(x.on[0].who === who.join('+') && (x.on[1]?.at ?? 300) >= 25, `${seed}: ${list(x.on)}`); }
+  }
+});
+
+test('how much of the time somebody moved: movements at once count once, and between the two bounds nothing goes to and fro', () => {
+  assert.equal(share([[-20, -12], [0, 2], [1, 3], [9, 14]], 10), .4); assert.equal(share([], 5), 0);
+  let on = false, turns = 0; for (let t = 0; t <= 120; t += .5) { const is = lively(share(every(5, -20, t).map((x) => [x, Math.min(t, x + 1.8)] as const), t), on); if (is !== on) turns++; on = is; } assert.equal(turns, 0);
+  assert.ok(lively(LIVELY, false) && lively(STILL + .01, true) && !lively(LIVELY - .01, false) && !lively(STILL, true));
 });
 
 test('a still scene that comes to life while it is on screen is stayed with; who passes by gives it none', () => {
