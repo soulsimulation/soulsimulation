@@ -294,10 +294,18 @@ impl Engine {
     /// What a wait of `activity` was tested against, as every one of its members may be told it.
     fn way_told(&self, tree: &Tree, activity: Id, tested: Option<Tested>) -> Way {
         let told = |id: Id| self.told_of(tree, activity, id);
-        // A crew's goal is in what it builds, and a build is on it.
-        let on = || tree.node(tree.handle(activity)?)?.parent();
-        let plan = goal_of(tree, activity).map(|g| g.0).or_else(on);
-        match crate::assembly::to_move(tree, plan, tested) {
+        // Only for a build and its crews: whoever carries on their own is told what is in the way as it is.
+        let build = steps::member_parent(tree, activity).unwrap_or(activity);
+        let node = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
+        let plan = node(build).and_then(|n| n.parent()).filter(|on| {
+            let asm = self.asm.as_ref();
+            node(*on).is_some_and(|n| asm.is_some_and(|a| a.is_assembly(n.kind().as_str())))
+        });
+        let tested = match plan {
+            Some(plan) => crate::assembly::to_move(tree, plan, tested),
+            None => tested,
+        };
+        match tested {
             Some(Tested::Body(b)) if !told(b) => (None, true),
             Some(Tested::AtRest {
                 thing: Some(t),

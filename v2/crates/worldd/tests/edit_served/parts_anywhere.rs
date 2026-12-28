@@ -90,6 +90,8 @@ pub(super) struct Came {
     pub(super) says: String,
     pub(super) longest: i64,
     pub(super) most_said: (usize, String),
+    /// All that it said, each once.
+    pub(super) all_said: Vec<String>,
     pub(super) told: BTreeMap<String, usize>,
     pub(super) first: BTreeMap<String, i64>,
     pub(super) lifted: usize,
@@ -400,6 +402,11 @@ pub(super) fn goes_up_beside(
                 Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
                 _ => String::new(),
             };
+            // (what it was tested against, beside its words)
+            let facts = match &wait {
+                Some(Value::Map(f)) => format!("{:?}", f.range(4..).collect::<Vec<_>>()),
+                _ => String::new(),
+            };
             let now = match wait {
                 Some(Value::Map(f)) => format!("{}: {}", words(&f, 2), words(&f, 3)),
                 _ => String::new(),
@@ -408,7 +415,7 @@ pub(super) fn goes_up_beside(
                 let named = (bodies.iter().enumerate()).fold(now.clone(), |l, (k, b)| {
                     l.replace(&show(*b), &format!("Soul {k}"))
                 });
-                eprintln!("{tag}: {s} s says {named:?}");
+                eprintln!("{tag}: {s} s says {named:?} {facts}");
                 *said.entry(named).or_default() += usize::from(now != ": ");
                 says = now;
             }
@@ -469,6 +476,7 @@ pub(super) fn goes_up_beside(
             longest,
             most_said: (said.iter().max_by_key(|(_, n)| **n))
                 .map_or((0, String::new()), |(words, n)| (*n, words.clone())),
+            all_said: said.keys().cloned().collect(),
             told: told.clone(),
             first: first.clone(),
             lifted,

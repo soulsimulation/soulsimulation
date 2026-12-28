@@ -258,6 +258,46 @@ impl Failed {
 }
 
 impl Engine {
+    /// Whether a part that would do for `place` lies there for those in `build` and is none of those `brought`. One that
+    /// another crew of a build is to take is not there for them.
+    fn lies_untried(
+        &self,
+        tree: &Tree,
+        build: Id,
+        (plan, slot): (Id, u64),
+        brought: &Brought,
+    ) -> bool {
+        let Some(node) = tree.handle(plan).and_then(|h| tree.node(h)) else {
+            return false;
+        };
+        let kinds = self.rules.kinds.get(node.kind().as_str());
+        let Some(allowed) = kinds.and_then(|k| k.slots.get(&slot)) else {
+            return false;
+        };
+        let crews = self.activities.ids().into_iter();
+        let crews = crews.filter(|&a| steps::member_parent(tree, a).is_some());
+        let claims: BTreeSet<Id> = crews.filter_map(|a| named_load(tree, a)).collect();
+        let members = self.activities.everyone(build).unwrap_or_default();
+        let ground = node.parent().and_then(|g| tree.handle(g));
+        let lying = ground.map_or(&[][..], |g| tree.children(g).unwrap_or(&[]));
+        let mut all = lying
+            .iter()
+            .copied()
+            .chain(lies_above::on_floors(tree, plan));
+        all.any(|h| {
+            tree.node(h).is_some_and(|n| {
+                let theirs = |m: &Member| replica::who_may::private_to(tree, n.id(), m.soul);
+                let kind = plain(n.kind().as_str());
+                n.slot().is_none()
+                    && allowed.contains(kind)
+                    && self.loads.contains_key(kind)
+                    && !claims.contains(&n.id())
+                    && !brought.contains_key(&n.id())
+                    && !members.iter().any(|m| theirs(m).is_some())
+            })
+        })
+    }
+
     /// `crew` of build `parent` found no way to `place` with its part, for `reason`, and `skip` passes the place over. What
     /// the build says of it. Nobody who stands in the way is any narrower for another crew, nor is what can be carried off.
     #[allow(clippy::too_many_arguments)]
@@ -311,9 +351,14 @@ impl Engine {
                 .went(place, &who, reason.clone(), (built, passed));
             minutes = crate::assembly::minutes_after(times - 1).min(LONGEST);
             let part = self.carries.get(&crew).map(|k| k.board);
-            let way = part.and_then(|part| self.way_of(crew, part, place));
-            let brought = part.and_then(|part| self.failed.brings(place, part, way.map(side)));
+            if let Some(part) = part {
+                let way = self.way_of(crew, part, place);
+                self.failed.brings(place, part, way.map(side));
+            }
+            let brought = self.failed.brought(place).filter(|_| part.is_some());
             if let Some(brought) = brought {
+                // While another that would do lies there the build brings that itself, and needs every hand for it.
+                let next = next && !self.lies_untried(tree, parent, place, brought);
                 let words = tried(brought, who.len(), next);
                 let said = &mut reason.refusal.detail;
                 let at = said.find("; ").unwrap_or(said.len());
@@ -473,11 +518,9 @@ fn i9242_a_place_is_tried_in_vain_once_each_part_and_each_crew_was_there() {
     };
     let (parts, more) = ([id(11), id(12), id(13)], [id(11), id(12), id(13), id(14)]);
     let mut failed = Failed::default();
-    let in_vain = |f: &Failed, free: &[Frame], parts: &[Id]| {
-        f.in_vain(place, free, parts.iter().copied())
-    };
-    let brings =
-        |f: &mut Failed, part| f.brings(place, part, None).map_or(0, |all| all.len());
+    let in_vain =
+        |f: &Failed, free: &[Frame], parts: &[Id]| f.in_vain(place, free, parts.iter().copied());
+    let brings = |f: &mut Failed, part| f.brings(place, part, None).map_or(0, |all| all.len());
     assert!(!in_vain(&failed, &three, &parts), "nobody was there");
     failed.went(place, &three[..2], said(), (9, false));
     assert_eq!(brings(&mut failed, parts[0]), 1);

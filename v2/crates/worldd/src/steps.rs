@@ -6814,7 +6814,8 @@ impl Engine {
         let mut first = ready.clone();
         first.retain(|slot, needs| !needs.is_empty() || !in_vain(slot));
         if first.len() < ready.len()
-            && let Ok(work) = Self::select_candidate(&first, |slot, yields| pick(false, slot, yields))
+            && let Ok(work) =
+                Self::select_candidate(&first, |slot, yields| pick(false, slot, yields))
         {
             return Ok(work);
         }

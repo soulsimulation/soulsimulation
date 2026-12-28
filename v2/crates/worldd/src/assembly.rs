@@ -1628,9 +1628,7 @@ fn stands_fixed(tested: Option<Tested>) -> bool {
 /// Whether `thing` is of a kind that is carried, whatever is in it or lies on it (#9242).
 pub(crate) fn can_be_carried(tree: &Tree, thing: Id) -> bool {
     let node = tree.handle(thing).and_then(|h| tree.node(h));
-    node.is_some_and(|n| {
-        replica::kinds::defined::carried_of(tree, n.kind().as_str(), n.fields())
-    })
+    node.is_some_and(|n| replica::kinds::defined::carried_of(tree, n.kind().as_str(), n.fields()))
 }
 
 /// Whether somebody may carry `thing` out of the way of what is built in `plan`: nobody carries off what is in its place
@@ -1668,9 +1666,9 @@ pub(crate) fn is_of(tree: &Tree, thing: Id, plan: Id) -> bool {
 }
 
 /// `tested`, as those who build `plan` are told it (#9242): a part in its place there is nothing for anybody to move, nor
-/// is what they build, so neither is named. What is in a place elsewhere is out of the way only with all that it stands
-/// in: that is named.
-pub(crate) fn to_move(tree: &Tree, plan: Option<Id>, tested: Option<Tested>) -> Option<Tested> {
+/// is what they build, so neither is named. What is in a place elsewhere and is not carried by itself is out of the way
+/// only with all that it stands in: that is named.
+pub(crate) fn to_move(tree: &Tree, plan: Id, tested: Option<Tested>) -> Option<Tested> {
     let Some(Tested::AtRest {
         thing: Some(t),
         loose,
@@ -1678,8 +1676,11 @@ pub(crate) fn to_move(tree: &Tree, plan: Option<Id>, tested: Option<Tested>) -> 
     else {
         return tested;
     };
-    let ours = plan.is_some_and(|plan| is_of(tree, t, plan));
-    let whole = holders(tree, t).last().unwrap_or(t);
+    let ours = is_of(tree, t, plan);
+    let whole = match can_be_carried(tree, t) {
+        true => t,
+        false => holders(tree, t).last().unwrap_or(t),
+    };
     Some(Tested::AtRest {
         thing: (!ours).then_some(whole),
         loose: loose && !ours && (whole == t || can_be_carried(tree, whole)),
@@ -1736,11 +1737,16 @@ struct Skipped {
 }
 
 impl Skipped {
-    /// It says that it is for `minutes` of them, where it says a minute.
+    /// It says that it is for `minutes` of them, where it says a minute or another number of them.
     fn says_minutes(&mut self, minutes: i64) {
         let said = &mut self.said.refusal.detail;
         let waits = format!("{minutes} minutes have passed");
-        *said = said.replacen("a minute has passed", &waits, 1);
+        if let Some((before, after)) = said.split_once(" minutes have passed") {
+            let before = before.trim_end_matches(|c: char| c.is_ascii_digit());
+            *said = format!("{before}{waits}{after}");
+        } else {
+            *said = said.replacen("a minute has passed", &waits, 1);
+        }
     }
 }
 
@@ -9547,7 +9553,8 @@ mod tests {
         assert_ne!(kind(thing), other_kind);
         let joins = std::collections::BTreeSet::from([w.bodies[0]]);
         for carried in [false, true] {
-            w.tree.set_carried_kinds(BTreeMap::from([(other_kind.clone(), carried)]));
+            w.tree
+                .set_carried_kinds(BTreeMap::from([(other_kind.clone(), carried)]));
             let reason = Stated {
                 refusal: refusal("carry.unbalanced", "it would tip".to_owned()),
                 tested: Some(Tested::AtRest {
@@ -9596,6 +9603,12 @@ mod tests {
                 m => format!("until {m} minutes have passed or a member joins"),
             };
             assert!(said.contains(&time), "{said}");
+            // Where it is for longer for another reason, it says that number and no other.
+            if minutes == 2 {
+                let longer = w.asm.passed_for((plan, slot), 3, now).unwrap().detail;
+                assert_eq!(longer, said.replace("2 minutes", "3 minutes"));
+                pass(&mut w, plan, now);
+            }
             now += minutes * TRIED_AGAIN_AFTER;
             assert!(shut(&mut w, now - 1));
             assert!(!shut(&mut w, now));
@@ -9633,21 +9646,28 @@ mod tests {
     #[test]
     fn i9242_nobody_is_told_to_move_a_part_that_is_in_its_place() {
         let at = Vec3::new(8_000_000, 0, 3_000_000);
-        let w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
         // (the crew stands for an assembly, with one part in a place of it)
         let (plan, part, lies) = (w.crew, w.asm.held[&w.crew], w.holders[0]);
-        let told = |plan, thing, loose| {
+        let node = w.tree.node(w.tree.handle(part).unwrap()).unwrap();
+        let its = replica::world_model::plain(node.kind().as_str()).to_owned();
+        let told_in = |tree: &Tree, plan, thing, loose| {
             let thing = Some(thing);
-            match to_move(&w.tree, Some(plan), Some(Tested::AtRest { thing, loose })) {
+            match to_move(tree, plan, Some(Tested::AtRest { thing, loose })) {
                 Some(Tested::AtRest { thing, loose }) => (thing, loose),
                 other => panic!("{other:?}"),
             }
         };
+        let told = |plan, thing, loose| told_in(&w.tree, plan, thing, loose);
         assert_eq!(told(plan, part, true), (None, false));
         assert_eq!(told(plan, plan, false), (None, false));
-        assert_eq!(told(w.ground, part, true), (Some(plan), false));
+        assert_eq!(told(w.ground, part, false), (Some(plan), false));
         assert_eq!(told(plan, lies, true), (Some(lies), true));
         assert_eq!(told(plan, lies, false), (Some(lies), false));
+        // One that is carried is taken out of its place elsewhere by itself.
+        w.tree.set_carried_kinds(BTreeMap::from([(its, true)]));
+        let taken = told_in(&w.tree, w.ground, part, true);
+        assert_eq!(taken, (Some(part), true));
     }
 
     /// #9242: a part was set down on the way twice for what nobody can carry. It is not lifted again for the time that

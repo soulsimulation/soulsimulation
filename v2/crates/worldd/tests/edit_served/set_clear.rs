@@ -276,6 +276,11 @@ fn i9142_a_place_with_no_way_for_anybody_is_left_for_another() {
     // It says that it is not for want of trying the other gates.
     let tried = "parts like it were tried";
     assert!(came.says.contains(tried), "{came:?}");
+    // What somebody can do is said once none is left to be brought by the build itself.
+    let next = |s: &&String| s.contains("next: one from the ");
+    let advice: Vec<_> = came.all_said.iter().filter(next).collect();
+    assert!(!advice.is_empty(), "{came:?}");
+    assert!(advice.iter().all(|s| s.contains(tried)), "{advice:?}");
 }
 
 /// The first place of a gateway is inside four walls, and so is one of four gates. One walks in through the door, but a
