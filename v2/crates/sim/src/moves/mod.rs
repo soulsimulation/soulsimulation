@@ -551,6 +551,13 @@ impl Moves {
             .and_then(|l| l.afar.as_ref().map(|(_, w)| w.as_str()))
     }
 
+    /// Whether move `instance` in progress reaches the thing it is made at, and does not only aim at it.
+    pub fn reaches(&self, instance: Instance) -> bool {
+        self.live
+            .get(&instance)
+            .is_some_and(|l| l.mv.effector != Effector::Aim)
+    }
+
     /// The controller driver move `instance` in progress holds its resources under.
     pub fn driver(&self, instance: Instance) -> Option<Driver> {
         self.live.get(&instance).map(|l| l.driver)
