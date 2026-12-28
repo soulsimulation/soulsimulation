@@ -2570,6 +2570,23 @@ fn i11637_a_join_waiting_for_its_birth_is_born_once_and_told_so() {
     assert_eq!(bodies_of(&log, ada()).len(), 1);
 }
 
+/// #11637: a question about a later act waits behind the join too, which is then done as asked: born with its name.
+#[test]
+fn i11637_a_question_about_a_later_act_leaves_the_waiting_join_whole() {
+    let join = soul_intent(ada(), JOIN, p(&[(1, words("Ada"))]));
+    let script = vec![(2, join), (2, asks_after(2, ada()))];
+    let (log, told) = lockstep_run(None, None, script);
+    assert!(!says(&told[0], "intent.stale-seq"), "the join is done");
+    assert!(says(&told[1], "order-not-open"));
+    let [body] = bodies_of(&log, ada())[..] else {
+        panic!("born once")
+    };
+    let r = replayed(&log);
+    let t = r.tree();
+    let n = t.node(t.handle(body).unwrap()).unwrap();
+    assert!(n.fields().contains_key(&NAME), "by the join, with its name");
+}
+
 /// #11637: nor does the question wake a body that sleeps; an act of its agent does (#10989).
 #[test]
 fn i11637_asking_after_an_act_wakes_nobody() {

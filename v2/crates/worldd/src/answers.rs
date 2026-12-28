@@ -4758,11 +4758,11 @@ impl Clock {
         replica::unnamed::ids(&intent.to_value(), &mut |id| ids.push(id));
         self.arriving = Some((key.clone(), sequence, ids));
         // #11637: asked after, and it never came: the number is closed here, before anybody is born or woken for a
-        // question. One that waits for its Soul's birth is about to be done, so the question waits behind it; one a
-        // restart found open is told as any other request under its number.
+        // question. While acts wait for their Soul's birth, the question waits behind them: answered now, it would make
+        // those with a lower number stale. One a restart found open is told as any other request under its number.
         if asks
             && !self.reopened.contains_key(&(key.clone(), sequence))
-            && !self.waits_for_birth(actor, sequence)
+            && !self.waits_for_birth(actor)
         {
             let a = self.refusal(actor, sequence, "order-not-open");
             return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
@@ -8512,13 +8512,12 @@ impl Clock {
         }
     }
 
-    /// Whether the intent `actor` sent as `sequence` waits here for its Soul's birth.
-    fn waits_for_birth(&self, actor: Actor, sequence: u64) -> bool {
-        self.life.as_ref().is_some_and(|l| {
-            l.unborn.iter().any(|(_, bytes, ..)| {
-                Intent::read(bytes).is_ok_and(|i| i.actor == actor && i.sequence == sequence)
-            })
-        })
+    /// Whether anything `actor` sent waits here for its Soul's birth.
+    fn waits_for_birth(&self, actor: Actor) -> bool {
+        let Actor::Soul(soul) = actor else {
+            return false;
+        };
+        (self.life.as_ref()).is_some_and(|l| l.unborn.iter().any(|h| h.0 == soul))
     }
 
     /// The Soul of `intent` when it has no body here yet (C3). A body the log has for it (its `souls:body-of` link,
