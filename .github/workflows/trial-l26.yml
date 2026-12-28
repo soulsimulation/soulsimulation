@@ -1,0 +1,29 @@
+# Trial, never merged: v2-crowd-gate alone, as the full run has it, on the commit before this one.
+name: trial l26 gate
+on: { push: { branches: [trial/l26-gate] } }
+permissions: { contents: read }
+concurrency: { group: trial-l26-gate, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  crowd-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: |
+          git checkout -q --detach HEAD^
+          git log -1 --format='%H %s'
+      - run: pnpm install --frozen-lockfile
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: the gate, all four scenes, three seeds
+        run: |
+          node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
+          cd v2
+          tools/bench/crowd-gate/run.sh || echo "run.sh ended with $?"
+          node tools/bench/crowd-gate/check.mjs ../.local/crowd-gate/crowd-gate.json --commit "$(git rev-parse HEAD)"
