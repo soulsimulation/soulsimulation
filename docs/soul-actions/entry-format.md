@@ -1690,7 +1690,8 @@ point and then to a second one. Five more hand moves share that shape (SA-D4b, [
 `knock` and `lock` (one contact, like `press`, with their own timing). The middle phase of the first three is named
 `slide_us` and is the same straight path; an arc or a rotation is the viewer's to draw. `turn` grips a thing and
 holds there while it turns over in place (a sand timer): its middle phase keeps the hand on the grip (the record's
-second point is the grip). A rope pull is a `tug`. `pour` (SA-D5a, [#2858](https://github.com/soulsimulation/soulsimulation/issues/2858)) has the effector
+second point is the grip). A rope pull is a `tug`. `push_along` (#11213) is for a push at somebody in a place that hangs and goes to and fro: the hand stays with them for one beat, and its `at` is the point
+where they come to at that end of their way. `pour` (SA-D5a, [#2858](https://github.com/soulsimulation/soulsimulation/issues/2858)) has the effector
 `held_point`: a named point of the thing in the hand (a spout), so the reach is measured from it. Its `pour_us` is a
 contact window after start-up (a move slides or pours, not both); the record adds `effector_mm`, the point's offset from
 the hand, and the hand is placed so the point stays on `contact_mm` (the target's rim) for the window. `effectorAt` gives that point. `consume` (SA-D5c, [#2860](https://github.com/soulsimulation/soulsimulation/issues/2860)) is a sip or a bite: the same effector, a window `consume_us` per `count` in the record at the body's mouth point (`contact_mm`), claiming the hand and the mouth (`voice`) and leaving the gaze free. `strike` and `pump` (SA-D5b, [#2859](https://github.com/soulsimulation/soulsimulation/issues/2859)) are the same shape with the effector at the tool's head (a hammer's face, a pump's nozzle): a window `strike_us` per blow or `pump_us` per stroke, `count` of them in the record, claiming the hand only. `craft` is hand work at a point in front
