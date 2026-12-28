@@ -95,12 +95,7 @@ pub fn asked(ops: &[Op], world: Id) -> Option<Result<Asked, Refused>> {
 /// Whether `ops`, which ask for a weather until `until`, leave a fog that is not theirs: the world's node holds one
 /// (`held`, its `replica::mood::F_FOG`) that ends at that very moment and they say nothing of it, so it would come back
 /// with their weather. [`PARTIAL`] then: whoever sets the weather says the fog too, `[]` for none.
-pub fn fog_left(
-    ops: &[Op],
-    world: Id,
-    held: Option<&Value>,
-    until: Micros,
-) -> Result<(), Refused> {
+pub fn fog_left(ops: &[Op], world: Id, held: Option<&Value>, until: Micros) -> Result<(), Refused> {
     let said = |op: &Op| matches!(op, Op::Set { node, field, .. } if (*node, *field) == (Ref::Node(world), mood::F_FOG));
     if held.and_then(mood::fog).is_none_or(|(_, end)| end != until) || ops.iter().any(said) {
         return Ok(());

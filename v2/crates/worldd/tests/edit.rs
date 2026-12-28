@@ -2270,7 +2270,12 @@ fn a_grounds_colours_lie_on_the_ground_and_never_on_a_room() {
     let (lead, ground) = (g.lead, Ref::Node(g.ground));
     let row = |rgb: u64| Value::Array(vec![text("ground:base"), Value::Uint(rgb)]);
     let red = || (F_GROUND_COLOURS, Value::Array(vec![row(0x9c_3b22)]));
-    let outline = || (11, points(&[[0, 0], [2_000, 0], [2_000, 2_000], [0, 2_000]]));
+    let outline = || {
+        (
+            11,
+            points(&[[0, 0], [2_000, 0], [2_000, 2_000], [0, 2_000]]),
+        )
+    };
     let set = |node: Id| Op::Set {
         node: Ref::Node(node),
         field: F_GROUND_COLOURS,
