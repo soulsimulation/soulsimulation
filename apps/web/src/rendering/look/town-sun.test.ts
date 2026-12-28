@@ -62,6 +62,11 @@ void test('from high up a new still thing is in the sun\'s own map until the tow
   assert.deepEqual(drawn(frame(100), 'sun'), ['Soul', 'barn']); frame(3000); assert.deepEqual(drawn(frame(3020), 'sun'), ['Soul']);
 });
 
+void test('what is built farther out is taken in a while later, and in one picture with nothing else', () => {
+  const { frame, still, mesh, state, town, drawn } = rig(); frame(0); const box = town.stats.box; still.push(mesh('farm', 400, 0)); state.revision++;
+  frame(3000); assert.equal(town.stats.box, box); const seen = town.stats.gathers; const late = frame(16000); assert.equal(town.stats.gathers, seen); assert.ok(town.stats.box![3] > 400); assert.ok(drawn(late, 'town').includes('farm'));
+});
+
 void test('a low sun is followed in smaller steps', () => {
   assert.ok(turnFor(Math.sin(10 * Math.PI / 180)) < turnFor(Math.sin(30 * Math.PI / 180))); assert.ok(turnFor(0.05) > 0); assert.ok(turnFor(1) < 0.5 * Math.PI / 180, 'never coarser than the page\'s own square');
 });

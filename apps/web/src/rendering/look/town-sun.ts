@@ -27,10 +27,13 @@ const PORTION = 120_000, MESHES = 60, HURRY = 6, JUMP = 0.02;
 const LEAST = 0.15;
 /** Still things come and go all day: the map takes them up this long after the last time, ms. Near by the page's square has them at once. */
 const GATHER = 2500;
+/** Where the world is built is looked at again this long after the last time, ms, and only when something changed. */
+const SURVEY = 15_000;
 /** The tip of a 10 m high thing's shadow moves this far, metres, before the map is drawn anew; and the most and the least turn, radians. */
 const SHIFT = 0.3, TURN = [0.0015, 0.006] as const;
-/** The page's square is asked up to this half size, metres: from there on its own edges are as soft as this map's. */
-export const NEAR_MOST = 56;
+/** The page's square is asked up to this half size, metres: from there on a chair's or a lamp's shadow is a pixel or two wide, and
+ *  the square's texels are no longer much finer than this map's. */
+export const NEAR_MOST = 120;
 /** One map gives way to the other in so many seconds. */
 const FADE = 0.5;
 /** Of the things that cast, this share at each side may lie outside the box: a boat house at the far shore must not cost the town
@@ -80,8 +83,8 @@ function boxOf(places: readonly number[], sorted: readonly number[][], cut: numb
 export const turnFor = (up: number) => Math.min(TURN[1], Math.max(TURN[0], SHIFT / 10 * up * up));
 
 export class TownSun implements TownShadow {
-  /** `gather` and `draw`: the longest the page was held by them, ms. */
-  readonly stats = { rounds: 0, frames: 0, meshes: 0, triangles: 0, texel: 0, box: null as Box | null, gather: 0, draw: 0, megabytes: 0 };
+  /** `gather`, `survey` and `draw`: the longest the page was held by them, ms, after the first map; `gathers`: how often it gathered. */
+  readonly stats = { rounds: 0, frames: 0, meshes: 0, triangles: 0, texel: 0, box: null as Box | null, gathers: 0, first: 0, gather: 0, survey: 0, draw: 0, megabytes: 0 };
   readonly nearMost = NEAR_MOST;
   readonly dir = new THREE.Vector3();
   private readonly renderer: THREE.WebGLRenderer;
@@ -99,6 +102,8 @@ export class TownSun implements TownShadow {
   private box: Box | null = null;
   private revision = NaN;
   private changed = true;
+  private surveyed = -Infinity;
+  private unseen = true;
   private gathered = -Infinity;
   private stale = false;
   private hurry = 1;
@@ -121,7 +126,8 @@ export class TownSun implements TownShadow {
     if (!source || !(sun.intensity > 0) || !source.enabled()) return;
     const top = topOf(this.baked), revision = source.revision() + ((this.baked.userData.stillChanged as number | undefined) ?? 0);
     if (this.things.changed(top, now) || revision !== this.revision) { this.revision = revision; this.changed = true; }
-    if (this.changed && this.at < 0 && now - this.gathered > GATHER) this.gather(top, source.statics(), now);
+    if (this.changed && this.at < 0 && now - this.gathered > GATHER) { this.gather(top, source.statics(), now); if (!this.box) this.survey(now); }
+    else if (this.unseen && this.at < 0 && now - this.surveyed > SURVEY) this.survey(now);   // in a picture of its own
     if (!this.box) return;
     const behind = this.shown ? this.now.angleTo(this.dir) : Infinity, turn = turnFor(this.now.y);
     if (this.at < 0 && !this.stale && behind < turn) return;
@@ -143,9 +149,14 @@ export class TownSun implements TownShadow {
       const side = this.sides.of(p.mesh, NO_BOX, this.things.of(p.mesh)); all.add(p.mesh); if (side === 'out') continue;
       if (side === 'in') parts.push(p); else if (side.in.length) parts.push({ ...p, sides: side });
     }
-    this.sides.keep(all); ask('onBeforeRender'); this.parts = parts; this.box = builtBox(placesOf(parts), this.box); this.stale = true;
-    this.stats.meshes = parts.length; this.stats.triangles = Math.round(parts.reduce((n, p) => n + p.triangles, 0)); this.stats.box = this.box; this.stats.gather = Math.max(this.stats.gather, performance.now() - from);
+    this.sides.keep(all); ask('onBeforeRender'); this.parts = parts; this.stale = this.unseen = true; this.stats.gathers++;
+    this.stats.meshes = parts.length; this.stats.triangles = Math.round(parts.reduce((n, p) => n + p.triangles, 0)); this.took('gather', from);
   }
+  private survey(now: number) {
+    const from = performance.now(), was = this.box; this.surveyed = now; this.unseen = false;
+    this.stats.box = this.box = builtBox(placesOf(this.parts), was); if (this.box !== was) this.stale = true; this.took('survey', from);
+  }
+  private took(what: 'gather' | 'survey', from: number) { const ms = performance.now() - from; if (this.shown) this.stats[what] = Math.max(this.stats[what], ms); else this.stats.first += ms; }
   /** In the page's shadow pass, every picture: the next portion. */
   draw(render: ShadowRender, camera: THREE.Camera) {
     if (this.at < 0 || (this.view && camera !== this.view)) return;
