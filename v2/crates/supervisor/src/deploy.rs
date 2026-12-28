@@ -1012,6 +1012,9 @@ pub struct Rehearsal {
     /// An earlier rehearsal of this build left its scratch probe receipt and its copy is no longer served: the receipt
     /// was dropped with the copy (`rehearsal.probe-dropped`).
     pub dropped_probe: bool,
+    /// The kinds with words the build doesn't know, as its start on the copy named them ([`newer_words_said`]); none:
+    /// it knows every word.
+    pub newer_words: Option<String>,
 }
 
 /// One recorded intent a rehearsal feeds: its bytes, who asked it and its sequence (how its answers are matched to it),
@@ -1596,6 +1599,9 @@ pub(crate) fn rehearse_after(
         served_len,
         served_kept: still_holds(served, &copied.found, served_len),
         dropped_probe,
+        newer_words: newer_words_said(
+            &std::fs::read_to_string(scratch.join("worldd.err")).unwrap_or_default(),
+        ),
     })
 }
 
@@ -1780,6 +1786,14 @@ pub fn left_out_said(said: &str) -> BTreeMap<String, String> {
             Some((name.to_owned(), why.trim().to_owned()))
         })
         .collect()
+}
+
+/// The kinds a build's start named for words it doesn't know (#11180), from what it wrote (`worldd.err`); none: it named
+/// none.
+pub fn newer_words_said(said: &str) -> Option<String> {
+    said.lines()
+        .find_map(|l| l.strip_prefix("kinds with words this version doesn't know: "))
+        .map(|kinds| kinds.trim().to_owned())
 }
 
 /// `c` with only a rehearsal's environment ([`REHEARSAL_ENV`]).
