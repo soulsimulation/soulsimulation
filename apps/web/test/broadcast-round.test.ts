@@ -7,6 +7,7 @@ import { Tracker } from '../src/broadcast-tracking.ts';
 import { loaded } from './broadcast-stage-fake.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
+(globalThis as { location?: unknown }).location = { search: '?director=today', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/?director=today' }; // (#10948: the moves round a story are this director's)
 
 type Entities = Record<string, { p: readonly number[] } | undefined>;
 const establish = (move: string) => ({ kind: 'scene', lead: 'group:1', wide: true, scene: 'group:1', why: 'establish', scale: 'W', move, on: 'group' });

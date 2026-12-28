@@ -11,16 +11,16 @@ import { loadScenes } from '../src/scenes-load.ts';
 import { fakeStage, loaded, type FakeStage } from './broadcast-stage-fake.ts';
 import { activity, world, type Fact } from './broadcast-town-fake.ts';
 
-(globalThis as { location?: unknown }).location = { search: '?director=newsroom', pathname: '/', hash: '' };
+(globalThis as { location?: unknown }).location = { search: '', pathname: '/', hash: '' };
 let clock = 0; performance.now = () => clock * 1000; Date.now = () => 1.7e12 + clock * 1000;
 const ground = { bounds: [-200, -200, 200, 200], levels: [], surfaces: [], obstacles: [], links: [] } as never, drawn = [new Group()], STEP = 1 / 30; // (a slower page is shown no travelling)
 await loadScenes(async () => ({ SceneStay, channels, SceneLine: null as never })); arrivalMark('card-done' as never);
-type Row = { t: number; key: string; souls: string[]; eye: number[]; fov: number; shot: string; cut: boolean };
+type Row = { t: number; key: string; souls: string[]; eye: number[]; fov: number; shot: string; cut: boolean; held: boolean };
 /** Souls at their places, what the page's facts say of them, and the planner: a new Soul is a cut, and every `every` s it cuts to their other side with another lens. */
-async function open(at: Record<string, [number, number]>, facts: Fact[], more: { opening?: boolean; every?: number; seed?: number; /** Whether something drawn hides them from an eye `side` of them. */ hides?: (id: string, side: number) => boolean } = {}) {
+async function open(at: Record<string, [number, number]>, facts: Fact[], more: { director?: () => Promise<unknown>; /** A named view of the town. */ views?: boolean; opening?: boolean; every?: number; seed?: number; /** Whether something drawn hides them from an eye `side` of them. */ hides?: (id: string, side: number) => boolean } = {}) {
   const w = world({ souls: at, facts }), stage: FakeStage = { answer: 'shot', calls: 0, world: w }, over = { id: 'god:heart', label: 'The heart', p: [80, 60, 80], target: [0, 3, 0], radius: 8 };
-  const b = new WorldBroadcast({ ...fakeStage(stage), views: () => new Promise(() => {}), first: async () => ({ Opener }) } as never, more.seed ?? 7), inner = b as unknown as { framing: { souls: string[]; cut: boolean } | null; choice: { key: string } | null; rendered: { reach(): number; clear(): boolean; seen(pose: { position: readonly number[] }, ids: string[]): number }; stage: { follow: { world: unknown }; shot(...a: unknown[]): { pose: { eye: number[]; look: number[]; fov: number; cut: boolean } } } };
-  b.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, views: more.opening ? [over] : [] }) as never; if (more.opening) b.opening = over as never;
+  const b = new WorldBroadcast({ ...fakeStage(stage), views: () => new Promise(() => {}), first: async () => ({ Opener }), ...(more.director ? { director: more.director, retryMs: 0 } : {}) } as never, more.seed ?? 7), inner = b as unknown as { framing: { souls: string[]; cut: boolean } | null; choice: { key: string } | null; rendered: { reach(): number; clear(): boolean; seen(pose: { position: readonly number[] }, ids: string[]): number }; stage: { follow: { world: unknown }; shot(...a: unknown[]): { pose: { eye: number[]; look: number[]; fov: number; cut: boolean } } } };
+  b.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, views: more.opening || more.views ? [over] : [] }) as never; if (more.opening) b.opening = over as never;
   clock = 0; const off = channels.subscribe(() => {}); await loaded(); await loaded();
   // (nothing hides anybody; a way round them is free only for the opening)
   if (!more.opening) { inner.rendered.reach = () => 1e9; inner.rendered.clear = () => false; }
@@ -30,9 +30,9 @@ async function open(at: Record<string, [number, number]>, facts: Fact[], more: {
   const play = async (seconds: number) => { const rows: Row[] = [];
     for (let i = 0; i < seconds / STEP; i++) { t += STEP; clock = t; const ids = Object.keys(at).filter((id) => !gone.has(id));
       const s = b.sample(Object.fromEntries(ids.map((id) => [id, { p: [at[id]![0], 0, at[id]![1]], yaw: Math.PI / 2, pitch: 0, roll: 0, activity: 'dance', state: {} }])) as never, Object.fromEntries(ids.map((id) => [id, { kind: 'human', human: { soul: 's_' + id } }])) as never, ground, t / STEP, STEP, 16 / 9, t, STEP, drawn);
-      if (s?.pose) rows.push({ t, key: inner.choice?.key ?? '', souls: [...inner.framing?.souls ?? []], eye: [...s.pose.position], fov: s.pose.fov, shot: s.shot, cut: !!inner.framing?.cut }); if (t < .5) await loaded(); } // (what it asks for first loads by itself)
+      if (s?.pose) rows.push({ t, key: inner.choice?.key ?? '', souls: [...inner.framing?.souls ?? []], eye: [...s.pose.position], fov: s.pose.fov, shot: s.shot, cut: !!inner.framing?.cut, held: 'held' in s }); if (t < .5) await loaded(); } // (what it asks for first loads by itself)
     return rows; };
-  return { play, gone, follow: inner.stage.follow, now: () => t, close: () => { off(); channels.automatic(); } };
+  return { play, gone, broadcast: b, follow: inner.stage.follow, now: () => t, close: () => { off(); channels.automatic(); } };
 }
 const apart = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
 /** Where the picture jumps, by itself or in its lens. */
@@ -55,7 +55,7 @@ test('the time that the first scene stood after the arrival counts: once it is o
 test('a channel is on screen in the next picture and stays; then it goes on elsewhere at once, and every jump on screen is told as a cut', async () => {
   const p = await open(TOWN, WORK, { every: 9 }); await p.play(12); const before = channels.on; channels.step(1); const on = await p.play(90), name = 'scene:' + channels.on;
   assert.equal(before, null); assert.ok(on.every((r) => r.key === name)); const them = [...new Set(on.slice(1).flatMap((r) => r.souls))]; assert.ok(them.length <= 2, them.join());
-  channels.automatic(); const after = await p.play(40); assert.ok(after.slice(1).every((r) => !r.key.startsWith('scene:')), 'its own scenes have names of their own'); assert.ok( !after.slice(0, 300).some((r) => r.souls.some((s) => them.includes(s))), 'not back to them');
+  channels.automatic(); const after = await p.play(40); assert.ok(after.slice(1).every((r) => !r.key.startsWith('scene:')), 'its own scenes have names of their own'); assert.ok( !after.slice(10, 300).some((r) => r.souls.some((s) => them.includes(s))), 'not back to them, a third of a second later at the latest');
   const all = [...on, ...after], told = new Set(all.filter((r) => r.cut).map((r) => r.t)); for (const r of jumps(all)) assert.ok(told.has(r.t), `${r.t.toFixed(2)} s: a jump nobody was told of`); p.close();
 });
 test('one lens from cut to cut: by itself, on a channel, and by itself again', async () => {
@@ -64,7 +64,29 @@ test('one lens from cut to cut: by itself, on a channel, and by itself again', a
 });
 test('a scene is cut to where nothing hides them; one with nothing going on that is hidden from everywhere is not cut to', async () => {
   const at: typeof TOWN = { ada: [0, 0], cass: [60, 45], eve: [-60, 45], finn: [0, 90] }, from = (rows: Row[], id: string) => new Set(rows.filter((r) => r.souls[0] === id).map((r) => Math.sign(r.eye[0]! - at[id]![0])));
-  const p = await open(at, [], { hides: (id, side) => id === 'cass' && side > 0 || id === 'eve' }), rows = await p.play(120); p.close(); const later = rows.filter((r) => r.t > 1);
+  const p = await open(at, [], { hides: (id, side) => id === 'cass' && side > 0 || id === 'eve' }), rows = await p.play(120); p.close(); const later = rows.slice(rows.findIndex((r) => r.key !== rows[0]!.key)); // (the page's first picture has none before it to stand while it is looked at)
   assert.deepEqual([...from(later, 'cass')], [-1]); assert.equal(from(later, 'eve').size, 0); assert.ok(from(later, 'ada').size && from(later, 'finn').size);
   const cuts = later.filter((r) => r.cut).map((r) => r.t); assert.ok(cuts.slice(1).every((t, i) => t - cuts[i]! >= 5.95), cuts.map((t) => t.toFixed(1)).join());
+});
+test('the look at a first picture is over with the cut to it: none while the scene runs, and somebody who passes before it for a moment ends no shot', async () => {
+  let passes = false; const p = await open({ ada: [0, 0], cass: [60, 45], finn: [0, 90] }, [], { hides: () => passes }), b = p.broadcast as unknown as { rendered: { seen(...a: unknown[]): number }; watchEmpty(...a: unknown[]): void; stage: { screen(...a: unknown[]): void } };
+  let other = false, looks: number[] = [], left: number[] = []; const seen = b.rendered.seen, watch = b.watchEmpty.bind(b), screen = b.stage.screen.bind(b.stage);
+  b.watchEmpty = (...a) => { other = true; try { watch(...a); } finally { other = false; } }; b.rendered.seen = (...a) => { if (!other) looks.push(p.now()); return seen(...a); }; b.stage.screen = (...a) => { left.push(p.now()); screen(...a); };
+  const rows = await p.play(20), cuts: number[] = [], jumped = () => rows.filter((r, i) => i && apart(r.eye, rows[i - 1]!.eye) > 2).map((r) => r.t);
+  for (let i = 0; i < 12; i++) { const n = jumped().length; while (jumped().length === n) rows.push(...await p.play(STEP)); cuts.push(rows.at(-1)!.t); rows.push(...await p.play(2)); passes = true; rows.push(...await p.play(.1)); passes = false; }
+  p.close(); assert.ok(looks.length, 'the first pictures are looked at'); assert.deepEqual(left, []);
+  for (const t of looks.filter((t) => t > 20)) assert.ok(cuts.some((c) => c - t >= -1e-6 && c - t <= .34), `${t.toFixed(2)} s: a look with no cut`);
+  assert.ok(jumped().slice(1).every((t, i) => t - jumped()[i]! >= 5.95));
+});
+test('the old picture stands still for a third of a second at most while the next ones are looked at, whichever they are, also where every place is hidden', async () => {
+  const three: Record<string, [number, number]> = { ada: [0, 0], cass: [60, 45], finn: [0, 90] };
+  for (const at of [three, { ada: three.ada! }]) for (const views of [false, true]) for (const hidden of [() => false, () => true, (id: string) => id !== 'finn']) { const p = await open(at, [], { hides: hidden, views }), rows = await p.play(90); p.close();
+    let from = 0, looks = 0; for (let i = 1; i < rows.length; i++) { if (!rows[i]!.held) { from = i; continue; } if (rows[i]!.shot.endsWith(':look')) looks++;
+      assert.ok(rows[i]!.t - rows[from]!.t <= 1 / 3 + 1e-6, `${Object.keys(at)} ${views}: from ${rows[from]!.t.toFixed(2)} s it stands until ${rows[i]!.t.toFixed(2)} s`); assert.ok(apart(rows[i]!.eye, rows[from]!.eye) < 1e-6); }
+    if (at === three && hidden('ada')) assert.ok(looks > 0, 'something was looked at'); }
+});
+test('a director whose code does not come leaves the one before it in charge, and the planner films on; one that comes at the second try directs', async () => {
+  for (const fails of [1, 2]) { let asked = 0; const director = async () => { if (++asked <= fails) throw Error('offline'); return import('../src/camera/directors/newsroom.ts'); };
+    const p = await open(TOWN, WORK, { director }), rows = await p.play(20), who = (p.broadcast as unknown as { picker: { name?: string } }).picker; p.close();
+    assert.equal(asked, 2); assert.equal(who.name === 'newsroom', fails === 1); assert.ok(rows.some((r) => r.souls.length > 0 && !r.held), 'Souls are filmed'); }
 });

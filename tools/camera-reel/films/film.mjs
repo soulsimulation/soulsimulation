@@ -147,13 +147,13 @@ function buildOf(build) {
   return { page: h.digest('hex').slice(0, 16), commit, main: commit && mainIn(build, commit) };
 }
 
-/** The director a query asks for. */
-export const askedOf = (query) => new URLSearchParams(query ?? '').get('director') || 'today';
+/** The director a query asks for; null: whichever the page has by itself (#10948: builds differ in it, so the page is asked). */
+export const askedOf = (query) => new URLSearchParams(query ?? '').get('director') || null;
 /** The director a page's Broadcast (WorldBroadcast.ts) runs, whatever its address says: a name the page does not know is
  *  today's without a word. One that has no facts of the world yet (`world().facts`, at version 0) leaves the choice to today's too. */
 export function directorOf(b, filmed = true) {
   const p = b.picker;
-  if (!p || typeof b.storiesFirst !== 'boolean') return 'unknown';
+  if (!p || typeof b.storiesFirst !== 'boolean' || b.stage === null) return 'unknown'; // (its camera's code, and the director in it, is still loading)
   if (typeof p.name === 'string') return filmed && typeof p.world === 'function' && !p.world()?.facts?.version ? `${p.name} without facts, so today` : p.name;
   return b.storiesFirst ? 'stories' : 'today';
 }
@@ -336,7 +336,7 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
       await page.evaluate(() => { if (window.__soulsRundown) window.__soulsRundown.length = 0; });
     }
     // the page says itself who directs, before the run-in (a new director's code may still be loading), before the first picture and after the last
-    const asked = askedOf(query), found = await within(broadcastsIn(context, page), 60_000, 'looking for the page\'s Broadcast'), directs = async (filmed) => { const d = await within(found.ask(filmed), 60_000, 'asking the page for its director'); if (d !== asked) throw Error(`the page's director is ${d}, not ${asked}`); return d; };
+    let asked = askedOf(query); const found = await within(broadcastsIn(context, page), 60_000, 'looking for the page\'s Broadcast'), directs = async (filmed) => { const d = await within(found.ask(filmed), 60_000, 'asking the page for its director'); if (asked === null && d !== 'unknown' && !/ without /.test(d)) asked = d; if (d !== asked) throw Error(`the page's director is ${d}, not ${asked ?? 'one it names'}`); return d; };
     /** (the page's log keeps its last 50 entries, so this is asked every 5 s) */
     const still = async () => { if (await mounts() > made) throw Error('the page made another Broadcast during the film'); };
     for (let i = 0; ; i++) { try { await directs(false); break; } catch (e) { if (i === 5) throw e; await wait(1000); } }
@@ -381,7 +381,7 @@ async function main() {
   const a = process.argv.slice(2), opt = (k, d = null) => { const i = a.indexOf(`--${k}`); return i >= 0 ? a[i + 1] : d; };
   if (!opt('recording') || !opt('out') || opt('to') === null) { console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(3, 6).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }
   const span = { from: Number(opt('from', 0)), to: Number(opt('to')) };
-  const { run, list } = await noted(opt('takes'), { recording: basename(resolve(opt('recording'))), ...span, director: askedOf(opt('query', '')) }, () => film({ recording: opt('recording'), ...span, out: opt('out'), query: opt('query', ''), seed: Number(opt('seed', 1)), ...(opt('build') ? { build: opt('build') } : {}), lead: Number(opt('lead', LEAD_S)), hour: opt('hour'), size: opt('size', '1280x720'), past: a.includes('--past'), gpu: opt('gpu'), eye: opt('eye', '0,60,60'), at: opt('at', '0,0,0'), hold: Number(opt('hold', 0)), ...(opt('deadline') ? { deadline: Number(opt('deadline')) } : {}), log: (s) => console.error(`film: ${s}`) }));
+  const { run, list } = await noted(opt('takes'), { recording: basename(resolve(opt('recording'))), ...span, director: askedOf(opt('query', '')) ?? undefined }, () => film({ recording: opt('recording'), ...span, out: opt('out'), query: opt('query', ''), seed: Number(opt('seed', 1)), ...(opt('build') ? { build: opt('build') } : {}), lead: Number(opt('lead', LEAD_S)), hour: opt('hour'), size: opt('size', '1280x720'), past: a.includes('--past'), gpu: opt('gpu'), eye: opt('eye', '0,60,60'), at: opt('at', '0,0,0'), hold: Number(opt('hold', 0)), ...(opt('deadline') ? { deadline: Number(opt('deadline')) } : {}), log: (s) => console.error(`film: ${s}`) }));
   console.log(JSON.stringify({ out: opt('out'), pictures: run.pictures, ms_a_picture: run.ms_a_picture, filmed_in_s: run.filmed_in_s, parts_late: run.parts_late, shots: list.length, cuts: cutsOf(list), errors: run.errors.length }));
 }
 if (isMain(import.meta.url)) main().catch((e) => { console.error(e); process.exit(1); });  // (a take given up may still hold something open)

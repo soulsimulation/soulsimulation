@@ -158,6 +158,14 @@ test('from one face back to both: they face each other again, and the place that
   const three = await stay({ ada: { at: [3, 2.4], to: [3, 5] }, bo: { at: [5.2, 2.4], to: [5.2, 5] }, cy: { at: [4.1, 2.4], to: [4.1, 5] } }, OUTSIDE); three.boxes.push([3.6, 0, 3, 5.6, 3, 3.1]); places(three, [side, front]); three.again(); three.play(20); assert.deepEqual(three.at(), front);
   assert.equal(cuts(three.play(60)).length, 0); three.close();
 });
+test('the second look finds no free place at all: the one on screen stays, with no cut; taken for bad, it is given up as before', async () => {
+  const side: V = [4.1, 1.6, .3], front: V = [4.1, 1.6, 4.6];
+  for (const gone of [false, true]) {
+    const w = await stay(TWO, OUTSIDE); w.boxes.push([4.5, 0, 3, 5.6, 3, 3.1]); places(w, [side, front]); w.frame.ada!.yaw = w.frame.bo!.yaw = Math.PI / 2; w.again(); w.play(20); assert.deepEqual(w.at(), front);
+    w.inner.rendered.clear = () => false; if (gone) w.boxes.push([2, 0, 3, 5.6, 3, 3.1]);
+    const rows = w.play(60); if (gone) assert.ok(rows.some((r) => r.pose.position[2] !== front[2])); else { assert.equal(cuts(rows).length, 0); assert.ok(rows.every((r) => r.pose.position.every((x, i) => x === front[i]))); } w.close();
+  }
+});
 test('somebody alone wanders about the room, stops and goes on: at least 5 s between two cuts, and no more than five a minute', async () => {
   for (const seed of [1, 2, 3, 4]) {
     const w = await stay({ ada: { at: [3, 2.5], to: [4, 2.5] } }, OUTSIDE); w.play(5); let r = seed * 7919, rest = 0, at: [number, number] = [3, 2.5], to: [number, number] = [3, 2.5]; const random = () => (r = r * 16807 % 2147483647) / 2147483647;
@@ -186,9 +194,97 @@ test('somebody is hidden from everywhere: the place stands, a better one is aske
   w.play(5); const plain = w.inner.rendered.reach; w.inner.rendered.reach = (a, b) => (dark && Math.hypot(b[0]! - w.frame.ada!.p[0]!, b[2]! - w.frame.ada!.p[2]!) < .4 ? 0 : plain(a, b)); dark = true; asked = 0;
   assert.deepEqual(cuts(w.play(60)), []); assert.ok(asked >= 4 && asked <= 6, `${asked}`); dark = false; const p = w.at(), h = w.frame.ada!.p; w.put('zed', [(h[0]! + p[0]!) / 2, (h[2]! + p[2]!) / 2], [60, 60]); assert.equal(cuts(w.play(14)).length, 1); assert.ok(w.sees(w.at(), 'ada')); w.close();
 });
-test('they leave the room: after 3 to 4 s the picture is where they are, with a cut; the planner films again', async () => {
-  const w = await stay(TWO, [-9, 1.6, 6]); w.play(12); const asked = w.planner.asked; w.put('ada', [-9, 2.4], [-8, 2.4], 'paint'); w.put('bo', [-8, 2.4], [-9, 2.4], 'paint'); const t = clock, rows = w.play(12), at = cuts(rows);
+test('they walk out of the room: after 3 to 4 s the picture is where they are, with a cut; the planner films again', async () => {
+  const w = await stay(TWO, [-9, 1.6, 6]); w.play(12); const asked = w.planner.asked; w.put('ada', [-9, 2.4], [-8, 2.4], 'walk'); w.put('bo', [-8, 2.4], [-9, 2.4], 'walk'); const t = clock, rows = w.play(12), at = cuts(rows);
   assert.ok(w.planner.asked > asked); assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.5, `${at[0]! - t}`); assert.ok(rows.filter((r) => r.t > at[0]!).every((r) => !w.inside(r.pose.position))); assert.equal(at.length, 1); w.close();
+});
+// #11109: under the open sky, the same for several who stand or sit together
+const LAWN: Who = { ada: { at: [30, 30], to: [31, 30] }, bo: { at: [31.6, 30], to: [30, 30] }, cy: { at: [30.8, 31.4], to: [30.8, 30] } };
+test('outdoors: a group that stands together has one place that shows every head and foot, and it stands', async () => {
+  const w = await stay(LAWN, [30.8, 1.6, 40]); const rows = w.play(60), late = rows.slice(20), p = late[0]!.pose; assert.ok(late.every((r) => `${r.pose.position}` === `${p.position}` && !r.cut));
+  for (const id of Object.keys(LAWN)) { assert.ok(w.sees(p.position, id), id); for (const y of [0, 1.75]) assert.ok(inFrame(p as never, 16 / 9, [w.frame[id]!.p[0]!, y, w.frame[id]!.p[2]!] as never), `${id} at ${y} m`); }
+  assert.ok(Object.keys(LAWN).filter((id) => w.face(p.position, id)).length >= 2, 'two faces'); w.close();
+});
+test('outdoors: somebody steps before one of them and stays: after 3 to 4 s one cut to a place that shows all; who only passes is no reason', async () => {
+  for (const stays of [false, true]) { const w = await stay(LAWN, [30.8, 1.6, 40]); w.play(12); const p = w.at(), h = w.frame.ada!.p, t = clock; w.put('zed', [(h[0]! * 2 + p[0]!) / 3, (h[2]! * 2 + p[2]!) / 3], [60, 60]);
+    const rows = w.play(stays ? 12 : 2); if (!stays) { w.put('zed', [60, 60], [61, 60]); rows.push(...w.play(10)); }
+    const at = cuts(rows); assert.equal(at.length, stays ? 1 : 0); if (stays) { assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.5, `${at[0]! - t}`); for (const id of Object.keys(LAWN)) assert.ok(w.sees(w.at(), id), id); } w.close(); }
+});
+test('outdoors: a fourth steps up to the group: in the picture with them already, whole and hidden by nothing, is no cut; else one, to a place that shows all four', async () => {
+  let shown = 0, not = 0; for (let k = 0; k < 24; k++) {
+    const w = await stay(LAWN, [30.8, 1.6, 40]); w.play(15); const a = k * Math.PI / 12; w.put('dee', [30.8 + 1.5 * Math.cos(a), 30.5 + 1.5 * Math.sin(a)], [30.8, 30.5], 'idle');
+    const all = [...Object.keys(LAWN), 'dee'], were = all.every((id) => whole(w, id)), rows = w.play(30), n = cuts(rows).length; were ? shown++ : not++;
+    if (were) assert.equal(n, 0, `at ${k * 15} degrees`); else { assert.equal(n, 1, `at ${k * 15} degrees`); for (const id of all) assert.ok(whole(w, id), `${id} at ${k * 15} degrees`); }
+    w.close(); }
+  assert.ok(shown > 5 && not > 2, `${shown} ${not}`);
+});
+test('outdoors: one of the group goes to work 12 m off: the picture stays by those who are together, and near', async () => {
+  const w = await stay(LAWN, [30.8, 1.6, 40]); w.play(12); w.put('cy', [30.8, 43], [30.8, 60], 'paint'); w.play(12); const p = w.at(); for (const id of ['ada', 'bo']) assert.ok(w.sees(p, id), id); assert.ok(Math.hypot(p[0]! - 30.8, p[2]! - 30) < 7, `${p}`); w.close();
+});
+/** How much of a body shows past the others (0 to 1): points up and across it; a body is .15 m round at the head, .24 at the trunk, .17 at the legs. */
+const shown = (w: Awaited<ReturnType<typeof stay>>, p: V, id: string) => {
+  const wide = (y: number) => y > 1.45 ? .15 : y > .85 ? .24 : .17, e = w.frame[id]!.p, dx = e[0]! - p[0]!, dz = e[2]! - p[2]!, L = dx * dx + dz * dz, l = Math.sqrt(L); let n = 0, free = 0;
+  for (let y = .1; y < 1.75; y += .1) for (const x of [-.9, -.45, 0, .45, .9]) {
+    const qx = dx - dz / l * wide(y) * x, qz = dz + dx / l * wide(y) * x;
+    n++; free += +!Object.entries(w.frame).some(([o, { p: b }]) => { const bx = b[0]! - p[0]!, bz = b[2]! - p[2]!, k = (bx * qx + bz * qz) / L, h = p[1]! + (y - p[1]!) * k; return o !== id && k > 0 && k < 1 && h > 0 && h < 1.75 && Math.hypot(qx * k - bx, qz * k - bz) < wide(h); });
+  }
+  return free / n;
+};
+/** A dance as it was: four in a square, each turned to its middle. */
+const SQUARE: Who = { ada: { at: [18.13, 45.98], to: [17.53, 45.77] }, bo: { at: [17.74, 45.17], to: [17.53, 45.77] }, cy: { at: [16.93, 45.56], to: [17.53, 45.77] }, dov: { at: [17.32, 46.37], to: [17.53, 45.77] } };
+test('outdoors: of places as good, the one that shows the face of who speaks; it alone is no reason for a cut', async () => {
+  const w = await stay(SQUARE, [17.5, 1.6, 56]), ids = Object.keys(SQUARE), find = () => { const g = (w.inner.stay as unknown as { find(...a: unknown[]): Generator<undefined, { pose: { position: V }; seen: number }> }).find(-1, ids, 16 / 9); for (;;) { const n = g.next(); if (n.done) return n.value; } };
+  for (const id of ids) { w.says(id); w.play(2); const top = find(); assert.equal(top.seen, 4, id); assert.ok(w.face(top.pose.position, id), id); }
+  w.play(12); let n = 0; for (const id of ids) { w.says(id); n += cuts(w.play(8)).length; } assert.equal(n, 0); w.close();
+});
+test('outdoors: four in a square, each of them shows, at least three quarters of the body', async () => {
+  const w = await stay(SQUARE, [17.5, 1.6, 56]), p = w.at(); for (const id of Object.keys(SQUARE)) assert.ok(w.sees(p, id) && shown(w, p, id) >= .75, `${id} ${shown(w, p, id).toFixed(2)}`);
+  // (of all those places only the likeliest are looked at: three lines of sight for each of them, here from one place)
+  let lines = 0; const r = w.inner.rendered, ray = r.reach; r.reach = (a, c) => { lines++; return ray(a, c); }; for (const _ of (w.inner.stay as unknown as { find(...a: unknown[]): Generator }).find(-1, Object.keys(SQUARE), 16 / 9)); assert.ok(lines > 0 && lines <= 36, `${lines} lines of sight`); w.close();
+});
+test('outdoors: two at a table and a row of four are shown no worse than from half as many places', async () => {
+  const ROW: Who = Object.fromEntries(['ada', 'bo', 'cy', 'dov'].map((id, i) => [id, { at: [30 + i * .8, 30], to: [30 + i * .8, 33] }])), TABLE: Who = { ada: { at: [30, 30], to: [31.4, 30] }, bo: { at: [31.4, 30], to: [30, 30] } };
+  for (const [who, activity] of [[TABLE, 'sit'], [ROW, 'paint']] as const) {
+    const w = await stay(who, [30.8, 1.6, 40]); for (const [id, x] of Object.entries(who)) w.put(id, x.at, x.to, activity);
+    const s = w.inner.stay as unknown as { places(...a: unknown[]): Generator<undefined, unknown[]>; staying: { room: { seen: number; worth: number } } }, all = s.places;
+    w.again(); const is = { ...s.staying.room }, p = w.at(), least = Math.min(...Object.keys(who).map((id) => shown(w, p, id)));
+    s.places = function* (...a) { return (yield* all.apply(s, a)).filter((_, i) => i % 2 === 0); }; w.again(); const was = s.staying.room, q = w.at();
+    assert.equal(is.seen, Object.keys(who).length); assert.ok(is.seen >= was.seen && is.worth >= was.worth); assert.ok(least >= Math.min(...Object.keys(who).map((id) => shown(w, q, id))) - .01, `${least}`); w.close();
+  }
+});
+test('outdoors: they all walk off: after 3 to 4 s the planner\'s picture, and that jump is a cut though the planner calls it none', async () => {
+  const w = await stay(LAWN, [30.8, 1.6, 40]); w.play(12); const p = w.at(), t = clock; for (const [id, x] of Object.entries(LAWN)) w.put(id, x.at, x.to, 'walk');
+  const rows = w.play(12), jumps = rows.filter((r, i) => i && Math.hypot(...r.pose.position.map((x, k) => x - rows[i - 1]!.pose.position[k]!)) > .5); assert.equal(jumps.length, 1); assert.ok(jumps[0]!.cut, 'marked'); assert.ok(jumps[0]!.t - t >= 3 && jumps[0]!.t - t <= 4.5, `${jumps[0]!.t - t}`);
+  assert.deepEqual(cuts(rows), [jumps[0]!.t]); assert.notDeepEqual(w.at(), p); w.close();
+});
+test('outdoors: behind a wall is no place', async () => {
+  const w = await stay({ ada: LAWN.ada!, bo: LAWN.bo! }, [30.8, 1.6, 40]); w.boxes.push([20, 0, 31, 42, 3, 31.2]); w.again(); const p = w.at(); assert.ok(w.sees(p, 'ada') && w.sees(p, 'bo'), `${p}`); assert.ok(p[2]! < 31, `${p}`); w.close();
+});
+/** Broadcast chooses by itself, and the planner's stand-in films the group from `eye`; `beat`: what kind of picture it says that is. */
+async function alone(who: Who, eye: V, outdoors = true) {
+  const w = await stay(who, eye); delete w.frame.far; const stage = w.inner.stage, shot = stage.shot.bind(stage), beat = { kind: 'scene', wide: false, cut: false }; channels.automatic(); (w.inner.stay as unknown as { outdoors: boolean }).outdoors = outdoors;
+  stage.shot = (...a) => { const s = shot(...a) as ReturnType<typeof shot> & { beat: object; pose: { cut: boolean } }; s.beat = { ...s.beat, kind: beat.kind, wide: beat.wide }; if (beat.cut) { s.pose.cut = true; beat.cut = false; } return s; };
+  beat.wide = true; beat.cut = true; const rows = w.play(3); return { w, beat, rows, count: (id: string) => w.sees(w.at(), id) };
+}
+test('automatic, the planner cuts to a group outdoors from behind two of them: one cut, to the place that shows all, and it stands; the same people in another framing are no reason to leave it', async () => {
+  const { w, beat, rows } = await alone(LAWN, [30.8, 1.6, 33]); assert.equal(cuts(rows).length, 1, `${cuts(rows)}`); const p = w.at(); assert.notDeepEqual(p, [30.8, 1.6, 33]); for (const id of Object.keys(LAWN)) assert.ok(w.sees(p, id), id);
+  beat.wide = false; beat.cut = true; assert.deepEqual(cuts(w.play(2.5)), []); assert.deepEqual(w.at(), p);
+  // (one of them alone: the planner's, with a cut)
+  beat.kind = 'soul'; const next = w.play(2); assert.equal(cuts(next).length, 1); assert.deepEqual(w.at(), [30.8, 1.6, 33]); w.close();
+});
+test('automatic: a picture of the planner that shows them as well stays the planner\'s; so does one it glides to, one of who walks, and all where this is off', async () => {
+  const { w } = await alone(LAWN, [30.8, 1.6, 40]), best = w.at(); w.close(); const good = await alone(LAWN, best, false); places(good.w, [[30.8, 1.6, 33]], [30.8, 1, 30.5]); (good.w.inner.stay as unknown as { outdoors: boolean }).outdoors = true; good.beat.wide = false; good.beat.cut = true; good.w.play(2); assert.deepEqual(good.w.at(), best); good.w.close();
+  const off = await alone(LAWN, [30.8, 1.6, 33], false); assert.deepEqual(off.w.at(), [30.8, 1.6, 33]);
+  (off.w.inner.stay as unknown as { outdoors: boolean }).outdoors = true; off.beat.wide = false; off.w.play(3); assert.deepEqual(off.w.at(), [30.8, 1.6, 33], 'no cut'); off.w.close();
+  const go = await alone(LAWN, [30.8, 1.6, 33], false); for (const [id, x] of Object.entries(LAWN)) go.w.put(id, x.at, x.to, 'walk'); (go.w.inner.stay as unknown as { outdoors: boolean }).outdoors = true; go.beat.wide = false; go.beat.cut = true; go.w.play(3); assert.deepEqual(go.w.at(), [30.8, 1.6, 33], 'they walk'); go.w.close();
+});
+test('automatic: somebody steps before them and stays: after 3 to 4 s the planner\'s picture, with a cut; another kind of shot between ends the place', async () => {
+  const { w, beat } = await alone(LAWN, [30.8, 1.6, 33]), p = w.at(), t = clock; for (const [i, id] of Object.keys(LAWN).entries()) { const h = w.frame[id]!.p; w.put('z' + i, [(h[0]! + p[0]!) / 2, (h[2]! + p[2]!) / 2], [60, 60]); }
+  const at = cuts(w.play(6)); assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.5, `${at.map((x) => x - t)}`); assert.deepEqual(w.at(), [30.8, 1.6, 33]); w.close();
+  const v = await alone(LAWN, [30.8, 1.6, 33]), g = v.w.inner.stay as unknown as { group: { at: unknown; asked: number } }; assert.ok(g.group.at); g.group.asked -= 1; v.w.play(.05); assert.ok(!g.group?.at); v.w.close();
+});
+test('outdoors: who walks, and who is alone, stays the planner\'s', async () => {
+  for (const [who, activity] of [[LAWN, 'walk'], [{ ada: LAWN.ada! }, 'paint']] as const) { const w = await stay(who, [30.8, 1.6, 40]); for (const [id, x] of Object.entries(who)) w.put(id, x.at, x.to, activity); w.play(6); const n = w.planner.asked, p = w.play(10).at(-1)!.pose.position; assert.ok(w.planner.asked > n, activity); assert.ok(Math.abs(p[2]! - 40) < 1, `${p}`); w.close(); }
 });
 test('the indoor camera\'s place for several people at once is asked for where the page has it, and its rays and limits are put back', async () => {
   const w = await stay(TWO, OUTSIDE), plans = w.map as unknown as { look: unknown; most: number; bodyView: unknown }, best: V = [4.1, 1.6, 4.4], look = () => true; plans.look = look; plans.most = 40; let asked: unknown[] = [];

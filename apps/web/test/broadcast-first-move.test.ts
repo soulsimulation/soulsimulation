@@ -347,7 +347,8 @@ test('the planner is told that it only prepares an arrival from the first pictur
 
 test('the way is looked for against what the world says stands there, drawn yet or not: it is round it from the start', async () => {
   const film1 = async (known: boolean) => {
-    const p = await page({ a: { p: [0, 0, 0], activity: 'dance' } }), stage = (p.b as unknown as { stage: { follow?: unknown } }).stage;
+    const g = globalThis as { location?: unknown }, was = g.location; g.location = { search: '?director=today', pathname: '/w/test/' }; // (the other director needs the world's facts, and this world has none)
+    const p = await page({ a: { p: [0, 0, 0], activity: 'dance' } }), stage = (p.b as unknown as { stage: { follow?: unknown } }).stage; g.location = was;
     // (posts with lights on the straight way to the scene, over 5 m from its end; nothing of them is drawn)
     const posts = boxes([[14, 0, 8, 20, 16, 22]]), asked = { n: 0 };
     if (known) stage.follow = { world: { space: { map: { sight: (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => { asked.n++; return posts.open([ax, ay, az], [bx, by, bz]) ? 0 : 1; } } } } };

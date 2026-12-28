@@ -250,7 +250,7 @@ for (const daylight of [0, .8]) for (const stories of [false, true]) test(`an id
 test('a Soul who begins something late in its turn at night stays, but not on one framing past 28 s after the last cut', async () => {
   // it stands idle on screen from 14 s and paints from 27.5 s: shown to 51.5 s, 37.5 s in all
   const g = globalThis as unknown as { Worker?: unknown; location?: unknown; window?: unknown }, was = g.location; g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} }; g.window ??= globalThis;
-  g.location = { search: '?shots=timetable', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' };
+  g.location = { search: '?director=today&shots=timetable', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' };
   const { PROGRAMME } = await import('../src/camera/broadcast-programme.ts'), hold = PROGRAMME.hold;
   try {
     const page = await import('../src/camera/broadcast-page.ts');
