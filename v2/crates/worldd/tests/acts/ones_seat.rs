@@ -382,6 +382,7 @@ fn i11308_two_memberships_in_one_seat_end_as_it_walks_off() {
         assert_eq!(parent(&r, w1()), (Some(chair()), Some(1)), "{tag}: sits");
         let both = (listeners(&r, table()), listeners(&r, band()));
         assert_eq!(both, (1, 1), "{tag}: listens to both");
+        h.ok("eden:rise", None, BTreeMap::new());
         h.ok("eden:walk", Some(ground()), point(by(0, 0)));
         let t = h.t + 100;
         let _ = run_to(&h.world, t, None);
@@ -419,6 +420,7 @@ fn i11308_two_parts_in_one_thing_end_as_it_walks_off() {
         let r = h.now();
         assert_eq!(parent(&r, w1()), (Some(chair()), Some(1)), "{tag}: sits");
         assert_eq!(listeners(&r, reading()), 2, "{tag}: has both parts");
+        h.ok("eden:rise", None, BTreeMap::new());
         h.ok("eden:walk", Some(ground()), point(by(0, 0)));
         let t = h.t + 100;
         let _ = run_to(&h.world, t, None);
