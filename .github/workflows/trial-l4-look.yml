@@ -1,0 +1,28 @@
+# Trial, never merged (#11615): a look takes a worn body off; the engine's own tests of it.
+name: trial l4 look
+on: { push: { branches: [trial/l4-look-body] } }
+permissions: { contents: read }
+env: { BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_INCREMENTAL: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+        working-directory: /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: format
+        run: |
+          cargo fmt --all; echo PATCH-BEGIN; git diff; echo PATCH-END
+      - run: cargo test --locked -p skills --lib wear
+      - run: cargo test --locked -p worldd --test wear
+        if: always()
+      - run: cargo test --locked -p worldd --lib worn
+        if: always()
+      - run: cargo test --locked -p worldd --test join g2_
+        if: always()
+      - run: cargo clippy --locked -p skills -p worldd --lib --test wear -- -D warnings
+        if: always()
