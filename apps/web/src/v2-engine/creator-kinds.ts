@@ -42,7 +42,7 @@ import { previewedAt } from './previewed.ts';
 /** A link's Soul end as the stream writes it (`<scope>.<n>`), as a body names its Soul (`soul-<scope>-<n>`). */
 const soulKey = (end: string) => `soul-${end.replace('.', '-')}`;
 import { followedText, type Follow, type FollowKind } from './followed-text.ts';
-import { borrowedSign, hasTextFaces, otherLook, panelFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
+import { borrowedSign, hasPrintedWords, hasTextFaces, otherLook, panelFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
 import { writtenFields } from './written-fields.ts';
 import { boxOnly, built, tellBox } from './bad-shape.ts';
 export { heldKindOf } from './held-kind.ts';
@@ -755,6 +755,8 @@ export class CreatorKinds {
         if (!self && mine && !('plan' in mine) && !n.def && e.def.startsWith('v2-')) self = mine;
         // #9330: a def of the world's own that has the faces already is kept
         if (self && e.def !== self.def.ref && !self.follow?.laid && !prior && hasTextFaces(m.resolvedDef?.(e.def) as SignDef | undefined)) self = undefined;
+        // #11624: and one with words printed on it, until somebody writes others on the thing
+        if (self && !self.follow?.laid && hasPrintedWords(m.resolvedDef?.(prior?.original ?? e.def) as SignDef | undefined) && !Object.values(self.texts ?? {}).some((k) => n.texts?.[k]?.trim())) self = undefined;
         const model = self && !self.follow?.laid ? m.resolvedDef?.(prior?.original ?? e.def) as StoredDef | undefined : undefined;
         const params = obj((e as Json).params) ?? undefined;
         if (self && otherLook(model as SignDef, params)) self = this.onPanel(model!, params, self, n);
