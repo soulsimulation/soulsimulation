@@ -1,0 +1,31 @@
+# Trial, never merged: the same places of two worlds at one kept moment, drawn by three built pages, each twice.
+# look-proof's "after" column is the page as visitors have it (the new look on), so that column is compared between the pages.
+name: trial l8 page size pictures
+on: { push: { branches: ['trial/l8-page-size-*'] } }
+permissions: { contents: read }
+env: { BRAIN_MODE: fake, main: c67003a76092c28554fb1761fb1d21fda4904143, first: 51601e4b30aa475333f0892cf9b2489b31880d94, second: 8e4c2e86dd2b27a08bc411ef3c23b94b7f7023fb }
+defaults: { run: { shell: 'bash -euo pipefail {0}' } }
+jobs:
+  look:
+    runs-on: macos-15
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile > /dev/null; node tools/assets/pull.mjs --set web,runtime --quiet; mkdir -p out; cd apps/web && pnpm exec playwright install chromium > /dev/null
+      - run: |
+          for p in main first second; do git checkout -q -f --detach "${!p}"; pnpm --filter @souls/web build > out/$p.build.log 2>&1 || { tail -30 out/$p.build.log; exit 1; }; cp -r apps/web/dist out/page-$p; done
+      - run: |
+          for w in eden:guard dome:quick,close; do n=${w%%:*} s=${w#*:}
+            node tools/look-proof/look-proof.mjs --reload --dist out/page-main --dist-before out/page-main --set $s --keep out/kept-$n --time none --out out/$n-keep
+            for i in 1 2; do for p in main first second; do node tools/look-proof/look-proof.mjs --reload --dist out/page-$p --dist-before out/page-$p --set $s --kept out/kept-$n --time none --out out/$n-$p-$i; done; done
+          done
+      - if: always()
+        run: rm -rf out/kept-* out/page-*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: pictures, path: out, retention-days: 7 }
