@@ -7,6 +7,7 @@ import {validateBodyRig} from '../../../mars/viewer/app/engine-view/body-rig.ts'
 import {LOOK_MODEL} from './humanoid/look.ts';
 import {firstRigs,type RigViewer} from '../../../mars/viewer/app/engine-view/rig-order.ts';
 import {comesSoon} from './rendering/newly-come.ts';
+import {compileObject} from './gen-mesh/texture-budget.ts';
 import {withRetry,type RetryOptions} from '../../../mars/viewer/lib/retry.ts';
 // P1 phones: the template builders (people.ts, humanoid/compose.ts) load with the first body that needs one, not on arrival
 const people=()=>import('../../../mars/viewer/app/engine-view/people.ts'),compose=()=>import('./humanoid/compose.ts');
@@ -38,7 +39,7 @@ export class WorldBodyModels{
    const look=(b as {params?:unknown}).params;
    if(look&&typeof b.model==='string'&&LOOK_MODEL.test(b.model)){const key=b.model;if(this.templates.has(key))continue;this.unresolved.add(id);if(this.viewer&&id===this.viewer.followed&&holds(key))alone=true;if(this.held||this.pending.has(key)||this.failed.has(key))continue;
     looks.push({id,p:e.p,key,start:()=>{if(this.pending.has(key))return;this.pending.add(key);this.composing.set(key,performance.now());
-    void compose().then(m=>{comesSoon.take?.(m.anyBody());return m.humanoidKit(this.loader).template(look);}).then(t=>{if(!this.disposed)this.templates.set(key,t);},()=>{this.failed.add(key);if(!this.disposed)this.problem('A Soul’s chosen look could not be composed; a simple figure marks its position.');}).finally(()=>{this.pending.delete(key);this.composing.delete(key);});}});
+    void compose().then(async m=>{const any=m.anyBody();comesSoon.take?.(any);const linked=compileObject(any)/* where nobody takes it: beside the page, with the files */,t=await m.humanoidKit(this.loader).template(look);await linked;return t;}).then(t=>{if(!this.disposed)this.templates.set(key,t);},()=>{this.failed.add(key);if(!this.disposed)this.problem('A Soul’s chosen look could not be composed; a simple figure marks its position.');}).finally(()=>{this.pending.delete(key);this.composing.delete(key);});}});
     continue;}
    if(!b.modelUrl)continue;
    const key=admittedBodyUrl(b.modelUrl);if(!key){this.unresolved.add(id);continue;}if(this.templates.has(key))continue;this.unresolved.add(id);if(this.held||this.pending.has(key)||this.failed.has(key))continue;this.pending.add(key);
