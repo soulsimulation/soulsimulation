@@ -1367,11 +1367,23 @@ pub fn check_on_classes(
     known: &Known,
     classes: &BTreeMap<Id, Size>,
 ) -> Result<ClassVerdict, String> {
+    check_kept_classes(before, header, part, bodies, known, classes).map(|(v, _)| v)
+}
+
+/// [`check_on_classes`], keeping the ground its rebuild built, as [`guard_kept`] does (#9242).
+pub fn check_kept_classes(
+    before: &Tree,
+    header: &Header,
+    part: &Part,
+    bodies: &[Who],
+    known: &Known,
+    classes: &BTreeMap<Id, Size>,
+) -> Result<(ClassVerdict, Rebuilt), String> {
     let sizes = bodies.iter().filter_map(|w| classes.get(&w.body).copied());
-    let (g, by_class, _) = guard_kept_classes(before, header, part, known, sizes)?;
+    let (g, by_class, rebuilt) = guard_kept_classes(before, header, part, known, sizes)?;
     // Every class among `bodies` was given its guard just now, so none is unchecked.
     let v = judge_by_class(&g, &by_class, classes, bodies).map_err(|b| b.to_string())?;
-    Ok((g, by_class, v))
+    Ok(((g, by_class, v), rebuilt))
 }
 
 /// The refusal of a body whose class has no prepared guard (a class it took after the check), as an edit's commit
