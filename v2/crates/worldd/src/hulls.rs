@@ -2,6 +2,7 @@
 //! off what stands in the water or on it, and off whatever else lies there on a course of its own. It is a
 //! boat by what its entry says ([`crate::courses::boat_speed`]), a library's or a creator's own; how large it is, its own
 //! boxes say. The way itself is [`sim::courses::punts::reach_whole`]. Anything else on a course is steered as before.
+//! What it meets once it is under way is [`gives_way`]'s.
 
 use replica::effects::Refusal;
 use replica::ids::Id;
@@ -18,6 +19,8 @@ use sim::ground::scene::{Solid, solids_there, solids_under};
 use sim::walk::town::Town;
 
 use crate::courses::Waters;
+
+pub mod gives_way;
 
 /// How far off, µm, the point is that somebody whose way is shut is told instead, or half of it ([`instead`]).
 const NEAR: i64 = 10_000_000;

@@ -28,7 +28,8 @@
 //!   `no-landing-spot`, `not-aloft`, `on-its-course`, and `steer-needs-a-point` for a steer with no point. Nothing
 //!   moves on a refusal.
 //! - **Home again.** A steered thing standing at its home with nobody aboard takes up its own loop again from that
-//!   moment ([`settle`]), its boarding stop first: an entry of the world's. A course logged before holds were written
+//!   moment ([`settle`]), its boarding stop first: an entry of the world's; so does one that left its loop by itself,
+//!   round what lay there ([`crate::hulls::gives_way`]), whoever is aboard. A course logged before holds were written
 //!   into it (standing away from home for good) is still sent home after [`HOLD`] by [`settle`].
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -554,10 +555,9 @@ pub fn settle(
         let Ok(t) = course.load() else { continue };
         let stopped = matches!(t.stopped(now), Ok(Some(_)));
         let at_home = t.at(now).is_ok_and(|(p, _)| p == home);
-        if stopped
-            && !at_home
-            && now >= course.t0.saturating_add(course.within).saturating_add(HOLD)
-        {
+        // Of its course's own time, which stands while it waits (#11552).
+        let gone = t.phase(now).map_or(0, |(gone, _)| gone);
+        if stopped && !at_home && gone >= course.within.saturating_add(HOLD) {
             // The hold ran out: rowed home along its wake, its rider (if any) carried.
             let (here, _) = t.at(now).unwrap_or((home, Vec3::ZERO));
             let way: Vec<(Vec3, Micros)> = punts::back(&s).into_iter().map(|p| (p, 0)).collect();
@@ -580,7 +580,9 @@ pub fn settle(
             }
             continue;
         }
-        if !(stopped && at_home && slots.holders(punt).is_empty()) {
+        // One that left its round by itself (#11552) takes it up again with whoever rides it: its stop comes first.
+        let free = s.by == punt || slots.holders(punt).is_empty();
+        if !(stopped && at_home && free) {
             continue;
         }
         let own = Course { t0: now, ..s.own };

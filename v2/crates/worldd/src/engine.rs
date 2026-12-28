@@ -985,6 +985,8 @@ pub struct Engine {
     edited: bool,
     /// The boats steered off their own loops (#3603).
     steered: BTreeSet<Id>,
+    /// What is afloat, as the last look for what is in its way found it (#11552).
+    afloat: crate::hulls::gives_way::Afloat,
     /// The things that go from stop to stop (#10182).
     lines: crate::lines::Lines,
     /// The things driven over the ground now (#4932).
@@ -4645,6 +4647,7 @@ impl Engine {
             waits: Vec::new(),
             edited: false,
             steered: BTreeSet::new(),
+            afloat: Default::default(),
             lines: crate::lines::Lines::default(),
             road: Default::default(),
 
@@ -5540,6 +5543,7 @@ impl Engine {
             if let Some(t) = a.target {
                 self.steered.insert(t);
             }
+            self.afloat.look_soon();
             self.out.push(e);
             return Ok(());
         }
@@ -10123,6 +10127,11 @@ impl Engine {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);
         }
+        let entries = &self.entries;
+        let about = crate::hulls::About { entries, town };
+        let known = (&mut self.afloat, &mut self.steered);
+        let kept_off = crate::hulls::gives_way::look(live, about, slots, known, now);
+        self.out.extend(kept_off);
         let home = |t: Id| Some(live.node(live.handle(t)?)?.place()?.position);
         slots.near_on_the_way(c, &home, now);
         self.drives_tick(live, c, slots, town, now);
