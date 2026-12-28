@@ -1,0 +1,18 @@
+# Trial, never merged: #11528 in a served world, one Soul really asleep before a front door. This engine, then the published 0.201's.
+name: trial l12 served sleeper
+on: { push: { branches: [trial/l12-served-sleeper] } }
+permissions: { contents: read }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  served:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: unset CI; git clone -q --depth 1 --branch v0.201 "https://github.com/$GITHUB_REPOSITORY" /tmp/old; node trial-door/served.mjs /tmp/old published-0.201
+      - if: always()
+        run: unset CI; node trial-door/served.mjs "$PWD" with-11528
