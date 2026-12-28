@@ -173,7 +173,13 @@ impl Engine {
         now: Micros,
         busy: &impl Fn(Id, Id) -> bool,
     ) -> Option<R<Option<ApproachWalk>>> {
-        Some(match self.goes_aside(tree, b, crew, now, busy)? {
+        let from = std::time::Instant::now();
+        let far = self.asides.get(&crew).is_some_and(Aside::is_far);
+        let goes = self.goes_aside(tree, b, crew, now, busy);
+        if goes.is_some() && far {
+            eprintln!("COST way {} bodies: {} us", b.runner.controller.ids().count(), from.elapsed().as_micros());
+        }
+        Some(match goes? {
             carried_aside::Step::Walks((_, front, _, ground, point, face)) => {
                 let hands = self.activities.members(crew).unwrap_or_default();
                 let m = hands.iter().find(|m| m.body == front).cloned();
@@ -443,7 +449,7 @@ impl Engine {
                 continue;
             }
             planned += 1;
-            if self.rests_bare(tree, k, &f, (to, back_to), now) {
+            if self.rests_bare(tree, k, &f, (to, back_to), now) && std::env::var_os("L27_NONE").is_none() {
                 let way = Return::to(k.board, front, (to, back_to), now)?;
                 return Some((way.led_farther(), apart(front, to)));
             }

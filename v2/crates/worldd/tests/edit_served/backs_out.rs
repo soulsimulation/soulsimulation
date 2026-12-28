@@ -93,3 +93,29 @@ fn i11485_with_nowhere_to_set_it_down_the_build_says_so_once() {
     assert!((1..=2).contains(&acts(&came)), "{came:?}");
     assert!(came.says.contains("no place was found"), "{came:?}");
 }
+
+#[test]
+#[ignore]
+fn i11485_cost() {
+    use super::parts_anywhere::{Beside, goes_up_beside};
+    let n: usize = std::env::var("PEOPLE").unwrap().parse().unwrap();
+    let none = std::env::var_os("L27_NONE").is_some();
+    let (plan, lay) = deck();
+    let mut crew = Crew::of(vec![USUAL; 5]);
+    crew.env = vec![("WORLDD_TEST_STOPS", "3:3")];
+    let mut free: Vec<(i64, i64)> = (-15..=15)
+        .flat_map(|i: i64| (-15..=13).map(move |j: i64| (i * 800, j * 800)))
+        .filter(|&(x, z)| {
+            // Clear of the plan and its work, of its parts, and of the builders' way in.
+            let way_in = (-7_500..=-500).contains(&x) && z < 0;
+            let work = x.abs().max(z.abs()) < 5_600;
+            !way_in && !work && lay.iter().all(|(_, (a, b, _))| (a - x).abs().max((b - z).abs()) > 1_900)
+        })
+        .collect();
+    free.sort_by_key(|(x, z)| x * x + z * z);
+    eprintln!("COST == {n} people, none {none}: {} places", free.len());
+    let beside = Beside { souls: free.into_iter().take(n).collect(), ..Beside::default() };
+    assert_eq!(beside.souls.len(), n);
+    let came = goes_up_beside(&format!("cost-{n}-{none}"), plan, &lay, &crew, &beside, usize::MAX);
+    eprintln!("COST == {n} {none}: {} of {}, says {}", came.set, came.of, came.says);
+}

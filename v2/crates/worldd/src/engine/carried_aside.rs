@@ -277,6 +277,7 @@ impl Engine {
         a.way = None;
         if a.went.len() < WALKS && a.looked.is_none_or(|t| now - t >= AGAIN) {
             a.looked = Some(now);
+            let (t0, far0) = (std::time::Instant::now(), a.far);
             let below = self.beneath(tree, &b.runner.controller, crew, now);
             let members = self.activities.everyone(parent).unwrap_or_default();
             let ours = |id: &Id| members.iter().any(|m| m.body == *id);
@@ -305,7 +306,8 @@ impl Engine {
                     .flatten()
                     .filter(new)
             };
-            let way = match here.or_else(back) {
+            let none = first && std::env::var_os("L27_NONE").is_some();
+            let way = match here.or_else(back).filter(|_| !none) {
                 Some(way) => Some((way, None)),
                 None => match &mut a.far {
                     Some(from) => self.place_far(tree, b, crew, now, (&a.went, from)),
@@ -316,6 +318,9 @@ impl Engine {
                 }
                 .map(|(w, far)| (w, Some(far))),
             };
+            if far0.is_some() {
+                eprintln!("COST look {} bodies: {} us, places {far0:?} to {:?}, found {}", b.runner.controller.ids().count(), t0.elapsed().as_micros(), a.far, way.is_some());
+            }
             if let Some((mut way, far)) = way {
                 way.aside = true;
                 a.ways += 1;
