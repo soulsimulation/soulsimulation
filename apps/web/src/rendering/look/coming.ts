@@ -9,22 +9,26 @@ import { kindOf } from './first-picture.ts';
 
 /** A thing so far beside the picture, metres, still counts as in it. */
 const MARGIN = 2;
+/** So wide the page takes what has no size, metres: the shadows of small things are left out (WorldShadowDetail.ts). */
+const WIDE = 100;
 const ball = new THREE.Sphere(), view = new THREE.Frustum(), seen = new THREE.Matrix4();
 
 export class Coming {
   readonly group = new THREE.Group();
-  private queue: { mesh: THREE.Mesh; at: THREE.Matrix4 | null }[] = [];
+  private queue: { mesh: THREE.Mesh; on: THREE.Object3D | null; at?: THREE.Matrix4 }[] = [];
   private readonly had = new WeakMap<THREE.Material, Set<string>>();
   constructor() { this.group.name = 'look: kinds still to come'; }
 
   /** From now until `end` whoever knows of such a thing says so. */
   begin() { comesSoon.take = this.take; }
-  private readonly take = (mesh: THREE.Mesh, at: THREE.Matrix4 | null = null) => { this.queue.push({ mesh, at }); };
-  /** Before each picture behind the cover: what was named since, and stands where that picture looks. */
+  private readonly take = (mesh: THREE.Mesh, on: THREE.Object3D | null = null, at?: THREE.Matrix4) => { this.queue.push({ mesh, on, at }); };
+  /** Before each picture behind the cover: what was named since. Not what stands where that picture does not look; what is not shown
+   *  yet (its file is on the way, or it is in the hand of a body still to come) has no place to go by. */
   show(scene: THREE.Scene, camera: THREE.Camera) {
     if (!this.queue.length) return;
     camera.updateMatrixWorld(); view.setFromProjectionMatrix(seen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
-    for (const { mesh, at } of this.queue) if (!mesh.userData.shadowProxy && (!at || inView(mesh, at))) for (const material of [mesh.material].flat()) {
+    this.group.position.copy(camera.position); // beside the camera nothing is too far away for its shadow
+    for (const { mesh, on, at } of this.queue) if (!mesh.userData.shadowProxy && (!on || !shown(on, scene) || inView(mesh, on, at))) for (const material of [mesh.material].flat()) {
       const kind = kindOf(mesh); let kinds = this.had.get(material); if (!kinds) this.had.set(material, kinds = new Set());
       if (!kinds.has(kind) && !((material as THREE.MeshPhysicalMaterial).transmission > 0)) { kinds.add(kind); this.group.add(sizeless(mesh, material)); }
     }
@@ -37,14 +41,16 @@ export class Coming {
   }
 }
 
-function inView({ geometry }: THREE.Mesh, at: THREE.Matrix4): boolean {
-  if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-  ball.copy(geometry.boundingSphere!).applyMatrix4(at); ball.radius += MARGIN; return view.intersectsSphere(ball);
+function shown(o: THREE.Object3D | null, scene: THREE.Scene): boolean { for (; o; o = o.parent) { if (o === scene) return true; if (!o.visible) return false; } return false; }
+function inView({ geometry }: THREE.Mesh, on: THREE.Object3D, at?: THREE.Matrix4): boolean {
+  on.updateWorldMatrix(true, false); if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+  ball.copy(geometry.boundingSphere!); if (at) ball.applyMatrix4(at); ball.applyMatrix4(on.matrixWorld); ball.radius += MARGIN; return view.intersectsSphere(ball);
 }
 /** Another thing with the same program: drawn the same way, with a shape that brings the same along, all of it in one point. */
 export function sizeless(like: THREE.Mesh, material: THREE.Material): THREE.Mesh {
   const geometry = new THREE.BufferGeometry(), { isInstancedMesh, instanceColor } = like as THREE.InstancedMesh;
   for (const [name, { array, itemSize, normalized }] of Object.entries(like.geometry.attributes)) geometry.setAttribute(name, new THREE.BufferAttribute(new (array.constructor as Float32ArrayConstructor)(itemSize * 3), itemSize, normalized));
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), WIDE);
   let o: THREE.Mesh;
   if (isInstancedMesh) { const many = o = new THREE.InstancedMesh(geometry, material, 1); if (instanceColor) many.setColorAt(0, new THREE.Color()); }
   else if ((like as THREE.SkinnedMesh).isSkinnedMesh) { const bone = new THREE.Bone(), body = o = new THREE.SkinnedMesh(geometry, material); body.add(bone); body.bind(new THREE.Skeleton([bone])); }
