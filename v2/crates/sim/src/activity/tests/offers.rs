@@ -1079,5 +1079,8 @@ fn i11433_who_accepts_is_of_the_crew() {
         assert_eq!(w.members(offer), crew);
     }
     let all = w.acts.everyone(offer).expect("live");
-    assert_eq!(all.iter().map(|m| m.body).collect::<Vec<_>>(), [b0, b2, b1, b3]);
+    assert_eq!(
+        all.iter().map(|m| m.body).collect::<Vec<_>>(),
+        [b0, b2, b1, b3]
+    );
 }
