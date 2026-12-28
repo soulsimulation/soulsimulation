@@ -4878,6 +4878,10 @@ impl Levels<'_> {
     }
 }
 
+/// What [`View::why_none_free`] says where a walk could reach a place there, were one free.
+pub const HELD_OR_NO_WAY: &str = "no place there is free to this body: each is held, or no way to it was found; next: \
+                                  look, then walk to something else it lists";
+
 /// The town as the spot tables read it (N9): N5's map for walkable ground and routes, N6's surfaces for a straight
 /// walk, N4's links for doorways and stairs.
 struct Grounds<'a> {
@@ -4968,6 +4972,12 @@ impl ClassGround for ClassGrounds<'_> {
             .get(&size)
             .map_or_else(Vec::new, |g| g.walls(node, at, far))
     }
+    fn room(&self, size: Size, node: Id, p: Vec3) -> Option<Id> {
+        self.0.get(&size)?.room(node, p)
+    }
+    fn in_room(&self, size: Size, room: Id, node: Id, p: Vec3) -> bool {
+        (self.0.get(&size)).is_none_or(|g| g.in_room(room, node, p))
+    }
     fn start(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.0.get(&size)?.start(node, p)
     }
@@ -5056,6 +5066,20 @@ impl Ground for Grounds<'_> {
         };
         self.boxes(node, [lo[0], lo[1], hi[0], hi[1]], &divides)
             .unwrap_or_default()
+    }
+
+    /// Of the rooms on the floor `node`, the first by id whose outline holds the point.
+    fn room(&self, node: Id, p: Vec3) -> Option<Id> {
+        let kids = self.tree.children(self.tree.handle(node)?)?;
+        (kids.iter().filter_map(|&h| self.tree.node(h)))
+            .filter(|n| replica::world_model::plain(n.kind().as_str()) == crate::ground::scene::ROOM)
+            .map(|n| n.id())
+            .filter(|&room| self.in_room(room, node, p))
+            .min()
+    }
+
+    fn in_room(&self, room: Id, node: Id, p: Vec3) -> bool {
+        replica::select::gap(self.tree, room, node, p).is_ok_and(|gap| gap == 0)
     }
 
     /// Where it stands, else the nearest point of the ground within [`AT_EDGE`] of it: the walk's own start
@@ -6091,8 +6115,7 @@ impl<'a> View<'a> {
             })
         };
         if (0..=crate::spots::RINGS).any(reached) {
-            "no place there is free to this body: each is held, or no way to it was found; next: look, then walk to \
-             something else it lists"
+            HELD_OR_NO_WAY
         } else {
             "no place to stand within 7 m of it can be reached on foot from where this body stands; next: look, then \
              walk to something else it lists"

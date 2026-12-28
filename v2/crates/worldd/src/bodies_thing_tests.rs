@@ -1466,6 +1466,62 @@ fn a_walk_to_a_low_thing_a_body_stands_on_ends_on_it() {
     assert!(mat < 1_000, "on the mat: {mat} µm from its middle");
 }
 
+/// #11708: a room so full that one body has room at its table, with a wide open doorway to the next room. The first who
+/// comes is at the table. With another there already, the next is told by its walk who stands there and what to do: it
+/// is neither sent to a place in the next room, 3 m off and in plain sight of the table, nor told that it has come.
+#[test]
+fn i11708_a_walk_to_a_table_in_a_full_room_is_told_who_stands_there() {
+    let filled = |id: &str, at: (i64, i64), half: (i64, i64), high: i64| {
+        solid(id, at, half, high)
+            .replace(
+                r#""parent": null"#,
+                r#""parent": "building", "slot": {"room": "r0c"}"#,
+            )
+            .replace(&format!(r#""world": [{}, 0, {}, 0], "#, at.0, at.1), "")
+    };
+    // About the north room's middle, (500, 3000): what is free is 1.2 m wide, from the table to the doorway in the
+    // room's east wall.
+    let full = [
+        filled("desk", (400, 0), (300, 300), 735),
+        filled("west", (-1_150, 0), (1_250, 600), 2_000),
+        filled("north", (-25, 1_750), (2_375, 1_150), 2_000),
+        filled("south", (-25, -1_750), (2_375, 1_150), 2_000),
+    ];
+    for taken in [false, true] {
+        let holder = if taken { (1_550, 3_000) } else { (7_000, -4_700) };
+        let (mut b, live, closed) = bench_on(&full, "building/floor-0", [(6_000, 3_000), holder]);
+        b.closed = Arc::new(closed);
+        let n = |name: &str| live.nodes[name];
+        let id = Id::new(Scope([0x88; 16]), 43).unwrap();
+        let asked = Asked {
+            body: n("walker"),
+            actor: Actor::Soul(n("walker")),
+            ask: Ask::Walk {
+                node: n("desk"),
+                point: None,
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        let ended = until_ended(&mut b, &live.tree, 4_000);
+        let (_, at) = b.pose(n("walker")).expect("standing");
+        let said = b.no_spot.get(&id).map(|r| r.detail.clone());
+        println!("#11708 taken {taken}: {ended:?} at {at:?}, {said:?}");
+        if !taken {
+            assert_eq!(ended, Some((id, Ok(()))));
+            assert!(at.x < 2_600_000, "in the table's room: {at:?}");
+            continue;
+        }
+        assert_eq!(ended, Some((id, Err("spot-none-free".to_owned()))));
+        let said = said.expect("why");
+        let who = replica::world_model::show(n("holder"));
+        assert!(said.contains(&format!("{who} is there; next: ")), "{said}");
+        assert!(said.len() <= 240, "{said}");
+    }
+}
+
 /// #8812 point 3, by hand: why a walk to a thing on the Mars hall's projector table ended 1.42 m from the table. Prints
 /// each place the spot table tries round the table's middle (the fine ones out to 400 mm, then rings 700 mm apart),
 /// and the nearest clear ground on a 50 mm grid. With the table at the foot of the tiers' stair (before #8413) no place

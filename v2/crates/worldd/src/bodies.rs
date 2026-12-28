@@ -120,12 +120,14 @@ pub enum HeldOff {
     Ground,
     /// The others at the point: it is done as near as they allow.
     Crowd,
-    /// A wall between: no place on the point's own side could be walked to.
+    /// A wall between, or another room: no place on the point's own side could be walked to.
     Wall,
 }
 /// How far from a point in a doorway's or a stair's clearance a walk there may end and be done, mm: from the middle of a
 /// passage some 4 m wide to a walker's room beside it (the test hall's double door, 2.4 m wide: 2.1 m).
 pub const PASSAGE_MOST_MM: u64 = 4 * (sim::spots::CLEAR / 1_000).unsigned_abs();
+/// Who is this near a thing is named to one who finds no place by it, µm.
+const TAKEN_NEAR: i64 = 3 * sim::spots::PITCH;
 /// How near a point another body has taken a walker must stand to be beside that body, mm: within a pace and a body's room
 /// of the point. Its walk is done as near as the crowd allows there, though the never-stuck ladder gave it up (#7115) or
 /// nobody can stand on the point itself (#10036).
@@ -2902,10 +2904,16 @@ impl Bodies {
                     });
                 }
                 let view = self.town.view_for(body).ok()?;
-                (
-                    "spot-none-free",
-                    view.why_none_free(from, (to.node, to.point())),
-                )
+                let why = view.why_none_free(from, (to.node, to.point()));
+                if why == sim::walk::town::HELD_OR_NO_WAY
+                    && let Some(detail) = self.who_is_by(world, body, to)
+                {
+                    return Some(Refusal {
+                        name: "spot-none-free",
+                        detail,
+                    });
+                }
+                ("spot-none-free", why)
             }
             _ => return None,
         };
@@ -2913,6 +2921,27 @@ impl Bodies {
             name,
             detail: detail.to_owned(),
         })
+    }
+
+    /// What a walk of `body` refused every place by `to` says when others are there: who, the nearest first, as the
+    /// body's Soul may be told of them. None when nobody is within [`TAKEN_NEAR`] of it.
+    fn who_is_by(&self, world: Option<&World<'_>>, body: Id, to: Target) -> Option<String> {
+        let mut there: Vec<(i64, Id)> = (self.runner.controller.bodies())
+            .filter(|b| b.id != body && sim::walk::node_of(b) == to.node)
+            .map(|b| (sim::spots::flat(b.pose.position, to.point()), b.id))
+            .filter(|&(far, _)| far <= TAKEN_NEAR)
+            .collect();
+        if there.is_empty() {
+            return None;
+        }
+        there.sort_unstable();
+        let told = |id: Id| world.is_none_or(|w| w.closed.tells_of(w.tree, id, Some(body)));
+        let ids: Vec<Option<Id>> = there.iter().map(|&(_, id)| told(id).then_some(id)).collect();
+        Some(format!(
+            "no place by it is free: {} {} there; next: ask for room, or walk to it again once somebody has left",
+            crate::acts::named(&ids),
+            if ids.len() == 1 { "is" } else { "are" }
+        ))
     }
 
     /// How far `body` stands from point `p` (µm, the frame of node `node`) on the level, mm; `None` when it stands in

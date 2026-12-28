@@ -146,7 +146,7 @@ fn trodden(
 }
 
 /// `ids` as a refusal says them: "a", "a and b", "a, b and 3 more"; one kept from the reader is "somebody".
-fn named(ids: &[Option<Id>]) -> String {
+pub(crate) fn named(ids: &[Option<Id>]) -> String {
     let say =
         |id: &Option<Id>| id.map_or_else(|| "somebody".to_owned(), replica::world_model::show);
     match ids {

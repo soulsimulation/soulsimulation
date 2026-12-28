@@ -14590,8 +14590,8 @@ fn stopped_short_detail(mm: u64, by: HeldOff, thing: Option<Option<u64>>) -> Str
     }
     if by == HeldOff::Wall {
         return format!(
-            "stopped {mm} mm short of where it was sent: a wall stands between, and no free place on its other side can \
-             be walked to now; next: look for a door to that side, or walk again once others have left"
+            "stopped {mm} mm short of where it was sent: that is behind a wall or in another room, and no free \
+             place there can be walked to now; next: look for a door to it, or walk again once others have left"
         );
     }
     format!(
