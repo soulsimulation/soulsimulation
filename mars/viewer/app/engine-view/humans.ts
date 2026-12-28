@@ -2043,7 +2043,7 @@ export class HumanViews {
         if (act.lying.face === 'back') restOnGround(v, h, lieFloor, v.bench ?? 0);
         // On the back the standing clip's stride (one foot forward, one back) would lift one leg and sink the other
         // foot through the ground (a shoe seemed to float apart): lay both legs out long, heels resting on the ground.
-        if (act.lying.face === 'back' && v.legs.length >= 2) lyingLegs(v, lieFloor, v.bench ?? 0);
+        if (act.lying.face === 'back' && v.legs.length >= 2) lyingLegs(v, lieFloor, v.bench ?? 0, act.lying.planted);
         if (act.lying.face === 'front' && v.legs.length >= 2) frontLegs(v, h, lieFloor, tilt);
       }
       else {
@@ -3841,7 +3841,9 @@ function restOnGround(v: View, h: THREE.Object3D, floor: number, bench = 0) {
   h.position.y += need; h.updateMatrixWorld(true);
 }
 
-function lyingLegs(v: View, floor: number, bench = 0) {
+function lyingLegs(v: View, floor: number, up = 0, planted = false) {
+  // on a raised thing the feet stand on the ground beside it (sit-ups), or the legs lie on the thing (the sky watched from a hammock)
+  const bench = planted ? up : 0, under = (x: number, z: number) => (up > 0 ? floor : groundUnder(x, z, floor));
   const hips = v.legs.map((l) => l.upper.getWorldPosition(V()));
   const mid = hips[0].clone().add(hips[1]).multiplyScalar(0.5);
   // along the body, from the head end to the hips (the clip's feet lie that way)
@@ -3857,12 +3859,12 @@ function lyingLegs(v: View, floor: number, bench = 0) {
     // on a bench: knees bent over its end, feet planted on the ground either side; on the ground: legs out long
     const goal = bench > 0 ? hips[i].clone().addScaledVector(down, len * 0.55).addScaledVector(across, side * 0.24).setY(floor - bench + 0.1)
       : hips[i].clone().addScaledVector(down, len * 0.96).addScaledVector(across, side * 0.06);
-    if (!bench) goal.setY(groundUnder(goal.x, goal.z, floor) + 0.1);
+    if (!bench) goal.setY(under(goal.x, goal.z) + 0.1);
     legTo(l, v.ankle[i], goal, V().copy(UP).addScaledVector(across, side * 0.25), 0.999, q);
     l.foot.updateMatrixWorld(true);
     // rest the heel on the ground: lift (or lower) by the shoe's lowest point
     const low = lowestY(v.surf.foot.get(l.side));
-    const sole = bench > 0 ? floor - bench : groundUnder(goal.x, goal.z, floor);
+    const sole = bench > 0 ? floor - bench : under(goal.x, goal.z);
     if (Number.isFinite(low) && Math.abs(low - (sole + 0.01)) > 0.005) legTo(l, v.ankle[i], goal.setY(goal.y + sole + 0.01 - low), V().copy(UP).addScaledVector(across, side * 0.25), 0.999, q);
   });
 }

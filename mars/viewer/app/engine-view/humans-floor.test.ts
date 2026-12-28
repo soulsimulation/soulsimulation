@@ -120,3 +120,25 @@ test('actual rig plants both push-up feet throughout entry, repetitions and exit
   const cancelPose=cancelled(.6);cancelled(1.7);assert.ok(distance(cancelPose,cancelled(.6))<1e-5,'walk cancellation surface evaluation is order independent');
   views.clear();setHumanGround(null);
 });
+
+test('on a raised thing the legs lie on the thing while the sky is watched, and stand on the ground beside it in sit-ups',async()=>{
+  const views=new HumanViews();views.setTemplates([await template()]);setHumanGround(()=>0);
+  const up=.8,lowest=(activity:string)=>{
+    const person:SampledHuman={id:'raised',p:[1,0,0],yaw:0,walk:0,walkDist:0,activity,activityAge:5,seatHeight:up};
+    views.setFrame([person],5);views.render(1);
+    const out={L:Infinity,R:Infinity},p=new THREE.Vector3();let n=0;
+    views.bodyObject('raised')!.traverse(o=>{
+      const m=o as THREE.SkinnedMesh;if(!m.isSkinnedMesh||m.userData.bodyDraw)return;
+      const pos=m.geometry.getAttribute('position'),si=m.geometry.getAttribute('skinIndex'),sw=m.geometry.getAttribute('skinWeight');if(!si||!sw)return;
+      for(let i=0;i<pos.count;i++){
+        let k=0;for(let j=1;j<4;j++)if(sw.getComponent(i,j)>sw.getComponent(i,k))k=j;
+        const leg=/^(Foot|Toe|LowerLeg|UpperLeg).*([LR])$/.exec(m.skeleton.bones[si.getComponent(i,k)]?.name??'');if(!leg)continue;
+        m.getVertexPosition(i,p).applyMatrix4(m.matrixWorld);n++;const side=leg[2] as 'L'|'R';out[side]=Math.min(out[side],p.y);
+      }
+    });
+    assert.ok(n>200,'legs measured');return [out.L,out.R];
+  };
+  for(const y of lowest('stargaze'))assert.ok(Math.abs(y-up)<.06,`a leg lies on the thing, not through it: ${y}`);
+  for(const y of lowest('situps'))assert.ok(y>-.02&&y<.12,`the feet stand on the ground: ${y}`);
+  views.clear();setHumanGround(null);
+});
