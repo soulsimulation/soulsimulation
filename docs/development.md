@@ -491,6 +491,8 @@ the port it began with, for the Soul knows the world by its address. Its path ha
 - **Newer kinds of things** in your checkout do not change a world that is there. The line `kinds` counts them and gives the
   command that takes them. That command has no way back of its own, so copy the folder first. An older engine leaves out
   what it cannot read of them.
+- **Its own rules** come along to another engine. Each start has a line `rule` for every one: that it counts; since when and
+  why the world skips it, and what to do; or that this engine takes no such rule.
 - **To be rid of the past,** stop the world and delete `store` in its folder, and `world/history` with it. The world goes on
   where it was; from then on it saves no past, and there is no way to begin a new one. The start says so.
 - **How it ends.** Ctrl-C ends its programs and its Soul; the folder stays as it is. So does a kill, by the same small

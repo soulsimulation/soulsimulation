@@ -8,6 +8,7 @@
 //   <folder>/rule look <any of these>   what it is, what it may do and what it will do; nothing is switched on
 //   <folder>/rule off [weather|pace|act] the world's own again: every rule, or the one for that question
 //   <folder>/rule                       how it stands: used since when, or skipped since when and why
+//   node rule.mjs <folder> <run.sh's pid> started   run.sh alone, once the world is up: a line for each rule it asks for
 //
 // `on` runs the engine's own checks first (`worldd addon --check`) and changes nothing when one does not hold. Then it
 // sets the rule, has run.sh start the world again (SIGUSR1), waits until the world itself says that it goes by the rule,
@@ -24,6 +25,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSy
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isMain } from '../../../tools/lib/is-main.mjs';
+import { copies } from './before.mjs';
 import { canTell, holder } from './copy.mjs';
 import { asWord, noted } from './stays.mjs';
 
@@ -221,15 +223,33 @@ function state(w) {
   return [said, ...more].join('\n');
 }
 
+/** For the start of a world, on any engine: how each rule it asks for stands. One that an engine no longer takes would else give
+ *  way to the world's own answer without a word (#10888). → lines, or '' */
+async function started(w) {
+  const began = Date.now(), asks = Object.entries(json(join(w.dir, 'world/world.json'))?.addons ?? {}).filter(([, it]) => it?.name);
+  if (!asks.length) return '';
+  const fresh = () => (json(join(w.dir, 'world/health.json'))?.at_unix_ms ?? 0) >= began;   // not the word of the last run
+  for (const end = began + 10_000; !fresh() && Date.now() < end;) await sleep(200);
+  const said = addon(w).said, before = copies(w.dir).some((c) => c.why === 'before');
+  const mend = (q) => `Mend it and switch it on again, or ${command(w)} off ${q}${before ? `. The world as it was before another engine ran it is kept too: ${start(w)} --back` : ''}`;
+  return asks.map(([q, { name }]) => {
+    const now = told(w, q), of = QUESTIONS[q];
+    if (!of || !said.includes(`--${q} <file.wasm>`)) return `rule  ${name}: this engine takes no rule for ${q}; ${of?.own ?? 'the world\'s own answer'} instead, until an engine runs it that takes one`;
+    if (!fresh() || !now?.name) return `rule  ${name}: the world does not say yet whether it goes by it. Ask in a minute: ${command(w)}`;
+    return now.skipped_since ? `rule  ${name}: ${of.fails(now)}. ${mend(q)}` : `rule  ${name} ${of.does}`;
+  }).join('\n');
+}
+
 export async function rule(dir, startedBy, [what, ...rest]) {
   if (what === 'on' && [1, 2].includes(rest.length)) return on(change(dir, startedBy), ...rest);
   if (what === 'look' && [1, 2].includes(rest.length)) return look(world(dir), ...rest);
   if (what === 'off' && rest.length < 2) return off(change(dir, startedBy), rest[0]);
   if (what === undefined) return state(world(dir));
+  if (what === 'started' && !rest.length) return started(world(dir));
   return refuse('rule on <name of an add-on in v2/addons | its folder | a .wasm file>, rule look <the same>, rule off, or rule alone for how it stands');
 }
 
 if (isMain(import.meta.url)) {
   const [dir, startedBy, ...words] = process.argv.slice(2);
-  try { console.log(await rule(dir, startedBy, words)); } catch (e) { console.error(`rule: ${e.message}`); process.exitCode = 1; }
+  try { const said = await rule(dir, startedBy, words); if (said) console.log(said); } catch (e) { console.error(`rule: ${e.message}`); process.exitCode = 1; }
 }

@@ -147,6 +147,23 @@ test('a rule the world skips is told as such, by `on` and by `rule` alone', asyn
   assert.match(w.say().said, /Mend it and switch it on again, or \S+\/rule off$/);
 });
 
+test('a start says how each rule of the world stands: it counts, it is skipped, or this engine takes none for that', async () => {
+  const w = await world(), rain = own();
+  assert.equal(w.say('started').said, '', 'a world without a rule of its own says nothing');
+  assert.ok(w.say('on', rain).ok);
+  assert.equal(w.say('started').said, 'rule  evening_rain makes the weather');
+  const meta = join(w.dir, 'world/world.json'), it = JSON.parse(readFileSync(meta, 'utf8')), set = (addons) => writeFileSync(meta, JSON.stringify({ ...it, addons }));
+  set({ ...it.addons, act: { name: 'quiet_hours', module: '1220' }, tide: { name: 'moon', module: '1220' } });
+  assert.deepEqual(w.say('started').said.split('\n').slice(1), ['rule  quiet_hours: this engine takes no rule for act; every act as the world has it instead, until an engine runs it that takes one',
+    'rule  moon: this engine takes no rule for tide; the world\'s own answer instead, until an engine runs it that takes one']);
+  const skips = await world('skip'), before = `${skips.dir}.before`;
+  skips.say('on', 'evening-rain');
+  assert.match(skips.say('started').said, /^rule  evening_rain: skipped since 2026-12-27, because it took too long; the world's own weather instead\. Mend it and switch it on again, or \S+\/rule off weather$/);
+  folders.push(before);
+  mkdirSync(join(before, '1-kit-2.52'), { recursive: true }); writeFileSync(join(before, '1-kit-2.52.json'), JSON.stringify({ why: 'before' }));
+  assert.match(skips.say('started').said, /off weather\. The world as it was before another engine ran it is kept too: v2\/tools\/dev\/run\.sh --dir \S+ --back$/);
+});
+
 test('no signal goes to an id that is another program\'s by the time the rule is checked', async () => {
   const w = await world();
   writeFileSync(join(w.dir, 'engine/ended'), '');

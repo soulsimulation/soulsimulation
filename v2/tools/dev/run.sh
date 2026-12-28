@@ -555,6 +555,7 @@ if [ -n "$COPY" ]; then
   if [ -n "$STAYS" ]; then
     echo "folder  $DIR: $(node "$V2/tools/dev/stays.mjs" weighs "$DIR")"
     [ -z "$BORN" ] || node "$V2/tools/dev/stays.mjs" kinds "$DIR" "$BIN/worldd" "$(cd "$V2/../content/kinds" && pwd)"
+    [ -z "$BORN" ] || node "$V2/tools/dev/rule.mjs" "$DIR" $$ started || true
     echo "end   Ctrl-C stops it: its programs and its Soul end, the folder stays. To go on: v2/tools/dev/run.sh --dir $DIR${PAGE:+ --page}"
   else
     echo "end   Ctrl-C ends the copy: its programs, its Soul and its folder go"
