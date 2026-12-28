@@ -62,16 +62,44 @@ type Delta = (
 /// edit does not itself register again, with its kind's plain name; [`Projection::check`] judges their stand points.
 ///
 /// And, once their stand points are found on the ground the edit leaves ([`Projection::stands_after`]), the places that
-/// have to be boarded and have no ground to board them from (#10384).
+/// have to be boarded and have no ground to board them from (#10384), and the things farther from it than a step (#11181).
 ///
 /// And the course of its own that each boat or balloon has where the edit leaves it ([`courses`], #11169).
 pub struct Projection(
     Vec<Delta>,
     Vec<(Id, sim::slots::Footprint)>,
     Option<Near>,
-    Option<BTreeSet<(Ref, u64)>>,
+    Option<Boarded>,
     Vec<(Ref, Option<sim::courses::Course>)>,
 );
+
+/// What was found out about the ground the affected places are boarded from ([`Projection::stands_after`]).
+#[derive(Default)]
+struct Boarded {
+    /// The places that have none in reach (#10384).
+    none: BTreeSet<(Ref, u64)>,
+    /// The things of which every place lies farther from its floor's edge than a step (#11181).
+    apart: BTreeMap<Ref, Apart>,
+}
+
+/// A thing farther from the floor it is boarded from than a body steps (#11181), as a receipt says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Apart {
+    /// Its kind in words.
+    kind: String,
+    /// The open gap, µm.
+    gap: i64,
+    /// Where on its floor it would lie right beside the edge, µm (x and z).
+    to: [i64; 2],
+}
+
+/// What an edit or an undo tells its asker of the things it leaves in their places ([`Projection::install`]): the places
+/// nobody can board ([`nobody_boards`]) and the things farther off than a step ([`far_to_board`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Filed {
+    pub nobody: BTreeSet<(Id, u64)>,
+    pub apart: BTreeMap<Id, Apart>,
+}
 
 /// The planned guard, and each thing near the edit with its kind in words (#8544).
 type Near = (Arc<sim::edit::safety::Guard>, Vec<(Id, String)>);
@@ -1452,21 +1480,43 @@ impl Projection {
         let ground = view.ground();
         let mut boxes = crate::places::Boxes::default();
         let mut floors = boards.then(crate::places::Floors::default);
-        let mut unboarded = BTreeSet::new();
-        for (thing, places, _, runs, ..) in &mut self.0 {
+        let mut found = Boarded::default();
+        for (thing, places, own, runs, ..) in &mut self.0 {
+            // The nearest of its places that lies too far off, while none lies near enough. A ride's is where it stops.
+            let mut far: Option<(Id, sim::slots::Apart)> = None;
+            let mut near = !boards || !runs.is_empty();
             for (p, _, reach) in places {
                 if !awaited() {
                     return Err(ended());
                 }
                 if !crate::places::file(view, ground, p, *reach, (&mut boxes, floors.as_mut())) {
-                    unboarded.insert((*thing, p.place.slot));
+                    found.none.insert((*thing, p.place.slot));
+                } else if *reach > 0 && !near {
+                    match sim::slots::apart(view, p, own) {
+                        Some(a) if far.is_none_or(|(_, f)| a.gap < f.gap) => {
+                            far = Some((p.thing, a))
+                        }
+                        Some(_) => {}
+                        None => near = true,
+                    }
                 }
                 for r in runs.iter_mut().filter(|r| r.slot == p.place.slot) {
                     r.stands_at(p);
                 }
             }
+            if let Some((id, a)) = far.filter(|_| !near)
+                && let Some(n) = view.tree.handle(id).and_then(|h| view.tree.node(h))
+                && let Some((_, at, _)) = on_floor(view.tree, Some(ground), id, Vec3::ZERO)
+            {
+                let apart = Apart {
+                    kind: kind_in_words(n.kind().as_str()),
+                    gap: a.gap,
+                    to: [at.x + a.by[0], at.z + a.by[1]],
+                };
+                found.apart.insert(*thing, apart);
+            }
         }
-        self.3 = Some(unboarded);
+        self.3 = Some(found);
         Ok(())
     }
 
@@ -1537,14 +1587,14 @@ impl Projection {
     /// ([`Projection::stands_after`]). `town`: the walkers' town with this edit installed, on which they are found here
     /// when they were not, all but ground to board one from.
     ///
-    /// Returns the places that have a boarding reach and no ground to board them from (#10384), for the receipt's words
-    /// ([`nobody_boards`]).
+    /// Returns the places that have a boarding reach and no ground to board them from (#10384), and the things farther
+    /// from it than a step (#11181), for the receipt's words.
     pub fn install(
         mut self,
         slots: &mut Slots,
         names: &BTreeMap<u64, Id>,
         town: Option<&mut sim::walk::town::Town>,
-    ) -> Result<BTreeSet<(Id, u64)>, replica::effects::Refusal> {
+    ) -> Result<Filed, replica::effects::Refusal> {
         // Canonical slots have unique numbers, names come from this exact commit, and check() just confirmed
         // occupancy on this tick. No body step interleaves commit and install, so legal prepared input cannot
         // fail replacement after the replica has committed.
@@ -1566,8 +1616,12 @@ impl Projection {
                 slots.footprint(thing, own);
             }
         }
-        let unboarded = self.3.unwrap_or_default();
-        let nobody = unboarded.iter().map(|&(r, slot)| (id(r), slot)).collect();
+        let found = self.3.unwrap_or_default();
+        let unboarded = found.none;
+        let filed = Filed {
+            nobody: unboarded.iter().map(|&(r, slot)| (id(r), slot)).collect(),
+            apart: found.apart.into_iter().map(|(r, a)| (id(r), a)).collect(),
+        };
         for (named, places, own, runs, trips, holds) in self.0 {
             let thing = id(named);
             slots.footprint(thing, own);
@@ -1605,7 +1659,17 @@ impl Projection {
         for (named, course) in self.4 {
             slots.give_course(id(named), course);
         }
-        Ok(nobody)
+        Ok(filed)
+    }
+
+    /// What a check-only edit answers of the things farther off than a step (#11181), as its commit would: one it would
+    /// place has no id to go by yet. `hidden`: what its asker is not told of.
+    pub fn far_to_board(&self, hidden: &dyn Fn(Id) -> bool) -> Option<(&'static str, String)> {
+        let found = self.3.as_ref()?;
+        far_words(found.apart.iter().filter_map(|(r, a)| match r {
+            Ref::Node(id) => (!hidden(*id)).then_some((Some(*id), a)),
+            Ref::New(_) => Some((None, a)),
+        }))
     }
 }
 
@@ -1649,6 +1713,49 @@ pub fn nobody_boards(tree: &Tree, places: &BTreeSet<(Id, u64)>) -> Option<(&'sta
             said.join(", ")
         );
         (NO_GROUND, words)
+    })
+}
+
+/// What a receipt names beside its words when a thing lies farther from the floor it is boarded from than a step.
+pub const FAR_TO_BOARD: &str = "souls:far-to-board";
+
+/// #11181: `apart`, the things of an edit or an undo that lie farther from the floor they are boarded from than a body steps
+/// ([`Projection::install`]), in words for whoever asked for it, each with the place where it would lie right, and the
+/// name they go by ([`FAR_TO_BOARD`]). They are boarded all the same. None for none.
+pub fn far_to_board(apart: &BTreeMap<Id, Apart>) -> Option<(&'static str, String)> {
+    far_words(apart.iter().map(|(id, a)| (Some(*id), a)))
+}
+
+fn far_words<'a>(
+    apart: impl Iterator<Item = (Option<Id>, &'a Apart)>,
+) -> Option<(&'static str, String)> {
+    let mut said: Vec<String> = apart
+        .map(|(id, a)| {
+            let id = id.map_or_else(String::new, |id| {
+                format!(" {}", replica::world_model::show(id))
+            });
+            format!(
+                "the {}{id}, {} m from the edge one boards it from (right beside it: x {}, z {})",
+                a.kind,
+                metres(a.gap),
+                metres(a.to[0]),
+                metres(a.to[1])
+            )
+        })
+        .collect();
+    let more = said.len().saturating_sub(NO_GROUND_SAID);
+    if more > 0 {
+        said.truncate(NO_GROUND_SAID);
+        said.push(format!("{more} more"));
+    }
+    (!said.is_empty()).then(|| {
+        let words = format!(
+            "farther off than a step of {} m, so whoever gets in or out crosses the gap on nothing: {}; next: move each \
+             right beside its edge",
+            metres(sim::slots::STEP_ACROSS),
+            said.join(", ")
+        );
+        (FAR_TO_BOARD, words)
     })
 }
 
