@@ -21,7 +21,8 @@ import type { Sequences } from './camera/broadcast-sequences.ts';
 import { FIGURE_WAIT, FIRST, firstPose, Waiting, wantedOf, type FirstPicture } from './camera/broadcast-opening.ts';
 import { errorText, retryImport } from './retry-import.ts';
 import { loadAlone } from './quietly.ts';
-import type { ChunkLike } from './camera/future.ts';
+import { futureOf, type ChunkLike } from './camera/future.ts';
+import { drawnSize, looksNow, nearBy, nearPose, rideNear, unplaced, wayOf, type NearRide } from './camera/ride-near.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
 import { COVER_AREA, COVER_GRID, EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, acrossShare, bodyPoints, coverShare, type EmptyWhy } from './broadcast-empty.ts';
@@ -308,9 +309,11 @@ export class WorldBroadcast {
   private souls: Souls = null; private soulsAt = -Infinity; private listed = new Map<string, number>();
   ride: { azimuth: number; checked: number;
     /** #10946: while the viewer stays on it: how near, since when this side, which side it is, and a slow move to the next. */
-    near?: number; since?: number; badAt?: number; n?: number; cut?: boolean; move?: { from: RideSide; to: RideSide; began: number; lasts: number } | null } | null = null;
+    near?: number; since?: number; badAt?: number; n?: number; cut?: boolean; move?: { from: RideSide; to: RideSide; began: number; lasts: number } | null;
+    /** A ride that is small as drawn: its own shot (camera/ride-near.ts). */
+    small?: NearRide; at?: readonly number[] } | null = null;
   /** #6977: where the next ride shot starts in `riderAzimuths` (rideEntry). */
-  private rideSide = 0;
+  private rideSide = 0; private rideListed = -Infinity;
   /** C21: the planner's beat last frame, for the cut log. */
   lastBeat: { kind: string; lead: string; wide: boolean } | null = null;
   /** C21 fix round: the one cut clock, the wall second of the last cut on screen whatever made it (the planner's own,
@@ -671,7 +674,9 @@ export class WorldBroadcast {
     // (while the viewer stays, the picture waits on the ground for who of the scene is still getting in)
     if (ridden && !(this.stage?.filming && !on() && wallSeconds - this.cutClock < MIN_CUT) && !(on() && !this.ride && scenes!.boarding(ridden, focus, frame, tick, dt, wallSeconds))) { this.lastTick = tick; this.opening = null; this.blank = null;
       this.framing = { path: 'ride', id: choice.key, cut: false, key: choice.key, why: 'ride', tier: choice.tier ?? null, souls: [focus], move: 'drift' };
-      const pose = this.riderShot(ridden, frame[focus].p, wallSeconds, movementDt, renderRoots);
+      const pose = this.riderShot(ridden, frame[focus].p, wallSeconds, movementDt, renderRoots, tick * dt, () => futureOf(this.hints?.().chunks ?? [], focus, tick, dt));
+      // (its first place is still looked for: the picture on screen stands for these few)
+      if (!pose) { this.framing = this.rundownHeld(); return { pose: this.onScreen!, shot: `${choice.label}:ride-side`, held: true as const }; }
       if (on() && this.ride) this.framing = { ...this.framing, id: `${choice.key}|ride|${this.ride.n ?? 0}`, cut: !!this.ride.cut };
       else if (this.ride?.cut) this.framing = { ...this.framing, cut: true };
       return { pose, shot: `${choice.label}:ride-side` }; }
@@ -774,7 +779,8 @@ export class WorldBroadcast {
   rundownHeld(): Framing | null { return this.rundown.current; }
   /** The ride shot (see riderPose): a clear side is picked on entry and re-checked once a second against the drawn
    * scenery (hills, trees, buildings near a low basket); a blocked side cuts to the next clear one. */
-  private riderShot(c: CarrierPose, rider: readonly number[], wallSeconds: number, step: number, renderRoots: readonly THREE.Object3D[]): CameraPose {
+  private riderShot(c: CarrierPose, rider: readonly number[], wallSeconds: number, step: number, renderRoots: readonly THREE.Object3D[], clock: number, future: () => readonly number[]): CameraPose | null {
+    const small = this.smallRide(c, rider, wallSeconds, clock, renderRoots, future); if (small) return small === 'soon' ? null : small;
     const head = [rider[0], rider[1] + 1.6, rider[2]];
     let prepared = false, anew = false;
     const clear = (azimuth: number, near = this.ride?.near ?? 1) => { if (!prepared) { this.rendered.prepare(renderRoots); prepared = true; }
@@ -796,6 +802,23 @@ export class WorldBroadcast {
         else if (!free) { const to = riderAzimuths(this.ride.azimuth - Math.PI / 2).find(a => clear(a)); if (to !== undefined) this.ride.azimuth = to; } }
     }
     return riderPose(c, this.ride.azimuth, this.ride.near);
+  }
+  /** A ride that is small as drawn is filmed from near, on the open street (camera/ride-near.ts); 'soon': its first place is still looked for; null: it is big, or nobody knows. */
+  private smallRide(c: CarrierPose, rider: readonly number[], now: number, clock: number, roots: readonly THREE.Object3D[], future: () => readonly number[]): CameraPose | 'soon' | null {
+    const r = this.ride, jumped = !!r?.at && Math.hypot(c.p[0] - r.at[0], c.p[1] - r.at[1], c.p[2] - r.at[2]) > 3;
+    if (r && !r.small && !jumped) { r.at = c.p; return null; }
+    const size = r?.small && !jumped ? r.small.size : drawnSize(roots, c.p);
+    if (!size || nearBy(size) === null) { if (r?.small) this.ride = null; else if (r) r.at = c.p; return null; }
+    const was = jumped ? null : r?.small ?? null, dr = this.rendered, whole = !this.onScreen, point = (b: readonly number[]) => ({ x: { p: b, points: [b] } });
+    const next = () => rideNear(was, size, wayOf(c.p, rider, future()), c.yaw, now, clock, !!this.stay?.staying, this.rideSide,
+      { clear: (p, m) => dr.clear(p, m), reach: (a, b) => dr.reach(a, b), sees: (a, b) => dr.seen({ position: a } as unknown as CameraPose, ['x'], point(b) as never) === 1 }, whole);
+    // (what is drawn is listed anew once a second, on a picture of its own; the ride waits for that one before its first place is looked for)
+    const looks = looksNow(was, now), lists = looks && (!r || jumped || now - this.rideListed >= 1 || now < this.rideListed);
+    if (lists) { dr.prepare(roots); this.rideListed = now; if (!whole) { const small = was ?? unplaced(size, now); small.cut = false; this.ride = { azimuth: small.place?.azimuth ?? 0, checked: now, n: small.n, cut: false, small, at: c.p }; return small.place ? nearPose(c.p, size, small.place) : 'soon'; } }
+    const small = looks ? dr.drawn(next) : next();
+    if (small.place && !was?.place) this.rideSide = (this.rideSide + 1) % 8;
+    this.ride = { azimuth: small.place?.azimuth ?? 0, checked: now, n: small.n, cut: small.cut, small, at: c.p };
+    return small.place ? nearPose(c.p, size, small.place) : 'soon';
   }
   /** #10979: the page's first picture, pushed in on slowly (firstPose), while the rest is built (nobody is filmed: the ground
    *  they stand on isn't there) and then until somebody has their figure (FIGURE_WAIT s at most). It is on screen as it
