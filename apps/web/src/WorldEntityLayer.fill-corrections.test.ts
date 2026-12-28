@@ -87,3 +87,9 @@ test('one thing that cannot be drawn does not end the filling', async () => {
   const p = await page(), draw = p.self.draw; p.self.draw = function (e, ...a) { if (e.id === 'held') throw new Error('no picture'); return draw.call(this, e, ...a); };
   await p.filled(); assert.deepEqual([p.drew, p.self.stats.lastError], [['near 0', 'far 8', 'gone 12', 'last 16'], 'held: Error: no picture']); p.layer.dispose();
 });
+
+test('ground that is shaped anew waits, with what the diff says of a thing', async () => {
+  const p = await page(); let grounds = 0; p.self.rebuildTerrain = () => { grounds++; };
+  p.say([thing('near', 90)], [], { ground: { ...p.self.model.ground() } }, { tiles: ['0,0'] }); assert.deepEqual([p.at('near'), grounds, p.self.seq], [0, 0, 10]);
+  await p.filled(); p.picture(); assert.deepEqual([p.at('near'), grounds, p.self.seq], [90, 1, 11]); p.layer.dispose();
+});
