@@ -18,6 +18,8 @@
 //!   [`BOUNDS_MOST_MM`];
 //! - `kind.floor-outside`: a record that declares floors, stairs or ladders with no `geometry.bounds_mm`, or a floor
 //!   that reaches outside them (#6859);
+//! - `kind.building`: a `building` section that can't be built as it stands ([`super::building`], #11540), named by the
+//!   row; one with too many rows is `kind.too-many`, and one whose floors span too much `kind.too-large`;
 //! - `kind.place-outside`: a record with a slot that admits a body and no `geometry.bounds_mm`, or such a slot whose
 //!   point, or the space its other bodies take (`fits_mm`), reaches outside them (#6877); a length of such a place
 //!   past [`BOUNDS_MOST_MM`] is `kind.too-large`;
@@ -33,7 +35,8 @@
 //!   `places_mm`; `places_mm` not one distinct place for each thing a thing slot of several admits; `hang` on a slot
 //!   that does not admit things, or without `fits_mm` ([`slot_places_within`], a new definition only: [`read_new`]);
 //! - `kind.too-many`: over [`SLOT_PLACES_MOST`] places in one slot for things, over [`PLACES_MOST`] in all such slots, or
-//!   over [`SOLIDS_MOST`] rows in `geometry.solids_mm` (a new definition only: [`read_new`]);
+//!   over [`SOLIDS_MOST`] rows in `geometry.solids_mm` (a new definition only: [`read_new`]); a building has at most
+//!   [`super::building::SOLIDS_MOST`];
 //! - `kind.invalid`, a new definition only ([`read_new`]): a number anywhere in it past [`NUMBER_MOST`], or a length,
 //!   a speed or a time past what a world can hold ([`most_of`]);
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
@@ -84,10 +87,31 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
-const SECTIONS: [&str; 22] = [
-    "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
-    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew",
-    "roams", "moves",
+const SECTIONS: [&str; 24] = [
+    "from",
+    "format",
+    "kind",
+    "owner",
+    "state",
+    "links",
+    "points",
+    "slots",
+    "children",
+    "geometry",
+    "motion",
+    "loose",
+    "forms",
+    "roles",
+    "looks",
+    "text",
+    "card",
+    "howtos",
+    "ground",
+    "crew",
+    "roams",
+    "moves",
+    "reactions",
+    "building",
 ];
 /// What is said of a `vehicle` section, also where a file brings the record along.
 const OWN_VEHICLE: &str = "nothing a creator makes can be driven or steered yet: leave the vehicle section out and it \
@@ -129,7 +153,7 @@ pub struct Defined {
     pub moves: Vec<crate::moves::Move>,
 }
 
-type Why = (&'static str, String);
+pub(super) type Why = (&'static str, String);
 
 fn invalid<T>(why: impl Into<String>) -> Result<T, Why> {
     Err(("kind.invalid", why.into()))
@@ -710,6 +734,8 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
     // #9006: where its crew stands, as a boot kind's entry says it.
     super::crew::Crew::read(&entry).or_else(invalid)?;
     super::roams::Roams::read(&entry).or_else(invalid)?;
+    // What it begins by itself, each as an act of the world's (#2853).
+    super::reactions::read_in(&mut entry, held.then_some(&newer)).or_else(invalid)?;
     let name = entry.get("kind").and_then(Json::str).unwrap_or("");
     let Some((ns, _)) = name.split_once(':') else {
         return invalid("kind is namespace:name");
@@ -783,7 +809,14 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
             format!("geometry.bounds_mm {big:?} is over {BOUNDS_MOST_MM} mm"),
         ));
     }
-    if let Some(v) = entry.get("geometry").and_then(|g| g.get("solids_mm")) {
+    // What follows a state of the thing (#11564): with it, no box at all may be what always stands.
+    super::follows::fits(&entry).or_else(invalid)?;
+    let none = |v: &Json| super::follows::any(&entry) && v.arr().is_some_and(<[Json]>::is_empty);
+    if let Some(v) = entry
+        .get("geometry")
+        .and_then(|g| g.get("solids_mm"))
+        .filter(|v| !none(v))
+    {
         own_solids(v)?;
     }
     activity_checked(&entry, held.then_some(&newer))?;
@@ -800,6 +833,17 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
     let full = full_name(name, &bytes);
     let name = name.to_owned();
     let name = name.as_str();
+    // #11540: what a building of it holds. A record the world has from before that this version would refuse keeps its
+    // place, without its storeys, as one with a section nobody knows.
+    if let Err(why) = super::building::check(&entry, bounds_of(&entry)) {
+        if !held {
+            return Err(why);
+        }
+        if let Json::Obj(all) = &mut entry {
+            all.retain(|(k, _)| k != super::building::KEY);
+        }
+        newer.borrow_mut().push(super::building::KEY.to_owned());
+    }
     // From here on every amount is within its most, so the kind and the entry say the same.
     if new {
         numbers_within(&entry, "", TOP)?;
@@ -813,8 +857,17 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
             .unwrap_or(&[])
             .iter()
             .filter(|(k, _)| {
-                !["forms", "roles", "looks", "text", "card", "ground", "moves"]
-                    .contains(&k.as_str())
+                ![
+                    "forms",
+                    "roles",
+                    "looks",
+                    "text",
+                    "card",
+                    "ground",
+                    "moves",
+                    "reactions",
+                ]
+                .contains(&k.as_str())
             })
             .map(|(k, v)| {
                 // The parts a page draws sit beside the bounds the loader reads.
@@ -866,6 +919,11 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Def
     if !ways.is_empty() {
         floors_within(&entry, &ways)?;
         kind.children.insert(super::ways::FLOOR.to_owned());
+    }
+    // One that says what a building of it holds (#11540) admits its floors and its doors, as a house of the library.
+    if super::building::has(&entry) {
+        let holds = [super::ways::FLOOR, "thing"].map(str::to_owned);
+        kind.children.extend(holds);
     }
     // One walked along its line gets its floor from the world (#11070).
     if super::ways::Deck::read(&entry).or_else(invalid)?.is_some() {
@@ -930,6 +988,7 @@ pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why
     super::act_words::acts_worded(&d.entry)?;
     effect_words_checked(&d.entry)?;
     super::newer::acts_known(&d.entry)?;
+    super::reactions::no_ring(&[(&d.full, &d.entry)], &d.full)?;
     not_too_many(&d.entry)?;
     slot_places_within(&d.entry)?;
     tops_within(&d.entry)?;
@@ -1186,7 +1245,10 @@ fn not_too_many(entry: &Json) -> Result<(), Why> {
     }
     let boxes = entry.get("geometry").and_then(|g| g.get("solids_mm"));
     let boxes = boxes.and_then(Json::arr).map_or(0, <[Json]>::len);
-    if boxes > SOLIDS_MOST {
+    let of_states = super::follows::read(entry).unwrap_or_default();
+    let boxes = boxes + of_states.iter().map(|w| w.solids.len()).sum::<usize>();
+    // A building's walls have a limit of their own (#11540).
+    if boxes > SOLIDS_MOST && !super::building::has(entry) {
         return no(format!(
             "geometry.solids_mm has {boxes} boxes; a kind has at most {SOLIDS_MOST}"
         ));
@@ -1640,8 +1702,23 @@ pub fn creates(entry: &Json) -> Vec<&str> {
 /// holds, `x[].y` of each object in the list `x`. `change` and `event` belong to every effect ([`ANY_EFFECT_WORDS`]).
 /// The entry check (`tools/entry/format.mjs`) takes the same words and says which of them go together: both are tested
 /// against `packages/form-rules/cases/words/effects.json`, so a word added on one side alone fails.
-pub const EFFECT_WORDS: [(&str, &[&str]); 9] = [
+pub const EFFECT_WORDS: [(&str, &[&str]); 11] = [
     ("set", &["field", "field.arg", "to", "to.arg", "by", "rate"]),
+    ("add", &["field", "by"]),
+    (
+        "draw",
+        &[
+            "outcomes",
+            "outcomes[].name",
+            "outcomes[].weight",
+            "outcomes[].weight.field",
+            "outcomes[].event",
+            "outcomes[].set",
+            "outcomes[].set[].field",
+            "outcomes[].set[].to",
+            "outcomes[].set[].to.arg",
+        ],
+    ),
     ("reparent", &["what", "what.arg", "into", "into.arg"]),
     ("link", &["link", "from", "from.next"]),
     ("unlink", &["link", "from", "to", "to.next"]),
@@ -1657,7 +1734,10 @@ pub const EFFECT_WORDS: [(&str, &[&str]); 9] = [
         ],
     ),
     ("remove", &["what", "what.arg", "what.held"]),
-    ("timer", &["form", "after_us", "keep_pending"]),
+    (
+        "timer",
+        &["form", "after_us", "after_us.arg", "keep_pending"],
+    ),
     ("offer", &["what", "what.held", "to", "to.link"]),
     (
         "transfer",
@@ -1779,6 +1859,94 @@ pub(super) fn words_known(
 /// The most full names said for a kind that a `create` names without its hash, or with another's.
 const FITS_SAID: usize = 3;
 
+/// Which forms start which sooner than the least, and how soon, µs.
+type Quick<'a> = BTreeMap<&'a str, BTreeMap<&'a str, i128>>;
+
+/// What form `f` writes on its thing: each field, and the value where it is always the same one.
+fn written(f: &Json) -> Vec<(&str, Option<Json>)> {
+    fn list<'a>(v: &'a Json, key: &str) -> &'a [Json] {
+        v.get(key).and_then(Json::arr).unwrap_or(&[])
+    }
+    fn field(v: &Json) -> Option<&str> {
+        v.get("field").and_then(Json::str)
+    }
+    let mut out = Vec::new();
+    for e in list(f, "effects") {
+        match e.get("change").and_then(Json::str) {
+            Some("set" | "add") => {
+                let to = e.get("to").filter(|v| v.obj().is_none());
+                let to = to.map(|v| super::reactions::held(None, Some(v)));
+                out.extend(field(e).map(|n| (n, to)));
+            }
+            // Any of its outcomes may be the one.
+            Some("draw") => {
+                let sets = list(e, "outcomes").iter().flat_map(|o| list(o, "set"));
+                out.extend(sets.filter_map(|s| Some((field(s)?, None))));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The reactions of `entry` to a change of its own that its forms begin, each at once: `(form, reaction)`. A form that
+/// writes one same value begins one only where the world by itself (a reaction, a timer of `quick`) writes another too:
+/// a gate that only shuts itself again comes to rest.
+fn begun<'a>(entry: &'a Json, quick: &Quick<'a>) -> Vec<(&'a str, &'a str)> {
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    let mut reacts = super::reactions::of(entry);
+    reacts.retain(|r| r.on == super::reactions::On::Changed);
+    let forms: Vec<_> = (forms.iter())
+        .map(|(name, f)| (name.as_str(), written(f)))
+        .collect();
+    let by_itself = |name: &str| {
+        reacts.iter().any(|r| r.name == name) || quick.values().any(|to| to.contains_key(name))
+    };
+    let own: Vec<_> = (forms.iter())
+        .filter(|(name, _)| by_itself(name))
+        .flat_map(|(_, writes)| writes)
+        .collect();
+    let mut out = Vec::new();
+    for (form, writes) in &forms {
+        for r in &reacts {
+            let begins = writes.iter().any(|(field, to)| {
+                let other = || own.iter().any(|(f, v)| f == field && v != to);
+                let taken = to.as_ref().is_none_or(|v| r.takes(v) && other());
+                r.field.as_deref() == Some(*field) && taken
+            });
+            if begins {
+                let act = forms.iter().find(|(name, _)| *name == r.name);
+                out.extend(act.map(|(name, _)| (*form, *name)));
+            }
+        }
+    }
+    out
+}
+
+/// The forms of `entry` that change what stands of it, by a state `followed` names, or start one that does by `quick`.
+fn lays<'a>(
+    entry: &'a Json,
+    followed: &[super::follows::While],
+    quick: &Quick<'a>,
+) -> Vec<&'a str> {
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    let stands = |field: &str| followed.iter().any(|w| w.field == field);
+    let mut lays: Vec<&str> = (forms.iter())
+        .filter(|(_, f)| written(f).iter().any(|(field, _)| stands(field)))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    loop {
+        let more: Vec<&str> = (quick.iter())
+            .filter(|(form, to)| !lays.contains(form) && to.keys().any(|t| lays.contains(t)))
+            .map(|(form, _)| *form)
+            .collect();
+        if more.is_empty() {
+            return lays;
+        }
+        lays.extend(more);
+    }
+}
+
 /// A new record's forms' effects: one with a word the world does not know is refused `kind.invalid`
 /// ([`effect_words_checked`]), one that the world would refuse each time it ran `kind.effects` (#3697 review): a
 /// `create` of a kind `kinds` (the world's, by full name) does not hold, or into a slot of this kind that
@@ -1798,8 +1966,15 @@ pub fn effects_checked(
     let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
     // The quick timers: form to the forms it starts sooner than the least, and how soon.
     // Parallel timers between two forms count once, at the soonest (a negative one, refused when it runs, as 0).
-    let mut quick: BTreeMap<&str, BTreeMap<&str, i128>> = BTreeMap::new();
+    let mut quick = Quick::new();
     let offers = |e: &Json| e.get("change").and_then(Json::str) == Some("offer");
+    // A state that boxes follow (#11564) makes the walkers a new map each time: what changes one comes round again no
+    // sooner than [`super::follows::LEAST_US`].
+    let followed = super::follows::read(entry).unwrap_or_default();
+    let most = match followed.is_empty() {
+        true => TIMER_LEAST_US,
+        false => super::follows::LEAST_US,
+    };
     for (form, f) in forms {
         // #10932: a stage is a form without its kind's roles, so there is nobody it could offer to.
         for stage in f.get("stages").and_then(Json::arr).unwrap_or(&[]) {
@@ -1861,9 +2036,14 @@ pub fn effects_checked(
                     }
                 }
                 Some("timer") => {
-                    if let (Some(to), Some(Json::Int(us))) =
-                        (e.get("form").and_then(Json::str), e.get("after_us"))
-                        && *us < i128::from(TIMER_LEAST_US)
+                    // One given with the act may be the shortest there is.
+                    let us = match e.get("after_us") {
+                        Some(Json::Int(us)) => Some(us),
+                        Some(Json::Obj(_)) => Some(&1),
+                        _ => None,
+                    };
+                    if let (Some(to), Some(us)) = (e.get("form").and_then(Json::str), us)
+                        && *us < i128::from(most)
                     {
                         let soonest = quick
                             .entry(form.as_str())
@@ -1877,9 +2057,20 @@ pub fn effects_checked(
             }
         }
     }
+    let mut laying = Vec::new();
+    if !followed.is_empty() {
+        for (form, reaction) in begun(entry, &quick) {
+            quick.entry(form).or_default().insert(reaction, 0);
+        }
+        laying = lays(entry, &followed, &quick);
+    }
     // A ring of quick timers: the shortest way back to each form (Dijkstra over the forms), so the search is
     // polynomial in the record however many timers it has.
     for start in quick.keys() {
+        let least = match laying.contains(start) {
+            true => super::follows::LEAST_US,
+            false => TIMER_LEAST_US,
+        };
         let mut best: BTreeMap<&str, i128> = BTreeMap::from([(*start, 0)]);
         let mut due = std::collections::BinaryHeap::from([std::cmp::Reverse((0i128, *start))]);
         while let Some(std::cmp::Reverse((spent, at))) = due.pop() {
@@ -1888,12 +2079,16 @@ pub fn effects_checked(
             }
             for (to, us) in quick.get(at).into_iter().flatten() {
                 let spent = spent + (*us).max(0);
-                if spent >= i128::from(TIMER_LEAST_US) {
+                if spent >= i128::from(least) {
                     continue;
                 }
                 if to == start {
                     return no(format!(
-                        "{start}: starts itself again by timer within {spent} µs, under {TIMER_LEAST_US}"
+                        "{start}: starts itself again by timer within {spent} µs, under {least}{}",
+                        match least == TIMER_LEAST_US {
+                            true => "",
+                            false => ", the least for one that sets a state geometry.while names",
+                        }
                     ));
                 }
                 if best.get(to).is_none_or(|b| spent < *b) {
@@ -1937,12 +2132,17 @@ pub fn under_open(entry: &Json) -> bool {
 /// gaps (a rack frame's two posts) is walked through where a seeded one is. A list [`read`] would refuse gives none:
 /// a creator's record with one is never committed, and a content entry's are checked by its tests.
 ///
+/// Boxes that stand only while a state of the thing says so (#11564, [`super::follows`]) are given as at its defaults.
+///
 /// A thing the world itself moves (`roams`, #10179) has none: it goes out of everybody's way and is in nobody's.
 pub fn solids_of(entry: &Json) -> Option<Value> {
     if entry.get("roams").is_some() {
         return None;
     }
     let g = entry.get("geometry")?;
+    if super::follows::any(entry) {
+        return Some(super::follows::Now::of(entry, &|_| None, 1_000_000)?.solids);
+    }
     if let Some(v) = g.get("solids_mm") {
         return own_solids(v).ok();
     }
@@ -2190,15 +2390,20 @@ fn drawn_parts(entry: &Json) -> Option<Vec<LevelShape>> {
 /// a seeded thing's nine (the import's tag and `abs` after them) are refused by name, not read as seven. A value
 /// past [`BOUNDS_MOST_MM`] either way is `kind.too-large`, as a bound past it is, so the µm arithmetic stays in `i64`.
 fn own_solids(v: &Json) -> Result<Value, Why> {
+    solid_rows(v, "geometry.solids_mm")
+}
+
+/// [`own_solids`] of rows that stand elsewhere in the record, at `named`.
+pub(super) fn solid_rows(v: &Json, named: &str) -> Result<Value, Why> {
     let int = |n: i64| match u64::try_from(n) {
         Ok(u) => Value::Uint(u),
         Err(_) => Value::Nint(n.unsigned_abs() - 1),
     };
     const ROW: &str = "[cx, cz, hx, hz, yaw_mdeg, y0, y1]";
-    let rows = v.arr().filter(|a| !a.is_empty()).ok_or((
-        "kind.invalid",
-        format!("geometry.solids_mm is a list of rows {ROW}"),
-    ))?;
+    let rows = v
+        .arr()
+        .filter(|a| !a.is_empty())
+        .ok_or(("kind.invalid", format!("{named} is a list of rows {ROW}")))?;
     let mut out = Vec::with_capacity(rows.len());
     for (k, r) in rows.iter().enumerate() {
         let n: Vec<i128> = r
@@ -2211,29 +2416,26 @@ fn own_solids(v: &Json) -> Result<Value, Why> {
                     })
                     .collect()
             })
-            .ok_or((
-                "kind.invalid",
-                format!("geometry.solids_mm row {k} is whole mm {ROW}"),
-            ))?;
+            .ok_or(("kind.invalid", format!("{named} row {k} is whole mm {ROW}")))?;
         if n.len() == 9 {
             return invalid(format!(
-                "geometry.solids_mm row {k} has nine values, a seeded thing's (its tag and abs): a kind's row is {ROW}"
+                "{named} row {k} has nine values, a seeded thing's (its tag and abs): a kind's row is {ROW}"
             ));
         }
         let Ok([cx, cz, hx, hz, yaw, y0, y1]) = <[i128; 7]>::try_from(n) else {
-            return invalid(format!("geometry.solids_mm row {k} is seven values {ROW}"));
+            return invalid(format!("{named} row {k} is seven values {ROW}"));
         };
         let row = [cx, cz, hx, hz, yaw, y0, y1];
         let most = i128::from(BOUNDS_MOST_MM);
         if let Some(big) = row.iter().find(|v| !(-most..=most).contains(*v)) {
             return Err((
                 "kind.too-large",
-                format!("geometry.solids_mm row {k}: {big} is over {BOUNDS_MOST_MM} mm"),
+                format!("{named} row {k}: {big} is over {BOUNDS_MOST_MM} mm"),
             ));
         }
         if hx < 0 || hz < 0 || y0 < 0 || y1 <= y0 {
             return invalid(format!(
-                "geometry.solids_mm row {k}: half sizes and heights none below 0, the top above the bottom"
+                "{named} row {k}: half sizes and heights none below 0, the top above the bottom"
             ));
         }
         // Each is within ±BOUNDS_MOST_MM, so an i64.
@@ -2563,13 +2765,13 @@ mod tests {
                 "forms.light.effects.0.set.0.too: this world does not know the word \"too\"; here it knows field, to",
             ),
             (
-                r#"{"change": "timer", "form": "light", "after_us": {"arg": "long"}, "event": "armed"}"#,
-                "forms.light.effects.0.after_us.arg: this world does not know the word \"arg\"; \
+                r#"{"change": "timer", "form": {"arg": "which"}, "after_us": 5, "event": "armed"}"#,
+                "forms.light.effects.0.form.arg: this world does not know the word \"arg\"; \
                  a plain value stands here, not an object",
             ),
             (
                 r#"{"change": "sett", "field": "lit", "to": true, "event": "lit"}"#,
-                "forms.light.effects.0.change: this world does not know the change \"sett\"; it knows set, reparent,",
+                "forms.light.effects.0.change: this world does not know the change \"sett\"; it knows set, add, draw,",
             ),
             (
                 r#"{"chnage": "set", "field": "lit", "to": true, "event": "lit"}"#,
@@ -2779,6 +2981,106 @@ mod tests {
                 }
                 assert_eq!(v, &Json::Int(read_to), "{at}");
             }
+        }
+    }
+
+    /// #11548: a timer's wait may be given with the act; as it may be the shortest there is, no two acts that start each
+    /// other may both wait so.
+    #[test]
+    fn i11548_a_wait_given_with_the_act_makes_no_quick_ring() {
+        let asked = |back: &str| {
+            let after = r#"{"arg": "wait"}"#;
+            let act = |to: &str, after: &str| {
+                format!(
+                    r#"{{"who": "anyone", "starts": "act", "takes": {{"wait": {{"type": "duration"}}}}, "steps": [], "effects": [{{"change": "timer", "form": "{to}", "after_us": {after}, "event": "set"}}]}}"#
+                )
+            };
+            let sent = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:stall", "owner": "thing", "forms": {{"open": {}, "shut": {}}}}}"#,
+                act("shut", after),
+                act("open", back)
+            );
+            let d = read_new(sent.as_bytes(), &|_| false)?;
+            effects_checked(&d.entry, &d.kind, &BTreeMap::new(), &BTreeMap::new())
+        };
+        assert_eq!(asked("60000000"), Ok(()));
+        let (name, why) = asked(r#"{"arg": "wait"}"#).unwrap_err();
+        assert_eq!(name, "kind.effects");
+        assert!(why.contains("starts itself again by timer"), "{why}");
+    }
+
+    /// #11564: what the world by itself changes of what stands comes round no sooner than every 2 s, whatever writes the
+    /// state: a set, a draw, a reaction to what a clock counts, or two reactions that answer each other.
+    #[test]
+    fn i11564_what_stands_changes_by_itself_no_sooner_than_every_two_seconds() {
+        let judged = |forms: &str, reactions: &str| {
+            let sent = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:gate", "owner": "thing",
+                "geometry": {{"bounds_mm": [3000, 3000, 3000], "solids_mm": [], "while": [
+                  {{"field": "shut", "is": ["true"], "solids_mm": [[0, 0, 1000, 60, 0, 0, 3000]]}}]}},
+                "state": {{"shut": {{"n": 28, "type": "bool", "default": false, "audience": {{"rule": "everyone"}}}},
+                  "beats": {{"n": 29, "type": "int", "min": 0, "max": 9, "default": 0, "audience": {{"rule": "everyone"}}}}}},
+                "forms": {{{forms}}}, "reactions": {{{reactions}}}}}"#
+            );
+            let d = read_new(sent.as_bytes(), &|_| false)?;
+            effects_checked(&d.entry, &d.kind, &BTreeMap::new(), &BTreeMap::new())
+        };
+        let refused = |forms: &str, reactions: &str| {
+            let (name, why) = judged(forms, reactions).unwrap_err();
+            assert_eq!(name, "kind.effects", "{why}");
+            assert!(why.contains("under 2000000, the least for one"), "{why}");
+        };
+        let form = |name: &str, who: &str, does: &str| {
+            format!(r#""{name}": {{{who}, "steps": [], "effects": [{does}]}}"#)
+        };
+        let timer = |form: &str, after: i64| {
+            format!(
+                r#"{{"change": "timer", "form": "{form}", "after_us": {after}, "event": "due"}}"#
+            )
+        };
+        let world = r#""who": "world", "starts": "timer""#;
+        // A clock and what it does at each round.
+        let clock = |does: &str, after: i64| {
+            form("tick", world, &format!("{does}, {}", timer("tick", after)))
+        };
+        let count = r#"{"change": "add", "field": "beats", "by": 1, "event": "beat"}"#;
+        let shut = r#"{"change": "set", "field": "shut", "to": true, "event": "shuts"}"#;
+        let open = r#"{"change": "set", "field": "shut", "to": false, "event": "opens"}"#;
+        let draw = r#"{"change": "draw", "outcomes": [{"name": "a", "weight": 1, "event": "shuts",
+            "set": [{"field": "shut", "to": true}]}], "event": "drawn"}"#;
+        let at_five = r#""shuts": {"when": {"on": "changed", "field": "beats", "is": 5},
+            "do": [{"change": "set", "field": "shut", "to": true}]}"#;
+        assert_eq!(judged(&clock(count, 100_000), ""), Ok(()), "it only counts");
+        for (does, reactions) in [(shut, ""), (draw, ""), (count, at_five)] {
+            assert_eq!(judged(&clock(does, 2_000_000), reactions), Ok(()), "{does}");
+            refused(&clock(does, 1_999_999), reactions);
+        }
+        // The clock starts another that shuts it.
+        let begins = format!("{count}, {}", timer("close", 60_000));
+        let close = form("close", world, shut);
+        refused(&format!("{}, {close}", clock(&begins, 100_000)), "");
+        // Shut, it opens again; open, it shuts again.
+        let both = format!("{close}, {}", form("open", world, open));
+        let when = |name: &str, begins: &str, does: &str| {
+            format!(
+                r#""{name}": {{"when": {{"on": "changed", "field": "shut"{begins}}}, "do": [{does}]}}"#
+            )
+        };
+        let (is, not) = (r#", "is": true"#, r#", "is": false"#);
+        let pair = |after: i64| {
+            let shuts = when("shuts_again", not, &timer("close", after));
+            let opens = when("opens_again", is, &timer("open", after));
+            format!("{shuts}, {opens}")
+        };
+        refused(&both, &pair(50_000));
+        refused(&both, &pair(999_999));
+        assert_eq!(judged(&both, &pair(1_000_000)), Ok(()), "2 s round");
+        // One that somebody opens and that only shuts itself again comes to rest.
+        let by_hand = form("unbolt", r#""who": "anyone", "starts": "act""#, open);
+        for begins in [not, ""] {
+            let shuts = when("shuts_again", begins, &timer("close", 500_000));
+            let forms = format!("{close}, {by_hand}");
+            assert_eq!(judged(&forms, &shuts), Ok(()), "{begins}");
         }
     }
 

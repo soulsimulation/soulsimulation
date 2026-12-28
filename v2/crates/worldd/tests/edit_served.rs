@@ -310,7 +310,7 @@ struct Seeded {
     root: Id,
     zone: Id,
     ground: Id,
-    /// A kind the open ground admits, with solids: the walls' kind.
+    /// A kind the open ground admits, with solids: the walls' kind, where the world has one.
     wall: Name,
 }
 
@@ -356,8 +356,11 @@ fn seed_by(
         .iter()
         .filter_map(|&c| t.node(c))
         .find(|n| n.fields().contains_key(&import_eden::F_SOLIDS))
-        .map(|n| n.kind().clone())
-        .expect("a thing with solids on the open ground");
+        // A world that begins with nothing in it has none: its ground's own then.
+        .map_or_else(
+            || t.node(gh).expect("the ground").kind().clone(),
+            |n| n.kind().clone(),
+        );
     let dir = d.join("w");
     let mut command = Command::new(worldd);
     command
@@ -497,6 +500,17 @@ fn serve_args(
     serve_by(this_build(), w, socket, store, args, envs)
 }
 
+thread_local! {
+    /// Whether the worlds of this row leave a build that stands still to its members.
+    static NO_MINUTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// This row shows what those who build do by themselves, for longer than the minute after which the world does their
+/// step (#9242): its worlds don't.
+fn by_themselves() {
+    NO_MINUTE.set(true);
+}
+
 /// [`serve_args`], by the build `worldd`.
 fn serve_by(
     worldd: &Path,
@@ -507,6 +521,9 @@ fn serve_by(
     envs: &[(&str, &str)],
 ) -> Served {
     let mut command = Command::new(worldd);
+    if NO_MINUTE.get() {
+        command.env("WORLDD_TEST_NO_MINUTE", "1");
+    }
     command.envs(envs.iter().copied());
     command
         .args(["serve", "--dir"])
@@ -4333,6 +4350,8 @@ mod closed_named;
 mod closed_public;
 #[path = "edit_served/creator_timed.rs"]
 mod creator_timed;
+#[path = "edit_served/follows.rs"]
+mod follows;
 #[path = "edit_served/fork_start.rs"]
 mod fork_start;
 #[path = "edit_served/ground_palette.rs"]
@@ -4349,6 +4368,8 @@ mod held_entries;
 mod held_words;
 #[path = "edit_served/named_things.rs"]
 mod named_things;
+#[path = "edit_served/offered_build.rs"]
+mod offered_build;
 #[path = "edit_served/one_place.rs"]
 mod one_place;
 #[path = "edit_served/operator.rs"]
@@ -4395,9 +4416,13 @@ mod teardown;
 #[path = "edit_served/rest.rs"]
 mod rest;
 
+#[path = "edit_served/own_tower.rs"]
+mod own_tower;
 #[path = "edit_served/put_holders.rs"]
 mod put_holders;
 
+#[path = "edit_served/backs_out.rs"]
+mod backs_out;
 #[path = "edit_served/build_kept.rs"]
 mod build_kept;
 #[path = "edit_served/busy_edits.rs"]
@@ -4464,6 +4489,10 @@ mod member_wait;
 mod mended_fork;
 #[path = "edit_served/panel_stage.rs"]
 mod panel_stage;
+#[path = "edit_served/parts_anywhere.rs"]
+mod parts_anywhere;
+#[path = "edit_served/parts_turned.rs"]
+mod parts_turned;
 #[path = "edit_served/passing.rs"]
 mod passing;
 #[path = "edit_served/past_uploads.rs"]
@@ -4476,10 +4505,20 @@ mod reopened;
 mod restart_overlap;
 #[path = "edit_served/roams.rs"]
 mod roams;
+#[path = "edit_served/set_clear.rs"]
+mod set_clear;
+#[path = "edit_served/sleepers.rs"]
+mod sleepers;
+#[path = "edit_served/stands_back.rs"]
+mod stands_back;
+#[path = "edit_served/stands_still.rs"]
+mod stands_still;
 #[path = "edit_served/state_values.rs"]
 mod state_values;
 #[path = "edit_served/step_out.rs"]
 mod step_out;
+#[path = "edit_served/storeys_down.rs"]
+mod storeys_down;
 #[path = "edit_served/take_apart.rs"]
 mod take_apart;
 #[path = "edit_served/take_entry.rs"]
@@ -7406,7 +7445,18 @@ impl Hand {
         self.send_to(verb, Some(target), parameters);
     }
 
-    fn send_to(&mut self, verb: &str, target: Option<Id>, mut parameters: BTreeMap<u64, Value>) {
+    fn send_to(&mut self, verb: &str, target: Option<Id>, parameters: BTreeMap<u64, Value>) {
+        self.send_for(verb, target, parameters, 120_000_000);
+    }
+
+    /// [`Hand::send_to`], the act lasting for `most` µs at most.
+    fn send_for(
+        &mut self,
+        verb: &str,
+        target: Option<Id>,
+        mut parameters: BTreeMap<u64, Value>,
+        most: i64,
+    ) {
         crew_mark(&mut self.crew, verb, target, &mut parameters);
         self.sequence += 1;
         let i = Intent {
@@ -7416,7 +7466,7 @@ impl Hand {
             parameters,
             sequence: self.sequence,
             basis: basis(self.lineage, 0),
-            expiry: answers::now() + 120_000_000,
+            expiry: answers::now() + most,
             resources: Vec::new(),
             fallbacks: Vec::new(),
             replaces: None,

@@ -27,8 +27,8 @@
 use super::Turn;
 use super::scene::{
     Doorway, F_LINE, F_LINE_WIDTH, F_OUTLINE, F_WHILE_JOINED, FLOOR, Scene, Solid, Surface,
-    TREAD_DEPTH, Terrain, Water, Xz, drawn_box, high_edges_by, kind_of, looks_about, may_fill,
-    ring_mm, span_of, surfaces_held, um, xform_to,
+    TREAD_DEPTH, Terrain, Water, Xz, carried, drawn_box, high_edges_by, kind_of, looks_about,
+    may_fill, ring_mm, span_of, surfaces_held, um, xform_to,
 };
 use super::{BODY_HIGH, Meet, OpenGround, Piece, SQUARE, Wet, jambs, prepare_on, read_by};
 use replica::ids::Id;
@@ -132,8 +132,12 @@ pub fn looking(tree: &Tree, ground: Id, floors: &BTreeSet<Id>) -> BTreeSet<Id> {
 }
 
 /// The bounds, on the ground `gh`, of the floors of the thing at `h`, and of those in it, that may depend on what
-/// stands about them, one that is no ground now for what lies over it among them. `None`: it has none.
+/// stands about them, one that is no ground now for what lies over it among them. `None`: it has none. Nor has what is
+/// carried: it is in no scene, wherever its bearer goes, until it is put down, which reads it again.
 fn floors_about(tree: &Tree, gh: Handle, h: Handle) -> Result<Option<[i64; 4]>, String> {
+    if carried(tree, h) {
+        return Ok(None);
+    }
     let mut bb = None;
     if kind_of(tree, h) != FLOOR {
         for &c in tree.children(h).unwrap_or(&[]) {
@@ -202,6 +206,11 @@ impl Index {
             .collect()
     }
 
+    /// How high the land lies at (x, z), µm: none off its tiles, or without any.
+    pub fn land_at(&self, x: i64, z: i64) -> Option<i64> {
+        self.terrain.as_ref()?.height_at(x, z)
+    }
+
     /// Each child's part of the open ground's scene, in no set order (#6290: the box what stands on it covers).
     pub fn scenes(&self) -> impl Iterator<Item = &Scene> {
         self.parts.values().map(|p| &*p.scene)
@@ -232,6 +241,26 @@ impl Index {
                     })
             })
             .flat_map(|(k, p)| p.scene.solids.iter().map(move |s| (*k, s)))
+    }
+
+    /// What stands on the ground in the box `bb` (x and z, µm: least, then most), for bodies that keep `room` from it.
+    pub fn built_near(&self, bb: [i64; 4], room: i64) -> Built {
+        let mut built = Built::default();
+        for (k, p) in self.parts.iter() {
+            if !p.bb.is_some_and(|b| meets(&grow(b, room), &bb)) {
+                continue;
+            }
+            let s = &p.scene;
+            let boxes = (s.solids.iter().map(|b| &b.ring[..]))
+                .chain(s.footprints.iter().map(|f| &f.ring[..]))
+                .filter_map(ring_bounds)
+                .map(|b| grow(b, room))
+                .filter(|b| meets(b, &bb))
+                .map(|b| (*k, b));
+            built.boxes.extend(boxes);
+            built.waters.extend(s.waters.iter().cloned());
+        }
+        built
     }
 
     /// The child of the ground whose part of the scene holds the doorway `link` (a step off one of its floors, a
@@ -321,6 +350,29 @@ fn door_bb(d: &Doorway) -> [i64; 4] {
         [d.at[0], d.at[1], d.at[0], d.at[1]],
         d.width / 2 + DOOR_REACH,
     )
+}
+
+/// What stands on the open ground in a part of it ([`Index::built_near`]).
+#[derive(Default)]
+pub struct Built {
+    /// The bounds of each box and of each building's footprint, with the room a body keeps from it, and the child of
+    /// the ground whose it is.
+    boxes: Vec<(Id, [i64; 4])>,
+    waters: Vec<Water>,
+}
+
+impl Built {
+    /// Whether something stands at `q` (µm) on dry ground: what floats on a water takes no ground.
+    pub(crate) fn holds(&self, q: Xz) -> bool {
+        self.at(q).next().is_some() && !super::scene::wet(&self.waters, q)
+    }
+
+    /// The children of the ground that stand at `q` (µm), one of them once for each of its boxes there.
+    pub fn at(&self, q: Xz) -> impl Iterator<Item = Id> {
+        let over = move |b: &[i64; 4]| b[0] <= q[0] && q[0] <= b[2] && b[1] <= q[1] && q[1] <= b[3];
+        let boxes = self.boxes.iter();
+        boxes.filter(move |(_, b)| over(b)).map(|(k, _)| *k)
+    }
 }
 
 /// How far past a cover's bounds what changed may make its edge high, µm: more than [`high_edges`] looks beyond it.
@@ -863,6 +915,11 @@ impl Index {
             }
             up = p;
         }
+    }
+
+    /// The bounds of the part of the scene that the ground's child `k` gives, for one it lists.
+    pub fn bounds(&self, k: Id) -> Option<Option<[i64; 4]>> {
+        self.parts.get(&k).map(|p| p.bb)
     }
 
     /// The open ground it indexes.

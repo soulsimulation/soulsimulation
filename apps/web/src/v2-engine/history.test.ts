@@ -410,6 +410,51 @@ test('recorded carry windows retain full pose, independent membership and exact 
  const parts=new CarriedParts({apply:()=>{}},bundledEntries({load:{kind:'fixture:load',points:{g:{at_mm:[0,0,0]}},geometry:{bounds_mm:[1000,1000,3000]}}})),h=new V2History('/history/',()=>w as unknown as Worker,{rulesVersion:'fixture'},undefined,parts),from=T0/TICK_US;await h.chunks(from,from+2*TICKS,2);const recorded=h.carry(T0+1e6)!;assert(recorded);const f=carryPageAt(T0+1e6,recorded.bodies,recorded.parts)!;assert.deepEqual(f.errors,[]);assert.equal(Object.keys(f.bodies).length,1);assert.equal(f.observations[0].members?.[0].body,'b.7');assert(Math.abs(f.observations[0].pose!.q[2]-Math.SQRT1_2)<1e-8);h.stop();
 });
 
+test('looking back, whoever carries with others is turned as the world has them, whatever way they step, and turns there before the hold, not in it', async () => {
+  const [{ CarriedParts, bundledEntries }] = await Promise.all([import('./take-parts.ts')]);
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  // stands facing +x, is turned to its hold a tenth of a second after it took it (as the world does it), steps 0.3 m one way and back with the thing, is turned
+  // about between two ticks as it passes over its head, and lets go
+  const YAW = 2.5, OVER = -.9, HOLD = T0 + 5_000_000, ROUND = HOLD + 1_600_000, OFF = T0 + 7_000_000, step = TICK_US, turned = (yaw: number): [number, number, number, number] => [Math.round(Math.cos(yaw / 2) * Q), 0, Math.round(-Math.sin(yaw / 2) * Q), 0], rot = (t: number) => turned(t < ROUND ? YAW : OVER);
+  const x = (t: number) => { const s = (t - HOLD) / 1e6; return Math.round(1e6 * (s < .5 ? 0 : s < .8 ? s - .5 : s < 1 ? .3 : s < 1.3 ? 1.3 - s : 0)); };
+  const table = { ...place, id: 'table', kind: 'fixture:table', parent: 'w.0' }, crew = { ...place, id: 'crew', kind: 'mars:carry', parent: 'w.0' }, member = { body: 'b.7', role: 'souls:front', soul: 's', link: 'l', intent: 'i' };
+  const grips = (sinceUs: number, phase: string) => ({ crew: 'crew', load: 'table', phase, sinceUs, holds: [{ body: 'b.7', grip: 'point:g', gripUm: [0, 0, 0] as [number, number, number], handsUm: [[0, 0, -200000], [0, 0, 200000]] as [[number, number, number], [number, number, number]] }] });
+  const transitions = Array.from({ length: (OFF - HOLD) / step + 1 }, (_, i) => HOLD + i * step).map((at) => ({ at, removed: [], nodes: at === HOLD + 2 * step || at === ROUND ? [{ ...body(0), rot: rot(at), at }] : [], samples: at < HOLD + 2 * step ? [] : [['b.7', 'w.0', null, at, x(at), 0, 0, rot(at)]] as Seeked['samples'] }));
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: BUNDLE, next: null, nodes: [place, body(0), table, crew], samples: [], carryChanges: [{ at: HOLD, node: 'crew', members: [member] }, { at: HOLD, node: 'crew', grips: grips(HOLD, 'souls:carry') }, { at: OFF, node: 'crew', grips: grips(OFF, 'souls:released') }], timeline: { from: T0, transitions } };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/history/', () => w as unknown as Worker, { rulesVersion: 'fixture' }, undefined, new CarriedParts({ apply: () => {} }, bundledEntries({ table: { kind: 'fixture:table', points: { g: { at_mm: [0, 0, 0] } }, geometry: { bounds_mm: [2000, 40, 900] } } })));
+  const from = T0 / TICK_US, got = await h.chunks(from, from + 9 * TICKS, 9), apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  assert.equal(got.length, 9);
+  const yaws = got.flatMap((c) => Array.from({ length: TICKS }, (_, k) => [(c.fromTick + k) * TICK_US, sampleTake(c.take as unknown as Take, k * .05).entities[E].yaw] as const)), most = yaws.slice(1).map(([t, y], i) => [apart(y, yaws[i][1]), (t - HOLD) / 1e6]).reduce((a, b) => b[0] > a[0] ? b : a);
+  for (const [t, y] of yaws) { const way = t < HOLD || t > ROUND - 600_000 && t < ROUND ? null : t < ROUND ? YAW : OVER; if (way !== null) assert.ok(apart(y, way) < .002, `${(t - HOLD) / 1e6} s into its hold it faces ${y.toFixed(2)}, the world says ${way}`); }
+  assert.ok(apart(yaws[0][1], 0) < .002, 'and before it the way it stood');
+  assert.ok(most[0] < 24 * Math.PI / 180, `${(most[0] * 180 / Math.PI).toFixed(0)} degrees in one tick, ${most[1]} s from the hold`);
+  h.stop();
+});
+test('looking back, who stood sets off when it did, walks on from one piece of a floor to the next, and goes round where it walks back', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  // where it is, m: 1.4 m/s from 3.7 s, over the edge at 4.3 s, where it stands; back from 5 s; and from 6 s there and back, turning about at 7 s, as a second of the drawing begins
+  const EDGE = .84, FLOOR = 1e6, um = (m: number) => Math.round(m * 1e6), stands = (x: number, parent: string) => ({ ...body(um(x) - (parent === 'w.1' ? FLOOR : 0)), parent, at: null });
+  const at = (s: number, nodes: Seeked['nodes'], removed: string[] = []) => ({ at: T0 + um(s), removed, nodes, samples: nodes.filter((n) => n.at !== null).map((n) => [n.id, n.parent, null, n.at, ...n.pos]) as Seeked['samples'] });
+  const steps = (s: number, x: number, parent: string) => [{ ...stands(x, parent), at: T0 + um(s) }];
+  // the world keeps the first step a tick into it, and the others a second apart; who comes onto the other piece leaves the first
+  const transitions = [at(3.75, steps(3.75, .07, 'w.0')), at(4.3, [stands(EDGE, 'w.1')], ['b.7']), at(5.05, steps(5.05, EDGE - .07, 'w.1')), at(5.55, [stands(.07, 'w.1')]), at(6.05, steps(6.05, .14, 'w.1')), at(7, steps(7, 1.4, 'w.1')), at(8, [stands(0, 'w.1')])];
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: BUNDLE, next: null, nodes: [place, { ...place, id: 'w.1', pos: [FLOOR, 0, 0] }, stands(0, 'w.0')], samples: [], timeline: { from: T0, transitions } };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/history/', () => w as unknown as Worker, { rulesVersion: 'fixture' }), from = T0 / TICK_US, got = await h.chunks(from, from + 9 * TICKS, 9);
+  assert.equal(got.length, 9);
+  const drawn = got.flatMap((c) => Array.from({ length: TICKS }, (_, k) => ({ s: (c.fromTick + k - from) * TICK_US / 1e6, e: sampleTake(c.take as unknown as Take, k * .05).entities[E] })));
+  for (const { s, e } of drawn) if (s < 3.7 || s > 4.3 && s < 5) assert.ok(Math.abs(e.p[0] - (s < 4 ? 0 : EDGE)) < .001, `at ${s} s it still stands: ${e.p[0].toFixed(2)} m`);
+  drawn.slice(1).forEach(({ s, e }, i) => {
+    const was = drawn[i].e, turn = Math.abs(Math.atan2(Math.sin(e.yaw - was.yaw), Math.cos(e.yaw - was.yaw))) * 180 / Math.PI, far = Math.hypot(e.p[0] - was.p[0], e.p[2] - was.p[2]);
+    assert.ok(turn < 50 && far < .1, `at ${s} s it turns ${turn.toFixed(0)} degrees and goes ${far.toFixed(2)} m in one tick`);
+  });
+  h.stop();
+});
 test('validated timeline preserves within-bundle birth, reparent/full rotation and removal at native times',async()=>{
  const {CarriedParts,bundledEntries}=await import('./take-parts.ts');
  (globalThis as{location?:unknown}).location??={href:'http://fixture.invalid/w/history/'};

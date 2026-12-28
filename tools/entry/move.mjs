@@ -27,10 +27,11 @@ export const ROUND_MOST_US = 8000000;
 export const AIM_MAX_MM = 20000;
 // `seated` (#4143): made from a seat; a body a slot holds makes it with its legs left to the slot (a stretch, a slump).
 // `ground` (#5729): done on the ground (push-ups, yoga); a body a slot holds standing is refused it `move-needs-ground`.
+// `lying`: made lying on a thing too (sit-ups on a bench); a body lying in a slot makes it with its legs left to the slot.
 // `uses_held` (#7243): made with what the hand holds (a toast raises the cup); given a hand that holds a thing when one does.
 // `round` (#7374): `{side: left|right, turn_us}`, once round its contact, the hand keeping hold while the legs take the
 // body round it; it claims the legs, reaches with a hand and holds its last phase (`hold_us`) until the round ends.
-const KEYS = ['format', 'move', 'claims', 'blocks', 'cancels_on', 'effector', 'reach_mm', 'contact', 'phases', 'seated', 'ground', 'uses_held', 'round'];
+const KEYS = ['format', 'move', 'claims', 'blocks', 'cancels_on', 'effector', 'reach_mm', 'contact', 'phases', 'seated', 'ground', 'lying', 'uses_held', 'round'];
 const IDENT = /^[a-z][a-z0-9_]*$/;
 const TICK = /(?:^|[_\W])[Tt]icks?(?:$|[_\W])|[a-z]Ticks?\b/;
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -62,6 +63,7 @@ export function validateMove(m) {
   if (!EFFECTORS.includes(m.effector)) err('effector', `one of ${EFFECTORS.join(', ')}`);
   if (m.seated !== undefined && m.seated !== true) err('seated', 'true, or left out');
   if (m.ground !== undefined && m.ground !== true) err('ground', 'true, or left out');
+  if (m.lying !== undefined && m.lying !== true) err('lying', 'true, or left out');
   if (m.uses_held !== undefined && m.uses_held !== true) err('uses_held', 'true, or left out');
   if (m.round !== undefined) {
     const r = m.round;
