@@ -59,6 +59,8 @@ import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
 import { closeRound, layRound } from './hand-round.ts';
 import type { Round } from './round-thing.ts';
+import { handUnder, layUnder, turnBack } from './hands-under.ts';
+import type { Unders } from './plate-thing.ts';
 import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, ik, legTo, legsOf, palm, palmToward, palmWay, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
 import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, loadPosture, farIn, reachBend, reachDown, reachFar, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
@@ -297,6 +299,7 @@ type View = {
   carryWeight?: number;
   pedals?: SampledHuman['pedals'];
   rounds?: Rounds;
+  under?: Unders;
   /** Per leg: where its foot is trodden on (treadOf). */
   treads?: Tread[];
   stoop?: Stoop;
@@ -348,7 +351,7 @@ type View = {
   saved: { o: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion }[];
   /** Diagnostics: per arm, shoulder→grip point distance / arm length at the last frame (null = no point). */
   reachRatio: (number | null)[];
-  diag?: Diag;
+  diag?: Diag; /** Works out `diag` of the last pose, once somebody asks (bones()). */ told?: () => Diag; posedJoints?: { of: THREE.Object3D[]; at: Float64Array };
   layered: boolean;
   gaze?: { prev: number; cur: number };
   /** Body activity layer (activity-poses.ts): the engine's prop, sitting on the ground, running, and the prop mesh. */
@@ -527,6 +530,8 @@ export type SampledHuman = {
   hands?: Hands;
   /** #11076: the round thing each hand is on (world m), if it is on one. */
   rounds?: Rounds;
+  /** The underside of the flat piece each hand is on in a carry (world m), for a hand that holds it up from below. */
+  under?: Unders;
   /** #10414: the tops of the pedals under its feet (world m), and how far the feet have come to them, 0–1. */
   pedals?: { left: readonly number[]; right: readonly number[]; weight: number };
   /** Activity an eat / serve overlay is layered on (take field `baseActivity`; 'sit' = seated). */
@@ -1404,7 +1409,7 @@ export class HumanViews {
       v.base = base;
       v.grip = f.grip;
       v.gripSlot = f.gripSlot;
-      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals; v.rounds = f.rounds;
+      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals; v.rounds = f.rounds; v.under = f.under;
       v.on = f.on;
       v.frame = frameCtx(f.on, act, (id) => parts[id], this.climbs);
       v.holdLine = f.holdLine; v.holdTime = f.holdTime;
@@ -1516,7 +1521,7 @@ export class HumanViews {
     for (const v of this.views.values()) {
       const due = now.has(v);
       // A resumed pose needs fresh matrices throughout reconstruction, including ground fitting.
-      if (due) { v.held = false; this.pose(v, alpha, reach); v.placed = placeOf(v, alpha); v.posedOnce = true; st.posed++; } else { v.diag = undefined; st.skipped++; } // (what was read of its last pose is not this draw's)
+      if (due) { v.held = false; this.pose(v, alpha, reach); v.placed = placeOf(v, alpha); v.posedOnce = true; st.posed++; } else { v.diag = v.told = undefined; st.skipped++; } // (what was read of its last pose is not this draw's)
       v.held = !due && v.out! > BODY_R; if (v.held) st.held++; else if (!due) this.takeAlong(v, alpha);
       for (const item of this.heldPictures.get(v.rig.holder.name)?.values() ?? []) item.picture.object.visible = v.rig.holder.visible;
     }
@@ -1839,7 +1844,7 @@ export class HumanViews {
     for (const [x, { time, weight }] of mixWant) { x.time = time; x.setEffectiveWeight(weight); }
     walk.setEffectiveWeight(w - runW);
     idle.setEffectiveWeight(Math.max(0, 1 - w - waveW - interactW - neutralW - variantW - curW - prevW - talkW));
-    v.diag = undefined;
+    v.diag = v.told = undefined;
     v.stairGoals=undefined;
     v.stairResiduals=undefined;
     mixer.update(0);
@@ -2193,14 +2198,24 @@ export class HumanViews {
         if (k[i] < 1) { bones.forEach((o, j) => o.quaternion.slerp(was[j], 1 - k[i])); arm.upper.updateMatrixWorld(true); }
       });
       v.arms.forEach((arm, i) => flat[i] > 0 && k[i] > 0 && flatHand(v, arm, targets[i]!, h.position.y, flat[i] * k[i], pa!.pole(arm, targets[i]!)));
-      for(const b of armBase){b.o.quaternion.slerp(b.q,1-b.w);b.o.position.lerp(b.p,1-b.w);}if(armBase.length)h.updateMatrixWorld(true);
+      // a hand that holds a flat thing up from below lies flat on its underside, open (hands-under.ts): a listed stand-in
+      const turns: number[] = [], unders = v.arms.map((arm, i) => {
+        const on = targets[i] && k[i] > 0 && v.carryWeight !== undefined ? v.under?.[armSide(v, i)] : null, u = on && handUnder(on, arm.upper.getWorldPosition(V()), _fwd);
+        if (!u) return 0;
+        const bones = [arm.upper, arm.lower, arm.hand], was = bones.map((o) => o.quaternion.clone());
+        const { w, turn } = layUnder(arm, targets[i]!, u, BODY_MODEL.maxExtension, h, (N) => highestAlong(v.surf.hand.get(arm.side), N), armW(i) * k[i]);
+        turns[i] = turn * k[i];
+        if (k[i] < 1) { bones.forEach((o, j) => { if (o !== arm.hand) o.quaternion.slerp(was[j], 1 - k[i]); else if (w > 0) turnBack(arm, was[j], k[i], turn); }); arm.upper.updateMatrixWorld(true); }
+        return w;
+      });
+      for(const b of armBase){const i=v.arms.findIndex((arm)=>arm.hand===b.o);if(i>=0&&unders[i]>0)turnBack(v.arms[i],b.q,b.w,turns[i]);else b.o.quaternion.slerp(b.q,1-b.w);b.o.position.lerp(b.p,1-b.w);}if(armBase.length)h.updateMatrixWorld(true);
       // the drawn mug sits in the drawn hand: the planned pose moved by where the palm actually got to (an arm short of its
       // target carries the mug short with it, never leaves the hand off the mug)
       if(cupPlan&&cf&&cm){const pm=palm(v.arms[cupPlan.arm],V()),p=cupPlan.pose,dx=pm.x-p.palm[0],dy=pm.y-p.palm[1],dz=pm.z-p.palm[2];
         const base=new THREE.Vector3(p.base[0]+dx,p.base[1]+dy,p.base[2]+dz),axis=new THREE.Vector3(...p.axis);
         const q=new THREE.Quaternion().setFromUnitVectors(UP,axis).multiply(new THREE.Quaternion().setFromAxisAngle(UP,-cupYawAt(cm,cs)));
         h.userData.cupPose={item:cm.item,base,q,water:cf.water,outflow:cf.outflow,tilt:cf.tilt,atLips:cf.atLips,lips:cupPlan.marks.lips,rimNear:[p.rimNear[0]+dx,p.rimNear[1]+dy,p.rimNear[2]+dz],palm:[pm.x,pm.y,pm.z],target:p.palm,grip:cf.grip};}
-      closeHands(v, k.map((c, i) => rounds[i] ? 0 : armW(i)*(expression?.kind === 'planted-dance' ? 0 : c * (1 - flat[i]))));
+      closeHands(v, k.map((c, i) => rounds[i] ? 0 : armW(i)*(expression?.kind === 'planted-dance' ? 0 : c * (1 - flat[i]) * (1 - unders[i]))));
       v.arms.forEach((arm, i) => rounds[i] && closeRound(arm, rounds[i]!, armW(i) * k[i]));
     } else if (v.sleepPose && pr && v.dims && proneW > 0) {
       // Free contact expression is private to the current rig, never authoritative hands/grips.
@@ -2620,10 +2635,11 @@ export class HumanViews {
       }
     }
     this.drawHeld(v);
-    v.diag = diagOf(v, gait?.g ?? null, gait?.f.id ?? '', pz, targets, source, fp, proneW > 0 ? pr : null);
-    if(expression)v.diag.expression=expression;
-    if(water)v.diag.water=water;
-    if(hgDiag)v.diag.handGame=hgDiag;
+    // The readout is for tests, the lab and the proof tools: worked out when one asks. What the page moves after this (a rider with the boat, its legs)
+    // and what the next frame sets anew on the body is kept here, so it is this pose's all the same.
+    const { carryWeight, proneEng } = v, joints = v.posedJoints ??= jointsRead(v); placesOf(joints.of, joints.at);
+    v.told = () => ({ ...asPosed(v, () => diagOf(v, gait?.g ?? null, gait?.f.id ?? '', pz, targets, source, fp, proneW > 0 ? pr : null, { carryWeight, proneEng })),
+      ...(expression ? { expression } : {}), ...(water ? { water } : {}), ...(hgDiag ? { handGame: hgDiag } : {}) });
   }
 
   /** #8249: where a paired gesture's hands meet, for this body: half the partner's standing shoulder height less its
@@ -3197,7 +3213,8 @@ export class HumanViews {
     const out: Record<string, Diag & { activity: string; base: string; ankleH: number; armLen: number; walkW: number; variety: number; template: string; body: Record<string, number>; armFit: { k: number; before: number }[]; on: string | null; goal: Posture; dims: Dims | null }> = {};
     for (const [k, v] of this.views) {
       if (id && k !== id) continue;
-      if (!v.diag) this.tell(k, v);
+      if (!v.diag && !v.told) this.tell(k, v);
+      v.diag ??= v.told?.();
       if (!v.diag) { // (nothing drawn yet)
         v.rig.holder.updateMatrixWorld(true);
         v.diag = diagOf(v, null, '', NEUTRAL, v.arms.map(() => null), null, null);
@@ -3206,24 +3223,6 @@ export class HumanViews {
       // standing rig measurements (Idle, t = 0): the body model's numbers as this rig has them
       const body = d ? { shoulderH: r4(d.pivotH + d.sh.up), armLen: r4(d.armLen), hipH: r4(d.hipH), thigh: r4(d.thigh), shin: r4(d.shin), kneelHip: r4(d.hipH - kneelDrop(d)), shoulderHalf: r4(d.shHalf) } : ({} as Record<string, number>);
       out[k] = { ...v.diag, activity: v.activity, base: v.base, ankleH: r4(d?.ankleH ?? 0), armLen: r4(d?.armLen ?? 0), walkW: +v.cur.walkW.toFixed(3), variety: +(v.variety ?? 0).toFixed(3), template: v.rig.template.name, body, armFit: v.rig.template.arms, on: v.on ?? null, goal: v.cur.pose, dims: d ?? null };
-    }
-    return out;
-  }
-
-  /** Local camera composition of the visible surface swimmer, never canonical
-   * body/contact/capsule data. Other activities retain existing camera framing. */
-  cameraSubjects(){
-    const out:Record<string,{p:Vec3;yaw:number;height:number;points:Vec3[]}>={};
-    for(const [id,v]of this.views){
-      if(v.diag?.water?.kind!=='surface-swim'||!v.spine?.head)continue;
-      const bones=[v.spine.body,v.spine.head,...v.legs.map(l=>l.foot),...v.arms.map(a=>a.hand)];
-      const points=bones.map(b=>b.getWorldPosition(V()).toArray() as Vec3);
-      const min=points.reduce((a,p)=>a.map((n,i)=>Math.min(n,p[i])) as Vec3,[Infinity,Infinity,Infinity]);
-      const max=points.reduce((a,p)=>a.map((n,i)=>Math.max(n,p[i])) as Vec3,[-Infinity,-Infinity,-Infinity]);
-      if(![...min,...max].every(Number.isFinite))continue;
-      // Include hair/skin around bone centres without changing physical bounds.
-      points.push([min[0]-.12,min[1]-.12,min[2]-.12],[max[0]+.12,max[1]+.18,max[2]+.12]);
-      out[id]={p:[(min[0]+max[0])/2,min[1]-.12,(min[2]+max[2])/2],yaw:v.cur.yaw,height:max[1]-min[1]+.30,points};
     }
     return out;
   }
@@ -3670,6 +3669,12 @@ function groundNeed(v: View, floor: number, part: AsleepPart, settled: boolean, 
   const r = restOn(settled ? v.asleepCache?.[part] : undefined, `${v.activity}|${Math.round(h.x * 20)}|${Math.round(h.z * 20)}|${Math.round(v.rig.holder.rotation.y * 100)}|${floor}`, 90 + Math.floor(v.vary * 60), all, (x, z, y) => ((x - hip.x) ** 2 + (y - hip.y) ** 2 + (z - hip.z) ** 2 < round || lies && seat) === seat ? (flat ? floor : groundUnder(x, z, floor)) + .008 : -Infinity);
   if (settled) (v.asleepCache ??= {})[part] = r.cache; else v.asleepCache = undefined;
   return r.need;
+}
+/** How far the drawn skin reaches the way `N` points (world m, its dot product). */
+function highestAlong(refs: VertexRefs | undefined, N: THREE.Vector3) {
+  let high = -Infinity;
+  eachSkinnedWorld(refs ?? [], _vp, (p) => { high = Math.max(high, p.dot(N)); });
+  return high;
 }
 /** Lowest point (world y) of these vertices as rendered now (bone world matrices up to date): lowest-point.ts. */
 export function lowestY(refs: VertexRefs | undefined) {
@@ -4843,7 +4848,28 @@ function warmHands(v: View, w: number, at: THREE.Vector3) {
   });
 }
 
-function diagOf(v: View, g: Gait | null, flight: string, pz: Posture, targets: (THREE.Vector3 | null)[], source: Source, fp: FramePose | null, pr: ProneState | null = null): Diag {
+/** The joints diagOf reads and all they hang on, up to the body's holder, with room for the place of each. */
+function jointsRead(v: View): NonNullable<View['posedJoints']> {
+  const of = new Set<THREE.Object3D>();
+  for (const joint of [...v.legs.flatMap((l) => [l.upper, l.foot]), ...v.arms.flatMap((a) => [a.upper, a.lower, a.hand]), v.spine?.head])
+    for (let o: THREE.Object3D | null | undefined = joint; o; o = o === v.rig.holder ? null : o.parent) of.add(o);
+  return { of: [...of], at: new Float64Array(of.size * 10) };
+}
+function placesOf(of: readonly THREE.Object3D[], at: Float64Array): Float64Array {
+  let i = 0;
+  for (const { position: p, quaternion: q, scale: s } of of) { at[i++] = p.x; at[i++] = p.y; at[i++] = p.z; at[i++] = q.x; at[i++] = q.y; at[i++] = q.z; at[i++] = q.w; at[i++] = s.x; at[i++] = s.y; at[i++] = s.z; }
+  return at;
+}
+const putAt = (of: readonly THREE.Object3D[], at: Float64Array) => of.forEach((o, i) => { const k = i * 10; o.position.fromArray(at, k); o.quaternion.fromArray(at, k + 3); o.scale.fromArray(at, k + 7); });
+/** Reads the body as its last pose left it; whoever has moved it since finds it where they had put it. */
+function asPosed<T>(v: View, read: () => T): T {
+  const { of, at } = v.posedJoints!, now = placesOf(of, new Float64Array(at.length));
+  if (now.every((x, i) => x === at[i])) return read();
+  putAt(of, at);
+  try { return read(); } finally { putAt(of, now); v.rig.holder.updateMatrixWorld(true); }
+}
+
+function diagOf(v: View, g: Gait | null, flight: string, pz: Posture, targets: (THREE.Vector3 | null)[], source: Source, fp: FramePose | null, pr: ProneState | null = null, { carryWeight, proneEng }: Pick<View, 'carryWeight' | 'proneEng'> = v): Diag {
   const r4 = (x: number) => +x.toFixed(4);
   const a3 = (q: THREE.Vector3) => [r4(q.x), r4(q.y), r4(q.z)] as [number, number, number];
   const ankleH = v.dims?.ankleH ?? 0;
@@ -4858,11 +4884,11 @@ function diagOf(v: View, g: Gait | null, flight: string, pz: Posture, targets: (
     hipY: r4(v.legs.length ? v.legs.reduce((s, l) => s + l.upper.getWorldPosition(V()).y, 0) / v.legs.length : 0),
     head: v.spine?.head ? a3(v.spine.head.getWorldPosition(V())) : null,
     pose: { drop: r4(pz.drop), bend: r4(pz.bend), rise: r4(pz.rise), kneel: r4(pz.kneel) },
-    prone: pr ? { r: r4(pr.r), bend: r4(pr.bend), turn: r4(pr.turn), yaw: r4(pr.yaw), w: r4(pr.w), slide: r4(pr.slide), engTurn: v.proneEng?.turn !== undefined ? r4(v.proneEng.turn) : null, phaseK: v.proneEng?.k !== undefined ? r4(v.proneEng.k) : null } : null,
+    prone: pr ? { r: r4(pr.r), bend: r4(pr.bend), turn: r4(pr.turn), yaw: r4(pr.yaw), w: r4(pr.w), slide: r4(pr.slide), engTurn: proneEng?.turn !== undefined ? r4(proneEng.turn) : null, phaseK: proneEng?.k !== undefined ? r4(proneEng.k) : null } : null,
     frame: fp ? { kind: fp.kind, u: r4(fp.u), exit: r4(fp.exit), weight: r4(fp.weight), feet: fp.feet?.map((f) => ({ p: f.p.map(r4), planted: f.planted })) ?? null } : null,
     arms: v.arms.map((arm, i) => {
       const sh = arm.upper.getWorldPosition(V()), pm = palm(arm, V()), len = armLen(arm), t = targets[i];
-      return { side: armSide(v, i), shoulder: a3(sh), palm: a3(pm), len: r4(len), target: t ? a3(t) : null, source: t ? source : null, contact: t ? r4(contact(sh.distanceTo(t) / (v.carryWeight === undefined ? 1 : HELD_REACH), len)) : 0, err: t ? r4(pm.distanceTo(t)) : null, ratio: t ? r4(sh.distanceTo(t) / len) : null };
+      return { side: armSide(v, i), shoulder: a3(sh), palm: a3(pm), len: r4(len), target: t ? a3(t) : null, source: t ? source : null, contact: t ? r4(contact(sh.distanceTo(t) / (carryWeight === undefined ? 1 : HELD_REACH), len)) : 0, err: t ? r4(pm.distanceTo(t)) : null, ratio: t ? r4(sh.distanceTo(t) / len) : null };
     }),
   };
 }

@@ -259,7 +259,7 @@ export function positionAt(s: readonly WorldSample[], t: number): [number, numbe
 
 import { groundAt, restAt, type OnGround, type Rest } from './asleep-ground.ts';
 import { DOING } from './doing.ts';
-import { carryHeadings } from './carry-heading.ts'; // a native carry's facing; here, beside its one use
+import { carryHeadings, type CarryHeading } from './carry-heading.ts'; // a native carry's facing; here, beside its one use
 
 /** Ground speed (m/s) and heading at t: of the segment around t; heading of the last segment that moved before it.
  *  `carried`: the world's own turn for a body holding a native carry (carry-heading.ts). It is the heading, walking or
@@ -343,6 +343,8 @@ export const TURN_RATE = Math.PI / 0.6;
 const TURN_MOST = 600_000;
 /** P5d D3: a walk from rest whose travel differs from the standing facing by more than this (rad) turns into it. */
 const WALK_START_TURN = 0.35;
+/** #11618: a walk's corner sharper than this (rad) is turned over ROUND_US, µs; any other in one tick, as the walk goes. */
+const ROUND_TURN = 1, ROUND_US = 300_000;
 
 /**
  * A standing body's heading at t: the world's facing for it once the world turned it after its last step (a walk to a
@@ -499,7 +501,7 @@ function facesTravel(samples: readonly WorldSample[], glides: readonly [number, 
         || arriving.some(a => a.turn && a.turn.at <= at && at < a.stop)) { // (it turns to the thing it takes)
         most = -1; continue; }
       if (most < 0) most = Math.PI;
-      else if (at - from > most / TURN_RATE * 1e6 + 1) { found = i; most = 0; }
+      else if (at - from > most / TURN_RATE * 1e6 + 1) { most = apart(toward, to); if (most <= ROUND_TURN) { found = i; most = 0; } } // (#11618: a sharp corner it goes round)
       else {
         const change = apart(toward, to); if (change <= 1e-9) continue; // the same turn runs on
         most = Math.min(Math.PI, most - Math.abs(turnFrom({ at: from, from: 0, to: most }, 0, at)) + change);
@@ -590,13 +592,21 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
       if (e.toward === undefined) continue;
       const owned = standingFacingAt(standing, e.at, attained);
       const pending = turn && differ(attained, turn.to);
-      if (owned !== null || pending) {
+      if (owned === null && pending && turn!.by! > e.at && wasMoving && !differ(e.toward, turn!.to, ROUND_TURN)) {
+        // #11618: a way that bends on while it goes round a corner takes the rest of that turn with it: it is round as soon
+        const on = Math.atan2(Math.sin(e.toward - turn!.to), Math.cos(e.toward - turn!.to));
+        turn = { ...turn!, from: turn!.from + on, to: turn!.to + on };
+      } else if (owned !== null || pending) {
         // A matching native target already turning before the first step retains that original phase.
         if (!turn || !pending || owned !== null && differ(owned, attained) || differ(e.toward, turn.to))
           turn = { at: e.at, from: owned ?? attained, to: e.toward };
       } else if (!wasMoving && wasSeen && differ(e.toward, attained, WALK_START_TURN)) {
         // P5d D3: a walk from rest turns into its travel over the drawing's turn, not in one tick
         turn = { at: e.at, from: attained, to: e.toward };
+      } else if (wasMoving && differ(e.toward, attained, ROUND_TURN)) {
+        // #11618: who walks back the way it came, or off to its side, goes round; it was turned about between two pictures
+        // (a hair off, so that a turn of exactly half round goes on to the same side)
+        turn = { at: e.at, from: attained + 1e-6, to: e.toward, by: e.at + ROUND_US };
       } else turn = null;
       ordinary = e.toward;
     }
@@ -637,8 +647,9 @@ export const chunkEnd = (t: number, ticks = TICKS) => Math.floor(t / TICK_US / t
 
 /** The static part of every chunk's final state: the world clock and anything else the page reads beside entities.
  *  `drawnTo` (#9799) is not in it: the live page's answer to how far (world µs) it had drawn when it first knew of moment t, so
- *  that nothing drawn ahead of that moment begins in a chunk made without it. Unset: every chunk is made knowing all. */
-export type Frame = { rulesVersion: string; datetime: string | null; renderSceneRef?: unknown; drawnTo?: (t: number) => number };
+ *  that nothing drawn ahead of that moment begins in a chunk made without it. Unset: every chunk is made knowing all.
+ *  `carries`: how a window of the past has its carriers turned, from the holds of its own time. Unset: the page's (carry-heading.ts). */
+export type Frame = { rulesVersion: string; datetime: string | null; renderSceneRef?: unknown; drawnTo?: (t: number) => number; carries?: () => CarryHeading };
 
 /** #9788: a reach for which a body may have to go down: the hand, where its thing is from the body as it stands at the world's moment
  *  (m ahead, to its right, up), that moment (world µs), how long the body has to go down and how much of that it stands (s), and when it
@@ -677,7 +688,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
   const tracks: Record<string, number[][]> = {}, changes: [number, string, string, unknown][] = [], entities: Record<string, unknown> = {};
   const events: ReturnType<typeof markOf>[] = [];
   const endUs = (fromTick + ticks) * TICK_US;
-  const byNode = new Map(bodies.flatMap((b) => (b.node ? [[b.node, b] as const] : []))), carryHeading = carryHeadings();
+  const byNode = new Map(bodies.flatMap((b) => (b.node ? [[b.node, b] as const] : []))), carryHeading = (frame.carries ?? carryHeadings)();
   for (const body of bodies) {
     const gestures = reachesCut(body.gestures, body.seatMoves), b = gestures === body.gestures ? body : { ...body, gestures: gestures as Body['gestures'] };
     if (!b.samples.length || b.samples[0].at > endUs || (b.until !== undefined && fromTick * TICK_US >= b.until)) continue;
