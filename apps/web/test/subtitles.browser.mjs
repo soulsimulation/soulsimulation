@@ -20,10 +20,10 @@ const said=(who,text,more={})=>({type:'edge',kind:'speech',tick,at:Date.now(),id
 function Labels(){useEffect(()=>{const els=Object.entries(HEADS).map(([id,[name,x,y,p,distance]])=>{const bubble=document.createElement('div'),tag=document.createElement('div');
   bubble.className='world-speech-bubble';bubble.dataset.head=bubble.dataset.soulId=id;bubble.style.cssText='position:absolute;transform:translate(-50%,-100%);z-index:1';
   tag.textContent=name;tag.dataset.tag=id;tag.style.cssText='position:absolute;transform:translate(-50%,-100%);font:600 11px/1.25 system-ui,sans-serif;color:#fff;background:rgba(18,20,18,.66);padding:2px 7px 3px;border-radius:5px;white-space:nowrap';
-  document.querySelector('.world-viewport').append(tag,bubble);return {id,x,y,p,distance,bubble,tag};});
+  document.querySelector('.world-viewport').append(tag);return {id,x,y,p,distance,bubble,tag};});
  const paint=()=>{const {s,x:ox}=place();headPlaces.clear();window.__heads=m=>{for(const e of els)if(m[e.id])[e.x,e.y]=m[e.id];};for(const e of els){const x=e.x*s+ox,y=e.y*s,away=window.__away.has(e.id),out=away||x<0||x>innerWidth;
    e.tag.style.display=out?'none':'';e.tag.style.left=e.bubble.style.left=x+'px';e.tag.style.top=y+'px';e.bubble.style.top=(y-18)+'px';e.bubble.style.translate='';/* LiveWorld writes it in every picture */e.bubble.style.display=out?'none':'';
-   headPlaces.set(e.id,{p:e.p,x:away?1.6:x/innerWidth*2-1,y:1-y/innerHeight*2,ahead:e.distance,distance:e.distance});paintSpeakingDot(e.bubble,e.id,true,performance.now(),e.distance,!out);}};
+   headPlaces.set(e.id,{p:e.p,x:away?1.6:x/innerWidth*2-1,y:1-y/innerHeight*2,ahead:e.distance,distance:e.distance});paintSpeakingDot(e.bubble,e.id,true,performance.now(),e.distance,!out);if(!e.bubble.parentNode&&e.bubble.firstChild)document.querySelector('.world-viewport').append(e.bubble);/* as in the world: with its first line, already written */}};
  paint();const t=setInterval(paint,100);return()=>clearInterval(t);},[]);return null;}
 function App(){const frame=useRef(null),[edge,setEdge]=useState([]),[at,setAt]=useState(tick),[more,setMore]=useState({cameraMode:'broadcast',broadcastSoulId:'kit'}),[camera,setCamera]=useState(null),[scope,setScope]=useState('w'),[status,setStatus]=useState(null),[card,setCard]=useState(false),[active,setActive]=useState(true),[build,setBuild]=useState(null);
  useEffect(()=>{const t=setInterval(()=>{if(window.__still)return;tick+=5;setAt(tick);},250);return()=>clearInterval(t);},[]);

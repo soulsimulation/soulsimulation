@@ -63,8 +63,8 @@ export function useWordsApart(root:RefObject<HTMLDivElement|null>,build:number,l
   // once more when the world stands still: a line is painted a moment after the dock is told of it
   place();const again=look==='bubbles'?setTimeout(place,300):undefined;return()=>clearTimeout(again);
  });
- // a line that begins is placed before it is first drawn
- useEffect(()=>{const frame=root.current;if(!frame||look!=='bubbles')return;const seen=new MutationObserver(all=>{if(all.some(m=>(m.target as Element).classList.contains('dialogue-popup')))placed.current();});seen.observe(frame,{subtree:true,attributes:true,attributeFilter:['data-key','hidden']});return()=>seen.disconnect();},[look]);
+ // a line that begins is placed before it is first drawn; a Soul's first one comes into the page with its bubble
+ useEffect(()=>{const frame=root.current;if(!frame||look!=='bubbles')return;const seen=new MutationObserver(all=>{if(all.some(m=>m.type==='childList'?[...m.addedNodes].some(n=>n instanceof HTMLElement&&n.matches('.world-speech-bubble')):(m.target as Element).classList.contains('dialogue-popup')))placed.current();});seen.observe(frame,{subtree:true,childList:true,attributes:true,attributeFilter:['data-key','hidden']});return()=>seen.disconnect();},[look]);
  useEffect(()=>()=>{for(const el of stood.current.keys())el.style.marginTop='';},[]);
 }
 /** How speech is shown now, and whose places in the picture the subtitles need. `noRoom`: subtitles have no place, bubbles do. */
