@@ -26,7 +26,7 @@ use std::time::Instant;
 
 use supervisor::deploy::{ENTRIES_BEFORE, ENTRIES_SERVED, entries_digest};
 
-use super::{R, copy_owned, exchange, io, judge, sync_all, world_entries};
+use super::{Made, R, copy_owned, exchange, io, judge, name_of, sha256, sync_all, world_entries};
 use crate::held_entries::{Kept, Things};
 use crate::serve;
 
@@ -57,6 +57,15 @@ fn look(dir: &Path) -> R<Vec<String>> {
         .iter()
         .map(|(k, (_, e))| (k.clone(), e.clone()))
         .collect();
+    // What a rollback took out before counts here as it did for the stage: a value may be by that release's entry.
+    let made = Made::read(dir)?;
+    let mut left = BTreeMap::new();
+    for (kind, (path, _)) in &was {
+        let hash = sha256(&std::fs::read(path).map_err(io(path))?);
+        if let Some(entry) = made.left(dir, name_of(path), &hash) {
+            left.insert(kind.as_str(), entry);
+        }
+    }
     let read = std::cell::OnceCell::new();
     let things = || read.get_or_init(|| Things::read(dir));
     let mut held = BTreeMap::new();
@@ -64,7 +73,7 @@ fn look(dir: &Path) -> R<Vec<String>> {
         &was,
         &came,
         &things,
-        &BTreeMap::new(),
+        &left,
         &mut held,
         &mut Vec::new(),
         &|_| Ok(Vec::new()),

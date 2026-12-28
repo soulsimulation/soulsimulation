@@ -87,6 +87,7 @@ impl Yard {
             w,
         };
         let (served, socket) = yard.serve();
+        served.line("listening ", 120);
         let (_, rules) = served_copy(&yard.w);
         let mut maker = connect_socket(&socket);
         let mut placed = Vec::new();
