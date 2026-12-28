@@ -161,6 +161,7 @@ fn i10038_a_bay_waits_for_the_second_as_long_as_the_first_is_in_it() {
 
 #[test]
 fn i10038_a_shade_waits_for_the_second_as_long_as_the_first_is_in_it() {
+    by_themselves();
     the_second_comes_later("k10038-s", SHADE);
 }
 

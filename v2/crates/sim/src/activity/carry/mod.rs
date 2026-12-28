@@ -2044,6 +2044,24 @@ impl Fixed {
         all
     }
 
+    /// This geometry of `ground`, all but the boxes of `thing` on it: what is in the way of that thing itself as it goes
+    /// into its place there or comes out of it (#9142). Another's with the same outline, over or under it, stays.
+    pub fn without(&self, tree: &Tree, ground: Id, thing: Id) -> Result<Fixed, String> {
+        let own = whole::own(tree, ground, self.level, thing)?;
+        if own.is_empty() {
+            return Ok(self.clone());
+        }
+        let others = |b: &(Quad, [i64; 2])| !own.contains(b);
+        let boxes = self.quads.iter().copied().zip(self.heights.iter().copied());
+        let (quads, heights) = boxes.filter(others).unzip();
+        let under = self.under.iter().copied().filter(others).collect();
+        Ok(Fixed {
+            level: self.level,
+            under,
+            ..Fixed::with_heights(quads, heights)
+        })
+    }
+
     /// Outlines of any height.
     pub fn new(quads: Vec<Quad>) -> Fixed {
         let heights = vec![[i64::MIN, i64::MAX]; quads.len()];
