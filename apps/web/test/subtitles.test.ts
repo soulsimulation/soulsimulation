@@ -6,7 +6,7 @@ import { createDialogueStore, ingestDialogue, type DialogueThread } from '../src
 import { headPlaces, paintSpeakingDot, placeHeads, showSpeech, speakingClock, speakingNow, speakNow } from '../src/dialogue-speaking.ts';
 import { SpectatorSpeechLayer } from '../src/WorldSpectatorSpeech.ts';
 import { alike, COLOURS, coloursFor, SoulColours } from '../src/soul-colours.ts';
-import { arrowOf, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, noRoomOver, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/subtitles.ts';
+import { arrowOf, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/subtitles.ts';
 
 const TICK = 50, sec = (s: number) => Math.round(s * 1000 / TICK);
 const line = (soulId: string, at: number, text: string): Spoken => ({ key: `${soulId}@${at}`, tick: sec(at), soulId, name: soulId, text });
@@ -282,6 +282,11 @@ test('a private line that this screen has not shown yet is closed too when anoth
   assert.deepEqual(show(store(...old), places(CAR), 10.5, on)?.up ?? [], []);
   const next = [{ type: 'edge', kind: 'conversation.turn', conversation: 'c1', turn: { seq: 2, from: { soulId: 'oona', name: 'oona' }, text: 'I will be there.' }, tick: sec(12), at: 12_000 }];
   assert.deepEqual(show(store(...old, ...next), places(CAR), 12.5, on)?.up.map((u) => u.whole), ['I will be there.']);
+});
+test('words over the heads stand above the Build tray: one over the other, and those beside or above it stay where they are', () => {
+  const bar = { left: 212, right: 632, top: 159, bottom: 382 }, box = (left: number, bottom: number) => ({ left, right: left + 240, top: bottom - 36, bottom }), words = [box(333, 169), box(263, 161), box(640, 200), box(300, 150)], by = liftOver(bar, words);
+  assert.deepEqual(by, [16, 50, 0, 0]); assert.deepEqual(liftOver(undefined, words), [0, 0, 0, 0]);
+  assert.deepEqual(liftOver(bar, [box(333, 300)]), [147], 'a head behind the tray: its words are read above it');
 });
 test('Off hides the lines drawn between speakers in the world as well', () => {
   const layer = new SpectatorSpeechLayer(), source = readFileSync(new URL('../src/LiveWorld.tsx', import.meta.url), 'utf8');
