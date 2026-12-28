@@ -97,6 +97,20 @@ uniform sampler2D edenPatC;
 uniform float edenTime;
 uniform vec4 edenStyleU;
 #define edenStyle vec4(vEdenStyle,edenStyleU.w) // building role, wall pattern, roof pattern, building base y (a kit house: its 'wear')
+const float edenGrain=2.; // how much more brick, plaster and dressed stone are felt on a wall that is kept up
+#ifndef EDEN_GOD_SURFACE
+// Pores and tool marks of a small surface: strokes, lumps and pits out of one pattern, as a height of about 0 to 1.
+float edenRelief(vec4 c,float strokes,float pits){return c.a+strokes*c.r-pits*(1.-smoothstep(.26,.4,c.b));}
+// How the surface leans there, along the wall and up it: patterns are read at least a pixel apart and are mipmapped, so what is finer
+// than a pixel is its own mean and nothing sparkles (a slope out of screen differences does, on a wall seen from the side).
+vec2 edenLean(vec2 p,vec2 s,float e,float soft,float strokes,float pits,float here){return vec2(here-edenRelief(texture2D(edenPatC,p+vec2(e*s.x,0.),soft),strokes,pits),here-edenRelief(texture2D(edenPatC,p+vec2(0.,e*s.y),soft),strokes,pits))/e;}
+// Dressed stone: x its tone about 1, yz its lean. uv: place in the block pattern, s: that pattern's cells per metre.
+vec3 edenStone(vec2 uv,vec2 s,vec2 q,float px,float g){
+ float e=max(.009,px),v=texture2D(edenPatA,uv).b,m=smoothstep(.18,.28,v),a=texture2D(edenPatA,uv+vec2(e*s.x,0.)).b,b=texture2D(edenPatA,uv+vec2(0.,e*s.y)).b;
+ vec2 p=q/1.2;vec4 c=texture2D(edenPatC,p,1.);float here=edenRelief(c,1.,.22);
+ vec2 edge=vec2(smoothstep(.12,.3,v)-smoothstep(.12,.3,a),smoothstep(.12,.3,v)-smoothstep(.12,.3,b))/e*.003;
+ return vec3(mix(.62,.982+(.27+.40*g)*(v-.675)+g*(.42*(c.r-.49)+.14*(c.a-.52)+.06*(c.b-.78)),m),(edge+edenLean(p,vec2(1./1.2),e,1.,1.,.22,here)*.006*m)*g);}
+#endif
 uniform vec3 edenPaint;
 uniform vec3 edenTrim;
 uniform vec4 edenMuralA; // mural centre xyz, width
@@ -161,7 +175,7 @@ const GOD_PATTERNS=/* glsl */`
  #endif
 `;
 const FRAGMENT_BODY=/* glsl */`
-float edenRough=1.,edenBump=0.,edenBumpAmt=0.,edenAged=1.;
+float edenRough=1.,edenBump=0.,edenBumpAmt=0.,edenAged=1.;vec3 edenTilt=vec3(0.);
 {
  float cls=edenRealism.x,amt=edenRealism.y;vec3 w=vEdenW,n=normalize(vEdenN),dw=fwidth(w);float px=max(dw.x,max(dw.y,dw.z));vec3 tint=vec3(1.); // px: metres a pixel covers here
  // Distance LOD: full detail (texture taps, fine noise, bump) within 26 m, faded out by 40 m; beyond that only
@@ -318,17 +332,28 @@ ${GOD_PATTERNS}
      diffuseColor.rgb=paint*(.5+.7*v)*own;edenRough=mix(1.,.82,v);}
    }else if(edenStyle.y>4.5){ // sills, frames, quoins, cornices: what is pale is dressed stone, what has a colour is painted wood with a light sheen
     float hi=max(max(paint.r,paint.g),paint.b),stone=smoothstep(.45,.6,min(min(paint.r,paint.g),paint.b)/max(hi,1e-3))*smoothstep(.12,.25,hi);vec2 q=edenPlane(w,n);
-    if(detail){float a=edenNoise(q*13.+obj*7.),b=edenNoise(q*47.);diffuseColor.rgb=paint*mix(1.,1.+mix(.03,.05,stone)*(a-.5)+mix(.02,.08,stone)*(b-.5),near);}
+    if(detail){float a=edenNoise(q*13.+obj*7.),b=edenNoise(q*47.);diffuseColor.rgb=paint*mix(1.,1.+mix(.03,.05,stone)*(a-.5)+mix(.02,.08,stone)*(b-.5)*(1.+edenGrain*stone*(1.-soil)),near);}
     edenRough=mix(.62,1.,stone);
    }else{
-    float face=vEdenFace;vec2 h=normalize(vec2(-n.z,n.x)+vec2(1e-5)),q=vec2(dot(w.xz,h),w.y);
+    float face=vEdenFace;vec2 h=normalize(vec2(-n.z,n.x)+vec2(1e-5)),q=vec2(dot(w.xz,h),w.y),lean=vec2(0.);float g=edenGrain*(1.-soil);
     if(abs(face-${FOOT})<.05){ // the foot of the house: dressed blocks, paler where the house is kept up
-     paint*=mix(1.5,1.,soil);vec3 mean=paint*.95;if(detail){float v=texture2D(edenPatA,vec2(q.x*.6,w.y-vEdenO.y)/2.52).b;diffuseColor.rgb=mix(paint*mix(.62,.80+.27*v+.08*(edenNoise(q*41.)-.5),smoothstep(.18,.28,v)),mean,far);}else diffuseColor.rgb=mean;
+     paint*=mix(1.5,1.,soil);vec3 mean=paint*.95;if(detail&&g>0.){vec2 s=vec2(.6,1.)/2.52;vec3 t=edenStone(vec2(q.x,w.y-vEdenO.y)*s,s,q,px,g);diffuseColor.rgb=mix(paint*t.x,mean,far);lean=t.yz;}else if(detail){float v=texture2D(edenPatA,vec2(q.x*.6,w.y-vEdenO.y)/2.52).b;diffuseColor.rgb=mix(paint*mix(.62,.80+.27*v+.08*(edenNoise(q*41.)-.5),smoothstep(.18,.28,v)),mean,far);}else diffuseColor.rgb=mean;
     }else if(face>.5&&up<.45){
      float pat=edenStyle.y,tile=pat<1.5?2.:pat<2.5?3.:pat<3.5?2.4:6.;
      vec3 mortar=mix(paint,vec3(.82,.79,.73),.65),mean=pat<1.5?mix(mortar,paint,.8):pat<2.5?mix(mortar*.85,paint*.95,.92):pat<3.5?paint*.885:paint*.97,col=mean;
      if(detail){vec3 c;
-      if(pat<3.5){vec4 A=texture2D(edenPatA,q/tile);
+      if(g>0.&&pat<1.5){ // brick: soft, uneven arrises, joints that lie deeper, a coarse face
+       float e=max(.006,px),wob=edenNoise(q*vec2(9.,21.))-.5;vec2 p=q+vec2(wob*.007,wob*.004)*g;
+       vec4 A=texture2D(edenPatA,p/tile),X=texture2D(edenPatA,(p+vec2(e,0.))/tile),Y=texture2D(edenPatA,(p+vec2(0.,e))/tile);if(pat>.5){A.r=A.g;X.r=X.g;Y.r=Y.g;}
+       float v=A.r,m=smoothstep(.18,.28,v),row=floor(p.y*16.),at=p.x*4.+.5*mod(row,2.),i=floor(at);if(pat>.5)i=i*2.+step(.6667,fract(at));
+       vec2 t=mix(vec2(.5),vec2(edenOwn(i,row),edenOwn(row+.5,i)),1.-smoothstep(.10,.34,px*16.));vec4 C=texture2D(edenPatC,q/.7);
+       c=mix(mortar*(1.-.09*g),paint*(1.+(.24+.18*g)*(t.x-.5)-(.16+.05*g)*(smoothstep(.86,.9,t.x)-.1)+(.1+.30*g)*(v-.65)+g*(.22*(C.r-.49)+.16*(C.a-.52)))*(vec3(1.)+vec3(.10,0.,-.12)*(1.+.3*g)*(t.y-.5)),m);
+       lean=(vec2(smoothstep(.12,.34,A.r)-smoothstep(.12,.34,X.r),smoothstep(.12,.34,A.r)-smoothstep(.12,.34,Y.r))+.35*vec2(A.r-X.r,A.r-Y.r))/e*.0023*g;}
+      else if(g>0.&&pat>1.5&&pat<2.5){vec3 t=edenStone(q/tile,vec2(1./tile),q,px,g);c=mix(mortar*(.9-.1*g),paint*t.x,smoothstep(.62,.72,t.x));lean=t.yz;}
+      else if(g>0.&&pat>3.5){ // plaster: drawn on by hand, the trowel's strokes along the wall and a soft unevenness
+       float e=max(.007,px);vec2 p=q.yx/2.8;vec4 C=texture2D(edenPatC,p,1.);float here=edenRelief(C,.3,0.);
+       c=paint*(.97+(.06+.08*g)*(texture2D(edenPatB,q/tile).b-.525)+g*(.62*(C.r-.49)+.22*(C.a-.52)));lean=edenLean(p,vec2(1./2.8),e,1.,.5,0.,here).yx*.009*g;}
+      else if(pat<3.5){vec4 A=texture2D(edenPatA,q/tile);
        // gentler than the old district finish: kit walls are large and often seen at a grazing angle, so tone only (a
        // derivative bump sparkles there) and a low per-brick tone
        if(pat<1.5){float v=pat<.5?A.r:A.g,m=smoothstep(.18,.28,v),row=floor(q.y*16.),at=q.x*4.+.5*mod(row,2.),i=floor(at); // a course is 1/16 m, a brick 1/4 m, or a long and a short one together
@@ -341,6 +366,7 @@ ${GOD_PATTERNS}
       col=mix(c,mean,far);}
      diffuseColor.rgb=col;
     }
+    edenTilt=vec3(h.x*lean.x,lean.y,h.y*lean.x)*near*(1.-smoothstep(.006,.02,px)); // a joint is 1 cm wide: its relief goes before a pixel covers it, or it sparkles at a sharp angle
    }
   }else if(role>5.5){ // vertex-painted districts (Regions): the vertex colour is the paint; pattern picked per building tone
    vec3 paint=diffuseColor.rgb;float pick=edenHash(floor(paint.rg*24.)+floor(paint.b*24.)*.37),lum=dot(paint,vec3(.3,.59,.11));
@@ -379,7 +405,8 @@ const realismTime={value:0};
 export function setRealismTime(seconds:number){if(Number.isFinite(seconds))realismTime.value=seconds%3600;}
 /** Derivative bump from the procedural height (three's bumpmap formulation), no tangents or maps needed. A triangle without a width
  *  has no slope: det and grad are zero there, and `normalize` of nothing is no number, a white or black point (#10695). */
-const BUMP=/* glsl */`if(edenBumpAmt>0.){vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition),r1=cross(sy,normal),r2=cross(normal,sx);float det=dot(sx,r1);
+const BUMP=/* glsl */`if(dot(edenTilt,edenTilt)>0.)normal=normalize(normal+mat3(viewMatrix)*edenTilt);
+if(edenBumpAmt>0.){vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition),r1=cross(sy,normal),r2=cross(normal,sx);float det=dot(sx,r1);
  vec3 grad=sign(det)*(dFdx(edenBump)*r1+dFdy(edenBump)*r2);vec3 bent=abs(det)*normal-grad*edenBumpAmt;if(dot(bent,bent)>0.)normal=normalize(bent);}`;
 /** The page's general surface detail (rendering/WorldLook.ts: soft blots and dents a third of a metre wide, on whatever is opaque) as far as the
  *  thing has years on it: a wall that is kept up has none of it, and skips its noise. */
