@@ -17,10 +17,11 @@ test('a roof over a lamp keeps none of its light; floors, tables, walls and ceil
   let most = 0; for (let y = 0; y < 4; y += 0.01) most = Math.max(most, kept(y, 1) - kept(y + 0.01, 1));
   assert.ok(most < 0.035, `no line across a stair or a slope: ${most} in a centimetre`);
 });
-test('the shader asks it with the way the surface faces in the world, and only where the rule is on', () => {
+test('the shader asks it with the way the surface faces in the world, and only where a rule is on', () => {
   installNightLighting(); const end = THREE.ShaderChunk.lights_fragment_end;
-  assert.equal(end.match(/edenUnderRoof\(/g)?.length, 1);
+  assert.equal(end.match(/edenUnderRoof\(/g)?.length, 2); // the ground's pools, and an upper storey's where one floor alone lights its layer (upstairs-light.test.ts)
   assert.match(end, /if\(uEdenLightMap\.roofs>0\.5\)edenSum\*=edenUnderRoof\(vEdenNightWorld\.y-edenLight\.a,dot\(geometryNormal,viewMatrix\[1\]\.xyz\)\);/);
+  assert.match(end, /if\(edenSole\)edenUpper\.rgb\*=edenUnderRoof\(edenRise,/);
   assert.match(THREE.ShaderChunk.lights_pars_begin, /float edenUnderRoof\(/); assert.match(THREE.ShaderChunk.lights_fragment_begin, /vec3 geometryNormal = /);
 });
 test('ground stays lit on a hill however steep; on ground that climbs little a pool keeps its height', () => {
