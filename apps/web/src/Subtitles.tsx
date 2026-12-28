@@ -40,7 +40,7 @@ export function useBuildBar(root:RefObject<HTMLDivElement|null>):number{
 }
 /** Words over the heads of Souls who stand close together stand one over the other, and above the Build bar or its tray (#11039). Read a few
  *  times a second, when the dock is told of the world, and at once when a line begins; in between each line rides on its head. Raised by their margin, which glides
- *  (DialogueDock.css): `translate` is LiveWorld's, in every picture. A conversation's button stands beside raised words. Nothing is read with subtitles, or with one line on its head and no bar. */
+ *  (DialogueDock.css): `translate` is LiveWorld's, in every picture. A conversation's button stands beside them. Nothing is read with subtitles, or with one line on its head and no bar. */
 export function useWordsApart(root:RefObject<HTMLDivElement|null>,build:number,look:SpeechLook){
  const stood=useRef(new Map<HTMLElement,{line:string|undefined;up:number}>()),open=useRef(false),aside=useRef(false),placed=useRef(()=>{});
  useEffect(()=>{const place=placed.current=()=>{
@@ -55,10 +55,10 @@ export function useWordsApart(root:RefObject<HTMLDivElement|null>,build:number,l
   }
   for(const el of new Set([...was.keys(),...now.keys()])){const up=now.get(el)?.up??0;if(up===(was.get(el)?.up??0))continue;const fresh=now.has(el)&&now.get(el)!.line!==was.get(el)?.line;/* begins in its place, only who stands glides */if(fresh)el.style.transition='none';el.style.marginTop=up?`${-up}px`:'';if(fresh){void el.offsetWidth;el.style.transition='';}}
   stood.current=now;
-  // a conversation's button that would cover them goes beside them, and beside another's that stands there; back when none is raised
-  const raised=[...now.values()].some(l=>l.up);if(!raised&&!aside.current)return;aside.current=false;
+  // a conversation's button that would cover them goes beside them, and beside another's that stands there; back when they have ended
+  const words=free.length;if(!words&&!aside.current)return;aside.current=false;
   const buttons=[...frame.querySelectorAll<HTMLElement>('.conversation-marker')].map(el=>{const r=el.getBoundingClientRect(),was=-Number.parseFloat(el.style.marginLeft)||0,by=-Number.parseFloat(getComputedStyle(el).marginLeft)||0;return {el,was,left:r.left+by,right:r.right+by,top:r.top,bottom:r.bottom};}).sort((a,b)=>b.left-a.left);
-  for(const {el,was,...at} of buttons){const by=raised?besideWords(at,free,was):0;if(by!==was)el.style.marginLeft=by?`${-by}px`:'';if(by)aside.current=true;free.push({...at,left:at.left-by,right:at.right-by});}
+  for(const {el,was,...at} of buttons){const by=words?besideWords(at,free,was):0;if(by!==was)el.style.marginLeft=by?`${-by}px`:'';if(by)aside.current=true;free.push({...at,left:at.left-by,right:at.right-by});}
  };
   // once more when the world stands still: a line is painted a moment after the dock is told of it
   place();const again=look==='bubbles'?setTimeout(place,300):undefined;return()=>clearTimeout(again);
