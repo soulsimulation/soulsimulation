@@ -111,7 +111,10 @@ fn i11642_joined_parts_that_stand_into_each_other_are_placed_and_moved() {
             assert_eq!(joints(&live, a, b), 0, "taken out of its joint");
         }
         _ => {
-            assert!(!got.reason.is_empty() && got.reason != "edit.overlaps-thing", "{got:?}");
+            assert!(
+                !got.reason.is_empty() && got.reason != "edit.overlaps-thing",
+                "{got:?}"
+            );
             stand_in(&live, site, [a, b]);
             assert_eq!(joints(&live, a, b), 1, "nothing was done");
         }
@@ -121,8 +124,12 @@ fn i11642_joined_parts_that_stand_into_each_other_are_placed_and_moved() {
 #[test]
 fn i11642_the_same_places_without_the_joint_are_refused() {
     let plan = let_in();
-    let from = plan.find(r#",
-         "joins""#).expect("the joins");
+    let from = plan
+        .find(
+            r#",
+         "joins""#,
+        )
+        .expect("the joins");
     let end = from + plan[from..].find("}]").expect("their end") + 2;
     let bare = format!("{}{}", &plan[..from], &plan[end..]);
     let [post, span] = parts();
