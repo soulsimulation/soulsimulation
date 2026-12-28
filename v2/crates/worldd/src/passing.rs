@@ -11,7 +11,9 @@
 //!   node, so a world that stops while one stands open shuts it after its next start.
 //! - **Whose word it is.** The thing stands in a doorway of the walkers' map, and its entry has the field that opens it
 //!   (`sim::links::opens_by`): no kind is named. What the entry lets nobody do just then (`needs` of the forms that set the
-//!   field: locked, held open) the world doesn't do either ([`lets`]), and a walker goes through as before this.
+//!   field: held open) the world doesn't do either ([`lets`]), and a walker goes through as before this.
+//! - **A locked one** (#11442, [`crate::locks`]) opens and shuts so too, and stays locked, for those alone who may walk
+//!   through it: whoever may undo the lock, and everybody on the way out ([`sim::walk::town::Town::may_pass`]).
 //! - **Whoever acts on it has the last word.** One that stands open in passing was opened by nobody: an act that asks for
 //!   it shut (to open it, to knock, to lock it) is answered as on a shut one ([`as_asked`]), and one that asks for it open
 //!   finds it so, for the world leaves it open until that act is done. What the act sets then stays: one opened stays open.
@@ -22,6 +24,7 @@
 //! door's entry is read once for as long as somebody is on the way to it.
 
 use crate::acts::entry_as_written;
+use crate::locks::Locking;
 use crate::swing::{Swung, drawn_us, swung_by};
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect};
 use replica::encode::Value;
@@ -36,6 +39,7 @@ use sim::host::Runner;
 use sim::links::{Building, F_IN_PASSING, opens_by};
 use sim::walk::town::Town;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// How long nobody is at a door before it shuts, µs.
 pub const SHUT_AFTER: Micros = 700_000;
@@ -83,7 +87,7 @@ impl Doorways {
 }
 
 /// The number and the name of the field of `n` that says whether it is open; none where `entry`, its own, has none.
-fn opener(entry: &Json, n: &NodeRef<'_>) -> Option<(u64, String)> {
+pub(crate) fn opener(entry: &Json, n: &NodeRef<'_>) -> Option<(u64, String)> {
     let field = opens_by(n);
     let Json::Obj(state) = entry.get("state")? else {
         return None;
@@ -130,8 +134,21 @@ struct Leaf {
     sweeps: Option<Swung>,
 }
 
-fn node(tree: &Tree, id: Id) -> Option<NodeRef<'_>> {
+pub(crate) fn node(tree: &Tree, id: Id) -> Option<NodeRef<'_>> {
     tree.handle(id).and_then(|h| tree.node(h))
+}
+
+/// The rows of an entry's list `of`.
+pub(crate) fn list(f: &Json, of: &str) -> Vec<Json> {
+    f.get(of)
+        .and_then(Json::arr)
+        .map(<[_]>::to_vec)
+        .unwrap_or_default()
+}
+
+/// The words an entry's row says for `of`.
+pub(crate) fn word(v: &Json, of: &str) -> Option<String> {
+    v.get(of).and_then(Json::str).map(str::to_owned)
 }
 
 impl Leaf {
@@ -229,19 +246,13 @@ pub(crate) fn len([x, z]: [i64; 2]) -> i64 {
 
 /// Whether the entry of `door`, whose leaf is `leaf`, lets anybody shut it or open it (`to`) as things stand: a form that
 /// anyone may do does it, and nothing but the actor's own reach keeps it from being done now. An entry with no form that
-/// sets the field says nothing against it.
-fn lets(tree: &Tree, door: Id, leaf: &Leaf, to: bool) -> bool {
+/// sets the field says nothing against it. A `locked` one (#11541) the world shuts again behind whoever it was opened for,
+/// whoever's the form that shuts it is, and also where none does: only what holds it open (a link, a state) counts.
+fn lets(tree: &Tree, door: Id, leaf: &Leaf, to: bool, locked: bool) -> bool {
     let (entry, name) = (&leaf.entry, leaf.name.as_str());
     let Some(n) = node(tree, door) else {
         return false;
     };
-    let list = |f: &Json, of: &str| -> Vec<Json> {
-        f.get(of)
-            .and_then(Json::arr)
-            .map(<[_]>::to_vec)
-            .unwrap_or_default()
-    };
-    let word = |v: &Json, of: &str| v.get(of).and_then(Json::str).map(str::to_owned);
     let sets = |f: &Json| {
         list(f, "effects").into_iter().find(|e| {
             word(e, "change").as_deref() == Some("set") && word(e, "field").as_deref() == Some(name)
@@ -265,7 +276,7 @@ fn lets(tree: &Tree, door: Id, leaf: &Leaf, to: bool) -> bool {
             .any(|need| is(need).as_ref() == Some(&other))
     };
     let may = |f: &Json| {
-        word(f, "who").as_deref() == Some("anyone")
+        (locked || word(f, "who").as_deref() == Some("anyone"))
             && list(f, "needs")
                 .iter()
                 .all(|need| match word(need, "need").as_deref() {
@@ -277,6 +288,10 @@ fn lets(tree: &Tree, door: Id, leaf: &Leaf, to: bool) -> bool {
                     }),
                     Some("unlinked") => word(need, "link").is_some_and(|l| {
                         let ty = replica::audience::link_type(n.kind().as_str(), &l);
+                        let marked = replica::who_may::owner_by_mark(tree, door, entry, &ty);
+                        if let Some(owner) = marked {
+                            return owner.is_empty();
+                        }
                         tree.links_at(door)
                             .iter()
                             .all(|e| tree.ty(e).as_str() != ty)
@@ -284,16 +299,17 @@ fn lets(tree: &Tree, door: Id, leaf: &Leaf, to: bool) -> bool {
                     _ => false,
                 })
     };
-    ways.is_empty()
-        || ways.iter().any(|(f, set)| {
-            set.get("to").and_then(parts::words) == Some(to.to_string()) && turns(f) && may(f)
-        })
+    let mut does = ways.iter().filter(|(f, set)| {
+        set.get("to").and_then(parts::words) == Some(to.to_string()) && turns(f)
+    });
+    ways.is_empty() || does.clone().any(|(f, _)| may(f)) || locked && does.next().is_none()
 }
 
 /// The doors that open in passing, in a served world.
 #[derive(Default)]
 pub struct Passing {
     doorways: Doorways,
+    pub(crate) locking: Locking,
     /// The leaves of the doors in use.
     leaves: BTreeMap<Id, Option<Leaf>>,
     /// Since when somebody stands at a door.
@@ -371,12 +387,14 @@ impl Passing {
             };
             let ends = &self.doorways.ends;
             self.as_they_are.retain(|d| ends.contains_key(d));
+            self.locking.doors(ends.keys());
             for door in ends.keys() {
                 if says(tree, *door, F_IN_PASSING) {
                     self.open.entry(*door).or_insert(opened);
                 }
             }
         }
+        town.locks = Arc::clone(self.locking.now(tree, kinds));
         // The walkers' own map keeps its openings to itself: nothing reads them here.
         town.doors.stream.clear();
         let asked = std::mem::take(&mut town.doors.waiting);
@@ -418,7 +436,8 @@ impl Passing {
                 left = left.saturating_add(len([to[0] - from[0], to[1] - from[1]]));
                 from = to;
             }
-            if left <= near {
+            // Whoever a lock keeps out opens nothing.
+            if left <= near && town.may_pass(m, door) {
                 wanted.entry(door).or_default().insert(m.id);
             }
         }
@@ -438,7 +457,8 @@ impl Passing {
         let mut ready = BTreeMap::new();
         for (door, through) in &wanted {
             let who = (*door, through);
-            let from = self.open_for((tree, kinds, drawn), bodies, who, now, &mut out);
+            let locked = town.locks.0.contains_key(door);
+            let from = self.open_for((tree, kinds, drawn), bodies, (who, locked), now, &mut out);
             if let Some(from) = from {
                 self.as_they_are.remove(door);
                 ready.insert(*door, from);
@@ -501,7 +521,7 @@ impl Passing {
             let stays = used(&door)
                 || acted(door, leaf.field)
                 || leaf.holds(tree, bodies, ends, &nobody)
-                || !lets(tree, door, leaf, false);
+                || !lets(tree, door, leaf, false, self.locking.holds(door));
             if stays {
                 open.last = now;
             }
@@ -519,7 +539,7 @@ impl Passing {
         &mut self,
         (tree, kinds, drawn): (&Tree, &Json, &[(Swung, Micros)]),
         bodies: (&Runner, Id),
-        (door, through): (Id, &BTreeSet<Id>),
+        ((door, through), locked): ((Id, &BTreeSet<Id>), bool),
         now: Micros,
         out: &mut Vec<Effect>,
     ) -> Option<Micros> {
@@ -535,7 +555,7 @@ impl Passing {
                 .max()
                 .or(Some(now));
         }
-        if !lets(tree, door, leaf, true) {
+        if !locked && !lets(tree, door, leaf, true, false) {
             return Some(now);
         }
         let ends = self.doorways.ends.get(&door).map_or(&[][..], Vec::as_slice);
@@ -560,7 +580,7 @@ fn leaf<'a>(
 }
 
 /// Whether `field` of `door` is 1.
-fn says(tree: &Tree, door: Id, field: u64) -> bool {
+pub(crate) fn says(tree: &Tree, door: Id, field: u64) -> bool {
     node(tree, door).is_some_and(|n| n.fields().get(&field) == Some(&Value::Uint(1)))
 }
 
