@@ -21,10 +21,11 @@ const colours: readonly Swap[] = [
   ['fragmentShader', '#include <color_fragment>', () => 'diffuseColor *= vColor;'],
 ];
 /** What the wind does to a plant's colour (atmosphere/wind.ts), if it is the first thing done to it. */
-const GUST = /diffuseColor \*= vColor;\ndiffuseColor\.rgb\*=1\.0\+vEdenGust\*([\d.]+);/;
+const GUST = /diffuseColor \*= vColor;\ndiffuseColor\.rgb\*=1\.0\+vEdenGust\*([\d.]+|uEdenGust);/, HOW_MUCH = 'uniform float uEdenGust;\n';
 const gust = (shader: LookShader) => {
-  const by = GUST.exec(shader.fragmentShader)?.[1];
-  return !!by && swap(shader, [['vertexShader', '#include <project_vertex>', (s) => `vColor.rgb *= 1.0 + vEdenGust * ${by};\n${s}`], ['fragmentShader', GUST, () => 'diffuseColor *= vColor;'], ['fragmentShader', 'varying float vEdenGust;\n', () => '']]);
+  const by = GUST.exec(shader.fragmentShader)?.[1], given = by === 'uEdenGust';
+  return !!by && swap(shader, [['vertexShader', '#include <project_vertex>', (s) => `vColor.rgb *= 1.0 + vEdenGust * ${by};\n${s}`], ['fragmentShader', GUST, () => 'diffuseColor *= vColor;'], ['fragmentShader', 'varying float vEdenGust;\n', () => ''],
+    ...(given ? [['fragmentShader', HOW_MUCH, () => ''], ['vertexShader', /^/, () => HOW_MUCH]] as Swap[] : [])]);
 };
 /** three's own beginning of a normal: flat, or the corners', turned over on the far side of a surface with two. */
 const BEGIN = /#ifdef FLAT_SHADED\s+vec3 fdx[\s\S]+?#else\s+vec3 normal = normalize\( vNormal \);\s+#ifdef DOUBLE_SIDED\s+normal \*= faceDirection;\s+#endif\s+#endif/;
@@ -37,10 +38,21 @@ const normals: readonly Swap[] = [
   ['vertexShader', '#include <normal_pars_vertex>', (s) => s + FLAT('varying vec3 vNormal;')],
   ['vertexShader', '#include <normal_vertex>', (s) => s + FLAT('vNormal = vec3( 0.0 );')],
   ['fragmentShader', '#include <normal_pars_fragment>', (s) => s + FLAT('varying vec3 vNormal;')],
-  ['fragmentShader', '#include <normal_fragment_begin>', () => THREE.ShaderChunk.normal_fragment_begin.replace(BEGIN, () => NORMAL)],
+  ['fragmentShader', '#include <normal_fragment_begin>', () => THREE.ShaderChunk.normal_fragment_begin.replace(BEGIN, () => NORMAL).replace(SIDE, 'float faceDirection = gl_FrontFacing || uSameText.y > 0.0 ? 1.0 : - 1.0;')],
 ];
+/** Two things that differ from surface to surface become numbers it is given (#10723). x: its glow takes the colour in its corners (the kits' lit
+ *  parts); y: its far side takes the light as its near one does (single leaves, gen-mesh/small-scatter.ts). */
+const GIVEN = 'uniform vec2 uSameText;\n', SIDE = /float faceDirection = [^;]*;/, LEAF = 'float faceDirection = 1.0;';
+const GLOW = '\n#ifdef USE_COLOR\n totalEmissiveRadiance *= vColor.rgb;\n#endif', GLOWS = '#include <emissivemap_fragment>', BEGINS = '#include <normal_fragment_begin>';
+function given(shader: LookShader, coloured: boolean): void {
+  const own = THREE.ShaderChunk.normal_fragment_begin, lit = own.replace(SIDE, LEAF), leaf = lit !== own && shader.fragmentShader.includes(lit), glows = shader.fragmentShader.includes(GLOWS + GLOW), was = shader.fragmentShader;
+  if (leaf) shader.fragmentShader = was.replace(lit, () => BEGINS);
+  const flat = BEGIN.test(own) && SIDE.test(own) && swap(shader, normals); if (!flat) shader.fragmentShader = was;
+  const glow = coloured && swap(shader, [['fragmentShader', glows ? GLOWS + GLOW : GLOWS, () => `${GLOWS}\ntotalEmissiveRadiance *= mix( vec3( 1.0 ), vColor.rgb, uSameText.x );`]]);
+  if (flat || glow) { shader.uniforms.uSameText = { value: new THREE.Vector2(glow && glows ? 1 : 0, flat && leaf ? 1 : 0) }; shader.fragmentShader = GIVEN + shader.fragmentShader; }
+}
 /** Exported for its test: the text three would be given. */
-export function sameText(shader: LookShader): void { if (swap(shader, colours)) gust(shader); if (BEGIN.test(THREE.ShaderChunk.normal_fragment_begin)) swap(shader, normals); }
+export function sameText(shader: LookShader): void { const coloured = swap(shader, colours); if (coloured) gust(shader); given(shader, coloured); }
 
 registerLookPatch({
   id: 'same-text', order: 1000,   // after all that anchors on what this puts away

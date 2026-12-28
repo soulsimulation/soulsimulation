@@ -4,6 +4,9 @@ import * as THREE from 'three';
 import { sameText } from './same-text.ts';
 import { roughReadsOnce } from './environment/rough.ts';
 import type { LookShader } from './registry.ts';
+import { WindPatches } from '../../atmosphere/wind.ts';
+import { leafMaterial } from '../../gen-mesh/small-scatter.ts';
+import { MaterialLib } from '../../gen-mesh/materials.ts';
 import { applyBuildingFinish, mergedRealismMaterial } from '../../WorldEdenRealism.ts';
 
 /** What is left of a shader for the card: three's parts in place, and only the lines whose conditions hold. */
@@ -41,6 +44,16 @@ void test('what the fragment part reads, the vertex part gives: white where ther
   for (const d of [[], ['USE_COLOR'], ['FLAT_SHADED'], ['USE_COLOR', 'USE_INSTANCING', 'USE_INSTANCING_COLOR'], ['USE_COLOR_ALPHA', 'FLAT_SHADED']]) { const v = vertex(d); assert.equal(count(v, 'varying vec4 vColor;'), 1, d.join()); assert.equal(count(v, 'varying vec3 vNormal;'), 1, d.join()); assert.ok(v.includes('vColor = vec4( 1.0 );')); }
   assert.ok(vertex(['FLAT_SHADED']).includes('vNormal = vec3( 0.0 );')); assert.ok(!vertex([]).includes('vNormal = vec3( 0.0 );'));
   const v = vertex(['USE_COLOR'], '.32'); assert.ok(v.indexOf('vEdenGust=0.5;') < v.indexOf('vColor.rgb *= 1.0 + vEdenGust * .32;') && v.includes('vColor.rgb *= 1.0'));
+});
+
+void test('single leaves, lit parts and the page\'s own wind, as the page makes them, have the text of a plain surface; what sets them apart is a number (#10723)', () => {
+  const sway = new THREE.MeshStandardMaterial({ vertexColors: true }), top = new THREE.Group(), crown = new THREE.Mesh(new THREE.BoxGeometry(), sway); crown.userData.edenWindMode = 'crown'; top.add(crown); assert.equal(new WindPatches().scan(top, 0), 1);
+  const of = (m: THREE.Material) => { const s = make(false); m.onBeforeCompile(s, null!); roughReadsOnce.patch!(s, null!); sameText(s); return s; }, text = (s: LookShader) => left(s.fragmentShader, [...LIGHTS, 'USE_COLOR', 'DOUBLE_SIDED']);
+  const plain = of(new THREE.MeshStandardMaterial({ vertexColors: true })), leaf = of(leafMaterial()), glow = of(new MaterialLib().get('emissive', undefined, { vertexColors: true, glow: 1, vertexGlow: true })), tree = of(sway);
+  assert.equal(text(leaf), text(plain)); assert.equal(text(glow), text(plain)); assert.equal(text(tree), text(plain));
+  assert.deepEqual([plain, leaf, glow, tree].map((s) => (s.uniforms.uSameText.value as THREE.Vector2).toArray()), [[0, 0], [0, 1], [1, 0], [0, 0]]);
+  assert.match(text(plain), /totalEmissiveRadiance \*= mix\( vec3\( 1\.0 \), vColor\.rgb, uSameText\.x \);/); assert.match(text(plain), /gl_FrontFacing \|\| uSameText\.y > 0\.0/);
+  assert.match(tree.vertexShader, /uniform float uEdenGust;/); assert.match(tree.vertexShader, /vColor\.rgb \*= 1\.0 \+ vEdenGust \* uEdenGust;/);
 });
 
 void test('a text that somebody has already changed there is left as it is, in both its parts', () => {
