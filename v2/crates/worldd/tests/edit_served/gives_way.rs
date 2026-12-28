@@ -5,8 +5,9 @@
 //! steered to, and then goes home the way it came. Five times a second nobody's hull is in another's.
 
 use super::*;
+use replica::kinds::defined;
 use replica::schedule::course::{Shape, Station};
-use sim::courses::punts::{Hull, takes_up};
+use sim::courses::punts::{HULL, Hull, takes_up};
 
 /// A boat of the creator's own, 1.4 m by 3.4 m: whoever is at the oars rows it.
 const SKIFF: &str = r#"{"format":"souls-entry/1","kind":"yard:NAME","owner":"thing",
@@ -65,7 +66,9 @@ impl Shore {
             let placed = n.place().unwrap().orientation;
             let ahead = placed.rotate(v3(0, 0, 1_000_000)).unwrap();
             let [x, z] = came.unwrap_or([ahead.x, ahead.z]);
-            let hull: Hull = worldd::hulls::size(t, None, id).expect("a hull");
+            let entry = defined::entry_named(t, n.kind().as_str());
+            let hull = worldd::hulls::size(t, entry.as_ref(), id);
+            let hull = hull.unwrap_or(Hull { half: [HULL; 2] });
             let took = takes_up(at, [at.x + x, at.z + z], 0, hull).unwrap();
             (id, took.ring.map(|p| p.map(|v| v as f64 / 1_000.0)))
         };
@@ -265,6 +268,8 @@ fn a_boat_with_no_room_to_go_by_waits_and_goes_home() {
     let _server = y.serve();
     let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
     ada.sequence = 1_000;
+    // The clock goes on from what was written last: that it brakes.
+    pass(&y.w, Duration::from_secs(3));
     assert_eq!(y.at(boat), stands, "it stands there after the restart");
     y.apart_until(&all, "home", || y.there(boat, MOORED));
     pass(&y.w, Duration::from_secs(3));
