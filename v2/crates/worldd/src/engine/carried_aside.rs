@@ -124,7 +124,8 @@ pub(in crate::engine) struct Turns {
 impl Turns {
     /// Whether it is the turn of `crew`, which goes by `a`: asked for, if not.
     fn comes(&mut self, crew: Id, a: &Aside, now: Micros) -> bool {
-        let comes = self.looked != Some(now) && self.next.is_none_or(|next| next == crew);
+        let comes = self.looked != Some(now) && self.next.is_none_or(|next| next == crew)
+            || std::env::var_os("L27_NOTURNS").is_some();
         match comes {
             true => (self.looked, self.next) = (Some(now), None),
             false => _ = self.asked.insert((a.looked.unwrap_or(a.since), crew)),
@@ -312,6 +313,9 @@ impl Engine {
         a.way = None;
         if a.may_look(now) && (!a.is_far() || self.far_turns.comes(crew, &a, now)) {
             a.looked = Some(now);
+            if a.is_far() {
+                eprintln!("TURN {} {}", now / 50_000, show(crew));
+            }
             let below = self.beneath(tree, &b.runner.controller, crew, now);
             let members = self.activities.everyone(parent).unwrap_or_default();
             let ours = |id: &Id| members.iter().any(|m| m.body == *id);
@@ -340,7 +344,8 @@ impl Engine {
                     .flatten()
                     .filter(new)
             };
-            let way = match here.or_else(back) {
+            let none = first && std::env::var_os("L27_NONE").is_some();
+            let way = match here.or_else(back).filter(|_| !none) {
                 Some(way) => Some((way, None)),
                 None => match &mut a.far {
                     Some(from) => self.place_far(tree, b, crew, now, (&a.went, from)),

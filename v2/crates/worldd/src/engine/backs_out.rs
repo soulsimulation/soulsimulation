@@ -444,7 +444,7 @@ impl Engine {
                 continue;
             }
             planned += 1;
-            if self.rests_bare(tree, k, &f, (to, back_to), now) {
+            if self.rests_bare(tree, k, &f, (to, back_to), now) && std::env::var_os("L27_NONE").is_none() {
                 let way = Return::to(k.board, front, (to, back_to), now)?;
                 return Some((way.led_farther(), apart(front, to)));
             }

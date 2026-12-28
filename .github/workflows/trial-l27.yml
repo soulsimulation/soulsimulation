@@ -1,0 +1,44 @@
+# Trial, never merged.
+name: trial l27 turns
+on: { push: { branches: [trial/l27-turns] } }
+permissions: { contents: read }
+concurrency: { group: trial-l27-turns, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0', SERVED_ECHO: '1' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  own:
+    runs-on: ubuntu-24.04
+    strategy: { fail-fast: false, matrix: { what: [check, lib, rows] } }
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: git checkout -q HEAD~1; git log -1 --format=%H; cd v2; rustup show active-toolchain || rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+      - if: matrix.what == 'check'
+        run: |
+          cd v2; cargo fmt --all -- --check; cargo clippy -p worldd --all-targets --locked -- -D warnings; cargo check --release --locked -p worldd
+      - if: matrix.what == 'lib'
+        run: |
+          cd v2; cargo test -p worldd --lib --locked
+      - if: matrix.what == 'rows'
+        run: |
+          cd v2; cargo test -p worldd --test edit_served --locked --no-fail-fast -- i11485 stands_back:: sleepers::
+  many:
+    runs-on: ubuntu-24.04
+    strategy: { fail-fast: false, matrix: { n: [5, 30] } }
+    timeout-minutes: 60
+    env: { CARGO_PROFILE_DEV_OPT_LEVEL: '3' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: cd v2; rustup show active-toolchain || rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; cargo test -p worldd --test edit_served --locked --no-run > /tmp/build 2>&1 || { grep -aE "^error" -A14 /tmp/build | head -80; exit 1; }
+          bad=0
+          for how in turns again noturns; do f=/tmp/m.$how
+            env BUILDS=${{ matrix.n }} TAG=many-$how L27_NONE=1 $([ $how = noturns ] && echo L27_NOTURNS=1) timeout 1200 cargo test -p worldd --test edit_served --locked -- --ignored --nocapture i11485_many > $f 2>&1 || { echo "RED $how"; bad=1; }
+            grep -aoE "TURN [0-9]+ [^ ]+" $f > $f.t || { echo "RED no look at all, $how"; bad=1; }
+            echo "HOW ${{ matrix.n }} $how: $(wc -l < $f.t) looks by $(cut -d' ' -f3 $f.t | sort -u | wc -l) crews; most in one tick $(cut -d' ' -f2 $f.t | uniq -c | sort -rn | sed -n 1p | awk '{print $1}')"
+            awk '{if(l[$3]){d=$2-l[$3]; if(d<600 && d>m)m=d} l[$3]=$2; c[$3]++} END{lo=1e9; for(k in c){if(c[k]<lo)lo=c[k]; if(c[k]>hi)hi=c[k]} print "GAP longest between two looks of one crew in one round:", m, "ticks; looks a crew", lo, "to", hi}' $f.t
+            grep -aE "^JOINED|^LATE|^AGAIN" $f | cut -c1-200 | tail -12; grep -aE "panicked|^MANY|^test result" -A2 $f | cut -c1-500 | head; done
+          cmp /tmp/m.turns.t /tmp/m.again.t && echo "SAME looks in the second run"; exit $bad
