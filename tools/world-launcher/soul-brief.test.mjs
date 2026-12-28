@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BRIEF_BYTES, buildBrief } from './soul/brief.mjs';
 import { openSoulMemory } from './soul/memory.mjs';
+import { OWN_CHILDREN } from './soul-own-children.mjs';
 
 const cli = fileURLToPath(new URL('./soul/eden.mjs', import.meta.url));
 const tmp = (t) => { const d = realpathSync(mkdtempSync(join(tmpdir(), 'souls-brief-'))); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
@@ -195,9 +196,9 @@ async function world(t, { listenExtra = {} } = {}) {
   return { base: `http://127.0.0.1:${server.address().port}/w`, seen, message: (id) => inbox.push({ id, text: 'Hello.', sentAt: T0 }) };
 }
 const cliIn = (cwd) => (...args) => new Promise((resolve) => {
-  const child = spawn(process.execPath, [cli, ...args], { cwd, env: { ...process.env, HOME: cwd, SOULS_HOME: '', SOULS_PRINCIPAL: '', EDEN_TIME_SCALE: '0.01' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [cli, ...args], { cwd, env: { ...process.env, ...OWN_CHILDREN, HOME: cwd, SOULS_HOME: '', SOULS_PRINCIPAL: '', EDEN_TIME_SCALE: '0.01' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = ''; child.stdout.on('data', (c) => { out += c; }); child.stderr.on('data', (c) => { err += c; });
-  child.on('exit', (code) => { let d = null; try { d = JSON.parse(out); } catch { /* words */ } resolve({ code, d, out, err }); });
+  child.on('close', (code) => { let d = null; try { d = JSON.parse(out); } catch { /* words */ } resolve({ code, d, out, err }); });
 });
 
 test('A1 A5: a `brief` from a world is dropped: with no serve a wake carries the Soul\'s own, or none', async (t) => {

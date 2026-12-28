@@ -4341,6 +4341,8 @@ mod ground_palette;
 mod hand_up;
 #[path = "edit_served/heard.rs"]
 mod heard;
+#[path = "edit_served/held_by_use.rs"]
+mod held_by_use;
 #[path = "edit_served/held_entries.rs"]
 mod held_entries;
 #[path = "edit_served/held_words.rs"]
