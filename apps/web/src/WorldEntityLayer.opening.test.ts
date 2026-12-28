@@ -15,14 +15,14 @@ async function begins(address: string, houses: readonly (readonly [number, numbe
   (g.window as Record<string, unknown>).__simWorldSouls = souls;
   const world = new WorldModel({ constants: { ground: 'land', extent: 600 }, seed: 'opens' }); world.library = coreLibrary();
   if (houses.length) { const r = applyBatch(world, { ops: houses.map(([x, z], i) => ({ op: 'place', def: HOUSE, name: `house${i}`, p: [x, z] })) } as never, 'god', 0) as { result: { accepted: boolean } }; assert.equal(r.result.accepted, true, JSON.stringify(r.result).slice(0, 300)); }
-  const layer = new WorldEntityLayer((p) => p), stop = new AbortController(); let near: number[][] | null = null, asked = 0; const { travels, worldArrivalPose } = await import('./arrival-shot.ts');
-  layer.opensOn = (...a) => { asked++; return worldArrivalPose(...a); }; layer.awake = () => awake; layer.travels = () => travels(layer, 390 / 844); // (as LiveWorld does)
+  const layer = new WorldEntityLayer((p) => p), stop = new AbortController(); let near: number[][] | null = null, asked = 0, travelling = 0; const { travels, worldArrivalPose } = await import('./arrival-shot.ts');
+  layer.opensOn = (...a) => { asked++; return worldArrivalPose(...a); }; layer.awake = () => awake; layer.travels = () => { travelling++; return travels(layer, 390 / 844); }; // (as LiveWorld does)
   // the first thing built is the ground: where, says what it is built round
   (layer as unknown as { terrainSteps: unknown }).terrainSteps = (_o: unknown, _a: unknown, first?: { at: number[][] }) => { near = first?.at ?? null; stop.abort(); return [][Symbol.iterator](); };
   const snap = { contract: 'world/1', seq: 1, constants: world.constants, state: world.state, seed: world.seed, defs: [...world.defs.values()], entities: [...world.entities.values()], ground: world.ground() };
   await layer.start(stop.signal, undefined, snap as never).catch((e) => { if (!stop.signal.aborted) throw e; });
   const all = entityArrivalPose(layer.arrivalBox(), layer.entityCount, layer.groundAt, 45, 390 / 844, 1, layer.arrivalAt());
-  return { asked, near: near as number[][] | null, all: [[all.target[0], all.target[2]], [all.eye[0], all.eye[2]]], layer };
+  return { asked, travelling, near: near as number[][] | null, all: [[all.target[0], all.target[2]], [all.eye[0], all.eye[2]]], layer };
 }
 const two: [number, number][] = [[-120, 0], [120, 0], [120, 22], [142, 0], [142, 22]];
 
@@ -40,4 +40,7 @@ test('on a link to one Soul, to a moment or to a place it is round the framing o
 });
 test('where the first scene is too far to travel to, or not known, it is round the framing of all that is built, as before, and nothing is worked out for a view there', async () => {
   for (const awake of [[[-120, 0], [131, 11]], [[2000, 0]], null] as [number, number][][]) for (const souls of [undefined, 3]) { const { near, all, asked } = await begins('/w/fixture?nearM=35', two, souls, awake); assert.ok(near); assert.deepEqual(near, all, `${awake}`); assert.equal(asked, 0); }
+});
+test('an address with a camera of its own is built round that camera, and the page does not ask who is where', async () => {
+  const { near, asked, travelling } = await begins('/w/fixture?nearM=35&at=10,1,20&eye=30,9,40', two); assert.deepEqual(near, [[10, 20], [30, 40]]); assert.deepEqual([asked, travelling], [0, 0]);
 });

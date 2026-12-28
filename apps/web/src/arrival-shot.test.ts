@@ -132,6 +132,8 @@ test('#11377: where somebody who could be the first scene is too far off, or it 
     // (a link opens as before there too)
     assert.deepEqual(on('computer', 2, '?follow=1', () => worldArrivalPose({ ...w }, 16 / 9)), before, why);
   }
+  // records that can't be read are not known either: the page still opens
+  assert.deepEqual(opening(null, { awake: () => { throw new Error('a record nobody can read'); } }).a, before);
   // no port, as on a page that never says who is where; and no Souls at all in a world that is not known: the framing of what was built
   assert.deepEqual(opening(null, { awake: undefined }).a, before); const framed = entityArrivalPose(layer.viewBounds(), 2, layer.groundAt, 45, 16 / 9, 1, null), none = on('computer', 0, '', () => worldArrivalPose({ ...layer, awake: () => null }, 16 / 9)); assert.deepEqual([none.eye, none.target, none.opening], [framed.eye, framed.target, null]);
 });

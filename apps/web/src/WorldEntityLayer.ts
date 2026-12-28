@@ -853,7 +853,7 @@ export class WorldEntityLayer {
     // lane PERF: nearest the arrival target (entity-arrival.ts frames the centre of what was built; ?at= for shots), not the origin
     const m0 = this.model, q = new URLSearchParams(location.search), at = q.get('at')?.split(',').map(Number), eyeQ = q.get('eye')?.split(',').map(Number);
     // #11376: a page that opens on the heart of its world builds and asks for what stands in that picture first; any other, for the framing of all of it
-    const own = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : null, first = this.travels?.() && !own ? this.opensOn?.(this, innerWidth / Math.max(1, innerHeight)) : null, heart = first?.opening && !('tour' in first.opening) ? first : null;
+    const own = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : null, first = !own && this.travels?.() ? this.opensOn?.(this, innerWidth / Math.max(1, innerHeight)) : null, heart = first?.opening && !('tour' in first.opening) ? first : null;
     const pose = own ?? heart ?? entityArrivalPose(this.arrivalBox(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
     this.opening = pose.target === at ? pose : null; this.elsewhere = !this.opening && q.has('at');
     // t4-phone-new: on a phone, what the arrival camera sees (arrival-view.ts): the poster waits only for the GLBs in view

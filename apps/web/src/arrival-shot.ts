@@ -51,7 +51,8 @@ export function travels(layer: ArrivalLayer, aspect: number): boolean {
   if (!opensOnHeart()) return false;
   const had = asked.get(layer); if (had !== undefined) return had;
   if (!(layer as { model?: unknown }).model) return false;
-  const at = performance.now(), souls = layer.awake?.() ?? null; let is = false;
+  const at = performance.now(); let is = false, souls: readonly Spot[] | null = null;
+  try { souls = layer.awake?.() ?? null; } catch (e) { console.warn('who is where', e); } // (not known)
   // (Souls far from each other are not all near any one place: nothing is worked out for them)
   if (souls && wide(souls) <= 2 * IN_REACH) try {
     const h = standing(layer)!.heart, c: Spot = h ? [h.x, h.z] : (({ target }) => [target[0], target[2]] as const)(framed(layer, aspect)), [x0, z0, x1, z1] = layer.arrivalBox?.() ?? layer.viewBounds();
