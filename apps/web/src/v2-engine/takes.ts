@@ -592,7 +592,11 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
       if (e.toward === undefined) continue;
       const owned = standingFacingAt(standing, e.at, attained);
       const pending = turn && differ(attained, turn.to);
-      if (owned !== null || pending) {
+      if (owned === null && pending && turn!.by! > e.at && wasMoving && !differ(e.toward, turn!.to, ROUND_TURN)) {
+        // #11618: a way that bends on while it goes round a corner takes the rest of that turn with it: it is round as soon
+        const on = Math.atan2(Math.sin(e.toward - turn!.to), Math.cos(e.toward - turn!.to));
+        turn = { ...turn!, from: turn!.from + on, to: turn!.to + on };
+      } else if (owned !== null || pending) {
         // A matching native target already turning before the first step retains that original phase.
         if (!turn || !pending || owned !== null && differ(owned, attained) || differ(e.toward, turn.to))
           turn = { at: e.at, from: owned ?? attained, to: e.toward };
@@ -601,7 +605,8 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
         turn = { at: e.at, from: attained, to: e.toward };
       } else if (wasMoving && differ(e.toward, attained, ROUND_TURN)) {
         // #11618: who walks back the way it came, or off to its side, goes round; it was turned about between two pictures
-        turn = { at: e.at, from: attained, to: e.toward, by: e.at + ROUND_US };
+        // (a hair off, so that a turn of exactly half round goes on to the same side)
+        turn = { at: e.at, from: attained + 1e-6, to: e.toward, by: e.at + ROUND_US };
       } else turn = null;
       ordinary = e.toward;
     }
