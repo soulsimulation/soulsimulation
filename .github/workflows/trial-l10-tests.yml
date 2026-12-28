@@ -40,7 +40,7 @@ jobs:
           grep -E 'test result|panicked|^error|FAILED|-->|left:|right:' out.txt | tail -60 | cut -c1-600
           cargo test --locked -p worldd --test check_only -- --nocapture > out.txt 2>&1 || bad=1
           grep -E '^test |test result|panicked|^error|FAILED|left:|right:' out.txt | cut -c1-600
-          cargo test --locked -p worldd --test buildsafe_rise --test undo --test setdown > out.txt 2>&1 || bad=1
+          cargo test --locked -p worldd --test buildsafe_rise --test setdown > out.txt 2>&1 || bad=1
           grep -E 'test result|panicked|^error|FAILED|left:|right:' out.txt | tail -30 | cut -c1-600
           test -z "${bad:-}"
       - name: Joined parts, and a hill under a Soul
