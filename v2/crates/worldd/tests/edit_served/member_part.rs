@@ -677,6 +677,7 @@ fn sheet_down_clear(w: &Seeded, stock: Id) {
 
 #[test]
 fn a_seated_beam_blocks_the_rear_sheet_worker() {
+    by_themselves();
     let (mut y, site, stock, _) = prepare_in(
         "ms-held",
         "s2",
@@ -1400,6 +1401,7 @@ fn i9242_a_body_where_the_other_carrier_has_to_come_is_named_and_the_sheet_is_no
 /// joist that has come meanwhile. Once the act is over the member is walked off and the sheet is seated.
 #[test]
 fn i8774_a_member_with_an_act_of_its_own_on_the_sheet_does_not_hold_up_the_other_places() {
+    by_themselves();
     let (mut y, site, stock, _) = prepare_in(
         "i8774-busy",
         "s1",

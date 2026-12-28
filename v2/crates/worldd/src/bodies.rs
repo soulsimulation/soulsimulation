@@ -5236,6 +5236,43 @@ impl Bodies {
         starts
     }
 
+    /// `body` stands on something that is about to be moved, which lies on `ground` as `x` has it: the world carries it
+    /// from there to the nearest place on that ground where it may stand, whatever it does. Whether it goes.
+    pub fn carries_off(&mut self, body: Id, ground: Id, x: &sim::ground::scene::Xform) -> bool {
+        use sim::unstick::Unstick;
+        let c = &self.runner.controller;
+        let Some(m) = c.body(body) else {
+            return false;
+        };
+        let Ok(at) = x.point(m.pose.position) else {
+            return false;
+        };
+        let size = self.town.size_of(body);
+        let taken: Vec<(Vec3, i64)> = (c.bodies().filter(|o| o.id != body))
+            .filter_map(|o| {
+                let stands = (o.pose.frame.node, o.pose.position);
+                let (on, p) = c.lands_at(o.id).unwrap_or(stands);
+                let apart = size.apart_mm(self.town.size_of(o.id)) * 1000;
+                (on == ground).then_some((p, apart))
+            })
+            .collect();
+        let to = (self.town.out_to(body, ground, at, &taken))
+            .or_else(|| self.town.nearest_for(body, ground, at));
+        let Some((to, line)) = to.and_then(|to| Some((to, x.back(to).ok()?))) else {
+            return false;
+        };
+        let track = sim::controller::Track {
+            link: None,
+            line: vec![line],
+            speed: WALK,
+            to: ground,
+            arrive: Some(to),
+            hold: false,
+        };
+        self.runner.end_order(body);
+        self.runner.controller.carry_on(body, track).is_ok()
+    }
+
     /// Whether `body` walks as [`Bodies::lead_off`] has it.
     pub fn leads_off(&self, body: Id) -> bool {
         let led = self.led_off.get(&body);
@@ -6844,16 +6881,19 @@ mod taken_tests {
             .expect("added");
         b.add_body_built(humanoid(), b2, short).expect("added");
         let reach = sim::slots::standing_reach(short);
-        assert_eq!(b.slots.reach_of(one), sim::slots::STANDARD_REACH);
-        assert_eq!(b.slots.reach_of(two), reach);
-        assert_eq!(b.slots.shared_reach(&[one, two]), reach);
+        assert_eq!(b.slots.own_reach(one), sim::slots::STANDARD_REACH);
+        assert_eq!(b.slots.own_reach(two), reach);
+        assert_eq!(
+            b.slots.shared_reach(&[one, two]),
+            sim::slots::STANDARD_REACH
+        );
         let look = Build {
             height_mm: 1_500,
             ..Build::STANDARD
         };
         b.check_height(one, look).expect("a free body's height");
         b.admit_height(one, look).expect("admitted");
-        assert_eq!(b.slots.reach_of(one), sim::slots::standing_reach(look));
+        assert_eq!(b.slots.own_reach(one), sim::slots::standing_reach(look));
         assert_eq!(
             b.check_height(
                 two,

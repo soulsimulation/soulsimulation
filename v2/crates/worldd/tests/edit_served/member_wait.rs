@@ -221,6 +221,7 @@ fn a_restart_at_any_stage_of_that_wait_costs_one_more_count() {
 /// Soul walks it off, the place is tried again and the part is seated.
 #[test]
 fn a_body_that_stays_in_the_way_is_waited_for_a_minute_and_the_place_tried_again_when_it_goes() {
+    by_themselves();
     let clear = waits("member-wait-clear-i", None);
     waits("member-wait-body-stays", Some((Blocker::Body, clear)));
 }
@@ -338,6 +339,7 @@ fn a_build_goes_on_when_a_sitter_and_its_stool_are_gone_from_a_builders_station(
 /// #9185: the same Soul never leaves: the deck is built but for the place that needs that station.
 #[test]
 fn a_build_fills_every_other_place_while_a_bystander_stays_on_a_station() {
+    by_themselves();
     station_kept("station-stays", DECK, "sheet_1_2", false, 1);
 }
 
@@ -467,18 +469,6 @@ fn i9142_who_does_not_reach_a_part_in_its_place_is_not_sent_to_it() {
     assert!(!held.contains(&short), "{held:?}");
 }
 
-/// It takes five, and four of them reach it: the build says so, and how tall one is who would, before anybody lifts it.
-#[test]
-fn i9142_a_part_that_too_few_reach_in_its_place_is_never_lifted() {
-    let (held, _, said) = a_cloth_over_the_reach_of_one("reach-five", 5);
-    let words = said.expect("it says so").words;
-    assert!(held.is_empty(), "{held:?}");
-    assert!(
-        words.contains("4 of this build do; next: 1 more join, at least 1721 mm tall"),
-        "{words}"
-    );
-}
-
 /// Where loose part `id` lies, which way it is long, and how far from its middle those at its ends stand, µm.
 fn end_of(w: &Seeded, id: Id) -> (Vec3, [i64; 2], i64) {
     let live = served_copy(w).0;
@@ -594,6 +584,7 @@ const NOWHERE: Way = Way {
 
 #[test]
 fn i9419_retiring_a_holder_releases_only_the_survivor() {
+    by_themselves();
     waits(
         "member-wait-clears-retire-lift-held",
         Some((Blocker::Lift, NOWHERE)),
@@ -602,21 +593,25 @@ fn i9419_retiring_a_holder_releases_only_the_survivor() {
 
 #[test]
 fn i9419_retiring_the_whole_shade_crew_keeps_the_last_hand_until_transfer() {
+    by_themselves();
     waits("shade-retire-lift-held", Some((Blocker::Lift, NOWHERE)));
 }
 
 #[test]
 fn i9419_a_disconnected_holder_becomes_a_bystander_at_the_pickup() {
+    by_themselves();
     waits("member-wait-away-lift-held", Some((Blocker::Lift, NOWHERE)));
 }
 
 #[test]
 fn i9419_retiring_before_the_return_does_not_drop_the_shade() {
+    by_themselves();
     waits("shade-removed-lift-held", Some((Blocker::Lift, NOWHERE)));
 }
 
 #[test]
 fn i9419_original_pair_restart() {
+    by_themselves();
     waits(
         "member-wait-restart-lift-held",
         Some((Blocker::Lift, NOWHERE)),
@@ -625,6 +620,7 @@ fn i9419_original_pair_restart() {
 
 #[test]
 fn i9419_leave_after_timeout() {
+    by_themselves();
     waits(
         "member-wait-depart-lift-held",
         Some((Blocker::Lift, NOWHERE)),
@@ -633,6 +629,7 @@ fn i9419_leave_after_timeout() {
 
 #[test]
 fn i9419_leave_at_timeout() {
+    by_themselves();
     waits(
         "member-wait-at-limit-lift-held",
         Some((Blocker::Lift, NOWHERE)),
@@ -641,6 +638,7 @@ fn i9419_leave_at_timeout() {
 
 #[test]
 fn i9419_the_source_clears_on_the_minute_tick() {
+    by_themselves();
     waits(
         "member-wait-clears-lift-held",
         Some((Blocker::Lift, NOWHERE)),
@@ -652,6 +650,7 @@ fn i9419_the_source_clears_on_the_minute_tick() {
 /// walks clear the same crew returns the stock and works both places.
 #[test]
 fn a_lift_a_body_holds_for_a_minute_is_ended_and_another_place_worked() {
+    by_themselves();
     waits("member-wait-lift-held", Some((Blocker::Lift, NOWHERE)));
 }
 
@@ -659,6 +658,7 @@ fn a_lift_a_body_holds_for_a_minute_is_ended_and_another_place_worked() {
 /// command of its own, and the stock comes down.
 #[test]
 fn i9242_a_member_under_a_lift_that_was_ended_is_walked_off() {
+    by_themselves();
     waits(
         "member-wait-joins-lift-held",
         Some((Blocker::Lift, NOWHERE)),
@@ -668,6 +668,7 @@ fn i9242_a_member_under_a_lift_that_was_ended_is_walked_off() {
 /// #9219 on a plan that is no rack: the shade's cloth, with no other place to work.
 #[test]
 fn a_shades_lift_a_body_holds_for_a_minute_is_ended_and_tried_again() {
+    by_themselves();
     waits("shade-lift-held", Some((Blocker::Lift, NOWHERE)));
 }
 

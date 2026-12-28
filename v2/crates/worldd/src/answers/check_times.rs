@@ -47,6 +47,7 @@ fn step(step: crate::assembly::Step) -> Option<&'static str> {
         Step::Together => Some("lifts"),
         Step::GenericLanding => Some("landing"),
         Step::LetDown => Some("let-down"),
+        Step::Forced => Some("step"),
         Step::Laid => Some("lay-down"),
         _ => None,
     }

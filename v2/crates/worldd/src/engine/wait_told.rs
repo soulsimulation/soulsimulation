@@ -246,7 +246,8 @@ impl Engine {
         self.load_said.entry(activity).or_default().asked = true;
     }
 
-    fn is_body(&self, tree: &Tree, id: Id) -> bool {
+    /// Whether `id` is somebody's body.
+    pub(super) fn is_body(&self, tree: &Tree, id: Id) -> bool {
         tree.handle(id)
             .and_then(|h| tree.node(h))
             .and_then(|n| self.rules.kinds.get(n.kind().as_str()))

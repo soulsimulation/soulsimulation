@@ -4,7 +4,7 @@
 //!
 //! Done in it is: somebody joins or leaves it; what was taken up in it, or by an activity that is part of it (a crew of a
 //! build), is set elsewhere than it lay; one who takes part acts on it, or on the thing it is played at; in a
-//! conversation, one says something that another of them hears. An act anywhere else is the own act of whoever does it and
+//! conversation, one says something that another of them hears; the world does its step for it. An act anywhere else is the own act of whoever does it and
 //! holds nobody else. A crew that forms and comes to nothing is no such thing, nor is a part lifted and laid back, nor a
 //! wait, however often it is said again: who takes part in what has come to a stop is wound down like anybody else. A
 //! build that carries one part to and fro, half a metre or more each time, does hold its members.
@@ -24,6 +24,8 @@ use replica::tree::Tree;
 use replica::world_model::plain;
 use sim::activity::{CONVERSATION, carry};
 use sim::speech::SAID_PRIVATELY;
+
+use crate::engine::steps::STEP_DONE;
 
 /// How far from where it lay a thing is set at least for that to be something done, µm.
 const ELSEWHERE: i64 = 500_000;
@@ -65,6 +67,7 @@ impl TakingPart {
                     .map(|a| bodies(tree, a)),
                 _ => None,
             };
+            let who = who.or_else(|| Some(bodies(tree, done_by_the_world(e)?)));
             let who = who.into_iter().flatten();
             silent_from.extend(who.map(|body| (body, e.envelope.at)));
         }
@@ -129,6 +132,13 @@ fn bodies(tree: &Tree, activity: Id) -> Vec<Id> {
 /// The activity that `activity` is part of, or itself.
 fn whole(tree: &Tree, activity: Id) -> Id {
     crate::engine::steps::member_parent(tree, activity).unwrap_or(activity)
+}
+
+/// The build whose step `e` says that the world did.
+fn done_by_the_world(e: &Effect) -> Option<Id> {
+    let mut events = e.events.iter().flatten();
+    let done = events.find(|v| v.name.as_str() == STEP_DONE)?;
+    read_id(done.fields.get(&1)?).ok()
 }
 
 /// The activity that a Soul joins or leaves by `change`. One of a crew of a build does not join the build by that.

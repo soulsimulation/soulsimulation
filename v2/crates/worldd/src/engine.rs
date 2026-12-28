@@ -1230,6 +1230,8 @@ pub struct Engine {
     /// The builds' own parts that lie so, and who takes them aside (#11574).
     own_way: steps::OwnWay,
     no_asides: bool,
+    /// Whether the world leaves a build that stands still to its members ([`steps::Pace`]).
+    no_minute: bool,
     /// The same, `near` or `all` of it: it may still go back to where its part lay.
     test_no_ground: Option<String>,
     /// Whether the first crew that looks for a place aside has its walk broken off, its carriers too far apart, once:
@@ -1256,6 +1258,12 @@ pub struct Engine {
     unfinished: BTreeSet<Id>,
     /// #11082: when each joined build last got something done, and what it says once that is long ago.
     quiets: BTreeMap<Id, steps::Quiet>,
+    /// How each joined build gets on, and the step the world does for one that stands still ([`steps::Pace`]).
+    forcing: BTreeMap<Id, steps::Pace>,
+    /// Those who stand on a part that the world is to move, each with the ground and how what they stand on lies in it.
+    carried_off: Vec<(Id, Id, sim::ground::scene::Xform)>,
+    /// The crews whose step the world did, and when.
+    overtaken: BTreeMap<Id, Micros>,
     /// #9242: by crew, the body its part's last put was refused for, and the ways that put needs clear.
     put_needs: BTreeMap<Id, (Id, Vec<steps::Way>)>,
     /// #9201: each crew of a joined build whose leader walks its lifted part to a place: the place, how near the
@@ -4891,6 +4899,9 @@ impl Engine {
             own_way: Default::default(),
             // A debug build's switch, so that a test can hold a crew where it finds no place aside.
             no_asides: cfg!(debug_assertions) && std::env::var_os("WORLDD_TEST_NO_ASIDE").is_some(),
+            // The same, so that a test sees what those who build do by themselves, however long it takes them.
+            no_minute: cfg!(debug_assertions)
+                && std::env::var_os("WORLDD_TEST_NO_MINUTE").is_some(),
             test_no_ground: (std::env::var("WORLDD_TEST_NO_GROUND").ok())
                 .filter(|_| cfg!(debug_assertions)),
             test_apart: cfg!(debug_assertions) && std::env::var_os("WORLDD_TEST_APART").is_some(),
@@ -4911,6 +4922,9 @@ impl Engine {
             step_clears: BTreeMap::new(),
             unfinished: BTreeSet::new(),
             quiets: BTreeMap::new(),
+            forcing: BTreeMap::new(),
+            carried_off: Vec::new(),
+            overtaken: BTreeMap::new(),
             put_needs: BTreeMap::new(),
             led_stalls: BTreeMap::new(),
             led_near: BTreeMap::new(),
@@ -14303,7 +14317,9 @@ impl Engine {
     /// ([`Engine::opened`], #8305), and its raise does not count that as a commit that never
     /// came back. Past it a raise stops held where it stands (`raise.map-busy`, never turned back); a set-in is refused.
     pub fn retry(&mut self, r: crate::assembly::Ready, now: Micros, live: &Tree) -> bool {
-        if r.step == crate::assembly::Step::GenericLanding && !self.same_landing(&r) {
+        if self.overtaken(&r).is_err()
+            || r.step == crate::assembly::Step::GenericLanding && !self.same_landing(&r)
+        {
             return false;
         }
         if r.step.seating() {
@@ -15320,6 +15336,7 @@ impl Engine {
     /// A prepared lift is still the crew's own just before its commit (#7128): a member may have left, cancelling
     /// it, while the walkers' maps were prepared. Retirement can also supersede a landing.
     pub fn ready_current(&self, ready: &crate::assembly::Ready) -> R<()> {
+        self.overtaken(ready)?;
         if ready.step == crate::assembly::Step::GenericLanding && !self.same_landing(ready) {
             return Err(refusal("carry.landing-state", "superseded landing"));
         }
@@ -15566,6 +15583,10 @@ impl Engine {
         }
         if r.step == crate::assembly::Step::LetDown {
             self.let_down_written(r, written);
+            return;
+        }
+        if r.step == crate::assembly::Step::Forced {
+            self.forced_written(r, written, now, live);
             return;
         }
         let Some((intent, soul)) = r.by else {

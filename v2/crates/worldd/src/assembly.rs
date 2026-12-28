@@ -202,6 +202,8 @@ pub enum Step {
     Retired,
     /// A load that hung in the air with nobody at it brought down (#9493): `activity` is the load itself.
     LetDown,
+    /// The step of a joined build that stood still, done by the world: `activity` is the build.
+    Forced,
 }
 
 impl Step {
@@ -220,7 +222,7 @@ impl Step {
     /// Whether it goes where that was chosen as it was asked for, whatever came to lie there since (#10418). A landing
     /// and a load let down are looked at again as they are written, and choose anew.
     pub(crate) fn keeps_its_place(self) -> bool {
-        self.ends() && !matches!(self, Self::GenericLanding | Self::LetDown)
+        self.ends() && !matches!(self, Self::GenericLanding | Self::LetDown | Self::Forced)
     }
 }
 
@@ -4882,6 +4884,11 @@ impl Assembly {
         ))
     }
 
+    /// Who may see the parts that crews seat.
+    pub(crate) fn audience(&self) -> replica::world_model::Audience {
+        self.seating.audience
+    }
+
     /// The joined-part rule (B18) the crews' seating is checked by.
     pub fn structure(&self) -> &Structure {
         &self.seating.structure
@@ -7622,6 +7629,7 @@ impl Assembly {
             | (Step::Laid, _)
             | (Step::Retired, _)
             | (Step::LetDown, _)
+            | (Step::Forced, _)
             | (Step::GenericLift, _)
             | (Step::GenericLanding, _)
             | (Step::Probe, _)

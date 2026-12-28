@@ -142,6 +142,7 @@ impl Engine {
             .collect();
         self.quiets
             .retain(|a, _| builds.iter().any(|(build, _)| build == a));
+        self.forced_for(&builds, now);
         self.put_needs
             .retain(|crew, _| self.carries.contains_key(crew));
         for (build, members) in builds {
@@ -152,6 +153,7 @@ impl Engine {
             let crew = self.crew_at_work(tree, build);
             let c = &b.runner.controller;
             let at = self.seen_at(tree, c, (build, crew), &members, walking);
+            self.finishes_step(tree, b, (build, plan), &members, &at, now);
             let own = crew.is_some_and(|a| self.at_its_own(b, (build, a), busy, walking));
             let holds = self.holds_still(tree, c, (build, crew), (parts, &at[..]), own, now);
             if let Some(holds) = holds {

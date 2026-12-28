@@ -927,6 +927,56 @@ impl Down {
         (on, to)
     }
 
+    /// Who stands up on it says that it stays, and all of it comes down all the same: they are on the ground then.
+    fn comes_down_from_under(mut self) {
+        let who = *self.bodies.last().unwrap();
+        let (from, n) = (world_tick(&self.w), self.parts.len());
+        let mut on = None;
+        let (mut said, mut left) = (false, n);
+        while left > 0 || on != Some(self.w.ground) {
+            for part in self.read.read_on() {
+                if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                    let rows = rows.iter().filter_map(worldd::bodies::read_row);
+                    for (_, pose, _) in rows.filter(|(b, ..)| *b == who) {
+                        on = Some(pose.frame.node);
+                    }
+                }
+            }
+            if !said {
+                assert_ne!(on, Some(self.w.ground), "SETUP: up on it");
+                let hand = self.hands.last_mut().unwrap();
+                said = hand
+                    .act("activity:decline", self.apart, BTreeMap::new())
+                    .kind
+                    == 1;
+            }
+            let t = self.read.copy.tree();
+            let parts = self.parts.iter();
+            let now = parts
+                .filter(|(k, _)| in_slot(t, self.site, **k).is_some())
+                .count();
+            let long = world_since(&self.w, from);
+            if now != left {
+                println!(
+                    "{} of {n} out after {long:?}, on {:?}",
+                    n - now,
+                    on.map(show)
+                );
+            }
+            left = now;
+            assert!(
+                long < Duration::from_secs(120 * n as u64),
+                "{left} of {n} left"
+            );
+            pass(&self.w, Duration::from_secs(1));
+        }
+        pass(&self.w, Duration::from_secs(2));
+        self.read.read_on();
+        let t = self.read.copy.tree();
+        let parent = t.handle(who).and_then(|h| t.node(h)?.parent());
+        assert_eq!(parent, on, "the tree has it where it stands");
+    }
+
     /// Everything of `out` comes out of its place and lies on the ground again, and nobody is left on a floor when that is
     /// all there was: over what stays they may stand still.
     /// `leaves`: the first who is one of three or more at a standing part asks to leave there, and is let go.
@@ -1727,11 +1777,13 @@ const ON_A_BENTS_WAY: (i64, i64) = (-3_000, -2_200);
 
 #[test]
 fn i11082_a_shade_goes_up_where_one_stands_by_a_rail_that_lies_for_it() {
+    by_themselves();
     shade_goes_up("11082-shade-up-rail", (2_900, 0), Past::Silent);
 }
 
 #[test]
 fn i11082_a_shade_goes_up_where_one_who_says_nothing_stands() {
+    by_themselves();
     shade_goes_up("11082-shade-up", IN_A_BENTS_PLACE, Past::Silent);
 }
 
@@ -1792,16 +1844,19 @@ fn i11082_a_shade_goes_up_round_one_who_sits_on_a_stool_on_a_bents_way() {
 
 #[test]
 fn i11082_a_shade_goes_up_where_one_sits_on_the_ground() {
+    by_themselves();
     shade_goes_up("11082-shade-up-sits", IN_A_BENTS_PLACE, Past::Sits);
 }
 
 #[test]
 fn i11082_a_shade_goes_up_where_one_does_yoga_once_asked_twice() {
+    by_themselves();
     shade_goes_up("11082-shade-up-busy", IN_A_BENTS_PLACE, Past::Busy);
 }
 
 #[test]
 fn i11082_a_shade_waits_for_two_who_hold_hands_and_says_so() {
+    by_themselves();
     shade_goes_up("11082-shade-up-hands", IN_A_BENTS_PLACE, Past::HoldsHands);
 }
 
@@ -1816,6 +1871,7 @@ fn i11082_a_shade_says_that_nothing_can_go_in_before_one_who_stays_for_good_goes
 #[test]
 #[ignore = "nightly: a bay of two storeys put up, 22 parts one after another"]
 fn i11082_a_row_goes_up_but_for_the_bay_of_one_who_stays_for_good() {
+    by_themselves();
     let past = Past::StaysForGood(22);
     row_goes_up_past("11082-row-up-for-good", 43, (0, 2_896), past);
 }
@@ -1823,18 +1879,21 @@ fn i11082_a_row_goes_up_but_for_the_bay_of_one_who_stays_for_good() {
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys put up, 43 parts one after another"]
 fn i11082_a_row_goes_up_where_one_who_says_nothing_stands() {
+    by_themselves();
     row_goes_up("11082-row-up", 43, Past::Silent);
 }
 
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys put up, 43 parts one after another"]
 fn i11082_a_row_goes_up_where_one_stands_who_goes_when_asked() {
+    by_themselves();
     row_goes_up("11082-row-up-goes", 43, Past::Goes);
 }
 
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys put up, 43 parts one after another"]
 fn i11082_a_row_goes_up_round_one_who_stays_where_a_frame_goes() {
+    by_themselves();
     row_goes_up("11082-row-up-stays", 43, Past::Stays(0));
 }
 
@@ -1861,6 +1920,14 @@ fn row_opened(tag: &str, parts: usize, at: (i64, i64), invites: bool) -> Down {
     comes_up_first(tag, plan, (parts, 7, None), &lay, None, on, invites).expect("all of it stands")
 }
 
+/// The lower storey of two bays with somebody on its deck who stays there.
+#[test]
+fn a_deck_comes_down_from_under_one_who_stays_on_it() {
+    let mut down = row_with("still-up-there", LOWER, (0, 700));
+    down.up = true;
+    down.comes_down_from_under();
+}
+
 /// Its no answers both: the build that asked it aside, and the one who invited it to that build and still waits for it.
 #[test]
 fn i11082_one_invited_to_the_build_that_it_is_in_the_way_of_says_no_to_both() {
@@ -1872,24 +1939,28 @@ fn i11082_one_invited_to_the_build_that_it_is_in_the_way_of_says_no_to_both() {
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
 fn i11082_a_row_comes_down_with_one_at_its_end() {
+    by_themselves();
     row_past("11082-row-end", (0, 3_400), false);
 }
 
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
 fn i11082_a_row_comes_down_with_one_beside_it() {
+    by_themselves();
     row_past("11082-row-side", (2_700, 0), false);
 }
 
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
 fn i11082_a_row_comes_down_with_one_under_its_deck() {
+    by_themselves();
     row_past("11082-row-deck", (1_100, 1_400), false);
 }
 
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
 fn i11082_a_row_comes_down_with_one_up_on_it_who_is_asked_down() {
+    by_themselves();
     let mut down = row_with("11082-row-up", 43, (0, -1_500));
     (down.up, down.comes) = (true, true);
     down.all_down(&|_| true, false);
@@ -1898,6 +1969,7 @@ fn i11082_a_row_comes_down_with_one_up_on_it_who_is_asked_down() {
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
 fn i11082_a_row_comes_down_but_for_what_one_who_stays_stands_on() {
+    by_themselves();
     let mut down = row_with("11082-row-stood-on", 43, (0, -1_500));
     (down.up, down.stays) = (true, true);
     // They stand where the one joist would be handed down from. It rests on the upper beams of that bay, and these come
@@ -1910,6 +1982,7 @@ fn i11082_a_row_comes_down_but_for_what_one_who_stays_stands_on() {
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
 fn i11082_a_row_comes_down_once_one_who_says_nothing_up_on_it_walked_down() {
+    by_themselves();
     let mut down = row_with("11082-row-walked-down", 43, (0, -1_500));
     (down.up, down.leads, down.by) = (true, true, &["frame_1", "frame_2"]);
     down.all_down(&|_| true, false);
@@ -1919,6 +1992,7 @@ fn i11082_a_row_comes_down_once_one_who_says_nothing_up_on_it_walked_down() {
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
 fn i11082_a_row_comes_down_with_one_up_on_it_who_is_never_still() {
+    by_themselves();
     let mut down = row_with("11082-row-restless", 43, (0, -1_500));
     (down.up, down.leads, down.restless) = (true, true, true);
     down.by = &["frame_1", "frame_2"];
@@ -1930,6 +2004,7 @@ fn i11082_a_row_comes_down_with_one_up_on_it_who_is_never_still() {
 #[test]
 #[ignore = "nightly: a lower storey over two bays taken down but for what one stands on, 25 parts at most"]
 fn i11082_one_who_answers_late_is_not_walked_down() {
+    by_themselves();
     let mut down = row_with("11082-row-answers", LOWER, (0, 700));
     (down.up, down.stays, down.answers) = (true, true, true);
     down.all_down(&|_| true, false);
@@ -1940,6 +2015,7 @@ fn i11082_one_who_answers_late_is_not_walked_down() {
 #[test]
 #[ignore = "nightly: a lower storey over two bays taken down but for what one stands on, 25 parts at most"]
 fn i11082_a_deck_keeps_the_way_down_of_one_up_on_it() {
+    by_themselves();
     let mut down = row_with("11082-row-way-down", LOWER, (0, 700));
     (down.up, down.stays, down.by) = (true, true, &["sheet_2_2"]);
     down.all_down(&|_| true, false);
@@ -1948,12 +2024,14 @@ fn i11082_a_deck_keeps_the_way_down_of_one_up_on_it() {
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
 fn i11082_a_row_comes_down_round_one_beside_it_who_stays() {
+    by_themselves();
     row_past("11082-row-stays", (2_700, 0), true);
 }
 
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
 fn i11082_a_row_comes_down_round_one_under_its_deck_who_stays() {
+    by_themselves();
     let mut down = row_with("11082-row-deck-stays", 43, (1_100, 1_400));
     // The other bay comes out with all of its floors but what is over them.
     (down.stays, down.least) = (true, 29);

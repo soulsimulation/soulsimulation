@@ -1707,8 +1707,13 @@ impl Slots {
         self.builds.insert(body, build);
     }
 
-    /// `body`'s standing reach, µm: its admitted build's, else the standard body's.
-    pub fn reach_of(&self, body: Id) -> i64 {
+    /// How high `body` holds, raises and seats a part, µm: as high as anybody else, whatever its build (#9242).
+    pub fn reach_of(&self, _body: Id) -> i64 {
+        STANDARD_REACH
+    }
+
+    /// `body`'s own standing reach, µm: its admitted build's, else the standard body's. A seat's height is judged by it.
+    pub fn own_reach(&self, body: Id) -> i64 {
         standing_reach(self.builds.get(&body).copied().unwrap_or(STANDARD_BUILD))
     }
 
@@ -3565,7 +3570,7 @@ impl Slots {
             Some((p, true)) => p,
             None => at,
         };
-        let reach = self.reach_of(r.body);
+        let reach = self.own_reach(r.body);
         // A place with a line of holds is climbed to from its floor (#7373): its lowest hold is what the body reaches
         // from there. From anywhere else (another frame) it is handed in as any place is, and its own height counts.
         let held_line = self.holds_of(r.thing, slot).to_vec();

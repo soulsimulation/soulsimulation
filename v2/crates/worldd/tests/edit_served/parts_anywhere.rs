@@ -90,8 +90,6 @@ pub(super) struct Came {
     pub(super) says: String,
     pub(super) longest: i64,
     pub(super) most_said: (usize, String),
-    /// All that it said, each once.
-    pub(super) all_said: Vec<String>,
     pub(super) told: BTreeMap<String, usize>,
     pub(super) first: BTreeMap<String, i64>,
     pub(super) lifted: usize,
@@ -120,7 +118,16 @@ pub(super) struct Beside<'a> {
     /// The world ends, and is started again, while one of the build's own parts is carried out of another's way. From
     /// there it runs until one place more holds its part, for three minutes of its own time at most.
     pub(super) again: bool,
+    /// The build is taken down: all its places hold their part from the start, and those out of it are counted.
+    pub(super) down: bool,
+    /// The world ends, and is started again, once so many places are set. It runs on as with `again`.
+    pub(super) again_at: Option<usize>,
+    /// The first who joined leaves once so many places are set.
+    pub(super) leaves_at: Option<usize>,
 }
+
+/// The word for a part that the world moved for a build that stood still.
+pub(super) const FORCED: &str = "souls:step-finished";
 
 /// What a build says while one of its own parts is carried out of another's way.
 const ASIDE: &str = "is laid down to be raised. Its crew carries it";
@@ -215,12 +222,14 @@ pub(super) fn goes_up_beside(
             ops.push(loose("eden:stool", (dx, dz, 0), ops.len() + 1));
         }
     }
-    let of = lay.len();
+    let every: Vec<&str> = slots.iter().map(|(label, _)| label.as_str()).collect();
+    let stands = if beside.down { &every } else { &beside.stands };
+    let of = if beside.down { every.len() } else { lay.len() };
     let ids = place(&w, &socket, author, &ops);
     let site = ids[&1];
     let stand: Vec<Op> = (1u64..)
         .zip(slots)
-        .filter(|(_, (label, _))| beside.stands.contains(&label.as_str()))
+        .filter(|(_, (label, _))| stands.contains(&label.as_str()))
         .map(|(k, (_, slot))| {
             let mut op = loose(slot_kind(slot), (0, 0, 0), k as usize);
             let Op::Place { parent, at, .. } = &mut op else {
@@ -236,7 +245,7 @@ pub(super) fn goes_up_beside(
             op
         })
         .collect();
-    assert_eq!(stand.len(), beside.stands.len(), "SETUP: places by name");
+    assert_eq!(stand.len(), stands.len(), "SETUP: places by name");
     if !stand.is_empty() {
         edit_more(&w, &socket, author, &stand);
     }
@@ -281,10 +290,14 @@ pub(super) fn goes_up_beside(
         crc: read.last_crc,
     };
     let (mut copy, _) = served_copy(&w);
-    let pin = pinned_activity(&w, "mars:carry_activity");
+    let kind = match beside.down {
+        true => "mars:take_apart_activity",
+        false => "mars:carry_activity",
+    };
+    let pin = pinned_activity(&w, kind);
     let got = hands[0].act("activity:propose", site, BTreeMap::from([(1, pin)]));
     assert_eq!(got.kind, 1, "{got:?}");
-    let build = created_by(&w, &got.entries, "mars:carry_activity@");
+    let build = created_by(&w, &got.entries, &format!("{kind}@"));
     for (k, h) in hands.iter_mut().take(tall.len()).enumerate() {
         let wait = crew.after[k] - crew.after[k.saturating_sub(1)];
         if wait > 0 {
@@ -294,6 +307,12 @@ pub(super) fn goes_up_beside(
         assert_eq!(got.kind, 1, "Soul {k} joins: {got:?}");
     }
 
+    let counts = |t: &replica::tree::Tree| {
+        let all = 1u64..=slots.len() as u64;
+        let full = all.filter(|k| in_slot(t, site, *k).is_some()).count();
+        full.abs_diff(stand.len())
+    };
+    let mut leaves_at = beside.leaves_at;
     let from = world_tick(&w);
     let mut last = from;
     let mut set = 0;
@@ -378,6 +397,10 @@ pub(super) fn goes_up_beside(
                     {
                         *told.entry(why.as_str().to_owned()).or_default() += 1;
                     }
+                    if ev.name.as_str() == FORCED {
+                        eprintln!("{tag}: {s} s the world moves {:?}", ev.fields.get(&2));
+                        *told.entry(FORCED.to_owned()).or_default() += 1;
+                    }
                     if ev.name.as_str() == "souls:carry-track" {
                         if let Some(Value::Text(what)) = ev.fields.get(&3) {
                             lifted += usize::from(what.as_str() == "souls:lifted");
@@ -397,10 +420,7 @@ pub(super) fn goes_up_beside(
                     }
                 }
             }
-            let now = (1u64..=slots.len() as u64)
-                .filter(|k| in_slot(t, site, *k).is_some())
-                .count()
-                - stand.len();
+            let now = counts(t);
             if now != set {
                 eprintln!("{tag}: {s} s {now} of {of} set");
                 longest = longest.max((tick - last) * TICK_US / 1_000_000);
@@ -430,9 +450,22 @@ pub(super) fn goes_up_beside(
                 says = now;
             }
         }
-        let again = beside.again && says.contains(ASIDE);
+        for l in server.lines.try_iter() {
+            if l.contains("is not done yet: ") || l.contains("panicked") {
+                eprintln!("{tag}: {l}");
+            }
+        }
+        if leaves_at.is_some_and(|n| set >= n) {
+            leaves_at = None;
+            let got = hands[0].act("activity:leave", build, BTreeMap::new());
+            eprintln!("{tag}: Soul 0 leaves: {got:?}");
+        }
+        let at = beside.again_at.is_some_and(|n| set >= n);
+        let again = at || beside.again && says.contains(ASIDE);
         if again {
-            let (part, by) = in_hand(copy.tree()).expect("a part in hand");
+            let held = in_hand(copy.tree());
+            assert!(at || held.is_some(), "a part in hand");
+            let (part, by) = held.unwrap_or((site, build));
             let tick = world_tick(&w);
             server.child.kill().unwrap();
             server.child.wait().unwrap();
@@ -470,13 +503,10 @@ pub(super) fn goes_up_beside(
                         "{tag}: {s} s after the restart its part is out of that crew's hands"
                     );
                 }
-                set = (1u64..=slots.len() as u64)
-                    .filter(|k| in_slot(t, site, *k).is_some())
-                    .count()
-                    - stand.len();
+                set = counts(t);
             }
             eprintln!("{tag}: {s} s after the restart {set} of {of} set");
-            assert!(!held, "that crew holds the part for good");
+            assert!(at || !held, "that crew holds the part for good");
         }
         let came = |says: String, longest: i64| Came {
             set,
@@ -486,7 +516,6 @@ pub(super) fn goes_up_beside(
             longest,
             most_said: (said.iter().max_by_key(|(_, n)| **n))
                 .map_or((0, String::new()), |(words, n)| (*n, words.clone())),
-            all_said: said.keys().cloned().collect(),
             told: told.clone(),
             first: first.clone(),
             lifted,
@@ -500,7 +529,9 @@ pub(super) fn goes_up_beside(
                 .sum(),
         };
         if set >= enough || again {
-            assert_eq!(again, beside.again, "SETUP: a part carried aside");
+            let asked = beside.again || beside.again_at.is_some();
+            assert_eq!(again, asked, "SETUP: the world starts again");
+            stand_as_written(&w, &bodies);
             return came(says, longest);
         }
         if world_tick(&w) - last > STOPPED {
@@ -533,6 +564,30 @@ pub(super) fn goes_up_beside(
             continue;
         }
         pass(&w, Duration::from_secs(1));
+    }
+}
+
+/// Everybody of `bodies` is where the world's tree has them: on the node that their last row in the log names.
+fn stand_as_written(w: &Seeded, bodies: &[Id]) {
+    pass(w, Duration::from_secs(5));
+    let mut on: BTreeMap<Id, Id> = BTreeMap::new();
+    for p in logged_all(w) {
+        let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) else {
+            continue;
+        };
+        for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+            on.insert(body, pose.frame.node);
+        }
+    }
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    for (k, b) in bodies.iter().enumerate() {
+        let parent = t.handle(*b).and_then(|h| t.node(h)?.parent());
+        assert_eq!(
+            on.get(b).copied(),
+            parent,
+            "Soul {k} is where it is written"
+        );
     }
 }
 
@@ -596,7 +651,7 @@ fn apart(a: &[Vec3; 4], b: &[Vec3; 4]) -> bool {
 
 /// Places for all parts of `plan`, by the number `row`: anywhere within 7 m of its point, turned any way, clear of the
 /// plan's own ground, of each other and of where the builders start.
-fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
+pub(super) fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let mut sizes = BTreeMap::new();
     for group in ["construction", "carpentry"] {

@@ -311,6 +311,7 @@ fn i9142_the_last_frame_of_a_row_is_raised_from_outside_it() {
 /// gone, it goes up first.
 #[test]
 fn i9142_the_ends_of_a_row_wait_for_the_middle_while_its_ground_is_barred() {
+    by_themselves();
     let row = row("middle", &[], (4, -9), &EAST, &[(0, 900), (0, -900)]);
     let ends = || {
         let (copy, _) = served_copy(&row.w);
