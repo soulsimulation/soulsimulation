@@ -47,6 +47,12 @@ jobs:
         working-directory: v2
         run: |
           cargo test --locked -p worldd --lib -- carrier hulls engine::driven edit_places --test-threads=3
+      - name: What the seed makes of a boat, and the kind a creator writes
+        if: ${{ !cancelled() && matrix.part == 'rules' }}
+        working-directory: v2
+        run: |
+          cargo test --locked -p worldd --test punts -- --test-threads=2
+          cargo test --locked -p replica --lib -- kinds:: --test-threads=3
       - name: Format
         if: ${{ !cancelled() && matrix.part == 'rules' }}
         working-directory: v2
@@ -63,5 +69,5 @@ jobs:
         run: |
           pnpm install --frozen-lockfile > /dev/null
           node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json --out "$RUNNER_TEMP/eden.json" | tail -2
-          cd v2; EDEN_FACTS="$RUNNER_TEMP/eden.json" cargo test --locked -p worldd --test eden -- --ignored --nocapture a_soul_boards_the a_soul_rows_the a_soul_sails_a i8906_a every_punt_lies p1_a_soul p2_ --test-threads=2 > out.txt 2>&1 || r=$?
+          cd v2; EDEN_FACTS="$RUNNER_TEMP/eden.json" cargo test --locked -p worldd --test eden -- --ignored --nocapture a_soul_boards_the a_soul_rows_the a_soul_sails_a i8906_a every_punt_lies p1_a_soul p2_ eden_outdoor_things --test-threads=2 > out.txt 2>&1 || r=$?
           grep -E "^test |^error|panicked|test result" out.txt | cut -c1-300; [ -z "${r:-}" ] || { tail -60 out.txt | cut -c1-400; exit "$r"; }
