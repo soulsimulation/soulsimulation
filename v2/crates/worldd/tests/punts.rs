@@ -199,10 +199,10 @@ fn eden_boats_and_the_ways_they_have() {
         ("harbour-rowing-boat-2", 60.0),
         ("marina-sailboat-6", 60.0),
         ("land-harbour-sailboat", 60.0),
-        // Under the canal's two bridges, as before.
-        ("land-canal-canoe-north", 60.0),
-        ("land-canal-boat-south", 30.0),
-        ("canal-rowing-boat", 60.0),
+        // Under the canal's two bridges, as before, but no longer through the boats that are moored in it.
+        ("land-canal-canoe-north", 45.0),
+        ("land-canal-boat-south", 25.0),
+        ("canal-rowing-boat", 20.0),
         ("canal-narrowboat-1", 50.0),
         ("park-pond-rowing-boat", 5.0),
     ] {
