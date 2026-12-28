@@ -1,0 +1,9 @@
+{
+  "seats": "the names of its slots with \"admits\": \"body\", each once",
+  "stops": "the names of its points with \"role\": \"stand\", in the order of the trip",
+  "returns": "true if it goes back the way it came (a lift, a cable car), false if it goes round (a carousel, a wheel)",
+  "start": "the name of its form that whoever gets on sets it off with: one of its forms with \"starts\": \"act\"",
+  "speed_mm_s": "its speed in whole millimetres a second, 1 to 30000",
+  "stands_ms": "how long it stands at each stop, whole milliseconds, 5000 to 600000; leave it out and it stands a minute or three, a level round 30 seconds",
+  "ground": "level, for one whose riders stay near the floor, or air, for one that lifts them"
+}

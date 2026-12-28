@@ -240,7 +240,7 @@ pub(super) fn sections_out(entry: &mut Json, sections: &[&str]) -> Vec<String> {
             "crew" => odd(v, &super::crew::KEYS, "crew"),
             "roams" => odd(v, &super::roams::KEYS, "roams"),
             "vehicle" => odd(v, &driven::KEYS, "vehicle").or_else(|| driven::other_ground(v)),
-            "ride" => odd(v, &carried::KEYS, "ride").or_else(|| carried::other_ground(v)),
+            "ride" => odd(v, &carried::keys(), "ride").or_else(|| carried::other_ground(v)),
             _ => None,
         };
         let keep = word.is_none();
