@@ -26,6 +26,9 @@
 // A timed field (SA-D1b, #2886) is held as its three stored numbers {value, per_s, set_us}; given `now_us` (world time
 // on the viewer) a range row reads it at that time with SA-F5a's `valueAt`, so a level rises with nothing sent.
 //
+// A row whose field is `@time_of_day` follows the world's own clock instead of a state field: the hands of a clock, or
+// what goes round once a day (`TIME_OF_DAY`).
+//
 // Names (parts, picks) keep to letters, digits and _ - . : / @ so Engine v2's encoding accepts them.
 
 import { valueAt, type Timed } from './rules.ts';
@@ -39,6 +42,10 @@ export const AXES = Object.freeze(['x', 'y', 'z']);
 /** What Engine v2's encoding accepts in a name. */
 export const NAME = /^[A-Za-z0-9_\-.:/@]+$/;
 export const MAX_ROWS = 64;
+/** The field of a row that follows the world's time of day, the one the sun stands by: whole seconds since midnight, 0 to
+ *  86399. No kind can have a state field of this name. It turns or slides a part; other rows of it draw nothing. */
+export const TIME_OF_DAY = '@time_of_day';
+const byDay = (row: { do?: unknown }) => row.do === 'rotate' || row.do === 'slide';
 
 export type Value = boolean | number | string | Timed;
 export type LookRow = {
@@ -86,6 +93,8 @@ export type LooksInput = {
   /** World time on the viewer, in whole microseconds, and the kind's fields (their min and max): only timed fields use them. */
   now_us?: number | bigint;
   fields?: Record<string, { min?: number | bigint; max?: number | bigint }>;
+  /** The world's time of day on the viewer, in whole seconds since midnight: only rows of `TIME_OF_DAY` use it. */
+  day_s?: number;
 };
 /** A value stored as a timed field's three whole numbers. */
 export const isTimed = (v: unknown): v is Timed => isObj(v) && 'value' in v && 'per_s' in v && 'set_us' in v;
@@ -105,7 +114,8 @@ export function checkTable(table: unknown, fields?: Record<string, { type?: stri
     for (const k of Object.keys(r)) if (!['part', 'field', 'do', 'axis', 'at', 'range', 'to', 'over_us', 'sound', 'mode', 'reach_mm', 'event', 'level', 'tune', 'mood', 'link', 'tune_from'].includes(k)) errs.push(`${p}.${k}: not a looks field`);
     if (!DOS.includes(r.do as string)) errs.push(`${p}.do: one of ${DOS.join(', ')}`);
     if (r.do === 'sound') return void checkSound(r, p, fields, errs);
-    if (typeof r.field !== 'string' || (fields && !(r.field in fields))) errs.push(`${p}.field: names a state field of the kind`);
+    if (r.field === TIME_OF_DAY) { if (!byDay(r) || r.range === undefined || r.over_us !== undefined) errs.push(`${p}.field: the time of day turns or slides a part, by range and to, with no over_us`); }
+    else if (typeof r.field !== 'string' || (fields && !(r.field in fields))) errs.push(`${p}.field: names a state field of the kind, or ${TIME_OF_DAY}`);
     if (r.do === 'pick') { if (r.part !== undefined) errs.push(`${p}.part: a pick names its parts in at`); }
     else if (typeof r.part !== 'string' || !NAME.test(r.part)) errs.push(`${p}.part: a name of letters, digits and _ - . : / @`);
     if (r.axis !== undefined && !AXES.includes(r.axis as string)) errs.push(`${p}.axis: one of ${AXES.join(', ')}`);
@@ -201,7 +211,7 @@ function timedNow(v: Timed, def: { min?: number | bigint; max?: number | bigint 
 
 /** The amount a row gives for a state, or undefined when the field is unset or no `at` entry covers its value. */
 function amountOf(row: LookRow, state: Record<string, Value>, input: LooksInput): number | string | undefined {
-  const held = state[row.field];
+  const held = row.field === TIME_OF_DAY ? (byDay(row) ? input.day_s : undefined) : state[row.field];
   const v = isTimed(held) ? timedNow(held, input.fields?.[row.field], input.now_us) : held;
   if (v === undefined) return undefined;
   if (row.at) return row.at[String(v)];

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { checkTable, declaredState, looks, NAME, type LookRow } from './looks.ts';
+import { checkTable, declaredState, looks, NAME, TIME_OF_DAY, type LookRow } from './looks.ts';
 
 const DIR = join(import.meta.dirname, '../cases/looks');
 type Kind = { kind: string; state: Record<string, { type: string; values?: string[]; min?: number; max?: number }>; looks: { model: string; table: LookRow[] } };
@@ -109,4 +109,16 @@ test('a part wound whole turns in its time is wound, there and back, and stops a
   assert.deepEqual([0, 1, 4].map((s) => at(0, 1, s * 1_000_000)), [1_080_000, 810_000, 0]);
   const vice = (turned: number) => looks({ table: [{ part: 'vice', field: 'jaw', do: 'rotate', axis: 'x', range: [0, 100], to: [0, 14_400_000] }], state: { jaw: turned } }).vice!.rotate_mdeg![0];
   assert.deepEqual([90, 100].map(vice), [12_960_000, 14_400_000]);
+});
+
+test('a row of the time of day turns a clock\'s hands by the world\'s hour, with no state; nothing but a turn or a slide follows it', () => {
+  const hand = (part: string, span: number): LookRow => ({ part, field: TIME_OF_DAY, do: 'rotate', axis: 'z', range: [0, span], to: [0, -360_000] });
+  const table = [hand('hour', 43_200), hand('minute', 3600)], at = (h: number, m: number) => { const p = looks({ table, state: {}, day_s: h * 3600 + m * 60 }); return [p.hour!, p.minute!].map((x) => (0 - x.rotate_mdeg![2]) / 1000); };
+  assert.deepEqual([at(3, 0), at(12, 0), at(14, 30), at(18, 0), at(23, 59)], [[90, 0], [360, 0], [75, 180], [180, 0], [359.5, 354]]);
+  assert.deepEqual(looks({ table, state: {} }), {}); // the page does not know the hour yet: as built
+  assert.deepEqual(checkTable(table, {}), []);
+  const other: LookRow[] = [{ ...hand('lamp', 86_400), do: 'glow', axis: undefined, to: [0, 1000] }, { part: 'lamp', field: TIME_OF_DAY, do: 'show', at: { 0: 0 } }];
+  assert.deepEqual(looks({ table: other, state: {}, day_s: 0 }), {});
+  for (const row of [...other, { ...table[0], over_us: 1 }]) assert.match(checkTable([row], {}).join(), /the time of day turns or slides a part/);
+  assert.match(checkTable([{ ...table[0], field: 'nope' }], {}).join(), /names a state field of the kind, or @time_of_day/);
 });
