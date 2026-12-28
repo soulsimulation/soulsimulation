@@ -773,6 +773,7 @@ fn member_shade_rail_after_joins() {
 /// rail. Leave it there through the set-down and pass-over, then walk it off.
 #[test]
 fn i9278_a_rail_set_down_for_a_bystander_goes_onto_both_bents_after_it_leaves() {
+    by_themselves();
     use super::member_part::{passed_over, recover_after};
 
     let (mut y, site, stock, slot) = supported("ms-rail-wait", true);
