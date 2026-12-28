@@ -98,7 +98,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
  const dustColor=new THREE.Color('#c4a57e'),dustSample=desertDustAt(0);let desert=false,dustScheduled=false;
  let driftX=0,driftZ=0;
  const wind=new WindPatches(),motion=new MotionPatches();let sailAngle=0,ferrisAngle=0;
- const own=(o:THREE.Object3D)=>o===root;
+ const own=(o:THREE.Object3D)=>o===root||o.name==='copies in view';   // the look's second meshes: the same plants once more
  const state:WeatherState={cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0},target:WeatherState={...state};
  let worldBalloons=false,worldFog=false;
  let profile:'eden'|'world'='eden',setWeather:SetWeather|null=null,lastSet:SetWeather|null=null,godChangeAt=-Infinity,indoorsOf:AtmosphereFrame['indoors']=undefined,lastFlash=0,flashCell=-1;
