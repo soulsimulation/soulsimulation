@@ -33,7 +33,6 @@ import {WorldBodyModels} from './WorldBodyModels.ts';
 import {conversationFrame} from './WorldConversationFrame.ts';
 import {WorldEyes,type EyesWhere} from './WorldEyes.ts';
 import {WorldHover,type HoverTarget} from './WorldHover.ts';
-import {EDEN_VIEWER_PLACES} from './WorldEdenPlaceData.ts';
 import {WorldSoulAvatars, soulAvatars} from './SoulAvatars.ts';
 import {edenExpansionCapture} from './WorldEdenActivation.ts';
 import {worldPlaceView,CURATED_WORLD_LOCATIONS,type WorldPlaceId} from './WorldPlaces.ts';
@@ -57,7 +56,7 @@ import {WorldMovedBodies} from './WorldMovedBodies.ts';
 import {movedBodies} from './v2-engine/moved-bodies.ts';
 import {isRecordedCarrier,recordedCarriers,carrierPoses} from './ride-carriers.ts';
 import {WorldShadowDetail} from './WorldShadowDetail.ts';
-import {WorldPlaceActivity} from './WorldPlaceActivity.ts';
+import type {WorldPlaceActivity} from './WorldPlaceActivity.ts';
 import {installLookToneCurve,installMaterialDetail,setMaterialDetail,lookSettings,lookExposure,WorldPost} from './rendering/WorldLook.ts';
 import {LookSwitch,dressing,hourOfDay} from './rendering/look/first-load.ts';
 import {installNightLighting,setNightLightStrength,nightLightStrength} from './WorldNightLights.ts';
@@ -534,7 +533,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // W2/W5 preview: ?snapshots=1 exposes on-demand low-res JPEG eyes/overhead/map frames (steward queue C10 will call these).
     if(new URLSearchParams(location.search).has('snapshots')){const soulAt=(name:string)=>{const c=context.current,soul=[...c.sim.conn.replica.souls.values()].find(x=>x.name.toLowerCase()===name.toLowerCase()),p=soul?shown.current.entities[soul.entityId]:null;return soul&&p?{soul,p:p.p,yaw:p.yaw??0}:null;};
       (window as unknown as Record<string,unknown>).edenSnapshots={
-        map:()=>renderMap(renderer,scene,{souls:[...context.current.sim.conn.replica.souls.values()].flatMap(soul=>{const p=shown.current.entities[soul.entityId]?.p;return p?[{name:soul.name,x:p[0],z:p[2]}]:[];})}),
+        map:()=>renderMap(renderer,scene,{places:oldEden?.EDEN_VIEWER_PLACES,souls:[...context.current.sim.conn.replica.souls.values()].flatMap(soul=>{const p=shown.current.entities[soul.entityId]?.p;return p?[{name:soul.name,x:p[0],z:p[2]}]:[];})}),
         eyes:(name:string)=>{const a=soulAt(name);return a?renderEyes(renderer,scene,{position:[a.p[0],a.p[1]+1.6,a.p[2]],yaw:a.yaw}):null;},
         overhead:(name:string)=>{const a=soulAt(name);return a?renderOverhead(renderer,scene,[a.p[0],a.p[1],a.p[2]]):null;}};}
     const portraits=new WorldSoulAvatars(renderer);
@@ -626,7 +625,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
         const p=shotCamera(e,at);return{eye:[p.eye[0],p.eye[1],p.eye[2]],target:[p.at[0],p.at[1],p.at[2]]};}}):null;
     const games=new WorldGames();scene.add(games.group);
     const platformDraw=new WorldPlatforms();scene.add(platformDraw.group);
-    const placeActivity=new WorldPlaceActivity();scene.add(placeActivity.group);
+    let placeActivity:WorldPlaceActivity|null=null;  // the old Eden town's (old-eden.ts), made with it
     const fading=new WorldFadingLayer();scene.add(fading.group);let fadedOut=new Set<string>();
     // #5068 item 7: the new engine's retire beam, by entity id (leavingBeams), drawn beside the old edge feed's fading states
     const leaving=new Map<string,FadingState>();let edgeFading:ReadonlyMap<string,FadingState>=new Map();const fadeOverride=parseFadeOverride(location.search),fadeSince=new Map<string,number>();
@@ -1473,7 +1472,8 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if(seatSurvey&&!seatSurvey.done&&sceneSettled&&(!initialGate||initialGate.snapshot().stage==='ready')&&(seatSurvey.since??=now)<now-12000){seatSurvey.done=true;try{const seats=findSeats(scene),solids=scene.children.filter(o=>o!==people?.group&&!o.name.startsWith('atmosphere'));(window as unknown as {__soulsSeatSurvey?:unknown}).__soulsSeatSurvey=surveySeats(seats,solids,(x,z)=>cameraGround.heightAt(scene,x,z));}catch(e){(window as unknown as {__soulsSeatSurvey?:unknown}).__soulsSeatSurvey={error:String(e)};}}  // W8 ?survey=seats
       if(!waterDetailOff)try{waterDetail.update(scene,camera,idleSouls,shown.current.take?shown.current.tick*dt:atmosphereSeconds,light.daylight,undefined,soulId=>{const e=s.conn.replica.souls.get(soulId)?.entityId;return e?floaters.object(e)??standIns.getObjectByName(e)??null:null;});}catch{}  // W11: ripples, glitter, underwater fade (render-time only)
       people?.setSpeaking(new Set(idleSouls.flatMap(x=>{const id=x.speaking?s.conn.replica.souls.get(x.id)?.entityId:undefined;return id?[id]:[];})));  // speakers talk with their hands (library clips)
-      placeActivity.update(shown.current.datetime,atmosphereSeconds,light.daylight===null?0:1-light.daylight,!!expansion);
+      if(expansion&&oldEden&&!placeActivity){placeActivity=new oldEden.WorldPlaceActivity();scene.add(placeActivity.group);}
+      placeActivity?.update(shown.current.datetime,atmosphereSeconds,light.daylight===null?0:1-light.daylight,!!expansion);
       // Shadow pass: no sub-texel plant stems, no small far casters (render-time only).
       if(expansion){shadowDetail??=new WorldShadowDetail(expansion.group);shadowDetail.apply(camera.position);}
       eyes?.aim();
@@ -1561,7 +1561,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
           speechAnchors=speechVisibility.drawn(()=>projectSpeechAnchors(points,camera,host.clientWidth,host.clientHeight,area,p=>speechVisibility.score({position:camera.position.toArray(),target:[...p],fov:camera.fov},['anchor'],{anchor:{p:[...p],yaw:0,points:[[...p]]}})===1));
         }catch{speechAnchors=[];speechVisibility.reset();}
         else speechVisibility.reset();
-        emitState(viewerPresentation({room:context.current.edenExpansion?exploreRoom(camera.position.toArray(),EDEN_VIEWER_PLACES,s.conn.replica.souls,at.entities):null,assetDownloads:downloads.snapshot(),soulIds:[...groupSelection],
+        emitState(viewerPresentation({room:context.current.edenExpansion&&oldEden?exploreRoom(camera.position.toArray(),oldEden.EDEN_VIEWER_PLACES,s.conn.replica.souls,at.entities):null,assetDownloads:downloads.snapshot(),soulIds:[...groupSelection],
           drawnTick: drawnTick.current, history: !!past.current, playing: past.current?.playing ?? false,
           cameraMode: viewing,flyingTo:soulFlight?.soulId??null,followHeld:followView.turnedAway,broadcastSoulId:viewing==='broadcast'&&broadcast.subject?[...s.conn.replica.souls.values()].find(x=>x.entityId===broadcast.subject)?.id??null:null, manualNavigation: context.current.manualNavigation, inputOwned: navigation?.inputOwned ?? false, soulId, entityId: soulId ? s.conn.replica.souls.get(soulId)?.entityId ?? null : thingId,
           loading: initialGate?.snapshot().stage!=='ready'||context.current.loading || (!at.take && renderer.domElement.dataset.sceneBinding!=='unavailable'),
@@ -1643,7 +1643,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       balloonRide.dispose();
       rideCarsDrawn.dispose();
       movedDrawn.dispose();
-      placeActivity.dispose();
+      placeActivity?.dispose();
       try{nativeSocialDraw?.dispose(people);}catch{problem('Some fixture scenery could not be released.');}
       clearConnectedDressing();
       abort.abort();manager.abort();removeEarlyPoster();
