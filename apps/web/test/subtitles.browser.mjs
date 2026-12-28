@@ -1,6 +1,6 @@
 // #10938: conversation as subtitles, in a real browser: the page's own dialogue dock, camera menu, chip and bubble painter
 // over a still ground (stub world, no server). Three Souls talk in a car, two other pairs talk near. Run from the repository's root:
-// node apps/web/test/subtitles.browser.mjs   (SUBTITLES_BACK=<1280x720 picture> puts it behind, for a look; SUBTITLES_PART=build, card or sideways: only with the Build bar, beside a Soul's card, or a phone on its side)
+// node apps/web/test/subtitles.browser.mjs   (SUBTITLES_BACK=<1280x720 picture> puts it behind, for a look; SUBTITLES_PART=build, card, sideways or apart: only with the Build bar, beside a Soul's card, a phone on its side, or words of Souls close together)
 import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync,existsSync,readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
@@ -21,7 +21,7 @@ function Labels(){useEffect(()=>{const els=Object.entries(HEADS).map(([id,[name,
   bubble.className='world-speech-bubble';bubble.dataset.head=bubble.dataset.soulId=id;bubble.style.cssText='position:absolute;transform:translate(-50%,-100%);z-index:1';
   tag.textContent=name;tag.dataset.tag=id;tag.style.cssText='position:absolute;transform:translate(-50%,-100%);font:600 11px/1.25 system-ui,sans-serif;color:#fff;background:rgba(18,20,18,.66);padding:2px 7px 3px;border-radius:5px;white-space:nowrap';
   document.querySelector('.world-viewport').append(tag,bubble);return {id,x,y,p,distance,bubble,tag};});
- const paint=()=>{const {s,x:ox}=place();headPlaces.clear();for(const e of els){const x=e.x*s+ox,y=e.y*s,away=window.__away.has(e.id),out=away||x<0||x>innerWidth;
+ const paint=()=>{const {s,x:ox}=place();headPlaces.clear();window.__heads=m=>{for(const e of els)if(m[e.id])[e.x,e.y]=m[e.id];};for(const e of els){const x=e.x*s+ox,y=e.y*s,away=window.__away.has(e.id),out=away||x<0||x>innerWidth;
    e.tag.style.display=out?'none':'';e.tag.style.left=e.bubble.style.left=x+'px';e.tag.style.top=y+'px';e.bubble.style.top=(y-18)+'px';e.bubble.style.translate='';/* LiveWorld writes it in every picture */e.bubble.style.display=out?'none':'';
    headPlaces.set(e.id,{p:e.p,x:away?1.6:x/innerWidth*2-1,y:1-y/innerHeight*2,ahead:e.distance,distance:e.distance});paintSpeakingDot(e.bubble,e.id,true,performance.now(),e.distance,!out);}};
  paint();const t=setInterval(paint,100);return()=>clearInterval(t);},[]);return null;}
@@ -110,9 +110,29 @@ const sideways=async()=>{
   const at=await page.evaluate(()=>{const box=e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom,text:e.textContent.slice(0,30)};};return {bar:box(document.querySelector('[data-build-bar]')),lines:[...document.querySelectorAll('.subtitles p')].map(box),bubbles:[...document.querySelectorAll('[data-speech-popup]')].filter(p=>!p.hidden).map(box)};});seen.push({what,...at});}
  summary.sideways=seen;for(const {what,bar,lines,bubbles} of seen){assert.ok(lines.length+bubbles.length>=2,what);for(const l of [...lines,...bubbles])assert.ok(!over(l,bar)&&l.y>=0,`${what}: "${l.text}" is behind the bar`);}await context.close();
 };
+// words of Souls who stand close together: none over another, two lines and four, with the Build tray and without; each back on its head when it is alone
+const apart=async([name,size])=>{
+ const {page,context}=await open(size),lines=()=>page.evaluate(()=>[...document.querySelectorAll('.world-speech-bubble:has(>.dialogue-popup:not([hidden]))')].map(e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom,up:Math.abs(parseFloat(e.style.marginTop||0)),text:e.textContent};}));
+ const y=name==='sideways'?340:400;await page.evaluate(y=>{window.__state({cameraMode:'manual'});window.__heads({kit:[640,y],oona:[668,y-8],bram:[610,y-3],ada:[655,y-14]});},y);
+ const seen={},bad=[],ok=(yes,what)=>{if(!yes)bad.push(what);},clear=async(what,n)=>{await page.waitForTimeout(700);const at=await lines(),bar=await page.evaluate(()=>{const r=document.querySelector('[data-build-bar]')?.getBoundingClientRect();return r?{x:r.left,y:r.top,right:r.right,bottom:r.bottom}:null;});await page.screenshot({path:`${run}/apart-${name}-${what}.png`});seen[what]=at.map(l=>[l.text,Math.round(l.y),l.up]);
+  assert.equal(at.length,n,what);for(const [i,a] of at.entries()){for(const b of at.slice(0,i))ok(!over(a,b),`${name}, ${what}: "${a.text}" and "${b.text}" lie over each other`);if(bar)ok(!over(a,bar),`${name}, ${what}: "${a.text}" is behind the bar`);}return at;};
+ const say=async(w,t)=>{await page.evaluate(([w,t])=>window.__say(w,t),[w,t]);await page.waitForTimeout(150);};
+ await say('kit','All aboard, off we go!');assert.deepEqual((await clear('one',1)).map(l=>l.up),[0]);
+ await say('oona','Wait for me.');ok((await clear('two',2)).filter(l=>!l.up).length===1,'two: the lowest stays on its head');
+ await page.evaluate(()=>{window.__still=true;window.__build('place');});await clear('two-tray',2);await page.click('[data-build-close]');await clear('two-again',2);
+ await say('bram','I am in, Kit.');await say('ada','Fresh bread!');ok((await clear('four',4)).filter(l=>!l.up).length===1,'four: the lowest stays on its head');
+ if(name==='desktop'){await page.evaluate(()=>window.__build('place'));await clear('four-tray',4);await page.click('[data-build-close]');}
+ summary.bad=[...summary.bad??[],...bad];if(process.env.SUBTITLES_PART!=='apart')assert.deepEqual(bad,[]);
+ const before=(await lines()).map(l=>l.up);await page.evaluate(()=>{window.__still=false;window.__heads({kit:[640,400],oona:[900,392],bram:[380,397],ada:[200,386]});});await page.waitForTimeout(600);{const now=await lines();assert.ok(now.length>=2);assert.deepEqual(now.map(l=>l.up),before.slice(-now.length),'the heads go apart: no line moves on its head');}
+ await page.waitForFunction(()=>!document.querySelector('.world-speech-bubble>.dialogue-popup:not([hidden])'),null,{timeout:20000});for(const [w,t] of [['kit','All aboard!'],['oona','Wait for me.'],['bram','I am in.']])await say(w,t);await page.waitForTimeout(700);assert.deepEqual((await lines()).map(l=>l.up),[0,0,0],'new lines: each on its head');
+ await page.evaluate(()=>window.__heads({kit:[640,400],oona:[668,392]}));await page.evaluate(()=>window.__state({cameraMode:'broadcast'}));await page.waitForTimeout(700);assert.equal(await page.evaluate(()=>[...document.querySelectorAll('.world-speech-bubble')].filter(e=>e.style.marginTop).length),0,'nothing with subtitles');
+ (summary.apart??={})[name]=seen;await context.close();
+};
+const WIDE=[['desktop',{width:1280,height:720}],['sideways',{width:844,height:390}]];
 if(process.env.SUBTITLES_PART==='sideways')await sideways();
+else if(process.env.SUBTITLES_PART==='apart'){for(const s of WIDE)await apart(s);assert.deepEqual(summary.bad,[]);}
 else if(process.env.SUBTITLES_PART){const part={build:overBuild,card:besideCard}[process.env.SUBTITLES_PART];for(const s of SIZES)await part(s);}
-else await Promise.all([sideways(),...SIZES.map(overBuild),...SIZES.map(besideCard),...SIZES.map(async([name,size])=>{
+else await Promise.all([sideways(),...WIDE.map(apart),...SIZES.map(overBuild),...SIZES.map(besideCard),...SIZES.map(async([name,size])=>{
  const {page,context}=await open(size),phone=name==='phone';
  await page.evaluate(([w,t])=>window.__say(w,t),LINES[1]);await page.waitForTimeout(700);const one=await read(page);
  assert.equal(one.lines.length,1);await page.screenshot({path:`${run}/${name}-one-speaker.png`});

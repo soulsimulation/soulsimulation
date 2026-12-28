@@ -38,19 +38,28 @@ export function useBuildBar(root:RefObject<HTMLDivElement|null>):number{
  useEffect(()=>()=>{watched.current.stop();watched.current={home:null,stop:()=>{}};},[]);
  return up;
 }
-/** Words over a head that would lie behind the Build bar or its tray stand above it, one over the other (#11039: a phone on its side, where the
- *  subtitles have no room and the tray covers half the picture). Raised by their margin: `translate` is LiveWorld's, in every picture. */
-export function useWordsAboveBar(root:RefObject<HTMLDivElement|null>,build:number){
- const lifted=useRef(new Set<HTMLElement>());
- useEffect(()=>{
-  const frame=root.current,bar=build>0?frame?.querySelector('[data-build-bar]')?.getBoundingClientRect():undefined;if(!frame||!bar&&!lifted.current.size)return;
-  const words=bar?[...frame.querySelectorAll<HTMLElement>('.world-speech-bubble:has(>.dialogue-popup:not([hidden]))')].map(el=>{const r=el.getBoundingClientRect(),up=Number.parseFloat(getComputedStyle(el).marginTop)||0;return {el,at:{left:r.left,right:r.right,top:r.top-up,bottom:r.bottom-up,since:speakingNow.get(el.dataset.soulId??'')?.since}};}):[];
-  const by=liftOver(bar,words.map(w=>w.at),frame.querySelector('.world-hud')?.getBoundingClientRect().bottom),up=new Set(words.filter((_,i)=>by[i]).map(w=>w.el));
-  words.forEach(({el},i)=>{if(by[i])el.style.marginTop=`${-by[i]!}px`;});
-  for(const el of lifted.current)if(!up.has(el))el.style.marginTop='';
-  lifted.current=up;
+/** Words over the heads of Souls who stand close together stand one over the other, and above the Build bar or its tray (#11039). Read a few
+ *  times a second, when the dock is told of the world; in between each line rides on its head. Raised by their margin, which glides
+ *  (DialogueDock.css): `translate` is LiveWorld's, in every picture. Nothing is read with subtitles, or with one line and no bar. */
+export function useWordsApart(root:RefObject<HTMLDivElement|null>,build:number,look:SpeechLook){
+ const stood=useRef(new Map<HTMLElement,{line:string|undefined;up:number}>()),open=useRef(false);
+ useEffect(()=>{const place=()=>{
+  const frame=root.current,was=stood.current;if(!frame||look!=='bubbles'&&!was.size)return;
+  const bar=build>0?frame.querySelector('[data-build-bar]')?.getBoundingClientRect():undefined,same=open.current===!!bar;open.current=!!bar;
+  // the lines that stand, and how far up each was put; all are new when the bar comes or goes
+  const lines=look==='bubbles'?[...frame.querySelectorAll<HTMLElement>('.world-speech-bubble>.dialogue-popup:not([hidden])')].map(p=>{const el=p.parentElement!,line=p.dataset.key,w=was.get(el);return {el,line,was:same&&w?.line===line?w?.up:undefined};}):[];
+  const now=new Map(lines.map(l=>[l.el,{line:l.line,up:l.was??0}]));
+  if(lines.length>(bar?0:1)){
+   const words=lines.map(l=>{const r=l.el.getBoundingClientRect(),up=Number.parseFloat(getComputedStyle(l.el).marginTop)||0;return {...l,left:r.left,right:r.right,top:r.top-up,bottom:r.bottom-up,since:speakingNow.get(l.el.dataset.soulId??'')?.since};}).filter(w=>w.right>w.left);
+   liftOver(bar,words,frame.querySelector('.world-hud')?.getBoundingClientRect().bottom,frame.clientHeight/3).forEach((d,i)=>{now.get(words[i]!.el)!.up=d;});
+  }
+  for(const el of new Set([...was.keys(),...now.keys()])){const up=now.get(el)?.up??0;if(up!==(was.get(el)?.up??0))el.style.marginTop=up?`${-up}px`:'';}
+  stood.current=now;
+ };
+  // once more when the world stands still: a line is painted a moment after the dock is told of it
+  place();const again=look==='bubbles'?setTimeout(place,300):undefined;return()=>clearTimeout(again);
  });
- useEffect(()=>()=>{for(const el of lifted.current)el.style.marginTop='';},[]);
+ useEffect(()=>()=>{for(const el of stood.current.keys())el.style.marginTop='';},[]);
 }
 /** How speech is shown now, and whose places in the picture the subtitles need. `noRoom`: subtitles have no place, bubbles do. */
 export function useSpeechLook(state:WorldViewerState|null,threads:readonly DialogueThread[],held:boolean,noRoom:boolean):{look:SpeechLook;wanted:readonly string[]}{

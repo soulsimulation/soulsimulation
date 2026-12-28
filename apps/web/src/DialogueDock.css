@@ -87,6 +87,6 @@
 .soul-card-thread{margin:0 0 12px}
 .dialogue-dock.dlg-card{position:static;width:auto;z-index:auto;background:transparent;border:0;border-radius:0;box-shadow:none;gap:4px;font-size:13px}
 .dialogue-dock.dlg-card .dlg-thread{padding:6px 8px 4px}
-/* raised above the Build bar: Subtitles.tsx, useWordsAboveBar */
+/* raised clear of other words and of the Build bar: Subtitles.tsx, useWordsApart */
 .world-speech-bubble{transition:margin-top .2s ease-out}
 @media (prefers-reduced-motion:reduce){.world-speech-bubble{transition:none}}
