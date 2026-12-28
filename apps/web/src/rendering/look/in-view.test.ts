@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { EntityInstancer } from '../../EntityInstancer.ts';
 import { ScatterPools } from '../../ScatterPools.ts';
-import { InView } from './in-view.ts';
+import { InView, inView } from './in-view.ts';
+import type { LookFrameContext } from './registry.ts';
 
 const bush = (material: THREE.Material = new THREE.MeshStandardMaterial()) => { const g = new THREE.Group(), m = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), material); m.castShadow = true; g.add(m); return g; };
 const RING = 40, spot = (i: number) => new THREE.Vector3(Math.sin(i / RING * 2 * Math.PI) * 50, 0, -Math.cos(i / RING * 2 * Math.PI) * 50);
@@ -78,4 +79,12 @@ test('left alone: see-through lots, small ones, one with a hook of its own; and 
   const t = town(), { lot } = t, own = lot().onBeforeRender; for (let i = 0; i < 2; i++) { t.frame(); draw(t.scene, t.camera); } assert.notEqual(lot().onBeforeRender, own);
   t.view.dispose(); assert.equal(lot().onBeforeRender, own); assert.equal(lot().count, RING); assert.equal(t.scene.getObjectByName('copies in view'), undefined); assert.equal(draw(t.scene, t.camera).picture.length, RING);
   const hooked = town(); hooked.lot().onBeforeRender = () => {}; hooked.frame(); assert.equal(hooked.view.group.children.length, 0);
+});
+test('a world without such groups is not gone through every frame; a group that comes is found within a second, one that leaves is let go at once', () => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2000), feature = inView(), find = scene.getObjectByName; let asked = 0; scene.getObjectByName = function (n: string) { asked++; return find.call(this, n); };
+  const frame = () => feature.frame!({ scene, camera, tier: 'full', early: false } as unknown as LookFrameContext);
+  for (let i = 0; i < 120; i++) frame(); assert.ok(asked <= 4, `asked ${asked} times in 120 pictures`);
+  const pools = new ScatterPools(), own = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshStandardMaterial(), RING); for (let i = 0; i < RING; i++) own.setMatrixAt(i, new THREE.Matrix4().setPosition(spot(i)));
+  pools.add('scrub', own); scene.add(pools.group); const beside = () => scene.children.find((o) => o.name === 'copies in view')!.children.length;
+  for (let i = 0; i < 60; i++) frame(); assert.equal(beside(), 1); pools.group.removeFromParent(); frame(); assert.equal(beside(), 0);
 });

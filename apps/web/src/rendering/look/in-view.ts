@@ -58,7 +58,7 @@ export class InView {
   frame(scene: THREE.Scene, camera: THREE.PerspectiveCamera, groups: readonly (THREE.Object3D | undefined)[]) {
     if (this.group.parent !== scene) scene.add(this.group);
     if (!this.holds(camera)) this.look(camera);
-    for (const l of [...this.lots.values()]) { const { own, near } = l, s = own.material as THREE.Material; if (!own.parent || near.geometry !== own.geometry || near.instanceMatrix.count < own.count || Array.isArray(s) || s.transparent) this.drop(l); }
+    for (const l of [...this.lots.values()]) { const { own, near } = l, s = own.material as THREE.Material; if (!own.parent || !groups.includes(own.parent) || near.geometry !== own.geometry || near.instanceMatrix.count < own.count || Array.isArray(s) || s.transparent) this.drop(l); }
     const s = this.stats; s.lots = s.copies = s.near = s.triangles = s.spared = 0;
     for (const g of groups) for (const o of g?.children ?? []) if (!this.lots.has(o as THREE.InstancedMesh) && dividable(o)) this.add(o);
     for (const l of this.lots.values()) {
@@ -116,14 +116,15 @@ export class InView {
 }
 
 export function inView(): LookFrame {
-  let view: InView | null = null, groups: (THREE.Object3D | undefined)[] = [];
-  const stop = () => { view?.dispose(); view = null; groups = []; };
+  let view: InView | null = null, groups: (THREE.Object3D | undefined)[] = [], turn = 0;
+  const stop = () => { view?.dispose(); view = null; groups = []; turn = 0; };
   return {
     id: 'in-view', order: 900,   // after whoever hides a lot or puts his own plants in its place
     start() { const unask = lookProbe('__inView', () => view?.stats); return () => { unask(); stop(); }; },
     frame({ scene, camera, tier, early }: LookFrameContext) {
       if (tier !== 'full' || early) return;
-      if (GROUPS.some((_, k) => topOf(groups[k]) !== scene)) groups = GROUPS.map((name) => scene.getObjectByName(name));
+      // a group that has left is looked for at once; one that a world does not have, now and then: it means going through the whole scene
+      if (groups.some((g) => g && topOf(g) !== scene) || turn++ % 60 === 0 && GROUPS.some((_, k) => !groups[k])) groups = GROUPS.map((name) => scene.getObjectByName(name));
       (view ??= new InView()).frame(scene, camera, groups);
     },
   };
