@@ -2,7 +2,7 @@
 import type * as THREE from 'three';
 import type { GrownKind } from '../growth/plan.ts';
 import { grownPlants } from '../grown-plants.ts';
-import { plantSurface, plantSurfaceFar } from '../plant-surface.ts';
+import { plantSurface, plantSurfacePlain } from '../plant-surface.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 
 export const plants = {
@@ -14,8 +14,6 @@ export const plants = {
   relief: 1,
   /** The pale powder of wax on petals. */
   wax: 1,
-  /** Grey-green lichen on stems. */
-  lichen: 1,
   /** Dust low down: how much, its colour, and how high it reaches (metres). */
   dust: 1, dustColour: '#a85f38', dustHigh: 0.45,
   /** A coarser level is drawn once its flat faces stray less than this many CSS pixels from the curve. */
@@ -33,5 +31,5 @@ registerLookPatch({
   // a number the card is told, no shader text: no program more, and none longer
   enter: (material, _object, { record: { plants: k } }) => { const m = material as THREE.MeshStandardMaterial, was = m.roughness; m.roughness = Math.max(was, k.crownRough); return () => { m.roughness = was; }; },
 });
-registerLookPatch(plantSurface); registerLookPatch(plantSurfaceFar);
+registerLookPatch(plantSurface); registerLookPatch(plantSurfacePlain);
 registerLookFrame(grownPlants());

@@ -32,8 +32,9 @@ export type GrownKind = {
   shapes?: readonly Partial<Shape>[];
   /** How far the placed ones differ in brightness and warmth from one another, times the usual. */
   tones?: number;
-  /** Far plants cast the shadow of the level they are drawn at, not of a middle one: for a kind with hundreds of plants. */
-  farShade?: true;
+  /** For a kind with hundreds of plants: plain leaves without veins (plant-surface.ts), the far ones drawn as copies, each
+   *  with the shadow of the level it is drawn at, not of a middle one. */
+  woods?: true;
   /** The same plants in the place of things the world scatters, by the names of their drawing ('scatter:*'): `size` is how
    *  large this kind is there, for one of theirs. They are drawn with the kind's own, so it must stand somewhere itself, or bring its `shapes`. */
   also?: readonly { of: string; size: number }[];
