@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { pr: '11619', sha: '27ea9ca339', tests: 'new_weathered', env: 'NEW_FIELD=175' }
+          - { pr: '11619', sha: '7e8c68ccbf', tests: 'new_weathered', env: 'NEW_FIELD=175' }
           - { pr: '11595', sha: '87a46617c8', tests: 'paces::', env: '' }
           - { pr: '11596', sha: '7223218a3c', tests: 'overturned::', env: '' }
     timeout-minutes: 60
