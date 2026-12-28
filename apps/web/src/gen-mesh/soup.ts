@@ -298,8 +298,10 @@ export function drapeArea(s: Soup, poly: [number, number][], cell: number, sampl
  * not reach costs one comparison; and a point is measured against the pieces of the outline that can be nearest to it only.
  * #10526: with `far`, `far.cells` by `far.cells` of them are one, where the ground under them is flat and the outline is
  * farther away than `far.edge` (nearer to it `color` may still ask how far). A flat of a square kilometre has no more to show.
+ * With `far.bend` that is also done near the outline, and in squares half and a quarter as wide, wherever `color` is nowhere farther than that from what the
+ * two triangles show.
  */
-export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number, sample: Sample, lift: number, color: (x: number, z: number, edge: number) => RGB, far?: { cells: number; edge: number }): Generator<void> {
+export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number, sample: Sample, lift: number, color: (x: number, z: number, edge: number) => RGB, far?: { cells: number; edge: number; bend?: number }): Generator<void> {
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   for (const [x, z] of poly) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
   const xs: number[] = [], n = poly.length; for (let gx = Math.floor(x0 / cell) * cell; gx < x1; gx += cell) xs.push(gx);
@@ -337,18 +339,28 @@ export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number,
     if (net) { const p = I(a, j), t = I(b, i); net.face(p, I(a, i), t); net.face(p, t, I(b, j)); }
     else s.topQuad(P(a, j), P(a, i), P(b, i), P(b, j), [K(a, j), K(a, i), K(b, i), K(b, j)]);
   };
-  const W = far?.cells ?? 1, one = new Uint8Array(nx); let ahead: Points[] = [];
-  /** The next `W` lines, and which of their squares are drawn as one. */
+  const W = far?.cells ?? 1, one = new Uint8Array(nx * W), bend = far?.bend, sizes: number[] = []; for (let w = W; w > 1; w = bend === undefined ? 1 : w / 2) sizes.push(w);
+  let ahead: Points[] = [];
+  /** What lies between the four corners of a square, on its two triangles. */
+  const between = (a: number, b: number, c: number, d: number, p: number, q: number) => (p + q <= 1 ? a + (d - a) * p + (b - a) * q : c + (b - c) * (1 - p) + (d - c) * (1 - q));
+  /** The next `W` lines, and which of their squares are drawn as one: the largest first, then what is left in squares half as wide. */
   const together = (gz: number, first: Points) => {
     ahead = [first]; for (let k = 1; k <= W; k++) ahead.push(points(gz + k * cell));
     one.fill(0);
-    for (let i = 0; i + W <= nx; i += W) {
-      let all = true; for (let k = 0; all && k <= W; k++) for (let u = 0; u <= W; u++) if (!ahead[k].inside[i + u]) { all = false; break; }
-      if (!all || edgeAt(xs[i] + (W * cell) / 2, gz + (W * cell) / 2, i) < Math.max(W * cell, far!.edge) + W * cell * 0.72) continue;
-      const a = P(ahead[0], i), b = P(ahead[W], i), c = P(ahead[W], i + W), d = P(ahead[0], i + W);
-      let flat = true; for (let k = 0; flat && k <= W; k++) for (let u = 0; u <= W; u++) { const p = u / W, q = k / W, y = p + q <= 1 ? a[1] + (d[1] - a[1]) * p + (b[1] - a[1]) * q : c[1] + (b[1] - c[1]) * (1 - p) + (d[1] - c[1]) * (1 - q); if (Math.abs(P(ahead[k], i + u)[1] - y) > 0.005) { flat = false; break; } }
+    for (const w of sizes) for (let r = 0; r < W; r += w) for (let i = 0; i + w <= nx; i += w) {
+      if (one[r * nx + i]) continue;
+      let all = true; for (let k = 0; all && k <= w; k++) for (let u = 0; u <= w; u++) if (!ahead[r + k].inside[i + u]) { all = false; break; }
+      if (!all) continue;
+      const from = edgeAt(xs[i] + (w * cell) / 2, gz + (r + w / 2) * cell, i), near = from < Math.max(w * cell, far!.edge) + w * cell * 0.72;
+      if (near && (bend === undefined || from <= w * cell * 0.72)) continue;
+      const A = ahead[r], B = ahead[r + w], a = P(A, i), b = P(B, i), c = P(B, i + w), d = P(A, i + w);
+      let flat = true; for (let k = 0; flat && k <= w; k++) for (let u = 0; u <= w; u++) if (Math.abs(P(ahead[r + k], i + u)[1] - between(a[1], b[1], c[1], d[1], u / w, k / w)) > 0.005) { flat = false; break; }
+      if (flat && bend !== undefined) {   // and its colour runs as evenly
+        const ka = K(A, i), kb = K(B, i), kc = K(B, i + w), kd = K(A, i + w);
+        for (let k = 0; flat && k <= w; k++) for (let u = 0; flat && u <= w; u++) { const is = K(ahead[r + k], i + u); for (let e = 0; e < 3; e++) if (Math.abs(is[e] - between(ka[e], kb[e], kc[e], kd[e], u / w, k / w)) > bend) { flat = false; break; } }
+      }
       if (!flat) continue;
-      four(ahead[0], ahead[W], i, i + W); one.fill(1, i, i + W);
+      four(A, B, i, i + w); for (let k = 0; k < w; k++) one.fill(1, (r + k) * nx + i, (r + k) * nx + i + w);
     }
   };
   const start = Math.floor(z0 / cell) * cell; let below = points(start), rows = 0;
@@ -358,7 +370,7 @@ export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number,
     if (W > 1 && (rows - 1) % W === 0) together(gz, below);
     const top = gz + cell, a = below, b = below = W > 1 ? ahead[((rows - 1) % W) + 1] : points(top), cz = gz + cell / 2;
     for (let i = 0; i < nx; i++) {
-      if (one[i]) continue;
+      if (W > 1 && one[((rows - 1) % W) * nx + i]) continue;
       if (hi[i] < gz || lo[i] > top) continue;
       if (a.inside[i] && a.inside[i + 1] && b.inside[i] && b.inside[i + 1] && edgeAt(xs[i] + cell / 2, cz, i) > cell * 0.72) {
         four(a, b, i, i + 1); continue;

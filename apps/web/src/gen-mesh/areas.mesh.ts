@@ -110,7 +110,7 @@ registerMesh({
       const end = softEnd(ctx.params.end), whole = areaFrame(poly);
       for (const piece of softPieces(poly)) {
         const sides = end ? { fade: end, past: [] } : softSides(piece, String(ctx.params.whole ?? ''), String(ctx.params.out ?? '')), away = softAway(sides.fade), past = softAway(sides.past), { hl, hw } = areaFrame(piece);
-        yield* drapeAreaSteps(soup, piece, softCell(hl, hw), G(ctx), SOFT_LIFT, (x, z) => [away(x, z) / EDGE_M, past(x, z) / EDGE_M, 0], { cells: 4, edge: 0 });
+        yield* drapeAreaSteps(soup, piece, softCell(hl, hw), G(ctx), SOFT_LIFT, (x, z) => [away(x, z) / EDGE_M, past(x, z) / EDGE_M, 0], { cells: 8, edge: 0, bend: Math.min(0.25, fade / 40) / EDGE_M });
       }
       const mesh = soupMesh(soup, `soft ground ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false }); if (!mesh) return null;
       mesh.material = softGround({ color, fade, streaks: num(ctx.params.streaks, 0), streak: typeof ctx.params.streak === 'string' ? ctx.params.streak : '#dcdcd6', along: softAlong(poly), more });

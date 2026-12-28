@@ -54,6 +54,18 @@ test('it lies over the ground and under every ordinary painted ground, whatever 
   assert.ok(soft.at.size > 50_000 && over > 0.005 && under > 0.0002, `${over} m over the ground, ${under} m under the other`);
   assert.ok(softOrder(60, 1e6) < softOrder(50, 1e6) && softOrder(24, 2e6) < softOrder(24, 1e6) && softOrder(7, 9e9) < 0 && softOrder(25, 0) < softOrder(24, 9e9));
 });
+test('#10723: laid in larger squares wherever height and colour run evenly, it is the same ground to the eye: no hole, no other colour, near the edge too', () => {
+  const uneven = (x: number, z: number) => 3 + (x > 60 ? 0.3 * Math.sin(x / 5) * Math.cos(z / 7) : 0), poly: [number, number][] = [[-131, -90], [20, -96], [33, -20], [140, -31], [150, 101], [-20, 70], [-120, 104]], away = softAway(softSides(poly).fade);
+  const lay = (far?: { cells: number; edge: number; bend?: number }) => { const s = new Soup(), at = new Map<string, number[]>(); s.settle = () => {}; for (const _ of drapeAreaSteps(s, poly, 2, uneven, SOFT_LIFT, (x, z) => [away(x, z) / EDGE_M, 0, 0], far)) { /* all */ }
+    let m2 = 0; for (let i = 0; i < s.tris * 9; i += 9) { const P = s.pos.slice(i, i + 9), C = s.col.slice(i, i + 9), m = (P[3] - P[0]) * (P[8] - P[2]) - (P[6] - P[0]) * (P[5] - P[2]); m2 += Math.abs(m) / 2; if (Math.abs(m) < 1e-9) continue;
+      for (let x = Math.ceil(Math.min(P[0], P[3], P[6])); x <= Math.max(P[0], P[3], P[6]); x++) for (let z = Math.ceil(Math.min(P[2], P[5], P[8])); z <= Math.max(P[2], P[5], P[8]); z++) { const u = ((x - P[0]) * (P[8] - P[2]) - (P[6] - P[0]) * (z - P[2])) / m, v = ((P[3] - P[0]) * (z - P[2]) - (x - P[0]) * (P[5] - P[2])) / m;
+        if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) at.set(`${x},${z}`, [P[1] + u * (P[4] - P[1]) + v * (P[7] - P[1]), C[0] + u * (C[3] - C[0]) + v * (C[6] - C[0])]); } }
+    return { at, m2, tris: s.tris }; };
+  const small = lay(), was = lay({ cells: 4, edge: 0 }), is = lay({ cells: 8, edge: 0, bend: 0.1 / EDGE_M }); let high = 0, pale = 0;
+  assert.ok(is.tris < was.tris * 0.95, `${is.tris} of ${was.tris}`); assert.equal(is.at.size, small.at.size); assert.ok(Math.abs(is.m2 - small.m2) < 0.01, 'no hole and nothing twice');
+  for (const [k, [y, c]] of small.at) { const [y2, c2] = is.at.get(k)!; high = Math.max(high, Math.abs(y - y2)); pale = Math.max(pale, Math.abs(c - c2)); }
+  assert.ok(high <= 0.0055 && pale * EDGE_M < 0.35, `${high} m higher or lower, ${pale * EDGE_M} m nearer to the edge or farther`);
+});
 test('a patch three metres wide has corners well inside it, so it is seen', () => {
   const patch = box(0.3, 0.3, 3.3, 3.1), away = softAway(softSides(patch).fade), inside = (cell: number) => { let most = 0; for (const _ of drapeAreaSteps(new Soup(), patch, cell, () => 0, SOFT_LIFT, (x, z) => { most = Math.max(most, away(x, z)); return [0, 0, 0]; }, { cells: 4, edge: 0 })) { /* every row */ } return most; };
   assert.equal(softCell(1.5, 1.4), 0.5); assert.equal(softCell(400, 40), 2);
