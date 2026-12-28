@@ -8489,6 +8489,16 @@ impl Assembly {
         Some(s.said.refusal.clone())
     }
 
+    /// `place`, just passed over for a time ([`Assembly::skip`]), is tried again as soon as another place of its plan is
+    /// filled or emptied too: what the build says then.
+    pub(crate) fn until_filled(&mut self, tree: &Tree, place: (Id, u64)) -> Option<Refusal> {
+        let s = self.skipped.get_mut(&place)?;
+        s.filled = Some(filled(tree, place.0));
+        let until = "until another place is filled or emptied, ";
+        s.said.refusal.detail = s.said.refusal.detail.replacen("until ", until, 1);
+        Some(s.said.refusal.clone())
+    }
+
     /// #11082: `body` said that it stays where it stands. Each place of `plan` that is passed over for it is still tried
     /// again on the clock, for there may be another way in, but with nothing changed since each such wait is longer than the
     /// last ([`minutes_after`]): nobody lifts the same part every minute for as long as somebody stands there.

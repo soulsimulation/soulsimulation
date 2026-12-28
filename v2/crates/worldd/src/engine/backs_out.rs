@@ -178,8 +178,8 @@ impl Engine {
                 let hands = self.activities.members(crew).unwrap_or_default();
                 let m = hands.iter().find(|m| m.body == front).cloned();
                 let gone = || refusal("member.work-changed", show(crew));
-                let leg = |m| Some(ApproachWalk::Leg(m, ground, point, face));
-                m.map(leg).ok_or_else(gone)
+                let walk = |m| Some(ApproachWalk::Lead(m, ground, point, face));
+                m.map(walk).ok_or_else(gone)
             }
             carried_aside::Step::Waits(said) => Err(said),
             carried_aside::Step::Rests(why, stood) => {

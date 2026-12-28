@@ -3370,13 +3370,10 @@ impl Engine {
                         }
                         if let Some(next) = next {
                             let path = match &next {
-                                ApproachWalk::Lead(m, ground, at, _) => {
-                                    ClearancePath::Travel(m.body, *ground, *at)
+                                ApproachWalk::Lead(m, ground, at, q) => {
+                                    ClearancePath::Travel(m.body, *ground, *at, *q)
                                 }
                                 ApproachWalk::Passage(w, _) => ClearancePath::Passage(*w),
-                                ApproachWalk::Leg(m, ground, at, q) => {
-                                    ClearancePath::Leg(m.body, *ground, *at, *q)
-                                }
                             };
                             let request = self.joined_approach_clearance(
                                 &tree,
@@ -3392,7 +3389,6 @@ impl Engine {
                             }
                             let (m, ground, at, face) = match next {
                                 ApproachWalk::Lead(m, g, p, q) => (m, g, p, q),
-                                ApproachWalk::Leg(m, g, p, q) => (m, g, p, q),
                                 ApproachWalk::Passage(_, r) => return Err(r),
                             };
                             todo.push((a, m.body, m.soul, ground, at, face));
@@ -5000,7 +4996,7 @@ impl Engine {
         };
         let (ground, passage) = match path {
             ClearancePath::Continue => (carry.ground, None),
-            ClearancePath::Travel(_, g, _) | ClearancePath::Leg(_, g, ..) => (g, None),
+            ClearancePath::Travel(_, g, ..) => (g, None),
             ClearancePath::Passage(w) => (carry.ground, Some(w)),
         };
         let eligible = |m: &Member| {
@@ -5062,7 +5058,7 @@ impl Engine {
         if !carry.way.is_empty()
             || carry.ground != ground
             || hands.len() < 2
-            || matches!(path, ClearancePath::Travel(leader, ..) | ClearancePath::Leg(leader, ..) if hands[0].body != leader)
+            || matches!(path, ClearancePath::Travel(leader, ..) if hands[0].body != leader)
         {
             return Ok(None);
         }
@@ -5082,12 +5078,12 @@ impl Engine {
         let boxed = Boxed {
             ground_version,
             walk: match path {
-                ClearancePath::Travel(_, _, at) | ClearancePath::Leg(_, _, at, _) => [at; 2],
+                ClearancePath::Travel(_, _, at, _) => [at; 2],
                 ClearancePath::Passage(w) => [w.from, w.to],
                 ClearancePath::Continue => [front; 2],
             },
             face: match path {
-                ClearancePath::Leg(.., q) => Some(q),
+                ClearancePath::Travel(.., q) => Some(q),
                 _ => None,
             },
             stood: (crew.iter().map(|&(id, at)| (id, Some(at))))
@@ -5101,21 +5097,14 @@ impl Engine {
             return Err(refusal("member.clearance-waiting", show(*body)));
         }
         clearance.boxed = None;
-        // The crew's walk in straight pieces, one where its heading stays.
+        // The crew's walk in straight pieces.
         let pieces = match path {
-            ClearancePath::Travel(_, _, goal) => {
-                let delta = goal.minus(front).map_err(|_| invalid_station())?;
-                if delta.y != 0 || delta == Vec3::ZERO {
+            // As it goes, its turn too, on every pass of the same walk: read as a slide, it would sweep over those whom it
+            // never comes near, and end for them half begun.
+            ClearancePath::Travel(_, _, goal, face) => {
+                if goal.y != front.y {
                     return Ok(None);
                 }
-                let (centre, face) = carry.node_at(front, back)?;
-                let goal_centre = centre.plus(delta).map_err(|_| invalid_station())?;
-                let samples = carry.step_samples(now, (goal_centre, face))?;
-                let moved = |&(id, at): &(Id, Vec3)| Some((id, [at, at.plus(delta).ok()?]));
-                let crew = crew.iter().map(moved).collect::<Option<Vec<_>>>();
-                vec![(crew.ok_or_else(invalid_station)?, samples)]
-            }
-            ClearancePath::Leg(_, _, goal, face) => {
                 super::route::pieces(carry, &crew, goal, face).ok_or_else(invalid_station)?
             }
             ClearancePath::Passage(w) if crew.contains(&(w.body, w.from)) => {
@@ -11593,8 +11582,6 @@ use sim::activity::carry::raise::{Raise, Spec};
 
 enum ApproachWalk {
     Lead(Member, Id, Vec3, Quat),
-    /// One walk of a crew's way with room for its part ([`super::route`]): it turns the crew, or goes round something.
-    Leg(Member, Id, Vec3, Quat),
     Passage(crate::assembly::Walk, Refusal),
 }
 
@@ -11639,9 +11626,8 @@ const ABOUT_WAY: i64 = 5_000_000;
 
 enum ClearancePath {
     Continue,
-    Travel(Id, Id, Vec3),
-    /// One walk of a crew's way ([`ApproachWalk::Leg`]): its leader to the point, the carry headed so there.
-    Leg(Id, Id, Vec3, Quat),
+    /// A crew's walk ([`ApproachWalk::Lead`]): its leader to the point, the carry headed so there.
+    Travel(Id, Id, Vec3, Quat),
     Passage(crate::assembly::Walk),
 }
 
@@ -13342,7 +13328,7 @@ impl Engine {
         match self.on_route(tree, c, crew, errand, at, now) {
             Next::Free => {}
             Next::Wait => return Ok(None),
-            Next::Go(point, face) => return Ok(Some(ApproachWalk::Leg(m, ground, point, face))),
+            Next::Go(point, face) => return Ok(Some(ApproachWalk::Lead(m, ground, point, face))),
             Next::Turn(h) => {
                 let v = [h[0], 0, h[1]].map(replica::sky::int).to_vec();
                 let turn = BTreeMap::from([(3, Value::Array(v))]);

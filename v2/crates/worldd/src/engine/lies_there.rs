@@ -137,7 +137,8 @@ impl Engine {
 
     /// The crew that has let its part down has its place `place` passed over, for `reason` (the body it names stood at
     /// `stood`): where the part would tip, for what lay in the way there. Where that is another part that would do for
-    /// the place, as one the build itself laid aside, that one is taken next.
+    /// the place, as one the build itself laid aside, that one is taken next. Where the part itself was only taken out of
+    /// the way of another (#11574), its place is open again once that one stands.
     pub(super) fn passes_over(
         &mut self,
         tree: &Tree,
@@ -161,6 +162,7 @@ impl Engine {
             things.any(|w| would_do(w.0) == Some(true))
         });
         let tried = tried.map(|l| l.part);
+        let made_way = self.own_way.has(crew);
         let Some(asm) = self.asm.as_mut() else {
             return reason.refusal;
         };
@@ -171,7 +173,13 @@ impl Engine {
                 let lies = (&named[..], l.watch, tried);
                 asm.skip_lying(tree, place, reason, joins, lies, now)
             }
-            None => asm.skip(tree, place, reason, joins, stood, now),
+            None => {
+                let said = asm.skip(tree, place, reason, joins, stood, now);
+                match made_way {
+                    true => asm.until_filled(tree, place).unwrap_or(said),
+                    false => said,
+                }
+            }
         }
     }
 
