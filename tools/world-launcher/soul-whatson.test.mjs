@@ -8,6 +8,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { OWN_CHILDREN } from './soul-own-children.mjs';
 
 const cli = fileURLToPath(new URL('./soul/eden.mjs', import.meta.url));
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -44,7 +45,7 @@ async function paired(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   copyFileSync(cli, join(dir, 'eden.mjs'));
   const run = (...args) => new Promise((resolve) => {
-    const p = spawn(process.execPath, ['eden.mjs', ...args], { cwd: dir, env: { ...process.env, HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(process.execPath, ['eden.mjs', ...args], { cwd: dir, env: { ...process.env, ...OWN_CHILDREN, HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = ''; p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { err += d; });
     p.on('close', (code) => { let d = null; try { d = JSON.parse(out); } catch { /* not json */ } resolve({ code, d, out, err }); });
   });

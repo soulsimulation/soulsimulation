@@ -564,6 +564,13 @@ export function applyBuildingFinish(material:THREE.Material,layer:'wall'|'roof'|
  const style:BuildingStyle={role:7,wall:finish.wall,roof:finish.roof,baseY:0,paint:new THREE.Color(1,1,1),trim:new THREE.Color(1,1,1)};
  install(material,layer==='wall'?'plaster':'roof',1,1,`building ${layer} ${layer==='wall'?finish.wall:finish.roof}`,style,layer==='wall');return true;
 }
+/** A copy of a material (a creator's colour on it, vocab-look.ts) draws the finish its source has: three's `clone` leaves
+ *  the shader hooks behind, and the wall of a painted house was smooth. False when the source has none (or a mural, its own). */
+export function keepRealism(from:THREE.Material,to:THREE.Material){
+ const p=patched.get(from),i=installed.get(from);
+ if(!p||!i||i.mural||from.onBeforeCompile===p.onBeforeCompile||patched.has(to)||!(to instanceof THREE.MeshStandardMaterial))return false;
+ install(to,p.cls,i.realism.w,i.realism.y,(p.names??[]).join('|'),{role:i.style.x as BuildingStyle['role'],wall:i.style.y,roof:i.style.z,baseY:i.style.w,paint:i.paint,trim:i.trim},i.facade);return true;
+}
 /** W2b: a lawn turf material (vertex-coloured) takes the meadow ground class with old Eden's mown bands along `axis`
  *  (a unit xz direction; the lawn's long side). One material per axis; same program as every ground. */
 export function applyMownTurf(material:THREE.Material,axis:[number,number]){
