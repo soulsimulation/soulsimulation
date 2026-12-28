@@ -4046,6 +4046,12 @@ const WALL: &str = r#"{"format": "souls-entry/1", "kind": "yard:wall", "owner": 
 
 /// A later edit by the creator who staged the world (`place` used the first sequences).
 pub(super) fn edit_more(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) {
+    let got = edit_tried(w, socket, author, ops);
+    assert_eq!(got.kind, 1, "a later edit {got:?}");
+}
+
+/// [`edit_more`], which the world may refuse: its answer.
+pub(super) fn edit_tried(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) -> Got {
     let mut maker = connect_socket(socket);
     maker
         .set_read_timeout(Some(Duration::from_secs(60)))
@@ -4066,8 +4072,7 @@ pub(super) fn edit_more(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[O
             basis = got.version;
             continue;
         }
-        assert_eq!(got.kind, 1, "a later edit {got:?}");
-        return;
+        return got;
     }
     panic!("stale creator edits")
 }
