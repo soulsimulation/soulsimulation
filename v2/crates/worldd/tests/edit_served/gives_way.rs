@@ -9,7 +9,7 @@
 use super::*;
 use replica::kinds::defined;
 use replica::schedule::course::{Shape, Station};
-use sim::courses::punts::{HULL, Hull, takes_up};
+use sim::courses::punts::{Hull, takes_up};
 
 /// A boat of the creator's own, 1.4 m by 3.4 m: whoever is at the oars rows it.
 const SKIFF: &str = r#"{"format":"souls-entry/1","kind":"yard:NAME","owner":"thing",
@@ -70,7 +70,7 @@ impl Shore {
             let [x, z] = came.unwrap_or([ahead.x, ahead.z]);
             let entry = defined::entry_named(t, n.kind().as_str());
             let hull = worldd::hulls::size(t, entry.as_ref(), id);
-            let hull = hull.unwrap_or(Hull { half: [HULL; 2] });
+            let hull = hull.unwrap_or(Hull::ROUND);
             let took = takes_up(at, [at.x + x, at.z + z], 0, hull).unwrap();
             (id, took.ring.map(|p| p.map(|v| v as f64 / 1_000.0)))
         };

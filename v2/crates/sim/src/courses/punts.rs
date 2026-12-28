@@ -476,10 +476,20 @@ pub fn reach(waters: &[Water], terrain: Option<&Terrain>, from: Vec3, to: Xz) ->
     (keep >= 2_000_000).then(|| along(keep))
 }
 
-/// A hull on the water, for the way it takes ([`reach_whole`]): half its width and half its length, µm.
+/// A hull on the water, for the way it takes ([`reach_whole`]): half its width and half its length, µm; and half the width of
+/// all of it, its oars out: it goes by another as far off as that where it has the room ([`round`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hull {
     pub half: Xz,
+    pub wide: i64,
+}
+
+impl Hull {
+    /// As large as a round is laid out for ([`HULL`]).
+    pub const ROUND: Hull = Hull {
+        half: [HULL; 2],
+        wide: HULL,
+    };
 }
 
 /// What keeps a hull from the way it is to take: the land, or the box of that number.
@@ -713,9 +723,16 @@ fn by(
     if past + SHORT > len {
         return None;
     }
-    let beside = half + 2 * CLEAR_BESIDE;
-    let mut sides = [right + beside, left - beside];
-    sides.sort_by_key(|s| s.abs());
+    // How far to the side: with all of it clear, else its hull alone, else farther out.
+    let sides = |half: i64, out: i64| {
+        let beside = half + 2 * CLEAR_BESIDE + out * LANE;
+        let mut sides = [right + beside, left - beside];
+        sides.sort_by_key(|s| s.abs());
+        sides
+    };
+    let close = (hull.wide > half).then(|| sides(half, 0));
+    let farther = (1..=ASIDE / LANE).map(|out| sides(hull.wide, out));
+    let sides = [sides(hull.wide, 0)].into_iter().chain(close);
     let at = |p: Xz| {
         let [x, z] = way.point(p);
         Vec3::new(x, from.y, z)
@@ -731,43 +748,40 @@ fn by(
         legs.iter()
             .all(|&p| leg(std::mem::replace(&mut here, p), p))
     };
-    for out in 0..=ASIDE / LANE {
-        for side in sides {
-            let side = side + side.signum() * out * LANE;
-            // Beside that box first: most ways are shut there.
-            if side.abs() > ASIDE || !leg(at([before, side]), at([past, side])) {
+    for side in sides.chain(farther).flatten() {
+        // Beside that box first: most ways are shut there.
+        if side.abs() > ASIDE || !leg(at([before, side]), at([past, side])) {
+            continue;
+        }
+        for slope in [3, 1] {
+            let run = slope * side.abs();
+            let turns = (before - run).max(0);
+            let mut legs = vec![
+                at([turns, 0]),
+                at([(turns + run).min(before), side]),
+                at([past, side]),
+                at([past + run, 0]),
+            ];
+            if past + run >= len - SHORT {
+                legs.pop();
+            }
+            if turns < SHORT {
+                legs.remove(0);
+            }
+            if whole {
+                legs.push(Vec3::new(to[0], from.y, to[1]));
+                if open(&legs) {
+                    return Some(legs);
+                }
                 continue;
             }
-            for slope in [3, 1] {
-                let run = slope * side.abs();
-                let turns = (before - run).max(0);
-                let mut legs = vec![
-                    at([turns, 0]),
-                    at([(turns + run).min(before), side]),
-                    at([past, side]),
-                    at([past + run, 0]),
-                ];
-                if past + run >= len - SHORT {
+            let turns = |p: &Vec3| clear_at(*p, to, hull, boxes);
+            for _ in 0..2 {
+                if legs.last().is_some_and(turns) && open(&legs) {
+                    return Some(legs);
+                }
+                if legs.last() != Some(&at([past, side])) {
                     legs.pop();
-                }
-                if turns < SHORT {
-                    legs.remove(0);
-                }
-                if whole {
-                    legs.push(Vec3::new(to[0], from.y, to[1]));
-                    if open(&legs) {
-                        return Some(legs);
-                    }
-                    continue;
-                }
-                let turns = |p: &Vec3| clear_at(*p, to, hull, boxes);
-                for _ in 0..2 {
-                    if legs.last().is_some_and(turns) && open(&legs) {
-                        return Some(legs);
-                    }
-                    if legs.last() != Some(&at([past, side])) {
-                        legs.pop();
-                    }
                 }
             }
         }
@@ -1131,6 +1145,7 @@ mod tests {
         );
         let hull = |wide: i64, long: i64| Hull {
             half: [wide * 1_000 / 2, long * 1_000 / 2],
+            wide: wide * 1_000 / 2,
         };
         let (small, long) = (hull(1_300, 3_200), hull(2_100, 12_000));
         let go = |w: &Water, from: Vec3, to: Xz, h: Hull, boxes: &[&Solid]| {
@@ -1265,6 +1280,7 @@ mod tests {
         };
         let hull = Hull {
             half: [650_000, 1_600_000],
+            wide: 650_000,
         };
         let lies = |x: i64, z: i64| takes_up(Vec3::new(x, m, z), [x, z + m], 0, hull).unwrap();
         let (lake, to) = (water(40 * m), [50 * m, 20 * m]);
@@ -1327,6 +1343,22 @@ mod tests {
             goes(&lake, Vec3::new(5 * m, m, 5 * m), [50 * m, 5 * m], &[&one]),
             None
         );
+
+        // With its oars clear of the other where it has the room; its hull alone where it has only that.
+        let oars = Hull {
+            wide: 1_170_000,
+            ..hull
+        };
+        let moored = Vec3::new(25 * m, m, 650_000);
+        let moored = takes_up(moored, [26 * m, 650_000], 0, hull).unwrap();
+        for (wide, clear) in [(40 * m, oars.wide), (3 * m, oars.half[0])] {
+            let w = water(wide);
+            let ground = (std::slice::from_ref(&w), None, None);
+            let (from, to) = (Vec3::new(5 * m, m, 1_500_000), [50 * m, 1_500_000]);
+            let legs = round(ground, from, to, oars, &[&moored]).expect("by it");
+            let off = legs.iter().map(|p| p.z).max();
+            assert_eq!(off, Some(1_300_000 + clear + 200_000), "{wide}: {legs:?}");
+        }
 
         // All of its way: round one after the other, those that lie close behind each other too.
         let go = |w: &Water, from: Vec3, to: Xz, boxes: &[&Solid]| {
