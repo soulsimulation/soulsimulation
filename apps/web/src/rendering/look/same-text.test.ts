@@ -52,6 +52,7 @@ void test('lit parts and the page\'s own wind, as the page makes them, have the 
   assert.equal(text(glow), text(plain)); assert.equal(text(tree), text(plain));
   assert.deepEqual([plain, glow, tree].map((s) => s.uniforms.uSameGlow.value), [0, 1, 0]);
   assert.match(text(plain), /totalEmissiveRadiance \*= mix\( vec3\( 1\.0 \), vColor\.rgb, uSameGlow \);/);
+  for (const s of [plain, glow, tree]) assert.equal(s.fragmentShader.split('uniform float uSameGlow;').length, 2, 'the number is declared, once, or no program is made');
   assert.match(tree.vertexShader, /uniform float uEdenGust;/); assert.match(tree.vertexShader, /vColor\.rgb \*= 1\.0 \+ vEdenGust \* uEdenGust;/);
 });
 
