@@ -647,7 +647,7 @@ keeping its offset from the stop's stand point and its height over the floor the
 or more seats) the seats of an upright one (a big wheel) turn one step at a time between their declared points; a level
 one (a carousel) stands for 30 seconds with every seat where it is declared, then goes twice round without a stop
 (#11280). Every other seat waits
-3 minutes at a stop. So a ride's seat is declared where it waits for riders, beside its stop and within standing reach.
+3 minutes at a stop. `stands_ms`, optional, says how long it stands at each stop instead (5000 to 600000). So a ride's seat is declared where it waits for riders, beside its stop and within standing reach.
 A thing whose riders sit still in it has no `ride`: the steps on the two sides of a cab are the `stand` points of its
 seats, never `stops`, which would carry the seats out through its side (#10108).
 The page draws a cabin at a seat that moves where the thing itself has nothing under the rider there: a ride whose `ground` is

@@ -11,14 +11,17 @@ use crate::rules::json::Value as Json;
 /// The section's name.
 pub const SECTION: &str = "ride";
 /// The section's keys.
-pub const KEYS: [&str; 6] = [
+pub const KEYS: [&str; 7] = [
     "seats",
     "stops",
     "returns",
     "start",
     "speed_mm_s",
+    "stands_ms",
     "ground",
 ];
+/// How long it may stand at a stop, ms: long enough for one beside it to get on, and ten minutes at most.
+const STANDS_MS: std::ops::RangeInclusive<i128> = 5_000..=600_000;
 /// The ground a creator's thing may carry people over.
 pub const GROUNDS: [&str; 2] = ["level", "air"];
 /// The fewest seats that go round a ring.
@@ -67,6 +70,14 @@ pub fn check(entry: &Json) -> Result<(), String> {
         return at(
             "ride.speed_mm_s",
             &format!("its speed in whole millimetres a second, 1 to {fastest}"),
+        );
+    }
+    let stands = r.get("stands_ms");
+    if stands.is_some_and(|v| !matches!(v, Json::Int(n) if STANDS_MS.contains(n))) {
+        return at(
+            "ride.stands_ms",
+            "how long it stands at each stop, whole milliseconds, 5000 to 600000; leave it out and it stands a minute or \
+             three, a level round 30 seconds",
         );
     }
     let ground = r.get("ground").and_then(Json::str);
@@ -223,7 +234,8 @@ mod tests {
         let taken = |ride: &str, more: &str| {
             read_given(lift(ride, more).as_bytes(), &|_| false).map(|_| ())
         };
-        for ride in [good, ""] {
+        let brief = good.replace("800", r#"800,"stands_ms":15000"#);
+        for ride in [good, "", &brief] {
             assert!(taken(ride, "").is_ok(), "{ride}: {:?}", taken(ride, ""));
         }
         let v = |from: &str, to: &str| {
@@ -235,6 +247,7 @@ mod tests {
             (v(r#""start""#, r#""line":{},"start""#), "ride.line"),
             (v("800", "0"), "ride.speed_mm_s"),
             (v("800", "30001"), "ride.speed_mm_s"),
+            (v("800", r#"800,"stands_ms":4999"#), "ride.stands_ms"),
             (v(r#""level""#, r#""ice""#), "ride.ground"),
             (v("true", "1"), "ride.returns"),
             (v(r#"["left","right"]"#, "[]"), "ride.seats"),
