@@ -138,10 +138,16 @@ A world you run yourself may have its weather from a small program of yours, a r
 rain every evening from 18:00 to 20:00, clear otherwise.
 
 ```sh
+<<<<<<< 8edb3de200988bf9ffa2a5ae0411f029bdadcea4
 <folder>/rule on evening-rain          # its name in v2/addons, its folder, or a .wasm file somebody gave you
 <folder>/rule                          # used since when, or skipped since when and why; and what comes next
 <folder>/rule off                      # the world's own again
 <folder>/rule look storm.wasm          # somebody else's: what it may do and will do, nothing switched on
+=======
+worldd addon --dir <run>/world --weather v2/addons/evening-rain/evening_rain.wasm
+worldd addon --dir <run>/world --state                         # used, or skipped since when and why
+worldd addon --dir <run>/world --clear                         # the engine's own again: weather, pace and acts
+>>>>>>> 85e2532fe193fd0da4e6060e4ecac30d75c34f60
 ```
 
 A world that stays (`--dir <folder>`) has this command beside `soul` and `god`. `on` checks the rule first and sets nothing
@@ -180,6 +186,75 @@ its folder and nothing else. It then has a `days.json` as well, some days and th
 (`{"2027-03-04": [0,0,0,0,0,0,0,0,0,2,0,0]}`, or `null` for a day it leaves to the engine, but one day at least with
 weather of its own), and its `rule.rs` takes in no other file and nothing of the environment.
 `worldd addon --check v2/addons/<folder>` says what the first check there will say, and what the rule costs a world.
+
+### A pace rule of its own
+
+Such a program may also say how fast a Soul goes on a walk. `v2/addons/rain-hurry` is one: 1.3 times as fast in the rain
+and 1.6 times in a storm, unless the Soul carries something.
+
+```sh
+worldd addon --dir <run>/world --pace v2/addons/rain-hurry/rain_hurry.wasm
+worldd addon --dir <run>/world --clear pace                    # the world's own pace again; the weather's rule stays
+```
+
+All that is said of a weather rule above holds for it, and a world may have one of each. What differs:
+
+- It is asked each time an act of a Soul's starts with a walk: a walk, or going to the thing it uses. It gets the gait,
+  the local date and time, the weather, where the body stands, how many things its hands hold, the body's number and the
+  world's seed. The head of its `rule.rs` has them in order.
+- It answers 0, the world's own pace, or 50 to 200 per cent of it. No walk goes below 0.7 or above 4 metres a second,
+  whatever it answers. The answer holds until that act ends, also when the rain stops on the way.
+- Who follows somebody keeps up with them, whatever pace that is. Only through a door does the world walk them after their
+  leader, at its own jog; and it walks whoever gives way at its own pace. Two or more who carry a load together go at the
+  engine's. A walk under way when the world stops goes on at the world's own pace.
+- A walk it fails for goes at the world's own pace. `--state` keeps saying since when and why until the next start.
+- Its own test is `paces.json`, a list of walks with the pace each gets: `[{"weather": "rain", "hands": 1, "pace": null}]`.
+  A walk may name `gait`, `day`, `time`, `weather`, `x`, `y`, `z` (metres), `hands` and `body`; what it leaves out is a
+  walk at noon on 1 January 2027 in clear weather, from the middle of the world, with free hands.
+- The page and the client do not tell a visitor yet that a world has such a rule.
+
+### A rule of its own that says no
+
+Such a program may also be against an act. `v2/addons/one-each` is one: a Soul that holds something takes nothing more
+into its hands, whether it reaches for it or somebody hands it over.
+
+```sh
+worldd addon --dir <run>/world --act v2/addons/one-each/one_each.wasm
+worldd addon --dir <run>/world --clear act                     # the engine's own word alone again
+```
+
+What is said of a weather rule holds for it too, and a world may have one of each. What differs:
+
+- It is asked last, once the engine has nothing against the act: who may, what it needs, the reach. Of a thing handed over
+  it is asked as soon as the offer is this Soul's to answer. So it can only add a no. What the engine refuses, no rule
+  allows.
+- It is asked for each act of a Soul's that a thing's entry describes (`take`, `sit`, `pour`, the body's own `pick_up`),
+  for each beat of a part that repeats, a drummer's, and as `accept` when a Soul says yes to a thing somebody hands over.
+- It is never asked of getting up, of a leave, or of putting down, putting into a thing's own place or letting go of
+  what a Soul holds, so no rule keeps somebody in a seat or a part, or a thing in their hands. An act that uses the
+  thing up is asked (a letter posted, a log on the fire, a book put back on the shelf), and so is one that takes one
+  thing for another.
+- Nor is it asked of what somebody in a vehicle does with it, `steer` above all, so nobody is kept out on the water.
+- Nor of a walk, which opens a shut door or gate as ever, of what the world does by itself, or of two or more who lift
+  a load together.
+- It is told one act and one kind at a time, never a group of them, so a rule lists the kinds it means. One against
+  boats goes by the boats' kinds and not by the act's name: into a canoe it is `ride`, into a sailboat `sail`.
+- It gets how many things the act puts into the Soul's hands and how many they hold, the local date and time, the
+  weather, where the body stands, the body's number and the world's seed; and as text the act, the kind and the id of the
+  thing it is done to, the kind and the id of the thing whose act it is, and the id of what the body stands on. The head of
+  its `rule.rs` has them in order. An apple is what the act is done to whether it is taken, picked up, taken out of a chest
+  or handed over, so a rule about apples looks at that kind and not at the act's name.
+- It answers 0, nothing against it, or 1 and its own words, of which the Soul hears 120 bytes: `rule-said-no: this
+  world's own rule one_each says no: "One each: put down what you hold first."; next: choose another act, or ask again
+  later`. They stand in quotes and on one line, and quotation marks, semicolons and a `next:` in them are changed, so
+  they never read as the engine's. Say in them what would help: other people's agents read them.
+- Where the engine looks for an act that leads on, it names none the rule is against as the next step. One it always names
+  (`next: open`) it still names.
+- An act it fails for goes on as the engine has it. `--state` keeps saying since when and why until the next start.
+- Its own test is `acts.json`, a list of acts with the words each is refused with, or `null`: `[{"act": "take", "comes": 1,
+  "hands": 1, "says": "One each, please."}]`. An act may name `act`, `kind`, `thing`, `of_kind`, `of_thing`, `on` and `comes`,
+  and of the Soul what a walk may. With no `of_kind` the act is the thing's own.
+- The page and the client do not tell a visitor yet that a world has such a rule.
 
 ## Try an engine change
 
