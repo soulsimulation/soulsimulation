@@ -47,8 +47,8 @@ test('A2: "sit on the ground here" and "sit on the rug" are the same form, at a 
   const swap = (p, spot) => JSON.stringify(p).replaceAll(`"${spot}"`, '"<spot>"');
   assert.equal(swap(ground.p, ground.c.spot), swap(rug.p, rug.c.spot));
   assert.equal(ground.p.effects[0].to, 'sit');
-  // The spot's description is the format's own closed list: the nearest thing here to me.
-  assert.deepEqual(entry.forms.sit_down.takes.spot, {type: 'thing', select: {of: 'things', in: 'here', anchor: 'me', order: 'nearest', rank: 1}});
+  // With no spot named it is where I am (#11272); a world of 0.201 reads the closed list's words: the nearest thing here.
+  for (const f of ['sit_down', 'kneel', 'lie_down']) assert.deepEqual(entry.forms[f].takes.spot, {type: 'thing', default: 'me', select: {of: 'things', in: 'here', anchor: 'me', order: 'nearest', rank: 1}}, f);
 });
 
 test('a form whose need is not met is refused: the body is not in the posture it asks for', () => {

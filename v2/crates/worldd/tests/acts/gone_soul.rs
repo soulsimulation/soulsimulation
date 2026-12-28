@@ -42,7 +42,8 @@ fn leaves_during(g: &mut Game, verb: &str, after: i64, on: i64) {
     assert!(!there(&g.now(), 0), "it is gone");
 }
 
-/// How many runs the log has begun and not ended, and the reservations (`souls:reserves`) that still stand at the table.
+/// How many runs the log has begun and not ended, and the links of runs (`sim::forms::uses`) that still stand at the
+/// table.
 fn left_open(g: &Game) -> (usize, usize) {
     let runs = |event: &str| -> BTreeSet<u64> {
         let all = g.events(event).into_iter();
@@ -56,7 +57,7 @@ fn left_open(g: &Game) -> (usize, usize) {
     let r = g.now();
     let t = r.tree();
     let held = t.links_at(wheel());
-    let held = held.iter().filter(|l| t.ty(l).as_str() == "souls:reserves");
+    let held = held.iter().filter(|l| sim::forms::uses(t.ty(l).as_str()));
     (begun.difference(&ended).count(), held.count())
 }
 
