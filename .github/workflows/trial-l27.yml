@@ -1,43 +1,11 @@
 # Trial, never merged: what each branch meant for the next release writes, started on the engine before it.
 name: trial l27 new
-on: { push: { branches: [trial/l27-new6] } }
+on: { push: { branches: [trial/l27-pins] } }
 permissions: { contents: read, actions: read }
-concurrency: { group: trial-l27-new6, cancel-in-progress: true }
+concurrency: { group: trial-l27-pins, cancel-in-progress: true }
 env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
-  back:
-    runs-on: ubuntu-24.04
-    name: b ${{ matrix.pr }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { pr: '11595', sha: '87a46617c8', tests: 'new_own_rules', env: '' }
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, fetch-depth: 0 }
-      - name: the branch, with the check on it
-        run: |
-          T=$(git rev-parse HEAD); git checkout -q ${{ matrix.sha }}
-          W=v2/crates/worldd/tests; git checkout -q $T -- $W/world_child $W/edit_served/goes_back.rs $W/edit_served/new_things.rs
-          printf '#[path = "edit_served/goes_back.rs"]\nmod goes_back;\n' >> $W/edit_served.rs
-          case '${{ matrix.tests }}' in new_*) printf '#[path = "edit_served/new_things.rs"]\nmod new_things;\n' >> $W/edit_served.rs;; *) rm $W/edit_served/new_things.rs;; esac
-          git status --short
-      - run: cd v2; rustup show active-toolchain || rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
-      - name: engine of 0.202
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh run download 52205534816 -R "$GITHUB_REPOSITORY" -n worldd-202 -D /tmp/live; chmod +x /tmp/live/worldd; /tmp/live/worldd schemas | head -20
-      - run: |
-          cd v2; cargo test -p worldd --test edit_served --locked --no-run > /tmp/build 2>&1 || { grep -aE "^error" -A14 /tmp/build | head -120; exit 1; }
-      - run: |
-          cd v2; mkdir -p /tmp/k/t /tmp/k/w; export TMPDIR=/tmp/k/t
-          KEEP_WORLDS=/tmp/k/w ${{ matrix.env }} timeout 1500 cargo test -p worldd --test edit_served --locked --no-fail-fast -- ${{ matrix.tests }} --nocapture > /tmp/log 2>&1 || echo "TESTS ended with $?"
-          grep -aE "^test |^test result|panicked at|^NEW" /tmp/log | cut -c1-300 | head -80 || true
-          ls /tmp/k/w; du -sh /tmp/k/w
-          LIVE_WORLDD=/tmp/live/worldd KEPT_WORLDS=/tmp/k/w timeout 1200 cargo test -p worldd --test edit_served --locked -- --ignored --nocapture the_live_release_starts > /tmp/back 2>&1 || echo "BACK ended with $?"
-          grep -av "^running\|^$" /tmp/back | cut -c1-1500 | tail -120
   place:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -52,6 +20,8 @@ jobs:
           git diff --stat c67003a760 HEAD -- $F
           git checkout -q "$T" -- $F
           ! grep -rn L27_PINS v2/crates/worldd/src
+          perl -0pi -e 's/Ok\(kinds\n        \.into_iter\(\)/Ok(kinds\n        .iter()\n        .copied()/' v2/crates/worldd/src/entries_upgrade.rs
+          git diff -- v2/crates/worldd/src; [ "$(git diff --numstat -- v2/crates/worldd/src | cut -f1,2 | tr '\t' ' ')" = "2 1" ]
           git status --short; git log --oneline -1
       - run: cd v2; rustup show active-toolchain || rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
       - name: engine of 0.202
