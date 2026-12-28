@@ -595,7 +595,7 @@ pub fn ring(all: &[(&str, &Json)], new: &str) -> Option<Vec<String>> {
         }
         by
     };
-    let mut seen = BTreeSet::new();
+    let mut seen = BTreeSet::<usize>::new();
     for start in (0..every.len()).filter(|i| rules[every[*i].0].kind == new) {
         let comes = after(start);
         if seen.contains(&start) || !comes.contains_key(&start) {
