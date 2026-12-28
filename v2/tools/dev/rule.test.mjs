@@ -15,12 +15,13 @@ const mine = [], folders = [];
 after(() => { for (const p of mine) p.kill('SIGKILL'); for (const d of folders) rmSync(d, { recursive: true, force: true }); });
 
 /** worldd's `addon` as far as the command reads it: usage, --check (`bad` in rule.rs fails), --ahead (rain at six each day, or
- *  what the file `ahead` beside it says), --weather, --clear, --state. `old`: one that tells no days ahead. */
+ *  what the file `ahead` beside it says), --weather and --pace (a module that begins with `pace` is one for that, with `both` for either), --clear, --state. `old`: one
+ *  that tells no days ahead. */
 const WORLDD = `#!${process.execPath}
 const { createHash } = require('node:crypto'), fs = require('node:fs'), path = require('node:path');
 const [, ...a] = process.argv.slice(2), of = (w) => a[a.indexOf(w) + 1], fail = (e) => { console.error('worldd addon: ' + e); process.exit(1); };
 const here = (name) => { try { return fs.readFileSync(path.join(__dirname, name), 'utf8'); } catch { return null; } };
-if (!a.length) fail('worldd addon --dir <world folder> --weather <file.wasm> | --clear | --state' + (here('old') === null ? ', or --ahead <file> --from <day> --days <n>' : ''));
+if (!a.length) fail('worldd addon --dir <world folder> (--weather <file.wasm> | --pace <file.wasm> | --clear [weather | pace] | --state)' + (here('old') === null ? ', or --ahead <file> --from <day> --days <n>' : ''));
 if (a[0] === '--ahead') {
   const days = Object.fromEntries(Array.from({ length: Number(of('--days')) }, (_, i) => [new Date(Date.parse(of('--from')) + i * 864e5).toISOString().slice(0, 10), Array(12).fill(0).with(9, 2)]));
   console.log(here('ahead') ?? JSON.stringify({ by_chance: false, days })); process.exit();
@@ -28,21 +29,23 @@ if (a[0] === '--ahead') {
 if (a[0] === '--check') { if (fs.readFileSync(path.join(a[1], 'rule.rs'), 'utf8').includes('bad')) fail('days.json: 2027-01-01 is [2], and the rule answers [0]'); console.log('a world takes it'); process.exit(); }
 const dir = of('--dir'), meta = path.join(dir, 'world.json'), w = JSON.parse(fs.readFileSync(meta, 'utf8'));
 if (w.format !== 'souls/world/1') fail('world.json is not souls/world/1');
-if (a.includes('--weather')) {
+const q = ['weather', 'pace'].find((q) => a.includes('--' + q));
+if (q) {
   const run = path.join(dir, '../run');   // the id is another program's by now
   if (here('ended') !== null && fs.existsSync(run)) fs.writeFileSync(run, JSON.stringify({ ...JSON.parse(fs.readFileSync(run, 'utf8')), began: 'before' }));
-  const bytes = fs.readFileSync(of('--weather')), module = '1220' + createHash('sha256').update(bytes).digest('hex');
+  const bytes = fs.readFileSync(of('--' + q)), as = bytes.toString('latin1'), module = '1220' + createHash('sha256').update(bytes).digest('hex');
   if (bytes.length < 9) fail('it is no module');
+  if (!as.startsWith('both') && as.startsWith('pace') !== (q === 'pace')) fail('no answer of a ' + q);
   fs.mkdirSync(path.join(dir, 'addons'), { recursive: true }); fs.writeFileSync(path.join(dir, 'addons', module + '.wasm'), bytes);
-  w.addons = { weather: { name: path.basename(of('--weather'), '.wasm'), module } };
-} else if (a.includes('--clear')) w.addons = { weather: 'none' };
+  w.addons = { ...w.addons, [q]: { name: path.basename(of('--' + q), '.wasm'), module } };
+} else if (a.includes('--clear')) { const one = of('--clear'); w.addons = one ? { ...w.addons, [one]: 'none' } : { weather: 'none', ...(w.addons?.pace && { pace: 'none' }) }; }
 else { console.log('weather: how it stands'); process.exit(); }
 fs.writeFileSync(meta, JSON.stringify(w));
 `;
 /** run.sh as far as it is asked: at SIGUSR1 it starts the world again, which then says what it goes by. `skip`: it skips the rule. */
 const RUN = `const fs = require('node:fs'), [dir, how] = process.argv.slice(1), log = dir + '/logs/worldd.log';
-const health = () => { const it = JSON.parse(fs.readFileSync(dir + '/world/world.json', 'utf8')).addons?.weather, on = it?.name && { ...it, on_since: '2026-12-27', ...(how === 'skip' && { skipped_since: '2026-12-27', because: 'it took too long' }) };
-  fs.writeFileSync(dir + '/world/health.json', JSON.stringify({ at_unix_ms: Date.now(), ...(on && { addons: { weather: on } }) })); };
+const health = () => { const all = Object.entries(JSON.parse(fs.readFileSync(dir + '/world/world.json', 'utf8')).addons ?? {}).filter(([, it]) => it.name), on = Object.fromEntries(all.map(([q, it]) => [q, { ...it, on_since: '2026-12-27', ...(how === 'skip' && { skipped_since: '2026-12-27', because: 'it took too long' }) }]));
+  fs.writeFileSync(dir + '/world/health.json', JSON.stringify({ at_unix_ms: Date.now(), ...(all.length && { addons: on }) })); };
 process.on('SIGUSR1', () => { fs.appendFileSync(log, 'run.sh: worldd stopped for a restart at now\\n'); fs.appendFileSync(dir + '/signals', '1');
   setTimeout(() => { fs.appendFileSync(log, 'listening ' + dir + '/w.sock\\n'); setInterval(health, 300); }, 100); });
 fs.writeFileSync(log, 'listening ' + dir + '/w.sock\\n'); health(); console.log('up'); setInterval(() => {}, 1000);`;
@@ -94,9 +97,10 @@ test('a rule whose check does not hold is not switched on: which check, and what
   assert.ok(!bad.ok);
   assert.match(bad.said, /^rule: not switched on, its own check does not hold: days\.json: 2027-01-01 is \[2\], and the rule answers \[0\]\. Mend rule\.rs or its days\.json, v2\/addons\/build\.sh evening-rain, then this again$/);
   const file = join(own(), 'alone.wasm'); writeFileSync(file, 'no');
-  assert.match(w.say('on', file).said, /not switched on, the engine does not take it: it is no module\. Whoever made it can mend it/);
+  assert.match(w.say('on', file).said, /not switched on, the engine does not take it: for weather, it is no module; .* Whoever made it can mend it/);
   assert.match(w.say('on', own((at) => rmSync(join(at, 'evening_rain.wasm')))).said, /has no evening_rain\.wasm: build it first/);
-  assert.match(w.say('on', own((at) => writeFileSync(join(at, 'acts.json'), '{}'))).said, /this rule is for what a Soul may do, and this world takes one for weather only/);
+  assert.match(w.say('on', own((at) => { rmSync(join(at, 'days.json')); writeFileSync(join(at, 'acts.json'), '{}'); })).said, /this rule is for act, and this world's engine takes one for weather, pace only/);
+  assert.match(w.say('on', own((at) => writeFileSync(join(at, 'acts.json'), '{}'))).said, /has days\.json and acts\.json, and a rule is for one question/);
   assert.match(w.say('on', 'no-such-rule').said, /no add-on is called no-such-rule/);
   const at = own((d) => writeFileSync(join(d, 'rule.rs'), 'bad')), named = spawnSync(process.execPath, [RULE, w.dir, String(w.pid), 'look', 'evening-rain'], { encoding: 'utf8', cwd: join(at, '..') });
   assert.match(named.stdout, /^evening_rain lies in this checkout's v2\/addons/, 'a bare name is the one in v2/addons, whatever lies where one stands');
@@ -116,7 +120,24 @@ test('a friend\'s file is taken as it comes: what it is and may do is said befor
   assert.match(w.say('on', got).said, /^on already: rain_at_six_1/);
   assert.match(w.say('look', 'evening-rain').said, /^evening_rain lies in this checkout's v2\/addons; all it may decide is what weather each day has\.\nNothing is switched on/);
   writeFileSync(got, 'no');
-  assert.equal(w.say('look', got).said, 'rule: not switched on, the engine does not take it: it is no module. Whoever made it can mend it');
+  assert.equal(w.say('look', got).said, 'rule: not switched on, the engine does not take it: for weather, it is no module; for pace, it is no module. Whoever made it can mend it');
+});
+
+test('a rule for paces: what a file is for is found by the engine\'s checks, its next time is not guessed, and each kind goes off alone', async () => {
+  const w = await world(), file = join(own(), 'hurry.wasm');
+  writeFileSync(file, 'pace, as a module');
+  const seen = w.say('look', file).said;
+  assert.match(seen, /All it may decide is how fast a Soul goes on foot, from half to twice the world's own pace; it is told .* its number, its place .* so it can treat one Soul otherwise than another, and nothing of this computer or the network\./);
+  assert.match(seen, /With it: it is asked at each walk, by who walks, where and when, so its next time cannot be said: have a Soul walk\./);
+  assert.ok(w.say('on', 'evening-rain').ok);
+  assert.match(w.say('on', file).said, /\non: hurry sets how fast Souls go: .*Off: \S+\/rule off pace\.$/);
+  assert.equal(w.say('off', 'pace').said, 'off: the world\'s own pace again');
+  assert.deepEqual([w.wish().weather.name, w.wish().pace], ['evening_rain', 'none']);
+  writeFileSync(file, 'both, as a module');
+  assert.match(w.say('on', file).said, /nobody can tell what it is for, weather or pace: ask whoever sent it, and put that word behind the file$/);
+  assert.match(w.say('on', file, 'pace').said, /\non: hurry sets how fast Souls go/);
+  assert.equal(w.say('off').said, 'off: the world\'s own weather and the world\'s own pace again');
+  assert.match(w.say('on', file, 'act').said, /this rule is for act, and this world's engine takes one for weather, pace only/);
 });
 
 test('a rule the world skips is told as such, by `on` and by `rule` alone', async () => {

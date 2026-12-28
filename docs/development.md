@@ -140,7 +140,7 @@ rain every evening from 18:00 to 20:00, clear otherwise.
 ```sh
 <folder>/rule on evening-rain          # its name in v2/addons, its folder, or a .wasm file somebody gave you
 <folder>/rule                          # used since when, or skipped since when and why; and what comes next
-<folder>/rule off                      # the engine's own weather again
+<folder>/rule off                      # the world's own again
 <folder>/rule look storm.wasm          # somebody else's: what it may do and will do, nothing switched on
 ```
 

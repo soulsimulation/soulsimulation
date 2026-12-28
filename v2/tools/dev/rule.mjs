@@ -4,15 +4,15 @@
 //
 //   <folder>/rule on <name>             the add-on `v2/addons/<name>` of the checkout the world was started from
 //   <folder>/rule on <folder>           one that lies elsewhere: rule.rs, its module and its own test
-//   <folder>/rule on <file.wasm>        a module alone, as a friend passes it on
+//   <folder>/rule on <file.wasm>        a module alone, as a friend passes it on; what it is asked is found by the engine's checks
 //   <folder>/rule look <any of these>   what it is, what it may do and what it will do; nothing is switched on
-//   <folder>/rule off [weather]         the world's own again: every rule, or the one for that question
+//   <folder>/rule off [weather|pace|act] the world's own again: every rule, or the one for that question
 //   <folder>/rule                       how it stands: used since when, or skipped since when and why
 //
 // `on` runs the engine's own checks first (`worldd addon --check`) and changes nothing when one does not hold. Then it
 // sets the rule, has run.sh start the world again (SIGUSR1), waits until the world itself says that it goes by the rule,
-// and says in one line what the rule does now and when it next does something else: the engine asks the rule for the days
-// ahead (`worldd addon --ahead`), by the world's clock. An answer that hangs on the world's own chance is not guessed at.
+// and says in one line what the rule does now and when it next does something else: the engine asks a weather rule for the
+// days ahead (`worldd addon --ahead`), by the world's clock. What hangs on chance, or on who does what, is not guessed at.
 //
 // One from elsewhere is somebody's program. It is checked in an empty folder first, and before it is set a line says that the
 // file names nobody who made it, what it may decide, and its mark, to compare with whoever sent it.
@@ -27,13 +27,18 @@ import { isMain } from '../../../tools/lib/is-main.mjs';
 import { canTell, holder } from './copy.mjs';
 import { asWord, noted } from './stays.mjs';
 
-/** What a rule may be asked, by the word `worldd addon` and `health.json` have for it: the file that is its own test, what
- *  it does, what the world has without one, and what is said of the days ahead. */
+/** What a rule may be asked, by the word `worldd addon` and `health.json` have for it: the file that is its own test; what it
+ *  does; all it may decide, and what it is told; what the world has without one; what is said of a rule `n` that fails; and what
+ *  is said of the days ahead, for the weather read off them, for the others that nobody can know. */
+const WHO = 'the date, the hour, the weather, the world\'s seed, and of the body its number, its place and how many things it holds', NOR = 'nothing of this computer or the network';
 const QUESTIONS = {
-  weather: { test: 'days.json', does: 'makes the weather', may: 'what weather each day has', told: 'the date and the world\'s seed, and nothing of this computer, the network or a Soul', own: 'the world\'s own weather', next: ahead },
+  weather: { test: 'days.json', does: 'makes the weather', may: 'what weather each day has', told: 'the date and the world\'s seed, and nothing of this computer, the network or a Soul', own: 'the world\'s own weather',
+    fails: (n) => `skipped since ${n.skipped_since}, because ${n.because}; the world's own weather instead`, next: ahead },
+  pace: { test: 'paces.json', does: 'sets how fast Souls go', may: 'how fast a Soul goes on foot, from half to twice the world\'s own pace', told: `${WHO}, so it can treat one Soul otherwise than another, and ${NOR}`, own: 'the world\'s own pace',
+    fails: (n) => `it fails since ${n.skipped_since}, because ${n.because}; such a walk goes at the world's own pace`, next: 'it is asked at each walk, by who walks, where and when, so its next time cannot be said: have a Soul walk' },
+  act: { test: 'acts.json', does: 'may say no to an act', may: 'whether an act of a Soul\'s is refused, and the words of the no, which every Soul may hear; never rising, leaving or putting down', told: `${WHO}, the act and the things in it, so it can treat one Soul otherwise than another, and ${NOR}`, own: 'every act as the world has it',
+    fails: (n) => `it fails since ${n.skipped_since}, because ${n.because}; such an act is not refused by it`, next: 'it is asked at each act, by who does what, where and when, so its next no cannot be said: have a Soul try' },
 };
-/** The other questions an add-on can answer, by the file that is its own test: for an engine that takes them. */
-const LATER = { 'paces.json': ['pace', 'how fast a Soul goes'], 'acts.json': ['act', 'what a Soul may do'] };
 const KINDS = ['clear', 'cloudy', 'rain', 'wind', 'fog', 'storm'];
 const DAYS = 400, DAY = 86_400_000, SLOTS = 12;
 const ADDONS = join(import.meta.dirname, '../../addons');
@@ -71,6 +76,7 @@ export function ahead(rows, { day, minute }, zone) {
 /** What the module in `file` will do in the world `w`, in words. The engine alone runs it, by its own limits (`--ahead`), a
  *  stranger's or not; what it cannot tell is said so. */
 function foretell(w, question, file) {
+  if (typeof QUESTIONS[question].next === 'string') return QUESTIONS[question].next;
   const zone = json(join(w.dir, 'world/world.json'))?.time_zone ?? 'America/New_York', here = local(Date.now(), zone), unsaid = 'when it next does something cannot be said';
   if (!addon(w).said.includes('--ahead')) return `${unsaid} yet: this world's engine does not tell the days ahead, a newer one does`;
   const r = addon(w, '--ahead', file, '--from', new Date(here.day * DAY).toISOString().slice(0, 10), '--days', String(DAYS));
@@ -126,62 +132,69 @@ async function again(w, there) {
 
 // ---- the three things it does
 
-/** The add-on `given` names: {file, folder, question, build, stale, theirs}. A module alone has no folder to check; `theirs`: it
- *  does not lie among this checkout's. */
-function find(given, w) {
+/** The add-on `given` names: {file, folder, questions, build, stale, theirs}. `questions`: what it may be for, by its folder's own
+ *  test; for a module alone (`folder` is null) all the engine takes, or the one `word` names. `theirs`: it does not lie among this
+ *  checkout's. */
+function find(given, word, w) {
   const named = /^[\w-]+$/.test(given), at = resolve(named ? join(ADDONS, given) : given);
   if (!existsSync(at)) refuse(named ? `no add-on is called ${given} in ${ADDONS}: give a name from there, or the path of a folder or a .wasm file (./${given} for one that lies here)` : `${at}: no such file or folder`);
   const alone = statSync(at).isFile(), folder = alone ? dirname(at) : at, name = basename(folder), build = `v2/addons/build.sh ${name}`;
   const file = alone ? at : join(at, `${name.replaceAll('-', '_')}.wasm`);
   if (!existsSync(file)) refuse(`${folder} has no ${basename(file)}: build it first, with its folder in v2/addons: ${build} (it needs rustup)`);
   const knows = [...addon(w).said.matchAll(/--(\w+) <file\.wasm>/g)].map((m) => m[1]);
-  const other = Object.keys(LATER).find((test) => existsSync(join(folder, test))), [question, of] = other ? LATER[other] : ['weather', 'the weather'];
-  if (!knows.includes(question) || !QUESTIONS[question]) refuse(`this rule is for ${of}, and this world takes one for ${knows.filter((q) => QUESTIONS[q]).join(', ') || 'nothing'} only: a newer release may`);
+  const takes = Object.keys(QUESTIONS).filter((q) => knows.includes(q)), tests = Object.keys(QUESTIONS).filter((q) => existsSync(join(folder, QUESTIONS[q].test)));
+  if (!alone && tests.length > 1) refuse(`${folder} has ${tests.map((q) => QUESTIONS[q].test).join(' and ')}, and a rule is for one question: keep the one that is its test`);
+  if (word && !QUESTIONS[word]) refuse(`a rule is for one of ${Object.keys(QUESTIONS).join(', ')}`);
+  const asked = alone ? word : tests[0] ?? 'weather', questions = asked ? [asked] : takes;
+  if (asked && !takes.includes(asked)) refuse(`this rule is for ${asked}, and this world's engine takes one for ${takes.join(', ') || 'nothing'} only: a newer release may`);
   const source = join(folder, 'rule.rs'), stale = !alone && existsSync(source) && statSync(source).mtimeMs > statSync(file).mtimeMs + 1000;
-  return { file, folder: alone ? null : folder, question, build, stale, theirs: dirname(realpathSync(folder)) !== realpathSync(ADDONS) };
+  return { file, folder: alone ? null : folder, questions, build, stale, theirs: dirname(realpathSync(folder)) !== realpathSync(ADDONS) };
 }
 /** A rule's name from its file's, as a download or a mail names one ("Storm (1).wasm"): what the engine takes for a name. */
 const called = (file) => basename(file).replace(/\.wasm$/i, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[^a-z]+|_+$/g, '').slice(0, 40) || 'rule';
 
 /** Holds the engine's checks of `rule` in a folder of their own, the world untouched, and gives `then` the module that passed, a
- *  copy nobody changes meanwhile: {file, name, module, mend}. Refused, with which check and what to do, when one does not hold. */
+ *  copy nobody changes meanwhile: {file, question, name, module, mend}. Refused, with which check and what to do, when one does not hold. */
 async function passed(w, rule, then) {
-  const at = mkdtempSync(join(tmpdir(), 'rule-')), file = join(at, `${called(rule.file)}.wasm`), { question } = rule;
-  const mend = rule.folder ? `Mend rule.rs or its ${QUESTIONS[question].test}, ${rule.build}, then this again` : 'Whoever made it can mend it';
+  const at = mkdtempSync(join(tmpdir(), 'rule-')), file = join(at, `${called(rule.file)}.wasm`), { questions } = rule;
+  const mend = rule.folder ? `Mend rule.rs or its ${QUESTIONS[questions[0]].test}, ${rule.build}, then this again` : 'Whoever made it can mend it';
   try {
     copyFileSync(rule.file, file);
-    writeFileSync(join(at, 'world.json'), '{"format":"souls/world/1"}');
     const own = rule.folder ? addon(w, '--check', rule.folder) : { ok: true };
     if (!own.ok) refuse(`not switched on, its own check does not hold: ${own.said}. ${mend}`);
-    const taken = addon(w, '--dir', at, `--${question}`, file);
-    if (!taken.ok) refuse(`not switched on, the engine does not take it: ${taken.said}. ${mend}`);
-    return await then({ file, mend, ...json(join(at, 'world.json')).addons[question] });
+    // as a world takes it, but in this empty folder; anew for each question
+    const tried = questions.map((question) => { writeFileSync(join(at, 'world.json'), '{"format":"souls/world/1"}'); return { question, ...addon(w, '--dir', at, `--${question}`, file), ...json(join(at, 'world.json')).addons?.[question] }; });
+    const taken = tried.filter((t) => t.ok);
+    if (!taken.length) refuse(`not switched on, the engine does not take it: ${[...new Set(tried.map((t) => (tried.length > 1 ? `for ${t.question}, ${t.said}` : t.said)))].join('; ')}. ${mend}`);
+    if (taken.length > 1) refuse(`nobody can tell what it is for, ${taken.map((t) => t.question).join(' or ')}: ask whoever sent it, and put that word behind the file`);
+    return await then({ file, mend, ...taken[0] });
   } finally { rmSync(at, { recursive: true, force: true }); }
 }
 /** What somebody else's rule is and may do, before it is switched on. */
-const stranger = (w, { question }, { name, module }) => `${name} is somebody's program, from outside this checkout's v2/addons: its file does not say who made it, and nobody has read it for you. `
+const stranger = ({ question, name, module }) => `${name} is somebody's program, from outside this checkout's v2/addons: its file does not say who made it, and nobody has read it for you. `
   + `All it may decide is ${QUESTIONS[question].may}; it is told ${QUESTIONS[question].told}. Its mark is ${module.slice(4, 36).match(/.{4}/g).join(' ')}: whoever sent it sees the same with \`rule look\``;
 
 /** What it is and will do; nothing is set. */
-const look = (w, given) => {
-  const rule = find(given, w);
-  return passed(w, rule, (ok) => `${rule.theirs ? stranger(w, rule, ok) : `${ok.name} lies in this checkout's v2/addons; all it may decide is ${QUESTIONS[rule.question].may}`}.\nNothing is switched on. With it: ${foretell(w, rule.question, ok.file)}. On: ${command(w)} on ${asWord(given)}`);
+const look = (w, given, word) => {
+  const rule = find(given, word, w);
+  return passed(w, rule, (ok) => `${rule.theirs ? stranger(ok) : `${ok.name} lies in this checkout's v2/addons; all it may decide is ${QUESTIONS[ok.question].may}`}.\nNothing is switched on. With it: ${foretell(w, ok.question, ok.file)}. On: ${command(w)} on ${asWord(given)}${word ? ` ${word}` : ''}`);
 };
 
-async function on(w, given) {
-  const rule = find(given, w), { question } = rule, does = QUESTIONS[question];
+async function on(w, given, word) {
+  const rule = find(given, word, w);
   return passed(w, rule, async (ok) => {
-    const { name, module, mend } = ok, ours = () => told(w, question)?.module === module, will = foretell(w, question, ok.file);
+    const { name, module, mend, question } = ok, does = QUESTIONS[question], ours = () => told(w, question)?.module === module, will = foretell(w, question, ok.file);
     const already = ours() && wished(w, question)?.module === module && !told(w, question).skipped_since;
-    if (rule.theirs && !already) console.log(`${stranger(w, rule, ok)}.`);
+    if (rule.theirs && !already) console.log(`${stranger(ok)}.`);
     const set = already ? { ok } : inWorld(w, `--${question}`, ok.file);
     if (!set.ok) refuse(`not switched on, the engine does not take it: ${set.said}. ${mend}`);
     const old = rule.stale ? ` rule.rs is newer than its module, so this is the rule from before: ${rule.build}, then this again.` : '';
     if (!w.run) return `set: ${name} ${does.does} from the world's next start (${start(w)}): ${will}.${old}`;
     if (!already && !await again(w, ours)) refuse(`it is set and the world runs again, but does not say yet that it goes by the rule: ask ${command(w)} in a minute`);
     const now = told(w, question);
-    if (now.skipped_since) refuse(`the world does not go by ${name}: skipped since ${now.skipped_since}, because ${now.because}; ${does.own} instead. ${mend}, or ${command(w)} off`);
-    return `on${already ? ' already' : ''}: ${name} ${does.does}: ${will}. Off: ${command(w)} off.${old}`;
+    if (now.skipped_since) refuse(`the world does not go by ${name}: ${does.fails(now)}. ${mend}, or ${command(w)} off`);
+    const others = Object.keys(QUESTIONS).some((q) => q !== question && told(w, q)?.name);
+    return `on${already ? ' already' : ''}: ${name} ${does.does}: ${will}. Off: ${command(w)} off${others ? ` ${question}` : ''}.${old}`;
   });
 }
 
@@ -209,8 +222,8 @@ function state(w) {
 }
 
 export async function rule(dir, startedBy, [what, ...rest]) {
-  if (what === 'on' && rest.length === 1) return on(change(dir, startedBy), rest[0]);
-  if (what === 'look' && rest.length === 1) return look(world(dir), rest[0]);
+  if (what === 'on' && [1, 2].includes(rest.length)) return on(change(dir, startedBy), ...rest);
+  if (what === 'look' && [1, 2].includes(rest.length)) return look(world(dir), ...rest);
   if (what === 'off' && rest.length < 2) return off(change(dir, startedBy), rest[0]);
   if (what === undefined) return state(world(dir));
   return refuse('rule on <name of an add-on in v2/addons | its folder | a .wasm file>, rule look <the same>, rule off, or rule alone for how it stands');
