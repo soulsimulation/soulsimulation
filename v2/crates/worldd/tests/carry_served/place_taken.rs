@@ -307,8 +307,8 @@ struct Open {
     souls: Vec<Soul>,
     ground: Id,
     carry: Id,
-    /// The bodies: its front, its back, then the others.
-    bodies: Vec<Id>,
+    /// The bodies of its front and its back.
+    bodies: [Id; 2],
 }
 
 /// `n` Souls, the first two with the beam lifted and carried clear of the others lying there.
@@ -334,13 +334,13 @@ async fn on_open_ground(tag: &str, n: u64) -> Open {
     a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
         .await
         .expect("lifted");
-    let bodies: Vec<Id> = ids.iter().map(|s| body_of(&dir, *s)).collect();
+    let bodies = [body_of(&dir, ids[0]), body_of(&dir, ids[1])];
     let [_, front] = Load::of(&entry).unwrap().places();
     let away = Vec3::new(beam_at().x + 6 * M, 0, beam_at().z);
     a.act("eden:walk", ground, point(spot(away, front, true)))
         .await
         .expect("the front walks to the open ground");
-    still(&dir, &bodies[..2]).await;
+    still(&dir, &bodies).await;
     Open {
         dir,
         served,
@@ -368,7 +368,7 @@ impl Open {
 
     /// Both stand. The load has turned from `first` about as far as the front has gone of its `far` µm, and no further.
     async fn turned_as_far_as_it_went(&self, first: [Vec3; 2], far: i64) {
-        still(&self.dir, &self.bodies[..2]).await;
+        still(&self.dir, &self.bodies).await;
         let last = self.ends();
         let headed =
             |[f, b]: [Vec3; 2]| ((f.z - b.z) as f64).atan2((f.x - b.x) as f64).to_degrees();
@@ -480,7 +480,7 @@ async fn i11678_a_back_held_up_on_the_way_takes_its_place_as_the_load_is_headed(
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     println!("#11678: {:?}", follow_ends(&o.dir, o.bodies[1]));
-    still(&o.dir, &o.bodies[..2]).await;
+    still(&o.dir, &o.bodies).await;
     let away = point(Vec3::new(taken.x - 4 * M, 0, taken.z - 4 * M));
     o.souls[2]
         .act("eden:walk", o.ground, away)
