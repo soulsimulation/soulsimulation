@@ -4630,6 +4630,12 @@ impl Carry {
         let checked = step_way(fixed, &self.load, from, to, &mut but)
             .and_then(|()| no_deeper(fixed, &self.load, was, (p, o), &began, self.slack()));
         if let Err(r) = checked {
+            eprintln!(
+                "worldd: DBGP {} board {:?} from {from:?} to {to:?}: {}",
+                at / 1000,
+                self.board,
+                r.detail
+            );
             // Set down where it stopped, it rests on what its material was carried over (0.135 C7, #8569).
             let up = rest_top(fixed, &self.load, here, &[])?;
             let (c, q) = here;

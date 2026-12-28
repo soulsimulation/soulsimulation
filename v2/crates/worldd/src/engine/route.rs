@@ -364,6 +364,13 @@ impl Engine {
         }
         let (ask, fixed, _) = self.crew_ask(tree, c, (crew, now), at, to)?;
         let clear = room::walk_clear(&ask, &fixed);
+        eprintln!(
+            "worldd: DBGW {} crew {} clear {clear} from {:?} to {:?}",
+            now / 1000,
+            show(crew),
+            ask.from,
+            ask.to
+        );
         self.ways_judged.insert(crew, (errand, at, to, read, clear));
         Some(clear)
     }
