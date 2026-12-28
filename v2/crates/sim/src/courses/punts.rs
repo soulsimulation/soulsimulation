@@ -811,8 +811,9 @@ pub fn once_through(
 
 /// The points a course run once still goes through after world time `now`, the hold it stands in left out, ending at
 /// its last station: the way on from where it is. `None` for a course that is not run once, before it starts, or
-/// while a hold not yet begun lies ahead (on its way out to where a steer holds it, the way on is not the way home).
-pub fn rest_of(c: &Course, now: Micros) -> Option<Vec<Vec3>> {
+/// while a stand of `hold` µs or more, not yet begun, lies ahead (on its way out to where a steer holds it, the way on is
+/// not the way home). A shorter one is on its way home: it lets another by there (#11552).
+pub fn rest_of(c: &Course, now: Micros, hold: Micros) -> Option<Vec<Vec3>> {
     if c.shape != Shape::Once {
         return None;
     }
@@ -821,7 +822,7 @@ pub fn rest_of(c: &Course, now: Micros) -> Option<Vec<Vec3>> {
     let last = t.legs.len().checked_sub(1)?;
     if t.legs[..last]
         .iter()
-        .any(|l| l.stop.is_some() && l.start > phase)
+        .any(|l| l.stop.is_some() && l.start > phase && l.dur >= hold)
     {
         return None;
     }
@@ -1104,7 +1105,12 @@ mod tests {
         // One beside its bow with a side that slants into its way is met where it does, before the boat's side is in it;
         // one that comes no nearer than it lies is not. Where it lies beside that one it has no room to turn across.
         let beside = |z: i64| Solid {
-            ring: [[9 * m, 6_720_000], [20 * m, z], [20 * m, 8 * m], [9 * m, 8 * m]],
+            ring: [
+                [9 * m, 6_720_000],
+                [20 * m, z],
+                [20 * m, 8 * m],
+                [9 * m, 8 * m],
+            ],
             ..berth.clone()
         };
         let (slants, along) = (beside(5_900_000), beside(6_720_000));

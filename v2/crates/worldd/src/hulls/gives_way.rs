@@ -11,9 +11,10 @@
 //!   way is free. So its riders stay with it, every reader has it where it stands, and a restart goes on from there.
 //! - **Of two that meet**, one brakes, lies there, and the other goes round it. Where there is no room to pass and they wait
 //!   for each other, one on its way out goes home the way it came after [`WAITS`], and the other goes on behind it. Where
-//!   something lies there for good, one that somebody steered waits as long as it would hold where its steer ends
-//!   ([`HOLD`]), and goes home then. One whose way home itself is shut waits there, looking again: it never goes through
-//!   what is in its way.
+//!   both are on their way home, one goes back after twice that to where it last stood, lets the other by there, and goes
+//!   on home. Where something lies there for good, one that somebody steered waits as long as it would hold where its steer
+//!   ends ([`HOLD`]), and goes home then. One whose way home itself is shut waits there, looking again: it never goes
+//!   through what is in its way.
 //! - **On a round** it is brought back to its lane, and home, by a course run once, as a steered one is
 //!   ([`replica::schedule::F_STEER`], steered by itself), and takes up its round again there
 //!   ([`crate::carrier::settle`]).
@@ -95,7 +96,8 @@ impl Boat {
 
     /// Whether it has come to a stand by `now`, if it brakes.
     fn stands(&self, now: Micros) -> bool {
-        self.waits().is_none_or(|since| now - since >= BRAKES)
+        let brakes = self.table.clock.filter(|c| c.to == 0);
+        brakes.is_none_or(|c| now - c.since >= c.over)
     }
 
     /// Whether it is under way, or sets off before the look after the next.
@@ -129,6 +131,7 @@ impl Boat {
         legs.filter_map(move |(a, b)| {
             Some(Taken {
                 id: self.id,
+                ground: self.ground,
                 solid: takes_up(a, [b.x, b.z], apart(a, b), self.hull)?,
                 lies: false,
                 waits: false,
@@ -136,8 +139,9 @@ impl Boat {
         })
     }
 
-    /// The first of `taken` it comes to in the next `by` µs of its way, its own left out. What lies beside it where it
-    /// is, or beside its berth as it comes home, is in its way only where its middle would go through it.
+    /// The first of `taken` it comes to in the next `by` µs of its way: on its ground, its own left out. What lies beside
+    /// it where it is, is in its way only as its way brings it nearer ([`first_box`]); what lies beside its berth is not
+    /// as it comes home, where it could set off from there past it.
     fn meets(&self, by: Micros, taken: &[Taken]) -> Option<usize> {
         let front = self.hull.half[1];
         for (n, (a, b)) in self.legs(by).into_iter().enumerate() {
@@ -153,7 +157,7 @@ impl Boat {
                 (near < back + len + front && !berth).then_some(near)
             };
             let met = (taken.iter().enumerate())
-                .filter(|(_, t)| t.id != self.id)
+                .filter(|(_, t)| t.id != self.id && t.ground == self.ground)
                 .filter_map(|(n, t)| Some((near(t)?, !t.lies, n)));
             // Of two as near what lies there, which can be gone round.
             if let Some((_, _, n)) = met.min() {
@@ -193,7 +197,7 @@ impl Boat {
     fn back(&self, now: Micros) -> Option<Vec<(Vec3, Micros)>> {
         let still = |p: Vec3| (p, 0);
         if let Some(s) = &self.steer {
-            let homeward = punts::rest_of(&self.course, now).is_some();
+            let homeward = punts::rest_of(&self.course, now, HOLD).is_some();
             return (!homeward).then(|| punts::back(s).into_iter().map(still).collect());
         }
         let come = self.table.legs.iter().filter(|l| l.start <= self.phase);
@@ -201,11 +205,30 @@ impl Boat {
         way.reverse();
         (way.last() == Some(&self.home)).then(|| way.into_iter().map(still).collect())
     }
+
+    /// Back as it came to where it last stood, or its course began, for [`WAITS`], to let another by there, and on from there
+    /// as it goes now. `None` where that is less than its own length away.
+    fn makes_way(&self) -> Option<Vec<(Vec3, Micros)>> {
+        let legs = &self.table.legs;
+        let come = legs.partition_point(|l| l.start <= self.phase);
+        let come = legs[..come].iter().rev().take_while(|l| l.stop.is_none());
+        let mut way: Vec<(Vec3, Micros)> = come.map(|l| (l.from, 0)).collect();
+        let again: Vec<_> = way.iter().rev().skip(1).copied().collect();
+        let (stood, stays) = way.last_mut()?;
+        *stays = WAITS;
+        if apart(self.at, *stood) < 2 * self.hull.half[1] {
+            return None;
+        }
+        way.extend(again.into_iter().chain(self.rest()));
+        Some(way)
+    }
 }
 
-/// Water somebody has taken up: whose and where; whether it lies there, going nowhere; and whether that is because it waits.
+/// Water somebody has taken up: whose, on which ground and where; whether it lies there, going nowhere; and whether that is
+/// because it waits.
 struct Taken {
     id: Id,
+    ground: Id,
     solid: Solid,
     lies: bool,
     waits: bool,
@@ -319,6 +342,7 @@ struct Look<'a> {
     live: &'a Tree,
     about: About<'a>,
     now: Micros,
+    boats: &'a [Boat],
     /// What each has taken up of the water so far.
     taken: Vec<Taken>,
     /// When each last found no way round.
@@ -356,6 +380,7 @@ pub fn look(
     let is = |b: &Boat| {
         Some(Taken {
             id: b.id,
+            ground: b.ground,
             solid: b.lies.clone()?,
             lies: !b.goes() && b.stands(now),
             waits: b.waits().is_some(),
@@ -365,6 +390,7 @@ pub fn look(
         live,
         about,
         now,
+        boats: &boats,
         taken: boats.iter().filter_map(is).collect(),
         none: &mut known.none,
         waters: BTreeMap::new(),
@@ -378,10 +404,19 @@ pub fn look(
             _ => continue,
         };
         let off = matches!(does, Does::Way(_));
+        // One that sets off lies there no longer, for those that look after it.
+        if off || matches!(does, Does::Goes) {
+            let own = look.taken.iter_mut().filter(|t| t.id == b.id);
+            own.for_each(|t| (t.lies, t.waits) = (false, false));
+        }
         let (takes, course) = match does {
             Does::On if b.waits().is_some() => (0, None),
             Does::On => (NEEDS, None),
-            Does::Brakes => (BRAKES, b.course.clocked(now, 0, BRAKES).ok()),
+            // One that has just been sent off has hardly any way on yet.
+            Does::Brakes => (
+                BRAKES,
+                b.course.clocked(now, 0, BRAKES.min(b.phase)).ok(),
+            ),
             Does::Goes => (NEEDS, b.course.clocked(now, FULL_RATE, BRAKES).ok()),
             Does::Way(way) => {
                 let course = punts::once_through(b.at, &way, now, b.course.speed);
@@ -466,15 +501,27 @@ impl Look<'_> {
             true => WAITS,
             false => HOLD,
         };
-        let long = b.waits().is_some_and(|since| self.now - since >= most);
-        match b.back(self.now).filter(|_| long) {
-            Some(way) => Does::Way(way),
-            None => Does::On,
-        }
+        let waited = b.waits().map_or(0, |since| self.now - since);
+        let way = match b.back(self.now) {
+            Some(back) => (waited >= most).then_some(back),
+            None if waited >= 2 * WAITS && self.waits_for(n, b) => b.makes_way(),
+            None => None,
+        };
+        way.map_or(Does::On, Does::Way)
+    }
+
+    /// Whether whoever took up `n` waits for `b` itself.
+    fn waits_for(&self, n: usize, b: &Boat) -> bool {
+        let other = self.boats.iter().find(|o| o.id == self.taken[n].id);
+        let met = other
+            .filter(|o| o.waits().is_some())
+            .and_then(|o| o.meets(2 * NEEDS, &self.taken));
+        met.is_some_and(|met| self.taken[met].id == b.id)
     }
 
     /// The way of `b` round what lies in it: back to its lane before the next point it goes to, or before one after that
-    /// where the next is taken or too near. Not looked for again within [`AGAIN`] of a look that found none.
+    /// where the next is taken or too near. One that still stands sets off on it when it would have. Not looked for again
+    /// within [`AGAIN`] of a look that found none.
     fn round(&mut self, b: &Boat) -> Option<Vec<(Vec3, Micros)>> {
         if self.none.get(&b.id).is_some_and(|t| self.now - t < AGAIN) {
             return None;
@@ -501,6 +548,8 @@ impl Look<'_> {
         );
         let more = 4 * (b.hull.half[0] + b.hull.half[1]);
         let rest = b.rest();
+        let stays = rest.iter().take_while(|(p, _)| *p == b.at).count();
+        let (stays, rest) = rest.split_at(stays);
         // Never past a place it is to stand at: there it was steered.
         let holds = rest.iter().position(|(_, stands)| *stands > 0);
         let far = holds.map_or(POINTS, |n| POINTS.min(n + 1));
@@ -512,7 +561,9 @@ impl Look<'_> {
                 b.at.z.max(to.z) + more,
             ];
             let there = super::boxes(live, about.town, (b.id, b.ground), bb, self.now);
-            let others = self.taken.iter().filter(|t| t.id != b.id).map(|t| &t.solid);
+            let others = self.taken.iter();
+            let others = others.filter(|t| t.id != b.id && t.ground == b.ground);
+            let others = others.map(|t| &t.solid);
             let solids: Vec<&Solid> = there.iter().map(|(_, s)| s).chain(others).collect();
             let to = [to.x, to.z];
             let turns = b.at == b.home || punts::clear_at(b.at, to, b.hull, &solids);
@@ -522,8 +573,8 @@ impl Look<'_> {
                 false => punts::round(ground, b.at, to, b.hull, &solids)?,
             };
             let turns = turns.into_iter().filter(|p| [p.x, p.z] != to);
-            let on = rest[n..].iter().copied();
-            Some(turns.map(|p| (p, 0)).chain(on).collect())
+            let on = turns.map(|p| (p, 0)).chain(rest[n..].iter().copied());
+            Some(stays.iter().copied().chain(on).collect())
         })
     }
 }
