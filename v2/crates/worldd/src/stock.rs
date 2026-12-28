@@ -280,10 +280,7 @@ fn pool_of(
         for (n, c) in &fields {
             if lr.get(c).and_then(Json::str).is_some() {
                 let id = reference(lib, c, r).ok_or("stock-library-too-long")?;
-                f.insert(
-                    *n,
-                    Value::Map(BTreeMap::from([(REFERENCE, id.to_value())])),
-                );
+                f.insert(*n, Value::Map(BTreeMap::from([(REFERENCE, id.to_value())])));
             }
         }
         pool.push(f);

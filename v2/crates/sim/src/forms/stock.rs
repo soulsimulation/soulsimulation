@@ -154,7 +154,10 @@ impl Stocked {
             let held = |row: &BTreeMap<u64, Value>| {
                 !row.is_empty() && row.iter().all(|(n, v)| fields.get(n) == Some(v))
             };
-            let mut rows = (0..).zip(self.pool.iter()).filter(|(_, r)| held(r)).peekable();
+            let mut rows = (0..)
+                .zip(self.pool.iter())
+                .filter(|(_, r)| held(r))
+                .peekable();
             if rows.peek().is_some() && !view.removed(node) {
                 out.extend(rows.map(|(at, _)| at));
             }
@@ -245,7 +248,9 @@ mod tests {
     /// of its own, for each `(n, r)`.
     fn world(kind: &str, things: &[(u64, u64)]) -> replica::tree::Tree {
         use replica::world_model::{parse_kinds, parse_world};
-        let kinds = format!("{{1: \"t:ground\", 2: \"place\", 11: [\"thing\"]}}\n{{1: \"{kind}\", 2: \"thing\"}}");
+        let kinds = format!(
+            "{{1: \"t:ground\", 2: \"place\", 11: [\"thing\"]}}\n{{1: \"{kind}\", 2: \"thing\"}}"
+        );
         let nodes: String = things
             .iter()
             .map(|(n, r)| format!(", {{1: {n}, 2: \"{kind}\", 3: 1, 6: {{29: {r}, 31: 7}}}}"))
@@ -286,14 +291,15 @@ mod tests {
         assert_eq!(row(&s, Some(3), &world("t:book", &[(101, 0)]), &[]), 1);
         assert_eq!(s.carried(Some(3))[&29], Value::Uint(0), "the count's row");
         // One reader alone gets the row his count names, down the pile and back.
-        assert_eq!(row(&s, Some(2), &world("t:book", &[(100, 1), (101, 0)]), &[]), 9);
+        assert_eq!(
+            row(&s, Some(2), &world("t:book", &[(100, 1), (101, 0)]), &[]),
+            9
+        );
         let all = [(100, 1), (101, 0), (102, 9), (103, 8)];
         assert_eq!(row(&s, Some(4), &world("t:book", &all), &[]), 1);
         assert_eq!(row(&s, Some(2), &world("t:book", &all), &[]), 9);
-        // Another kind that carries the same row is no copy of it; a pinned name is the same kind.
+        // Another kind that carries the same row is no copy of it.
         assert_eq!(row(&s, Some(4), &world("t:mug", &[(100, 1)]), &[]), 1);
-        let pinned = format!("t:book@1220{}", "ab".repeat(32));
-        assert_eq!(row(&s, Some(4), &world(&pinned, &[(100, 1)]), &[]), 0);
     }
 
     /// #11584: two takers in one tick: what the first made this tick is out for the second, though no log holds it yet;
@@ -318,9 +324,11 @@ mod tests {
             events: None,
             rest: Rest::new(),
         };
+        // Under its pinned name, as the world makes one: that is the same kind.
+        let pinned = format!("t:book@1220{}", "ab".repeat(32));
         let made = entry(Change::Create {
             node: id(200),
-            kind: replica::encode::Name::new("t:book").unwrap(),
+            kind: replica::encode::Name::new(&pinned).unwrap(),
             pose: Pose {
                 position: Vec3::ZERO,
                 orientation: Quat::IDENTITY,
@@ -349,7 +357,13 @@ mod tests {
     /// #11584: two containers whose piles share rows: the row that one's thing has is not given by the other.
     #[test]
     fn a_second_container_does_not_give_what_is_out_from_the_first() {
-        let (a, b) = (pile(), Stocked { offset: 7, ..pile() });
+        let (a, b) = (
+            pile(),
+            Stocked {
+                offset: 7,
+                ..pile()
+            },
+        );
         let none = world("t:book", &[]);
         assert_eq!(row(&a, None, &none, &[]), 1);
         assert_eq!(row(&b, None, &none, &[]), 0, "rows 7, 8, 9, 0");
@@ -393,7 +407,13 @@ mod tests {
                 ..pile()
             },
         )]);
-        s.by_entry.insert("t:shelf".into(), Stocked { offset: 0, ..pile() });
+        s.by_entry.insert(
+            "t:shelf".into(),
+            Stocked {
+                offset: 0,
+                ..pile()
+            },
+        );
         let top = |n: u64| s.pile(id(n), "t:shelf").unwrap().carried(None);
         assert!(top(100).is_empty(), "its row says it carries nothing");
         assert_eq!(top(101), top(101));
@@ -407,7 +427,7 @@ mod tests {
         }
         s.by_entry.get_mut("t:shelf").unwrap().pool = pool(10);
         assert!(s.pile(id(101), "t:box").is_none());
-        let most = Id::new(replica::ids::FIXTURE_SCOPE_A, u64::MAX >> 1).unwrap();
+        let most = Id::new(replica::ids::FIXTURE_SCOPE_A, (1 << 53) - 1).unwrap();
         assert!(s.pile(most, "t:shelf").is_some(), "no count overflows");
     }
 }
