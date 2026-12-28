@@ -6,6 +6,9 @@ import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { kitArgs, materialEnum, KIT_PATTERNS, type KitProgramArgs } from '@souls/generators';
 import { CORE_KIT, WorldModel } from '@souls/world-compiler';
+import { StaticBatchOwner } from '../rendering/StaticBatchOwner.ts';
+import { SOFT_CUT } from './soft-cut.ts';
+import { wornRoad } from './worn-road.ts';
 import { buildKit } from './kit.mesh.ts';
 import { MaterialLib } from './materials.ts';
 import { KitSurfaceMaterial, KIT_PATTERN_ID, MATERIAL_SURFACE, kitSurface } from './kit-surfaces.ts';
@@ -301,4 +304,22 @@ test('#10723: a phone draws a weathered kit with the program every plain kit has
   const [m] = phone, plain = meshes(draw(kit([{}])))[0]; assert.equal(surfaced(m), false); assert.equal(m.geometry.attributes.edenSurf, undefined); assert.equal(m.material.customProgramCacheKey(), plain.material.customProgramCacheKey());
   const text = compile(m.material), same = compile(plain.material); assert.equal(sha(text.fragmentShader), sha(same.fragmentShader)); assert.equal(sha(text.vertexShader), sha(same.vertexShader)); assert.equal(m.material.alphaToCoverage, false); assert.equal(m.material.transparent, false);
   m.geometry.computeBoundingBox(); const p = m.geometry.attributes.position; assert.ok(p.count / 3 <= 90, `${p.count / 3} triangles`); for (let i = 0; i < p.count * 3; i++) assert.ok(Number.isFinite(p.array[i]));
+});
+
+test('#10723: patterned things and old streets are joined into one draw; only what is cut softly asks for the picture\'s samples first', async () => {
+  const joined = async (all: THREE.Mesh[]) => { const scene = new THREE.Scene(), root = new THREE.Group(); scene.add(root); all.forEach((m, i) => { m.position.x = i * 2; m.castShadow = true; root.add(m); }); scene.updateMatrixWorld(true);
+    const owner = new StaticBatchOwner(scene); await owner.prepare([root], { generation: 1 }); let apart = 0; owner.withRender(() => { apart = all.filter((m) => m.visible).length; }); const { batches } = owner.inspection(); owner.dispose(); return [batches, apart]; };
+  const lib = new MaterialLib(), six = (pattern: string) => Array.from({ length: 6 }, () => meshes(draw(kit([{ material: pattern === 'planks' ? 'wood' : 'stone', pattern }]), lib))[0]);
+  for (const pattern of ['marble', 'planks', 'weathered']) assert.deepEqual(await joined(six(pattern)), [1, 0], pattern);
+  const street = (rut: number) => { const g = new THREE.PlaneGeometry(1, 1); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(12).fill(1), 3)); g.setAttribute('roadIn', new THREE.BufferAttribute(new Float32Array(4), 1)); return new THREE.Mesh(g, wornRoad([0.2, 0.2, 0.2], 0.6, rut)); };
+  assert.deepEqual(await joined([0, 0, 0, 0].map(street)), [1, 0], 'streets');
+  const none = THREE.Material.prototype.onBeforeRender, leaves = meshes(draw(kit([{ material: 'leaf', pattern: 'weathered', kind: 'sphere', size: undefined, r: 0.5 }]), lib))[0].material, plain = six('marble')[0].material;
+  assert.equal(plain.onBeforeRender, none); assert.equal((street(0).material as THREE.Material).onBeforeRender, none);
+  for (const m of [leaves, leaves.clone(), street(1).material as THREE.Material]) { SOFT_CUT.value = 0.5; m.onBeforeRender({ getRenderTarget: () => ({ samples: 4 }) } as never, null!, null!, null!, null!, null!); assert.equal(SOFT_CUT.value, 0.12); }
+  const own = () => {}; plain.onBeforeRender = own; assert.equal(plain.onBeforeRender, own, 'whoever sets one of its own has it');
+});
+test('#10723: every spray of leaves and every fan of a palm is cut by its own number, not all alike', () => {
+  const leaves = meshes(draw(kit([0, 1, 2, 3, 4, 5].map((i) => ({ material: 'leaf', pattern: 'weathered', kind: 'cone', segments: 4, h: 0.05, size: undefined, r: 0.5, at: [i * 0.8, 1 + i * 0.1, i % 2] })))))[0], text = compile(leaves.material).fragmentShader;
+  assert.doesNotMatch(text, /fract\(ring\)/, 'a whole number has none'); assert.equal(text.match(/vEdenKS\.y\*97\./g)?.length, 3);
+  const w = leaves.geometry.attributes.edenSurf, own = new Set(Array.from({ length: w.count }, (_, i) => Math.round((w.getW(i) % 1) * 1e3))); assert.ok(own.size > 3, `${own.size} numbers`);
 });

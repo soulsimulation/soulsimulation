@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import type { KitShape, Material } from '@souls/generators';
 import { GOD_SURFACE_KEY, patchGodSurface, type GodSurface, type RealismClass } from '../WorldEdenRealism.ts';
 import { smallThings } from './small-scatter.ts';
-import { readSamples, SOFT_EDGE } from './soft-cut.ts';
+import { asksForSamples, SOFT_EDGE } from './soft-cut.ts';
 import { isLeaves, LEAVES_KEY, WEATHERED_KEY, weatherShader } from './weathered.ts';
 
 export type KitSurface = GodSurface;
@@ -76,10 +76,7 @@ export class KitSurfaceMaterial extends THREE.MeshStandardMaterial {
     // Leaves are cut softly: how much of a pixel they cover goes to its samples. What it is made of comes after the constructor, and with clones.
     for (const [name, value] of Object.entries(SOFT_EDGE)) { let own = (this as unknown as Record<string, unknown>)[name]; Object.defineProperty(this, name, { configurable: true, enumerable: true, set: (v) => { own = v; }, get: () => this.leaves ? value : own }); }
   }
-  private get leaves() { return (this.userData?.kitSurface as KitSurface | undefined)?.pattern === LEAVES; }
-  override onBeforeRender(renderer: THREE.WebGLRenderer) {
-    if (this.leaves) readSamples(renderer);
-  }
+  get leaves() { return (this.userData?.kitSurface as KitSurface | undefined)?.pattern === LEAVES; }
   override onBeforeCompile(shader: Parameters<THREE.Material['onBeforeCompile']>[0]) {
     const surface = this.userData.kitSurface as KitSurface | undefined;
     if (surface) patchGodSurface(shader, surface);
@@ -87,3 +84,4 @@ export class KitSurfaceMaterial extends THREE.MeshStandardMaterial {
   }
   override customProgramCacheKey() { const s = this.userData.kitSurface as KitSurface | undefined; return !s ? '' : s.pattern < WEATHERED ? GOD_SURFACE_KEY : GOD_SURFACE_KEY + (s.pattern === LEAVES ? LEAVES_KEY : WEATHERED_KEY); }
 }
+asksForSamples(KitSurfaceMaterial, (m) => m.leaves);

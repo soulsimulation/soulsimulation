@@ -3,7 +3,7 @@
 // the nearest edge they are (`roadIn`); all else follows the place in the world, so two roads that meet agree, a joined
 // batch draws as its pieces do, and the road needs no picture and no corner more.
 import * as THREE from 'three';
-import { readSamples, SOFT_CUT, SOFT_EDGE } from './soft-cut.ts';
+import { asksForSamples, SOFT_CUT, SOFT_EDGE } from './soft-cut.ts';
 
 /** A road and a way have one text, so the driver makes one program of it; `uRut` says which it is. A road is solid, but by its alpha, not by its text. */
 const HEAD = /* glsl */`
@@ -93,9 +93,9 @@ class WornRoadMaterial extends THREE.MeshStandardMaterial {
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${HEAD}`).replace('#include <color_fragment>', `#include <color_fragment>\nif (uRut > 0.0) ${WAY} else ${COLOUR}`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(0.9, 0.45, roadTar), 1.0, roadSand);').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${LIGHT}`);
   }
-  override onBeforeRender(renderer: THREE.WebGLRenderer) { if (this.userData.oldRoad[4]) readSamples(renderer); }
   override customProgramCacheKey() { return 'worn-road/4'; }
 }
+asksForSamples(WornRoadMaterial, (m) => !!m.userData.oldRoad?.[4]);
 const made = new Map<string, WornRoadMaterial>();
 /** `color`: the surface's own, as light (linear); `wear`: 0 to 1; `rut`: over 0 for a way over sand or earth, where its wheels go. */
 export function wornRoad(color: readonly [number, number, number], wear: number, rut = 0): THREE.MeshStandardMaterial {

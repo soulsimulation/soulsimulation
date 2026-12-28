@@ -31,5 +31,5 @@ test('the clay above the old shore has its veins turned down; the playa is the o
   for (let i = 0; i < n; i++) { xz[i * 2] = (i % 64) * 7 - 200; xz[i * 2 + 1] = Math.floor(i / 64) * 7 - 200; }
   const drawn = (palette: string) => { const out = new Float32Array(n * 3); mottleColors(rgb, xz, out, all, palette); return createHash('sha256').update(new Uint8Array(out.buffer)).digest('hex').slice(0, 16); };
   assert.equal(drawn('playa'), '0c14bb78ba35bdca');
-  assert.notEqual(drawn('clay'), '0574417b52a76422', 'as strong as before');
+  assert.equal(drawn('clay'), '62961973eeba440d', 'with veins at 1 it is another picture');
 });

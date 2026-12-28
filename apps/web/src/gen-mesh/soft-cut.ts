@@ -10,3 +10,10 @@ export const SOFT_EDGE = { alphaToCoverage: true, blending: THREE.CustomBlending
 export function readSamples(renderer: THREE.WebGLRenderer): void {
   const target = renderer.getRenderTarget(); SOFT_CUT.value = (target ? target.samples > 0 : !!renderer.getContextAttributes()?.antialias) ? 0.12 : 0.5;
 }
+/** Such a surface asks for them itself before it is drawn. One of the same class that isn't cut keeps three's own (empty) hook, so that its things may be
+ *  joined into one draw (StaticBatchOwner.ts): a hook of its own would keep every one of them apart. */
+export function asksForSamples<M extends THREE.Material>(of: { prototype: M }, cut: (m: M) => boolean): void {
+  const asks = (renderer: THREE.WebGLRenderer) => readSamples(renderer), none = THREE.Material.prototype.onBeforeRender;
+  Object.defineProperty(of.prototype, 'onBeforeRender', { configurable: true, get(this: M) { return cut(this) ? asks : none; },
+    set(this: M, value: unknown) { Object.defineProperty(this, 'onBeforeRender', { configurable: true, enumerable: true, writable: true, value }); } });
+}

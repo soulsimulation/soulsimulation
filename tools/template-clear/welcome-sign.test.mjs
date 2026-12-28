@@ -6,6 +6,7 @@ import { kitArgs, kitShapeTriangles } from '../../packages/generators/src/kit.ts
 import { expandKitProgram } from '../../packages/generators/src/kit-program.ts';
 import { KINDS } from '../worlds/bombay-beach/kinds.mjs';
 import * as L from '../worlds/bombay-beach/layout.mjs';
+import { lights } from '../worlds/bombay-beach/lights.mjs';
 import { WELCOME } from '../worlds/bombay-beach/town.mjs';
 
 const CORNER = ['welcome-board', 'aloe-bed', 'young-fan-palm', 'log-edging'], kind = (name) => KINDS.find((d) => d.name === name);
@@ -32,4 +33,9 @@ test('a letter for each letter of its words, on the board', () => {
   const letters = kind('welcome-board').make.args.shapes.filter((s) => s.tint === 'letter');
   assert.equal(letters.length, 'WELCOMETOBOMBAYBEACH'.length);
   for (const { at, polygon } of letters) for (const [a, b] of polygon) { assert.ok(Math.abs(at[0] + a) < 1.2, `${at}`); assert.ok(at[1] - b > 1.38 && at[1] - b < 2.62, `${at}`); }
+});
+
+test('no street has a lamp: what gives light at night hangs at a home, the inn or the shop, well off every street', () => {
+  const X = L.AVENUES.map(([id]) => L.avenueX(id)), Z = L.STREETS.map(([id]) => L.streetZ(id)), off = lights.map(({ p: [x, z] }) => Math.min(...X.map((a) => Math.abs(x - a)), ...Z.map((b) => Math.abs(z - b))));
+  assert.ok(lights.length > 20); assert.ok(lights.every(({ def }) => /^(door-lamp(-white)?|tube-lamp|lit-arrow)@1$/.test(def)), lights.map(({ def }) => def).join()); assert.ok(Math.min(...off) > L.WIDTH.street / 2 + 2, `${Math.min(...off)}`);
 });

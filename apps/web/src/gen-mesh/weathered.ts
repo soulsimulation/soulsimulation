@@ -141,7 +141,7 @@ const LEAVES = /* glsl */`
    float kind=ring-floor(ring/16.)*16.;vec3 c=diffuseColor.rgb;
    if(kind>11.5){
     // the fan of a palm: a stalk from the trunk, then pointed blades that part from half their length on, each folded along its middle
-    float size=L.z*1.41421,way=atan(L.x,L.y+.35*size),along=length(vec2(L.x,L.y+.35*size)),id=floor(way/.15),h=oldHash(vec2(id+40.,floor(fract(ring)*97.))),u=way/.15-id-.5;
+    float size=L.z*1.41421,way=atan(L.x,L.y+.35*size),along=length(vec2(L.x,L.y+.35*size)),id=floor(way/.15),h=oldHash(vec2(id+40.,floor(vEdenKS.y*97.))),u=way/.15-id-.5;
     float end=along/(size*mix(.93,.46,smoothstep(1.2,1.95,abs(way)))*(.86+.14*h)),open2=.5*(1.-smoothstep(.45,1.,end)),wide=.15*along,soft=clamp(px/max(wide,.001),.02,1.);
     float blade=mix(smoothstep(-.5,.5,(open2-abs(u))/soft)*step(end,1.),2.*open2,smoothstep(.45,1.,soft));if(abs(way)>2.)blade=0.;
     float stalk=(1.-smoothstep(.013,.013+px,abs(L.x)))*step(L.y,-.3*size),face=abs(dot(normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition))),normalize(vViewPosition)));
@@ -149,7 +149,7 @@ const LEAVES = /* glsl */`
     c*=mix(1.,.72+.5*step(0.,u)+.12*(h-.5),(1.-smoothstep(.4,1.,soft))*(1.-stalk))*(.72+.4*smoothstep(.1,.8,end));c*=1.-.22*soft;c=mix(c,vec3(.62,.53,.36),.34*smoothstep(.78,1.,end)*(1.-stalk)+.3*stalk);edenBump=0.;edenBumpAmt=0.;
    }else if(kind>10.5){
     // the edge is cut softly (alpha to coverage); with distance the leaves grow larger and then run together, so that nothing crumbles
-    float face=abs(dot(normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition))),normalize(vViewPosition)));vec2 q=L.xy+fract(ring)*97.;
+    float face=abs(dot(normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition))),normalize(vViewPosition)));vec2 q=L.xy+vEdenKS.y*97.;
     float body=oldNoise(q+9.,vec2(.36),px),small=oldNoise(q+31.,vec2(.13),px),full=1.-smoothstep(.6,.9,length(L.xy)/L.z+(body-.5)*.55+(small-.5)*.22);
     float f1=smoothstep(.006,.013,px),f2=smoothstep(.02,.05,px);vec3 a=f1<1.?leafCover(q,.062,full,px):vec3(0.),b=f1>0.&&f2<1.?leafCover(q+7.,.15,full,px):vec3(0.);
     float w=.07+px*2.,mean=smoothstep(.4-w,.4+w,full*(.68+.5*(small-.5)+.3*(body-.5))),core=smoothstep(.96,1.,full)*smoothstep(.34,.44,small);
