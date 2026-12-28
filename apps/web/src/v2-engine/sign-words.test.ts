@@ -171,8 +171,8 @@ function borrower(kind: string, borrows: string, def: typeof LIB[number]) {
 }
 test('a thing that borrows another kind\'s entry shows the words an act writes there; its own words always win', () => {
   const easel = LIB.find((d) => d.ref === 'core-easel@2') ?? LIB.find((d) => d.name === 'core-easel')!, f = entry('mural_panel').state!;
-  assert.equal(ENTRIES.has('eden:easel'), false, 'it has no entry of its own');
-  const says = borrower('eden:easel', 'eden:mural_panel', easel), work = '🟦　🟦\n　🟥';
+  assert.equal(ENTRIES.has('eden:garden_bed'), false, 'it has no entry of its own');
+  const says = borrower('eden:garden_bed', 'eden:mural_panel', easel), work = '🟦　🟦\n　🟥';
   assert.deepEqual(says({}), { media: '', text: '', blank: true, title: '' }, 'empty until somebody paints on it');
   assert.deepEqual(says({ [f.picture.n]: work, [f.title.n]: 'Signal' }), { media: '', text: work, blank: false, title: 'Signal' });
   assert.deepEqual(says({ [f.picture.n]: null, [f.title.n]: null }), { media: '', text: work, blank: false, title: 'Signal' }, 'words not here yet leave what is drawn');
@@ -183,6 +183,18 @@ test('a thing that borrows another kind\'s entry shows the words an act writes t
   // and one that borrows an entry no act writes in keeps the pictures it came with
   const wall = borrower('eden:gallery_wall', 'eden:screen', easel);
   assert.equal(wall({}), undefined);
+});
+
+test('#11766: the easel shows what is painted on it by its own entry, and what was painted while it borrowed the wall panel\'s', () => {
+  const easel = newest('eden:easel'), own = entry('easel').state!, was = entry('mural_panel').state!, work = '🟦　🟦\n　🟥';
+  assert.deepEqual([own.picture.n, own.title.n], [was.picture.n, was.title.n], 'a painting is kept under the numbers it was saved by');
+  for (const [goes, f] of [['eden:easel', own], ['eden:mural_panel', was]] as const) {
+    const says = borrower('eden:easel', goes, easel);
+    assert.deepEqual(says({}), { media: '', text: '', blank: true, title: '' }, `${goes}: empty until somebody paints on it`);
+    assert.deepEqual(says({ [f.picture.n]: work, [f.title.n]: 'Signal' }), { media: '', text: work, blank: false, title: 'Signal' }, goes);
+    assert.deepEqual(says({ [f.picture.n]: null, [f.title.n]: null }), { media: '', text: work, blank: false, title: 'Signal' }, `${goes}: words not here yet leave what is drawn`);
+    assert.equal(says({ [f.picture.n]: '🟩\n🟩' })!.text, '🟩\n🟩', `${goes}: painted over`);
+  }
 });
 
 /** Kinds whose entry has words for everyone and no face, with no library sign either: nothing on the page can show them
