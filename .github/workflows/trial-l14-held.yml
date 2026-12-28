@@ -1,0 +1,35 @@
+# Trial, never merged: a release's entry waits only while somebody uses what it takes away (#11664), by name on hosted machines.
+name: trial-l14-held
+on: { push: { branches: [trial/l14-held] } }
+permissions: { contents: read }
+concurrency: { group: trial-l14-held, cancel-in-progress: true }
+env: { BRAIN_MODE: fake, CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+defaults: { run: { shell: 'bash -euo pipefail {0}' } }
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: style, run: 'cd v2 && cargo fmt --check && cargo clippy --locked -p worldd --all-targets -- -D warnings' }
+          - { name: tests, run: 'cd v2 && cargo test --locked -p worldd --bin worldd entries && cargo test --locked -p worldd --lib entries && for t in held_by_use held_entries mended_fork entries_back entries_upgrade take_entry fork; do echo "== $t"; cargo test --locked -p worldd --test edit_served $t -- --test-threads 3; done' }
+          - { name: without, run: 'python3 .github/trial/without.py' }
+          - { name: restore, run: 'cd v2 && cargo build --locked -p worldd -p templates -p ops -p supervisor && node --test --test-reporter=spec tools/ops/restore-after-release.test.mjs' }
+          - { name: look, run: 'bash .github/trial/look.sh' }
+          - { name: past, run: 'git worktree add -q --detach "$RUNNER_TEMP/past" 40228b7f18296a6d4f6b1b880326c4dd8f922aa5 && (cd "$RUNNER_TEMP/past/v2" && cargo build --locked -p worldd --bin worldd) && export PAST_WORLDD="$RUNNER_TEMP/past/v2/target/debug/worldd" && cp .github/trial/held_0201.rs v2/crates/worldd/tests/edit_served/ && printf "#[path = \"edit_served/held_0201.rs\"]\nmod held_0201;\n" >> v2/crates/worldd/tests/edit_served.rs && tail -3 v2/crates/worldd/tests/edit_served.rs && cd v2 && cargo test --locked -p worldd --test edit_served held_0201 -- --nocapture --test-threads 1 | tee "$RUNNER_TEMP/past.log" && grep -q "test result: ok. [1-9]" "$RUNNER_TEMP/past.log"' }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: pnpm install --frozen-lockfile > /dev/null
+      - run: |
+          V=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
+          rustup toolchain install "$V" --profile minimal -c clippy -c rustfmt --no-self-update
+          rustup default "$V"
+      - run: ${{ matrix.run }}
