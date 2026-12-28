@@ -161,7 +161,7 @@ const GOD_PATTERNS=/* glsl */`
  #endif
 `;
 const FRAGMENT_BODY=/* glsl */`
-float edenRough=1.,edenBump=0.,edenBumpAmt=0.;
+float edenRough=1.,edenBump=0.,edenBumpAmt=0.,edenAged=1.;
 {
  float cls=edenRealism.x,amt=edenRealism.y;vec3 w=vEdenW,n=normalize(vEdenN),dw=fwidth(w);float px=max(dw.x,max(dw.y,dw.z));vec3 tint=vec3(1.); // px: metres a pixel covers here
  // Distance LOD: full detail (texture taps, fine noise, bump) within 26 m, faded out by 40 m; beyond that only
@@ -180,7 +180,7 @@ float edenRough=1.,edenBump=0.,edenBumpAmt=0.;
  // What years without upkeep leave on plaster and roofs: stains, streaks, moss. A kit house has it by its own 'wear', none at 0; everything else as ever.
  float soil=1.;
  #ifndef EDEN_GOD_SURFACE
- if(edenStyle.x>6.5)soil=smoothstep(0.,.3,edenStyle.w);
+ if(edenStyle.x>6.5)edenAged=soil=smoothstep(0.,.3,edenStyle.w);
  #endif
  // Shared countryside macro field: lush and sun-dried patches agree between turf and blades.
  float macro=.5;if(cls<1.5||(cls>3.5&&cls<4.5))macro=edenNoise(w.xz*.045)*.65+edenNoise(w.xz*.14+7.3)*.35;
@@ -381,6 +381,17 @@ export function setRealismTime(seconds:number){if(Number.isFinite(seconds))reali
  *  has no slope: det and grad are zero there, and `normalize` of nothing is no number, a white or black point (#10695). */
 const BUMP=/* glsl */`if(edenBumpAmt>0.){vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition),r1=cross(sy,normal),r2=cross(normal,sx);float det=dot(sx,r1);
  vec3 grad=sign(det)*(dFdx(edenBump)*r1+dFdy(edenBump)*r2);vec3 bent=abs(det)*normal-grad*edenBumpAmt;if(dot(bent,bent)>0.)normal=normalize(bent);}`;
+/** The page's general surface detail (rendering/WorldLook.ts: soft blots and dents a third of a metre wide, on whatever is opaque) as far as the
+ *  thing has years on it: a wall that is kept up has none of it, and skips its noise. */
+const AGED=/* glsl */`#ifdef EDEN_DETAIL_PARS
+vec4 edenDetailHere=vec4(uEdenDetail.x*edenAged,uEdenDetail.yzw);
+#define uEdenDetail edenDetailHere
+#endif
+#include <normal_fragment_maps>
+#ifdef EDEN_DETAIL_PARS
+#undef uEdenDetail
+#endif
+`;
 type CompileShader=Parameters<THREE.Material['onBeforeCompile']>[0];
 function patchShader(shader:CompileShader,uniforms:Record<string,THREE.IUniform>,god=false,facade=false){
  Object.assign(shader.uniforms,uniforms);shader.uniforms.edenTime=realismTime;shader.uniforms.edenRealismU=shader.uniforms.edenRealism;shader.uniforms.edenStyleU=shader.uniforms.edenStyle;const head=(god?'#define EDEN_GOD_SURFACE\n':'')+(facade?'#define EDEN_FACADE\n':'');
@@ -388,7 +399,7 @@ function patchShader(shader:CompileShader,uniforms:Record<string,THREE.IUniform>
  shader.fragmentShader=head+FRAGMENT_HEAD+shader.fragmentShader
   .replace('#include <color_fragment>','#include <color_fragment>\n'+FRAGMENT_BODY)
   .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor*edenRough,.04,1.);')
-  .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n'+BUMP);
+  .replace('#include <normal_fragment_maps>',AGED+BUMP);
 }
 /** Y1 / XP7: one realism program serves every god kit/2 surface (class and pattern are uniforms). It reads the
  * `edenSurf` attribute (shape-local metres + ring count + seed) and never binds the Eden pattern textures. */
