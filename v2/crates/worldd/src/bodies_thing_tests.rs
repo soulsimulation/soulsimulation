@@ -30,7 +30,7 @@ fn facts(live: bool) -> String {
     facts_with(live, &[])
 }
 
-/// [`facts`] with the things `more` after its own, the same in both worlds.
+/// [`facts`] with the things and named places `more` after its own, the same in both worlds.
 fn facts_with(live: bool, more: &[String]) -> String {
     let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let Json::Obj(top) = &mut f else {
@@ -58,8 +58,11 @@ fn facts_with(live: bool, more: &[String]) -> String {
         ))
         .unwrap()
     };
+    let more = more.iter().map(|t| json::parse(t).unwrap());
+    let (places, more): (Vec<Json>, Vec<Json>) = more.partition(|t| t.get("of").is_some());
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
+            ("places", Json::Arr(a)) => a.extend(places.iter().cloned()),
             ("kinds", Json::Arr(a)) => a.extend(["table", "small", "box", "mark"].map(kind)),
             ("things", Json::Arr(a)) => {
                 a.push(thing("table", "table", None, (4_000, 18_000)));
@@ -75,7 +78,7 @@ fn facts_with(live: bool, more: &[String]) -> String {
                     a.push(thing("held", "small", None, (20_000, 20_000)));
                     a.push(thing("mine", "small", None, (22_000, 20_000)));
                 }
-                a.extend(more.iter().map(|t| json::parse(t).unwrap()));
+                a.extend(more.iter().cloned());
             }
             _ => {}
         }
@@ -1807,5 +1810,146 @@ fn i11335_who_leads_another_by_the_hand_ends_a_walk_facing_the_way_it_went() {
         } else {
             assert!(ahead.z > 990_000, "alone, to the post: {ahead:?}");
         }
+    }
+}
+
+/// A place to stand on is walked to by standing on it. A lawn 24 m square whose corner nearest the walker, or whose
+/// middle too, is under a house: the walk ends on the lawn, beside the house. Before, it stepped back from the corner
+/// and was done outside. With that corner free it ends where it did, 0.6 m in. A lawn or a path that things cover whole
+/// is refused by name; one that one thing covers is walked to beside that; under a deck, it is stood on up there. A pond
+/// with a boat on its middle is no ground to stand on: it is walked to from its shore, as one without the boat.
+#[test]
+fn a_place_to_stand_on_is_walked_to_by_standing_on_it() {
+    let shape = "[[-12000, -12000], [12000, -12000], [12000, 12000], [-12000, 12000]]";
+    let place = |of: &str, shape: &str| {
+        format!(r#"{{"id": "place", "of": "{of}", "kind": "test", "name": "a place", {shape}}}"#)
+    };
+    let lawn = place("area", &format!(r#""polygon": {shape}"#));
+    let pond = place("water", &format!(r#""polygon": {shape}, "level": -200"#));
+    let line = r#""line": [[-12000, 12000], [12000, 12000]], "width": 0"#;
+    let path = place("path", line);
+    let house = |id: &str, at, half| solid(id, at, half, 2_500);
+    let corner = house("corner", (11_500, 11_500), (1_400, 1_700));
+    let middle = house("middle", (0, 0), (2_000, 2_000));
+    let over = house("over", (0, 0), (14_000, 14_000));
+    let west = house("west", (-7_000, 0), (7_000, 14_000));
+    let east = house("east", (7_000, 0), (7_000, 14_000));
+    let boat = house("boat", (0, 0), (2_000, 1_000));
+    // Where the walk is sent, mm, and how far that is from the place.
+    let sent = |more: &[String]| {
+        let (mut b, live, closed) = bench_at(more, [(22_000, 22_000), (28_000, -28_000)]);
+        let world = World {
+            tree: &live.tree,
+            closed: &closed,
+        };
+        let (walker, node) = (live.nodes["walker"], live.nodes["place"]);
+        let to = b.goal(Some(&world), walker, node, None);
+        let to = to.map(|t| {
+            let gap = select::gap(&live.tree, node, t.node, t.point()).unwrap();
+            ([t.point().x / 1_000, t.point().z / 1_000], gap / 1_000)
+        });
+        to.map_err(|e| (e.name, e.detail))
+    };
+    let on = |what: &str, more: &[String]| {
+        let to = sent(more);
+        println!("a walk to {what}: {to:?}");
+        to.unwrap_or_else(|e| panic!("{what}: {e:?}"))
+    };
+    let (free, gap) = on("a free lawn", std::slice::from_ref(&lawn));
+    assert!(free.iter().all(|v| (v - 11_576).abs() <= 1), "{free:?}");
+    assert_eq!(gap, 0);
+    for (what, more) in [
+        (
+            "a lawn, its corner built on",
+            vec![lawn.clone(), corner.clone()],
+        ),
+        (
+            "a lawn, its corner and its middle built on",
+            vec![lawn.clone(), corner.clone(), middle],
+        ),
+    ] {
+        let (at, gap) = on(what, &more);
+        assert_eq!(gap, 0, "{what}: on it");
+        // The house's near sides, x 10100 and z 9800: a body beside it, no more than 4 m from the corner.
+        let beside = at.iter().all(|v| *v > 7_000) && (at[0] < 10_100 || at[1] < 9_800);
+        assert!(beside, "{what}: beside the house: {at:?}");
+    }
+    let half_way = house("half-way", (0, 12_000), (2_000, 2_000));
+    let more = [path.clone(), half_way, corner.clone()];
+    let (at, gap) = on("a path, its middle and its near end built on", &more);
+    assert!(gap <= 600, "within a step of the path: {at:?}, {gap} mm");
+    for (what, place) in [("a lawn", &lawn), ("a path", &path)] {
+        let (at, gap) = on("one that one thing covers", &[place.clone(), over.clone()]);
+        assert!(gap > 0, "{what}: beside that thing: {at:?}");
+        let more = [place.clone(), west.clone(), east.clone()];
+        let (name, detail) = sent(&more).expect_err(what);
+        assert_eq!(name, "walk.no-ground-there", "{what}");
+        assert!(detail.contains("is built over"), "{what}: {detail}");
+    }
+    // Covered whole by a deck a step high, it is stood on up there.
+    let deck = r#"{"id": "deck", "def": "core-small@1", "ref": "core-small@1", "parent": null,
+        "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "deck",
+        "floors": [{"level": 0, "y": 200,
+            "polygon": [[-13000, -13000], [13000, -13000], [13000, 13000], [-13000, 13000]]}]}"#;
+    let (at, gap) = on("a lawn under a deck", &[lawn.clone(), deck.to_owned()]);
+    assert_eq!(gap, 0, "on the deck over it: {at:?}");
+    let shore = on("a pond", std::slice::from_ref(&pond));
+    assert!(shore.1 >= 500, "from its shore: {shore:?}");
+    assert_eq!(on("a pond with a boat", &[pond, boat]), shore);
+
+    // Walked: done, on the lawn.
+    let more = [lawn, corner];
+    let (mut b, live, closed) = bench_at(&more, [(22_000, 22_000), (28_000, -28_000)]);
+    b.closed = Arc::new(closed);
+    let (walker, node) = (live.nodes["walker"], live.nodes["place"]);
+    let id = Id::new(Scope([0x88; 16]), 43).unwrap();
+    let asked = Asked {
+        body: walker,
+        actor: Actor::Soul(walker),
+        ask: Ask::Walk {
+            node,
+            point: None,
+            gait: None,
+        },
+        fallbacks: Vec::new(),
+    };
+    let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+    assert_eq!(until_ended(&mut b, &live.tree, 2_000), Some((id, Ok(()))));
+    assert_eq!(b.away_of.get(&id), Some(&(node, 0)), "on it");
+}
+
+/// What the search for a free place costs at its worst: a lawn 40 m square with 225 things that leave no room between
+/// them, each point round its edge and round its middle tried. Printed, with the same lawn free beside it; a walk asks
+/// for it twice, both as it starts.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn the_search_for_a_free_place_on_a_full_lawn_is_measured() {
+    let lawn = r#"{"id": "place", "of": "area", "kind": "test", "name": "a place",
+        "polygon": [[-20000, -20000], [20000, -20000], [20000, 20000], [-20000, 20000]]}"#;
+    let full = (0..225).map(|k| {
+        let at = (k % 15 * 2_800 - 19_600, k / 15 * 2_800 - 19_600);
+        solid(&format!("thing-{k}"), at, (1_300, 1_300), 2_500)
+    });
+    let full: Vec<String> = std::iter::once(lawn.to_owned()).chain(full).collect();
+    for (what, more) in [("free", &full[..1]), ("full", &full[..])] {
+        let (mut b, live, closed) = bench_at(more, [(24_000, 24_000), (28_000, -28_000)]);
+        let world = World {
+            tree: &live.tree,
+            closed: &closed,
+        };
+        let (walker, node) = (live.nodes["walker"], live.nodes["place"]);
+        let mut took: Vec<u128> = Vec::new();
+        for _ in 0..20 {
+            let from = std::time::Instant::now();
+            let to = b.goal(Some(&world), walker, node, None);
+            took.push(from.elapsed().as_micros());
+            assert_eq!(to.is_ok(), what == "free", "{what}: {to:?}");
+        }
+        took.sort_unstable();
+        println!(
+            "a {what} lawn: median {} us, most {} us",
+            took[10], took[19]
+        );
     }
 }
