@@ -1,0 +1,124 @@
+# Trial, never merged: the forty layouts up and down, before and after the last two changes.
+name: trial l21 pile b
+on: { push: { branches: [trial/l21-pile-b-tables] } }
+permissions: { contents: read }
+concurrency: { group: trial-l21-pile-b-tables, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  clean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '3b52e6c130ebce68751777d601b7b9f323283f33', path: tree }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: trial }
+      - run: cd tree && git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          cd tree/v2; red=0; cargo fmt --check || red=1; echo "== FMT $red"
+          cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tail -80; [ "${PIPESTATUS[0]}" = 0 ] || red=1; echo "== CLEAN red=$red"; exit $red
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '3b52e6c130ebce68751777d601b7b9f323283f33', path: tree }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: trial }
+      - run: cd tree && git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          cd tree/v2; red=0
+          cargo test -p worldd --lib --locked > lib.log 2>&1 || red=1; grep -aE '^test result|FAILED|panicked at|^error' -A3 lib.log | head -60
+          cargo test -p worldd --test edit_served --locked -- --test-threads=3 parts_anywhere:: parts_turned:: stands_back:: holder_stands:: offered_build:: member_wait::i9242 member_part::i9242 > rows.log 2>&1 || red=1
+          grep -aE '^test |panicked at|^error' -A1 rows.log | cut -c1-400 | head -200; [ "$(grep -acE '^test .* ok$' rows.log)" -gt 10 ] || red=1; echo "== ROWS red=$red"; exit $red
+  up:
+    name: up ${{ matrix.w.n }}
+    strategy: { fail-fast: false, matrix: { w: [{ n: base, r: b3d67257d664097512f183bf79dec0ea73a1040b }, { n: top, r: 3b52e6c130ebce68751777d601b7b9f323283f33 }] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.w.r }}', path: tree }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: trial }
+      - run: cd tree && git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          cat > /tmp/forty.rows <<'ROWS'
+          deck_single 6 1
+          deck_single 6 2
+          deck_single 6 3
+          deck_single 6 4
+          deck_single 6 5
+          deck_single 6 6
+          deck_single 6 7
+          deck_single 6 8
+          deck_single 6 9
+          deck_single 6 10
+          deck_single 6 11
+          deck_single 6 12
+          deck_single 6 13
+          deck_single 6 14
+          deck_single 6 15
+          deck_single 6 16
+          deck_single 6 17
+          deck_single 6 18
+          deck_single 6 19
+          deck_single 6 20
+          deck_single 6 21
+          deck_single 6 22
+          deck_single 6 23
+          deck_single 6 24
+          deck_single 6 25
+          deck_single 6 26
+          deck_single 6 27
+          deck_single 6 28
+          deck_single 6 29
+          deck_single 6 30
+          deck_single 6 31
+          deck_single 6 32
+          deck_single 6 33
+          deck_single 6 34
+          deck_single 6 35
+          deck_single 6 36
+          deck_single 6 37
+          deck_single 6 38
+          deck_single 6 39
+          deck_single 6 40
+          ROWS
+          export SERVED_ECHO=1; cd tree; patch -p1 < ../trial/.github/trial/down.patch; cd v2
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          SERVED_ECHO=1 PARTS_ANYWHERE=/tmp/forty.rows PARTS_AT_ONCE=4 cargo test -p worldd --test edit_served --locked -- --nocapture --ignored parts_anywhere::table > forty.log 2>&1 || true
+          grep -a '^ROW' forty.log | awk '{k=$2+1; $2=k; print}' | sort -k2n | sed 's/^ROW/up ROW/' | tee /tmp/up.table
+          echo "== LOG"; grep -avE '^start-up|^walk points' forty.log | cut -c1-420 | tail -12000
+          n=$(grep -c . /tmp/up.table); echo "== UP: $(grep -c '| complete yes |' /tmp/up.table || true) whole of $n rows"; [ "$n" = 40 ] && ! grep -q 'broke off' /tmp/up.table
+  down:
+    name: down ${{ matrix.w.n }} ${{ matrix.p }}
+    strategy: { fail-fast: false, matrix: { w: [{ n: base, r: b3d67257d664097512f183bf79dec0ea73a1040b }, { n: top, r: 3b52e6c130ebce68751777d601b7b9f323283f33 }], p: [1, 2, 3] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.w.r }}', path: tree }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: trial }
+      - run: cd tree && git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: |
+          for k in $(seq ${{ matrix.p }} 3 40); do echo "deck_single 6 $k"; done > /tmp/down.rows; cat /tmp/down.rows
+          export SERVED_ECHO=1; cd tree; patch -p1 < ../trial/.github/trial/down.patch; cd v2
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          B=$(cargo test -p worldd --test edit_served --locked --no-run --message-format=json 2>/dev/null | python3 -c 'import sys,json
+          for l in sys.stdin:
+              if l[0]=="{":
+                  d=json.loads(l)
+                  if d.get("executable") and d["target"]["name"]=="edit_served": print(d["executable"])' | tail -1); echo "binary $B"; cd crates/worldd
+          "$B" --list --ignored > /tmp/listed; grep -q '^storeys_down::down_row: test$' /tmp/listed || { echo "== NOTHING TO RUN: this commit has no storeys_down::down_row"; exit 1; }
+          n=0; while IFS= read -r l; do printf '%s\t%s\n' "$(cut -d' ' -f3 <<<"$l")" "$l"; done < /tmp/down.rows > /tmp/nrows
+          one() { n=${1%%$'\t'*}; f=/tmp/down.$n; DOWN_ROW="${1#*$'\t'}" timeout 1500 "$B" --nocapture --ignored storeys_down::down_row > $f 2>&1; c=$?
+            real=no; r=$(grep -a '^RESULT' $f | head -1); [ $c = 0 ] && grep -aq '^running 1 test$' $f && grep -aq '^START' $f && awk '{exit !($2 > 0 && $2 == $4 && $2 == $6)}' <<<"$r" && real=yes
+            echo "ROW $n $(cut -d' ' -f1-3 <<<"${1#*$'\t'}") | complete $real | out $(grep -ac '^tick [0-9]* OUT' $f) lies $(grep -ac '^tick [0-9]* LIES' $f) of $(grep -a '^START' $f | cut -d' ' -f2) | last $(grep -a '^tick [0-9]* LIES' $f | tail -1 | cut -d' ' -f2) ticks | backs-out $(grep -ac 'member.backs-out' $f) | $(grep -a '^RESULT' $f | head -1 | cut -c1-500) | $(grep -aE 'panicked' -A2 $f | tr '\n' ' ' | cut -c1-300)"; }
+          export -f one; export B; xargs -P 4 -d '\n' -I{} bash -c 'one "$1"' _ {} < /tmp/nrows > /tmp/table || true
+          sort -t' ' -k2n /tmp/table | sed 's/^ROW/down ROW/'
+          for f in /tmp/down.*[0-9]; do echo "== LOG $f"; grep -avE '^start-up|^walk points' $f | cut -c1-420 | tail -500; done
+          want=$(grep -c . /tmp/down.rows); ran=$(grep -lx 'running 1 test' /tmp/down.*[0-9] | wc -l); began=$(grep -la '^START' /tmp/down.*[0-9] | wc -l)
+          echo "== DOWN: $(grep -c '| complete yes |' /tmp/table || true) really taken down of $want, ran $ran, began $began"; [ "$ran" = "$want" ] && [ "$began" = "$want" ] && [ "$want" -gt 0 ]

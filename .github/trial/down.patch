@@ -1,0 +1,90 @@
+diff --git a/v2/crates/worldd/tests/edit_served/parts_anywhere.rs b/v2/crates/worldd/tests/edit_served/parts_anywhere.rs
+index 739bcef725..0c70f61f21 100644
+--- a/v2/crates/worldd/tests/edit_served/parts_anywhere.rs
++++ b/v2/crates/worldd/tests/edit_served/parts_anywhere.rs
+@@ -64,7 +64,7 @@ impl Crew {
+ }
+ 
+ /// Where the builders stand when they join, in the order in which they join, mm from the plan's point.
+-const STARTS: [(i64, i64); 6] = [
++pub(super) const STARTS: [(i64, i64); 6] = [
+     (-3_000, -7_000),
+     (-3_500, -6_130),
+     (-4_500, -6_130),
+@@ -663,6 +663,20 @@ fn i9242_a_builder_where_a_part_would_turn_steps_clear() {
+     a_builder_steps_clear("clear-turn", 1, 4, "site.occupied");
+ }
+ 
++/// Where a row's `words` lay the parts of `plan`: by a number, or each by its place's name.
++pub(super) fn laid(plan: Plan, words: &[&str]) -> Vec<(String, Lies)> {
++    match words[0].parse() {
++        Ok(number) => somewhere(plan, number),
++        Err(_) => (words.iter())
++            .map(|w| {
++                let (label, at) = w.split_once(':').unwrap();
++                let at: Vec<i64> = at.split(',').map(|n| n.parse().unwrap()).collect();
++                (label.to_owned(), (at[0], at[1], at[2]))
++            })
++            .collect(),
++    }
++}
++
+ /// A table of builds, by hand. Each line of the file `PARTS_ANYWHERE`: a plan, the number of builders (or how tall each
+ /// is, `1700,1800`), and either a row's number or the parts' places (`<label>:<x>,<z>,<yaw>`, spaces between; a part
+ /// left out isn't there; they are placed in the row's order). `from=<x>,<z>;...` says where the builders stand when they
+@@ -704,17 +718,7 @@ fn table_of_places() {
+                     if let Some(after) = said("after=") {
+                         crew.after = after.split(',').map(|n| n.parse().unwrap()).collect();
+                     }
+-                    let lay: Vec<(String, Lies)> = match words[2].parse() {
+-                        Ok(number) => somewhere(plan, number),
+-                        Err(_) => (words[2..].iter())
+-                            .map(|w| {
+-                                let (label, at) = w.split_once(':').unwrap();
+-                                let at: Vec<i64> =
+-                                    at.split(',').map(|n| n.parse().unwrap()).collect();
+-                                (label.to_owned(), (at[0], at[1], at[2]))
+-                            })
+-                            .collect(),
+-                    };
++                    let lay = laid(plan, &words[2..]);
+                     let tag = format!("anywhere-{n}");
+                     let came = std::panic::catch_unwind(|| {
+                         goes_up(&tag, plan, &lay, &crew, enough)
+diff --git a/v2/crates/worldd/tests/edit_served/storeys_down.rs b/v2/crates/worldd/tests/edit_served/storeys_down.rs
+index 681cec5668..f202e487f9 100644
+--- a/v2/crates/worldd/tests/edit_served/storeys_down.rs
++++ b/v2/crates/worldd/tests/edit_served/storeys_down.rs
+@@ -1959,3 +1959,32 @@ fn i11082_a_row_comes_down_round_one_under_its_deck_who_stays() {
+     (down.stays, down.least) = (true, 29);
+     down.all_down(&|_| true, false);
+ }
++
++/// One row of a table of take-aparts, by hand: `DOWN_ROW` is a plan, how many take it apart, and where its parts lay as in
++/// `parts_anywhere`'s table, or `usual` for the row's own piles.
++#[test]
++#[ignore = "by hand: one row of a table"]
++fn down_row() {
++    use super::parts_anywhere::{PLANS, STARTS, laid};
++    let row = std::env::var("DOWN_ROW").unwrap();
++    let words: Vec<&str> = row.split_whitespace().collect();
++    let plan = *(PLANS.iter().find(|p| p.file.ends_with(words[0]))).expect("a plan");
++    let file = plan.file.rsplit('/').next().unwrap();
++    let souls: usize = words[1].parse().unwrap();
++    let usual = words[2] == "usual";
++    let all = match usual {
++        true => Vec::new(),
++        false => laid(plan, &words[2..]),
++    };
++    let of = if usual { 43 } else { all.len() };
++    let lay = |label: &str| match usual {
++        true => Some(lies(label)),
++        false => all.iter().find(|(l, _)| l == label).map(|(_, at)| *at),
++    };
++    let from = (&(|_: &str| None) as Lay<'_>, &STARTS[..souls], 0);
++    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
++    let text = std::fs::read_to_string(kinds.join(format!("{}.json", plan.file))).unwrap();
++    let plan = (file, &[(file, text)][..]);
++    let size = (of, souls as u64, None);
++    set_up_as("down-row", plan, size, &lay, false, from).all_down(&|_| true, false);
++}
