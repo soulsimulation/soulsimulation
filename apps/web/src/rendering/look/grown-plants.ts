@@ -39,6 +39,9 @@ type Def = { name?: unknown; palette?: Record<string, unknown>; make?: { kind?: 
 /** The levels: how fine, and how far each strays against the finest. The one that casts the shadows. */
 const LEVELS = [0.8, 0.52, 0.34, 0.22, 0.13] as const, SHADOW = 3, COARSEST = LEVELS.length - 1, STRAYS = LEVELS.map((f) => 1 / (f * f));
 const HYSTERESIS = 0.1;
+/** Drawn before the page's other solid things (0). Those of one order are drawn by the age of their material, and this one is young: whatever
+ *  stands behind a crown was painted in full and then covered. On an Apple M1 Pro that was 4.9 ms of the 6.8 that Eden's trees cost. */
+const BEFORE = -0.5;
 type Grown = { error: number; sooner: number; levels: number[] };
 type Placed = { ids: number[]; variant: number; spheres: THREE.Sphere[]; level: number[]; scale: number; /** Drawn as a copy; where, and its shade. */ far: boolean; at: THREE.Matrix4; shade: THREE.Color; /** All of it. */ around: THREE.Sphere };
 
@@ -191,7 +194,7 @@ class Kind {
     this.grown.forEach((_, v) => {
       let g = had[v]?.geometry as THREE.BufferGeometry | undefined;
       if (!g) { const parts = this.coarse[v]; g = parts.length > 1 ? mergeGeometries(parts) : parts[0]; if (parts.length > 1) for (const p of parts) p.dispose(); }
-      const m = new THREE.InstancedMesh(g, plain, room); m.name = 'grown forms, far'; m.setColorAt(0, new THREE.Color()); m.count = 0; m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.visible = this.mesh!.visible;
+      const m = new THREE.InstancedMesh(g, plain, room); m.name = 'grown forms, far'; m.renderOrder = BEFORE; m.setColorAt(0, new THREE.Color()); m.count = 0; m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.visible = this.mesh!.visible;
       Object.assign(m.userData, { keepDetail: true, cameraTransparent: true }); m.raycast = () => {};
       // all of them for every other eye (the sun's, a mirror's, the light from the ground), and for one that takes no hooks
       let all = -1; const give = () => { if (all >= 0) { m.count = all; all = -1; } }; this.counted.push(() => { all = -1; });
@@ -234,7 +237,7 @@ class Kind {
   }
   private start(points: number, corners: number, material: THREE.Material) {
     const mesh = new THREE.BatchedMesh(Math.max(16, (this.pool.slots.size + this.stands.size) * 2), points, corners, material);
-    mesh.name = 'grown forms'; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;   // each plant is tested on its own
+    mesh.name = 'grown forms'; mesh.renderOrder = BEFORE; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;   // each plant is tested on its own
     mesh.userData.keepDetail = true; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};
     const as = (of: (p: Placed, k: number) => number) => { for (const p of this.placed.values()) if (!p.far) p.ids.forEach((i, k) => mesh.setGeometryIdAt(i, this.grown[p.variant][k].levels[of(p, k)])); };
     const before = mesh.onBeforeShadow as (...a: unknown[]) => void;

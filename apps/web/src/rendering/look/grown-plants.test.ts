@@ -177,6 +177,7 @@ void test('of a kind that stands in woods the far ones leave the big draw and ar
   const copied = () => afar().flatMap((m) => Array.from({ length: m.count }, (_, i) => { m.getMatrixAt(i, at); return Math.round(at.elements[12] / 10); }));
   v.run(5000); assert.equal(big().size, 0, 'all are far'); assert.deepEqual(copied().sort((a, b) => a - b), [...Array(30).keys()]); assert.equal(afar().length, 2, 'one draw a form');
   v.run(0); const near = big(), far = copied(); assert.ok(near.has(0) && !far.includes(0), 'the one before the eye has its leaves'); assert.ok(far.length > 0); assert.equal(near.size + far.length, 30); for (const x of far) assert.ok(!near.has(x), 'never drawn twice');
+  for (const m of [v.drawn()!, ...afar()]) assert.ok(m.renderOrder < 0, 'before the solid things behind it, or those are painted for nothing');
   // the same place and shade in both draws
   const m = v.drawn()!, big0 = new THREE.Matrix4(), one = new THREE.Color(), other = new THREE.Vector4(); m.getMatrixAt(0, big0); m.getColorAt(0, other as never); v.run(5000);
   const hit = afar().some((f) => Array.from({ length: f.count }, (_, i) => i).some((i) => { f.getMatrixAt(i, at); f.getColorAt(i, one); return at.elements.every((e, k) => Math.abs(e - big0.elements[k]) < 1e-4) && Math.abs(one.r - other.x) + Math.abs(one.g - other.y) + Math.abs(one.b - other.z) < 1e-5; })); assert.ok(hit);
