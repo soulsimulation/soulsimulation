@@ -640,9 +640,7 @@ impl Reacts {
         while let Some(h) = open.pop() {
             open.extend(w.tree.children(h).unwrap_or(&[]));
             let id = w.tree.node(h).map(|n| n.id());
-            let looks = |id: &Id| {
-                (self.things.get(id)).is_some_and(|t| t.known.reach().is_some())
-            };
+            let looks = |id: &Id| (self.things.get(id)).is_some_and(|t| t.known.reach().is_some());
             if let Some(id) = id.filter(looks) {
                 self.take_up(w, id, hours);
             }
