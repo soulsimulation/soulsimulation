@@ -2888,6 +2888,38 @@ pub fn floors_held(tree: &Tree, thing: Id, node: Id) -> Vec<Surface> {
     of.flatten().collect()
 }
 
+/// As [`floors_held`] on the open ground `ground`, without those that lie on it as its cover ([`cover_of`]): the floors that
+/// are walked as floors of their own, and are cut by what `thing` holds and nothing else.
+pub(crate) fn floors_apart(tree: &Tree, thing: Id, ground: Id) -> Vec<Surface> {
+    let all = floors_held(tree, thing, ground);
+    let (Some(top), Some(frame)) = (tree.handle(thing), tree.handle(ground)) else {
+        return Vec::new();
+    };
+    let Ok(x) = xform_to(tree, top, frame) else {
+        return Vec::new();
+    };
+    let points = all.iter().flat_map(|s| &s.ring);
+    let none = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+    let bb = points.fold(none, |b, p| {
+        [
+            b[0].min(p[0]),
+            b[1].min(p[1]),
+            b[2].max(p[0]),
+            b[3].max(p[1]),
+        ]
+    });
+    if all.is_empty() {
+        return all;
+    }
+    let land = Terrain::within(tree, ground, bb).ok().flatten();
+    let floors = tree.children(top).unwrap_or(&[]).iter();
+    let floors = floors.filter(|c| kind_of(tree, **c) == FLOOR);
+    let apart =
+        floors.filter(|c| !matches!(cover_of(tree, **c, frame, land.as_ref()), Ok(Some(_))));
+    let of = apart.filter_map(|c| surfaces_of(tree, *c, &x).ok());
+    of.flatten().collect()
+}
+
 /// Whether feet at `at` are on one of `floors`, in one frame: inside its outline, or within `room` µm of it, and within
 /// a [`STEP`] of its top (what stands under a high floor is not on it).
 pub fn stood_on(floors: &[Surface], at: Vec3, room: i64) -> bool {

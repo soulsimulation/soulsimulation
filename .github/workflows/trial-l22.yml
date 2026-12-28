@@ -1,0 +1,71 @@
+# Trial, never merged.
+name: trial l22 meant5
+on: { push: { branches: [trial/l22-meant5] } }
+permissions: { contents: read }
+concurrency: { group: trial-l22-meant5, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+      - run: |
+          cd v2; bad=0
+          t() { n=$1; shift; c=0; cargo test --locked "$@" > $n.log 2>&1 || c=$?; [ $c = 0 ] || bad=1; echo "== $n rc=$c"; grep -aE '^(error|warning: unused)|^test .*FAILED|^test result|panicked at' -A9 $n.log | cut -c1-600 | head -150 || true; }
+          cargo fmt --all -- --check > fmt.log 2>&1 || { bad=1; echo "== FORMAT"; head -200 fmt.log; }
+          cargo check --locked --keep-going -p replica -p sim -p worldd --all-targets > check.log 2>&1 || { bad=1; echo "== CHECK all"; grep -aE '^(error|warning)' -A14 check.log | head -400; exit 1; }
+          t wire -p replica --lib -- edit::
+          t facts -p replica --test intents
+          t rows -p sim --lib -- edit::
+          t shuts -p worldd --lib -- shuts undo:: went_with edit_joins decks
+          t alone -p worldd --test as_it_stood --test check_only --test edit
+          t served -p worldd --test edit_served -- shuts_off undo_ defined_assembly
+          m() { n=$1; f=$2; e=$3; shift 3; cp crates/$f /tmp/l22.keep; perl -0pi -e "$e" crates/$f; cmp -s crates/$f /tmp/l22.keep && echo "== $n CHANGED NOTHING"; L=400 t red-$n "$@" | grep -a "^==\|FAILED\|^error" | sort -u; cp /tmp/l22.keep crates/$f; }
+          keep=$bad; S="-p sim --lib i11654"
+          m past sim/src/edit/safety/overlap/meant.rs 's/return self\.outside\(a, building\);/return self.outside(a, building).filter(|_| false);/' $S
+          m inwall sim/src/edit/safety/overlap/meant.rs 's/met\(w\) && within\(&w\.ring, \*p, 0\)/met(w) \&\& within(\&w.ring, *p, 0) \&\& false/' $S
+          m cover sim/src/ground/scene.rs 's/let apart = floors\.filter\(\|c\| !/let apart = floors.filter(|c| true || !/' $S
+          m nested sim/src/edit/safety/overlap/meant.rs 's/if holds\(tree, building, house\) &&/if false \&\& holds(tree, building, house) \&\&/' $S
+          m byitself sim/src/edit/safety/overlap/meant.rs 's/put\.filter\(\|_\| by_itself\)/put.filter(|_| by_itself || true)/' $S
+          m inaway sim/src/edit/safety/overlap/spot.rs 's/if !clear_of\.is_empty\(\) && !on_a_way\(0, 0\)/if false \&\& !clear_of.is_empty() \&\& !on_a_way(0, 0)/' $S
+          m clear sim/src/edit/mod.rs 's/clear_of: ways,/clear_of: \&[],/' -p worldd --test edit_served -- i11654
+          m judged sim/src/edit/safety/overlap/meant.rs 's/self\.built = self\.built_in\(structure\);/let _ = structure;/' -p worldd --test edit_served -- defined_assembly
+          bad=$keep
+          cat >> crates/sim/src/edit/safety/overlap/tests/meant.rs <<'R'
+          
+          /// Measured once, in the trial: 40 parts of a hull through a house with 60 things in it.
+          #[test]
+          fn measured_forty_parts_through_a_furnished_house() {
+              let mut h = house();
+              let small = fields(&[&[0, 0, 200, 200, 0, 0, 800]], &[]);
+              let mut n = 0;
+              for x in 0..5 { for z in 0..12 {
+                  n += 1;
+                  let at = [3_700 + 700 * x, 0, -5_400 + 900 * z];
+                  let _ = h.said(vec![place(1, &h.kind, Ref::Node(h.id("building/floor-0")), None, at, small.clone())], &[], &[]);
+              } }
+              let hull = |h: &House, inside: bool| {
+                  let first = match inside { true => h.hull_inside(MIDDLE), false => h.hull_outside() }.remove(0);
+                  let mut ops = vec![first];
+                  for k in 0..40u64 {
+                      let x = -2_900 + 145 * k as i64;
+                      ops.push(place(k + 2, &h.kind, Ref::New(1), None, [x, 0, 0], fields(&[&[0, 0, 60, 1_200, 0, 0, 2_200]], &[])));
+                  }
+                  ops
+              };
+              for (what, inside, through) in [("in the house, no word", true, vec![]), ("in the house, meant", true, vec![0]), ("on the open ground, meant", false, vec![0]), ("on the open ground, no word", false, vec![])] {
+                  let ops = hull(&h, inside);
+                  let begun = std::time::Instant::now();
+                  let p = h.planned(ops, &through);
+                  let planned = begun.elapsed();
+                  let next = p.instead(&no_joints());
+                  println!("MEASURED {n} things, {what}: plan {planned:?}, {} pairs, instead {:?}: {next:?}", p.overlaps.len(), begun.elapsed() - planned);
+              }
+          }
+          R
+          cargo test --release --locked -p sim --lib -- measured_forty --nocapture 2>&1 | grep -a "MEASURED\|^error\|test result" -A6 | cut -c1-400
+          exit $bad
