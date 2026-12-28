@@ -169,7 +169,8 @@ impl Search {
         }
     }
 
-    /// At most `slice` more poses of the way for `ask` on `fixed`, the same two each time. The answer, once there is one.
+    /// At most `slice` more poses of the way for `ask` on `fixed`, the same two each time; a quarter of them where the load
+    /// is judged with its back trailing too, for each takes several times as long. The answer, once there is one.
     pub fn go(&mut self, ask: &Ask, fixed: &Fixed, slice: usize) -> Option<R<Vec<Ends>>> {
         crate::commit::off_clock();
         let (margin, trails) = TRIES[self.at];
@@ -177,6 +178,7 @@ impl Search {
             Ok(room) => room,
             Err(why) => return Some(Err(why)),
         };
+        let slice = if trails { slice.div_ceil(4) } else { slice };
         let last = self.at + 1 == TRIES.len();
         let budget = if last {
             self.budget
