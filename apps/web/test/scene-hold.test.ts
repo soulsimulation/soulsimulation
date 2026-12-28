@@ -32,6 +32,11 @@ test('hidden, walked off, or measured as empty: the view is lost and left at onc
   const off = film({ way: () => false }); off.play(4, from(0), 'cut'); off.play(2, from(30), 'cut'); assert.equal(off.play(3, from(30, 5, [20, 1, 0]), null, { at: [20, 1, 0] }).filter((r) => r.cut).length, 1);
   const empty = film(); empty.play(4, from(0), 'cut'); empty.h.lose(); assert.equal(empty.play(1, from(30), 'cut')[0]!.cut, true);
 });
+test('the planner gives a shot up after 1 s: it stands its 2.5 s while its people are seen, then one cut; hidden or empty, it is left at once', () => {
+  const cuts = (say: (f: ReturnType<typeof film>) => void, more: Partial<HoldFrame> = {}) => { const f = film(); f.play(1, from(0), 'cut', { walks: true }); say(f); f.play(5, from(120), 'cut', { walks: true, ...more }); return f.seen.slice(1).filter((r) => r.cut).map((r) => Math.round(r.t * 10) / 10); };
+  const [at, ...more] = cuts((f) => f.h.lose(true)); assert.ok(at! >= HOLD.shot && at! < HOLD.shot + .2, `${at}`); assert.deepEqual(more, []);
+  for (const other of [cuts((f) => f.h.lose(true), { sees: () => false }), cuts((f) => { f.h.lose(true); f.h.lose(); }), cuts((f) => { f.h.lose(); f.h.lose(true); })]) assert.ok(other[0]! < 1.2, `${other}`);
+});
 test('a planner whose camera goes round them by itself, with no cut: a little way in a shot, softly slowed, then it stands its time', () => {
   const f = film(); f.play(1, from(0), 'cut'); for (let i = 0; i < 600; i++) f.play(.05, from(i * .6)); const deg = f.seen.map((r) => Math.atan2(r.view.position[2], r.view.position[0]) * 180 / Math.PI);
   const at = (t: number) => deg[f.seen.findIndex((r) => r.t >= t)]!; assert.ok(at(14.9) < 28 && at(14.9) > 17, `${at(14.9)}`); assert.ok(Math.abs(at(14.9) - at(6)) < .5, 'it stands'); const shot = f.seen.filter((r) => r.t < 14.9); assert.ok(shot.slice(1).every((r) => !r.cut)); assert.ok(jump(shot) < .1);

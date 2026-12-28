@@ -28,7 +28,7 @@ const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = 30, PLA
 /** Somebody comes to a ride: from so near and on its level (m), nearer by so much a second; who stops at its door gets so long (s).
  *  A ride that moves farther than `off` (m) has set off; who takes less than `step` (m) in the next second is in. Until it sets
  *  off the picture on the ground stands so long before the ride's own (s), and `least` s all the same. */
-const BOARDING = { near: 12, level: 3, nearer: .3, pause: 2, off: .5, step: .3, stands: 4, least: 2 } as const;
+const BOARDING = { near: 12, level: 3, nearer: .3, pause: 2, off: .5, step: .3, stands: 4, least: 2.5 } as const;
 const JUDGED = 1, WORSE = 3, LENS = [30, 62] as const;
 /** An empty room is left at the picture that shows none of its people any more, for one that does. The picture taken instead stands this long before a room's can come back; `BLIND`:
  *  so long if it shows none of them, and so long stands every picture before that cut (s). A place that shows none of them isn't taken then: what is on screen stands. */
@@ -314,7 +314,7 @@ export class SceneStay {
   elsewhere(now: number) {
     const on = this.staying, here = this.b.choice?.kind === 'subjects' ? this.b.choice.members : [];
     if (!on) return;
-    this.hold.lose(); this.b.stage?.leave(); this.b.blank = null; this.b.lastPick = -Infinity;
+    this.hold.lose(true); this.b.stage?.leave(); this.b.blank = null; this.b.lastPick = -Infinity;
     if (now - on.since > 20) on.tried = 0;
     if (++on.tried >= Math.max(1, here.length)) { on.plain = now + PLAIN_HOLD; on.plainAt = -Infinity; on.tried = 0; on.view = null; return; }
     on.focus = here[(here.indexOf(on.focus) + 1) % here.length]; on.since = now;
@@ -410,7 +410,7 @@ export class SceneStay {
     // (somebody is somewhere else from one picture to the next, a viewer who jumps ahead in the past say: the place is over)
     const p = frame[here[0]].p as unknown as V3, then = on.stood; on.stood = { id: here[0], p: [...p] }; if (then?.id === here[0] && off(then.p, p) > JUMP) { on.room = on.search = null; on.left = undefined; }
     const fresh = now - this.cutAt < BLIND, blind = (v: CameraPose | null | undefined) => !v || !r.drawn(() => this.judge(v, here, aspect)).seen, stands = (since: number, v: CameraPose | null | undefined) => now - since < STANDS && (now - since < BLIND || !blind(v));
-    if (on.left !== undefined && (fresh || stands(on.left, this.b.onScreen))) return null;
+    if (on.left !== undefined && (fresh || stands(on.left, this.b.onScreen) || now - this.cutAt < HOLD.shot && !blind(this.b.onScreen))) return null;
     const roomOf = (id: string) => plans.map.roomAt(frame[id].p[0], frame[id].p[1] + 1, frame[id].p[2]), was = on.room, wait = now - this.slowPage < 1 ? SLOW : JUDGED, still = here.filter(id => !roomOf(id) && !/^(walk|jog|run)/.test(frame[id].activity ?? ''));
     const within = (room: number) => room === OPEN ? still.length > 1 ? still : [] : here.filter(id => roomOf(id) === room), first = () => roomOf(here[0]) || (still.length > 1 ? OPEN : 0);
     const from = performance.now(), who = (of: readonly string[]) => [...of].sort().join(); let cut = false, listed = false;

@@ -261,18 +261,18 @@ test('one of two sits in a ride and the other still comes: the picture stays on 
   const r = await gettingIn(comesIn, 14); assert.equal(r.focus[80], 'bo'); assert.ok(r.rides! >= IN - .5 && r.rides! < IN + 4, `the ride's shot after ${r.rides} s`);
   assert.ok(r.cuts.length <= 2 && r.cuts.every((t, i) => !i || t - r.cuts[i - 1]! >= 3.95), `cuts at ${r.cuts}`);
 });
-test('it sets off before both are in, or as soon as they are: the ride is shown then, and what was cut to just before stands 2 s all the same', async () => {
+test('it sets off before both are in, or as soon as they are: the ride is shown then, and what was cut to just before stands 2.5 s all the same', async () => {
   for (const [bo, at, fast] of [[late, 5, 2], [late, 5, .4], [comesIn, IN, 1], [comesIn, 3.2, 1]] as const) { const r = await gettingIn(bo, 14, (s) => Math.max(0, s - at) * fast);
-    assert.ok(r.rides! >= at - 1.1 && r.rides! < at + 2.1, `sets off after ${at} s: ${r.rides}`); if (at !== IN || bo === late) assert.equal(r.focus.at(-1), 'ada'); assert.ok(r.cuts.every((t, i) => !i || t - r.cuts[i - 1]! >= 1.95), `cuts at ${r.cuts}`); }
+    assert.ok(r.rides! >= at - 1.1 && r.rides! < at + 2.1, `sets off after ${at} s: ${r.rides}`); if (at !== IN || bo === late) assert.equal(r.focus.at(-1), 'ada'); assert.ok(r.cuts.every((t, i) => !i || t - r.cuts[i - 1]! >= 2.45), `cuts at ${r.cuts}`); }
 });
 test('the other stops at its very door and does not get in: when it leaves, the picture goes with who sits in it', async () => {
   for (const off of [.7, .9, 1.1]) for (const fast of [1, 3]) { const r = await gettingIn((s) => [30, Math.max(30 + off, 36 - 1.2 * s)], 24, (s) => Math.max(0, s - 10) * fast);
-    assert.equal(r.focus.at(-1), 'ada', `${off} m off`); assert.ok(r.rides !== null && r.rides < 12.1, `${off} m off: the ride's shot after ${r.rides} s`); assert.equal(r.last, 'ride', `${off} m off`); assert.ok(r.cuts.every((t, i) => !i || t - r.cuts[i - 1]! >= 1.95), `cuts at ${r.cuts}`); }
+    assert.equal(r.focus.at(-1), 'ada', `${off} m off`); assert.ok(r.rides !== null && r.rides < 12.1, `${off} m off: the ride's shot after ${r.rides} s`); assert.equal(r.last, 'ride', `${off} m off`); assert.ok(r.cuts.every((t, i) => !i || t - r.cuts[i - 1]! >= 2.45), `cuts at ${r.cuts}`); }
 });
 test('a second one stops at its door while a third still comes, and gets in or not: when it leaves, the picture goes with who sits in it', async () => {
   for (const off of [.7, 1]) for (const [x, end] of [[29.6, 30], [29.2, 30.9], [27, 24]] as const) for (const slow of [.7, 1]) {
     const r = await gettingIn((s) => [30, Math.max(30 + off, 36 - 1.2 * s)], 26, (s) => Math.max(0, s - 13) * 2, true, (s) => [x, Math.max(end, 37 - slow * s)]), what = `${off} m off, the third to ${x}, ${end} at ${slow} m/s`;
-    assert.equal(r.last, 'ride', what); assert.notEqual(r.focus.at(-1), 'bo', what); assert.ok(r.cuts.every((t, i) => !i || t - r.cuts[i - 1]! >= 1.95), `${what}: cuts at ${r.cuts}`); }
+    assert.equal(r.last, 'ride', what); assert.notEqual(r.focus.at(-1), 'bo', what); assert.ok(r.cuts.every((t, i) => !i || t - r.cuts[i - 1]! >= 2.45), `${what}: cuts at ${r.cuts}`); }
 });
 test('the other stops on the way, turns away or never came, or the page knows nothing ahead: the ride is shown all the same', async () => {
   const cases: [string, (s: number) => [number, number], boolean][] = [['stops', (s) => [30.4, Math.max(33, 36 - 1.2 * s)], true], ['goes away', (s) => [30.4, 34 + s], true], ['stands there', () => [31, 34], true], ['not known', late, false]];
