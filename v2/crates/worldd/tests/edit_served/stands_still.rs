@@ -114,6 +114,47 @@ fn a_deck_comes_down_with_somebody_under_it() {
     ));
 }
 
+/// Two lie where a deck's frames go, and stay lying: it goes up.
+#[test]
+fn a_deck_goes_up_where_two_lie() {
+    let plan = PLANS[1];
+    let crew = Crew::of(vec![USUAL; 4]);
+    let beside = Beside {
+        souls: vec![(0, 1_448), (0, -1_448)],
+        lie: true,
+        ..Beside::default()
+    };
+    let lay = somewhere(plan, 5);
+    done(&goes_up_beside(
+        "still-lie",
+        plan,
+        &lay,
+        &crew,
+        &beside,
+        usize::MAX,
+    ));
+}
+
+/// It comes down with one who lies on the ground under it.
+#[test]
+fn a_deck_comes_down_over_one_who_lies_under_it() {
+    let crew = Crew::of(vec![USUAL]);
+    let beside = Beside {
+        souls: vec![(0, 0)],
+        lie: true,
+        down: true,
+        ..Beside::default()
+    };
+    done(&goes_up_beside(
+        "still-lie-under",
+        PLANS[1],
+        &[],
+        &crew,
+        &beside,
+        usize::MAX,
+    ));
+}
+
 /// Both sheets of a deck have somebody on them who never moves: they are carried off, and the deck goes up.
 #[test]
 fn a_deck_goes_up_whose_sheets_somebody_stands_on() {
