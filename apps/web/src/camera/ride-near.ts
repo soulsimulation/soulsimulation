@@ -167,7 +167,8 @@ export function rideNear(was: NearRide | null, size: Size, way: Way, yaw: number
   const past = !!r.stands && now - r.since >= NEAR.shot && Math.hypot(eye[0] - p[0], eye[2] - p[2]) > here.far * NEAR.past;
   const left = () => hid() || past ? 0 : (r.tried?.ends?.at ?? Infinity) - clock;
   if (now - r.checked >= NEAR.look || now < r.checked) {
-    const blind = see.reach(eye, riderAt(p, eye, size)) !== Infinity; // (a ray of its own: what was seen a while ago is no answer)
+    // (a ray of its own: what was seen a while ago is no answer; one that stands has no way ahead tried, so a building is asked for here)
+    const head = riderAt(p, eye, size), blind = see.reach(eye, head) !== Infinity || !!r.stands && !open(head, eye, see);
     // (it went on without a picture: a place that is no good there isn't shown)
     if (blind && r.checked === -Infinity) return { ...unplaced(size, now, r.n + 1), travel };
     r.bad = blind ? r.bad ?? now : null; r.checked = now;

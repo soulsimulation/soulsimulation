@@ -815,11 +815,11 @@ export class WorldBroadcast {
   /** (a picture without its rider or without the ride says nothing) */
   private gotOff(p: readonly number[] | undefined, carriers: readonly CarrierPose[]) { const h = this.halt; if (h && p && carriers.some((c) => c.id === h.of) && ridingCarrier(p, carriers)?.id !== h.of) this.halt = null; }
   private halt: { of?: string; who: string; p: readonly number[]; since: number; small: boolean } | null = null;
-  /** How far from `a` towards `b` (m) a building begins, by the map of open space; Infinity: none, or whoever is filmed is in one. */
+  /** How far from `a` towards `b` (m) a room begins that whoever is filmed is not in, by the map of open space; Infinity: none. */
   private indoors(who: readonly number[], a: readonly number[], b: readonly number[]) {
-    const m = this.space?.map; if (!m?.roomAt || m.roomAt(who[0], who[1] + 1, who[2])) return Infinity;
+    const m = this.space?.map; if (!m?.roomAt) return Infinity; const own = m.roomAt(who[0], who[1] + 1, who[2]);
     const d = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), n = Math.ceil(d / .3);
-    for (let k = 0; k <= n; k++) { const u = n ? k / n : 0; if (m.roomAt(a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u)) return Math.max(0, d * u - .3); }
+    for (let k = 0; k <= n; k++) { const u = n ? k / n : 0; const at = m.roomAt(a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u); if (at && at !== own) return Math.max(0, d * u - .3); }
     return Infinity;
   }
   /** A ride that is small as drawn is filmed from near, on the open street (camera/ride-near.ts); 'soon': its first place is still looked for; null: it is big, or nobody knows. */

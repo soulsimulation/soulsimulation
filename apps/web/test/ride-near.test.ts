@@ -187,12 +187,13 @@ test('Broadcast: from one ride straight to another, the second shot counts from 
 test('no ride shot from a building of glass, nor through one: from the side or from behind, outside; who rides in it is filmed in it', () => {
   // (a building the page draws nothing of here, as if all of it were glass; the page knows its room)
   const hall = (x0: number, z0: number, x1: number, z1: number) => (x: number, y: number, z: number) => +(x > x0 && x < x1 && z > z0 && z < z1 && y < 4);
-  const poses = (roomAt: (x: number, y: number, z: number) => number, going = false, rider = [0, 0, 0]) => {
+  const poses = (roomAt: (x: number, y: number, z: number) => number, going = false, waits = 0) => {
+    const rider = [0, 0, 0];
     const cam = new WorldBroadcast() as unknown as { stage: unknown; onScreen: null; riderShot(c: { p: number[]; yaw: number; id: string }, rider: number[], now: number, step: number, roots: THREE.Object3D[], clock: number, future: () => number[]): { position: number[] } };
     const bike = thing('ride', rider, [.5, 1.1, 1.75]), root = scene(bike, box(0, 90, 1, 1)), out: number[][] = []; bike.traverse((o) => { o.userData.cameraTransparent = true; });
     cam.stage = { leave() {}, follow: { world: { space: { map: { roomAt } } } } };
     // (its front along +z)
-    for (let i = 0; i < (going ? 240 : 30); i++) { const t = i / 30, at = (s: number) => [rider[0], 0, rider[2] + (going ? s * 4 : 0)], p = at(t); bike.position.fromArray(p); root.updateMatrixWorld(true);
+    for (let i = 0; i < (going ? 240 : 30); i++) { const t = i / 30, at = (s: number) => [rider[0], 0, rider[2] + (going ? Math.max(0, s - waits) * 4 : 0)], p = at(t); bike.position.fromArray(p); root.updateMatrixWorld(true);
       const e = cam.riderShot({ p, yaw: 0, id: 'ride' }, p, 10 + t, 1 / 30, [root], 10 + t, () => going ? Array.from({ length: 10 }, (_, k) => [(k + 1) / 10, ...at(t + (k + 1) / 10)]).flat() : []).position; out.push([...e, ...p]); }
     return out;
   };
@@ -201,5 +202,10 @@ test('no ride shot from a building of glass, nor through one: from the side or f
   const before = hall(-20, 1, 20, 12), out = poses(before); assert.ok(out.every((e) => !through(before, e)), `${out[0]}`); assert.ok(open.some((e) => through(before, e)), 'else it would be in it');
   const sides = [hall(2, 8, 12, 20), hall(-12, 8, -2, 20)], along = poses(() => 0, true); assert.ok(sides.some((h) => along.filter((e) => through(h, e)).length > 30), 'else it would go through one');
   for (const h of sides) { const bad = poses(h, true).filter((e) => through(h, e)).length; assert.ok(bad <= 12, `${bad} pictures`); }
+  // (it stood as the shot began, so the camera stands: the ride goes behind a hall of glass, and the camera leaves)
+  const stood = poses(() => 0, true, 2), e0 = stood[0], gone = stood.filter((e) => e[5] > 3), mid = gone[Math.floor(gone.length / 6)], x = (e0[0] + mid[3]) / 2, z = (e0[2] + mid[5]) / 2;
+  const late = hall(Math.min(x, e0[0] * .8), z, Math.max(x, e0[0] * .8), z + 12), seen = poses(late, true, 2); assert.ok(seen.filter((e) => through(late, e)).length <= 30, `${seen.filter((e) => through(late, e)).length} pictures`);
   const round = hall(-20, -20, 20, 20); assert.deepEqual(poses(round), open);
+  // (a dome all round, a hall in it: the hall is a building of its own)
+  const inside = (x: number, y: number, z: number) => before(x, y, z) ? 2 : round(x, y, z); assert.ok(poses(inside).every((e) => !through(before, e)));
 });
