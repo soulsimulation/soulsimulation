@@ -1,8 +1,8 @@
 # Trial, never merged: what each branch meant for the next release writes, started on the engine before it.
 name: trial l27 new
-on: { push: { branches: [trial/l27-new5] } }
+on: { push: { branches: [trial/l27-new6] } }
 permissions: { contents: read, actions: read }
-concurrency: { group: trial-l27-new5, cancel-in-progress: true }
+concurrency: { group: trial-l27-new6, cancel-in-progress: true }
 env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
@@ -13,9 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { pr: '11619', sha: '7e8c68ccbf', tests: 'new_weathered', env: 'NEW_FIELD=175' }
-          - { pr: '11595', sha: '87a46617c8', tests: 'paces::', env: '' }
-          - { pr: '11596', sha: '7223218a3c', tests: 'overturned::', env: '' }
+          - { pr: '11595', sha: '87a46617c8', tests: 'new_own_rules', env: '' }
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

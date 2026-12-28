@@ -92,3 +92,49 @@ fn new_weathered_and_new_kinds() {
     }
     pass(&w, Duration::from_secs(1));
 }
+
+/// #11595: a world with Souls in it that goes by its host's own pace and its own word on acts.
+#[test]
+fn new_own_rules_with_a_soul() {
+    use super::rule_module::{ANSWERS, module};
+    let d = scratch("nrules");
+    let entries = library(&d, &["body", "seating"]);
+    let text = testworld::generate(1, 0).unwrap().text;
+    let w = seed_entries(&d, &text, 2, (-40, 30), Some(&entries));
+    let author = creator(0xe7);
+    static_creator(&w, author.0);
+    let evening = [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0];
+    for (flag, name, bytes) in [
+        ("--pace", "quick", module(evening, &[0x42, 0x96, 0x01])),
+        ("--act", "never", module([i64::from(b'n'); 12], ANSWERS)),
+    ] {
+        let file = d.join(format!("{name}.wasm"));
+        std::fs::write(&file, bytes).unwrap();
+        let o = Command::new(this_build())
+            .args(["addon", "--dir"])
+            .arg(&w.dir)
+            .arg(flag)
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        println!("NEW {}", String::from_utf8_lossy(&o.stdout).trim());
+    }
+    let socket = d.join("s");
+    let clock = [("WORLDD_TEST_CLOCK", "1")];
+    let s = serve_args(&w, &socket, None, &["--addons"], &clock);
+    on_test_clock(&w, &socket);
+    s.line("listening ", 120);
+    pass(&w, Duration::from_secs(2));
+    let mut h = Hand::new(&socket, &w, w.souls[0]);
+    h.walk_to(w.ground, v3(-38 * M, 0, 31 * M));
+    let got = socket_end(&mut h.s);
+    println!("NEW a Soul walks by its pace: {got:?}");
+    pass(&w, Duration::from_secs(2));
+    let copy = served_copy(&w).0;
+    let t = copy.tree();
+    let held = t.node(t.root()).unwrap().fields().get(&170).cloned();
+    println!("NEW the root's field 170: {held:?}");
+    assert!(held.is_some(), "the rules are used");
+    std::thread::sleep(Duration::from_millis(300));
+}
