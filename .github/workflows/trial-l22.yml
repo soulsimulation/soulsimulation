@@ -3,7 +3,7 @@ name: trial l22 both
 on: { push: { branches: [trial/l22-both] } }
 permissions: { contents: read }
 concurrency: { group: trial-l22-both, cancel-in-progress: true }
-env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CLIENT: 79a59cbf0ecbfd7b3271d1469ac718e8afcbd001 }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CLIENT: 36b2f926d228bfa898f3feb0105f57aa99ffb182 }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
   both:
