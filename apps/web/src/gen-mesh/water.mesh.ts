@@ -6,6 +6,8 @@ import { areaFrame, atOf, bridgeSpan, flowOf, prepareBridge, prepareDeck, queryO
 import type { Ground } from '@souls/ground';
 import * as THREE from 'three';
 import { registerMesh, type MeshCtx } from './registry.ts';
+import { groundBaseFor } from './ground-palette.ts';
+import { coloursOf, openOf } from './own-ground.ts';
 import { at, bridgeDeck, line } from './l3-path.ts';
 import { plankMesh } from './planks.ts';
 import { Soup, drapeArea, h01, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
@@ -46,8 +48,8 @@ registerMesh({
     // banks
     const soup = new Soup(), reeds: Reed[] = [], bankCol = rgb(BANKS[banks] ?? BANKS.grass), wet = scale(bankCol, 0.72);
     // the bank fades into the bare ground of the world's palette (green on grass, sand on desert…)
-    const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette ?? 'grass';
-    const outer = rgb(pal === 'desert' || pal === 'dust' || pal === 'sand' ? '#d1ad74' : pal === 'snow' ? '#e6ebef' : pal === 'rock' ? '#9b958a' : pal === 'meadow' ? '#8a9b6e' : '#6f9a4f');
+    const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette ?? 'grass', made = openOf(pal);
+    const outer = rgb(coloursOf(pal) ? groundBaseFor(pal) : made === 'desert' || made === 'dust' || made === 'sand' ? '#d1ad74' : made === 'snow' ? '#e6ebef' : made === 'rock' ? '#9b958a' : made === 'meadow' ? '#8a9b6e' : '#6f9a4f');
     const dry = mix(bankCol, outer, banks === 'grass' && outer[1] > outer[0] ? 0 : 0.35);
     const ACROSS = 4; // strips across the bank so the drape follows the trench wall (no terrain poking through)
     if (bankW > 0) for (const side of [1, -1]) for (let i = 0; i < c.length - 1; i++) {
@@ -146,13 +148,12 @@ registerMesh({
       for (let q = 3; q <= L.total + 1e-6; q += 2) { const [x, z] = at(L, q, side * (w / 2 - 0.05)); soup.box([x, y + 0.5, z], [0.09, 1.0, 0.09], 0, POST, 0.02); }
       for (let q = 3; q < L.total - 0.1; q += 1) { const a = at(L, q, side * (w / 2 - 0.05)), b = at(L, Math.min(L.total, q + 1), side * (w / 2 - 0.05)); soup.beam([a[0], y + 0.95, a[1]], [b[0], y + 0.95, b[1]], 0.08, 0.07, POST, 0.02); }
     }
-    // end platform with posts, a rail on three sides, a mooring post
+    // end platform with posts and a mooring post; no rail, as in the world: boats are got into over its edge (#11181)
     const plat = (ctx.baked.surfaces ?? []).find((s, i, all) => i === all.length - 1 && s.polygon.length === 4 && pl > 0);
     if (plat) {
       const poly = plat.polygon as [number, number][], fr = areaFrame(poly);
       for (let a = -fr.hl; a < fr.hl - 0.05; a += 0.32) { const P = (aa: number, bb: number): [number, number] => [fr.c[0] + fr.u[0] * aa + fr.v[0] * bb, fr.c[1] + fr.u[1] * aa + fr.v[1] * bb]; plank(P(a, fr.hw), P(Math.min(fr.hl, a + 0.29), fr.hw), P(Math.min(fr.hl, a + 0.29), -fr.hw), P(a, -fr.hw), k++); }
       for (const [x, z] of poly) { const gy = ground(x, z) - 0.4; soup.cyl([x, gy, z], 0.13, y - gy, POST, 6); }
-      if (ctx.params.rails !== false) for (let i = 0; i < 4; i++) { const a = poly[i], b = poly[(i + 1) % 4]; if (i === 3) continue; soup.beam([a[0], y + 0.95, a[1]], [b[0], y + 0.95, b[1]], 0.08, 0.07, POST, 0.02); soup.box([a[0], y + 0.5, a[1]], [0.1, 1, 0.1], 0, POST, 0.02); }
       const m = poly[1]; soup.cyl([m[0] * 0.85 + poly[2][0] * 0.15, y, m[1] * 0.85 + poly[2][1] * 0.15], 0.14, 0.5, rgb('#4d3a2a'), 8);
     }
     return soupMesh(soup, `pier ${e.name ?? e.id}`);

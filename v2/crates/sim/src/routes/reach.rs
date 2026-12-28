@@ -6,6 +6,7 @@
 //! - **The same measure.** The least cost over the same portals, legs and links as [`Map::search`], ties broken by the same
 //!   places, then [`Map::walked_in`]'s shorter line; `None` where [`Map::route`] refuses. It names no reason: whoever needs
 //!   one asks for the route.
+//! - **By abilities alone.** It reads no locked door ([`super::By`]), as the search for a place by a thing does not.
 //! - **The same ground.** What it has seen holds for one map and one tree, unchanged; a caller drops it before either
 //!   changes.
 
@@ -201,7 +202,8 @@ impl Map {
         let l = at.link;
         if l != NONE
             && via != LINK | l
-            && (self.refuse(tree, l, reach.has).is_none() || self.ashore(l, at.side))
+            && (self.refuse(tree, l, at.side as usize, reach.has.into()).is_none()
+                || self.ashore(l, at.side))
         {
             let link = &self.links[l as usize];
             for &r in &link.ends[1 - at.side as usize] {

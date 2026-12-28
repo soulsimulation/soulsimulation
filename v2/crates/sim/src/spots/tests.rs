@@ -2522,3 +2522,145 @@ fn a_place_out_of_doors_for_a_thing_in_a_room_is_behind_its_wall() {
     println!("{got:?}");
     assert_eq!(sides, [(false, false), (true, true), (true, true)]);
 }
+
+/// A small kitchen, 2 m each way from its table's middle (nobody stands within 0.6 m of that), and the living room east
+/// of its wide doorway: one floor, no wall across the line of sight.
+struct House {
+    /// The floor's rooms are named.
+    named: bool,
+    /// Neither wall nor doorway lies between the two.
+    open: bool,
+}
+
+const DOOR_X: i64 = 2_000_000;
+
+impl House {
+    fn room_id(living: bool) -> Id {
+        Id::new(replica::ids::Scope([0x71; 16]), 1 + u64::from(living)).unwrap()
+    }
+}
+
+impl Ground for House {
+    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        let table = flat(p, Vec3::ZERO) < 600_000;
+        let west = p.x > -900_000 && p.z.abs() < 900_000;
+        let living = p.x > DOOR_X && p.x < 8_000_000 && p.z.abs() < 3_000_000;
+        (!table && west && p.x <= DOOR_X || living).then_some((p, p))
+    }
+    fn passage(&self, _: Id, p: Vec3) -> bool {
+        !self.open && (p.x - DOOR_X).abs() < 700_000
+    }
+    fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        Some(flat(a, b))
+    }
+    fn overflow_at(&self, _: Id, p: Vec3) -> Vec<(Id, Vec3)> {
+        vec![(open_ground(), p)]
+    }
+    fn room(&self, _: Id, p: Vec3) -> Option<Id> {
+        self.named.then(|| House::room_id(p.x > DOOR_X))
+    }
+}
+
+/// Every place by a table in a small kitchen is taken: the next is refused by name, never sent to the living room or out
+/// of the house. On a floor with no rooms named, and in a kitchen open to the living room without a doorway between, it
+/// is given the nearest place there is, as before.
+#[test]
+fn a_full_kitchen_sends_nobody_to_the_next_room() {
+    for (named, open) in [(true, false), (false, false), (true, true)] {
+        let mut g = House { named, open };
+        let asks: Vec<Ask> = (1..=30).map(|n| to_divided(n, n, 7_000_000, 0)).collect();
+        let mut spots = Spots::new();
+        for at in 0..30 {
+            spots.write(&mut g, &asks, at).unwrap();
+        }
+        let got: Vec<_> = (asks.iter())
+            .map(|a| spots.granted(a.who, &target(0)).expect("answered"))
+            .collect();
+        let inside = |p: &Granted| p.at.x < DOOR_X && !p.overflow;
+        let (by, off): (Vec<&Granted>, Vec<&Granted>) = got.iter().flatten().partition(|p| inside(p));
+        let none = got.iter().filter(|p| **p == Err("spot-none-free")).count();
+        println!("named {named}, open {open}: {} by it, {} off, {none} refused", by.len(), off.len());
+        assert!(by.len() > 1, "the kitchen has places");
+        let shut = named && !open;
+        assert_eq!((off.is_empty(), none > 0), (shut, shut), "{got:?}");
+        assert!(off.iter().all(|p| !p.behind), "none is told it stopped short: {off:?}");
+    }
+}
+
+/// A house whose table stands on the porch, just outside its door: in no room.
+struct Porch(House);
+
+impl Ground for Porch {
+    fn stand(&self, n: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        self.0.stand(n, p)
+    }
+    fn passage(&self, n: Id, p: Vec3) -> bool {
+        self.0.passage(n, p)
+    }
+    fn walk(&mut self, n: Id, a: Vec3, m: Id, b: Vec3) -> Option<i64> {
+        self.0.walk(n, a, m, b)
+    }
+    fn overflow_at(&self, n: Id, p: Vec3) -> Vec<(Id, Vec3)> {
+        self.0.overflow_at(n, p)
+    }
+    fn room(&self, n: Id, p: Vec3) -> Option<Id> {
+        (p.x > DOOR_X).then(|| self.0.room(n, p)).flatten()
+    }
+}
+
+/// A table on the porch, just outside a door the asker means: its places are the porch's, and one whom they have no
+/// room for waits near it as at any thing out of doors, never refused for a room.
+#[test]
+fn a_full_porch_is_no_full_room() {
+    let mut g = Porch(House {
+        named: true,
+        open: false,
+    });
+    let asks: Vec<Ask> = (1..=30).map(|n| to_divided(n, n, 7_000_000, 0)).collect();
+    let mut spots = Spots::new();
+    for at in 0..30 {
+        spots.write(&mut g, &asks, at).unwrap();
+    }
+    let got = granted_all(&spots, &asks);
+    assert!(got.iter().all(Option::is_some), "each has a place: {got:?}");
+    let first = got[0].unwrap();
+    assert!(first.at.x < DOOR_X && !first.behind, "on the porch: {first:?}");
+}
+
+/// One who got up beside the table is at it, though another stands so near that no place is free: it stays where it is.
+/// One farther off than [`CLOSE`] is refused, and one who stands nearer than the place it would be given stays too.
+#[test]
+fn one_who_stands_by_a_thing_already_is_at_it() {
+    let rest = |n: u64, x: i64, z: i64| {
+        let id = Id::new(replica::ids::Scope([0x23; 16]), n).unwrap();
+        (id, node(), Vec3::new(x, 0, z), Size::Standard)
+    };
+    // Those at rest fill the kitchen's floor: about the table, and by the asker, 0.55 m from it.
+    let full: Vec<_> = [
+        (-600, 700), (0, 800), (600, 700), (1_150, 450), (1_150, -200), (600, -750), (-650, -750),
+        (-750, 100),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(n, &(x, z))| rest(n as u64 + 1, x * 1_000, z * 1_000))
+    .collect();
+    let run = |from: (i64, i64), rests: &[(Id, Id, Vec3, Size)]| {
+        let mut g = House {
+            named: true,
+            open: false,
+        };
+        let mut spots = Spots::new();
+        let ask = to_divided(1, 1, from.0, from.1);
+        let sent = [(ask, Size::Standard)];
+        let mut ground = Standard(&mut g);
+        spots.write_sized(&mut ground, &sent, rests, 0).unwrap();
+        spots.granted(ask.who, &target(0)).expect("answered")
+    };
+    let by = (20_000, -800_000);
+    let got = run(by, &full).expect("it is at the table");
+    assert_eq!((got.at, got.behind), (Vec3::new(by.0, 0, by.1), false));
+    assert_eq!(run((4_000_000, 0), &full), Err("spot-none-free"));
+    // Nobody else there: a place nearer the table is walked to, as before.
+    let free = run((1_200_000, 0), &[]).expect("a place");
+    assert!(flat(free.at, Vec3::ZERO) < 1_200_000, "{free:?}");
+}
