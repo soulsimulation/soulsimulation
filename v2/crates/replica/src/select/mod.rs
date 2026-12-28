@@ -338,11 +338,12 @@ pub fn area2(tree: &Tree, id: Id) -> R<i128> {
 }
 
 /// How far `at` (a point in `frame`'s own frame) lies from `target`'s shape, on the level, µm: 0 inside its area, else
-/// to its outline, its line or its point (0.133: a walk's end says how far from its target it stood).
+/// to its outline, its line or its point (0.133: a walk's end says how far from its target it stood); a floor's to the
+/// nearest of its surfaces ([`View::shape_from`]).
 pub fn gap(tree: &Tree, target: Id, frame: Id, at: Vec3) -> R<i64> {
     let v = View { tree };
     let p = v.to_root(frame)?.xz([at.x, at.z])?;
-    Ok(gap_to(&v.shape(target)?, p))
+    Ok(gap_to(&v.shape_from(target, p)?, p))
 }
 
 /// The point of `target`'s edge (its outline, its line or its point) nearest `at`, and its shape's middle, both in
@@ -351,8 +352,8 @@ pub fn gap(tree: &Tree, target: Id, frame: Id, at: Vec3) -> R<i64> {
 pub fn nearest_in(tree: &Tree, target: Id, frame: Id, at: Vec3) -> R<(Vec3, Vec3)> {
     let v = View { tree };
     let x = v.to_root(frame)?;
-    let s = v.shape(target)?;
     let p = x.xz([at.x, at.z])?;
+    let s = v.shape_from(target, p)?;
     Ok((x.inverse_xz(nearest_on(&s, p))?, x.inverse_xz(middle(&s))?))
 }
 
@@ -832,6 +833,36 @@ impl<'a> View<'a> {
             return Ok(Shape::Line(vec![x.xz([-w / 2, 0])?, x.xz([w / 2, 0])?]));
         }
         Ok(Shape::Point([x.pos.x, x.pos.z]))
+    }
+
+    /// The shape of node `id` that a distance from `p` (the root's frame) is measured to: its own, but of a node with
+    /// no shape of its own and surfaces to stand on (a floor) the surface nearest `p`. Its record may stand anywhere:
+    /// an imported floor's stands at the world's origin.
+    fn shape_from(&self, id: Id, p: Xz) -> R<Shape> {
+        let own = self.shape(id)?;
+        let surfaces = match own {
+            Shape::Point(_) => self.fields(id)?.get(&F_SURFACES).map(row),
+            _ => None,
+        };
+        let Some(surfaces) = surfaces else {
+            return Ok(own);
+        };
+        // They are written in the frame of the thing the floor is of.
+        let thing = (self.tree.handle(id))
+            .and_then(|h| self.tree.node(h))
+            .and_then(|n| n.parent())
+            .unwrap_or(id);
+        let x = self.to_root(thing)?;
+        let mut best: Option<(i64, Shape)> = None;
+        for s in surfaces {
+            let [_, ring] = row(s) else { continue };
+            let s = Shape::Area(self.points(ring, &x)?);
+            let d = gap_to(&s, p);
+            if best.as_ref().is_none_or(|(b, _)| d < *b) {
+                best = Some((d, s));
+            }
+        }
+        Ok(best.map_or(own, |(_, s)| s))
     }
 
     /// The footprint of centred square boxes.

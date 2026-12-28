@@ -1856,3 +1856,62 @@ fn i11708_a_walk_to_a_furnished_room_or_a_thing_in_it_ends_in_that_room() {
         assert!(inside, "{what}, in the north room: {at:?}");
     }
 }
+
+/// A deck whose record stands 8 m beside it, as a floor of an imported place has its record at the world's origin. One
+/// who stands on it is no way off it and is not turned toward the record; from the ground the distance is to the
+/// deck's edge, and that is where one turns.
+#[test]
+fn a_floor_is_as_far_as_its_nearest_point_never_as_its_record() {
+    let deck = r#"{"id": "deck", "def": "core-small@1", "ref": "core-small@1", "parent": null,
+        "pose": [-36000, 0, 27000, 0], "world": [-36000, 0, 27000, 0], "scale_ppm": 1000000, "name": "deck",
+        "floors": [{"level": 0, "y": 2000,
+            "polygon": [[8000, -3000], [14000, -3000], [14000, 3000], [8000, 3000]]}]}"#;
+    let more = [deck.to_owned()];
+    let ahead = |b: &mut Bodies, live: &import_eden::Import| {
+        assert_eq!(until_ended(b, &live.tree, 3), None);
+        let pose = b.runner.controller.body(live.nodes["walker"]).unwrap().pose;
+        pose.orientation.rotate(Vec3::new(M, 0, 0)).unwrap()
+    };
+
+    // On the deck, facing +x, away from its record.
+    let (mut b, live, closed) = bench_on(&more, "deck/floor-0", [(9_000, 0), (13_000, 2_000)]);
+    let closed = Arc::new(closed);
+    b.closed = Arc::clone(&closed);
+    let world = World {
+        tree: &live.tree,
+        closed: &closed,
+    };
+    let (walker, floor) = (live.nodes["walker"], live.nodes["deck/floor-0"]);
+    assert_eq!(b.gap_of(Some(&world), floor, walker), Some(0));
+    b.face(Some(&world), walker, floor);
+    let kept = ahead(&mut b, &live);
+    assert!(kept.x > 999_000, "as it stood: {kept:?}");
+    let id = Id::new(Scope([0x88; 16]), 42).unwrap();
+    let asked = Asked {
+        body: walker,
+        actor: Actor::Soul(walker),
+        ask: Ask::Walk {
+            node: floor,
+            point: None,
+            gait: None,
+        },
+        fallbacks: Vec::new(),
+    };
+    let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+    let ended = until_ended(&mut b, &live.tree, 1_000);
+    assert_eq!(ended, Some((id, Ok(()))));
+    assert_eq!(b.away_of.get(&id), Some(&(floor, 0)), "on it");
+
+    // On the ground 22 m east of the deck's edge and 30 m from its record's line, facing +x.
+    let (mut b, live, closed) = bench_with(&more);
+    let world = World {
+        tree: &live.tree,
+        closed: &closed,
+    };
+    let (walker, floor) = (live.nodes["walker"], live.nodes["deck/floor-0"]);
+    assert_eq!(b.gap_of(Some(&world), floor, walker), Some(22_000));
+    b.face(Some(&world), walker, floor);
+    let turned = ahead(&mut b, &live);
+    assert!(turned.x < -999_900, "to the deck's edge, west: {turned:?}");
+}

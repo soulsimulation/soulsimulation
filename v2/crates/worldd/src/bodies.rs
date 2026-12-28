@@ -2924,8 +2924,8 @@ impl Bodies {
             .and_then(|mm| u64::try_from(mm).ok())
     }
 
-    /// The gap from where `body` stands to `target`'s shape (0 inside its area), or to a body it walked to, mm; none
-    /// when the two are in different frames and `target` is a body.
+    /// The gap from where `body` stands to `target`'s shape (0 inside its area, or on the floor it names), or to a body
+    /// it walked to, mm; none when the two are in different frames and `target` is a body.
     ///
     /// #8513: a thing's shape is where the world has it now (`world`), so the distance told is the distance there is;
     /// one in a hand is as far as its holder; one out of sight has no distance.
@@ -2957,11 +2957,10 @@ impl Bodies {
 
     /// 0.135: a body whose walk to `target` is done turns to face it, as a person does on arriving: toward a thing's
     /// origin or another Soul's body (the thing it sits in, when seated), on the level. A walk to a place it ends in
-    /// (the ground, a room, a building's main room, a point on one) turns it to what is there instead: the nearest
-    /// thing standing within [`NOTABLE_NEAR`] of it ([`notable_near`]), its facing kept when there is none. A walk to a
-    /// place on the ground that ends outside it (at a range's or a sea's edge) turns it to the nearest point of that
-    /// place's shape, or its middle when it stands right at it. One ending
-    /// within [`sim::controller::FACE_NEAR`] of what it faces keeps its facing ([`sim::controller::facing_toward`], the
+    /// (the ground, a floor, a room, a building's main room, a point on one) turns it to what is there instead: the
+    /// nearest thing standing within [`NOTABLE_NEAR`] of it ([`notable_near`]), its facing kept when there is none. A
+    /// walk to a place on the ground that ends outside it (at a range's or a sea's edge) turns it to the nearest point of
+    /// that place's shape, or its middle when it stands right at it. One ending within [`sim::controller::FACE_NEAR`] of what it faces keeps its facing ([`sim::controller::facing_toward`], the
     /// one rule a form's walk keeps too). One who leads another by the hand to a point on the ground or in a
     /// room keeps the way it went (#11335): the other stands at its side, and a turn to what is there would leave them
     /// back to front; it still ends a walk to a thing facing the thing. The turn is its legs' facing input, set by a
@@ -2994,7 +2993,7 @@ impl Bodies {
             } else {
                 middle
             })
-        } else if place || main_room(tree, target).is_some() {
+        } else if place || frame == target || main_room(tree, target).is_some() {
             let c = &self.runner.controller;
             // #8812: what stands there now, from the world; the map does not hear of every thing put down.
             let now = world.map_or(tree, |w| w.tree);
@@ -3008,10 +3007,10 @@ impl Bodies {
                 Some(w) if w.hides(target, body) => None,
                 Some(w) => match self.holder_of(w.tree, target) {
                     Some(holder) if holder == body => None,
-                    Some(holder) => self.toward(w.tree, holder, frame),
-                    None => self.toward(w.tree, target, frame),
+                    Some(holder) => self.toward(w.tree, holder, frame, at),
+                    None => self.toward(w.tree, target, frame, at),
                 },
-                None => self.toward(&self.town.tree, target, frame),
+                None => self.toward(&self.town.tree, target, frame, at),
             }
         };
         self.turn_to(body, at, to);
@@ -3033,7 +3032,7 @@ impl Bodies {
         let to = match self.pose(target) {
             Some((f, p)) if f == frame => Some(p),
             // #8513: where the world has it, never where the walking map's tree last had it.
-            _ => self.toward(live, target, frame),
+            _ => self.toward(live, target, frame, at),
         };
         if let Some(facing) = to.and_then(|to| sim::controller::facing_toward(at, to)) {
             turn_free(&mut self.runner.controller, body, facing);
@@ -3041,9 +3040,10 @@ impl Bodies {
     }
 
     /// Where `target`, a thing or another Soul's body, is in `frame`'s axes, on the level: its origin, or the thing it
-    /// sits in when it is seated or lying ([`Bodies::face`]).
+    /// sits in when it is seated or lying ([`Bodies::face`]); a floor's nearest point
+    /// to `at`, never its record, and nothing for the one `at` is on.
     /// `tree` is the tree the thing is read in: the world's (#8513).
-    fn toward(&self, tree: &Tree, target: Id, frame: Id) -> Option<Vec3> {
+    fn toward(&self, tree: &Tree, target: Id, frame: Id, at: Vec3) -> Option<Vec3> {
         match self.pose(target) {
             Some((f, p)) if f == frame => Some(p),
             // seated or lying: the thing it is in
@@ -3051,6 +3051,11 @@ impl Bodies {
                 .slots
                 .held_by(target)
                 .and_then(|t| select::origin_in(tree, t, frame).ok()),
+            None if target == frame => None,
+            None if target != self.town.ground && self.town.map.is_floor(target) => {
+                let near = select::nearest_in(tree, target, frame, at).ok();
+                near.map(|(near, _)| near)
+            }
             None => select::origin_in(tree, target, frame).ok(),
         }
     }
