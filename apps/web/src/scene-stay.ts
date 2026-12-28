@@ -46,8 +46,9 @@ const TALK = 30;
 const NEARER = 25;
 /** Who stands takes less of the picture's height than this: small. */
 const SMALL = .5;
-/** Who tells the others something is seen from the front from here on (1: straight on), and what that is worth: more than two half
- *  turned faces and a back are above one face and two cheeks (.4), less than two cheeks are above two backs (.6). */
+/** Who tells the others something is seen from the front from here on (1: straight on), and what that is worth to the first picture, if of
+ *  three nobody else shows only a back, of four one, of five two: more than two half turned faces and a back are above one face and two
+ *  cheeks (.4). At later cuts it counts for nothing: there two who talk keep their sides. */
 const FRONT = .8, FRONTAL = .55;
 /** The lines of sight the indoor camera's own search gets of one step: one look at the first of them (`INTERIOR.direct.lead`). */
 export const LOOK = 24;
@@ -342,8 +343,9 @@ export class SceneStay {
     const left = (p: V3, a: string, b: string) => { const x = this.frame[a].p, y = this.frame[b].p; return (x[0] - p[0]) * (y[2] - p[2]) - (x[2] - p[2]) * (y[0] - p[0]) > 0; };
     const kept = (v: CameraPose) => { const p = v.position as V3; return (pair.every((x, i) => !i || left(p, pair[i - 1], x) === left(from, pair[i - 1], x)) ? SIDES : 0) - (other?.at.before && near(p, other.at.before) ? BEFORE : 0); };
     const speaker = this.speaker(of), teller = this.teller(of), shows = (v: CameraPose, x: string | undefined) => !!x && turned(this.frame[x], v.position as V3) > .2;
+    const front = (v: CameraPose) => { const t = of.map(x => turned(this.frame[x], v.position as V3)); return t[of.indexOf(teller!)] > FRONT && t.filter(x => x <= -.35).length <= Math.max(0, of.length - 3) ? FRONTAL : 0; };
     // (the face of who tells before those of all who listen, but nobody hidden for it)
-    const told = (v: CameraPose) => (shows(v, speaker) ? .1 : 0) + (shows(v, teller) ? of.length - 1 + (turned(this.frame[teller!], v.position as V3) > FRONT ? FRONTAL : 0) : 0);
+    const told = (v: CameraPose) => (shows(v, speaker) ? .1 : 0) + (shows(v, teller) ? of.length - 1 + (other ? 0 : front(v)) : 0);
     const small = (v: CameraPose) => 1.75 / (2 * off(v.position as V3, v.target as V3) * Math.tan(v.fov * Math.PI / 360)) < SMALL ? .25 - told(v) : -told(v), worse = (v: CameraPose) => small(v) - (other ? kept(v) : 0);
     const all = (yield* this.places(room, of, aspect)).filter(v => !other || !near(v.position as V3, from)).map(pose => ({ pose, most: this.judge(pose, of, aspect, false, back).worth - worse(pose) })).sort((a, b) => b.most - a.most);
     let top: Found = null, rank = 0;

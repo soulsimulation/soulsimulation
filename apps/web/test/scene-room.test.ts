@@ -441,6 +441,16 @@ test('who tells is shown from the front where the others are seen as well; not w
     assert.ok(into(w, 'ada', front) > .8 && into(w, 'ada', half) > .2 && into(w, 'ada', half) < .8); for (const id of ['bo', 'cy']) assert.ok(into(w, id, front) < -.35 && into(w, id, half) > from && into(w, id, half) < to, `${id} ${into(w, id, front).toFixed(2)} ${into(w, id, half).toFixed(2)}`);
     places(w, order, look); w.again(); assert.deepEqual(w.at(), half, name); w.close(); }
 });
+test('who tells and a listener who answers keep their sides of the picture: the front of who tells counts for the first one only', async () => {
+  let all = 0, changed = 0;
+  for (let k = 0; k < 12; k++) for (const aspect of [16 / 9, .4615]) { // (rings of three, each a little uneven)
+    const ids = ['ada', 'bo', 'cy'], who: Who = Object.fromEntries(ids.map((id, i) => { const a = (i * 120 + 25 * Math.sin(k * 7 + i * 3)) * Math.PI / 180, r = 1.2 + .3 * Math.sin(k * 5 + i); return [id, { at: [30 + r * Math.cos(a), 30 + r * Math.sin(a)] as [number, number], to: [30, 30] as [number, number] }]; }));
+    const w = await stay(who, [30, 1.6, 40], true, aspect, true); for (const id of ids) w.put(id, who[id]!.at, [30, 30], id === 'ada' ? 'tell-story' : 'listen'); w.again(); let n = 0, next = 0;
+    const left = (p: V) => { const a = w.frame.ada!.p, b = w.frame.bo!.p; return (a[0]! - p[0]!) * (b[2]! - p[2]!) - (a[2]! - p[2]!) * (b[0]! - p[0]!) > 0; };
+    const rows = w.play(130, () => { if (clock >= next) { speakingNow.set(n % 2 ? 's_bo' : 's_ada', { colour: '', since: clock * 1000, thread: 't', text: 'a line of nine seconds' }); next = clock + 9 + [6, 10, 8][n++ % 3]!; } });
+    rows.forEach((r, i) => { if (i && r.cut) { all++; if (left(r.pose.position) !== left(rows[i - 1]!.pose.position)) changed++; } }); w.close(); }
+  assert.ok(all >= 60, `${all}`); assert.ok(changed <= 1, `${changed} of ${all}`);
+});
 test('a newcomer is taken in while the camera turns after the others: the turn goes on, it does not stop dead', async () => {
   let taken = 0; for (let k = 0; k < 24; k++) for (const wait of [1.6, 2.2]) {
     const w = await stay(LAWN, [30.8, 1.6, 40]), ids = [...Object.keys(LAWN), 'dee'], a = k * Math.PI / 12; w.play(15); w.put('dee', [30.8 + 1.5 * Math.cos(a), 30.5 + 1.5 * Math.sin(a)], [30.8, 30.5], 'idle'); if (!ids.every((id) => whole(w, id))) { w.close(); continue; } w.play(wait);
