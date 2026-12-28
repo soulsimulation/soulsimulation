@@ -664,14 +664,8 @@ export class V2Bridge {
   private touchOf(target: string, contact: string): [number, number, number] | null {
     const n = this.nodes.get(target);
     if (!n) return null;
-    const p = this.pointsOf(this.entryOf(n)).get(contact), at = p?.role === 'contact' ? p.at : null;
+    const p = this.pointsOf(n.kind).get(contact), at = p?.role === 'contact' ? p.at : null;
     return at ? this.worldMm(target, [at[0] * 1000, at[1] * 1000, at[2] * 1000]) : null;
-  }
-
-  /** The kind whose entry thing `n` goes by: its own, or, for one with no entry, the one it borrows (field 27: an easel's mural panel). */
-  private entryOf(n: { kind: string; fields?: Readonly<Record<number, unknown>> | null }): string {
-    const lent = n.fields?.[27];
-    return typeof lent === 'string' && !this.kindEntryBytes.has(n.kind) && !kindEntry(n.kind.split('@')[0]) ? lent : n.kind;
   }
 
   /** The points a kind's entry declares (a creator's definition in the stream, else the content kinds the page has), mm
