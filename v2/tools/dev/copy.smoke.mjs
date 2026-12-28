@@ -107,12 +107,14 @@ let c = await copy('pond-village', '--page');
 assert.ok(c.ids.length >= 6, `the page's launcher is one more: ${c.ids}`);
 assert.match(c.out, /^soul .*\(not started: .*--with-soul/m); assert.match(c.out, /^god .*\(not started: /m);
 // The first command of each at once, as agents send them: the two clients share a home, and neither start breaks the other's.
-const [status, creator] = await Promise.all([['soul', 'status'], ['god', 'status']].map(([of, ...words]) => new Promise((ok, no) => {
+const [answered, creator] = await Promise.all([['soul', 'status'], ['god', 'status']].map(([of, ...words]) => new Promise((ok, no) => {
   execFile(join(c.dir, of), words, { timeout: 120_000, maxBuffer: 1 << 26 }, (e, out, err) => (e ? no(new Error(`${of}: ${err}`)) : ok(JSON.parse(out.trim().split('\n').at(-1)))));
 })));
 Object.assign(c, { used: true, ids: running(c.dir) });
-assert.ok(creator.connected, JSON.stringify(creator).slice(0, 300));
+assert.ok(answered.ok !== false && creator.connected, JSON.stringify([answered, creator]).slice(0, 600));
 assert.ok(c.ids.length >= 8, `and with those commands its Soul's client and its creator's: ${c.ids}`);
+let status = answered; // the first answer may come before its client has the world
+for (const end = Date.now() + 60_000; !status.connected; await sleep(250), status = soul(c, 'status')) assert.ok(Date.now() < end, 'the Soul did not connect');
 const slug = new URL(c.world).pathname.split('/')[2];
 assert.equal(slug, `pond-village-copy-${c.build.slice(4, 12)}`);
 if (process.env.V2_BIN) assert.equal(c.build, `1220${createHash('sha256').update(readFileSync(join(process.env.V2_BIN, 'worldd'))).digest('hex')}`);
