@@ -1797,6 +1797,34 @@ fn upright_sides(load: &Load, rot: Quat) -> Option<[Vec3; 3]> {
     Some([thin, wide, turned[up]])
 }
 
+/// What the put `s` of crew `key`'s `load` needs clear (#9242): the part's middle on each leg of its track by half its
+/// length, as it may turn on it, and each walk beside it. None where the part isn't in that crew's hands.
+pub(super) fn put_ways(
+    tree: &Tree,
+    c: &Controller,
+    (key, s): (Id, &crate::assembly::Setting),
+    load: &Load,
+) -> Option<Vec<Way>> {
+    let part = tree.node(tree.handle(s.part)?)?;
+    let slot = part.place().filter(|_| part.parent() == Some(key))?;
+    let held = sim::ground::scene::Xform {
+        pos: slot.position,
+        rot: slot.orientation,
+    };
+    let middle = held.point(load.middle).ok()?;
+    let over = |(pos, rot): (Vec3, Quat)| sim::ground::scene::Xform { pos, rot }.point(middle).ok();
+    let mut at = over(s.start)?;
+    let mut ways = Vec::new();
+    for leg in s.legs() {
+        let to = over(leg)?;
+        ways.push(([at, to], load.half_length));
+        at = to;
+    }
+    let walk = |w: crate::assembly::Walk| ([w.from, w.to], class_radius(c, w.body) * 1000);
+    ways.extend(s.paths().map(walk));
+    Some(ways)
+}
+
 /// What `load` takes up on the plan where it stands or lies at `x`: its own rectangle. None when it leans.
 pub(super) fn own_outline(
     load: &Load,
@@ -2831,7 +2859,7 @@ impl Engine {
         who: &[&Member],
         now: Micros,
     ) -> Vec<(Id, StepClear)> {
-        self.stand_back_off(tree, b, (activity, plan), (who, None), now)
+        self.stand_back_off(tree, b, (activity, plan), (who, &[]), now)
     }
 
     /// The same, clear of `over` as well: where a crew has to go with its part (#11485).
@@ -2840,7 +2868,7 @@ impl Engine {
         tree: &Tree,
         b: &crate::bodies::Bodies,
         (activity, plan): (Id, Id),
-        (who, over): (&[&Member], Option<Way>),
+        (who, over): (&[&Member], &[Way]),
         now: Micros,
     ) -> Vec<(Id, StepClear)> {
         let (c, town) = (&b.runner.controller, &b.town);
@@ -5534,6 +5562,28 @@ impl Engine {
         Some((k.board, k.ground, ways))
     }
 
+    /// #9242: a body has held crew `crew`'s lift for [`SETTLING_SAID`]: the part, its ground, that body, and what the lift
+    /// needs clear: the part where it lies, over the length of its middle by half its width, and each lifter's place.
+    fn held_lift_ways(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        now: Micros,
+    ) -> Option<(Id, Id, Id, Vec<Way>)> {
+        let by = self.lift_held_by(crew)?;
+        (self.lift_held_for(crew, now)?.ge(&SETTLING_SAID)).then_some(())?;
+        let k = self.carries.get(&crew)?;
+        let [f, h, ..] = self.activities.members(crew)? else {
+            return None;
+        };
+        let feet = |m: &Member| stands_on(tree, c, k.ground, m.body).ok();
+        let [a, z] = [feet(f)?, feet(h)?];
+        let mut ways = vec![middle_of_lay(&k.landing(a, z).ok()?)];
+        ways.extend([(f, a), (h, z)].map(|(m, p)| ([p, p], class_radius(c, m.body) * 1000)));
+        Some((k.board, k.ground, by, ways))
+    }
+
     /// Where crew `crew` gets no further with its part for want of room: the part, its ground, who stands in the way when
     /// a step was refused for somebody, and what is to be clear of them. Its part's way out or back with the two walks beside
     /// it, where a standing part comes down ([`Engine::lowering_held_by`]), a part let down level
@@ -5559,6 +5609,7 @@ impl Engine {
         (paused.map(walks))
             .or_else(|| self.lowering_held_by(c, crew).map(lowered))
             .or_else(|| self.held_up_ways(tree, c, crew))
+            .or_else(|| self.held_lift_ways(tree, c, crew, now))
             .map(|(part, ground, by, ways)| (part, ground, Some(by), ways))
             .or_else(|| {
                 let (part, ground, ways) = self.laying_ways(tree, c, crew, now)?;
