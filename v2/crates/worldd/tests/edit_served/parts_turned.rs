@@ -240,3 +240,11 @@ fn i11678_a_crews_walk_is_not_broken_off_for_one_it_does_not_come_near() {
 fn i11678_a_part_that_made_way_goes_in_once_the_other_stands() {
     rack_goes_up_whole("made-way", 15);
 }
+
+/// Two carry a beam past a post on a short walk that turns them. The one behind is always a little late, and the end of the
+/// beam would meet the post: they look for a better way first, and go it. Before, they were stopped there twice, the beam
+/// below went in first, and this one had no way left.
+#[test]
+fn i11678_a_crew_keeps_off_a_post_that_its_part_meets_with_the_one_behind_late() {
+    rack_goes_up_whole("one-behind", 6);
+}

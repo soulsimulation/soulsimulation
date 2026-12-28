@@ -1,8 +1,9 @@
 //! #6034: how a build's crew walks its part to where it goes in, with room for the part on the way.
 //!
 //! A crew that stands with its part and is about to be sent on asks first whether its one walk there is clear, as each
-//! step of it will be judged ([`room::walk_clear`]). When it is not, the way thread searches one ([`CrewAsk`]), once,
-//! while the crew stands and waits; nothing is asked again while it does. Then:
+//! step of it will be judged ([`room::walk_clear`]). When it is not, or when its load would meet something with its back
+//! one a little behind, as it really goes ([`room::walk_clear_trailing`], #11678), the way thread searches one
+//! ([`CrewAsk`]), once, while the crew stands and waits; nothing is asked again while it does. Then:
 //!
 //! - **A way** is walked pose by pose, each pose one walk with its heading. Before each the walk is checked again as
 //!   things are then, so a post that has come since or a crew that stopped short has it searched afresh, at most
@@ -571,11 +572,18 @@ impl Engine {
             front[0] - (x * span / n) as i64,
             front[1] - (z * span / n) as i64,
         ];
-        if self.way_clear(tree, c, (crew, now), errand, at, (front, back)) != Some(false) {
-            return go;
-        }
         let was = self.routes.get(&crew).filter(|r| r.errand == errand);
         let (tries, found) = was.map_or((0, 0), |r| (r.tries, r.found));
+        if self.way_clear(tree, c, (crew, now), errand, at, (front, back)) != Some(false) {
+            // Its back trails: where the load would meet something so, a better way is searched for, once.
+            let trails = |(ask, fixed, _): (Ask, Cow<'_, Fixed>, Read)| {
+                room::walk_clear_trailing(&ask, &fixed)
+            };
+            let asked = self.crew_ask(tree, c, (crew, now), at, (front, back));
+            if tries > 0 || asked.is_none_or(trails) {
+                return go;
+            }
+        }
         if tries >= TRIES {
             // Each way found was held up before its end, or what a search read has changed since.
             let held = match self.build_waits.get(&crew) {
