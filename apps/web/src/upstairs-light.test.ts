@@ -34,5 +34,6 @@ test('a round thing in the light goes dark without a line, and a floor that slop
 test('the shader asks it once for each upper layer, with the surface as it is without its bumps', () => {
   installNightLighting(); const end = THREE.ShaderChunk.lights_fragment_end;
   assert.equal(end.match(/edenFacesLight\(/g)?.length, 1); assert.ok(end.indexOf('edenFacesLight(') > end.indexOf('for(int edenI=1;'), 'the ground\'s own layer is left as it was');
+  assert.match(THREE.ShaderChunk.project_vertex, /#ifdef USE_SKINNING\nvEdenAllRound=1\.0;/); assert.match(end, /max\(vEdenAllRound,edenFacesLight\(/, 'a body keeps it all');
   assert.match(THREE.ShaderChunk.lights_pars_begin, /float edenFacesLight\(/); assert.match(THREE.ShaderChunk.normal_fragment_begin, /vec3 nonPerturbedNormal = normal;/);
 });

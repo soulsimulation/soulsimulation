@@ -12,7 +12,7 @@ export const UNDER_ROOF_GLSL=`float edenUnderRoof(float rise,float up){
 /** #11630: a lamp upstairs lights what faces it, not the outside of its house. How much of an upper storey's light a surface
  *  keeps, by that light half a metre before it (`before`) and half a metre behind it (`behind`): a room's own walls look into
  *  their light and a floor looks along it, they keep all; the outer side of a wall, a post, a shutter and a roof look away
- *  from it. In a round pool the comparison depends only on how far behind the surface its lamp stands: none is left at 35 cm. */
+ *  from it. A body is lit all round, as on the ground. In a round pool the comparison depends only on how far behind the surface its lamp stands: none is left at 35 cm. */
 const FACE_REACH=0.5,FACE_DARK=-0.06;
 export const FACES_LIGHT_GLSL=`float edenFacesLight(float before,float behind){
  return smoothstep(${FACE_DARK.toFixed(3)},0.0,(before-behind)/max(before+behind,0.0001));
@@ -234,7 +234,7 @@ export function installNightLighting(texture=paintNightMap([],[])){
  if(installed)return;installed=true;installedTexture=texture;
  useMap(texture,NIGHT_MAP_BOUNDS);
  const f=(n:number)=>n.toFixed(4);
- THREE.ShaderChunk.common+='\nvarying vec3 vEdenNightWorld;\n';
+ THREE.ShaderChunk.common+='\nvarying vec3 vEdenNightWorld;\nvarying float vEdenAllRound;\n';  // vEdenAllRound: 1 a body, which every lamp lights all round, so no face goes dark
  THREE.ShaderChunk.project_vertex+=`
 vec4 edenNightWorld=vec4(transformed,1.0);
 #ifdef USE_BATCHING
@@ -244,6 +244,11 @@ edenNightWorld=batchingMatrix*edenNightWorld;
 edenNightWorld=instanceMatrix*edenNightWorld;
 #endif
 vEdenNightWorld=(modelMatrix*edenNightWorld).xyz;
+#ifdef USE_SKINNING
+vEdenAllRound=1.0;
+#else
+vEdenAllRound=0.0;
+#endif
 `;
  // #6678: the map holds `layers` layers stacked in v (the ground's first); an upper storey's layer lights only surfaces at
  // or above its floor (alpha), so its pools never reach the rooms below through their ceilings.
@@ -282,7 +287,7 @@ if(uEdenNight.x>0.0){
    edenUpper.rgb*=clamp((edenRise+0.1)/0.06,0.0,1.0)*clamp(1.0-max(0.0,edenRise-1.0)/7.0,0.2,1.0);
    if(edenUpper.r+edenUpper.g+edenUpper.b>0.004){
     vec2 edenAhead=${f(FACE_REACH)}*vec2(dot(nonPerturbedNormal,viewMatrix[0].xyz),dot(nonPerturbedNormal,viewMatrix[2].xyz))/uEdenLightMap.bounds.zw;
-    edenSum+=edenUpper.rgb*edenFacesLight(edenNightEnergy(edenUv+edenAhead,float(edenI)),edenNightEnergy(edenUv-edenAhead,float(edenI)));
+    edenSum+=edenUpper.rgb*max(vEdenAllRound,edenFacesLight(edenNightEnergy(edenUv+edenAhead,float(edenI)),edenNightEnergy(edenUv-edenAhead,float(edenI))));
    }
   }
   reflectedLight.indirectDiffuse+=diffuseColor.rgb*edenSum*uEdenNight.x;
