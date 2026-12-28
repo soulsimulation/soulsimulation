@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-After a hedge, a fence or a railway is moved, a Soul no longer puts a thing down inside it, nor is it refused where nothing stands. (#11261)
+After a creator moves a hedge, a fence or a railway, things can be put down where it stood, and no longer inside it where it stands now. (#11261)
