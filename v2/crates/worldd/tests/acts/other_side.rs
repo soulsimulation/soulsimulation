@@ -77,14 +77,21 @@ fn waits_for(what: &str, answer: Answer, holder: usize) {
     assert!(why.contains("; next: "), "{what}: {why}");
 }
 
-/// How many acts hold something of the thing, by the links in the log.
-fn held(g: &Game) -> usize {
+/// The links of the acts under way at the thing, by who acts: `souls:reserves` of one that takes a place of it or all of
+/// it, `souls:moves-at` of one that only moves there (#11327), which a client looking for a free place doesn't count.
+fn links(g: &Game) -> BTreeMap<Id, String> {
     let r = g.now();
     let t = r.tree();
-    let links = t.links_at(band());
-    (links.iter())
-        .filter(|e| t.ty(e).as_str() == "souls:reserves")
-        .count()
+    let links = t.links_at(band()).iter();
+    links
+        .map(|e| (e.other, t.ty(e).as_str().to_owned()))
+        .filter(|(_, ty)| sim::forms::uses(ty))
+        .collect()
+}
+
+/// How many acts hold something of the thing.
+fn held(g: &Game) -> usize {
+    links(g).len()
 }
 
 fn place_of(r: &Replica, k: usize) -> Option<u64> {
@@ -110,6 +117,9 @@ fn i11315_the_other_swing_is_free_while_a_friend_is_pushed() {
     waits_for("a second push of the same swing", same(), 1);
     let sits = asks(&mut g, 2, "test:swing", 1);
     assert_eq!((push(), sits()), (vec![], vec![]), "both go on");
+    let at = |k: usize| links(&g).remove(&member(k));
+    assert_eq!(at(1).as_deref(), Some("souls:moves-at"), "takes no place");
+    assert_eq!(at(2).as_deref(), Some("souls:reserves"), "takes the other");
     g.all(Vec::new(), 300);
     assert_eq!(push(), vec![Ok(())], "the push");
     assert_eq!(place_of(&g.now(), 2), Some(2), "and the other swing taken");

@@ -494,10 +494,13 @@ async fn a_movement_of_twelve_seconds_is_made_to_its_end() {
 /// An activity of two, `plain`, with `moves` of its own, whose roles each name `mv` and no place: each stays where it
 /// stands.
 fn shared(plain: &str, moves: &str, mv: &str, beat: bool) -> String {
-    let beat = if beat { r#""on_beat":true,"# } else { "" };
-    let role = format!(
-        r#"{{"need":"required","move":"{mv}",{beat}"places":{{"in":"here","within_mm":6000}}}}"#
-    );
+    let beat = if beat { r#","on_beat":true"# } else { "" };
+    of_two(plain, moves, &format!(r#""move":"{mv}"{beat}"#))
+}
+
+/// An activity of two, `plain`, with `moves` of its own, whose roles each say `does` and no place.
+fn of_two(plain: &str, moves: &str, does: &str) -> String {
+    let role = format!(r#"{{"need":"required",{does},"places":{{"in":"here","within_mm":6000}}}}"#);
     let link =
         |n: u8| format!(r#"{{"n":{n},"from":"body","most":1,"audience":{{"rule":"everyone"}}}}"#);
     format!(
@@ -551,17 +554,27 @@ fn asks(h: &mut Hand, verb: &str, target: Id, name: Option<&str>) {
 /// The two of `hands` in the activity `plain`, which the world serves since its definition: proposed by the first,
 /// joined by both and started.
 fn together(w: &Seeded, hands: &mut [Hand], plain: &str) {
-    let row = found("the activity is served", || {
+    let row = served_row(w, plain);
+    assert!(
+        row.get("near_m").is_none(),
+        "nobody need stand near: {row:?}"
+    );
+    begins(w, hands, plain, &row);
+}
+
+/// The row the world serves for the activity `plain`.
+fn served_row(w: &Seeded, plain: &str) -> json::Value {
+    found("the activity is served", || {
         let text = std::fs::read_to_string(w.dir.join("activities.json")).ok()?;
         let all = json::parse(&text).ok()?;
         let mut rows = all.get("activities")?.arr()?.iter();
         rows.find(|a| a.get("kind").and_then(json::Value::str) == Some(plain))
             .cloned()
-    });
-    assert!(
-        row.get("near_m").is_none(),
-        "nobody need stand near: {row:?}"
-    );
+    })
+}
+
+/// The two of `hands` propose, join and start the activity `plain`, served as `row`.
+fn begins(w: &Seeded, hands: &mut [Hand], plain: &str, row: &json::Value) {
     let name = row.get("name").and_then(json::Value::str).unwrap();
     asks(&mut hands[0], "activity:propose", w.ground, Some(name));
     let (a, ..) = found("the proposed activity", || live(w, plain));
@@ -651,5 +664,193 @@ async fn a_roles_own_movement_is_made_where_each_member_stands_and_full_hands_le
         }
         over(&w, &mut hands, plain, beat);
     }
+    drop(process);
+}
+
+/// #10932: what each role's members do is served beside the role, and whether it touches another: whoever is asked for a
+/// hug knows it for one before it says yes.
+#[test]
+fn a_served_activity_says_what_its_roles_do_and_what_touches() {
+    let text = |k: &str| std::fs::read_to_string(content(&format!("together/{k}.json"))).unwrap();
+    let mut entries: Vec<(String, json::Value)> = ["hug", "dance_together", "follow"]
+        .iter()
+        .map(|k| (format!("eden:{k}"), json::parse(&text(k)).unwrap()))
+        .collect();
+    // A creator's own: the hug's entry with a clap in the hug's place.
+    let claps = text("hug").replace(r#""move": "hug""#, r#""move": "clap""#);
+    let claps = claps.replace("eden:hug", "mine:applause");
+    entries.push(("mine:applause".to_owned(), json::parse(&claps).unwrap()));
+    let kinds = worldd::activity_kinds::activity_kinds(&entries).unwrap();
+    let library = worldd::moves::library().unwrap();
+    let served = worldd::activity_kinds::served_activities(&entries, &kinds, &library);
+    let makes = |kind: &str| -> Vec<String> {
+        let mut rows = served.get("activities").unwrap().arr().unwrap().iter();
+        let row = rows.find(|a| a.get("kind").and_then(json::Value::str) == Some(kind));
+        let roles = row.unwrap().get("roles").unwrap().arr().unwrap().iter();
+        roles
+            .map(|r| r.get("moves").map(json::Value::to_json).unwrap_or_default())
+            .collect()
+    };
+    let hugs = r#"[{"move":"hug","touches":true}]"#;
+    assert_eq!(makes("eden:hug"), [hugs, hugs]);
+    let claps = r#"[{"move":"clap"}]"#;
+    assert_eq!(makes("mine:applause"), [claps, claps], "touching nobody");
+    let dances = r#"[{"move":"dance"}]"#;
+    assert_eq!(makes("eden:dance_together"), [dances, dances]);
+    assert_eq!(makes("eden:follow"), ["", ""]);
+}
+
+/// #10932: a creator's greeting of several movements in order, for two who meet on open ground. Whoever is asked is told
+/// the whole list by the world before it says yes. Both make each at one moment, the next when the one before has ended
+/// for both, the clap and the creator's own where each stands, metres apart; then it is over. A list that cannot be made
+/// is refused as it is defined, by its path.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_make_a_greeting_of_several_movements_in_order_and_together() {
+    let (w, socket, process, scope, mut god) = opened("ownlist", 2).await;
+    let table = format!(r#"{{"salute":{}}}"#, raised("[null,[180,90,190]]", ""));
+    let list = |l: &str| of_two("mine:welcome", &table, &format!(r#""moves":[{l}]"#));
+    for (l, at, why) in [
+        (r#""wave""#, "roles.one.moves", "a list of 2 to 8 movements"),
+        (r#""wave","clapp""#, "roles.one.moves.1", "nearest: clap"),
+        (
+            r#""hold_hand","wave""#,
+            "roles.one.moves.0",
+            "lasts until somebody leaves",
+        ),
+    ] {
+        god.refused(&w, &list(l), [at, why]).await;
+    }
+    let full = god
+        .defines(&w, &list(r#""wave","salute","clap","bow""#))
+        .await;
+    let mut hands: Vec<Hand> = (1..=2)
+        .map(|n| Hand::new(&socket, &w, Id::new(scope, n).unwrap()))
+        .collect();
+    for (h, x) in hands.iter_mut().zip([5 * M, 8 * M]) {
+        walked(h, &w, x);
+    }
+    let bodies: Vec<Id> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
+    let row = served_row(&w, "mine:welcome");
+    let own = format!("{full}/salute");
+    let roles = row.get("roles").and_then(json::Value::arr).unwrap();
+    for r in roles {
+        assert_eq!(
+            r.get("moves").map(json::Value::to_json),
+            Some(format!(
+                r#"[{{"move":"wave"}},{{"move":"{own}"}},{{"move":"clap"}},{{"move":"bow"}}]"#
+            )),
+            "what whoever is asked says yes to"
+        );
+    }
+    let before = bodies.iter().map(|b| told(&w, *b).len());
+    let before: Vec<usize> = before.collect();
+    begins(&w, &mut hands, "mine:welcome", &row);
+    over(&w, &mut hands, "mine:welcome", false);
+    let started = |i: usize| -> Vec<(String, u64, Id)> {
+        let all = told(&w, bodies[i]);
+        let mut out: Vec<(String, u64, Id)> = Vec::new();
+        for r in &all[before[i]..] {
+            let Value::Map(r) = r else { panic!("{r:?}") };
+            let Value::Uint(at) = &r[&7] else {
+                panic!("{r:?}")
+            };
+            let to = replica::effects::read_id(&r[&5]).unwrap();
+            let one = (text(&r[&2]), *at, to);
+            if !out.contains(&one) {
+                out.push(one);
+            }
+        }
+        out
+    };
+    let (one, other) = (started(0), started(1));
+    println!("one: {one:?}\nother: {other:?}");
+    let names: Vec<&str> = one.iter().map(|m| m.0.as_str()).collect();
+    assert_eq!(names, ["souls:wave", &own, "souls:clap", "souls:bow"]);
+    let when = |l: &[(String, u64, Id)]| -> Vec<(String, u64)> {
+        l.iter().map(|m| (m.0.clone(), m.1)).collect()
+    };
+    assert_eq!(when(&one), when(&other), "both make each at one moment");
+    let at_whom: Vec<Id> = one.iter().map(|m| m.2).collect();
+    let (me, it) = (bodies[0], bodies[1]);
+    assert_eq!(at_whom, [it, me, me, it], "turned to the other, or alone");
+    assert!(one.windows(2).all(|m| m[0].1 < m[1].1), "in order");
+    drop(process);
+}
+
+/// The baby of the creators' help: carried in one hand, and rocked with the hand that holds it, eight seconds unless told.
+const BABY: &str = r#"{"format": "souls-entry/1", "kind": "mine:baby", "owner": "thing",
+ "points": {"grip": {"role": "grip", "at_mm": [0, 70, 0]}}, "geometry": {"bounds_mm": [170, 140, 100]},
+ "moves": {"rock": {"claims": ["manipulator"], "blocks": ["manipulator"], "cancels_on": ["claim_taken"],
+   "effector": "hand", "reach_mm": 700, "uses_held": true, "phases": {"start_up_us": 500000, "recovery_us": 2500000},
+   "draw": {"loop": true, "keys": [{"at_permille": 0, "hands": [null, [260, -60, -200]]},
+     {"at_permille": 500, "hands": [null, [260, 60, -160]]}]}}},
+ "forms": {"take": {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}],
+     "steps": [{"step": "take"}], "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]},
+   "rock": {"who": "holder", "starts": "act", "takes": {"for": {"type": "count"}}, "needs": [{"need": "held_by_actor"}],
+     "steps": [{"step": "move", "move": "rock", "for_s": {"arg": "for", "default": 8}}], "effects": []}},
+ "motion": {"how": "one_hand"}, "loose": {"ever": true}}"#;
+
+/// `verb` at `thing`, sent a second and a half after a walk to `to` on the open ground: the first of the two that ends,
+/// then the other and how long after.
+fn on_the_way(h: &mut Hand, w: &Seeded, verb: &str, thing: Id, to: i64) -> (Got, Got, Duration) {
+    h.walk_to(w.ground, v3(to, 0, 7 * M));
+    std::thread::sleep(Duration::from_millis(1_500));
+    h.send(verb, thing, BTreeMap::new());
+    let first = socket_end(&mut h.s);
+    let since = Instant::now();
+    let second = socket_end(&mut h.s);
+    let after = since.elapsed();
+    println!("{verb} on the way: {first:?}, then after {after:?} {second:?}");
+    (first, second, after)
+}
+
+/// #10932: a creator's movement of the hands alone is made while its Soul walks, as a wave is (intents rule 10, #4171):
+/// the act ends in the middle of the way, and the walk goes on to its own end. One that leans takes the legs, so the walk
+/// ends for it. A baby in the hand is rocked on the way, and on after the walk has ended, until its own time is over.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_creators_movement_of_the_hands_is_made_on_the_way_and_the_walk_goes_on() {
+    let (w, socket, process, scope, mut god) = opened("ownwalk", 1).await;
+    let salute = raised("[null,[180,90,190]]", "");
+    let leans = salute
+        .replace(
+            r#""at_permille":500,"#,
+            r#""at_permille":500,"lean_mrad":200,"#,
+        )
+        .replace(r#"["manipulator"]"#, r#"["manipulator","locomotion"]"#);
+    let table = format!(r#"{{"salute":{salute},"bow_low":{leans}}}"#);
+    let bend = format!(
+        r#""forms":{{"bend":{{"who":"anyone","starts":"act","steps":[{}]}},"#,
+        step("bow_low")
+    );
+    let entry = board("mine:board", &table, &step("salute")).replace(r#""forms":{"#, &bend);
+    let full = god.defines(&w, &entry).await;
+    let at = god.places(&w, &full, 9 * M).await;
+    let baby_kind = god.defines(&w, BABY).await;
+    let baby = god.places(&w, &baby_kind, 12 * M).await;
+    let mut h = Hand::new(&socket, &w, Id::new(scope, 1).unwrap());
+    walked(&mut h, &w, 5 * M);
+    let body = body_of(&w, h.soul);
+    let (saluted, walk, after) = on_the_way(&mut h, &w, "mine:greet", at, 14 * M);
+    assert_eq!((saluted.kind, walk.kind), (1, 1), "both are done");
+    assert!(after > Duration::from_secs(1), "it walked on for {after:?}");
+    let (walk, bent, _) = on_the_way(&mut h, &w, "mine:bend", at, 5 * M);
+    assert_eq!((walk.reason.as_str(), bent.kind), ("claim-taken", 1));
+    let [salute, low] = ["salute", "bow_low"].map(|n| format!("{full}/{n}"));
+    assert_eq!(names(&made(&w, body)), [&*salute, &*low]);
+
+    walked(&mut h, &w, 11_400_000);
+    let got = does(&mut h, "mine:take", baby);
+    assert_eq!(got.kind, 1, "the baby is taken up: {got:?}");
+    let (walk, rocked, after) = on_the_way(&mut h, &w, "mine:rock", baby, 5 * M);
+    assert_eq!((walk.kind, rocked.kind), (1, 1), "both are done");
+    assert!(after > Duration::from_secs(1), "rocked on for {after:?}");
+    let then = made(&w, body);
+    let rock = format!("{baby_kind}/rock");
+    println!("made: {:?}", &then[2..]);
+    assert!(then[2..].iter().any(|(n, _)| *n == rock));
+    let (copy, _) = served_copy(&w);
+    let t = copy.tree();
+    let n = t.node(t.handle(baby).unwrap()).unwrap();
+    assert_eq!(n.parent(), Some(body), "the baby is still in the hand");
     drop(process);
 }

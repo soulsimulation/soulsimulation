@@ -28,6 +28,7 @@ import { useFileMusic } from './music-source.ts';
 import type { ScoreConductor, ScoreNamespace, ScorePieceModule } from '../score/playlist/engine.d.mts';
 import type { FilePlayer } from './music-file.ts';
 import { registerMusicControls, setMusicView, type MusicStatus } from '../music-status.ts';
+import { loadAlone } from '../quietly.ts';
 
 export const TRACK_S = 240, FADE_S = 4, GAP_S = 0.25, GRACE_S = 12, PREFETCH_S = 20, LOOK_AHEAD_S = 0.3, VOLUME_RAMP_S = 0.9, FILE_FAILURES_MAX = 3, BLOCKED_AFTER_MS = 1500;
 let trackS = TRACK_S;
@@ -74,7 +75,7 @@ function loadFiles() {
   if (typeof location !== 'undefined' && !useFileMusic(location.hostname, location.search)) { loadTone(); return; }
   loading = true; note({ ev: 'load', reason: 'file index' });
   idle(() => {
-    Promise.all([import('./music-file.ts'), import('../score/playlist/playlist-audio.json'), import('../score/playlist/order.mjs').then((m) => m.PLAYLIST as readonly string[])]).then(([mod, idx, playlist]) => {
+    Promise.all([loadAlone(() => import('./music-file.ts')), loadAlone(() => import('../score/playlist/playlist-audio.json')), loadAlone(() => import('../score/playlist/order.mjs')).then((m) => m.PLAYLIST as readonly string[])]).then(([mod, idx, playlist]) => {
       const index = (idx as { default: import('./music-file.ts').FileIndex }).default ?? (idx as unknown as import('./music-file.ts').FileIndex);
       setOrder(playlist); fileIndexSize = Object.keys(index.pieces ?? {}).length;
       file = new mod.FilePlayer(mod.browserEnv(), index, (e) => onFileEvent(e));
@@ -89,7 +90,7 @@ function loadTone() {
   if (toneLoading || Sim || failed) return;
   toneLoading = true; note({ ev: 'load', reason: 'tone engine' });
   idle(() => {
-    Promise.all([import('tone'), import('../score/playlist/engine.mjs')]).then(([tone, score]) => {
+    Promise.all([loadAlone(() => import('tone')), loadAlone(() => import('../score/playlist/engine.mjs'))]).then(([tone, score]) => {
       // PERF-EDEN: a playback-latency context with a wider lookAhead, before the score engine touches Tone's context
       try { const T = tone as unknown as { Context: new (o: { latencyHint: string; lookAhead: number }) => unknown; setContext(c: unknown): void }; T.setContext(new T.Context({ latencyHint: 'playback', lookAhead: LOOK_AHEAD_S })); } catch (e) { note({ ev: 'error', reason: 'context: ' + String(e).slice(0, 120) }); }
       Tone = tone as unknown as ToneLike; Sim = score.createPlaylistScore(tone); setOrder(score.PLAYLIST); loadPiece = score.loadPiece;
@@ -111,7 +112,7 @@ export function musicGesture() {
 /** #1393: the previous (-1) or next (+1) piece. With music on it plays from its start; off, it is only selected. */
 export function skipPiece(step: number) {
   // with music off no player has loaded yet: the order alone (a tiny chunk) is enough to choose a track
-  if (!order.length) { if (!fullOrder.length) void import('../score/playlist/order.mjs').then((m) => { if (!fullOrder.length) setOrder(m.PLAYLIST as readonly string[]); if (order.length) skipPiece(step); }, () => {}); return; }
+  if (!order.length) { if (!fullOrder.length) void loadAlone(() => import('../score/playlist/order.mjs')).then((m) => { if (!fullOrder.length) setOrder(m.PLAYLIST as readonly string[]); if (order.length) skipPiece(step); }, () => {}); return; }
   const base = index < 0 ? 0 : index;
   if (playing || starting) stop(step < 0 ? 'previous' : 'next');
   paused = null; gapUntil = 0; blocked = false; stuckSince = 0;
@@ -125,7 +126,7 @@ function fetchPiece(id: string, why: string) {
   let p = pieceReady.get(id);
   if (!p) {
     note({ ev: 'load', piece: id, reason: why, source: 'tone' });
-    p = loadPiece!(id).then((m) => { m.default(Sim!, Tone); note({ ev: 'loaded', piece: id, source: 'tone' }); });
+    p = loadAlone(() => loadPiece!(id)).then((m) => { m.default(Sim!, Tone); note({ ev: 'loaded', piece: id, source: 'tone' }); });
     p.catch(() => pieceReady.delete(id));   // a failed fetch is tried again the next time round
     pieceReady.set(id, p);
   }
