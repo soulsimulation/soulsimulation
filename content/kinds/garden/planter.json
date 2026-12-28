@@ -287,7 +287,7 @@
   },
   "text": {
     "card": "A planter: sow or plant, water, weed, feed; pick tomatoes, by hand: pick_one.",
-    "clear_first": "This box is planted: clear it first, then sow or plant.",
+    "clear_first": "Something grows here already: clear it first, then sow or plant.",
     "soil_full": "The soil holds four portions of compost, all it takes, until this plant is cleared or wilts.",
     "basket_full": "The basket has no room for three more: take some out of it, or bring another.",
     "fewer_than_three": "Fewer than three tomatoes hang there: take them by hand, with pick_one, and the last one with pick_last.",
