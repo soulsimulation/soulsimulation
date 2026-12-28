@@ -75,10 +75,12 @@ diffuseColor.a = opacity;
 	vec2 at = vGrain.xy * 0.001;
 	float high = vGrain.z * 0.001, own = vGrain.w * 0.001;
 	float cells = skin < 0.5 ? floor( vLeaf.w * 255.0 + 0.5 ) : 0.0;
-	float pixel = max( length( dFdx( at ) ), length( dFdy( at ) ) ), blot;
-	if ( cells > 0.0 ) { plantRound = cells * 0.25; blot = plantNoise( vec2( at.x * 4.0 + own * 37.0, at.y * 4.0 ) ); } else blot = plantNoise( at * 5.0 + own * 37.0 );
+	float pixel = max( length( dFdx( at ) ), length( dFdy( at ) ) ), blot = 0.5;
+	// a leaf without wax: from where its widest mark no longer shows its patches are gone too, and it is SURFACE_FAR's, reached little by little
+	bool leaf = skin > 1.5 && skin < 2.5; float marks = leaf && uPlant.z <= 0.0 ? smoothstep( 0.34 * 0.08, 0.2 * 0.08, pixel ) : 1.0;
+	if ( marks <= 0.0 ) { } else if ( cells > 0.0 ) { plantRound = cells * 0.25; blot = plantNoise( vec2( at.x * 4.0 + own * 37.0, at.y * 4.0 ) ); } else blot = mix( 0.5, plantNoise( at * 5.0 + own * 37.0 ), marks );
 	plantThin = vLeaf.x;
-	if ( skin > 1.5 && skin < 2.5 ) {
+	if ( leaf ) {
 		// a leaf: a middle rib, side veins that leave it forward, a fine net and swollen cells between them
 		// nothing of it shows where a pixel is wider than 0.34 of the widest mark, so none of it is worked out there: a crown is mostly that
 		float side = abs( at.y ), swell = 0.0, show = 0.0;
@@ -92,7 +94,7 @@ diffuseColor.a = opacity;
 		swell = smoothstep( 0.0, 0.45, cell.y - cell.x ) * show;
 		plantHigh = 0.0007 * swell * bump * ( 1.0 - plantVein ) + plantVein * mix( 0.004, - 0.003, upper ) * plantShow( 0.018, pixel ) + 0.005 * cos( lead / gap * 6.2831853 ) * smoothstep( 0.0, 0.08, side ) * plantShow( 0.08, pixel ) * 0.4;
 		}
-		float spots = smoothstep( 0.6, 0.85, plantNoise( at * 9.0 + own * 91.0 ) );
+		float spots = marks > 0.0 ? marks * smoothstep( 0.6, 0.85, plantNoise( at * 9.0 + own * 91.0 ) ) : 0.0;
 		diffuseColor.rgb *= mix( 1.0, 0.95 + 0.06 * swell, show ) * mix( 0.8, 1.14, blot );
 		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 1.1, 1.0, 0.8 ), 0.35 * spots );
 		float wax = uPlant.z * upper > 0.0 ? uPlant.z * upper * smoothstep( 0.35, 0.8, plantNoise( at * 4.0 + 3.0 ) ) : 0.0;
