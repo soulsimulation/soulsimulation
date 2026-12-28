@@ -1980,8 +1980,10 @@ impl Sight<'_> {
 
     /// What a form's own walk of `body` at step `step` to the stand point `at` of `node` is planned with for the move
     /// right after it: the floor the point is on, the point there, whether another body rests on it, so that the walk
-    /// cannot end there, and what the move reaches ([`sim::spots::Taken`]). None for an approach, for a move at no point
-    /// its thing's entry declares, and for a thing drawn over its own shape.
+    /// cannot end there, and what the move reaches ([`sim::spots::Taken`]). None for a move at no point its thing's entry
+    /// declares, and for a thing drawn over its own shape. An approach has no stand point: it goes to the move's own
+    /// point, and who rests about that is not asked. It has none for a thing above or below the body's reach from that
+    /// floor, which no other side brings nearer.
     fn taken(
         &self,
         body: Id,
@@ -1990,9 +1992,10 @@ impl Sight<'_> {
         at: Vec3,
     ) -> Option<(Id, Vec3, sim::spots::Taken)> {
         let next = self.walk_moves.get(&body)?;
-        if self.approaches.contains(&body) || self.walks.get(&body)?.0 != step {
+        if self.walks.get(&body)?.0 != step {
             return None;
         }
+        let approach = self.approaches.contains(&body);
         let n = self.tree.node(self.tree.handle(next.thing)?)?;
         let entry = entry_in(self.kinds, self.tree, &n)?;
         let points = entry.get("points")?;
@@ -2004,12 +2007,23 @@ impl Sight<'_> {
         self.with_view(body, |view| {
             let (floor, stand) = self.on_floor(view, node, at)?;
             let flat = |p: Vec3| [p.x, p.z];
+            if approach {
+                let point = next.point.as_ref()?;
+                let feet = (floor == view.ground())
+                    .then(|| on_surface(view, floor, body, stand))
+                    .flatten()
+                    .unwrap_or(stand);
+                if self.to_thing_in(view, body, floor, feet, (&n, &entry), point)? > 0 {
+                    return None;
+                }
+            }
             // Near enough to keep a place this walk may end on from it.
             let about =
                 sim::spots::TAKEN_MOST + 2 * replica::kinds::sizes::Size::Giant.radius_mm() * 1000;
             let mut rests: Vec<(i64, Id, i64)> = (self.bodies.iter())
                 .filter(|(id, b)| {
-                    **id != body
+                    !approach
+                        && **id != body
                         && !next.walking.contains(id)
                         && b.pose.support != replica::pose::Support::Slot
                         && sim::walk::node_of(b) == floor
@@ -2557,7 +2571,7 @@ impl Geometry for Sight<'_> {
             .then(|| self.through_host(body, node, at))
             .flatten()
             .unwrap_or((node, at));
-        let taken = (shape.is_none() && ring.is_none() && !sat)
+        let taken = (shape.is_none() && ring.is_none() && !sat && !self.approaches.contains(&body))
             .then(|| self.taken(body, step, node, at))
             .flatten();
         let (node, at, taken) = match taken {
@@ -2610,6 +2624,18 @@ impl Geometry for Sight<'_> {
             }
             None => (node, at, None),
         };
+        // With no place by the point or short of it in the move's reach (a wide planter by a wall, its soil in the
+        // middle), the approach ends on another side its move reaches from. Not where a part would swing: only the aim
+        // is kept clear of that.
+        let taken = taken.or_else(|| {
+            let swings = (self.swing_sets.get(&body))
+                .is_some_and(|(thing, sets)| self.sweeps_of(*thing, sets).is_some());
+            (self.approaches.contains(&body) && shape.is_none() && !swings)
+                .then(|| self.taken(body, step, node, at))
+                .flatten()
+                .filter(|(floor, ..)| *floor == node)
+                .map(|(.., t)| t)
+        });
         let mut planning = self.planning.borrow_mut();
         // Whether it still stands there, alone in the way and on the same dry floor, is read at every ask, the one that
         // takes the answer too.

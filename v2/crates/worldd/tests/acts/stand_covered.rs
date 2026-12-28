@@ -3,6 +3,8 @@
 //! by the walk alone, and the move after it was refused `no-place-to-stand` from 700 mm off, though the same Soul did it
 //! from another side. Now that walk ends on a place its move reaches from, where there is one it can walk to; the
 //! reach is the same, no wall is reached through, and with no such place the refusal stays.
+//! The same for the approach the engine puts before a move by itself: a planter by a wall was watered or refused by the
+//! side one came from (#11724).
 //! `cargo test -p worldd --test acts stand_covered -- --nocapture`.
 use super::*;
 
@@ -24,6 +26,15 @@ fn table_at() -> Vec3 {
 /// One who comes from `from` (mm from the table's middle) wipes the table among `walls`: the answer, its words, and
 /// where it stands at the end, mm.
 fn wipes(walls: &[[i64; 4]], from: [i64; 2]) -> (Result<Vec<u64>, String>, String, [i64; 2]) {
+    does((table(), "test:wipe", LEGS), walls, from)
+}
+
+/// [`wipes`] for the act `form` of any thing `kind`, which keeps a body off `own`.
+fn does(
+    (kind, form, own): (Json, &str, [i64; 4]),
+    walls: &[[i64; 4]],
+    from: [i64; 2],
+) -> (Result<Vec<u64>, String>, String, [i64; 2]) {
     let t = table_at();
     let start = Vec3::new(t.x + from[0] * 1000, 0, t.z + from[1] * 1000);
     let g = ground();
@@ -36,16 +47,16 @@ fn wipes(walls: &[[i64; 4]], from: [i64; 2]) -> (Result<Vec<u64>, String>, Strin
             create(who, WALKER, g, start),
         ],
     );
-    let all: Vec<[i64; 4]> = [LEGS].iter().chain(walls).copied().collect();
+    let all: Vec<[i64; 4]> = [own].iter().chain(walls).copied().collect();
     let make = move || {
         let town = super::blocked_by_whom::town_walled(table_at(), &all);
         super::blocked_by_whom::standing(town, &[(who, start)], &[])
     };
     let store = Mem::with(Vec::new());
-    let kinds = Json::Obj(vec![(VESSEL.into(), table())]);
+    let kinds = Json::Obj(vec![(VESSEL.into(), kind)]);
     let run = lockstep_kinds(built, make, store, kinds);
     let (reply, rx) = std::sync::mpsc::channel();
-    let bytes = intent_bytes(who, 1, "test:wipe", Some(vessel()), BTreeMap::new());
+    let bytes = intent_bytes(who, 1, form, Some(vessel()), BTreeMap::new());
     let ask = answers::Event::ArrivalAt {
         tick: 1,
         bytes,
@@ -129,4 +140,53 @@ fn a_table_nobody_can_come_to_is_refused_as_before() {
         assert_eq!(no, "no-place-to-stand", "{words}");
         assert!(at[1] > 0, "not behind it: {at:?}");
     }
+}
+
+/// The planter as content writes it: 0.9 m by 0.5 m, its soil touched in the middle with a reach of 0.6 m, and no walk
+/// in its acts: the approach is the engine's own.
+fn planter() -> (Json, &'static str, [i64; 4]) {
+    let written = include_str!("../../../../../content/kinds/garden/planter.json");
+    let kind = "\"kind\": \"eden:planter\"";
+    assert!(written.contains(kind));
+    let kind = parse(&written.replace(kind, "\"kind\": \"test:vessel\"")).unwrap();
+    // What its boards keep a body off, wider than the planter's own measure.
+    (kind, "test:sow", [0, 0, 685, 285])
+}
+
+/// A house's wall 0.3 m past the planter's end, as on Eden's roof: coming from there, the place short of the soil is in
+/// the wall, and the soil itself is farther from every free place than the walk looked. It is sown whichever way one
+/// comes, from a place the reach allows.
+#[test]
+fn a_planter_by_a_wall_is_sown_whichever_way_one_comes() {
+    let wall = [1_150, 0, 150, 2_000];
+    for from in [
+        [4_200, -200],
+        [4_200, 200],
+        [3_000, -3_000],
+        [-3_500, 0],
+        [0, 3_500],
+        [0, -3_500],
+    ] {
+        let (answer, words, at) = does(planter(), &[wall], from);
+        assert!(
+            answer.is_ok(),
+            "from {from:?}: {answer:?} {words}, stood at {at:?}"
+        );
+        assert!(at[0] < 1_000, "on the planter's side of the wall: {at:?}");
+    }
+}
+
+/// Shut in all round it is refused as before, and nobody sows it through a wall.
+#[test]
+fn a_planter_nobody_can_come_to_is_refused_as_before() {
+    let shut = [
+        [0, 700, 1_300, 25],
+        [0, -700, 1_300, 25],
+        [1_300, 0, 25, 725],
+        [-1_300, 0, 25, 725],
+    ];
+    let (answer, words, at) = does(planter(), &shut, [4_200, -200]);
+    let no = answer.expect_err("nobody reaches it");
+    assert_eq!(no, "no-place-to-stand", "{words}");
+    assert!(at[0] > 1_300, "outside: {at:?}");
 }

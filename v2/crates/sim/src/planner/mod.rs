@@ -174,7 +174,8 @@ pub enum FormQuery {
         /// A move follows the walk to `at`, its stand point. Where another body rests on that, the walk
         /// ends on another place the move reaches from ([`crate::spots::past_taken`]), or is refused
         /// [`crate::commit::bind::NONE_FREE`]; where something else covers it and the place beside it is out of the
-        /// move's reach, on one it reaches from, on whichever side ([`crate::spots::reached_from`]).
+        /// move's reach, on one it reaches from, on whichever side ([`crate::spots::reached_from`]). So does an approach,
+        /// `at` then being the move's own point.
         taken: Option<Box<crate::spots::Taken>>,
         /// A still body that held two walks to the same place off it, and how far apart the two keep at rest, µm: the
         /// walk goes round it where there is a way. Part of the question, so an answer out is dropped once it leaves.
