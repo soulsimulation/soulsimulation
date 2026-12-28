@@ -2124,3 +2124,59 @@ fn the_last_of_four_ends_farther_off_where_the_nearer_place_is_a_longer_walk() {
     );
     assert_eq!(given(0), [&three[..], &[(606, -350)]].concat(), "0.7 m off");
 }
+
+/// A target in a box nobody stands in, half a metre round it, and a wall 1 m west of it. The way round the wall is 20 m,
+/// when `open`; else there is none.
+struct Divided {
+    open: bool,
+}
+
+const DIVIDER: [[i64; 2]; 4] = [
+    [-1_050_000, -9_000_000],
+    [-950_000, -9_000_000],
+    [-950_000, 9_000_000],
+    [-1_050_000, 9_000_000],
+];
+
+impl Ground for Divided {
+    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        let kept = p.x.abs().max(p.z.abs()) < 500_000 || (p.x + 1_000_000).abs() < 300_000;
+        (!kept).then_some((p, p))
+    }
+    fn passage(&self, _: Id, _: Vec3) -> bool {
+        false
+    }
+    fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        let round = crate::reach::crosses(&DIVIDER, [a.x, a.z], [b.x, b.z]);
+        (!round || self.open).then(|| flat(a, b) + if round { 20_000_000 } else { 0 })
+    }
+    fn walls(&self, _: Id, _: Vec3, _: i64) -> Vec<[[i64; 2]; 4]> {
+        vec![DIVIDER]
+    }
+}
+
+/// The place beside a target nobody stands on is on its own side of the wall however long the way round; behind the
+/// wall only when no way leads there, and then the grant says so. A new order asks again: the way may have opened.
+#[test]
+fn a_place_beside_a_target_is_behind_a_wall_only_when_no_way_leads_round_it() {
+    let order = |n| Id::new(replica::ids::Scope([0x22; 16]), n).unwrap();
+    let ask = |n| Ask {
+        who: node(),
+        order: order(n),
+        node: node(),
+        from: Vec3::new(-3_000_000, 0, 0),
+        target: target(0),
+        carried: false,
+    };
+    let mut spots = Spots::new();
+    let mut asked = |open: bool, n: u64| {
+        spots.write(&mut Divided { open }, &[ask(n)], 0).unwrap();
+        let got = spots.granted(node(), &target(0)).expect("answered");
+        let got = got.expect("granted");
+        (got.at.x > -1_000_000, got.behind)
+    };
+    assert_eq!(asked(false, 1), (false, true), "no way round");
+    assert_eq!(asked(true, 1), (false, true), "the same order keeps it");
+    assert_eq!(asked(true, 2), (true, false), "a new one goes round");
+    assert_eq!(asked(false, 2), (true, false), "and keeps that");
+}

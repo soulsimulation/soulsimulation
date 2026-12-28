@@ -168,7 +168,11 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    the walk to the place, as the engine measures it, plus 3 times the place's straight distance to the point. So a
    Soul sent to a point no body can stand on (inside a bench's clearance, in water) ends on clear ground beside it:
    the nearest such ground, unless reaching it means walking round an obstacle (a pond, a bench, a wall) for 3 m or
-   more for each metre nearer; then it stops on its own side. A place is never chosen through a wall. Crowds are
+   more for each metre nearer; then it stops on its own side. Never on the other side of a wall, though: the place is
+   on the point's side of every box 0.8 m high or higher (a wall, a fence, a counter), however long the way round, and
+   whether the walk is to a point or to a thing among furniture. Only when no such place can be walked to does it stop
+   behind one, and then the walk is no arrival: it ends `walk.stopped-short` with how far off it stands. A new order
+   to the same target looks for the way again. Crowds are
    served in id order, each body taking the least-cost free place. There is no second step that sends a body farther
    round for a smaller gain. A body that holds another place for that point
    keeps it while the same order is sent again (the world's own resends of a walk); a new order to the point is
@@ -192,7 +196,8 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    (refused, stopped, replaced, timed out) carries none. **A goal in a doorway or on a stair (#5254).** A point within
    0.7 m of a doorway's or a stair's end, or of its width along its line, is no place a walker stops; a walk sent to
    one is granted the nearest point 0.7 m clear of the passage, so no Soul stands where it narrows a doorway or a stair
-   for others (others sent there take the next nearest, a body's room apart), and ends `walk.goal-moved`: field 7 how far, mm, field 9 the thing the passage
+   for others (others sent there take the next nearest, a body's room apart), and ends `walk.goal-moved` within 2.8 m of
+   the point (farther off, `walk.stopped-short`): field 7 how far, mm, field 9 the thing the passage
    belongs to, field 10 its kind (`doorway`, `stairs`, `ramp`, `ladder` or `step`). A walk to a point off the ground
    ends `walk.goal-moved` when it stands within 0.4 m of it, else `walk.stopped-short` (on the open ground, a point
    with no ground within 0.4 m is refused at the start, below). **A point on the open ground

@@ -14589,9 +14589,9 @@ fn stopped_short_detail(mm: u64, thing: Option<Option<u64>>) -> String {
         );
     }
     format!(
-        "stopped {mm} mm short of the point it was sent to: no way nearer it that this body can walk (ground it \
-         cannot stand on, or bodies in the way); walking there again changes nothing; next: walk to another point \
-         first, or choose another point"
+        "stopped {mm} mm short of the point it was sent to: this body can walk no nearer (a wall, ground it cannot \
+         stand on, or bodies in the way); walking there again changes nothing; next: walk to another point first, or \
+         choose another point"
     )
 }
 
