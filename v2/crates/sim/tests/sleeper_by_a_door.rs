@@ -42,7 +42,8 @@ enum Of {
 }
 
 fn town(of: Of) -> Town {
-    let read = |text: &str, fixture: &[u8]| town_of(import_eden::load(text).expect("loads"), fixture).0;
+    let read =
+        |text: &str, fixture: &[u8]| town_of(import_eden::load(text).expect("loads"), fixture).0;
     let mut t = match of {
         Of::House => common::town(b"souls/sleeper-test/1").0,
         Of::Hall(wide) => read(&common::hall(&[(0, wide)]), b"souls/sleeper-test/3"),
@@ -371,7 +372,11 @@ fn i11528_whoever_makes_way_lies_where_it_shuts_no_way() {
                 asked += 1;
                 let Some((node, to)) = off_the_ways(&c, &t, who, &[]) else {
                     // Only on the ledge round a deck's higher part, 0.7 m across, is there no such place.
-                    assert!(matches!(of, Of::Deck(_)) && at.x < 3_000_000, "{of:?}: {:?}, {at:?}, {s}", l.id);
+                    assert!(
+                        matches!(of, Of::Deck(_)) && at.x < 3_000_000,
+                        "{of:?}: {:?}, {at:?}, {s}",
+                        l.id
+                    );
                     none += 1;
                     continue;
                 };
@@ -383,7 +388,11 @@ fn i11528_whoever_makes_way_lies_where_it_shuts_no_way() {
                 let (dx, dz) = (to.x - at.x, to.z - at.z);
                 let long = len(at, to);
                 for k in [0, 570_000, -570_000] {
-                    let p = Vec3::new(to.x + dx * (k / 1_000) / (long / 1_000), to.y, to.z + dz * (k / 1_000) / (long / 1_000));
+                    let p = Vec3::new(
+                        to.x + dx * (k / 1_000) / (long / 1_000),
+                        to.y,
+                        to.z + dz * (k / 1_000) / (long / 1_000),
+                    );
                     for (l, a, b) in doorways(&t) {
                         for e in [a, b].into_iter().filter(|e| e.floor == node) {
                             let gap = sim::spots::to_segment(p, e.a, e.b);
@@ -464,7 +473,11 @@ fn i11528_at_a_way_out_of_middling_width_a_walk_is_out_or_says_so() {
             let told = |w: &Went| matches!(&w.how, Err(said) if said.ends_with(LIES_NEXT));
             for run in went.chunks(of) {
                 let right = run.iter().all(|w| w.how.is_ok()) || run.iter().any(told);
-                let most = if run[0].how.is_ok() { 14_000_000 } else { 7_000_000 };
+                let most = if run[0].how.is_ok() {
+                    14_000_000
+                } else {
+                    7_000_000
+                };
                 if !right || (of == 1 && run[0].after > most) {
                     bad.extend(
                         run.iter()

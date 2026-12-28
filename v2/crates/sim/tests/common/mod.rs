@@ -82,7 +82,13 @@ pub fn hall(doors: &[(i64, i64)]) -> String {
     }
     wall.push((from, 3_000));
     let south: Vec<String> = (wall.iter())
-        .map(|(a, b)| format!("[{}, 3050, {}, 50, 0, 0, 2400, 5, 0]", (a + b) / 2, (b - a) / 2))
+        .map(|(a, b)| {
+            format!(
+                "[{}, 3050, {}, 50, 0, 0, 2400, 5, 0]",
+                (a + b) / 2,
+                (b - a) / 2
+            )
+        })
         .collect();
     r#"{
   "format": "souls/import-eden/1",

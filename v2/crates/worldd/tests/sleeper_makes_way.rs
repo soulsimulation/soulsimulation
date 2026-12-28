@@ -44,7 +44,8 @@ fn dist(a: Vec3, b: Vec3) -> i64 {
 fn off(e: &End, s: i64, along: i64, out: i64) -> Vec3 {
     let (m, dx, dz) = (e.middle(), e.b.x - e.a.x, e.b.z - e.a.z);
     let len = dist(e.a, e.b);
-    let at = |n: i64, d: i64| i64::try_from(i128::from(n) * i128::from(d) / i128::from(len)).unwrap();
+    let at =
+        |n: i64, d: i64| i64::try_from(i128::from(n) * i128::from(d) / i128::from(len)).unwrap();
     Vec3::new(
         m.x + at(dx, along) - s * at(dz, out),
         m.y,
@@ -144,7 +145,14 @@ impl World {
         for (n, ..) in beds {
             placed.get_mut(&id(*n)).unwrap().1 = Some(Stance::Lie);
         }
-        b.wind_resume(&[] as &[Effect], |_| None, &placed, now, now, &BTreeMap::new());
+        b.wind_resume(
+            &[] as &[Effect],
+            |_| None,
+            &placed,
+            now,
+            now,
+            &BTreeMap::new(),
+        );
         World {
             b,
             now,
@@ -179,7 +187,8 @@ impl World {
         let before = self.b.poses();
         self.now += TICK;
         let ended = self.b.step(self.now);
-        self.ended_at.extend(ended.iter().map(|(order, _)| (*order, self.now)));
+        self.ended_at
+            .extend(ended.iter().map(|(order, _)| (*order, self.now)));
         self.ended.extend(ended);
         for (who, p) in before {
             let (node, at) = self.b.pose(who).unwrap();
@@ -189,7 +198,9 @@ impl World {
         }
         let named = |e: &Effect| {
             let events = e.events.iter().flatten();
-            events.map(|v| v.name.as_str().to_owned()).collect::<Vec<_>>()
+            events
+                .map(|v| v.name.as_str().to_owned())
+                .collect::<Vec<_>>()
         };
         let log = std::mem::take(&mut self.b.wind_log);
         let aside = |e: &Effect| named(e).iter().any(|n| n == "souls:step-aside");
@@ -227,7 +238,13 @@ impl World {
         (self.aside.iter())
             .flat_map(|e| e.events.iter().flatten())
             .filter(|v| v.fields.contains_key(&7))
-            .map(|v| (read(&v.fields[&3]), read(&v.fields[&1]), read(&v.fields[&7])))
+            .map(|v| {
+                (
+                    read(&v.fields[&3]),
+                    read(&v.fields[&1]),
+                    read(&v.fields[&7]),
+                )
+            })
             .collect()
     }
 }
@@ -252,7 +269,11 @@ fn i11528_whoever_sleeps_before_the_only_way_makes_way() {
                     .map(|(outward, out)| (far, turn, outward, out))
             })
         }) {
-            let bed = if sleeps_out { p.outside(0, far) } else { p.inside(0, far) };
+            let bed = if sleeps_out {
+                p.outside(0, far)
+            } else {
+                p.inside(0, far)
+            };
             let (from, to) = match outward {
                 true => (p.inside(0, 2_300_000), p.outside(0, 4 * S)),
                 false => (p.outside(0, 4 * S), p.inside(0, 2_300_000)),
@@ -300,11 +321,17 @@ fn i11528_whoever_sleeps_before_the_only_way_makes_way() {
                 && down.is_some()
                 && w.b.wind.word(id(SLEEPER)) == Some(Word::Asleep)
                 && (now.last, now.wander, now.zombie) == (slept.last, slept.wander, slept.zombie)
-                && made.iter().all(|m| *m == (id(SLEEPER), id(WALKER), p.way.id))
+                && made
+                    .iter()
+                    .all(|m| *m == (id(SLEEPER), id(WALKER), p.way.id))
                 && (made.len() == 1 || (made.is_empty() && still))
                 && w.fastest <= 150_000;
             if !right {
-                bad.push(format!("{said}: {:?} {} after {took}, {made:?}", w.ended.get(&id(1)), w.why(1)));
+                bad.push(format!(
+                    "{said}: {:?} {} after {took}, {made:?}",
+                    w.ended.get(&id(1)),
+                    w.why(1)
+                ));
             }
         }
     }
@@ -339,7 +366,10 @@ fn i11528_two_asleep_side_by_side_and_two_who_want_out() {
             w.made_way()
         );
         assert!(w.ended.values().all(Result::is_ok) && w.ended.len() == 2);
-        assert!(w.until(10 * S, |w| w.lies(SLEEPER) && w.lies(SLEEPER + 1)).is_some());
+        assert!(
+            w.until(10 * S, |w| w.lies(SLEEPER) && w.lies(SLEEPER + 1))
+                .is_some()
+        );
         let mut went: Vec<Id> = w.made_way().iter().map(|m| m.0).collect();
         let asked = went.len();
         went.sort();
@@ -358,13 +388,22 @@ fn i11528_an_agent_back_in_the_middle_has_its_body() {
         let who = [(WALKER, p.inside(0, 900_000))];
         let mut w = World::new(p.town.copy().unwrap(), &who, &[bed]);
         w.walk(1, WALKER, p.outside(0, 5 * S));
-        let up = w.until(20 * S, |w| !w.lies(SLEEPER) && dist(w.at(SLEEPER).1, bed.1.1) > 300_000);
+        let up = w.until(20 * S, |w| {
+            !w.lies(SLEEPER) && dist(w.at(SLEEPER).1, bed.1.1) > 300_000
+        });
         assert!(up.is_some(), "on its way: {}", w.why(1));
         w.b.agent_acted(id(SLEEPER), w.now);
         w.walk(2, SLEEPER, p.outside(2_500_000, 3 * S));
         let took = w.until(30 * S, |w| w.ended.len() == 2);
-        println!("#11528 back in the middle, {} wide: {took:?} {:?}", p.way.width, w.ended);
-        assert!(w.ended.values().all(Result::is_ok) && w.ended.len() == 2, "{:?}", w.ended);
+        println!(
+            "#11528 back in the middle, {} wide: {took:?} {:?}",
+            p.way.width, w.ended
+        );
+        assert!(
+            w.ended.values().all(Result::is_ok) && w.ended.len() == 2,
+            "{:?}",
+            w.ended
+        );
         w.until(5 * S, |_| false);
         assert!(!w.lies(SLEEPER), "awake, it stays up");
         assert_eq!(w.b.wind.word(id(SLEEPER)), Some(Word::Awake));
@@ -381,7 +420,9 @@ fn i11528_a_restart_in_the_middle_leaves_it_asleep_and_the_way_free() {
         let who = [(WALKER, p.inside(0, 900_000))];
         let mut w = World::new(p.town.copy().unwrap(), &who, &[bed]);
         w.walk(1, WALKER, p.outside(0, 5 * S));
-        let up = w.until(20 * S, |w| !w.lies(SLEEPER) && dist(w.at(SLEEPER).1, bed.1.1) > 200_000);
+        let up = w.until(20 * S, |w| {
+            !w.lies(SLEEPER) && dist(w.at(SLEEPER).1, bed.1.1) > 200_000
+        });
         assert!(up.is_some(), "on its way: {}", w.why(1));
         // As a restart has it: every body where the log had it, the rule's state from its records.
         let (placed, carried) = (w.b.placed(), w.b.wind.carried());
@@ -410,7 +451,10 @@ fn i11528_a_restart_in_the_middle_leaves_it_asleep_and_the_way_free() {
         assert_eq!(w.state(SLEEPER).zombie, slept.zombie);
         w.walk(3, WALKER, p.outside(0, 5 * S));
         let took = w.until(40 * S, |w| !w.ended.is_empty());
-        println!("#11528 after a restart, {} wide: {took:?} {:?}", p.way.width, w.ended);
+        println!(
+            "#11528 after a restart, {} wide: {took:?} {:?}",
+            p.way.width, w.ended
+        );
         assert_eq!(w.ended.get(&id(3)), Some(&Ok(())), "{}", w.why(3));
         assert!(w.until(10 * S, |w| w.lies(SLEEPER)).is_some());
     }
@@ -422,21 +466,32 @@ fn i11528_a_restart_in_the_middle_leaves_it_asleep_and_the_way_free() {
 fn i11528_nowhere_else_to_lie_or_awake_and_the_walk_says_who_is_there() {
     for p in places() {
         // Behind the sleeper the ground is full: others sleep there, body by body.
-        let ring = (-11..=11).flat_map(|i| (0..=12).map(move |j| (i * 600_000, 450_000 + j * 600_000)));
-        let full: Vec<_> = (ring.filter(|&(along, far)| along != 0 || far > 450_000).enumerate())
-            .map(|(k, (along, far))| (SLEEPER + 1 + k as u64, p.outside(along, far), 0))
-            .collect();
+        let ring =
+            (-11..=11).flat_map(|i| (0..=12).map(move |j| (i * 600_000, 450_000 + j * 600_000)));
+        let full: Vec<_> = (ring
+            .filter(|&(along, far)| along != 0 || far > 450_000)
+            .enumerate())
+        .map(|(k, (along, far))| (SLEEPER + 1 + k as u64, p.outside(along, far), 0))
+        .collect();
         for (others, awake) in [(full, false), (Vec::new(), true)] {
             let bed = p.outside(0, 450_000);
             let mut beds = vec![(SLEEPER, bed, 0)];
             beds.extend(others);
-            let mut w = World::new(p.town.copy().unwrap(), &[(WALKER, p.inside(0, 2 * S))], &beds);
+            let mut w = World::new(
+                p.town.copy().unwrap(),
+                &[(WALKER, p.inside(0, 2 * S))],
+                &beds,
+            );
             if awake {
                 w.b.wind.acted(id(SLEEPER), w.now);
             }
             w.walk(1, WALKER, p.outside(0, 9 * S));
             let took = w.until(30 * S, |w| !w.ended.is_empty()).unwrap();
-            println!("#11528 nowhere to go, awake {awake}: {took} {:?} {}", w.ended, w.why(1));
+            println!(
+                "#11528 nowhere to go, awake {awake}: {took} {:?} {}",
+                w.ended,
+                w.why(1)
+            );
             assert_eq!(w.ended[&id(1)], Err("goal-unreachable".into()));
             assert!(took < 7 * S, "{took}");
             assert!(w.made_way().is_empty() && w.at(SLEEPER) == bed && w.lies(SLEEPER));
@@ -452,7 +507,11 @@ fn i11528_with_a_second_way_nobody_is_moved() {
     let of_deck = Place::of(deck(&pieces, 1_200), 1_200_000);
     for p in [of_deck, hall(&[(-1_500, 900), (1_500, 900)])] {
         let bed = (SLEEPER, p.outside(0, 250_000), 0);
-        let mut w = World::new(p.town.copy().unwrap(), &[(WALKER, p.inside(0, 1_500_000))], &[bed]);
+        let mut w = World::new(
+            p.town.copy().unwrap(),
+            &[(WALKER, p.inside(0, 1_500_000))],
+            &[bed],
+        );
         w.walk(1, WALKER, p.outside(0, 3 * S));
         let took = w.until(60 * S, |w| !w.ended.is_empty());
         println!("#11528 a second way: {took:?} {:?} {}", w.ended, w.why(1));
@@ -467,7 +526,12 @@ fn i11528_with_a_second_way_nobody_is_moved() {
 fn i11528_two_doors_side_by_side_and_nobody_goes_to_and_fro() {
     let p = hall(&[(-800, 900), (800, 900)]);
     let doors: Vec<End> = (p.town.buildings.iter().flat_map(|b| &b.links))
-        .filter_map(|l| l.ends.into_iter().flatten().find(|e| e.floor == p.out.floor))
+        .filter_map(|l| {
+            l.ends
+                .into_iter()
+                .flatten()
+                .find(|e| e.floor == p.out.floor)
+        })
         .collect();
     assert_eq!(doors.len(), 2);
     let before = |e: &End, far: i64| (e.floor, Vec3::new(e.middle().x, 0, e.middle().z + far));
@@ -476,22 +540,40 @@ fn i11528_two_doors_side_by_side_and_nobody_goes_to_and_fro() {
         (SLEEPER + 1, before(&doors[1], 450_000), 0),
     ];
     let (inside, outside) = (p.inside(-800_000, 2 * S), p.outside(-800_000, 4 * S));
-    let mut w = World::new(p.town.copy().unwrap(), &[(WALKER, inside), (WALKER + 1, outside)], &beds);
+    let mut w = World::new(
+        p.town.copy().unwrap(),
+        &[(WALKER, inside), (WALKER + 1, outside)],
+        &beds,
+    );
     w.walk(1, WALKER, p.outside(0, 5 * S));
     w.walk(2, WALKER + 1, p.inside(0, 2 * S));
     let took = w.until(60 * S, |w| w.ended.len() == 2);
     let made = w.made_way();
-    println!("#11528 two doors: {took:?} {:?} {} {}, made way {made:?}", w.ended, w.why(1), w.why(2));
+    println!(
+        "#11528 two doors: {took:?} {:?} {} {}, made way {made:?}",
+        w.ended,
+        w.why(1),
+        w.why(2)
+    );
     assert!(w.ended.len() == 2 && w.ended.values().all(Result::is_ok));
-    assert!(w.until(10 * S, |w| w.lies(SLEEPER) && w.lies(SLEEPER + 1)).is_some());
+    assert!(
+        w.until(10 * S, |w| w.lies(SLEEPER) && w.lies(SLEEPER + 1))
+            .is_some()
+    );
     let mut went: Vec<Id> = made.iter().map(|m| m.0).collect();
     went.sort();
     went.dedup();
-    assert!(went.len() == made.len() && !made.is_empty(), "nobody goes twice: {made:?}");
+    assert!(
+        went.len() == made.len() && !made.is_empty(),
+        "nobody goes twice: {made:?}"
+    );
     for who in went {
         let (_, at) = w.b.pose(who).unwrap();
         for e in &doors {
-            assert!(sim::spots::to_segment(at, e.a, e.b) > 560_000, "before no door");
+            assert!(
+                sim::spots::to_segment(at, e.a, e.b) > 560_000,
+                "before no door"
+            );
         }
     }
 }
@@ -501,27 +583,40 @@ fn i11528_two_doors_side_by_side_and_nobody_goes_to_and_fro() {
 #[test]
 fn i11528_a_place_far_off_is_waited_for() {
     for p in places() {
-        let ring = (-6..=6).flat_map(|i: i64| (0..=6).map(move |j| (i * 600_000, 450_000 + j * 600_000)));
+        let ring =
+            (-6..=6).flat_map(|i: i64| (0..=6).map(move |j| (i * 600_000, 450_000 + j * 600_000)));
         // A lane straight out from the door is free, too narrow to lie beside.
         let full = ring.filter(|&(along, _)| along.abs() > 600_000);
         let mut beds: Vec<_> = (full.enumerate())
             .map(|(k, (along, far))| (SLEEPER + 1 + k as u64, p.outside(along, far), 0))
             .collect();
         beds.push((SLEEPER, p.outside(0, 450_000), 0));
-        let mut w = World::new(p.town.copy().unwrap(), &[(WALKER, p.inside(0, 2 * S))], &beds);
+        let mut w = World::new(
+            p.town.copy().unwrap(),
+            &[(WALKER, p.inside(0, 2 * S))],
+            &beds,
+        );
         w.walk(1, WALKER, p.outside(0, 7 * S));
         let mut anew = Vec::new();
         for _ in 0..60 * S / TICK {
             w.tick();
             if w.b.runner.timed_anew(id(1)) {
-                anew.push((w.now, w.lies(SLEEPER), dist(w.at(SLEEPER).1, p.outside(0, 450_000).1)));
+                anew.push((
+                    w.now,
+                    w.lies(SLEEPER),
+                    dist(w.at(SLEEPER).1, p.outside(0, 450_000).1),
+                ));
             }
         }
         let took = w.ended_at.get(&id(1)).map(|at| at - 100 * S);
         println!("#11528 timed anew at {anew:?}");
         assert!(anew.last().is_some_and(|a| a.2 > 300_000), "{anew:?}");
         let far = dist(w.at(SLEEPER).1, p.outside(0, 450_000).1);
-        println!("#11528 a far place: {took:?} {:?} {}, {far} off", w.ended, w.why(1));
+        println!(
+            "#11528 a far place: {took:?} {:?} {}, {far} off",
+            w.ended,
+            w.why(1)
+        );
         assert_eq!(w.ended.get(&id(1)), Some(&Ok(())), "{}", w.why(1));
         assert!(w.made_way().len() == 1 && far > 3 * S, "{far}");
     }
