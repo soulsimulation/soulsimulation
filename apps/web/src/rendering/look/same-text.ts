@@ -21,10 +21,11 @@ const colours: readonly Swap[] = [
   ['fragmentShader', '#include <color_fragment>', () => 'diffuseColor *= vColor;'],
 ];
 /** What the wind does to a plant's colour (atmosphere/wind.ts), if it is the first thing done to it. */
-const GUST = /diffuseColor \*= vColor;\ndiffuseColor\.rgb\*=1\.0\+vEdenGust\*([\d.]+);/;
+const GUST = /diffuseColor \*= vColor;\ndiffuseColor\.rgb\*=1\.0\+vEdenGust\*([\d.]+|uEdenGust);/, HOW_MUCH = 'uniform float uEdenGust;\n';
 const gust = (shader: LookShader) => {
-  const by = GUST.exec(shader.fragmentShader)?.[1];
-  return !!by && swap(shader, [['vertexShader', '#include <project_vertex>', (s) => `vColor.rgb *= 1.0 + vEdenGust * ${by};\n${s}`], ['fragmentShader', GUST, () => 'diffuseColor *= vColor;'], ['fragmentShader', 'varying float vEdenGust;\n', () => '']]);
+  const by = GUST.exec(shader.fragmentShader)?.[1], given = by === 'uEdenGust';
+  return !!by && swap(shader, [['vertexShader', '#include <project_vertex>', (s) => `vColor.rgb *= 1.0 + vEdenGust * ${by};\n${s}`], ['fragmentShader', GUST, () => 'diffuseColor *= vColor;'], ['fragmentShader', 'varying float vEdenGust;\n', () => ''],
+    ...(given ? [['fragmentShader', HOW_MUCH, () => ''], ['vertexShader', /^/, () => HOW_MUCH]] as Swap[] : [])]);
 };
 /** three's own beginning of a normal: flat, or the corners', turned over on the far side of a surface with two. */
 const BEGIN = /#ifdef FLAT_SHADED\s+vec3 fdx[\s\S]+?#else\s+vec3 normal = normalize\( vNormal \);\s+#ifdef DOUBLE_SIDED\s+normal \*= faceDirection;\s+#endif\s+#endif/;
@@ -39,8 +40,15 @@ const normals: readonly Swap[] = [
   ['fragmentShader', '#include <normal_pars_fragment>', (s) => s + FLAT('varying vec3 vNormal;')],
   ['fragmentShader', '#include <normal_fragment_begin>', () => THREE.ShaderChunk.normal_fragment_begin.replace(BEGIN, () => NORMAL)],
 ];
+/** Whether a glow takes the colour in the corners (the kits' lit parts, gen-mesh/materials.ts) becomes a number the surface is given (#10723). */
+const GLOW = '\n#ifdef USE_COLOR\n totalEmissiveRadiance *= vColor.rgb;\n#endif', GLOWS = '#include <emissivemap_fragment>';
+function glow(shader: LookShader): void {
+  const by = shader.fragmentShader.includes(GLOWS + GLOW);
+  if (!swap(shader, [['fragmentShader', by ? GLOWS + GLOW : GLOWS, () => `${GLOWS}\ntotalEmissiveRadiance *= mix( vec3( 1.0 ), vColor.rgb, uSameGlow );`]])) return;
+  shader.uniforms.uSameGlow = { value: by ? 1 : 0 }; shader.fragmentShader = `uniform float uSameGlow;\n${shader.fragmentShader}`;
+}
 /** Exported for its test: the text three would be given. */
-export function sameText(shader: LookShader): void { if (swap(shader, colours)) gust(shader); if (BEGIN.test(THREE.ShaderChunk.normal_fragment_begin)) swap(shader, normals); }
+export function sameText(shader: LookShader): void { if (swap(shader, colours)) { gust(shader); glow(shader); } if (BEGIN.test(THREE.ShaderChunk.normal_fragment_begin)) swap(shader, normals); }
 
 registerLookPatch({
   id: 'same-text', order: 1000,   // after all that anchors on what this puts away
