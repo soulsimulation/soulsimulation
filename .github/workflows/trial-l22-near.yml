@@ -1,0 +1,97 @@
+# Trial, never merged.
+name: trial l22 near
+on: { push: { branches: [trial/l22-near-a] } }
+permissions: { contents: read }
+concurrency: { group: trial-l22-near-a, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  lints:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      # The change itself, without the trial's own rows.
+      - run: git checkout -q HEAD^1
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+      - run: cd v2; cargo fmt --all -- --check || { cargo fmt --all; echo "== FORMATTED"; git diff; exit 1; }
+      - if: always()
+        run: cd v2; cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: |
+          cd v2; bad=0
+          t() { n=$1; shift; c=0; cargo test --locked "$@" > $n.log 2>&1 || c=$?; echo "== $n rc=$c"; grep -aE '^error|^test .*FAILED|^test result|panicked at|^from |^wall |^\[Some' -A3 $n.log | cut -c1-600 | head -200 || true; return $c; }
+          t sim -p sim --lib || bad=1
+          t walls -p worldd --test acts -- walk_behind_a_wall --nocapture --test-threads=1 || bad=1
+          t acts -p worldd --test acts || bad=1
+          t moves -p worldd --test moves --test roam --test together --test stand_side || bad=1
+          t simtests -p sim --tests || bad=1
+          # The code before: the new rows fail there.
+          git show a64a1fc7dcc93a976cd15978e1324df3f4f19040:v2/crates/sim/src/spots/mod.rs > crates/sim/src/spots/mod.rs
+          t before-sim -p sim --lib -- spots::tests::a_place_ --nocapture && { echo "== before-sim STAYED GREEN"; bad=1; }
+          t before-walls -p worldd --test acts -- walk_behind_a_wall --nocapture --test-threads=1 && { echo "== before-walls STAYED GREEN"; bad=1; }
+          exit $bad
+  eden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: |
+          pnpm install --frozen-lockfile > install.log 2>&1 || { tail -30 install.log; exit 1; }
+          node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json --out "$RUNNER_TEMP/eden.facts.json" | tail -3
+          echo "EDEN_FACTS=$RUNNER_TEMP/eden.facts.json" >> "$GITHUB_ENV"
+      - run: |
+          cd v2; bad=0
+          t() { n=$1; shift; c=0; timeout 3000 cargo test --locked "$@" > $n.log 2>&1 || c=$?; echo "== $n rc=$c"; grep -aE '^error|^test .*(FAILED|ok$)|^test result|panicked at' -A3 $n.log | cut -c1-600 | head -300 || true; return $c; }
+          t lib -p worldd --lib || bad=1
+          cargo build --locked -q -p worldd
+          t eden -p worldd --test eden -- --ignored --test-threads=2 || bad=1
+          git show a64a1fc7dcc93a976cd15978e1324df3f4f19040:v2/crates/sim/src/spots/mod.rs > crates/sim/src/spots/mod.rs
+          cargo build --locked -q -p worldd
+          t before-eden -p worldd --test eden -- --ignored --test-threads=2 || true
+          exit $bad
+  things:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: pnpm install --frozen-lockfile > install.log 2>&1 || { tail -30 install.log; exit 1; }
+      - run: |
+          node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json --out "$RUNNER_TEMP/homes.facts.json" | tail -3
+          node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-camp.json --map content/worlds/mars/map.json --out "$RUNNER_TEMP/mars.facts.json" | tail -3
+          for w in mars-two mars-bombay-beach; do node v2/tools/import-eden/export/export.ts --template worlds/templates/$w.json --map content/worlds/mars/map.json --out "$RUNNER_TEMP/$w.facts.json" | tail -3 || { echo "== NO FACTS of $w"; rm -f "$RUNNER_TEMP/$w.facts.json"; }; done
+      - run: |
+          cd v2; bad=0; export L22_FACTS="$(ls "$RUNNER_TEMP"/*.facts.json | paste -sd, -)"
+          r() { cargo test --release --locked -p worldd --lib -- l22_every_thing --nocapture --test-threads=1 > "$1" 2>&1 || { tail -60 "$1"; return 1; }; }
+          r now.log || bad=1
+          grep -aE '^(START|TIMES|SLOW)' now.log || true
+          git show a64a1fc7dcc93a976cd15978e1324df3f4f19040:v2/crates/sim/src/spots/mod.rs > crates/sim/src/spots/mod.rs
+          r then.log || bad=1
+          echo "== before"; grep -aE '^(START|TIMES|SLOW)' then.log || true
+          for f in then now; do echo "== $f"; grep -a '^THING' $f.log | sed 's/^[^:]*: //' | awk '{print $1, ($2=="OVERFLOW")?$2:""}' | sort | uniq -c; done
+          # What ended as done before and is told now that it stopped short, and the other way, by world and name.
+          turned() { awk -F': ' '/^START/ {w=$1} /^THING/ {split($2,a," "); print w "|" $1 "|" a[1]}' "$1"; }
+          turned then.log > a.txt; turned now.log > b.txt
+          echo "== TURNED"; paste -d'|' a.txt b.txt | awk -F'|' '{if ($2 != $5) print "UNLIKE", $0; else if ($3 != $6) print $3 " -> " $6 " | " $2 " | " $1}' | sort | tee turned.txt | cut -c1-220 || true
+          echo "== TURNED, count"; awk -F' [|] ' '{split($2,a," "); print $1, a[2], a[3]}' turned.txt | sort | uniq -c || true
+          echo "== TABLES before"; grep -a '/kitchen-table:' then.log || true
+          echo "== TABLES now"; grep -a '/kitchen-table:' now.log || true
+          echo "== CHANGED"; diff <(grep -a '^THING' then.log) <(grep -a '^THING' now.log) | grep '^[<>]' || true
+          exit $bad
