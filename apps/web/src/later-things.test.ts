@@ -13,7 +13,8 @@ import './gen-mesh/areas.mesh.ts';
 import { arrivalMark } from './arrival-marks.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import { fixTerrain } from './v2-engine/source/scene-offer.ts';
-import { COMES_IN_MS, ComingIn, LATER_BEYOND_M, firstUse, viewKnown, waits } from './later-things.ts';
+import { COMES_IN_MS, ComingIn, LATER_BEYOND_M, firstUse, waits } from './later-things.ts';
+import { viewKnown } from './place-link.ts';
 
 type Drawn = { obj: THREE.Object3D; noFreeze?: boolean };
 type Inner = { model: WorldModel; drawn: Map<string, Drawn>; later: Map<string, string>; firstOnes: string[]; seq: number; streamParts: { done: boolean } | null; groundMaker: { busy: boolean } | null; rebuildTerrain(tiles?: Set<string>): void; signal: AbortSignal;
