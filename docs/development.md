@@ -210,9 +210,11 @@ Soul client (15 MB, once, checked by its hash) comes with `gh` when that is sign
 is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
 
 It runs the engine of this checkout as it is on disk, committed or not, and builds it when no published kit has it. It
-serves a throwaway copy of the template's world on this machine only, and pairs one test Soul with it. When it is up it prints six lines: `ready` (the
+serves a throwaway copy of the template's world on this machine only. When it is up it prints six lines: `ready` (the
 address), `world`, `copy` (the template, the commit, how many files differ from it, the build), `soul` (the command
-that drives the test Soul), `god` (the command that acts as the copy's creator) and `end`. To keep the world and go on with
+that drives a test Soul), `god` (the command that acts as the copy's creator) and `end`. **It starts no Souls client:** the first
+`soul` command pairs the test Soul and starts its client, which takes some seconds, and the first `god` command the creator's.
+Each starts a client program on your machine, which runs until the copy ends. `--with-soul` starts the test Soul's with the copy. To keep the world and go on with
 it another day, give it a folder ([a copy that stays](#a-copy-that-stays)). In a second terminal, with
 the folder the `soul` line names:
 
@@ -313,7 +315,7 @@ pnpm install --frozen-lockfile && pnpm assets:pull     # once: about 600 MB of p
 v2/tools/dev/run.sh --copy pond-village --page
 ```
 
-The copy's address, on the line `page`, then shows the world as soul.game draws it, live, with the test Soul in it.
+The copy's address, on the line `page`, then shows the world as soul.game draws it, live, with the test Soul in it once it has joined.
 The page is built from this checkout, in some seconds and 30 MB, and again only when something in the checkout has
 changed (the engine's source aside). It asks nothing of any address but the copy's, and ends with it.
 For a picture before and one after, put `?shot&eye=<x>,<y>,<z>&at=<x>,<y>,<z>` (metres) behind the address: the camera stays there.

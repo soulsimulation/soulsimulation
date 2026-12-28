@@ -25,7 +25,7 @@ import { long, owes } from './slept.mjs';
 import { asWord, note, noted, real, size, take, weight } from './stays.mjs';
 
 /** What is of one run only, or made again at every start: left out of a copy. */
-const LEFT = new Set(['logs', 'run', 'pids', 'tmp', 'page', 'client', 'w.sock', 'w.views', 'god.up']);
+const LEFT = new Set(['logs', 'run', 'pids', 'tmp', 'page', 'client', 'w.sock', 'w.views', 'soul.up', 'god.up', 'up.new']);
 /** A file, a folder or a link: not the socket a killed program leaves in the world's own folder, which cannot be copied. */
 const lies = (f) => { const s = lstatSync(f); return s.isFile() || s.isDirectory() || s.isSymbolicLink(); };
 const DAY = 24 * 3_600_000;

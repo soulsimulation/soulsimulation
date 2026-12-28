@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { decode, encode } from 'cborg';
 // the page modules it loads read `location` when loaded
 Object.assign(globalThis, { location: { origin: 'http://localhost:5960', pathname: '/w/eden/', search: '', hash: '', href: 'http://localhost:5960/w/eden/' } });
-const { AGENT_NOW_MS, CLOSED, CreatorSession, V2Creator, creatorGrant, creatorToken, idOf, mayCreate, prayerRefusal, settledRefusal, refusalText, ticketOf, weatherSets, lightningSets, VERB } = await import('./creator-socket.ts');
+const { AGENT_NOW_MS, CLOSED, CreatorSession, FRAME_MOST, postEdit, V2Creator, creatorGrant, creatorToken, idOf, mayCreate, prayerRefusal, settledRefusal, refusalText, ticketOf, weatherSets, lightningSets, VERB } = await import('./creator-socket.ts');
 const { shownPrayer, soulIdOf } = await import('../god-ui/Prayers.tsx');
 const { MailBox, NothingOwned, V2OwnerMailbox, AGENT_GONE_MS } = await import('./owner-mailbox.ts');
 
@@ -345,4 +345,31 @@ test('#9895: over the wire: a page read on from its place, the count and the nex
   const refused = creator.setPrayerAside('p_1', true); await sent();
   reply({ n: 5, ok: false, refused: 'prayer.answered' });
   await assert.rejects(refused, /That prayer is answered already\./);
+});
+
+test('#11471: the ground\'s rows and a thing lifted with it go as the world reads them, the thing with what it stands on', () => {
+  const { s, sent } = signedIn(), row = new Map<number, unknown>([[0, 'souls:cells'], [1, -1], [2, 0]]);
+  void s.edit({ ops: [{ op: 'rows', node: WORLD, field: 25, rows: [row] }, { op: 'move', node: WORLD, at: { x: 1, y: 2, z: 3 }, support: [1, WORLD, 0] }, { op: 'move', node: WORLD, at: { x: 1, y: 2, z: 3 } }] });
+  const ops = (dec(sent.at(-1)!).get(4) as Map<number, unknown>).get(1) as Map<number, unknown>[], node = [Uint8Array.from(Buffer.from('1a'.repeat(16), 'hex')), 1];
+  assert.deepEqual([...ops[0]!], [[1, 7], [2, node], [3, 25], [4, [row]]]);
+  assert.deepEqual((ops[1]!.get(3) as Map<number, unknown>).get(3), new Map<number, unknown>([[1, 1], [2, node], [3, 0]]));
+  assert.deepEqual((ops[2]!.get(3) as Map<number, unknown>).get(3), new Map([[1, 0]]), 'one put down by hand, as before');
+});
+
+test('#11471: an edit larger than a frame goes to creator-edit; its refusal there is the edit\'s, else the socket brings the answer', async () => {
+  const { s, sent } = signedIn(), large = { ops: [{ op: 'rows' as const, node: WORLD, field: 25, rows: [new Uint8Array(FRAME_MOST)] }] }, posted: Uint8Array[] = [], says: (string | null)[] = [null, 'sign-in.refused'];
+  s.bulk = async (b) => { posted.push(b); return says.shift()!; };
+  const n = sent.length, first = s.edit(large), small = s.edit({ undo: 'undo' });
+  assert.equal(sent.length, n + 1, 'only the small one by the socket'); assert.equal(dec(posted[0]!).get(5), 100);
+  s.frame(answer(101, 1, 8)); s.frame(answer(100, 1, 9)); assert.equal((await small).t, 'receipt'); assert.equal((await first).t, 'receipt');
+  const refused = await s.edit(large); assert.ok(refused.t === 'refused' && refused.reason === 'sign-in.refused');
+});
+
+test('#11471: creator-edit is asked beside the socket, with the token in a header', async () => {
+  const asked: [string, RequestInit][] = [], at = { gateway: 'wss://souls.example/w/eden/v2/ws' };
+  const post = (async (u: string, i: RequestInit) => { asked.push([u, i]); return new Response(JSON.stringify(asked.length === 1 ? { sent: true } : { refused: 'intent.too-large' }), { status: asked.length === 1 ? 202 : 413 }); }) as typeof fetch;
+  assert.equal(await postEdit(at, 'tok-1', new Uint8Array(3), post), null);
+  assert.equal(asked[0]![0], 'https://souls.example/w/eden/v2/creator-edit'); assert.equal((asked[0]![1].headers as Record<string, string>).authorization, 'Bearer tok-1');
+  assert.equal(await postEdit(at, 'tok-1', new Uint8Array(3), post), 'intent.too-large');
+  assert.equal(await postEdit(at, 'tok-1', new Uint8Array(3), (async () => { throw new Error('offline'); }) as typeof fetch), CLOSED);
 });

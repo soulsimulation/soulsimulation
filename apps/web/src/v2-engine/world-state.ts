@@ -186,6 +186,7 @@ const stays = (a: NodeLike, b: NodeLike) => a.parent === b.parent && (a.slot ?? 
 /** Whether two records of a node make another picture: what it was made from, its params, its outline or its line. */
 const MAKE = ['def', 'params', 'outline', 'line', 'lineWidth'] as const;
 const remade = (a: NodeLike, b: NodeLike) => MAKE.some((k) => a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+const VIEW_M = 6; // round a thing whose definition names no box, and round a line
 const FINE_M = 0.0015; // the records are in whole mm
 /** A thing of a captured scene as the world's record has it now. What the record says wins: its def, its params, its line or
  *  outline and their width. What it leaves out stays the scene's: a world that came over from the old engine keeps the looks
@@ -258,10 +259,10 @@ export const turnOf = (to: Placed, was: boolean): number | number[] => (to.tilt 
 /** The entity layer, the parts read here (WorldEntityLayer's model and diff sequence, private there, read as world-env.ts
  *  reads them). */
 type EntityLike = { id: string; def?: string; params?: unknown; shape?: unknown; state?: Record<string, unknown>; in?: { parent: string; slot?: string }; p?: number[]; r?: number | number[]; s?: number };
-export type LayerLike = { seq?: unknown; fromStream?: unknown; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
-  worldPose?(e: EntityLike): { x: number; y: number; z: number; yaw: number; s: number }; readPass?<T>(fn: () => T): T } | null };
+export type LayerLike = { seq?: unknown; fromStream?: unknown; viewer?: { frustum: { intersectsSphere(s: { center: { x: number; y: number; z: number }; radius: number }): boolean } } | null; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string }; sky?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
+  worldPose?(e: EntityLike): { x: number; y: number; z: number; yaw: number; s: number }; readPass?<T>(fn: () => T): T; readonly terrain?: { sample(x: number, z: number): number } } | null };
 export type WorldDiff = { type: 'edge'; kind: 'world-diff'; seq: number; at: number; by: 'engine'; tick?: number; handed?: string[]; glides?: string[];
-  diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather?: OldWeather; ground?: { palette?: string } } } };
+  diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather?: OldWeather; ground?: { palette?: string }; sky?: { palette?: string } } } };
 
 /** #8148: the open ground's palette as the layer's `state.ground.palette` names it (import-eden's field 103,
  *  `souls:<palette>`, a creator's edit may set): one of the one list, or null for none (the layer's default). */
@@ -308,7 +309,7 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
   ticks: ReadonlyMap<string, number> = new Map(), moved: ReadonlyMap<string, Placed> = new Map(), tilted: Set<string> = new Set(),
   hidden: ReadonlyMap<string, number> = new Map(), stash: Map<string, EntityLike> = new Map(), ground?: string | null,
   holding: ReadonlySet<string> = new Set(), handOut: Set<string> = new Set(), only?: ReadonlySet<string>, removing: (id: string, after: number) => boolean = () => false,
-  look: ReadonlySet<string> | undefined = only): WorldDiff | null {
+  look: ReadonlySet<string> | undefined = only, palette?: string): WorldDiff | null {
   const m = layer?.model, seq = layer?.seq;
   if (!m || typeof seq !== 'number') return null;
   const upserts: unknown[] = [], removes: string[] = [], handed: string[] = [];
@@ -364,13 +365,18 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
   // #8148: the open ground's palette, once the stream has shown the ground; the layer redraws its ground when it changes
   const floor = !only && ground !== undefined && (m.state?.ground?.palette ?? null) !== ground;
   if (floor) tick = Math.max(tick, ticks.get(GROUND) ?? 0);
-  const world = sky || floor ? { ...(sky ? { weather: weather! } : {}), ...(floor ? { ground: ground ? { palette: ground } : {} } : {}) } : undefined;
+  // #11318: the sky's palette, as the ground's: a creator's is seen on a page that is open
+  const hue = palette && (m.state?.sky?.palette ?? NO_PALETTE) !== palette;
+  if (hue) tick = Math.max(tick, ticks.get('') ?? 0); // read with the weather, off the same record
+  const world = sky || floor || hue ? { ...(sky ? { weather: weather! } : {}), ...(floor ? { ground: ground ? { palette: ground } : {} } : {}), ...(hue ? { sky: { ...m.state?.sky, palette } } : {}) } : undefined;
   if (!upserts.length && !removes.length && !world) return null;
   return { type: 'edge', kind: 'world-diff', seq: seq + 1, at, by: 'engine', ...(tick > 0 ? { tick } : {}), ...(handed.length ? { handed } : {}), diff: { upserts, removes, defs: [], tiles: [], ...(world ? { world } : {}) } };
 }
 
 /** The key of the open ground's palette in WorldState's ticks. */
 const GROUND = ':ground';
+/** The sky's palette of a world that names none (source/stream-scene.ts `stateOf`). */
+const NO_PALETTE = 'clear-day';
 
 /** What the v2 stream says of things' state and the weather, kept from the reader worker's messages. */
 export class WorldState {
@@ -385,6 +391,14 @@ export class WorldState {
   private readonly returned = new Set<string>();
   /** Things first shown and not yet compared with the captured scene (the layer's world pose of their entity). */
   private readonly unchecked = new Set<string>();
+  /** Whether the stream has shown the whole world once (`receive`), and whether a captured scene has since been asked what of it is gone. */
+  private whole = false;
+  private asked = false;
+  /** Of those, by old entity id, the ones not taken out yet: nobody is to see a thing go that has long been away. They go while
+   *  the page has not shown the world yet (`covered`), or once they are out of the camera's view. */
+  private readonly absent = new Set<string>();
+  /** Whether the page still covers the world (its first picture is not shown). */
+  covered: () => boolean = () => true;
   /** What a captured scene had of the things drawn otherwise since, by old entity id: an edit that is undone gives its own looks
    *  back. With each its node, and the layer's entity that was last found to be as its record says: the layer may load that scene
    *  again (`resync`), and they are drawn otherwise again. */
@@ -425,6 +439,8 @@ export class WorldState {
   /** The sequence number of the last diff handed to the page: each is sent once (the layer applies the first of a seq). */
   private sent: number | null = null;
   weather: OldWeather | null = null;
+  /** #11318: the sky's palette, once the world's node has named one. */
+  palette?: string;
   /** #8148: the open ground's palette (null: none), once the stream has shown the open ground. */
   ground: string | null | undefined = undefined;
   /** #8295: the palette the layer's captured scene came with (null: none), read once, before any diff; the ground keeps
@@ -487,6 +503,9 @@ export class WorldState {
 
   receive(m: Msg): void {
     this.take(m);
+    // the reader posts a `snapshot` only of the whole public copy, once its baseline's hash is right (worker.ts `showAll`). Not
+    // so an edit's early rows, which are taken as one below, nor a part
+    if (m.t === 'snapshot' && (m as { s: { nodes: NodeLike[] } }).s.nodes.some((n) => n.parent === null)) this.whole = true;
     const e = earlyIn(m); // after what the part says: it is from before that edit (source/early-rows.ts)
     if (e) this.take({ t: 'snapshot', s: e } as Msg);
     for (const id of e?.settled ?? []) this.confirmed.add(id);
@@ -520,8 +539,10 @@ export class WorldState {
       wheel ||= !before && wheelOf(n.kind) !== null;
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
       if (n.parent === null) setWeatherRule(n.sky);
+      if (n.parent === null && n.sky && (n.sky[89] || this.palette)) this.palette = String(n.sky[89] ?? '').split(':').pop() || NO_PALETTE; // an undone one is an empty list
       if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
       if (!n.origin) continue;
+      this.absent.delete(n.origin); // back before it was taken out
       const s = this.stateOf(n);
       if (s) { this.again.add(n.origin); this.things.set(n.origin, s); this.ticks.set(n.origin, tick); this.origins.set(n.id, n.origin); }
       // a thing of the captured world (an old entity id, not a building's room or floor) whose place has changed
@@ -617,8 +638,14 @@ export class WorldState {
    *  captured scene has it. Each is compared once, when the layer has its model. */
   private check(layer: LayerLike | null | undefined): void {
     const m = layer?.model;
-    if (!m?.worldPose || !this.unchecked.size) return;
+    if (!m?.worldPose) return;
     const captured = !layer!.fromStream;
+    if (captured && this.whole && !this.asked) { this.asked = true; this.gone(m.entities); }
+    if (this.absent.size) {
+      const covered = this.covered();
+      for (const id of this.absent) if (covered || !this.inView(layer!, id)) { this.absent.delete(id); this.hidden.set(id, 0); }
+    }
+    if (!this.unchecked.size) return;
     const pass = () => {
       for (const id of this.unchecked) {
         if (inHand(this.nodes, id)) continue; // once it is set down
@@ -637,6 +664,28 @@ export class WorldState {
       }
     };
     if (m.readPass) m.readPass(pass); else pass();
+  }
+
+  /** The things of a captured scene that the world has no record of: taken away since, so not drawn. Not a body (the bodies'
+   *  adapter draws those), nor what the layer has from the stream already. One that comes back is drawn again (`hands`). */
+  private gone(entities: ReadonlyMap<string, EntityLike & { by?: unknown }>): void {
+    const told = new Set<string>();
+    for (const n of this.nodes.values()) if (n.origin) told.add(n.origin);
+    for (const [id, e] of entities) if (/^e_/.test(id) && e.by !== 'v2' && !told.has(id)) this.absent.add(id);
+  }
+  /** Whether the camera may see one of the layer's things, by balls round it: its definition's box, each stretch of a line,
+   *  the whole of an outline. A shaped thing has no height of its own: it lies on the ground. */
+  private inView(layer: LayerLike, id: string): boolean {
+    const m = layer.model!, e = m.entities.get(id), view = layer.viewer?.frustum;
+    if (!e) return false;
+    if (!view) return true; // the page has not said where it looks (a phone, until its people are loaded)
+    const { area, ...lines } = (e.shape ?? {}) as Record<string, unknown> & { area?: number[][] }, line = Object.values(lines).find(Array.isArray) as number[][] | undefined;
+    const ball = (x0: number, z0: number, x1: number, z1: number) => { const x = (x0 + x1) / 2, z = (z0 + z1) / 2;
+      return view.intersectsSphere({ center: { x, y: m.terrain?.sample(x, z) ?? 0, z }, radius: Math.hypot(x1 - x0, z1 - z0) / 2 + VIEW_M }); };
+    if (area) { const xs = area.map((p) => p[0]), zs = area.map((p) => p[1]); return ball(Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)); }
+    if (line) return line.some((p, i) => { const q = line[i + 1] ?? p; return ball(p[0], p[1], q[0], q[1]); });
+    const at = m.worldPose!(e), box = (m.resolvedDef?.(e.def!) as { size?: { box?: number[] } } | undefined)?.size?.box, by = Math.abs(at.s) || 1;
+    return view.intersectsSphere(box ? { center: { x: at.x, y: at.y + box[1] * by / 2, z: at.z }, radius: Math.hypot(...box) * by / 2 + 0.5 } : { center: at, radius: VIEW_M });
   }
 
   /** The diff for the page's entity layer now, or null (see worldDiff). */
@@ -694,7 +743,7 @@ export class WorldState {
     const m = layer?.model, entities = (m?.entities as { revision?: object } | undefined)?.revision, defs = (m as { defs?: { revision?: object } } | null | undefined)?.defs?.revision;
     const q = this.quiet, look = q && m && q.defs === defs ? this.again : undefined;
     if (look && q!.entities !== entities) for (const known of [this.things, this.moved]) for (const id of known.keys()) if (m!.entities.get(id) !== this.seen.get(id)) look.add(id);
-    const d = worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, undefined, this.removing, look);
+    const d = worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, undefined, this.removing, look, this.palette);
     this.quiet = m && typeof layer?.seq === 'number' && entities && defs ? { entities, defs } : null;
     if (!this.quiet) return d;
     if (look) for (const id of look) this.seen.set(id, m!.entities.get(id));

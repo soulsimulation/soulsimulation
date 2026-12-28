@@ -392,6 +392,12 @@ export function namedCamera(text) {
 /** A named camera over [fromUs, toUs] as a `souls-shot/1` range. */
 export const namedShot = (camera, { fromUs, toUs }) => ({ schema: 'souls-shot/1', fromTick: Math.round(fromUs / TICK_US), toTick: Math.round(toUs / TICK_US), dt: TICK_US / 1e6, move: Object.keys(camera)[0], camera });
 
+/** Refuses a take whose named camera found nothing (`none:<thing or body>`, apps/web/src/WorldShotTrack.ts): it shows
+ *  whatever the page's camera stood at before. */
+export function cameraMissed(shown, out) {
+  if (shown?.startsWith('none:')) throw new Error(`the page cannot tell where ${shown.slice(5)} is, so ${out} is no view of it: name another thing, or a point with wide:<x>,<z>`);
+}
+
 /** Records [fromUs, toUs] of a world's history on its old page (`page`), from the camera's choice: fixed or a path (any
  *  world the page reaches), or planned around its solids, `plan` or `follow` (a body id; the planner's tracking move),
  *  which reads the world's folder (`worldDir`), or a camera of the page's own named in the file (`namedCamera`'s text).
@@ -415,6 +421,8 @@ export async function recordSpan({ page, fromUs, toUs, camera = null, speed = 1,
   const r = await capture({ url: page, out, shot, speed, size, hour, log, step: !realtime, ...(named ? { meta: { camera: shotCameraMeta(shot) } } : {}) });
   // a Follow whose body the page never drew filmed a wide of its first known place: its description says so
   const shown = r.pacing?.cameraShot ?? null;
+  // the page could not tell where the named thing or body is: what it filmed is no view of it (#11582)
+  if (named) cameraMissed(shown, out);
   if (named && shown?.startsWith('wide:fallback:') && existsSync(`${out}.meta.json`)) { log(`follow: ${named.follow} was not drawn; filmed a wide of its first known place`); amendCamera(out, shotCameraMeta(shot, shown), { warn: log }); }
   return r;
 }
