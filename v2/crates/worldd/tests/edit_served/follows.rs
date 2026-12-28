@@ -64,17 +64,19 @@ const POSTS: &str = "[-1400,3000,100,100,0,0,3000],[1400,3000,100,100,0,0,3000]"
 const UP: &str = "[0,3000,1300,60,0,0,3000]";
 
 /// A drawbridge: down while it is on, else its deck stands up across the way. A cage, open to +z until it is on. A wall
-/// as big as the whole thing, there while it is on.
-fn records() -> [String; 3] {
+/// as big as the whole thing, there while it is on. A flat cover over the place it is put at, there until it is on.
+fn records() -> [String; 4] {
     let bridge = format!(
         r#"{{"bounds_mm":[3000,3000,18000],"solids_mm":[{POSTS}],"while":[{{"field":"on","is":["false"],"solids_mm":[{UP}]}},{{"field":"on","is":["true"],"floors":[{{"top_mm":100,"size_mm":[2400,6000],"at_mm":[0,6000]}}]}}]}}"#
     );
     let cage = r#"{"bounds_mm":[4000,2400,4000],"solids_mm":[[-1950,0,50,2000,0,0,2400],[1950,0,50,2000,0,0,2400],[0,-1950,2000,50,0,0,2400]],"while":[{"field":"on","is":["true"],"solids_mm":[[0,1950,2000,50,0,0,2400]]}]}"#;
     let wall = r#"{"bounds_mm":[2000,2000,400],"solids_mm":[],"while":[{"field":"on","is":["true"],"solids_mm":[[0,0,1000,200,0,0,2000]]}]}"#;
+    let cover = r#"{"bounds_mm":[2000,20,2000],"solids_mm":[],"while":[{"field":"on","is":["false"],"solids_mm":[[0,0,1000,1000,0,0,20]]}]}"#;
     [
         record("bridge", &bridge),
         record("cage", cage),
         record("wall", wall),
+        record("cover", cover),
     ]
 }
 
@@ -150,7 +152,7 @@ fn place(kind: &str, (parent, on): (Id, bool), at: [i64; 3], fields: BTreeMap<u6
     }
 }
 
-/// The world, the creator's three things in it and two Souls, each on its own socket.
+/// The world, the creator's four things in it and two Souls, each on its own socket.
 struct Yard {
     w: Seeded,
     socket: PathBuf,
@@ -166,7 +168,7 @@ struct Yard {
 }
 
 impl Yard {
-    /// The bridge from z = 0 over the ditch, the cage at (-20, -20) and the wall at (20, -20).
+    /// The bridge from z = 0 over the ditch, the cage at (-20, -20), the wall at (20, -20) and the cover at (0, -20).
     async fn new(tag: &str) -> Yard {
         let d = scratch(tag);
         let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -196,7 +198,7 @@ impl Yard {
             assert_eq!(got.kind, 1, "a kind is defined: {got:?}");
             y.kinds.push(read.full);
         }
-        for (k, [x, z]) in [[0, 0], [-20, -20], [20, -20]].into_iter().enumerate() {
+        for (k, [x, z]) in [[0, 0], [-20, -20], [20, -20], [0, -20]].into_iter().enumerate() {
             y.puts(k, [x, z], BTreeMap::new()).await;
         }
         y
@@ -333,6 +335,12 @@ async fn i11564_a_creators_drawbridge_is_walked_when_it_is_down_and_goes_up_unde
     assert_eq!(got.kind, 2, "it is over the ditch: {got:?}");
 
     // Not from under a thing that lies on it, either.
+    let bridge = y.things[0];
+    let set = |node: Id, field: u64, to: u64| Op::Set {
+        node: Ref::Node(node),
+        field,
+        to: Value::Uint(to),
+    };
     assert_eq!(y.acts(1, "turn_on", 0).kind, 1);
     y.until(0, IS_DOWN);
     let floor = y.child(bridge, |n| n.fields().contains_key(&F_LEVEL)).0;
@@ -361,12 +369,6 @@ async fn i11564_a_creators_drawbridge_is_walked_when_it_is_down_and_goes_up_unde
     y.until(0, IS_UP);
 
     // The creator puts it down by an edit, and takes that back.
-    let bridge = y.things[0];
-    let set = |node: Id, field: u64, to: u64| Op::Set {
-        node: Ref::Node(node),
-        field,
-        to: Value::Uint(to),
-    };
     let got = y.edit(vec![set(bridge, STATE, 1)]).await;
     assert_eq!(got.kind, 1, "{got:?}");
     y.until(0, IS_DOWN);
@@ -414,6 +416,12 @@ async fn i11564_nobody_is_shut_in_and_what_stands_is_there_after_a_restart_and_a
         y.until(1, (true, 4, Some(high), false));
     }
 
+    // A cover over the place that it is at itself: nothing lies on it.
+    y.until(3, (false, 1, Some(20), false));
+    let got = y.acts(1, "turn_on", 3);
+    assert_eq!(got.kind, 1, "it is taken away: {got:?}");
+    y.until(3, (true, 0, None, false));
+
     // A wall of the thing's whole size, and what lies in no box of it.
     let there = |high| (true, 1, Some(high), false);
     y.until(2, (false, 0, None, false));
@@ -444,7 +452,7 @@ async fn i11564_nobody_is_shut_in_and_what_stands_is_there_after_a_restart_and_a
     // Placed as it is to stand, and two that change at the same moment.
     y.puts(2, [40, -20], BTreeMap::from([(STATE, Value::Uint(1))]))
         .await;
-    y.until(3, there(2_000));
+    y.until(4, there(2_000));
     y.asks(0, "turn_off", 1);
     y.asks(1, "turn_off", 2);
     assert_eq!([y.hears(0).kind, y.hears(1).kind], [1, 1]);

@@ -185,7 +185,8 @@ floors that are there only while a state of the thing has a value.
 - A `create` can't give what it makes such a state (`effect-not-built`): it is made as its defaults say, and a form of its own
   changes it.
 - A thing that has it lets a Soul through by where the boxes are, not by who the Soul is. A thing that lies where a box
-  comes is not looked for, and people walk by what stands now while the page still draws the move.
+  comes is not looked for, and people walk by what stands now while the page still draws the move. An undo doesn't look for
+  what lies on what it takes away.
 
 **What a thing is walked on and up** (section 7's `floors`, `stairs` and `ladders`, racks T9 and T6,
 `v2/crates/replica/src/kinds/ways.rs`). A part can be a floor (a plywood sheet's top), hold a stair (a flight) or be

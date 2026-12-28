@@ -243,7 +243,7 @@ fn sets(
             continue;
         }
         if matches!(to, Value::Array(rows) if rows.is_empty())
-            && let Some(on) = lying(tree, floor.id(), moves).next()
+            && let Some(on) = lying(tree, (floor.id(), id), moves).next()
         {
             return Err(in_the_way(on));
         }
@@ -269,16 +269,22 @@ fn in_the_way(at: Vec3) -> Refusal {
     }
 }
 
-/// Where the things lie that are on `on`, in no slot, once `moves` are made; the bodies on it are the guard's.
-fn lying<'a>(tree: &'a Tree, on: Id, moves: &'a Moves) -> impl Iterator<Item = Vec3> + 'a {
+/// Where the things lie that are on `on`, in no slot, once `moves` are made, less the thing `but` itself; the bodies on it
+/// are the guard's.
+fn lying<'a>(
+    tree: &'a Tree,
+    (on, but): (Id, Id),
+    moves: &'a Moves,
+) -> impl Iterator<Item = Vec3> + 'a {
     let kids = tree.handle(on).and_then(|h| tree.children(h)).unwrap_or(&[]);
     let there = kids.iter().filter_map(|c| {
         let n = tree.node(*c)?;
-        let stays = !moves.left.contains(&n.id()) && lies(n.kind().as_str());
+        let stays = n.id() != but && !moves.left.contains(&n.id()) && lies(n.kind().as_str());
         let still = stays && n.slot().is_none() && n.moved().is_none();
         n.place().filter(|_| still).map(|p| p.position)
     });
-    let comes = moves.comes.iter().filter(move |(_, p, _)| *p == on);
+    let comes = moves.comes.iter();
+    let comes = comes.filter(move |(id, p, _)| *p == on && *id != Some(but));
     there.chain(comes.map(|(.., at)| *at))
 }
 
@@ -308,7 +314,7 @@ fn off_boxes(tree: &Tree, n: &NodeRef<'_>, (was, to): (&Value, &Value), moves: &
             .iter()
             .any(|s| top(s.y1) && within(&s.ring, [p.x, p.z], 0))
     };
-    lying(tree, ground, moves)
+    lying(tree, (ground, n.id()), moves)
         .find(on)
         .map_or(Ok(()), |p| Err(in_the_way(p)))
 }
@@ -357,6 +363,9 @@ pub fn missing(
                 things.insert(of.id());
             }
         }
+    }
+    if things.is_empty() {
+        return Ok(BTreeMap::new());
     }
     let field = |id: Id, f: u64| field_now(tree, out, id, f);
     let moves = Moves::of(tree, out);
