@@ -6,7 +6,8 @@ import * as THREE from 'three';
 import type { WorldModel } from '@souls/world-compiler';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { landGoesOn } from './beyond.ts';
-import { groundBaseFor, groundRealismFor } from './ground-palette.ts';
+import { areaColourFor, areaPaintFor, groundBaseFor, groundRealismFor, laidSnow } from './ground-palette.ts';
+import { areasOf, mostlyOwn, SNOW } from './own-ground.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
 import { EDGE_M, SOFT_LIFT, softAlong, softAway, softGround, softOrder, softSides } from './soft-ground.ts';
 import { Soup, layerOf, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
@@ -75,7 +76,7 @@ registerMesh({
 });
 
 // ---------- lawn / ground paint ----------
-const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: '#f2f4f6', dirt: '#8a6a48' };
+const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: SNOW, dirt: '#8a6a48' };
 type EdgePaint = (x: number, z: number) => RGB | null;
 const edgePaints = new WeakMap<WorldModel, { of: number; paint: EdgePaint | null }>();
 /** What lies painted (`lawn/1` below) up to the world's edge, for what is drawn past it: the ground's last metres, from the edge to the
@@ -100,10 +101,11 @@ registerMesh({
   gen: 'lawn/1', world: true,
   *buildSteps(ctx) {
     const poly = areaOf(ctx); if (!poly) return null;
+    const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette, own = areaColourFor(pal);   // #11569: a place's own colours, whatever is laid there
     const mat = String(ctx.params.material ?? 'grass'), base = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass);
     const fade = num(ctx.params.fade, 0);
     if (fade > 0) {   // no outline to be seen (soft-ground.ts): the corners say how far it is, in squares of 8 m where the ground is flat
-      const soup = new Soup(), color = typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass;
+      const soup = new Soup(), { c: [mx, mz] } = areaFrame(poly), color = own?.(mx, mz) ?? (typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass);
       const sides = softSides(poly, String(ctx.params.whole ?? ''), String(ctx.params.out ?? '')), away = softAway(sides.fade), past = softAway(sides.past);
       yield* drapeAreaSteps(soup, poly, 2, G(ctx), SOFT_LIFT, (x, z) => [away(x, z) / EDGE_M, past(x, z) / EDGE_M, 0], { cells: 4, edge: 0 });
       const mesh = soupMesh(soup, `soft ground ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false }); if (!mesh) return null;
@@ -112,21 +114,21 @@ registerMesh({
       return mesh;
     }
     const edge = num(ctx.params.edge, 1), stripes = ctx.params.stripes === true && mat === 'grass', fr = areaFrame(poly), soup = new Soup(true);
-    const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette, ground = rgb(groundBaseFor(pal));
+    const ground = rgb(groundBaseFor(pal)), turf = groundRealismFor(pal) && !stripes && (mat === 'grass' || mat === 'moss') && !(own && mostlyOwn(areasOf(pal), poly)), wear = areaPaintFor(pal, turf), snow = mat === 'snow' ? laidSnow(typeof ctx.params.color === 'string' ? ctx.params.color : PAINT.snow) : null;
     // the squares of the land itself (`TERRAIN_STEP`): in smaller ones the land rose through the paint wherever a hollow began
     yield* drapeAreaSteps(soup, poly, 2, G(ctx), 0.02, (x, z, d) => {
-      let c = scale(base, 0.92 + hf(x, z) * 0.14);
+      let c = snow ? snow(x, z, 0.97 + hf(x, z) * 0.06) : scale(base, 0.92 + hf(x, z) * 0.14);
       if (mat === 'rock') c = scale(c, 0.85 + h01(Math.floor(x / 1.5), Math.floor(z / 1.5), 3) * 0.3);
       // mown stripes read from a height like old Eden's commons: 3.5 m bands, light 1.2x / dark 0.9x
       if (stripes) { const a = (x - fr.c[0]) * fr.u[0] + (z - fr.c[1]) * fr.u[1]; c = scale(c, Math.floor(a / 3.5) % 2 === 0 ? 1.2 : 0.9); }
-      if (edge > 0 && d < edge) c = mix(ground, c, Math.min(1, d / edge * (0.7 + hf(x, z, 2) * 0.6)));
-      return c;
+      if (edge > 0 && d < edge) c = mix(ground, c, Math.min(1, Math.max(snow ? 0.7 : 0, d / edge * (0.7 + hf(x, z, 2) * 0.6))));   // snow lies up to its outline
+      return wear ? wear(c, x, z, 0.97 + hf(x, z) * 0.06) : c;
     });   // every square, none joined (`far`): sheets that overlap lie at the same height only while their triangles are the same
     const mesh = soupMesh(soup, `lawn ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false, layer: layerOf(poly, ctx.entity.born ?? 0) });
     // On Eden's meadow, unstriped turf lawns take the same realism ground shader as the terrain around them. W2b: a grass
     // lawn is mown like old Eden's commons (the shader's 3.2 m bands along its long side). Authored stripes keep their own
     // crisp vertex bands (the turf's blade texture would mute them).
-    if (mesh && groundRealismFor(pal) && !stripes && (mat === 'grass' || mat === 'moss')) mesh.material = meadowTurf(mat === 'grass' ? (fr.hl >= fr.hw ? fr.v : fr.u) : undefined);
+    if (mesh && turf) mesh.material = meadowTurf(mat === 'grass' ? (fr.hl >= fr.hw ? fr.v : fr.u) : undefined);
     return mesh;
   },
 });

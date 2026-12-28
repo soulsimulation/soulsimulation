@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SETTLE_MS, openSoulMemory } from './soul/memory.mjs';
+import { OWN_CHILDREN } from './soul-own-children.mjs';
 
 const T0 = Date.parse('2026-11-11T21:27:00.000Z'), TPS = 20;
 const tmp = (t) => { const d = realpathSync(mkdtempSync(join(tmpdir(), 'souls-day-'))); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
@@ -129,8 +130,8 @@ test('A3: through the CLI, calendar interest and say reach memory', async (t) =>
   t.after(() => { server.closeAllConnections(); server.close(); });
   const dir = tmp(t), soul = join(dir, '.souls/souls/s_a1'), cli = fileURLToPath(new URL('./soul/eden.mjs', import.meta.url));
   const run = (...args) => new Promise((done) => {
-    const child = spawn(process.execPath, [cli, ...args], { cwd: dir, env: { ...process.env, HOME: dir, SOULS_HOME: '', SOULS_PRINCIPAL: '', EDEN_TIME_SCALE: '0.01' }, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = ''; child.stdout.on('data', (c) => { out += c; }); child.on('exit', (code) => done({ code, out }));
+    const child = spawn(process.execPath, [cli, ...args], { cwd: dir, env: { ...process.env, ...OWN_CHILDREN, HOME: dir, SOULS_HOME: '', SOULS_PRINCIPAL: '', EDEN_TIME_SCALE: '0.01' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = ''; child.stdout.on('data', (c) => { out += c; }); child.on('close', (code) => done({ code, out }));
   });
   await run('register', `http://127.0.0.1:${server.address().port}/w/a`); await run('create', 'Mira'); await run('here');
   assert.equal((await run('calendar', 'interest', 'cal-1')).code, 0);
