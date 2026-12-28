@@ -12,14 +12,18 @@ export type PlacedModel = { gltf: GLTF; object: THREE.Group; model: THREE.Object
 let refs: WeakRef<PlacedModel>[] = [];
 let version = 0, pruneAt = 256;
 export const placedVersion = () => version;
+let changes = 0;
+/** Counts up whenever other meshes stand in a model's place: a model came, or another of its levels is drawn. */
+export const placedChanges = () => changes;
+export function placedAnew() { changes++; }
 /** Per file whose only copy draws something else in `object` than `model`: puts `model` back. */
 const putBack = new WeakMap<GLTF, () => void>();
-export function drawnInstead({ gltf }: PlacedModel, back: (() => void) | null) { if (back) putBack.set(gltf, back); else putBack.delete(gltf); }
+export function drawnInstead({ gltf }: PlacedModel, back: (() => void) | null) { placedAnew(); if (back) putBack.set(gltf, back); else putBack.delete(gltf); }
 export function placeModel(placed: PlacedModel) {
   // copies of one file share instanced draws, made from the file's own scene (glb-instances.ts): so it must be back
   putBack.get(placed.gltf)?.();
   if (refs.length >= pruneAt) { refs = refs.filter((r) => r.deref()); pruneAt = Math.max(256, refs.length * 2); }
-  refs.push(new WeakRef(placed)); version++;
+  refs.push(new WeakRef(placed)); version++; placedAnew();
 }
 export function placedModels(): PlacedModel[] { const out: PlacedModel[] = []; for (const r of refs) { const p = r.deref(); if (p) out.push(p); } return out; }
 
