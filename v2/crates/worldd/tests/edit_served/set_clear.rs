@@ -97,9 +97,19 @@ fn gates(
     (stools, env): (&[i64], &[(&'static str, &'static str)]),
     enough: usize,
 ) -> Came {
-    let stool = |z: &i64| ("eden:stool", (850, *z, 0));
+    gates_by(tag, plan, parts, ("eden:stool", stools, env), enough)
+}
+
+/// [`gates`], with `thing` in the stools' place. Nobody can carry a stool.
+fn gates_by(
+    tag: &str,
+    plan: Plan,
+    parts: &[(&str, Lies)],
+    (thing, at, env): (&str, &[i64], &[(&'static str, &'static str)]),
+    enough: usize,
+) -> Came {
     let beside = Beside {
-        things: stools.iter().map(stool).collect(),
+        things: at.iter().map(|z| (thing, (850, *z, 0))).collect(),
         // With no ground a crew holds its part for a minute and a half first: time for what comes after it.
         until: (!env.is_empty()).then_some(150),
         ..Beside::default()
@@ -194,23 +204,45 @@ fn i11485_a_crew_whose_walk_broke_off_over_no_ground_goes_on_by_itself() {
     assert!(came.lifted >= 2, "{came:?}");
 }
 
-/// Only one gate, and a stool where it is laid down for either place. Nobody moves the stools: the build says until when
-/// it waits, and tries again by itself, ever more seldom.
+/// Only one gate, and crates where it is laid down for either place, which four could carry and nobody does. The build
+/// says until when it waits, and tries again by itself, ever more seldom.
 #[test]
 fn i9242_a_build_with_nothing_else_to_do_tries_again_by_itself() {
     let parts = [("gate_1", (-6_000, 0, 0))];
-    let came = gates("clear-alone", GATEWAY, &parts, (&[-3_000, 3_000], &[]), 1);
+    let crates = ("mars:pallet_crates", &[-3_000, 3_000][..], &[][..]);
+    let came = gates_by("clear-alone", GATEWAY, &parts, crates, 1);
     assert_eq!(came.set, 0, "SETUP: {came:?}");
     // Once for each place, and then again.
     assert!((3..=6).contains(&came.lifted), "{came:?}");
     assert!(came.by_time >= 1, "{came:?}");
 }
 
+/// The same with stools, which nobody can carry. The gate is lifted once for each place and then lies: nobody heaves it
+/// against the same stools again and again. The build says who can move them. After three minutes they are taken away:
+/// then the gate goes up, the next time it is lifted.
+#[test]
+fn i9242_no_part_is_lifted_again_against_what_nobody_can_carry() {
+    let stools = [-3_000, 3_000].map(|z| ("eden:stool", (850, z, 0)));
+    let beside = Beside {
+        things: stools.to_vec(),
+        until: Some(180),
+        ..Beside::default()
+    };
+    let parts = lay(&[("gate_1", (-6_000, 0, 0))]);
+    let crew = Crew::of(vec![USUAL; 5]);
+    let came = goes_up_beside("clear-stools", GATEWAY, &parts, &crew, &beside, 1);
+    eprintln!("clear-stools: {came:?}");
+    assert!(came.set == 1 && came.after >= 180, "{came:?}");
+    assert_eq!((came.lifted, came.by_time), (3, 0), "{came:?}");
+    let creator = "the world's creator can move";
+    assert!(came.most_said.1.contains(creator), "{came:?}");
+}
+
 /// Four walls with no way in stand round the first place of a gateway, and three gates lie outside. Each two of four who
 /// all differ in height bring one there and find no way, and one such crew does with another gate. Then they leave that
-/// place alone, and the second gate goes up. Those who are free still try the first place again, for the build has
-/// changed; then they rest, longer each time, and the build says until when. Before, they carried gates to the first
-/// place for good, and the second gate never went up.
+/// place alone, and the second gate goes up. Those who are free still try the first place once more, for the build has
+/// changed; then they leave it, for nobody can carry the walls off. Before, they carried gates to the first place for
+/// good, and the second gate never went up.
 #[test]
 fn i9142_a_place_with_no_way_for_anybody_is_left_for_another() {
     let parts = [
@@ -229,11 +261,10 @@ fn i9142_a_place_with_no_way_for_anybody_is_left_for_another() {
     // Six crews and once the other gate, then the second place.
     assert_eq!(came.set, 1, "{came:?}");
     assert!(came.lifted > 6, "SETUP: each crew has tried it: {came:?}");
-    assert!(came.by_time >= 1, "it rests, and says until when: {came:?}");
     // Before the second gate stands: four make six crews of two, each once; one of them once more with the other gate like
     // it; and the lift for the second place. Then one of the four holds that gate, and the other three make three crews,
-    // each once, and one once more with the other gate. The row runs on for 240 s, and the rests are 60 s, 120 s and
-    // 240 s: they try at once, after the first rest and after the second. The third ends later than the row.
-    let (first, a_try, tries) = (6 + 1 + 1, 3 + 1, 3);
-    assert!(came.lifted <= first + tries * a_try, "{came:?}");
+    // each once, and one once more with the other gate. The time that passes brings nobody back.
+    let (first, again) = (6 + 1 + 1, 3 + 1);
+    assert!(came.lifted <= first + again, "{came:?}");
+    assert_eq!(came.by_time, 0, "{came:?}");
 }

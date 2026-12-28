@@ -1225,6 +1225,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut lifted_at: Option<(Id, Vec3, usize)> = None;
     // #6503: the first part lifted, and where it lay.
     let mut first_lifted: Option<(Id, Vec3)> = None;
+    // #9242: the ground of that kind it lay on, where one still to come is laid down to be raised.
+    let mut goes_there = Vec::new();
     // What the build last said of a place it passes over (it says so only until its next piece of work), and what was
     // taken aside for it.
     let mut passed = String::new();
@@ -1531,6 +1533,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             let load = in_slot(t, a, sim::activity::carry::SLOT).expect("the part in its hands");
             let lay = sim::activity::carry::origin(t, load).expect("where the part lay");
             first_lifted = Some((load, lay.position));
+            let from = frame_outline(lay.position, lay.orientation);
+            goes_there = (frames_go(t, site, slots, round, (x, z)).into_iter())
+                .filter(|q| sim::activity::carry::overlap(q, &from))
+                .collect();
             if v.back_taken {
                 // The middle of where it lay: at its foot a carrier would stand in that Soul's way.
                 let middle = lay.orientation.rotate(v3(0, 1_829_000, 0)).unwrap();
@@ -1595,7 +1601,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             let said = std::mem::take(&mut passed);
             if !was_down {
                 was_down = true;
-                put_down(name, t, (load, lay), (&bodies, &feet), v.back_taken);
+                let other = (v.back_taken, &goes_there[..]);
+                put_down(name, t, (load, lay), (&bodies, &feet), other);
                 if v.back_taken {
                     hands[5].walk_to(w.ground, point(-10_000, -5_500));
                 }
@@ -2072,14 +2079,55 @@ fn back_in_line(
     }
 }
 
-/// #6503: `load`, which lay at `lay`, was put down again: it lies on the ground where it lay, or, `taken`, at another
-/// place within a crew's lead with nobody in it, and nobody has a hand on it.
+/// The ground a frame covers that lies with its foot at `at`, turned as `q`: 0.61 m to either side of its middle along
+/// its width, and its length on from its foot.
+fn frame_outline(at: Vec3, q: Quat) -> sim::activity::carry::Quad {
+    let corners = [(-610, 0), (610, 0), (610, 3_658), (-610, 3_658)];
+    corners.map(|(x, y)| {
+        let c = q.rotate(v3(x * 1000, y * 1000, 0)).unwrap();
+        [at.x + c.x, at.z + c.z]
+    })
+}
+
+/// #9242: the ground on which a frame is laid down to be raised at each place of `site` that still waits for one: its
+/// foot at the place, and its length from there to the plan's front. The plan stands at (`x`, `z`) mm, turned as `round`.
+fn frames_go(
+    t: &replica::tree::Tree,
+    site: Id,
+    slots: &[(String, J)],
+    round: Quat,
+    (x, z): (i64, i64),
+) -> Vec<sim::activity::carry::Quad> {
+    let waits = |label: &str| {
+        label.starts_with("frame") && in_slot(t, site, number(slots, label)).is_none()
+    };
+    // On its back, its top away from the plan's back.
+    let lies = Quat::new(759_250_125, -759_250_125, 0, 0).unwrap();
+    let q = round.then(lies).unwrap();
+    (slots.iter().filter(|(label, _)| waits(label)))
+        .map(|(_, place)| {
+            let Some(J::Arr(at)) = place.get("at_mm") else {
+                panic!("where it is: {place:?}")
+            };
+            let mm = |i: usize| match &at[i] {
+                J::Int(v) => *v as i64 * 1000,
+                v => panic!("{v:?}"),
+            };
+            let at = round.rotate(v3(mm(0), 0, mm(2))).unwrap();
+            frame_outline(v3(x * 1000 + at.x, 0, z * 1000 + at.z), q)
+        })
+        .collect()
+}
+
+/// #6503: `load`, which lay at `lay`, was put down again: it lies on the ground where it lay, and nobody has a hand on
+/// it. It lies at another place within a crew's lead with nobody in it where somebody has `taken` that ground, and where
+/// a part that is still to come is laid down on it to be raised, `goes` (#9242): then clear of that.
 fn put_down(
     name: &str,
     t: &replica::tree::Tree,
     (load, lay): (Id, Vec3),
     (bodies, feet): (&[Id; 6], &[Vec3; 6]),
-    taken: bool,
+    (taken, goes): (bool, &[sim::activity::carry::Quad]),
 ) {
     let n = t.node(t.handle(load).unwrap()).unwrap();
     let at = n.place().unwrap();
@@ -2089,7 +2137,12 @@ fn put_down(
         off / 1000
     );
     assert!(n.slot().is_none(), "{name}");
-    if taken {
+    let lies = frame_outline(at.position, at.orientation);
+    for ground in goes {
+        let on = sim::activity::carry::overlap(ground, &lies);
+        assert!(!on, "{name}: on the ground of a part still to come");
+    }
+    if taken || !goes.is_empty() {
         assert!((500_000..=8_000_000).contains(&off), "{name}: {off} µm");
         // Its outline, 0.61 m to either side of its middle along its width and its length on from its foot.
         let q = at.orientation;

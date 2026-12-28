@@ -343,8 +343,13 @@ impl Engine {
         if each.is_empty() {
             return String::new();
         }
+        // #9242: nobody lifts a part to find out whether what cannot be carried is still there.
+        let does = match named.iter().any(|(_, loose)| *loose) {
+            true => "Whoever may move it can take it aside",
+            false => crate::assembly::CREATOR_CAN,
+        };
         format!(
-            ". In the way: {}. Whoever may move it can take it aside: the build then goes on here by itself",
+            ". In the way: {}. {does}: the build then goes on here by itself",
             each.join(", ")
         )
     }
