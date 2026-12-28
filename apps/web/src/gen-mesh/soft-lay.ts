@@ -1,6 +1,6 @@
 // #10526: the shape of painted ground without an outline to be seen (soft-ground.ts has its paint): its corners on the land and
 // how far each is from the outline. Apart from the paint, so that a worker can lay it without the page's programs.
-import { areaFrame } from '../../../../packages/generators/src/areas.ts';
+import { areaFrame } from '../../../../packages/generators/src/geom.ts';
 import type * as THREE from 'three';
 import { drapeAreaSteps, Soup } from './soup.ts';
 

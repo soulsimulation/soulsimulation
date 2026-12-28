@@ -2,26 +2,16 @@
 // scatter/2 in scatter2.ts, shore/1 in river.ts, terrace/1 in landforms.ts). Owner: L3.
 // Spec <eden4>/29 WP3, 33 §2 rows 5, 7. Surfaces drape on the ground (y above the terrain);
 // surface priority for the viewer: road > plaza > pitch > lawn > ground.
-import { bounds2, boxOfBounds, n, pointInPoly, rng } from './geom.ts';
+import { areaFrame, bounds2, boxOfBounds, n, pointInPoly, rng } from './geom.ts';
 import { scatter2Gen } from './scatter2.ts';
 import { hyp } from './terrain-query.ts';
 import type { Baked, Generator, LocalOBB, Shape, Vec2 } from './types.ts';
+export { areaFrame } from './geom.ts';
 
 const areaOf = (shape: Shape | undefined): Vec2[] => shape?.area ?? [[-5, -5], [5, -5], [5, 5], [-5, 5]];
 function surfaceArea(shape: Shape | undefined, y: number, material: string, tag: string, h = 0.1): Baked {
   const area = areaOf(shape);
   return { box: boxOfBounds(bounds2(area), h), colliders: [], surfaces: [{ level: 0, y, polygon: area, material, tag }], slots: [], tris: area.length * 2 };
-}
-
-/** An oriented frame for a roughly rectangular area: centre, unit axes (u along the longest side), half length and half width. */
-export function areaFrame(area: Vec2[]): { c: Vec2; u: Vec2; v: Vec2; hl: number; hw: number } {
-  let best = -1, u: Vec2 = [1, 0];
-  for (let i = 0, j = area.length - 1; i < area.length; j = i++) { const dx = area[i][0] - area[j][0], dz = area[i][1] - area[j][1], l = hyp(dx, dz); if (l > best) { best = l; u = [dx / l, dz / l]; } }
-  const v: Vec2 = [-u[1], u[0]];
-  let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
-  for (const [x, z] of area) { const a = x * u[0] + z * u[1], b = x * v[0] + z * v[1]; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); }
-  const am = (a0 + a1) / 2, bm = (b0 + b1) / 2;
-  return { c: [u[0] * am + v[0] * bm, u[1] * am + v[1] * bm], u, v, hl: (a1 - a0) / 2, hw: (b1 - b0) / 2 };
 }
 
 export const plazaGen: Generator = {
