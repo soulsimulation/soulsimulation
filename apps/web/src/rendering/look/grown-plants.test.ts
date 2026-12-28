@@ -113,6 +113,18 @@ void test('a wood that is drawn anew, with as many parts, takes its grown plants
   } finally { delete (kind as { also?: unknown }).also; }
 });
 
+void test('a wood that drops in takes its grown plants down with it, picture by picture', () => {
+  const v = view(1), world = new THREE.Group(), things = new THREE.Group(), wood = new THREE.Group(), many = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), new THREE.MeshStandardMaterial(), 1), at = new THREE.Matrix4();
+  wood.name = 'wood'; many.name = 'scatter:made-up'; many.userData.scatter = true; many.setMatrixAt(0, new THREE.Matrix4().makeTranslation(70, 0, 20)); world.name = 'entity-world'; v.scene.add(world.add(things.add(wood.add(many)))); (kind as { also?: unknown }).also = [{ of: 'scatter:made*', size: 0.5 }];
+  const height = () => { const m = v.drawn()!; for (let i = 0; i < m.instanceCount; i++) { m.getMatrixAt(i, at); if (Math.round(at.elements[12]) === 70) return at.elements[13]; } return NaN; };
+  try {
+    wood.position.y = 3; v.run(); assert.ok(height() > 2.9);
+    for (let y = 2.9; y > 0; y -= 0.1) { wood.position.y = y; v.run(); assert.ok(Math.abs(height() - y) < 0.01, `${height()} at ${y}`); }
+    wood.position.y = 0; v.run(); assert.ok(Math.abs(height()) < 0.01); v.run(); const calm = v.instancer.revision; for (let i = 0; i < 50; i++) v.run(); assert.equal(v.instancer.revision, calm, 'it stands: nothing is placed again');
+    wood.position.y = 2; for (let i = 0; i < 30; i++) v.run(); assert.ok(Math.abs(height() - 2) < 0.01, 'and when it is lifted later'); v.undo();
+  } finally { delete (kind as { also?: unknown }).also; }
+});
+
 void test('a scattered thing that came to rest is drawn from the shared pools: never both crowns, however often it wakes', () => {
   const v = view(1), world = new THREE.Group(), things = new THREE.Group(), pools = new ScatterPools(), old = new THREE.SphereGeometry(1, 6, 4), bark = new THREE.MeshStandardMaterial();
   const field = (id: string, n: number, geometry: THREE.BufferGeometry, name: string) => { const f = new THREE.Group(), m = new THREE.InstancedMesh(geometry, bark, n); f.name = id; m.name = name; m.userData.scatter = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i * 9, 0, 20)); things.add(f.add(m)); return f; };
