@@ -375,7 +375,9 @@ seven days at the directory; the client gives it up after ten minutes.
 
 ## Rollback
 
-Code rolls back; data never does.
+Code rolls back; data never does. So a release writes nothing the engine before it refuses to start on: what is new is
+read in one release and written in the next, or is left out by the older engine. Every night shows it (`v2-goes-back`,
+[testing.md](testing.md#going-back-to-the-live-release)), and a release stands on that run.
 
 - **The page and launcher:** `gh workflow run rollback.yml --ref main -f build=<we-previous> -f from=<we-live>
   [-f dry_run=true]`, the command a failed ship's summary prints. It refuses, changing nothing, unless the live build
