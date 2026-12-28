@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { declaredState, type Value } from '../../../../packages/form-rules/src/looks.ts';
 import { givesOff, type GivenOff, type GivesOffRow, type Like } from '../../../../packages/form-rules/src/gives-off.ts';
 import { WIND } from '../atmosphere/wind.ts';
+import { BELOW, GivenOffBelow, TILES } from './given-off-below.ts';
 
 /** Points in all, on a computer and on a phone (past that every row has fewer), a phone's share of a row's points, how large
  *  a puff may get on the screen, px (and never more than a third of its height: `CAP`), and how many screens full all of them
@@ -18,7 +19,7 @@ const POINTS: Record<Like, [number, number, number]> = { steam: [90, 30, 200], s
 const BODY: Record<Like, number> = { steam: 0, smoke: 1, sparks: 2, drops: 3 };
 /** A puff's size over its life beside the one it leaves with, by its body (steam, smoke, sparks, drops: a drop is a streak). */
 const GROWS = [1.72, 4.36, 1, 6];
-const CAP = 0.33, TEXELS = 7, COLUMNS = 16;
+const CAP = 0.33, TEXELS = 8, COLUMNS = 16;
 /** World time comes round after this, s; a whole number of lives goes into it, so nothing jumps when it does. */
 export const ROUND = 3600;
 const GRAVITY: Partial<Record<Like, number>> = { sparks: 4.2, drops: 9.8 };
@@ -49,13 +50,14 @@ export const secondsOf = (us: number | bigint) => Number(((typeof us === 'bigint
 const VERT = /* glsl */`
 uniform highp sampler2D uSources; uniform float uSecs, uPx, uWide, uCap, uMost; uniform vec4 uWindNow;
 attribute vec4 aSeed; attribute float aSource;
+${BELOW}
 varying vec4 vC; varying vec2 vAt; varying float vAdd, vAge, vThin; flat varying int vBody;
 #include <fog_pars_vertex>
 float h(float x){ return fract(sin(x * 91.3458) * 47453.5453); }
 void main(){
   int s = int(aSource + .5); ivec2 c = ivec2((s % COLUMNS) * TEXELS, s / COLUMNS);
   vec4 a0 = texelFetch(uSources, c + ivec2(0, 0), 0), a1 = texelFetch(uSources, c + ivec2(1, 0), 0), a2 = texelFetch(uSources, c + ivec2(2, 0), 0), a3 = texelFetch(uSources, c + ivec2(3, 0), 0);
-  vec4 a4 = texelFetch(uSources, c + ivec2(4, 0), 0), a5 = texelFetch(uSources, c + ivec2(5, 0), 0), a6 = texelFetch(uSources, c + ivec2(6, 0), 0);
+  vec4 a4 = texelFetch(uSources, c + ivec2(4, 0), 0), a5 = texelFetch(uSources, c + ivec2(5, 0), 0), a6 = texelFetch(uSources, c + ivec2(6, 0), 0), a7 = texelFetch(uSources, c + ivec2(7, 0), 0);
   float amount = a0.w, life = a1.w, size = a2.w, rise = a3.w, spread = a5.x, g = a5.z, ground = a5.w, lives = a6.x, seed = a6.y;
   vBody = int(a5.y + .5);
   float u = uSecs / life + aSeed.x + seed, cyc = mod(floor(u), lives), q = fract(u), a = q * life;
@@ -79,7 +81,8 @@ void main(){
     p += v * a - vec3(0., .5 * g * a * a, 0.);
     if (g == 0.) p += side * sin(a * 2.3 + r1 * 20.) * spread * .35;
     if (vBody == 2) { p.y = max(p.y, ground + .01); alpha = (1. - q * q) * (.7 + .3 * sin(uSecs * (9. + 7. * r1) + r2 * 50.)); }
-    else { px = max(size, length(v - vec3(0., g * a, 0.)) * .03); vThin = size / px; alpha = .8 * smoothstep(0., .05, a) * smoothstep(-.02, .01, p.y - ground); if (g == 0.) alpha *= 1. - smoothstep(.85, 1., q); }
+    else { float under = below(a7, p.xz); if (under >= 0.) ground = max(ground, a0.y - under);
+      px = max(size, length(v - vec3(0., g * a, 0.)) * .03); vThin = size / px; alpha = .8 * smoothstep(0., .05, a) * smoothstep(-.02, .01, p.y - ground); if (g == 0.) alpha *= 1. - smoothstep(.85, 1., q); }
   }
   vec4 mvPosition = viewMatrix * vec4(p, 1.);
   float far = -mvPosition.z, wide = px * projectionMatrix[1][1] * uPx / max(.05, far);
@@ -113,7 +116,9 @@ void main(){
 }`;
 
 type Fields = Record<string, { default?: unknown; min?: number; max?: number }>;
-type Held = { obj: () => THREE.Object3D | null; rows: GivesOffRow[]; fields: Fields; state: Record<string, Value>; given: GivenOff[]; timed: boolean; seed: number; first: number; part: ({ role: THREE.Object3D; at: THREE.Vector3 } | null)[]; last: Float64Array; shown: boolean; built?: THREE.Object3D };
+type Held = { obj: () => THREE.Object3D | null; rows: GivesOffRow[]; fields: Fields; state: Record<string, Value>; given: GivenOff[]; timed: boolean; seed: number; first: number; part: ({ role: THREE.Object3D; at: THREE.Vector3 } | null)[]; last: Float64Array; shown: boolean; built?: THREE.Object3D; under: (Under | null)[] };
+/** Where a row was looked under (`given-off-below.ts`), and at which step; -1: not yet. */
+type Under = { row: number; tile: number; at: number; x: number; y: number; z: number; half: number };
 export type GivesOffDef = { gives_off?: { rows: GivesOffRow[]; units: Record<string, string> }; state?: Fields };
 const hash01 = (n: number) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
 const seedOf = (id: string) => { let h = 2166136261; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619); return ((h >>> 0) % 997) / 997; };
@@ -122,30 +127,51 @@ const colour = new THREE.Color(), v = new THREE.Vector3(), m = new THREE.Matrix4
 export class GivenOffLayer {
   readonly points: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   private held = new Map<string, Held>();
-  /** Seven texels a row, sixteen rows side by side (no phone's largest texture is reached); it grows with the rows. */
+  /** Eight texels a row, sixteen rows side by side (no phone's largest texture is reached); it grows with the rows. */
   data = new Float32Array(TEXELS * 4 * COLUMNS);
   private texture = new THREE.DataTexture(this.data, TEXELS * COLUMNS, 1, THREE.RGBAFormat, THREE.FloatType);
-  private rows = 0; private steps = 0;
+  private rows = 0; private steps = 0; private nextLook = 0;
+  private below = new GivenOffBelow();
   private laid = false;
+  private things: () => THREE.Object3D | null; private floor: (x: number, z: number) => number | null;
   private phone: () => boolean; private still: () => boolean; private clock: () => number | bigint | null; private day: () => number;
   /** `clock`: the world's time at the moment the picture is made from, µs; null while the page doesn't know it: nothing is drawn.
-   *  `day`: 0 by night to 1; `still`: less motion is asked for. */
-  constructor({ clock, day = () => 1, phone = () => false, still = () => false }: { clock: () => number | bigint | null; day?: () => number; phone?: () => boolean; still?: () => boolean }) {
-    this.clock = clock; this.day = day; this.phone = phone; this.still = still;
+   *  `day`: 0 by night to 1; `still`: less motion is asked for; `things`: what a drop can fall on;
+   *  `floor`: the open ground's height. */
+  constructor({ clock, day = () => 1, phone = () => false, still = () => false, things = () => null, floor = () => null }: { clock: () => number | bigint | null; day?: () => number; phone?: () => boolean; still?: () => boolean; things?: () => THREE.Object3D | null; floor?: (x: number, z: number) => number | null }) {
+    this.clock = clock; this.things = things; this.floor = floor; this.day = day; this.phone = phone; this.still = still;
     const weather = Object.fromEntries(Object.entries(THREE.ShaderLib.physical.uniforms).filter(([k]) => k.startsWith('uEden')));
     const material = new THREE.ShaderMaterial({ name: 'given off', vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, toneMapped: false, fog: true,
-      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...weather, uSources: { value: this.texture }, uSecs: { value: 0 }, uPx: { value: 500 }, uWide: { value: 900 }, uCap: { value: MOST.px }, uMost: { value: 1e30 }, uDay: { value: 1 }, uWindNow: WIND },
+      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...weather, uSources: { value: this.texture }, uSecs: { value: 0 }, uPx: { value: 500 }, uWide: { value: 900 }, uCap: { value: MOST.px }, uMost: { value: 1e30 }, uBelow: { value: this.below.target.texture }, uDay: { value: 1 }, uWindNow: WIND },
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
     const p = this.points = new THREE.Mesh(new THREE.InstancedBufferGeometry(), material);
     p.name = 'given off: steam, smoke, sparks, drops'; p.frustumCulled = false; p.visible = false; p.renderOrder = 4; p.matrixAutoUpdate = false;
     p.castShadow = p.receiveShadow = false; p.raycast = () => {}; p.userData.cameraTransparent = true; p.userData.noRainCover = true;
     p.onBeforeRender = (renderer, _scene, camera) => {
       const to = renderer.getRenderTarget(); if (to) size.set(to.width, to.height); else renderer.getDrawingBufferSize(size);
-      this.fit(camera, size.x, size.y);
+      this.fit(camera, size.x, size.y); this.look(renderer);
     };
   }
   /** How much is drawn: things, rows and points. */
   get counts() { let rows = 0; for (const h of this.held.values()) rows += h.rows.length; return { things: this.held.size, rows, points: this.points.geometry.getAttribute('aSource')?.count ?? 0 }; }
+
+  /** One spot that drips and has not been looked under yet, or has moved, or was long ago: seldom, for each costs a small drawing. */
+  private look(renderer: THREE.WebGLRenderer) {
+    if (this.steps < this.nextLook) return;
+    const things = this.things(); if (!things) return;
+    let due: Under | null = null, late = 0;
+    for (const h of this.held.values()) if (h.shown) for (const u of h.under) if (u) {
+      const d = this.data, o = u.row * TEXELS * 4, by = u.at < 0 ? 1e9 : Math.hypot(d[o] - u.x, d[o + 1] - u.y, d[o + 2] - u.z) > 0.1 ? 1e6 + this.steps - u.at : this.steps - u.at;
+      if (d[o + 3] > 0 && by > 900 && by > late) { late = by; due = u; }
+    }
+    if (!due) return;
+    this.nextLook = this.steps + (this.phone() ? 30 : 8); const d = this.data, o = due.row * TEXELS * 4;
+    due.at = this.steps; due.x = d[o]; due.y = d[o + 1]; due.z = d[o + 2];
+    // as wide as it comes off, and what it is thrown and blown aside on its way down
+    due.half = Math.min(40, Math.max(Math.abs(d[o + 4]) + Math.abs(d[o + 8]), Math.abs(d[o + 6]) + Math.abs(d[o + 10])) + Math.hypot(d[o + 12], d[o + 14]) * Math.min(2, d[o + 7]) * 1.35 + d[o + 20] + 0.3);
+    this.below.draw(renderer, things, due.tile, due.x, due.y - 0.02, due.z, due.half); for (const h of this.held.values()) if (h.under.includes(due)) h.last.fill(NaN);
+  }
+  private under(u: Under) { this.data.set(u.at < 0 ? [0, 0, 0, 0] : [u.tile + 1, u.half, u.x, u.z], u.row * TEXELS * 4 + 28); }
 
   /** For one picture, `wide` by `high` px: how large a puff may be, and how much one row may paint (the shader counts a row's own
    *  the same way). One creator's thick smoke over everything costs others nothing: the rows that paint little keep theirs. */
@@ -170,7 +196,7 @@ export class GivenOffLayer {
     const begun = Object.fromEntries(Object.entries(fields).filter(([, f]) => f.default !== undefined).map(([k, f]) => [k, f.default]));
     const now = declaredState({ ...begun, ...state }, def.gives_off!.units);
     if (JSON.stringify(was?.rows) !== JSON.stringify(rows)) this.laid = false;
-    this.held.set(id, { obj, rows, fields, state: now, given: givesOff(rows, { state: now, fields, now_us: this.clock() ?? undefined }), timed: Object.values(now).some((x) => typeof x === 'object'), seed: seedOf(as), first: was?.first ?? 0, part: rows.map((r) => partFor(r, built)), last: new Float64Array(16).fill(NaN), shown: true, built });
+    this.held.set(id, { obj, rows, fields, state: now, given: givesOff(rows, { state: now, fields, now_us: this.clock() ?? undefined }), timed: Object.values(now).some((x) => typeof x === 'object'), seed: seedOf(as), first: was?.first ?? 0, part: rows.map((r) => partFor(r, built)), last: new Float64Array(16).fill(NaN), shown: true, built, under: this.laid && was ? was.under : [] });
   }
   drop(id: string) { if (this.held.delete(id)) this.laid = false; }
   clear() { this.held.clear(); this.laid = false; this.points.visible = false; }
@@ -200,10 +226,10 @@ export class GivenOffLayer {
   }
   /** Which row of the texture is whose, and the points of each; the same whatever order the things came in. */
   private lay() {
-    this.laid = true; let row = 0;
+    this.laid = true; let row = 0, tile = 0;
     const kept: GivenOff[] = [];
     for (const [, h] of [...this.held.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      h.last.fill(NaN); h.first = row; row += h.rows.length; kept.push(...h.given);
+      h.last.fill(NaN); h.first = row; h.under = h.rows.map((r, i) => { if (r.like !== 'drops' || tile >= TILES) return null; const was = h.under[i], n = tile++; return was?.tile === n ? { ...was, row: row + i } : { x: 0, y: 0, z: 0, half: 1, at: -1, row: row + i, tile: n }; }); row += h.rows.length; kept.push(...h.given);
     }
     if (row * TEXELS * 4 > this.data.length) {
       const high = 2 ** Math.ceil(Math.log2(row / COLUMNS)); this.data = new Float32Array(high * COLUMNS * TEXELS * 4); this.texture.dispose();
@@ -218,20 +244,21 @@ export class GivenOffLayer {
     this.points.geometry.dispose(); this.points.geometry = g;
   }
   private write(h: Held, at: THREE.Matrix4, shown: boolean) {
-    const ground = at.elements[13], scale = v.setFromMatrixColumn(at, 1).length() || 1, d = this.data;
+    // it falls to the open ground where that was looked at, else to the foot of its thing
+    const foot = at.elements[13], low = Math.min(foot, this.floor(at.elements[12], at.elements[14]) ?? foot), scale = v.setFromMatrixColumn(at, 1).length() || 1, d = this.data;
     h.given.forEach((g, i) => {
       const p = h.part[i], own = p ? p.role.matrixWorld : at, o = (h.first + i) * TEXELS * 4;
       const put = (k: number, x: number, y: number, z: number, w: number) => { d[o + k * 4] = x; d[o + k * 4 + 1] = y; d[o + k * 4 + 2] = z; d[o + k * 4 + 3] = w; };
       (p ? v.copy(p.at) : v.set(...g.from).multiplyScalar(0.001)).applyMatrix4(own);
-      const life = lifeOf(g, v.y - ground); put(0, v.x, v.y, v.z, shown ? g.amount / 1000 : 0); m3.setFromMatrix4(own);
+      const u = h.under[i], ground = u && u.at >= 0 ? low : foot, life = lifeOf(g, v.y - low); put(0, v.x, v.y, v.z, shown ? g.amount / 1000 : 0); m3.setFromMatrix4(own);
       v.set(g.over[0] / 2000, 0, 0).applyMatrix3(m3); put(1, v.x, v.y, v.z, life);
       v.set(0, 0, g.over[1] / 2000).applyMatrix3(m3); put(2, v.x, v.y, v.z, g.size_mm / 1000 * scale);
       v.set(...g.out_mm_s).multiplyScalar(0.001).applyMatrix3(m3); put(3, v.x, v.y, v.z, g.rise_mm_s / 1000 * scale);
       colour.set(g.color); put(4, colour.r, colour.g, colour.b, g.glow / 1000);
-      put(5, g.spread_mm / 1000 * scale, BODY[g.like], g.falls ? GRAVITY[g.like] ?? 0 : 0, ground); put(6, Math.round(ROUND / life), h.seed + i * 0.37, d[o + 26], GROWS[BODY[g.like]]);
+      put(5, g.spread_mm / 1000 * scale, BODY[g.like], g.falls ? GRAVITY[g.like] ?? 0 : 0, ground); put(6, Math.round(ROUND / life), h.seed + i * 0.37, d[o + 26], GROWS[BODY[g.like]]); if (u) this.under(u); else put(7, 0, 0, 0, 0);
     });
   }
-  dispose() { this.clear(); this.points.removeFromParent(); this.points.geometry.dispose(); this.points.material.dispose(); this.texture.dispose(); }
+  dispose() { this.clear(); this.points.removeFromParent(); this.points.geometry.dispose(); this.points.material.dispose(); this.texture.dispose(); this.below.dispose(); }
 }
 function partOf(built: THREE.Object3D | undefined, role: string): THREE.Object3D | undefined { let found: THREE.Object3D | undefined; built?.traverse((x) => { if (x !== built && x.userData.role === role) found ??= x; }); return found; }
 function partFor(r: GivesOffRow, built: THREE.Object3D | undefined) { const role = r.part === undefined ? undefined : partOf(built, r.part); return role ? { role, at: restIn(built!, role, new THREE.Vector3(...r.from).multiplyScalar(0.001)) } : null; }

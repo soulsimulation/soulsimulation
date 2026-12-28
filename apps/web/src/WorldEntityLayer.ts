@@ -687,7 +687,7 @@ export class WorldEntityLayer {
   private pours = new Map<string, THREE.Points>();
   /** Entry 43: steam over kettles and cups of tea (world space, placed each frame); the depicted tick their heat is read at. */
   private givenOff?: GivenOffLayer; private picturesThen = 0;
-  private givesOff() { return this.givenOff ??= (() => { const g = new GivenOffLayer({ clock: looksNow, day: () => EDEN_WATER_DAYLIGHT.value, phone: () => this.freezeSettled, still: () => this.reducedMotion() }); this.thingsGroup.add(g.points); return g; })(); }
+  private givesOff() { return this.givenOff ??= (() => { const g = new GivenOffLayer({ clock: looksNow, day: () => EDEN_WATER_DAYLIGHT.value, phone: () => this.freezeSettled, still: () => this.reducedMotion(), things: () => this.group, floor: (x, z) => this.groundPeek(x, z) }); this.thingsGroup.add(g.points); return g; })(); }
   private steamers = new Map<string, { pts: THREE.Points; kind: 'kettle' | 'cup' | 'part'; lamp?: THREE.Mesh; part?: THREE.Object3D }>();
   private depictedTick = Infinity;
   private figures = new Map<string, Figure>();

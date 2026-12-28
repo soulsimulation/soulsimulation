@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { GivenOffLayer, MOST, ROUND, lifeOf, mostOf, pointsOf, secondsOf, type GivesOffDef } from './given-off.ts';
 import { kindDef } from '../v2-engine/creator-kinds.ts';
 
-const ROW = 7 * 4;
+const ROW = 8 * 4;
 const said = (gives_off: unknown, state: unknown = {}, looks: object = { shape: { shapes: [{ kind: 'box', at: [0, 100, 0], size: [200, 200, 200], color: '#888888' }] } }) =>
   kindDef('mine:thing@0123456789ab', new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind: 'thing', geometry: { bounds_mm: [200, 200, 200] }, state, looks: { ...looks, gives_off } })))!;
 const steam = { like: 'steam', from: [180, 240, 0] };
@@ -58,6 +58,23 @@ test('a world\'s hour comes round without a jump', () => {
   for (const like of ['steam', 'smoke', 'sparks', 'drops'] as const) for (const lasts_ms of [100, 1700, 2400, 7777]) {
     const lives = ROUND / lifeOf({ like, lasts_ms, falls: false, out_mm_s: [0, 0, 0] }, 0); assert.ok(Math.abs(lives - Math.round(lives)) < 1e-6);
   }
+});
+test('what drips is looked under once, again when it moves, and never by what is over it; all is put back', () => {
+  const things = new THREE.Group(), scene = new THREE.Scene(), roof = new THREE.Mesh(new THREE.BoxGeometry(2, 0.1, 2), new THREE.MeshStandardMaterial()), glass = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false }));
+  scene.add(things); things.add(roof, glass); const now = 5e6, o = new THREE.Object3D(); o.position.set(3, 4, 0); scene.add(o);
+  const layer = new GivenOffLayer({ clock: () => now, things: () => things, floor: () => -1 }); things.add(layer.points);
+  const seen: { box: number[]; roof: boolean; glass: boolean; own: boolean; parent: boolean }[] = [], first = { target: null }; let target: unknown = first.target;
+  const renderer = { autoClear: true, shadowMap: { autoUpdate: true }, getRenderTarget: () => target, setRenderTarget: (t: unknown) => { target = t; }, getClearAlpha: () => 1, getClearColor: (c: THREE.Color) => c, setClearColor() {}, clear() {}, getDrawingBufferSize: (v: THREE.Vector2) => v.set(1920, 1080),
+    render: (s: THREE.Scene) => { seen.push({ box: ((s.overrideMaterial as THREE.ShaderMaterial).uniforms.uBox.value as THREE.Vector4).toArray(), roof: roof.visible, glass: glass.visible, own: layer.points.visible, parent: things.parent === scene }); } };
+  const camera = new THREE.PerspectiveCamera(), frame = () => { layer.step(); layer.points.onBeforeRender(renderer as never, scene, camera, null as never, null as never, null as never); };
+  const rain = { like: 'drops', from: [0, 2000, 0], over: [2000, 1000] }, row = (i: number) => Array.from(layer.data.subarray(i * ROW, (i + 1) * ROW)).map((x) => Math.round(x * 100) / 100);
+  layer.put('cloud', said([steam, rain]).def as GivesOffDef, {}, () => o); layer.step(); assert.equal(row(1)[23], 4, 'not looked at yet: down to its own foot');
+  for (let i = 0; i < 100; i++) frame();
+  assert.equal(seen.length, 1); assert.deepEqual([seen[0].roof, seen[0].glass, seen[0].own, seen[0].parent], [true, false, false, true]); assert.ok(Math.abs(seen[0].box[3] - 5.98) < 1e-6 && seen[0].box[2] >= 1, String(seen[0].box));
+  assert.deepEqual([glass.visible, layer.points.visible, renderer.autoClear, renderer.shadowMap.autoUpdate, target], [true, true, true, true, null]);
+  assert.equal(row(1)[23], -1, 'then to the open ground'); assert.deepEqual([row(1)[28], row(1)[30], row(1)[31], row(0)[28]], [1, 3, 0, 0], 'steam is not looked under');
+  o.position.x = 9; for (let i = 0; i < 100; i++) frame(); assert.equal(seen.length, 2); assert.equal(row(1)[30], 9);
+  layer.dispose();
 });
 test('a drop is seen until it is on the ground', () => {
   const life = (high: number) => lifeOf({ like: 'drops', lasts_ms: 500, falls: true, out_mm_s: [0, 0, 0] }, high);

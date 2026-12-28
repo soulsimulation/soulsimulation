@@ -1893,7 +1893,9 @@ in permille, a light of its own; `size_mm`, how large one is as it leaves; `spre
 up, or below 0 down (drops and sparks fall by their own weight, and with a speed given keep to it: petals, bubbles);
 `out_mm_s` `[x, y, z]`, thrown this way at first; `lasts_ms`, how long one is seen. By its speed and time one goes 60 m at most.
 
-Only the page draws it: nobody gets wet, warm or burnt by it, and nothing catches fire. Smoke and steam go with
+Only the page draws it: nobody gets wet, warm or burnt by it, and nothing catches fire. A drop stops on the first thing
+under its spot, a roof, a tree or a table (the page looks there for the first 64 such rows; the others' drops fall to the foot of
+their thing). The ground stays dry under it. Smoke and steam go with
 the world's wind. Each puff's place is worked out from the world's time, so a still, a look back and every viewer show the
 same, also of a thing that is gone now or stood otherwise then. A thing in a hand gives nothing off while it is held. A phone draws
 half as many of each, a page that shows hundreds of such things fewer of every one, and where thick smoke would cover the picture

@@ -25,7 +25,7 @@ test('a kettle of a creator\'s own steams while it is hot, where it stands', asy
   const tell = (upserts: unknown[], removes: string[] = [], defs: unknown[] = []) => { layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: seq++, by: 'engine', diff: { upserts, removes, defs, tiles: [] } } as never]); frames(); };
   const kettle = (id: string, x: number, hot: boolean) => ({ id, def: def.ref, p: [x, 0, 0], in: { parent: 'world' }, state: { hot } });
   const drawn = () => { let p: THREE.Mesh | undefined; scene.traverse((o) => { if (o.name.startsWith('given off')) p = o as THREE.Mesh; }); return p; };
-  const rowsOf = (i: number) => { const t = (drawn()!.material as THREE.ShaderMaterial).uniforms.uSources.value.image.data as Float32Array; return Array.from(t.subarray(i * 28, i * 28 + 4)).map((v) => Math.round(v * 100) / 100); }, rows = () => [0, 1].map(rowsOf);
+  const rowsOf = (i: number) => { const t = (drawn()!.material as THREE.ShaderMaterial).uniforms.uSources.value.image.data as Float32Array; return Array.from(t.subarray(i * 32, i * 32 + 4)).map((v) => Math.round(v * 100) / 100); }, rows = () => [0, 1].map(rowsOf);
   tell([kettle('k1', 1, false), kettle('k2', 4, true)], [], [def]);
   assert.equal(layer.stats.lastError ?? null, null);
   assert.ok(drawn(), 'one draw for all'); assert.equal(drawn()!.visible, true);
