@@ -303,6 +303,13 @@ export function floatsDown(b: Body, t: number): { from: number; to?: number } | 
 /** By then it is up again, µs. */
 const RISEN_US = 2_000_000;
 
+/** The gesture playing at t. A move repeated for a while is recorded to the latest it can end, a whole move past its time, and only
+ *  its run's end says where it stopped; one made lying is over as the same run gets up from the place, or it would go on on the ground beside it. */
+function playing(b: Pick<Body, 'gestures' | 'seatMoves'>, t: number): Gesture | null {
+  const g = gestureNow(b.gestures, t);
+  return g?.activity && LYING.has(g.activity) && b.seatMoves?.some((m) => m.kind === 'rise' && g.start < m.start && m.start <= t && (g.run === undefined || m.run === undefined || g.run === m.run)) ? null : g;
+}
+
 /** The activity the body is drawn with at world time t, by `chunkOf`'s rule: climbing on a line of holds (or up it,
  *  holding on), walking, its seat's posture (sit, lie, ride), the pose of the gesture playing (dance, read, jumping-jacks, …), else idle.
  *  The card's words go by it (doing.ts): a gesture in the seat that has no word there (a clap) is the posture, so nobody who sits is said to stand. */
@@ -312,7 +319,7 @@ export function activityAt(b: Body, t: number): string {
   if (line) return line.up ? 'climb-up' : 'climb-down';
   if (motionAt(b.samples, t, b.heading, b.turns, null, b.seatMoves).speed >= WALKING) return 'walk';
   const seat = seatNow(b, t), rest = groundRest(b, t, !!seat), posture = postureOf(seat) ?? restPosture(rest);
-  const drawn = inPosture(posture, gestureNow(b.gestures, t)?.activity) ?? rest ?? 'idle';
+  const drawn = inPosture(posture, playing(b, t)?.activity) ?? rest ?? 'idle';
   return posture && !(drawn in DOING) ? posture : drawn;
 }
 
@@ -716,7 +723,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // held hand is the old renderer's hand hold with it. An aimed gesture at a thing (B1) turns the standing body
       // toward where its target stood, unless a declared standing slot owns its front. The drawing turns; the body
       // in the world does not. A fixed slot front alone does not establish target-directed arm depiction.
-      const g = walking && !reaching ? null : gestureNow(b.gestures, t), other = g?.target && g.target !== b.node ? byNode.get(g.target) : undefined;
+      const g = walking && !reaching ? null : playing(b, t), other = g?.target && g.target !== b.node ? byNode.get(g.target) : undefined;
       const op = other ? positionAt(other.samples, t) : null;
       const aim: [number, number] | null = op && !g?.hold ? [op[0], op[2]] : g?.toward && !g.hold && !seatHere ? [g.toward[0], g.toward[1]] : null;
       // #11302: who sits keeps the way their seat faces: their trunk and head turn to whom their act is aimed at (`aside`, activity-poses.ts)

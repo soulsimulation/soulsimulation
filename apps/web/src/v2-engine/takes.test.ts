@@ -252,3 +252,19 @@ test('who lies on a thing is drawn at a move that is made lying, on a bench or i
   }
   for (const other of ['pushups', 'yoga', 'dance']) assert.equal(drawn(460, true, other, 3), 'lie', other);
 });
+
+test('sit-ups in a run that gets up next end as the rise begins: never drawn on the ground beside the bench', () => {
+  // the record runs to the latest the move can end, past the rise (6 to 6.5 s) and the step off (7.1 s)
+  const b: Body = { ...seatBody({ lie: true }), gestures: [{ start: us(3), end: us(9.5), activity: 'situps', run: 'r1' }] };
+  b.seatMoves = b.seatMoves!.map((m) => ({ ...m, run: 'r1' }));
+  const at = seatTake(b);
+  assert.equal(at(4).activity, 'situps'); assert.equal(at(5.9).activity, 'situps');
+  for (const t of ticksIn(6.05, 9.4)) {
+    assert.notEqual(at(t).activity, 'situps', `take at ${t}`);
+    assert.notEqual(activityAt(b, us(t)), 'situps', `activityAt at ${t}`);
+  }
+  assert.equal(at(6.3).activity, 'lie', 'it lies while the rise begins');
+  // another run's act goes on
+  const other: Body = { ...b, gestures: [{ start: us(3), end: us(6.4), activity: 'situps', run: 'r2' }] };
+  assert.equal(seatTake(other)(6.2).activity, 'situps');
+});
