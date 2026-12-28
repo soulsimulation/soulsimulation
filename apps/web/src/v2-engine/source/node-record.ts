@@ -71,7 +71,7 @@ const READ = {
   named: (rec, f) => { if (f.has(NAME)) rec.name = refOf(f.get(NAME)); if (f.has(DESCRIPTION)) rec.description = refOf(f.get(DESCRIPTION)); },
   course: (rec, f) => { if (f.has(COURSE)) Object.assign(rec, courseOf(f.get(COURSE), encode)); }, // #3603: re-encoded canonically, as the record holds it
   seats: (rec, f) => { const seats = f.get(SEATS); if (seats instanceof Map) rec.seats = Object.fromEntries([...seats].map(([k, c]) => [num(k), encode(c)])); },
-  body: (rec, f) => { if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array); },
+  body: (rec, f) => { const worn = f.get(32) as Uint8Array | undefined; if (worn?.length) rec.body = hex(worn); }, // no bytes: the worn body was taken off (#11615)
   look: (rec, f) => { if (bytes(f.get(33))) (rec as NodeRec & { look?: string }).look = text.decode(f.get(33) as Uint8Array); }, // V3: a Soul's own look's params (G2)
   // A place's name: the import's 32-byte hash, or (K18, #6069) a creator's words by reference, as are its aliases
   // (field 101) and description (106); a named place's building (107) and a labelled part's box (108).

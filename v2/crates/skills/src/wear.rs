@@ -115,7 +115,7 @@ pub fn built(
     catalogue: Option<&Catalogue>,
     fields: &BTreeMap<u64, Value>,
 ) -> Result<Build, &'static str> {
-    match (fields.get(&BODY), fields.get(&LOOK), catalogue) {
+    match (worn(fields), fields.get(&LOOK), catalogue) {
         (Some(worn), _, Some(c)) => c.build_of(Some(worn)),
         (Some(_), _, None) => Err("body-unknown"),
         (None, Some(Value::Bytes(look)), _) => Ok(look_build(look)),
@@ -249,6 +249,13 @@ pub fn change(body: Id, hash: &[u8; 32]) -> Change {
     }
 }
 
+/// What a body whose node holds `fields` wears by [`BODY`]: nothing where the field is absent or holds no bytes. No world
+/// writes no bytes yet (#11615): one that does can then go back to this release and starts.
+pub fn worn(fields: &BTreeMap<u64, Value>) -> Option<&Value> {
+    let nothing = |v: &&Value| !matches!(v, Value::Bytes(b) if b.is_empty());
+    fields.get(&BODY).filter(nothing)
+}
+
 /// Where a body stands for a look, from its node's fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
@@ -281,7 +288,7 @@ pub fn look_params(parameters: &BTreeMap<u64, Value>) -> Result<&[u8], &'static 
 
 /// What a look `params` does to a body whose node holds `fields`.
 pub fn look(fields: &BTreeMap<u64, Value>, params: &[u8]) -> Look {
-    match (fields.get(&BODY), fields.get(&LOOK)) {
+    match (worn(fields), fields.get(&LOOK)) {
         (Some(_), _) => Look::WearsBody,
         (None, Some(Value::Bytes(b))) if b == params => Look::Worn,
         _ => Look::Write,
@@ -383,6 +390,11 @@ mod tests {
         assert_eq!(look(&fields, params), Look::Worn);
         fields.insert(BODY, Value::Bytes(vec![1; 32]));
         assert_eq!(look(&fields, params), Look::WearsBody);
+        // No bytes are none worn (#11615): it stands in its look.
+        fields.insert(BODY, Value::Bytes(Vec::new()));
+        assert_eq!(worn(&fields), None);
+        assert_eq!(look(&fields, params), Look::Worn);
+        assert_eq!(built(None, &fields), Ok(look_build(params)));
         let body = Id::new(Scope([1; 16]), 7).unwrap();
         assert!(matches!(
             look_change(body, params),
