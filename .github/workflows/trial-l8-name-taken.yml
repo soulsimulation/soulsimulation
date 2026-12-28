@@ -1,0 +1,22 @@
+# Trial, never merged: a reaction may not be called "take": the engine's rows with the mend and without it, format, lint.
+name: trial l8 name taken
+on: { push: { branches: ['trial/l8-name-taken-*'] } }
+permissions: { contents: read }
+jobs:
+  rows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults: { run: { shell: 'bash -euo pipefail {0}', working-directory: v2 } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup show; rustup component add rustfmt clippy
+      - run: cargo fmt -p replica -- --check
+      - run: cargo test -p replica --lib kinds:: 2>&1 | tail -40
+      - run: cargo clippy -p replica --all-targets -- -D warnings 2>&1 | tail -20
+      - name: without the mend its row is red
+        run: |
+          sed -i 's/get("names_taken").and_then(|n| text(n, name))/get("no_such_list").and_then(|n| text(n, name))/' crates/replica/src/kinds/reactions.rs
+          grep -q no_such_list crates/replica/src/kinds/reactions.rs
+          if cargo test -p replica --lib i11548_a_name > out.txt 2>&1; then echo "green without it"; exit 1; fi
+          grep -q "test result: FAILED. 0 passed; 1 failed" out.txt; tail -20 out.txt
