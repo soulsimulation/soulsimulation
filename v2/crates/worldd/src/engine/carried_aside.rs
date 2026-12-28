@@ -90,6 +90,8 @@ pub(super) enum Because {
     Refused(Micros),
     /// This one cannot walk on past one of its carriers.
     Lets(Id),
+    /// It lay where another part of its build is laid down to be raised (#11574).
+    Lay,
 }
 
 /// Whether a set-down refused as `no` says would be taken a little aside: somebody is beneath, or the part would tip.
@@ -238,7 +240,7 @@ impl Engine {
                 Because::Refused(_) if kept => 0,
                 Because::Refused(most) if below.iter().any(ours) => most.max(STEPS_OFF),
                 Because::Refused(most) => most,
-                Because::Lets(_) => 0,
+                Because::Lets(_) | Because::Lay => 0,
             };
             if now - a.since < first {
                 self.asides.insert(crew, a);
@@ -253,7 +255,9 @@ impl Engine {
             let way = match back {
                 Some(way) => Some((way, None)),
                 None => {
-                    (self.place_aside(tree, b, crew, now, &a.went)).map(|(w, far)| (w, Some(far)))
+                    let clear = matches!(cause, Because::Lay);
+                    let way = self.place_aside(tree, b, crew, now, (&a.went, clear));
+                    way.map(|(w, far)| (w, Some(far)))
                 }
             };
             if let Some((mut way, far)) = way {
@@ -270,6 +274,7 @@ impl Engine {
                     Because::Lets(id) => {
                         format!("{} cannot walk on past its carriers", who(&[id].into()))
                     }
+                    Because::Lay => super::lies_there::LAY.to_owned(),
                     _ if below.is_empty() => "it would tip where it is held".to_owned(),
                     _ => format!("{} where it would rest", who(&below)),
                 };
@@ -448,14 +453,14 @@ impl Engine {
     }
 
     /// The nearest place aside for `crew` and its part (the module's notes), none of them near one of `went`, and how
-    /// far off it is, µm.
+    /// far off it is, µm. `clear`: only one that is not where a part to come is laid down.
     fn place_aside(
         &self,
         tree: &Tree,
         b: &crate::bodies::Bodies,
         crew: Id,
         now: Micros,
-        went: &[Vec3],
+        (went, clear): (&[Vec3], bool),
     ) -> Option<(Return, i64)> {
         let c = &b.runner.controller;
         let k = self.carries.get(&crew)?;
@@ -525,6 +530,7 @@ impl Engine {
         };
         let mut rings: Vec<_> = rings.map(|by| (shuts(by), on_another(by), by)).collect();
         rings.sort_by_key(|r| (r.0 == 2, r.1, r.0));
+        rings.retain(|r| !clear || r.0 < 2);
         // Not all plans go to the first of them, so that some are left for the nearest of the others.
         let (mut planned, mut other) = (0, None);
         for (shut, _, by) in rings {
