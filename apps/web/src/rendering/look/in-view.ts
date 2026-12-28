@@ -37,7 +37,9 @@ export function dividable(o: THREE.Object3D): o is THREE.InstancedMesh {
 const shown = (o: THREE.Object3D | null): boolean => { let q = o; while (q) { if (!q.visible) return false; q = q.parent; } return true; };
 
 export class InView {
-  readonly group = Object.assign(new THREE.Group(), { name: 'copies in view' });
+  /** Drawn, but no part of what stands in the world: whoever goes through the scene for its lamps, its ground or its walls passes it by,
+   *  or each turn of the camera were a change of the scene. `userData.lookGround` says the same to those who go by `children`. */
+  readonly group = Object.assign(new THREE.Group(), { name: 'copies in view', traverse() {}, traverseVisible() {} });
   private readonly lots = new Map<THREE.InstancedMesh, Lot>();
   private readonly planes = new Float32Array(20);
   private readonly frustum = new THREE.Frustum();
@@ -75,7 +77,7 @@ export class InView {
   }
   private add(own: THREE.InstancedMesh) {
     const near = new THREE.InstancedMesh(own.geometry, own.material, own.instanceMatrix.count), l: Lot = { own, near, drawn: false, version: -1, colours: -1, count: -1, balls: new Float32Array(), wait: 0, view: -1, n: 0, undo: () => {} };
-    near.name = own.name; near.userData = { lookGround: true };   // not a thing of the world: who asks what stands there, or whether that has changed, passes it by
+    near.name = own.name; near.userData = { ...own.userData, lookGround: true };   // not a thing of the world (see `group`), but what its surface asks of a part, how it sways say, holds for it too
      near.count = 0; near.visible = near.castShadow = near.matrixAutoUpdate = near.matrixWorldAutoUpdate = false; near.raycast = () => {};
     takesPlace(near);
     let whole = -1, calls = -1, over = false; const back = () => { if (whole >= 0) { own.count = whole; whole = -1; } };
