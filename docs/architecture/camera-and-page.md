@@ -102,9 +102,9 @@ v2 adapter turns the engine's public stream into that frame's input.
    Whoever plays an instrument they hold (a guitar) is seen strumming it from its first to its last tick
    (`mars/viewer/app/engine-view/held-strum.ts`). **A stand-in:** the world says who holds it, in which hand and from when to
    when it plays, not how it lies against the player: the broad end 44 cm below the shoulders and 14 cm to the strumming
-   side, its face turned 40 degrees to that hip and leant back 26, the neck rising to the other hand, 12 cm higher on the
-   thighs of one who sits, the strumming palm 5 cm over its face (`DOWN`, `OUT`, `TURN`, `LEAN`, `NECK_UP`, `ON_LAP`,
-   `OVER_FACE`) are the page's own. The hand that holds it stays on the grip the world names.
+   side, its face turned 40 degrees to that hip and leant back 26, the neck rising to the other hand (`STANDS`); on the
+   thighs of one who sits 22 and 10 cm, 46 and 43 degrees (`SITS`); and the strumming palm 5 cm over its face
+   (`OVER_FACE`) are the page's own. The hand that holds it stays on the grip the world names.
    A place that hangs (a swing, a hammock) goes to and fro with whoever is in it (`mars/viewer/app/engine-view/hanging.ts`).
    The entry says which: a part of its shape over the place, with the role `hang` and a `pivot`, the height it is hung at.
    Two `contact` points on what it hangs by are where the hands hold on. **A stand-in:** the world says who is in the place

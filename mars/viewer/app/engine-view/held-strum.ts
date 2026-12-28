@@ -33,19 +33,17 @@ export function strumAt(set: HeldSet | undefined, body: NativeHands | undefined,
 // Listed stand-ins (AGENTS.md; docs/architecture/camera-and-page.md): the world says who holds the instrument, in which
 // hand, and from when to when it is played, not how it lies against the player. These are the page's own, for a player
 // of any side: ahead, up, and out to the side of the hand that strums.
-/** The middle of the instrument's broad end from the middle of the shoulders, m: how far down, and out to the strumming side. */
-const DOWN = .44, OUT = .14;
-/** How much higher the neck's hand is than that, m; and its broad face: turned from straight ahead to the strumming side's
- *  hip (the neck comes forward), and leant back, rad. So the elbow has its place beside the player, not before them. */
-const NECK_UP = .28, TURN = .7, LEAN = .45;
+/** `down`, `out`: the middle of the instrument's broad end from the middle of the shoulders, m, down and out to the strumming
+ *  side. `neckUp`: how much higher the neck's hand is than that, m. `turn`, `lean`: its broad face, turned from straight ahead
+ *  to the strumming side's hip (the neck comes forward), and leant back, rad. So the elbow has its place beside the player,
+ *  not before them. Seated it lies on the thighs, not in them: higher, further in, flatter. */
+const STANDS = { down: .44, out: .14, neckUp: .28, turn: .7, lean: .45 }, SITS = { down: .22, out: .1, neckUp: .18, turn: .8, lean: .75 };
 /** The longest reach from the broad end to the neck's hand, m: a longer instrument goes on past the hip, both hands stay. */
 const REACH = .71;
 /** The strumming palm: how far from the broad end's middle toward the neck, and over the instrument's face (a hand's own depth), m. */
 const TO_NECK = .08, OVER_FACE = .05;
 /** The height the pose's own stroke goes about, m. */
 const STROKE_MIDDLE = -.36;
-/** Seated, how much higher it is: it rests on the thighs, m. */
-const ON_LAP = .12;
 
 /** Fit the music pose to the actual picture. Its declared grip stays in the named palm.
  *  The long axis goes across the player, the back of the broad end against the trunk (`chest`: how far the front of the
@@ -57,13 +55,14 @@ export function strumPose(play: Strum, picture: HeldPicture, actor: string, ches
   if (!bounds || pair || turn !== undefined) return;
   const width = bounds.max[0] - bounds.min[0], length = grip[1] - bounds.min[1] - width / 2;
   if (length <= width || width <= 0) return;
-  const stroke = activityFrame('play-music', 'idle', play.seconds, actor)!.hands![1]![2] - STROKE_MIDDLE, right = play.hand === 'left' ? 1 : -1, rise = Math.min(NECK_UP, length * .6);
-  const lean = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), LEAN).premultiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -right * TURN));
+  const at = sits ? SITS : STANDS;
+  const stroke = activityFrame('play-music', 'idle', play.seconds, actor)!.hands![1]![2] - STROKE_MIDDLE, right = play.hand === 'left' ? 1 : -1, rise = Math.min(at.neckUp, length * .6);
+  const lean = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), at.lean).premultiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -right * at.turn));
   const neck = new Vector3(0, rise, -right * Math.sqrt(length * length - rise * rise)).divideScalar(length).applyQuaternion(lean), face = new Vector3(1, 0, 0).applyQuaternion(lean);
   const wide = new Vector3().crossVectors(neck, face), down = wide.clone().multiplyScalar(-Math.sign(wide.y));
   const q = new Quaternion().slerp(new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(wide, neck, face)), play.weight);
   const past = Math.max(0, length - REACH);
-  const body = new Vector3(chest + grip[2] - bounds.min[2], (sits ? ON_LAP : 0) - DOWN, right * OUT).addScaledVector(neck, -past);
+  const body = new Vector3(chest + grip[2] - bounds.min[2], -at.down, right * at.out).addScaledVector(neck, -past);
   return { rotation: [q.w, q.x, q.y, q.z] as const, neck: body.clone().addScaledVector(neck, length),
     palm: body.clone().addScaledVector(neck, TO_NECK + past).addScaledVector(face, bounds.max[2] - grip[2] + OVER_FACE).addScaledVector(down, -stroke),
     fingers: down.clone().addScaledVector(neck, .6 + stroke * 5), faces: face.negate(), elbow: new Vector3(0, -.8, right) };
