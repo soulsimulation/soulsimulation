@@ -1002,6 +1002,7 @@ fn i11474_a_rail_that_would_tip_where_it_lay_is_tried_beside_it_at_once() {
 /// #11485: whatever stops those who have the first part out: they set it down elsewhere, and all the rest comes down.
 #[test]
 fn i11485_a_take_apart_stopped_for_good_sets_its_part_down_and_goes_on() {
+    by_themselves();
     let y = Yard::prepare("stopped-shade", BeforeJoining::Shade);
     let from = world_tick(&y.w);
     let left = || y.beams.len() - y.down().len();
@@ -1040,6 +1041,7 @@ fn ways_out(y: &Yard) -> Vec<String> {
 /// #11485: the two who hold that part leave once they are on their way with it. Nobody keeps them, and it lies.
 #[test]
 fn i11485_two_who_leave_on_their_way_out_are_let_go() {
+    by_themselves();
     let mut y = Yard::prepare("stopped-leave", BeforeJoining::Shade);
     let (part, _, ks) = y.in_hands(0);
     let from = world_tick(&y.w);

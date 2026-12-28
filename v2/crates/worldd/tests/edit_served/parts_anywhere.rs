@@ -90,8 +90,6 @@ pub(super) struct Came {
     pub(super) says: String,
     pub(super) longest: i64,
     pub(super) most_said: (usize, String),
-    /// All that it said, each once.
-    pub(super) all_said: Vec<String>,
     pub(super) told: BTreeMap<String, usize>,
     pub(super) first: BTreeMap<String, i64>,
     pub(super) lifted: usize,
@@ -518,7 +516,6 @@ pub(super) fn goes_up_beside(
             longest,
             most_said: (said.iter().max_by_key(|(_, n)| **n))
                 .map_or((0, String::new()), |(words, n)| (*n, words.clone())),
-            all_said: said.keys().cloned().collect(),
             told: told.clone(),
             first: first.clone(),
             lifted,

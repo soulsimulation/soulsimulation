@@ -261,9 +261,10 @@ impl Floor {
         let all = logged_all(&self.row.w);
         let mut events = all.iter().flat_map(|p| &p.effects);
         let by_the_world = events.any(|e| {
-            e.events.iter().flatten().any(|ev| {
-                done(ev) && ev.fields.values().any(|v| *v == sheet.to_value())
-            })
+            e.events
+                .iter()
+                .flatten()
+                .any(|ev| done(ev) && ev.fields.values().any(|v| *v == sheet.to_value()))
         });
         if by_the_world {
             assert!(!NO_MINUTE.get(), "by themselves");
@@ -1180,4 +1181,3 @@ fn i9142_six_with_a_shorter_one_go_on_once_the_way_is_open() {
 fn i9142_five_go_on_once_the_way_is_open() {
     shut_for_a_minute("stage-shut", 5, ["usual"; 5]);
 }
-
