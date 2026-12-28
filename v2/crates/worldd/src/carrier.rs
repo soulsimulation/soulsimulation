@@ -6,10 +6,11 @@
 //!   get off, and is flown at its own pace when that is faster than rowing (a balloon's 3 m/s; a punt rows at 0.6
 //!   m/s). Its holds are in the course, so the formula alone brings it home: a hold runs out with no tick, a sleeping
 //!   world or a restart, and a rider refused on the way is told when it is back there (`sim::slots`).
-//! - **`carrier:steer`**, parameter 1 a point `[x, z]` (or `[x, y, z]`) µm in the thing's parent's frame: one straight
-//!   leg from where it is now, over water deep enough to float it, ending 3 m short of the first shore on the way
-//!   (`sim::courses::punts::reach`), a boat's whole width and length clear of what is about ([`crate::hulls`]); it holds
-//!   there [`HOLD`] (today's 120 s), then goes back along its wake and round the rest of the lap it left, to its home.
+//! - **`carrier:steer`**, parameter 1 a point `[x, z]` (or `[x, y, z]`) µm in the thing's parent's frame: straight
+//!   there from where it is now, over water deep enough to float it, ending 3 m short of the first shore on the way
+//!   (`sim::courses::punts::reach`), a boat's whole width and length clear of what is about, and round what lies in that
+//!   line ([`crate::hulls`]); it holds there [`HOLD`] (today's 120 s), then goes back along its wake and round the rest
+//!   of the lap it left, to its home.
 //! - **`carrier:stop`**: holds it where it is for [`HOLD`], then on home as the course it was on goes (back along its
 //!   wake and round the rest of its lap when that one did not end at home). Refused `not-aloft` while it still stands
 //!   at its own loop's boarding stop.

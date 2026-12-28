@@ -1,7 +1,8 @@
 //! The way a boat takes over the water, kept clear for the whole of it (#11169): its width and its length, off the shore,
 //! off what stands in the water or on it, and off whatever else lies there on a course of its own. It is a
 //! boat by what its entry says ([`crate::courses::boat_speed`]), a library's or a creator's own; how large it is, its own
-//! boxes say. The way itself is [`sim::courses::punts::reach_whole`]. Anything else on a course is steered as before.
+//! boxes say. The way itself is [`sim::courses::punts::reach_whole`], round what lies in it
+//! [`sim::courses::punts::through`]. Anything else on a course is steered as before.
 //! What it meets once it is under way is [`gives_way`]'s.
 
 use replica::effects::Refusal;
