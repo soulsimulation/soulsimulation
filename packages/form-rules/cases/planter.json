@@ -118,7 +118,8 @@
      "wanted": {
       "is": "bare"
      }
-    }
+    },
+    "says": "clear_first"
    }
   },
   {
@@ -1605,7 +1606,8 @@
     },
     "fix": {
      "form": "clear"
-    }
+    },
+    "says": "clear_first"
    }
   },
   {
@@ -1795,7 +1797,8 @@
     },
     "fix": {
      "form": "clear"
-    }
+    },
+    "says": "clear_first"
    }
   },
   {
@@ -2302,6 +2305,170 @@
     "fix": {
      "form": "pick_one"
     }
+   }
+  },
+  {
+   "name": "sow_in_flower_says_clear_first",
+   "act": {
+    "this": "p1",
+    "form": "sow"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "flowering",
+       "water": {
+        "value": 4000000,
+        "per_s": -5,
+        "set_us": 0
+       }
+      }
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "stage",
+     "found": "flowering",
+     "wanted": {
+      "is": "bare"
+     }
+    },
+    "fix": {
+     "form": "clear"
+    },
+    "says": "clear_first"
+   }
+  },
+  {
+   "name": "plant_in_flower_says_clear_first",
+   "act": {
+    "this": "p1",
+    "form": "plant"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "flowering",
+       "water": {
+        "value": 4000000,
+        "per_s": -5,
+        "set_us": 0
+       }
+      }
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "stage",
+     "found": "flowering",
+     "wanted": {
+      "is": "bare"
+     }
+    },
+    "fix": {
+     "form": "clear"
+    },
+    "says": "clear_first"
+   }
+  },
+  {
+   "name": "clear_in_flower",
+   "act": {
+    "this": "p1",
+    "form": "clear"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "flowering",
+       "water": {
+        "value": 4000000,
+        "per_s": -5,
+        "set_us": 0
+       }
+      }
+     }
+    },
+    "moves": {
+     "tug": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "yes"
    }
   }
  ]

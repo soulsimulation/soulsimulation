@@ -523,6 +523,34 @@ fn planter(stage: &str, compost: u64) -> Thing {
     (it(), "eden:planter", it_at(), fields, None)
 }
 
+/// #11687: a box in flower says in one sentence how it is sown or planted, and the next act it names (`clear`) opens the
+/// way to both.
+#[test]
+fn a_box_in_flower_says_to_clear_it_first_and_is_then_sown_or_planted() {
+    for form in ["sow", "plant"] {
+        println!("a planter in flower, asked to {form}");
+        let mut r = Round::new(vec![planter("flowering", 0)]);
+        r.act(it(), form, &[], 10);
+        assert!(
+            r.why.contains("clear it first, then sow or plant"),
+            "{}",
+            r.why
+        );
+        let way = r.way();
+        assert_eq!(way, "clear");
+        r.act(it(), &way, &[], 10).act(it(), form, &[], 10);
+        assert_eq!(
+            r.ends(),
+            [
+                format!("{form}: field_differs"),
+                "clear: yes".to_owned(),
+                format!("{form}: yes")
+            ]
+        );
+        r.world.stop();
+    }
+}
+
 #[test]
 fn a_full_basket_gives_up_a_tomato_and_is_picked_into_again() {
     println!("a fruiting planter, a basket with room for two");
