@@ -4,12 +4,12 @@
 
 import type { HoldLineRec } from './source/source.ts';
 import type { HoldLineTake } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
-import { holdFacing, RAMP } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
+import { holdFacing, RAMP, SWING } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
 import { commonMove } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
 
 /** One climb of a body: its record's start (world µs), its line in world mm (foot to top, then the place or the point at
  *  the foot), and its contacts. `ladder`: up or down a ladder link (#5563), not into or out of a place. */
-export type HoldClimb = { start: number; line: [number, number, number][]; contacts: HoldLineRec['contacts']; ladder?: true; /** #11367: which way it goes, where the record of its feet stops short of the place */ up?: boolean };
+export type HoldClimb = { start: number; line: [number, number, number][]; contacts: HoldLineRec['contacts']; ladder?: true; /** #11367: which way it goes, where the record of its feet stops short of the place */ up?: boolean; /** #11400: when it was given up on its way up, world µs, and the way it faces, from where it stood to the place (radians): from then on it goes down, still facing that way */ turned?: { at: number; faces: number } };
 
 /** Whether a move is the climb of a ladder link (`sim::links` `Kind::move_name`). */
 export const isLadderClimb = (move: string): boolean => commonMove(move) === 'climb';
@@ -59,10 +59,31 @@ export function toTopHold(c: HoldClimb, out: number | null): { at: number; top: 
   return { at, top, climb: { ...c, contacts, up: out === null } };
 }
 
+/** The world's pace along a line of holds, mm/µs, a glide at its fastest (1.5 times its mean): `v2/crates/sim/src/slots/holds.rs` HOLD_RATE, `up_time`. */
+const HOLD_PACE = 0.7 / 1000 / 1.5;
+const eased = (u: number) => u * u * (3 - 2 * u);
+/** The u at which `eased` is `d`. */
+const easedAt = (d: number): number => 0.5 - Math.sin(Math.asin(1 - 2 * Math.min(1, Math.max(0, d))) / 3);
+/** #11400: a climb into a place that the world ended at `cut` (world µs), before the feet were in it. Its record keeps the holds as they were planned; the world
+ *  glides the body back through the holds below it to `from` (where it stood as it began, mm), over as long as it had climbed or as its pace along them has it
+ *  (`Slots::glide_back`). So no hold planned for later is taken, and each limb goes back by the holds it came by, as the body passes them again. `again`: when that is, of where it was at t. Null when it was in the place by then. */
+export function givenUp(c: HoldClimb, cut: number, from: readonly number[]): { climb: HoldClimb; again: (t: number) => number } | null {
+  const foot = (x: { limb: string }) => /(^|[:-])(leg|foot)/.test(x.limb), way = [from], seen = new Set<number>(), all = [...c.contacts].sort((a, b) => a.at - b.at), feet = all.filter((x) => foot(x) && x.hold !== undefined);
+  for (const x of feet) if (!seen.has(x.hold!)) { seen.add(x.hold!); way.push(c.line[x.hold!]); }
+  const last = feet.at(-1); if (!last || last.hold !== c.line.length - 1 || cut >= last.at || cut <= c.start) return null;
+  const whole = way.reduce((sum, p, i) => sum + (i ? Math.hypot(...p.map((v, k) => v - way[i - 1][k])) : 0), 0), far = (t: number) => whole * eased(Math.min(1, Math.max(0, (t - c.start) / (last.at - c.start)))), gone = far(cut);
+  const takes = Math.max(cut - c.start, Math.ceil(gone / HOLD_PACE / TICK) * TICK), end = cut + takes, again = (t: number) => Math.round(gone > 0 ? cut + takes * easedAt(1 - far(t) / gone) : end);
+  const kept = all.filter((x) => x.at <= cut), contacts = [...kept], first = kept.find(foot);
+  for (const limb of new Set(kept.map((x) => x.limb))) { const mine = kept.filter((x) => x.limb === limb), swing = foot(mine[0]) ? SWING.foot : SWING.hand;
+    // (a limb swings before a contact on the way up, and so after that place on the way back; the foot that came onto the holds first is the last to step off them, with the hands)
+    mine.forEach((x, i) => { const was = mine[i - 1], at = i ? again(x.at - Math.min(swing * 1e6, (x.at - was.at) * 0.8)) : x === first || !foot(x) ? end : again(x.at); contacts.push({ at, limb, ...(was?.hold === undefined ? {} : { hold: was.hold }) }); }); }
+  return { climb: { ...c, contacts: contacts.sort((a, b) => a.at - b.at), turned: { at: cut, faces: Math.atan2(c.line[last.hold][2] - from[2], c.line[last.hold][0] - from[0]) } }, again };
+}
+
 /** Who has come down a line of holds stands as they climbed, facing it, until they walk off: when, world µs, and which way. Not
  *  one that turned back up on the way: the newer climb is what they do. */
-export function standsAfter(climbs: readonly HoldClimb[] | undefined): { at: number; held: number; stays: true }[] {
-  return (climbs ?? []).flatMap((c, i, all) => { if (i + 1 < all.length && all[i + 1].start <= lastAt(c)) return []; const line = holdLineAt([c], lastAt(c)), way = line && !onLineAt([c], c.start)?.up ? holdFacing(line) : null; return way === null ? [] : [{ at: Math.ceil(lastAt(c) / TICK) * TICK, held: way, stays: true as const }]; });
+export function standsAfter(climbs: readonly HoldClimb[] | undefined): { at: number; held: number; stays: true; climbs?: number }[] {
+  return (climbs ?? []).flatMap((c, i, all) => { if (i + 1 < all.length && all[i + 1].start <= lastAt(c)) return []; if (c.turned) return [{ at: Math.ceil(c.start / TICK) * TICK, held: c.turned.faces, stays: true as const, climbs: lastAt(c) }]; const line = holdLineAt([c], lastAt(c)), way = line && !onLineAt([c], lastAt(c))?.up ? holdFacing(line) : null; return way === null ? [] : [{ at: Math.ceil(lastAt(c) / TICK) * TICK, held: way, stays: true as const }]; });
 }
 
 /** When its first and its last contact are, world µs: the body is on the line between them. */
@@ -114,7 +135,7 @@ export function climbingAt(climbs: readonly HoldClimb[] | undefined, t: number):
   for (const x of climbs) if (x.start <= t) c = x;
   if (!c || t < firstAt(c) || t > lastAt(c)) return null;
   const legs = c.contacts.filter((x) => /(^|[:-])(leg|foot)/.test(x.limb));
-  return { up: c.up ?? legs.at(-1)?.hold === c.line.length - 1 };
+  return { up: c.turned !== undefined ? t < c.turned.at : c.up ?? legs.at(-1)?.hold === c.line.length - 1 };
 }
 
 /** Whether the body is on a line it climbed at world µs t (#8013): on its holds ([`climbingAt`]), or up it after its

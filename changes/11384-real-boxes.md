@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A thing that a creator put down before its kind said what is solid no longer stays one block for ever: at the world's next start it gets the boxes its kind lists by now, and a ride its riders' places. Nobody has to take a wheel away and build it again. A thing keeps its block as long as a real box would stand in somebody or something, and the start says which (#11384).
+A big wheel, a balloon or another thing that a creator put down in an earlier release can be got on after the world's next start, and nobody has to take it away and build it again. Where a part of it would then stand in somebody or something, it stays as it was until there is room. (#11384)
