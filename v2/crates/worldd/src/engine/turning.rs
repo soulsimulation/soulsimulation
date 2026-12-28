@@ -479,10 +479,14 @@ impl Engine {
             Vec3::new(back[0], 0, back[1]),
         );
         let start = fixed.hits(&outline(front, back, &plan));
-        for k in 1..=ticks {
-            let m = turn * k / ticks;
+        // Its own corners reach beyond its carriers: as often as they need, and at every tick.
+        let own = sim::activity::carry::Meets::of(&carry.load)?;
+        let (f, b) = (turned(f0, mid, turn / ticks)?, turned(b0, mid, turn / ticks)?);
+        let looks = ticks * own.looks((front, back), ([f.x, f.z], [b.x, b.z]));
+        for k in 1..=looks {
+            let m = turn * k / looks;
             let (f, b) = (turned(f0, mid, m)?, turned(b0, mid, m)?);
-            let q = outline([f.x, f.z], [b.x, b.z], &plan);
+            let q = own.at([f.x, f.z], [b.x, b.z]);
             if let Some(hit) = fixed.hit_but(&q, band, &start) {
                 return Err(refusal(
                     "carry-turn-blocked",

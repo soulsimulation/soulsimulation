@@ -137,8 +137,8 @@ fn i11574_a_build_takes_its_own_part_out_of_the_way_of_the_next() {
 }
 
 /// The gateway goes up from a lay where a lintel lies right where each of its two gates is laid down, so nothing at all
-/// can be begun before they are out of the way, until both gates stand.
-fn gateway(tag: &str, beside: &Beside<'_>) -> Came {
+/// can be begun before they are out of the way, until `enough` places hold their part.
+fn gateway(tag: &str, beside: &Beside<'_>, enough: usize) -> Came {
     let lay = lay(&[
         ("gate_1", (-5_500, 1_500, 0)),
         ("gate_2", (5_500, 0, 90_000)),
@@ -146,13 +146,13 @@ fn gateway(tag: &str, beside: &Beside<'_>) -> Came {
         ("lintel_2", (0, 4_000, 90_000)),
     ]);
     let crew = Crew::of(vec![USUAL; 5]);
-    goes_up_beside(tag, GATEWAY, &lay, &crew, beside, 2)
+    goes_up_beside(tag, GATEWAY, &lay, &crew, beside, enough)
 }
 
 /// The same of a plan that is no rack.
 #[test]
 fn i11574_a_gateway_takes_its_lintels_out_of_the_way_of_its_gates() {
-    let came = gateway("own-way-gates", &Beside::default());
+    let came = gateway("own-way-gates", &Beside::default(), 2);
     assert!(came.set >= 2, "both gates stand: {came:?}");
 }
 
@@ -164,7 +164,7 @@ fn i11574_a_build_goes_on_after_a_restart_with_its_own_part_in_hand() {
         again: true,
         ..Beside::default()
     };
-    let came = gateway("own-way-again", &beside);
+    let came = gateway("own-way-again", &beside, 2);
     assert!(came.set >= 1, "a gate stands: {came:?}");
 }
 
@@ -189,4 +189,12 @@ fn i11574_a_crew_that_would_shut_one_of_them_in_sets_its_part_in_from_outside() 
     ]);
     let came = goes_up("shut-in", PLANS[1], &lay, &Crew::of(vec![USUAL; 6]), 13);
     assert_eq!(came.set, 13, "{came:?}");
+}
+
+/// Then its lintels go up as well. Each is carried by two who stand to either side of it, so it lies across the line
+/// between them: it goes where the lintel itself has room beside a gate's post.
+#[test]
+fn a_gateway_goes_up_whole_with_its_lintels_held_across() {
+    let came = gateway("own-way-whole", &Beside::default(), 4);
+    assert_eq!(came.set, 4, "{came:?}");
 }
