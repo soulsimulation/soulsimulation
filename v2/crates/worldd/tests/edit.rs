@@ -3668,7 +3668,7 @@ fn r4_a_recolour_is_the_creators_alone_logged_streamed_and_kept_across_a_restart
 /// where it does not read, with nothing written, and kept over a restart.
 #[test]
 fn i11553_how_weathered_a_thing_is_is_streamed_refused_when_malformed_and_kept() {
-    use replica::weathered::F_WEATHERED;
+    use replica::weathered::F_WORN;
     let mut w = W::new();
     let (room, cr, _) = w.furnish();
     let says = |v: &[u64]| Value::Array(v.iter().map(|n| Value::Uint(*n)).collect());
@@ -3677,13 +3677,13 @@ fn i11553_how_weathered_a_thing_is_is_streamed_refused_when_malformed_and_kept()
             panic!("the node")
         };
         match n.get(&6) {
-            Some(Value::Map(fields)) => fields.get(&F_WEATHERED).cloned(),
+            Some(Value::Map(fields)) => fields.get(&F_WORN).cloned(),
             _ => None,
         }
     };
     let set = |to: Value| Op::Set {
         node: Ref::Node(cr),
-        field: F_WEATHERED,
+        field: F_WORN,
         to,
     };
     let v = w.live.version();
@@ -3697,7 +3697,7 @@ fn i11553_how_weathered_a_thing_is_is_streamed_refused_when_malformed_and_kept()
         ty: Name::new("test:link").expect("a name"),
         ends: [Ref::Node(cr), Ref::Node(room)],
         owner: replica::world_model::End::First,
-        field: F_WEATHERED,
+        field: F_WORN,
         row: vec![Value::Uint(7)],
         door: None,
         bare: false,

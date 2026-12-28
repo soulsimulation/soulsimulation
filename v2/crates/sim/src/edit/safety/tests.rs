@@ -469,7 +469,7 @@ fn a2_what_a_body_uses_is_refused_by_name() {
     let (_, v) = w.check(
         creator(),
         [chair, counter, held]
-            .map(|x| set(x, replica::weathered::F_WEATHERED, &old))
+            .map(|x| set(x, replica::weathered::F_WORN, &old))
             .to_vec(),
         &all,
     );

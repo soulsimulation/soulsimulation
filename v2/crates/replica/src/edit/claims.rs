@@ -391,7 +391,7 @@ pub fn neutral(field: u64) -> Option<Value> {
         crate::ground_palette::F_GROUND_PALETTE => Some(crate::ground_palette::unset()),
         F_DISTRICTS | F_CLAIMS | F_ZONES | 102 | 172 => Some(Value::Array(Vec::new())),
         crate::tint::F_TINT
-        | crate::weathered::F_WEATHERED
+        | crate::weathered::F_WORN
         | crate::road::F_ROAD
         | crate::arrival::F_ARRIVAL => Some(Value::Array(Vec::new())),
         crate::who_may::F_OWNER | crate::who_may::F_ACCESS | F_KIND_WORDS => Some(Value::Uint(0)),

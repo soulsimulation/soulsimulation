@@ -10,7 +10,7 @@
 use crate::encode::Value;
 
 /// The field, on a thing's node.
-pub const F_WEATHERED: u64 = 175;
+pub const F_WORN: u64 = 175;
 /// As worn, or as overgrown, as a thing can look.
 pub const MOST: u64 = 100;
 
@@ -31,9 +31,9 @@ pub fn read(v: &Value) -> Result<Option<(u8, u8)>, String> {
 /// What a list that does not read is answered.
 pub const MEANT: &str = "how worn and how overgrown a thing is: [worn, overgrown], two whole numbers, 0 to 100; [] is neither";
 
-/// Whether `v` may be written to field `field`: any value to another field, one that reads to [`F_WEATHERED`].
+/// Whether `v` may be written to field `field`: any value to another field, one that reads to [`F_WORN`].
 pub fn check(field: u64, v: &Value) -> Result<(), String> {
-    if field == F_WEATHERED {
+    if field == F_WORN {
         read(v).map(|_| ())
     } else {
         Ok(())
@@ -58,8 +58,8 @@ mod tests {
             list(&[1, 2, 3]),
             Value::Array(vec![Value::Nint(0), Value::Uint(0)]),
         ] {
-            assert!(check(F_WEATHERED, &bad).is_err(), "{bad:?}");
-            assert!(check(F_WEATHERED + 1, &bad).is_ok(), "another field");
+            assert!(check(F_WORN, &bad).is_err(), "{bad:?}");
+            assert!(check(F_WORN + 1, &bad).is_ok(), "another field");
         }
     }
 }
