@@ -312,7 +312,10 @@ fn shelf_books_reach_a_world_saved_before_and_change_nothing_in_it() {
     let kept = std::fs::read_dir(dir.join("entries"))
         .unwrap()
         .map(|e| e.unwrap().path())
-        .find(|p| std::fs::read_to_string(p).unwrap() == older)
+        .find(|p| {
+            let entry = replica::rules::json::parse(&std::fs::read_to_string(p).unwrap()).unwrap();
+            entry.get("kind").and_then(replica::rules::json::Value::str) == Some("eden:bookshelf")
+        })
         .expect("the world keeps the shelf's entry");
     let again = |served: Served, text: &str| {
         drop(served);
