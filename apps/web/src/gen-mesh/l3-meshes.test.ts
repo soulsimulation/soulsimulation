@@ -10,6 +10,7 @@ import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-co
 import terrainKit from '../../../../packages/world-compiler/src/core-kit/terrain.json' with { type: 'json' };
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
+import { withAreas } from './own-ground.ts';
 import { Soup, drapeAreaSteps } from './soup.ts';
 import './roads.mesh.ts';
 import './water.mesh.ts';
@@ -347,4 +348,20 @@ test('a way that is only a line draws nothing, and the road it runs on is whole 
   const alone = tris(draw(made(null), 'street')), line = made({ surface: false });
   assert.equal(draw(line, 'lane'), null); assert.equal(tris(draw(line, 'street')), alone);
   const seen = made({}); assert.ok(tris(draw(seen, 'lane')) > 0); assert.notEqual(tris(draw(seen, 'street')) + tris(draw(seen, 'lane')), alone);
+});
+
+test('#11569: a lawn in a place with a ground colour of its own is drawn in it, and one beside it stays as it was', () => {
+  const w = world(), lawn = [...w.defs.values()].find((d) => d.make?.kind === 'gen' && d.make.gen === 'lawn/1')!;
+  placeP(w, lawn.ref, 'in', { area: [[0, 0], [12, 0], [12, 12], [0, 12]] }); placeP(w, lawn.ref, 'beside', { area: [[30, 0], [42, 0], [42, 12], [30, 12]] });
+  const mean = (name: string) => {
+    const sum = [0, 0, 0]; let n = 0;
+    draw(w, name)!.traverse((o) => { const c = (o as THREE.Mesh).geometry?.getAttribute?.('color'); if (c) for (let i = 0; i < c.count; i++, n++) for (let k = 0; k < 3; k++) sum[k] += c.getComponent(i, k); });
+    assert.ok(n > 0, name); return sum.map((x) => x / n);
+  };
+  const was = [mean('in'), mean('beside')];
+  (w.state as { ground?: unknown }).ground = { palette: withAreas('grass', [{ outline: [[-1, -1], [13, -1], [13, 13], [-1, 13]].map((p) => p.map((x) => x * 1000)), rows: [['ground:base', 0x9c3b22]] }]) };
+  const red = new THREE.Color('#9c3b22'), now = mean('in');
+  assert.ok(was[0][1] > was[0][0], 'green before'); assert.ok(now[0] > 2 * now[1], `red now: ${now}`);
+  for (const [k, c] of (['r', 'g', 'b'] as const).entries()) assert.ok(Math.abs(now[k] / red[c] - 1) < 0.15, `${c}: ${now[k]}, ${red[c]}`);
+  assert.deepEqual(mean('beside'), was[1]);
 });
