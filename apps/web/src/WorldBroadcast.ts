@@ -319,7 +319,7 @@ export class WorldBroadcast {
    *  showed. */
   cutClock = -Infinity;
   /** #10939: the shot on screen has been begun again (the director's `anew`). */
-  private begunAnew = false;
+  private begunAnew = false; private turnsSeen = 0;
   private wasPlanned: boolean | null = null;
   /** The epoch's seconds less Broadcast's clock, taken once: the rundown's records are stamped with their frame's time. */
   private epoch: number | null = null;
@@ -687,6 +687,7 @@ export class WorldBroadcast {
       // (#10939: a shot that goes on from another framing is begun again on the stage as a return, which opens on one)
       // (#10946: and one stayed on that has stood its longest, with nothing new from the planner)
       if (scenes?.stoodLong(wallSeconds)) this.begunAnew = false;
+      if (this.picker.turns !== this.turnsSeen) { this.turnsSeen = this.picker.turns; this.begunAnew = false; }
       const anew = on() ? on()!.anew > -Infinity : this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice;
       if (anew && !this.begunAnew) this.stage.leave(); this.begunAnew = anew;
       const film = () => this.stage!.shot(told, { id: focus, entities: on() ? only(frame, choice.members) : withSouls(frame, records, this.souls), nearby: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, shown: view?.fov, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
