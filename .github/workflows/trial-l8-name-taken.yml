@@ -12,7 +12,8 @@ jobs:
         with: { persist-credentials: false }
       - run: rustup show; rustup component add rustfmt clippy
       - run: cargo fmt -p replica -- --check
-      - run: cargo test -p replica --lib kinds:: 2>&1 | tail -40
+      - run: |
+          cargo test -p replica --lib 2>&1 | tail -40
       - run: cargo clippy -p replica --all-targets -- -D warnings 2>&1 | tail -20
       - name: without the mend its row is red
         run: |
