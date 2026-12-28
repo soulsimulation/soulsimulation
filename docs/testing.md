@@ -123,6 +123,18 @@ depend on the machine, and nothing judges it.
 - A walking or crowd pull request quotes the gate's table before and after the change.
 - A walking issue is filed only for a gate FAIL, or for a Soul stuck on a real or served world.
 
+## Going back to the live release
+
+A release that goes wrong is taken back by putting the engine before it back; the worlds stay as the new one wrote them.
+So every night `v2-goes-back-0` to `-3` (`v2/tools/ci.sh goes-back-<k>`, #11651) run the served tests and keep each world
+they leave, and start every one of them on the live release's engine, from its world kit (`v2/tools/live-worldd.sh`: the
+repository's latest release, no version in the code). A world has to start, run on for two seconds and let somebody walk
+0.4 m, or get up where everybody sits or lies. One that engine refuses and this build goes on with is red, by the name of
+the test that made it, with the engine's last words (`v2/crates/worldd/tests/edit_served/goes_back.rs`); so is a run in
+which nobody walks anywhere. A change that writes something new into a world needs nothing here but the served test it
+has anyway. What no served test does is not seen, and a value the live engine reads as something else is seen only where
+the world then stops or nobody can walk.
+
 ## The stair under load
 
 Every night (on `v2-worldd-nightly`) `i9251_a_hundred_seeds_of_the_stair` (`v2/crates/sim/tests/turns.rs`) has a hundred
@@ -143,6 +155,15 @@ node tools/test-harness/bundle-budget/budget.mjs --build --write     # accept a 
 ```
 
 The gate never writes the baseline; only a reviewed commit does.
+
+When the baseline follows a change:
+
+- A pull request that changes the size of a file noticeably updates that file's line itself, and says why in one line.
+- The total moves together with the lines. A total left behind says nothing about the page.
+- A saving lowers the baseline at once, so that nobody uses up the room unseen.
+- A line or the total goes up only to what the joined page measures, with a maintainer's yes. It is never raised as room
+  to fill.
+- When two branches clash in the baseline, build the joined page and measure again. Adding up the two is wrong.
 
 The comparison runs in two places: the CI job `types-web`, on the build it already makes, so growth fails `ci-ok` on the
 PR that causes it; and V3-bundle in the release gate. A PR that changes only the baseline or the budget tool also selects
