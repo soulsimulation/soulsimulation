@@ -86,6 +86,7 @@ import { StreamRing } from './StreamRing.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import type { GroundHost, GroundMaker } from './ground-maker.ts';
 import type { Colourer, FarGround } from './FarGround.ts';
+import { paintedLast } from './ground-order.ts';
 import { COLOURS_LATE_MS, LAND_BEYOND_M, blocksOf, landIn, landOfTiles, largeGround } from './ground-size.ts';
 import { landBeyond } from './land-beyond.ts';
 import { loadAlone } from './quietly.ts';
@@ -2053,7 +2054,7 @@ export class WorldEntityLayer {
       this.far = new farGround.FarGround({ extent: m.ground().extent, tile: (tx, tz) => (this.groundNext ?? this.model!.terrain).tile(tx, tz), ...(this.land && { form: this.land.form, point: this.land.point }) }, this.material('terrain-far', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 })) as THREE.MeshStandardMaterial);
       for (const key of this.sectors.keys()) this.far.hide(key, true);
       const [x0, z0, x1, z1] = m.ground().extent; if (largeGround(m.ground().extent)) this.viewEnd = Math.ceil(viewPast(Math.hypot(x1 - x0, z1 - z0) + LAND_BEYOND_M));
-      this.terrainGroup.add(this.far.mesh);
+      paintedLast(this.far.mesh); this.terrainGroup.add(this.far.mesh);
     }
     const far = this.far!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette;
     yield* far.lay(this.farColours(), same ? onlyTiles : undefined);
@@ -2161,7 +2162,7 @@ export class WorldEntityLayer {
     // Eden's meadow turf also takes the Eden realism ground shader (its own material, so a palette change never leaves it patched)
     const realism = groundRealismFor((m.state as { ground?: { palette?: string } }).ground?.palette);
     const mesh = new THREE.Mesh(g, this.material(realism ? (own ? 'terrain-meadow-own' : 'terrain-meadow') : 'terrain', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: realism ? 1 : 0.95, metalness: 0 })));
-    mesh.name = `entity-terrain ${sx},${sz}`; mesh.receiveShadow = true;
+    mesh.name = `entity-terrain ${sx},${sz}`; mesh.receiveShadow = true; paintedLast(mesh);
     const done = mesh.userData.finish = () => { if (this.far) skirt(mesh, this.far.missOf(`${sx},${sz}`), nx, nz); coloured?.(); };
     if (deferred && mottled.length) {
       const key = `${sx},${sz}`, colour = g.attributes.color as THREE.BufferAttribute;

@@ -8,6 +8,8 @@ import { registerHooks } from 'node:module';
 import { WorldModel, applyBatch, coreLibrary } from '@souls/world-compiler';
 import { REAL_WITHIN_M, type FarGround } from './FarGround.ts';
 import { BLOCK_M } from './ground-size.ts';
+import { LAND_ORDER } from './ground-order.ts';
+import { layerOf as paintLayer } from './gen-mesh/soup.ts';
 import { NO_GROUND, type Sheet, type Tile } from './v2-engine/source/far-ground.ts';
 import type { Ground } from '@souls/ground';
 import { fixTerrain } from './v2-engine/source/scene-offer.ts';
@@ -53,6 +55,17 @@ test('a drive through a large world: every square simple or real, never both or 
   assert.ok(!layer.terrainMeshes().some((m) => m.name === '') && layer.terrainMeshes().includes(far.mesh));
   for (let i = 0; i < 3; i++) frame(1200, 1400, 0); assert.ok(self.sectors.size <= 0 + [...self.sectors.keys()].filter((k) => far.missOf(k) * self.perM * 1.3 > 1000 - REAL_WITHIN_M).length, 'from high up flat ground is simple'); check();
   layer.dispose(); assert.equal(self.far, null); assert.equal(self.terrainGroup.children.length, 0);
+});
+
+test('the land is painted after what stands and lies on it, and gives way to that at the same depth', async () => {
+  for (const [half, palette] of [[600, undefined], [600, 'meadow'], [1500, undefined]] as const) {
+    const { layer, self } = await layerOf(half, '', { palette }); assert.ok(self.terrainGroup.children.length > 0);
+    for (const m of self.terrainGroup.children as THREE.Mesh[]) {
+      assert.equal(m.renderOrder, LAND_ORDER, m.name); assert.equal((m.material as THREE.Material).depthFunc, THREE.LessDepth, m.name); assert.equal((m.material as THREE.Material).transparent, false);
+    }
+    layer.dispose();
+  }
+  const square: [number, number][] = [[0, 0], [9, 0], [9, 9], [0, 9]]; for (const born of [0, 1e12]) assert.ok(paintLayer(square, born) > 0 && paintLayer(square, born) < LAND_ORDER, 'also after the grounds laid on it');
 });
 
 test('`?stream=0` draws a large ground whole, to compare with', async () => {
