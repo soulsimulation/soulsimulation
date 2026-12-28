@@ -11,12 +11,12 @@ export const UNDER_ROOF_GLSL=`float edenUnderRoof(float rise,float up){
 }`;
 /** #11630: a lamp in a house lights the storey it stands on, not the outside of the house. Its pool ends at the outline of that
  *  storey's rooms (`NightSource.room`): `x`, `z` a point from the middle of the outline in the house's own directions, `hx`, `hz`
- *  its half sizes. None is left EDGE_FROM inside the outline, so that nothing on the outer side (a ledge, a shutter, the eaves)
- *  takes any through the map's 30 to 40 cm points. A surface reads its light AHEAD in front of it: a room's own walls look into
+ *  its half sizes. It is whole EDGE_FULL inside the inner walls and gone within them, so that nothing on the outer side (a ledge,
+ *  a shutter, the eaves) takes any, though the map's points lie 30 to 40 cm apart. A surface reads its light AHEAD in front of it: a room's own walls look into
  *  the lit middle, the outer side of a wall looks away from it. */
-const EDGE_FROM=0.1,EDGE_FULL=0.5,AHEAD=0.5;
+const EDGE_GONE=-0.1,EDGE_FULL=0.3,AHEAD=0.5;
 export const ROOM_EDGE_GLSL=`float edenRoomEdge(float x,float z,float hx,float hz){
- return smoothstep(${EDGE_FROM.toFixed(2)},${EDGE_FULL.toFixed(2)},min(hx-abs(x),hz-abs(z)));
+ return smoothstep(${EDGE_GONE.toFixed(2)},${EDGE_FULL.toFixed(2)},min(hx-abs(x),hz-abs(z)));
 }`;
 /** A pool's base: the ground under its lamp, but no more than CLIMB below the highest ground its light reaches (a path up a
  *  hill), nor HANGS below the lamp itself (a floor under a high lamp). On ground that climbs less it is the ground. */

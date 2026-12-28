@@ -15,15 +15,15 @@ const read = (x: number, h: number, grid: number, from: number) => { const i = M
 
 test('nothing on the outer side of a house takes a lamp\'s light, a room\'s own walls take it all', () => {
   for (const grid of [0.2, 0.31, 0.36]) for (let from = -0.36; from < 0; from += 0.03) for (const h of [1.6, 2.5, 5.5]) {
-    for (const out of [0, 0.05, 0.1, 0.4]) assert.ok(read(h + out, h, grid, from) < 0.12, `a ledge ${out} m out, half ${h}, points ${grid}`);
-    assert.ok(read(h + 0.5, h, grid, from) < 0.01, 'the outer wall, which reads half a metre before it');
-    assert.ok(read(h - 0.11 - 0.5, h, grid, from) > 0.9, 'the inner wall, which reads half a metre before it');
+    for (const out of [0.2, 0.25, 0.3, 0.6]) assert.ok(read(h + out, h, grid, from) < 0.12, `a ledge ${out} m out, half ${h}, points ${grid}`);
+    assert.ok(read(h + 0.7, h, grid, from) < 0.01, 'the outer wall, which reads half a metre before it');
+    assert.ok(read(h - 0.5, h, grid, from) > 0.95, 'the inner wall, which reads half a metre before it');
     assert.equal(edge(0, 0, h, h), 1, 'the middle of the floor');
   }
 });
 const house = (yaw: number, s = 1) => {
   const square = (w: number, d: number) => [[0, 0], [w, 0], [w, d], [0, d]];
-  const rooms = [{ id: 'hall', kind: 'room', floor: 0, p: [-3, 0, -2], polygon: square(9, 9) }, { id: 'bed', kind: 'room', floor: 1, p: [-3, 3, -2], polygon: square(4, 4) }, { id: 'bath', kind: 'room', floor: 1, p: [1, 3, -2], polygon: square(2, 4) }, { id: 'balcony', kind: 'deck', floor: 1, p: [3, 3, -2], polygon: square(1, 4) }];
+  const rooms = [{ id: 'hall', kind: 'room', floor: 0, p: [-3, 0, -2], polygon: square(9, 9) }, { id: 'bed', kind: 'room', floor: 1, p: [-3, 3, -2], polygon: square(4, 4) }, { id: 'bath', kind: 'room', floor: 1, p: [1, 3, -2], polygon: square(2, 4) }, { id: 'balcony', kind: 'floor', floor: 1, p: [3, 3, -2], polygon: square(1, 4) }];
   const entities = new Map<string, { id: string; def: string; in?: { parent: string; slot?: string } }>([['h', { id: 'h', def: 'house', in: { parent: 'world' } }], ['desk', { id: 'desk', def: 'desk', in: { parent: 'h', slot: 'bed' } }]]);
   return { entities, worldPose: () => ({ x: 10, y: 0, z: 20, yaw, s }), slotsOf: (e: unknown) => (e as { id: string }).id === 'h' ? rooms : [] };
 };

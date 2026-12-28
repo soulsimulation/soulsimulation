@@ -152,14 +152,14 @@ type LayerLike = { active: boolean; groundAt(x: number, z: number): number | nul
   stirred?: { n: number; at: [number, number, number][] } };
 
 /** #11630: the outline of the storey a thing stands on: the box, in its house's own directions, round that floor's rooms. Null
- *  when it stands in no room, or beyond the outline (a balcony). */
+ *  when it stands in no house with rooms, or beyond the outline (a balcony). */
 export function storeyRoom(m: Pick<ModelLike, 'entities' | 'worldPose' | 'slotsOf'>, e: { in?: { parent: string; slot?: string } }, x: number, z: number): NonNullable<NightSource['room']> | null {
   for (let n = 0, at = e; n < 4 && at.in && at.in.parent !== 'world'; n++) {
     const house = m.entities.get(at.in.parent); if (!house) return null;
-    const slot = at.in.slot, rooms = (m.slotsOf?.(house) ?? []).filter((r) => r.kind === 'room' && r.polygon), own = rooms.find((r) => r.id === slot);
-    if (own) {
+    const slot = at.in.slot, slots = m.slotsOf?.(house) ?? [], floor = slots.find((r) => r.id === slot)?.floor, rooms = slots.filter((r) => r.kind === 'room' && r.polygon && r.floor === floor);
+    if (floor !== undefined && rooms.length) {
       let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-      for (const r of rooms) if (r.floor === own.floor) for (const [px, pz] of r.polygon!) { const a = r.p[0] + px, b = r.p[r.p.length - 1] + pz; x0 = Math.min(x0, a); x1 = Math.max(x1, a); z0 = Math.min(z0, b); z1 = Math.max(z1, b); }
+      for (const r of rooms) for (const [px, pz] of r.polygon!) { const a = r.p[0] + px, b = r.p[r.p.length - 1] + pz; x0 = Math.min(x0, a); x1 = Math.max(x1, a); z0 = Math.min(z0, b); z1 = Math.max(z1, b); }
       const p = m.worldPose(house), s = p.s ?? 1, yaw = p.yaw ?? 0, c = Math.cos(yaw), d = Math.sin(yaw), lx = (x0 + x1) / 2 * s, lz = (z0 + z1) / 2 * s;
       const room = { x: p.x + lx * c + lz * d, z: p.z - lx * d + lz * c, hx: (x1 - x0) / 2 * s, hz: (z1 - z0) / 2 * s, yaw }, ox = x - room.x, oz = z - room.z;
       return Math.abs(ox * c - oz * d) < room.hx && Math.abs(ox * d + oz * c) < room.hz ? room : null;
