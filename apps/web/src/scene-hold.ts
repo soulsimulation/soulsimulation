@@ -113,7 +113,9 @@ export class SceneHold {
     const back = f.now - this.turnedAt >= HOLD.turns && this.awayAt !== null && f.now - this.awayAt >= HOLD.away;
     const age = f.now - this.since, worse = dark || !!f.covered?.(f.view) && !f.covered(v);
     // (hidden or gone: no looking for a way first)
-    if (gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost && !dark) return this.take(f, true);
+    // (who only walked farther off or nearer is still seen: the shot has its `HOLD.shot`)
+    const kept = f.now - this.since < HOLD.shot && f.sees(v) && !f.covered?.(v);
+    if (gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost && !dark && !kept) return this.take(f, true);
     if (!worse && (back || age >= least) && f.now - this.asked >= .5) {
       const p = polar(v.position, f.at), q = polar(f.view.position, f.at), round = Math.abs(turn(q.a - p.a)), way = apart(f.view.position, v.position), lens = Math.tan(v.fov * Math.PI / 360) / Math.tan(f.view.fov * Math.PI / 360);
       const free = round <= HOLD.round && way <= HOLD.far && lens >= HOLD.lens[0] && lens <= HOLD.lens[1] && f.way(Array.from({ length: 9 }, (_, i) => between(v.position, f.view.position, f.at, i / 8)));

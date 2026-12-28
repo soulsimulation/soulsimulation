@@ -37,6 +37,11 @@ test('the planner gives a shot up after 1 s: it stands its 2.5 s while its peopl
   const [at, ...more] = cuts((f) => f.h.lose(true)); assert.ok(at! >= HOLD.shot && at! < HOLD.shot + .2, `${at}`); assert.deepEqual(more, []);
   for (const other of [cuts((f) => f.h.lose(true), { sees: () => false }), cuts((f) => { f.h.lose(true); f.h.lose(); }), cuts((f) => { f.h.lose(); f.h.lose(true); })]) assert.ok(other[0]! < 1.2, `${other}`);
 });
+test('they walk off from a camera that stands, still seen: that shot too has its 2.5 s, then it is left', () => {
+  const f = film(); f.play(.4, from(0), 'cut'); f.play(.05, from(120), 'cut');
+  for (let i = 1; i < 80; i++) { const x = -i * .4; f.play(.05, from(120, 5, [x, 1, 0]), null, { at: [x, 1, 0], walks: true }); }
+  const cut = f.seen.slice(1).filter((r) => r.cut).map((r) => r.t); assert.ok(cut[0]! >= HOLD.shot && cut[0]! < HOLD.shot + .2, `${cut}`);
+});
 test('a planner whose camera goes round them by itself, with no cut: a little way in a shot, softly slowed, then it stands its time', () => {
   const f = film(); f.play(1, from(0), 'cut'); for (let i = 0; i < 600; i++) f.play(.05, from(i * .6)); const deg = f.seen.map((r) => Math.atan2(r.view.position[2], r.view.position[0]) * 180 / Math.PI);
   const at = (t: number) => deg[f.seen.findIndex((r) => r.t >= t)]!; assert.ok(at(14.9) < 28 && at(14.9) > 17, `${at(14.9)}`); assert.ok(Math.abs(at(14.9) - at(6)) < .5, 'it stands'); const shot = f.seen.filter((r) => r.t < 14.9); assert.ok(shot.slice(1).every((r) => !r.cut)); assert.ok(jump(shot) < .1);
