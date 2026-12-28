@@ -116,7 +116,7 @@ fn i11488_an_arcades_arches_go_up_from_parts_that_lie_turned() {
 /// A beam of the rack lies where its second frame is laid down to be raised. With nothing else to begin, two of the
 /// build take the beam aside, and the build goes on. Before, it stopped there and asked whoever may to move it.
 #[test]
-fn i11488_a_build_takes_its_own_part_out_of_the_way_of_the_next() {
+fn i11574_a_build_takes_its_own_part_out_of_the_way_of_the_next() {
     let lay = lay(&[
         ("beam_1_high_l", (-5_012, 1_481, 90_000)),
         ("beam_1_high_r", (5_495, 4_647, 330_000)),
@@ -139,7 +139,7 @@ fn i11488_a_build_takes_its_own_part_out_of_the_way_of_the_next() {
 /// The same of a plan that is no rack: a lintel lies right where each of a gateway's two gates is laid down, so nothing
 /// at all can be begun before they are out of the way.
 #[test]
-fn i11488_a_gateway_takes_its_lintels_out_of_the_way_of_its_gates() {
+fn i11574_a_gateway_takes_its_lintels_out_of_the_way_of_its_gates() {
     let lay = lay(&[
         ("gate_1", (-5_500, 1_500, 0)),
         ("gate_2", (5_500, 0, 90_000)),
@@ -154,7 +154,7 @@ fn i11488_a_gateway_takes_its_lintels_out_of_the_way_of_its_gates() {
 /// The last low beam of a rack is set in from outside. A crew that stands in the bay with it, or swings it round there,
 /// would shut one of its own in. Refused once, it goes and sets it in from where both stay out.
 #[test]
-fn i11488_a_crew_that_would_shut_one_of_them_in_sets_its_part_in_from_outside() {
+fn i11574_a_crew_that_would_shut_one_of_them_in_sets_its_part_in_from_outside() {
     let lay = lay(&[
         ("beam_1_high_l", (-4_757, -3_708, 225_000)),
         ("beam_1_high_r", (-3_315, 7_757, 15_000)),

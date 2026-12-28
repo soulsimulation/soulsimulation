@@ -90,7 +90,7 @@ pub(super) enum Because {
     Refused(Micros),
     /// This one cannot walk on past one of its carriers.
     Lets(Id),
-    /// It lay where another part of its build is laid down to be raised (#11488).
+    /// It lay where another part of its build is laid down to be raised (#11574).
     Lay,
 }
 

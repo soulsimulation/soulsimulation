@@ -1225,7 +1225,7 @@ pub struct Engine {
     asides: BTreeMap<Id, steps::Aside>,
     /// What lies in the way where each crew's part is to be laid down to be raised, and would tip (#6503).
     lies: BTreeMap<Id, steps::Lies>,
-    /// The builds' own parts that lie so, and who takes them aside (#11488).
+    /// The builds' own parts that lie so, and who takes them aside (#11574).
     own_way: steps::OwnWay,
     no_asides: bool,
     /// How many of a lift's ways aside are given up at their first step: none but in a test of a debug build.
@@ -14905,7 +14905,7 @@ impl Engine {
 
     /// `e` as the world says it: where crew part `r` was refused at its commit for a body its seating would leave no way
     /// out, that body and the part are named, and one of its own carriers is not put there again
-    /// ([`crate::assembly::Assembly::would_shut_in`], #11488).
+    /// ([`crate::assembly::Assembly::would_shut_in`], #11574).
     pub(crate) fn shut_in_said(
         &mut self,
         tree: &Tree,

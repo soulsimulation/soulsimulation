@@ -5313,7 +5313,7 @@ impl Engine {
         *tree = tr;
         if let Some(slot) = slot {
             self.goals.insert(child, false);
-            // #11488: a part begun for a place that is not ready is only taken aside.
+            // #11574: a part begun for a place that is not ready is only taken aside.
             let waits = self.asm.as_ref();
             let waits = waits.and_then(|a| a.structure().waits(tree, plan));
             if waits.is_some_and(|w| w.get(&slot).is_some_and(|w| !w.is_empty())) {
@@ -6743,7 +6743,7 @@ impl Engine {
         if next.is_err() && ready.keys().any(|&slot| asm.stepped(plan, slot)) {
             next = Self::select_candidate(&ready, |slot, yields| pick(true, slot, yields));
         }
-        // #11488: with nothing else to begin, the build's own part that lies in the way of one of them is taken aside.
+        // #11574: with nothing else to begin, the build's own part that lies in the way of one of them is taken aside.
         next.or_else(|why| {
             let own = self.own_in_the_way(tree, (plan, &ready), &loose, now);
             let work = own.and_then(|own| {
@@ -12860,7 +12860,7 @@ impl Engine {
         }
         asm.goal_admits(tree, &self.rules, plan, slot, Some(stock))?;
         let waits = asm.structure().waits(tree, plan).ok_or_else(stale)?;
-        // #11488: or it lies in the way of another of the build and is only taken aside.
+        // #11574: or it lies in the way of another of the build and is only taken aside.
         let ready = waits.get(&slot).is_some_and(Vec::is_empty);
         if !ready && !self.own_way.has(crew) {
             return Err(refusal(WAITS_FOR, show(stock)));

@@ -509,7 +509,7 @@ pub struct Assembly {
     returning: BTreeMap<Id, (Setting, Micros, (Vec3, Quat), Micros)>,
     /// Whether the start's pass over the bays' waits ran ([`Assembly::start_waits`]).
     waits_started: bool,
-    /// Where a carrier ended that a part seated in a place would have shut in (#11488), by plan and place, with how many
+    /// Where a carrier ended that a part seated in a place would have shut in (#11574), by plan and place, with how many
     /// parts the plan held then and when that was: no crew ends there, or where one walks straight to from there, while
     /// it holds as many, for [`TRIED_AGAIN_AFTER`]: what else shut it in may have been moved by then. Learned when the
     /// world refuses the seating ([`Assembly::would_shut_in`]). In memory only.
@@ -1432,7 +1432,7 @@ pub(crate) const STALLED_AT_REST: Micros = 10_000_000;
 /// off or a Soul to take the thing. A refusal that states no fact is given the same time ([`Stall::of`]).
 pub(crate) const STALLED_CLEARABLE: Micros = 60_000_000;
 
-/// How many points at which a carrier would be shut in are kept for one place (#11488): the oldest goes first.
+/// How many points at which a carrier would be shut in are kept for one place (#11574): the oldest goes first.
 const SHUT_IN_KEPT: usize = 8;
 
 /// #8717: how long a place is passed over when its reason names nothing whose move would have it tried again, µs of
@@ -3318,7 +3318,7 @@ enum Unfed {
 pub(crate) enum Unfit {
     /// The part would be too low over its head there, though it is over a usual one (#8145).
     Low,
-    /// It would have no way out from there ([`Assembly::shut_in`], #11488).
+    /// It would have no way out from there ([`Assembly::shut_in`], #11574).
     Shut,
 }
 
@@ -3344,9 +3344,9 @@ fn shut_since(known: &[ShutIn], now: Micros) -> Vec<Vec3> {
     fresh.map(|(p, _)| *p).collect()
 }
 
-/// #11488: where one was shut in counts for a while only: what shut it in may have been a thing that lay there.
+/// #11574: where one was shut in counts for a while only: what shut it in may have been a thing that lay there.
 #[test]
-fn i11488_where_one_was_shut_in_counts_for_a_while() {
+fn i11574_where_one_was_shut_in_counts_for_a_while() {
     let at = |x: i64| Vec3::new(x * 1_000, 0, 0);
     let known = [(at(1), 0), (at(2), 5)];
     assert_eq!(shut_since(&known, 6), [at(1), at(2)]);
@@ -3354,7 +3354,7 @@ fn i11488_where_one_was_shut_in_counts_for_a_while() {
     assert!(shut_since(&known, TRIED_AGAIN_AFTER + 5).is_empty());
 }
 
-/// The refusal of a seating that would leave `body` no way out (#11488), `part` the part in words.
+/// The refusal of a seating that would leave `body` no way out (#11574), `part` the part in words.
 fn shuts_in(body: Id, part: &str) -> Refusal {
     let body = show(body);
     let why = format!("{body} would have no way out from where it stands with {part} in its place");
@@ -5568,7 +5568,7 @@ impl Assembly {
             )
             .map_err(|e| refusal("seating.unread", e))
         };
-        // #11488: whether a body at `at` would be shut in, for all this place has taught: one was that stood at one of
+        // #11574: whether a body at `at` would be shut in, for all this place has taught: one was that stood at one of
         // the points kept, and there is a straight way from there to here with the part in its place.
         let shut = {
             let goal = slot.and_then(|s| self.shut_in.get(&(to, s)));
@@ -8141,7 +8141,7 @@ impl Assembly {
     }
 
     /// The seating of crew `activity`'s part is refused at its commit for `body`, who stands at `at` and would have had
-    /// no way out from there (#11488): the refusal that says so. For one of its own carriers the crew's next put ends
+    /// no way out from there (#11574): the refusal that says so. For one of its own carriers the crew's next put ends
     /// nobody there. What it searched for ends too: that answer may be the same way.
     pub(crate) fn would_shut_in(
         &mut self,

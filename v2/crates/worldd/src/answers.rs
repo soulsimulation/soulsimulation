@@ -7078,7 +7078,7 @@ impl Clock {
                     self.turns.0.insert(t.crew, t);
                 }
             }
-            // #11488: a part whose seating would leave a body no way out is refused in words that say so.
+            // #11574: a part whose seating would leave a body no way out is refused in words that say so.
             let done = done.map_err(|e| {
                 let c = self.bodies.as_ref().map(|b| &b.runner.controller);
                 match self.engine.as_mut() {

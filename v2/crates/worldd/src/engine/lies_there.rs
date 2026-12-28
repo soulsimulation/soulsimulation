@@ -17,7 +17,7 @@ pub(super) const LAY: &str = "it lies where another part of this build is laid d
 /// How often a build takes one part of its own aside while that is in no place.
 const TIMES: u32 = 3;
 
-/// The builds' own parts that lie where another part is laid down to be raised, and who takes them aside (#11488).
+/// The builds' own parts that lie where another part is laid down to be raised, and who takes them aside (#11574).
 #[derive(Default)]
 pub(in crate::engine) struct OwnWay {
     /// The crews that take one aside, and whether they have it in their hands.
@@ -226,7 +226,7 @@ impl Engine {
     }
 
     /// The loose part of the build's own that a place of `plan` is passed over for, as it lies where that place's part is
-    /// laid down to be raised, with a place it is for that is not `ready` yet, and how many carry it (#11488). Only one
+    /// laid down to be raised, with a place it is for that is not `ready` yet, and how many carry it (#11574). Only one
     /// that the build names, so one that everybody may know of.
     pub(super) fn own_in_the_way(
         &self,
@@ -357,7 +357,7 @@ mod tests {
     /// A part of the build's own is taken aside three times at the most, each time after a longer wait, and from the
     /// start again once it was in a place.
     #[test]
-    fn i11488_a_build_takes_its_own_part_aside_only_so_often() {
+    fn i11574_a_build_takes_its_own_part_aside_only_so_often() {
         const MINUTE: Micros = 60_000_000;
         let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
         let (part, mut own) = (id(1), OwnWay::default());
