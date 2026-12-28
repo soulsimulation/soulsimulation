@@ -1,7 +1,8 @@
 // #10979: where a world's settlements are. What was built is told apart into places by the open ground between them, and
 // a picture of the world (the one the page opens on, Broadcast's overviews) shows the heart of one of them, never the
 // middle of them all, which in a world with two settlements is bare ground. A world with one settlement is no list of
-// places: whoever asks keeps the framing it had. Plain numbers in and out, no import: the page's first part carries it.
+// places: whoever asks keeps the framing it had. Plain numbers in and out, no import but light-on.ts's one line: the page's first part carries it.
+import { lightOn } from '../gen-mesh/light-on.ts';
 
 /** Something that stands: its middle on the ground, whether it gives light. */
 export type Spot = { x: number; z: number; lit?: boolean };
@@ -50,7 +51,7 @@ export function standing<E extends Thing, D extends Def>(m: { entities: Readonly
   for (const e of m.entities.values()) if (e.in.parent === 'world') try {
     const d = m.resolvedDef(e.def); if (!d || 'landform' in d.components) continue;
     let low = Infinity, high = -Infinity; for (const b of m.footprint(e)) { low = Math.min(low, b.y0); high = Math.max(high, b.y1); }
-    if (high - low >= STANDS) { const { x, z } = m.worldPose(e); out.push({ x, z, lit: e.state?.on !== false && e.state?.lit !== false && ('light' in d.components || 'lights' in d.components) }); }
+    if (high - low >= STANDS) { const { x, z } = m.worldPose(e); out.push({ x, z, lit: lightOn(e.state) && ('light' in d.components || 'lights' in d.components) }); }
   } catch { /* no footprint to work out: it doesn't count */ }
   return out;
 }
