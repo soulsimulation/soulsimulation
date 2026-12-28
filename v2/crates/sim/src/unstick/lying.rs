@@ -68,7 +68,9 @@ impl Ladder {
         lies: OnLine,
     ) -> Past {
         let now = runner.now;
-        if (self.lying.get(&who)).is_some_and(|l| l.order != order || link.is_some_and(|k| k != l.link)) {
+        if (self.lying.get(&who))
+            .is_some_and(|l| l.order != order || link.is_some_and(|k| k != l.link))
+        {
             self.lying.remove(&who);
         }
         let Some(link) = link else {
@@ -84,7 +86,15 @@ impl Ladder {
             }
             runner.keep_off(who, link);
             let (by, state) = (lies, State::Asked(now));
-            self.lying.insert(who, Lying { order, link, by, state });
+            self.lying.insert(
+                who,
+                Lying {
+                    order,
+                    link,
+                    by,
+                    state,
+                },
+            );
             return Past::Waits;
         };
         if !open {
@@ -216,7 +226,9 @@ pub(super) fn lie_at(
     if let Some(to) = to.filter(|&to| len(here, to) > skills::route::NEAR_LINK) {
         for (id, b) in lying(node_of(body), to) {
             let radii = (size_of(runner, who).radius_mm() + size_of(runner, id).radius_mm()) * 1000;
-            let near = crate::host::near_points(c, b).map(|(_, p)| len(p, to)).min();
+            let near = crate::host::near_points(c, b)
+                .map(|(_, p)| len(p, to))
+                .min();
             by.extend(near.filter(|&d| d < radii).map(|d| (id, d, true)));
         }
     }
@@ -284,12 +296,19 @@ pub fn off_the_ways(runner: &Runner, town: &Town, who: Id, kept: &[Vec3]) -> Opt
             let (dx, dz) = (i * PITCH, j * PITCH);
             let to = Vec3::new(from.x + dx, from.y, from.z + dz);
             // It lies down as it came, its head and feet along its way.
-            let long = i64::try_from((i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt()).ok()?;
-            let (ex, ez) = (dx * (ENDS / 1000) / (long / 1000), dz * (ENDS / 1000) / (long / 1000));
-            let lies = [(0, 0), (ex, ez), (-ex, -ez)].map(|(x, z)| Vec3::new(to.x + x, to.y, to.z + z));
+            let long =
+                i64::try_from((i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt()).ok()?;
+            let (ex, ez) = (
+                dx * (ENDS / 1000) / (long / 1000),
+                dz * (ENDS / 1000) / (long / 1000),
+            );
+            let lies =
+                [(0, 0), (ex, ez), (-ex, -ez)].map(|(x, z)| Vec3::new(to.x + x, to.y, to.z + z));
             let clear = lies.iter().all(|&p| {
                 others.iter().all(|&(o, far)| len(o, p) >= far)
-                    && ways.iter().all(|w| w.far_from(p, ahead) >= mine + LAND + APART)
+                    && ways
+                        .iter()
+                        .all(|w| w.far_from(p, ahead) >= mine + LAND + APART)
             });
             let stands = |p: Vec3| town.walk_spot(body, node, p);
             (clear && lies[1..].iter().all(|&p| stands(p).is_some())).then_some(())?;

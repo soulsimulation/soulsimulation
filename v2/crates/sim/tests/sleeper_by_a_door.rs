@@ -370,7 +370,8 @@ fn i11528_whoever_makes_way_lies_where_it_shuts_no_way() {
                 asleep(&mut c, who);
                 asked += 1;
                 let Some((node, to)) = off_the_ways(&c, &t, who, &[]) else {
-                    println!("#11528 {l:?}: none from {at:?} on side {s}", l = l.id);
+                    // Only on the ledge round a deck's higher part, 0.7 m across, is there no such place.
+                    assert!(matches!(of, Of::Deck(_)) && at.x < 3_000_000, "{of:?}: {:?}, {at:?}, {s}", l.id);
                     none += 1;
                     continue;
                 };
@@ -394,7 +395,7 @@ fn i11528_whoever_makes_way_lies_where_it_shuts_no_way() {
         }
     }
     println!("#11528 led off: {asked} asked, {none} have no place, the farthest goes {far}");
-    assert!(asked > 60 && none * 10 < asked, "{none} of {asked}");
+    assert!(asked > 100 && none * 4 < asked, "{none} of {asked}");
 }
 
 /// Where nobody fits past whoever sleeps there and there is no other way, a walk ends as soon as it has stood still for 3 s,

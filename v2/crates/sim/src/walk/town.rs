@@ -6992,7 +6992,11 @@ impl WayEnd {
         let m = Vec3::new(mid(self.a.x, self.b.x), p.y, mid(self.a.z, self.b.z));
         let [sx, sz] = self.square;
         let out = |side: i64| {
-            Vec3::new(m.x + side * sx * ahead / 1_000, p.y, m.z + side * sz * ahead / 1_000)
+            Vec3::new(
+                m.x + side * sx * ahead / 1_000,
+                p.y,
+                m.z + side * sz * ahead / 1_000,
+            )
         };
         let end = to_segment(p, self.a, self.b);
         let sides = [1, -1].into_iter().filter(|&side| {
@@ -7003,7 +7007,9 @@ impl WayEnd {
                     <= 0
             })
         });
-        sides.map(|side| to_segment(p, m, out(side))).fold(end, i64::min)
+        sides
+            .map(|side| to_segment(p, m, out(side)))
+            .fold(end, i64::min)
     }
 }
 

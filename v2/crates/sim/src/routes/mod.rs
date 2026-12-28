@@ -3052,11 +3052,7 @@ impl Map {
     /// told otherwise (#11528).
     pub fn keep_off<'a>(&mut self, ids: impl IntoIterator<Item = &'a Id>) {
         let at = |id: &Id| self.links.iter().position(|l| l.id == *id && !l.gone);
-        self.scratch.off = ids
-            .into_iter()
-            .filter_map(at)
-            .map(|l| l as u32)
-            .collect();
+        self.scratch.off = ids.into_iter().filter_map(at).map(|l| l as u32).collect();
     }
 
     /// The route for a body with abilities `has` from `from` to `to`, door states read from `tree`. A search never

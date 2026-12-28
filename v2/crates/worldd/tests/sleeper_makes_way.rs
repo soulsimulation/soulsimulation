@@ -116,6 +116,7 @@ struct World {
     b: Bodies,
     now: i64,
     ended: BTreeMap<Id, Result<(), String>>,
+    ended_at: BTreeMap<Id, i64>,
     /// What the world wrote of whoever makes way.
     aside: Vec<Effect>,
     /// The fastest anybody went in a tick, µm, on one floor.
@@ -148,6 +149,7 @@ impl World {
             b,
             now,
             ended: BTreeMap::new(),
+            ended_at: BTreeMap::new(),
             aside: Vec::new(),
             fastest: 0,
         }
@@ -176,7 +178,9 @@ impl World {
     fn tick(&mut self) {
         let before = self.b.poses();
         self.now += TICK;
-        self.ended.extend(self.b.step(self.now));
+        let ended = self.b.step(self.now);
+        self.ended_at.extend(ended.iter().map(|(order, _)| (*order, self.now)));
+        self.ended.extend(ended);
         for (who, p) in before {
             let (node, at) = self.b.pose(who).unwrap();
             if node == p.frame.node {
@@ -397,6 +401,7 @@ fn i11528_a_restart_in_the_middle_leaves_it_asleep_and_the_way_free() {
             b,
             now,
             ended: BTreeMap::new(),
+            ended_at: BTreeMap::new(),
             aside: Vec::new(),
             fastest: 0,
         };
@@ -491,20 +496,30 @@ fn i11528_two_doors_side_by_side_and_nobody_goes_to_and_fro() {
     }
 }
 
-/// With everything near taken the sleeper goes some metres, and the walk waits for it.
+/// With everything near taken the sleeper goes some metres, and the walk waits for it: its act is timed anew once the way
+/// is free.
 #[test]
 fn i11528_a_place_far_off_is_waited_for() {
     for p in places() {
-        let ring = (-6..=6).flat_map(|i| (0..=6).map(move |j| (i * 600_000, 450_000 + j * 600_000)));
+        let ring = (-6..=6).flat_map(|i: i64| (0..=6).map(move |j| (i * 600_000, 450_000 + j * 600_000)));
         // A lane straight out from the door is free, too narrow to lie beside.
-        let full = ring.filter(|&(along, far)| along.abs() > 600_000 || (along == 0) == (far == 450_000));
-        let mut beds: Vec<_> = (full.filter(|&(along, _)| along != 0).enumerate())
+        let full = ring.filter(|&(along, _)| along.abs() > 600_000);
+        let mut beds: Vec<_> = (full.enumerate())
             .map(|(k, (along, far))| (SLEEPER + 1 + k as u64, p.outside(along, far), 0))
             .collect();
         beds.push((SLEEPER, p.outside(0, 450_000), 0));
         let mut w = World::new(p.town.copy().unwrap(), &[(WALKER, p.inside(0, 2 * S))], &beds);
         w.walk(1, WALKER, p.outside(0, 7 * S));
-        let took = w.until(60 * S, |w| !w.ended.is_empty());
+        let mut anew = Vec::new();
+        for _ in 0..60 * S / TICK {
+            w.tick();
+            if w.b.runner.timed_anew(id(1)) {
+                anew.push((w.now, w.lies(SLEEPER), dist(w.at(SLEEPER).1, p.outside(0, 450_000).1)));
+            }
+        }
+        let took = w.ended_at.get(&id(1)).map(|at| at - 100 * S);
+        println!("#11528 timed anew at {anew:?}");
+        assert!(anew.last().is_some_and(|a| a.2 > 300_000), "{anew:?}");
         let far = dist(w.at(SLEEPER).1, p.outside(0, 450_000).1);
         println!("#11528 a far place: {took:?} {:?} {}, {far} off", w.ended, w.why(1));
         assert_eq!(w.ended.get(&id(1)), Some(&Ok(())), "{}", w.why(1));
