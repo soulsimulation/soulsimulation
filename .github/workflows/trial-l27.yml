@@ -1,0 +1,19 @@
+# Trial, never merged: the four legs of #11651 as the nightly runs them.
+name: trial l27 back
+on: { push: { branches: [trial/l27-back2] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: trial-l27-back2, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+jobs:
+  leg:
+    runs-on: ubuntu-24.04
+    name: goes-back-${{ matrix.k }}
+    strategy: { fail-fast: false, matrix: { k: [0, 1, 2, 3] } }
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: cd v2; rustup show active-toolchain || rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - env: { GH_TOKEN: '${{ github.token }}', V2_FULL: '1' }
+        run: |
+          v2/tools/ci.sh goes-back-${{ matrix.k }}
