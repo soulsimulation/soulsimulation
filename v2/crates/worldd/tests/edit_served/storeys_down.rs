@@ -114,6 +114,18 @@ impl Reader {
     }
 }
 
+/// The scratch folder of a row, removed with it: kept only when the row is red. Made before what is served in it, so that
+/// it goes last.
+pub(super) struct Folder(pub(super) std::path::PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
 /// An assembly set up whole, and its take-apart joined by everybody.
 struct Down {
     w: Seeded,
@@ -157,10 +169,16 @@ struct Down {
     /// Each who was asked aside, and each who was led, when, world time µs.
     asked: std::cell::RefCell<Vec<(i64, Id)>>,
     led: std::cell::RefCell<Vec<(i64, Id)>>,
+    /// The last of all, for it goes last.
+    _folder: Folder,
 }
 
 /// Where the part of a place lay before, mm from the site, and its turn; none for a part that nobody carries.
 type Lay<'a> = &'a dyn Fn(&str) -> Option<(i64, i64, i64)>;
+
+/// What lies there before anybody joins: the part of a place, out of it already, or another thing by its kind; where, µm
+/// from the site, and its turn.
+type Left<'a> = (&'a str, (i64, i64, i64), i64);
 
 /// The first `set` places of the entry `file` (one of the content's constructions, or one of `more`) filled by the
 /// creator, or, `built`, by the Souls themselves out of parts that lie there; and a take-apart of it joined by `souls`
@@ -193,7 +211,7 @@ fn set_up_as(
         lay,
         built,
         (rest, stand, others),
-        false,
+        (false, &[]),
     )
     .expect("all of it stands")
 }
@@ -210,12 +228,12 @@ fn goes_up_past(
 ) {
     let on = (&(|_: &str| None) as Lay<'_>, stand, 1);
     let built = Some(Some(past));
-    comes_up_first(tag, plan, (set, souls, None), lay, built, on, false);
+    comes_up_first(tag, plan, (set, souls, None), lay, built, on, (false, &[]));
 }
 
 /// [`set_up_as`], its parts put up by the Souls first where `built` is stated. None for a way up past somebody: that is all.
 /// `invites`: the first offers the take-apart to the second and to the last, who has no part in it. Nobody accepts: who
-/// takes part joins by itself.
+/// takes part joins by itself. `left` lies there already where nothing is `built`.
 fn comes_up_first(
     tag: &str,
     (file, more): (&str, &[(&str, String)]),
@@ -223,9 +241,10 @@ fn comes_up_first(
     lay: Lay<'_>,
     built: Option<Option<Past>>,
     (rest, stand, others): (Lay<'_>, &[(i64, i64)], usize),
-    invites: bool,
+    (invites, left): (bool, &[Left<'_>]),
 ) -> Option<Down> {
-    let d = scratch(tag);
+    let folder = Folder(scratch(tag));
+    let d = folder.0.clone();
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
     std::fs::create_dir(&entries).unwrap();
@@ -321,6 +340,7 @@ fn comes_up_first(
         edit_more(&w, &socket, author, &gone.collect::<Vec<_>>());
         let ops: Vec<Op> = (1u64..)
             .zip(slots)
+            .filter(|(_, (label, _))| left.iter().all(|(l, ..)| l != label))
             .map(|(k, (_, slot))| {
                 let mut op = loose(slot_kind(slot), 0, 0, 0, k as usize);
                 let Op::Place {
@@ -341,6 +361,21 @@ fn comes_up_first(
             })
             .collect();
         edit_more(&w, &socket, author, &ops);
+        let part = |label: &str| slots.iter().find(|(l, _)| l == label).map(|(_, s)| s);
+        let ops: Vec<Op> = (1..)
+            .zip(left)
+            .map(|(n, (what, by, yaw))| {
+                let mut op = loose(part(what).map_or(what, slot_kind), 0, 0, *yaw, n);
+                let Op::Place { at, .. } = &mut op else {
+                    unreachable!()
+                };
+                at.position = v3(x * 1000 + by.0, by.1, z * 1000 + by.2);
+                op
+            })
+            .collect();
+        if !ops.is_empty() {
+            edit_more(&w, &socket, author, &ops);
+        }
     }
 
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
@@ -397,6 +432,7 @@ fn comes_up_first(
     }
     let parts = (1u64..)
         .zip(slots)
+        .filter(|(_, (label, _))| left.iter().all(|(l, ..)| l != label))
         .map(|(k, (label, _))| {
             let id = in_slot(read.copy.tree(), site, k).unwrap_or_else(|| panic!("{label} is set"));
             (k, (id, label.clone()))
@@ -430,6 +466,7 @@ fn comes_up_first(
         asked_at: std::cell::Cell::default(),
         asked: Default::default(),
         led: Default::default(),
+        _folder: folder,
     })
 }
 
@@ -1657,9 +1694,17 @@ fn i11082_a_shade_comes_down_past_one_who_says_nothing_where_a_rail_is_to_lie() 
     stand.push((2_600, 0));
     let set = (4, 6, None);
     let on = (&(|_: &str| None) as Lay<'_>, &stand[..], 1);
-    comes_up_first("11082-shade-silent", plan, set, &lay, None, on, false)
-        .expect("all of it stands")
-        .all_down(&|_| true, false);
+    comes_up_first(
+        "11082-shade-silent",
+        plan,
+        set,
+        &lay,
+        None,
+        on,
+        (false, &[]),
+    )
+    .expect("all of it stands")
+    .all_down(&|_| true, false);
 }
 
 /// The same shade put up by five, with a sixth who has nothing to do with it where it `stands`.
@@ -1858,7 +1903,8 @@ fn row_opened(tag: &str, parts: usize, at: (i64, i64), invites: bool) -> Down {
     let plan = ("deck_row_2_storey_2", &[][..]);
     let lay = |label: &str| Some(lies(label));
     let on = (&(|_: &str| None) as Lay<'_>, &stand[..], 1);
-    comes_up_first(tag, plan, (parts, 7, None), &lay, None, on, invites).expect("all of it stands")
+    comes_up_first(tag, plan, (parts, 7, None), &lay, None, on, (invites, &[]))
+        .expect("all of it stands")
 }
 
 /// Its no answers both: the build that asked it aside, and the one who invited it to that build and still waits for it.
@@ -1993,4 +2039,158 @@ fn i11485_a_deck_comes_down_whose_beam_cannot_lie_where_it_lay() {
     let on = (&(|_: &str| None) as Lay<'_>, &stand[..], 0);
     let plan = ("deck_single", &[][..]);
     set_up_as("11485-deck", plan, (13, 6, None), &lay, false, on).all_down(&|_| true, false);
+}
+
+/// The timber shade without its cloth, its take-apart joined by five, with a stool left standing at each of `stools`, mm
+/// from its middle.
+fn shade_among(tag: &str, stools: &[(i64, i64)]) -> Down {
+    let bent = super::member_crew::bent_of([2, 3]);
+    let plan = ("shade_site", &[("timber_bent", bent)][..]);
+    let lay = |label: &str| {
+        Some(match label {
+            "bent_a" => (-5_000, -3_000, 90_000),
+            "bent_b" => (-5_000, 3_000, 90_000),
+            "rail_l" => (-2_600, 0, 0),
+            _ => (2_600, 0, 0),
+        })
+    };
+    let stand: Vec<_> = (-2..=2).map(|k| (-6_500, k * 1_000)).collect();
+    let on = (&(|_: &str| None) as Lay<'_>, &stand[..], 0);
+    let stool = |(x, z): &(i64, i64)| ("eden:stool", (x * 1000, 0, z * 1000), 0);
+    let left: Vec<Left<'_>> = stools.iter().map(stool).collect();
+    comes_up_first(tag, plan, (4, 5, None), &lay, None, on, (false, &left)).expect("it stands")
+}
+
+/// Where the test world that `w` is in is served.
+fn socket_of(w: &Seeded) -> PathBuf {
+    w.dir.parent().unwrap().join("s")
+}
+
+/// #11485: something lies on the working place at either end of the last rail, each to another side, so that its two can
+/// stand neither there nor both as far beside it. Each goes to the nearest place beside its own from where it still
+/// reaches its grip, and the shade comes down.
+#[test]
+fn i11485_a_shade_comes_down_with_a_stool_left_at_either_end_of_a_rail() {
+    shade_among("11485-stools", &[(600, -963), (1_100, 963)]).all_down(&|_| true, false);
+}
+
+/// #11485: a row of two bays and two storeys half down, its parts and its six as they were in a served world where it
+/// stood still for good: two boards lie one on the other where one is to stand who takes a lower sheet out. The rest of it
+/// comes down.
+#[test]
+fn i11485_a_row_comes_down_with_boards_left_where_one_is_to_stand() {
+    let plan = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/construction/deck_row_2_storey_2.json");
+    let plan = json::parse(&std::fs::read_to_string(plan).unwrap()).unwrap();
+    let slots = plan.get("slots").and_then(J::obj).unwrap();
+    let stands = |label: &str| {
+        let more = ["joist_2_1", "joist_2_3", "sheet_2_1"];
+        let below = ["frame_", "_low_", "_high_"];
+        more.contains(&label) || below.iter().any(|w| label.contains(w))
+    };
+    let out = slots.iter().map(|(label, _)| label.as_str());
+    let mut left: Vec<Left<'_>> = out
+        .filter(|label| !stands(label))
+        .map(|label| match label {
+            "joist_2_5_upper" => (label, (-2_148_000, 0, 1_116_000), 0),
+            "joist_2_4" => (label, (-2_147_000, 89_000, 1_109_000), 0),
+            "joist_1_5_upper" => (label, (-359_000, 0, 3_592_000), -57_986),
+            "beam_1_upper_r" => (label, (-981_000, 0, 1_939_000), -2_300),
+            _ => {
+                let (x, z, yaw) = lies(label);
+                (label, (x * 1000, 0, z * 1000), yaw)
+            }
+        })
+        .collect();
+    // The board below goes down before the one on it.
+    left.sort_by_key(|(_, (_, y, _), _)| *y);
+    assert_eq!(left.len(), 29, "SETUP: 14 of the 43 still stand");
+    let stand = [
+        (1_255, 836),
+        (-1_254, 1_536),
+        (-2_822, -1_448),
+        (-4_674, -2_221),
+        (-2_339, -4_065),
+        (-3_570, -3_061),
+    ];
+    let lay = |label: &str| Some(lies(label));
+    let on = (&(|_: &str| None) as Lay<'_>, &stand[..], 0);
+    let plan = ("deck_row_2_storey_2", &[][..]);
+    comes_up_first(
+        "11485-row-mixed",
+        plan,
+        (43, 6, None),
+        &lay,
+        None,
+        on,
+        (false, &left),
+    )
+    .expect("the rest of it stands")
+    .all_down(&|_| true, false);
+}
+
+/// #11485: where no place beside it is free either, the build names what lies there and says that it is to be carried away.
+/// Once it is gone the shade comes down.
+#[test]
+fn i11485_a_build_names_what_lies_on_a_working_place() {
+    names_what_lies("11485-shut", &[]);
+}
+
+/// #11485: the same with a stool at either end of the other rail too, each to another side. That rail has places beside its
+/// own: it comes out before anybody goes to the place that is shut, though the shut one's part is asked for first.
+#[test]
+fn i11485_a_part_with_places_beside_comes_out_before_one_with_none() {
+    names_what_lies("11485-both", &[(-1_100, -963), (-600, 963)]);
+}
+
+/// The shade with three stools along all of the ground from which the right rail's one end can be reached, and `more`
+/// stools: the build names one of the three, and by then the left rail is out. Once the three are gone it comes down.
+fn names_what_lies(tag: &str, more: &[(i64, i64)]) {
+    let shut = [(350, -963), (850, -963), (1_350, -963)];
+    let mut down = shade_among(tag, &[&shut[..], more].concat());
+    let (copy, _) = served_copy(&down.w);
+    let t = copy.tree();
+    let shuts = |n: &replica::tree::NodeRef<'_>| {
+        let at = n.place().unwrap().position;
+        let at = (
+            at.x / 1000 - testworld::SITE_X,
+            at.z / 1000 - testworld::YARD_Z,
+        );
+        plain(n.kind().as_str()) == "eden:stool" && shut.contains(&at)
+    };
+    let on = t.children(t.handle(down.w.ground).unwrap()).unwrap();
+    let stools = on.iter().filter_map(|h| t.node(*h)).filter(|n| shuts(n));
+    let stools: Vec<Id> = stools.map(|n| n.id()).collect();
+    assert_eq!(stools.len(), shut.len(), "SETUP");
+    let mut said = String::new();
+    for n in 0..4 * 240 {
+        pass(&down.w, Duration::from_millis(250));
+        down.read.read_on();
+        let says = super::teardown::says_in(down.read.copy.tree(), down.apart).unwrap_or_default();
+        if says != said {
+            eprintln!("{} s {says}", n / 4);
+            said = says;
+        }
+        if said.contains(" lies there. ") {
+            break;
+        }
+    }
+    assert!(said.contains(" lies there. "), "{said}");
+    let names = |id: &Id| said.contains(&format!("Next, carry {} away from there.", show(*id)));
+    assert!(stools.iter().any(names), "{said}");
+    let t = down.read.copy.tree();
+    let still: Vec<&str> = (down.parts.iter())
+        .filter(|(k, (id, _))| in_slot(t, down.site, **k) == Some(*id))
+        .map(|(_, (_, label))| label.as_str())
+        .collect();
+    assert_eq!(
+        still,
+        ["bent_a", "bent_b", "rail_r"],
+        "the left rail is out"
+    );
+    let gone: Vec<Op> = (stools.iter().map(|id| Ref::Node(*id)))
+        .map(|node| Op::Remove { node })
+        .collect();
+    edit_more(&down.w, &socket_of(&down.w), creator(0xe6), &gone);
+    down.all_down(&|_| true, false);
 }

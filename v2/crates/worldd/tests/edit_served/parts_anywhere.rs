@@ -137,7 +137,8 @@ pub(super) fn goes_up_beside(
 ) -> Came {
     let tall = &crew.tall;
     let souls = (tall.len() + beside.souls.len()) as u64;
-    let d = scratch(tag);
+    let folder = super::storeys_down::Folder(scratch(tag));
+    let d = folder.0.clone();
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entry = pinned(&kinds.join(format!("{}.json", plan.file)), plan.hash);
     let slots = entry.get("slots").and_then(J::obj).unwrap();

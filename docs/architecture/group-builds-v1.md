@@ -197,7 +197,10 @@ A member kept off its working place by a body standing there or in the way is su
 for it (#9185). The build names that body, does what needs another working place, and tries this one again once the body
 has moved, or a minute on when it has nothing else to do. Where the ground itself leads nowhere, for a chair as well as
 a wall, it is said once, and tried again only once the ground there has changed, a Soul named as sitting there
-has moved, or a member joins or leaves.
+has moved, or a member joins or leaves. Where a loose thing lies on the place, the build names it and says that it
+is to be carried away (#11485). Two who are to take a part out of its place, and one of whom has something lying where it
+is to stand, stand elsewhere once no other part can come out: each at the nearest place beside its own, half a metre
+off at most, where it can stand and still reaches its grip.
 
 Check which turn paths ordinary commands and construction can reach. The turn guards in #7881
 and the joint crew and load step in #7886 cover specific failures from #5851 and #6300. Keep the

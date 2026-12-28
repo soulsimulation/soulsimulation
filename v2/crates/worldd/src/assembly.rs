@@ -1900,6 +1900,33 @@ pub(crate) fn all_met_at_rest(
     met
 }
 
+/// How far from a point the root of what lies there may be on either axis, µm: more than the longest thing that is
+/// carried is long. Only these are read, not all that is on the ground.
+const LIES_NEAR: i64 = 8_000_000;
+
+/// The loose thing at rest on `ground` that a body of `radius` (mm) at `at` would stand in (#11485), by the room and the
+/// height the walkers' ground is cut round it with. Of several the one that reaches highest: it lies on the others. No
+/// assembly with parts in it. It names; it admits nothing.
+pub(crate) fn lies_on(tree: &Tree, ground: Id, at: Vec3, radius: i64) -> Option<Id> {
+    let room = (radius + sim::ground::CUT_ROOM) * 1000;
+    let (stride, head) = (sim::ground::scene::STRIDE, sim::ground::BODY_HIGH * 1000);
+    let top = |t: &AtRest| {
+        let boxes = t.boxes.quads.iter().zip(&t.boxes.heights);
+        let there = boxes.filter(|(q, [lo, hi])| {
+            *lo < head
+                && *hi > stride
+                && sim::ground::scene::within(q.as_slice(), [at.x, at.z], room)
+        });
+        there.map(|(_, [_, hi])| *hi).max()
+    };
+    let things = at_rest_near(tree, ground, &|p| {
+        (p.x - at.x).abs().max((p.z - at.z).abs()) <= LIES_NEAR
+    });
+    let loose = (things.iter()).filter(|t| t.loose && filled(tree, t.id) == 0);
+    let there = loose.filter_map(|t| Some((top(t)?, std::cmp::Reverse(t.id))));
+    there.max().map(|(_, id)| id.0)
+}
+
 /// A thing at rest on a ground: its boxes, and whether it can be carried away.
 struct AtRest {
     id: Id,
@@ -1947,6 +1974,11 @@ fn feed_block(
 
 /// All that is at rest on `ground` and takes up room there, each by itself.
 fn at_rest(tree: &Tree, ground: Id) -> Vec<AtRest> {
+    at_rest_near(tree, ground, &|_| true)
+}
+
+/// [`at_rest`], of the things whose root is `near` alone.
+fn at_rest_near(tree: &Tree, ground: Id, near: &dyn Fn(Vec3) -> bool) -> Vec<AtRest> {
     use sim::ground::scene::{Scene, Terrain, carried};
     let Some(gh) = tree.handle(ground) else {
         return Vec::new();
@@ -1956,7 +1988,8 @@ fn at_rest(tree: &Tree, ground: Id) -> Vec<AtRest> {
     };
     let t = terrain.as_ref();
     let one = |c: replica::tree::Handle| {
-        if carried(tree, c) {
+        let there = tree.node(c)?.place();
+        if carried(tree, c) || there.is_some_and(|p| !near(p.position)) {
             return None;
         }
         let scene = Scene::of_child(tree, gh, c, t).ok()?;

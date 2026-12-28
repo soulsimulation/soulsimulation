@@ -163,6 +163,8 @@ pub(crate) struct KeptOff {
     rounds: u32,
     /// Whether the one it names, a member with nothing to do, stands back for it now (#11082).
     back: bool,
+    /// The loose thing that lies on the place, where no body is named (#11485): somebody may carry it away.
+    lies: Option<Id>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -436,6 +438,7 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
         show(node)
     );
     const WAIT: &str = "The builders have nothing to do for this: the place is tried again";
+    let lies = kept.lies.map(show).unwrap_or_default();
     let detail = match (kept.by, kept.until) {
         (Some(w), until) => {
             let by = show(w.body);
@@ -453,6 +456,12 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
             };
             format!("{place}: {by} is in the way. {WAIT} once {by} has moved, or {or}.{next}")
         }
+        (None, Until::Ground) if kept.lies.is_some() => format!(
+            "{place}: {lies} lies there. {WAIT} once the ground there has changed or a member joins or leaves. Next, carry {lies} away from there."
+        ),
+        (None, Until::Near(..)) if kept.lies.is_some() => format!(
+            "{place}: {lies} lies there. {WAIT} within a minute. Next, carry {lies} away from there."
+        ),
         (None, Until::Ground) => format!(
             "{place}: no ground leads there for it. {WAIT} once the ground there has changed or a member joins or leaves. Next, clear the place, or let another worker join."
         ),
@@ -683,6 +692,12 @@ impl Engine {
                 })
         };
         let on_it = nearest(at, &|p, room| apart(p, at) < room);
+        // #11485: the loose thing that lies there, once per refusal, so that somebody can carry it away.
+        let lies = |none: bool| {
+            let thing =
+                none.then(|| crate::assembly::lies_on(tree, node, at, size.radius_mm()))??;
+            self.visible_beside(tree, build, thing).then_some(thing)
+        };
         // Only an ordinary station can use the nearby places. Once per
         // refusal, at most two fine rings. These lookups grant no walk.
         // #9142: too low for its head, it is another's to go to, whatever room there is beside it.
@@ -731,6 +746,7 @@ impl Engine {
                 until: Until::Near(now + STATION_AGAIN, by),
                 rounds: 0,
                 back: false,
+                lies: lies(by.is_none()),
             };
         }
         // #11082: or whoever the walkers' own rule found across the way it took, as it came no nearer.
@@ -758,6 +774,7 @@ impl Engine {
             && from.is_some()
             && by.is_none_or(|w| w.member)
             && (c.body(body)).is_some_and(|m| b.town.low_near(m, skills::route::RANGE));
+        let none = station && !low && from.is_none() && by.is_none();
         KeptOff {
             by: by.filter(|_| !shut_in),
             until: match from {
@@ -768,6 +785,7 @@ impl Engine {
             },
             rounds: 0,
             back: false,
+            lies: lies(none),
         }
     }
 
@@ -7052,6 +7070,8 @@ impl Engine {
         // Whether nothing else is left than to go where one has no place, and whether somebody from outside is waited for.
         let (last_resort, waits_for_one) =
             (std::cell::Cell::new(false), std::cell::Cell::new(false));
+        // #11485: before that, whether nothing else is left than a place beside one that something lies on.
+        let beside_it = std::cell::Cell::new(false);
         let consider = |stays: &BTreeMap<u64, Refusal>, slot: u64| -> R<Work> {
             let part = crate::assembly::in_slot(tree, plan, slot).ok_or_else(unread)?;
             visible(part)?;
@@ -7316,8 +7336,13 @@ impl Engine {
                     let own = across(0);
                     let beside = |all: bool| {
                         let steps = (1..=5).flat_map(|k| [k * 100_000, -k * 100_000]);
-                        let shut = !free(m, grip, own, all);
-                        let ends = |p: &Vec3| if all { spot(i, *p) } else { arrives(i, *p) };
+                        // #11485: nor will its own do where something lies on it, once there is nothing else to take.
+                        let lies = beside_it.get() && !arrives(i, own);
+                        let shut = lies || !free(m, grip, own, all);
+                        let ends = |p: &Vec3| match all || lies {
+                            true => spot(i, *p),
+                            false => arrives(i, *p),
+                        };
                         let stands = |p: &Vec3| free(m, grip, *p, all) && ends(p);
                         (steps.map(across)).find(|p| shut && stands(p))
                     };
@@ -7398,7 +7423,11 @@ impl Engine {
             }
             let kept = blocks.take();
             if again || kept.is_empty() {
-                if no_place && !waits_for_one.get() && !last_resort.replace(true) {
+                // #11485: every part is asked for places beside before any crew goes to a place that is shut.
+                if no_place
+                    && !waits_for_one.get()
+                    && (!beside_it.replace(true) || !last_resort.replace(true))
+                {
                     continue;
                 }
                 break waiting;
@@ -8783,6 +8812,7 @@ mod station_tests {
                 until,
                 rounds: 0,
                 back: false,
+                lies: None,
             };
             if by.is_some() {
                 let (hidden, fact) = off_given_up(&kept, |_| false);
@@ -8916,6 +8946,7 @@ mod station_tests {
             until: Until::Ground,
             rounds: 0,
             back: false,
+            lies: None,
         };
         let r = off_place(id(6), id(1), at, &kept);
         assert_eq!(r.name, "member.place-unreachable");
@@ -8936,10 +8967,15 @@ mod station_tests {
             until,
             rounds: 0,
             back: false,
+            lies: None,
         };
         let back = |by| KeptOff {
             back: true,
             ..kept(by, Until::At(0))
+        };
+        let lies = |until| KeptOff {
+            lies: Some(id(8)),
+            ..kept(None, until)
         };
         let there = |member| {
             Some(InTheWay {
@@ -8980,6 +9016,18 @@ mod station_tests {
                 format!("{place}, though the ground leads there. {wait} a minute on."),
             ),
             (
+                lies(Until::Near(0, None)),
+                format!(
+                    "{place}: 07:8 lies there. {wait} within a minute. Next, carry 07:8 away from there."
+                ),
+            ),
+            (
+                lies(Until::Ground),
+                format!(
+                    "{place}: 07:8 lies there. {wait} once the ground there has changed or a member joins or leaves. Next, carry 07:8 away from there."
+                ),
+            ),
+            (
                 kept(None, Until::Low(0, true)),
                 format!(
                     "{place}: something hangs too low there for its head. {wait} by another member, or a minute on. Next, one of no more than 1800 mm joins."
@@ -9012,6 +9060,7 @@ mod station_tests {
             until: Until::At(STATION_AGAIN),
             rounds: 0,
             back: false,
+            lies: None,
         };
         let mut was = kept(9, at);
         for minutes in [2, 4, 8, 16, 30, 30] {
@@ -9045,6 +9094,7 @@ mod station_tests {
             until: Until::Near(STATION_AGAIN, Some(old)),
             rounds: 0,
             back: false,
+            lies: None,
         };
         let said = off_place(id(6), id(1), at, &kept);
         assert!(!said.detail.contains(&show(who)));
@@ -9097,6 +9147,7 @@ mod station_tests {
             until: Until::Ground,
             rounds: 0,
             back: false,
+            lies: None,
         };
         assert!(!wall.changed(|| false, |_| None) && !wall.due(Micros::MAX));
         assert!(wall.changed(|| true, |_| None));
@@ -9111,6 +9162,7 @@ mod station_tests {
                 until,
                 rounds: 0,
                 back: false,
+                lies: None,
             };
             assert!(!sat.changed(|| false, |_| Some(at)));
             assert!(sat.changed(|| false, |_| Some(Vec3::new(1_200_000, 0, 0))));
@@ -9121,6 +9173,7 @@ mod station_tests {
             until: Until::At(60),
             rounds: 0,
             back: false,
+            lies: None,
         };
         assert!(!stands.changed(|| true, |_| Some(at)));
         assert!(!stands.due(59) && stands.due(60));
@@ -9132,6 +9185,7 @@ mod station_tests {
                 until: Until::Low(60, there),
                 rounds: 0,
                 back: false,
+                lies: None,
             };
             assert!(!low.changed(|| false, |_| None));
             assert_eq!(low.changed(|| true, |_| None), there);
@@ -9413,6 +9467,7 @@ mod station_tests {
                 until: Until::At(again),
                 rounds: 0,
                 back: false,
+                lies: None,
             },
             joins: BTreeSet::new(),
             said: refusal("member.place-unreachable", x.to_string()),
@@ -9459,6 +9514,7 @@ mod station_tests {
                 until: Until::Low(60, true),
                 rounds: 0,
                 back: false,
+                lies: None,
             },
             ..off(11, 0)
         };
@@ -9493,6 +9549,7 @@ mod station_tests {
                     until,
                     rounds: 0,
                     back: false,
+                    lies: None,
                 },
                 ..off(11, 0)
             };
