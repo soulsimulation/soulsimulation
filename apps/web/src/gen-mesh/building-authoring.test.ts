@@ -74,7 +74,7 @@ test('all 40 library buildings retain exact pre-XP3 positions, normals, colours 
     if (EXACT) assert.equal(actual, hash, `${name} (retired revision): exact bytes on the authoring platform`);
   }
 });
-const RETIRED = [{ name: 'core-apartment-block', strip: ['landing'], hash: '949f44aaf572d1464c344bb97b136fd3fc63dbacdbbb1c1f2974cb7b9f16dc94', grid: '2c2ec502de9488f83fa66b6b470f07fd198e01ea57a5cb5a13ebf5646b965daa', tris: 6238, draws: 19 }];
+const RETIRED = [{ name: 'core-apartment-block', strip: ['landing'], hash: '5f1b80e59b7f94e9adaaa794c716aa9af12d65087dff9a7105bb8f425ff86772', grid: '9deb2c0ea9ee6101920b98f4f5318105fa18b6cf9fabda8f120f64a62af93b0b', tris: 6214, draws: 19 }];
 
 test('every facade-seed alias (building-looks.json) names a current library building revision', () => {
   const current = new Set(CORE_KIT.map((d) => w.resolvedDef(`${d.name}@${d.version ?? 1}`)!).filter((d) => d.make.kind === 'gen' && d.make.gen === 'building/1').map((d) => d.hash));

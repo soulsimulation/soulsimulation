@@ -1,9 +1,9 @@
 [
   {
     "name": "core-cottage",
-    "hash": "b9b6d82ed2b991dfa75eb0926c0cfe005f783597645055b2ab9c772595b0faf2",
-    "grid": "ae5fd1cc173685133974f4bb836cadb3f3c159631a63b221782a865a2384c34f",
-    "tris": 2138,
+    "hash": "7b5eda14be94969d56adeaea98dc8c96e1880e11d2f5ce43a6e6ac0f15f69eda",
+    "grid": "0539ff6bc29608e78159094d30c147fb0d740a958ec937e9b2700b037e47ecc8",
+    "tris": 2130,
     "draws": 9
   },
   {
@@ -15,44 +15,44 @@
   },
   {
     "name": "core-townhouse",
-    "hash": "a4a94bda718086d07712c33d8aff250dc034db9d032453186597fb204be8677d",
-    "grid": "e677106104dd32ea0fdb6f928f1a3962cfb7828b7eb2f774337a22b3c7b268c3",
-    "tris": 4450,
+    "hash": "3183a2405a99f6c5c0624edbe4646dfd2f8ba765305b864e902364725c7f8ead",
+    "grid": "2e3496868d0df78118b8899a607913f6de14c916b198ca9c13ae9de7801fb907",
+    "tris": 4426,
     "draws": 19
   },
   {
     "name": "core-shop",
-    "hash": "386b570d38da0d670bff0b49da2df3854c4d715fa61e2e6149dfc53899ca99db",
-    "grid": "762576d43a22afbf5a4b6c25556ea788a26df4aed06a341ee5e988e078ce03b7",
-    "tris": 4064,
+    "hash": "fd17dd72ea7764d5421e71cd9cf0fb07ebf936fd16259a843b1c5771cf32ed31",
+    "grid": "6e794527f3f848192b1f001137adef55381488e133ed9bbdfddc54828f3dec36",
+    "tris": 4048,
     "draws": 15
   },
   {
     "name": "core-hall",
-    "hash": "f8fa50faab9a038af82f162f2ee4d7ac69361d73a371dc5b5e4400e8d22d553d",
-    "grid": "626299d9de8bd8547e6cd1685c3487f60391b06e3d72caf5663242ced301566c",
-    "tris": 2708,
+    "hash": "147fde6c83cab26a0462c50820c95a323d46b58bc140aff1c1c49509da8c81f6",
+    "grid": "ea36611f65d4cfda5fa98fa45770411a414a02a03de211c81f7a1191ffde0dab",
+    "tris": 2700,
     "draws": 8
   },
   {
     "name": "core-chapel",
-    "hash": "ffe1962051d843df04b1de6bfd2fff1648487193a4dd5c90821e5afd74e3da18",
-    "grid": "30d81da99fbf4a7c617804f2e7e15a688f4bea3e7d9ed7ba235271199f0ec9ee",
-    "tris": 2782,
+    "hash": "71aa3be9f2a39f000c466cf93ef53346a3206d8bc530a2a0f9114dd0bf2009aa",
+    "grid": "0415b25732eb0680ba3c9c12509cd46acfbc0a6de87d8752613109702011851e",
+    "tris": 2774,
     "draws": 9
   },
   {
     "name": "core-barn",
-    "hash": "3bbcef0b678c8076cf19a2fed1bce1237987234ea666f1009f1ddff0a1342969",
-    "grid": "a644b2aab4c7651f3a46b7292b7597f00c7096b444bf4650e2a5621b51e07dd2",
-    "tris": 1024,
+    "hash": "8dcc0ad179ee55916005b040ea39719881342728e2eb3ac81e25d1e11f437366",
+    "grid": "6eb6a0a81407a07710067e3da46e98adaa62c334c200b6592846bd527d70eddd",
+    "tris": 1016,
     "draws": 9
   },
   {
     "name": "core-shed",
-    "hash": "af7ad52415f14fb2f50cfa72384390825b2349343c4ab0e96c38da97faff7418",
-    "grid": "4ce4aa918cd76a581dcf72e2b225084a6f6ca8b8901a8c38b90c216873e6903a",
-    "tris": 564,
+    "hash": "9fd193a2544091bf9b0059cadb13d167c2304daf5e3ae81d15cbd107940282b7",
+    "grid": "d775fa50a1679524f308cda1954b448953f414add406f665a103fd2344de1144",
+    "tris": 556,
     "draws": 9
   },
   {
@@ -71,9 +71,9 @@
   },
   {
     "name": "core-tower",
-    "hash": "1218f02eb55ec80637e8da0355dd484d5d89575d36f4687e938b26f61f97eb42",
-    "grid": "92f84f062adb908c5761131142379f556cd636d0f1d835036bd01c8f7c2eb8b6",
-    "tris": 3492,
+    "hash": "64dd61f903fbc05c7ecdcbbf322a27013283bb698e879bec50b5043842355116",
+    "grid": "873856411263cf8989a8ccfbeb198eb9ad20196d516a5b14f8dcf6995c7070c2",
+    "tris": 3468,
     "draws": 21
   },
   {
@@ -85,100 +85,100 @@
   },
   {
     "name": "core-house",
-    "hash": "e7bbb4e19996e00e8715cb55377ab0764920344ef43da8bd3d22b994f9631ea8",
-    "grid": "f7e05587923fb449c9940c16e26a94fd148419c41932d2644660d9f8b5cc5e78",
-    "tris": 4470,
+    "hash": "a6635361e11a3d8d9be07375b78be139e9d6810a7f55dfcbd2806a6cc2d8f5b3",
+    "grid": "39fee1e4227665f0c282cca3ca1c9856f2e9a6cf6daa934eec6bb494c7176e1e",
+    "tris": 4454,
     "draws": 15
   },
   {
     "name": "core-apartment-block",
-    "hash": "4ac5e9ea8df919605d5e290033423cb7e4c6c521e085b69707189bb6ca737b7d",
-    "grid": "5c7053273d62fe710bf1490f63aeafbb8b3dc7dd153007431d29d1e47ca03512",
-    "tris": 6238,
+    "hash": "291ec5ec93dd08edf29a6b3fb6e47942ce6d238639ee8ff1755a91d8da283a31",
+    "grid": "e9562fbd33d1f74a790f33fdb0a6907a200773e3c6aaaeebb91f5a2d482c5501",
+    "tris": 6214,
     "draws": 19
   },
   {
     "name": "core-townhouse-row",
-    "hash": "0649c59eed08efeb3afd923f37da52e129524cb1f26d862a4146afbe24ee581d",
-    "grid": "7c572456aa9e99b312b429208ec6e048b857aa1295e0eee27308db551f1e857a",
-    "tris": 5692,
+    "hash": "9a0b7c902c8c91b357fbd8ccff2abdf7f50a78a3512a44d4b6596c855537163b",
+    "grid": "3ae486536db8ef76ff24265e8c1b25ed597ecd02e2a54e130b27172a606c151c",
+    "tris": 5676,
     "draws": 13
   },
   {
     "name": "core-cabin",
-    "hash": "d5ccb19d5f072b3c10b444050559516b9a24d1cf3a01b6f0b43843fca1d6e025",
-    "grid": "35a9ebde5bf13ef1e2e2b6f88e8838813cb89d89ca6d78b6183d4fa4289de372",
-    "tris": 1790,
+    "hash": "925a9b48202f089e09821de5c22a9f3421f05dc09b3ab90840acc5c08c27fc0d",
+    "grid": "b8588ed6d1a6e7a692c479e4810b7109ea6d5dba8c2498c566a5ee095b4c801d",
+    "tris": 1782,
     "draws": 9
   },
   {
     "name": "core-mansion",
-    "hash": "108b4c80a71936c2cf8fe66c18690cb62ec5a4e4cfe8f9732c905814273e0cf1",
-    "grid": "ea90bde68e647709dca3d97659909e232a8bed037bcb0cd13d6259fa6ecf0051",
-    "tris": 6212,
+    "hash": "7e643e8a6f207d9f0f52e4693016e3381fe2d071738ef3f7df274b575f0b7c7d",
+    "grid": "1ba38f4b3d9915dc26418f87f221880883fac6b06e35bf52b9151f86d3ee047b",
+    "tris": 6196,
     "draws": 12
   },
   {
     "name": "core-dormitory",
-    "hash": "68262e92d167018c5162fbfb6cae163f2b5e9d3114fda377e92033912b5723b7",
-    "grid": "0806f426d3e86a56ac72b72cc041472136473d0a961358472f40e1bd779a7146",
-    "tris": 5368,
+    "hash": "e9e371c309ddd45214a65d7b0bd16275c82ffe7d183c6bf11330b596b9c80b70",
+    "grid": "b2a027f1453eb3195947ef9b5a90d29a9a30a87ed30764e48971498235925178",
+    "tris": 5352,
     "draws": 15
   },
   {
     "name": "core-hotel",
-    "hash": "5909a81534ee99082dee0a7d0935875f16c6a7c9b9176191a584bbdf0920289e",
-    "grid": "2c8aa5de15b823c08831a3e32bea8b68209c5d20ccf7e1968a1fd87345fc7df9",
-    "tris": 7474,
+    "hash": "144770f678fcf7871277e1081a394679321b682eecb2e514c15c409212c8947f",
+    "grid": "5a0260a486cf6e2f5062f7e082c053c4258e208921845264899285ccd6dfe67c",
+    "tris": 7450,
     "draws": 18
   },
   {
     "name": "core-mobile-home",
-    "hash": "beef9f2a6c5bc78d2db617c95ed1bcfe6bd4b8b2b107cf814fd6e0bfdd7e7732",
-    "grid": "87c74225bdfee6c4382bdb415276bbf0bc1489802b21892acd87041c94bd6f0d",
-    "tris": 2320,
+    "hash": "b8399157e6e437a0542373a7cddaa3a0cde18c66585c5bba621f9d6a09ccbe56",
+    "grid": "7c700e051c2d51a74a72d450cff62066d90aea8cbe6127293cee07558809ec70",
+    "tris": 2312,
     "draws": 9
   },
   {
     "name": "core-corner-shop",
-    "hash": "d8cd15176dfaad6dcd751320125341526ae3285f7f19a97f9176865f6277dba1",
-    "grid": "f73dd72c7078227f6a3472b760c3ede86de85493709df56d4007f5120f7e80eb",
-    "tris": 3256,
+    "hash": "f2d72610781915cb5c1c76c362c468334eb902e4e8227f3427482887ac5eb422",
+    "grid": "7f2c2ae4189b3f2c58bf005d2f463fe90eb61defc75df9a536e5843011ebcc4b",
+    "tris": 3248,
     "draws": 9
   },
   {
     "name": "core-supermarket",
-    "hash": "4f206ed991b53b7cdc92b620126beee975545cf231eb9a21029cc9bfcfdb45bf",
-    "grid": "6f5127c356b680f0b4c18ac173ac6204c826f77c5c031a9607472087b4c1b487",
-    "tris": 3944,
+    "hash": "261e51c2cdc016202ce04c55279d94b803da16e1c57621a765ef6896c39b29e3",
+    "grid": "0f3adb252a51c357deeef6852b6c5f3da55fef79044bfab4926f2b1725641528",
+    "tris": 3936,
     "draws": 9
   },
   {
     "name": "core-restaurant",
-    "hash": "306a04f742cf4357840409f3766c1c77f0a0fe7fd9aa03d4b716e13f89b9079e",
-    "grid": "597ebd12cc17e52ac70c23d3bb5a3c1acb5b49d21eb07a87ace21cc05bc09150",
-    "tris": 3932,
+    "hash": "8b1aed99547c045324d5a0ea971b4843291ca6b412894d25c1ec7646b33e3c5c",
+    "grid": "42f9c0261ba989ce28f58b1aa27b27294ee5ae0ee4353688b17ad54881225e93",
+    "tris": 3924,
     "draws": 9
   },
   {
     "name": "core-cafe",
-    "hash": "37d4566fbe3304b28649d034e5e166a75c3cba39c837291de091ff4dc985474a",
-    "grid": "dbbeada84a19597989613fe72cae40fae2a73e6fb8eeae18cffd3ebc041d4500",
-    "tris": 2744,
+    "hash": "bea6f708f4070614f9f1367b63b76a6f7e22bd72b60c33fc511f5138778b275a",
+    "grid": "683d9e915a27e9256f37dd955af0781f88d9ea4ae627a3d338e244a812236a42",
+    "tris": 2736,
     "draws": 9
   },
   {
     "name": "core-bar",
-    "hash": "35d8d09f7bf5c237411c63985ddba2e41ba3acf23b59d36b9804963346965623",
-    "grid": "4f8492c5e5b2702e2f7c7184a0b8328b4ae2221e69cce760b7cdf57635c819a2",
-    "tris": 3582,
+    "hash": "0483b1f98221ec76eca61109ba59767a2050452d0fee8f152ce0dc6af689868a",
+    "grid": "12f99f738a106e502ae482cffa1a9b33dd26d7ed612951b78176359d7ebbc26e",
+    "tris": 3574,
     "draws": 9
   },
   {
     "name": "core-bank",
-    "hash": "84e1f49b87da835fbeb4a0b778b86f49db326e9cfb3de94caa99c453c543da49",
-    "grid": "1a17caf23d215db5fd87f9185c79a0ec851d9336fa672fe81775db39177b2e51",
-    "tris": 2886,
+    "hash": "af0d427341da79792b4e7ff7c870561923f9d44e2e900023ad7fb8c45b885cd0",
+    "grid": "ee6516157ac1c7edc832b560b01dc236c9a53f02383ac0d3933efaee87a7ff2c",
+    "tris": 2878,
     "draws": 9
   },
   {
@@ -190,93 +190,93 @@
   },
   {
     "name": "core-mall",
-    "hash": "8b76be912234cbb9b51117f4f6691f45664031379977e6261ff50ecd74143e78",
-    "grid": "c6d77b5e252a38b15d072ca76e03db068628d2a53c95b9e7a3c74ff4fbb4ffd0",
-    "tris": 5546,
+    "hash": "3ee96c8bb46810bf557485dbbc4d6ccb223fa1b142c615e5c5f0a0317b47a1e8",
+    "grid": "a47e5ac75a872de00ed19fe01c8935f71cf460c4a1d0b2abd0bbd1247681001b",
+    "tris": 5538,
     "draws": 9
   },
   {
     "name": "core-garage",
-    "hash": "c1c7a6488a12f0fe1d792694c559addd86fa0a2bec91252f8557048605680b93",
-    "grid": "e157cb16ff09ccaadc74c8038e03fa2320f2dc881809ce6c7bf2161fe0087ed8",
-    "tris": 1800,
+    "hash": "86ad8cecf152ae44e7967be9fb67121bf3e58b8f18a41c3af91c10697a2bb901",
+    "grid": "9e66ab42d0060054ee823329a3b25a62a7d53582baba7ee0b3aed9708621b73b",
+    "tris": 1792,
     "draws": 9
   },
   {
     "name": "core-petrol-station",
-    "hash": "f0692525199a37f6eaf849c932d5a2bc62307893cc268ce5c8614d4dadf45cd9",
-    "grid": "3202d3f218e7efd7806bf46bb64e10b762d8e0bfe6f73d3aeb1c60b8686b1985",
-    "tris": 2508,
+    "hash": "17beabe2914f263be66e68cb935cff6911696209b5f50254d8fc531d77e734df",
+    "grid": "1c3e61d50bb401d811eb49b15dc5d46d47ededc002eb5afa3617ed12cae42399",
+    "tris": 2500,
     "draws": 9
   },
   {
     "name": "core-school",
-    "hash": "717e185a38207aeae21e17d89c91689bfc3b7c44f81770a7c7075b1b79792032",
-    "grid": "a519918ec35c072a85bf4e5b0406b6cfb3e252f23d9bbeefec0008766e3125d8",
-    "tris": 5894,
+    "hash": "21e1407f8ca220eeaf68b3eb0c8b274bb6b1a613938df98ad0f523997f5f1f06",
+    "grid": "07dce6bc60f96f1b09226aed8e901a8a56b7ee54c5d8ee3c54fbbd7b6d0b26e9",
+    "tris": 5878,
     "draws": 13
   },
   {
     "name": "core-hospital",
-    "hash": "641e01bc1f3812bd0997ba00fa44554a6f3b2b5f7afb2e266743a7ce5374d0ef",
-    "grid": "a62f475e973841e56770d7528214424644bf6e4e5611222adca8381476c5e43f",
-    "tris": 5652,
+    "hash": "30fd4866e9e6709f1a1ea8d795de9b270811e17db409b5370aee98e743451963",
+    "grid": "93737d9fa0319f721ef7f606baa0deba69ac974dcd9f04c1ceea1fdad2dde5ee",
+    "tris": 5636,
     "draws": 13
   },
   {
     "name": "core-library",
-    "hash": "f757897096a027ba5e6934152594db078507741ccf437638c6bd9a59bd038554",
-    "grid": "e1b9c199946ae8fe70bb4639adfea6c25adcacbfd1dd54d9d0eb9e526b546eef",
-    "tris": 4944,
+    "hash": "162b343cc82489aca5eabe690eb5dbecd543cb44758d6bf1941d9d8a98c06da8",
+    "grid": "2c8dbfa62f4804eb153c67ecf0e517b3a56de33d5d024405c3d410a885fdb938",
+    "tris": 4936,
     "draws": 9
   },
   {
     "name": "core-town-hall",
-    "hash": "91f5f8bd95d300d72180fa3379ad1500175b055ea2c4046c894f14dc9d2f59f4",
-    "grid": "8e3eb1db785ae5cf2f532b7e10da4736b03ce3b7bbae321b839b716eb7392d64",
-    "tris": 5326,
+    "hash": "98fb6b5af5fde96ba0af9befa5c709389b26c9ec38ae084ea3d6f77c1d0c2162",
+    "grid": "a07f05fee15a7167f0d4aea36b303b4b5c779efe586372d3f4bfc6bd2a7ebaac",
+    "tris": 5318,
     "draws": 8
   },
   {
     "name": "core-police-station",
-    "hash": "648a5c01edfad98e442f2d24cc80c06c93e487888a260c6d056aee42db4ab6c9",
-    "grid": "c93d853857af944c5dec36c7c7b84a6b5a01e54a512b85a196f2a080aedf85de",
-    "tris": 3560,
+    "hash": "b8bdea65ac2269ae3c02eadebd018a6177a4e6a09869854fb9e2a4d7a953961e",
+    "grid": "b9b2be338d009dc0e1b1c0ec3df6faf14ad696d841c5b5a3a4531b41e5ffd7e5",
+    "tris": 3552,
     "draws": 9
   },
   {
     "name": "core-fire-station",
-    "hash": "a0e36f9c34e6c3eb99244dbd92f53be6ff020909a0f1a262176ee202af093eee",
-    "grid": "17c3683f18ee9537aa082c72b620f66d35d98283e5d50c4392d992c66a2993b1",
-    "tris": 4836,
+    "hash": "7871e810cf0088eca485f5a214a783be2e2dce09539602d32457dbdf684078be",
+    "grid": "31daf827021af11cb36ef64c66ae70efb1e290e8d6892eca50901df922171a08",
+    "tris": 4820,
     "draws": 15
   },
   {
     "name": "core-church",
-    "hash": "62a7301acbae2a0d026194f9d26734823898ef59ed029cd46587984cb4c01e8f",
-    "grid": "00e7537353011ee6ae572ec2e5d74df7a0a5cfc0d2656d6ccf34e711dd81dfdf",
-    "tris": 4250,
+    "hash": "895abeb619d5944a3ea78a427487b2acd6e31e61c1e99728ae27f08c7121445e",
+    "grid": "6c235c3b98ff7492837ecdfe10d35404760b546100b608b925482aad4c7276c9",
+    "tris": 4242,
     "draws": 9
   },
   {
     "name": "core-prison",
-    "hash": "999385ebc5bb16023f4d1a482b6ec6e4c20972db492710e8dea01b7be2bc2544",
-    "grid": "621a3636ae9d5294af6a93bb03c26a0253160ee40e9b23f2e355fa036c416f8e",
-    "tris": 3604,
+    "hash": "1296849462eee59130d21e77b568ab45fe2585796ca3da9fc6a882b021969309",
+    "grid": "7c633414e2b67a2c1dd0e0032f834a0ad7b1a821a0158ea6ca09f2e15d416e6c",
+    "tris": 3596,
     "draws": 9
   },
   {
     "name": "core-theatre",
-    "hash": "025e96c256b1c537d5733c66010c87b16c3832a28bb61195928c8e7c638e7098",
-    "grid": "f8d11d929bda054758c01c1d1dace7a041cd97cfab8bd3f441be9238765bddfb",
-    "tris": 3356,
+    "hash": "7acf1be8cb5a01369493356eb69e357c207689a996cafdccd3d139f8827b6390",
+    "grid": "93715dd875348399bb53c5f729e705381287f211219e76aea012b26ae21f14d0",
+    "tris": 3348,
     "draws": 9
   },
   {
     "name": "core-museum",
-    "hash": "f4af28bc1d4c35e7063b1040d48ef5838cc4cbb6e53e2eaa24300de6ef12b10c",
-    "grid": "52ed93e5b9351ba9b8b2894437c01c2f7514f79cba6dd602c9acf9a066040d92",
-    "tris": 3216,
+    "hash": "fc09c3432c22ad78f911e393d3d9ff0a7565034f23081f010e71a3b6a516caf0",
+    "grid": "ced0ec786319649d54ee9427c6079155f779b487e1796d29ec9c68361cd4b2a3",
+    "tris": 3208,
     "draws": 9
   }
 ]

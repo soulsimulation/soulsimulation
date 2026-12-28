@@ -1,5 +1,6 @@
 // The corners of a building/1 house are closed (node --test apps/web/src/gen-mesh/building-corner.test.ts). A wall along x closes the
 // corner by reaching past the wall across; its end was not drawn, so an 11 cm slit beside every corner showed the rooms from the side.
+// Now the outer face of the wall across goes on over that end, with not one triangle more: published houses stand at their triangle budget.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -36,17 +37,18 @@ test('no corner of a library house stands open', () => {
   assert.ok(ends > 100, `${ends} ends looked at`); assert.deepEqual(bad, []);
 });
 
-test('the end is the wall\'s own outer face, once, and nothing else lies in its plane beside it', () => {
+test('a corner is closed by the outer face of the wall across, drawn once: no face of its own, none doubled', () => {
   const size = { size: [10, 8] }, room = (id: string, rect: number[]) => ({ id, rect }), exterior = [{ room: 'a', wall: 's', kind: 'door' }];
   for (const [name, rooms, corners] of [['a plain house', [room('a', [0, 0, 10, 8])], 4], ['two rooms side by side', [room('a', [0, 0, 5, 8]), room('b', [5, 0, 10, 8])], 4], ['an L', [room('a', [0, 0, 10, 4]), room('b', [0, 4, 5, 8])], 5]] as const) {
     const L = buildingLayout({ w: 10, d: 8, floors: 1, material: 'brick', plan: { ...size, floors: [{ rooms, exterior }] } } as never), raw = buildingBuffers({ L, params: { quoins: false, chimney: false } as never, presetTrim: undefined, paint: '#884433', seed: 1 }).raw;
-    const wall = raw.find((s) => s.k === 'level-0|wall')!, outer = (v: number) => { for (let k = 0; k < (wall.face?.length ?? 0); k += 2) if (v >= wall.face![k] && v < wall.face![k + 1]) return true; return false; }, boxes: { x: number; z: [number, number]; n: number; out: boolean }[] = [];
-    for (let i = 0; i < wall.p.length; i += 9) { // upright triangles facing along x, by the plane they lie in
-      const n = wall.n[i], y = [1, 4, 7].map((k) => wall.p[i + k]), z = [2, 5, 8].map((k) => wall.p[i + k]);
-      if (Math.abs(n) > 0.99 && Math.max(...y) - Math.min(...y) > 2.7) boxes.push({ x: wall.p[i], z: [Math.min(...z), Math.max(...z)], n: Math.sign(n), out: outer(i / 3) });
+    const wall = raw.find((s) => s.k === 'level-0|wall')!, outer = (v: number) => { for (let k = 0; k < (wall.face?.length ?? 0); k += 2) if (v >= wall.face![k] && v < wall.face![k + 1]) return true; return false; }, faces: { x: number; z: [number, number]; n: number }[] = [];
+    for (let i = 0; i < wall.p.length; i += 18) { // the quads of the outer face that look along x and are as high as the storey
+      const at = (k: number) => [0, 3, 6, 9, 12, 15].map((v) => wall.p[i + v + k]), y = at(1), z = at(2);
+      if (Math.abs(wall.n[i]) > 0.99 && outer(i / 3) && Math.max(...y) - Math.min(...y) > 2.7) faces.push({ x: wall.p[i], z: [Math.min(...z), Math.max(...z)], n: Math.sign(wall.n[i]) });
     }
-    const ends = boxes.filter((b) => Math.abs(b.z[1] - b.z[0] - L.t / 2) < 1e-4);
-    assert.equal(ends.length, corners * 2, `${name}: two triangles a corner`); assert.ok(ends.every((b) => b.out), `${name}: part of the outer face`);
-    for (const e of ends) assert.ok(!boxes.some((b) => !ends.includes(b) && b.n === e.n && Math.abs(b.x - e.x) < 1e-4 && b.z[0] < e.z[1] - 1e-4 && b.z[1] > e.z[0] + 1e-4), `${name}: no face over it`);
+    let past = 0;
+    for (const w of L.walls) if (w.exterior && w.axis === 'z') for (const z of [w.a[1], w.b[1]]) for (const f of faces) if (f.n === Math.sign(w.out![0]) && Math.abs(f.x - w.a[0] - f.n * (w.thick / 2)) < 1e-4 && f.z.some((v, k) => Math.abs(v - z - (k ? 1 : -1) * (w.thick / 2)) < 1e-4)) past++;
+    assert.equal(past, corners, `${name}: ends drawn round the corner`);
+    for (const f of faces) assert.ok(!faces.some((o) => o !== f && o.n === f.n && Math.abs(o.x - f.x) < 1e-4 && o.z[0] < f.z[1] - 1e-4 && o.z[1] > f.z[0] + 1e-4), `${name}: no face over another`);
   }
 });

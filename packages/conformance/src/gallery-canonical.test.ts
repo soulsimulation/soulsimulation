@@ -12,9 +12,9 @@ test('EF4 measures canonical apartment geometry without counting its auxiliary s
  const result=spawnSync(process.execPath,[new URL('../bin/conformance.mjs',import.meta.url).pathname,'--filter','core-apartment-block@1','--k','2','--out',out,'--report-only'],{encoding:'utf8',timeout:25_000});assert.equal(result.status,0,result.stderr);
  const report=JSON.parse(readFileSync(out,'utf8')) as {rendered:number;findings:Finding[]};assert(report.rendered>0);
  const gallery=report.findings.filter(f=>f.stage==='gallery-budget'&&f.code==='triangles');
- assert.equal(gallery.find(f=>f.field==='defaults')?.detail,'6238 > 6000','The original measured budget failure remains visible');
- assert.equal(gallery.find(f=>f.field==='params.w.max')?.detail,'10622 > 6000','Endpoint source geometry remains counted');
- // Exact findings from the supplements: bsgen-20261021.json's, and an intended geometry change's own record (shed roofs, #5069; closed corners).
+ assert.equal(gallery.find(f=>f.field==='defaults')?.detail,'6214 > 6000','The original measured budget failure remains visible');
+ assert.equal(gallery.find(f=>f.field==='params.w.max')?.detail,'10598 > 6000','Endpoint source geometry remains counted');
+ // Exact findings from the supplements: bsgen-20261021.json's, and an intended geometry change's own record (shed roofs, #5069).
  const {allowed}=loadConformanceSupplements();
  assert.deepEqual(gallery.filter(f=>!allowed.has(findingSignature(f))),[],'Canonical capture must preserve the exact documented apartment findings, not a new triangle allowance');
 });
