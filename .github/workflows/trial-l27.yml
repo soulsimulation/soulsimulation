@@ -1,0 +1,27 @@
+# Trial, never merged: one served test on an engine broken on purpose, which it has to see.
+name: trial l27 same look, broken engine
+on: { push: { branches: [trial/l27-same-look-broken] } }
+permissions: { contents: read }
+concurrency: { group: trial-l27-same-look-broken, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  broken:
+    name: ${{ matrix.w.p }}
+    strategy: { fail-fast: false, matrix: { w: [ { p: ground, says: 'classes that differ=1' }, { p: never, says: 'round 0: compared' } ] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: 'd3ca3b81b497dbc73ed87096eb753ae64794f88a', path: tree }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: trial }
+      - run: cd tree && git log -1 --format='HEAD %H %s' && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - env: { SAYS: '${{ matrix.w.says }}' }
+        run: |
+          cd tree; git apply ../trial/.github/trial/broken-${{ matrix.w.p }}.patch; git diff; cd v2
+          cargo test -p worldd --test edit_served --locked --no-run > build.log 2>&1 || { grep -aE '^(error|warning)' -A14 build.log | head -150; exit 1; }
+          c=0; cargo test -p worldd --test edit_served --locked -- --exact busy_edits::i10418_ten_who_set_down_in_one_tick_share_one_map --nocapture > run.log 2>&1 || c=$?
+          grep -aqx 'running 1 test' run.log
+          echo "== BROKEN rc=$c (has to be red)"; grep -a 'panicked at' -A3 run.log | cut -c1-900; grep -aoE 'test-own-town: at [0-9]+ pieces=[0-9]+ classes that differ=[0-9]+' run.log
+          [ "$c" != 0 ] && grep -a 'panicked at' -A3 run.log | grep -aqF "$SAYS"

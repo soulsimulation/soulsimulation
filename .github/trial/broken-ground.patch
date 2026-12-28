@@ -1,0 +1,14 @@
+diff --git a/v2/crates/worldd/src/buildsafe.rs b/v2/crates/worldd/src/buildsafe.rs
+index a5db856db1..3f64dd882d 100644
+--- a/v2/crates/worldd/src/buildsafe.rs
++++ b/v2/crates/worldd/src/buildsafe.rs
+@@ -1873,6 +1873,9 @@ impl TownCopy {
+                 }
+                 self.changed = true;
+                 self.parts += 1;
++                if self.parts.is_multiple_of(2) {
++                    continue; // BROKEN ON PURPOSE: this part is left out of the checker's town
++                }
+                 // The ground prepared for the edit, as the walkers' town installs it (#3743).
+                 if let Some(r) = map
+                     && town.install(r, &p).is_ok()

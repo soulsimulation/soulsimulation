@@ -1,0 +1,14 @@
+diff --git a/v2/crates/worldd/src/buildsafe.rs b/v2/crates/worldd/src/buildsafe.rs
+index a5db856db1..8ff2054615 100644
+--- a/v2/crates/worldd/src/buildsafe.rs
++++ b/v2/crates/worldd/src/buildsafe.rs
+@@ -1637,7 +1637,8 @@ impl Moving {
+                 map,
+                 late: false,
+             });
+-        self.2.fetch_max(version, Ordering::Release);
++        // BROKEN ON PURPOSE: no copy ever holds this one
++        self.2.fetch_max(version + 1_000_000, Ordering::Release);
+     }
+ 
+     /// Clock thread: something was put down as `part`, with the ground `made` for it, if it changed any. One that changed
