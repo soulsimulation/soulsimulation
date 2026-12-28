@@ -1473,9 +1473,10 @@ fn i11640_a_creators_own_building_goes_up_and_comes_down_wherever_its_parts_lie(
     });
 }
 
-/// #11640: the shelter with a low rail at its back and one at its front. They brace the frames as the high ones do, so a
-/// take-apart leaves them for last; but the roof panels are slid out along their own length, and past a low rail nobody
-/// steps clear of them. Refused that once, the crew takes the low rails first: before, it came back to the panels for good.
+/// #11640: the shelter with a low rail at its back and one at its front, between the frames' legs. They brace the frames as
+/// the high ones do, so a take-apart leaves them for last; but the roof panels are slid out along their own length, and past
+/// a low rail nobody steps clear of them. Refused that once, the crew takes the low rails first: before, it came back to the
+/// panels for good.
 #[test]
 fn i11640_what_is_low_comes_out_first_where_it_is_in_the_way_of_what_is_above() {
     let seat = |name: &str, x: i64, z: i64, yaw: i64, brace: &str| {
@@ -1492,7 +1493,7 @@ fn i11640_what_is_low_comes_out_first_where_it_is_in_the_way_of_what_is_above() 
     ];
     let rail = |place: &str, z: i64, side: &str| {
         format!(
-            r#", "{place}": {{"admits": "thing", "kinds": ["garden:rail"], "most": 1, "at_mm": [0, 900, {z}],
+            r#", "{place}": {{"admits": "thing", "kinds": ["garden:low_rail"], "most": 1, "at_mm": [0, 900, {z}],
                 "joins": [{{"to": "a_frame_1", "own": "end_w", "its": "low_a_{side}"}},
                           {{"to": "b_frame_2", "own": "end_e", "its": "low_b_{side}"}}]}}"#
         )
@@ -1506,9 +1507,13 @@ fn i11640_what_is_low_comes_out_first_where_it_is_in_the_way_of_what_is_above() 
     let frame = once(own_entry("frame"), stand, seats.concat() + stand);
     let end = "\n },\n \"children\"";
     let plan = once(own_entry("shelter"), end, rails + end);
+    let low = (own_entry("rail").replace("garden:rail", "garden:low_rail"))
+        .replace("1200", "1130")
+        .replace("2400", "2260");
     let own = [
         ("frame", frame),
         ("rail", own_entry("rail")),
+        ("low_rail", low),
         ("roof", own_entry("roof")),
         ("shelter", plan),
     ];

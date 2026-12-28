@@ -929,15 +929,9 @@ impl Engine {
     /// #7793: the kind of the crews a joined activity of `kind` forms on the ground: the first child its entry lists,
     /// else its own kind, as a build's crews are.
     fn member_crew_kind(&self, kind: &Name) -> Name {
-        self.member_entry(kind)
-            .and_then(|e| e.get("children")?.obj()?.first()?.1.get("kind")?.str())
-            .and_then(|child| {
-                self.kinds
-                    .iter()
-                    .find(|k| plain(k.name.as_str()) == child)
-                    .map(|k| k.name.clone())
-            })
-            .unwrap_or_else(|| kind.clone())
+        let formed = formed_crew(&self.entries, kind.as_str());
+        let known = self.kinds.iter().find(|k| plain(k.name.as_str()) == formed);
+        known.map_or_else(|| kind.clone(), |k| k.name.clone())
     }
 
     /// Whether `part` is of a kind that stands in its assembly, as the structure's own facts say.
@@ -1013,6 +1007,15 @@ impl Engine {
             );
         }
     }
+}
+
+/// The kind of the crews that the joined activity `kind` forms ([`Engine::member_crew_kind`]), as its entry names it.
+pub(super) fn formed_crew<'a>(entries: &'a Json, kind: &'a str) -> &'a str {
+    let entry = plain(kind).strip_suffix("_activity");
+    let entry = entry.and_then(|name| entries.get(name));
+    entry
+        .and_then(|e| e.get("children")?.obj()?.first()?.1.get("kind")?.str())
+        .unwrap_or(kind)
 }
 
 /// How an entry gives the members of its activity their steps, if it does.
@@ -7052,6 +7055,9 @@ impl Engine {
         // Whether nothing else is left than to go where one has no place, and whether somebody from outside is waited for.
         let (last_resort, waits_for_one) =
             (std::cell::Cell::new(false), std::cell::Cell::new(false));
+        // #11640: whether what is low may be in the way of what is above it, and whether nothing else is left than to take it.
+        let (in_their_way, low_first) =
+            (std::cell::Cell::new(false), std::cell::Cell::new(false));
         let consider = |stays: &BTreeMap<u64, Refusal>, slot: u64| -> R<Work> {
             let part = crate::assembly::in_slot(tree, plan, slot).ok_or_else(unread)?;
             visible(part)?;
@@ -7097,14 +7103,17 @@ impl Engine {
                     ),
                 ));
             }
-            // #11082: nor before one higher up that would have to hold the build up without it. #11640: unless a crew was
-            // refused that one, or what it holds up, just now: this one may be what is in their way.
+            // #11082: nor before one higher up that would have to hold the build up without it. #11640: unless nothing else
+            // can come out, and a crew was refused that one, or what it holds up, just now: this one may be in their way.
             let refused = |k: &u64| {
                 let left = self.takes_left.get(&(plan, *k));
                 left.is_some_and(|l| l.up.is_none())
             };
-            let above = (self.held_by_one_above(tree, (plan, ground), slot, &keeps))
-                .filter(|k| !refused(k) && !keeps.get(k).is_some_and(|on| on.iter().any(refused)));
+            let above = (self.held_by_one_above(tree, (plan, ground), slot, &keeps)).filter(|k| {
+                let was = refused(k) || keeps.get(k).is_some_and(|on| on.iter().any(refused));
+                in_their_way.set(in_their_way.get() || was);
+                !(was && low_first.get())
+            });
             if let Some(above) = above {
                 if stays.contains_key(&above) {
                     waits_too.borrow_mut().insert(slot);
@@ -7405,7 +7414,10 @@ impl Engine {
             }
             let kept = blocks.take();
             if again || kept.is_empty() {
-                if no_place && !waits_for_one.get() && !last_resort.replace(true) {
+                let once_more = |left: bool, may: &std::cell::Cell<bool>| {
+                    left && !waits_for_one.get() && !may.replace(true)
+                };
+                if once_more(no_place, &last_resort) || once_more(in_their_way.get(), &low_first) {
                     continue;
                 }
                 break waiting;
@@ -8554,20 +8566,20 @@ fn carry_places(load: &Load, crew: Option<&replica::kinds::crew::Crew>) -> R<[[i
     })
 }
 
-/// How far from its grip the farther of the two stands who carry `load` where its `entry` says (`crew.carry_mm`,
-/// `crew.put_off_mm`), µm on the plan, when that is beyond a grip's reach: such a part is refused at every take. None
-/// for a part that stands them within reach, says nothing, or does not read (which its own check refuses).
+/// How far from its hold ([`end_contacts`]) the farther of the two stands who carry `load` where its `entry` says
+/// (`crew.carry_mm`, `crew.put_off_mm`), µm on the plan, when that is beyond a grip's reach: such a part is refused at
+/// every take. None for a part that stands them within reach, says nothing, or does not read (which its own check refuses).
 pub(super) fn carries_out_of_reach(load: &Load, entry: &Json) -> Option<i64> {
     let crew = crew_of(Some(entry)).ok()??;
     let places = carry_places(load, Some(&crew)).ok()?;
     let far = places
         .iter()
-        .zip(load.grips)
-        .map(|(&[along, across], grip)| {
+        .zip(end_contacts(load)?)
+        .map(|(&[along, across], hold)| {
             let off = crew
                 .put_off_mm
                 .map_or(across.abs(), |mm| mm.saturating_mul(1000));
-            let (a, b) = (i128::from(along) - i128::from(grip), i128::from(off));
+            let (a, b) = (i128::from(along) - i128::from(hold), i128::from(off));
             i64::try_from((a * a + b * b).isqrt()).unwrap_or(i64::MAX)
         });
     far.max().filter(|&d| d > sim::activity::carry::GRIP_REACH)

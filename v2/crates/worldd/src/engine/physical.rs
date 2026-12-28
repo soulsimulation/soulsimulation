@@ -21,13 +21,14 @@ const A_LOAD: &str = "a part has geometry.bounds_mm, two points of the role grip
 
 /// Where the two stand who carry a part that joins standing ones, when its entry does not say (`crew`): beside it, in
 /// from its ends, on either side of its line. Beyond its ends stand the parts it goes between, and those who hold them.
-/// None for a part too wide to be held from there, and for one more than two carry (#11640).
+/// By a short part no nearer to each other than both have room on one side of it. None for a part too wide to be held
+/// from there, or too wide for how short it is, and for one more than two carry (#11640).
 fn beside(part: &Json) -> Option<Json> {
     use sim::activity::carry::{GRIP_REACH, Load};
     let load = Load::of(part).ok().filter(|l| l.crew == 2)?;
     let off = (load.held_half().ok()?.z + OFF_ITS_SIDE).max(OFF_ITS_LINE);
     // A walk may end a little beyond the point it was sent to, and the hold is to be in reach from there too.
-    let reach = GRIP_REACH - skills::route::AT_SPOT;
+    let reach = GRIP_REACH - skills::route::AT_SPOT - TO_SPARE;
     let inward = (reach.pow(2) - off.pow(2)).checked_isqrt()?;
     let at = |along: i64| {
         let mm = |on: i64, middle: i64| {
@@ -36,7 +37,15 @@ fn beside(part: &Json) -> Option<Json> {
         let (on, middle) = (load.long, load.middle);
         Json::Arr(vec![mm(on.x, 0), mm(on.y, middle.y), mm(on.z, 0)])
     };
-    let places = vec![at(load.grips[0] + inward), at(load.grips[1] - inward)];
+    let back = (load.grips[0] + inward).min(-OFF_ITS_MIDDLE);
+    let front = (load.grips[1] - inward).max(OFF_ITS_MIDDLE);
+    let along = (back - load.grips[0])
+        .abs()
+        .max((front - load.grips[1]).abs());
+    if along > inward {
+        return None;
+    }
+    let places = vec![at(back), at(front)];
     Some(Json::Obj(vec![
         ("carry_mm".into(), Json::Arr(places)),
         ("put_off_mm".into(), Json::Int(i128::from(off / 1000))),
@@ -46,8 +55,13 @@ fn beside(part: &Json) -> Option<Json> {
 /// How far beside a part its carriers stand, µm: so far off its side that a standard body is clear of it even where its
 /// walk ended a little short, and at least so far off its line, as the library's own beams and rails have it.
 const OFF_ITS_SIDE: i64 =
-    replica::kinds::sizes::Size::Standard.radius_mm() * 1000 + skills::route::AT_SPOT + 20_000;
+    replica::kinds::sizes::Size::Standard.radius_mm() * 1000 + skills::route::AT_SPOT + TO_SPARE;
+/// What the library's own rail leaves its carriers beyond that, about.
+const TO_SPARE: i64 = 20_000;
 const OFF_ITS_LINE: i64 = 450_000;
+/// And how far from its middle along it at least: half the room of two bodies, and a walk's end.
+const OFF_ITS_MIDDLE: i64 =
+    replica::kinds::sizes::Size::Standard.radius_mm() * 1000 + skills::route::AT_SPOT;
 
 impl Physical {
     /// Writer and map projection need exactly the same names at startup.
@@ -254,18 +268,20 @@ impl Physical {
         let Some(crew) = children(e).find(|k| worked.contains(plain(k))) else {
             return Ok(());
         };
+        // Those who hold a part are of the crew that this activity forms: a take-apart's are a carry's.
+        let crew = steps::formed_crew(&self.entries, crew);
         let slots = e.get("slots").and_then(Json::obj).unwrap_or_default();
         // One that states no joins may be there before its parts, and waits for them.
         let joins = slots.iter().any(|(_, slot)| slot.get("joins").is_some());
         for (key, slot) in slots {
-            for k in Self::admits(slot).filter(|k| k.contains(':')) {
+            let will_do = |k: &str| -> Result<(), String> {
                 let at = format!("{name}.slots.{key} takes {k}, ");
                 if joins && self.unknown(k) {
                     return Err(format!("{at}which is not defined here{PARTS_FIRST}"));
                 }
                 // What joins nothing is no part of the assembly: a creator puts it in its place.
                 let Some(part) = self.entries.get(k).filter(|_| self.structure.is_part(k)) else {
-                    continue;
+                    return Ok(());
                 };
                 let load = sim::activity::carry::Load::of(part)
                     .map_err(|w| format!("{at}which no crew can carry ({w}): {A_LOAD}"))?;
@@ -290,6 +306,14 @@ impl Physical {
                         sim::activity::carry::GRIP_REACH / 1000
                     ));
                 }
+                Ok(())
+            };
+            // Of several kinds that a place takes, one that will do fills it.
+            let mut kinds = Self::admits(slot).filter(|k| k.contains(':')).map(will_do);
+            if let Some(Err(why)) = kinds.next()
+                && !kinds.any(|k| k.is_ok())
+            {
+                return Err(why);
             }
         }
         Ok(())
@@ -509,6 +533,31 @@ mod tests {
             let first = format!("mine:{but}, which is not defined here: define the parts");
             says(("", "", ""), but, &first);
         }
+
+        // Whichever of the two activities the plan lists first, or only a take-apart: the holders are a carry's crew.
+        let build = r#""build":{"kind":"mars:carry_activity","most":1}"#;
+        let take = r#""take_apart":{"kind":"mars:take_apart_activity","most":1}"#;
+        let (both, turned) = (format!("{build},{take}"), format!("{take},{build}"));
+        for now in [turned.as_str(), take] {
+            let listed = ("shade_site", both.as_str(), now);
+            assert_eq!(define(listed, ""), "");
+            let next = shade_with(&boot, &[listed, ("timber_bent", crew, "")], "");
+            let plan = next.entries.get("mine:shade_site").unwrap();
+            let said = next.validate("mine:shade_site", plan).unwrap_err();
+            assert!(said.contains("{\"kind\": \"mars:carry_activity"), "{said}");
+        }
+        // One kind that will do is enough for a place that takes several.
+        let cloth = r#""kinds":["mars:shade_cloth"]"#;
+        let several = r#""kinds":["mine:nobody","mars:shade_cloth"]"#;
+        assert_eq!(define(("shade_site", cloth, several), ""), "");
+        // Its carriers' reach is to where a hand holds: nearer its middle than a grip 5 cm from its end is.
+        let grips = [
+            ("timber_rail", "[0,50,-1400]", "[0,50,-1500]"),
+            ("timber_rail", "[0,50,1400]", "[0,50,1500]"),
+        ];
+        let next = shade_with(&boot, &grips, "");
+        let plan = next.entries.get("mine:shade_site").unwrap();
+        assert_eq!(next.validate("mine:shade_site", plan), Ok(()));
     }
 
     /// #11640: a rail whose creator says nothing of where its carriers stand is carried from beside it, as the library's own
@@ -534,7 +583,7 @@ mod tests {
         assert_eq!(library, Some(([[0, 0, -963], [0, 0, 963]], 450)));
         let unsaid = shade(&boot, ("timber_rail", own, ""), "");
         let beside = said(&unsaid, "mine:timber_rail");
-        assert_eq!(beside, Some(([[0, 0, -930], [0, 0, 930]], 450)));
+        assert_eq!(beside, Some(([[0, 0, -959], [0, 0, 959]], 450)));
         // Beside a wide one they stand clear of its side: 0.2 m to its edge and a body's half, and a walk's end.
         let wide = r#""bounds_mm":[400,100,3100]"#;
         let changed = [
@@ -543,6 +592,25 @@ mod tests {
         ];
         let beside = said(&shade_with(&boot, &changed, ""), "mine:timber_rail");
         assert_eq!(beside.map(|(_, off)| off), Some(550));
+        // By a short one they keep room for two bodies on one side. Where its width takes most of their reach, that much farther
+        // out than its grips is too far, and it is carried by its ends.
+        let short = |wide: i64, grip: i64| {
+            let bounds = format!(r#""bounds_mm":[{wide},100,1200]"#);
+            let [back, front, l, r] =
+                [-grip, grip, 100 - grip, grip - 100].map(|z| format!("[0,50,{z}]"));
+            let changed = [
+                ("timber_rail", own, ""),
+                ("timber_rail", r#""bounds_mm":[100,100,3100]"#, &*bounds),
+                ("timber_rail", "[0,50,-1400]", &*back),
+                ("timber_rail", "[0,50,1400]", &*front),
+                ("timber_rail", "[0,50,-500]", &*l),
+                ("timber_rail", "[0,50,500]", &*r),
+            ];
+            said(&shade_with(&boot, &changed, ""), "mine:timber_rail")
+        };
+        let narrow = Some(([[0, 0, -330], [0, 0, 330]], 450));
+        assert_eq!(short(100, 450), narrow);
+        assert_eq!(short(540, 200), None);
         assert_eq!(said(&unsaid, "mine:shade_cloth"), None);
         assert_eq!(said(&unsaid, "mine:timber_bent"), None);
     }
