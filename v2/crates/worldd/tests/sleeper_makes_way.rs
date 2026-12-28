@@ -414,9 +414,7 @@ fn i11528_at_the_foot_of_the_only_ladder() {
             && lies
             && w.b.wind.word(id(SLEEPER)) == Some(Word::Asleep)
             && made.len() <= 1
-            && made
-                .iter()
-                .all(|m| *m == (id(SLEEPER), id(WALKER), way))
+            && made.iter().all(|m| *m == (id(SLEEPER), id(WALKER), way))
             && (made.len() == 1 || w.at(SLEEPER) == bed);
         if !right {
             bad.push(said);
