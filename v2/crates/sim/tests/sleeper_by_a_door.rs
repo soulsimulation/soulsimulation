@@ -341,6 +341,32 @@ fn i11528_three_leave_one_after_another_past_one_asleep() {
     }
 }
 
+/// Whoever is in a house gets out of it, though somebody fell asleep before its door (#11528), in its middle, wherever
+/// they set out: a house's front door as a served village has it, 1.2 m wide with the sleeper 0.45 m before it, and a
+/// narrower one.
+#[test]
+fn i11528_one_asleep_before_a_house_door_shuts_nobody_in() {
+    let at = [(0, 0), (0, 250_000), (0, 450_000), (0, 600_000), (0, 900_000)];
+    let mut shut = Vec::new();
+    for way in [(None, 900_000), (Some(1_200), 1_200_000)] {
+        for bed in beds(LEGS, &at) {
+            let went = walks_out(way, &[bed], &[LEGS]);
+            let not: Vec<_> = went.iter().filter(|w| w.how.is_err()).collect();
+            println!(
+                "#11528 house door, {} wide, asleep {:?} turned {}: {} walks, {} shut in, said {:?}",
+                way.1,
+                bed.at,
+                bed.turned,
+                went.len(),
+                not.len(),
+                not.first().map(|w| (&w.how, w.after))
+            );
+            shut.extend(not.iter().map(|w| format!("{}: {:?} after {}", w.of, w.how, w.after)));
+        }
+    }
+    assert!(shut.is_empty(), "{} shut in:\n{}", shut.len(), shut.join("\n"));
+}
+
 /// Where nobody fits past whoever sleeps there, a walk ends as soon as it has stood still for 3 s, and says who is in the
 /// way and what else to do, not to ask them. One who only stands there is stepped aside, as before.
 #[test]
