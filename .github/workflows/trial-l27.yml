@@ -1,0 +1,30 @@
+# Trial, never merged.
+name: trial l27 last
+on: { push: { branches: [trial/l27-last] } }
+permissions: { contents: read }
+concurrency: { group: trial-l27-last, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  t:
+    name: ${{ matrix.n }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { n: checks, what: 'cargo fmt -p worldd; git diff --no-color > /tmp/fmt; cat /tmp/fmt; git checkout -q .; cargo clippy -p worldd --all-targets --locked -- -D warnings; cargo check -p worldd --release --locked' }
+          - { n: lib, what: 'cargo test -p worldd --lib --locked' }
+          - { n: served1, what: 'cargo test -p worldd --test edit_served --locked -- member_wait:: member_part:: take_apart:: member_variants:: storeys_down::' }
+          - { n: served2, what: 'cargo test -p worldd --test edit_served --locked -- --skip member_wait:: --skip member_part:: --skip take_apart:: --skip member_variants:: --skip storeys_down:: --skip backs_out::' }
+          - { n: with, what: 'bash ../trial/rows.sh' }
+          - { n: without, what: 'git -C .. apply trial/net-off.patch && bash ../trial/rows.sh' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: cd v2; rustup show active-toolchain || rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+      - run: |
+          cd v2; ( set -e; ${{ matrix.what }} ) > /tmp/log 2>&1 || c=$?
+          grep -aE "^error|^warning|^test .*(FAILED|i11485.*ok)$|^test result|panicked at|^down ROW" -A12 /tmp/log | cut -c1-700 | head -500 || true; echo "== TAIL"; tail -60 /tmp/log | cut -c1-600; [ ! -s /tmp/fmt ] || { echo "== FMT"; cat /tmp/fmt; }
+          exit ${c:-0}
