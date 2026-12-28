@@ -135,7 +135,7 @@ pub fn check(entry: &Json) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::kinds::defined::{read, read_given, read_new};
+    use crate::kinds::defined::{read_given, read_new};
     use crate::rules::json;
 
     /// Every kind of the library, by its name with its text.
