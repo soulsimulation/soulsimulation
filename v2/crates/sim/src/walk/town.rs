@@ -343,6 +343,9 @@ pub struct Basis {
     /// Whether the buildings were read with the room check (#8412, [`Building::read_checked`]): a building read
     /// again is read the same way.
     room: bool,
+    /// What a part moved that was written without its ground ([`Town::left_behind`]), each with what held it here: the
+    /// next change cuts the ground about it too, where it was and where it is (#9242).
+    behind: Arc<BTreeMap<Id, Option<Id>>>,
 }
 
 #[derive(Clone, Default)]
@@ -371,6 +374,7 @@ impl Basis {
     pub fn same(&self, other: &Basis) -> bool {
         self.size == other.size
             && self.room == other.room
+            && self.behind == other.behind
             && Arc::ptr_eq(&self.layout, &other.layout)
             && Arc::ptr_eq(&self.floors, &other.floors)
             && Arc::ptr_eq(&self.flags, &other.flags)
@@ -589,7 +593,8 @@ fn crossed_at(after: &Tree, basis: &Basis, filled: &[[i64; 4]]) -> Vec<Id> {
 /// that is carried, or in a thing that is (`crate::ground::scene::carried`): its floor is none until it is put down.
 fn is_building(tree: &Tree, thing: Id) -> bool {
     let up = |h: &replica::tree::Handle| tree.node(*h)?.parent().and_then(|p| tree.handle(p));
-    if std::iter::successors(tree.handle(thing), up).any(|h| crate::ground::scene::carried(tree, h)) {
+    if std::iter::successors(tree.handle(thing), up).any(|h| crate::ground::scene::carried(tree, h))
+    {
         return false;
     }
     let floor = |&c| {
@@ -1180,15 +1185,8 @@ impl Installing<'_> {
     }
 
     /// The ground `fresh` built put in place: the whole swapped in, or its squares cut again replaced on the route map
-    /// and the open ground's surface and each building read again replaced; `after` its basis, `tree` the tree as the
-    /// part left it.
-    fn put(
-        self,
-        (tree, ground): (&Tree, Id),
-        (fresh, after): (Fresh, Basis),
-        versions: &Versions,
-        left: &mut Left,
-    ) {
+    /// and the open ground's surface and each building read again replaced; `after` its basis.
+    fn put(self, ground: Id, (fresh, after): (Fresh, Basis), versions: &Versions, left: &mut Left) {
         match fresh {
             Fresh::Whole(g) => {
                 let (map, surfaces, buildings, _, square_pieces) = *g;
@@ -1228,7 +1226,7 @@ impl Installing<'_> {
                     self.map,
                     self.surfaces,
                     self.buildings,
-                    (tree, ground),
+                    (&after.known, ground),
                     bs,
                     versions,
                 );
@@ -1237,7 +1235,7 @@ impl Installing<'_> {
                 self.map,
                 self.surfaces,
                 self.buildings,
-                (tree, ground),
+                (&after.known, ground),
                 bs,
                 versions,
             ),
@@ -1248,13 +1246,14 @@ impl Installing<'_> {
     }
 }
 
-/// Each building read again replaced on the route map, its floors' surfaces with it; `tree` as the part left it, and
-/// its open ground (whose gates are a building of its own, never one that left).
+/// Each building read again replaced on the route map, its floors' surfaces with it; `known` as the rebuild left it,
+/// which has each of them that is one still: this town's own tree may lack what was written without its ground
+/// ([`Town::left_behind`]); and the open ground (whose gates are a building of its own, never one that left).
 fn put_buildings(
     map: &mut Map,
     surfaces: &mut BTreeMap<Id, Surface>,
     buildings: &mut Vec<Building>,
-    (tree, ground): (&Tree, Id),
+    (known, ground): (&BTreeMap<Id, BTreeSet<Id>>, Id),
     bs: Vec<(Building, BTreeMap<Id, Surface>)>,
     versions: &Versions,
 ) {
@@ -1270,7 +1269,7 @@ fn put_buildings(
         surfaces.extend(floors);
         let at = list.get(&b.thing).copied();
         // A building removed (S13), or left with no floor (#5216): it leaves the list, with its floors' surfaces.
-        if b.thing != ground && !is_building(tree, b.thing) {
+        if b.thing != ground && !known.contains_key(&b.thing) {
             if let Some(i) = at {
                 for f in buildings.remove(i).floors.keys() {
                     surfaces.remove(f);
@@ -2024,7 +2023,18 @@ impl Town {
         // What the part changes is read in the tree before it is applied to it in place: no second copy (G3b).
         let prerequisites = Arc::new(Self::prerequisites(base, part));
         let words = Arc::new(Self::word_sets(base, part));
-        let ids = changed(base, part);
+        let mut ids = changed(base, part);
+        // What an earlier part moved without its ground is cut with this one. It is behind for as long as `base` has it
+        // where this ground does (#9242).
+        let holder = |t: &Tree, n: Id| t.node(t.handle(n)?)?.parent();
+        let mut behind = (*basis.behind).clone();
+        behind.retain(|n, was| !ids.contains(n) && holder(base, *n) == *was);
+        let left = basis.behind.iter().flat_map(|(n, was)| [Some(*n), *was]);
+        for n in left.flatten().filter(|n| *n != ground) {
+            if !ids.contains(&n) {
+                ids.push(n);
+            }
+        }
         // The open ground's squares are cut again alone unless the part changes the ground's own node: a link that
         // only ends on it (a building's front door) changes its doorways, which the cut reads again with the squares
         // about them (`Index::recut`'s gates), not the ground itself (#8150).
@@ -2067,9 +2077,16 @@ impl Town {
                 .collect()
         };
         let mut holders = part_ways(base);
+        holders.extend(basis.behind.values().flatten().filter(|p| **p != ground));
         let mut touched = BTreeSet::new();
         grounds(base, &ids, &mut touched);
-        let kids = basis.index.children(base, &ids);
+        let mut kids = basis.index.children(base, &ids);
+        let old = basis
+            .behind
+            .keys()
+            .filter_map(|n| Some((*n, basis.index.bounds(*n)?)));
+        let old: BTreeMap<Id, Option<[i64; 4]>> = old.collect();
+        kids.extend(old.keys());
         // How far what holds the change may reach, as it was and as it is (#9451).
         let mut beside = Beside::default();
         let reaches = |t: &Tree| (basis.index.fills(t, &ids), basis.index.fills_alone(t, &ids));
@@ -2081,6 +2098,7 @@ impl Town {
             None => Ok(Vec::new()),
         };
         let mut filled = boxes(base)?;
+        filled.extend(old.values().flatten());
         let parent = |t: &Tree, n: Id| t.handle(n).and_then(|h| t.node(h)).and_then(|n| n.parent());
         let parents: BTreeMap<Id, Id> = touched
             .iter()
@@ -2094,8 +2112,7 @@ impl Town {
         let bared = !looking(base, ground, &floors).is_subset(&looked);
         grounds(base, &ids, &mut touched);
         holders.extend(part_ways(base));
-        let ways = !holders.is_empty();
-        if ways {
+        if !holders.is_empty() || !basis.behind.is_empty() {
             touched.insert(ground);
         }
         let beside_it: BTreeSet<Id> = holders
@@ -2117,6 +2134,7 @@ impl Town {
                 touched.insert(ground);
             }
         }
+        beside.fills.extend(old.values().flatten());
         let mut versions = versions.clone();
         versions.bump(&touched);
         let (versions, base): (Versions, &Tree) = (versions, base);
@@ -2281,6 +2299,7 @@ impl Town {
             (first, rest)
         });
         let (fresh, mut after, why) = first?;
+        after.behind = Arc::new(behind);
         let mut classes = BTreeMap::new();
         for (size, built) in rest {
             let (f, a, w) = built?;
@@ -3132,6 +3151,20 @@ impl Town {
         !self.recut.is_empty()
     }
 
+    /// The world wrote `part` without its ground: somebody who holds it had no place there. The ground stays as it was
+    /// where the part's things were, and where they are now, until the next change, which cuts it there too (#9242).
+    pub fn left_behind(&mut self, part: &Part) {
+        let behind = Arc::make_mut(&mut self.basis.behind);
+        for n in changed(&self.tree, part) {
+            let held = self
+                .tree
+                .handle(n)
+                .and_then(|h| self.tree.node(h)?.parent());
+            behind.entry(n).or_insert(held);
+        }
+        behind.remove(&self.ground);
+    }
+
     /// `part`, one that was read from its bytes ([`Part::read`]), and the ground made ready for it put in place.
     /// All map and tree input checks precede the paired live write. Its refusal rolls the town tree back;
     /// its success leaves only installation of already checked geometry, with no fallible input check.
@@ -3279,7 +3312,7 @@ impl Town {
             let (Some(g), Some(b)) = (self.classes.get_mut(&size), after.classes.get(&size)) else {
                 unreachable!("check_install matched the prepared classes");
             };
-            Installing::of(g).put((&self.tree, ground), (f, b.clone()), &versions, &mut left);
+            Installing::of(g).put(ground, (f, b.clone()), &versions, &mut left);
         }
         Installing {
             map: &mut self.map,
@@ -3290,7 +3323,7 @@ impl Town {
             passages: &mut self.passages,
             square_pieces: &mut self.square_pieces,
         }
-        .put((&self.tree, ground), (fresh, after), &versions, &mut left);
+        .put(ground, (fresh, after), &versions, &mut left);
         self.versions = versions;
         // The wet surfaces follow the map's wet pieces (#3225).
         if self.water.built {
@@ -3525,6 +3558,7 @@ impl Town {
             crossed: Arc::new(crossed),
             asked: Arc::new(asked),
             joined: Arc::new(joined),
+            behind: Arc::default(),
         };
         Ok((map, surfaces, buildings, basis, square_pieces))
     }

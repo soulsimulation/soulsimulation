@@ -141,11 +141,18 @@ fn commit(t: &mut Town, part: &Part, what: &str) -> BTreeSet<Id> {
         .unwrap_or_else(|e| panic!("{what}: the rebuild: {e}"));
     let touched = r.touched.clone();
     // #9242: cut about the part alone, and as the ground built whole.
-    assert!(!r.whole(), "{what}: the whole ground was built: {:?}", r.why);
+    assert!(
+        !r.whole(),
+        "{what}: the whole ground was built: {:?}",
+        r.why
+    );
     t.install(r, part)
         .unwrap_or_else(|e| panic!("{what}: install refused: {}: {}", e.name, e.detail));
     let differs = t.kept().differences().expect("the whole ground");
-    assert!(differs.is_empty(), "{what}: not as built whole: {differs:#?}");
+    assert!(
+        differs.is_empty(),
+        "{what}: not as built whole: {differs:#?}"
+    );
     t.doors.next = t.tree.next();
     let names: Vec<String> = touched.iter().map(|n| show(*n)).collect();
     println!("{what}: committed; ground touched {names:?}");
@@ -386,6 +393,61 @@ fn the_deck_is_built_and_walked(room: bool) {
     println!("7. a walk down with the flight gone: {down:?}");
     assert!(down.is_err());
     assert_eq!(onto(&t), (vec![deck], vec![]), "and no way onto it");
+}
+
+/// #9242: a part that holds a floor and a way up from the open ground is written without the walkers' ground, whose own
+/// tree never learns of it. The next change brings it in, links and all, and those after it cut the same ground again.
+#[test]
+fn a_flight_written_without_the_walkers_ground_comes_in_with_the_next_change() {
+    let im = import_eden::load(YARD).expect("loads");
+    let (site, sheet, flight) = (
+        im.nodes["e_site"],
+        im.nodes["e_sheet"],
+        im.nodes["e_flight"],
+    );
+    let deck = im.nodes["e_sheet/floor-1"];
+    let (mut t, _) = common::town_of(im, b"souls/deck-floor/4");
+    let ground = t.ground;
+    let slot = |slot| Frame {
+        node: site,
+        slot: Some(slot),
+    };
+    let lies = Frame {
+        node: ground,
+        slot: None,
+    };
+    let part = moved(&t, flight, slot(9), Vec3::ZERO, id(100));
+    commit(&mut t, &part, "the flight taken up");
+    // The world, which has every part; and the walkers, who miss one.
+    let mut world = t.duplicate();
+    let part = moved(&world, flight, slot(2), Vec3::ZERO, id(101));
+    commit(&mut world, &part, "the flight set");
+    t.left_behind(&part);
+    assert_eq!(stair(&t, flight), None, "the walkers have no flight yet");
+    let beside = Vec3::new(22_200_000, 0, 6 * M);
+    let steps = [
+        (slot(1), Vec3::ZERO, "the sheet seated"),
+        (lies, beside, "the sheet laid at the flight's foot"),
+        (slot(1), Vec3::ZERO, "the sheet seated again"),
+    ];
+    for (k, (to, at, what)) in steps.into_iter().enumerate() {
+        let part = moved(&world, sheet, to, at, id(102 + k as u64));
+        let (base, header) = (world.tree.frozen(), t.doors.header.clone());
+        let r = Town::rebuild(base, &header, ground, &t.versions, &t.basis(), &part)
+            .unwrap_or_else(|e| panic!("{what}: the rebuild: {e}"));
+        assert!(!r.whole(), "{what}: the whole ground: {:?}", r.why);
+        t.install(r, &part)
+            .unwrap_or_else(|e| panic!("{what}: refused: {}: {}", e.name, e.detail));
+        t.doors.next = t.tree.next();
+        commit(&mut world, &part, what);
+        let kept = t.kept().of_world(world.tree.frozen());
+        let differs = kept.differences().expect("the whole ground");
+        assert!(
+            differs.is_empty(),
+            "{what}: not as built whole: {differs:#?}"
+        );
+    }
+    assert_eq!(stair(&t, flight), Some((None, Some(deck))));
 }
 
 /// #9142: one who stands on a floor set in a slot is seen from another floor where they stand, not at the foot of what
