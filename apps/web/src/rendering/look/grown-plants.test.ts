@@ -19,7 +19,7 @@ function view(n: number, of: unknown = def) {
   const sun = new THREE.DirectionalLight(); sun.position.set(1, 2, 3);
   const plants = { kinds: [kind], through: 1, relief: 1, wax: 1, dust: 1, dustColour: '#a85f38', dustHigh: 0.5, strayPx: 0.7 }, record = { plants };
   const ctx = { scene, camera, record, light: { sun }, renderer: { domElement: { clientHeight: 1080 } }, shot: true, changed: true } as unknown as LookFrameContext;
-  const undo = look.start!(ctx) as () => void, run = (x = 0) => { camera.position.set(x, 2, 6); look.frame!(ctx); (ctx as { changed: boolean }).changed = false; };
+  const undo = look.start!(ctx) as () => void, run = (x = 0, z = 6) => { camera.position.set(x, 2, z); look.frame!(ctx); (ctx as { changed: boolean }).changed = false; };
   const drawn = () => { const m = instancer.group.children.find((o) => o.name === 'grown forms') as THREE.BatchedMesh | undefined; return m; };
   const [clay, glass] = instancer.group.children as THREE.InstancedMesh[];
   return { scene, instancer, stand, run, undo, drawn, clay, glass, ctx };
@@ -141,4 +141,21 @@ void test('of a kind that stands in woods the far ones leave the big draw and ar
   const hit = afar().some((f) => Array.from({ length: f.count }, (_, i) => i).some((i) => { f.getMatrixAt(i, at); f.getColorAt(i, one); return at.elements.every((e, k) => Math.abs(e - big0.elements[k]) < 1e-4) && Math.abs(one.r - other.x) + Math.abs(one.g - other.y) + Math.abs(one.b - other.z) < 1e-5; })); assert.ok(hit);
   for (let i = 30; i < 90; i++) v.stand(i); v.run(5000); assert.equal(copied().length, 90, 'more than there was room for');
   v.instancer.remove('k', 'e_3'); v.run(5000); assert.equal(copied().length, 89); v.undo(); assert.equal(afar().length, 0);
+});
+
+void test('of the far ones the page draws those it can see, and every other eye all of them', () => {
+  const v = view(30), plants = (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants; plants.kinds = [{ ...kind, farShade: true }];
+  const camera = v.ctx.camera as THREE.PerspectiveCamera, sun = new THREE.OrthographicCamera(-500, 500, 500, -500, 0.1, 900), at = new THREE.Matrix4(), scene = v.scene;
+  const afar = () => v.instancer.group.children.filter((o): o is THREE.InstancedMesh => o.name === 'grown forms, far');
+  const by = (eye: THREE.Camera) => afar().flatMap((m) => { m.onBeforeRender(null!, scene, eye, m.geometry, m.material as THREE.Material, null!); const xs = Array.from({ length: m.count }, (_, i) => { m.getMatrixAt(i, at); return Math.round(at.elements[12] / 10); }); m.onAfterRender(null!, scene, eye, m.geometry, m.material as THREE.Material, null!); return xs; }).sort((a, b) => a - b);
+  const all = [...Array(30).keys()], from = (x: number, z: number, turn: number) => { camera.rotation.y = turn; v.run(x, z); };
+  from(5000, 0, Math.PI / 2); assert.deepEqual(by(camera), all, 'looking at them'); from(5000, 0, -Math.PI / 2); assert.deepEqual(by(camera), [], 'they are behind the eye');
+  assert.deepEqual(by(sun), all); assert.equal(afar().reduce((n, m) => n + m.count, 0), 30, 'at rest it holds all');
+  // across the row from far off: a part of it
+  from(0, 200, 0); const seen = by(camera), planes = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)), inside = all.filter((i) => planes.planes.slice(0, 4).every((p) => p.distanceToPoint(new THREE.Vector3(i * 10, 1, 0)) > 0));
+  assert.ok(inside.length > 5 && seen.length < 30, `${inside} ${seen}`); for (const i of inside) assert.ok(seen.includes(i), `${i} is in the picture`);
+  // a step to the side, as a walk makes it: never one missing
+  for (let x = -120; x < 400; x += 7) { from(x, 200, 0); const now = by(camera); for (const i of all) if (Math.abs(i * 10 - x) < 200 * Math.tan(THREE.MathUtils.degToRad(22.5)) * 1.8) assert.ok(now.includes(i), `${x}: ${i}`); }
+  camera.position.x += 5; camera.updateMatrixWorld(); assert.deepEqual(by(camera), all, 'the eye moved after they were sorted: all are drawn');
+  v.undo();
 });
