@@ -8,14 +8,15 @@
 //!   there by the ordinary set-down's own plan. First where it lies clear of the assembly's places, of the loose parts
 //!   they take ([`Engine::loose_ways`]) and of where the next of them is laid down to be raised ([`Engine::lays`]), for
 //!   it would shut their way there; then bare ground before a place on other things, where it lies too high to be
-//!   stepped over and shuts off its own ends.
+//!   stepped over and shuts off its own ends. One that would tip where it is laid down to be raised is set down clear of
+//!   that ground too ([`Clear`]), or the next one brought there would tip on it.
 //! - **The way** is the one a leave carries a load back by ([`Engine::lead_there`]): the landing is judged first, off the
 //!   clock, then the crew's ordinary walk is led, searched for room as a build's is, and stopped by whatever stops any.
 //! - **When.** A crew stopped on its way goes aside once it has held its part there for [`GOES_BY`] more; at once where the
 //!   build could not go on with the part left there ([`Engine::may_leave`]): too high for anybody to get to its ends again,
-//!   or where another place is still to be filled from the ground. With no better place near, it looks farther off, and
-//!   from close by again a second later, then after two, four, eight and sixteen. The part stays in hand until then; past
-//!   [`WALKS`] ways only [`super::backs_out`] ends that.
+//!   or where another place is still to be filled from the ground. With no better place near, whatever its set-down is
+//!   refused for, it looks farther off, and from close by again a second later, then after two, four, eight and sixteen.
+//!   The part stays in hand until then; past [`WALKS`] ways only [`super::backs_out`] ends that.
 //! - **Bounds.** One search in [`AGAIN`], [`PLANS`] rests planned in it, [`WALKS`] ways aside in one lift, for crews
 //!   of two or more (#11082), at once where somebody beneath was asked aside and keeps that place. With no place, or past
 //!   them, the crew holds, the build says who stands where, and the set-down is asked again each pass, as before.
@@ -85,6 +86,8 @@ pub(in crate::engine) struct Aside {
     far: Option<Option<usize>>,
     /// How often it looked through all of that in vain, its set-down refused.
     rounds: u32,
+    /// Its crew gets no further with it at all ([`Because::Stuck`]).
+    stuck: bool,
 }
 
 impl Aside {
@@ -166,6 +169,17 @@ pub(super) enum Because {
     Lay,
     /// Its crew gets no further with it, whatever the reason (#11485): farther off, and `true` from the start.
     Stuck(bool),
+}
+
+/// Of which ground a place aside is clear where parts to come are laid down to be raised.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Clear {
+    /// Of that of the other places, while there is such a place.
+    IfItCan,
+    /// Of that of the other places, or it is none.
+    OfOthers,
+    /// The same, and of that of its own place too: it would tip there, and so would the next one on it.
+    OfAll,
 }
 
 /// The refusal to leave a part where the build could not go on with it ([`Engine::may_leave`]).
@@ -342,7 +356,9 @@ impl Engine {
             ways: 0,
             far: None,
             rounds: 0,
+            stuck: false,
         });
+        a.stuck |= !ordinary;
         match cause {
             Because::Stuck(true) => {
                 a.why = why;
@@ -382,8 +398,14 @@ impl Engine {
             let new = |w: &Return| !a.went.iter().any(|p| apart(*p, w.front) < RING);
             let here = (first.then(|| self.place_here(tree, b, crew, now)).flatten()).filter(new);
             let stays = here.is_some();
+            let tips_there = tips && refused;
+            // Not where another part for its own place would only tip on it in turn.
+            let goes_back = match tips_there {
+                true => !self.lay_where_it_goes(tree, crew),
+                false => first,
+            };
             let back = || {
-                (tips && matches!(cause, Because::Refused(_)) || first)
+                goes_back
                     .then(|| self.place_back_within(tree, b, (crew, first), now, &mut None))
                     .flatten()
                     .filter(new)
@@ -393,16 +415,19 @@ impl Engine {
                 None => match &mut a.far {
                     Some(from) => self.place_far(tree, b, crew, now, (&a.went, from)),
                     None => {
-                        let clear = matches!(cause, Because::Lay);
+                        let clear = match cause {
+                            Because::Lay => Clear::OfOthers,
+                            _ if tips_there => Clear::OfAll,
+                            _ => Clear::IfItCan,
+                        };
                         self.place_aside(tree, b, crew, now, (&a.went, clear))
                     }
                 }
                 .map(|(w, far)| (w, Some(far))),
             };
-            // #9242: with no place near where it could be left, the next look is farther off, on bare ground.
+            // #9242: with no place near, whatever refuses its set-down, the next look is farther off, on bare ground.
             if way.is_none() && refused && a.far.is_none() {
-                let no = self.may_leave(tree, &b.runner.controller, crew, now);
-                a.far = no.is_err().then_some(Some(0));
+                a.far = Some(Some(0));
             }
             if let Some((mut way, far)) = way {
                 way.aside = true;
@@ -489,7 +514,10 @@ impl Engine {
             let said = self.asides.get(&crew).map(|a| a.said.clone());
             return said.unwrap_or(why.0.refusal);
         };
-        if self.asides.get(&crew).is_some_and(Aside::is_far) {
+        // One that would tip at its place waits for what lies there, wherever it was carried ([`Engine::passes_over`]).
+        let tips = why.0.refusal.name == sim::activity::carry::UNBALANCED;
+        let by_way = |a: &Aside| a.is_far() && (a.stuck || !tips);
+        if self.asides.get(&crew).is_some_and(by_way) {
             return self.over_until_changed(tree, b, (parent, crew), (&m, place), why, now);
         }
         self.passes_over(tree, (parent, crew), place, why, now)
@@ -651,14 +679,33 @@ impl Engine {
                 .iter()
                 .filter(|(k, _)| Some(**k) != but && !filled.contains(k));
             let lays = open.flat_map(|(k, kinds)| kinds.iter().map(move |kind| (*k, kind)));
-            let lay = |(k, kind): (u64, &String)| {
-                let (spec, load) = (*self.raise_specs.get(kind)?, self.loads.get(kind)?);
-                let at = (self.member_raise_lay(tree, ground, (plan, k), kind, spec, load)).ok()?;
-                sim::activity::carry::resting_outline(load, load.lying(at.0).ok()?).ok()
-            };
+            let lay = |(k, kind): (u64, &String)| self.lay_at(tree, ground, (plan, k), kind);
             Some(lays.filter_map(lay).collect())
         };
         of().unwrap_or_default()
+    }
+
+    /// Where a part of `kind` is laid down to be raised at `place`: its outline. None for one that is not raised.
+    fn lay_at(&self, tree: &Tree, ground: Id, place: (Id, u64), kind: &str) -> Option<Quad> {
+        let (spec, load) = (*self.raise_specs.get(kind)?, self.loads.get(kind)?);
+        let at = (self.member_raise_lay(tree, ground, place, kind, spec, load)).ok()?;
+        sim::activity::carry::resting_outline(load, load.lying(at.0).ok()?).ok()
+    }
+
+    /// Whether `crew` took its part up from the ground where that is laid down to be raised at its own place.
+    fn lay_where_it_goes(&self, tree: &Tree, crew: Id) -> bool {
+        let read = || {
+            let k = self.carries.get(&crew)?;
+            let place = goal_of(tree, crew)?;
+            let node = tree.node(tree.handle(k.board)?)?;
+            let goes = self.lay_at(tree, k.ground, place, plain(node.kind().as_str()))?;
+            let from = sim::activity::carry::origin(tree, k.board)
+                .filter(|o| o.frame.node == k.ground)?;
+            let lay = k.load.lying((from.position, from.orientation)).ok()?;
+            let lay = sim::activity::carry::resting_outline(&k.load, lay).ok()?;
+            Some(sim::activity::carry::overlap(&lay, &goes))
+        };
+        read().unwrap_or(false)
     }
 
     /// The outlines of the things that lie loose on the ground of the carry `k` about `at`, `about` µm off or a little
@@ -678,14 +725,14 @@ impl Engine {
     }
 
     /// The nearest place aside for `crew` and its part (the module's notes), none of them near one of `went`, and how
-    /// far off it is, µm. `clear`: only one that is not where a part to come is laid down.
+    /// far off it is, µm. `clear`: of which ground where parts to come are laid down.
     fn place_aside(
         &self,
         tree: &Tree,
         b: &crate::bodies::Bodies,
         crew: Id,
         now: Micros,
-        (went, clear): (&[Vec3], bool),
+        (went, clear): (&[Vec3], Clear),
     ) -> Option<(Return, i64)> {
         let c = &b.runner.controller;
         let k = self.carries.get(&crew)?;
@@ -732,7 +779,8 @@ impl Engine {
             // The part itself, put first, is on its way with them.
             work.remove(0);
         }
-        let lays = goal_of(tree, crew).map(|(p, own)| self.lays(tree, k.ground, (p, Some(own))));
+        let but = |own: u64| (clear != Clear::OfAll).then_some(own);
+        let lays = goal_of(tree, crew).map(|(p, own)| self.lays(tree, k.ground, (p, but(own))));
         let lays = lays.unwrap_or_default();
         // 0 where the part shuts nobody's way to go on with the assembly, 1 where it only lies near one, 2 where it lies
         // on the spot of a part to come.
@@ -755,7 +803,7 @@ impl Engine {
         };
         let mut rings: Vec<_> = rings.map(|by| (shuts(by), on_another(by), by)).collect();
         rings.sort_by_key(|r| (r.0 == 2, r.1, r.0));
-        rings.retain(|r| !clear || r.0 < 2);
+        rings.retain(|r| clear == Clear::IfItCan || r.0 < 2);
         let raised = goal_of(tree, crew).map(|goal| self.raised(tree, k.ground, goal));
         let raised = raised.unwrap_or_default();
         // Not all plans go to the first of them, so that some are left for the nearest of the others.
@@ -858,6 +906,7 @@ mod tests {
             ways: 0,
             far: Some(Some(0)),
             rounds: 0,
+            stuck: true,
         };
         let mut all: Vec<(u64, Aside)> = (1..=crews).map(|k| (k, aside(k))).collect();
         let (mut turns, mut looks) = (Turns::default(), Vec::new());
@@ -917,6 +966,7 @@ mod tests {
             ways: 0,
             far: Some(Some(128)),
             rounds: 3,
+            stuck: false,
         };
         assert_eq!(a.waits(), AGAIN);
         a.far = Some(None);
