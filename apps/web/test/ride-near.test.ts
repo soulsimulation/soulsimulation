@@ -114,7 +114,7 @@ function seen(root: THREE.Object3D, path: (m: number) => number[], stands: numbe
   const v = new WorldRenderedVisibility(); v.prepare([root]); let r: NearRide | null = null, before: number[] | null = null; const cuts: number[] = [], rows: { t: number; off: number; still: boolean }[] = [], at = (t: number) => path(Math.max(0, t - stands) * 4);
   for (let t = 0; t < seconds; t += 1 / 30) {
     const p = at(t), a = at(Math.max(t, stands)), b = at(Math.max(t, stands) + .1), future: number[] = []; for (let s = .1; s <= 1; s += .1) future.push(s, ...at(t + s));
-    r = rideNear(r, BIKE, wayOf(p, p, future), -Math.PI / 2 - Math.atan2(b[2] - a[2], b[0] - a[0]), t, t, false, 0, checks(v), true); if (r.cut) cuts.push(t);
+    r = rideNear(r, BIKE, wayOf(p, p, future), -Math.PI / 2 + Math.atan2(b[2] - a[2], b[0] - a[0]), t, t, false, 0, checks(v), true); if (r.cut) cuts.push(t);
     const eye = nearShot(r, p).position, d = Math.atan2(eye[2] - p[2], eye[0] - p[0]) - Math.atan2(b[2] - a[2], b[0] - a[0]);
     rows.push({ t, off: Math.abs(Math.atan2(Math.sin(d), Math.cos(d))), still: !!before && dist(before, eye) < 1e-6 }); before = eye;
   }
@@ -129,9 +129,43 @@ test('the ride turns its back to the camera at a corner: another side shows the 
   const { rows } = seen(scene(box(0, 200, 1, 1)), (m) => m < 40 ? [m, 0, 0] : [40, 0, m - 40], 0, 24), other = seen(scene(box(0, 200, 1, 1)), (m) => m < 40 ? [m, 0, 0] : [40, 0, 40 - m], 0, 24).rows;
   for (const some of [rows, other]) assert.ok(some.filter((x) => x.t > 17).every((x) => x.off < 1.8), 'face or side at the end');
 });
+test('by a ride that stands the camera is before it, whichever way it stands', () => {
+  for (let turn = 0; turn < 6.2; turn += .7) {
+    // (a thing is drawn turned by `turn`, its front along its own z; the page has that as a yaw of -turn: v2-engine/bridge.ts)
+    const o = new THREE.Object3D(); o.rotation.y = turn; const front = new THREE.Vector3(0, 0, 1).applyQuaternion(o.quaternion), p = [0, 0, 0], v = new WorldRenderedVisibility(); v.prepare([scene(box(0, 90, 1, 1))]);
+    const eye = nearShot(rideNear(null, BIKE, wayOf(p, p, []), -turn, 0, 0, false, 0, checks(v), true), p).position;
+    assert.ok((eye[0] * front.x + eye[2] * front.z) / Math.hypot(eye[0], eye[2]) > .2, `turned by ${turn}: ${eye} by ${front.toArray()}`);
+  }
+});
+test('no shot begins behind a post that is about to pass, also in a street whose end is near', () => {
+  const p = [0, 0, 0], way = wayOf(p, p, Array.from({ length: 10 }, (_, i) => [(i + 1) / 10, (i + 1) * .4, 0, 0]).flat()), wall = box(13, 0, 1, 40);
+  const first = (...of: THREE.Object3D[]) => { const v = new WorldRenderedVisibility(); v.prepare([scene(wall, ...of)]); return rideNear(null, BIKE, way, 0, 0, 0, false, 0, checks(v), true).place!; };
+  const free = first(), eye = nearPose(p, BIKE, free).position, v = new WorldRenderedVisibility(); v.prepare([scene(wall)]);
+  assert.ok(tryPlace(way, BIKE, free, checks(v), 0, NEAR.ahead).ends, 'no place lasts there');
+  const other = first(box(eye[0] / 2 + 4.2, eye[2] / 2, .12, .12)); assert.ok(Math.abs(other.azimuth - free.azimuth) > .2, `${other.azimuth}, ${free.azimuth}`);
+});
+test('something comes before the rider as the shot begins: it stands its least time all the same', () => {
+  const cart = box(0, 0, 2, 2, 2.5), bike = thing('ride', [0, 0, 0], [.5, 1.1, 1.75]), root = scene(bike); let begun = 0;
+  const all = shown(() => [0, 0, 0], 8, root, bike, undefined, (t, eye) => { if (eye && !begun) begun = t; if (t >= 1 && !cart.parent) { root.add(cart); cart.position.set(eye![0]! / 2, 1.25, eye![2]! / 2); } }), cut = all.find((r) => r.cut);
+  assert.ok(cut && cut.t - begun >= NEAR.shot - .4 && cut.t - begun < NEAR.shot + 1.5, `${cut?.t} after ${begun}`);
+});
+type Halts = { ride: unknown; halt: unknown; rideFrom: number; halted(c: { p: number[]; yaw: number; id: string }, who: string, now: number, staying: boolean): boolean };
+const at = (x: number, id = 'b') => ({ p: [x, 0, 0], yaw: 0, id });
 test('Broadcast: a small ride that stands for three seconds is a ride no more, until it goes on', () => {
-  const cam = new WorldBroadcast() as unknown as { ride: unknown; halted(c: { p: number[]; yaw: number; id: string }, now: number, staying: boolean): boolean }, c = (x: number) => ({ p: [x, 0, 0], yaw: 0, id: 'b' });
-  cam.ride = { small: {} }; assert.equal(cam.halted(c(0), 10, false), false); assert.equal(cam.halted(c(0), 12.9, false), false); assert.equal(cam.halted(c(0), 13.1, false), true);
-  cam.ride = null; assert.equal(cam.halted(c(0), 20, false), true, 'also when it is shown again'); assert.equal(cam.halted(c(0), 20, true), false, 'not while the viewer stays'); assert.equal(cam.halted(c(1), 21, false), false);
-  const big = new WorldBroadcast() as unknown as typeof cam; big.ride = {}; big.halted(c(0), 10, false); assert.equal(big.halted(c(0), 60, false), false, 'a balloon is a ride all the time');
+  const cam = new WorldBroadcast() as unknown as Halts, on = { small: {}, of: 'b' };
+  cam.ride = on; assert.equal(cam.halted(at(0), 'a', 10, false), false); assert.equal(cam.halted(at(0), 'a', 12.9, false), false); assert.equal(cam.halted(at(0), 'a', 13.1, true), false, 'not while the viewer stays with it'); assert.equal(cam.halted(at(0), 'a', 13.1, false), true);
+  cam.ride = null; assert.equal(cam.halted(at(0), 'a', 20, false), true, 'also when it is shown again'); assert.equal(cam.halted(at(0), 'a', 20, true), true, 'who stays with the other shot keeps that'); assert.equal(cam.halted(at(1), 'a', 21, false), false);
+  assert.equal(cam.halted(at(1), 'c', 60, false), false, 'another rider');
+  const big = new WorldBroadcast() as unknown as Halts; big.ride = { of: 'b' }; big.halted(at(0), 'a', 10, false); assert.equal(big.halted(at(0), 'a', 60, false), false, 'a balloon is a ride all the time');
+});
+test('Broadcast: the three seconds are of the shot of the ride, and of that ride alone', () => {
+  const cam = new WorldBroadcast() as unknown as Halts; cam.halted(at(0), 'a', 10, false);
+  cam.ride = { small: {}, of: 'b' }; cam.rideFrom = 12; assert.equal(cam.halted(at(0), 'a', 14.5, false), false, 'its shot began at 12'); assert.equal(cam.halted(at(0), 'a', 15.1, false), true);
+  assert.equal(cam.halted(at(9, 'balloon'), 'a', 16, false), false); cam.ride = { of: 'balloon' }; cam.rideFrom = 16; assert.equal(cam.halted(at(9, 'balloon'), 'a', 60, false), false, 'a balloon filmed after a bicycle');
+});
+test('Broadcast: two rides beside one another each have the shot of their own size', () => {
+  const cam = new WorldBroadcast() as unknown as { onScreen: unknown; riderShot(c: { p: number[]; yaw: number; id: string }, rider: number[], now: number, step: number, roots: THREE.Object3D[], clock: number, future: () => number[]): { position: number[] } };
+  const root = scene(thing('b', [0, 0, 0], [.5, 1.1, 1.75]), thing('balloon', [0, 0, 2.6], [8, 12.9, 8])); root.traverse((o) => { o.userData.cameraTransparent = true; });
+  const far = (z: number, id: string, now: number) => { const e = cam.riderShot({ p: [0, 0, z], yaw: 0, id }, [0, 0, z], now, .03, [root], now, () => []).position; return Math.hypot(e[0], e[2] - z); };
+  assert.ok(Math.abs(far(0, 'b', 10) - NEAR.least) < 1e-6); assert.ok(far(2.6, 'balloon', 11) > 12, 'the balloon from far off');
 });

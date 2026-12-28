@@ -118,17 +118,17 @@ function placeAt(way: Way, size: Size, azimuth: number, travel: number, see: Che
   for (const far of room > full * NEAR.room ? [room, full * .6] : [room]) {
     if (far < NEAR.tight) continue;
     const t = tryPlace(way, size, { azimuth, far }, see, clock, NEAR.ahead), lasts = (t.ends?.at ?? t.hid ?? Infinity) - clock, p = { azimuth, far, lasts, posts: t.posts.length, shows };
-    if (!p.posts && worth(p, full) - shows >= FREE && crossed(way, size, p, see)) p.posts = NEAR.row;
+    if (lasts > 0 && p.posts < NEAR.row && crossed(way, size, p, see)) p.posts = NEAR.row;
     if (lasts > 0 && (!best || worth(p, full) > worth(best, full))) best = p;
     if (worth(p, full) - shows >= FREE) break;
   }
   return best;
 }
 const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
-/** The way it travels: over what is known of it, else as it did, else the way it stands (a thing's front is its -z). */
+/** The way it travels: over what is known of it, else as it did, else the way it stands (a thing's front is its +z, and `yaw` turns against the angles here). */
 function heading({ at }: Way, was: number | null, yaw: number): number {
   for (let i = at.length - 4; i > 0; i -= 4) { const x = at[i + 1] - at[1], z = at[i + 3] - at[3]; if (Math.hypot(x, z) > .4) return Math.atan2(z, x); }
-  return was ?? -Math.PI / 2 - yaw;
+  return was ?? Math.PI / 2 + yaw;
 }
 /** Whether it goes, in what is known of its way. */
 const goes = ({ at, known }: Way) => { for (let i = 4; i < at.length && at[i] <= known + 1e-6; i += 4) if (Math.hypot(at[i + 1] - at[1], at[i + 3] - at[3]) > .4) return true; return false; };

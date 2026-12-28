@@ -467,7 +467,7 @@ export class WorldBroadcast {
     this.rendered.reset();
     this.lastTick = this.soulsAt = -Infinity; this.souls = null; this.listed.clear();
     this.stage?.leave(); this.staged = null;
-    this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.foundTour?.reset(); this.viewTours.clear(); this.viewOn = null; this.found = null; this.search = null; this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null; this.refused = null;
+    this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.foundTour?.reset(); this.viewTours.clear(); this.viewOn = null; this.found = null; this.search = null; this.choice = null; this.lastPick = -Infinity; this.ride = this.halt = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null; this.refused = null;
     this.waiting.reset(); this.wait = new Set(); this.first = null; this.owed = false; this.want = []; this.tracker.reset(); this.empty.reset(); this.emptyPrepared = -Infinity; this.round = null; this.trackPrepared = -Infinity;
     // (#10946: whether the line is shown now or not: in Follow it is not, and what was stayed on is over all the same)
     this.stay?.reset();
@@ -478,6 +478,8 @@ export class WorldBroadcast {
     tick: number, dt: number, aspect: number, wallSeconds: number, movementDt: number,renderRoots:readonly THREE.Object3D[]=[] ) {
     const started = performance.now();
     this.staged = null; this.framing = null;
+    // (who gets off a ride and on again rides anew, whoever is shown meanwhile)
+    if (this.halt) { const p = frame[this.halt.who]?.p; if (!p || ridingCarrier(p, this.hints?.().carriers ?? [])?.id !== this.halt.of) this.halt = null; }
     let shot = this.direct(frame, records, scene, tick, dt, aspect, wallSeconds, movementDt, renderRoots), steady = false;
     // (`direct` sets the framing; read it back through its declared type, not the null it was cleared to above)
     const framing = this.framing as Framing | null;
@@ -672,7 +674,7 @@ export class WorldBroadcast {
     // (C21 fix round: while the planner films, a Soul getting on a ride is a switch to the ride shot, a cut: it waits
     // MIN_CUT after the last cut on screen, and the planner films the rider meanwhile)
     // (a small ride that has stood for a while is no ride until it goes on: the planner films who sits on it)
-    if (ridden && !this.halted(ridden, wallSeconds, !!on()) && !(this.stage?.filming && !on() && wallSeconds - this.cutClock < MIN_CUT)) { this.lastTick = tick; this.opening = null; this.blank = null;
+    if (ridden && !this.halted(ridden, focus, wallSeconds, !!on()) && !(this.stage?.filming && !on() && wallSeconds - this.cutClock < MIN_CUT)) { this.lastTick = tick; this.opening = null; this.blank = null;
       this.framing = { path: 'ride', id: choice.key, cut: false, key: choice.key, why: 'ride', tier: choice.tier ?? null, souls: [focus], move: 'drift' };
       const pose = this.riderShot(ridden, frame[focus].p, wallSeconds, movementDt, renderRoots, tick * dt, () => futureOf(this.hints?.().chunks ?? [], focus, tick, dt));
       // (its first place is still looked for: the picture on screen stands for these few)
@@ -801,18 +803,19 @@ export class WorldBroadcast {
     }
     return riderPose(c, this.ride.azimuth, this.ride.near);
   }
-  /** Whether a small ride has stood still for NEAR.halt s since it was first filmed. */
-  private halted(c: CarrierPose, now: number, staying: boolean): boolean {
+  /** Whether a small ride has stood still for NEAR.halt s, and for as long in the shot of it that is on: it is no ride then until it
+   *  goes on. A viewer who stays with that shot keeps it; one who stays with the planner's keeps that. */
+  private halted(c: CarrierPose, who: string, now: number, staying: boolean): boolean {
     const h = this.halt, moved = !!h && Math.hypot(c.p[0] - h.p[0], c.p[1] - h.p[1], c.p[2] - h.p[2]) > NEAR.stir;
-    if (!h || h.of !== c.id || moved || now < h.since) this.halt = { of: c.id, p: [...c.p], since: now, small: h?.of === c.id && h?.small || false };
-    this.halt!.small ||= !!this.ride?.small;
-    return !staying && this.halt!.small && now - this.halt!.since >= NEAR.halt;
+    if (!h || h.of !== c.id || h.who !== who || moved || now < h.since) this.halt = { of: c.id, who, p: [...c.p], since: now, small: h?.of === c.id && h?.small || false };
+    const on = this.ride?.of === c.id ? this.ride : null; this.halt!.small ||= !!on?.small;
+    return !(staying && on) && this.halt!.small && now - Math.max(this.halt!.since, on ? this.rideFrom : -Infinity) >= NEAR.halt;
   }
-  private halt: { of?: string; p: readonly number[]; since: number; small: boolean } | null = null;
+  private halt: { of?: string; who: string; p: readonly number[]; since: number; small: boolean } | null = null;
   /** A ride that is small as drawn is filmed from near, on the open street (camera/ride-near.ts); 'soon': its first place is still looked for; null: it is big, or nobody knows. */
   private smallRide(c: CarrierPose, rider: readonly number[], now: number, clock: number, roots: readonly THREE.Object3D[], future: () => readonly number[]): CameraPose | 'soon' | null {
-    const r = this.ride, jumped = !!r?.at && Math.hypot(c.p[0] - r.at[0], c.p[1] - r.at[1], c.p[2] - r.at[2]) > 3, same = !!r && (!jumped || !!c.id && r.of === c.id), known = same ? r!.small : undefined;
-    const stays = () => { if (r) { r.at = c.p; r.of = c.id; } return null; }; if (!r) this.rideFrom = now;
+    const r = this.ride, jumped = !!r?.at && Math.hypot(c.p[0] - r.at[0], c.p[1] - r.at[1], c.p[2] - r.at[2]) > 3, same = !!r && (c.id && r.of ? r.of === c.id : !jumped), known = same ? r!.small : undefined;
+    const stays = () => { if (r) { r.at = c.p; r.of = c.id; } return null; }; if (!same) this.rideFrom = now;
     // (a size once known stays, whatever pictures the page misses; one nobody could say is asked for again now and then)
     if (same && !known && !(this.unsized !== null && now - this.unsized >= NEAR.ask)) return stays();
     const size = known ? known.size : drawnSize(roots, c.p); if (!known) this.unsized = size ? null : now;
