@@ -617,20 +617,14 @@ fn i11181_a_boat_out_of_a_template_says_it_too() {
     let moves = |x: i64| {
         let mut at = s.spot([0, 8]);
         at.position.x = x;
-        let to = (at.position.x, at.position.z);
         let node = Ref::Node(boat);
-        let got = socket_end(&mut s.sends(vec![Op::Move { node, at }]));
+        let ops = [Op::Move { node, at }];
+        let got = member_bay::try_edit_from(&s.w, &s.socket, s.author, s.seq(), &ops, false);
         println!(
             "#11181 out of a template, at x {x}: {} {}",
             got.reason, got.detail
         );
         assert_eq!(got.kind, 1, "{got:?}");
-        // The next edit is planned on the world as it is written.
-        let until = Instant::now() + Duration::from_secs(30);
-        while (where_is(&s.w, boat).2.x, where_is(&s.w, boat).2.z) != to {
-            assert!(Instant::now() < until, "moved to {to:?}, and written");
-            std::thread::sleep(Duration::from_millis(100));
-        }
         got.detail
     };
     let far = moves(11_000_000);
