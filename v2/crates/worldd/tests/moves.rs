@@ -2496,6 +2496,86 @@ fn q2_a_walk_ends_in_a_buildings_main_room_on_the_ground_or_beside_a_soul() {
     );
 }
 
+/// #11708: a walk to a room by its id ends in that room. A table stands on the middle of the building's north room; the
+/// Soul stands in the south room by the wall between them, 3.5 m from that middle through the wall and some 11 m by the
+/// doors. It goes round, as it does to the bare room: once the place it stood on was the cheapest and the walk was done
+/// there, in the wrong room.
+#[test]
+fn i11708_a_walk_to_a_furnished_room_ends_in_that_room() {
+    use worldd::bodies::{Ask, Asked};
+    let bare = testworld::generate(1, 0).expect("the test world").text;
+    // The table as a box of the building's own, in its frame: the north room's middle is (500, 3000).
+    let (before, after) = bare.split_once("\"id\":\"building\"").expect("a building");
+    let furnished = format!(
+        "{before}\"id\":\"building\"{}",
+        after.replacen(
+            "\"solids\":[",
+            "\"solids\":[[500,3000,585,385,0,0,735,5,0],",
+            1
+        )
+    );
+    for (what, text) in [("bare", bare), ("furnished", furnished)] {
+        let im = import_eden::load(&text).expect("the test world loads");
+        let (floor, room) = (im.nodes["building/floor-0"], im.nodes["building/r0c"]);
+        let middle = resolve(&im.tree, &Spot::Middle(room), None, &|_, _| false).expect("a middle");
+        assert_eq!(
+            (middle.frame, middle.local.x, middle.local.z),
+            (floor, 500_000, 3_000_000)
+        );
+        let header = import_eden::header(im.nodes["world"], &im.rules).expect("a header");
+        let town = Town::new(im.tree, im.nodes["ground"], Doors::new(header, im.rules, 0))
+            .expect("the town");
+        let at = town.surfaces[&floor]
+            .place(
+                body_id(),
+                Frame {
+                    node: floor,
+                    slot: None,
+                },
+                Vec3::new(500_000, 0, -500_000),
+                Quat::IDENTITY,
+            )
+            .expect("a place in the south room");
+        let mut b = Bodies::new(town, 50_000).expect("bodies");
+        b.add_body(humanoid(), at).expect("the Soul");
+        b.begin(0);
+        b.start(vec![(
+            soul(1),
+            Asked {
+                body: body_id(),
+                actor: Actor::Soul(body_id()),
+                ask: Ask::Walk {
+                    node: room,
+                    point: None,
+                    gait: None,
+                },
+                fallbacks: vec![],
+            },
+        )])
+        .remove(0)
+        .1
+        .expect("the walk starts");
+        let ended = (0..4_000)
+            .find_map(|_| {
+                let now = b.runner.now + b.runner.tick;
+                b.step(now).into_iter().find(|(i, _)| *i == soul(1))
+            })
+            .expect("the walk ends")
+            .1;
+        let (frame, at) = b.pose(body_id()).unwrap();
+        println!(
+            "#11708 {what}: {ended:?} at {at:?} after {} ms",
+            b.runner.now / 1000
+        );
+        assert_eq!((ended, frame), (Ok(()), floor), "{what}");
+        // The room is 4.8 m by 5.8 m clear, from z 100 mm.
+        assert!(
+            at.z > 100_000 && (at.x - 500_000).abs() < 2_400_000,
+            "{what}: in the north room: {at:?}"
+        );
+    }
+}
+
 /// 0.135: a walk to a thing or another Soul ends facing it, as a person turns to what they came to; a walk to a point on
 /// the ground with nothing near ends facing the way of its last step, as the page draws it. The body's facing is the
 /// world's (its pose's orientation), not the drawing's: the page reads it from the stream.
