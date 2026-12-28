@@ -195,6 +195,8 @@ pub fn with_joins(
     else {
         return Ok(());
     };
+    // Its joints aren't written yet: two parts of it may stand into each other here.
+    let planned = planned.only_where();
     let mut preview = copy.frozen();
     let Ok(committed) = sim::edit::commit(
         &mut preview,

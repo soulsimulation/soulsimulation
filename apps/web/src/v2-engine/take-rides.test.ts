@@ -100,6 +100,24 @@ test('a rowing punt on its course is a `rowing-punt` fixture in the takes, which
   assert.ok(rec.carrier, 'still a ride');
 });
 
+test('two in a ride that has no places of its own and borrows another kind\'s entry stand at its two places, not one inside the other', () => {
+  // Eden's launch balloon: a kind drawn its own way, with neither an entry nor places, that names `eden:balloon` (field 27). The world
+  // places its riders by that entry
+  const entry = JSON.parse(readFileSync(new URL('../../../../content/kinds/rides/balloon.json', import.meta.url), 'utf8')) as { slots: Record<string, { at_mm: number[] }> };
+  const at = Object.values(entry.slots).map((s) => s.at_mm.map((v) => v / 1000)), own = { ...balloon, kind: 'eden:launch_balloon@1', slots: undefined, fields: { 27: 'eden:balloon' } };
+  const two = { ...body, id: 'b.8', slot: 2, soul: 'soul-abc-8', name: 'Bo' }, there = (nodes: object[]) => {
+    const b = new V2Bridge({ rulesVersion: 'test/1' }); b.courseAt = courseAt;
+    const defined = { ...world, id: 'w.2', kind: 'souls:kind@1', parent: 'w.0', defines: 'eden:balloon', entry: new TextEncoder().encode(JSON.stringify(entry)) };
+    b.receive({ t: 'snapshot', s: { nodes: [world, defined, ...nodes] as never, removed: [] } });
+    for (let n = 0; n < 6; n++) b.receive(part(n));
+    const c = b.view.takes.chunks[0], f = sampleTake(c.take as unknown as Take, 0), y = f.entities['e_festival'].p[1];
+    return ['v2_b_7', 'v2_b_8'].map((id) => { const p = f.entities[entityWithLook(id, defaultLookOf(id === 'v2_b_7' ? 'b.7' : 'b.8'))].p; return [p[0] - 10, p[1] - y, p[2]].map((x) => +x.toFixed(3)); });
+  };
+  assert.deepEqual(there([own, body, two]), [at[0], at[1]], 'each at its own place');
+  // a thing with places of its own keeps to them, whatever it borrows
+  assert.deepEqual(there([{ ...own, slots: [[1, 400, 300, 0, 0, 1], [2, -400, 300, 0, 0, 1]] }, body, two]), [[0.4, 0.3, 0], [-0.4, 0.3, 0]]);
+});
+
 // N14: a cable car at (20, 0, 0) m whose cabin seat (slot 1, declared 0.45 m up) moves with its cabin: its course (a
 // stand-in for the replica's) runs +z 1 m a second from T0, 0.45 m up, in the thing's frame.
 const cableCar = { id: 'w.6', kind: 'eden:cable_car@1', parent: 'w.0', slot: null, pos: [20_000_000, 0, 0] as [number, number, number], rot, at: null,
@@ -139,7 +157,10 @@ test('#10093: a car is drawn only for a ride that does not have its riders in or
     slots: { one: { admits: 'body', posture: 'sit', at_mm: [500, 980, stops[0][2]], stand: 'stop_0' }, two: { admits: 'body', posture: 'sit', at_mm: [-500, 980, stops[1][2]], stand: 'stop_1' } },
     ride: { seats: ['one', 'two'], stops: ['stop_0', 'stop_1'], returns: true, start: 'ride', speed_mm_s: 2000, ground: 'level' } });
   const rides: Record<string, object> = { cable_car: published('cable_car'), big_wheel: published('big_wheel'), carousel: published('carousel'),
-    engine: cab([2240, 5700, 8050], [1900, 0, -2400], [-1900, 0, -2400]), tram: cab([3000, 3200, 41000], [1900, 0, -20000], [1900, 0, 20000]) };
+    engine: cab([2240, 5700, 8050], [1900, 0, -2400], [-1900, 0, -2400]), tram: cab([3000, 3200, 41000], [1900, 0, -20000], [1900, 0, 20000]),
+    // #11632: built by an older revision, with a ride; the page has today's entry, which names none
+    sailboat: JSON.parse(readFileSync(new URL('../../../../content/kinds/vehicles/sailboat.json', import.meta.url), 'utf8')) as object };
+  assert.equal('ride' in rides.sailboat, false, "today's sailboat has no ride");
   const b = new V2Bridge({ rulesVersion: 'test/1' }); b.courseAt = seatAt;
   const nodes = Object.entries(rides).map(([kind, e], i) => {
     const slots = Object.values((e as { slots: Record<string, { at_mm: [number, number, number] }> }).slots).map((x, k) => [k + 1, ...x.at_mm, 0, 1]);
@@ -158,13 +179,13 @@ test('#10093: a car is drawn only for a ride that does not have its riders in or
     return Object.fromEntries([...defs].map(([ride, d]) => [ride, [...d].join()]));
   };
   const car = 'ride-cabin', own = 'ride-seat';
-  assert.deepEqual(drawn(), { cable_car: car, big_wheel: car, carousel: car, engine: car, tram: car }, 'before the page has the entries, a car');
+  assert.deepEqual(drawn(), { cable_car: car, big_wheel: car, carousel: car, engine: car, tram: car, sailboat: car }, 'before the page has the entries, a car');
   setKindEntries(new Map(Object.entries(rides).map(([kind, e]) => [`test:${kind}`, new TextEncoder().encode(JSON.stringify(e))])));
   try {
     // the cable car's cabins and the tram's seats leave the thing, which stays; the wheel's gondolas go round with
     // their riders and hang upright (#11025); the carousel's horses and the engine's cab have theirs.
     // On the same page: that it had no entry a part ago is not remembered as "no ride"
-    assert.deepEqual(drawn(), { cable_car: car, big_wheel: own, carousel: own, engine: own, tram: car });
+    assert.deepEqual(drawn(), { cable_car: car, big_wheel: own, carousel: own, engine: own, tram: car, sailboat: own });
   } finally { setKindEntries(new Map()); }
 });
 

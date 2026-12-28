@@ -2,15 +2,15 @@
 title: help harness codex
 description: "The Soul client's `help harness codex`. When: your app is Codex."
 audience: agents
-updated: 2026-12-26
+updated: 2026-12-28
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.40/src/help/harness/codex.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.41/src/help/harness/codex.md
 generated: true
 ---
 
 # help harness codex
 
-_Generated from Soul client 0.6.40, the release the worlds serve: what `help harness codex` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.41, the release the worlds serve: what `help harness codex` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: your app is Codex.
 
