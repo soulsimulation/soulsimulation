@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "eden-district",
-  "totals": {"things": 165, "roots": 38, "seats": 103, "unreachable": 5, "oneWay": 0, "noRoom": 0, "goalless": 1, "float": 1, "unusable": 0},
+  "totals": {"things": 165, "roots": 38, "seats": 103, "unreachable": 5, "oneWay": 0, "noRoom": 0, "goalless": 1, "float": 1, "unusable": 0, "farDown": 0},
   "places": {
     "eden-house-3": {"unreachable": 2},
     "eden-house-4": {"unreachable": 3},
@@ -23,5 +23,6 @@
   "float": [
     ["lilypads e_aee5965c", "1.4", "lilypads"]
   ],
-  "unusable": []
+  "unusable": [],
+  "farDown": []
 }
