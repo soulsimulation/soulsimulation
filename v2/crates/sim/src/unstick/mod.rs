@@ -26,7 +26,9 @@
 //!   order ends by name, `goal-unreachable`, naming what it
 //!   waited for and a next step ([`UNREACHABLE_NEXT`]); one that ends inside another body's room is then stepped back
 //!   out of it, as a step aside of its own body, so it stands with the room a walk answered done keeps ([`back_out`],
-//!   #5711). Each is a [`Record`] in [`Ladder::log`].
+//!   #5711). Each is a [`Record`] in [`Ladder::log`]. Where somebody lies at the far end of its way out with no room
+//!   beside ([`lies_beyond`], #11528), no rung helps: they are not asked, and a way planned again is the same one, as
+//!   no plan counts who is where. Its order ends at 3 s and says so.
 //! - **Still bodies** (Gene's decision, 0.132 A2-3: no Soul is left stuck). When the only way is blocked, the world
 //!   moves a still body aside by the smallest step that clears the walker's line: across that line, to
 //!   [`CLEAR`] from it, onto legal ground and clear of every other body, the nearer side first, at walking speed and
@@ -76,11 +78,11 @@ use crate::controller::{Controller, Track};
 use crate::gaits::Ground;
 use crate::ground::Piece;
 use crate::ground::exits::{self, Finding};
-use crate::host::{Runner, named, waiting};
+use crate::host::{Runner, lies_on_floor, named, waiting};
 use crate::links::turns::ROOM;
 use crate::routes::Mask;
 use crate::walk::stall::OnLine;
-use crate::walk::town::Town;
+use crate::walk::town::{LYING_NEAR, Town};
 use crate::walk::{Leg, World, node_of};
 use replica::effects::Refusal;
 use replica::encode::Value;
@@ -102,6 +104,9 @@ pub const SHOULDER: Micros = 9_000_000;
 /// The next step a `goal-unreachable` ending names (E16): what its Soul can do that the ladder has not.
 pub const UNREACHABLE_NEXT: &str =
     "next: ask those in the way to make way, then walk again, or walk by another way";
+/// And one whose way ends where somebody lies (#11528), whom asking does not move while they sleep.
+pub const LIES_NEXT: &str =
+    "next: walk by another way, or walk again when nobody lies there any more";
 /// Then its order ends by name. The design's 20 s is a bound; 15 s ends a jam that starts within 5 s of a walk's
 /// start inside 20 s of it.
 pub const END: Micros = 15_000_000;
@@ -594,6 +599,27 @@ fn rests_at(
 
 /// Each body's place and class (body, point, class), by node.
 type PlacesByNode = BTreeMap<Id, Vec<(Id, Vec3, Size)>>;
+
+/// Who lies so near the far end of `link` that `who`, at its near end, lands nowhere there (#11528), each with how far from
+/// its landing ([`Town::lies_before`]).
+fn lies_beyond(runner: &Runner, town: &Town, who: Id, link: Id) -> OnLine {
+    let c = &runner.controller;
+    let far = (c.body(who)).and_then(|b| town.far_side(link, node_of(b), b.pose.position));
+    let Some((k, node, end)) = far else {
+        return OnLine::new();
+    };
+    let near = c.near().bodies_within(node, [end.x, end.z], LYING_NEAR);
+    let lying: Vec<_> = (near.into_iter())
+        .filter_map(|(id, _)| Some((id, c.body(id)?)))
+        .filter(|(id, b)| *id != who && lies_on_floor(c, b))
+        .map(|(id, b)| (id, b.pose.position))
+        .collect();
+    if lying.is_empty() {
+        return OnLine::new();
+    }
+    let by = town.lies_before(who, link, k, &lying);
+    by.into_iter().map(|(id, d)| (id, d, true)).collect()
+}
 
 /// A body's size class, as its controller slot holds it (standard for one it does not hold).
 fn size_of(runner: &Runner, body: Id) -> Size {
@@ -1924,7 +1950,14 @@ impl Ladder {
                 }
             }
             let idle = c.idle;
-            if idle >= END {
+            let link = waits
+                .map(|(l, _)| l)
+                .or(leg.link.filter(|_| gap <= skills::route::NEAR_LINK));
+            let lies = match link {
+                Some(l) if idle >= REROUTE && !held => lies_beyond(runner, town, who, l),
+                _ => OnLine::new(),
+            };
+            if idle >= END || !lies.is_empty() {
                 // E16: the ending names a next step, as every refusal does.
                 let way =
                     |l: Id| format!("the {} ({})", town.called(l), replica::world_model::show(l));
@@ -1946,13 +1979,21 @@ impl Ladder {
                         )
                     }
                 };
-                let detail = format!(
-                    "you came no nearer for {} seconds, {place}; {UNREACHABLE_NEXT}",
-                    idle / SECOND
-                );
+                let detail = match link {
+                    Some(l) if !lies.is_empty() => format!(
+                        "somebody lies at the other end of {}, with no room beside; {LIES_NEXT}",
+                        way(l)
+                    ),
+                    _ => format!(
+                        "you came no nearer for {} seconds, {place}; {UNREACHABLE_NEXT}",
+                        idle / SECOND
+                    ),
+                };
                 // #5711: read before the ending drops its ask.
                 let thing = runner.thing_of(who);
-                if self.served
+                if self.served && !lies.is_empty() {
+                    self.closed.insert(order, (lies, OnLine::new()));
+                } else if self.served
                     && let Some(by) = self.closers(runner, town, who)
                 {
                     let placed = self.placed_closers(runner, town, who);

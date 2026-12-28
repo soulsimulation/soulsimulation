@@ -2074,6 +2074,31 @@ impl Controller {
         })
     }
 
+    /// Whether `body` stood at `at` on `node` would be clear of every other body's room there, both their radii as
+    /// [`Size::room_mm`] keeps them (#7708).
+    pub fn room_at(&self, body: Id, node: Id, at: Vec3) -> bool {
+        let size = |id| self.get(id).map_or(Size::Standard, |s| s.build.size);
+        let mine = size(body);
+        let far = mine.room_mm(Size::Giant) * 1000;
+        (self.near.bodies_within(node, [at.x, at.z], far).iter())
+            .all(|&(o, d)| o == body || d >= mine.room_mm(size(o)) * 1000)
+    }
+
+    /// How far `body`, stood at `at` on `node`, would be from the nearest other body there beyond both their radii, µm; less
+    /// than none where the two would overlap, and `i64::MAX` with none near.
+    pub fn apart_at(&self, body: Id, node: Id, at: Vec3) -> i64 {
+        let radius = |id| {
+            let build = self.get(id).map_or(Build::STANDARD, |s| s.build);
+            build.size.radius_mm() * 1000
+        };
+        let far = radius(body) + Size::Giant.radius_mm() * 1000;
+        (self.near.bodies_within(node, [at.x, at.z], far).iter())
+            .filter(|&&(o, _)| o != body)
+            .map(|&(o, d)| d - radius(body) - radius(o))
+            .min()
+            .unwrap_or(i64::MAX)
+    }
+
     /// The ground the carry under way lands `body` on (#3225: a shore crossing's far ground); without it, dry.
     /// `crossing-not-under-way` when it is not carried.
     pub fn lands_on(&mut self, body: Id, ground: Ground) -> R<()> {
@@ -2488,17 +2513,7 @@ impl Controller {
                 {
                     return false;
                 }
-                let far = mine.room_mm(Size::Giant) * 1000;
-                !self
-                    .near
-                    .bodies_within(t.to, [q.x, q.z], far)
-                    .iter()
-                    .any(|&(o, d)| {
-                        o != *id
-                            && d < mine
-                                .room_mm(self.get(o).map_or(Size::Standard, |b| b.build.size))
-                                * 1000
-                    })
+                self.room_at(*id, t.to, q)
             };
             if left <= reach && taken(at, &landings) {
                 // Taken in turns: the first spot along the end no body's room takes in and no carry lands on. An

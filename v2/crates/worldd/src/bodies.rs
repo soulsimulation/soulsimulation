@@ -3950,7 +3950,7 @@ impl Bodies {
                 if matches!(&how, Err(n) if n == "goal-unreachable")
                     && let Some(w) = world
                     && let Some((by, placed)) = on_line.remove(&id)
-                    && let Some(by) = crate::acts::way_closed(w.closed, w.tree, body, by, placed)
+                    && let Some(by) = self.closed_said(w.closed, w.tree, body, by, placed)
                 {
                     let detail = format!("its walk came no nearer: {by}");
                     self.no_spot.insert(
@@ -4270,7 +4270,22 @@ impl Bodies {
         let ladder = &self.unstuck.ladder;
         let by = ladder.closers(&self.runner, &self.town, body)?;
         let placed = ladder.placed_closers(&self.runner, &self.town, body)?;
-        crate::acts::way_closed(&self.closed, tree, body, by, placed)
+        self.closed_said(&self.closed, tree, body, by, placed)
+    }
+
+    /// [`crate::acts::way_closed`], or, when all who close the way sleep, that they do (#11528).
+    fn closed_said(
+        &self,
+        closed: &crate::closed::Closed,
+        tree: &Tree,
+        body: Id,
+        by: sim::walk::stall::OnLine,
+        placed: sim::walk::stall::OnLine,
+    ) -> Option<String> {
+        if !by.is_empty() && by.iter().all(|b| self.sleeping.contains_key(&b.0)) {
+            return Some(crate::acts::way_slept(closed, tree, body, &by));
+        }
+        crate::acts::way_closed(closed, tree, body, by, placed)
     }
 
     /// Intent `id`'s deadline passed (`act.timed-out`): as [`Bodies::cancel`], and a walk it stops is then stepped

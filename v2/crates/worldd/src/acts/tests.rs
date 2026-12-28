@@ -6348,6 +6348,19 @@ fn a_thing_the_world_moves_upstairs_is_found_where_its_walk_has_it() {
     assert!(far > M, "it goes somewhere: {far}");
 }
 
+/// #11528: whoever sleeps in the way is named and not to be asked; one kept from the asker is "somebody".
+#[test]
+fn i11528_who_sleeps_in_the_way_is_not_to_be_asked() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let show = replica::world_model::show;
+    let next = "asleep in the way, with no room beside; next: walk by another way, or send this again later";
+    let (a, b) = (id(5), id(6));
+    assert_eq!(slept(&[Some(a)]), format!("{} lies {next}", show(a)));
+    let two = format!("{} and {} lie {next}", show(a), show(b));
+    assert_eq!(slept(&[Some(a), Some(b)]), two);
+    assert_eq!(slept(&[None]), format!("somebody lies {next}"));
+}
+
 /// #10423: a walk ended with nobody in its way who could step aside names a next step, whoever or whatever stopped it.
 #[test]
 fn i10423_a_walk_stopped_by_no_walker_says_what_to_do_next() {

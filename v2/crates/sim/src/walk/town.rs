@@ -97,6 +97,10 @@ const AT_EDGE: i64 = 20;
 pub const STRAIGHT_WITHIN: i64 = 10_000;
 /// How far a crossing's landing may be moved onto the far surface, µm: less than a body's radius (#3168).
 const LAND: i64 = HUMAN_RADIUS * 1000;
+/// What a landing beside one who lies keeps besides both radii, µm: the ground's rounding (#11528).
+const LANDS_APART: i64 = 20_000;
+/// How near an end's middle those who lie there are looked at, µm: more than half of any end and both radii (#11528).
+pub(crate) const LYING_NEAR: i64 = 5_000_000;
 /// How far from a link's near end a crossing may be asked, µm (the walk asks within 50 mm of it, #3168).
 const REACH: i64 = 1_000_000;
 
@@ -5177,21 +5181,15 @@ impl World for Town {
     }
 
     fn turns(&mut self, marks: &[Mark], at: Micros) -> Result<(), Refusal> {
-        let Town {
-            turns,
-            buildings,
-            crossings,
-            link_at,
-            ..
-        } = self;
         // A crossing ends when the controller no longer carries the body.
         let carried: BTreeSet<Id> = marks
             .iter()
             .filter(|m| m.crossing.is_some())
             .map(|m| m.who)
             .collect();
-        crossings.retain(|who, _| carried.contains(who));
-        let Some(turns) = turns.as_mut() else {
+        self.crossings.retain(|who, _| carried.contains(who));
+        // Out of the town while they are written, which is read beside them.
+        let Some(mut turns) = self.turns.take() else {
             return Ok(());
         };
         // The links waited for, crossed, or with a state already.
@@ -5203,7 +5201,7 @@ impl World for Town {
         ids.extend(turns.owners.values().flat_map(|m| m.keys().copied()));
         let mut refused = None;
         for id in ids {
-            let Some(l) = find_link(link_at, buildings, id) else {
+            let Some(l) = find_link(&self.link_at, &self.buildings, id) else {
                 continue;
             };
             // A wide link is taken in turns while anyone waits for it or is inside it (A2-4; #6719: its line is one
@@ -5232,7 +5230,7 @@ impl World for Town {
                     f.waiting[k].push((gap, m.who));
                 }
                 if m.crossing == Some(id)
-                    && let Some(c) = crossings.get(&m.who)
+                    && let Some(c) = self.crossings.get(&m.who)
                 {
                     f.inside
                         .push((c.from, dist2(c.start, m.at).isqrt() as i64, m.who));
@@ -5242,7 +5240,6 @@ impl World for Town {
             // LANDING_ROOM of the end's middle, the link too narrow for another spot: the narrower of its two ends'
             // half spans, as the spots a landing may take instead are kept (`end_room`). Else none is let in that the
             // landing then holds.
-            let landing = i128::from(LANDING_ROOM) * i128::from(LANDING_ROOM);
             let narrow_end = l
                 .ends
                 .iter()
@@ -5250,25 +5247,34 @@ impl World for Town {
                 .min()
                 .is_some_and(|h| h < LANDING_ROOM);
             for (k, e) in l.ends.iter().enumerate() {
-                f.room[k] = e.is_some_and(|e| {
-                    !marks.iter().any(|m| {
-                        let d = dist2(m.at, e.middle());
-                        m.node == e.floor
-                            && m.crossing.is_none()
-                            && m.waiting.map(|w| w.0) != Some(id)
-                            && if m.staying {
-                                narrow_end && d < landing
-                            } else {
-                                d < i128::from(ROOM) * i128::from(ROOM)
-                            }
-                    })
+                let Some(e) = e else { continue };
+                let near = |m: &Mark, far: i64| {
+                    m.node == e.floor && dist2(m.at, e.middle()) < i128::from(far).pow(2)
+                };
+                f.room[k] = !marks.iter().any(|m| {
+                    m.crossing.is_none()
+                        && m.waiting.map(|w| w.0) != Some(id)
+                        && !m.lies
+                        && match m.staying {
+                            true => narrow_end && near(m, LANDING_ROOM),
+                            false => near(m, ROOM),
+                        }
                 });
+                // Who lies there counts where one who waits at the other end lands nowhere past them (#11528).
+                let lying: Vec<_> = (marks.iter())
+                    .filter(|m| m.lies && near(m, LYING_NEAR))
+                    .map(|m| (m.who, m.at))
+                    .collect();
+                f.room[k] &= lying.is_empty()
+                    || (f.waiting[1 - k].iter())
+                        .all(|&(_, who)| self.lies_before(who, id, k, &lying).is_empty());
             }
             // One link's refusal does not stop the others' writes; the first is returned once all are written.
             if let Err(r) = turns.write(l.owner, l, &f, at) {
                 refused.get_or_insert(r);
             }
         }
+        self.turns = Some(turns);
         refused.map_or(Ok(()), Err)
     }
 
@@ -6935,6 +6941,77 @@ fn link_seen(
     })
 }
 
+impl Town {
+    /// Where a crossing of `link` to its end `k` stands a body of `size` there, as [`Town::track_of`] lands it, and the
+    /// other spots along that end, the nearest first, that a crossing may take instead ([`crate::host::landing_offs`]).
+    fn lands_at(&self, size: Size, link: Id, k: usize) -> Option<(Vec3, Vec<Vec3>)> {
+        let (map, surfaces, buildings, _) = self.geometry(size).ok()?;
+        let (b, l) = (buildings.iter()).find_map(|b| Some((b, b.link(link)?)))?;
+        let e = l.ends[k]?;
+        let own = [l.line.first(), l.line.last()][k];
+        let aim = match own {
+            Some(p) if e.floor == self.ground => b.place.point(*p).ok()?,
+            _ => e.middle(),
+        };
+        let aim = (map.spot_near(e.floor, aim, AT_EDGE)).map_or(aim, |s| {
+            Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000)
+        });
+        let surface = surfaces.get(&e.floor)?;
+        let most = LAND.min(size.radius_mm() * 1000);
+        let (_, at) = surface.nearest_within(aim, most, &|_| true)?;
+        let half = |e: &crate::links::End| flat2(e.a, e.b).isqrt() as i64 / 2;
+        let span = (l.ends.iter()).map(|e| e.as_ref().map_or(0, half)).min()?;
+        let long = (2 * half(&e)).max(1);
+        let along = |off: i64| {
+            let part = |a: i64, b: i64| (b - a) * off / long;
+            Vec3::new(at.x + part(e.a.x, e.b.x), at.y, at.z + part(e.a.z, e.b.z))
+        };
+        let others = (crate::host::landing_offs(span).flat_map(|off| [off, -off]))
+            .map(along)
+            .filter(|&q| {
+                let on = surface.nearest_within(q, 0, &|_| true);
+                on.is_some_and(|(_, p)| (p.x, p.z) == (q.x, q.z))
+            })
+            .collect();
+        Some((at, others))
+    }
+
+    /// The far end of `link` for a body on `node` at `at`: which it is, its floor and its middle.
+    pub(crate) fn far_side(&self, link: Id, node: Id, at: Vec3) -> Option<(usize, Id, Vec3)> {
+        let l = self.buildings.iter().find_map(|b| b.link(link))?;
+        let near = (0..2)
+            .filter(|&k| l.ends[k].is_some_and(|e| e.floor == node))
+            .min_by_key(|&k| l.ends[k].map_or(i128::MAX, |e| dist2(at, e.middle())))?;
+        l.ends[1 - near].map(|e| (1 - near, e.floor, e.middle()))
+    }
+
+    /// Who of `lying` (bodies, each where it lies on the floor of end `k` of `link`) keeps `who` from landing there
+    /// (#11528), with how far from its landing each lies: those within [`LANDING_ROOM`] of it, as whoever stands there
+    /// does, when no other spot along the end is clear of them all. None where it lands.
+    pub(crate) fn lies_before(
+        &self,
+        who: Id,
+        link: Id,
+        k: usize,
+        lying: &[(Id, Vec3)],
+    ) -> Vec<(Id, i64)> {
+        let size = self.size_of(who);
+        let Some((at, others)) = self.lands_at(size, link, k) else {
+            return Vec::new();
+        };
+        let far = |p: Vec3, q: Vec3| flat2(p, q).isqrt() as i64;
+        let radii = |o: Id| (size.radius_mm() + self.size_of(o).radius_mm()) * 1000 + LANDS_APART;
+        let by: Vec<_> = (lying.iter().map(|&(o, p)| (o, far(p, at))))
+            .filter(|&(_, d)| d < LANDING_ROOM + LANDS_APART)
+            .collect();
+        let clear = |q: &Vec3| lying.iter().all(|&(o, p)| far(p, *q) >= radii(o));
+        match others.iter().any(clear) {
+            true => Vec::new(),
+            false => by,
+        }
+    }
+}
+
 impl Links for Town {
     fn track(
         &mut self,
@@ -6964,9 +7041,10 @@ impl Links for Town {
     }
 
     fn end_room(&self, body: Id, link: Id) -> Option<i64> {
-        let l = find_link(&self.link_at, &self.buildings, link)?;
+        // Its own class's ends, cut for its radius (#11528: a body of another size was offered no other spot at all).
+        let (_, _, buildings, link_at) = self.geometry(self.size_of(body)).ok()?;
+        let l = find_link(link_at, buildings, link)?;
         let half = |e: &crate::links::End| flat2(e.a, e.b).isqrt() as i64 / 2;
-        (self.size_of(body) == Size::Standard).then_some(())?;
         l.ends.iter().map(|e| e.as_ref().map_or(0, half)).min()
     }
 

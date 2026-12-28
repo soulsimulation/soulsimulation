@@ -34,6 +34,40 @@ pub fn town(fixture: &[u8]) -> (Town, BTreeMap<String, Id>) {
     )
 }
 
+/// A level piece of a deck, mm: its height, from which x to which, from which z to which.
+pub type Piece = (i64, i64, i64, i64, i64);
+
+/// The open ground with a deck of `pieces` on it, its path along x from `from` to `to`, `wide` across, mm.
+pub fn land(pieces: &[Piece], (from, to): (i64, i64), wide: i64) -> String {
+    let floors: Vec<String> = pieces
+        .iter()
+        .map(|(y, a, b, c, d)| {
+            format!(
+                r#"{{"level": 0, "y": {y}, "polygon": [[{a}, {d}], [{b}, {d}], [{b}, {c}], [{a}, {c}]], "tag": "deck", "abs": true}}"#
+            )
+        })
+        .collect();
+    r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [{"ref": "core-deck@1", "hash": "aa", "name": "core:deck", "form": "path", "layer": "surface", "door": false, "mesh": false, "slots": 0}],
+  "things": [
+    {"id": "e_deck", "def": "core-deck@1", "ref": "core-deck@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-deck", "worldShape": true,
+     "shape": {"path": [[FROM, 0], [TO, 0]], "width": WIDE}, "floors": [PIECES]}
+  ],
+  "doors": [],
+  "places": [],
+  "ground": {"tileM": 2, "tiles": [{"tx": 0, "tz": 0, "heights": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "classes": "AAECAw=="}]},
+  "bake": {"things": 1, "doors": 0, "rooms": 0, "floors": 1, "floor surfaces": COUNT, "solids": 0, "slots": 0, "windows": 0, "doorways": 0},
+  "byRef": {"core-deck@1": 1}
+}"#
+    .replace("FROM", &from.to_string())
+    .replace("TO", &to.to_string())
+    .replace("WIDE", &wide.to_string())
+    .replace("PIECES", &floors.join(", "))
+    .replace("COUNT", &floors.len().to_string())
+}
+
 /// A loaded world as a town, with a door writer whose header names `fixture`, and its named nodes.
 pub fn town_of(im: Import, fixture: &[u8]) -> (Town, BTreeMap<String, Id>) {
     town_read(im, fixture, None)

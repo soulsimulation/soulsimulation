@@ -203,6 +203,26 @@ pub(crate) fn way_closed(
     closed_by(&by).or_else(|| (!placed.is_empty()).then(|| stopped_by(&placed, "")))
 }
 
+/// [`way_closed`] when all who close the way sleep there (#11528): they are not asked, for they step aside for nobody.
+pub(crate) fn way_slept(
+    closed: &crate::closed::Closed,
+    tree: &Tree,
+    body: Id,
+    by: &OnLine,
+) -> String {
+    let seen = |id: Id| closed.tells_of(tree, id, Some(body)).then_some(id);
+    slept(&by.iter().map(|&(id, ..)| seen(id)).collect::<Vec<_>>())
+}
+
+/// [`way_slept`] of `by`, none for one kept from the asker.
+fn slept(by: &[Option<Id>]) -> String {
+    format!(
+        "{} {} asleep in the way, with no room beside; next: walk by another way, or send this again later",
+        named(by),
+        if by.len() == 1 { "lies" } else { "lie" }
+    )
+}
+
 /// What a walk ended [`BLOCKED`] says when nobody who could step aside closes its way (#10423): those held in a place of
 /// a thing who do (`placed`, none for one kept from the asker), else the thing or the edge nearest (`thing`,
 /// [`blocker`]); and the one next step.
