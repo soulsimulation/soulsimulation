@@ -1,0 +1,224 @@
+{
+ "format": "souls-entry/1",
+ "kind": "wish:middle_bell",
+ "owner": "thing",
+ "geometry": {
+  "bounds_mm": [
+   700,
+   1700,
+   500
+  ]
+ },
+ "state": {
+  "rings": {
+   "n": 28,
+   "type": "int",
+   "unit": "count",
+   "min": 0,
+   "max": 999999,
+   "default": 0,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "swings": {
+   "n": 29,
+   "type": "bool",
+   "default": false,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "points": {
+  "front": {
+   "role": "stand",
+   "at_mm": [
+    0,
+    0,
+    600
+   ],
+   "yaw_mdeg": 180000
+  },
+  "bell": {
+   "role": "contact",
+   "at_mm": [
+    0,
+    1150,
+    120
+   ]
+  }
+ },
+ "forms": {
+  "ring": {
+   "who": "anyone",
+   "starts": "act",
+   "needs": [],
+   "steps": [
+    {
+     "step": "walk_to",
+     "point": "front"
+    },
+    {
+     "step": "move",
+     "move": "press",
+     "at": "bell"
+    }
+   ],
+   "effects": [
+    {
+     "change": "set",
+     "field": "rings",
+     "by": 1,
+     "event": "rang"
+    },
+    {
+     "change": "set",
+     "field": "swings",
+     "to": true,
+     "event": "swung"
+    },
+    {
+     "change": "timer",
+     "form": "stills",
+     "after_us": 1200000,
+     "event": "will_still"
+    }
+   ]
+  },
+  "stills": {
+   "who": "world",
+   "starts": "timer",
+   "steps": [],
+   "needs": [],
+   "effects": [
+    {
+     "change": "set",
+     "field": "swings",
+     "to": false,
+     "event": "hung_still"
+    }
+   ]
+  }
+ },
+ "looks": {
+  "shape": {
+   "round": 0,
+   "palette": {
+    "wood": "#6b4e31",
+    "brass": "#b08a3a"
+   },
+   "shapes": [
+    {
+     "kind": "box",
+     "at": [
+      -300,
+      800,
+      0
+     ],
+     "size": [
+      90,
+      1600,
+      90
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      300,
+      800,
+      0
+     ],
+     "size": [
+      90,
+      1600,
+      90
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      1620,
+      0
+     ],
+     "size": [
+      780,
+      90,
+      120
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "lathe",
+     "at": [
+      0,
+      1220,
+      0
+     ],
+     "profile": [
+      [
+       200,
+       0
+      ],
+      [
+       165,
+       50
+      ],
+      [
+       115,
+       220
+      ],
+      [
+       70,
+       310
+      ],
+      [
+       10,
+       340
+      ]
+     ],
+     "segments": 24,
+     "tint": "brass",
+     "role": "lever",
+     "pivot": [
+      0,
+      1580,
+      0
+     ]
+    }
+   ]
+  },
+  "table": [
+   {
+    "part": "lever",
+    "field": "swings",
+    "do": "rotate",
+    "axis": "x",
+    "at": {
+     "true": 24000,
+     "false": 0
+    },
+    "over_us": 350000
+   },
+   {
+    "event": "rang",
+    "do": "sound",
+    "sound": "bell",
+    "mode": "once",
+    "reach_mm": 15000,
+    "level": 1000
+   }
+  ]
+ },
+ "text": {
+  "card": "A middle bell: ring it.",
+  "sound": "sound"
+ },
+ "card": {
+  "text": "card",
+  "category": "sound"
+ }
+}
