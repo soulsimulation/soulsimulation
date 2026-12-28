@@ -197,11 +197,14 @@ type Box = { c: [number, number]; half: [number, number]; yaw: number; y0: numbe
  *  first creatures took ~0.19 s of baking in one frame). Creatures build their obstacle lists over frames, within this
  *  much time per frame shared by all of them; a creature whose list is not complete holds still. */
 const OBSTACLE_FRAME_MS = 8;
+/** #11682: a list that only gets old is made anew within this much a frame, all creatures together, one after another. They all began in one
+ *  frame at arrival, so eight seconds later all were due in one frame again: 50 ms, every eight seconds. */
+const OBSTACLE_RENEW_MS = 3;
 let obstacleFrame = NaN, obstacleSpent = 0;
 /** Solid footprints near a point, cached per model change (entity count) and refreshed every 8 s. */
 class Obstacles {
   private boxes: Box[] = []; private key = ''; private at = -1e9; private done = false;
-  private job: NearJob | null = null; private jobKey = ''; private jobAt = 0;
+  private job: NearJob | null = null; private jobKey = '';
   private model: WorldModel; private cx: number; private cz: number; private reach: number; private skip: Set<string>;
   constructor(model: WorldModel, cx: number, cz: number, reach: number, skip: Set<string>) { this.model = model; this.cx = cx; this.cz = cz; this.reach = reach; this.skip = skip; }
   /** Build or refresh the list within this frame's share of OBSTACLE_FRAME_MS. False while there is no complete list for
@@ -210,12 +213,14 @@ class Obstacles {
   ready(t: number): boolean {
     const k = `${this.model.entities.size}`;
     if (!this.done || k !== this.key || t - this.at >= 8) {
-      if (!this.job || this.jobKey !== k) { this.job = { scan: null, near: [this.cx, this.cz, this.reach], i: 0, out: [] }; this.jobKey = k; this.jobAt = t; }
+      if (!this.job || this.jobKey !== k) { this.job = { scan: null, near: [this.cx, this.cz, this.reach], i: 0, out: [] }; this.jobKey = k; }
       if (t !== obstacleFrame) { obstacleFrame = t; obstacleSpent = 0; }
-      if (obstacleSpent < OBSTACLE_FRAME_MS) {
-        const t0 = performance.now(), finished = nearStep(this.model, this.job, t0 + OBSTACLE_FRAME_MS - obstacleSpent);
+      const renews = this.done && k === this.key, left = (renews ? OBSTACLE_RENEW_MS : OBSTACLE_FRAME_MS) - obstacleSpent;
+      if (left > 0) {
+        // (in a world that changes all the time a list made piece by piece begins again and again: four seconds late it is made in one go)
+        const t0 = performance.now(), late = renews && t - this.at >= 12;
+        if (nearStep(this.model, this.job, late ? Infinity : t0 + left, renews)) { this.keep(this.job.out, k, t); this.job = null; }
         obstacleSpent += performance.now() - t0;
-        if (finished) { this.keep(this.job.out, k, this.jobAt); this.job = null; }
       }
     }
     return this.done && this.key === k;
@@ -243,7 +248,7 @@ class Obstacles {
  *  object on every set / delete), the entity count and the terrain are the same. Creatures refresh their obstacles every
  *  8 s, staggered, so dropping it after each task re-scanned all ~5,000 entities on most frames of a quiet world. The
  *  2 s bound covers what the revisions do not see (a terrain edited in place); Obstacles already holds boxes for 8 s. */
-let solidScan: { model: WorldModel; entities: object | undefined; defs: object | undefined; size: number; terrain: unknown; solids: { id: string; fp: Box[] }[] | null; anchors: { e: Entity; d: StoredDef; bound: { x: number; z: number; radius: number } | null }[] | null; fps: Map<string, Box[] | null>; at: number } | null = null;
+let solidScan: { model: WorldModel; entities: object | undefined; defs: object | undefined; size: number; terrain: unknown; solids: { id: string; fp: Box[] }[] | null; anchors: { e: Entity; d: StoredDef; bound: { x: number; z: number; radius: number } | null }[] | null; /** `anchors` under way, over several frames. */ part: { left: Iterator<Entity>; out: { e: Entity; d: StoredDef; bound: { x: number; z: number; radius: number } | null }[] } | null; fps: Map<string, Box[] | null>; at: number } | null = null;
 const SOLID_SCAN_MS = 2000;
 /** A cheap rejection is valid only when it follows WorldModel.footprint's exact box contract. Generator output,
  * sidecars, stretched defs and children can extend arbitrarily beyond a root's nominal size/pose; keep those in the
@@ -258,7 +263,7 @@ function solidScanFor(model: WorldModel) {
   const c = solidScan;
   const now = performance.now(), entities = revisionOf(model.entities), defs = revisionOf(model.defs);
   if (c && c.model === model && c.size === model.entities.size && c.entities === entities && c.defs === defs && c.terrain === model.terrain && (now - c.at < SOLID_SCAN_MS || (entities === undefined && defs === undefined))) return c;
-  const fresh = { model, entities, defs, size: model.entities.size, terrain: model.terrain, solids: null, anchors: null, fps: new Map<string, Box[] | null>(), at: now };
+  const fresh = { model, entities, defs, size: model.entities.size, terrain: model.terrain, solids: null, anchors: null, part: null, fps: new Map<string, Box[] | null>(), at: now };
   solidScan = fresh;
   // a model without revisions (a plain Map in tests or fixtures) keeps the old rule: one scan per synchronous task
   if (entities === undefined || defs === undefined) queueMicrotask(() => { if (solidScan === fresh) solidScan = null; });
@@ -288,26 +293,29 @@ export function solidFootprints(model: WorldModel, near?: readonly [number, numb
 }
 /** A near-footprint list built over several calls: the same entries in the same order as solidFootprints(model, near). */
 type NearJob = { scan: object | null; near: readonly [number, number, number]; i: number; out: { id: string; fp: Box[] }[] };
-/** Continue `job` until performance.now() passes `until` after a footprint not yet in the scan; true when complete.
+/** Continue `job` until performance.now() passes `until`, looked at after a footprint not yet in the scan, and if `finely` after every 64 things too; true when complete.
  *  A new shared scan (an edit, or the 2 s bound) starts the list again; the model keeps every bake made so far. */
-function nearStep(model: WorldModel, job: NearJob, until: number): boolean {
+function nearStep(model: WorldModel, job: NearJob, until: number, finely = false): boolean {
   const c = solidScanFor(model);
   if (job.scan !== c) { job.scan = c; job.i = 0; job.out = []; }
+  finely &&= c.entities !== undefined && c.defs !== undefined; // a scan that is dropped after its task is never left half made
   if (!c.anchors) {
-    const anchors: NonNullable<NonNullable<typeof solidScan>['anchors']> = [];
-    for (const e of model.entities.values()) {
-      const d = model.resolvedDef(e.def); if (!d || d.layer !== 'solid' || d.make.kind === 'none') continue;
-      anchors.push({ e, d, bound: simpleSolidBound(model, e, d) });
+    const { left, out } = c.part ??= { left: model.entities.values(), out: [] };
+    for (let n = 1, next = left.next(); !next.done; n++, next = left.next()) {
+      const e = next.value, d = model.resolvedDef(e.def); if (d && d.layer === 'solid' && d.make.kind !== 'none') out.push({ e, d, bound: simpleSolidBound(model, e, d) });
+      if (finely && n % 64 === 0 && performance.now() >= until) return false;
     }
-    c.anchors = anchors;
+    c.anchors = out; c.part = null; c.at = performance.now();
   }
   const [x, z, reach] = job.near, anchors = c.anchors;
   return model.readPass(() => {
     while (job.i < anchors.length) {
       const a = anchors[job.i++];
-      if (a.bound && Math.hypot(a.bound.x - x, a.bound.z - z) > reach + a.bound.radius) continue;
-      const known = c.fps.has(a.e.id), fp = footprintOf(c, model, a.e, a.d); if (fp) job.out.push({ id: a.e.id, fp });
-      if (!known && job.i < anchors.length && performance.now() >= until) return false;
+      let look = finely && job.i % 64 === 0;
+      if (!a.bound || Math.hypot(a.bound.x - x, a.bound.z - z) <= reach + a.bound.radius) {
+        look ||= !c.fps.has(a.e.id); const fp = footprintOf(c, model, a.e, a.d); if (fp) job.out.push({ id: a.e.id, fp });
+      }
+      if (look && job.i < anchors.length && performance.now() >= until) return false;
     }
     return true;
   });
