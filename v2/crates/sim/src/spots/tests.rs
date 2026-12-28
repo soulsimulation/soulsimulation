@@ -2360,6 +2360,47 @@ impl Ground for Nook {
     }
 }
 
+/// A [`Nook`] that keeps where each walk measured on it led.
+struct Counted(Nook, Vec<Vec3>);
+
+impl Ground for Counted {
+    fn stand(&self, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        self.0.stand(node, p)
+    }
+    fn passage(&self, node: Id, p: Vec3) -> bool {
+        self.0.passage(node, p)
+    }
+    fn walk(&mut self, from: Id, a: Vec3, to: Id, b: Vec3) -> Option<i64> {
+        self.1.push(b);
+        self.0.walk(from, a, to, b)
+    }
+}
+
+/// A walk may be a search across the whole world: one asker's walk to a place is measured once, though closer places
+/// are looked for, and none to a farther one before them where no place of the rings is near.
+#[test]
+fn looking_for_a_closer_place_measures_no_walk_twice() {
+    for (ring, open) in [(false, true), (false, false), (true, false)] {
+        let nook = Nook {
+            wall: false,
+            open,
+            ring,
+        };
+        let mut g = Counted(nook, Vec::new());
+        let mut spots = Spots::new();
+        let ask = to_divided(1, 1, 0, -5_000_000);
+        spots.write(&mut g, &[ask], 0).unwrap();
+        let got = spots.granted(ask.who, &target(0)).expect("answered");
+        assert_eq!(Nook::patch(got.expect("granted").at), open);
+        let to = g.1;
+        println!("ring {ring}, open {open}: {} walks", to.len());
+        assert!(to.iter().any(|&p| Nook::patch(p)), "{to:?}");
+        assert!(!open || to.iter().all(|&p| Nook::patch(p)), "{to:?}");
+        let twice = (1..to.len()).find(|&i| to[..i].contains(&to[i]));
+        assert_eq!(twice, None, "{to:?}");
+    }
+}
+
 /// The patch by the thing is found, and the same again after a change of the ground; with no way to it, a place behind
 /// the wall is said to be so, though every place of the rings lies there.
 #[test]
