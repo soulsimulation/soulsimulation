@@ -707,16 +707,17 @@ async fn i11564_a_shut_gate_keeps_out_and_no_locked_door_is_between_who_is_in_an
 /// shut, a winch behind it.
 const PORTCULLIS: &str = r##"{"format": "souls-entry/1", "kind": "castle:portcullis", "owner": "thing",
  "state": {"shut": {"n": 28, "type": "bool", "default": false, "audience": {"rule": "everyone"}}},
- "points": {"winch": {"role": "contact", "at_mm": [900, 1000, -1400]}},
+ "points": {"by_winch": {"role": "stand", "at_mm": [700, 0, -1400], "yaw_mdeg": 90000},
+  "winch": {"role": "contact", "at_mm": [1300, 1000, -1400]}},
  "geometry": {"bounds_mm": [4000, 5200, 3000],
   "solids_mm": [[-1800, 0, 200, 200, 0, 0, 3000], [1800, 0, 200, 200, 0, 0, 3000]],
   "while": [{"field": "shut", "is": ["true"], "solids_mm": [[0, 0, 1600, 60, 0, 0, 2600]]}]},
  "forms": {
   "lower": {"who": "anyone", "starts": "act", "needs": [{"need": "state", "field": "shut", "is": false}],
-   "steps": [{"step": "move", "move": "press", "at": "winch"}],
+   "steps": [{"step": "walk_to", "point": "by_winch"}, {"step": "move", "move": "press", "at": "winch"}],
    "effects": [{"change": "set", "field": "shut", "to": true, "event": "lowered"}]},
   "raise": {"who": "anyone", "starts": "act", "needs": [{"need": "state", "field": "shut", "is": true}],
-   "steps": [{"step": "move", "move": "press", "at": "winch"}],
+   "steps": [{"step": "walk_to", "point": "by_winch"}, {"step": "move", "move": "press", "at": "winch"}],
    "effects": [{"change": "set", "field": "shut", "to": false, "event": "raised"}]}},
  "looks": {
   "shape": {"palette": {"stone": "#8b8578", "iron": "#3d3f42"}, "shapes": [
@@ -728,7 +729,7 @@ const PORTCULLIS: &str = r##"{"format": "souls-entry/1", "kind": "castle:portcul
  "card": {"text": "card", "category": "gate"}}"##;
 
 /// The guide's own gate before a yard with no other way in: shut from inside it keeps the one before it out, who can't
-/// raise it from there either; raised, they walk in.
+/// raise it from there either, as its acts walk to a place inside first; raised, they walk in.
 #[tokio::test(flavor = "multi_thread")]
 async fn i11564_the_gate_of_the_guide_keeps_out_who_comes_until_it_is_raised() {
     let mut y = Yard::new("i11564-guide").await;

@@ -184,7 +184,8 @@ floors that are there only while a state of the thing has a value.
   something it could put down doesn't count). A locked door that it may not undo is no way there, nor is a place it could
   leave by such a door and not come back to. Else the refusal names it and says what it lacks ("Wren would be shut in:
   the gate is opened again by `unbolt`, and Wren holds no key"). So give a gate its winch on the inside,
-  more than a metre from where people stand outside: no wall stops a hand. A form with no
+  and let its forms `walk_to` a `stand` point there first: a move alone reaches the nearest side of the thing, from outside
+  too. A form with no
   walk, no move and no `within_reach` is done from anywhere. A Soul in there is asked the same at every further shutting that takes ground from it, so a cell's door doesn't
   shut on it when only the castle's gate opens from inside. Nor does a cell shut from inside while somebody else is
   shut in the yard who couldn't open it: the castle's winch may be in there. The world asks as it shuts, and not again when the key is given
