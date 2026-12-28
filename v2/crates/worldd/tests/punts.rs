@@ -188,6 +188,22 @@ fn eden_boats_and_the_ways_they_have() {
             [126_600_000, 175_000_000],
             [126_600_000, 175_000_000],
         ),
+        // The whole canal, off the bank it lies at and by the boats that are moored in it.
+        (
+            "canal-rowing-boat",
+            [137_300_000, -31_000_000],
+            [137_300_000, -31_000_000],
+        ),
+        (
+            "land-canal-boat-south",
+            [137_300_000, -31_000_000],
+            [137_300_000, -31_000_000],
+        ),
+        (
+            "land-canal-canoe-north",
+            [137_300_000, -31_000_000],
+            [137_300_000, -31_000_000],
+        ),
     ] {
         let (id, here) = boat(name);
         let was = sim::courses::punts::reach(&waters.0, waters.1.as_ref(), here, to);
@@ -206,10 +222,11 @@ fn eden_boats_and_the_ways_they_have() {
         ("marina-sailboat-6", 60.0),
         ("land-harbour-sailboat", 60.0),
         // Under the canal's two bridges, as before, and round the boats that are moored in it.
-        ("land-canal-canoe-north", 70.0),
+        ("land-canal-canoe-north", 60.0),
         ("land-canal-boat-south", 40.0),
-        ("canal-rowing-boat", 70.0),
-        ("canal-narrowboat-1", 45.0),
+        ("canal-rowing-boat", 60.0),
+        // It is 2.1 m wide and the canal floats it over 4.8 m: a boat that lies in the middle leaves it no room.
+        ("canal-narrowboat-1", 15.0),
         ("park-pond-rowing-boat", 5.0),
     ] {
         let (id, here) = boat(name);

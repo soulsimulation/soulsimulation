@@ -655,14 +655,19 @@ pub fn through(
     hull: Hull,
     (boxes, out): (&[&Solid], &[&Solid]),
 ) -> Result<(Vec<Vec3>, Option<usize>), Shut> {
-    let straight = reach_whole(ground, from, to, hull, boxes);
-    let end = match reach_whole(ground, from, to, hull, &[]) {
-        Ok(end) if straight != Ok(end) => end,
-        _ => return straight.map(|end| (vec![end], None)),
+    let open = reach_whole(ground, from, to, hull, &[]).ok();
+    let (mut points, mut here, end) = match (off_shore(ground, from, to, hull, boxes, open), open) {
+        (Some((off, end)), _) => (vec![off], off, end),
+        (None, Some(end)) => (Vec::new(), from, end),
+        (None, None) => {
+            return reach_whole(ground, from, to, hull, boxes).map(|end| (vec![end], None));
+        }
     };
+    if reach_whole(ground, here, to, hull, boxes) == Ok(end) {
+        points.push(end);
+        return Ok((points, None));
+    }
     let on = [end.x, end.z];
-    let mut points = Vec::new();
-    let mut here = from;
     for _ in 0..ROUNDS {
         let Some(turns) = by(ground, here, on, hull, (boxes, out), false) else {
             break;
@@ -687,6 +692,36 @@ pub fn through(
         })
     });
     Ok((points, shut.map(|(n, _)| n)))
+}
+
+/// Off a bank it lies along, where that has the side of `hull` stop sooner on its `straight` way toward `to` than its middle
+/// would, as one moored at the edge of a canal: the point a little ahead and aside it goes to first, and where it comes
+/// from there with none of `boxes` in its way, some metres farther at least.
+fn off_shore(
+    ground: (&[Water], Option<&Terrain>, Option<&Terrain>),
+    from: Vec3,
+    to: Xz,
+    hull: Hull,
+    boxes: &[&Solid],
+    straight: Option<Vec3>,
+) -> Option<(Vec3, Vec3)> {
+    let way = Ahead::of(from, to)?;
+    let far = |p: Vec3| way.lies([p.x, p.z])[0];
+    let least = straight.map_or(0, far) + SHORT_OF_SHORE;
+    if far(reach(ground.0, ground.1, from, to)?) < least {
+        return None;
+    }
+    // Of two that take it as far the one less to the side, which is the last.
+    let sides = (1..=4).rev().flat_map(|k| [k * LANE / 2, -k * LANE / 2]);
+    let ways = sides.filter_map(|side| {
+        let [x, z] = way.point([4 * hull.half[1], side]);
+        let off = Vec3::new(x, from.y, z);
+        let open = reach_whole(ground, from, [x, z], hull, boxes) == Ok(off);
+        let end = open.then(|| reach_whole(ground, off, to, hull, &[]).ok());
+        Some((off, end??))
+    });
+    ways.max_by_key(|(_, end)| far(*end))
+        .filter(|(_, end)| far(*end) >= least)
 }
 
 /// How `hull` comes from `from` to `to` round the first of `boxes` it would come to on the straight way there (#11552): the
@@ -1399,6 +1434,19 @@ mod tests {
         );
         let near = Vec3::new(21 * m, m, 2_500_000);
         assert_eq!(go(&canal, near, on, &[&across]), Err(Shut::Box(0)));
+
+        // One moored with its side on the bank of a canal comes off it and goes all the way, by one that is moored ahead of
+        // it too.
+        let from = Vec3::new(5 * m, m, 450_000);
+        let to = [50 * m, 1_500_000];
+        let ahead = Vec3::new(30 * m, m, 600_000);
+        let ahead = takes_up(ahead, [31 * m, 600_000], 0, hull).unwrap();
+        for boxes in [vec![], vec![&ahead]] {
+            let (legs, shut) = go(&canal, from, to, &boxes).expect("off the bank");
+            assert_eq!(shut, None, "{legs:?}");
+            assert_eq!(legs.last(), Some(&end(to[0], to[1])), "{legs:?}");
+            assert!(legs[0].z > 650_000, "{legs:?}");
+        }
     }
 
     /// #11552: a steer's wake holds the points of its way round what lay there. What it has come through of them is what it goes
