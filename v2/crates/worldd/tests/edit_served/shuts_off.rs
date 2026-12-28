@@ -236,13 +236,24 @@ fn i11484_what_is_put_where_nobody_comes_is_named() {
     // Moved from where one gets to it to where nobody does: said once, not as shut off besides.
     let (said, _) = s.says("the wall again", &[put(1, "wall", [2_800, 950])]);
     assert!(said.contains("the chalkboard"), "{said}");
+    // Into the room beside it, whose door is open; and out of doors, where it still belongs to the upper floor.
+    let over = Spot {
+        position: Vec3::new(0, UP, 3_500_000),
+        ..at
+    };
+    let (said, _) = s.says("the board in the next room", &[Op::Move { node, at: over }]);
+    assert_eq!(said, "", "one gets there now");
     let away = Spot {
-        slot: None,
         position: Vec3::new(14_000_000, 0, 25_000_000),
-        orientation: Quat::IDENTITY,
         support: on(s.im.nodes["ground"]),
+        ..at
     };
     let (said, _) = s.says("the board out of doors", &[Op::Move { node, at: away }]);
+    assert!(
+        said.starts_with("nobody can come to the chalkboard at (14.00, 25.00) m"),
+        "{said}"
+    );
+    let (said, _) = s.says("in the next room again", &[Op::Move { node, at: over }]);
     assert_eq!(said, "", "one gets there now");
     let (said, _) = s.says("and back behind it", &[Op::Move { node, at }]);
     assert!(
