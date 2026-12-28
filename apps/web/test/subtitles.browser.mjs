@@ -77,7 +77,10 @@ const overBuild=async([name,size])=>{
  if(phone){await page.waitForTimeout(300);const s=await read(page);await page.screenshot({path:`${run}/${name}-build-follow.png`});assert.equal(s.lines.length,0,'no line over the plate');assert.ok(s.bubbles.length>=1,'the words are over the heads');}else await clear('follow');
  await page.evaluate(()=>window.__state({cameraMode:'broadcast',selection:{soulId:null,entityId:null}}));await clear('broadcast-again');
  // with a card open as well: beside it on a wide screen, above the higher of the two on a phone
- await page.evaluate(()=>window.__card(true));await page.evaluate(()=>window.__state({}));const both=await clear('and-card');for(const l of both.lines)assert.ok(!over(l,both.panel),'clear of the card');await page.evaluate(()=>window.__card(false));
+ await page.evaluate(()=>window.__card(true));await page.evaluate(()=>window.__state({}));const both=await clear('and-card');for(const l of both.lines)assert.ok(!over(l,both.panel),'clear of the card');
+ // the chip that comes back at a phone's foot slides in from 4 px above: held at the start of it, while the bar closes and the lines are placed anew
+ await page.addStyleTag({content:'.soul-chip{animation-play-state:paused!important}'});await page.evaluate(()=>window.__card(false));
+ if(phone){await page.waitForSelector('.soul-chip');assert.equal(await page.evaluate(()=>new DOMMatrix(getComputedStyle(document.querySelector('.soul-chip')).transform).f),-4,'the chip is held above its place');}
  await page.click('[data-build-close]');await page.waitForTimeout(250);const after=await read(page);await page.screenshot({path:`${run}/${name}-build-closed.png`});assert.deepEqual(after.lines.map(l=>l.y),low.lines.map(l=>l.y),'down again');
  summary[name+'Build']=heights;await context.close();
 };
