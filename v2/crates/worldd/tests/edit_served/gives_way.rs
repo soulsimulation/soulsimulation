@@ -1,6 +1,6 @@
 //! #11552, served: boats under way keep off each other. One goes round a boat that is put down in its way while it is out,
 //! and comes to where it was steered; two whose ways cross, and two that meet head on, both come to where they were
-//! steered and home again; a punt on its round goes round a boat that lies in it and takes its round up again. Where a boat
+//! steered and home again; a boat on its round goes round a boat that lies in it and takes its round up again. Where a boat
 //! has no room to go by, it stands before what lies there, through a restart too, as long as it would hold where it was
 //! steered to, and then goes home the way it came. Five times a second nobody's hull is in another's.
 
