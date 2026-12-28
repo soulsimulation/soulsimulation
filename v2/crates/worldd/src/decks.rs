@@ -282,6 +282,7 @@ pub fn with_decks(
     else {
         return Ok(());
     };
+    let planned = planned.only_where();
     let mut preview = copy.frozen();
     let mut minter = Minter::new(sim::edit::PROVISIONAL);
     let Ok(done) = sim::edit::commit(&mut preview, &mut minter, &planned, &[], 0) else {
