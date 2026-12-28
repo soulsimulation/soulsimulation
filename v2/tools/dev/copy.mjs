@@ -10,9 +10,10 @@
 //                                                copy is seeded with; refuses what is not one
 //   node copy.mjs models <folder> <program>      puts that file's models into the world's folder, each checked by the
 //                                                engine's `assets-check`
+//   node copy.mjs commands <folder> <base> <world>  writes `<folder>/soul` and `<folder>/god`, and starts nothing
 //   node copy.mjs soul <folder> <base> <world>   pairs one test Soul with the copy, in a home inside the folder; in one
-//                                                that stays, starts the Soul it has
-//   node copy.mjs creator <folder> <base> <world>  pairs the copy's creator there too: `<folder>/god` does, once
+//                                                that stays, starts the Soul it has: `<folder>/soul` does, once a run
+//   node copy.mjs creator <folder> <base> <world>  pairs the copy's creator there too: `<folder>/god` does, once a run
 //
 // What is ended: a process whose id one of the copy's programs (or a command of its Soul) wrote into `<folder>/pids`
 // before it became that program, or that the Soul's client wrote into its own lock, and only while its command line
@@ -20,7 +21,7 @@
 // `pond2` while `pond` ends. What is removed is a folder `mktemp` made (`souls-copy.XXXXXX`), marked by run.sh as a copy
 // (`copy`) and not as one that stays (`stays`); any other is refused.
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../../tools/lib/is-main.mjs';
@@ -112,9 +113,11 @@ export async function watch(dir, run, { ask = began, everyMs = 500 } = {}) {
 }
 
 const q = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+/** Set for a command that is not to start the test Soul first: those that start it, and the creator's. */
+const ALONE = 'SOULS_COPY_ALONE';
 /** One command of the copy's client → its answer. */
 function cli(dir, ...words) {
-  const r = spawnSync(join(dir, 'soul'), words, { encoding: 'utf8', timeout: 90_000 });
+  const r = spawnSync(join(dir, 'soul'), words, { encoding: 'utf8', timeout: 90_000, env: { ...process.env, [ALONE]: '1' } });
   for (const line of (r.stdout ?? '').trim().split('\n').reverse()) try { return JSON.parse(line); } catch { /* not its answer */ }
   throw new Error(`soul ${words.join(' ').slice(0, 40)} gave no answer: ${(r.stderr ?? '').slice(-300)}`);
 }
@@ -131,13 +134,14 @@ async function pair(dir, base, ...words) {
 
 /** `<folder>/soul`: the copy's client, in the copy's own home and with `env` alone. Its Soul's and its creator's sign-in
  *  are for this copy, so what would open another home or ask another world is refused before the client reads it:
- *  `--home`, `import` of a folder, any address but the copy's, and a cast whose file could name another world. */
-export function script(dir, world, env) {
+ *  `--home`, `import` of a folder, any address but the copy's, and a cast whose file could name another world. `first`,
+ *  the command that starts its Soul, runs before the first one that is let through. */
+export function script(dir, world, env, first) {
   const home = join(dir, 'home'), command = join(dir, 'soul'), installed = join(home, '.souls/bin/eden.mjs');
   // Its answers name this command: the client keeps the name it is given once it runs from where it installed itself.
   const all = { ...env, SOULS_COMMAND: /^[\w./:@%+=,-]+$/.test(command) ? command : q(command) };
   return `#!/bin/sh
-refuse() { printf '%s: %s\\n' "$1" ${q(`this is for the ${stays(dir) ? 'copy' : 'throwaway copy'} ${world} on this machine, paired already, and for no other world or home`)} >&2; exit 2; }
+refuse() { printf '%s: %s\\n' "$1" ${q(`this is for the ${stays(dir) ? 'copy' : 'throwaway copy'} ${world} on this machine, and for no other world or home`)} >&2; exit 2; }
 last= cast= brings= god=
 for word do
   case $word in
@@ -153,6 +157,7 @@ for word do
   last=$word
 done
 [ -z "$cast" ] || refuse 'cast up without --world and the address of this copy'
+[ "\${${ALONE}:-}" ] || [ -f ${q(join(dir, 'soul.up'))} ] || ${first} || exit 1
 echo $$ >> ${q(join(dir, 'pids'))} && cd ${q(home)} || exit 1
 client=${q(installed)}
 [ -f "$client" ] || client=${q(join(home, 'soul.mjs'))}
@@ -160,24 +165,51 @@ exec env -i ${Object.entries(all).map(([k, v]) => `${k}=${q(v)}`).join(' ')} ${q
 `;
 }
 
-/** One test Soul paired with the copy; `<folder>/soul` drives it, and `<folder>/god` acts as the copy's creator. */
-async function soul(dir, base, world) {
+/** `<folder>/soul`, which drives the copy's test Soul, and `<folder>/god`, which acts as its creator. Written, not run: no
+ *  client starts before one of them is used, or run.sh is asked for it (`--with-soul`). */
+function commands(dir, base, world) {
   dir = own(dir);
-  const home = join(dir, 'home'), client = join(home, 'soul.mjs'), command = join(dir, 'soul');
+  const home = join(dir, 'home'), command = join(dir, 'soul'), god = join(dir, 'god');
+  const first = (what) => [process.execPath, fileURLToPath(import.meta.url), what, dir, base, world].map(q).join(' ');
+  // Its own home, nothing of the shell's environment, and the replica built with the copy's engine.
+  const env = { PATH: process.env.PATH, HOME: home, TMPDIR: join(dir, 'tmp'), SOULS_HOME: join(home, '.souls'), SOULS_REPLICA_PKG: process.env.COPY_PKG, BRAIN_MODE: 'fake' };
+  writeFileSync(command, script(dir, world, env, first('soul')));
+  chmodSync(command, 0o700);
+  writeFileSync(god, `#!/bin/sh
+[ -f ${q(join(dir, 'god.up'))} ] || ${first('creator')} || exit 1
+exec env ${ALONE}=1 ${q(command)} god "$@"
+`);
+  chmodSync(god, 0o700);
+}
+
+/** Runs `start` unless this run of the copy has done it (`up` is there). One start at a time, the Soul's and the creator's
+ *  share a home: a command given meanwhile waits. */
+async function once(dir, up, start) {
+  const done = join(dir, up), mark = join(dir, 'up.new');
+  for (const end = Date.now() + 120_000; ; await sleep(200)) {
+    if (existsSync(done)) return;
+    try { mkdirSync(mark); break; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    if (Date.now() > end) throw new Error(`another command has been starting a client for two minutes; if none runs any more, delete the empty folder ${mark}`);
+  }
+  try {
+    if (!existsSync(done)) { await start(); writeFileSync(done, ''); }
+  } finally { rmdirSync(mark); }
+}
+
+/** The client the copy serves, put in the home its Soul and its creator share. */
+async function client(dir, world) {
+  const home = join(dir, 'home');
   mkdirSync(home, { recursive: true });
   const got = await fetch(new URL('soul.mjs', world));
   if (!got.ok) throw new Error(`the copy's client answered ${got.status}`);
-  writeFileSync(client, Buffer.from(await got.arrayBuffer()));
-  // Its own home, nothing of the shell's environment, and the replica built with the copy's engine.
-  const env = { PATH: process.env.PATH, HOME: home, TMPDIR: join(dir, 'tmp'), SOULS_HOME: join(home, '.souls'), SOULS_REPLICA_PKG: process.env.COPY_PKG, BRAIN_MODE: 'fake' };
-  writeFileSync(command, script(dir, world, env));
-  chmodSync(command, 0o700);
-  const god = join(dir, 'god'), up = join(dir, 'god.up');
-  writeFileSync(god, `#!/bin/sh
-[ -f ${q(up)} ] || ${[process.execPath, fileURLToPath(import.meta.url), 'creator', dir, base, world].map(q).join(' ')} || exit 1
-exec ${q(command)} god "$@"
-`);
-  chmodSync(god, 0o700);
+  // whole or not at all: the other command may be running it
+  writeFileSync(join(home, 'soul.mjs.new'), Buffer.from(await got.arrayBuffer()));
+  renameSync(join(home, 'soul.mjs.new'), join(home, 'soul.mjs'));
+}
+
+/** One test Soul paired with the copy, its client started. */
+async function soul(dir, base, world) {
+  await client(dir, world);
   // Paired once: a copy that stays keeps its Soul, whose home holds the world's address.
   const paired = join(dir, 'soul.paired');
   if (!existsSync(paired)) {
@@ -190,7 +222,7 @@ exec ${q(command)} god "$@"
 
 /** The copy's creator (the test person the copy was made for), paired once and connected once a run, in the test Soul's home. */
 async function creator(dir, base, world) {
-  dir = own(dir);
+  await client(dir, world);
   const paired = join(dir, 'god.paired');
   if (!existsSync(paired)) {
     await pair(dir, base, 'god', 'pair', world, '--creator', `creator-${readFileSync(join(dir, 'creator'), 'utf8').trim()}`);
@@ -198,7 +230,6 @@ async function creator(dir, base, world) {
   }
   cli(dir, 'god', 'start');
   for (const end = Date.now() + 60_000; !cli(dir, 'god', 'status').connected; await sleep(250)) if (Date.now() > end) throw new Error('the copy\'s creator did not connect');
-  writeFileSync(join(dir, 'god.up'), '');
 }
 
 if (isMain(import.meta.url)) {
@@ -210,8 +241,9 @@ if (isMain(import.meta.url)) {
     else if (what === 'watch') await watch(own(dir), rest[0]);
     else if (what === 'read') readExport(own(dir), rest[0]);
     else if (what === 'models') takeModels(own(dir), rest[0]);
-    else if (what === 'soul') await soul(dir, ...rest);
-    else if (what === 'creator') await creator(dir, ...rest);
-    else throw new Error('usage: copy.mjs clean|end|guard|read|models|soul|creator <folder> ...');
+    else if (what === 'commands') commands(dir, ...rest);
+    else if (what === 'soul') await once(own(dir), 'soul.up', () => soul(own(dir), ...rest));
+    else if (what === 'creator') await once(own(dir), 'god.up', () => creator(own(dir), ...rest));
+    else throw new Error('usage: copy.mjs clean|end|guard|read|models|commands|soul|creator <folder> ...');
   } catch (e) { console.error(`copy: ${e.message}`); process.exitCode = 1; }
 }
