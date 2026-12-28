@@ -156,14 +156,21 @@ fn i11587_the_spot_is_in_the_house_whatever_holds_the_sofa() {
     }
 }
 
-/// A sofa through an inner wall stays on the side its middle is on.
+/// A sofa through an inner wall stays on the side its middle is on, also where a spot on the other side is nearer.
 #[test]
 fn i11587_a_sofa_through_an_inner_wall_stays_on_its_side() {
-    for (x, side) in [(3_500, 1), (2_500, -1)] {
+    let floor = "building/floor-0";
+    for (x, side, crowded) in [(3_500, 1, false), (2_500, -1, false), (3_500, 1, true)] {
         let mut h = house();
-        let (kind, node) = (h.kind.clone(), Ref::Node(h.id("building/floor-0")));
+        if crowded {
+            // From 0.95 m beside it on and 2 m to either end: 1.75 m away over the wall, 2.25 m on its own side.
+            let block = [0, 0, 1_700, 2_000, 0, 0, 1_000];
+            let block = h.thing(9, floor, [6_150, 0, 1_500], &[&block]);
+            h.placed("beside it", vec![block]);
+        }
+        let (kind, node) = (h.kind.clone(), Ref::Node(h.id(floor)));
         let sofa = move |at| place(1, &kind, node, None, at, fields(&SOFA, &[]));
-        let [to, ..] = h.told(sofa, [x, 0, 1_500], "building/floor-0");
+        let [to, ..] = h.told(sofa, [x, 0, 1_500], floor);
         assert!((to - 3_000) * side >= HALF + 90, "from {x}: to {to}");
     }
 }
