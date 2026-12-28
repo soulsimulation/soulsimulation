@@ -1,8 +1,7 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,type CSSProperties,type RefObject} from 'react';
 import type {WorldViewerState} from './WorldViewer.ts';
 import type {DialogueThread} from './dialogue-threads.ts';
-import {participants} from './dialogue-threads.ts';
-import {coloursFor,soulColours} from './soul-colours.ts';
+import type {coloursUp} from './soul-colours.ts';
 import {playSpeed} from './v2-engine/history.ts';
 import {bubbleCould,headPlaces,POPUP_NEAR_M,showSpeech} from './dialogue-speaking.ts';
 import {followedIn,TICK_MS,type Screen} from './subtitles-dock.ts';
@@ -24,7 +23,7 @@ function cutter(wide:number):(line:Spoken)=>readonly string[]{
 }
 
 /** Subtitles at the bottom of the picture: one conversation, at most two speakers, each with its name in its own colour. */
-export function Subtitles({root,screen:s,state,threads,held,look,build,readInCard}:{root:RefObject<HTMLDivElement|null>;screen:Screen;state:WorldViewerState|null;threads:readonly DialogueThread[];held:boolean;look:SpeechLook;/** The Build bar's reach (useBuildBar). */build:number;/** The panel's thread whose newest line is seen in the open card: its words aren't drawn here as well. Its speakers keep their marks. */readInCard:string|null}){
+export function Subtitles({root,screen:s,state,threads,held,look,build,readInCard,coloursOf}:{root:RefObject<HTMLDivElement|null>;screen:Screen;coloursOf:typeof coloursUp;state:WorldViewerState|null;threads:readonly DialogueThread[];held:boolean;look:SpeechLook;/** The Build bar's reach (useBuildBar). */build:number;/** The panel's thread whose newest line is seen in the open card: its words aren't drawn here as well. Its speakers keep their marks. */readInCard:string|null}){
  const cuts=useRef<{wide:number;cut:ReturnType<typeof cutter>}|null>(null),box=useRef<HTMLDivElement>(null),rows=useRef(new Map<string,{row:number;top:number}>()),foot=useRef<number|null>(null),plates=useRef(new Map<string,HTMLElement>());
  const past=state?.presentation==='history',on=held&&look==='subtitles'&&!(past&&playSpeed()>=TOO_FAST),tick=state?.shownTick??0,now=tick*TICK_MS;
  const {up,places,colours,speakers}=useMemo(()=>{
@@ -38,8 +37,7 @@ export function Subtitles({root,screen:s,state,threads,held,look,build,readInCar
   if(shown&&shown.id!==s.talk){s.talk=shown.id;s.threads.clear();s.colours=new Map([...s.colours].filter(([id])=>up.some(u=>u.soulId===id)));}
   for(const u of up)s.threads.set(u.thread,now);
   for(const id of s.colours.keys())if(shown&&!shown.speakers.includes(id))s.colours.delete(id);
-  const wish=(id:string)=>{const t=threads.find(t=>t.id===up.find(u=>u.soulId===id)?.thread);return (t?soulColours.of(participants(t),t.id).get(id):undefined)??soulColours.liked(id);};
-  const colours=coloursFor(up.map(u=>u.soulId),s.colours,wish);s.colours=new Map([...s.colours,...colours]);
+  const colours=coloursOf(up,s.colours,threads);s.colours=new Map([...s.colours,...colours]);
   return {up,places,colours,speakers:shown?.speakers??NOBODY};
  },[on,s,s.viewer,threads,state]);// eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{showSpeech(look,new Map(up.map(u=>[u.soulId,{colour:colours.get(u.soulId)??'#fff',thread:u.thread}])));setOnAir(up.length?{speakers,speaking:up.map(u=>({soulId:u.soulId,from:u.from/TICK_MS,until:u.until/TICK_MS}))}:null);});
