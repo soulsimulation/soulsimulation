@@ -29,6 +29,7 @@
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
 
 export { inView } from './broadcast-programme.ts';
+import { WholeLine } from './whole-line.ts';
 import { D, ease, CROWN, headInView, Moves, MOVES, onScreen, soulInView, turned, type Ask, type MoveIn, type MoveKind, type MoveOut, type Running, SHARES } from './broadcast-moves.ts';
 import type { Vec3 } from './planner/subject.ts';
 import { overWide } from './broadcast-wides.ts';
@@ -250,6 +251,8 @@ export class Sequences {
     // (#7010: and never into a beat just begun: it waits for the beat's end, or `shot` seconds of it; a close or a thing
     // begun by a move a moment before was left after a third of a second, one more shot that was no shot)
     if (due && cur && t - last >= SEQUENCES.shot && (t >= cur.until || t - cur.at >= SEQUENCES.shot)) {
+      // (nor away from who is on screen in the middle of their line)
+      if (this.inLine(cur, choice, due.members, drawn)) return this.shown(cur, t);
       const wide = this.lastShown(due, t) === -Infinity;
       this.sceneMembers.set(due.id, due.members);
       // (it stands for the sequence's medium: a choice whose own group it is goes on to its close)
@@ -276,8 +279,17 @@ export class Sequences {
     // establish again, was two cuts under 6 s apart on the reel)
     const cuts = !!cur && want !== cur && (want.lead !== cur.lead || (want.move === 'round') !== (cur.move === 'round'));
     if (cur && cuts && t - lastCutAt < SEQUENCES.cut && drawn(cur.lead)) return this.shown(cur, t);
-    this.cur = want;
+    if (cur && want !== cur && this.inLine(cur, choice, this.whom(want), drawn)) return this.shown(cur, t);
+    this.line.done(); this.cur = want;
     return this.shown(want, t);
+  }
+
+  private readonly line = new WholeLine();
+  /** Whom a beat films. */
+  private whom(b: Beat): readonly string[] { return b.kind === 'scene' && b.scene ? this.sceneMembers.get(b.scene) ?? [b.lead] : [b.lead]; }
+  /** Whether, within one choice, the cut from `cur` to a picture of `next` waits for the end of a line said on screen. */
+  private inLine(cur: Held, choice: ProgrammeChoice, next: readonly string[], drawn: (id: string) => boolean): boolean {
+    return cur.key === choice.key && drawn(cur.lead) && this.line.waits(this.whom(cur), next, this.talk.speaking ?? new Map());
   }
 
   /** #6509: a close held through a spoken line: its Soul is drawn and speaks, and the close has not run `line` s. */

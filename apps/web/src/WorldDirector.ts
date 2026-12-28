@@ -30,6 +30,7 @@
 import { rng } from './WorldTour.ts';
 import { freshness, live, FRESH_DEVELOP, type Story } from './camera/broadcast-interest.ts';
 import { overWide } from './camera/broadcast-wides.ts';
+import { WholeLine } from './camera/whole-line.ts';
 
 /** `riding`: standing in a ride carrier's basket this frame (WorldBroadcast knows the carriers), from boarding on.
  *  `inWater`: in water too deep to wade (WorldBroadcast asks the world's ground and waters); absent where that is not known.
@@ -42,6 +43,8 @@ export type DirectorInput = {
   bodies: readonly DirectorBody[];
   /** entity id → conversation thread and when it last spoke (seconds, same clock as `now`). */
   speaking: ReadonlyMap<string, { thread: string; at: number }>;
+  /** Who is in the middle of a spoken line, and since when: nobody is left in it for less than twice what they are worth. */
+  saying?: ReadonlyMap<string, number>;
   now: number;
   /** Establishing views available in this world (empty: never a landmark). */
   landmarks: readonly Landmark[];
@@ -520,6 +523,7 @@ export class WorldDirector {
     return out;
   }
 
+  private readonly line = new WholeLine();
   choose(input: DirectorInput): DirectorChoice | null {
     if (!this.stories && input.stories) input = { ...input, stories: undefined };
     input = { ...input, bodies: this.stillAt(input) };
@@ -582,8 +586,13 @@ export class WorldDirector {
     if (choice && choice.key !== this.current?.key) {
       // (#11098: nor is there haste to a Soul refused itself, all there is to show)
       if (this.current && now - (choice.kind === 'subjects' && this.refusedUntil(choice) > now ? Math.max(this.lastCut, this.shownAt) : this.lastCut) < MIN_CUT) { this.mark(this.current, input); this.rememberTalk(); return this.current; }
+      // (nor in the middle of what somebody on screen says, but for something worth twice as much)
+      const on = this.current;
+      if (on?.kind === 'subjects' && input.saying && this.refusedUntil(on) <= now && (choice.kind === 'landmark' || choice.score < 2 * on.score)
+        && this.line.waits(on.members.filter(id => ids.has(id)), choice.kind === 'subjects' ? choice.members : [], input.saying)) { this.mark(on, input); this.rememberTalk(); return on; }
       this.lastCut = now; this.noise.clear();
     }
+    this.line.done();
     if (choice && choice !== this.current) { if (choice.key !== this.current?.key) { this.since = this.shownAt = now; this.turns = 0; this.turn = choice.kind === 'subjects' && (choice === this.idler || (choice.score < LANDMARK_SCORE && idleTurns(input))) ? 'idle' : null; this.dozer = this.turn && !night(input) && allAsleep(input) ? choice.key : null; } this.current = choice; }
     if (choice?.kind !== 'subjects' || choice.tier !== 1) this.waited = false;
     if (choice) this.mark(choice, input);
