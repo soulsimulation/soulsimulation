@@ -1341,7 +1341,7 @@ impl Xform {
     }
 }
 
-pub(super) fn kind_of(tree: &Tree, h: Handle) -> String {
+pub(crate) fn kind_of(tree: &Tree, h: Handle) -> String {
     tree.node(h)
         .map(|n| plain(n.kind().as_str()).to_owned())
         .unwrap_or_default()
@@ -1673,7 +1673,12 @@ pub fn without_under_boxes<R>(f: impl FnOnce() -> R) -> R {
 
 /// The boxes of node `h` (an N1 `solids` row each), moved into the frame by `x`, and the box under its slots or its
 /// top ([`under_slots`]) when it has one.
-fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<(), String> {
+pub(crate) fn solids_of(
+    tree: &Tree,
+    h: Handle,
+    x: &Xform,
+    out: &mut Vec<Solid>,
+) -> Result<(), String> {
     solids_with_tops(tree, h, x, out, None)
 }
 

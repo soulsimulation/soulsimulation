@@ -7427,6 +7427,9 @@ mod passage_tests {
     }
 }
 
+#[path = "town_beside.rs"]
+pub mod beside;
+
 #[path = "town_compared.rs"]
 pub mod compared;
 

@@ -1110,3 +1110,111 @@ fn i9014_from_the_ground_up_a_slope_a_place_under_a_deck_is_walked_nearer_to() {
     assert_eq!(stand, None, "no place to stand as a fact");
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
+
+/// #11675, served: a walk to a point where a thing stands goes to the nearest place beside it on the same storey, and
+/// its end says so: `walk.goal-moved`, how far from the point (field 7), the thing (field 9) and `thing` (field 10).
+///
+/// - **A counter in the open**: a crate on the open ground (before, refused `walk.no-ground-there`).
+/// - **A table under a roof**: a crate in the building's lower storey, from outside and from the room (before, the
+///   walk went to the floor above it, where the point is free).
+/// - **A bed upstairs**: a crate on the upper floor, from that floor (before, the walk went down to the room under it).
+#[test]
+fn i11675_a_walk_to_where_a_thing_stands_ends_beside_it_on_the_same_storey() {
+    let mut r = Run::open("beside");
+    let in_building = |p: [i64; 3]| {
+        let w = in_world(
+            &r.im.tree,
+            r.id("building"),
+            Vec3::new(p[0] * 1_000, p[1] * 1_000, p[2] * 1_000),
+        )
+        .expect("the building is placed");
+        [w.x / 1_000, w.z / 1_000]
+    };
+    let (table, bed) = (in_building([500, 0, 3_500]), in_building([500, 0, -3_500]));
+    let down = r.place(table, Some(("building", Some(0))));
+    let up = r.place(bed, Some(("building", Some(1))));
+    let (low, high) = ("building/floor-0", "building/floor-1");
+    for (name, from, place, want) in [
+        ("crate_2", (low, [-900, 0, 3_500]), down, low),
+        ("crate_3", (high, [-900, STOREY, -3_500]), up, high),
+    ] {
+        let (on, at) = r.put_named(0, name, from, "in", place).expect("put");
+        println!("#11675 | {name} rests on {want} at {at:?} mm");
+        assert_eq!(on, r.id(want), "{name}");
+    }
+    let open = [BOWLS_AT[0] + 13_000, BOWLS_AT[1]];
+    let mut wrong = Vec::new();
+    for (what, from, point, thing, want) in [
+        (
+            "in the open",
+            ("ground", [0, 0, 9_000]),
+            open,
+            "crate_4",
+            "ground",
+        ),
+        (
+            "under the upper floor, from outside",
+            ("ground", [0, 0, 9_000]),
+            table,
+            "crate_2",
+            low,
+        ),
+        (
+            "under the upper floor, from the room",
+            (low, [-900, 0, 3_500]),
+            table,
+            "crate_2",
+            low,
+        ),
+        (
+            "on the upper floor, from that floor",
+            (high, [-900, STOREY, -3_500]),
+            bed,
+            "crate_3",
+            high,
+        ),
+    ] {
+        let (ground, on) = (r.id("ground"), r.id(from.0));
+        let (soul, body) = &mut r.souls[1];
+        let body = *body;
+        soul.walk(on, from.1);
+        let to = Value::Array(vec![int(point[0] * 1_000), int(0), int(point[1] * 1_000)]);
+        let came = soul.act("eden:walk", Some(ground), BTreeMap::from([(1, to)]));
+        let (on, at) = placed(&r.dir, body).expect("the body is in the log");
+        let w = in_world(&r.im.tree, on, at).expect("placed");
+        let (x, z) = (w.x / 1_000 - point[0], w.z / 1_000 - point[1]);
+        let off = (x * x + z * z).isqrt();
+        let end = walk_end(&r.dir, body);
+        let named = |id: Id| {
+            let found = r.im.nodes.iter().find(|(_, n)| **n == id);
+            found.map_or("another node", |(k, _)| k.as_str()).to_owned()
+        };
+        let why = came.err();
+        println!(
+            "#11675 | a point {what} | on {}, {off} mm from it | refused: {why:?} | end {end:?} |",
+            named(on)
+        );
+        let says = end.get(&2) == Some(&Value::Bytes(answers::GOAL_MOVED.into()))
+            && end.get(&9) == Some(&r.id(thing).to_value())
+            && end.get(&10) == Some(&Value::Bytes(b"thing".to_vec()))
+            && matches!(end.get(&7), Some(Value::Uint(mm)) if (*mm as i64 - off).abs() <= 2);
+        // Clear of the crate's side (0.25 m) by the body's room, and no farther than its corner asks.
+        if why.is_some() || on != r.id(want) || !(530..=900).contains(&off) || !says {
+            wrong.push(what);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
+}
+
+/// The fields of the last `souls:move-ended` of `body` in the log.
+fn walk_end(dir: &Path, body: Id) -> BTreeMap<u64, Value> {
+    let ended = parts(dir).into_iter().flat_map(|p| p.effects);
+    let ended = ended.filter_map(|e| e.events).flatten();
+    ended
+        .filter(|v| v.name.as_str() == answers::MOVE_ENDED)
+        .filter(|v| v.fields.get(&1) == Some(&body.to_value()))
+        .last()
+        .map(|v| v.fields)
+        .expect("a walk of its ended")
+}
