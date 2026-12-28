@@ -496,6 +496,10 @@ pub fn openers(copy: &Replica, entries: &Json, effects: &[Effect]) -> R<Vec<Open
             }
         }));
     }
+    // An act of one thing brings back only its own.
+    if things.len() != 1 {
+        return Ok(Vec::new());
+    }
     let mut found = Vec::new();
     for id in things {
         let (Some(h), Some(before)) = (tree.handle(id), was.handle(id)) else {
@@ -554,6 +558,10 @@ fn gives(entry: &Json, form: &str) -> Option<BTreeMap<u64, Value>> {
 
 /// The points of the thing that act `form` of `entry` is done at; none where it takes more than walks and moves there.
 fn done_at(entry: &Json, form: &str) -> Option<Vec<Vec3>> {
+    // One that joins a role has its walk put in by the world, and no step that says so.
+    if form_runner::role_reach(entry, form).is_some() {
+        return None;
+    }
     let args = form_runner::Args::new();
     let needs = entry.get("forms")?.get(form)?.get("needs");
     let near = |n: &&Json| n.get("need").and_then(Json::str) == Some("within_reach");

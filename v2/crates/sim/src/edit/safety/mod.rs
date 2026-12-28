@@ -156,6 +156,10 @@ struct Sides {
     /// Where the rise of each held body judged ends after the change: found once, when the change is checked, and read
     /// again on its commit tick.
     rises: Rises,
+    /// What [`Guard::parts_off`] and [`Guard::walks_to`] found for a part of the ground: many bodies share one, and the
+    /// commit tick asks again for those that the check asked for.
+    lost: Found<(Mask, Vec<u32>, Vec<u32>)>,
+    walks: Found<(Mask, Vec<u32>, [i64; 3], i64)>,
     /// The things whose origin lies within [`FREE_NEAR`] of a box the change newly stands (#8544): the ones whose free
     /// places' stand points are judged ([`Guard::stand_blocked`]).
     near: BTreeSet<Id>,
@@ -170,6 +174,27 @@ type Tops = Option<Arc<Terrain>>;
 pub(crate) struct Rises(Mutex<Kept>);
 
 type Kept = BTreeMap<(Id, u64, [i64; 2], Mask), (Arc<Rise>, Option<End>)>;
+
+/// Answers that follow from the two grounds and the question alone, each found once.
+struct Found<K>(Mutex<BTreeMap<K, bool>>);
+
+impl<K> Default for Found<K> {
+    fn default() -> Self {
+        Found(Mutex::new(BTreeMap::new()))
+    }
+}
+
+impl<K: Ord> Found<K> {
+    fn get(&self, ask: K, find: impl FnOnce(&K) -> bool) -> bool {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(said) = all.get(&ask) {
+            return *said;
+        }
+        let said = find(&ask);
+        all.insert(ask, said);
+        said
+    }
+}
 
 /// Where a rise ends: whether the body has a way out from there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,6 +261,33 @@ impl Footing for OnSide<'_> {
     fn sealed(&self, p: Vec3) -> bool {
         let at = self.ground.at([p.x, p.z]);
         at.is_some_and(|(q, _)| !self.side.out_piece(q, self.has))
+    }
+}
+
+impl Sides {
+    /// Whether ground of the parts `was` before the change is still ground after it and in none of the parts `now`, for
+    /// abilities `m`.
+    fn lose(&self, m: usize, was: &[u32], now: &[u32]) -> bool {
+        // Only pieces where they could walk are looked at: who had no way out had few.
+        let before = &self.before.parts[m];
+        let there = |q: &u32| was.contains(&before[*q as usize]);
+        let patch = |map: &Map, q: u32| (map.patch_of(q).node, map.patch_of(q).square);
+        let patches: BTreeSet<_> = (0..before.len() as u32)
+            .filter(there)
+            .map(|q| patch(&self.before.map, q))
+            .collect();
+        let map = &self.after.map;
+        (0..map.counts().0 as u32).any(|q| {
+            let at = patch(map, q);
+            !now.contains(&self.after.parts[m][q as usize])
+                && patches.contains(&at)
+                && area2(map, q) >= ROOM
+                && map.standing(q).into_iter().any(|p| {
+                    let p = Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000);
+                    let spot = self.before.map.spot_near(at.0, p, AT_EDGE);
+                    spot.is_some_and(|b| there(&b.piece))
+                })
+        })
     }
 }
 
@@ -625,6 +677,8 @@ impl Sides {
             before: b,
             after: Side::of(a, a_tops),
             rises: Rises::default(),
+            lost: Found::default(),
+            walks: Found::default(),
         }
     }
 }
@@ -1009,9 +1063,10 @@ impl Guard {
         let (map, parts) = (&s.after.map, &s.after.parts[usize::from(w.has & ALL)]);
         let from = s.after.parts_of(&s.places, &s.rises, w);
         // A body that would be shut in has few pieces left to it.
-        (0..parts.len() as u32)
-            .filter(|&q| from.contains(&parts[q as usize]))
-            .any(|q| {
+        let ask = (w.has & ALL, from, [at.x, at.y, at.z], near);
+        s.walks.get(ask, |(_, from, ..)| {
+            let mut theirs = (0..parts.len() as u32).filter(|&q| from.contains(&parts[q as usize]));
+            theirs.any(|q| {
                 let node = map.patch_of(q).node;
                 let floor = map.is_floor(node);
                 let Some(p) = (if floor { map.local(node, at) } else { Some(at) }) else {
@@ -1027,6 +1082,7 @@ impl Guard {
                 (-HAND_LOW * 1000..=HAND_HIGH * 1000).contains(&(p.y - foot))
                     && map.off_piece(q, [p.x / 1000, p.z / 1000]) <= near
             })
+        })
     }
 
     /// The refusal of body `w`, that had no way out before the change, when the change takes ground from it that it could
@@ -1039,26 +1095,8 @@ impl Guard {
             return None;
         }
         let now = s.after.parts_of(&s.places, &s.rises, w);
-        // Only pieces where it could walk are looked at: a body with no way out had few.
-        let before = &s.before.parts[m];
-        let there = |q: &u32| was.contains(&before[*q as usize]);
-        let patch = |map: &Map, q: u32| (map.patch_of(q).node, map.patch_of(q).square);
-        let patches: BTreeSet<_> = (0..before.len() as u32)
-            .filter(there)
-            .map(|q| patch(&s.before.map, q))
-            .collect();
-        let map = &s.after.map;
-        let lost = (0..map.counts().0 as u32).any(|q| {
-            let at = patch(map, q);
-            !now.contains(&s.after.parts[m][q as usize])
-                && patches.contains(&at)
-                && area2(map, q) >= ROOM
-                && map.standing(q).into_iter().any(|p| {
-                    let p = Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000);
-                    let spot = s.before.map.spot_near(at.0, p, AT_EDGE);
-                    spot.is_some_and(|b| there(&b.piece))
-                })
-        });
+        let lost = |(_, was, now): &(Mask, Vec<u32>, Vec<u32>)| s.lose(m, was, now);
+        let lost = s.lost.get((w.has & ALL, was, now), lost);
         lost.then(|| Unsafe {
             name: CUTS_OFF,
             soul: w.soul,
