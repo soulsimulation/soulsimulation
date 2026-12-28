@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 /** The module is its source in capitals; a rule that asks for a file is one with the word `open`. */
 const RUSTC = `#!/usr/bin/env node
+if (process.argv[2] === '--version') { console.log('rustc ' + (process.env.RUSTUP_TOOLCHAIN || '1.2.3') + ' (abc 2026-01-01)'); process.exit(0); }
 const { readFileSync, writeFileSync } = require('node:fs'), out = k => process.argv.find(a => a.startsWith('--emit=' + k + '=')).split('=')[2];
 const rule = readFileSync('rule.rs', 'utf8'); if (rule.includes('no rust')) { console.error('error: expected item'); process.exit(1); }
 writeFileSync(out('link'), rule.toUpperCase()); writeFileSync(out('dep-info'), 'rule.rs:\\n' + (rule.includes('include') ? '../other.rs:\\n' : ''));
@@ -27,9 +28,9 @@ function checkout(t) {
   const put = (file, text, mode) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); if (mode) chmodSync(join(root, file), mode); };
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
   for (const file of ['v2/addons/check.mjs', 'v2/addons/build.sh', '.github/scripts/guards.mjs']) { mkdirSync(dirname(join(root, file)), { recursive: true }); cpSync(join(REPO, file), join(root, file)); }
-  put('bin/package.json', '{"type":"commonjs"}'); put('bin/rustc', RUSTC, 0o755); put('bin/worldd', WORLDD, 0o755); put('.gitignore', 'bin/\n'); put('v2/engine.rs', 'the engine');
-  git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-qm', 'main'); git('update-ref', 'refs/remotes/origin/main', 'HEAD'); git('switch', '-qc', 'mine');
-  const env = { ...process.env, PATH: join(root, 'bin') + delimiter + process.env.PATH };
+  put('bin/package.json', '{"type":"commonjs"}'); put('bin/rustc', RUSTC, 0o755); put('bin/worldd', WORLDD, 0o755); put('.gitignore', 'bin/\n'); put('v2/engine.rs', 'the engine'); put('v2/rust-toolchain.toml', '[toolchain]\nchannel = "1.2.3"\n');
+  git('init', '-q', '-b', 'main'); git('remote', 'add', 'origin', 'https://github.com/soulsimulation/soulsimulation.git'); git('add', '-A'); git('commit', '-qm', 'main'); git('update-ref', 'refs/remotes/origin/main', 'HEAD'); git('switch', '-qc', 'mine');
+  const env = { ...process.env, RUSTUP_TOOLCHAIN: '', PATH: join(root, 'bin') + delimiter + process.env.PATH };
   return {
     root, put, git, env,
     addon(rule, module = rule.toUpperCase()) { put('v2/addons/late-fog/rule.rs', rule); put('v2/addons/late-fog/days.json', '{}'); put('v2/addons/late-fog/late_fog.wasm', module); },
@@ -82,10 +83,30 @@ test('the official main is upstream/main where a fork is origin; without either 
   c.git('update-ref', 'refs/remotes/elsewhere/main', c.git('commit-tree', '-m', 'cut short', 'HEAD^{tree}').trim());
   let r = c.ask('late-fog', '--base', 'elsewhere/main'); assert.equal(r.no, 1, r.said); assert.match(r.said, /cut short.*git fetch --unshallow/);
   c.git('update-ref', '-d', 'refs/remotes/upstream/main'); c.git('update-ref', '-d', 'refs/remotes/origin/main');
-  assert.match(c.ask().said, /upstream\/main, origin\/main: not in this checkout/);
+  assert.match(c.ask().said, /the official main is not known here/);
   c.addon('no rust'); assert.match(c.ask().said, /rule\.rs does not build:\n {4}error: expected item/);
   assert.match(c.ask('late-fog', '--worldd', '/nowhere/worldd').said, /usage/);
   for (const name of ['Late', '../x', 'none-such']) assert.equal(c.ask(name).code, 2, name);
   r = spawnSync(process.execPath, ['v2/addons/check.mjs', 'late-fog', '--worldd', '/nowhere/worldd'], { cwd: c.root, env: c.env, encoding: 'utf8' });
   assert.match(r.stdout, /\/nowhere\/worldd: not found/);
+});
+
+test('a fork as origin does not stand for the official main: what lies on its main already is counted', (t) => {
+  const c = checkout(t); c.put('v2/engine.rs', 'the engine, always foggy'); c.commit();
+  c.git('update-ref', 'refs/official', 'refs/remotes/origin/main'); c.git('update-ref', 'refs/remotes/origin/main', 'HEAD'); c.addon('fog'); c.commit();
+  for (const url of ['https://github.com/someone/soulsimulation.git', 'git@github.com:not-soulsimulation/soulsimulation.git', '../soulsimulation']) {
+    c.git('remote', 'set-url', 'origin', url); const { code, said, no } = c.ask();
+    assert.equal(code, 1, url); assert.equal(no, 1, said); assert.match(said, /the official main is not known here.*--base/);
+  }
+  assert.match(c.ask('late-fog', '--base', 'refs/official').said, /NO {2}v2\/engine\.rs: outside/);
+  c.git('update-ref', 'refs/remotes/origin/main', 'refs/official');
+  for (const url of ['git@github.com:soulsimulation/soulsimulation.git', 'https://github.com/SoulSimulation/soulsimulation']) {
+    c.git('remote', 'set-url', 'origin', url); assert.match(c.ask().said, /NO {2}v2\/engine\.rs: outside/, url);
+  }
+});
+
+test("another compiler than GitHub's is told, though its module is the same", (t) => {
+  const c = checkout(t); c.addon('fog'); c.commit(); c.env.RUSTUP_TOOLCHAIN = '1.2.4';
+  const { code, said, no } = c.ask();
+  assert.equal(code, 1); assert.equal(no, 1, said); assert.match(said, /rustc here is 1\.2\.4, and GitHub builds with 1\.2\.3/);
 });

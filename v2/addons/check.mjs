@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // What GitHub's first step asks of an add-on handed in (#10896, .github/workflows/addon.yml), asked at home: by the same
-// guard, the same build.sh and the same worldd. Before a pull request is sent, for there every push of a fork waits until a
-// maintainer starts the checks.
+// guard and the same build.sh, and by the worldd you name. GitHub builds its own from the official main, so with an older
+// one the last answer can differ. Before a pull request is sent, for there every push of a fork waits until a maintainer
+// starts the checks.
 //
 //   node v2/addons/check.mjs <name> --worldd <path to worldd> [--base <ref>]
 //
 // It builds rule.rs (`rustup`; v2/rust-toolchain.toml names the compiler, no engine is built) and says all it finds, not
-// the first thing alone. It changes nothing in the folder. --base is the official main: `upstream/main` where `gh repo fork
-// --remote` has made that, else `origin/main`; fetch it first. Exit 0: the first step has nothing against it. The second,
+// the first thing alone. It changes nothing in the folder. Build worldd from this checkout: an older one doesn't know a newer
+// question. --base is the official main: `upstream/main` where `gh repo fork --remote` has made that, else `origin/main`
+// where origin is the official repository; fetch it first. Exit 0: nothing was found against it. The second,
 // two throwaway worlds, runs on GitHub; then an agent reads it and a maintainer decides.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -17,7 +19,10 @@ import { fileURLToPath } from 'node:url';
 import { checkAddon, rawChanges } from '../../.github/scripts/guards.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const USAGE = 'usage: node v2/addons/check.mjs <name> --worldd <path to worldd> [--base <ref>]';
+const USAGE = `usage: node v2/addons/check.mjs <name> --worldd <path to worldd> [--base <ref>]
+  --worldd  the engine's program, built from this checkout: an older one doesn't know a newer question
+  --base    the official main, when neither upstream/main nor origin/main is that`;
+const OFFICIAL = /[:/]soulsimulation\/soulsimulation(\.git)?\/?$/i;
 const lastOf = (said, n) => String(said ?? '').trim().split('\n').slice(-n).join('\n');
 
 /** What the first step has to say of add-on `name` in the checkout `root`: [{ ok, said }], one for each thing it asks. */
@@ -28,14 +33,17 @@ export function check({ root = ROOT, name, worldd, base }) {
   const say = (ok, said) => all.push({ ok, said });
 
   // 1. The change: this folder and nothing else, by what is committed, for that is what a pull request sends.
-  const from = base ?? ['upstream/main', 'origin/main'].find(known);
+  // An origin that is a fork is not asked: what already lies on its main would not be counted, and a pull request sends it.
+  const official = () => { try { return OFFICIAL.test(git('remote', 'get-url', 'origin').trim()); } catch { return false; } };
+  const from = base ?? (known('upstream/main') ? 'upstream/main' : known('origin/main') && official() ? 'origin/main' : undefined);
   const meets = ref => { try { git('merge-base', ref, 'HEAD'); return true; } catch { return false; } };
-  if (!from || !known(from)) say(false, `${from ?? 'upstream/main, origin/main'}: not in this checkout. Fetch the official main and name it with --base`);
+  if (!from) say(false, 'the official main is not known here: there is no upstream/main, and origin/main is not there or not the official repository\'s. Fetch the official main and name it with --base');
+  else if (!known(from)) say(false, `${from}: not in this checkout. Fetch the official main and name it with --base`);
   else if (!meets(from)) say(false, `this checkout is cut short: it doesn't reach back to where it left ${from}. git fetch --unshallow, then ask again`);
   else {
     const found = checkAddon(rawChanges(git('diff', '--raw', '--no-renames', '--no-ext-diff', '-z', `${from}...HEAD`)));
     if (found.name && found.name !== name) say(false, `the commits since ${from} change v2/addons/${found.name}, not ${folder}`);
-    else if (!found.name) say(false, `nothing of ${folder} is committed since ${from}. Commit it: git add -f ${folder}`);
+    else if (!found.name) say(false, `nothing of ${folder} is committed since ${from}. Commit it: git add -f ${folder}, then git commit`);
     else if (found.problems.length) for (const p of found.problems) say(false, p);
     else say(true, `it changes ${folder} and nothing else since ${from}: ${found.isNew ? 'a new one' : 'a change to one that is there already'}`);
     // -f: a folder kept out of sight (.git/info/exclude) is seen too.
@@ -48,6 +56,10 @@ export function check({ root = ROOT, name, worldd, base }) {
   try {
     const build = spawnSync(join(root, 'v2/addons/build.sh'), [name, built], { encoding: 'utf8' });
     if (!existsSync(join(dir, module))) say(false, `${folder}/${module}: not there. Make it: v2/addons/build.sh ${name}`);
+    // Another compiler may make other bytes than GitHub's, which is the one v2 names.
+    const wants = /^channel *= *"(.*)"$/m.exec(readFileSync(join(root, 'v2/rust-toolchain.toml'), 'utf8'))?.[1];
+    const has = spawnSync('rustc', ['--version'], { cwd: dir, encoding: 'utf8' }).stdout?.split(' ')[1]; // none: build.sh has said it
+    if (has && has !== wants) say(false, `rustc here is ${has}, and GitHub builds with ${wants} (v2/rust-toolchain.toml), so its module may differ. Use rustup's rustc, with no RUSTUP_TOOLCHAIN set`);
     if (build.status !== 0) say(false, `rule.rs does not build:\n${/rustc: (command )?not found/.test(build.stderr) ? 'rustc is not found. It comes with https://rustup.rs' : lastOf(build.stderr || build.error?.message, 12)}`);
     else if (existsSync(join(dir, module))) {
       const same = readFileSync(built).equals(readFileSync(join(dir, module)));
@@ -68,7 +80,7 @@ function main(argv) {
   if (!existsSync(join(ROOT, 'v2/addons', name))) { console.error(`v2/addons/${name}: no such folder`); return 2; }
   const all = check({ name, worldd, base }), bad = all.filter(a => !a.ok).length;
   for (const { ok, said } of all) console.log(`${ok ? 'ok ' : 'NO '} ${said.replaceAll('\n', '\n    ')}`);
-  console.log(bad ? `\nThe first step on GitHub would stop it: ${bad} to mend.` : '\nThe first step on GitHub has nothing against it. Two throwaway worlds follow there, then an agent reads it, and a maintainer decides.');
+  console.log(bad ? `\nNot ready to send: ${bad} to mend.` : '\nNothing found against it. On GitHub the first step asks the same, with the engine of the official main. Two throwaway worlds follow, then an agent reads it, and a maintainer decides.');
   return bad ? 1 : 0;
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));
