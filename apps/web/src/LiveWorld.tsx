@@ -180,7 +180,6 @@ function broadcastMineStandIn():readonly string[]|null{
   return localHost(location.hostname)&&q.has('mine')?(q.get('mine')??'').split(',').filter(Boolean):null;
 }
 const loadOldKit=()=>oldKitLoad??=import('./old-scene-kit.ts').then(m=>oldKit=m,e=>{oldKitLoad=null;throw e;});
-if(!newWorld)void loadOldKit().catch(()=>{});
 import { cameraModeAfterGesture, createWorldViewerHandle, viewerPresentation, type WorldViewerHandle, type WorldViewerState } from './WorldViewer.ts';
 import {
   agoText, chunkAt, clockText, Daylight, mergeWindow, MAX_PAST_CHUNKS, oldLandFor, parseSceneInfo, placeOf, plainWords, rewindWindow, recordingTick, shiftIso, validChunks, WorldGeometry,
