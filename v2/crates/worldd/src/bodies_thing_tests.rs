@@ -1915,3 +1915,210 @@ fn a_floor_is_as_far_as_its_nearest_point_never_as_its_record() {
     let turned = ahead(&mut b, &live);
     assert!(turned.x < -999_900, "to the deck's edge, west: {turned:?}");
 }
+
+/// Trial only: every thing of the facts `L22_FACTS`: the place a walk to it from one free start is given, and its cost.
+#[test]
+fn l22_every_thing_is_walked_to() {
+    use sim::walk::{Mark, World as _};
+    let Ok(paths) = std::env::var("L22_FACTS") else {
+        return;
+    };
+    for path in paths.split(',') {
+        let text = std::fs::read_to_string(path).unwrap();
+        let facts = json::parse(&text).unwrap();
+        let mut of: BTreeMap<String, (String, String)> = BTreeMap::new();
+        let mut order: Vec<String> = Vec::new();
+        for t in facts.get("things").and_then(|v| v.arr()).unwrap_or(&[]) {
+            let s = |k: &str| t.get(k).and_then(|v| v.str()).unwrap_or("").to_owned();
+            of.insert(s("id"), (s("name"), s("parent")));
+            order.push(s("id"));
+        }
+        let im = import_eden::load(&text).expect("the facts load");
+        let ground = im.nodes["ground"];
+        let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let nodes = im.nodes;
+        let mut town =
+            Town::new(im.tree, ground, sim::links::Doors::new(header, im.rules, next)).unwrap();
+        let id = |n| Id::new(Scope([0x99; 16]), n).unwrap();
+        let walker = id(1);
+        let grid: Vec<Vec3> = (-8..=8)
+            .flat_map(|x| (-8..=8).map(move |z| Vec3::new(x * 10 * M + 500_000, 0, z * 10 * M + 500_000)))
+            .collect();
+        let start = {
+            let view = town.view_for(walker).unwrap();
+            let reached = |a: &Vec3| {
+                grid.iter().filter(|b| view.stand_reached(ground, **b, (ground, *a)).is_some()).count()
+            };
+            *grid.iter().filter(|a| view.on_map(ground, **a)).max_by_key(|a| (reached(a), a.x, a.z)).unwrap()
+        };
+        let m = town.surfaces[&ground]
+            .place(walker, Frame { node: ground, slot: None }, start, Quat::IDENTITY)
+            .expect("placed");
+        println!("START {path} {start:?}");
+        let mut b = Bodies::new(town, 50_000).expect("the bodies");
+        b.add_body(humanoid(), m).expect("added");
+        let mut took: Vec<(u128, String)> = Vec::new();
+        let mut inside: BTreeMap<Id, Vec3> = BTreeMap::new();
+        for pass in ["far", "near"] {
+            for (n, key) in order.iter().enumerate() {
+                let Some(node) = nodes.get(key) else { continue };
+                let (name, parent) = &of[key];
+                let home = of.get(parent).map_or("", |p| p.0.as_str());
+                let Ok(t) = b.goal(None, walker, *node, None) else {
+                    println!("THING {pass} none {key} {home}/{name}: REFUSED goal");
+                    continue;
+                };
+                // Again from where the last walk to a thing of the same floor ended.
+                let (from_node, from) = match pass {
+                    "far" => (ground, start),
+                    _ => match inside.get(&t.node) {
+                        Some(p) if t.node != ground => (t.node, *p),
+                        _ => continue,
+                    },
+                };
+                let who = id(1_000 + n as u64);
+                let tick = 1_000_000 * (n as i64 + 1);
+                let mark = Mark {
+                    who,
+                    node: from_node,
+                    at: from,
+                    waiting: None,
+                    crossing: None,
+                    carried: false,
+                    staying: false,
+                    rests: false,
+                    spot: Some((t, id(100_000 + n as u64))),
+                    crew: false,
+                    holds: false,
+                    place_of: None,
+                    place_partner: None,
+                };
+                let at = std::time::Instant::now();
+                b.town.spots(&[mark], tick).expect("the tables write");
+                let us = at.elapsed().as_micros();
+                took.push((us, format!("{pass} {home}/{name}")));
+                let said = match b.town.spot(who, &t) {
+                    None => "NONE".to_owned(),
+                    Some(Err(e)) => format!("REFUSED {e}"),
+                    Some(Ok(g)) => {
+                        let p = t.point();
+                        let gap = if g.node == t.node {
+                            if t.node != ground {
+                                inside.insert(t.node, g.at);
+                            }
+                            sim::spots::flat(g.at, p) / 10_000
+                        } else {
+                            -1
+                        };
+                        format!(
+                            "{} {}gap {gap} cm at {} {}",
+                            if g.behind { "BEHIND" } else { "own" },
+                            if g.overflow { "OVERFLOW " } else { "" },
+                            g.at.x / 10_000,
+                            g.at.z / 10_000
+                        )
+                    }
+                };
+                let place = if t.node == ground { "open" } else { "room" };
+                println!("THING {pass} {place} {key} {home}/{name}: {said}");
+            }
+        }
+        // Two sent to one table at once, and forty: what each is given, and the slowest pass.
+        let mark = |who: u64, order: u64, t: Target| Mark {
+            who: id(who),
+            node: ground,
+            at: start,
+            waiting: None,
+            crossing: None,
+            carried: false,
+            staying: false,
+            rests: false,
+            spot: Some((t, id(order))),
+            crew: false,
+            holds: false,
+            place_of: None,
+            place_partner: None,
+        };
+        let tables: Vec<&String> = (order.iter())
+            .filter(|k| of[*k].0 == "kitchen-table" && nodes.contains_key(*k))
+            .collect();
+        let mut tick = 1_000_000 * (order.len() as i64 + 10);
+        for many in [2u64, 40] {
+            let mut slowest = (0, String::new());
+            for key in &tables {
+                let home = of.get(&of[*key].1).map_or("", |p| p.0.as_str());
+                let Ok(t) = b.goal(None, walker, nodes[*key], None) else { continue };
+                let marks: Vec<Mark> = (0..many).map(|n| mark(500_000 + n, 600_000 + n, t)).collect();
+                for _ in 0..many + 2 {
+                    tick += 50_000;
+                    let at = std::time::Instant::now();
+                    b.town.spots(&marks, tick).expect("the tables write");
+                    let us = at.elapsed().as_micros();
+                    if us > slowest.0 {
+                        slowest = (us, home.to_owned());
+                    }
+                    if marks.iter().all(|m| b.town.spot(m.who, &t).is_some()) {
+                        break;
+                    }
+                }
+                let given: Vec<String> = (marks.iter())
+                    .map(|m| match b.town.spot(m.who, &t) {
+                        None => "none".into(),
+                        Some(Err(e)) => e.into(),
+                        Some(Ok(g)) => format!(
+                            "{}{}",
+                            if g.behind { "behind:" } else { "" },
+                            if g.node == t.node { (sim::spots::flat(g.at, t.point()) / 10_000).to_string() } else { "out".into() }
+                        ),
+                    })
+                    .collect();
+                println!("CROWD {many} {home}: {}", given.join(" "));
+                tick += 50_000;
+                b.town.spots(&[], tick).expect("let go");
+            }
+            println!("CROWD-SLOWEST {path} {many}: {} us {}", slowest.0, slowest.1);
+        }
+        // Forty at one whose near places are shut by three at rest who hold nothing.
+        let mut slowest = (0, String::new());
+        for key in &tables {
+            let home = of.get(&of[*key].1).map_or("", |p| p.0.as_str());
+            let Ok(t) = b.goal(None, walker, nodes[*key], None) else { continue };
+            let three: Vec<Mark> = (0..3).map(|n| mark(700_000 + n, 800_000 + n, t)).collect();
+            for _ in 0..5 {
+                tick += 50_000;
+                b.town.spots(&three, tick).expect("the tables write");
+            }
+            let mut marks: Vec<Mark> = (three.iter())
+                .filter_map(|m| {
+                    let g = b.town.spot(m.who, &t)?.ok()?;
+                    Some(Mark { node: g.node, at: g.at, rests: true, spot: None, ..*m })
+                })
+                .collect();
+            tick += 50_000;
+            b.town.spots(&[], tick).expect("let go");
+            marks.extend((0..40).map(|n| mark(900_000 + n, 1_000_000 + n, t)));
+            for _ in 0..42 {
+                tick += 50_000;
+                let at = std::time::Instant::now();
+                b.town.spots(&marks, tick).expect("the tables write");
+                let us = at.elapsed().as_micros();
+                if us > slowest.0 {
+                    slowest = (us, home.to_owned());
+                }
+            }
+            tick += 50_000;
+            b.town.spots(&[], tick).expect("let go");
+        }
+        println!("CROWD-SLOWEST {path} 40 with 3 at rest: {} us {}", slowest.0, slowest.1);
+        took.sort();
+        let q = |p: usize| took[(took.len() - 1) * p / 1000].0;
+        println!("TIMES {path}: {} asks, median {} us, 99% {} us, 99.9% {} us", took.len(), q(500), q(990), q(999));
+        let over = |ms: u128| took.iter().filter(|(us, _)| *us > ms * 1000).count();
+        let all: u128 = took.iter().map(|(us, _)| us).sum();
+        println!("TIMES-OVER {path}: over 10 ms {}, 100 ms {}, 500 ms {}, 1 s {}, 1.6 s {}, 2 s {}, all {} ms", over(10), over(100), over(500), over(1000), over(1600), over(2000), all / 1000);
+        for (us, what) in took.iter().rev().take(8) {
+            println!("SLOW {us} us {what}");
+        }
+    }
+}
