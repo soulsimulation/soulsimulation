@@ -17797,7 +17797,7 @@ fn edit_checker(
                                 return Err(crate::edit_places::ended());
                             }
                             let kept = p.take_map();
-                            // Here an edit is refused for a thing that would stand through another.
+                            // Here an edit is refused for a thing that would stand through another, by no structure rule.
                             let (mut places, places_part) =
                                 crate::edit_places::Projection::prepare(
                                     &copy,
@@ -17807,7 +17807,7 @@ fn edit_checker(
                                 )
                                 .inspect_err(|r| {
                                     if r.name == sim::edit::safety::OVERLAPS {
-                                        spot = p.free_spot();
+                                        spot = p.free_spot(&sim::structure::Structure::default());
                                     }
                                 })?;
                             let tree = buildsafe::souls(&copy, &world.kinds);

@@ -60,7 +60,7 @@ use replica::kinds::solid::{self, Solid};
 use replica::pose::{Quat, Vec3};
 use replica::tree::{Handle, Tree};
 use replica::world_model::{plain, show};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod spot;
@@ -89,7 +89,8 @@ pub const SEARCH_TESTS: u64 = 2_000_000;
 /// their boxes meet (the middle of the overlap, the open ground's frame, µm: x, y, z), and, when both are in slots of
 /// one parent, the types of the links between them (a joint, when the kinds declare one: [`Overlap::joined`]). `free`:
 /// where one of the two could stand instead, when a spot is near. `stopped`: the search for one reached
-/// [`SEARCH_TESTS`] first. `inside`: the thing is in the other, and goes through a wall of it ([`walls`]).
+/// [`SEARCH_TESTS`] first. `inside`: the thing is in the other, and goes through a wall of it ([`walls`]). `opening`: it is
+/// a door or a window of that wall, which belongs in an opening and not where the free spot is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Overlap {
     pub thing: Id,
@@ -100,6 +101,7 @@ pub struct Overlap {
     pub free: Option<Free>,
     pub stopped: bool,
     pub inside: bool,
+    pub opening: bool,
 }
 
 /// A spot where nothing is in a thing's way ([`free_spot`]): the node of the change to stand there (the thing, or the
@@ -355,10 +357,12 @@ fn read(
     );
     let mut found: BTreeMap<(Id, Id), Overlap> = BTreeMap::new();
     // Whether `thing` is on a floor of `other`, which holds it, and `w` a wall of that which stood there before.
+    let old = RefCell::new(BTreeMap::new());
     let its_wall = |thing: Id, other: Id, w: &Solid| {
-        let stood = |h| boxes(before, h, gb).contains(w);
+        let had = || before.handle(other).map(|h| boxes(before, h, gb));
+        let stood = |own: &Option<Vec<Solid>>| own.as_ref().is_some_and(|own| own.contains(w));
         walls
-            && before.handle(other).is_some_and(stood)
+            && stood(old.borrow_mut().entry(other).or_insert_with(had))
             && Inside::of(&after, ground, thing, other).is_some_and(|i| i.wall(w))
     };
     // `w`: the box of `other` that `thing` goes through, none where that is its top on legs.
@@ -402,6 +406,7 @@ fn read(
                 free: None,
                 stopped: false,
                 inside,
+                opening: inside && walls::for_an_opening(&after, thing),
             },
         );
     };
@@ -1834,6 +1839,7 @@ mod tests {
             free: None,
             stopped: true,
             inside: false,
+            opening: false,
         };
         assert!(
             o.text().ends_with(&format!(

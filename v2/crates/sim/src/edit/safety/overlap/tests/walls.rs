@@ -156,15 +156,28 @@ fn i11587_the_spot_is_in_the_house_whatever_holds_the_sofa() {
     }
 }
 
-/// A sofa through an inner wall stays on the side its middle is on.
+/// A sofa through an inner wall stays on the side its middle is on, also where a spot on the other side is nearer.
 #[test]
 fn i11587_a_sofa_through_an_inner_wall_stays_on_its_side() {
-    for (x, side) in [(3_500, 1), (2_500, -1)] {
+    let floor = "building/floor-0";
+    // The last has something beside it: over the wall it is 1.75 m to a free spot, on its own side 2 m.
+    for (x, z, side, crowded) in [
+        (3_500, 1_500, 1, false),
+        (2_500, 1_500, -1, false),
+        (3_500, 5_500, 1, true),
+    ] {
         let mut h = house();
-        let (kind, node) = (h.kind.clone(), Ref::Node(h.id("building/floor-0")));
+        if crowded {
+            let beside = [0, 0, 1_700, 1_175, 0, 0, 1_000];
+            let beside = h.thing(9, floor, [6_150, 0, 4_675], &[&beside]);
+            h.placed("beside it", vec![beside]);
+        }
+        let (kind, node) = (h.kind.clone(), Ref::Node(h.id(floor)));
         let sofa = move |at| place(1, &kind, node, None, at, fields(&SOFA, &[]));
-        let [to, ..] = h.told(sofa, [x, 0, 1_500], "building/floor-0");
-        assert!((to - 3_000) * side >= HALF + 90, "from {x}: to {to}");
+        let [to, ..] = h.told(sofa, [x, 0, z], floor);
+        // It may stand in the doorway there, the most of it on its side.
+        let least = if crowded { 0 } else { HALF + 90 };
+        assert!((to - 3_000) * side >= least, "from {x}, {z}: to {to}");
     }
 }
 
@@ -224,6 +237,32 @@ fn i11587_an_opening_cut_in_the_same_edit_lets_its_door_in_and_nothing_else() {
     assert!(other.is_some_and(|o| o.inside), "through another wall");
     let ops = vec![door(&h, 3_000), h.opened(3_000)];
     h.placed("a door in its opening", ops);
+}
+
+/// A door or a window that misses its opening is told as anything is, but the spot in front of the wall is no fact for it:
+/// nobody means it to stand there.
+#[test]
+fn i11587_a_door_beside_its_opening_is_given_no_spot_as_a_fact() {
+    let mut h = house();
+    let tree = h.copy.tree().frozen();
+    let (mut header, version) = (h.copy.header().clone(), h.copy.version());
+    let window = |k: &&Name| plain(k.as_str()) == crate::ground::scene::WINDOW;
+    let window = header.kinds.iter().find(window).cloned().unwrap();
+    let hash = h.kind.as_str().split_once('@').unwrap().1;
+    let door = Name::new(&format!("eden:door@{hash}")).unwrap();
+    header.kinds.push(door.clone());
+    h.copy = Replica::restored(header, tree, version);
+    let frame = fields(&[&[0, 0, 120, 495, 0, 0, 2_100]], &[]);
+    let room = Ref::Node(h.id("building/r0d"));
+    for (kind, a_fact) in [(&h.kind, true), (&door, false), (&window, false)] {
+        let at = [FACE + 100, 0, 3_000];
+        let ops = vec![place(1, kind, room, None, at, frame.clone())];
+        let p = plan(checked(ops), &h.copy, Some(h.ground)).expect("a plan");
+        let words = p.overlaps[0].text();
+        assert!(words.contains("; free spot: ("), "{kind:?}: {words}");
+        let fact = p.free_spot(&crate::structure::Structure::default());
+        assert_eq!(fact.is_some(), a_fact, "{kind:?}: {fact:?}");
+    }
 }
 
 /// A building moved in the edit brings its walls along: what is set into it in the same edit is not judged against them.

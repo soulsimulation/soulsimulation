@@ -226,7 +226,8 @@ prove interrupted pending operations or crash replay.
    thing, and where in `parent` (left out on the open ground) its origin would stand clear, in micrometres. It is the
    nearest spot found, not one the asker meant: a client that takes it says so. The edit is judged anew when it is sent
    with it. Left out when no spot was found, when the thing is in a slot or was put there by no operation of its own
-   (what holds it moved, or the other thing did), and when the edit makes its parent itself.
+   (what holds it moved, or the other thing did), when the edit makes its parent itself, and for a door or a window in a
+   wall of its building: it belongs in an opening, and the spot is in front of the wall.
    A refusal of a kind's need gives its words in their parts too, `13: {1: what, 2: own, 3: then, 4:
    step}`, each UTF-8 bytes, at most 240, left out when empty: what is wrong and what changes by itself (1, 3) and what to
    do next (4) are the world's words, 2 is the kind's own (its `says`). The world's words can hold

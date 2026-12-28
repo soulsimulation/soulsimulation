@@ -428,17 +428,19 @@ async fn i11587_a_free_spot_and_what_goes_with_a_removal_are_told_as_facts() {
             node: Ref::Node(id),
         }]
     };
-    // What is put on it after the edit was planned goes too, and is counted.
+    // What is put on a thing on it after the edit was planned goes too, and is counted.
     let empty = c.crate_at(-44, 46, BTreeMap::new());
-    let made = c.send(vec![empty.clone()], false).await;
-    let (table, planned) = (made.names[&1], served_copy(&c.w).0.version());
-    let mut late = on(&c, 1, M, BTreeMap::new());
+    let ops = vec![empty.clone(), on(&c, 2, 0, BTreeMap::new())];
+    let made = c.send(ops, false).await;
+    assert_eq!(made.kind, 1, "{made:?}");
+    let planned = served_copy(&c.w).0.version();
+    let mut late = on(&c, 1, 0, BTreeMap::new());
     if let Op::Place { parent, .. } = &mut late {
-        *parent = Ref::Node(table);
+        *parent = Ref::Node(made.names[&2]);
     }
     assert_eq!(c.send(vec![late], false).await.kind, 1);
-    let told = c.told_at(remove(table), false, planned).await;
-    let fact = Value::Map(BTreeMap::from([(1, Value::Uint(1))]));
+    let told = c.told_at(remove(made.names[&1]), false, planned).await;
+    let fact = Value::Map(BTreeMap::from([(1, Value::Uint(2))]));
     assert_eq!(told.get(&14), Some(&fact), "{told:?}");
     let made = c.send(vec![empty], false).await;
     let told = c.told(remove(made.names[&1]), false).await;

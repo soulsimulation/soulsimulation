@@ -109,8 +109,11 @@ What a thing stands in is not set aside where the thing stands on a floor and go
 in that room. The wall is a box of what holds the thing, at any depth, that rises in front of a body on that floor. What
 belongs in a wall stays right: a lamp or a shelf on it stands on no floor, a door is in its slot, and a wall whose
 opening is cut in the same edit is not there. It is asked of a creator's edit and of an undo, not of a Soul's set-down.
+What stood through its building before the edit is nobody's fault, and that goes by pairs: a thing sunk more than 1 cm into
+the slab of its floor is not told of a wall either when it is moved.
 
-The free spot is a fact of the refusal too, with the operation it is for, and an edit that takes something away says in
+The free spot is a fact of the refusal too, with the operation it is for (not for a door or a window, which belongs in an
+opening and not in front of the wall), and an edit that takes something away says in
 its receipt how many things went with it and which were a Soul's own ([intents](../../v2/docs/intents.md), rule 8).
 
 The world's own creator can say of an edit which things of the same file already stand here (parameter 10 of the edit

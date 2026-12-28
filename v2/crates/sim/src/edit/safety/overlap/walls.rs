@@ -11,8 +11,11 @@
 //! an opening cut in the same edit for what goes into it, bring walls of their own.
 
 use super::*;
-use crate::ground::scene::{Surface, floors_held};
+use crate::ground::scene::{Surface, WINDOW, floors_held};
 use crate::ground::{BODY_HIGH, STEP};
+
+/// The world's own door.
+const DOOR: &str = "eden:door";
 
 /// A thing's own boxes and its top on its legs.
 type Its<'a> = (&'a [Solid], Option<&'a (Solid, i64)>);
@@ -70,6 +73,12 @@ impl Inside {
         let here = |f: &Surface| (f.y - self.floor).abs() <= LOW;
         floors.filter(here).map(|f| f.ring).collect()
     }
+}
+
+/// Whether `thing` belongs in an opening of a wall: the world's own door or window.
+pub(super) fn for_an_opening(tree: &Tree, thing: Id) -> bool {
+    let node = tree.handle(thing).and_then(|h| tree.node(h));
+    node.is_some_and(|n| [DOOR, WINDOW].contains(&plain(n.kind().as_str())))
 }
 
 /// Whether one of two things on `tree` stands in the other and through a wall of it.

@@ -164,9 +164,10 @@ fn i11587_whose_they_were_is_said_and_nothing_of_what_is_hidden() {
 #[test]
 fn i11587_of_many_the_first_are_named_and_the_rest_is_counted() {
     let mut w = world(800);
-    let many = w.boxes.len().min(40);
+    let own: Vec<Id> = w.boxes.iter().take(40).copied().collect();
+    let many = own.len();
     assert!(many > STAYED_MOST, "{many} boxes in it");
-    for id in w.boxes[..many].to_vec() {
+    for id in own {
         w.owned(id, soul(1).to_value());
     }
     let went = w.goes(&[removes(w.building)], &[]);

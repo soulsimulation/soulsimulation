@@ -177,11 +177,11 @@ impl Planned {
         self.overlaps.iter().find(|o| !o.joined_in(structure))
     }
 
-    /// The free spot that [`commit`] names for the first pair it refuses, as a fact (#11587): none where there is no such
-    /// pair or no spot, and where the edit doesn't give what would stand there a position itself, or puts it in something
-    /// it makes.
-    pub fn free_spot(&self) -> Option<NextStep> {
-        let through = self.through(&Structure::default())?;
+    /// The free spot that its refusal names for that pair, as a fact (#11587): none where there is no such pair or no spot,
+    /// where the edit doesn't give what would stand there a position itself, or puts it in something it makes, and for a
+    /// door or a window, which belongs in an opening.
+    pub fn free_spot(&self, structure: &Structure) -> Option<NextStep> {
+        let through = self.through(structure).filter(|o| !o.opening)?;
         let safety::Free { node, parent, at } = through.free.clone()?;
         let new = self.placed.get(&node);
         let named = |r: &Ref| match r {
