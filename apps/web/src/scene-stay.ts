@@ -25,6 +25,8 @@ const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = 30, PLA
 /** In a room: how often the picture is judged (s; `SLOW` on a page that does not keep time), how long it may be worse before
  *  another place is looked for, and the lens (degrees tall), from the closest to the widest. */
 const JUDGED = 1, WORSE = 3, LENS = [30, 62] as const;
+/** Everybody has left the room: the picture taken instead stands this long before the room's can come back, and a room's before it is left for that (s). */
+const STANDS = 3;
 /** The camera of a room stands, and turns after its people: from so far off its middle (m), with this spring (1/s: no jerk at its
  *  start or its end), until they are in the middle again. Who only shifts about does not move it. It looks a little ahead of who walks
  *  (`LEAD`, s), and its lens leaves them so much room to each side (m): a phone's picture is narrow. */
@@ -405,8 +407,8 @@ export class SceneStay {
         // (while as many are seen as before, somebody who turns about say, a shot has its time)
         search = was.badAt !== null && now - was.badAt >= WORSE && (is.seen < was.seen || now - was.since >= HOLD.turns);
         // (nobody of them is here, or stands: all take a step at once, say. That counts by itself, or a picture that was worse before is given up for it at once. In a room there is nothing to
-        // wait for once they are gone, but for a step out and back in)
-        if (!ids.length) { was.empty ??= now; search = now - was.empty >= (room === OPEN ? WORSE : HOLD.lost); }
+        // wait for once they are gone, but for a step out and back in; and no picture is taken for less than STANDS: not the room's, nor the one after it)
+        if (!ids.length) { was.empty ??= now; search = room === OPEN ? now - was.empty >= WORSE : now - was.empty >= HOLD.lost && now - was.since >= STANDS; }
         // (a place shows only some of them, the best there was then: one worth clearly more is taken once there is one, more people alone are no reason)
         if (!search && was.badAt === null && is.seen < ids.length && now - was.all >= PARTLY && !ids.some(id => /^(walk|jog|run)/.test(frame[id].activity ?? ''))) { search = partly = true; was.all = now; back = BACK; is = r.drawn(() => this.judge(was.pose, ids, aspect, true, BACK)); }
         // (#11512: its time is up: another side of the same people, not in the middle of a line or a throw)
@@ -415,7 +417,7 @@ export class SceneStay {
         if (search && !ids.length) { room = first(); ids = within(room); }
       }
       if (search) {
-        if (!room || room !== OPEN && !plans.of(room)) { on.room = null; return null; }
+        if (!room || room !== OPEN && !plans.of(room)) { on.room = null; if (was && was.room !== OPEN) on.roomless = now + STANDS; return null; }
         if (!was) { r.prepare(roots); listed = true; }
         on.search = { room, ids, is, partly, side, steps: this.find(room, ids, aspect, back, side ? { at: was!, is, now } : null) };
       }
