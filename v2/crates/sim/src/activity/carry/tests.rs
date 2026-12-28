@@ -1712,7 +1712,11 @@ mod from_entry {
 mod each_step {
     use replica::rules::json::parse;
 
-    use super::super::{Fixed, Load, Quad, SWEEP_STEP, node_bears, node_way, outline, way};
+    use super::super::{
+        Fixed, Load, Meets, Quad, SWEEP_STEP, len, node_bears, node_way, outline, resting_outline,
+        step_way, way, yaw_toward,
+    };
+    use crate::ground::scene::Xz;
 
     const M: i64 = 1_000_000;
 
@@ -1918,6 +1922,98 @@ mod each_step {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../content/kinds/construction/rack_upright.json");
         Load::of(&parse(&std::fs::read_to_string(root).unwrap()).unwrap()).unwrap()
+    }
+
+    /// A rack's beam, 2742 by 51 mm, as two hold it who stand to either side of it: level, `yaw` thousandths of a degree
+    /// off the line between them. The ends of its node with the beam along x and its middle at `[x, z]`.
+    fn beam_across(yaw: i64) -> (Load, impl Fn(Xz) -> (Xz, Xz)) {
+        use replica::pose::Quat;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/construction/rack_beam.json");
+        let beam = Load::of(&parse(&std::fs::read_to_string(root).unwrap()).unwrap()).unwrap();
+        let turn = Quat::from_yaw_mdeg(yaw).unwrap().then(beam.turn).unwrap();
+        let line = Quat::from_yaw_mdeg(-yaw).unwrap();
+        let d = line.rotate(replica::pose::Vec3::new(M, 0, 0)).unwrap();
+        let at = move |[x, z]: Xz| ([x + d.x, z + d.z], [x - d.x, z - d.z]);
+        (Load { turn, ..beam }, at)
+    }
+
+    /// The box round a beam held across its carriers' line reaches 0.7 m to either side of the beam. Two posts 0.3 m
+    /// apart let the beam through between them, as they do where it is set in.
+    #[test]
+    fn a_beam_held_across_its_carriers_line_goes_where_the_beam_itself_has_room() {
+        for yaw in [30_630, -30_630] {
+            let (load, at) = beam_across(yaw);
+            let posts = [200_000, -200_000].map(|z| post(3 * M, z, 50_000));
+            let posts = Fixed::new(posts.to_vec());
+            let (f, b) = at([3 * M, 0]);
+            let bounds = outline(f, b, &load.as_held().unwrap().0);
+            assert_eq!(posts.hits(&bounds).len(), 2, "its bounds meet both");
+            way(&posts, &load, at([0, 0]), at([6 * M, 0]), &[]).expect("between the two");
+            // One right in its way stops it, and so does one it would only brush.
+            for z in [0, 70_000, -70_000] {
+                let fixed = Fixed::new(vec![post(3 * M, z, 50_000)]);
+                let r = way(&fixed, &load, at([0, 0]), at([6 * M, 0]), &[]).unwrap_err();
+                assert_eq!(r.name, "carry-load-blocked", "{z}");
+            }
+        }
+    }
+
+    /// A pole 5 mm thick is met wherever a beam goes over it, sideways or by a corner as its carriers turn: nothing
+    /// slips between two looks.
+    #[test]
+    fn nothing_slips_between_two_looks_at_a_beam_on_its_way() {
+        let (load, at) = beam_across(30_630);
+        for k in 0..60 {
+            let pole = Fixed::new(vec![post(1_300_000, 400_000 + k * 1_000, 2_500)]);
+            let r = way(&pole, &load, at([0, 0]), at([0, M]), &[]);
+            assert_eq!(r.unwrap_err().name, "carry-load-blocked", "sideways, {k}");
+            // Its carriers go round its middle, 40 degrees in one walk: its corners go further than they do.
+            let (from, to) = (at([0, 0]), beam_across(70_630).1([0, 0]));
+            let pole = Fixed::new(vec![post(1_250_000, 300_000 + k * 1_000, 2_500)]);
+            let r = way(&pole, &load, from, to, &[]);
+            assert_eq!(r.unwrap_err().name, "carry-load-blocked", "turned, {k}");
+        }
+    }
+
+    /// Whichever way it is held off its carriers' line, and wherever they head, what it meets things with is the
+    /// rectangle it is set down in.
+    #[test]
+    fn a_load_meets_things_where_it_would_be_set_down() {
+        for yaw in [30_630, -30_630, 149_370, 75_000] {
+            let load = beam_across(yaw).0;
+            for (x, z) in [(3, 0), (0, 3), (-3, 1), (2, -5), (-1, -4)] {
+                let (front, back) = ([M + x * M, z * M], [M - x * M, -z * M]);
+                let turn = yaw_toward([x * M, z * M]).unwrap();
+                let set_down = resting_outline(&load, (replica::pose::Vec3::new(M, 0, 0), turn));
+                let met = Meets::of(&load).unwrap().at(front, back);
+                for (a, b) in met.iter().zip(set_down.unwrap()) {
+                    let off = len([a[0] - b[0], a[1] - b[1]]);
+                    // A yaw is a quaternion of whole steps: its far corner is off by some micrometres.
+                    assert!(off <= 50, "{yaw} {x} {z}: {a:?} {b:?}");
+                }
+            }
+        }
+        // Along its node, across it and turned end for end, its bounds are its rectangle, to the micrometre.
+        for yaw in [0, 90_000, 180_000, 270_000] {
+            let own = Meets::of(&beam_across(yaw).0).unwrap().own;
+            assert!(own.is_none(), "{yaw}");
+        }
+    }
+
+    /// A box 2 mm beside the beam where its carry began is among those it began by, though the beam is not in it. A
+    /// step that drifts 4 mm toward it is taken, as before. With none of them named it is not.
+    #[test]
+    fn a_beam_that_began_right_beside_a_box_may_still_drift() {
+        let (load, at) = beam_across(30_630);
+        let fixed = Fixed::new(vec![post(0, load.half.x.min(load.half.z) + 52_000, 50_000)]);
+        let (f, b) = at([0, 0]);
+        let mut began = fixed.hits(&outline(f, b, &load.as_held().unwrap().0));
+        assert_eq!(began.len(), 1);
+        way(&fixed, &load, at([0, 0]), at([50_000, 0]), &[]).expect("it is not in the box");
+        way(&fixed, &load, at([0, 0]), at([0, 4_000]), &[]).expect_err("2 mm into it");
+        step_way(&fixed, &load, at([0, 0]), at([0, 4_000]), &mut began).expect("it drifts");
+        assert_eq!(began.len(), 1, "and stays by it");
     }
 
     /// An upright held standing, as a crew takes it from its slot, reaches 2.12 m: a lintel over a doorway (2.1 to
