@@ -67,7 +67,7 @@ impl Seats {
         member_bay::edit_from(&self.w, &self.socket, self.author, self.seq(), ops, true)
     }
 
-    fn asks(&self, asked: &Asked) -> Got {
+    pub(super) fn asks(&self, asked: &Asked) -> Got {
         member_bay::asks_from(&self.w, &self.socket, self.author, self.seq(), asked)
     }
 
@@ -80,7 +80,7 @@ impl Seats {
     }
 
     /// An undo or a redo that is done.
-    fn does(&self, what: &str, asked: &Asked) {
+    pub(super) fn does(&self, what: &str, asked: &Asked) {
         let got = self.asks(asked);
         assert_eq!(got.kind, 1, "{what}: {got:?}");
     }
@@ -101,7 +101,7 @@ impl Seats {
         )
     }
 
-    fn spot(&self, [x, z]: [i64; 2]) -> Spot {
+    pub(super) fn spot(&self, [x, z]: [i64; 2]) -> Spot {
         Spot {
             slot: None,
             position: v3((self.at.0 + x) * M, 0, (self.at.1 + z) * M),
@@ -340,7 +340,7 @@ impl Seats {
     }
 
     /// `ops` sent, planned on the world as it is, and not waited for: its answer comes on what is returned.
-    fn sends(&self, ops: Vec<Op>) -> UnixStream {
+    pub(super) fn sends(&self, ops: Vec<Op>) -> UnixStream {
         self.sends_it(ops, false)
     }
 

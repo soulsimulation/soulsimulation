@@ -7823,12 +7823,14 @@ impl Clock {
                 self.steps.remove(&id);
                 match judged {
                     Ok((said, places)) => {
-                        // #11181: a thing it leaves farther off than a step, said before it is put there.
+                        // #11181, #11169: a thing it leaves farther off than a step, or where there is no water for it, said
+                        // before it is put there.
                         let tree = self.replica.tree();
-                        let far = places.far_to_board(&|thing| {
-                            self.closed.kept_from_operator(actor, tree, thing)
-                        });
+                        let hidden = |thing| self.closed.kept_from_operator(actor, tree, thing);
+                        let dry = places.no_water(&hidden);
+                        let far = places.far_to_board(&hidden);
                         self.end(id, |_| {
+                            let said = crate::undo::said::and(said, dry);
                             let said = crate::undo::said::and(said, far);
                             edit_receipt((actor, sequence, id), Vec::new(), BTreeMap::new(), said)
                         })
@@ -17817,8 +17819,11 @@ fn edit_checker(
                                         let t = after.insert(t);
                                         places.stands_on(t, entry, Some(seat_reach), &awaited)?;
                                     }
-                                    // No place needs it, and what the edit shuts off goes unsaid.
-                                    Err(_) if places.no_places() => {}
+                                    // No place needs it, and what the edit shuts off or leaves dry goes unsaid.
+                                    Err(e) if places.no_places() => eprintln!(
+                                        "worldd: what an edit shuts off is not said: {}: {}",
+                                        e.name, e.detail
+                                    ),
                                     Err(e) => return Err(e),
                                 }
                             }

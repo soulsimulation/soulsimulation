@@ -595,6 +595,10 @@ to each other, as in a harbour, and ends short of the shore.
 How much room there is under a bridge is not looked at. With no room to go by, or less than 2 m to go, the steer is refused
 `no-water-route`, naming what is in its way and how far it comes that way. It holds there for two minutes, or is sent back at
 once (`carrier:land`), and returns to its mooring the way it came. A restart changes none of this.
+An edit or an undo that leaves such a thing where no water floats it is done, and its receipt says so (`souls:no-water`, a check of
+the edit too), with the nearest spot within 300 m that floats all of it, has nothing else in it and is boarded from its bank;
+of one that floats too far out for anybody to board it (`souls:no-ground`) it names that spot too
+(`v2/crates/worldd/src/berths.rs`). The same for a ride whose `ground` is `deep_water`.
 **Under way it keeps off the other boats** ([#11552](https://github.com/soulsimulation/soulsimulation/issues/11552),
 `v2/crates/worldd/src/hulls/gives_way.rs`), on its own round too: it goes round one that lies in its way, seen 12 s ahead, and
 stands and waits for one that comes across. The oars of both are clear of each other (`bounds_mm`) where they have the room, their

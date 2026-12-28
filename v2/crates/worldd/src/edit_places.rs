@@ -15,6 +15,8 @@ use sim::edit::Planned;
 use sim::ground::scene::FLOOR;
 use sim::slots::{PlaceAt, Slots};
 
+use crate::berths::{Lies, Wrong};
+
 /// #7820 A4: a god edit that places or moves a seat whose stand point lies in a doorway's or a stair's clearance and
 /// has no legal walk endpoint within reach of its final installed stand point.
 pub const PLACE_IN_PASSAGE: &str = "edit.place-in-passage";
@@ -64,13 +66,15 @@ type Delta = (
 /// And, once their stand points are found on the ground the edit leaves ([`Projection::stands_after`]), the places that
 /// have to be boarded and have no ground to board them from (#10384), and the things farther from it than a step (#11181).
 ///
-/// And the course of its own that each boat or balloon has where the edit leaves it ([`courses`], #11169).
+/// And the course of its own that each boat or balloon has where the edit leaves it ([`courses`], #11169), and how each
+/// thing lies that is of use only on deep water ([`crate::berths`]).
 pub struct Projection(
     Vec<Delta>,
     Vec<(Id, sim::slots::Footprint)>,
     Option<Near>,
     Option<Boarded>,
     Vec<(Ref, Option<sim::courses::Course>)>,
+    Vec<(Ref, Lies)>,
 );
 
 /// What was found out about the ground the affected places are boarded from ([`Projection::stands_after`]).
@@ -80,6 +84,8 @@ struct Boarded {
     none: BTreeSet<(Ref, u64)>,
     /// The things of which every place lies farther from its floor's edge than a step (#11181).
     apart: BTreeMap<Ref, Apart>,
+    /// The things that lie wrong for want of deep water, or out on it where nobody boards them (#11169).
+    wrong: BTreeMap<Ref, Wrong>,
 }
 
 /// A thing farther from the floor it is boarded from than a body steps (#11181), as a receipt says it.
@@ -94,11 +100,13 @@ pub struct Apart {
 }
 
 /// What an edit or an undo tells its asker of the things it leaves in their places ([`Projection::install`]): the places
-/// nobody can board ([`nobody_boards`]) and the things farther off than a step ([`far_to_board`]).
+/// nobody can board ([`nobody_boards`]), the things farther off than a step ([`far_to_board`]) and those that lie wrong for
+/// want of deep water ([`crate::berths::no_water`]).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Filed {
     pub nobody: BTreeSet<(Id, u64)>,
     pub apart: BTreeMap<Id, Apart>,
+    pub wrong: BTreeMap<Id, Wrong>,
 }
 
 /// The planned guard, and each thing near the edit with its kind in words (#8544).
@@ -1046,18 +1054,22 @@ fn boards(tree: &Tree, entries: &Json, thing: Id, slot: Option<u64>) -> bool {
     })
 }
 
+/// Things, each with the course of its own that it has or none ([`courses`]).
+type Courses = Vec<(Id, Option<sim::courses::Course>)>;
+
 /// The course of its own that each of `things` has where it stands on the open ground `ground` of `tree`
 /// ([`crate::courses::own_at`]), `None` for a boat on dry ground, and for one that an edit took off the open ground (into a
-/// stand, onto a floor) with the course it had there; things of kinds that have none are left out. The ground's waters and
-/// heights are read once, and only for a kind that has one.
+/// stand, onto a floor) with the course it had there; things of kinds that have none are left out. And how each that is of
+/// use only on deep water lies there ([`Lies`]), with whether it had a course. The ground's waters and heights are read
+/// once, and only for a kind that has one.
 fn courses(
     tree: &Tree,
     ground: Id,
     entries: &Json,
     things: impl IntoIterator<Item = Id>,
-) -> Vec<(Id, Option<sim::courses::Course>)> {
+) -> (Courses, Vec<(Lies, bool)>) {
     let mut waters = None;
-    let mut out = Vec::new();
+    let (mut out, mut lies) = (Vec::new(), Vec::new());
     for thing in things {
         let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
             continue;
@@ -1072,19 +1084,24 @@ fn courses(
         let Some(entry) = entry_of(tree, entries, n.kind().as_str(), n.fields()) else {
             continue;
         };
-        if !crate::courses::has_own(&entry) {
-            continue;
-        }
-        if !on {
+        let own = crate::courses::has_own(&entry);
+        if own && !on {
             out.push((thing, None));
+        }
+        if !on || !(own || crate::berths::needs_water(&entry)) {
             continue;
         }
-        let read = || sim::courses::punts::waters_of(tree, ground).unwrap_or_default();
+        let read = || Arc::new(sim::courses::punts::waters_of(tree, ground).unwrap_or_default());
         let waters = waters.get_or_insert_with(read);
+        let kind = kind_in_words(n.kind().as_str());
+        lies.extend(Lies::of((tree, thing), &entry, waters, kind).map(|l| (l, had.is_some())));
+        if !own {
+            continue;
+        }
         let course = crate::courses::own_at(&entry, at.position, waters);
         out.push((thing, course));
     }
-    out
+    (out, lies)
 }
 
 impl Projection {
@@ -1216,7 +1233,8 @@ impl Projection {
             let ids = on.unwrap_or(&[]).iter();
             lie.extend(ids.filter_map(|&h| tree.node(h).map(|n| n.id())));
         }
-        let given = ground.map_or_else(Vec::new, |g| courses(tree, g, entries, lie));
+        let (given, lies) =
+            ground.map_or_else(Default::default, |g| courses(tree, g, entries, lie));
         let mut above = BTreeSet::new();
         for id in edited {
             for tree in [copy.tree(), preview.tree()] {
@@ -1326,7 +1344,12 @@ impl Projection {
             deltas.push((named(thing), places, own, runs, trips, holds));
         }
         let given = given.into_iter().map(|(id, c)| (named(id), c)).collect();
-        Self(deltas, refresh, near, None, given)
+        // One that the edit leaves alone is told of only when it had its water until now.
+        let lies = (lies.into_iter())
+            .filter(|(l, had)| *had || deltas.iter().any(|d| d.0 == named(l.id)))
+            .map(|(l, _)| (named(l.id), l))
+            .collect();
+        Self(deltas, refresh, near, None, given, lies)
     }
 
     /// Rechecked on the commit tick, before any replica or slot mutation. A thing a body is in, or climbs down the
@@ -1433,10 +1456,15 @@ impl Projection {
         reach: Option<i64>,
         awaited: &dyn Fn() -> bool,
     ) -> Result<(), Refused> {
-        if self.no_places() {
+        if self.no_places() && self.5.is_empty() {
             return Ok(());
         }
-        let mut after = Self::ground_after(before, part, maps)?;
+        let mut after = match Self::ground_after(before, part, maps) {
+            Ok(after) => after,
+            // No place needs it, and what lies wrong on it goes unsaid.
+            Err(_) if self.no_places() => return Ok(()),
+            Err(e) => return Err(e),
+        };
         self.stands_on(&mut after, entry, reach, awaited)
     }
 
@@ -1451,7 +1479,7 @@ impl Projection {
         reach: Option<i64>,
         awaited: &dyn Fn() -> bool,
     ) -> Result<(), Refused> {
-        if self.no_places() {
+        if self.no_places() && self.5.is_empty() {
             return Ok(());
         }
         if let Some(reach) = reach {
@@ -1481,6 +1509,16 @@ impl Projection {
         let mut boxes = crate::places::Boxes::default();
         let mut floors = boards.then(crate::places::Floors::default);
         let mut found = Boarded::default();
+        // As their entries declare them, before each is stepped to where it is taken from.
+        let mut declared = BTreeMap::new();
+        for (thing, _) in self.5.iter().filter(|_| boards) {
+            let places = self.0.iter().find(|d| d.0 == *thing).map(|d| &d.1);
+            let places = places
+                .into_iter()
+                .flatten()
+                .map(|(p, _, reach)| (p.clone(), *reach));
+            declared.insert(*thing, places.collect::<Vec<_>>());
+        }
         for (thing, places, own, runs, ..) in &mut self.0 {
             // The nearest of its places that lies too far off, while none lies near enough. A ride's is where it stops.
             let mut far: Option<(Id, sim::slots::Apart)> = None;
@@ -1514,6 +1552,18 @@ impl Projection {
                     to: [at.x + a.by[0], at.z + a.by[1]],
                 };
                 found.apart.insert(*thing, apart);
+            }
+        }
+        for (thing, lies) in self.5.iter().filter(|_| boards) {
+            let places = declared.get(thing).map_or(&[][..], Vec::as_slice);
+            let mut boarded = places.iter().filter(|(_, reach)| *reach > 0).peekable();
+            let none = |(p, _): &(PlaceAt, i64)| found.none.contains(&(*thing, p.place.slot));
+            let nobody = boarded.peek().is_some() && boarded.all(none);
+            if let Some(w) = lies.wrong(view, places, nobody, awaited) {
+                found.wrong.insert(*thing, w);
+            }
+            if !awaited() {
+                return Err(ended());
             }
         }
         self.3 = Some(found);
@@ -1621,6 +1671,7 @@ impl Projection {
         let filed = Filed {
             nobody: unboarded.iter().map(|&(r, slot)| (id(r), slot)).collect(),
             apart: found.apart.into_iter().map(|(r, a)| (id(r), a)).collect(),
+            wrong: found.wrong.into_iter().map(|(r, w)| (id(r), w)).collect(),
         };
         for (named, places, own, runs, trips, holds) in self.0 {
             let thing = id(named);
@@ -1671,6 +1722,15 @@ impl Projection {
             Ref::New(_) => Some((None, a)),
         }))
     }
+
+    /// The same of the things it would leave where there is no water for them (#11169).
+    pub fn no_water(&self, hidden: &dyn Fn(Id) -> bool) -> Option<(&'static str, String)> {
+        let found = self.3.as_ref()?;
+        crate::berths::no_water(found.wrong.iter().filter_map(|(r, w)| match r {
+            Ref::Node(id) => (!hidden(*id)).then_some((Some(*id), w)),
+            Ref::New(_) => Some((None, w)),
+        }))
+    }
 }
 
 /// #10418: an edit or an undo that is looked at no further: its asker was answered meanwhile, so nobody reads this.
@@ -1689,8 +1749,12 @@ const NO_GROUND_SAID: usize = 3;
 
 /// #10384: `places`, by thing and slot, that nobody can board where they lie ([`Projection::install`]), in words for whoever
 /// asked for the edit or undo, and the name they go by ([`NO_GROUND`]): it is done as asked, and nobody gets in until the
-/// thing is moved. None for none.
-pub fn nobody_boards(tree: &Tree, places: &BTreeSet<(Id, u64)>) -> Option<(&'static str, String)> {
+/// thing is moved. Of one that floats too far out it names the nearest spot for it, by `wrong` (#11169). None for none.
+pub fn nobody_boards(
+    tree: &Tree,
+    places: &BTreeSet<(Id, u64)>,
+    wrong: &BTreeMap<Id, Wrong>,
+) -> Option<(&'static str, String)> {
     let mut by: BTreeMap<Id, usize> = BTreeMap::new();
     for (thing, _) in places {
         *by.entry(*thing).or_default() += 1;
@@ -1700,7 +1764,9 @@ pub fn nobody_boards(tree: &Tree, places: &BTreeSet<(Id, u64)>) -> Option<(&'sta
         let kind = kind.map_or("thing".to_owned(), |n| kind_in_words(n.kind().as_str()));
         let id = replica::world_model::show(*thing);
         let s = if *n == 1 { "" } else { "s" };
-        format!("the {kind} {id} ({n} place{s})")
+        let to = crate::berths::afloat(wrong.get(thing));
+        let to = to.map_or_else(String::new, |to| format!(", {to}"));
+        format!("the {kind} {id} ({n} place{s}){to}")
     };
     let mut said: Vec<String> = by.iter().take(NO_GROUND_SAID).map(named).collect();
     if by.len() > NO_GROUND_SAID {
@@ -1911,6 +1977,7 @@ mod tests {
                 None,
                 None,
                 Vec::new(),
+                Vec::new(),
             )
         };
         // With no town (a world without walkers) the stand point is kept as the entry gives it.
@@ -2003,6 +2070,7 @@ mod tests {
                 Vec::new(),
                 None,
                 None,
+                Vec::new(),
                 Vec::new(),
             )
         };
@@ -2210,6 +2278,7 @@ mod tests {
                 Vec::new(),
                 None,
                 None,
+                Vec::new(),
                 Vec::new(),
             )
         };
@@ -2436,6 +2505,7 @@ mod tests {
                 Vec::new(),
                 None,
                 None,
+                Vec::new(),
                 Vec::new(),
             )
         };
