@@ -36,12 +36,19 @@ const earrings = (look: Look) => look.jewellery === 'earrings' || look.jewellery
 const necklace = (look: Look) => look.jewellery === 'necklace' || look.jewellery === 'both';
 const ARM_TRACK = /^(LowerArm|Wrist)[LR]\.position$/;
 
+const KIT = {position: [Float32Array, 3, false], normal: [Int8Array, 3, true], skinIndex: [Uint8Array, 4, false], skinWeight: [Uint8Array, 4, true], hinfo: [Uint8Array, 4, false]} as const;
+const kitAttributes = (n: number) => Object.fromEntries(Object.entries(KIT).map(([k, [T, size, norm]]) => [k, new THREE.BufferAttribute(new T(n * size), size, norm)])) as Record<keyof typeof KIT, THREE.BufferAttribute>;
+let any: THREE.SkinnedMesh | null = null;
+/** No Soul's body, but drawn as every composed one is, before the first is there: for its program, which all of them share. */
+export function anyBody(): THREE.SkinnedMesh {
+  if (any) return any; const g = new THREE.BufferGeometry(); for (const [k, a] of Object.entries(kitAttributes(3))) g.setAttribute(k, a);
+  any = new THREE.SkinnedMesh(g, humanoidMaterial(new Float32Array(54), 0)); any.name = 'body'; any.userData.bodyModel = 'humanoid2'; any.castShadow = any.receiveShadow = true; return any;
+}
 /** Merge kit-format geometries (position f32, normal i8n, skinIndex u8, skinWeight u8n, hinfo u8) into one. */
 export function mergeParts(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const n = geos.reduce((a, g) => a + g.attributes.position.count, 0), idx = geos.reduce((a, g) => a + (g.index ? g.index.count : 0), 0);
   const out = new THREE.BufferGeometry();
-  const spec = {position: [Float32Array, 3, false], normal: [Int8Array, 3, true], skinIndex: [Uint8Array, 4, false], skinWeight: [Uint8Array, 4, true], hinfo: [Uint8Array, 4, false]} as const;
-  const attrs = Object.fromEntries(Object.entries(spec).map(([k, [T, size, norm]]) => [k, new THREE.BufferAttribute(new T(n * size), size, norm)])) as Record<keyof typeof spec, THREE.BufferAttribute>;
+  const attrs = kitAttributes(n);
   const index = new (n < 65536 ? Uint16Array : Uint32Array)(idx);
   let v = 0, t = 0;
   for (const g of geos) {
