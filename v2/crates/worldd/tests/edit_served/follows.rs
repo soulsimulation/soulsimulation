@@ -105,8 +105,8 @@ fn stands(w: &Seeded, thing: Id) -> (bool, usize, Option<u64>, bool) {
     (on, boxes.len(), high, floor)
 }
 
-/// Asks `verb` of `body` on its own socket and hears how it ends.
-fn does(s: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, verb: &str, on: Id) -> Got {
+/// Asks `verb` of `body` on its own socket; [`socket_end`] hears how it ends.
+fn asks(s: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, verb: &str, on: Id) {
     let i = Intent {
         actor: Actor::Soul(body),
         verb: Name::new(verb).unwrap(),
@@ -125,7 +125,29 @@ fn does(s: &mut UnixStream, w: &Seeded, body: Id, sequence: u64, verb: &str, on:
     s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
         .unwrap();
     s.write_all(&bytes).unwrap();
-    socket_end(s)
+}
+
+/// Places a thing of `kind` in `parent`, on it at `at` (m, but its height in mm) where it is a place to stand on.
+fn place(kind: &str, (parent, on): (Id, bool), at: [i64; 3], fields: BTreeMap<u64, Value>) -> Op {
+    Op::Place {
+        name: 1,
+        kind: Name::new(kind).unwrap(),
+        parent: Ref::Node(parent),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(at[0] * M, at[1] * 1_000, at[2] * M),
+            orientation: Quat::IDENTITY,
+            support: match on {
+                true => Support::Surface {
+                    surface: parent,
+                    height: at[1] * 1_000,
+                },
+                false => Support::None,
+            },
+        },
+        audience: Audience::Everyone,
+        fields,
+    }
 }
 
 /// The world, the creator's three things in it and two Souls, each on its own socket.
@@ -137,6 +159,7 @@ struct Yard {
     actor: Actor,
     edits: u64,
     version: u64,
+    kinds: Vec<String>,
     things: Vec<Id>,
     souls: Vec<UnixStream>,
     asked: [u64; 2],
@@ -158,50 +181,33 @@ impl Yard {
             actor,
             edits: 0,
             version: 0,
+            kinds: Vec::new(),
             things: Vec::new(),
             souls: Vec::new(),
             asked: [0; 2],
         };
         y.serves().await;
-        let ground = y.w.ground;
         let root = y.w.root;
-        let place = |name, kind: &str, parent, x: i64, z: i64, fields| Op::Place {
-            name,
-            kind: Name::new(kind).unwrap(),
-            parent: Ref::Node(parent),
-            at: Spot {
-                slot: None,
-                position: Vec3::new(x * M, 0, z * M),
-                orientation: Quat::IDENTITY,
-                support: match parent == ground {
-                    true => Support::Surface {
-                        surface: parent,
-                        height: 0,
-                    },
-                    false => Support::None,
-                },
-            },
-            audience: Audience::Everyone,
-            fields,
-        };
-        let mut kinds = Vec::new();
         for text in records() {
             let read = defined::read(text.as_bytes(), &|_| false).expect("a creator's record");
             let fields = BTreeMap::from([(defined::ENTRY, Value::Bytes(read.bytes))]);
-            let got = y
-                .edit(vec![place(1, &defined::kind().0, root, 0, 0, fields)])
-                .await;
+            let kind = place(&defined::kind().0, (root, false), [0; 3], fields);
+            let got = y.edit(vec![kind]).await;
             assert_eq!(got.kind, 1, "a kind is defined: {got:?}");
-            kinds.push(read.full);
+            y.kinds.push(read.full);
         }
-        for (kind, [x, z]) in kinds.iter().zip([[0, 0], [-20, -20], [20, -20]]) {
-            let got = y
-                .edit(vec![place(1, kind, ground, x, z, BTreeMap::new())])
-                .await;
-            assert_eq!(got.kind, 1, "{kind} stands: {got:?}");
-            y.things.push(got.names[&1]);
+        for (k, [x, z]) in [[0, 0], [-20, -20], [20, -20]].into_iter().enumerate() {
+            y.puts(k, [x, z], BTreeMap::new()).await;
         }
         y
+    }
+
+    /// Puts one more thing of the `k`th kind on the ground.
+    async fn puts(&mut self, k: usize, [x, z]: [i64; 2], fields: BTreeMap<u64, Value>) {
+        let op = place(&self.kinds[k], (self.w.ground, true), [x, 0, z], fields);
+        let got = self.edit(vec![op]).await;
+        assert_eq!(got.kind, 1, "{} stands: {got:?}", self.kinds[k]);
+        self.things.push(got.names[&1]);
     }
 
     async fn serves(&mut self) {
@@ -238,18 +244,22 @@ impl Yard {
         socket_end(&mut self.souls[who])
     }
 
-    fn acts(&mut self, who: usize, verb: &str, thing: usize) -> Got {
+    /// Has a Soul ask for an act; [`Yard::hears`] says how it ends.
+    fn asks(&mut self, who: usize, verb: &str, thing: usize) {
         self.asked[who] += 1;
         let (body, n) = (self.w.souls[who], self.asked[who]);
         let verb = format!("mine:{verb}");
-        does(
-            &mut self.souls[who],
-            &self.w,
-            body,
-            n,
-            &verb,
-            self.things[thing],
-        )
+        let on = self.things[thing];
+        asks(&mut self.souls[who], &self.w, body, n, &verb, on);
+    }
+
+    fn hears(&mut self, who: usize) -> Got {
+        socket_end(&mut self.souls[who])
+    }
+
+    fn acts(&mut self, who: usize, verb: &str, thing: usize) -> Got {
+        self.asks(who, verb, thing);
+        self.hears(who)
     }
 
     /// Waits until thing `thing` stands as `want`, half a minute at most.
@@ -286,7 +296,7 @@ async fn i11564_a_creators_drawbridge_is_walked_when_it_is_down_and_goes_up_unde
     assert_eq!(y.walks(0, 0, 6).kind, 1, "it stops on the bridge");
     let got = y.acts(1, "turn_off", 0);
     println!("ROW on it: {} {} {}", got.kind, got.reason, got.detail);
-    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-bury"));
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-cut-off"));
     let named = show(body_of(&y.w, y.w.souls[0]));
     assert!(got.detail.contains(&named), "{} names {named}", got.detail);
     y.until(0, IS_DOWN);
@@ -299,6 +309,30 @@ async fn i11564_a_creators_drawbridge_is_walked_when_it_is_down_and_goes_up_unde
     y.until(0, IS_UP);
     let got = y.walks(0, 0, -4);
     assert_eq!(got.kind, 2, "it is back over the ditch: {got:?}");
+
+    // Not from under a thing that lies on it, either.
+    assert_eq!(y.acts(1, "turn_on", 0).kind, 1);
+    y.until(0, IS_DOWN);
+    let (copy, _) = served_copy(&y.w);
+    let t = copy.tree();
+    let kids = t.children(t.handle(y.things[0]).unwrap()).unwrap().iter();
+    let mut floors = kids.map(|c| t.node(*c).unwrap());
+    let floor = floors.find(|n| n.fields().contains_key(&F_LEVEL)).unwrap();
+    let around = t.children(t.handle(y.w.ground).unwrap()).unwrap().iter();
+    let mut around = around.map(|c| t.node(*c).unwrap());
+    let chair = around.find(|n| n.kind().as_str().starts_with("eden:chair"));
+    let chair = chair.unwrap().kind().as_str().to_owned();
+    let on = place(&chair, (floor.id(), true), [0, 100, 6], BTreeMap::new());
+    let got = y.edit(vec![on]).await;
+    assert_eq!(got.kind, 1, "a chair stands on it: {got:?}");
+    let chair = Ref::Node(got.names[&1]);
+    let got = y.acts(1, "turn_off", 0);
+    println!("ROW a chair on it: {} {} {}", got.kind, got.reason, got.detail);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "something-on-it"));
+    let got = y.edit(vec![Op::Remove { node: chair }]).await;
+    assert_eq!(got.kind, 1, "{got:?}");
+    assert_eq!(y.acts(1, "turn_off", 0).kind, 1);
+    y.until(0, IS_UP);
 
     // The creator puts it down by an edit, and takes that back.
     let bridge = y.things[0];
@@ -361,6 +395,12 @@ async fn i11564_nobody_is_shut_in_and_what_stands_is_there_after_a_restart_and_a
     y.serves().await;
     y.until(2, there(2_000));
     y.until(1, shut);
-    assert_eq!(y.acts(1, "turn_off", 2).kind, 1);
+    // Placed as it is to stand, and two that change at the same moment.
+    y.puts(2, [40, -20], BTreeMap::from([(STATE, Value::Uint(1))])).await;
+    y.until(3, there(2_000));
+    y.asks(0, "turn_off", 1);
+    y.asks(1, "turn_off", 2);
+    assert_eq!([y.hears(0).kind, y.hears(1).kind], [1, 1]);
+    y.until(1, (false, 3, Some(2_400), false));
     y.until(2, (false, 0, None, false));
 }

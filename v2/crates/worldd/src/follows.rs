@@ -412,7 +412,7 @@ pub fn verdict(found: &[replica::edit::Unsafe]) -> R<()> {
         "edit.would-bury" => {
             format!("Soul {soul} stands where it would close, or on what would go")
         }
-        "edit.would-cut-off" => format!("it would leave Soul {soul} no way out"),
+        "edit.would-cut-off" => format!("it would take the ground from under Soul {soul} or leave it no way out"),
         _ => format!("Soul {soul} is where it would close"),
     };
     Err(Refusal {
