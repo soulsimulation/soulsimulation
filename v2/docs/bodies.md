@@ -206,7 +206,10 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    the walker's own height (a table indoors is the room's, not the roof's over it; a bed upstairs is the upper
    floor's for one who is upstairs), at the nearest place to the point the walk may reach, at most 1.5 m from it and
    with no wall (nor a window's sill) and nothing else over 1 m high between. It ends `walk.goal-moved`: field 7 how far from the point,
-   mm, field 9 the thing, field 10 `thing`. Any other point with no such
+   mm, field 9 the thing, field 10 `thing`. **A point too close to a wall or to a floor's edge for the walker's size
+   (#11757)** is walked to in the same way on the storey the point is on, never on a roof or a floor over it, through
+   the wall or over the edge; its end says how far from the point (field 7) and names no thing. A walk that names its
+   floor goes to that floor. Any other point with no such
    ground under it and none within 0.4 m is refused `walk.no-ground-there`, naming the nearest point the walker may
    stand on and reach on the spot tables' rings out to 7 m, or that there is none; a point in a doorway's or a
    stair's clearance is moved out of it as above.

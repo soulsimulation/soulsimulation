@@ -431,8 +431,8 @@ pub struct Bodies {
     /// Each started walk's target, and the point on it when it was sent to one, kept to its end however it ends
     /// (0.133): how far from it a done walk ended is measured then.
     walked_to: BTreeMap<Id, (Id, Option<Vec3>)>,
-    /// #11675: each walk sent beside what stands at the point it was sent to ([`sim::walk::town::beside`]), until it
-    /// ends however it ends.
+    /// #11675: each walk sent beside what stands at the point it was sent to, or off a wall or an edge too near it
+    /// (#11757; [`sim::walk::town::beside`]), until it ends however it ends.
     by_thing: BTreeMap<Id, Beside>,
     /// Each done walk's target and how far from it the walk ended, mm, until its end is written ([`Bodies::away`]).
     away_of: BTreeMap<Id, (Id, u64)>,
@@ -2305,8 +2305,8 @@ impl Bodies {
     /// up). A point in a doorway's or a stair's clearance is walked to as before (#5254: moved out to a walker's
     /// clearance, ended `walk.goal-moved`), and so is one with no ground under it within a walker's goal tolerance
     /// of ground a body stands on ([`STOPPED_SHORT_MM`]), on that ground's level (#5596: a raised floor's, not the
-    /// open ground cut out under it). One where a thing stands goes beside it on the same storey (#11675,
-    /// [`Bodies::beside_thing`]), when `sent` there by an order: a place the world gives (a member's in an activity, a
+    /// open ground cut out under it). One where a thing stands (#11675), or too close to a wall or a floor's edge for the
+    /// walker's size (#11757), goes beside it on the same storey ([`Bodies::beside_thing`]), when `sent` there by an order: a place the world gives (a member's in an activity, a
     /// seat's stand point) is that place or none. Any other is refused `walk.no-ground-there`, naming the
     /// nearest point the walker may stand on and reach on the spot tables' rings out to 7 m (map lookups only). With the
     /// target, what stands at the point when the walk goes beside it, read once here for the walk's end.
@@ -2359,7 +2359,7 @@ impl Bodies {
         })
     }
 
-    /// #11675: where `body`'s walk to point `p` of the open ground goes when a thing stands there
+    /// #11675: where `body`'s walk to point `p` of the open ground goes when a thing stands there or a wall is too near
     /// ([`sim::walk::town::View::beside_thing`]), but in a passage's clearance, which moves it out of its own.
     fn beside_thing(&mut self, body: Id, p: Vec3) -> Option<Beside> {
         let b = *self.runner.controller.body(body)?;
@@ -4182,9 +4182,10 @@ impl Bodies {
                         None => gap,
                     };
                     if let (Some(by), Some(mm)) = (by, gap) {
-                        let told = world.is_none_or(|w| w.closed.tells_of(w.tree, by.thing, None));
-                        self.goal_moved
-                            .insert(id, (mm, told.then_some((by.thing, None))));
+                        let told =
+                            |thing: &Id| world.is_none_or(|w| w.closed.tells_of(w.tree, *thing, None));
+                        let thing = by.thing.filter(told).map(|thing| (thing, None));
+                        self.goal_moved.insert(id, (mm, thing));
                     }
                     if let Some(mm) = gap {
                         self.away_of.insert(id, (t, mm));
@@ -4200,7 +4201,7 @@ impl Bodies {
                             self.held_off_by.insert(id, by);
                         }
                     }
-                    self.face(world, body, by.map_or(t, |by| by.thing));
+                    self.face(world, body, by.and_then(|by| by.thing).unwrap_or(t));
                 }
                 self.by_thing.remove(&id);
                 // #7253: a bare sit's walk to its place, ended: done (or as near as the crowd allows), the sit is asked
