@@ -755,6 +755,15 @@ export const REACH_LEAN_OUT = 0.5;
 /** #11415: a place in the world, m, and of a thing taken by its handle its shape too: its middle x and z, how far its side is from that, its top. */
 export type Place = [x: number, y: number, z: number, midX?: number, midZ?: number, side?: number, top?: number];
 export type ReachLeft = { at: Readonly<Place>; hand: 'left' | 'right'; from: readonly [number, number]; yaw: number; age: number; ran?: number; moved?: true; sits?: true };
+/** #11415: what a body reaches for, turned and moved along with it from where it stood (`from`) to where it is drawn (`to`): a pose it goes over
+ *  from is then the one it had, and does not reach behind itself as the body turns. */
+type Stand=Pick<SampledHuman,'p'|'yaw'>;
+export const reachAlong=(s:Pick<SampledHuman,'handAt'|'otherAt'|'takenAt'|'reaches'>,from:Stand,to:Stand)=>{
+  const c=Math.cos(to.yaw-from.yaw),n=Math.sin(to.yaw-from.yaw),go=(x:number,z:number)=>{const dx=x-from.p[0],dz=z-from.p[2];return [to.p[0]+dx*c-dz*n,to.p[2]+dx*n+dz*c] as const;};
+  const at=(p:Readonly<Place>):Place=>{const [x,z]=go(p[0],p[2]),y=p[1]+to.p[1]-from.p[1];if(p.length<7)return [x,y,z];const [mx,mz]=go(p[3]!,p[4]!);return [x,y,z,mx,mz,p[5]!,p[6]!+to.p[1]-from.p[1]];};
+  const each=<T extends {at:Place}>(by:{left?:T;right?:T}|undefined)=>by&&{...(by.left?{left:{...by.left,at:at(by.left.at)}}:{}),...(by.right?{right:{...by.right,at:at(by.right.at)}}:{})};
+  return {...(s.handAt?{handAt:at(s.handAt)}:{}),...(s.otherAt?{otherAt:at(s.otherAt)}:{}),...(s.takenAt?{takenAt:each(s.takenAt)}:{}),...(s.reaches?{reaches:each(s.reaches)}:{})};
+};
 /** #6871: through a seat glide, the share of it the right foot's step waits after the left's begins, a stepping foot's
  *  lift at mid-step (m), and the share of its step it rises (and lands) before (after) it moves along. */
 const SEAT_STEP_LAG = 0.25, SEAT_STEP_LIFT = 0.08, SEAT_STEP_RISE = 0.12;
