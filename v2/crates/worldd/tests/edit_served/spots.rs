@@ -162,9 +162,13 @@ fn i11668_a_spot_in_a_room_leaves_its_door_open() {
     let table = BTreeMap::from([solid([400, 700], 750)]);
     s.edit(&[put([7_390, 3_500], table)]);
     let ops = vec![put([7_450, 3_500], chair())];
-    let ([x, _, z], _) = s.sent_where_told("a chair on a table at the wall", ops);
+    let ([x, _, z], made) = s.sent_where_told("a chair on a table at the wall", ops);
     let room = 7_800_000 - 220_000;
     assert!(x <= room && z > 650_000, "in the same room: {x}, {z}");
+    // With no free seat in it that would be cut off, for which an edit is refused, the room may be shut, and it is said.
+    s.edit(&[Op::Remove {
+        node: Ref::Node(made[&1]),
+    }]);
     // The door from the corridor stands at x 2.8 m; before it, from the cupboard on, a screen 1.8 m wide.
     let cupboard = BTreeMap::from([solid([300, 600], 2_000)]);
     s.edit(&[put([4_700, 1_270], cupboard)]);
