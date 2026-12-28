@@ -2600,18 +2600,19 @@ export class HumanViews {
       if (pose && v.arms.length === 2) {
         const middle = v.arms.reduce((p, arm) => p.add(arm.upper.getWorldPosition(V())), V()).multiplyScalar(.5);
         v.strumTurn = pose.rotation;
+        const way = (d: THREE.Vector3) => V().addScaledVector(_fwd, d.x).addScaledVector(UP, d.y).addScaledVector(_right, d.z);
         v.arms.forEach((arm, i) => {
-          const grips = armSide(v, i) === play.hand;
-          const target = middle.clone().addScaledVector(_fwd, pose.forward + (grips ? 0 : pose.face))
-            .addScaledVector(_right, grips ? pose.side : pose.body).addScaledVector(UP, grips ? pose.up : pose.stroke);
+          const grips = armSide(v, i) === play.hand, target = way(grips ? pose.neck : pose.palm).add(middle), pole = grips ? undefined : way(pose.elbow);
           targets[i] = target;
-          const pole = grips ? undefined : V().copy(_fwd).multiplyScalar(pose.elbow[0]).addScaledVector(UP, pose.elbow[1]);
-          armTo(arm, target, play.weight, .98, h, pole);
-          // the palm on the strings, the fingers down and across them, not through the wood
-          if (pole) {
-            layHand(arm, palm(arm, V()), V().copy(_right).multiplyScalar(Math.sign(pose.side)).addScaledVector(UP, -1), V().copy(_fwd).negate(), play.weight, h, pole);
-            openFingers(arm, play.weight * .8);
-          }
+          if (!pole) { armTo(arm, target, play.weight, .98, h); return; }
+          // the palm on the strings, the fingers down and across them, not through the wood; each joint comes there from where it
+          // was by the weight, so the elbow does not flip as the playing begins or ends
+          const joints = [arm.upper, arm.lower, arm.hand], was = joints.map((joint) => joint.quaternion.clone());
+          armTo(arm, target, 1, .98, h, pole);
+          layHand(arm, palm(arm, V()), way(pose.fingers), way(pose.faces), 1, h, pole);
+          joints.forEach((joint, k) => joint.quaternion.copy(was[k].slerp(joint.quaternion, play.weight)));
+          arm.upper.updateMatrixWorld(true);
+          openFingers(arm, play.weight * .8);
         });
         h.updateMatrixWorld(true);
       }

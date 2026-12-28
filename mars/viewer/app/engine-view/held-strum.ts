@@ -1,4 +1,4 @@
-import { Quaternion, Vector3 } from 'three';
+import { Matrix4, Quaternion, Vector3 } from 'three';
 import { activityFrame } from './activity-poses.ts';
 import { HELD_ARM_EASE } from './held-arm-origin.ts';
 import type { HeldEntry, HeldSet } from './held-entry.ts';
@@ -30,32 +30,41 @@ export function strumAt(set: HeldSet | undefined, body: NativeHands | undefined,
   if (weight > 0) return { id: entry.id, hand: held.hand, weight, seconds: (playing ? us : set.observedAt) / 1e6 };
 }
 
-// Three listed stand-ins (AGENTS.md; docs/architecture/camera-and-page.md): the world says who holds the instrument, in
-// which hand, and from when to when it is played, not how it lies against the player. These are the page's own.
-/** How far the instrument is brought in from the pose's own place, neck hand and strumming hand alike, m: its body is
- *  before the player's side, not beside it. */
-const INWARD = .12;
-/** The strumming palm over the instrument's face, m: a hand's own depth. */
-const OVER_FACE = .045;
+// Listed stand-ins (AGENTS.md; docs/architecture/camera-and-page.md): the world says who holds the instrument, in which
+// hand, and from when to when it is played, not how it lies against the player. These are the page's own, for a player
+// of any side: ahead, up, and out to the side of the hand that strums.
+/** The middle of the instrument's broad end from the middle of the shoulders, m: how far down, and out to the strumming side. */
+const DOWN = .44, OUT = .14;
+/** How much higher the neck's hand is than that, m; and its broad face: turned from straight ahead to the strumming side's
+ *  hip (the neck comes forward), and leant back, rad. So the elbow has its place beside the player, not before them. */
+const NECK_UP = .28, TURN = .7, LEAN = .45;
+/** The longest reach from the broad end to the neck's hand, m: a longer instrument goes on past the hip, both hands stay. */
+const REACH = .71;
+/** The strumming palm: how far from the broad end's middle toward the neck, and over the instrument's face (a hand's own depth), m. */
+const TO_NECK = .08, OVER_FACE = .05;
+/** The height the pose's own stroke goes about, m. */
+const STROKE_MIDDLE = -.36;
 /** Seated, how much higher it is: it rests on the thighs, m. */
-const ON_LAP = .07;
+const ON_LAP = .12;
 
 /** Fit the music pose to the actual picture. Its declared grip stays in the named palm.
- *  The long axis goes across the player and the broad face points forward (+x), its back against the trunk (`chest`: how
- *  far the front of the chest is ahead of the shoulders, m). The strumming hand follows the existing pose's stroke over
- *  the broad end, its elbow led forward and up (`elbow`: forward, up), so the forearm goes over the rim, not through it. */
+ *  The long axis goes across the player, the back of the broad end against the trunk (`chest`: how far the front of the
+ *  chest is ahead of the shoulders, m). The strumming arm comes from the side over the upper edge, its elbow led out and
+ *  down (`elbow`), and the hand goes across the strings with the pose's own stroke, turning with it at the wrist.
+ *  Every direction and place is [ahead, up, right] of the player, places from the middle of the shoulders. */
 export function strumPose(play: Strum, picture: HeldPicture, actor: string, chest: number, sits = false) {
   const { grip, bounds, pair, turn } = picture;
   if (!bounds || pair || turn !== undefined) return;
   const width = bounds.max[0] - bounds.min[0], length = grip[1] - bounds.min[1] - width / 2;
   if (length <= width || width <= 0) return;
-  const hands = activityFrame('play-music', 'idle', play.seconds, actor)!.hands!;
-  const neck = hands[0]!, stroke = hands[1]!, side = play.hand === 'left' ? -1 : 1;
-  const lap = sits ? ON_LAP : 0;
-  const up = Math.min(-neck[2], length), across = Math.sqrt(length * length - up * up);
-  const turnTo = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), side * Math.atan2(across, up))
-    .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2));
-  const q = new Quaternion().slerp(turnTo, play.weight);
-  return { rotation: [q.w, q.x, q.y, q.z] as const, forward: chest + grip[2] - bounds.min[2], up: neck[2] + lap, side: side * (across / 2 + INWARD),
-    body: -side * (across / 2 - INWARD), stroke: stroke[2] + lap, face: bounds.max[2] - grip[2] + OVER_FACE, elbow: [1, .5] as const };
+  const stroke = activityFrame('play-music', 'idle', play.seconds, actor)!.hands![1]![2] - STROKE_MIDDLE, right = play.hand === 'left' ? 1 : -1, rise = Math.min(NECK_UP, length * .6);
+  const lean = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), LEAN).premultiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -right * TURN));
+  const neck = new Vector3(0, rise, -right * Math.sqrt(length * length - rise * rise)).divideScalar(length).applyQuaternion(lean), face = new Vector3(1, 0, 0).applyQuaternion(lean);
+  const wide = new Vector3().crossVectors(neck, face), down = wide.clone().multiplyScalar(-Math.sign(wide.y));
+  const q = new Quaternion().slerp(new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(wide, neck, face)), play.weight);
+  const past = Math.max(0, length - REACH);
+  const body = new Vector3(chest + grip[2] - bounds.min[2], (sits ? ON_LAP : 0) - DOWN, right * OUT).addScaledVector(neck, -past);
+  return { rotation: [q.w, q.x, q.y, q.z] as const, neck: body.clone().addScaledVector(neck, length),
+    palm: body.clone().addScaledVector(neck, TO_NECK + past).addScaledVector(face, bounds.max[2] - grip[2] + OVER_FACE).addScaledVector(down, -stroke),
+    fingers: down.clone().addScaledVector(neck, .6 + stroke * 5), faces: face.negate(), elbow: new Vector3(0, -.8, right) };
 }
