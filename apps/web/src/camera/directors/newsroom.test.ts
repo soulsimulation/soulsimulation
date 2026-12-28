@@ -263,7 +263,7 @@ test('lively is what moves or is said, whatever it is called: a circle that only
 test('four at a table: one who only sips now and then leaves it still, and the others elsewhere are shown within a minute; one at work while three watch is stayed with', () => {
   const four = { ann: [0, 0], bob: [1.2, 0], cid: [0, 1.2], dee: [1.2, 1.2] } as const, else_ = { eve: [60, 45], fay: [61.5, 45], gus: [0, 90], hal: [90, 0] } as const, who = Object.keys(four), table: Fact = { ...activity(who, -500), still: true };
   const now_and_then = (id: string, n: number, len: number, from = -40): Fact[] => every(n, from, 600).map((t) => ({ what: 'move', who: [id], from: t, end: t + len }));
-  const stays = (facts: Fact[], seed: number) => { const on = watch({ souls: { ...four, ...else_ }, facts: [table, ...facts] }, 'newsroom', seed, 300, { fps: 10 }), out: number[] = []; let other = Infinity;
+  const stays = (facts: Fact[], seed: number) => { const on = watch({ souls: { ...four, ...else_ }, facts: [table, ...facts] }, seed, 300, { fps: 10 }), out: number[] = []; let other = Infinity;
     on.forEach((s, i) => { if (s.who === who.join('+')) { if (on[i + 1]) out.push(on[i + 1].at - s.at); } else other = Math.min(other, s.at); }); return { mean: out.reduce((a, b) => a + b, 0) / out.length, most: Math.max(...out), other, on }; };
   for (let seed = 1; seed <= 10; seed++) {
     for (const facts of [[], now_and_then('ann', 10, 1.5), now_and_then('ann', 30, 1.5), [...now_and_then('ann', 20, 1.5), ...now_and_then('cid', 20, 1.5, -30)]]) { const x = stays(facts, seed); assert.ok(x.other < 60 && x.most < 20 && x.mean < 16, `${seed}: ${x.mean}, ${list(x.on)}`); }
