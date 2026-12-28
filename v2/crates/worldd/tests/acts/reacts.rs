@@ -259,7 +259,14 @@ fn i11548_a_thing_answers_the_one_it_is_tied_to() {
         value(w, pegs(), N)
     };
     assert_eq!(nods(&mut w, 10, other), 0, "another bell, near");
-    assert_eq!(nods(&mut w, 21, its), 1, "its own, 14 m off");
+    let got = nods(&mut w, 21, its);
+    let log = w.run.store.0.lock().unwrap().bytes.clone();
+    for r in recover(&log).unwrap().records.iter().filter(|r| !sim::recorder::is_input(r)) {
+        for e in Part::read(r).unwrap().effects {
+            eprintln!("DBG log {:?} {:?} {:?}", e.envelope, e.body, e.events);
+        }
+    }
+    assert_eq!(got, 1, "its own, 14 m off");
     let sent = w.sent;
     w.run.stop();
     let mut w = served(&made, &store, &kinds);

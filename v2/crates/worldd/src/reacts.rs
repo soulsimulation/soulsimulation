@@ -473,6 +473,9 @@ impl Reacts {
             true => &[][..],
             false => w.tree.links_at(id),
         };
+        if !self.tied.is_empty() && only.is_some() {
+            eprintln!("DBG looked_at {id:?} {kind} {only:?} ties {:?} tied {:?}", ties.iter().map(|t| (t.other, w.tree.ty(t).as_str().to_owned())).collect::<Vec<_>>(), self.tied);
+        }
         if near.is_none() && ties.is_empty() && !self.things.contains_key(&id) {
             return out;
         }
@@ -810,6 +813,9 @@ impl Reacts {
                 continue;
             };
             let rule = &t.known.rules[b.rule];
+            if !self.tied.is_empty() {
+                eprintln!("DBG begun {} {} ready {}", rule.of.name, t.known.changes_nothing(&n, &rule.of.name), (w.ready)(b.thing, &t.known.entry, &rule.of.name));
+            }
             let pending = w.tree.timers_on(b.thing);
             let pending = pending.filter(|(_, t)| t.name == rule.timer).count();
             let here = set.entry((b.thing, b.rule)).or_default();
