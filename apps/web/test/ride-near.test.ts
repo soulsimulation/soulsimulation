@@ -118,7 +118,7 @@ test('the camera stands while the ride does, turns after it until it is past, th
 });
 test('the ride turns its back to the camera at a corner: another side shows the face within seven seconds', () => {
   const { rows } = seen(scene(box(0, 200, 1, 1)), (m) => m < 40 ? [m, 0, 0] : [40, 0, m - 40], 0, 24), other = seen(scene(box(0, 200, 1, 1)), (m) => m < 40 ? [m, 0, 0] : [40, 0, 40 - m], 0, 24).rows;
-  for (const of of [rows, other]) assert.ok(of.filter((x) => x.t > 17).every((x) => x.off < 1.8), 'face or side at the end');
+  for (const some of [rows, other]) assert.ok(some.filter((x) => x.t > 17).every((x) => x.off < 1.8), 'face or side at the end');
 });
 test('Broadcast: a small ride that stands for three seconds is a ride no more, until it goes on', () => {
   const cam = new WorldBroadcast() as unknown as { ride: unknown; halted(c: { p: number[]; yaw: number; id: string }, now: number, staying: boolean): boolean }, c = (x: number) => ({ p: [x, 0, 0], yaw: 0, id: 'b' });
