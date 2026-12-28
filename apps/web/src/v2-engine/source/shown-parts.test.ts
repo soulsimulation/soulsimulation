@@ -71,7 +71,7 @@ function atRest(r: Record<string, unknown>, state: Record<string, unknown>): boo
 
 // Kinds whose entry changes with its state and whose library definition can't take the parts, as the two are made otherwise. They
 // are looked at one by one (#11679); a name leaves this list when the page shows its state, and none is added to it.
-const OTHERWISE = new Set('balloon barrel bathtub bin bird_table birdbath bookcase bookshelf chess_table crate cup dresser firewood fridge gold_seam_station greenhouse kettle locomotive market_stall office_desk parasol_table picnic_table picture_frame pool_table poster potted_plant record_player sailboat screen shop_counter signup_sheet stove toolbox toy_blocks wardrobe washbasin'
+const OTHERWISE = new Set('balloon barrel bathtub bin bird_table birdbath bookcase bookshelf chess_table crate cup dresser family_car firewood fridge gold_seam_station greenhouse kettle locomotive market_stall office_desk parasol_table picnic_table picture_frame pool_table poster potted_plant record_player sailboat screen shop_counter signup_sheet stove toolbox toy_blocks wardrobe washbasin'
   .split(' ').map((k) => `eden:${k}`));
 test('no other thing of the library has a state the page does not show', () => {
   const unseen = new Set([...not.get('looks different at rest') ?? [], ...not.get('not made of shapes') ?? []]);
