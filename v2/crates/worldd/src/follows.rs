@@ -876,7 +876,7 @@ pub fn with_follows(edit: &mut Edit, entries: &Json, tree: &Tree) -> Result<(), 
     // What it places, by its name there: the entry, and its fields as the whole edit leaves them.
     type Placed = (Json, BTreeMap<u64, Value>);
     let mut placed: BTreeMap<u64, Placed> = BTreeMap::new();
-    let batch = buildsafe::defined_in(edit);
+    let batch = buildsafe::defined_here(edit);
     let mut leaves: BTreeSet<Ref> = BTreeSet::new();
     let mut sets_now: BTreeMap<(Id, u64), Value> = BTreeMap::new();
     let mut things: BTreeMap<Id, usize> = BTreeMap::new();

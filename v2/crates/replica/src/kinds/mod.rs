@@ -39,6 +39,7 @@
 
 pub mod act_words;
 pub mod body;
+pub mod building;
 pub mod crew;
 pub mod defined;
 pub mod entry;

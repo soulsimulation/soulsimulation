@@ -514,28 +514,6 @@ pub fn float_as_kinds(
     }
 }
 
-/// The creators' kinds that `edit` defines, by full name.
-pub(crate) fn defined_in(
-    edit: &replica::edit::Edit,
-) -> BTreeMap<String, Arc<replica::kinds::defined::Defined>> {
-    use replica::kinds::defined;
-    edit.ops
-        .iter()
-        .filter_map(|op| match op {
-            replica::edit::Op::Place { kind, fields, .. }
-                if defined::is_definition(kind.as_str()) =>
-            {
-                let full = defined::named(fields)?;
-                let Some(replica::encode::Value::Bytes(b)) = fields.get(&defined::ENTRY) else {
-                    return None;
-                };
-                Some((full.to_owned(), defined::stored(full, b)?))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
 /// A building placed new brings its rooms (#5006, row 20): each place of a kind whose entry keeps a `building` section
 /// (`import_eden::placed`) gets, in the same batch, its walls, floors, rooms, windows, doors, doorways and stairs, as
 /// a template's building has them, so a Soul can walk in, up and out of one a creator placed. A place of a kind whose
@@ -572,8 +550,7 @@ pub fn with_buildings(
     let (Some(floor), Some(room)) = (pinned(FLOOR), pinned(ROOM)) else {
         return Ok(BTreeSet::new());
     };
-    // The creator's kinds this batch defines, before any of its places is read.
-    let batch = defined_in(edit);
+    let batch = defined_here(edit);
     let creators = |k: &str| {
         batch
             .get(k)
@@ -640,8 +617,8 @@ pub fn with_buildings(
         };
         // A kind that declares ways (racks, lane C: a frame's ladders and standing places, a sheet's top, a stair
         // flight) brings the floors and the stair and ladder links the import gives a seeded thing of it. A creator's
-        // record brings only those: `defined::read` refuses a `building` section, and none is read from one here.
-        if own.is_some() || entry.get("building").is_none() {
+        // record says either these or a `building` section (#11540), checked when it was read (`kinds::building`).
+        if entry.get("building").is_none() {
             if fields.contains_key(&F_SOLIDS)
                 || floored.contains(name)
                 || !admits(kind.as_str(), FLOOR, None)
@@ -677,6 +654,17 @@ pub fn with_buildings(
             || !admits(kind.as_str(), FLOOR, None)
         {
             continue;
+        }
+        // Its parts are as large as its kind says, whatever size it is drawn at.
+        if own.is_some() && fields.contains_key(&import_eden::F_SCALE) {
+            return Err(replica::edit::Refused {
+                op: Some(k),
+                name: "edit.building-plan",
+                detail: format!(
+                    "{}: a building with rooms has the size its kind says; next: define it at the size you want",
+                    plain(kind.as_str())
+                ),
+            });
         }
         let door = pinned(DOOR).filter(|d| admits(kind.as_str(), plain(d), Some("thing")));
         let parts = Parts {
@@ -1051,33 +1039,53 @@ pub fn ids_most(entries: &Json) -> BTreeMap<String, u64> {
         .collect()
 }
 
+/// The creator's kinds `edit` defines, by full name, as its places of them read them: a definition sent without its full
+/// name has the one its record gives. One the world will refuse is read as one it holds: with nothing it can't be read
+/// by, so nothing is built from a section that is wrong, and the check says what is.
+pub(crate) fn defined_here(
+    edit: &replica::edit::Edit,
+) -> BTreeMap<String, Arc<replica::kinds::defined::Defined>> {
+    use replica::kinds::defined;
+    let definition = |op: &replica::edit::Op| {
+        let replica::edit::Op::Place { kind, fields, .. } = op else {
+            return None;
+        };
+        if !defined::is_definition(kind.as_str()) {
+            return None;
+        }
+        let Some(replica::encode::Value::Bytes(b)) = fields.get(&defined::ENTRY) else {
+            return None;
+        };
+        match defined::named(fields) {
+            Some(full) => defined::stored(full, b),
+            None => defined::read(b, &|_| false).ok().map(Arc::new),
+        }
+    };
+    let all = edit.ops.iter().filter_map(definition);
+    all.map(|d| (d.full.clone(), d)).collect()
+}
+
 /// How many ids `edit`'s places of building kinds may mint with their parts beyond its own operations' ([`ids_most`]),
 /// as [`with_buildings`] would add them, and its places of parts the joints [`crate::edit_joins`] adds. Under a build
 /// claim no building brings parts, but a part placed into a bay's slot is still joined: the count is the same, at most
-/// a few ids more than are minted. A creator's kind (#6859), not in `most`, counts the floors and ways its definition
-/// declares, read from `tree` or from this edit's own definitions, as [`with_buildings`] reads it.
+/// a few ids more than are minted. A creator's kind (#6859), not in `most`, counts the building (#11540) or the floors and
+/// ways its definition declares, read from `tree` or from this edit's own definitions, as [`with_buildings`] reads it.
 pub fn parts_ids(
     edit: &replica::edit::Edit,
     most: &BTreeMap<String, u64>,
     tree: &replica::tree::Tree,
 ) -> u64 {
     use replica::kinds::defined;
+    let batch = std::cell::LazyCell::new(|| defined_here(edit));
     let own = |kind: &str| {
-        edit.ops
-            .iter()
-            .find_map(|op| match op {
-                replica::edit::Op::Place {
-                    kind: k, fields, ..
-                } if defined::is_definition(k.as_str()) && defined::named(fields) == Some(kind) => {
-                    match fields.get(&defined::ENTRY) {
-                        Some(replica::encode::Value::Bytes(b)) => defined::stored(kind, b),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            })
+        batch
+            .get(kind)
+            .cloned()
             .or_else(|| defined::defined_named(tree, kind))
-            .and_then(|d| import_eden::placed::way_ids_most(&d.entry))
+            .and_then(|d| {
+                import_eden::placed::ids_most(&d.entry)
+                    .or_else(|| import_eden::placed::way_ids_most(&d.entry))
+            })
     };
     edit.ops
         .iter()

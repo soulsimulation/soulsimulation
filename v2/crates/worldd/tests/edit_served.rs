@@ -4395,6 +4395,8 @@ mod teardown;
 #[path = "edit_served/rest.rs"]
 mod rest;
 
+#[path = "edit_served/own_tower.rs"]
+mod own_tower;
 #[path = "edit_served/put_holders.rs"]
 mod put_holders;
 
