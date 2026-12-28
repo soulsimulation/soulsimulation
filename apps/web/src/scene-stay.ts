@@ -39,6 +39,9 @@ const PARTLY = 15;
 /** #11512: another side of them is one from which they are worth this much of what they are on screen, at least; who talk change their
  *  sides of the picture only where no other is found, and the side before is taken again only where there is no third. */
 const AS_GOOD = .75, SIDES = 2, BEFORE = .3;
+/** #11512: over how long it is weighed how much of the time somebody did something, s; lively from the first share on, still again under the second:
+ *  a sip now and then doesn't make a table lively, a short break doesn't make a dance still, and it doesn't go to and fro. */
+const WEIGH = 10, LIVELY = .5, STILL = .25;
 /** So long the camera takes to go nearer where there is no other side (s): nobody notices it begin or end. */
 const NEARER = 25;
 /** Who stands takes less of the picture's height than this: small. */
@@ -157,12 +160,15 @@ export class SceneStay {
     const does = (x: string) => this.frame[x].activity ?? '', rest = of.filter(x => !/listen/.test(does(x))), busy = rest.filter(x => !/^(idle|stand|walk|jog|run|turn|sit|lie|sleep|$)/.test(does(x)));
     return rest.length === of.length ? undefined : rest.length === 1 ? rest[0] : busy.length === 1 ? busy[0] : undefined;
   }
-  /** Little happens: nobody of them does anything, or has spoken for a while. */
+  /** Little happens: nobody of them has done much lately, or has spoken for a while. It goes by what each does, never by
+   *  what the director calls it: to him four who sit together are at work, and so is every joint activity. */
   private quiet(choice: SubjectChoice, now: number): boolean {
-    // (a joint activity counts as work to the director whatever it is: four at a picnic table may only sit there, so it goes by what each does)
-    const rests = (x: string) => /^(idle|stand|sit|warm|rest|lie|sleep|$)/.test(this.frame[x]?.activity ?? '');
-    return (choice.phase === 'idle' || (choice.label === 'together' && choice.members.every(rests))) && !choice.members.some(x => now - (this.b.speaking.get(x) ?? -Infinity) < 20);
+    const does = choice.members.some(x => !/^(idle|stand|turn|look|sit|warm|rest|lie|sleep|nap|listen|$)/.test(this.frame[x]?.activity ?? '')) ? 1 : 0, was = this.does, dt = was ? now - was.at : 0;
+    const share = !was || was.key !== choice.key || dt < 0 || dt > WEIGH ? does : does + (was.share - does) * Math.exp(-dt / WEIGH);
+    const lively = share >= LIVELY || (share > STILL && !!was?.lively && was.key === choice.key); this.does = { key: choice.key, at: now, share, lively };
+    return !lively && !choice.members.some(x => { const s = now - (this.b.speaking.get(x) ?? -Infinity); return s >= 0 && s < 20; });
   }
+  private does: { key: string; at: number; share: number; lively: boolean } | null = null;
   /** Who of them spoke last, while their line is up. */
   private speaker(of: readonly string[]): string | undefined { const line = (x: string) => this.b.speaking.get(x) ?? -Infinity; return of.filter(x => line(x) > -Infinity).sort((a, b) => line(b) - line(a))[0]; }
   private frame: Record<string, SampledEntity> = {};

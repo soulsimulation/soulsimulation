@@ -363,10 +363,20 @@ const sidesOf = (w: Awaited<ReturnType<typeof stay>>, ids: string[], rows: Retur
 };
 const HELD: [string, Who, V][] = [['two in a room', TWO, OUTSIDE], ['three in a room', THREE, OUTSIDE], ['a group outdoors', LAWN, [30.8, 1.6, 40]], ['a square outdoors', SQUARE, [17.5, 1.6, 56]]];
 const paced = async (who: Who, eye: V, activity: string) => { const w = await stay(who, eye, true, 16 / 9, true); for (const [id, x] of Object.entries(who)) w.put(id, x.at, x.to, activity); return w; };
-test('a joint activity is as still as those in it: four who only sit at one table are, not while one of them does something, walks or has just spoken', async () => {
-  const w = await paced(SQUARE, [17.5, 1.6, 56], 'sit'), ids = Object.keys(SQUARE), still = () => { w.play(1); return (w.inner.stay as unknown as { quiet(c: object, now: number): boolean }).quiet({ phase: 'working', label: 'together', members: ids }, clock); };
-  assert.equal(still(), true); for (const does of ['tell-story', 'jumping-jacks', 'walk', 'paint']) { w.frame[ids[1]!]!.activity = does; assert.equal(still(), false, does); }
-  w.frame[ids[1]!]!.activity = 'sit'; assert.equal(still(), true); w.says(ids[0]!); assert.equal(still(), false); w.close();
+test('still or lively goes by what each of them does, whatever the director calls it: people who only sit together or listen are still, in a joint activity too; not while one dances, builds, plays, tells or walks, nor in a short break of it', async () => {
+  for (const [label, phase] of [['together', 'working'], ['group', 'working'], ['resting', 'idle']]) {
+    const w = await paced(SQUARE, [17.5, 1.6, 56], 'sit'), ids = Object.keys(SQUARE), still = (s: number) => { let q = false; for (let i = 0; i < s * 4; i++) { w.play(.25); q = (w.inner.stay as unknown as { quiet(c: object, now: number): boolean }).quiet({ phase, label, key: w.inner.stay.staying!.id, members: ids }, clock); } return q; };
+    assert.equal(still(1), true, label);
+    for (const does of ['dance', 'operate', 'play-game', 'jumping-jacks', 'tell-story', 'walk', 'carry', 'ride']) {
+      w.frame[ids[1]!]!.activity = does; assert.equal(still(8), false, `${label}: ${does}`);
+      w.frame[ids[1]!]!.activity = 'idle'; assert.equal(still(3), false, `${label}: a pause of ${does}`); assert.equal(still(14), true, `${label}: after ${does}`); }
+    w.says(ids[0]!); assert.equal(still(1), false, label); w.close(); }
+});
+test('it does not go to and fro between still and lively: a sip every 10 s leaves four at a table still, a dance with short breaks stays lively', async () => {
+  for (const [does, on, off, want] of [['drink', 1.5, 8.5, true], ['drink', 1.5, 7, true], ['dance', 12, 5, false], ['operate', 5, 5, false]] as const) {
+    const w = await paced(SQUARE, [17.5, 1.6, 56], 'sit'), ids = Object.keys(SQUARE), seen: boolean[] = [];
+    for (let i = 0; i < 90 * 4; i++) { w.frame[ids[1]!]!.activity = (i / 4) % (on + off) < on ? does : 'sit'; w.play(.25); const q = (w.inner.stay as unknown as { quiet(c: object, now: number): boolean }).quiet({ phase: 'working', label: 'group', key: w.inner.stay.staying!.id, members: ids }, clock); if (i > 25 * 4) seen.push(q); }
+    assert.ok(seen.every((q) => q === want), `${does} ${on} s of ${on + off}: ${seen.filter((q, i) => i && q !== seen[i - 1]).length} changes`); w.close(); }
 });
 test('the pace: everybody still, another side of the same people about every 12 s; they do something, about every 30 s; all of them seen, and the lens changes with a cut only', async () => {
   assert.ok(PACE.quiet < PACE.least);
