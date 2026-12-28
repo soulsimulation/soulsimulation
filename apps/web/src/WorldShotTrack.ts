@@ -70,7 +70,8 @@ export type NamedCameraPage = {
 };
 /** A shot's named camera: set once its range is shown (a live take's once played), as the viewer sets one. A wide is a
  *  pose the page holds each frame (`pose`). `said` is what was set, as the canvas's `data-camera-shot` names it:
- *  `follow:<body>`, `wide:<thing or x,z>`, `broadcast:<seed>`, or `wide:fallback:<body>` (the body never drawn). */
+ *  `follow:<body>`, `wide:<thing or x,z>`, `broadcast:<seed>`, `wide:fallback:<body>` (the body never drawn), or `none:<thing or body>`:
+ *  after FOLLOW_WAIT_MS the page still cannot tell where it is, so what is filmed is no view of it. It goes on asking. */
 export class NamedCamera {
   pose: CameraPose | null = null;
   said: string | null = null;
@@ -79,16 +80,21 @@ export class NamedCamera {
   constructor(shot: ShotTrack, camera: ShotCamera) { this.shot = shot; this.camera = camera; }
   frame(tick: number | null, nowMs: number, page: NamedCameraPage): void {
     const s = this.shot;
-    if (this.said || !(s.live ? playedAt !== null : tick !== null && tick >= s.fromTick! && tick <= s.toTick!)) return;
+    if (this.said && !this.said.startsWith('none:') || !(s.live ? playedAt !== null : tick !== null && tick >= s.fromTick! && tick <= s.toTick!)) return;
     this.since ??= nowMs;
     const c = this.camera;
     if ('broadcast' in c) { const seed = s.fromTick ?? 0; page.broadcast(seed); this.said = `broadcast:${seed}`; return; }
-    if ('wide' in c) { this.pose = page.wide(c.wide); if (this.pose) this.said = `wide:${'thing' in c.wide ? c.wide.thing : c.wide.at.join(',')}`; return; }
+    if ('wide' in c) {
+      const of = 'thing' in c.wide ? c.wide.thing : c.wide.at.join(',');
+      this.pose = page.wide(c.wide);
+      if (this.pose) this.said = `wide:${of}`; else if (nowMs - this.since >= FOLLOW_WAIT_MS) this.said = `none:${of}`;
+      return;
+    }
     if (page.follow(c.follow)) { this.said = `follow:${c.follow}`; return; }
     if (nowMs - this.since < FOLLOW_WAIT_MS) return;
     const at = page.known(c.follow);
     this.pose = at ? page.wide({ at }) : null;
-    if (this.pose) this.said = `wide:fallback:${c.follow}`;
+    this.said = this.pose ? `wide:fallback:${c.follow}` : `none:${c.follow}`;
   }
 }
 /** Same-origin paths only: a track is a file beside the page, never another site's. */
