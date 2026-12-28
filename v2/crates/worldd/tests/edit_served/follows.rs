@@ -262,9 +262,9 @@ impl Yard {
         self.hears(who)
     }
 
-    /// Waits until thing `thing` stands as `want`, half a minute at most.
+    /// Waits until thing `thing` stands as `want`, a minute at most.
     fn until(&self, thing: usize, want: (bool, usize, Option<u64>, bool)) {
-        let end = Instant::now() + Duration::from_secs(30);
+        let end = Instant::now() + Duration::from_secs(60);
         while stands(&self.w, self.things[thing]) != want {
             let is = stands(&self.w, self.things[thing]);
             assert!(Instant::now() < end, "it is {is:?}, not {want:?}");
@@ -305,10 +305,14 @@ async fn i11564_a_creators_drawbridge_is_walked_when_it_is_down_and_goes_up_unde
     assert_eq!(y.acts(1, "visit", 0).kind, 1);
     std::thread::sleep(Duration::from_secs(5));
     y.until(0, IS_DOWN);
+    // Nor while it is on the smaller bank, which has no other way out; back on the other it goes up.
     assert_eq!(y.walks(0, 0, 12).kind, 1, "it goes on");
+    let got = y.acts(1, "turn_off", 0);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-cut-off"));
+    assert_eq!(y.walks(0, 0, -4).kind, 1, "it comes back over");
     y.until(0, IS_UP);
-    let got = y.walks(0, 0, -4);
-    assert_eq!(got.kind, 2, "it is back over the ditch: {got:?}");
+    let got = y.walks(0, 0, 12);
+    assert_eq!(got.kind, 2, "it is over the ditch: {got:?}");
 
     // Not from under a thing that lies on it, either.
     assert_eq!(y.acts(1, "turn_on", 0).kind, 1);
@@ -327,7 +331,10 @@ async fn i11564_a_creators_drawbridge_is_walked_when_it_is_down_and_goes_up_unde
     assert_eq!(got.kind, 1, "a chair stands on it: {got:?}");
     let chair = Ref::Node(got.names[&1]);
     let got = y.acts(1, "turn_off", 0);
-    println!("ROW a chair on it: {} {} {}", got.kind, got.reason, got.detail);
+    println!(
+        "ROW a chair on it: {} {} {}",
+        got.kind, got.reason, got.detail
+    );
     assert_eq!((got.kind, got.reason.as_str()), (2, "something-on-it"));
     let got = y.edit(vec![Op::Remove { node: chair }]).await;
     assert_eq!(got.kind, 1, "{got:?}");
@@ -344,7 +351,9 @@ async fn i11564_a_creators_drawbridge_is_walked_when_it_is_down_and_goes_up_unde
     let got = y.edit(vec![set(bridge, STATE, 1)]).await;
     assert_eq!(got.kind, 1, "{got:?}");
     y.until(0, IS_DOWN);
-    assert_eq!(y.walks(0, 0, -4).kind, 1, "it comes back over");
+    for z in [12, -4] {
+        assert_eq!(y.walks(0, 0, z).kind, 1, "it goes over to {z}");
+    }
     let got = y.ask(Asked::Undo).await;
     assert_eq!(got.kind, 1, "{got:?}");
     y.until(0, IS_UP);
@@ -396,7 +405,8 @@ async fn i11564_nobody_is_shut_in_and_what_stands_is_there_after_a_restart_and_a
     y.until(2, there(2_000));
     y.until(1, shut);
     // Placed as it is to stand, and two that change at the same moment.
-    y.puts(2, [40, -20], BTreeMap::from([(STATE, Value::Uint(1))])).await;
+    y.puts(2, [40, -20], BTreeMap::from([(STATE, Value::Uint(1))]))
+        .await;
     y.until(3, there(2_000));
     y.asks(0, "turn_off", 1);
     y.asks(1, "turn_off", 2);

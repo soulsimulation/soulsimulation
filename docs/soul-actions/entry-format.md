@@ -174,7 +174,9 @@ floors that are there only while a state of the thing has a value.
   is a thing of its own: draw the same move with the looks table.
 - **Nobody is caught.** An act that would bury a Soul, take the floor from under one or leave one no way out is refused
   (`edit.would-bury`, `edit.would-cut-off`, `edit.in-use`, with the Soul's name) and nothing changes; so is one that would
-  take the floor or the box from under a thing that lies on it (`something-on-it`). An edit is refused in the same way. A
+  take the floor or the box from under a thing that lies on it (`something-on-it`). A Soul has a way out while it
+  can walk to the largest open ground: a drawbridge stays down while somebody is on an island or in a castle that has no
+  other way off. An edit is refused in the same way. A
   timer refused so asks again by itself, after 2 s at first and a minute at most.
 - What a form of the thing can't do: start itself again by timer sooner than every 2 s when it sets such a state.
 - Not with a `building`, `roams`, `vehicle` or `ride` section, with `deck`, `border` or `doorway`, for a thing that can be
