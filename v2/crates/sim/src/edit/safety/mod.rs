@@ -1097,7 +1097,7 @@ impl Guard {
         let now = s.after.parts_of(&s.places, &s.rises, w);
         let lost = |(_, was, now): &(Mask, Vec<u32>, Vec<u32>)| s.lose(m, was, now);
         let lost = s.lost.get((w.has & ALL, was, now), lost);
-        lost.then(|| Unsafe {
+        lost.then_some(Unsafe {
             name: CUTS_OFF,
             soul: w.soul,
             node: w.pose.frame.node,
