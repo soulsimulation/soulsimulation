@@ -202,6 +202,10 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
             land: None,
         },
     };
+    let follows = crate::follows::entries_with(a.entries, a.copy.tree(), &effects, 0)
+        .map_err(|r| refused(r.name, r.detail))?;
+    let mut effects = effects;
+    effects.extend(follows.iter().cloned());
     let part = part_on(a.copy, effects.clone())?;
     let stood = ground.map_or_else(Stood::default, |g| safety::stood(a.copy.tree(), g, &part));
     let header = a.copy.header();
@@ -270,6 +274,7 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
             asides,
             held,
             stood,
+            follows,
         },
         defined,
         would: a.would,

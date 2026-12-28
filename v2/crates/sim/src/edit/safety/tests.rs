@@ -10,6 +10,7 @@ use super::{Guard, Known, Who, check, check_on, guard, guard_on};
 use crate::ground::exits;
 use crate::ground::scene::{F_SLOTS, F_SOLIDS, F_TILES};
 use crate::ground::{HUMAN_RADIUS, Scene, Turn, cut_floor};
+use crate::links::locks::{Lock, Locks};
 use crate::links::{Building, Doors, F_STAIRS, Kind};
 use crate::routes::{CLIMB, HANDS};
 use crate::walk::town::Town;
@@ -24,7 +25,7 @@ use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::tree::{Rules, Tree};
 use replica::world_model::Audience;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 const MM: i64 = 1_000;
@@ -464,6 +465,16 @@ fn a2_what_a_body_uses_is_refused_by_name() {
         &all,
     );
     assert_eq!(v, vec![], "a tint");
+    // How weathered a thing is (#11553): how it looks, too.
+    let old = Value::Array(vec![Value::Uint(60), Value::Uint(20)]);
+    let (_, v) = w.check(
+        creator(),
+        [chair, counter, held]
+            .map(|x| set(x, replica::weathered::F_WORN, &old))
+            .to_vec(),
+        &all,
+    );
+    assert_eq!(v, vec![], "worn and overgrown");
     let shape = Value::Array(vec![Value::Array(
         solid(0, 0, 200, 200, 400).iter().map(|&v| int(v)).collect(),
     )]);
@@ -1808,4 +1819,58 @@ fn a_box_onto_an_identical_box_fills_at_least_the_seats_reading_every_box_fills(
             "{what}: the chair's slot is filled"
         );
     }
+}
+
+/// #11564: who is asked whether it walks to a place counts no door that is locked to it, nor a place that it could leave by
+/// such a door and not come back to; who has the key does. Asked again with other locks, there is something new to find.
+#[test]
+fn i11564_who_walks_to_a_place_goes_through_no_door_locked_to_it() {
+    let mut w = world();
+    let f = w.floor1;
+    // The narrow door to the landing blocked: the corridor and the south room above are all that is left to them.
+    let (_, c) = w.crate_on_floor1([-2_000, 0], 300, 600);
+    let p = w.part(creator(), vec![c]);
+    let g = guard(&w.tree, &w.header, Some(w.ground), &p).expect("checked");
+    let b = Building::read(&w.tree, w.building).expect("the building's links");
+    let to_b = w.link_near(Kind::Doorway, [1_000, -550]);
+    let door = b.links.iter().find(|l| l.id == to_b).and_then(|l| l.door);
+    let door = door.expect("a door in its doorway");
+    let at = |x: i64, z: i64| Vec3::new(x * MM, FLOOR_1, z * MM);
+    let (room, corridor) = (at(5_000, -3_000), at(2_500, 0));
+    let [inside, outside] = [(1, room), (2, corridor)].map(|(n, p)| standing(n, f, p));
+    let locked = |keys: &[Id]| {
+        let lock = Lock {
+            keys: keys.iter().copied().collect::<BTreeSet<Id>>(),
+            says: None,
+        };
+        Arc::new(Locks(BTreeMap::from([(door, lock)])))
+    };
+    let none = Arc::new(Locks::default());
+    let (shut, theirs) = (locked(&[]), locked(&[inside.body, outside.body]));
+    // Asked in the open ground's frame.
+    let map = &g.sides.as_ref().unwrap().after.map;
+    let gets = |who: &Who, to: Vec3, locks: &Arc<Locks>| {
+        let q = map.spot_near(f, to, 20).expect("on the floor").piece;
+        let to = map.world(q, [to.x / MM, to.y / MM, to.z / MM]);
+        let to = Vec3::new(to[0] * MM, to[1] * MM, to[2] * MM);
+        g.walks_to(who, to, 400, locks)
+    };
+    for who in [&inside, &outside] {
+        for to in [room, corridor] {
+            assert!(gets(who, to, &none), "no door is locked");
+            assert!(gets(who, to, &theirs), "they have its key");
+        }
+    }
+    // It lets out one way: from one side the other is reached, and that one's own place is sure to nobody from there.
+    let across = [(&inside, corridor), (&outside, room)].map(|(w, to)| gets(w, to, &shut));
+    let own = [(&inside, room), (&outside, corridor)].map(|(w, to)| gets(w, to, &shut));
+    assert_ne!(across[0], across[1]);
+    assert_eq!(own, [across[1], across[0]]);
+
+    let g = guard(&w.tree, &w.header, Some(w.ground), &p).expect("checked");
+    assert!(!g.has_ways(&inside, &shut), "nobody asked yet");
+    g.finds_ways(&inside, &shut);
+    assert!(g.has_ways(&inside, &shut) && g.has_ways(&outside, &shut));
+    assert!(!g.has_ways(&inside, &none), "it was undone since");
+    assert!(!g.has_ways(&inside, &theirs), "they have its key since");
 }

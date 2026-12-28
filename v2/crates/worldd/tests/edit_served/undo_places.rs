@@ -341,8 +341,16 @@ impl Seats {
 
     /// `ops` sent, planned on the world as it is, and not waited for: its answer comes on what is returned.
     fn sends(&self, ops: Vec<Op>) -> UnixStream {
+        self.sends_it(ops, false)
+    }
+
+    /// `ops` as an edit, or with `check` as one that is checked only.
+    fn sends_it(&self, ops: Vec<Op>, check: bool) -> UnixStream {
         let planned = served_copy(&self.w).0.version();
         let bytes = edit_batch_intent(&self.w, self.author.1, self.seq(), planned, ops);
+        let mut i = Intent::read(&bytes).unwrap();
+        i.parameters = replica::edit::wire::with_check(i.parameters, check);
+        let bytes = encode(&i.to_value()).unwrap();
         let mut link = connect_socket(&self.socket);
         link.set_read_timeout(Some(Duration::from_secs(60)))
             .unwrap();
@@ -507,7 +515,8 @@ fn i10384_a_boat_is_boarded_where_an_edit_or_an_undo_leaves_it() {
         (2, sim::moves::NO_PLACE_TO_STAND)
     );
     let back = s.asks(&Asked::Undo);
-    assert_eq!((back.kind, back.detail.as_str()), (1, ""), "{back:?}");
+    assert_eq!(back.kind, 1, "{back:?}");
+    assert!(!back.detail.contains("nobody can board"), "{back:?}");
     told("moved far out again", &s.asks(&Asked::Redo));
     s.does("its move far out undone again", &Asked::Undo);
     s.boards("brought back from far out", (&mut ada, a), boat);
@@ -517,6 +526,114 @@ fn i10384_a_boat_is_boarded_where_an_edit_or_an_undo_leaves_it() {
     let mut ada = Hand::new(&s.socket, &s.w, s.w.souls[0]);
     ada.sequence = sequence;
     s.boards("after a restart", (&mut ada, a), boat);
+}
+
+/// #11181: a boat put down farther from the shore than a body steps is boarded all the same, and the creator is told how
+/// far off it lies and where it would lie right: when they place it, when they move it, when an undo brings it back, and
+/// when they only have it checked. Moved there, nothing is said any more.
+#[test]
+fn i11181_a_boat_farther_off_than_a_step_says_where_it_would_lie_right() {
+    let s = Seats::of("i11181-far", &pond(), "moored", (0, 0));
+    let _served = s.serve();
+    let (mut ada, a) = s.soul(0);
+    // The gap, and the place beside the shore, as the words have them, µm.
+    let told = |what: &str, got: &Got, named: &str| {
+        println!("#11181 {what}: {} {}", got.reason, got.detail);
+        assert_eq!(got.kind, 1, "{what}: {got:?}");
+        let after = |from: &str, until: &str| {
+            let at = got.detail.find(from).expect(from) + from.len();
+            let word = got.detail[at..].split(until).next().unwrap();
+            (word.parse::<f64>().expect(word) * 1e6).round() as i64
+        };
+        let gap = after(&format!("the canoe{named}, "), " m from the edge");
+        (gap, after("right beside it: x ", ","), after(", z ", ")"))
+    };
+    let quiet = |what: &str, got: &Got| {
+        println!("#11181 {what}: {} {:?}", got.reason, got.detail);
+        assert_eq!((got.kind, got.detail.as_str()), (1, ""), "{what}: {got:?}");
+    };
+    let placed = vec![s.chair([11, 0])];
+    let checked = socket_end(&mut s.sends_it(placed.clone(), true));
+    assert!(
+        checked.names.is_empty(),
+        "a check places nothing: {checked:?}"
+    );
+    let first = told("checked only", &checked, "");
+    let got = socket_end(&mut s.sends(placed));
+    let boat = got.names[&1];
+    let name = format!(" {}", replica::world_model::show(boat));
+    let (gap, x, z) = told("placed", &got, &name);
+    assert_eq!((gap, x, z), first, "the check says what the edit says");
+    // Its side lies 2.59 m from the water's edge. On a bare bank a body stands there with its middle, and the gap is
+    // counted from its rim, 0.33 m on.
+    assert!((2_200_000..2_300_000).contains(&gap), "{gap}");
+    assert!((8_880_000..8_980_000).contains(&x), "{x}");
+    assert!(z.abs() < 500_000, "{z}");
+    s.boards("farther off than a step", (&mut ada, a), boat);
+    let node = Ref::Node(boat);
+    let mut beside = s.spot([0, 0]);
+    beside.position = v3(x, 0, z);
+    let near = vec![Op::Move { node, at: beside }];
+    quiet(
+        "moved beside the shore, checked only",
+        &socket_end(&mut s.sends_it(near.clone(), true)),
+    );
+    quiet("moved beside the shore", &socket_end(&mut s.sends(near)));
+    ada.send("eden:ride", boat, BTreeMap::new());
+    let got = socket_end(&mut ada.s);
+    assert_eq!((got.kind, s.on(a)), (1, boat), "beside the shore: {got:?}");
+    s.rises(&mut ada);
+    s.goes(&mut ada, [0, 0]);
+    told("its move undone", &s.asks(&Asked::Undo), &name);
+    quiet("its move done again", &s.asks(&Asked::Redo));
+}
+
+/// #11181: a boat that came with the world, no boxes in its facts, as every rowing boat out of a template: the world's start
+/// gives it those of its entry, so its creator is told as well when they move it too far out.
+#[test]
+fn i11181_a_boat_out_of_a_template_says_it_too() {
+    // The pond's canoe, and south of it a rowing boat without boxes.
+    let pond = pond();
+    let cut = |from: &str, until: &str| {
+        let at = pond.find(from).unwrap() + from.len();
+        pond[at..].split(until).next().unwrap().to_owned()
+    };
+    let named = |row: &str| row.replace("canoe", "rowing_boat").replace("moored", "old");
+    let kind = cut(r#""kinds":["#, "]");
+    let canoe = cut(r#""things":["#, r#","solids""#);
+    let old = named(&canoe).replace("-14000", "14000") + "}";
+    let text = pond
+        .replace(&kind, &format!("{kind},{}", named(&kind)))
+        .replace(r#"],"doors""#, &format!(r#",{old}],"doors""#));
+    let s = Seats::of("i11181-template", &text, "old", (0, 0));
+    let _served = s.serve();
+    let boat = s.im.nodes["old"];
+    let copy = served_copy(&s.w).0;
+    let node = copy.tree().node(copy.tree().handle(boat).unwrap()).unwrap();
+    let boxes = node.fields().get(&replica::kinds::solid::F_SOLIDS);
+    println!("#11181 out of a template, its boxes from the start: {boxes:?}");
+    assert!(boxes.is_some(), "the start gave it its entry's boxes");
+    let show = replica::world_model::show(boat);
+    let moves = |x: i64| {
+        let mut at = s.spot([0, 8]);
+        at.position.x = x;
+        let node = Ref::Node(boat);
+        let ops = [Op::Move { node, at }];
+        let got = member_bay::try_edit_from(&s.w, &s.socket, s.author, s.seq(), &ops, false);
+        println!(
+            "#11181 out of a template, at x {x}: {} {}",
+            got.reason, got.detail
+        );
+        assert_eq!(got.kind, 1, "{got:?}");
+        got.detail
+    };
+    let far = moves(11_000_000);
+    assert!(far.contains(&format!("the rowing boat {show}, ")), "{far}");
+    let gap = far.split(" m from the edge").next().unwrap();
+    let gap: f64 = gap.rsplit(' ').next().unwrap().parse().unwrap();
+    // Its side is 0.65 m from its middle: 2.35 m from the water's edge, and the gap is counted from a body's rim.
+    assert!((1.9..2.4).contains(&gap), "{gap}");
+    assert_eq!(moves(9_000_000), "", "beside the shore");
 }
 
 /// #4932: a thing given another entry, or other slots of its own, offers the places of that one at once, and none of the

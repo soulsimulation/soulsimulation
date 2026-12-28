@@ -61,9 +61,8 @@ fn asks(g: &mut Game, k: usize, verb: &str, ticks: i64) -> impl Fn() -> Answer +
 
 /// `k`'s push of the swing in `slot`.
 fn pushes(g: &mut Game, k: usize, slot: u64, ticks: i64) -> impl Fn() -> Answer + use<> {
-    let swing = Value::Array(vec![Value::Bytes(b"swing".to_vec()), Value::Uint(slot)]);
-    let args = BTreeMap::from([(1, Value::Array(vec![swing]))]);
-    g.sent_to(k, "test:push", Some(band()), args, ticks)
+    let act = ["test:push_red", "test:push_blue"][slot as usize - 1];
+    asks(g, k, act, ticks)
 }
 
 /// The act is refused at once: `thing-reserved`, with who holds the thing and what to do next.

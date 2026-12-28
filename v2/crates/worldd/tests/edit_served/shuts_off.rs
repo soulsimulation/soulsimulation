@@ -37,8 +37,14 @@ impl Seats {
         assert!(checked.names.is_empty(), "a check writes nothing");
         let sent = send(false);
         println!("#11342 {what}: {}", sent.detail);
-        let answer = |got: &Got| (got.kind, got.reason.clone(), got.detail.clone());
-        assert_eq!(answer(&checked), answer(&sent), "{what}: the check too");
+        // A new thing the edit names by its id (#11181) has none yet in a check.
+        let mut said = sent.detail.clone();
+        for id in sent.names.values() {
+            said = said.replace(&format!(" {},", show(*id)), ",");
+        }
+        let checked = (checked.kind, checked.reason, checked.detail);
+        let told = (sent.kind, sent.reason.clone(), said);
+        assert_eq!(checked, told, "{what}: the check says it too");
         sent
     }
 
