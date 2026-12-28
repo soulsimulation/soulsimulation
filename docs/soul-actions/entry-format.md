@@ -1472,6 +1472,7 @@ of its own, and has the same needs and changes as a form:
   | `world` | the light or the weather changes, or an hour of the world's day begins | `field`: `light`, `weather` or `hour` |
 
   One that looks at a value may say which, with `is` or `not`: `{"on": "world", "field": "light", "is": "dusk"}`.
+  Somebody who rides in something is near where it stops, not as it goes by.
 - **What it needs** (`needs`): `state`, `sum`, `any`, `slot_free`, `linked` and `unlinked`, as a form's, about the thing
   itself. Where one does not hold, nothing happens and nothing is said. There is no "otherwise": write a second one with
   the other need.

@@ -627,26 +627,25 @@ impl Reacts {
 
     /// `node` stands or moves elsewhere from now on, and with it all that is in it or on it.
     fn moved(&mut self, w: &Now<'_>, node: Id, hours: &mut BTreeSet<Id>) {
-        if self.watching == 0 && !self.things.contains_key(&node) {
+        if self.things.is_empty() {
             return;
         }
-        let bare = |h| w.tree.children(h).is_none_or(<[_]>::is_empty);
-        let with: Vec<Id> = match w.tree.handle(node).is_none_or(bare) {
-            true => self.things.get(&node).map(|_| node).into_iter().collect(),
-            false => {
-                for s in self.bodies.values_mut() {
-                    s.moved |= w.within(s.floor, node);
-                }
-                let all = self
-                    .things
-                    .iter()
-                    .filter(|(_, t)| t.known.reach().is_some());
-                let with = all.filter(|(id, _)| w.within(**id, node));
-                with.map(|(id, _)| *id).collect()
+        // (nobody stands on a body)
+        if (w.bodies).is_none_or(|b| b.runner.controller.body(node).is_none()) {
+            for s in self.bodies.values_mut() {
+                s.moved |= w.within(s.floor, node);
             }
-        };
-        for id in with {
-            self.take_up(w, id, hours);
+        }
+        let mut open: Vec<_> = w.tree.handle(node).into_iter().collect();
+        while let Some(h) = open.pop() {
+            open.extend(w.tree.children(h).unwrap_or(&[]));
+            let id = w.tree.node(h).map(|n| n.id());
+            let looks = |id: &Id| {
+                (self.things.get(id)).is_some_and(|t| t.known.reach().is_some())
+            };
+            if let Some(id) = id.filter(looks) {
+                self.take_up(w, id, hours);
+            }
         }
     }
 
