@@ -446,8 +446,9 @@ fn i6499_three_put_up_no_bent_they_cannot_brace_and_a_fourth_sets_the_shade_goin
 }
 
 /// #9242: a Soul that never joined walks to where the front carrier of a crew must go, once the crew has lifted the first
-/// frame, and stays there for a minute. The build must say within 10 s who stands by the way, and set the part down at
-/// 30 s: not where the crew stands with it, on the build's own beams, for nobody would get to its ends again there.
+/// frame, and stays there for a minute. The build must say within 10 s who stands by the way, and keep the part in hand
+/// where the crew stands with it, on the build's own beams, for nobody would get to its ends again there. By the world's
+/// minute or a little later the part is down.
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
@@ -652,6 +653,10 @@ fn variant_shade_its_cloth_lies_behind_it() {
     run("the shade, its cloth behind it", "vb", v);
 }
 
+/// How long after somebody came to stand in a crew's way its part is down at the latest, s: the minute after which the world
+/// does a step that gets nowhere, and a quarter of one for that step itself, judged, lowered and let go of.
+const DOWN_BY: i64 = 75;
+
 /// What came of somebody walking into a crew's way (#9242), in ticks of the world.
 #[derive(Debug)]
 struct InWay {
@@ -693,7 +698,7 @@ impl InWay {
             )),
         }
         match down.map(|d| d.0).or(*under) {
-            Some(t) if s(t - since) <= 45 => {}
+            Some(t) if s(t - since) <= DOWN_BY => {}
             other => out.push(format!(
                 "the part was set down {:?} s after somebody stood in the way",
                 other.map(|t| s(t - since))
@@ -1709,7 +1714,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             );
             hands[5].walk_to(w.ground, point(dx, dz));
         }
-        if let Some(i) = way.as_mut().filter(|i| !i.gone) {
+        if let Some(i) = way.as_mut() {
             if i.since.is_none() && flat(feet[5], i.at) <= sim::orders::ARRIVED {
                 i.since = Some(now);
                 eprintln!("{name}: tick {} somebody stands in the way", now - row.from);
@@ -1718,15 +1723,19 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             if i.named.is_none() && reason.contains(&who) {
                 i.named = Some(now);
             }
-            if i.under.is_none() && reason.contains("edit.would-bury") && reason.contains(&who) {
+            if i.under.is_none()
+                && !i.gone
+                && reason.contains("edit.would-bury")
+                && reason.contains(&who)
+            {
                 i.under = Some(now);
             }
-            // Set down, and the crew over: its hands are free.
+            // Set down, and the crew over: its hands are free. That may be only once nobody stands there any more.
             if i.down.is_none() && t.handle(i.crew).is_none() {
                 i.down = Some((now, placed.len()));
                 eprintln!("{name}: tick {} the crew is over", now - row.from);
             }
-            if i.since.is_some_and(|t| now - t >= 60_000_000 / TICK_US) {
+            if !i.gone && i.since.is_some_and(|t| now - t >= 60_000_000 / TICK_US) {
                 i.gone = true;
                 i.filled = placed.len() - i.filled;
                 eprintln!(
