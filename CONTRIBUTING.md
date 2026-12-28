@@ -33,7 +33,8 @@ Security issues go through [SECURITY.md](SECURITY.md), never a public issue.
 ## Before you write code
 
 1. **Find or open an issue.** For anything bigger than a small fix, describe the problem and the change you have in
-   mind, and wait for a reply before building it. That saves you work on something that won't merge.
+   mind, and wait for a reply before you send it. You may build it for your own world meanwhile, but it may never be
+   merged.
 2. **Say you are taking it** in a comment on the issue, and what you will change. That comment claims it; you need not
    be assigned. A claim with no word for a week is free again.
 3. **Fork, and branch from `main`.** Any branch name works. Keep one change per pull request, small and focused, and
