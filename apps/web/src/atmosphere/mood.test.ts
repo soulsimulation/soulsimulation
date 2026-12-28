@@ -124,3 +124,14 @@ test('through dusk the sky goes from the colours given into the night in one ton
   }
   assert.ok(last > 0.01 && last < 0.12, `night: ${last}`);
 });
+
+test('a haze one cannot see far in stands before the sky too, a colour given for the sky stays', () => {
+  const yellow = (hex: string) => { const c = new THREE.Color(`#${hex}`); return c.r > c.b; };
+  const dust = drawn([['mood:haze', 0xd8a850], ['mood:sight', 120]]);
+  assert.ok(yellow(dust.horizon), `the sky low over the hills is dusty: ${dust.horizon}`);
+  const far = drawn([['mood:haze', 0xd8a850], ['mood:sight', 1500]]), none = drawn(undefined);
+  assert.equal(far.horizon, none.horizon, 'a far sight leaves the sky as it is');
+  assert.equal(far.zenith, none.zenith);
+  const blue = [['mood:haze', 0xd8a850], ['mood:horizon', 0x3060ff]];
+  assert.equal(drawn([...blue, ['mood:sight', 120]]).horizon, drawn(blue).horizon, 'the colour given');
+});

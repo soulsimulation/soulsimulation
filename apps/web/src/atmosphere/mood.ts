@@ -45,7 +45,10 @@ export function paintSky(m: Mood, zenith: THREE.Color, horizon: THREE.Color, air
   if (haze) air.lerp(t.copy(haze).multiplyScalar(lit(day)), k * (m.haze ? 1 : .6 * (1 - .5 * cloud)));
   if (m.zenith) zenith.lerp(t.copy(m.zenith).multiplyScalar(lit(day)), sky);
   if (m.horizon) horizon.lerp(t.copy(m.horizon).multiplyScalar(lit(day)), sky);
-  if (m.haze && fog > 0) { horizon.lerp(air, .9 * fog); zenith.lerp(air, .6 * fog); }
+  if (!m.haze) return;
+  // A haze one cannot see far in stands before the sky as well: else hills in yellow dust stand against a blue sky. A colour given for that part of the sky stays.
+  const dust = m.sight ? Math.max(0, 1 - (m.sight / 800) ** 2) : 0, over = (given: THREE.Color | null) => Math.max(fog, given ? 0 : dust);
+  horizon.lerp(air, .9 * over(m.horizon)); zenith.lerp(air, .6 * over(m.zenith));
 }
 
 /** Clear air is this thick when one sees `sight` metres: a twentieth of a thing's own colour is left at that distance. */
