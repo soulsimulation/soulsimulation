@@ -4,7 +4,8 @@
 //!
 //! - **On this side of the wall.** What is in a room with an outline stays inside it. Any other goes no way that a wall is
 //!   in: between the middle of its place and that of the spot nothing stands that is taller than a [`STEP`] and that a
-//!   body cannot go under, but for what is in its way at its place.
+//!   body cannot go under, but for what is in its way at its place. One on a floor of its building ([`super::walls`]) stays
+//!   on the floors there, and a wall of that building it stands in is in its way only round its middle.
 //! - **Bounded.** The tests of boxes, footings and ways of all the searches of one change come out of one count.
 
 use super::*;
@@ -73,11 +74,14 @@ impl Under {
     }
 }
 
-/// What keeps a thing on its side of a wall: the outline of the room it is in, else the boxes that a body does not get
-/// past, round the middle of its place.
-enum Side {
-    Room(Vec<[i64; 2]>),
-    Walls([i64; 2], Vec<[[i64; 2]; 4]>),
+/// What keeps a thing on its side of a wall.
+#[derive(Default)]
+struct Side {
+    /// The outlines it stays inside, where there are any: that of the room it is in, or of the floors it is on.
+    rings: Vec<Vec<[i64; 2]>>,
+    /// The boxes that a body does not get past, round the middle of its place.
+    middle: [i64; 2],
+    walls: Vec<[[i64; 2]; 4]>,
 }
 
 impl Side {
@@ -94,11 +98,25 @@ impl Side {
             let x = xform_to(tree, up, ga).ok()?;
             let ring = ring_mm(outline).ok()?.into_iter();
             let ring = ring.map(|[u, v]| x.point(Vec3::new(u, 0, v)).ok().map(|p| [p.x, p.z]));
-            return Some(Side::Room(ring.collect::<Option<_>>()?));
+            return Some(Side {
+                rings: vec![ring.collect::<Option<_>>()?],
+                ..Side::default()
+            });
         }
         let boxes = || whole.own.iter().chain(whole.tops.iter().map(|(s, _)| s));
         let b = bounds(boxes());
         let middle = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+        let ground = tree.node(ga)?.id();
+        let inside = Inside::all(tree, ground, id);
+        let rings = inside.first().map(|i| i.outlines(tree, ground));
+        let rings = rings.unwrap_or_default();
+        // With its middle past the outer wall it comes back in through that wall.
+        if !rings.is_empty() && !rings.iter().any(|r| within(r, middle, 0)) {
+            return Some(Side {
+                rings,
+                ..Side::default()
+            });
+        }
         let top = boxes().map(|s| s.y1).max()?;
         let (low, high) = (foot + STEP * 1000, top.max(foot + BODY_HIGH * 1000));
         let mut walls = Vec::new();
@@ -108,7 +126,11 @@ impl Side {
             }
             let gives_way = by.contains(&other) || holds(tree, id, other);
             for o in own.iter().filter(|o| o.y1 > low && o.y0 < high) {
-                let through_it = || whole.own.iter().any(|s| through(s, o).is_some());
+                let wall = inside.iter().any(|i| i.holder == other && i.wall(o));
+                let through_it = || match wall {
+                    true => within(&o.ring, middle, 0),
+                    false => whole.own.iter().any(|s| through(s, o).is_some()),
+                };
                 // What hangs over its place is no wall.
                 let over = o.y0 >= top - TOUCH && within(&o.ring, middle, 0);
                 if !(over || gives_way && through_it()) {
@@ -116,24 +138,25 @@ impl Side {
                 }
             }
         });
-        Some(Side::Walls(middle, walls))
+        Some(Side {
+            rings,
+            middle,
+            walls,
+        })
     }
 
     /// How many tests one spot costs with so many `feet`.
     fn tests(&self, feet: usize) -> u64 {
-        match self {
-            Side::Room(ring) => (feet * ring.len()) as u64,
-            Side::Walls(_, walls) => walls.len() as u64,
-        }
+        let points = self.rings.iter().map(Vec::len).sum::<usize>();
+        (feet * points + self.walls.len()) as u64
     }
 
     /// Whether the thing is still on it with its feet at `feet`, `off` from where they are.
     fn holds(&self, feet: &[[i64; 2]], off: [i64; 2]) -> bool {
         let to = |p: &[i64; 2]| [p[0] + off[0], p[1] + off[1]];
-        match self {
-            Side::Room(ring) => feet.iter().all(|p| within(ring, to(p), TOUCH)),
-            Side::Walls(from, walls) => !walls.iter().any(|w| cuts([*from, to(from)], w)),
-        }
+        let on = |p: &[i64; 2]| self.rings.iter().any(|r| within(r, to(p), TOUCH));
+        let way = [self.middle, to(&self.middle)];
+        (self.rings.is_empty() || feet.iter().all(on)) && !self.walls.iter().any(|w| cuts(way, w))
     }
 }
 
