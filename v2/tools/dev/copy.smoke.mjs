@@ -376,7 +376,29 @@ c = await begin(['--dir', dir]);
 assert.deepEqual([soul(c, 'status').soul, god(c, 'describe').nodes.find((n) => n.id === bench).at], [its, [-12, 0, -4]]);
 const stream = new URL(Object.values(JSON.parse(readFileSync(join(dir, 'routes.json'), 'utf8')).worlds)[0].stream, c.world).href;
 assert.match((await fetch(`${stream}pointer`)).headers.get('cache-control'), /no-cache/, 'a browser asks again: the same address has other bytes now');
+
+// Two Souls of its home with an act by the clock: a start says that they rest, and any command of the Soul's wakes both.
+const asks = soul(c, 'pair', c.world, '--name', 'Moss'), yes = await fetch(new URL('/v1/pair/approve', c.world), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: asks.code, confirm: true, test_person: 'Ada' }) });
+assert.ok(yes.ok, `the approval answered ${yes.status}`);
+const both = Object.keys(JSON.parse(readFileSync(join(dir, 'home/.souls/config.json'), 'utf8')).souls);
+assert.deepEqual([both.length, both[0]], [2, its]);
+for (const id of both) { assert.ok(soul(c, 'start', '--soul', id).started); done(soul(c, 'schedule', 'add', 'in 9h', 'bank-bench', '--soul', id)); }
+const awake = () => { const args = running(dir).map((id) => spawnSync('ps', ['-ww', '-o', 'args=', '-p', String(id)], { encoding: 'utf8' }).stdout); return both.filter((id) => args.some((a) => a.includes(`--soul ${id}`))); };
 c.ids = running(dir);
 process.kill(-c.p.pid, 'SIGINT'); await c.closed;
 await over(c, 'the world from before');
+c = await begin(['--dir', dir]);
+assert.match(c.out, /^rules {2}(Wren's rule and Moss's rule|Moss's rule and Wren's rule) rest until you wake them: \S+\/soul look --soul s_\S+$/m);
+assert.deepEqual(awake(), []);
+assert.equal(soul(c, 'status', '--soul', its).soul, its);
+assert.deepEqual(awake(), both, 'one command, and both are awake');
+c.ids = running(dir);
+process.kill(-c.p.pid, 'SIGINT'); await c.closed;
+await over(c, 'two Souls with rules');
+c = await begin(['--dir', dir, '--with-soul']);
+assert.match(c.out, /^rules .* are awake$/m);
+assert.deepEqual(awake(), both);
+c.ids = running(dir);
+process.kill(-c.p.pid, 'SIGINT'); await c.closed;
+await over(c, 'started with them');
 rmSync(join(dir, '..'), { recursive: true });

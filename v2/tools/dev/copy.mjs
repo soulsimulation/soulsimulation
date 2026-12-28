@@ -207,19 +207,22 @@ async function client(dir, world) {
   renameSync(join(home, 'soul.mjs.new'), join(home, 'soul.mjs'));
 }
 
-/** The Souls of this home with rules of their own (`soul rule`), `[name, how many]`, read from what their client saved:
+const saved = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')) ?? {}; } catch { return {}; } };
+/** The Souls paired in this home, by id, the copy's own first. */
+const paired = (dir) => Object.keys(saved(join(dir, 'home/.souls/config.json')).souls ?? {});
+/** The Souls of this home with rules of their own (`soul rule`), `[name, how many, id]`, read from what their client saved:
  *  they rest until a client runs. One its owner quit is not among them. */
 export function rules(dir, now = Date.now()) {
-  const root = join(dir, 'home/.souls'), read = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')) ?? {}; } catch { return {}; } }, list = (r) => (Array.isArray(r?.rules) ? r.rules : []);
+  const root = join(dir, 'home/.souls'), list = (r) => (Array.isArray(r?.rules) ? r.rules : []);
   let ids = [];
   try { ids = readdirSync(join(root, 'souls')).filter((id) => id.startsWith('s_') && !existsSync(join(root, 'souls', id, 'runtime/quit.json'))); } catch { /* no Soul yet */ }
-  const names = read(join(root, 'config.json')).souls;
+  const names = saved(join(root, 'config.json')).souls;
   return ids.map((id) => {
-    const at = join(root, 'souls', id), kept = read(join(at, 'runtime/daemon.json'));
-    let timed = ''; try { timed = readFileSync(join(at, 'memory/schedule.md'), 'utf8'); } catch { /* none by the clock */ }
+    const at = join(root, 'souls', id), kept = saved(join(at, 'runtime/daemon.json'));
+    const timed = read(join(at, 'memory/schedule.md'));
     const own = [...list(kept.habits), ...list(kept.wake), ...list(kept.reflex).filter((r) => !(r?.fired >= r?.max))].filter((r) => !Number.isFinite(r?.expiresAt) || r.expiresAt > now);
     // a name is its owner's words: one line, nothing a terminal obeys
-    return [String(names?.[id]?.name ?? id).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').slice(0, 60) || id, own.length + timed.split('\n').filter((l) => l.startsWith('- ')).length];
+    return [String(names?.[id]?.name ?? id).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').slice(0, 60) || id, own.length + timed.split('\n').filter((l) => l.startsWith('- ')).length, id];
   }).filter(([, n]) => n);
 }
 const said = (all) => all.map(([name, n]) => `${name}'s ${n === 1 ? 'rule' : `${n} rules`}`).join(', ').replace(/, ([^,]*)$/, ' and $1');
@@ -228,16 +231,18 @@ const said = (all) => all.map(([name, n]) => `${name}'s ${n === 1 ? 'rule' : `${
 async function soul(dir, base, world) {
   await client(dir, world);
   // Paired once: a copy that stays keeps its Soul, whose home holds the world's address.
-  const paired = join(dir, 'soul.paired');
-  if (!existsSync(paired)) {
+  const once = join(dir, 'soul.paired');
+  if (!existsSync(once)) {
     await pair(dir, base, 'pair', world, '--name', 'Wren');
-    writeFileSync(paired, '');
+    writeFileSync(once, '');
   }
-  const started = cli(dir, 'start');
+  // named, as a home of several Souls asks which
+  const [its] = paired(dir), start = (id) => cli(dir, 'start', ...(id ? ['--soul', id] : [])), started = start(its);
   if (!started.started) throw new Error(`the Soul did not start: ${JSON.stringify(started).slice(0, 300)}`);
-  if (rules(dir).length < 2) return;
-  const woken = cli(dir, 'automation', 'startup', 'run');
-  if (!woken.ok) console.error(`copy: not every Soul with rules is awake: ${JSON.stringify(woken).slice(0, 300)}`);
+  for (const [name, , id] of rules(dir)) if (id !== its) {
+    let woken; try { woken = start(id); } catch (e) { woken = e.message; }
+    if (!woken.started) console.error(`copy: ${name}'s rules still rest: ${JSON.stringify(woken).slice(0, 300)}`);
+  }
 }
 
 /** The copy's creator (the test person the copy was made for), paired once and connected once a run, in the test Soul's home. */
@@ -264,7 +269,7 @@ if (isMain(import.meta.url)) {
     else if (what === 'commands') commands(dir, ...rest);
     else if (what === 'rules') {
       const all = rules(own(dir)), many = all.reduce((sum, [, n]) => sum + n, 0) > 1;
-      if (all.length) console.log(`rules  ${said(all)} ${rest[0] === 'awake' ? (many ? 'are awake' : 'is awake') : `${many ? 'rest' : 'rests'} until you wake ${many ? 'them' : 'it'}: ${join(dir, 'soul')} look`}`);
+      if (all.length) console.log(`rules  ${said(all)} ${rest[0] === 'awake' ? (many ? 'are awake' : 'is awake') : `${many ? 'rest' : 'rests'} until you wake ${many ? 'them' : 'it'}: ${join(dir, 'soul')} look${paired(dir).length > 1 ? ` --soul ${all[0][2]}` : ''}`}`);
     } else if (what === 'soul') await once(own(dir), 'soul.up', () => soul(own(dir), ...rest));
     else if (what === 'creator') await once(own(dir), 'god.up', () => creator(own(dir), ...rest));
     else throw new Error('usage: copy.mjs clean|end|guard|read|models|commands|rules|soul|creator <folder> ...');

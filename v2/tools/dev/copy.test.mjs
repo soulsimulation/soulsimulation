@@ -339,7 +339,7 @@ test('the start names each Soul with rules of its own, that they rest, and the c
   soul('s_2', '{"habits": {"ru'); // cut short
   soul('s_3', { habits: { rules: [] } });
   writeFileSync(join(root, 'config.json'), JSON.stringify({ souls: { s_1: { name: 'Wren\n\u001b[31m' }, s_4: { name: 'Moss' }, s_5: { name: 'Quit' } } }));
-  assert.equal(says('rest').stdout, `rules  Wren[31m's 3 rules rest until you wake them: ${d}/soul look\n`);
+  assert.equal(says('rest').stdout, `rules  Wren[31m's 3 rules rest until you wake them: ${d}/soul look --soul s_1\n`, 'a home of several Souls asks which');
   soul('s_4', { habits: { rules: [{ id: 'h1' }] } }); soul('s_5', { habits: { rules: [{ id: 'h1' }] } }); writeFileSync(join(root, 'souls/s_5/runtime/quit.json'), '{}');
   assert.equal(says('awake').stdout, "rules  Wren[31m's 3 rules and Moss's rule are awake\n");
 });
