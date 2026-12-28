@@ -87,7 +87,7 @@ test('the hook answers a house and a room in words and pictures, and puts the ca
   const house = c.inside('mill-house')!;
   assert.deepEqual([house.room, house.views.map((v) => v.shows)], [false, ['storey 1 of 2, cut open from above', 'storey 2 of 2, cut open from above']]);
   assert.deepEqual(house.storeys.map((s) => [s.storey, s.rooms.map((r) => [r.name, r.holds])]), [[1, [['living', { chair: 2, table: 1 }], ['bedroom', { bed: 1 }]]], [2, [['attic', { lamp: 1 }]]]]);
-  assert.deepEqual([c.view(1), c.view(2), held.length], [true, false, 1]);
+  assert.deepEqual([c.view(1), c.view(2), held.length, held[1]], [true, false, 2, null], 'none by that number: the camera is let go');
   assert.equal(held[0]!.cut, 1 + 2.9 + 0.1 + 2.05);
   const room = c.inside('living')!;
   assert.deepEqual([room.room, room.views.map((v) => v.shows)], [true, ['cut open from above', 'from its door']]);
