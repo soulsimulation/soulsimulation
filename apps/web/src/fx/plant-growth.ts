@@ -4,7 +4,6 @@
 // an instance of a shared shape (a few draws per bed, whatever its stage). `posePlants` takes a continuous growth value,
 // so a stage change or a wilt eases instead of popping (WorldEntityLayer tweens it).
 import * as THREE from 'three';
-import { comesSoon } from '../rendering/newly-come.ts';
 
 type St = Record<string, unknown> | undefined;
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
@@ -89,7 +88,7 @@ export function plantGroup(seed: number, look: PlantLook): PlantGroup {
     eye: im(sh.ball, mats.eye, L.blooms.length, 'flower centres'), fruit: im(sh.ball, mats.fruit, L.fruits.length, 'tomatoes') };
   meshes.mound.castShadow = false;
   g.userData.plantLayout = L; g.userData.meshes = meshes; g.userData.mats = mats;
-  posePlants(g, look); if (comesSoon.take) for (const m of Object.values(meshes)) comesSoon.take(m, g);
+  posePlants(g, look);
   return g;
 }
 

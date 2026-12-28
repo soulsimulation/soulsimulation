@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { LOOKS_AT_ONCE, LOOK_HOLDS_MS, WorldBodyModels } from './WorldBodyModels.ts';
 import { humanoidKit } from './humanoid/compose.ts';
+import { comesSoon } from './rendering/newly-come.ts';
 import { seededLookOf, seededLooksReady } from './v2-engine/take-bodies.ts';
 
 // #8116: a crowd's looks are composed a few at a time, the followed Soul's alone and first, then the nearest in view.
@@ -36,6 +37,10 @@ test('the followed look starts alone, then the nearest, never more than a few at
   assert.equal(k.started.at(-1), `s${LOOKS_AT_ONCE}`); assert.equal(k.started.length, LOOKS_AT_ONCE + 2, 'one done, one more started');
   for (let i = 0; i < 40; i++) { for (const f of k.done.values()) f(); await settle(); await frame(); }
   assert.equal(new Set(k.started).size, 40); assert.equal(k.started.length, 40, 'each once'); assert.equal(m.unresolved.size, 0);
+});
+test('before the first body is composed the page can ask for the program of all of them (#11800)', async (t) => {
+  const c = crowd(3), k = kit(t, c.who), m = new WorldBodyModels(k.loader, () => assert.fail('no look failed')), named = new Set<THREE.Mesh>(); comesSoon.take = (mesh) => { named.add(mesh); }; t.after(() => { comesSoon.take = null; });
+  m.sync(c.records, c.entities); await settle(); assert.equal(m.templates.size, 0); assert.equal(named.size, 1, 'one for all'); assert.equal([...named][0].userData.bodyModel, 'humanoid2');
 });
 test('a look that never comes holds the others back for a few seconds only', async (t) => {
   let now = 1000; t.mock.method(performance, 'now', () => now);

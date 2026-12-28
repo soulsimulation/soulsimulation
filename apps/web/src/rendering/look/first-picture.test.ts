@@ -12,7 +12,7 @@ import { LookNext } from './runtime.ts';
 import { GroundLight, type GroundLightNow } from './ground-light.ts';
 import { quiet } from './ground/stones.ts';
 import { registerLookFrame } from './registry.ts';
-import { comesNew, takesPlace } from '../newly-come.ts';
+import { comesNew, comesSoon, takesPlace } from '../newly-come.ts';
 import { arrivalMark } from '../../arrival-marks.ts';
 import './index.ts';
 import { compileSceneAsync } from '../../gen-mesh/texture-budget.ts';
@@ -337,6 +337,16 @@ void test('a thing of the world, or what the look lays on the ground, appears af
     seen.ready = false; wear.defines = { A: 1 }; wear.needsUpdate = true; seen.drawn = 0; frame(); assert.equal(seen.drawn, all + 1, 'a new program for it later: waited for, it does not blink');
     const was = seen.held; scene.add(other); frame(); assert.equal(seen.held, was, 'nor for the next one'); first.detach();
   }
+});
+
+void test('what is still to come is asked for with the first picture, and the page is not held when it is there (#11800)', () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), sun = new THREE.DirectionalLight(), material = new THREE.MeshPhongMaterial(), late = new THREE.InstancedMesh(new THREE.BoxGeometry(), material, 3);
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: {} } }), first = (look as unknown as { first: FirstPicture }).first;
+  const frame = () => { look.frame({ camera, light: { sun, hemi: new THREE.HemisphereLight(), baked: null, setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); first.drawing(scene); renderer.render(scene, camera); look.collect(); };
+  assert.ok(comesSoon.take); comesSoon.take(late); assert.ok(first.start()); frame(); const there = () => scene.children.some((o) => o.userData.toCome); assert.equal(there(), true);
+  seen.ready = true; for (let i = 0; i < 9 && look.waiting; i++) frame(); assert.equal(look.waiting, false); assert.equal(there(), false, 'gone with the first whole picture'); assert.equal(comesSoon.take, null);
+  seen.ready = false; const { held } = seen; scene.add(late); renderer.render(scene, camera); assert.equal(seen.held, held, 'its program is there'); look.dispose();
+  const phone = new LookNext({ worldId: 'w', tier: 'phone', search: '?look=next', renderer, scene, available: true, worlds: { w: {} } }); assert.equal(comesSoon.take, null, 'a phone asks for nothing'); phone.dispose();
 });
 
 // last: it ends the arrival of this file's page
