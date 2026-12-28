@@ -54,17 +54,22 @@ void test('near by the fine square holds small things too, along the same light;
 void test('what comes is taken up once it has been quiet for a while; what stands still but is not enabled yet waits', () => {
   const { frame, drawn, state, still, mesh, town } = rig(); state.enabled = false; assert.deepEqual(drawn(frame(0), 'town'), []); assert.equal(town.ready, false);
   state.enabled = true; frame(3000); still.push(mesh('barn', -30, 0)); state.revision++;
-  assert.deepEqual(drawn(frame(3100), 'town'), []); frame(6000); assert.deepEqual(drawn(frame(6020), 'town'), ['barn', 'chair', 'house', 'mill']);
+  assert.deepEqual(drawn(frame(3100), 'town'), []); frame(11100); assert.deepEqual(drawn(frame(11120), 'town'), ['barn', 'chair', 'house', 'mill']);
+});
+
+void test('a world where something always stirs does not draw its map again as long as nothing that casts has changed', () => {
+  const { frame, state, town, drawn, still } = rig(); frame(0); for (let t = 100; t < 30_000; t += 100) { state.revision++; assert.deepEqual(drawn(frame(t), 'town'), []); } assert.ok(town.stats.gathers > 2);
+  still[1].position.x += 1; still[1].updateMatrixWorld(); state.revision++; let again = 0; for (let t = 30_000; t < 40_000; t += 100) again += drawn(frame(t), 'town').length; assert.equal(again, 3);
 });
 
 void test('from high up a new still thing is in the sun\'s own map until the town\'s has it', () => {
   const { frame, drawn, state, still, mesh } = rig(); state.half = NEAR_MOST + 8; frame(0); frame(20); still.push(mesh('barn', -30, 0)); state.revision++;
-  assert.deepEqual(drawn(frame(100), 'sun'), ['Soul', 'barn']); frame(3000); assert.deepEqual(drawn(frame(3020), 'sun'), ['Soul']);
+  assert.deepEqual(drawn(frame(100), 'sun'), ['Soul', 'barn']); frame(8100); assert.deepEqual(drawn(frame(8120), 'sun'), ['Soul']);
 });
 
 void test('what is built farther out is taken in a while later, and in one picture with nothing else', () => {
   const { frame, still, mesh, state, town, drawn } = rig(); frame(0); const box = town.stats.box; still.push(mesh('farm', 400, 0)); state.revision++;
-  frame(3000); frame(3020); assert.equal(town.stats.box, box); const seen = town.stats.gathers; const late = frame(61000); assert.equal(town.stats.gathers, seen); assert.ok(town.stats.box![3] > 400); assert.ok(drawn(late, 'town').includes('farm'));
+  frame(8100); frame(8120); assert.equal(town.stats.box, box); const seen = town.stats.gathers; const late = frame(61000); assert.equal(town.stats.gathers, seen); assert.ok(town.stats.box![3] > 400); assert.ok(drawn(late, 'town').includes('farm'));
 });
 
 void test('a low sun is followed in smaller steps', () => {

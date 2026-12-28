@@ -14,7 +14,7 @@ import { arrivalGate } from '../../gen-mesh/lazy-assets.ts';
 import type { ShadowRender, TownShadow } from '../SunShadowCache.ts';
 import { insertShaderText } from './material-hooks.ts';
 import { lookProbe, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
-import { countOf, isMany, matricesOf, slotsOf, StillThings } from './still-things.ts';
+import { countOf, isMany, matricesOf, printOf, slotsOf, StillThings } from './still-things.ts';
 import { StillSides, type Box } from './still-sides.ts';
 import { aimAt, castersOf, drawParts, mapLight, topOf, type Part } from './still-sun.ts';
 import { SUN_FOUR } from './sun-shade.ts';
@@ -22,11 +22,11 @@ import { SUN_FOUR } from './sun-shade.ts';
 /** The map's size in texels. */
 export const TOWN_MAP = [4096, 3072] as const;
 /** Triangles and meshes a picture; how many times that for the first map, and when the clock was set and the sun is further ahead than JUMP, radians. */
-const PORTION = 120_000, MESHES = 60, HURRY = 6, JUMP = 0.02;
+const PORTION = 60_000, MESHES = 30, HURRY = 12, JUMP = 0.02;
 /** What reaches less far from its middle than this, metres, is lost between the map's texels and is not drawn. */
 const LEAST = 0.15;
 /** Still things come and go all day: the map takes them up this long after the last time, ms. Near by the page's square has them at once. */
-const GATHER = 2500;
+const GATHER = 8000;
 /** Where the world is built is looked at again this long after the last time, ms, and only when something changed. */
 const SURVEY = 60_000;
 /** The longest one picture is held by the search, ms. */
@@ -104,9 +104,11 @@ export class TownSun implements TownShadow {
   private box: Box | null = null;
   private revision = NaN;
   private changed = true;
-  private search: { readonly roots: readonly THREE.Object3D[]; next: number; readonly parts: Part[]; readonly all: Set<THREE.Mesh> } | null = null;
+  private search: { readonly roots: readonly THREE.Object3D[]; next: number; print: number; readonly parts: Part[]; readonly all: Set<THREE.Mesh> } | null = null;
   private surveyed = -Infinity;
   private unseen = true;
+  /** One number for all that casts, where it stands and how it is divided. */
+  private print = NaN;
   private gathered = -Infinity;
   private stale = false;
   private hurry = 1;
@@ -147,7 +149,7 @@ export class TownSun implements TownShadow {
   /** Begins to look for all that casts and stands still. */
   private begin(top: THREE.Object3D, roots: readonly THREE.Object3D[], now: number) {
     const from = performance.now(); this.changed = false; this.gathered = now; this.stats.gathers++;
-    this.search = { roots: this.things.gather(top, roots, now), next: 0, parts: [], all: new Set() }; this.took('gather', from);
+    this.search = { roots: this.things.gather(top, roots, now), next: 0, print: 0, parts: [], all: new Set() }; this.took('gather', from);
   }
   /** Goes on with it for so many ms. */
   private gather(top: THREE.Object3D, most: number) {
@@ -159,11 +161,12 @@ export class TownSun implements TownShadow {
       if (isMany(p.mesh) ? !countOf(p.mesh) : reachOf(p.mesh) < LEAST) continue;
       // a copy on its way is in the sun's own map, not in this one
       const side = this.sides.of(p.mesh, NO_BOX, this.things.of(p.mesh)); s.all.add(p.mesh); if (side === 'out') continue;
+      s.print += (p.mesh.id % 9973 + 1) * (printOf(p.mesh.matrixWorld) + p.triangles + (this.things.of(p.mesh)?.version ?? 0) * 0.37 + 1);
       if (side === 'in') s.parts.push(p); else if (side.in.length) s.parts.push({ ...p, sides: side });
     } while (s.next < s.roots.length && performance.now() - from < most);
     ask('onBeforeRender');
     if (s.next >= s.roots.length) {
-      this.search = null; this.sides.keep(s.all); this.parts = s.parts; this.roots = new Set(s.roots); this.stale = this.unseen = true;
+      this.search = null; this.sides.keep(s.all); this.parts = s.parts; this.roots = new Set(s.roots); if (s.print !== this.print) { this.print = s.print; this.stale = this.unseen = true; } else this.held = this.roots;
       this.stats.meshes = s.parts.length; this.stats.triangles = Math.round(s.parts.reduce((n, p) => n + p.triangles, 0));
     }
     this.took('gather', from);

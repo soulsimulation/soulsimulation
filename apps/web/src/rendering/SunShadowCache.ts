@@ -22,7 +22,7 @@ export const BAKE_REVISION_MS = 200;
 /** Room kept inside the margin for the PCF disk (3.5 texels at most) and the sun's half-degree of turn. */
 const BAKE_PAD_TEXELS = 16;
 
-export type BakeKey = { half: number; mapSize: number; cx: number; cy: number; cz: number; dir: readonly [number, number, number]; revision: number; /** Drawn anew whenever `dir` changes at all. */ exact?: boolean };
+export type BakeKey = { half: number; mapSize: number; cx: number; cy: number; cz: number; dir: readonly [number, number, number]; revision: number; /** The light comes as in a town's map, and what the page hides from afar is in it. */ town?: boolean };
 export type BakeState = BakeKey & { at: number };
 
 /** The light camera's right and up axes for a sun direction (three's lookAt with +y up, as the shadow camera aims). */
@@ -40,8 +40,8 @@ export function bakeReason(last: BakeState | null, now: BakeKey, at: number): 'f
   if (last.half !== now.half || last.mapSize !== now.mapSize) return 'box';
   const [ax, ay, az] = last.dir, [bx, by, bz] = now.dir;
   const cos = (ax * bx + ay * by + az * bz) / (Math.hypot(ax, ay, az) * Math.hypot(bx, by, bz));
-  if (!last.exact !== !now.exact) return 'town';
-  if (now.exact ? ax !== bx || ay !== by || az !== bz : !(cos >= Math.cos(BAKE_SUN_DEGREES * Math.PI / 180))) return 'sun';
+  if (!last.town !== !now.town) return 'town';
+  if (!(cos >= Math.cos(BAKE_SUN_DEGREES * Math.PI / 180))) return 'sun';
   const room = (BAKE_MARGIN_TEXELS - BAKE_PAD_TEXELS) * (2 * now.half / now.mapSize);
   const [rx, ry, rz, ux, uy, uz] = lightAxes(last.dir), dx = now.cx - last.cx, dy = now.cy - last.cy, dz = now.cz - last.cz;
   if (Math.abs(dx * rx + dy * ry + dz * rz) > room || Math.abs(dx * ux + dy * uy + dz * uz) > room) return 'step';
@@ -125,7 +125,7 @@ export class SunShadowCache {
     const dx = p.x - t.x, dy = p.y - t.y, dz = p.z - t.z, l = Math.hypot(dx, dy, dz);
     if (!(l > 0) || !(cam.right > 0)) return null;
     const town = this.town;
-    return { half: cam.right, mapSize: this.sun.shadow.mapSize.x, cx: t.x, cy: t.y, cz: t.z, dir: town ? [town.dir.x, town.dir.y, town.dir.z] : [dx / l, dy / l, dz / l], exact: !!town, revision: this.source.revision() + ((this.baked.userData.stillChanged as number | undefined) ?? 0) };
+    return { half: cam.right, mapSize: this.sun.shadow.mapSize.x, cx: t.x, cy: t.y, cz: t.z, dir: town ? [town.dir.x, town.dir.y, town.dir.z] : [dx / l, dy / l, dz / l], town: !!town, revision: this.source.revision() + ((this.baked.userData.stillChanged as number | undefined) ?? 0) };
   }
 
   /** The cached light on the sun's box centre and direction, the box widened by the margin at the same texel size. */
