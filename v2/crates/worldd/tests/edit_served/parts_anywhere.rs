@@ -5,9 +5,12 @@ use super::member_unloaded::flat;
 use super::*;
 use replica::effects::Part;
 use replica::rules::json::Value as J;
+use replica::tree::Tree;
 use replica::world_model::show;
-use sim::activity::F_MEMBER_WAIT;
+use sim::activity::{F_MEMBER_WAIT, carry};
+use sim::ground::scene::{Solid, carried, solids_there, solids_under};
 use skills::wear::{Catalogue, built};
+use std::collections::BTreeSet;
 use worldd::assembly::in_slot;
 
 /// A plan with a joined build: its entry and that entry's hash.
@@ -91,6 +94,84 @@ pub(super) struct Came {
     pub(super) told: BTreeMap<String, usize>,
     pub(super) lifted: usize,
     pub(super) released: usize,
+    pub(super) walks: Walks,
+}
+
+/// Every part on its way in somebody's hands, by its own boxes, tick by tick: how often it was looked at, and each thing
+/// at rest that it went through.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Walks {
+    pub(super) looks: usize,
+    pub(super) through: Vec<String>,
+    still: Vec<(Id, Vec<Solid>)>,
+    began: BTreeMap<Id, BTreeSet<Id>>,
+}
+
+impl Walks {
+    /// `part`'s track says `what`, with the world as `t` has it. It is on its way once it is lifted, turned as it stands
+    /// too, until it is let down, set in or raised. What it is in as it is lifted it may leave.
+    fn said(&mut self, t: &Tree, [ground, site]: [Id; 2], things: &[Id], part: Id, what: &str) {
+        let own = |id: Id| boxes_on(t, id, ground);
+        let rests = |id: &&Id| {
+            let by = t.handle(**id).and_then(|h| t.node(h)?.parent());
+            by == Some(ground) || by == Some(site)
+        };
+        self.still = (things.iter().filter(|id| **id != site).filter(rests))
+            .filter_map(|id| Some((*id, own(*id)?)))
+            .collect();
+        if what == "souls:lifted" {
+            let at = own(part).unwrap_or_default();
+            let met = self.still.iter().filter(|(_, it)| in_each_other(&at, it));
+            self.began.insert(part, met.map(|(id, _)| *id).collect());
+        } else if what != "souls:turn" {
+            self.began.remove(&part);
+        }
+    }
+
+    /// The world is as `t` has it at `s` seconds.
+    fn look(&mut self, t: &Tree, ground: Id, s: i64) {
+        for (part, began) in &mut self.began {
+            let at = boxes_on(t, *part, ground).unwrap_or_default();
+            if at.is_empty() {
+                self.through
+                    .push(format!("{s} s: no box of {} to look at", show(*part)));
+                continue;
+            }
+            self.looks += 1;
+            for (id, it) in &self.still {
+                if !in_each_other(&at, it) {
+                    began.remove(id);
+                } else if !began.contains(id) {
+                    began.insert(*id);
+                    let words = format!("{s} s: {} went into {}", show(*part), show(*id));
+                    eprintln!("{words}");
+                    self.through.push(words);
+                }
+            }
+        }
+    }
+}
+
+/// The boxes of `id` on `ground`, as `t` has it. A part in a crew's hands lies in the crew, and the crew's motion moves it.
+fn boxes_on(t: &Tree, id: Id, ground: Id) -> Option<Vec<Solid>> {
+    let (h, on) = (t.handle(id)?, t.handle(ground)?);
+    let n = t.node(h)?;
+    let held = n.slot().is_some() && carried(t, h);
+    match held {
+        true => {
+            let (crew, at) = (t.handle(n.parent()?)?, n.place()?);
+            solids_there(t, h, (crew, at.position, at.orientation), on).ok()
+        }
+        false => solids_under(t, h, on).ok(),
+    }
+}
+
+/// Whether a box of `a` and a box of `b` share more than a face.
+fn in_each_other(a: &[Solid], b: &[Solid]) -> bool {
+    a.iter().any(|a| {
+        b.iter()
+            .any(|b| a.y0 < b.y1 && b.y0 < a.y1 && carry::overlap(&a.ring, &b.ring))
+    })
 }
 
 /// What else there is about a plan: things that belong to none of its places (each its kind and where it lies), and
@@ -264,6 +345,8 @@ pub(super) fn goes_up_beside(
     let mut said: BTreeMap<String, usize> = BTreeMap::new();
     let mut told: BTreeMap<String, usize> = BTreeMap::new();
     let (mut lifted, mut released) = (0, 0);
+    let mut walks = Walks::default();
+    let things: Vec<Id> = ids.values().copied().collect();
     let enough = enough.min(of);
     let mut feet: Vec<Vec3> = bodies.iter().map(|b| body_at(&w, *b)).collect();
     let mut until = beside.until;
@@ -320,6 +403,8 @@ pub(super) fn goes_up_beside(
                     }
                     if ev.name.as_str() == "souls:carry-track" {
                         if let Some(Value::Text(what)) = ev.fields.get(&3) {
+                            let part = replica::effects::read_id(&ev.fields[&2]).unwrap();
+                            walks.said(t, [w.ground, site], &things, part, what.as_str());
                             lifted += usize::from(what.as_str() == "souls:lifted");
                             released += usize::from(what.as_str() == "souls:released");
                         }
@@ -334,6 +419,7 @@ pub(super) fn goes_up_beside(
                     }
                 }
             }
+            walks.look(t, w.ground, s);
             let now = (1u64..=slots.len() as u64)
                 .filter(|k| in_slot(t, site, *k).is_some())
                 .count();
@@ -424,6 +510,7 @@ pub(super) fn goes_up_beside(
             told: told.clone(),
             lifted,
             released,
+            walks: walks.clone(),
         };
         if set >= enough || again {
             assert_eq!(again, beside.again, "SETUP: a part carried aside");
@@ -616,7 +703,7 @@ fn table_of_places() {
                     }
                     match came {
                         Ok(c) => eprintln!(
-                            "ROW {n} {} | complete {} | {} of {} | {} s | longest {} s | {} times {:?} | backs-out {} | {}",
+                            "ROW {n} {} | complete {} | {} of {} | {} s | longest {} s | {} times {:?} | backs-out {} | {} looks, into {} | {}",
                             words[..3].join(" "),
                             match c.set {
                                 set if set == c.of => "yes",
@@ -630,6 +717,8 @@ fn table_of_places() {
                             c.most_said.0,
                             c.most_said.1,
                             c.told.get("member.backs-out").unwrap_or(&0),
+                            c.walks.looks,
+                            c.walks.through.len(),
                             c.says
                         ),
                         Err(_) => eprintln!("ROW {n} {} | broke off", words[..3].join(" ")),
