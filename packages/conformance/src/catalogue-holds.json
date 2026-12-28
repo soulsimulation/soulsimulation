@@ -22,6 +22,9 @@
   "core-chicken@1": {
    "why": "kit creature: one merged static draw plus one pivot draw per animated role (legs, head, tail, wings); a skinned single draw would never freeze on phones (Z2, 2026-10-20)"
   },
+  "core-counter@1": {
+   "why": "four cups that are taken one by one (#11005): one merged static draw plus one per cup and one for a spill; the page merges a counter at rest into one picture (gen-mesh/at-rest.ts)"
+  },
   "core-cow@1": {
    "why": "kit creature: one merged static draw plus one pivot draw per animated role (legs, head, tail, wings); a skinned single draw would never freeze on phones (Z2, 2026-10-20)"
   },
@@ -378,6 +381,9 @@
   },
   "core-sheep@1": {
    "why": "kit creature: one merged static draw plus one pivot draw per animated role (legs, head, tail, wings); a skinned single draw would never freeze on phones (Z2, 2026-10-20)"
+  },
+  "core-shop-counter@1": {
+   "why": "four apples that are taken one by one (#11005): one merged static draw, one per apple and one for the lit screen of the till; counters in the same state share one picture (gen-mesh/at-rest.ts)"
   },
   "core-squirrel@1": {
    "why": "kit creature: one merged static draw plus one pivot draw per animated role (legs, head, tail, wings); a skinned single draw would never freeze on phones (Z2, 2026-10-20)"

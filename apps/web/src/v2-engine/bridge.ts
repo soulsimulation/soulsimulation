@@ -16,7 +16,7 @@ import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
 import type { Change } from './source/early-rows.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
-import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
+import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove, type Shape } from './take-gestures.ts';
 import { facingAt, facingKey, goesAt, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { isDriven } from './driven-things.ts';
 import { layerId } from './entity-id.ts';
@@ -33,7 +33,7 @@ import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { givenUp, holdClimbFrom, isLadderClimb, recordHoldClimb, toTopHold, type HoldClimb } from './take-holds.ts';
 import { kindEntry } from './kind-entries.ts';
-import { inTheWay, roomAngle, SWUNG } from '../../../../mars/viewer/app/engine-view/hanging.ts';
+import { inTheWay, roomAngle, ROCKED, SWUNG, type Alongside } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
 import { holdOf, lentGrips, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
 import { KIND_BOUNDS, KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
@@ -91,7 +91,7 @@ type PartRec = Passed & { number: number; from: number; to: number; nodes: NodeR
   carryChanges?: CarryChange[] };
 /** #8364: a thing into (`take`) or out of a body's hand at the world's time `at`, on hand slot `slot`: where the hand meets
  *  it (a take's, read before the part's records are in), or its pose in the hand (a put's, met where it then rests). */
-type HandChange = { node: string; at: number; body: string; slot: number | null; take: boolean; touch: [number, number, number] | null; inHand?: [number, number, number]; /** #11242: from hand to hand */ given?: boolean };
+type HandChange = { node: string; at: number; body: string; slot: number | null; take: boolean; touch: [number, number, number] | null; inHand?: [number, number, number]; /** #11242: from hand to hand */ given?: boolean; /** #11415 */ shape?: Shape | null };
 type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null; asleep?: true; stillUntil?: number | null;
   /** The world's time by its newest word, however far the page has played. */
   worldTo?: number;
@@ -488,7 +488,7 @@ export class V2Bridge {
       }
       // #8300: a press whose record says where on its thing it touches puts the hand there (take-gestures.ts `FormPress.at`)
       if (g?.press && m.touch) { const w = this.world(m.touch.on, 0, m.start); if (w) { const v = rotate(w.q, m.touch.at); g.press.at = [(w.p[0] + v[0]) / 1e6, (w.p[1] + v[1]) / 1e6, (w.p[2] + v[2]) / 1e6]; } }
-      else if (g?.press && touch && !this.tracks.has(this.nodes.get(m.target!)?.parent ?? '') && !this.onCourseFrame(m.target!)) { g.press.at = [touch[0] / 1000, touch[2] / 1000, touch[1] / 1000]; g.press.declared = true; } // #10973: a contact no part carries is where the thing's kind declares it (`touchOf`), world mm [x, z, y]; none for a thing in a hand or under way: the point would stay behind
+      else if (g?.press && touch && !this.tracks.has(this.nodes.get(m.target!)?.parent ?? '') && !this.onCourseFrame(m.target!)) { g.press.at = [touch[0] / 1000, touch[2] / 1000, touch[1] / 1000]; g.press.declared = true; const along = g.press.second !== undefined && this.alongOf(m.target!, m.contact!); if (along) { g.press.along = along; g.toward = [touch[0], touch[1]]; } } // #10973: a contact no part carries is where the thing's kind declares it (`touchOf`), world mm [x, z, y]; none for a thing in a hand or under way: the point would stay behind
       if (g) addGesture(t.gestures, this.memberMove(m, t.gestures) ? heldToBeat(g) : g); // (a reach of this part is in the list already)
     }
     // #8127: a member's move held to the beat (takes.ts `heldToBeat`) is cut only by a run that ends before its record does
@@ -738,12 +738,15 @@ export class V2Bridge {
       const from = n?.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
       // a hand to another hand: each is a change of its own (a put from the one, a take into the other)
       const meet = from && to && to !== from ? this.handsMeet(from, to, c.at) : null;
-      if (to && to !== from) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: meet?.[1] ?? this.gripAt(c.node, to, c.pose.pos, c.at, c.pose.slot), ...(meet ? { given: true } : {}) });
+      if (to && to !== from) {
+        const touch = meet?.[1] ?? this.gripAt(c.node, to, c.pose.pos, c.at, c.pose.slot);
+        out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch, ...(meet ? { given: true } : touch ? { shape: this.handleOf(c.node, touch, c.at) } : {}) });
+      }
       if (from && to !== from) out.push({ node: c.node, at: c.at, body: from, slot: n!.slot, take: false, touch: meet?.[0] ?? null, inHand: n!.pos, ...(meet ? { given: true } : {}) });
       if (!steps || !n) continue;
       this.nodes.set(c.node, { ...n, ...c.pose });
       if (from === to) continue;
-      if (from) { out.at(-1)!.touch = meet?.[0] ?? this.gripAt(c.node, from, n.pos, c.at, n.slot); this.letGo(c.node, c.at); }
+      if (from) { const put = out.at(-1)!; put.touch = meet?.[0] ?? this.gripAt(c.node, from, n.pos, c.at, n.slot); if (put.touch && !meet) put.shape = this.handleOf(c.node, put.touch, c.at); this.letGo(c.node, c.at); }
       if (to) { this.heldBy.set(c.node, to); inTime(this.tracks.get(to)!.held, { at: c.at, prop: propOf(n.kind) }); }
       this.observeHeld(c.at);
     }
@@ -772,11 +775,26 @@ export class V2Bridge {
     for (const h of changes) {
       const t = this.tracks.get(h.body);
       const touch = h.touch ?? (h.inHand && this.gripAt(h.node, h.body, h.inHand, h.at, h.slot));
+      const shape = h.given || !touch ? null : h.shape ?? (h.take ? null : this.handleOf(h.node, touch, h.at));
       if (!t || !touch) continue;
-      const g = reachAt(h.at, touch, h.slot, h.given);
+      const g = reachAt(h.at, touch, h.slot, h.given, shape);
       addGesture(t.gestures, g);
       for (let from = Math.floor(g.start / TICK_US / this.chunk) * this.chunk; from * TICK_US < g.end; from += this.chunk) if (this.built.has(from) && !this.assumed.has(from)) this.stale.add(from);
     }
+  }
+
+  /** #11415: of a thing whose one grip stands out at its side as it rests upright at `t` (a cup by its handle), its shape for the hand
+   *  that goes there (take-gestures.ts `Shape`). A flat or a long thing is taken from above, as it was: of a narrow one held off its
+   *  middle (a bowl by its rim) only the middle, its side 0, which says the way it stands; null for any other. */
+  private handleOf(id: string, touch: [number, number, number], t: number): Shape | null {
+    const n = this.nodes.get(id), size = n && (this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])), at = size && this.worldMm(id, [0, 0, 0], t), top = size && this.worldMm(id, [0, size[1] * 1000, 0], t);
+    if (!size || !at || !top) return null;
+    const [w, h, d] = size, half = Math.min(w, d) / 2, up = top[2] - at[2], out = Math.hypot(touch[0] - at[0], touch[1] - at[1]);
+    const stands: Shape | null = w < 300 && out >= 10 && up > 0.98 * h ? [at[0], at[1], 0, top[2]] : null;
+    if (half >= 150 || h <= half || Math.max(w, d) >= 4 * half || up <= 0.98 * h || top[2] - touch[2] >= 120) return stands;
+    // a size that has the handle in it (Eden's cup of coffee) does not say where the side is: a point its kind names on the rim does
+    const side = out >= half + 10 ? half : Math.min(...[...this.pointsOf(n.kind).values()].filter((p) => p.role === 'contact' && p.at[1] > 0.95 * h).map((p) => Math.hypot(p.at[0], p.at[2])).filter((r) => r > 20));
+    return out >= side + 10 ? [at[0], at[1], side, top[2]] : stands;
   }
 
   /** #8301: point `at` (µm in node `on`'s frame) in the world at time `t`, mm `[x, z, y]` (the takes' units); null when
@@ -1190,7 +1208,10 @@ export class V2Bridge {
         : (m.kind === 'lie' && s.climbed ? 1e6 : 0) + Math.hypot(to[0] - at[0], m.kind === 'rise' ? to[1] + seat!.height - at[1] - (was!.seat?.height ?? seat!.height) : 0, to[2] - at[2]); if (off >= best) continue;
       const other = m.kind === 'lie' ? [at[0] / 1000, at[1] / 1000, at[2] / 1000] as [number, number, number] : lands, out = (q: readonly number[]) => [q[0] - p[0] / 1000, q[2] - p[2] / 1000];
       const [a, b] = [stand && out(stand), other && out(other)];
-      const by = rung ? rung.top.map((v) => v / 1000) as [number, number, number] : a && (!b || a[0] * b[0] + a[1] * b[1] > .7 * Math.hypot(...a) * Math.hypot(...b)) ? stand : other; if (!by) continue;
+      const along = a && b ? (a[0] * b[0] + a[1] * b[1]) / (Math.hypot(...a) * Math.hypot(...b)) : 1;
+      // set down farther off than an edge can be: out by the place's own point, if that is on the same side
+      const h = seat!.height / 1000, far = m.kind === 'rise' && !!b && overAnEdge(h, 0) && !overAnEdge(h, Math.hypot(...b)), sameSide = along > (far ? 0 : .7);
+      const by = rung ? rung.top.map((v) => v / 1000) as [number, number, number] : a && sameSide ? stand : other; if (!by) continue;
       best = off; m.by = by; faces = seat!.heading; goes = overAnEdge(rung ? (p[1] + seat!.height - rung.top[1]) / 1000 : seat!.height / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
     }
     if (rung && !goes) delete m.by;
@@ -1202,6 +1223,13 @@ export class V2Bridge {
     return m.climbed ? rung!.climb : climb;
   }
 
+  /** #11213: a contact point behind or before a place that hangs goes with whoever is in it (hanging.ts `alongside`): the place whose way it lies on. */
+  private alongOf(target: string, contact: string): Alongside | null {
+    const n = this.nodes.get(target), w = n && this.world(target, 0), p = n && this.pointsOf(n.kind).get(contact); if (!w || !p) return null;
+    const m = p.at.map((x) => x / 1000) as [number, number, number], beside = (h: { axis: 'x' | 'z'; pivot: readonly number[] }) => Math.abs(h.axis === 'x' ? h.pivot[0] / 1000 - m[0] : h.pivot[2] / 1000 - m[2]);
+    const slot = (this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]))?.filter((s) => s.hang).sort((a, b) => beside(a.hang!) - beside(b.hang!))[0], h = slot?.hang;
+    return h && beside(h) < .3 ? { in: n.origin ?? entityOf(target), at: m, pivot: [h.pivot[0] / 1000, h.pivot[1] / 1000, h.pivot[2] / 1000], axis: h.axis, way: h.held ? SWUNG : ROCKED, seat: [slot.row[1] / 1000, slot.row[2] / 1000, slot.row[3] / 1000], faces: Math.round((h.axis === 'x' ? Math.cos : Math.sin)(slot.row[4] / 180_000 * Math.PI)), p: [w.p[0] / 1e6, w.p[1] / 1e6, w.p[2] / 1e6], yaw: 2 * Math.atan2(w.q[2], w.q[0]) } : null;
+  }
   /** #11134: how far a place that hangs in `thing` may go, rad, for the things that stand about it: the nearest that is in its way,
    *  before or behind it, by its kind's measures; what hangs too comes to meet it, so the way between two is shared. What is round it or
    *  over it (its own frame, a roof, the ground it stands on) is not in its way. */
