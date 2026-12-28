@@ -1,0 +1,151 @@
+{
+ "format": "souls-entry/1",
+ "kind": "wish:greeting_statue",
+ "owner": "thing",
+ "geometry": {
+  "bounds_mm": [
+   800,
+   2200,
+   800
+  ]
+ },
+ "state": {
+  "greeted": {
+   "n": 28,
+   "type": "int",
+   "unit": "count",
+   "min": 0,
+   "max": 999999,
+   "default": 0,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "glowing": {
+   "n": 29,
+   "type": "bool",
+   "default": false,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "forms": {
+  "dims": {
+   "who": "world",
+   "starts": "timer",
+   "steps": [],
+   "needs": [],
+   "effects": [
+    {
+     "change": "set",
+     "field": "glowing",
+     "to": false,
+     "event": "dimmed"
+    }
+   ]
+  }
+ },
+ "reactions": {
+  "answers": {
+   "when": {
+    "on": "gestured",
+    "gesture": "wave",
+    "within_mm": 4000
+   },
+   "do": [
+    {
+     "change": "add",
+     "field": "greeted",
+     "by": 1
+    },
+    {
+     "change": "set",
+     "field": "glowing",
+     "to": true
+    },
+    {
+     "change": "timer",
+     "form": "dims",
+     "after_us": 4000000
+    }
+   ]
+  }
+ },
+ "looks": {
+  "shape": {
+   "palette": {
+    "stone": "#9a958a",
+    "lamp": "#ffd98a"
+   },
+   "shapes": [
+    {
+     "kind": "box",
+     "at": [
+      0,
+      250,
+      0
+     ],
+     "size": [
+      800,
+      500,
+      800
+     ],
+     "tint": "stone"
+    },
+    {
+     "kind": "cyl",
+     "at": [
+      0,
+      1100,
+      0
+     ],
+     "r": 220,
+     "h": 1200,
+     "tint": "stone"
+    },
+    {
+     "kind": "sphere",
+     "at": [
+      0,
+      1900,
+      0
+     ],
+     "r": 220,
+     "tint": "lamp",
+     "role": "light"
+    }
+   ]
+  },
+  "table": [
+   {
+    "part": "light",
+    "field": "glowing",
+    "do": "glow",
+    "at": {
+     "true": 1000,
+     "false": 0
+    }
+   },
+   {
+    "field": "glowing",
+    "do": "sound",
+    "sound": "chime",
+    "mode": "once",
+    "reach_mm": 10000,
+    "at": {
+     "true": 1000,
+     "false": 0
+    }
+   }
+  ]
+ },
+ "text": {
+  "card": "A statue that answers a wave.",
+  "sound": "sound"
+ },
+ "card": {
+  "text": "card",
+  "category": "sound"
+ }
+}

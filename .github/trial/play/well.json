@@ -1,0 +1,317 @@
+{
+ "format": "souls-entry/1",
+ "kind": "wish:fortune_well",
+ "owner": "thing",
+ "geometry": {
+  "bounds_mm": [
+   1500,
+   2600,
+   1500
+  ]
+ },
+ "state": {
+  "fortune": {
+   "n": 28,
+   "type": "enum",
+   "values": [
+    "none",
+    "sun",
+    "storm",
+    "gold"
+   ],
+   "default": "none",
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "told": {
+   "n": 29,
+   "type": "int",
+   "unit": "count",
+   "min": 0,
+   "max": 999999,
+   "default": 0,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "forms": {
+  "tells": {
+   "who": "world",
+   "starts": "timer",
+   "steps": [],
+   "needs": [],
+   "effects": [
+    {
+     "change": "draw",
+     "outcomes": [
+      {
+       "name": "sun",
+       "weight": 5,
+       "event": "sun",
+       "set": [
+        {
+         "field": "fortune",
+         "to": "sun"
+        }
+       ]
+      },
+      {
+       "name": "storm",
+       "weight": 4,
+       "event": "storm",
+       "set": [
+        {
+         "field": "fortune",
+         "to": "storm"
+        }
+       ]
+      },
+      {
+       "name": "gold",
+       "weight": 1,
+       "event": "gold",
+       "set": [
+        {
+         "field": "fortune",
+         "to": "gold"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "change": "add",
+     "field": "told",
+     "by": 1,
+     "event": "told"
+    }
+   ]
+  }
+ },
+ "reactions": {
+  "murmurs": {
+   "when": {
+    "on": "body_entered",
+    "within_mm": 2000
+   },
+   "do": [
+    {
+     "change": "timer",
+     "form": "tells",
+     "after_us": 1500000
+    }
+   ]
+  }
+ },
+ "looks": {
+  "shape": {
+   "round": 0,
+   "palette": {
+    "stone": "#8d8a80",
+    "wood": "#6b4e31",
+    "sun": "#ffcf3f",
+    "cloud": "#5d6673",
+    "bolt": "#ffe14a",
+    "gold": "#f4b400"
+   },
+   "shapes": [
+    {
+     "kind": "ring",
+     "at": [
+      0,
+      420,
+      0
+     ],
+     "r": 640,
+     "r2": 160,
+     "tint": "stone"
+    },
+    {
+     "kind": "cyl",
+     "at": [
+      0,
+      210,
+      0
+     ],
+     "r": 700,
+     "h": 420,
+     "tint": "stone"
+    },
+    {
+     "kind": "cyl",
+     "at": [
+      0,
+      520,
+      0
+     ],
+     "r": 640,
+     "h": 300,
+     "tint": "stone"
+    },
+    {
+     "kind": "box",
+     "at": [
+      -620,
+      1100,
+      0
+     ],
+     "size": [
+      90,
+      1300,
+      90
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      620,
+      1100,
+      0
+     ],
+     "size": [
+      90,
+      1300,
+      90
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      1760,
+      0
+     ],
+     "size": [
+      1500,
+      80,
+      500
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "sphere",
+     "at": [
+      0,
+      2300,
+      0
+     ],
+     "r": 260,
+     "tint": "sun",
+     "material": "emissive",
+     "role": "light"
+    },
+    {
+     "kind": "sphere",
+     "at": [
+      -230,
+      2300,
+      0
+     ],
+     "r": 200,
+     "tint": "cloud",
+     "role": "fill.2"
+    },
+    {
+     "kind": "sphere",
+     "at": [
+      60,
+      2360,
+      0
+     ],
+     "r": 270,
+     "tint": "cloud",
+     "role": "fill.2"
+    },
+    {
+     "kind": "sphere",
+     "at": [
+      320,
+      2290,
+      0
+     ],
+     "r": 180,
+     "tint": "cloud",
+     "role": "fill.2"
+    },
+    {
+     "kind": "box",
+     "at": [
+      40,
+      2010,
+      0
+     ],
+     "size": [
+      70,
+      260,
+      40
+     ],
+     "roll": 20000,
+     "tint": "bolt",
+     "material": "emissive",
+     "role": "fill.2"
+    },
+    {
+     "kind": "cyl",
+     "at": [
+      0,
+      2300,
+      0
+     ],
+     "r": 270,
+     "h": 60,
+     "pitch": 90000,
+     "tint": "gold",
+     "material": "metal",
+     "role": "fill.3"
+    }
+   ]
+  },
+  "table": [
+   {
+    "part": "light",
+    "field": "fortune",
+    "do": "show",
+    "at": {
+     "none": 0,
+     "sun": 1,
+     "storm": 0,
+     "gold": 0
+    }
+   },
+   {
+    "part": "fill.2",
+    "field": "fortune",
+    "do": "show",
+    "at": {
+     "none": 0,
+     "sun": 0,
+     "storm": 1,
+     "gold": 0
+    }
+   },
+   {
+    "part": "fill.3",
+    "field": "fortune",
+    "do": "show",
+    "at": {
+     "none": 0,
+     "sun": 0,
+     "storm": 0,
+     "gold": 1
+    }
+   }
+  ]
+ },
+ "text": {
+  "card": "A well that tells a fortune to who comes.",
+  "sound": "sound"
+ },
+ "card": {
+  "text": "card",
+  "category": "sound"
+ }
+}
