@@ -232,6 +232,19 @@ pub(super) fn lie_at(
     by
 }
 
+/// Whether `who`, lying down where it stands, would shut a way: its middle, head or feet as near an end of it as
+/// [`off_the_ways`] keeps them from every one.
+pub fn before_a_way(runner: &Runner, town: &Town, who: Id) -> bool {
+    let c = &runner.controller;
+    let Some(body) = c.body(who) else {
+        return false;
+    };
+    let (node, at) = (node_of(body), body.pose.position);
+    let near = size_of(runner, who).radius_mm() * 1000 + LAND + APART;
+    let ways = town.ends_near(node, at, LYING_NEAR);
+    ways.iter().any(|w| w.far_from(at, 0) < near + ENDS)
+}
+
 /// The nearest place on its own floor where `who`, who lies there, shuts no way out: its middle, head and feet clear of
 /// every end of a doorway, a step or stairs, with the ground just before each free as well where there is such a place;
 /// clear of every other body, of where walks are on their way to, and of `kept`; where a walk may end, and straight

@@ -678,7 +678,8 @@ sleeper stays `asleep` since when it was and keeps what it holds; its agent's ne
 on the way leaves it lying where it is. Written on the sleeper as `souls:step-aside`: 1 the walker, 2 its order, 3 the
 sleeper, 4 from, 5 to, and 7 the way it slept before. Never moved: one awake, in a place of a thing, held by an act, an order
 or a carry, or who takes part in an activity or holds somebody. With one of those in the way, or nowhere to lie, the walk ends
-`goal-unreachable` and says who is there.
+`goal-unreachable` and says who is there. The wind-down lays nobody down before a way either: one whose time runs out there
+walks those few steps first.
 
 ## The code hatch, shape only
 

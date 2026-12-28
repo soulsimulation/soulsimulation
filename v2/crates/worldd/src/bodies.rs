@@ -4598,7 +4598,7 @@ impl Bodies {
                         },
                     );
                 }
-                Do::Lie => self.lie_ground(body),
+                Do::Lie => self.lay(body),
             }
         }
         if let Some(s) = self.wind.state(body) {
@@ -5185,12 +5185,7 @@ impl Bodies {
                     continue;
                 };
                 self.wake_ground(body);
-                let y = if node == self.town.ground { 0 } else { to.y };
-                let point = Some(Vec3::new(to.x, y, to.z));
-                let gait = None;
-                self.wind_move(body, Ask::Walk { node, point, gait });
-                // One whose walk did not start lies down again where it is, next tick.
-                self.asides.insert(body, to);
+                self.walk_aside(body, node, to);
                 let rung = sim::unstick::Rung::StepAside {
                     body,
                     node,
@@ -5244,6 +5239,33 @@ impl Bodies {
             }
         }
         None
+    }
+
+    /// The rule lays `body` down: where it stands, or, before a way (#11528), a few steps off where it shuts none.
+    fn lay(&mut self, body: Id) {
+        use sim::unstick::lying::{before_a_way, off_the_ways};
+        let stands = !self.sleeping.contains_key(&body) && self.slots.held_by(body).is_none();
+        if stands && before_a_way(&self.runner, &self.town, body) {
+            let kept: Vec<Vec3> = self.asides.values().copied().collect();
+            if let Some((node, to)) = off_the_ways(&self.runner, &self.town, body, &kept) {
+                self.walk_aside(body, node, to);
+                return;
+            }
+        }
+        self.lie_ground(body);
+    }
+
+    /// `body`, asleep, walks to `to` on its floor `node`, and lies down there ([`Bodies::sleepers_aside`]).
+    fn walk_aside(&mut self, body: Id, node: Id, to: Vec3) {
+        let y = if node == self.town.ground { 0 } else { to.y };
+        let walk = Ask::Walk {
+            node,
+            point: Some(Vec3::new(to.x, y, to.z)),
+            gait: None,
+        };
+        // One whose walk does not start lies down where it is, next tick.
+        self.wind_move(body, walk);
+        self.asides.insert(body, to);
     }
 
     /// `body` is not walked out of a way any more.
