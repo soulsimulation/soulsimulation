@@ -8,6 +8,8 @@ use super::*;
 use replica::schedule::course::Course;
 use replica::schedule::{F_COURSE, F_STEER};
 
+#[path = "gives_way.rs"]
+mod gives_way;
 #[path = "own_driven.rs"]
 mod own;
 

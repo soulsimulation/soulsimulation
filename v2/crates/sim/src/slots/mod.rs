@@ -3369,6 +3369,12 @@ impl Slots {
                 .is_some()
     }
 
+    /// The things on a course that nobody drives over the ground (#11552), each with whether it goes from stop to stop.
+    pub fn on_a_course(&self) -> impl Iterator<Item = (Id, bool)> + '_ {
+        let own = self.moving.keys().filter(|t| !self.driven.contains(t));
+        own.map(|t| (*t, self.calling.contains_key(t)))
+    }
+
     /// The seat `body` holds, if any.
     pub fn held_place(&self, body: Id) -> Option<&PlaceAt> {
         self.places.get(&seat_of(*self.by_body.get(&body)?))

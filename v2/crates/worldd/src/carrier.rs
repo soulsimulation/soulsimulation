@@ -6,10 +6,11 @@
 //!   get off, and is flown at its own pace when that is faster than rowing (a balloon's 3 m/s; a punt rows at 0.6
 //!   m/s). Its holds are in the course, so the formula alone brings it home: a hold runs out with no tick, a sleeping
 //!   world or a restart, and a rider refused on the way is told when it is back there (`sim::slots`).
-//! - **`carrier:steer`**, parameter 1 a point `[x, z]` (or `[x, y, z]`) µm in the thing's parent's frame: one straight
-//!   leg from where it is now, over water deep enough to float it, ending 3 m short of the first shore on the way
-//!   (`sim::courses::punts::reach`), a boat's whole width and length clear of what is about ([`crate::hulls`]); it holds
-//!   there [`HOLD`] (today's 120 s), then goes back along its wake and round the rest of the lap it left, to its home.
+//! - **`carrier:steer`**, parameter 1 a point `[x, z]` (or `[x, y, z]`) µm in the thing's parent's frame: straight
+//!   there from where it is now, over water deep enough to float it, ending 3 m short of the first shore on the way
+//!   (`sim::courses::punts::reach`), a boat's whole width and length clear of what is about, and round what lies in that
+//!   line ([`crate::hulls`]); it holds there [`HOLD`] (today's 120 s), then goes back along its wake and round the rest
+//!   of the lap it left, to its home.
 //! - **`carrier:stop`**: holds it where it is for [`HOLD`], then on home as the course it was on goes (back along its
 //!   wake and round the rest of its lap when that one did not end at home). Refused `not-aloft` while it still stands
 //!   at its own loop's boarding stop.
@@ -28,7 +29,8 @@
 //!   `no-landing-spot`, `not-aloft`, `on-its-course`, and `steer-needs-a-point` for a steer with no point. Nothing
 //!   moves on a refusal.
 //! - **Home again.** A steered thing standing at its home with nobody aboard takes up its own loop again from that
-//!   moment ([`settle`]), its boarding stop first: an entry of the world's. A course logged before holds were written
+//!   moment ([`settle`]), its boarding stop first: an entry of the world's; so does one that left its loop by itself,
+//!   round what lay there ([`crate::hulls::gives_way`]), whoever is aboard. A course logged before holds were written
 //!   into it (standing away from home for good) is still sent home after [`HOLD`] by [`settle`].
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,7 +42,7 @@ use replica::ids::Id;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::Value as Json;
 use replica::schedule::calls::{Calls, F_CALLS};
-use replica::schedule::course::{Course, place_at};
+use replica::schedule::course::{Clock, Course, place_at};
 use replica::schedule::{F_COURSE, F_SEAT_COURSES, F_STEER};
 use replica::sky::as_int;
 use replica::time::Micros;
@@ -288,7 +290,7 @@ pub fn act(
             let waters = punts::waters_of(live, ground).map_err(|_| no_route())?;
             let way =
                 crate::hulls::way(live, about, body, (punt, ground), &waters, (here, to), now);
-            Some(way.map_err(|why| why.unwrap_or_else(no_route))?)
+            way.map_err(|why| why.unwrap_or_else(no_route))?
         }
         Ask::Land => {
             if params.contains_key(&1) {
@@ -303,11 +305,31 @@ pub fn act(
                     ));
                 }
             }
-            None
+            Vec::new()
         }
-        Ask::Stop => None,
+        Ask::Stop => Vec::new(),
     };
-    let (next, s) = plan(ask, punt, &course, steering, body, here, reached, now)?;
+    let (mut next, s) = plan(ask, punt, &course, steering, body, here, &reached, now)?;
+    // #11552: one that is sent home from where it holds, with something in its way there, waits from the first: however often
+    // it is asked, it comes no nearer to that.
+    if ask == Ask::Land
+        && next.going.clock.is_none()
+        && let Some(ground) = node.parent()
+        && let Ok(waters) = punts::waters_of(live, ground)
+        && crate::hulls::gives_way::floats(&waters, &next, home)
+    {
+        let to = next.load()?.pose(crate::hulls::gives_way::NEEDS).0;
+        let to = (here, [to.x, to.z]);
+        if crate::hulls::across(live, about, (punt, ground), to, now).is_some() {
+            next.going.clock = Some(Clock {
+                since: now,
+                phase: 0,
+                from: 0,
+                to: 0,
+                over: 0,
+            });
+        }
+    }
     let e = entry(
         live,
         punt,
@@ -324,8 +346,8 @@ pub fn act(
 }
 
 /// What `body`'s `ask` of `punt` at `now` makes its course, from `course` (the one it is on), `steering` (its steer,
-/// when it is steered), `here` (where it is) and, for a steer, `reached` (where the leg ends): the new course and the
-/// steer it is written with.
+/// when it is steered), `here` (where it is) and, for a steer, `reached` (the points it goes through, the last where it
+/// holds): the new course and the steer it is written with.
 #[allow(clippy::too_many_arguments)]
 pub fn plan(
     ask: Ask,
@@ -334,13 +356,14 @@ pub fn plan(
     steering: Option<Steer>,
     body: Id,
     here: Vec3,
-    reached: Option<Vec3>,
+    reached: &[Vec3],
     now: Micros,
 ) -> R<(Course, Steer)> {
     let steered = steering.is_some();
+    let steering = steering.map(|s| punts::come(&s, course, now, HOLD));
     let mut s = steering.unwrap_or(Steer {
         by: body,
-        own: course.clone(),
+        own: punts::left_at(course, now),
         left: now,
         wake: Vec::new(),
     });
@@ -353,23 +376,27 @@ pub fn plan(
     let at_home = |p: &Vec3| *p == home;
     // The way home from here: on as the course it is on goes, when that ends at its home; else back along its wake
     // and round the rest of the lap it left.
+    let homeward = || punts::rest_of(course, now, HOLD).filter(|r| r.last().is_some_and(at_home));
     let way_home = |s: &Steer| -> Vec<(Vec3, Micros)> {
-        let pts = if at_home(&here) {
-            vec![home]
-        } else {
-            match punts::rest_of(course, now) {
-                Some(r) if r.last().is_some_and(at_home) => r,
-                _ => punts::back(s),
-            }
+        let pts = match at_home(&here) {
+            true => vec![home],
+            false => homeward().unwrap_or_else(|| punts::back(s)),
         };
         pts.into_iter().map(|p| (p, 0)).collect()
     };
+    // Whether it waits on its way for what is in it (#11552).
+    let waits = course
+        .load()
+        .is_ok_and(|t| t.clock.is_some_and(|c| c.to == 0) && matches!(t.stopped(now), Ok(None)));
     let next = match ask {
         Ask::Steer => {
+            let (end, turns) = reached.split_last().unwrap_or((&here, &[]));
+            let mut pts: Vec<_> = turns.iter().map(|p| (*p, 0)).collect();
+            pts.push((*end, HOLD));
             s.wake.push(here);
-            let mut pts = vec![(reached.unwrap_or(here), HOLD)];
+            s.wake.extend(turns);
             pts.extend(punts::back(&s).into_iter().map(|p| (p, 0)));
-            punts::once_through(here, &pts, now, speed)?
+            waiting_on(course, punts::once_through(here, &pts, now, speed)?, now)
         }
         Ask::Land if !steered => {
             // On its own course it is already on its way to its stop: nothing to land from.
@@ -393,7 +420,12 @@ pub fn plan(
                 },
             ));
         }
-        Ask::Land => punts::once_through(here, &way_home(&s), now, speed)?,
+        // One that waits on its way home goes on waiting there, since when it has.
+        Ask::Land if waits && homeward().is_some() => course.clone(),
+        Ask::Land => {
+            let next = punts::once_through(here, &way_home(&s), now, speed)?;
+            waiting_on(course, next, now)
+        }
         Ask::Stop => {
             let boarding = !steered
                 && course
@@ -412,6 +444,25 @@ pub fn plan(
         }
     };
     Ok((next, s))
+}
+
+/// `next`, which goes on from where the thing is at `now`, with its clock where that has it stand and wait on `course`, or
+/// brake to (#11552): the look sets it going when its way is free, so that however often it is asked it gains nothing on
+/// what it waits for.
+fn waiting_on(course: &Course, mut next: Course, now: Micros) -> Course {
+    if let Ok(t) = course.load()
+        && let Some(c) = t.clock.filter(|c| c.to == 0)
+        && let Ok((_, from)) = t.phase(now)
+    {
+        next.going.clock = Some(Clock {
+            since: now,
+            phase: 0,
+            from,
+            to: 0,
+            over: (c.since + c.over - now).max(0),
+        });
+    }
+    next
 }
 
 /// The home of a thing on a course ([`act`]): its steer's, else its course's first station. `None` on none.
@@ -554,10 +605,9 @@ pub fn settle(
         let Ok(t) = course.load() else { continue };
         let stopped = matches!(t.stopped(now), Ok(Some(_)));
         let at_home = t.at(now).is_ok_and(|(p, _)| p == home);
-        if stopped
-            && !at_home
-            && now >= course.t0.saturating_add(course.within).saturating_add(HOLD)
-        {
+        // Of its course's own time, which stands while it waits (#11552).
+        let gone = t.phase(now).map_or(0, |(gone, _)| gone);
+        if stopped && !at_home && gone >= course.within.saturating_add(HOLD) {
             // The hold ran out: rowed home along its wake, its rider (if any) carried.
             let (here, _) = t.at(now).unwrap_or((home, Vec3::ZERO));
             let way: Vec<(Vec3, Micros)> = punts::back(&s).into_iter().map(|p| (p, 0)).collect();
@@ -580,7 +630,13 @@ pub fn settle(
             }
             continue;
         }
-        if !(stopped && at_home && slots.holders(punt).is_empty()) {
+        // One that left its round by itself (#11552) takes it up again where its way back is over, with whoever rides it:
+        // its stop comes first.
+        let free = match s.by == punt {
+            true => gone >= course.within,
+            false => slots.holders(punt).is_empty(),
+        };
+        if !(stopped && at_home && free) {
             continue;
         }
         let own = Course { t0: now, ..s.own };
@@ -667,7 +723,7 @@ mod tests {
         for to in [at(0, 20), at(15, 25), at(-10, 5), at(-10, -30), at(30, -30)] {
             let here = course.load().unwrap().at(now).unwrap().0;
             let (ask, by) = (Ask::Steer, id(2));
-            let (next, s) = plan(ask, id(1), &course, steer, by, here, Some(to), now).unwrap();
+            let (next, s) = plan(ask, id(1), &course, steer, by, here, &[to], now).unwrap();
             assert_eq!(next.t0, now, "on at once");
             let table = next.load().unwrap();
             assert_eq!(table.at(now).unwrap().0, here, "from where it is");

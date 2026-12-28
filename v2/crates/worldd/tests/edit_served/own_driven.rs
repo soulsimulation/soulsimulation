@@ -46,7 +46,7 @@ fn cart(name: &str, vehicle: &str) -> String {
 
 impl Shore {
     /// The creator defines `entry` in the running world and puts one down: its id.
-    fn makes(&self, seq: u64, entry: &str, at: [i64; 2]) -> Id {
+    pub(super) fn makes(&self, seq: u64, entry: &str, at: [i64; 2]) -> Id {
         let made = defined::read(entry.as_bytes(), &|_| false).expect("a creator's kind");
         self.edit(
             seq,
@@ -282,8 +282,9 @@ fn a_cart_of_a_creators_own_kind_is_driven() {
 const JETTY: &str = r#"{"format":"souls-entry/1","kind":"yard:jetty","owner":"thing",
   "geometry":{"bounds_mm":[1000,600,10000],"solids_mm":[[0,0,500,5000,0,0,600]]}}"#;
 
-/// A steer keeps all of a boat clear, not its middle alone. One of 12 m ends with its bow off the far bank. A small one ends
-/// before a jetty across its way; one with another boat right in front of it is told which, and goes past beside it.
+/// A steer keeps all of a boat clear, not its middle alone. One of 12 m ends with its bow off the far bank. A small one goes
+/// round a jetty across its way, and round another boat before it. Where a weir from bank to bank leaves it no
+/// room, it is told what lies there and how far it comes, and right before the weir which way is open.
 #[test]
 fn a_boat_keeps_clear_with_its_whole_width_and_length() {
     let y = seeded("own-barge");
@@ -298,7 +299,9 @@ fn a_boat_keeps_clear_with_its_whole_width_and_length() {
             y.gets_off(&mut ada, boat);
             return Err(format!("{} {}", got.reason, got.detail));
         }
-        let end = y.course(boat).unwrap().stations[1].at.x / 1_000;
+        let on = y.course(boat).unwrap().stations;
+        let holds = on.iter().max_by_key(|s| s.dwell).unwrap();
+        let end = holds.at.x / 1_000;
         let got = ada.act("carrier:land", boat, BTreeMap::new());
         assert_eq!(got.kind, 1, "back: {got:?}");
         let home = y.course(boat).unwrap().stations.last().unwrap().at;
@@ -319,39 +322,58 @@ fn a_boat_keeps_clear_with_its_whole_width_and_length() {
         POND[1]
     );
 
-    let small = y.makes(50, SKIFF, [x, z - 15_000]);
-    y.makes(80, JETTY, [x + 9_000, z - 15_000]);
-    let bow = sails(small, [OUT[0], z - 15_000]).expect("up to the jetty") + 1_700;
-    let edge = x + 8_500;
-    assert!(
-        (edge - 1_000..edge).contains(&bow),
-        "its bow at {bow}, the jetty at {edge}"
-    );
-
-    // One that lies across the way with no more than its end in it, its middle 6.5 m off.
-    let across = barge.replace("yard:barge", "yard:lighter");
-    let across = y.makes(110, &across, [x + 5_000, z - 8_500]);
-    let got = sails(small, [OUT[0], z - 15_000]).expect_err("the end of it lies there");
-    // The way it is told instead is one it can take, all of it.
-    let told = |got: &str, by: &str| {
-        for said in ["no-water-route", &format!("{by} is in its way")] {
-            assert!(got.contains(said), "{said}: {got}");
-        }
-        let point = got.split_once("next: steer it to (").expect(got).1;
+    // The point it is told to steer to instead.
+    let told = |got: &str| {
+        let point = got.split_once("steer it to (").expect(got).1;
         let point = point.split_once(')').unwrap().0.split_once(", ").unwrap();
         [point.0, point.1].map(|m| (m.parse::<f64>().unwrap() * 1000.0).round() as i64)
     };
-    let to = told(&got, &replica::world_model::show(across));
-    assert_eq!(sails(small, to).expect("the way it is told"), to[0]);
+    let small = y.makes(50, SKIFF, [x, z - 15_000]);
+    y.makes(80, JETTY, [x + 9_000, z - 15_000]);
+    let past = [OUT[0], z - 15_000];
+    assert_eq!(sails(small, past).expect("round the jetty"), OUT[0]);
+    // One that lies across the way with no more than its end in it, its middle 6.5 m off.
+    let across = barge.replace("yard:barge", "yard:lighter");
+    y.makes(110, &across, [x + 6_500, z - 8_500]);
+    assert_eq!(sails(small, past).expect("round the end of it"), OUT[0]);
 
     // What is kept from the rider is in the way all the same, and is not named.
     let got = y.shut_by_kept(small, [x, z - 24_000], [x, z - 20_000]);
-    told(&got, "something");
+    assert!(got.contains("something is in its way"), "{got}");
+    told(&got);
 
     let dory = |name: &str| SKIFF.replace("yard:skiff", name);
     let behind = y.makes(170, &dory("yard:dory"), [x, z + 10_000]);
-    let tender = y.makes(200, &dory("yard:tender"), [x + 4_000, z + 10_000]);
-    let got = sails(behind, [OUT[0], z + 10_000]).expect_err("the tender lies there");
-    let to = told(&got, &replica::world_model::show(tender));
-    assert_eq!(sails(behind, to).expect("past it"), to[0]);
+    y.makes(200, &dory("yard:tender"), [x + 7_000, z + 10_000]);
+    let past = [OUT[0], z + 10_000];
+    assert_eq!(sails(behind, past).expect("round the tender"), OUT[0]);
+
+    // From bank to bank, but for less than a boat is wide: it is told what lies there, and how far it comes.
+    let weir = |name: &str| {
+        let wide = JETTY.replace("yard:jetty", name);
+        wide.replace("10000", "44000").replace("5000", "22000")
+    };
+    let middle = (POND[2] + POND[3]) / 2;
+    let shut = y.makes(230, &weir("yard:weir"), [x + 25_000, middle]);
+    let got = sails(behind, [x + 32_000, z + 10_000]).expect_err("no room to go by");
+    let shut = replica::world_model::show(shut);
+    let lies = format!("has no room to go by {shut}, which lies in its way");
+    for said in ["no-water-route", &lies, "as far as it comes that way"] {
+        assert!(got.contains(said), "{said}: {got}");
+    }
+    let (end, edge) = (told(&got), x + 24_500);
+    let bow = end[0] + 1_700;
+    assert!(
+        (edge - 1_000..edge).contains(&bow),
+        "its bow at {bow}, the weir at {edge}"
+    );
+    assert_eq!(sails(behind, end).expect("up to it"), end[0]);
+
+    // One right before its bow: which, and a way that is open to all of it.
+    let near = y.makes(260, &weir("yard:sluice"), [x + 4_200, middle]);
+    let got = sails(small, [OUT[0], z - 15_000]).expect_err("it lies there");
+    let near = replica::world_model::show(near);
+    assert!(got.contains(&format!("{near} is in its way")), "{got}");
+    let to = told(&got);
+    assert_eq!(sails(small, to).expect("the way it is told"), to[0]);
 }

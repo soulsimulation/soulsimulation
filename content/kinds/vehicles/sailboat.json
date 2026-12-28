@@ -15,7 +15,7 @@
     "port_aft": {"admits":"body","posture":"sit","most":1,"at_mm":[-500,750,-1500],"stand":"west_landing","board_mm":4000},
     "helm": {"admits":"body","posture":"sit","most":1,"at_mm":[0,750,-1900],"stand":"east_landing","board_mm":4000}
   },
-  "geometry": {"bounds_mm":[3000,6500,5000]},
+  "geometry": {"bounds_mm":[3000,6500,5000],"solids_mm":[[0,0,900,2500,0,0,700],[0,300,60,60,0,700,6500]]},
   "forms": {
     "sail": {
       "who": "anyone",
