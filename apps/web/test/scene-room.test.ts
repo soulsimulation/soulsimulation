@@ -201,8 +201,12 @@ test('they walk out of the room: after 1 to 2 s, not on an empty room for longer
   const w = await stay(TWO, [-9, 1.6, 6]); w.play(12); const asked = w.planner.asked; w.put('ada', [-9, 2.4], [-8, 2.4], 'walk'); w.put('bo', [-8, 2.4], [-9, 2.4], 'walk'); const t = clock, rows = w.play(12), at = cuts(rows);
   assert.ok(w.planner.asked > asked); assert.ok(at[0]! - t >= 1 && at[0]! - t <= 2.2, `${at[0]! - t}`); assert.ok(rows.filter((r) => r.t > at[0]!).every((r) => !w.inside(r.pose.position))); assert.equal(at.length, 1); w.close();
 });
-test('both are out of the room for less than a second: it is not left', async () => {
-  const w = await stay(TWO, [-9, 1.6, 6]); w.play(12); w.put('ada', [-9, 2.4], [-8, 2.4], 'walk'); w.put('bo', [-8, 2.4], [-9, 2.4], 'walk'); w.play(.9); for (const [id, x] of Object.entries(TWO)) w.put(id, x.at, x.to); assert.deepEqual(cuts(w.play(5)), []); w.close();
+test('all are out of the room for less than a second: it is not left, also when one turned away or went first', async () => {
+  // (two beside the door, so that the scene stays theirs with one inside and one out; at every moment of the look once a second)
+  const DOORSIDE: Who = { ada: { at: [1, 1.1], to: [1, 2.1] }, bo: { at: [1, 2.1], to: [1, 1.1] } }, out = (w: Stage, id: string) => w.put(id, [-.9, id === 'ada' ? 1.1 : 1.9], [-3, 1.5], 'walk');
+  for (let k = 0; k < 10; k++) for (const before of ['nothing', 'backs', 'one first']) for (const gone of [.4, .85]) {
+    const w = await stay(DOORSIDE, [-9, 1.6, 6]); w.play(12 + k / 10); const p = w.at(); assert.ok(w.inside(p)); if (before === 'backs') for (const [id, x] of Object.entries(DOORSIDE)) w.put(id, x.at, [2 * x.at[0] - p[0]!, 2 * x.at[1] - p[2]!]); if (before === 'one first') out(w, 'ada'); if (before !== 'nothing') w.play(1.9);
+    for (const id of Object.keys(DOORSIDE)) out(w, id); const t = clock, rows = w.play(gone); for (const [id, x] of Object.entries(DOORSIDE)) w.put(id, x.at, x.to); rows.push(...w.play(3)); assert.deepEqual(cuts(rows).map((c) => +(c - t).toFixed(2)), [], `${before}, out for ${gone} s, ${k}`); w.close(); }
 });
 // #11109: under the open sky, the same for several who stand or sit together
 const LAWN: Who = { ada: { at: [30, 30], to: [31, 30] }, bo: { at: [31.6, 30], to: [30, 30] }, cy: { at: [30.8, 31.4], to: [30.8, 30] } };
