@@ -13,7 +13,7 @@ const GATEWAY: Plan = Plan {
 /// The same, its two gates of two kinds.
 const TWO_KINDS: Plan = Plan {
     file: "../../v2/crates/worldd/tests/edit_served/parts_turned/two_gates",
-    hash: "9eed7149d3b794415955b5234bc03d5f8623f6adc599b311366c5f577f702bd9",
+    hash: "fa03e90e649ec5e3c0ad72222f079a9aa178ee425e6a748160e7ee01a6ff4f21",
 };
 
 /// The pile of a rack of two bays and two storeys, 43 parts, as six met it on 28 December 2026: the boards at the other end
@@ -182,10 +182,7 @@ fn i9242_with_no_ground_anywhere_a_gate_goes_back_to_its_places_own() {
 #[test]
 fn i11485_a_crew_whose_walk_broke_off_over_no_ground_goes_on_by_itself() {
     let parts = [("gate_1", (-1_500, -4_000, 0))];
-    let env = [
-        ("WORLDD_TEST_NO_GROUND", "all"),
-        ("WORLDD_TEST_APART", "1"),
-    ];
+    let env = [("WORLDD_TEST_NO_GROUND", "all"), ("WORLDD_TEST_APART", "1")];
     let came = gates("clear-broken", GATEWAY, &parts, (&[-3_000, 3_000], &env), 1);
     assert!(
         came.told.contains_key("carry.unbalanced"),

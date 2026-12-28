@@ -31,7 +31,7 @@
   "lintel_1": {
    "admits": "thing",
    "kinds": [
-    "atelier:lintel"
+    "atelier:bar"
    ],
    "most": 1,
    "at_mm": [
@@ -55,7 +55,7 @@
   "lintel_2": {
    "admits": "thing",
    "kinds": [
-    "atelier:lintel"
+    "atelier:bar"
    ],
    "most": 1,
    "at_mm": [
