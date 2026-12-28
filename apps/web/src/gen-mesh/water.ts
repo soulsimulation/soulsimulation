@@ -86,16 +86,18 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
       // clamped back to blue-grey and drew as a flat unfogged quad while the land around it faded into the fog
       .replace('#include <fog_fragment>', '  gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow > 0.0 ? sameHue(gl_FragColor.rgb, vec3(0.58, 0.74, 0.84)) : sameHue(gl_FragColor.rgb, mix(vec3(0.7, 0.8, 0.87), vec3(0.42, 0.56, 0.66), smoothstep(45.0, 150.0, length(vWaterWorld - cameraPosition)))));\n#include <fog_fragment>');
     if (still) calmWater(shader, still);
-    if (!bed) return;
-    shader.uniforms.uViewEnd = shared.uViewEnd; shader.uniforms.uBed = { value: new THREE.Vector3(bed.x, bed.z, bed.r) };
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uViewEnd;\nuniform vec3 uBed;')
-      .replace('#include <opaque_fragment>', LET_GO_GLSL + '\n#include <opaque_fragment>')
+    // a calm sea carries both in one program, with or without a bed (#10723: each costs a first visit a sixth of a second behind the cover): no bed is one of no width, and no cap one past everything
+    if (!bed && !still) return;
+    shader.uniforms.uViewEnd = shared.uViewEnd; shader.uniforms.uBed = { value: bed ? new THREE.Vector3(bed.x, bed.z, bed.r) : new THREE.Vector3() };
+    if (still) shader.uniforms.uAirCap = { value: bed ? AIR_CAP_M : 1e9 };
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uViewEnd;\nuniform vec3 uBed;${still ? '\nuniform float uAirCap;' : ''}`)
+      .replace('#include <opaque_fragment>', (still ? 'if (uBed.z > 0.0) ' : '') + LET_GO_GLSL + '\n#include <opaque_fragment>')
       // the scene's own air, only never thicker than AIR_CAP_M. It keeps three's line: the page's colour grade is in it and the look
       // hangs its distance air on it, and without them this sea met the lake inside the world in a straight edge
       .replace('#include <fog_fragment>', phone ? `#ifdef USE_FOG\n  { float air = fogDensity * min(vFogDepth, ${AIR_CAP_M}.0); gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - exp(-air * air)); }\n#endif`
-        : `#define vFogDepth min( vFogDepth, ${AIR_CAP_M}.0 )\n#include <fog_fragment>\n#undef vFogDepth`);
+        : `#define vFogDepth min( vFogDepth, ${still ? 'uAirCap' : `${AIR_CAP_M}.0`} )\n#include <fog_fragment>\n#undef vFogDepth`);
   };
-  m.customProgramCacheKey = () => `l3-water-${flow > 0 ? 'flow' : 'still'}${still ? '-calm' : ''}${bed ? '-let-go' : ''}`;
+  m.customProgramCacheKey = () => `l3-water-${flow > 0 ? 'flow' : 'still'}${still ? '-calm/2' : bed ? '-let-go' : ''}`;
   cache.set(key, m);
   return m;
 }

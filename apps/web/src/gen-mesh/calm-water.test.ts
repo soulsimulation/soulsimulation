@@ -26,7 +26,9 @@ test('a pond has shore all round', () => {
 });
 test('only a sea that asks for it is calm, and it has a program of its own', () => {
   assert.equal(seaCalm({}), null); assert.equal(seaCalm({ calm: 0 }), null); assert.deepEqual(seaCalm({ calm: 2 }), { calm: 1, shallow: '#6f7a68' });
-  assert.equal(waterMaterial({ color: '#123456' }).customProgramCacheKey(), 'l3-water-still'); assert.equal(waterMaterial({ color: '#123456', still: seaCalm({ calm: 1 }) }).customProgramCacheKey(), 'l3-water-still-calm');
+  assert.equal(waterMaterial({ color: '#123456' }).customProgramCacheKey(), 'l3-water-still'); const calm = [null, { x: 0, z: 0, r: 2400 }].map((letGo) => { const m = waterMaterial({ color: '#123456', still: seaCalm({ calm: 1 }), letGo }), t = { uniforms: {} as Record<string, { value: unknown }>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }; m.onBeforeCompile(t as never, null as never); return { key: m.customProgramCacheKey(), text: t.vertexShader + t.fragmentShader, bed: (t.uniforms.uBed.value as THREE.Vector3).z, cap: t.uniforms.uAirCap.value as number }; });
+  assert.deepEqual(calm.map((c) => c.key), ['l3-water-still-calm/2', 'l3-water-still-calm/2']); assert.equal(calm[0].text, calm[1].text, 'one key, one text: the lake and the sea beyond it are one program');
+  assert.deepEqual(calm.map((c) => c.bed), [0, 2400]); assert.ok(calm[0].cap >= 1e9, 'the lake takes the whole air'); assert.equal(calm[1].cap, 2100); assert.match(calm[0].text, /if \(uBed\.z > 0\.0\) \{ vec2 wo/);
 });
 test('small points and bays in the shore do not fold the strips far in over each other, and the water beyond is all deep', () => {
   const coast = Array.from({ length: 121 }, (_, i): [number, number] => { const x = -1300 + i * 22; return [x, 3.4 * Math.sin(x / 47) + 1.7 * Math.sin(x / 19 + 2) + 0.7 * Math.sin(x / 8.3 + 1)]; }), f = facts([...coast, [1340, 900], [-1300, 900]], [-1200, -500, 1200, 800]);
@@ -40,7 +42,7 @@ test('the sea beyond the world takes the same air as the lake inside it, the loo
       const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader } as Parameters<THREE.Material['onBeforeCompile']>[0], m = waterMaterial({ still, letGo });
       m.onBeforeCompile(shader, null as never); assert.equal(shader.fragmentShader.split('#include <fog_fragment>').length, 2, 'three\'s own line, once');
       assert.ok(air.patch!(shader, { material: m } as never) !== false, 'the look finds its place'); assert.ok(shader.fragmentShader.includes('airSkyBehind( airTo / airAway )'));
-      assert.equal(/#define vFogDepth min\( vFogDepth, 2100\.0 \)\n[\s\S]*#include <fog_fragment>\n#undef vFogDepth/.test(shader.fragmentShader), !!letGo);
+      assert.equal(/#define vFogDepth min\( vFogDepth, (2100\.0|uAirCap) \)\n[\s\S]*#include <fog_fragment>\n#undef vFogDepth/.exec(shader.fragmentShader)?.[1], still ? 'uAirCap' : letGo ? '2100.0' : undefined);
     }
   } finally { THREE.ShaderChunk.fog_pars_fragment = was; }
 });
