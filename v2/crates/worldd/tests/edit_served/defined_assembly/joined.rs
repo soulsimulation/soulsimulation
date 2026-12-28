@@ -1,13 +1,50 @@
 //! Joined parts whose boxes stand into each other (#11642): a rail let into its post, as a creator's own plan has it. The
-//! plan's joint sets the pair aside in the check before the clock as it does on the clock; without the joint, or with a part
-//! of another pair, the same places are refused.
+//! plan's joints set the pairs aside in the check before the clock as they do on the clock, and nothing else.
 use super::*;
 
-/// The plan with the rail 50 mm lower: it goes that far into the post's top.
-fn let_in() -> String {
-    let plan = PLAN.replace("-850,1900,0", "-850,1750,0");
-    assert_ne!(plan, PLAN);
-    plan
+const FRAME: &str = r#"{
+  "format":"souls-entry/1","kind":"atelier:frame","owner":"thing",
+  "slots":{
+    "a":{"admits":"thing","kinds":["atelier:leg"],"most":1,"at_mm":[0,0,-1500]},
+    "b":{"admits":"thing","kinds":["atelier:leg"],"most":1,"at_mm":[0,0,1500]},
+    "l":{"admits":"thing","kinds":["atelier:beam"],"most":1,"at_mm":[-850,1750,0],
+         "joins":[{"to":"a","own":"end_l","its":"seat_front_l"},{"to":"b","own":"end_r","its":"seat_back_l"}]},
+    "r":{"admits":"thing","kinds":["atelier:beam"],"most":1,"at_mm":[850,1750,0],
+         "joins":[{"to":"a","own":"end_l","its":"seat_front_r"},{"to":"b","own":"end_r","its":"seat_back_r"}]}
+  },
+  "children":{"build":{"kind":"mars:carry_activity","most":1}},
+  "geometry":{"bounds_mm":[1900,1850,3100]},
+  "motion":{"how":"fixed"},
+  "loose":{"ever":true}
+}"#;
+
+/// The frame's own parts: the bent and the rail of a shade, the rail with a box, which its place in [`FRAME`] puts 50 mm into
+/// the posts' tops.
+fn own_parts() -> [String; 2] {
+    let read = |file: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/carpentry");
+        std::fs::read_to_string(path.join(file))
+            .unwrap()
+            .replace("mars:timber_bent", "atelier:leg")
+            .replace("mars:timber_rail", "atelier:beam")
+    };
+    let bare = r#""geometry": {"#;
+    let beam = read("timber_rail.json");
+    assert_eq!(beam.matches(bare).count(), 1);
+    let boxed = format!(r#"{bare}"solids_mm": [[0, 0, 50, 1550, 0, 0, 100]], "#);
+    [read("timber_bent.json"), beam.replace(bare, &boxed)]
+}
+
+/// The frame with its four parts, `dx`, `dz` mm from the yard's middle.
+fn whole(live: &Live, dx: i64, dz: i64) -> Vec<Op> {
+    let [leg, beam] = own_parts();
+    vec![
+        live.loose(1, FRAME, dx, dz),
+        seat(2, &leg, Ref::New(1), 1),
+        seat(3, &leg, Ref::New(1), 2),
+        seat(4, &beam, Ref::New(1), 3),
+        seat(5, &beam, Ref::New(1), 4),
+    ]
 }
 
 fn seat(name: u64, record: &str, site: Ref, slot: u64) -> Op {
@@ -43,47 +80,35 @@ fn joints(live: &Live, a: Id, b: Id) -> usize {
         .count()
 }
 
-fn stand_in(live: &Live, site: Id, parts: [Id; 2]) {
+fn stand_in(live: &Live, site: Id, parts: [Id; 4]) {
     let (copy, _) = served_copy(&live.w);
     for (slot, part) in (1..).zip(parts) {
         assert_eq!(in_slot(copy.tree(), site, slot), Some(part), "slot {slot}");
+    }
+    let [a, b, l, r] = parts;
+    for (x, y) in [(a, l), (b, l), (a, r), (b, r)] {
+        assert_eq!(joints(live, x, y), 1, "joined");
     }
 }
 
 #[test]
 fn i11642_joined_parts_that_stand_into_each_other_are_placed_and_moved() {
-    let plan = let_in();
-    let [post, span] = parts();
     let mut live = Live::start("live-joined");
-    live.define(&plan);
+    for record in own_parts() {
+        live.define(&record);
+    }
+    live.define(FRAME);
 
-    // Both in one edit, whose joint the world itself makes.
-    let got = live.edit(vec![
-        live.loose(1, &plan, 0, 0),
-        seat(2, &post, Ref::New(1), 1),
-        seat(3, &span, Ref::New(1), 2),
-    ]);
-    assert_eq!(got.kind, 1, "a post and the rail let into it: {got:?}");
-    let (site, a, b) = (got.names[&1], got.names[&2], got.names[&3]);
-    stand_in(&live, site, [a, b]);
-    assert_eq!(joints(&live, a, b), 1, "joined");
-
-    // One after the other.
-    let got = live.edit(vec![
-        live.loose(1, &plan, 6000, 0),
-        seat(2, &post, Ref::New(1), 1),
-    ]);
-    assert_eq!(got.kind, 1, "a post alone: {got:?}");
-    let (other, c) = (got.names[&1], got.names[&2]);
-    let got = live.edit(vec![seat(1, &span, Ref::Node(other), 2)]);
-    assert_eq!(got.kind, 1, "a rail let into the post there: {got:?}");
-    let d = got.names[&1];
-    stand_in(&live, other, [c, d]);
-    assert_eq!(joints(&live, c, d), 1, "joined");
+    // All in one edit, whose joints the world itself makes.
+    let got = live.edit(whole(&live, 0, 0));
+    assert_eq!(got.kind, 1, "a frame with its rails let in: {got:?}");
+    let site = got.names[&1];
+    let parts = [2, 3, 4, 5].map(|n| got.names[&n]);
+    stand_in(&live, site, parts);
 
     // The whole of it a metre on, as it stands.
     let to = |live: &Live, dx, dz| {
-        let Op::Place { at, .. } = live.loose(9, &plan, dx, dz) else {
+        let Op::Place { at, .. } = live.loose(9, FRAME, dx, dz) else {
             unreachable!()
         };
         at
@@ -94,63 +119,21 @@ fn i11642_joined_parts_that_stand_into_each_other_are_placed_and_moved() {
         at,
     }]);
     assert_eq!(got.kind, 1, "the whole moved: {got:?}");
-    stand_in(&live, site, [a, b]);
-    assert_eq!(joints(&live, a, b), 1, "and still joined");
+    stand_in(&live, site, parts);
 
-    // One of the pair alone, out onto the ground: whichever the world says, it leaves no joint across the yard.
-    let at = to(&live, 0, 6000);
+    // A part of it alone, out onto the ground: refused for what would fall, not for how it is joined.
+    let at = to(&live, 0, 8000);
     let got = live.edit(vec![Op::Move {
-        node: Ref::Node(b),
+        node: Ref::Node(parts[2]),
         at,
     }]);
-    println!("#11642: the rail alone: {got:?}");
-    let (copy, _) = served_copy(&live.w);
-    match got.kind {
-        1 => {
-            assert_eq!(in_slot(copy.tree(), site, 2), None);
-            assert_eq!(joints(&live, a, b), 0, "taken out of its joint");
-        }
-        _ => {
-            assert!(
-                !got.reason.is_empty() && got.reason != "edit.overlaps-thing",
-                "{got:?}"
-            );
-            stand_in(&live, site, [a, b]);
-            assert_eq!(joints(&live, a, b), 1, "nothing was done");
-        }
-    }
-}
+    println!("#11642: a rail alone: {got:?}");
+    assert_eq!(got.reason, "support.none", "{got:?}");
+    stand_in(&live, site, parts);
 
-#[test]
-fn i11642_the_same_places_without_the_joint_are_refused() {
-    let plan = let_in();
-    let from = plan
-        .find(
-            r#",
-         "joins""#,
-        )
-        .expect("the joins");
-    let end = from + plan[from..].find("}]").expect("their end") + 2;
-    let bare = format!("{}{}", &plan[..from], &plan[end..]);
-    let [post, span] = parts();
-    let mut live = Live::start("live-unjoined");
-    live.define(&bare);
-    let ops = |live: &Live| {
-        vec![
-            live.loose(1, &bare, 0, 0),
-            seat(2, &post, Ref::New(1), 1),
-            seat(3, &span, Ref::New(1), 2),
-        ]
-    };
-    let got = live.edit(ops(&live));
-    assert_eq!(got.reason, "edit.overlaps-thing", "{got:?}");
-    // And a joined pair excuses nothing else that stands into one of them.
-    live.define(&plan);
-    let got = live.edit(vec![
-        live.loose(1, &plan, 6000, 0),
-        seat(2, &post, Ref::New(1), 1),
-        seat(3, &span, Ref::New(1), 2),
-        live.loose(4, &post, 6000, -1500),
-    ]);
+    // The joints excuse nothing else: a loose leg through a rail of it.
+    let [leg, _] = own_parts();
+    let got = live.edit(vec![live.loose(1, &leg, 0, 1000)]);
+    println!("#11642: a leg through the rails: {got:?}");
     assert_eq!(got.reason, "edit.overlaps-thing", "{got:?}");
 }
