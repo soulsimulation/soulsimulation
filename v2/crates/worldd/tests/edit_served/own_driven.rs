@@ -283,7 +283,7 @@ const JETTY: &str = r#"{"format":"souls-entry/1","kind":"yard:jetty","owner":"th
   "geometry":{"bounds_mm":[1000,600,10000],"solids_mm":[[0,0,500,5000,0,0,600]]}}"#;
 
 /// A steer keeps all of a boat clear, not its middle alone. One of 12 m ends with its bow off the far bank. A small one goes
-/// round a jetty across its way, and round another boat right in front of it. Where a weir from bank to bank leaves it no
+/// round a jetty across its way, and round another boat before it. Where a weir from bank to bank leaves it no
 /// room, it is told what lies there and how far it comes, and right before the weir which way is open.
 #[test]
 fn a_boat_keeps_clear_with_its_whole_width_and_length() {
@@ -344,7 +344,7 @@ fn a_boat_keeps_clear_with_its_whole_width_and_length() {
 
     let dory = |name: &str| SKIFF.replace("yard:skiff", name);
     let behind = y.makes(170, &dory("yard:dory"), [x, z + 10_000]);
-    y.makes(200, &dory("yard:tender"), [x + 4_000, z + 10_000]);
+    y.makes(200, &dory("yard:tender"), [x + 7_000, z + 10_000]);
     let past = [OUT[0], z + 10_000];
     assert_eq!(sails(behind, past).expect("round the tender"), OUT[0]);
 

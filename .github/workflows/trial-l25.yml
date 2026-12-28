@@ -56,7 +56,8 @@ jobs:
         if: matrix.part == 'boats'
         working-directory: v2
         run: |
-          cargo test --locked -p worldd --test edit_served -- gives_way --test-threads=2
+          r=0; cargo test --locked -p worldd --test edit_served -- gives_way placed::own:: --nocapture --test-threads=2 > out.txt 2>&1 || r=$?
+          grep -E "^test |^error|panicked|test result|apart at least" out.txt | cut -c1-300; [ "$r" = 0 ] || tail -80 out.txt | cut -c1-600; exit "$r"
       - name: Every other served test of a boat, a ride and a line
         if: ${{ !cancelled() && matrix.part == 'served' }}
         working-directory: v2
