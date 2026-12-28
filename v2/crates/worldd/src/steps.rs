@@ -2592,18 +2592,19 @@ impl Engine {
     /// `parent`, each where it stands; and whom the build found in the way of that part since its crew took it up, each
     /// where it stood then, also when it has left meanwhile.
     pub(super) fn stood_by_way(
-        &self,
+        &mut self,
         tree: &Tree,
         c: &Controller,
         (parent, crew): (Id, Id),
         reason: &crate::assembly::Stated,
         now: Micros,
     ) -> Vec<(Id, Vec3)> {
+        let part = self.carries.get(&crew).map(|k| k.board);
+        let found = part.map(|p| self.asked_aside.take_found(parent, p));
         if reason.tested.is_some() {
             return Vec::new();
         }
-        let part = self.carries.get(&crew).map(|k| k.board);
-        let mut who = part.map_or_else(BTreeMap::new, |p| self.asked_aside.found_for(parent, p));
+        let mut who = found.unwrap_or_default();
         if let Some((ground, ways)) = self.carried_way(tree, crew)
             && let Some(way) = ways.first()
         {
@@ -6500,7 +6501,11 @@ impl Engine {
                 && let Some(at) = spot.filter(|at| at.y - origin.y < sim::ground::BODY_HIGH * 1000)
                 && let Ok(world) = sim::ground::scene::xform_to(tree, ph, gh)
             {
-                for ((.., last, _), _, h, load, ..) in &mut stock {
+                // One on a floor of the build has its place in that floor's frame.
+                for ((_, up, .., last, _), _, h, load, ..) in &mut stock {
+                    if *up {
+                        continue;
+                    }
                     let shut = || {
                         let n = tree.node(*h)?;
                         let (p, kind) = (n.place()?, n.kind().as_str());

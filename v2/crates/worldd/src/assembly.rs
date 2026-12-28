@@ -8509,16 +8509,17 @@ impl Assembly {
         who: Vec<(Id, Vec3)>,
     ) -> Option<Refusal> {
         let s = self.skipped.get_mut(&place)?;
-        if s.again.is_none() || s.said.tested.is_some() {
+        if s.again.is_none() || s.said.tested.is_some() || who.is_empty() {
             return None;
         }
         s.by_way = who;
         let said = &mut s.said.refusal.detail;
-        *said = said.replacen(
-            " or a member joins",
-            ", somebody who stood by its way has left or a member joins",
-            1,
-        );
+        let left = "somebody who stood by its way has left";
+        // Of more than two things to wait for, the last follows a comma already.
+        let of = [", or a member joins", " or a member joins"];
+        if let Some(last) = of.into_iter().find(|last| said.contains(last)) {
+            *said = said.replacen(last, &format!(", {left}{last}"), 1);
+        }
         Some(s.said.refusal.clone())
     }
 
@@ -9008,6 +9009,25 @@ mod tests {
         }
         pass(&mut w, None, 300 * s);
         assert!(!over(&mut w, other, 360 * s), "its time has passed");
+        // Passed over again with nobody by its way any more: it says no such thing, and stays shut until its minute.
+        let reason = Stated {
+            refusal: refusal("member.crew-held-up", "it came no nearer".to_owned()),
+            tested: None,
+        };
+        (w.asm).skip(&w.tree, place, reason.clone(), [a].into(), None, 400 * s);
+        assert!(w.asm.passed_by_those(place, Vec::new()).is_none());
+        let told = &w.asm.skipped(place.0, place.1).unwrap().refusal.detail;
+        assert!(!told.contains("stood by its way"), "{told}");
+        assert!(over(&mut w, b, 460 * s - 1), "until its minute");
+        assert!(!over(&mut w, b, 460 * s));
+        // Of one with no way to it the words end otherwise.
+        let mut about = About::new(&w.tree, w.crew, [], Vec::new(), 500 * s);
+        about.timed = true;
+        (w.asm).skip_no_way(&w.tree, place, reason, [a].into(), None, about);
+        let said = w.asm.passed_by_those(place, vec![(b, at)]).unwrap();
+        let until =
+            "is filled or emptied, somebody who stood by its way has left, or a member joins: ";
+        assert!(said.detail.contains(until), "{said:?}");
         assert!(pass(&mut w, Some(Tested::Body(b)), 0).is_none(), "named");
     }
 

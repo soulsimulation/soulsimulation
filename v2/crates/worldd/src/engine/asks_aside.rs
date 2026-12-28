@@ -171,13 +171,14 @@ impl AskedAside {
         };
     }
 
-    /// Whom `build` found in the way of `part`, each where it stood then (#11635).
-    pub(in crate::engine) fn found_for(&self, build: Id, part: Id) -> BTreeMap<Id, Vec3> {
-        let found = self.4.get(&build).filter(|(p, _)| *p == part);
-        found.map(|(_, who)| who.clone()).unwrap_or_default()
+    /// The place of `part` is passed over: whom `build` found in its way, each where it stood then (#11635). They are told
+    /// once: at the next lift only who is in its way then counts.
+    pub(in crate::engine) fn take_found(&mut self, build: Id, part: Id) -> BTreeMap<Id, Vec3> {
+        let found = self.4.remove(&build).filter(|(of, _)| *of == part);
+        found.map(|(_, who)| who).unwrap_or_default()
     }
 
-    /// `build` finds `body`, who stands `at`, in the way of `part` (#11635).
+    /// `build` finds `body`, who stands `at`, in the way of `part`, which its crew holds (#11635).
     fn found(&mut self, (build, part): (Id, Id), body: Id, at: Vec3) {
         let (of, who) = (self.4.entry(build)).or_insert_with(|| (part, BTreeMap::new()));
         if *of != part {
@@ -379,6 +380,7 @@ impl Engine {
                 continue;
             }
             if let Some(part) = needs.part
+                && self.carries.values().any(|k| k.board == part)
                 && let Some(at) = stands_at(tree, &self.entries, c, by, now)
             {
                 self.asked_aside.found((parent, part), by, at);
@@ -1136,4 +1138,22 @@ impl Engine {
             true => At::Held,
         }
     }
+}
+
+/// #11635: whom a build finds in the way of a part it holds is told once, where it stood first. At the next lift of the
+/// same part nobody is in the list who left before it, nor anybody who stood in the way of another part.
+#[test]
+fn i11635_whom_a_build_found_in_a_parts_way_is_told_once() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let at = |x| Vec3::new(x, 0, 0);
+    let (build, part, other, body) = (id(1), id(2), id(3), id(4));
+    let mut asked = AskedAside::default();
+    asked.found((build, part), body, at(1));
+    asked.found((build, part), body, at(2));
+    let first = BTreeMap::from([(body, at(1))]);
+    assert_eq!(asked.take_found(build, part), first);
+    assert_eq!(asked.take_found(build, part), BTreeMap::new());
+    asked.found((build, part), body, at(1));
+    asked.found((build, other), id(5), at(3));
+    assert_eq!(asked.take_found(build, part), BTreeMap::new());
 }

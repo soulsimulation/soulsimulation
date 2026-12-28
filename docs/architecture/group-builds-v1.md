@@ -181,10 +181,11 @@ a minute where that one stood; the crew ends nobody there and looks for another 
 place, the build says who would have no way out and by which part.
 
 A place passed over with nobody named isn't left to the clock alone (#11635). The build keeps, in memory only, who stood
-within a metre of the part's way to it, and whom it had found in the way of that part since it was lifted, each where
-they stood. Once one of them has left, the place is tried again: 3 s after it was passed over at the soonest, and twice
-as long after each such try, until a part is in it. The build says that it waits for that too, and names nobody. After a
-restart no place is passed over, and all of them are tried.
+within a metre of the part's way to it, and whom it had found in the way of that part while its crew held it, each
+where they stood. Once one of them has left, the place is tried again: 3 s after it was passed over at the soonest, and
+twice as long after each such try, 90 s at most, until a part is in it. At each lift the list begins again. Where it has
+somebody in it the build says that it waits for that too, and names nobody. After a restart no place is passed over, and
+all of them are tried.
 
 Of several loose parts that would do for a place, the build takes first the one that nobody could lift any more once
 another stood there: one with an end within 0.7 m of the foot of the part to stand.
