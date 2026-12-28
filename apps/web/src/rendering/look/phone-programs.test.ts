@@ -1,6 +1,7 @@
 // Offline: node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/rendering/look/phone-programs.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { arrivalMark } from '../../arrival-marks.ts';
 import { comesNew, takesPlace } from '../newly-come.ts';
@@ -132,4 +133,18 @@ void test('once the card is gone what was out of the picture is linked beside th
 void test('a browser that cannot tell whether a program is ready: nothing is changed, the scene is linked as ever', () => {
   const { renderer } = canvas(false), { scene, camera } = world(), draw = renderer.renderBufferDirect, p = new PhonePrograms(renderer, scene, camera);
   assert.equal(p.start(), false); assert.equal(renderer.renderBufferDirect, draw); assert.equal(p.waiting, false); assert.equal(p.before(), false); p.after();
+});
+
+void test('a computer: a start once the card is gone (the scene changed) counts anew, not from behind the card long ago', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now); t.mock.method(console, 'warn', () => {}); arrivalMark('card-done');
+  const { renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera, undefined, ON_A_COMPUTER), frame = framesOf(p, renderer, scene, camera);
+  const waits = () => { const from = now; p.start(); while (p.waiting && now - from < 60_000) { frame(); now += 50; } return now - from; };
+  const first = waits(); now += 30_000; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial())); const second = waits(); p.dispose(); assert.ok(first > ON_A_COMPUTER.longest && second >= first - 100, `${first} ms, then ${second} ms`);
+});
+
+void test('the page: a phone and a computer with a graphics card have it where the look is off, a picture for a tool never; the computer with its own times', () => {
+  const page = readFileSync(new URL('../../LiveWorld.tsx', import.meta.url), 'utf8').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n'), made = page.split('\n').find((l) => l.includes('new m.PhonePrograms('))!;
+  assert.ok(made.includes("if((quality.tier==='phone'||!softwareRenderer(rendererName(renderer)))&&newWorld&&!shotMode&&!phoneOff.has('programs'))")); assert.ok(made.includes("quality.tier==='phone'?{}:m.ON_A_COMPUTER"));
+  assert.match(page, /if\(!shotMode&&!lookNext\.coming\)post\?\.ask\(renderer\);/, 'the screen passes ask first'); assert.match(page, /!lookNext\.coming&&[^;]*phonePrograms\?\.start\(\)/); assert.match(page, /!phonePrograms\?\.holds\([^;]*initialGate\.firstFrame\(/, 'the card waits for it');
+  assert.match(page, /:!!phonePrograms\?\.before\(\)\)/); assert.match(page, /phonePrograms\?\.after\(\)/);
 });
