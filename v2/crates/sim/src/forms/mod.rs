@@ -1471,8 +1471,8 @@ fn anothers(
 }
 
 /// Whether form `form` of `entry`, the kind of `node`, lets go of `node`: it puts down or passes on what `body` holds, or
-/// it is a leave ([`amounts::lets_go`]) of one who has a role there (`who` asks which) or is in it. That is never
-/// refused for whose the thing or the place is. What else it uses is asked as of any act ([`anothers`]).
+/// it is a leave ([`leaves`]). That is never refused for whose the thing or the place is. What else it uses is asked as of
+/// any act ([`anothers`]).
 pub fn lets_go(
     tree: &Tree,
     node: Id,
@@ -1481,24 +1481,41 @@ pub fn lets_go(
     form: &str,
 ) -> bool {
     use replica::rules::json::Value as J;
-    let f = entry.get("forms").and_then(|fs| fs.get(form));
     if replica::who_may::in_hand(tree, node, body) {
+        let f = entry.get("forms").and_then(|fs| fs.get(form));
         let effects = f.and_then(|f| f.get("effects")).and_then(J::arr);
         let moves = |e: &J| e.get("change").and_then(J::str) == Some("reparent");
         if effects.is_some_and(|all| !all.is_empty() && all.iter().all(moves)) {
             return true;
         }
     }
-    let up = |n: &Id| tree.handle(*n).and_then(|h| tree.node(h)?.parent());
-    let depth = replica::world_model::DEPTH_LIMIT as usize;
-    let within = || (std::iter::successors(Some(body), up).skip(1).take(depth)).any(|n| n == node);
+    leaves(tree, node, body, entry, form)
+}
+
+/// Whether form `form` of `entry`, the kind of `node`, is a leave ([`amounts::lets_go`]) of one who has a role there (`who`
+/// asks which) or is in it.
+pub fn leaves(
+    tree: &Tree,
+    node: Id,
+    body: Id,
+    entry: &replica::rules::json::Value,
+    form: &str,
+) -> bool {
+    let f = entry.get("forms").and_then(|fs| fs.get(form));
     let role = f.and_then(|f| f.get("who")?.get("link")).is_some();
     // (a leave is given nothing: a form that takes an argument is none)
     let none = form_runner::Args::new();
     let bound = form_runner::bind_with(entry, form, &none)
         .and_then(|s| Ok((s, form_runner::bind_effects_args(entry, form, &none)?)));
-    (role || within())
+    (role || within(tree, node, body))
         && bound.is_ok_and(|(steps, effects)| amounts::lets_go(entry, form, &steps, &effects))
+}
+
+/// Whether `body` is in `node`: in a place of it, or of something in it.
+pub fn within(tree: &Tree, node: Id, body: Id) -> bool {
+    let up = |n: &Id| tree.handle(*n).and_then(|h| tree.node(h)?.parent());
+    let depth = replica::world_model::DEPTH_LIMIT as usize;
+    (std::iter::successors(Some(body), up).skip(1).take(depth)).any(|n| n == node)
 }
 
 /// The refusal of an act that uses `thing`, whose marks say `words` ([`anothers`]). To an asker that may not see it by

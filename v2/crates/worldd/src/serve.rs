@@ -6507,14 +6507,11 @@ fn serve(args: &[String]) -> R<()> {
         eprintln!("worldd: paces-refused: {e}; the world keeps the paces it had");
         None
     });
-    // A rule of its own for the weather (#10895), as `worldd addon` left it, where this server is started for them. A wish
-    // that does not read asks for none.
+    // The rules of its own (#10895), as `worldd addon` left them, where this server is started for them. A wish that does
+    // not read asks for none.
     cfg.addons = (args.iter().any(|a| a == "--addons")).then(|| worldd::addons::Start {
         dir: dir.clone(),
-        asked: worldd::addons::wished(&meta).unwrap_or_else(|e| {
-            eprintln!("worldd: add-on: {e}; the core's own weather");
-            Some(None)
-        }),
+        asked: worldd::addons::wishes(&meta),
     });
     let ground = built.ground;
     cfg.join = Some(Join {
