@@ -341,17 +341,17 @@ fn i11528_whoever_sleeps_before_the_only_way_makes_way() {
     assert!(moved > 20, "{moved}");
 }
 
-/// Two who sleep side by side before one way both go, or as many as it takes; and two who want through at once have it done
-/// for them once.
+/// Two who sleep side by side before one way: as many go as it takes, each once, and two who want through at once have it
+/// done for them once. A little farther off, whoever comes out squeezes through between the two, by the ladder's own rung.
 #[test]
 fn i11528_two_asleep_side_by_side_and_two_who_want_out() {
     for (p, far) in places()
         .iter()
-        .flat_map(|p| [250_000, 450_000].map(|far| (p, far)))
+        .flat_map(|p| [50_000, 250_000, 450_000].map(|far| (p, far)))
     {
         let beds = [
-            (SLEEPER, p.outside(-320_000, far), 0),
-            (SLEEPER + 1, p.outside(320_000, far), 0),
+            (SLEEPER, p.outside(-320_000, far), 90_000),
+            (SLEEPER + 1, p.outside(320_000, far), 90_000),
         ];
         let who = [
             (WALKER, p.inside(0, 900_000)),
@@ -360,23 +360,9 @@ fn i11528_two_asleep_side_by_side_and_two_who_want_out() {
         let mut w = World::new(p.town.copy().unwrap(), &who, &beds);
         w.walk(1, WALKER, p.outside(-600_000, 4 * S));
         w.walk(2, WALKER + 1, p.outside(600_000, 4 * S));
-        let since = w.now;
-        while w.ended.len() < 2 && w.now - since < 40 * S {
-            if (w.now - since) % S == 0 {
-                let at = |who: u64| w.at(who).1;
-                let all = [WALKER, WALKER + 1, SLEEPER, SLEEPER + 1].map(at);
-                let mm = all.map(|p| (p.x / 1_000, p.z / 1_000));
-                println!(
-                    "#11528   {} s {mm:?} {:?}",
-                    (w.now - since) / S,
-                    w.b.unstuck.ladder.lie_before().len()
-                );
-            }
-            w.tick();
-        }
-        let took = w.now - since;
+        let took = w.until(40 * S, |w| w.ended.len() == 2);
         println!(
-            "#11528 two of each, {} wide, {far} off: {took} {:?} {} {}, made way {:?}",
+            "#11528 two of each, {} wide, {far} off: {took:?} {:?} {} {}, made way {:?}",
             p.way.width,
             w.ended,
             w.why(1),
@@ -393,7 +379,8 @@ fn i11528_two_asleep_side_by_side_and_two_who_want_out() {
         went.sort();
         went.dedup();
         assert_eq!(went.len(), asked, "nobody goes twice");
-        assert!(asked <= 2 && (asked > 0 || far > 250_000), "{asked}");
+        assert!(asked <= 2 && (asked > 0 || far > 50_000), "{asked}");
+        assert!(took.is_some_and(|t| t < 30 * S), "{took:?}");
     }
 }
 
@@ -610,7 +597,7 @@ fn i11528_a_place_far_off_is_waited_for() {
             .filter(|&i: &i64| i != 0)
             .flat_map(|i| (0..=6).map(move |j| (i * 640_000, 450_000 + j * 600_000)));
         let mut beds: Vec<_> = (full.enumerate())
-            .map(|(k, (along, far))| (SLEEPER + 1 + k as u64, p.outside(along, far), 0))
+            .map(|(k, (along, far))| (SLEEPER + 1 + k as u64, p.outside(along, far), 90_000))
             .collect();
         beds.push((SLEEPER, p.outside(0, 250_000), 0));
         let mut w = World::new(
@@ -631,7 +618,11 @@ fn i11528_a_place_far_off_is_waited_for() {
             }
         }
         let took = w.ended_at.get(&id(1)).map(|at| at - 100 * S);
-        println!("#11528 timed anew at {anew:?}");
+        println!(
+            "#11528 timed anew at {anew:?}, {:?} {}",
+            w.ended,
+            w.why(1)
+        );
         assert!(anew.last().is_some_and(|a| a.2 > 300_000), "{anew:?}");
         let far = dist(w.at(SLEEPER).1, p.outside(0, 250_000).1);
         println!(
