@@ -1428,6 +1428,49 @@ fn i9142_two_bents_that_four_turn_come_down_and_one_of_them_leaves() {
     bents_come_down("9142-down-bents-4", 4);
 }
 
+/// A garden shelter as the guide for creators has it: two frames, two rails and three roof panels, each of a kind that no
+/// library knows.
+const SHELTER: super::parts_anywhere::Plan = super::parts_anywhere::Plan {
+    file: "../../v2/crates/worldd/tests/edit_served/own_building/shelter",
+    hash: "0f62f2aa8705d5725749d827588388453553b58adbdfaea20969c43b54e7114a",
+};
+
+/// #11640: a building that a creator wrote is put up by six out of parts that lie anywhere (`row`), and taken down by them
+/// in the same world. None of its parts says where its carriers stand. A roof panel lies across both its rails, so it has
+/// no way straight down, and the two who stand at its ends stand right for sliding it out: before, it was refused.
+fn a_creators_own_building(tag: &str, row: u64) {
+    use super::parts_anywhere::{STARTS, somewhere};
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let own = ["frame", "rail", "roof", "shelter"].map(|name| {
+        let entry = kinds.join(SHELTER.file).with_file_name(name);
+        let text = std::fs::read_to_string(entry.with_extension("json")).unwrap();
+        (name, text)
+    });
+    let lies = somewhere(SHELTER, row);
+    let lay = |label: &str| lies.iter().find(|(l, _)| l == label).map(|(_, at)| *at);
+    let from = (&(|_: &str| None) as Lay<'_>, &STARTS[..], 0);
+    set_up_as(tag, ("shelter", &own), (7, 6, None), &lay, true, from).all_down(&|_| true, false);
+}
+
+#[test]
+fn i11640_a_creators_own_building_goes_up_and_comes_down() {
+    a_creators_own_building("11640-own", 1);
+}
+
+#[test]
+#[ignore = "nightly: a creator's building of seven parts, up and down from nine more layouts"]
+fn i11640_a_creators_own_building_goes_up_and_comes_down_wherever_its_parts_lie() {
+    std::thread::scope(|on| {
+        for first in 2..5 {
+            on.spawn(move || {
+                for row in (first..11).step_by(3) {
+                    a_creators_own_building(&format!("11640-own-{row}"), row);
+                }
+            });
+        }
+    });
+}
+
 /// The two-storey row's first `set` places, taken down by six joins.
 fn row_comes_down(tag: &str, set: usize, leaves: bool) {
     let plan = ("deck_row_2_storey_2", &[][..]);

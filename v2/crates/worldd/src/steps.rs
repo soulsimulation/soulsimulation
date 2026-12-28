@@ -8547,6 +8547,25 @@ fn carry_places(load: &Load, crew: Option<&replica::kinds::crew::Crew>) -> R<[[i
     })
 }
 
+/// How far from its grip the farther of the two stands who carry `load` where its `entry` says (`crew.carry_mm`,
+/// `crew.put_off_mm`), µm on the plan, when that is beyond a grip's reach: such a part is refused at every take. None
+/// for a part that stands them within reach, says nothing, or does not read (which its own check refuses).
+pub(super) fn carries_out_of_reach(load: &Load, entry: &Json) -> Option<i64> {
+    let crew = crew_of(Some(entry)).ok()??;
+    let places = carry_places(load, Some(&crew)).ok()?;
+    let far = places
+        .iter()
+        .zip(load.grips)
+        .map(|(&[along, across], grip)| {
+            let off = crew
+                .put_off_mm
+                .map_or(across.abs(), |mm| mm.saturating_mul(1000));
+            let (a, b) = (i128::from(along) - i128::from(grip), i128::from(off));
+            i64::try_from((a * a + b * b).isqrt()).unwrap_or(i64::MAX)
+        });
+    far.max().filter(|&d| d > sim::activity::carry::GRIP_REACH)
+}
+
 /// Where on the plan (µm) the two stand who take `load` up by its ends, its middle at `middle` and its long axis along
 /// `axis`: on its line, or where its `entry` stands them off it, on either side of it; one `handed` on is taken on its
 /// line alone (#9142, [`stations`]). Each a whole answer.

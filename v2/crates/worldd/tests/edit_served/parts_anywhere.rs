@@ -61,7 +61,7 @@ impl Crew {
 }
 
 /// Where the builders stand when they join, in the order in which they join, mm from the plan's point.
-const STARTS: [(i64, i64); 6] = [
+pub(super) const STARTS: [(i64, i64); 6] = [
     (-3_000, -7_000),
     (-3_500, -6_130),
     (-4_500, -6_130),
@@ -531,10 +531,11 @@ fn apart(a: &[Vec3; 4], b: &[Vec3; 4]) -> bool {
 
 /// Places for all parts of `plan`, by the number `row`: anywhere within 7 m of its point, turned any way, clear of the
 /// plan's own ground, of each other and of where the builders start.
-fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
+pub(super) fn somewhere(plan: Plan, row: u64) -> Vec<(String, Lies)> {
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let mut sizes = BTreeMap::new();
-    for group in ["construction", "carpentry"] {
+    let own = Path::new(plan.file).parent().unwrap().to_str().unwrap();
+    for group in ["construction", "carpentry", own] {
         for f in std::fs::read_dir(kinds.join(group)).unwrap() {
             let entry = json::parse(&std::fs::read_to_string(f.unwrap().path()).unwrap()).unwrap();
             let Some(b) = (entry.get("geometry")).and_then(|g| g.get("bounds_mm")?.arr()) else {

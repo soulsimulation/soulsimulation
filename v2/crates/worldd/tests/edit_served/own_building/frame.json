@@ -1,0 +1,195 @@
+{
+ "format": "souls-entry/1",
+ "kind": "garden:frame",
+ "owner": "thing",
+ "state": {
+  "hold_crew": {
+   "n": 28,
+   "type": "int",
+   "unit": "count",
+   "default": 1,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "carry_crew": {
+   "n": 29,
+   "type": "int",
+   "unit": "count",
+   "default": 2,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "children": {
+  "crew": {
+   "kind": "mars:carry_activity",
+   "most": 2
+  }
+ },
+ "points": {
+  "grip_low": {
+   "role": "grip",
+   "at_mm": [
+    0,
+    300,
+    0
+   ]
+  },
+  "grip_high": {
+   "role": "grip",
+   "at_mm": [
+    0,
+    1800,
+    0
+   ]
+  },
+  "stand": {
+   "role": "stand",
+   "at_mm": [
+    0,
+    0,
+    500
+   ]
+  },
+  "seat_a_l": {
+   "role": "joint",
+   "connector": "rail_seat",
+   "mates": "rail_end",
+   "at_mm": [
+    -900,
+    1900,
+    50
+   ],
+   "yaw_mdeg": 0,
+   "brace": "l"
+  },
+  "seat_b_l": {
+   "role": "joint",
+   "connector": "rail_seat",
+   "mates": "rail_end",
+   "at_mm": [
+    -900,
+    1900,
+    -50
+   ],
+   "yaw_mdeg": 180000,
+   "brace": "l"
+  },
+  "seat_a_r": {
+   "role": "joint",
+   "connector": "rail_seat",
+   "mates": "rail_end",
+   "at_mm": [
+    900,
+    1900,
+    50
+   ],
+   "yaw_mdeg": 0,
+   "brace": "r"
+  },
+  "seat_b_r": {
+   "role": "joint",
+   "connector": "rail_seat",
+   "mates": "rail_end",
+   "at_mm": [
+    900,
+    1900,
+    -50
+   ],
+   "yaw_mdeg": 180000,
+   "brace": "r"
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   1900,
+   1900,
+   100
+  ],
+  "solids_mm": [
+   [
+    -900,
+    0,
+    50,
+    50,
+    0,
+    0,
+    1900
+   ],
+   [
+    900,
+    0,
+    50,
+    50,
+    0,
+    0,
+    1900
+   ]
+  ]
+ },
+ "motion": {
+  "how": "two_hands"
+ },
+ "loose": {
+  "ever": true
+ },
+ "looks": {
+  "shape": {
+   "palette": {
+    "wood": "#b98a55"
+   },
+   "shapes": [
+    {
+     "kind": "box",
+     "at": [
+      -900,
+      950,
+      0
+     ],
+     "size": [
+      100,
+      1900,
+      100
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      900,
+      950,
+      0
+     ],
+     "size": [
+      100,
+      1900,
+      100
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      1850,
+      0
+     ],
+     "size": [
+      1700,
+      100,
+      100
+     ],
+     "tint": "wood"
+    }
+   ]
+  }
+ },
+ "text": {
+  "card": "A frame of the garden shelter."
+ },
+ "card": {
+  "text": "card"
+ }
+}

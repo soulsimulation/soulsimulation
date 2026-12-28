@@ -1,0 +1,145 @@
+{
+ "format": "souls-entry/1",
+ "kind": "garden:rail",
+ "owner": "thing",
+ "links": {
+  "joint": {
+   "n": 1,
+   "from": "garden:frame",
+   "most": 2,
+   "most_per": 4,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "state": {
+  "hold_crew": {
+   "n": 28,
+   "type": "int",
+   "unit": "count",
+   "default": 2,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "carry_crew": {
+   "n": 29,
+   "type": "int",
+   "unit": "count",
+   "default": 2,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "points": {
+  "end_w": {
+   "role": "joint",
+   "connector": "rail_end",
+   "mates": "rail_seat",
+   "at_mm": [
+    -1200,
+    50,
+    0
+   ],
+   "yaw_mdeg": 270000
+  },
+  "end_e": {
+   "role": "joint",
+   "connector": "rail_end",
+   "mates": "rail_seat",
+   "at_mm": [
+    1200,
+    50,
+    0
+   ],
+   "yaw_mdeg": 90000
+  },
+  "top": {
+   "role": "joint",
+   "connector": "roof_seat",
+   "mates": "roof_edge",
+   "at_mm": [
+    0,
+    100,
+    0
+   ],
+   "yaw_mdeg": 0
+  },
+  "grip_1": {
+   "role": "grip",
+   "at_mm": [
+    -1000,
+    50,
+    0
+   ]
+  },
+  "grip_2": {
+   "role": "grip",
+   "at_mm": [
+    -500,
+    50,
+    0
+   ]
+  },
+  "grip_3": {
+   "role": "grip",
+   "at_mm": [
+    500,
+    50,
+    0
+   ]
+  },
+  "grip_4": {
+   "role": "grip",
+   "at_mm": [
+    1000,
+    50,
+    0
+   ]
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   2400,
+   100,
+   100
+  ]
+ },
+ "motion": {
+  "how": "two_hands"
+ },
+ "loose": {
+  "ever": true
+ },
+ "looks": {
+  "shape": {
+   "palette": {
+    "wood": "#b98a55"
+   },
+   "shapes": [
+    {
+     "kind": "box",
+     "at": [
+      0,
+      50,
+      0
+     ],
+     "size": [
+      2400,
+      100,
+      100
+     ],
+     "tint": "wood"
+    }
+   ]
+  }
+ },
+ "text": {
+  "card": "A rail of the garden shelter."
+ },
+ "card": {
+  "text": "card"
+ }
+}

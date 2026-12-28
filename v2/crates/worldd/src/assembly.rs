@@ -3186,6 +3186,14 @@ pub struct Feed<'a, T> {
     pub reads: &'a dyn Fn(&T) -> Reads,
 }
 
+impl<T> Feed<'_, T> {
+    /// Whether a feed may slide its part from `from` to `to`: [`Feed::most`] on the plan, and as much more as a crew sent
+    /// that far off may stop short of the point it was given (#11640).
+    fn near(&self, from: Vec3, to: Vec3) -> bool {
+        on_plan(from, to) <= i128::from(self.most + skills::route::AT_SPOT)
+    }
+}
+
 impl<'a> Feed<'a, Tree> {
     /// A seated part's feed the other way, out of its place (#9169), which only slides: it has no straight or planned
     /// way of its own, names nothing it met, and searches for no place, so it reads nothing for a search.
@@ -3439,14 +3447,12 @@ fn fed_up<T>(
     under: Under,
     unfed: &mut Option<Unfed>,
 ) -> R<Fed> {
-    let (dx, dz) = (to.0.x - from.0.x, to.0.z - from.0.z);
-    let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
-    if far > i128::from(feed.most) {
+    if !feed.near(from.0, to.0) {
         return Err(refusal(
             "part.out-of-reach",
             format!(
                 "{} mm from where it would go; a feed slides it at most {} mm",
-                far / 1000,
+                on_plan(from.0, to.0) / 1000,
                 feed.most / 1000
             ),
         ));
@@ -6013,7 +6019,7 @@ impl Assembly {
                             let arrived = along.first().is_some_and(|&[x, z]| {
                                 on_plan(from.0, Vec3::new(x, from.0.y, z))
                                     <= i128::from(skills::route::AT_SPOT)
-                                    && on_plan(from.0, end.0) <= i128::from(feed.most)
+                                    && feed.near(from.0, end.0)
                                     && turned_as_seated(from.1, end.1).unwrap_or(false)
                             });
                             let spots = |s: &Sought| {
@@ -6086,7 +6092,7 @@ impl Assembly {
                                 .map(|p| p.map(|p| (p, front_toward(p, end))))
                         };
                         // Too far off for any feed, a crew brought there looks for both at once (below).
-                        let far = brought && on_plan(from.0, end.0) > i128::from(feed.most);
+                        let far = brought && !feed.near(from.0, end.0);
                         // A straight set-in admitted from nearby keeps its own answer, as before the feed (the client
                         // carries the crew there and asks again): the feed's is for a part with no such place.
                         let mut just_fed = None;
@@ -10360,6 +10366,16 @@ mod tests {
         let r = fed(&(), &crew, from, to, &pinned).expect_err("no step aside");
         assert_eq!(r.name, WAY_BLOCKED);
         assert!(r.detail.contains(&show(id(2))), "{}", r.detail);
+        // #11640: a crew sent as far off as a feed goes may stop a little beyond that point, and is fed from there all the
+        // same; one that was never near it is not.
+        let most = |most| Feed {
+            most,
+            ..Feed { ..feed }
+        };
+        assert!(fed(&(), &crew, from, to, &most(2_197_000)).is_ok());
+        let r = fed(&(), &crew, from, to, &most(2_140_000)).expect_err("too far off");
+        assert_eq!(r.name, "part.out-of-reach");
+        assert!(r.detail.contains("at most 2140 mm"), "{}", r.detail);
         // Nothing under it where the carrier by the bay would let go.
         let bare = Feed {
             bears: &|_, _| false,

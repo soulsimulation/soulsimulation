@@ -7346,9 +7346,18 @@ impl Engine {
                             &take_from,
                         )?);
                     }
+                    // #11640: taken from where they stand, but with no clear way straight out: one that is slid out from
+                    // just there is. Who stands elsewhere for that is told below, with what is in the way.
+                    let shut_in = |l: &Load| {
+                        take_from((f, k)).is_ok_and(|(taken, slot)| {
+                            let (crew, held) = ((activity, part), (slot, joined_take));
+                            way_out(&tree, &self.loads, ground, crew, l, &taken, held).is_err()
+                        })
+                    };
+                    let refused = feeds_out && (fetched.is_some() || take_from((f, k)).is_err());
                     if feeds_out
                         && let Some(l) = admitted.as_ref()
-                        && (fetched.is_some() || take_from((f, k)).is_err())
+                        && (refused || shut_in(l))
                     {
                         match kept_feed(
                             &mut self.feeds_kept,
@@ -7371,7 +7380,7 @@ impl Engine {
                         ) {
                             Ok(plan) => fed_out = plan,
                             // One of its two stands in place for the feed out: the other is told where it stands.
-                            Err((Some(n), _, placed)) if placed > 0 => {
+                            Err((Some(n), _, placed)) if refused && placed > 0 => {
                                 let ends = ((front, f), (back, k));
                                 let asker = Some((a.body, town.ground));
                                 let t = grip_told(n, ground, ends, &[], part, asker);

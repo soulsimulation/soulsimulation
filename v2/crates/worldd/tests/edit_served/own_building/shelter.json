@@ -1,0 +1,238 @@
+{
+ "format": "souls-entry/1",
+ "kind": "garden:shelter",
+ "owner": "thing",
+ "slots": {
+  "a_frame_1": {
+   "admits": "thing",
+   "kinds": [
+    "garden:frame"
+   ],
+   "most": 1,
+   "at_mm": [
+    -1200,
+    0,
+    0
+   ],
+   "turn_mdeg": 90000
+  },
+  "b_frame_2": {
+   "admits": "thing",
+   "kinds": [
+    "garden:frame"
+   ],
+   "most": 1,
+   "at_mm": [
+    1200,
+    0,
+    0
+   ],
+   "turn_mdeg": 90000
+  },
+  "c_rail_back": {
+   "admits": "thing",
+   "kinds": [
+    "garden:rail"
+   ],
+   "most": 1,
+   "at_mm": [
+    0,
+    1900,
+    -900
+   ],
+   "joins": [
+    {
+     "to": "a_frame_1",
+     "own": "end_w",
+     "its": "seat_a_r"
+    },
+    {
+     "to": "b_frame_2",
+     "own": "end_e",
+     "its": "seat_b_r"
+    }
+   ]
+  },
+  "d_rail_front": {
+   "admits": "thing",
+   "kinds": [
+    "garden:rail"
+   ],
+   "most": 1,
+   "at_mm": [
+    0,
+    1900,
+    900
+   ],
+   "joins": [
+    {
+     "to": "a_frame_1",
+     "own": "end_w",
+     "its": "seat_a_l"
+    },
+    {
+     "to": "b_frame_2",
+     "own": "end_e",
+     "its": "seat_b_l"
+    }
+   ]
+  },
+  "e_roof_1": {
+   "admits": "thing",
+   "kinds": [
+    "garden:roof"
+   ],
+   "most": 1,
+   "at_mm": [
+    -800,
+    2000,
+    0
+   ],
+   "turn_mdeg": 90000,
+   "joins": [
+    {
+     "to": "c_rail_back"
+    },
+    {
+     "to": "d_rail_front"
+    }
+   ]
+  },
+  "f_roof_2": {
+   "admits": "thing",
+   "kinds": [
+    "garden:roof"
+   ],
+   "most": 1,
+   "at_mm": [
+    0,
+    2000,
+    0
+   ],
+   "turn_mdeg": 90000,
+   "joins": [
+    {
+     "to": "c_rail_back"
+    },
+    {
+     "to": "d_rail_front"
+    }
+   ]
+  },
+  "g_roof_3": {
+   "admits": "thing",
+   "kinds": [
+    "garden:roof"
+   ],
+   "most": 1,
+   "at_mm": [
+    800,
+    2000,
+    0
+   ],
+   "turn_mdeg": 90000,
+   "joins": [
+    {
+     "to": "c_rail_back"
+    },
+    {
+     "to": "d_rail_front"
+    }
+   ]
+  }
+ },
+ "children": {
+  "build": {
+   "kind": "mars:carry_activity",
+   "most": 1
+  },
+  "take_apart": {
+   "kind": "mars:take_apart_activity",
+   "most": 1
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   2700,
+   2100,
+   2200
+  ]
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "loose": {
+  "ever": true
+ },
+ "looks": {
+  "shape": {
+   "palette": {
+    "wood": "#b98a55"
+   },
+   "shapes": [
+    {
+     "kind": "box",
+     "at": [
+      -1200,
+      5,
+      -900
+     ],
+     "size": [
+      140,
+      10,
+      140
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      1200,
+      5,
+      -900
+     ],
+     "size": [
+      140,
+      10,
+      140
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      -1200,
+      5,
+      900
+     ],
+     "size": [
+      140,
+      10,
+      140
+     ],
+     "tint": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      1200,
+      5,
+      900
+     ],
+     "size": [
+      140,
+      10,
+      140
+     ],
+     "tint": "wood"
+    }
+   ]
+  }
+ },
+ "text": {
+  "card": "A garden shelter to build together."
+ },
+ "card": {
+  "text": "card"
+ }
+}

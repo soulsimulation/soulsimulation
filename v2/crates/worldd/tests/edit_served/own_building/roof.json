@@ -1,0 +1,134 @@
+{
+ "format": "souls-entry/1",
+ "kind": "garden:roof",
+ "owner": "thing",
+ "links": {
+  "joint": {
+   "n": 1,
+   "from": "garden:rail",
+   "most": 2,
+   "most_per": 3,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "state": {
+  "hold_crew": {
+   "n": 28,
+   "type": "int",
+   "unit": "count",
+   "default": 2,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "carry_crew": {
+   "n": 29,
+   "type": "int",
+   "unit": "count",
+   "default": 2,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "points": {
+  "end_w": {
+   "role": "joint",
+   "connector": "roof_edge",
+   "mates": "roof_seat",
+   "at_mm": [
+    -1050,
+    15,
+    0
+   ],
+   "yaw_mdeg": 270000
+  },
+  "end_e": {
+   "role": "joint",
+   "connector": "roof_edge",
+   "mates": "roof_seat",
+   "at_mm": [
+    1050,
+    15,
+    0
+   ],
+   "yaw_mdeg": 90000
+  },
+  "grip_1": {
+   "role": "grip",
+   "at_mm": [
+    -850,
+    15,
+    0
+   ]
+  },
+  "grip_2": {
+   "role": "grip",
+   "at_mm": [
+    -350,
+    15,
+    0
+   ]
+  },
+  "grip_3": {
+   "role": "grip",
+   "at_mm": [
+    350,
+    15,
+    0
+   ]
+  },
+  "grip_4": {
+   "role": "grip",
+   "at_mm": [
+    850,
+    15,
+    0
+   ]
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   2100,
+   30,
+   750
+  ]
+ },
+ "motion": {
+  "how": "two_hands"
+ },
+ "loose": {
+  "ever": true
+ },
+ "looks": {
+  "shape": {
+   "palette": {
+    "cloth": "#c9512f"
+   },
+   "shapes": [
+    {
+     "kind": "box",
+     "at": [
+      0,
+      15,
+      0
+     ],
+     "size": [
+      2100,
+      30,
+      750
+     ],
+     "tint": "cloth"
+    }
+   ]
+  }
+ },
+ "text": {
+  "card": "A roof panel of the garden shelter."
+ },
+ "card": {
+  "text": "card"
+ }
+}
