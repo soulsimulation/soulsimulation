@@ -79,11 +79,13 @@ test('the official main is upstream/main where a fork is origin; without either 
   const c = checkout(t); c.addon('fog'); c.commit(); c.git('update-ref', 'refs/remotes/upstream/main', 'refs/remotes/origin/main'); c.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   assert.match(c.ask().said, /since upstream\/main: a new one/);
   assert.match(c.ask('late-fog', '--base', 'nowhere').said, /nowhere: not in this checkout/);
+  c.git('update-ref', 'refs/remotes/elsewhere/main', c.git('commit-tree', '-m', 'cut short', 'HEAD^{tree}').trim());
+  let r = c.ask('late-fog', '--base', 'elsewhere/main'); assert.equal(r.no, 1, r.said); assert.match(r.said, /cut short.*git fetch --unshallow/);
   c.git('update-ref', '-d', 'refs/remotes/upstream/main'); c.git('update-ref', '-d', 'refs/remotes/origin/main');
   assert.match(c.ask().said, /upstream\/main, origin\/main: not in this checkout/);
   c.addon('no rust'); assert.match(c.ask().said, /rule\.rs does not build:\n {4}error: expected item/);
   assert.match(c.ask('late-fog', '--worldd', '/nowhere/worldd').said, /usage/);
   for (const name of ['Late', '../x', 'none-such']) assert.equal(c.ask(name).code, 2, name);
-  const r = spawnSync(process.execPath, ['v2/addons/check.mjs', 'late-fog', '--worldd', '/nowhere/worldd'], { cwd: c.root, env: c.env, encoding: 'utf8' });
+  r = spawnSync(process.execPath, ['v2/addons/check.mjs', 'late-fog', '--worldd', '/nowhere/worldd'], { cwd: c.root, env: c.env, encoding: 'utf8' });
   assert.match(r.stdout, /\/nowhere\/worldd: not found/);
 });

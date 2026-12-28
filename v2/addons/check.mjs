@@ -29,7 +29,9 @@ export function check({ root = ROOT, name, worldd, base }) {
 
   // 1. The change: this folder and nothing else, by what is committed, for that is what a pull request sends.
   const from = base ?? ['upstream/main', 'origin/main'].find(known);
+  const meets = ref => { try { git('merge-base', ref, 'HEAD'); return true; } catch { return false; } };
   if (!from || !known(from)) say(false, `${from ?? 'upstream/main, origin/main'}: not in this checkout. Fetch the official main and name it with --base`);
+  else if (!meets(from)) say(false, `this checkout is cut short: it doesn't reach back to where it left ${from}. git fetch --unshallow, then ask again`);
   else {
     const found = checkAddon(rawChanges(git('diff', '--raw', '--no-renames', '--no-ext-diff', '-z', `${from}...HEAD`)));
     if (found.name && found.name !== name) say(false, `the commits since ${from} change v2/addons/${found.name}, not ${folder}`);
