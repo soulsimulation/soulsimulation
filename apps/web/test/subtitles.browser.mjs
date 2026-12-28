@@ -41,11 +41,11 @@ const out=await build({absWorkingDir:root,stdin:{contents:entry,resolveDir:root+
 const js=out.outputFiles.find(f=>f.path.endsWith('.js')).contents,css=out.outputFiles.filter(f=>f.path.endsWith('.css')).map(f=>Buffer.from(f.contents).toString()).join('\n');
 if(existsSync(root+'/.e2e/browsers'))process.env.PLAYWRIGHT_BROWSERS_PATH=root+'/.e2e/browsers';
 const browser=await chromium.launch({headless:true}),errors=[];
-async function open(size,context){
- const c=context??await browser.newContext({viewport:size,hasTouch:size.width<=700,deviceScaleFactor:size.width<=700?2:1}),page=await c.newPage();page.on('pageerror',e=>errors.push(String(e)));
+async function open(size,context,early){
+ const c=context??await browser.newContext({viewport:size,hasTouch:size.width<=700||size.height<=430,deviceScaleFactor:size.width<=700?2:1}),page=await c.newPage();page.on('pageerror',e=>errors.push(String(e)));
  await page.route('**/*',r=>{const u=r.request().url();if(u.endsWith('/a.js'))return r.fulfill({contentType:'text/javascript',body:Buffer.from(js)});if(u.endsWith('/a.css'))return r.fulfill({contentType:'text/css',body:css+`\nhtml,body,#app,.human-world,.world-scene{margin:0;height:100%;overflow:hidden}#back{background-image:${back};background-size:max(100vw,calc(100vh*1280/720)) auto;background-repeat:no-repeat;background-position:min(0px,calc(50vw - 645/1280*max(100vw,calc(100vh*1280/720)))) 0}`});
   if(u.endsWith('/'))return r.fulfill({contentType:'text/html',body:'<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><link rel=stylesheet href=/a.css><div id=app></div><script type=module src=/a.js></script>'});return r.fulfill({status:404,body:''});});
- await page.goto('http://world.test/');await page.waitForFunction(()=>!!window.__say&&!!document.querySelector('[data-tag]'));return {page,context:c};
+ await page.goto('http://world.test/');await page.waitForFunction(()=>!!window.__say&&!!document.querySelector('[data-tag]'));if(!early&&!context)await page.waitForSelector('.subtitles-read',{state:'attached'});return {page,context:c};
 }
 const LONG="Bram, Oona: I have three stops in mind, the old sets, then the inn, then the pipe ribs on the salt flats. We set off once you're both aboard, and we stop wherever one of you calls out. If it gets too hot we wait at the inn until the sun is lower, and then we drive back along the shore.";
 const read=page=>page.evaluate(()=>{const box=e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom};};
@@ -64,7 +64,7 @@ const SIZES=[['desktop',{width:1280,height:720}],['phone',{width:390,height:844}
 // #11103: God Mode's Build open. The world stands still meanwhile, so nothing but the bar itself can tell the lines to move
 const overBuild=async([name,size])=>{
  const {page,context}=await open(size),phone=name==='phone',bar=()=>page.evaluate(()=>{const r=document.querySelector('[data-build-bar]')?.getBoundingClientRect();return r?{y:r.top,bottom:r.bottom}:null;});
- for(const i of [1,3]){await page.evaluate(([w,t])=>window.__say(w,t),LINES[i]);await page.waitForTimeout(500);}await page.evaluate(()=>{window.__still=true;});await page.waitForTimeout(300);
+ for(const i of [1,3]){await page.evaluate(([w,t])=>window.__say(w,t),LINES[i]);await page.waitForTimeout(500);}await page.evaluate(()=>{window.__still=true;});await page.waitForTimeout(300);await page.evaluate(()=>Promise.all(document.getAnimations({subtree:true}).filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));
  const low=await read(page);assert.equal(low.lines.length,2);const bottom=s=>Math.max(...s.lines.map(l=>l.bottom)),heights=[];
  const clear=async what=>{await page.waitForTimeout(250);const s=await read(page),b=await bar();await page.screenshot({path:`${run}/${name}-build-${what}.png`});heights.push([what,Math.round(b.y),s.lines.map(l=>[Math.round(l.y),Math.round(l.bottom)]),s.bubbles.length]);assert.equal(s.lines.length,2,what);assert.ok(bottom(s)<=b.y,`${what}: the lines end at ${bottom(s)}, the bar begins at ${b.y}`);assert.ok(b.y-bottom(s)<60,what+': just above it');return s;};
  await page.evaluate(()=>window.__build('select'));await clear('select');
@@ -103,8 +103,24 @@ const besideCard=async([name,size])=>{
   assert.deepEqual((await read(page)).lines.map(l=>l.text.slice(0,4)),['Ada:'],'what others say stays');}
  await context.close();
 };
-if(process.env.SUBTITLES_PART){const part={build:overBuild,card:besideCard}[process.env.SUBTITLES_PART];for(const s of SIZES)await part(s);}
-else await Promise.all([...SIZES.map(overBuild),...SIZES.map(besideCard),...SIZES.map(async([name,size])=>{
+// #11039: a phone on its side, Build open: no words half behind the bar or its tray, neither under the picture nor over a head
+const sideways=async()=>{
+ const {page,context}=await open({width:844,height:390}),seen=[];for(const i of [1,3]){await page.evaluate(([w,t])=>window.__say(w,t),LINES[i]);await page.waitForTimeout(500);}await page.evaluate(()=>{window.__still=true;window.__build('select');});
+ for(const what of ['select','place']){if(what==='place')await page.click('[data-build-mode="place"]');await page.waitForTimeout(400);await page.screenshot({path:`${run}/sideways-${what}.png`});
+  const at=await page.evaluate(()=>{const box=e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom,text:e.textContent.slice(0,30)};};return {bar:box(document.querySelector('[data-build-bar]')),lines:[...document.querySelectorAll('.subtitles p')].map(box),bubbles:[...document.querySelectorAll('[data-speech-popup]')].filter(p=>!p.hidden).map(box)};});seen.push({what,...at});}
+ summary.sideways=seen;for(const {what,bar,lines,bubbles} of seen){assert.ok(lines.length+bubbles.length>=2,what);for(const l of [...lines,...bubbles])assert.ok(!over(l,bar)&&l.y>=0,`${what}: "${l.text}" is behind the bar`);}await context.close();
+};
+// #11039: a line said before the subtitles' part is there stands over the head; when it comes, the line goes on as a subtitle
+const early=async()=>{
+ const context=await browser.newContext({viewport:SIZES[0][1]});await context.addInitScript(()=>{const held=[];let open=false;window.requestIdleCallback=f=>open?setTimeout(f,0):held.push(f);window.__quiet=()=>{open=true;for(const f of held)f();};});
+ const {page}=await open(SIZES[0][1],context,true);await page.evaluate(([w,t])=>window.__say(w,t),LINES[1]);await page.waitForTimeout(700);const before=await read(page);await page.screenshot({path:`${run}/early-before.png`});
+ assert.equal(before.lines.length,0);assert.deepEqual(before.bubbles.map(t=>t.slice(0,5)),['Oona,'],'over the head');await page.evaluate(()=>window.__quiet());await page.waitForTimeout(700);const then=await read(page);await page.screenshot({path:`${run}/early-then.png`});
+ assert.deepEqual([then.lines.length,then.bubbles.length],[1,0],'as a subtitle');assert.ok(then.lines[0].text.includes('all aboard'));await context.close();
+};
+if(process.env.SUBTITLES_PART==='early')await early();
+else if(process.env.SUBTITLES_PART==='sideways')await sideways();
+else if(process.env.SUBTITLES_PART){const part={build:overBuild,card:besideCard}[process.env.SUBTITLES_PART];for(const s of SIZES)await part(s);}
+else await Promise.all([early(),sideways(),...SIZES.map(overBuild),...SIZES.map(besideCard),...SIZES.map(async([name,size])=>{
  const {page,context}=await open(size),phone=name==='phone';
  await page.evaluate(([w,t])=>window.__say(w,t),LINES[1]);await page.waitForTimeout(700);const one=await read(page);
  assert.equal(one.lines.length,1);await page.screenshot({path:`${run}/${name}-one-speaker.png`});

@@ -1,6 +1,6 @@
 import {NavbarMenu} from './NavbarMenu.tsx';
 import {FullscreenToggle} from './FullscreenToggle.tsx';
-import {ConversationChoice} from './Subtitles.tsx';
+import {ConversationChoice} from './ConversationChoice.tsx';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import {ImportCredits} from './ImportCredits.tsx';
 import { createPortal } from 'react-dom';

@@ -17,6 +17,3 @@
  .subtitles p{padding:5px 11px}}
 .world-labels .under-its-words{visibility:hidden!important}
 .subtitles-read{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.navbar-popover .conversation-choice{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:38px;padding:0 10px;font-weight:inherit}
-.navbar-popover .conversation-choice select{font:inherit;font-weight:500;color:inherit;background:color-mix(in srgb,var(--fg) 7%,transparent);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
-@media (max-width:700px){.navbar-sheet .conversation-choice{font-size:15px;min-height:46px}.navbar-sheet .conversation-choice select{font-size:16px}}

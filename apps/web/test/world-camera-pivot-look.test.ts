@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
 import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {WorldRtsCamera,headGaze,lookFor,orbitEye,LOOK_MODEL} from '../src/WorldRtsCamera.ts';
+import {loadLanding,WorldRtsCamera,headGaze,lookFor,orbitEye,LOOK_MODEL} from '../src/WorldRtsCamera.ts';
 import {cameraGround} from '../src/WorldCameraGround.ts';
 import {SoulFlight,easeInOut,followShot,soulFlightSeconds,SHOT_NEAR,SHOT_FAR,SHOT_LOW,SHOT_HIGH} from '../src/WorldSoulFlight.ts';
+await loadLanding(); // a part of its own on the page (#11039): here a double click finds it there
 
 /** Lane B (camera, 2026-10-26): B2a pivot state, B1 click-pivot, B2 head look, B3 flight to a Soul. */
 function rig(ground?:THREE.Mesh){
