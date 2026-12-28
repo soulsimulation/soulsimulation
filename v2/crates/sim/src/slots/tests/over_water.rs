@@ -152,10 +152,10 @@ fn i11181_the_way_into_a_boat_goes_down_at_its_side_and_level_inside_it_and_back
 }
 
 /// At a bank too steep to stand on, a strip between the water and the ground, a body walks out over it as it walked in:
-/// it is never set on the bank at once.
+/// it is never set on the bank at once. The strip lies farther off than the boat's side and a body's clearance.
 #[test]
 fn i11181_a_body_walks_out_over_a_steep_bank_as_it_walked_in() {
-    let mut w = moored(0);
+    let mut w = moored(400_000);
     w.water[0][3] -= 200_000;
     let n = ask(&mut w).expect("getting in");
     let contact = w.moves.record(n).expect("in progress").contact_at();
