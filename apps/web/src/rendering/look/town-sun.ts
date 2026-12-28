@@ -175,14 +175,14 @@ export class TownSun implements TownShadow {
 
 export const townUniforms = {
   tTown: { value: null as THREE.Texture | null }, uTownAt: { value: new THREE.Matrix4() },
-  /** Its size in texels, how much nearer to the sun a point asks, and how far off its surface, metres. */
+  /** Its size in texels, how much nearer to the sun a point asks at least, and how far off its surface that must bring it, both in the map's depth. */
   uTownMap: { value: new THREE.Vector4(1, 1, 0, 0) },
   /** How much of it is there; how much of the page's fine square; that one's radius and the width of its fade, of the square's half size. */
   uTown: { value: new THREE.Vector4(0, 1, 1, 0.2) },
 };
 function tellTown(shadow: THREE.DirectionalLightShadow, texel: number) {
   const { far, near } = shadow.camera; townUniforms.tTown.value = shadow.map!.depthTexture; townUniforms.uTownAt.value.copy(shadow.matrix);
-  townUniforms.uTownMap.value.set(shadow.mapSize.x, shadow.mapSize.y, -0.06 / (far - near), 1.5 * texel);
+  townUniforms.uTownMap.value.set(shadow.mapSize.x, shadow.mapSize.y, -0.06 / (far - near), 1.2 * texel / (far - near));
 }
 
 /** One answer from two maps. The fine one counts up to a circle round what the camera looks at, whose radius goes with the
@@ -200,8 +200,9 @@ float townFar() {
 		vec3 n = normalize( vNormal );
 	#endif
 	n = dot( n, vViewPosition ) < 0.0 ? - n : n;
-	vec3 at = cameraPosition + ( n * uTownMap.w - vViewPosition ) * mat3( viewMatrix );
-	return sunFour( tTown, uTownMap.xy, uTownMap.z, 0.0, ( uTownAt * vec4( at, 1.0 ) ).xyz );
+	// it asks from nearer to the sun, along the sun's own ray: off the surface along its normal, every shadow would end too soon
+	mat3 toView = mat3( viewMatrix ); vec3 sun = - normalize( vec3( uTownAt[ 0 ].z, uTownAt[ 1 ].z, uTownAt[ 2 ].z ) );
+	return sunFour( tTown, uTownMap.xy, uTownMap.z - uTownMap.w / max( dot( n * toView, sun ), 0.3 ), 0.0, ( uTownAt * vec4( cameraPosition - vViewPosition * toView, 1.0 ) ).xyz );
 }
 float townSunShade() {
 	float away = 2.0 * length( vDirectionalShadowCoord[ 0 ].xy - 0.5 ), fine = 1.0 - uTown.x * ( 1.0 - uTown.y * ( 1.0 - smoothstep( uTown.z - uTown.w, uTown.z, away ) ) ), lit = 0.0;
