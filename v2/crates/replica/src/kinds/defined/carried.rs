@@ -156,7 +156,7 @@ pub fn check(entry: &Json) -> Result<(), String> {
     }
     let start = r.get("start").and_then(Json::str);
     let form = start.and_then(|n| entry.get("forms")?.get(n));
-    if !form.is_some_and(|f| f.get("starts").and_then(Json::str) == Some("act")) {
+    if form.is_none_or(|f| f.get("starts").and_then(Json::str) != Some("act")) {
         return at(
             "ride.start",
             "the name of its form that whoever gets on sets it off with: one of its forms with \"starts\": \"act\"",
