@@ -1,0 +1,40 @@
+# Trial, never merged: the client's world row on this branch's own world programs.
+name: trial l22 both
+on: { push: { branches: [trial/l22-both] } }
+permissions: { contents: read }
+concurrency: { group: trial-l22-both, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CLIENT: 79a59cbf0ecbfd7b3271d1469ac718e8afcbd001 }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  both:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: "${{ env.CLIENT }}", path: .trial-client }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The world programs and the library, as the kit has them
+        working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update --target wasm32-unknown-unknown
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p directoryd --bin register-world
+          cargo build --release --locked -p assets --bin assets-check
+          cargo install wasm-bindgen-cli --version "$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          cd ..; node tools/kit/pack.mjs pack --version 2.99 --commit "$GITHUB_SHA" --platform linux-x64 --bin v2/target/release --pkg v2/target/wasm-load/pkg --out "$RUNNER_TEMP/kit"; ls "$RUNNER_TEMP/kit"
+      - name: The client's rows in a world of these programs
+        working-directory: .trial-client
+        run: |
+          export SOULS_KIT="$(ls "$RUNNER_TEMP"/kit/*.tar.gz)"
+          npm install --no-audit --no-fund; node tools/kit.mjs fetch
+          c=0; node tools/test.mjs src/creator/under-ground.world.test.mjs src/creator/through.test.mjs > rows.log 2>&1 || c=$?
+          grep -aE '^(not )?ok ' rows.log; grep -a 'mine:hull\|--through' rows.log | cut -c1-900 | head -40
+          grep -a -A40 '^not ok' rows.log | cut -c1-1200 | head -150 || true
+          # a row that is "todo" fails without a word, so it is asked for by name
+          grep -aqE '^ok [0-9]+ - a hull put through' rows.log || { echo "THE HULL'S ROW IS NOT GREEN"; exit 1; }
+          exit $c
