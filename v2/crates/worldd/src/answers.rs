@@ -2582,8 +2582,9 @@ struct Turns {
     last: bool,
     /// Each crew whose take was found beside another crew that raises a part ([`Clock::held_up_beside`]), and that other.
     beside: BTreeMap<Id, Id>,
-    /// What the one with the checker's thread puts down ([`CheckJob::lands`]).
+    /// What the one with the checker's thread puts down ([`CheckJob::lands`]), and the crew whose part it is.
     lands: Vec<Effect>,
+    crew: Option<Id>,
 }
 
 /// A job in the line of [`Turns`].
@@ -2862,6 +2863,7 @@ impl EditQueue {
         if turns.out.contains(&turn) {
             turns.out.clear();
             turns.lands.clear();
+            turns.crew = None;
         }
     }
 
@@ -2879,6 +2881,7 @@ impl EditQueue {
         let mut turns = self.turns.borrow_mut();
         turns.out.clear();
         turns.lands.clear();
+        turns.crew = None;
         measures::EDIT_CHECKS.waiting(0, EDITS_WAITING_MOST);
     }
 
@@ -2918,6 +2921,14 @@ impl CheckJob {
     fn lands(&self) -> Option<&Vec<Effect>> {
         match self {
             CheckJob::Part(job) if job.0.step.keeps_its_place() => Some(&job.0.effects),
+            _ => None,
+        }
+    }
+
+    /// The crew whose part it is, or the build that the world does a step for.
+    fn crew(&self) -> Option<Id> {
+        match self {
+            CheckJob::Part(job) => Some(job.0.activity),
             _ => None,
         }
     }
@@ -6068,20 +6079,19 @@ impl Clock {
             .find(|a| *a != r.activity && e.holders(*a).iter().any(near))
     }
 
-    /// A raise whose part stands in the line (#10418) waits for others' maps: that is none of the time its own write may
-    /// take. Not once the job before it is long in coming: a checker that answers nobody ends the raise, as before.
-    fn raises_wait(&mut self, now: Micros) {
+    /// A crew's part that stands in the line (#10418) or is with the checker's thread (#9242) is not back yet: that is none
+    /// of the time after which its raise, or the world's own step for a build, is taken for lost. In a large world a check
+    /// may take long, and one given up meanwhile was begun again and never written. A thread that ends hands back what it
+    /// had ([`Clock::line_gone`]).
+    fn crews_wait(&mut self, now: Micros) {
         let (Some(q), Some(e)) = (&self.edits, &mut self.engine) else {
             return;
         };
         let turns = q.turns.borrow();
-        if !turns.out.is_empty() && now >= turns.since.saturating_add(self.deadline) {
-            return;
-        }
-        for w in &turns.line {
-            if let CheckJob::Part(job) = &w.job {
-                e.raise_waits(job.0.activity);
-            }
+        let line = turns.line.iter().filter_map(|w| w.job.crew());
+        for crew in line.chain(turns.crew) {
+            e.raise_waits(crew);
+            e.step_waits(crew, now);
         }
     }
 
@@ -6181,11 +6191,12 @@ impl Clock {
             one => one.turn().into_iter().collect(),
         };
         let lands = job.lands().cloned().unwrap_or_default();
+        let crew = job.crew();
         match q.sent(job) {
             Ok(()) => {
                 let mut turns = q.turns.borrow_mut();
                 (turns.out, turns.since, turns.last) = (out, now, true);
-                turns.lands = lands;
+                (turns.lands, turns.crew) = (lands, crew);
                 drop(turns);
                 self.edit_job_out();
             }
@@ -14190,7 +14201,7 @@ impl Clock {
         // frozen copy (6).
         // The next map the walkers get is looked at on them, and on the ground as this tick leaves it (#10418).
         let next = self.map_turn();
-        self.raises_wait(now);
+        self.crews_wait(now);
         if let (Some(w), Some(b)) = (&self.walkers, &self.bodies) {
             if next.is_some() || self.owed.waits() {
                 w.want();
@@ -17684,8 +17695,8 @@ fn edit_checker(
                                     })?;
                                     let known = sim::edit::safety::Known::of(t);
                                     // #7230: each body on its own class's map, as the walkers' map cuts round it.
-                                    let (guard, class_guards, v) =
-                                        sim::edit::safety::check_on_classes(
+                                    let ((guard, class_guards, v), rebuilt) =
+                                        sim::edit::safety::check_kept_classes(
                                             copy.tree(),
                                             copy.header(),
                                             &p,
@@ -17699,6 +17710,14 @@ fn edit_checker(
                                                 detail: e,
                                             }
                                         })?;
+                                    if let Some(why) = rebuilt.why {
+                                        eprintln!(
+                                            "worldd: carry.ground-whole: the whole ground is cut for a crew's part: {why}"
+                                        );
+                                    }
+                                    // The ground the guard built is the walkers' too, on the same basis (#9242).
+                                    let kept =
+                                        sim::edit::PlannedMap::of(p.clone(), &known, rebuilt);
                                     // The bodies in the way are kept by name: a landing waits for them (#7128).
                                     if let Err(error) = crate::setdown::part_verdict(&v) {
                                         unsafe_bodies = error.unsafe_bodies;
@@ -17716,9 +17735,10 @@ fn edit_checker(
                                         name: e.name,
                                         detail: e.detail,
                                     };
-                                    let maps = match buildsafe::PreparedMaps::prepare_part(
+                                    let maps = match buildsafe::PreparedMaps::prepare_kept(
                                         &copy,
                                         Arc::clone(&p),
+                                        kept,
                                         source,
                                         &snapshot.movers,
                                     ) {

@@ -140,8 +140,12 @@ fn commit(t: &mut Town, part: &Part, what: &str) -> BTreeSet<Id> {
     let r = Town::rebuild(base, &header, ground, &versions, &basis, part)
         .unwrap_or_else(|e| panic!("{what}: the rebuild: {e}"));
     let touched = r.touched.clone();
+    // #9242: cut about the part alone, and as the ground built whole.
+    assert!(!r.whole(), "{what}: the whole ground was built: {:?}", r.why);
     t.install(r, part)
         .unwrap_or_else(|e| panic!("{what}: install refused: {}: {}", e.name, e.detail));
+    let differs = t.kept().differences().expect("the whole ground");
+    assert!(differs.is_empty(), "{what}: not as built whole: {differs:#?}");
     t.doors.next = t.tree.next();
     let names: Vec<String> = touched.iter().map(|n| show(*n)).collect();
     println!("{what}: committed; ground touched {names:?}");

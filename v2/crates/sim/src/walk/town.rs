@@ -585,8 +585,13 @@ fn crossed_at(after: &Tree, basis: &Basis, filled: &[[i64; 4]]) -> Vec<Id> {
 }
 
 /// Whether `thing` is a building in `tree`, as a whole build lists them (`Map::build_cut`): there, with a floor among
-/// its children. A thing whose last floor was removed (#5216: a deck whose one floor went) is one no longer.
+/// its children. A thing whose last floor was removed (#5216: a deck whose one floor went) is one no longer, nor is one
+/// that is carried, or in a thing that is (`crate::ground::scene::carried`): its floor is none until it is put down.
 fn is_building(tree: &Tree, thing: Id) -> bool {
+    let up = |h: &replica::tree::Handle| tree.node(*h)?.parent().and_then(|p| tree.handle(p));
+    if std::iter::successors(tree.handle(thing), up).any(|h| crate::ground::scene::carried(tree, h)) {
+        return false;
+    }
     let floor = |&c| {
         tree.node(c)
             .is_some_and(|n| plain(n.kind().as_str()) == FLOOR)
@@ -2033,9 +2038,10 @@ impl Town {
                 ids.iter().copied().filter(|&n| n != ground).collect()
             };
         // A part that holds a floor, a stair or a ladder of its own, or a frame whose standing place a joint makes or
-        // unmakes (racks T9, T6), changes what is ground where it is: the ground is built again from the tree, as a
-        // start builds it, never left as it was. A part is in a thing (a bay, a crew) before or after the change; a
-        // building on the open ground before and after is read again where it is, as before (G3b).
+        // unmakes (racks T9, T6), changes what is ground where it is. A part is in a thing (a bay, a crew) before or
+        // after the change: the open ground is cut again about that thing, and the part read again as a building that
+        // comes, goes or stands elsewhere is (#9242), with the floors held beside it there, whose edges may meet its own
+        // (`crate::ground::scene::Scene::seams`).
         let in_thing = |t: &Tree, id: &Id| {
             t.handle(*id)
                 .and_then(|h| t.node(h))
@@ -2055,8 +2061,12 @@ impl Town {
                     })
                 })
         };
-        let part_ways = |t: &Tree| ids.iter().any(|id| holds_ways(t, id) && in_thing(t, id));
-        let mut ways = part_ways(base);
+        let part_ways = |t: &Tree| -> BTreeSet<Id> {
+            let ids = ids.iter().filter(|id| holds_ways(t, id) && in_thing(t, id));
+            ids.filter_map(|id| t.node(t.handle(*id)?)?.parent())
+                .collect()
+        };
+        let mut holders = part_ways(base);
         let mut touched = BTreeSet::new();
         grounds(base, &ids, &mut touched);
         let kids = basis.index.children(base, &ids);
@@ -2083,11 +2093,22 @@ impl Town {
         // child of the ground is read again even where nothing shows yet, so that the next change beside it is seen.
         let bared = !looking(base, ground, &floors).is_subset(&looked);
         grounds(base, &ids, &mut touched);
-        ways = ways || part_ways(base);
+        holders.extend(part_ways(base));
+        let ways = !holders.is_empty();
+        if ways {
+            touched.insert(ground);
+        }
+        let beside_it: BTreeSet<Id> = holders
+            .iter()
+            .filter_map(|p| base.children(base.handle(*p)?))
+            .flatten()
+            .filter_map(|h| Some(base.node(*h)?.id()))
+            .filter(|n| is_building(base, *n))
+            .collect();
         // A change on one thing's floor may cut back the treads of the floor beside it, which are the open ground's.
         let is = reaches(base);
         filled.extend(boxes(base)?);
-        if ways || touched.contains(&ground) {
+        if touched.contains(&ground) {
             beside.fills = [was.0, is.0].concat();
         } else {
             beside.fills = [was.1, is.1].concat();
@@ -2106,18 +2127,14 @@ impl Town {
         // its own squares and the same read of its buildings (S13b), each built whole only when it must be.
         let class = |basis: &Basis| -> Result<(Fresh, Basis, Option<&'static str>), String> {
             let (mut why, mut joined) = (None, None);
-            let fresh = if ways {
-                why = Some("a part that holds a floor, a stair or a ladder moved");
-                Fresh::Whole(Box::new(Town::assemble_for(
-                    base, ground, &versions, basis.size, 1, basis.room,
-                )?))
-            } else if touched.contains(&ground) {
+            let fresh = if touched.contains(&ground) {
                 // The buildings whose floors the part touches besides the open ground (a creator's new building, S13):
                 // read again with the squares cut again, not the whole ground built.
                 let things: Option<BTreeSet<Id>> = touched
                     .iter()
                     .filter(|&&f| f != ground)
                     .map(|&f| parent(base, f).or_else(|| parents.get(&f).copied()))
+                    .chain(beside_it.iter().map(|n| Some(*n)))
                     .collect();
                 let r = match things {
                     Some(things) => Town::recut(
@@ -2668,6 +2685,8 @@ impl Town {
         for &thing in things {
             let old = match (basis.known.get(&thing), cut) {
                 (Some(old), _) => old,
+                // Listed neither before nor after: a part that is carried.
+                (None, Some(_)) if !is_building(after, thing) => continue,
                 (None, Some(_)) => {
                     group.insert(thing, Some(read(thing).ok_or(ALONE)?));
                     continue;

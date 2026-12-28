@@ -44,7 +44,7 @@ const MOST: Micros = 240_000_000;
 const AGAIN: Micros = 1_000_000;
 /// The same when nothing could be put together, µs.
 const LATER: Micros = 5_000_000;
-/// How long an answer is waited for, µs.
+/// How long an answer is waited for that is neither in the checker's line nor with its thread, µs.
 const LOST: Micros = 20_000_000;
 /// How far apart the rings of places are that a part may come to lie at, µm, and how many there are.
 const RING: i64 = 600_000;
@@ -972,6 +972,15 @@ impl Engine {
         match self.overtaken.contains_key(&r.activity) && r.step != Step::Forced {
             true => Err(refusal("part.moved-meanwhile", show(r.activity))),
             false => Ok(()),
+        }
+    }
+
+    /// The step sent for `build` is in the checker's line or with its thread (#9242): it is not lost, however long that takes.
+    pub(crate) fn step_waits(&mut self, build: Id, now: Micros) {
+        let since = self.newest_due.map_or(now, |due| due.max(now));
+        let pace = self.forcing.get_mut(&build);
+        if let Some(going) = pace.and_then(|p| p.going.as_mut()) {
+            going.since = since;
         }
     }
 
