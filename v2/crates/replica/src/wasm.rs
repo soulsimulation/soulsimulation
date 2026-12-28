@@ -1089,9 +1089,11 @@ pub fn wire_try(
 }
 
 /// #11555: what came of tried acts, from an answer frame (kind 7), as JSON: `{"rows": [{"act"?, "answer"?, "from_ms",
-/// "to_ms", "changes": [...], "more"?}], "ran_ms", "stand_in"?, "cut_short", "left_out"}`. `act` is the act's place among
-/// those asked, `answer` its own answer frame in hexadecimal, which every reader of a frame reads; the last row, with
-/// neither, is what began by itself afterwards. Times are the copy's own, from its start.
+/// "to_ms", "changes": [...], "more"?}], "ran_ms", "stand_in"?, "cut_short", "left_out", "stopped"?}`. `act` is the act's
+/// place among those asked, `answer` its own answer frame in hexadecimal, which every reader of a frame reads; the last row, with
+/// neither, is what began by itself afterwards, and `stopped` why it is no longer: `whole` (ten minutes), `still` (nothing
+/// under way or due in them, and nothing changed for a minute), `time` (the try's was up), `not` (an act came to no end).
+/// A world before it says none. Times are the copy's own, from its start.
 #[wasm_bindgen(js_name = wireTried)]
 pub fn wire_tried(frame: &[u8]) -> Result<String, JsError> {
     let not = || JsError::new("frame-not-what-came-of-a-try");
@@ -1142,8 +1144,15 @@ pub fn wire_tried(frame: &[u8]) -> Result<String, JsError> {
     let stand_in = stand_in.map_or(String::new(), |id| {
         format!(",\"stand_in\":\"{}\"", id_text(id))
     });
+    let stopped = match told.get(&6) {
+        Some(Value::Uint(0)) => ",\"stopped\":\"whole\"",
+        Some(Value::Uint(1)) => ",\"stopped\":\"still\"",
+        Some(Value::Uint(2)) => ",\"stopped\":\"time\"",
+        Some(Value::Uint(3)) => ",\"stopped\":\"not\"",
+        _ => "",
+    };
     Ok(format!(
-        "{{\"rows\":[{}],\"ran_ms\":{},\"cut_short\":{},\"left_out\":{}{stand_in}}}",
+        "{{\"rows\":[{}],\"ran_ms\":{},\"cut_short\":{},\"left_out\":{}{stand_in}{stopped}}}",
         out.join(","),
         number(told, 2) / 1_000,
         number(told, 4) == 1,

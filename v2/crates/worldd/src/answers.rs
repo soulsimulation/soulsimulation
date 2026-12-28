@@ -562,6 +562,9 @@ pub struct Ran {
     pub ways_kept: (usize, usize),
     /// Nothing in hand, so the world may sleep (`Clock::still`, O2).
     pub still: bool,
+    /// When the next of what things, their activities and their runs do by themselves is due (`Clock::next_due` without
+    /// the sky's, the bodies' and the leaves'), none when nothing is (#11555).
+    pub due: Option<Micros>,
     /// Lockstep: every answer frame the answers thread sent since the last report, in the order sent (#6999: a
     /// served test's clock reads which intents its ticks answered).
     pub answered: Vec<Vec<u8>>,
@@ -14900,6 +14903,14 @@ impl Clock {
             searched: self.bodies.as_ref().map_or(0, Bodies::searched),
             ways_kept: self.engine.as_ref().map_or((0, 0), Engine::ways_kept),
             still: self.still(),
+            due: [
+                self.engine.as_ref().and_then(Engine::next_due),
+                self.loose.next_due(),
+                self.forms.next_due(),
+            ]
+            .into_iter()
+            .flatten()
+            .min(),
             answered: Vec::new(),
         }
     }
