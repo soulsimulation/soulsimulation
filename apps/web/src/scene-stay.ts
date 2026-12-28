@@ -58,7 +58,8 @@ export type Handed = { activityScore: typeof activityScore; candidates: typeof c
 type V3 = readonly [number, number, number];
 const off = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const at3 = (a: V3, b: V3, k: number): [number, number, number] => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
-const tall = (s: SampledEntity) => s.activity === 'sit' || s.state?.baseActivity === 'sit' ? 1.35 : 1.75, headOf = (s: SampledEntity): [number, number, number] => [s.p[0], s.p[1] + tall(s) * .92, s.p[2]];
+/** On a seat, also while they play, read or sip there. */
+const seated = (s: SampledEntity) => s.activity === 'sit' || s.state?.baseActivity === 'sit', tall = (s: SampledEntity) => seated(s) ? 1.35 : 1.75, headOf = (s: SampledEntity): [number, number, number] => [s.p[0], s.p[1] + tall(s) * .92, s.p[2]];
 /** Whether two pictures are not one that moved on: another place, or another way it looks (from 8 degrees on), or another lens. */
 const differs = (a: CameraPose, b: CameraPose) => { const way = (v: CameraPose) => { const d = [0, 1, 2].map(i => (v.target as V3)[i] - (v.position as V3)[i]), l = Math.hypot(...d) || 1; return d.map(x => x / l) as unknown as V3; }; return off(a.position as V3, b.position as V3) > .3 || off(way(a), way(b)) > .14 || Math.abs(a.fov - b.fov) > 5; };
 /** How far somebody turns to a place: 1 into it, 0 side on, -1 their back. */
@@ -320,7 +321,7 @@ export class SceneStay {
     const plan = plans.of(room)!, middle: [number, number, number] = [plan.cx, plan.y0, plan.cz];
     const out: { best: Vantage | null } = { best: null }, found: (Vantage | null)[] = [], one = ids[0];
     for (const _ of plans.bodyView(room, ids.map(p), null, me.yaw, [], this.b.people.filter(x => f[x] && !ids.includes(x)).flatMap(x => [...f[x].p]), out, null, null, aspect)) yield; found.push(out.best);
-    for (const ask of [() => plans.corner(room, p(one), null, me.yaw), () => plans.insideView(room, p(one), null, me.yaw), ...ids.slice(0, 2).map(id => () => plans.nearView(room, p(id), f[id].yaw, f[id].activity === 'sit')), () => plans.corner(room, middle, null, null), () => plans.insideView(room, middle, null, null, true)]) { yield; found.push(ask()); }
+    for (const ask of [() => plans.corner(room, p(one), null, me.yaw), () => plans.insideView(room, p(one), null, me.yaw), ...ids.slice(0, 2).map(id => () => plans.nearView(room, p(id), f[id].yaw, seated(f[id]))), () => plans.corner(room, middle, null, null), () => plans.insideView(room, middle, null, null, true)]) { yield; found.push(ask()); }
     return lens([...found.flatMap(v => v ? [v.shot.anchor as V3] : []), ...ring(Math.min(plan.y0 + 1.6, plan.y1 - .25), [3.4, 2.4, 1.7])]);
   }
   /** The best place for these people: the likeliest first, and one from which a body takes little of the picture's height (`SMALL`) only where it shows clearly more; of two as good the one that shows the face of who speaks, and before all the face of who tells the others something; once none can be better than the best, nothing more is asked. */
