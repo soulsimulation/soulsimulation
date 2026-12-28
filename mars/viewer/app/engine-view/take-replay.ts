@@ -49,9 +49,7 @@ import { Hanging } from './hanging.ts';
 import { leverHands, swungLevers } from './levers.ts';
 import { juggledHands, pedallingFeet, steeringHands } from './recorded-games.ts';
 import {matchedStairFlights,type SupplementalStair} from './stair-frame.ts';
-import {NativeBoatViews} from './native-boat.ts';
-import type {NativeBoatLayoutV1} from '../../../../packages/engine-contract/src/boat.ts';
-import type {ShoreDesign} from './shore-preview.ts';
+import type {NativeBoatViews} from './native-boat.ts';
 
 const HAND_RECORDS = [['handActuator', 'handActuator'], ['handTransferV1', 'transfer'], ['wateringV1', 'watering'],
   ['letGoV1', 'letGo'], ['cupV1', 'cup']] as const;
@@ -359,14 +357,14 @@ export class TakePeople {
   activityLeftOf(id:string){const tick=this.frame?.tick;if(tick===undefined)return undefined;const a=this.acts.get(id),next=a?a.t[this.runAt(a,tick)+1]:undefined;return next===undefined?undefined:(next-tick)*this.take.dt;}
   appearanceStatus(){return this.humans.appearanceStatus();}
 
-  constructor(take: Take, opts: { heldPicture?: HeldPictureFactory; scene?: SpatialScene; commonsContrast?:boolean; humanPresets?:boolean; nativeBoat?:{layout:NativeBoatLayoutV1;proposal:ShoreDesign['boat']} } = {}) {
+  constructor(take: Take, opts: { heldPicture?: HeldPictureFactory; scene?: SpatialScene; commonsContrast?:boolean; humanPresets?:boolean; /** Makes the first worlds' boat (apps/web old-land.ts). */ nativeBoat?:()=>NativeBoatViews } = {}) {
     this.take = take;
     this.humans=new HumanViews(opts.humanPresets??false);
     this.humans.setHeldPictureFactory(opts.heldPicture);
     this.fixtures=new FixtureViews(opts.commonsContrast??false);
     this.base = opts.scene ?? EMPTY_SCENE;
     this.group.add(this.comps.group, this.fixtures.group, this.humans.group);
-    if(opts.nativeBoat){this.nativeBoat=new NativeBoatViews(opts.nativeBoat.layout,opts.nativeBoat.proposal);this.group.add(this.nativeBoat.group);}
+    if(opts.nativeBoat){this.nativeBoat=opts.nativeBoat();this.group.add(this.nativeBoat.group);}
     this.indexWalks();
     this.humans.setStairs(this.base.links);
   }
