@@ -849,7 +849,9 @@ impl Reacts {
             }
             for (thing, t) in who.filter_map(|id| Some((*id, self.things.get(id)?))) {
                 let looks = |r: &Rule| {
-                    r.of.on == On::World && r.of.field.as_ref() == Some(&c.what) && r.of.takes(&c.now)
+                    r.of.on == On::World
+                        && r.of.field.as_ref() == Some(&c.what)
+                        && r.of.takes(&c.now)
                 };
                 let rules = t.known.rules.iter().enumerate();
                 begun.extend(rules.filter(|(_, r)| looks(r)).map(|(rule, _)| Begun {

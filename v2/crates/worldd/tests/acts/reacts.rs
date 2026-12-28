@@ -640,20 +640,26 @@ fn dusk_falls(n: usize, stops: &[i64]) -> Vec<(u64, i64, u64)> {
         seed: 1,
         until: None,
     };
-    let set = world_sets(&mut made, sky.fields());
-    let first = Effect {
-        envelope: Envelope {
-            sequence: made.version(),
-            ..set[0].envelope.clone()
-        },
-        body: Body::Timers(vec![replica::effects::TimerRec::Set {
-            timer: id(1_999),
-            due: 50_000,
-            name: name(replica::sky::T_LIGHT),
-        }]),
-        ..set[0].clone()
-    };
-    sim::commit::write(&mut made, &[first]).expect("written");
+    // (and says what it is as the world begins, as a world's first start does)
+    let root = made.tree().node(made.tree().root()).expect("it").id();
+    let first = sim::daylight::Daylight::new(sky.clone(), root).start(0);
+    let mut set = world_sets(&mut made, sky.fields());
+    for (i, w) in first.expect("a sky").into_iter().enumerate() {
+        let timer = replica::effects::TimerRec::Set {
+            timer: id(1_990 + i as u64),
+            due: w.next,
+            name: w.timer,
+        };
+        let changes = w.changes.into_iter().map(|change| ChangeRec {
+            change,
+            rest: Rest::new(),
+        });
+        for body in [Body::Changes(changes.collect()), Body::Timers(vec![timer])] {
+            set[0].envelope.sequence = made.version();
+            set[0].body = body;
+            sim::commit::write(&mut made, &set).expect("written");
+        }
+    }
     let store = Mem::with(Vec::new());
     let mut w = served(&made, &store, &kinds);
     let mut took = Vec::new();
@@ -684,7 +690,10 @@ fn dusk_falls(n: usize, stops: &[i64]) -> Vec<(u64, i64, u64)> {
     let of = records.iter().filter(|r| !sim::recorder::is_input(r));
     of.flat_map(|r| Part::read(r).unwrap().effects)
         .flat_map(|e| match e.body {
-            Body::Changes(all) => all.into_iter().map(|c| (e.envelope.at, c)).collect::<Vec<_>>(),
+            Body::Changes(all) => all
+                .into_iter()
+                .map(|c| (e.envelope.at, c))
+                .collect::<Vec<_>>(),
             _ => Vec::new(),
         })
         .filter_map(|(at, c)| match c.change {
@@ -717,7 +726,10 @@ fn i11677_the_light_comes_to_all_that_look_at_it_one_after_another() {
             *ticks.entry(at).or_default() += 1;
         }
         let most = ticks.values().max().expect("lit");
-        println!("#11677 {n} lamps: lit over {} ticks, {most} in one at most", ticks.len());
+        println!(
+            "#11677 {n} lamps: lit over {} ticks, {most} in one at most",
+            ticks.len()
+        );
         assert_eq!(ticks.len(), 40, "{ticks:?}");
         assert!(*most < n / 40 * 2, "{ticks:?}");
     }
