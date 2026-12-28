@@ -115,7 +115,9 @@ export class EntityInstancer {
    *  or null. */
   copyAt(mesh: THREE.Object3D, place: number): { id: string; box: THREE.Box3 } | null {
     for (const pool of this.pools.values()) {
-      const k = pool.meshes.indexOf(mesh as THREE.InstancedMesh); if (k < 0) continue;
+      let k = pool.meshes.indexOf(mesh as THREE.InstancedMesh);
+      if (k < 0) { k = pool.orders?.findIndex((o) => o?.round === mesh) ?? -1; if (k >= 0) place += pool.meshes[k].count; } // the nearest, in the rounder shape: the order's last
+      if (k < 0) continue;
       for (const [id, slot] of pool.slots) if (at(pool, k, slot) === place) {
         const box = new THREE.Box3(), part = new THREE.Box3();
         pool.meshes.forEach((m, i) => {
