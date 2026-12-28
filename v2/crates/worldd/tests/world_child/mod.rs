@@ -3,7 +3,8 @@
 //! is sent SIGKILL when its test process ends, however that ends; it needs nothing of the world, whose own answer to
 //! SIGTERM may be what a test is about. Elsewhere (macOS) it is a plain `spawn`: a killed test process leaves its worlds.
 //!
-//! A world started here must read every test switch it is given: see [`switches_are_read`].
+//! A world started here must read every test switch it is given: see [`switches_are_read`]. `KEEP_WORLDS` keeps its
+//! folder after the test (Linux; `kept.rs`).
 //!
 //! Only the process started here is covered. A world a shell, another namespace or another program starts is that
 //! program's: start the program with `spawn`.
@@ -11,6 +12,9 @@
 use std::io;
 use std::process::{Child, Command};
 use std::sync::mpsc::Receiver;
+
+#[cfg(target_os = "linux")]
+mod kept;
 
 pub trait SpawnWorld {
     /// `spawn`, and the child ends with this process (Linux).
@@ -61,7 +65,10 @@ impl SpawnWorld for Command {
                 Ok(())
             });
         }
-        starter::spawn(self)
+        kept::before(self);
+        let child = starter::spawn(self)?;
+        kept::while_it_runs(self, child.id());
+        Ok(child)
     }
 }
 
