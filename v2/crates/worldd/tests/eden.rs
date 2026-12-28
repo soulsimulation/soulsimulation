@@ -2715,7 +2715,7 @@ fn facts_id_or(facts: &str, today: &str) -> String {
     }
 }
 
-/// The canal's canoe (today's e_21e423f2, at (136.5, 42.0) m): its bank is 3.5 m west of its back seat.
+/// The canal's canoe (today's e_21e423f2, at (134.5, 42.0) m), beside the canal's west bank.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_boards_the_canoe_from_the_bank_and_gets_off_onto_it() {
@@ -2725,6 +2725,19 @@ fn a_soul_boards_the_canoe_from_the_bank_and_gets_off_onto_it() {
         "seatcanoe",
         f64::MIN..=133.2,
     );
+}
+
+/// #11181: the canal's two rowing boats, one at each bank, and the park pond's at its west bank.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn a_soul_boards_the_boats_at_the_canals_and_the_ponds_banks() {
+    for (at, boat, tag, bank) in [
+        ("132.5,12.0", "land-canal-boat-south", "seatsouth", 132.0..=133.6),
+        ("140.5,42.0", "canal-rowing-boat", "seateast", 139.4..=141.0),
+        ("-18.7,112.0", "park-pond-rowing-boat", "seatpond", -20.0..=-17.4),
+    ] {
+        boards_from_the_bank_and_rises_onto_it(at, boat, tag, bank);
+    }
 }
 
 /// The harbour's first rowing boat (today's e_4b754b5c, at (13.75, 169.5) m), beside the west pier's platform.
@@ -2801,7 +2814,7 @@ fn registered() -> (
 }
 
 /// #11181: which of Eden's things that are boarded over water lie farther from the floor one boards them from than a body
-/// steps, by the rule a creator's edit is told by ([`sim::slots::apart`]): none of the four at a pier or at the steps.
+/// steps, by the rule a creator's edit is told by ([`sim::slots::apart`]): none of the eight at a pier, at the steps or at a bank.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
 fn i11181_edens_moored_boats_lie_within_a_step() {
@@ -2841,6 +2854,10 @@ fn i11181_edens_moored_boats_lie_within_a_step() {
         "harbour-motorboat",
         "harbour-rowing-boat-1",
         "harbour-rowing-boat-2",
+        "land-canal-boat-south",
+        "land-canal-canoe-north",
+        "canal-rowing-boat",
+        "park-pond-rowing-boat",
     ] {
         let today = facts_id_or(&facts_path(), boat);
         let (thing, _) = names.iter().find(|(_, n)| **n == today).expect(boat);
