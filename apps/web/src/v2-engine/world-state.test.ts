@@ -510,6 +510,26 @@ test('#8148: the open ground\'s palette set on v2 redraws the layer\'s ground wi
   assert.equal(ws.diff(l, 0), null, 'only the open ground\'s palette');
 });
 
+test('#11318: the sky\'s palette set on v2 reaches a page that is open, with the part that says it, and its undo takes it back', () => {
+  const world = (palette?: unknown) => ({ id: 'w.1', kind: 'souls:world@ab', parent: null, sky: { 60: 86_400, ...(palette === undefined ? {} : { 89: palette }) } });
+  const ws = new WorldState(), { l, apply } = layer([]), state = () => l.model.state as { sky?: { palette?: string; sun?: number } };
+  state().sky = { palette: 'eden-summer', sun: 0.6 };
+  ws.receive(part([world()])); apply(ws.diff(l, 0)); // the weather
+  assert.equal(state().sky?.palette, 'eden-summer', 'a world that names none: drawn as the layer has it');
+  assert.equal(ws.diff(l, 0), null);
+  ws.receive(part([world('souls:mars-desert')]));
+  const d = ws.diff(l, 0)!;
+  assert.deepEqual(d.diff.world, { sky: { palette: 'mars-desert', sun: 0.6 } }, 'the palette alone; the rest of the sky stays');
+  assert.equal(d.tick, 500_000 / TICK_US, 'drawn when the picture reaches the part that says it');
+  apply(d);
+  assert.equal(state().sky?.palette, 'mars-desert');
+  assert.equal(ws.diff(l, 0), null, 'once drawn, no diff again');
+  ws.receive(part([world([])]));
+  apply(ws.diff(l, 0));
+  assert.equal(state().sky?.palette, 'clear-day', 'undone to none');
+  assert.equal(ws.diff(l, 0), null);
+});
+
 /** A layer whose scene came with a ground palette (or none), and a stream's open ground that names one (or none). */
 function groundLayer(palette?: string, fromStream = false) {
   const { l, apply } = layer([]), state = () => (l.model.state as { ground?: { palette?: string } });
@@ -560,4 +580,89 @@ test('#9129: a thing the world\'s own scene draws shows the slide of its deck th
   at(4); assert.equal(wordsOf('e_talk', 'slide'), null, 'past the end: an empty face');
   at(undefined, 'One slide'); assert.equal(wordsOf('e_talk', 'slide'), 'One slide', 'no count: the text as one slide');
   forgetAllText();
+});
+
+/** A world that came over from the old engine: a captured scene of a path, a pond, a house, a door and a counter in the house,
+ *  and the stream that says how they are now. */
+function oldScene() {
+  const HOUSE = { id: 'e_house1', def: 'core-townhouse@1', params: { wall: '#efe9dc' }, in: { parent: 'world' }, p: [20, 0, 0], r: 0 };
+  const PATH = { id: 'e_path1', def: 'core-footpath@1', params: { width: 4, material: 'stone' }, shape: { path: [[0, 0], [0, 10]] }, in: { parent: 'world' } };
+  const POND = { id: 'e_pond1', def: 'core-pond@1', params: { reeds: true }, shape: { area: [[0, 0], [4, 0], [4, 4]] }, in: { parent: 'world' } };
+  const COUNTER = { id: 'e_count1', def: 'core-workbench@1', in: { parent: 'e_house1', slot: 'kitchen' }, p: [0, 0, 1], r: 0 }, MAN = { id: 'h_0000000001', def: 'core/humanoid@1', in: { parent: 'world' }, p: [1, 0, 1] };
+  const { l, apply } = layer([HOUSE, PATH, POND, COUNTER, MAN] as never);
+  Object.assign(l.model, { worldPose: (e: { p?: number[]; r?: number }) => ({ x: e.p![0], y: e.p![1], z: e.p![2], yaw: e.r ?? 0, s: 1 }) });
+  const g = { parent: 'g.1', pos: [0, 0, 0], rot: ID };
+  const house = { ...g, id: 'n.1', kind: 'eden:townhouse@a', origin: 'e_house1', def: 'core-townhouse@1', pos: [20_000_000, 0, 0] }, counter = { ...g, id: 'n.4', kind: 'eden:workbench@a', origin: 'e_count1', def: 'core-workbench@1', pos: [0, 0, 1_000_000] };
+  const path = (line: number[][], more: object = {}) => ({ ...g, id: 'n.2', kind: 'eden:footpath@a', origin: 'e_path1', def: 'core-footpath@1', line, ...more });
+  const pond = (outline: number[][], def = 'core-pond@1') => ({ ...g, id: 'n.3', kind: 'eden:pond@a', origin: 'e_pond1', def, outline });
+  const ws = new WorldState();
+  ws.makes = () => ({ entities: [], defs: [{ ref: 'core-footpath@2' }] });
+  const shows = (nodes: object[]) => ws.receive({ t: 'snapshot', s: { nodes: [{ id: 'w.1', kind: 'souls:world', parent: null }, { id: 'g.1', kind: 'eden:ground', parent: 'w.1', tiles: [], pos: [0, 0, 0], rot: ID }, ...nodes], removed: [] } } as never);
+  return { ws, l, apply, shows, house, counter, path, pond, drawn: (id: string) => l.model.entities.get(id) as unknown as typeof PATH | undefined, was: { HOUSE, PATH, POND, COUNTER } };
+}
+const OLD_LINE = [[0, 0], [0, 10_000]], NEW_LINE = [[0, 0], [3000, 5000], [3000, 10_000]], OLD_RING = [[0, 0], [4000, 0], [4000, 4000]];
+
+test('on a world with a captured scene, what was changed before the page opened is drawn as the world has it, in its own looks; the rest is left', () => {
+  const { ws, l, apply, shows, house, counter, path, pond, drawn, was } = oldScene();
+  shows([house, counter, path(NEW_LINE), pond([[0, 0], [6000, 0], [6000, 6000]], 'core-pond@2')]);
+  const d = ws.diff(l, 0)!;
+  assert.deepEqual((d.diff.upserts as { id: string }[]).map((e) => e.id).sort(), ['e_path1', 'e_pond1'], 'only what is another now');
+  assert.deepEqual(d.diff.removes, []);
+  apply(d);
+  assert.deepEqual(drawn('e_path1'), { ...was.PATH, shape: { path: [[0, 0], [3, 5], [3, 10]] } }, 'its new line, still 4 m of stone');
+  assert.deepEqual(drawn('e_pond1'), { ...was.POND, def: 'core-pond@2', shape: { area: [[0, 0], [6, 0], [6, 6]] } }, 'its new shore and the newer def its record names, its reeds as they were');
+  assert.equal(drawn('e_house1'), was.HOUSE as unknown, 'the unchanged house is not touched');
+  assert.equal(ws.diff(l, 0), null, 'once drawn, no diff again');
+  // the layer loads its scene again (a gap in what it was sent): as the world has it again, not as the file does
+  for (const e of [was.PATH, was.POND]) l.model.entities.set(e.id, e as never);
+  apply(ws.diff(l, 0));
+  assert.deepEqual(drawn('e_path1')!.shape, { path: [[0, 0], [3, 5], [3, 10]] });
+  assert.equal(ws.diff(l, 0), null);
+});
+
+test('on such a world a path changed while the page is open is drawn so, and its undo gives the scene\'s own back', () => {
+  const { ws, l, apply, shows, house, counter, path, pond, drawn, was } = oldScene();
+  shows([house, counter, path(OLD_LINE), pond(OLD_RING)]);
+  assert.equal(ws.diff(l, 0), null, 'nothing has changed: nothing is sent');
+  ws.receive(part([path(NEW_LINE, { def: 'core-footpath@2', lineWidth: 2000 })]));
+  const d = ws.diff(l, 0)!; apply(d);
+  assert.deepEqual(d.diff.defs, [{ ref: 'core-footpath@2' }], 'with a def the page does not hold');
+  assert.equal(d.tick, 500_000 / TICK_US, 'drawn when the picture reaches the part that says it');
+  assert.equal(d.diff.upserts.length, 1);
+  assert.deepEqual(drawn('e_path1'), { ...was.PATH, def: 'core-footpath@2', params: { width: 2, material: 'stone' }, shape: { path: [[0, 0], [3, 5], [3, 10]] } });
+  ws.receive(part([path(NEW_LINE, { params: { width: 3, material: 'sand' } })])); apply(ws.diff(l, 0));
+  assert.deepEqual(drawn('e_path1')!.params, { width: 3, material: 'sand' }, 'what its record says of its look wins');
+  ws.receive(part([path(OLD_LINE)])); apply(ws.diff(l, 0));
+  assert.deepEqual(drawn('e_path1'), was.PATH);
+  assert.equal(ws.diff(l, 0), null);
+});
+
+test('on such a world a path taken away while the page is open goes, and is drawn as the world has it when it is back', () => {
+  const { ws, l, apply, shows, house, counter, path, pond, drawn } = oldScene();
+  shows([house, counter, path(NEW_LINE), pond(OLD_RING)]); apply(ws.diff(l, 0));
+  ws.receive(part([], ['n.2'])); apply(ws.diff(l, 0));
+  assert.equal(drawn('e_path1'), undefined);
+  assert.equal(ws.diff(l, 0), null);
+  ws.receive(part([{ ...path(NEW_LINE), id: 'n.9' }])); apply(ws.diff(l, 0)); apply(ws.diff(l, 0));
+  assert.deepEqual(drawn('e_path1')!.shape, { path: [[0, 0], [3, 5], [3, 10]] }, 'an undo gives it another node');
+  assert.equal(ws.diff(l, 0), null);
+});
+
+test('on such a world an edit\'s early rows and a line that breaks neither undo nor double a path', () => {
+  const { ws, l, apply, shows, house, counter, path, pond, drawn } = oldScene(), LINE = { path: [[0, 0], [3, 5], [3, 10]] }, paths = () => [...l.model.entities.values()].filter((e) => (e as { def?: string }).def?.startsWith('core-footpath'));
+  // its creator's own edit, seen before its part, also before the first picture of the world
+  ws.receive({ t: 'early', e: { nodes: [path(NEW_LINE)], removed: [] } } as never); apply(ws.diff(l, 0));
+  assert.deepEqual(drawn('e_path1')!.shape, LINE);
+  shows([house, counter, path(NEW_LINE), pond(OLD_RING)]); assert.equal(ws.diff(l, 0), null, 'the world says the same: nothing again');
+  const p = part([path(NEW_LINE)]) as { t: 'part'; p: object };
+  ws.receive({ ...p, p: { ...p.p, early: { nodes: [], removed: [], settled: ['n.2'] } } } as never); assert.equal(ws.diff(l, 0), null, 'nor when its part has come');
+  // the line breaks, and comes back with the whole world again
+  ws.receive({ t: 'error', message: 'lost' } as never); assert.equal(ws.diff(l, 0), null);
+  shows([house, counter, path(NEW_LINE), pond(OLD_RING)]); assert.equal(ws.diff(l, 0), null);
+  assert.equal(paths().length, 1); assert.deepEqual(drawn('e_path1')!.shape, LINE);
+});
+
+test('a scene made from the stream is left as it was: nothing is compared with it', () => {
+  const b = oldScene(); (b.l as LayerLike).fromStream = true;
+  b.shows([b.house, b.path(NEW_LINE)]); assert.equal(b.ws.diff(b.l, 0), null);
 });

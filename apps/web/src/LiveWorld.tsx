@@ -159,6 +159,7 @@ import {WorldFollowMotion} from './WorldFollowMotion.ts';
 import {FollowGap} from './follow-gap.ts';
 import { godFeature } from './god-ui/features.ts';
 import { retryImport } from './retry-import.ts';
+import { loadAlone } from './quietly.ts';
 import { useGod } from './god-ui/god-store.ts';
 import { godPanelNow } from './god-ui/god-early.ts';
 import { buildNodes, buildTakesClicks } from './v2-engine/creator-build.ts';
@@ -442,7 +443,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // #11010: where that look is off no picture waits for shader programs either, on a phone or a computer with a graphics card (?phoneOff=programs: as before);
     // the screen passes ask for theirs before the world does, or the first frame stands behind all of it
     if(!shotMode&&!lookNext.coming)post?.ask(renderer);
-    let phonePrograms:PhonePrograms|null=null;if((quality.tier==='phone'||!softwareRenderer(rendererName(renderer)))&&newWorld&&!shotMode&&!phoneOff.has('programs'))void import('./rendering/look/phone-programs.ts').then(m=>{if(!abort.signal.aborted)phonePrograms=new m.PhonePrograms(renderer,scene,camera,()=>light.baked,quality.tier==='phone'?{}:m.ON_A_COMPUTER);}).catch(()=>{});
+    let phonePrograms:PhonePrograms|null=null;if((quality.tier==='phone'||!softwareRenderer(rendererName(renderer)))&&newWorld&&!shotMode&&!phoneOff.has('programs'))void loadAlone(()=>import('./rendering/look/phone-programs.ts')).then(m=>{if(!abort.signal.aborted)phonePrograms=new m.PhonePrograms(renderer,scene,camera,()=>light.baked,quality.tier==='phone'?{}:m.ON_A_COMPUTER);}).catch(()=>{});
     const staticBatches=new StaticBatchOwner(scene),batchEnabled=new URLSearchParams(location.search).get('staticBatches')!=='0';
     let batchGeometry:WorldGeometry|null=null,batchRevision=-1,batchGeneration=0;
     // PERF-BATCH: the entity world's frozen things (WorldEntityLayer.staticBatchRoots) merge per cell and plain material

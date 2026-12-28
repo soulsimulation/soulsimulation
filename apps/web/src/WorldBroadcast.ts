@@ -21,6 +21,7 @@ import type { Sequences } from './camera/broadcast-sequences.ts';
 import { FIGURE_WAIT, FIRST, firstPose, OVERVIEW_LATE, OVERVIEW_STANDS, Waiting, wantedOf, type FirstPicture, type FirstTour, type Overview } from './camera/broadcast-opening.ts';
 import type { Drawn, Opener } from './camera/first-move.ts';
 import { errorText, retryImport } from './retry-import.ts';
+import { loadAlone } from './quietly.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
@@ -252,13 +253,13 @@ export class WorldBroadcast {
     this.tour = new WorldTour(TOUR_VIEWS, seed);  // #8653: it took the clock, so one seed still gave other town views each time
     // C21: the planner is its own lazy chunk; #5366: tried once more after STAGE_RETRY_MS, a second failure reported
     // once, and Broadcast goes on with views and rides
-    this.firstModule = loader.first ?? (() => import('./camera/first-move.ts'));
-    const load = loader.load ?? (() => import('./camera/broadcast-page.ts'));
+    this.firstModule = loader.first ?? (() => loadAlone(() => import('./camera/first-move.ts')));
+    const load = loader.load ?? (() => loadAlone(() => import('./camera/broadcast-page.ts')));
     void retryImport('Broadcast camera', () => load().then(async m => new m.BroadcastStage(seed, sequencesOn() && m.sequences ? await m.sequences(seed) : undefined)), loader.retryMs ?? STAGE_RETRY_MS)
       .then(s => { this.stage = s; })
       .catch((e: unknown) => { broadcastLog('stage-failed', errorText(e)); console.warn(`Broadcast: the camera planner did not load (${errorText(e)}); showing views and rides only`); });
     // #6511: the found views (areas where Souls are, the world itself) are their own chunk; until it loads, the named views
-    void (loader.views ?? (() => import('./camera/broadcast-views.ts')))().then(m => { this.viewsModule = m; }).catch((e: unknown) => broadcastLog('views-failed', errorText(e)));
+    void (loader.views ?? (() => loadAlone(() => import('./camera/broadcast-views.ts'))))().then(m => { this.viewsModule = m; }).catch((e: unknown) => broadcastLog('views-failed', errorText(e)));
   }
   /** #11377: the page's one move from its overview to the first scene (camera/first-move.ts, a chunk of its own, asked for when there is an
    *  overview); the scene's picture while another is on screen; whom it can't go to: asleep, afloat, aboard or in a room. */

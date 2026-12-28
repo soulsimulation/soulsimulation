@@ -4500,12 +4500,14 @@ function selectsBodySlot(form      , key        )          {
 
 /**
  * #10154: the value an argument states for an act that leaves it out (`default`): a whole number for a `count` or a
- * `duration`, one of its choices for a `value` or a `field`. Undefined when it states none that it could be given.
+ * `duration`, one of its choices for a `value` or a `field`, and `me`, who acts, for a `thing` (#11272). Undefined when it
+ * states none that it could be given.
  */
 function statedValue(take         )                              {
   if (!take || typeof take !== 'object' || !has(take, 'default')) return undefined;
   const { type, of, default: v } = take                                                       ;
   if (type === 'count' || type === 'duration') return Number.isSafeInteger(v) && (v          ) >= 0 ? (v          ) : undefined;
+  if (type === 'thing') return v === 'me' ? v : undefined;
   return (type === 'value' || type === 'field') && typeof v === 'string' && Array.isArray(of) && of.includes(v) ? v : undefined;
 }
 
@@ -4523,7 +4525,7 @@ function chosenSlots(kinds                       , act              , state     
   if (!self || !entry || !form || !form.takes || typeof form.takes !== 'object') return { args };
   for (const key of sorted(form.takes)) {
     const v = statedValue(form.takes[key]);
-    if (v !== undefined && !has(args, key)) args[key] = v;
+    if (v !== undefined && !has(args, key)) args[key] = form.takes[key]?.type === 'thing' ? state.actor : v;
   }
   const actor = has(nodes, state.actor) ? nodes[state.actor] : undefined;
   const sq = (a          , b          ) => [0, 1, 2].reduce((n, k) => { const d = BigInt(a[k] ?? 0) - BigInt(b[k] ?? 0); return n + d * d; }, 0n);
@@ -5735,7 +5737,7 @@ return { SHOOT_KINDS, SHOOT_USAGE, NO_BROWSER, parseShootArgs, findPlaywright, h
 // every fetch this client makes goes through the proxy its environment names (HTTPS_PROXY, NO_PROXY), as worldFetch does
 const fetch = soulNet.netFetch;
 
-const VERSION = "2.36.27";
+const VERSION = "2.36.28";
 // #1936: every request this client makes says which client it is
 const CLIENT = { "x-soul-client": VERSION };
 const STATE = ".eden-agent.json";
