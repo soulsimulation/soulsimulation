@@ -40,6 +40,8 @@ export const LOOP_HOLD = 700_000;
  *  the hand stays on the thing and reaches the second point at that phase's end, then lowers over the last phase. */
 /** #8300: `at`, where the world says the hand touches (its record's touch as contact begins), world metres [x, y, z]. */
 export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; at?: [number, number, number]; /** #10973: `at` is the point the thing's kind declares, not the record's own touch */ declared?: boolean; /** #11060: the hand rests on the point until `second` */ rests?: boolean };
+/** #11415: the middle (world mm), how far the side is from it, and the top of a thing whose handle a hand goes to. */
+export type Shape = readonly [x: number, z: number, side: number, top: number];
 export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle;
   /** #8301: where the world says the hand touches (its record's contact, a point of the target's kind), world mm `[x, z, y]`. */
   touch?: [number, number, number];
@@ -48,6 +50,8 @@ export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; end
   meets?: { contact: number; leaves: number; end: number; at?: [number, number, number] };
   /** #8364: the body's hand slot a take's or a put's reach is on (its hand is named from the body's hands). */
   slot?: number;
+  /** #11415: of a thing with a handle at its side, with `touch`: its middle, world mm `[x, z]`, how far its side is from that, and its top, world mm. */
+  shape?: Shape;
   /** #11242: the reach is one of a give, from hand to hand: the thing comes from no surface and goes onto none. */
   given?: true };
 
@@ -166,8 +170,8 @@ export const REACH_IN = 400_000, REACH_HOLD = 300_000, REACH_OUT = 500_000;
 export const REACH = 'reach';
 /** The reach of a take or a put at world time `at` (µs), the hand's palm to `touch` (world mm `[x, z, y]`, the takes'
  *  units) on the body's hand slot `slot` (its hand is named from the body's hands, takes.ts). */
-export function reachAt(at: number, touch: [number, number, number], slot: number | null, given = false): Gesture {
-  return { start: at - REACH_IN, end: at + REACH_HOLD + REACH_OUT, activity: REACH, touch, ...(slot !== null ? { slot } : {}), ...(given ? { given } : {}) };
+export function reachAt(at: number, touch: [number, number, number], slot: number | null, given = false, shape?: Shape | null): Gesture {
+  return { start: at - REACH_IN, end: at + REACH_HOLD + REACH_OUT, activity: REACH, touch, ...(shape ? { shape } : {}), ...(slot !== null ? { slot } : {}), ...(given ? { given } : {}) };
 }
 /** Adds a gesture in the order of its start (a reach starts before the moment the part with it was read). Of a move and a
  *  reach that start at one moment the reach is the later, whichever is read first: the hand must be at its thing. */
@@ -183,16 +187,18 @@ const secondOf = (ends: readonly number[]): number | undefined => ends.length >=
 
 /** #8301: the point the hand of the move drawn at `t` touches, world metres `[x, y, z]`, while its gesture runs (a looped
  *  one held on until the next begins); null with none. The page puts the hand there: drawing follows the world's contacts. */
-export function touchAt(gestures: readonly Gesture[] | undefined, t: number): [number, number, number] | null {
+export function touchAt(gestures: readonly Gesture[] | undefined, t: number): Place | null {
   let g: Gesture | undefined = reachNow(gestures, t) ?? undefined;
   if (!g) for (const candidate of gestures ?? []) if (candidate.start <= t) g = candidate;
   return pointOf(g, t);
 }
-const pointOf = (g: Gesture | undefined, t: number): [number, number, number] | null => !g?.touch || t >= g.end ? null : [g.touch[0] / 1000, g.touch[2] / 1000, g.touch[1] / 1000];
+/** #11415: a place, and with a thing that has a handle its shape: middle x and z, how far its side is from that, its top, m. */
+export type Place = [x: number, y: number, z: number, midX?: number, midZ?: number, side?: number, top?: number];
+const pointOf = (g: Gesture | undefined, t: number): Place | null => !g?.touch || t >= g.end ? null : [g.touch[0] / 1000, g.touch[2] / 1000, g.touch[1] / 1000, ...(g.shape?.map((mm) => mm / 1000) as [number, number, number, number] | undefined ?? [])];
 
 /** #8653: while a reach is drawn at `t`, the point the body's other move under way touches (the bowl of a diner whose free
  *  hand takes a thing), as `touchAt` gives it; null with no reach or no such move. */
-export function otherTouchAt(gestures: readonly Gesture[] | undefined, t: number): [number, number, number] | null {
+export function otherTouchAt(gestures: readonly Gesture[] | undefined, t: number): Place | null {
   if (gestureNow(gestures, t)?.activity !== REACH) return null;
   let g: Gesture | undefined;
   for (const x of gestures ?? []) if (x.start <= t && t < x.end && x.activity && LOOPS.has(x.activity)) g = x;
@@ -328,13 +334,14 @@ export function reachesAt(gestures: readonly Gesture[] | undefined, t: number): 
       const hand = g.hand ?? 'right', at = pointOf(g, g.start), last = over[hand];
       const begun = starts[hand] = [...(last !== undefined && g.start <= last ? starts[hand]! : []), g.start];
       const by = (u: number) => begun.reduce((x, y) => (outAfter(u - y) >= outAfter(u - x) ? y : x)), start = by(t), next = by(t + TICK);
-      if (at) out[hand] = start !== next ? [...at, start, begun[0], next] : start !== begun[0] ? [...at, start, begun[0]] : [...at, start];
+      if (at) out[hand] = [at[0], at[1], at[2], start, ...(start !== next ? [begun[0], next] : start !== begun[0] ? [begun[0]] : []), ...at.slice(3) as number[]];
       over[hand] = g.end;
     } else if (!g.activity || !LOOPS.has(g.activity)) { if (Object.values(over).some((end) => g.start < end)) cutIn = tickOf(g.start); clear(); }
   }
   return overlap ? out : null;
 }
-export type Reaches = { [hand in 'left' | 'right']?: [...NonNullable<TakenAt[hand]>, begun?: number, next?: number] };
+/** (#11415: then, where the place has one, the four numbers of its shape.) */
+export type Reaches = { [hand in 'left' | 'right']?: [...NonNullable<TakenAt[hand]>, ...number[]] };
 /** How far out a hand is `age` µs into its reach, 0 to 1 (as the page draws it, before its ease). */
 const outAfter = (age: number) => Math.max(0, Math.min(1, age / REACH_IN, (REACH_IN + REACH_HOLD + REACH_OUT - age) / REACH_OUT));
 
