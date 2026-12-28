@@ -146,8 +146,8 @@ impl Boat {
             let near = |t: &Taken| {
                 let solid = [&t.solid];
                 let (_, near) = first_box(from, [b.x, b.z], self.hull, &solid)?;
-                let berth = b == self.home
-                    && first_box(b, [from.x, from.z], self.hull, &solid).is_none();
+                let berth =
+                    b == self.home && first_box(b, [from.x, from.z], self.hull, &solid).is_none();
                 (near < back + len + front && !berth).then_some(near)
             };
             let met = (taken.iter().enumerate())
