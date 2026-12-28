@@ -2268,7 +2268,7 @@ struct Clock {
     away_next: Option<u64>,
     /// The passage a walk's goal was moved off, or the thing that stands there, for the next note (fields 9 and 10,
     /// #5254, #11675).
-    passage_next: Option<(Id, Option<sim::links::Kind>)>,
+    passage_next: Option<crate::bodies::MovedOff>,
     /// [`Clock::form_ended`]'s words for the next note (#5063: a move made from afar), field 8.
     words_next: Option<String>,
     /// The other body nearest a crowded walk's point, for the next note (field 11, A2-4).

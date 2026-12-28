@@ -368,6 +368,10 @@ pub fn wear_step(
     format!(", or wear a smaller body: {}", named.join(" or "))
 }
 
+/// What a walk's goal was moved off: the passage in whose clearance it lay (the thing it belongs to, and its kind), or, with
+/// no kind, the thing that stands there (#11675).
+pub type MovedOff = (Id, Option<sim::links::Kind>);
+
 /// The world's bodies: a town, the runner of skills over it with the one controller, and the moves and seats.
 pub struct Bodies {
     /// #9074: the world's body catalogue as a too-narrow answer names it, each preset's name and class (none: the world
@@ -400,7 +404,7 @@ pub struct Bodies {
     /// #5254: each walk done at a place moved off the point it was sent to (that point in a passage's clearance or off
     /// its ground), how far, mm, and the passage it cleared (the thing it belongs to and its kind; none off the
     /// ground) or the thing that stands at that point (no kind, #11675), until its answer is written.
-    pub goal_moved: BTreeMap<Id, (u64, Option<(Id, Option<sim::links::Kind>)>)>,
+    pub goal_moved: BTreeMap<Id, (u64, Option<MovedOff>)>,
     /// Each walk refused every place it could be granted (`spot-none-near`, `spot-none-free`), and each sit, lie or rise
     /// refused at its contact: why, and what to do next, until its answer is written (#5582).
     pub no_spot: BTreeMap<Id, Refusal>,
@@ -2354,7 +2358,7 @@ impl Bodies {
     /// #11675: where `body`'s walk to point `p` of the open ground goes when a thing stands there
     /// ([`sim::walk::town::View::beside_thing`]), but in a passage's clearance, which moves it out of its own.
     fn beside_thing(&mut self, body: Id, p: Vec3) -> Option<Beside> {
-        let b = self.runner.controller.body(body)?.clone();
+        let b = *self.runner.controller.body(body)?;
         let radius = self.town.size_of(body).radius_mm();
         if self.town.passage_at(self.town.ground, p).is_some() {
             return None;
