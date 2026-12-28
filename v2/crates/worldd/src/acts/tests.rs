@@ -6723,15 +6723,15 @@ fn i11715_a_touch_goes_to_another_floor_only_through_a_doorway() {
         ("from outside, the Soul through the doorway", 4, 2, true),
     ] {
         let to = |e: &Effector| sight.distance(id(body), e, None, id(target), &p).unwrap();
-        let (aim, apart) = (to(&Effector::Aim), sight.apart(id(body), id(target), &p));
+        let (aim, cut_off) = (to(&Effector::Aim), sight.cut_off(id(body), id(target), &p));
         let touches = [&Effector::Held, &Effector::Body].map(to);
-        println!("#11715 {what}: an aim {aim} µm, touches {touches:?}, apart {apart:?}");
+        println!("#11715 {what}: an aim {aim} µm, touches {touches:?}, cut off {cut_off:?}");
         let right = (aim - truly).abs() < 10_000
             && touches.iter().all(|&d| match joined {
                 true => d == aim,
                 false => d > REACH_MOST,
             })
-            && apart == (!joined).then_some(aim);
+            && cut_off == (!joined).then_some(aim);
         if !right {
             wrong.push(what);
         }

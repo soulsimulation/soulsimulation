@@ -91,7 +91,7 @@ pub trait Reach {
     /// #11715: how far `target` truly is when it is near enough to touch, but on another floor that no doorway or stair
     /// joins to the body's there: a hand or a foot does not reach it ([`Reach::distance`] is beyond every touch for
     /// them), an aim may. `None` otherwise.
-    fn apart(&self, _body: Id, _target: Id, _point: &Name) -> Option<i64> {
+    fn cut_off(&self, _body: Id, _target: Id, _point: &Name) -> Option<i64> {
         None
     }
 
@@ -277,11 +277,11 @@ fn measure(
         return Ok(None);
     }
     let (name, reach) = (mv.name.as_str(), mv.reach / 1000);
-    let apart = match mv.effector {
+    let cut_off = match mv.effector {
         Effector::Aim => None,
-        _ => geo.apart(body, target, &mv.contact),
+        _ => geo.cut_off(body, target, &mv.contact),
     };
-    let mm = apart.unwrap_or(d).saturating_add(999) / 1000;
+    let mm = cut_off.unwrap_or(d).saturating_add(999) / 1000;
     let aimed = geo.aimed(body, &mv.contact);
     let at_arg = mv.contact.as_str() == crate::reach::AT_ARG;
     // #5063: the thing an aimed move looks at, unless the world does not name it (in a closed container).
@@ -338,7 +338,7 @@ fn measure(
         }
         None => {
             // Near enough, but for the wall or the storey between.
-            let between = match thing.and(apart) {
+            let between = match thing.and(cut_off) {
                 Some(_) => ", but on another floor with no doorway or stair between",
                 None => "",
             };

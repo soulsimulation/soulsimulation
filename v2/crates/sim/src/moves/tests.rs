@@ -417,7 +417,7 @@ impl Reach for PastWall {
             _ => replica::moves::REACH_MOST + 1,
         })
     }
-    fn apart(&self, _: Id, _: Id, _: &Name) -> Option<i64> {
+    fn cut_off(&self, _: Id, _: Id, _: &Name) -> Option<i64> {
         Some(400_000)
     }
 }

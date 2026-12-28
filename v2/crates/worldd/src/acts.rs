@@ -3520,8 +3520,8 @@ impl Reach for Sight<'_> {
         out
     }
 
-    /// How far [`Sight::measured`] says, but beyond every touch for a hand, a foot or a body at what [`Reach::apart`]
-    /// tells.
+    /// How far [`Sight::measured`] says, but beyond every touch for a hand, a foot or a body at what
+    /// [`Reach::cut_off`] tells.
     fn distance(
         &self,
         body: Id,
@@ -3536,7 +3536,7 @@ impl Reach for Sight<'_> {
         Some(if apart { REACH_MOST + 1 } else { d })
     }
 
-    fn apart(&self, body: Id, target: Id, point: &Name) -> Option<i64> {
+    fn cut_off(&self, body: Id, target: Id, point: &Name) -> Option<i64> {
         let (d, by) = self.measured(body, target, point)?;
         let (target, at) = by?;
         (d <= REACH_MOST && self.divided(body, at, target)).then_some(d)
