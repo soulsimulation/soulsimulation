@@ -138,16 +138,10 @@ A world you run yourself may have its weather from a small program of yours, a r
 rain every evening from 18:00 to 20:00, clear otherwise.
 
 ```sh
-<<<<<<< db0eeb68e285c665c3b1f5cbf6e76063ea66a918
 <folder>/rule on evening-rain          # its name in v2/addons, its folder, or a .wasm file somebody gave you
 <folder>/rule                          # used since when, or skipped since when and why; and what comes next
 <folder>/rule off                      # the world's own again
 <folder>/rule look storm.wasm          # somebody else's: what it may do and will do, nothing switched on
-=======
-worldd addon --dir <run>/world --weather v2/addons/evening-rain/evening_rain.wasm
-worldd addon --dir <run>/world --state                         # used, or skipped since when and why
-worldd addon --dir <run>/world --clear                         # the engine's own again: weather, pace and acts
->>>>>>> c558e52f8068e5c4dc12481030ee7d1002929ebe
 ```
 
 A world that stays (`--dir <folder>`) has this command beside `soul` and `god`. `on` checks the rule first and sets nothing
