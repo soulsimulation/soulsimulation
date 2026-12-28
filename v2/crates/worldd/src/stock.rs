@@ -869,7 +869,7 @@ mod tests {
         );
         let (now, later) = (of(BOOKS), of(&more));
         assert_eq!(later.words.len(), now.words.len() + 2);
-        for (reference, words) in &now.words {
+        for (reference, words) in now.words.iter() {
             assert_eq!(later.words.get(reference), Some(words));
         }
         assert_eq!(later.stocks.by_entry, now.stocks.by_entry);
