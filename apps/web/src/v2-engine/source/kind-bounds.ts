@@ -27,3 +27,6 @@ export const KIND_JOINS: Record<string, number> = {};
 // #8371: what each content kind says it is as ground cover (its entry's `ground`: `{cover, palettes}`), by kind name, for
 // the page's ground cover (ground-cover-recipe.ts), as the world publishes it with the kind. The build fills it.
 export const KIND_COVER: Record<string, { cover: 'plants' | 'ground'; palettes?: string[] }> = {};
+// #11679: what the library's own definition of a kind lacks to show the kind's state (shown-parts.ts `partsOf`), by that
+// definition's ref. The build fills it.
+export const KIND_PARTS: Record<string, import('./shown-parts.ts').ShownParts> = {};

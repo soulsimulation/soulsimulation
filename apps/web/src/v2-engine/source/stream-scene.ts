@@ -18,7 +18,7 @@
 // drawn from the thing's own solids (field 12) as boxes; from a world imported before W3, a def's other params (colours,
 // roof, a door's size) are the def's defaults. Things a creator places later are not here: creator-kinds.ts sends them as the stream shows them.
 // The snapshot reaches the layer through scene-offer.ts.
-import { coreLibrary, defSchema, type Entity, type StoredDef } from '@souls/world-compiler';
+import { coreLibrary, defSchema, hashOf, type Entity, type StoredDef } from '@souls/world-compiler';
 import { GROUND_PALETTES as PALETTES, type Ground } from '@souls/ground';
 import { landIn, landOfTiles } from '../../ground-size.ts';
 import { inHand, placedOf, type WorldState } from '../world-state.ts';
@@ -27,7 +27,8 @@ import type { PlanPlaces } from '../plan-entry.ts';
 import type { NodeRec } from './source.ts';
 import { offerScene } from './scene-offer.ts';
 import { groundTime, tileHeights } from '../ground-time.ts';
-import { KIND_COVER } from './kind-bounds.ts';
+import { KIND_COVER, KIND_PARTS } from './kind-bounds.ts';
+import { shownBy, type ShownParts } from './shown-parts.ts';
 import type { GroundMsg } from './far-ground.ts';
 import { SheetGround } from './sheet-ground.ts';
 import { Waters } from '../waters.ts';
@@ -45,11 +46,32 @@ const NOT_THINGS = new Set(['world', 'ground', 'floor', 'room', 'window', 'place
 const isBody = (n: NodeRec) => !!n.soul || /:(humanoid|body)$/.test(plainKind(n.kind));
 const m = (v: number) => Math.round(v) / 1000;
 
+/** #11679: the page's library: the core one, each definition of a thing whose state shows with its kind's parts laid on it
+ *  (shown-parts.ts). The same refs and names; what a world stores itself is not touched. */
+export function shownLibrary(core: Lib, parts: Record<string, ShownParts>): Lib {
+  const made = new Map<StoredDef, StoredDef>();
+  const shown = (d: StoredDef | undefined): StoredDef | undefined => {
+    const p = d && Object.hasOwn(parts, d.ref) ? parts[d.ref] : undefined; if (!d || !p) return d;
+    let its = made.get(d);
+    if (!its) { its = shownBy(d, p); its.hash = hashOf([d.hash, p]); made.set(d, its); }
+    return its;
+  };
+  let all: readonly StoredDef[] | null = null;
+  return { get: (key) => shown(core.get(key)), all: () => (all ??= core.all().map((d) => shown(d)!)) };
+}
+/** The library's own definitions of a kind, each version it has: a thing imported long ago is drawn by the one it came with. */
+export function libraryDefs(kind: string, lib: Lib = coreLibrary()): StoredDef[] {
+  const name = libraryDef(kind, undefined, lib)?.name;
+  return name ? lib.all().filter((d) => d.name === name) : [];
+}
+let ours: Lib | null = null;
+export const pageLibrary = (): Lib => (ours ??= shownLibrary(coreLibrary(), KIND_PARTS));
+
 /** Each library's newest def by name. */
 const newest = new WeakMap<Lib, Map<string, StoredDef>>();
 /** The library def a kind draws by: its imported def ref when the library has it, else the newest def named like the
  *  kind (import-eden's `core-x` is `eden:x`: `eden:rowing_punt` -> `core-rowing-punt`), else undefined. */
-export function libraryDef(kind: string, ref?: string, lib: Lib = coreLibrary()): StoredDef | undefined {
+export function libraryDef(kind: string, ref?: string, lib: Lib = pageLibrary()): StoredDef | undefined {
   const byRef = ref ? lib.get(ref) : undefined;
   if (byRef) return byRef;
   let ix = newest.get(lib);
@@ -167,7 +189,7 @@ function boundsOf(nodes: Iterable<NodeRec>): { id: string; box: [number, number,
 
 const watersOf = (nodes: readonly NodeRec[]) => { const w = new Waters(); w.take(nodes); return w.list; };
 /** The snapshot of the world the stream's nodes hold. */
-export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: Lib = coreLibrary(), covers: Readonly<Record<string, CoverFact>> = KIND_COVER, land: SheetGround | null = null): StreamSnapshot {
+export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: Lib = pageLibrary(), covers: Readonly<Record<string, CoverFact>> = KIND_COVER, land: SheetGround | null = null): StreamSnapshot {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const ground = nodes.find((n) => plainKind(n.kind).endsWith(':ground') && (n.tiles || n.far));
   const heights = land ?? tileHeights(ground);

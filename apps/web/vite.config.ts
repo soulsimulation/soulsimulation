@@ -7,6 +7,8 @@ import { bodySlotsOf } from './src/v2-engine/take-bodies.ts';
 import { kindCard, type KindCard } from './src/v2-engine/kind-card.ts';
 import { planPlaces, type PlanPlaces } from './src/v2-engine/plan-entry.ts';
 import { writtenFields } from './src/v2-engine/written-fields.ts';
+import { libraryDefs } from './src/v2-engine/source/stream-scene.ts';
+import { partsOf, type ShownParts } from './src/v2-engine/source/shown-parts.ts';
 import { withLeft } from './src/v2-engine/left-out.ts';
 import { anonymousHello } from '../../packages/client/src/hello.ts';
 import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/pwa-manifest.ts';
@@ -362,6 +364,7 @@ function vendorGroups() {
  *  (world-state.ts), fetched with the looks. `KIND_PLANS` (#5508), and a plan's looks: the places that say it is a plan.
  *  `KIND_JOINS` (#7967): how many bodies may join a thing at once, by its links from bodies (Explore's gatherings).
  *  `KIND_COVER` (#8371): what a kind says it is as ground cover (its entry's `ground`), for the page's ground cover.
+ *  `KIND_PARTS` (#11679): what the library's own definition of a kind lacks to show its state (source/shown-parts.ts).
  *  `KIND_CARDS_URL`: a data file of each kind's one line for people and its open words, read when a thing's card first opens. */
 /** #7925: an entry's stand points (where a body stands to use the thing): the camera shoots a thing from that side. #8653:
  *  its grip: a hand takes a thing and puts it down by it (bridge.ts `gripAt`). #10973: and its contacts: a hand goes there
@@ -421,7 +424,7 @@ export function kindBounds(): Plugin {
       if (!id.endsWith('/src/v2-engine/source/kind-bounds.ts')) return null;
       const slots: Record<string, ReturnType<typeof bodySlotsOf>> = {}, plans: Record<string, PlanPlaces> = {};
       const out: Record<string, number[]> = {}, looks: Record<string, unknown> = {}, state: Record<string, Record<string, unknown[]>> = {}, joins: Record<string, number> = {};
-      const cover: Record<string, { cover: string; palettes?: string[] }> = {}, cards: Record<string, KindCard> = {};
+      const cover: Record<string, { cover: string; palettes?: string[] }> = {}, cards: Record<string, KindCard> = {}, parts: Record<string, ShownParts> = {};
       for (const family of readdirSync(dir)) for (const f of readdirSync(join(dir, family))) {
         if (!f.endsWith('.json')) continue;
         const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; roams?: unknown; owner?: unknown; roles?: unknown; state?: unknown; links?: Record<string, { from?: unknown; most?: unknown }>; points?: Record<string, { role?: unknown }>; geometry?: { bounds_mm?: unknown; border?: unknown }; looks?: { shape?: { shapes?: unknown }; table?: unknown } };
@@ -457,6 +460,8 @@ export function kindBounds(): Plugin {
           const pick = decks.has(k) ? (e.state as Record<string, { n?: unknown }>)[decks.get(k)!]?.n : undefined;
           (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : typeof pick === 'number' ? [[]] : []), ...(typeof pick === 'number' ? [pick] : [])];
         }
+        // #11679: what the library's own definitions of the kind lack to show its state
+        for (const d of place ? [] : libraryDefs(e.kind)) { const p = partsOf(d, e as Record<string, unknown>); if (typeof p !== 'string') parts[d.ref] = p; }
         if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), ...pageDrive(e), ...pageForms(e), geometry: { bounds_mm: e.geometry.bounds_mm, ...(e.geometry.border ? { border: e.geometry.border } : {}) }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), ...(e.moves ? { moves: e.moves } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
         // what it leaves out, said by name when something reads it (src/v2-engine/left-out.ts): never in the shipped page
         if (development && looks[e.kind]) looks[e.kind] = withLeft(e as Record<string, unknown>, looks[e.kind] as Record<string, unknown>);
@@ -464,7 +469,7 @@ export function kindBounds(): Plugin {
       const url = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-looks.json', source: JSON.stringify(looks) })}` : 'null';
       const stateUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-state.json', source: JSON.stringify(state) })}` : 'null';
       const cardsUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-cards.json', source: JSON.stringify(cards) })}` : 'null';
-      return { code: `export const KIND_BOUNDS = ${JSON.stringify(out)};\nexport const KIND_PLANS = ${JSON.stringify(plans)};\nexport const KIND_LOOKS_URL = ${url};\nexport const KIND_STATE_URL = ${stateUrl};\nexport const KIND_CARDS_URL = ${cardsUrl};\nexport const KIND_SLOTS = ${JSON.stringify(slots)};\nexport const KIND_JOINS = ${JSON.stringify(joins)};\nexport const KIND_COVER = ${JSON.stringify(cover)};`, map: null };
+      return { code: `export const KIND_BOUNDS = ${JSON.stringify(out)};\nexport const KIND_PLANS = ${JSON.stringify(plans)};\nexport const KIND_LOOKS_URL = ${url};\nexport const KIND_STATE_URL = ${stateUrl};\nexport const KIND_CARDS_URL = ${cardsUrl};\nexport const KIND_SLOTS = ${JSON.stringify(slots)};\nexport const KIND_JOINS = ${JSON.stringify(joins)};\nexport const KIND_COVER = ${JSON.stringify(cover)};\nexport const KIND_PARTS = ${JSON.stringify(parts)};`, map: null };
     },
   };
 }
