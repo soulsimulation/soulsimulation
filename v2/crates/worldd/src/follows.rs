@@ -649,7 +649,10 @@ fn stuck<'a>(
         };
         let (soul, it) = (show(u.soul), thing_or(&openers.thing, "it"));
         let by = |o: &Opener, but: String| {
-            format!("{it} is opened again by `{}`, and Soul {soul} {but}", o.form)
+            format!(
+                "{it} is opened again by `{}`, and Soul {soul} {but}",
+                o.form
+            )
         };
         let mut why = Some(by(
             &openers.acts[0],
@@ -785,7 +788,9 @@ fn plainly(words: &str) -> String {
     let part = |c: char| c.is_ascii_alphanumeric() || "_-:@".contains(c);
     let kind = |w: &str| {
         let own = w.split_once(':');
-        own.is_some_and(|(of, k)| !of.is_empty() && k.starts_with(|c: char| c.is_ascii_alphabetic()))
+        own.is_some_and(|(of, k)| {
+            !of.is_empty() && k.starts_with(|c: char| c.is_ascii_alphabetic())
+        })
     };
     let mut out = String::with_capacity(words.len());
     let mut left = words;

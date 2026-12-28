@@ -132,7 +132,10 @@ fn asks(
 ) {
     let words = |t: &str| {
         let words = Value::Bytes(t.as_bytes().to_vec());
-        BTreeMap::from([(1, Value::Map(BTreeMap::from([(worldd::words::WORDS, words)])))])
+        BTreeMap::from([(
+            1,
+            Value::Map(BTreeMap::from([(worldd::words::WORDS, words)])),
+        )])
     };
     let i = Intent {
         actor: Actor::Soul(body),

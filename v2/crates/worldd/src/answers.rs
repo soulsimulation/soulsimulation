@@ -8703,11 +8703,12 @@ impl Clock {
     fn called(&self, mut words: String, bodies: impl Iterator<Item = Id>) -> String {
         let tree = self.replica.tree();
         for body in bodies {
-            if !words.contains(&show(body)) {
+            if !words.contains(&replica::world_model::show(body)) {
                 continue;
             }
             let n = tree.handle(body).and_then(|h| tree.node(h));
-            let name = n.and_then(|n| replica::audience::reference(n.fields().get(&crate::words::NAME)?));
+            let name =
+                n.and_then(|n| replica::audience::reference(n.fields().get(&crate::words::NAME)?));
             let name = name.and_then(|r| String::from_utf8(self.text.read(r, &[]).ok()?).ok());
             // A name that would read as more of the refusal than a name leaves the id.
             let fits = |n: &String| {
