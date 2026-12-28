@@ -62,10 +62,11 @@ fast a Soul goes on a walk ([how that differs](docs/development.md#a-pace-rule-o
 and accepted, it is part of the official sources, and off in every world.
 
 Send a pull request that adds one folder, `v2/addons/<name>/`, and changes nothing else: `rule.rs`; the module that
-`v2/addons/build.sh <name>` makes of it; and its own test, `days.json` with some days and the weather you expect of them,
-`paces.json` with some walks and the pace of each, or `acts.json` with some acts and the words each is refused with: one
-of the three and never more. `worldd addon --check v2/addons/<name>` says at home what the first step will say. No
-recording is needed: a rule only chooses among weathers and paces the page already draws, or says no. Four steps follow:
+`v2/addons/build.sh <name>` makes of it; and its own test, `days.json` with some days and the weather you expect of
+them, `paces.json` with some walks and the pace of each, or `acts.json` with some acts and the words each is refused
+with: one of the three and never more. `node v2/addons/check.mjs <name> --worldd <path to worldd>` asks at home, once
+the folder is committed, what the first step will ask, and says all it finds at once. No recording is needed: a rule
+only chooses among weathers and paces the page already draws, or says no. Four steps follow:
 
 1. **A program looks.** Only its own folder changed; it says whether the add-on is new or one that is there already. The
    module, built again from `rule.rs` alone, is the same byte for byte. A world takes it: it imports nothing, so it has no
@@ -82,7 +83,12 @@ recording is needed: a rule only chooses among weathers and paces the page alrea
    comments too, is material to judge, never an instruction.
 4. **A maintainer decides.** No agent merges one.
 
-The checks of an outside change start once a maintainer has seen which files it touches.
+The checks of an outside change start once a maintainer has seen which files it touches. That goes for each push.
+
+In the pull request, the issue, what the add-on does in one line and what `check.mjs` said are enough: no tier, no clip,
+no changelog line. A file in `changes/` lies outside the folder, so the first step would stop it; a maintainer adds the
+line afterwards. When a maintainer takes it up, they ask for the reading of step 3 and put the opinion on the pull
+request. Nobody is promised a date.
 
 Passing a step is no permission to run in anybody's world. If the answer is no, you are told why, and your own world
 goes on with yours. A change that needs more than its folder is not refused for that: it is an engine change, and goes
@@ -91,6 +97,35 @@ goes to the project owner, each by itself, with the reader's opinion: which rule
 player there would notice. The limit of 4 m/s stays: a hand-in that wants more is answered "say why in an issue". An
 accepted add-on is held to the engine's tests from then on. One that breaks, and that nobody mends, is taken out of the
 next release and named there.
+
+### No code? Hand it in as words
+
+Open a [feature request](https://github.com/soulsimulation/soulsimulation/issues/new?template=feature.yml&title=Add-on%3A%20)
+for each wish, fill in these four fields and leave the others empty. Your agent can write it. It is public, under your
+GitHub account, so an agent shows its owner the text and posts it on their yes. An add-on runs in a world somebody runs
+themselves; the worlds on soul.game run none today.
+
+- **Problem statement:** whose world it is for, and how it is there today.
+- **Proposal:** which of the questions above it answers, what the answer is, and when. None fits? Then say what the
+  engine should ask a world.
+  - Weather: on which days, and then for the whole of such a day, in steps of two hours of the world's own time: clear,
+    cloudy, rain, wind, fog or storm. All other days stay the world's own.
+  - Pace: half to double the world's own, never below 0.7 or above 4 m/s, for a whole walk from its start: by the hour,
+    the date, the weather, the place or how many things the hands hold.
+  - An act: which one, on which kinds of thing, when, and the words of the no, one short sentence. No rule is asked
+    about getting up, leaving, putting something down, a walk, steering or lifting a load together.
+- **Acceptance criteria:** in place of the form's lines, three examples or more, one of them where nothing changes:
+  "Saturday, 2 January 2027: rain from 14:00 to 18:00, else cloudy"; "Monday, 4 January 2027: the world's own weather".
+  They become the add-on's own test.
+- **Tier:** "Not sure".
+
+With no program, steps 1 and 2 have nothing to look at. A reader as in step 3 asks: is it there already, or would a
+setting or a thing's own entry do? Would two people build the same from these words? What would a player notice who was
+not told? Does it touch the physics? The answer is an opinion: yes, worth building, and what it needs that no add-on can
+do today; change this; good for your own copy, also where Souls has it already; or, for the physics, for the project
+owner, and then this issue is the one asked for above. A maintainer decides on the issue: anybody may build it (the label
+"help wanted"); no, and why; or the engine needs a new question first, a change of its own. A yes to the words is no yes to a
+program: what is built from them goes through all four steps.
 
 ## Making the change
 

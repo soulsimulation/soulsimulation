@@ -166,7 +166,8 @@ Others may want yours too: [an add-on is handed in](../CONTRIBUTING.md#an-add-on
 its folder and nothing else. It then has a `days.json` as well, some days and the weather you expect of them
 (`{"2027-03-04": [0,0,0,0,0,0,0,0,0,2,0,0]}`, or `null` for a day it leaves to the engine, but one day at least with
 weather of its own), and its `rule.rs` takes in no other file and nothing of the environment.
-`worldd addon --check v2/addons/<folder>` says what the first check there will say, and what the rule costs a world.
+Once it is committed, `node v2/addons/check.mjs <folder> --worldd <path to worldd>` asks what the first check there will
+ask, and says what the rule costs a world.
 
 ### A pace rule of its own
 
