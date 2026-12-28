@@ -202,3 +202,35 @@ fn i9242_a_build_with_nothing_else_to_do_tries_again_by_itself() {
     assert!((3..=6).contains(&came.lifted), "{came:?}");
     assert!(came.by_time >= 1, "{came:?}");
 }
+
+/// Four walls with no way in stand round the first place of a gateway, and three gates lie outside. Each two of four who
+/// all differ in height bring one there and find no way, and one such crew does with another gate. Then they leave that
+/// place alone, and the second gate goes up. Those who are free still try the first place again, for the build has
+/// changed; then they rest, longer each time, and the build says until when. Before, they carried gates to the first
+/// place for good, and the second gate never went up.
+#[test]
+fn i9142_a_place_with_no_way_for_anybody_is_left_for_another() {
+    let parts = [
+        ("gate_1", (-6_000, -2_500, 0)),
+        ("gate_1", (-6_000, 3_000, 0)),
+        ("gate_2", (6_000, 3_000, 0)),
+    ];
+    let beside = Beside {
+        things: vec![("atelier:pen", (0, -3_000, 0))],
+        ..Beside::default()
+    };
+    let crew = Crew::of(vec![1_840, 1_700, 1_800, 1_760]);
+    let tag = "clear-pen";
+    let came = goes_up_beside(tag, GATEWAY, &lay(&parts), &crew, &beside, usize::MAX);
+    eprintln!("{tag}: {came:?}");
+    // Six crews and once the other gate, then the second place.
+    assert_eq!(came.set, 1, "{came:?}");
+    assert!(came.lifted > 6, "SETUP: each crew has tried it: {came:?}");
+    assert!(came.by_time >= 1, "it rests, and says until when: {came:?}");
+    // Before the second gate stands: four make six crews of two, each once; one of them once more with the other gate like
+    // it; and the lift for the second place. Then one of the four holds that gate, and the other three make three crews,
+    // each once, and one once more with the other gate. The row runs on for 240 s, and the rests are 60 s, 120 s and
+    // 240 s: they try at once, after the first rest and after the second. The third ends later than the row.
+    let (first, a_try, tries) = (6 + 1 + 1, 3 + 1, 3);
+    assert!(came.lifted <= first + tries * a_try, "{came:?}");
+}
