@@ -63,7 +63,7 @@ void test('from high up a new still thing is in the sun\'s own map until the tow
 });
 
 void test('a low sun is followed in smaller steps', () => {
-  assert.ok(turnFor(Math.sin(10 * Math.PI / 180)) < turnFor(Math.sin(30 * Math.PI / 180))); assert.ok(turnFor(0.05) > 0); assert.ok(turnFor(1) < 0.003);
+  assert.ok(turnFor(Math.sin(10 * Math.PI / 180)) < turnFor(Math.sin(30 * Math.PI / 180))); assert.ok(turnFor(0.05) > 0); assert.ok(turnFor(1) < 0.5 * Math.PI / 180, 'never coarser than the page\'s own square');
 });
 
 void test('where a world is built: strays do not widen it, small changes do not move it, and a world too wide has none', () => {

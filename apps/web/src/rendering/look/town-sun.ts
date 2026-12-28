@@ -28,7 +28,7 @@ const LEAST = 0.15;
 /** Still things come and go all day: the map takes them up this long after the last time, ms. Near by the page's square has them at once. */
 const GATHER = 2500;
 /** The tip of a 10 m high thing's shadow moves this far, metres, before the map is drawn anew; and the most and the least turn, radians. */
-const SHIFT = 0.12, TURN = [0.0006, 0.0025] as const;
+const SHIFT = 0.3, TURN = [0.0015, 0.006] as const;
 /** The page's square is asked up to this half size, metres: from there on its own edges are as soft as this map's. */
 export const NEAR_MOST = 56;
 /** One map gives way to the other in so many seconds. */
