@@ -31,7 +31,9 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    last group waits for every answer still owed, four times the probe's plus the 10 s a world keeps an act open before
    it ends it `act.timed-out` (a creator's edit, undo or redo 8 s, inside its client's 10 s wait; a move can run
    longer: its deadline is its route's time), within the start bound (0.147.0: Eden's window ended on a god's edit that took about
-   7 s to check). An intent left with no end is named in the refusal: its Soul, verb, target and sequence, the copy's
+   7 s to check). There an act the copy has accepted has as long as the copy says it has left, and a tick's wait on top,
+   within the start bound (a sit in a copy of Eden had not ended after 18 s); one never answered gets
+   no more time. An intent left with no end is named in the refusal: its Soul, verb, target and sequence, the copy's
    last answer for it and the world's. Invariants, not hashes: two builds fed the same intents need not
    write the same bytes. A failed rehearsal leaves the pin where it was. When the release staged library entries for
    the world (`<world>/entries.next`, `worldd entries stage`, [release.md](../release.md)), the copy gets those
