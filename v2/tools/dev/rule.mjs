@@ -34,9 +34,9 @@ const WHO = 'the date, the hour, the weather, the world\'s seed, and of the body
 const QUESTIONS = {
   weather: { test: 'days.json', does: 'makes the weather', may: 'what weather each day has', told: 'the date and the world\'s seed, and nothing of this computer, the network or a Soul', own: 'the world\'s own weather',
     fails: (n) => `skipped since ${n.skipped_since}, because ${n.because}; the world's own weather instead`, next: ahead },
-  pace: { test: 'paces.json', does: 'sets how fast Souls go', may: 'how fast a Soul goes on foot, from half to twice the world\'s own pace', told: `${WHO}, so it can treat one Soul otherwise than another, and ${NOR}`, own: 'the world\'s own pace',
+  pace: { test: 'paces.json', does: 'sets how fast Souls go', may: 'how fast a Soul goes on foot, from half to twice the world\'s own pace', told: `${WHO}, and whether it walks, jogs or runs, so it can treat one Soul otherwise than another, and ${NOR}`, own: 'the world\'s own pace',
     fails: (n) => `it fails since ${n.skipped_since}, because ${n.because}; such a walk goes at the world's own pace`, next: 'it is asked at each walk, by who walks, where and when, so its next time cannot be said: have a Soul walk' },
-  act: { test: 'acts.json', does: 'may say no to an act', may: 'whether an act of a Soul\'s is refused, and the words of the no, which every Soul may hear; never rising, leaving or putting down', told: `${WHO}, the act and the things in it, so it can treat one Soul otherwise than another, and ${NOR}`, own: 'every act as the world has it',
+  act: { test: 'acts.json', does: 'may say no to an act', may: 'whether an act of a Soul\'s is refused, and the words of the no, at most 120 bytes; never rising, leaving or putting down. Those words are the rule\'s own: the refused Soul\'s agent reads them, in quotes, and nobody can list them beforehand', told: `${WHO}, what it stands or sits on, the act and the things in it, so it can treat one Soul otherwise than another, and ${NOR}`, own: 'every act as the world has it',
     fails: (n) => `it fails since ${n.skipped_since}, because ${n.because}; such an act is not refused by it`, next: 'it is asked at each act, by who does what, where and when, so its next no cannot be said: have a Soul try' },
 };
 const KINDS = ['clear', 'cloudy', 'rain', 'wind', 'fog', 'storm'];
@@ -170,14 +170,16 @@ async function passed(w, rule, then) {
     return await then({ file, mend, ...taken[0] });
   } finally { rmSync(at, { recursive: true, force: true }); }
 }
+/** What two people compare of a module: the first half of its hash. */
+const mark = (module) => module.slice(4, 36).match(/.{4}/g).join(' ');
 /** What somebody else's rule is and may do, before it is switched on. */
 const stranger = ({ question, name, module }) => `${name} is somebody's program, from outside this checkout's v2/addons: its file does not say who made it, and nobody has read it for you. `
-  + `All it may decide is ${QUESTIONS[question].may}; it is told ${QUESTIONS[question].told}. Its mark is ${module.slice(4, 36).match(/.{4}/g).join(' ')}: whoever sent it sees the same with \`rule look\``;
+  + `All it may decide is ${QUESTIONS[question].may}. It is told ${QUESTIONS[question].told}. Its mark is ${mark(module)}: whoever sent it sees the same with \`rule look\``;
 
 /** What it is and will do; nothing is set. */
 const look = (w, given, word) => {
   const rule = find(given, word, w);
-  return passed(w, rule, (ok) => `${rule.theirs ? stranger(ok) : `${ok.name} lies in this checkout's v2/addons; all it may decide is ${QUESTIONS[ok.question].may}`}.\nNothing is switched on. With it: ${foretell(w, ok.question, ok.file)}. On: ${command(w)} on ${asWord(given)}${word ? ` ${word}` : ''}`);
+  return passed(w, rule, (ok) => `${rule.theirs ? stranger(ok) : `${ok.name} lies in this checkout's v2/addons; all it may decide is ${QUESTIONS[ok.question].may}. Its mark is ${mark(ok.module)}: whoever gets its file sees the same`}.\nNothing is switched on. With it: ${foretell(w, ok.question, ok.file)}. On: ${command(w)} on ${asWord(given)}${word ? ` ${word}` : ''}`);
 };
 
 async function on(w, given, word) {

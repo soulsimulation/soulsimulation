@@ -114,14 +114,16 @@ test('a friend\'s file is taken as it comes: what it is and may do is said befor
   const w = await world(), got = join(own(), 'Rain at Six (1).wasm'), bytes = readFileSync(join(RAIN, 'evening_rain.wasm'));
   writeFileSync(got, bytes);
   const seen = w.say('look', got);
-  assert.match(seen.said, /^rain_at_six_1 is somebody's program, from outside this checkout's v2\/addons: its file does not say who made it, .* All it may decide is what weather each day has; it is told the date and the world's seed, and nothing of this computer, the network or a Soul\. Its mark is ([0-9a-f]{4} ){7}[0-9a-f]{4}: .*\nNothing is switched on\. With it: now /);
+  assert.match(seen.said, /^rain_at_six_1 is somebody's program, from outside this checkout's v2\/addons: its file does not say who made it, .* All it may decide is what weather each day has\. It is told the date and the world's seed, and nothing of this computer, the network or a Soul\. Its mark is ([0-9a-f]{4} ){7}[0-9a-f]{4}: .*\nNothing is switched on\. With it: now /);
   assert.deepEqual([w.signals(), w.wish(), existsSync(join(w.dir, 'world/addons'))], [0, undefined, false]);
   const [first, second] = w.say('on', got).said.split('\n');
   assert.equal(first, seen.said.split('\n')[0], 'the same words, before it is on');
   assert.match(second, /^on: rain_at_six_1 makes the weather: now /);
   assert.match(w.say().said, /\nrain_at_six_1: now \w+; next /, 'the world keeps it by its mark; the engine is asked by its name');
   assert.match(w.say('on', got).said, /^on already: rain_at_six_1/);
-  assert.match(w.say('look', 'evening-rain').said, /^evening_rain lies in this checkout's v2\/addons; all it may decide is what weather each day has\.\nNothing is switched on/);
+  const ours = w.say('look', 'evening-rain').said, mark = /Its mark is ((?:[0-9a-f]{4} ){7}[0-9a-f]{4}): /;
+  assert.match(ours, /^evening_rain lies in this checkout's v2\/addons; all it may decide is what weather each day has\. Its mark is .*: whoever gets its file sees the same\.\nNothing is switched on/);
+  assert.equal(mark.exec(ours)[1], mark.exec(seen.said)[1], 'the same bytes, the same mark on both sides');
   writeFileSync(got, 'no');
   assert.equal(w.say('look', got).said, 'rule: not switched on, the engine does not take it: for weather, it is no module; for pace, it is no module. Whoever made it can mend it');
 });
@@ -130,7 +132,7 @@ test('a rule for paces: what a file is for is found by the engine\'s checks, its
   const w = await world(), file = join(own(), 'hurry.wasm');
   writeFileSync(file, 'pace, as a module');
   const seen = w.say('look', file).said;
-  assert.match(seen, /All it may decide is how fast a Soul goes on foot, from half to twice the world's own pace; it is told .* its number, its place .* so it can treat one Soul otherwise than another, and nothing of this computer or the network\./);
+  assert.match(seen, /All it may decide is how fast a Soul goes on foot, from half to twice the world's own pace\. It is told .* its number, its place .* whether it walks, jogs or runs, so it can treat one Soul otherwise than another, and nothing of this computer or the network\./);
   assert.match(seen, /With it: it is asked at each walk, by who walks, where and when, so its next time cannot be said: have a Soul walk\./);
   assert.ok(w.say('on', 'evening-rain').ok);
   assert.match(w.say('on', file).said, /\non: hurry sets how fast Souls go: .*Off: \S+\/rule off pace\.$/);
