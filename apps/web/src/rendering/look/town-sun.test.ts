@@ -57,6 +57,11 @@ void test('what comes is taken up once it has been quiet for a while; what stand
   assert.deepEqual(drawn(frame(3100), 'town'), []); assert.deepEqual(drawn(frame(6000), 'town'), ['barn', 'chair', 'house', 'mill']);
 });
 
+void test('from high up a new still thing is in the sun\'s own map until the town\'s has it', () => {
+  const { frame, drawn, state, still, mesh } = rig(); state.half = NEAR_MOST + 8; frame(0); frame(20); still.push(mesh('barn', -30, 0)); state.revision++;
+  assert.deepEqual(drawn(frame(100), 'sun'), ['Soul', 'barn']); frame(3000); assert.deepEqual(drawn(frame(3020), 'sun'), ['Soul']);
+});
+
 void test('a low sun is followed in smaller steps', () => {
   assert.ok(turnFor(Math.sin(10 * Math.PI / 180)) < turnFor(Math.sin(30 * Math.PI / 180))); assert.ok(turnFor(0.05) > 0); assert.ok(turnFor(1) < 0.003);
 });

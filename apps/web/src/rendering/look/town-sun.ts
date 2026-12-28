@@ -39,7 +39,7 @@ const STRAYS = [0.005, 0.01, 0.02, 0.05, 0.1];
 /** The box ends on multiples of this, metres, beyond a border; it is at most so wide: a texel of 22 cm. */
 const STEP = 16, BORDER = 8, WIDEST = 900;
 
-const at = new THREE.Matrix4(), ball = new THREE.Sphere(), bounds = new THREE.Box3(), NO_BOX: Box = [-Infinity, -Infinity, -Infinity, Infinity, Infinity, Infinity];
+const NONE: ReadonlySet<THREE.Object3D> = new Set(), at = new THREE.Matrix4(), ball = new THREE.Sphere(), bounds = new THREE.Box3(), NO_BOX: Box = [-Infinity, -Infinity, -Infinity, Infinity, Infinity, Infinity];
 const reachOf = (mesh: THREE.Mesh) => { if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere(); return mesh.geometry.boundingSphere!.radius * mesh.matrixWorld.getMaxScaleOnAxis(); };
 /** The middles and tops of what casts, five numbers each: x, z, foot, top, reach. */
 export function placesOf(parts: readonly Pick<Part, 'mesh'>[]): number[] {
@@ -90,10 +90,13 @@ export class TownSun implements TownShadow {
   private spare: THREE.DirectionalLight | null = null;
   private parts: readonly Part[] = [];
   private round: readonly Part[] = [];
+  /** The still things' roots of the last search, of the round under way and of the map shown. */
+  private roots: ReadonlySet<THREE.Object3D> = NONE;
+  private roundRoots: ReadonlySet<THREE.Object3D> = NONE;
+  private held: ReadonlySet<THREE.Object3D> = NONE;
   /** The next part of the round under way; -1: none. */
   private at = -1;
   private box: Box | null = null;
-  private roundBox: Box | null = null;
   private revision = NaN;
   private changed = true;
   private gathered = -Infinity;
@@ -109,6 +112,7 @@ export class TownSun implements TownShadow {
   constructor(renderer: THREE.WebGLRenderer, baked: THREE.DirectionalLight) { this.renderer = renderer; this.baked = baked; baked.userData.townShadow = this satisfies TownShadow; }
   get ready() { return !!this.shown; }
   get shadow() { return this.shown?.shadow; }
+  holds(root: THREE.Object3D) { return this.held.has(root); }
 
   /** Before each draw, when the page has set the sun and before it hides anything. `atOnce`: a picture page, whose first picture is whole. */
   aim(sun: THREE.DirectionalLight, now: number, atOnce = false, view?: THREE.Camera) {
@@ -123,7 +127,7 @@ export class TownSun implements TownShadow {
     if (this.at < 0 && !this.stale && behind < turn) return;
     if (this.at < 0) {
       const l = this.spare ??= mapLight(...TOWN_MAP, 'sun (the town)'); this.stats.texel = aimAt(l, this.box, this.now); this.stats.megabytes = Math.round(TOWN_MAP[0] * TOWN_MAP[1] * 3 * (this.shown ? 2 : 1) / 1e6);
-      this.drawnFor.copy(this.now); this.round = this.parts; this.roundBox = this.box; this.at = 0; this.stale = false;
+      this.drawnFor.copy(this.now); this.round = this.parts; this.roundRoots = this.roots; this.at = 0; this.stale = false;
     }
     this.hurry = atOnce ? Infinity : behind > JUMP ? HURRY : 1;
   }
@@ -132,7 +136,8 @@ export class TownSun implements TownShadow {
     // the stand-ins for heavy models are shown to the shadow pass alone: their hook says which of them cast (shadow-proxy.ts)
     const hook = top.getObjectByName('shadow-proxy hook') as THREE.Mesh | undefined, ask = (h: 'onBeforeShadow' | 'onBeforeRender') => (hook?.[h] as ((r: THREE.WebGLRenderer) => void) | undefined)?.(this.renderer);
     ask('onBeforeShadow'); const parts: Part[] = [], all = new Set<THREE.Mesh>();
-    for (const p of castersOf(this.things.gather(top, roots, now), PORTION)) {
+    const still = this.things.gather(top, roots, now); this.roots = new Set(still);
+    for (const p of castersOf(still, PORTION)) {
       if (isMany(p.mesh) ? !countOf(p.mesh) : reachOf(p.mesh) < LEAST) continue;
       // a copy on its way is in the sun's own map, not in this one
       const side = this.sides.of(p.mesh, NO_BOX, this.things.of(p.mesh)); all.add(p.mesh); if (side === 'out') continue;
@@ -148,12 +153,12 @@ export class TownSun implements TownShadow {
     while (this.at < this.round.length && (this.at === from || (triangles + this.round[this.at].triangles <= most && this.at - from < meshes))) triangles += this.round[this.at++].triangles;
     drawParts(this.renderer, this.spare!, this.round, from, this.at, topOf(this.baked), this.root, render, camera); this.stats.frames++; this.stats.draw = Math.max(this.stats.draw, performance.now() - began);
     if (this.at < this.round.length) return;
-    const next = this.spare!; this.spare = this.shown; this.shown = next; this.dir.copy(this.drawnFor); this.at = -1; this.stats.rounds++;
+    const next = this.spare!; this.spare = this.shown; this.shown = next; this.dir.copy(this.drawnFor); this.held = this.roundRoots; this.at = -1; this.stats.rounds++;
     next.shadow.needsUpdate = false; tellTown(next.shadow, this.stats.texel);
   }
   dispose() {
     if (this.baked.userData.townShadow === this) delete this.baked.userData.townShadow;
-    for (const l of [this.shown, this.spare]) l?.shadow.dispose(); this.shown = this.spare = null; this.sides.dispose(); this.parts = this.round = []; this.at = -1;
+    for (const l of [this.shown, this.spare]) l?.shadow.dispose(); this.shown = this.spare = null; this.sides.dispose(); this.parts = this.round = []; this.roots = this.roundRoots = this.held = NONE; this.at = -1;
   }
 }
 

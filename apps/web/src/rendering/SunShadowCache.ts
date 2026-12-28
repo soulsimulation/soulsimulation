@@ -58,7 +58,7 @@ export type StillShadow = { readonly ready: boolean; /** Nothing of his map is s
 /** Someone who keeps a coarse map of all still things beside the cached one (`userData.townShadow` of the cached light;
  *  rendering/look/town-sun.ts, #11785). Once it is `ready` the cached box takes that map's direction of the sun, so that the two
  *  agree, and is drawn no more while the sun's box is larger than `nearMost`, half its side: there the coarse map answers alone. */
-export type TownShadow = { readonly ready: boolean; readonly dir: THREE.Vector3; readonly nearMost: number; /** Its map. */ readonly shadow: THREE.DirectionalLightShadow | undefined; draw(render: ShadowRender, camera: THREE.Camera): void };
+export type TownShadow = { readonly ready: boolean; readonly dir: THREE.Vector3; readonly nearMost: number; /** Its map. */ readonly shadow: THREE.DirectionalLightShadow | undefined; /** Its map holds this still thing: what it doesn't hold yet stays in the sun's own, where the cached one isn't drawn. */ holds(root: THREE.Object3D): boolean; draw(render: ShadowRender, camera: THREE.Camera): void };
 const townOf = (baked: THREE.DirectionalLight | null | undefined) => { const t = baked?.userData.townShadow as TownShadow | undefined; return t?.ready ? t : undefined; };
 /** The map that knows most of the still things: a town's, else the cached one. For who asks from far off, or once a point. */
 export const stillMap = (baked: THREE.DirectionalLight | null): THREE.DirectionalLightShadow | undefined => townOf(baked)?.shadow ?? baked?.shadow;
@@ -110,13 +110,15 @@ export class SunShadowCache {
     if (this.keeper?.ready) { this.armed = true; this.cleared = false; this.last = null; return; }
     if (!shadowFrame) return;
     this.cleared = false; this.armed = true;
-    const town = this.town, key = town && this.sun.shadow.camera.right > town.nearMost ? null : this.key(), reason = key && bakeReason(this.last, key, now);
+    const key = this.far ? null : this.key(), reason = key && bakeReason(this.last, key, now);
     if (!key || !reason) return;
     this.due = key; this.stats.reason = reason; this.aim(key);
   }
 
   private get keeper(): StillShadow | undefined { return this.baked.userData.stillShadow as StillShadow | undefined; }
   private get town(): TownShadow | undefined { return townOf(this.baked); }
+  /** The sun's box is so wide that a town's map answers alone. */
+  private get far(): boolean { const { town } = this; return !!town && this.sun.shadow.camera.right > town.nearMost; }
   private key(): BakeKey | null {
     const cam = this.sun.shadow.camera, t = this.sun.target.position, p = this.sun.position;
     const dx = p.x - t.x, dy = p.y - t.y, dz = p.z - t.z, l = Math.hypot(dx, dy, dz);
@@ -144,7 +146,8 @@ export class SunShadowCache {
     this.armed = false;
     const statics = kept ?? this.source.statics(), hidden: THREE.Object3D[] = [];
     if (kept) this.due = null; else if (this.due) this.bake(statics, camera, this.due);
-    for (const o of statics) if (o.visible) { o.visible = false; hidden.push(o); }
+    const alone = !kept && this.far ? this.town : undefined;
+    for (const o of statics) if (o.visible && (!alone || alone.holds(o))) { o.visible = false; hidden.push(o); }
     // a stand-in for the shadow pass alone is shown by its hook in the pass itself (gen-mesh/shadow-proxy.ts)
     const quiet = kept?.filter((o) => o.castShadow) ?? []; for (const o of quiet) o.castShadow = false;
     this.stats.statics = statics.length; this.stats.hidden = hidden.length;
