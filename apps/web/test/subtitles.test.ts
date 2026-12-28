@@ -315,6 +315,9 @@ test('words over the heads are calm: two heads that cross do not make their line
   assert.deepEqual(liftOver(undefined, [said(100, 300), said(160, 293, 0, 22)]), [0, 22], 'its head moved a little: the line keeps its height');
   assert.deepEqual(liftOver(undefined, [said(100, 300), said(300, 290, 0, 22)]), [0, 22], 'its head is free again: the line stays where it is until it ends');
   assert.deepEqual(liftOver(undefined, [said(100, 300), said(300, 290, 0, 22), said(310, 266)]), [0, 22, 30], 'and a new one goes over it');
+  assert.deepEqual(liftOver(undefined, [said(300, 390, 0, 214)]), [0], 'but none hangs far above a free head');
+  const over = { left: 300, right: 430, top: 296, bottom: 325, since: 2 };
+  assert.deepEqual([130, 110].map((tall) => liftOver(undefined, [said(300, 390, 1, 60), over], 0, tall)), [[60, 27], [0, 0]], 'a pile over a line that hangs counts from its head');
   assert.deepEqual(liftOver(undefined, [said(100, 300), { left: 120, right: 250, top: 281, bottom: 310 }]), [0, 42], 'a new line leaves those that stand where they are, though its head is lower');
   const full = { left: 300, right: 430, top: 128, bottom: 164 };
   assert.deepEqual([13, 8, 0].map((was, i) => liftOver(tray, [{ ...full, was }], [118, 124, 124][i])[0]), [13, 8, 0], 'nearly no room over the tray: who is up does not blink, a new line does not go up');

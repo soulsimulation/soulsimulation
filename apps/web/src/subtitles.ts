@@ -37,9 +37,9 @@ export type Words=Box&{since?:number;was?:number};
 /** How far up, px, words over the heads have to go so that none is behind the Build bar (`bar`) nor behind any other: the lowest stays on
  *  its head, the others go over it. Where not all have room below `ceiling` (the page's own buttons), or they would stand more than `tall`
  *  high, the newest go up and the older stay where they are.
- *  Calm: a line that stands keeps its place until it ends, unless it would cover another; a new one goes over those that stand, `slack` px
+ *  Calm: a line that stands keeps its place until it ends, unless it would cover another or hang more than `stay` px too high; a new one goes over those that stand, `slack` px
  *  of overlap move nobody, and for want of `hold` px nobody is sent down. */
-export function liftOver(bar:Box|undefined,words:readonly Words[],ceiling=0,tall=Infinity,gap=3,slack=6,hold=8):number[]{
+export function liftOver(bar:Box|undefined,words:readonly Words[],ceiling=0,tall=Infinity,gap=3,slack=6,hold=8,stay=100):number[]{
  type Stood=Box&{/** where the pile it stands in begins */foot:number;bar?:true};
  const by=words.map(()=>0),at=(w:Box,d:number):Box=>({left:w.left,right:w.right,top:w.top-d,bottom:w.bottom-d});
  /** How deep two lie in each other; below 0: how far apart they are. */
@@ -52,11 +52,12 @@ export function liftOver(bar:Box|undefined,words:readonly Words[],ceiling=0,tall
     const free=(o:Stood)=>o.bar?-gap:d?0:slack,o=stood.filter(o=>o.top-gap<w.bottom-d&&deep(at(w,d),o)>free(o)).sort((a,b)=>b.top-a.top)[0];if(!o)break;
     foot=Math.max(foot,o.foot);d=Math.ceil(w.bottom-o.top+gap);
    }
+   foot||=w.bottom;
    // who is up already is not sent down for a few pixels; to climb on it needs the whole room
    const fits=(d:number)=>{const more=was&&d<=was+2*hold?hold:0;return w.top-d>ceiling-1-more&&foot-(w.top-d)<=tall+2*more;};/* 1: `d` is rounded up */
-   if(keep&&was&&fits(was)&&!stood.some(o=>deep(at(w,was),o)>(o.bar?0:slack)))d=was;
+   if(keep&&was&&was<=d+stay&&fits(was)&&!stood.some(o=>deep(at(w,was),o)>(o.bar?0:slack)))d=was;
    if(d&&!fits(d))return null;
-   up.set(i,d);stood.push({...at(w,d),foot:d?foot:w.bottom});
+   up.set(i,d);stood.push({...at(w,d),foot});
   }
   return up;
  };

@@ -40,7 +40,7 @@ export function useBuildBar(root:RefObject<HTMLDivElement|null>):number{
 }
 /** Words over the heads of Souls who stand close together stand one over the other, and above the Build bar or its tray (#11039). Read a few
  *  times a second, when the dock is told of the world; in between each line rides on its head. Raised by their margin, which glides
- *  (DialogueDock.css): `translate` is LiveWorld's, in every picture. Nothing is read with subtitles, or with one line and no bar. */
+ *  (DialogueDock.css): `translate` is LiveWorld's, in every picture. Nothing is read with subtitles, or with one line on its head and no bar. */
 export function useWordsApart(root:RefObject<HTMLDivElement|null>,build:number,look:SpeechLook){
  const stood=useRef(new Map<HTMLElement,{line:string|undefined;up:number}>()),open=useRef(false);
  useEffect(()=>{const place=()=>{
@@ -49,7 +49,7 @@ export function useWordsApart(root:RefObject<HTMLDivElement|null>,build:number,l
   // the lines that stand, and how far up each was put; all are new when the bar comes or goes
   const lines=look==='bubbles'?[...frame.querySelectorAll<HTMLElement>('.world-speech-bubble>.dialogue-popup:not([hidden])')].map(p=>{const el=p.parentElement!,line=p.dataset.key,w=was.get(el);return {el,line,was:same&&w?.line===line?w?.up:undefined};}):[];
   const now=new Map(lines.map(l=>[l.el,{line:l.line,up:l.was??0}]));
-  if(lines.length>(bar?0:1)){
+  if(lines.length>(bar||lines[0]?.was?0:1)){
    const words=lines.map(l=>{const r=l.el.getBoundingClientRect(),up=Number.parseFloat(getComputedStyle(l.el).marginTop)||0;return {...l,left:r.left,right:r.right,top:r.top-up,bottom:r.bottom-up,since:speakingNow.get(l.el.dataset.soulId??'')?.since};}).filter(w=>w.right>w.left);
    liftOver(bar,words,frame.querySelector('.world-hud')?.getBoundingClientRect().bottom,frame.clientHeight/3).forEach((d,i)=>{now.get(words[i]!.el)!.up=d;});
   }

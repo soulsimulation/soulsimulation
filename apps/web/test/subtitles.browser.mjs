@@ -110,7 +110,7 @@ const sideways=async()=>{
   const at=await page.evaluate(()=>{const box=e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom,text:e.textContent.slice(0,30)};};return {bar:box(document.querySelector('[data-build-bar]')),lines:[...document.querySelectorAll('.subtitles p')].map(box),bubbles:[...document.querySelectorAll('[data-speech-popup]')].filter(p=>!p.hidden).map(box)};});seen.push({what,...at});}
  summary.sideways=seen;for(const {what,bar,lines,bubbles} of seen){assert.ok(lines.length+bubbles.length>=2,what);for(const l of [...lines,...bubbles])assert.ok(!over(l,bar)&&l.y>=0,`${what}: "${l.text}" is behind the bar`);}await context.close();
 };
-// words of Souls who stand close together: none over another, two lines and four, with the Build tray and without; each back on its head when it is alone
+// words of Souls who stand close together: none over another, two lines and four, with the Build tray and without; no line moves when the heads go apart
 const apart=async([name,size])=>{
  const {page,context}=await open(size),lines=()=>page.evaluate(()=>[...document.querySelectorAll('.world-speech-bubble:has(>.dialogue-popup:not([hidden]))')].map(e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom,up:Math.abs(parseFloat(e.style.marginTop||0)),text:e.textContent};}));
  const y=name==='sideways'?340:400;await page.evaluate(y=>{window.__state({cameraMode:'manual'});window.__heads({kit:[640,y],oona:[668,y-8],bram:[610,y-3],ada:[655,y-14]});},y);
