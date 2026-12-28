@@ -428,7 +428,7 @@ async fn i11587_a_free_spot_and_what_goes_with_a_removal_are_told_as_facts() {
             node: Ref::Node(id),
         }]
     };
-    // What is put on a thing on it after the edit was planned goes too, and is counted.
+    // Something put in there after the edit was planned makes it stale, however deep; sent again, that is counted too.
     let empty = c.crate_at(-44, 46, BTreeMap::new());
     let ops = vec![empty.clone(), on(&c, 2, 0, BTreeMap::new())];
     let made = c.send(ops, false).await;
@@ -440,6 +440,9 @@ async fn i11587_a_free_spot_and_what_goes_with_a_removal_are_told_as_facts() {
     }
     assert_eq!(c.send(vec![late], false).await.kind, 1);
     let told = c.told_at(remove(made.names[&1]), false, planned).await;
+    let stale = Value::Text(Name::new("edit.stale").unwrap());
+    assert_eq!((told.get(&4), told.get(&14)), (Some(&stale), None));
+    let told = c.told(remove(made.names[&1]), false).await;
     let fact = Value::Map(BTreeMap::from([(1, Value::Uint(2))]));
     assert_eq!(told.get(&14), Some(&fact), "{told:?}");
     let made = c.send(vec![empty], false).await;

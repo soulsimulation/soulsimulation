@@ -1,0 +1,23 @@
+# Trial, never merged.
+name: trial l22 oks
+on: { push: { branches: [trial/l22-oks] } }
+permissions: { contents: read }
+concurrency: { group: trial-l22-oks, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: '0', BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+      - run: |
+          cd v2; bad=0
+          t() { n=$1; shift; c=0; cargo test --locked "$@" > $n.log 2>&1 || c=$?; [ $c = 0 ] || bad=1; echo "== $n rc=$c"; grep -aE '^(error|warning: unused)|^test .*FAILED|^test result|panicked at' -A9 $n.log | cut -c1-600 | head -150 || true; }
+          cargo fmt --all -- --check > fmt.log 2>&1 || { bad=1; echo "== FORMAT"; head -40 fmt.log; }
+          t facts -p worldd --test check_only --test as_it_stood --test edit
+          t went -p worldd --lib -- went_with undo::
+          cargo clippy --locked -p replica -p sim -p worldd --all-targets -- -D warnings > clippy.log 2>&1 || { bad=1; echo "== CLIPPY"; grep -aE '^(error|warning)' -A12 clippy.log | head -120; }
+          exit $bad

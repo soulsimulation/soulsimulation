@@ -6,8 +6,8 @@
 //! - **Somebody's own** come first, by name with whose each is ([`replica::who_may::ownership`]: marked itself, or in
 //!   something that is); the others by kind and number.
 //! - What is in a closed container or not for everyone is counted, and neither named nor said to be anybody's.
-//! - **As the world is when the edit is made.** It is read on the tree just before that. What was put on or in a thing in
-//!   there since the edit was planned goes too, and is said; put into what the edit names itself, it makes the edit stale.
+//! - **As the world is when the edit is made.** It is read on the tree just before that. Nothing goes that its sender's
+//!   world hadn't: an edit that takes something away is stale once anything in it, however deep, has changed.
 
 use crate::undo::said::{self, Said};
 use replica::edit::{Op, Ref};
