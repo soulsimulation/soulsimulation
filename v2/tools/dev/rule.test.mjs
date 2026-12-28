@@ -3,7 +3,7 @@
 // ahead, and behind which walls, is its own test (worldd's edit_served, `addon`). No socket.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -40,12 +40,13 @@ if (q) {
   w.addons = { ...w.addons, [q]: { name: path.basename(of('--' + q), '.wasm'), module } };
 } else if (a.includes('--clear')) { const one = of('--clear'); w.addons = one ? { ...w.addons, [one]: 'none' } : { weather: 'none', ...(w.addons?.pace && { pace: 'none' }) }; }
 else { console.log('weather: how it stands'); process.exit(); }
-fs.writeFileSync(meta, JSON.stringify(w));
+fs.writeFileSync(meta + '.new', JSON.stringify(w)); fs.renameSync(meta + '.new', meta);
 `;
 /** run.sh as far as it is asked: at SIGUSR1 it starts the world again, which then says what it goes by. `skip`: it skips the rule. */
 const RUN = `const fs = require('node:fs'), [dir, how] = process.argv.slice(1), log = dir + '/logs/worldd.log';
 const health = () => { const all = Object.entries(JSON.parse(fs.readFileSync(dir + '/world/world.json', 'utf8')).addons ?? {}).filter(([, it]) => it.name), on = Object.fromEntries(all.map(([q, it]) => [q, { ...it, on_since: '2026-12-27', ...(how === 'skip' && { skipped_since: '2026-12-27', because: 'it took too long' }) }]));
-  fs.writeFileSync(dir + '/world/health.json', JSON.stringify({ at_unix_ms: Date.now(), ...(all.length && { addons: on }) })); };
+  const file = dir + '/world/health.json';   // renamed into place, as the real one is: nobody reads half of it
+  fs.writeFileSync(file + '.new', JSON.stringify({ at_unix_ms: Date.now(), ...(all.length && { addons: on }) })); fs.renameSync(file + '.new', file); };
 process.on('SIGUSR1', () => { fs.appendFileSync(log, 'run.sh: worldd stopped for a restart at now\\n'); fs.appendFileSync(dir + '/signals', '1');
   setTimeout(() => { fs.appendFileSync(log, 'listening ' + dir + '/w.sock\\n'); setInterval(health, 300); }, 100); });
 fs.writeFileSync(log, 'listening ' + dir + '/w.sock\\n'); health(); console.log('up'); setInterval(() => {}, 1000);`;
