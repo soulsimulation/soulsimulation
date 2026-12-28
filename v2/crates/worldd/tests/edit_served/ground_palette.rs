@@ -257,7 +257,11 @@ async fn a_creator_gives_the_world_a_mood_and_an_undo_takes_it_back() {
         seq += 1;
         let asked = edit_batch_intent(&w, creator, seq, version, ops);
         let (got, _) = send(&mut ws, asked).await;
-        let want = if refused { sim::edit::weather::PARTIAL } else { "" };
+        let want = if refused {
+            sim::edit::weather::PARTIAL
+        } else {
+            ""
+        };
         assert_eq!(got.reason, want, "{got:?}");
         assert_eq!(got.kind, 1 + u64::from(refused), "{got:?}");
         version = got.version;
