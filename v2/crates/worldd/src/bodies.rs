@@ -87,6 +87,7 @@ use sim::speech::{self, Hearing};
 use sim::spots::Target;
 use sim::timers::DueList;
 use sim::walk::town::Town;
+use sim::walk::town::beside::Beside;
 use skills::route::Route;
 use skills::wind_down::{self, Do, Ground, Order, Phase, WindDown};
 
@@ -368,6 +369,10 @@ pub fn wear_step(
     format!(", or wear a smaller body: {}", named.join(" or "))
 }
 
+/// What a walk's goal was moved off: the passage in whose clearance it lay (the thing it belongs to, and its kind), or, with
+/// no kind, the thing that stands there (#11675).
+pub type MovedOff = (Id, Option<sim::links::Kind>);
+
 /// The world's bodies: a town, the runner of skills over it with the one controller, and the moves and seats.
 pub struct Bodies {
     /// #9074: the world's body catalogue as a too-narrow answer names it, each preset's name and class (none: the world
@@ -399,8 +404,8 @@ pub struct Bodies {
     pub stopped_short: BTreeMap<Id, (u64, bool)>,
     /// #5254: each walk done at a place moved off the point it was sent to (that point in a passage's clearance or off
     /// its ground), how far, mm, and the passage it cleared (the thing it belongs to and its kind; none off the
-    /// ground), until its answer is written.
-    pub goal_moved: BTreeMap<Id, (u64, Option<(Id, sim::links::Kind)>)>,
+    /// ground) or the thing that stands at that point (no kind, #11675), until its answer is written.
+    pub goal_moved: BTreeMap<Id, (u64, Option<MovedOff>)>,
     /// Each walk refused every place it could be granted (`spot-none-near`, `spot-none-free`), and each sit, lie or rise
     /// refused at its contact: why, and what to do next, until its answer is written (#5582).
     pub no_spot: BTreeMap<Id, Refusal>,
@@ -427,6 +432,9 @@ pub struct Bodies {
     /// Each started walk's target, and the point on it when it was sent to one, kept to its end however it ends
     /// (0.133): how far from it a done walk ended is measured then.
     walked_to: BTreeMap<Id, (Id, Option<Vec3>)>,
+    /// #11675: each walk sent beside what stands at the point it was sent to ([`sim::walk::town::beside`]), until it
+    /// ends however it ends.
+    by_thing: BTreeMap<Id, Beside>,
     /// Each done walk's target and how far from it the walk ended, mm, until its end is written ([`Bodies::away`]).
     away_of: BTreeMap<Id, (Id, u64)>,
     /// Each body's pose as last written to the log ([`Bodies::moved`]).
@@ -842,6 +850,7 @@ impl Bodies {
             thing_moved: BTreeMap::new(),
             took: BTreeMap::new(),
             walked_to: BTreeMap::new(),
+            by_thing: BTreeMap::new(),
             away_of: BTreeMap::new(),
             logged: BTreeMap::new(),
             crossed: BTreeMap::new(),
@@ -2298,27 +2307,35 @@ impl Bodies {
     /// up). A point in a doorway's or a stair's clearance is walked to as before (#5254: moved out to a walker's
     /// clearance, ended `walk.goal-moved`), and so is one with no ground under it within a walker's goal tolerance
     /// of ground a body stands on ([`STOPPED_SHORT_MM`]), on that ground's level (#5596: a raised floor's, not the
-    /// open ground cut out under it); farther, it is refused `walk.no-ground-there`, naming the
-    /// nearest point the walker may stand on and reach on the spot tables' rings out to 7 m (map lookups only).
-    fn ground_point(&mut self, body: Id, p: Vec3) -> R<Target> {
+    /// open ground cut out under it). One where a thing stands goes beside it on the same storey (#11675,
+    /// [`Bodies::beside_thing`]), when `sent` there by an order: a place the world gives (a member's in an activity, a
+    /// seat's stand point) is that place or none. Any other is refused `walk.no-ground-there`, naming the
+    /// nearest point the walker may stand on and reach on the spot tables' rings out to 7 m (map lookups only). With the
+    /// target, what stands at the point when the walk goes beside it, read once here for the walk's end.
+    fn ground_point(&mut self, body: Id, p: Vec3, sent: bool) -> R<(Target, Option<Beside>)> {
         let ground = self.town.ground;
         let Some(b) = self.runner.controller.body(body).cloned() else {
-            return Ok(Target::new(ground, p));
+            return Ok((Target::new(ground, p), None));
         };
         // A point in a passage's clearance on the open ground (#5254) as before: the spot tables move it out. One on
         // a floor above the ground goes to that floor (the top of a frame's ladder is in the ladder's clearance).
         let passage = self.town.passage_at(ground, p).is_some();
+        if sent && let Some(by) = self.beside_thing(body, p) {
+            return Ok((Target::new(by.node, by.at), Some(by)));
+        }
         let view = self.town.view_for(body)?;
         match view.level_under(&b, p) {
-            Some((node, at)) if node != ground || !passage => return Ok(Target::new(node, at)),
-            _ if passage => return Ok(Target::new(ground, p)),
+            Some((node, at)) if node != ground || !passage => {
+                return Ok((Target::new(node, at), None));
+            }
+            _ if passage => return Ok((Target::new(ground, p), None)),
             _ => {}
         }
         // Ground within a walker's goal tolerance: the level it is on, the point in its frame (#5596: a point in the
         // clearance of a raised floor's wall is walked to on that floor, not on the open ground beside the building).
         let near = i64::try_from(STOPPED_SHORT_MM).unwrap_or(0) * 1000;
         if let Some((node, at)) = view.level_near(&b, p, near) {
-            return Ok(Target::new(node, at));
+            return Ok((Target::new(node, at), None));
         }
         let (pitch, far) = (sim::spots::PITCH, sim::spots::PITCH * sim::spots::RINGS);
         let nearest = match view.standable_near(&b, p, pitch, far) {
@@ -2344,6 +2361,17 @@ impl Bodies {
         })
     }
 
+    /// #11675: where `body`'s walk to point `p` of the open ground goes when a thing stands there
+    /// ([`sim::walk::town::View::beside_thing`]), but in a passage's clearance, which moves it out of its own.
+    fn beside_thing(&mut self, body: Id, p: Vec3) -> Option<Beside> {
+        let b = *self.runner.controller.body(body)?;
+        let radius = self.town.size_of(body).radius_mm();
+        if self.town.passage_at(self.town.ground, p).is_some() {
+            return None;
+        }
+        self.town.view_for(body).ok()?.beside_thing(&b, radius, p)
+    }
+
     /// Where a walk to `node` goes: `point` in its frame, on a node a body stands on (`no-surface` on any other); with none, the stand point of `node`'s seat; else a free
     /// standing spot in `node` (C14): its middle by E2's shared library (`replica::select`, a client's answer at the
     /// same version), for N9's table to grant the nearest free legal standing spot to, the same every run.
@@ -2367,7 +2395,8 @@ impl Bodies {
         }
         if let Some(p) = point {
             if node == self.town.ground {
-                return self.ground_point(body, p);
+                let sent = world.is_some();
+                return self.ground_point(body, p, sent).map(|(to, _)| to);
             }
             if !self.town.surfaces.contains_key(&node) && !self.town.map.is_floor(node) {
                 return Err(refusal("no-surface", node));
@@ -2775,6 +2804,7 @@ impl Bodies {
             + self.walked_again.len()
             + self.aimed.len()
             + self.beside_it.len()
+            + self.by_thing.len()
             + self.thing_moved.len()
             + self.held_off_by.len()
             + self.approach.len()
@@ -3273,7 +3303,16 @@ impl Bodies {
             }
             match ask {
                 Ask::Walk { node, point, gait } => {
-                    let mut goal = self.goal(world, a.body, node, point);
+                    // #11675: what stands at a point of the open ground is read once, with the walk's goal.
+                    let (mut goal, by) = match point {
+                        Some(p) if node == self.town.ground => {
+                            match self.ground_point(a.body, p, world.is_some()) {
+                                Ok((to, by)) => (Ok(to), by),
+                                Err(why) => (Err(why), None),
+                            }
+                        }
+                        _ => (self.goal(world, a.body, node, point), None),
+                    };
                     // #9242: one that would end where others put `node` up ends beside it.
                     let mut beside_it = false;
                     if let Some((thing, to)) = beside.remove(&id)
@@ -3341,6 +3380,9 @@ impl Bodies {
                         }
                         if beside_it {
                             self.beside_it.insert(id);
+                        }
+                        if let Some(by) = by {
+                            self.by_thing.insert(id, by);
                         }
                     } else {
                         self.walked_to.remove(&id);
@@ -4048,7 +4090,9 @@ impl Bodies {
                 {
                     match self.town.passage_at(t, p) {
                         Some(why) => {
-                            self.goal_moved.insert(id, (asked, Some(why)));
+                            let (thing, kind) = why;
+                            self.goal_moved
+                                .insert(id, (asked, Some((thing, Some(kind)))));
                         }
                         // #7483: a point another body keeps (its place, or it stands there, within both radii) on ground
                         // the walker may stand on and reach (`View::stand_reached`, as the crowd below; a point off its
@@ -4198,6 +4242,21 @@ impl Bodies {
                     let gap = point
                         .and_then(|p| self.gap_to(body, t, p))
                         .or_else(|| self.gap_of(world, t, body));
+                    // #11675: beside what stands at the point it was sent to, it says so, and how far from that point.
+                    let by = self.by_thing.get(&id).copied().filter(|by| {
+                        by.node == t
+                            && !self.short.contains(&id)
+                            && !self.stopped_short.contains_key(&id)
+                    });
+                    let gap = match by {
+                        Some(by) => self.gap_to(body, by.node, by.asked),
+                        None => gap,
+                    };
+                    if let (Some(by), Some(mm)) = (by, gap) {
+                        let told = world.is_none_or(|w| w.closed.tells_of(w.tree, by.thing, None));
+                        self.goal_moved
+                            .insert(id, (mm, told.then_some((by.thing, None))));
+                    }
                     if let Some(mm) = gap {
                         self.away_of.insert(id, (t, mm));
                         // A2-4: the body that has taken its point (#5619), else the other body nearest it, for its end
@@ -4212,8 +4271,9 @@ impl Bodies {
                             self.held_off_by.insert(id, by);
                         }
                     }
-                    self.face(world, body, t);
+                    self.face(world, body, by.map_or(t, |by| by.thing));
                 }
+                self.by_thing.remove(&id);
                 // #7253: a bare sit's walk to its place, ended: done (or as near as the crowd allows), the sit is asked
                 // again from there; ended otherwise, the sit is answered with how its walk ended.
                 if let Some(ask) = self.approach.get(&id).copied() {
@@ -4238,6 +4298,7 @@ impl Bodies {
         self.walked_again.retain(|id, _| live.contains(id));
         self.aimed.retain(|id, _| live.contains(id));
         self.beside_it.retain(|id| live.contains(id));
+        self.by_thing.retain(|id, _| live.contains(id));
         out
     }
 

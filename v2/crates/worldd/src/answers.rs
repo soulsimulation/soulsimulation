@@ -2266,8 +2266,9 @@ struct Clock {
     down_late: BTreeMap<Id, Micros>,
     /// How far from its target the walk being ended stood, mm, for its end's field 7 ([`Clock::note_away`]).
     away_next: Option<u64>,
-    /// The passage a walk's goal was moved off, for the next note (fields 9 and 10, #5254).
-    passage_next: Option<(Id, sim::links::Kind)>,
+    /// The passage a walk's goal was moved off, or the thing that stands there, for the next note (fields 9 and 10,
+    /// #5254, #11675).
+    passage_next: Option<crate::bodies::MovedOff>,
     /// [`Clock::form_ended`]'s words for the next note (#5063: a move made from afar), field 8.
     words_next: Option<String>,
     /// The other body nearest a crowded walk's point, for the next note (field 11, A2-4).
@@ -3766,15 +3767,17 @@ pub const DONE_SHORT: &str = "done.as-near-as-the-crowd-allows";
 /// A walk done at a place moved off the point it was sent to (#5254): that point in a doorway's or a stair's clearance,
 /// moved out to a walker's clearance of it (A3: [`sim::spots::CLEAR`], 0.7 m, round its ends, half that past its width
 /// along its line), however far that is; or
-/// off the ground a body stands on, within a walker's goal tolerance of it ([`crate::bodies::STOPPED_SHORT_MM`]). A walk
+/// off the ground a body stands on, within a walker's goal tolerance of it ([`crate::bodies::STOPPED_SHORT_MM`]); or
+/// where a thing stands, the walk done beside it (#11675). A walk
 /// held off its point by a crowd is [`DONE_SHORT`] (A2-4) instead. Said as its end's word, with how far (field 7, mm)
 /// and, for a passage, the thing it belongs to (field 9) and its kind (field 10: `doorway`, `stairs`, `ramp`, `ladder`
-/// or `step`).
+/// or `step`); for a thing that stands there, it and `thing`.
 pub const GOAL_MOVED: &str = "walk.goal-moved";
 
-/// A passage's kind as a walk's end names it (field 10, [`GOAL_MOVED`]).
-fn passage_word(kind: sim::links::Kind) -> &'static str {
+/// A passage's kind as a walk's end names it (field 10, [`GOAL_MOVED`]); none, a thing that stands there.
+fn passage_word(kind: Option<sim::links::Kind>) -> &'static str {
     use sim::links::Kind;
+    let Some(kind) = kind else { return "thing" };
     match kind {
         Kind::Doorway => "doorway",
         Kind::Stairs => "stairs",
