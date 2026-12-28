@@ -16,6 +16,7 @@ export { buildingBuffers, type BuildingJob, type BuildingBuffers } from './build
 import { groundRealismFor } from './ground-palette.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { decalGroups } from './faces.ts'; // XP8 hook
+import { houseWear } from '../rendering/look/first-names.ts';
 import { addShadowProxy, proxiedCasters, removeShadowProxies, setShadowCut } from './shadow-proxy.ts';
 // Z2: { def hash: the def hash its random facade details are drawn from }. A size-range or plan-footprint edit to a
 // library building changes its hash but not its look, so the edited def keeps the facade of the revision it replaced
@@ -39,7 +40,7 @@ registerMesh({
       // lane W1: the geometry may already have been made in a worker (prefetchBuilding, at the world's first build)
       const job = buildingJob(ctx, L, paint), mat = L.material in FACADE ? L.material : 'plaster';
       // W2b: old Eden's per-building finish; Eden's own look (the meadow ground) varies painted render
-      const finish = buildingFinish(mat, paint, col(ctx.params.roofColor, '#8a3b2a'), job.seed, groundRealismFor((ctx.model.state as { ground?: { palette?: string } }).ground?.palette), Number(ctx.params.wear) || 0);
+      const finish = buildingFinish(mat, paint, col(ctx.params.roofColor, '#8a3b2a'), job.seed, groundRealismFor((ctx.model.state as { ground?: { palette?: string } }).ground?.palette), houseWear(ctx.params.wear)); // how it is drawn only: its colours fade by its own `wear` alone (building-buffers.ts)
       const built = emitBuilding(L, takeBuilt(key) ?? buildingBuffers(job), ctx.materials, finish);
       tpl = built.group;
       for (const group of decalGroups(ctx.params.decals, ctx.baked?.slots, L.yaw)) tpl.children[0].add(group); // XP8 hook: wall decals
