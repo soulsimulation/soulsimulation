@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { drawnInstead, placeModel } from '../../gen-mesh/placed-models.ts';
+import { drawnInstead, placedAnew, placeModel } from '../../gen-mesh/placed-models.ts';
 import { CORNER, paneBodies, paneUniforms, SHARED } from './pane-glass.ts';
 import { markPaneSides } from './pane-sides.ts';
-import { LookNext, tiered, type LookFrameContext } from './index.ts';
+import { LookNext, registerLookFrame, tiered, type LookFrameContext } from './index.ts';
 import type { LookTier } from './tiered.ts';
 import type { WorldLookEntry } from './record.ts';
 
@@ -126,7 +126,10 @@ void test('the panes of a level that takes the place of another throw no shadow 
   far.removeFromParent(); object.add(near); drawnInstead(placed(far), () => {}); frame(); assert.deepEqual(casts(), [], 'another level'); assert.equal(baked.userData.stillChanged, 1, 'and the shadow of still things is drawn anew');
   near.removeFromParent(); object.add(far); drawnInstead(placed(far), null); frame(); assert.deepEqual(casts(), [], 'the first one again, whose shadow was given back while it was out');
   object.add(joined); placeModel(placed(joined)); frame(); assert.deepEqual(casts(), [], 'a part that joins'); assert.equal(baked.userData.stillChanged, 3);
-  frame(); assert.equal(baked.userData.stillChanged, 3); look.dispose();
+  frame(); assert.equal(baked.userData.stillChanged, 3);
+  // between two frames: gone before the shadow of still things is planned (still-sun.ts, order -95)
+  const planned: string[][] = []; registerLookFrame({ id: 'as still-sun', order: -95, frame: () => { planned.push(casts()); } }); frame(); planned.length = 0;
+  far.removeFromParent(); object.add(near); placedAnew(); frame(); assert.deepEqual(planned, [[]]); look.dispose();
 });
 
 /** What the shader does for one corner: above 0, its face is turned outwards. */

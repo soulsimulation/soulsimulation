@@ -446,6 +446,8 @@ function placeBodies(meshes: readonly THREE.Mesh[], shell: readonly string[]) {
     asking.push(markPaneSides(mesh, new THREE.Vector3((body.min.x + body.max.x) / 2, body.min.y * 0.75 + body.max.y * 0.25, (body.min.z + body.max.z) / 2)));
   }
 }
+/** Once more before whoever keeps the shadow of still things (still-sun.ts, -95): some models change between two frames. */
+registerLookFrame({ id: 'panes-shadows', order: -96, frame({ scene, light, record }) { if (lookedFor !== placedChanges() && noShadows(scene, record, false)) shadowsAnew(light); } });
 registerLookFrame({
   id: 'panes', order: 60,
   start: ({ scene, light }) => () => {
