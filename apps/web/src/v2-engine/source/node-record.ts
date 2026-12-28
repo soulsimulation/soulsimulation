@@ -110,6 +110,8 @@ export function nodeRecord(v: Map<number, unknown>, without: Partial<Record<Row,
     rot: ((pose?.get(3) as unknown[]) ?? [1 << 30, 0, 0, 0]).map(num) as NodeRec['rot'],
     at: moved ? num(moved.get(1)) : null,
   };
+  const on = pose?.get(4) as Fields | undefined; // #11471: what it stands on or floats in, which an edit that lifts it with the ground says again
+  if (on?.has(2)) rec.support = [num(on.get(1)), key(on.get(2) as IdValue), on.has(3) ? num(on.get(3)) : null];
   for (const [name, read] of ROWS) if (!without[name]) read(rec, f);
   return rec;
 }
