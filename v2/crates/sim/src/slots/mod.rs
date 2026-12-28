@@ -1103,6 +1103,9 @@ fn free_in(used: &[(Id, Id)], tree: &Tree, thing: Id, by: &[Id]) -> R<()> {
 /// #8794: the refusal of a place nobody can stand at to take it ([`Slots::set_ground`]).
 pub const PLACE_NO_GROUND: &str = "place-no-ground";
 
+/// #11559: the refusal of a place on a thing that has fallen over ([`PlaceAt::overturned`]).
+pub const PLACE_OVERTURNED: &str = "place-overturned";
+
 /// #10926: the refusal of one who asks for a place of a thing and names none, where only a place is free that the world
 /// chooses for nobody ([`Slots::set_by_name`]).
 pub const PLACE_BY_NAME: &str = "place-by-name";
@@ -1420,6 +1423,16 @@ impl PlaceAt {
             }),
             _ => Ok(Quat::IDENTITY),
         }
+    }
+
+    /// #11559: whether its thing has fallen over: turned so far that its top points more to the side, or down, than up
+    /// (more than 45 degrees off level, whichever way). One leaning less is used as it is.
+    pub fn overturned(&self) -> bool {
+        let [w, x, y, z] = self.facing.parts().map(i128::from);
+        // How far the thing's own up still points up, of `UNIT` squared.
+        let up = w * w + y * y - x * x - z * z;
+        let unit = i128::from(replica::pose::UNIT);
+        up <= 0 || 2 * up * up < unit.pow(4)
     }
 
     /// The stand point in the floor's frame, µm (its height is the floor's, found when the body is placed).
@@ -2575,6 +2588,10 @@ impl Slots {
             for g in ground_of(&at) {
                 self.by_ground.entry(g).or_default().insert(key);
             }
+            // #11559: who waits for it is told that it has fallen over, and (below) that it stands again.
+            if at.overturned() {
+                self.changed.push(key.0);
+            }
             self.places.insert(key, at);
         }
     }
@@ -2592,6 +2609,9 @@ impl Slots {
             let Some(at) = self.places.remove(&key) else {
                 continue;
             };
+            if at.overturned() {
+                self.changed.push(thing);
+            }
             for g in ground_of(&at) {
                 if let Some(on) = self.by_ground.get_mut(&g) {
                     on.remove(&key);
@@ -2647,6 +2667,15 @@ impl Slots {
         self.no_ground.contains(&(thing, slot))
     }
 
+    /// #11559: whether `thing`'s place in `slot` is on a thing that has fallen over ([`PlaceAt::overturned`]): it is not
+    /// offered, not counted free and not chosen, and asked for by name it is refused [`PLACE_OVERTURNED`], until its
+    /// thing is upright again; a body in it keeps it. Read from the place as it is filed, never stored. A place whose
+    /// thing moves, or that runs with its cabin, is offered as its course offers it.
+    pub fn overturned(&self, thing: Id, slot: u64) -> bool {
+        let at = self.places.get(&(thing, slot));
+        at.is_some_and(PlaceAt::overturned) && !self.moves(thing)
+    }
+
     /// #9009: `thing`'s place in `slot` was asked for while it waits to be judged again (`judging` true), or has been
     /// judged (false). While it waits so it is not offered, and asked for by name it is refused [`PLACE_JUDGING`]:
     /// whether somebody can stand at it is not yet known. A place of a thing on a course is never so (its ground is
@@ -2671,13 +2700,27 @@ impl Slots {
     }
 
     /// #8794: why `thing`'s place in `slot` (with none, the first such place of it) is not offered to `body` though
-    /// nobody holds all of it: nobody can stand where it is taken from. `None` when that is not why, and for a body
-    /// seated in another place of `thing`, which moves over to it without standing up (#7265).
+    /// nobody holds all of it: nobody can stand where it is taken from. #11559: or, held or not, its thing has fallen
+    /// over. `None` when neither is why, and for a body seated in another place of `thing`, which moves over to it
+    /// without standing up (#7265).
     pub fn ground_refused(&self, body: Id, thing: Id, slot: Option<u64>) -> Option<Refusal> {
         if self.seated_in(body).is_some_and(|(t, _)| t == thing) {
             return None;
         }
         let range = (thing, slot.unwrap_or(0))..=(thing, slot.unwrap_or(u64::MAX));
+        // #11559: a fallen thing's place is none, whatever its ground, and to wait until its sitter leaves is no use.
+        if let Some((_, n)) = (self.places.range(range.clone()).map(|(key, _)| *key))
+            .find(|key| self.overturned(key.0, key.1))
+        {
+            return Some(Refusal {
+                name: PLACE_OVERTURNED,
+                detail: format!(
+                    "slot {n} of {}: it has fallen over, so nobody can sit, lie or stand in this place; next: ask \
+                     for a place on another thing, or pick it up and set it down again; its creator can stand it up",
+                    show(thing)
+                ),
+            });
+        }
         // #9009: a place that waits to be judged again is not refused on an answer that may be old.
         if let Some((_, n)) = self
             .judging
@@ -3156,9 +3199,12 @@ impl Slots {
     }
 
     /// The lowest free place of the seat `key` that `ok` keeps (#8492: one that takes the body, [`Slots::takes`]); none of
-    /// a seat nobody can stand at (#8794).
+    /// a seat nobody can stand at (#8794), or of a thing that has fallen over (#11559).
     fn free_spot_where(&self, key: Key, ok: &dyn Fn(u32) -> bool) -> Option<u32> {
-        if self.no_ground.contains(&key) || self.judging.contains(&key) {
+        if self.no_ground.contains(&key)
+            || self.judging.contains(&key)
+            || self.overturned(key.0, key.1)
+        {
             return None;
         }
         self.unheld_spot(key, ok)
@@ -3171,11 +3217,15 @@ impl Slots {
     }
 
     /// The free places of the seat of `thing` in `slot`, lowest first (E16); none for a slot that is no seat, or that
-    /// nobody can stand at (#8794).
+    /// nobody can stand at (#8794) or whose thing has fallen over (#11559).
     pub fn free_places(&self, thing: Id, slot: u64) -> Vec<u32> {
         let at = self.places.get(&(thing, slot));
         let most = at
-            .filter(|_| !self.no_ground(thing, slot) && !self.judging(thing, slot))
+            .filter(|_| {
+                !self.no_ground(thing, slot)
+                    && !self.judging(thing, slot)
+                    && !self.overturned(thing, slot)
+            })
             .map_or(0, PlaceAt::most);
         (0..most)
             .filter(|k| !self.held.contains_key(&(thing, slot, *k)))

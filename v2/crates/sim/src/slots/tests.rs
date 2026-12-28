@@ -6482,6 +6482,9 @@ mod holds;
 /// #11089: the height on the way onto a seat and off it.
 mod seat_height;
 
+/// #11559: a place on a thing that has fallen over.
+mod overturned;
+
 /// #8000: a body held in a place gives BUILDSAFE the rise its seat would give it ([`Slots::rise_of`]): the seat, its
 /// body's own place in it, its thing's boxes and other seats, and whether it stood. A body held in no place has none.
 /// One that stood in a place of several rises from its own place; one seated there, from the seat's stand point.
