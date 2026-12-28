@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { airLight, ACROSS_FRAG, BLUR_FRAG, MARCH_FRAG, readAirLight, volumeUniforms } from '../air-light.ts';
 import { AirDust } from '../air-dust.ts';
 import { insertShaderText } from '../material-hooks.ts';
-import { cutSoftly } from '../own-alpha.ts';
+import { cutSoftly, laidOver } from '../own-alpha.ts';
 import { registerLookFrame, registerLookPass, registerLookPatch } from '../registry.ts';
 import { passMaterial } from '../scene-passes.ts';
 
@@ -129,7 +129,7 @@ registerLookPatch({
   id: 'air-distance', order: 960, uniforms: haze, // after 'sky-share', which reads the colour before this
   applies: (m, _object, { air: k }) => {
     const own = m as THREE.ShaderMaterial & { fog?: boolean };
-    return k.haze > 0 && own.fog === true && (m.blending === THREE.NormalBlending || cutSoftly(m)) && (!own.isShaderMaterial || own.fragmentShader.includes(FOG));
+    return k.haze > 0 && own.fog === true && (m.blending === THREE.NormalBlending || cutSoftly(m) || laidOver(m)) && (!own.isShaderMaterial || own.fragmentShader.includes(FOG));
   },
   patch: (shader) => {
     if (!THREE.ShaderChunk.fog_pars_fragment.includes('varying vec3 vEdenAtmosW;')) return false;

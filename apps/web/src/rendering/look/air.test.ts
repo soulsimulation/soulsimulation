@@ -8,6 +8,7 @@ import { AirDust } from './air-dust.ts';
 import { dustTime } from './groups/air.ts';
 import { LOOK_DEFAULTS, resolveLook } from './record.ts';
 import { lookPasses, lookPatches, type LookShader } from './registry.ts';
+import { beyond } from '../../gen-mesh/beyond.ts';
 import { SOFT_EDGE } from '../../gen-mesh/soft-cut.ts';
 
 const shadowed = (intensity: number) => {
@@ -39,6 +40,7 @@ void test('distance goes into what the page fogs, and leaves glow and unfogged t
   assert.equal(on(new THREE.MeshStandardMaterial()), true); assert.equal(on(new THREE.MeshBasicMaterial({ fog: false })), false);
   assert.equal(on(new THREE.MeshBasicMaterial({ blending: THREE.AdditiveBlending })), false); assert.equal(on(new THREE.ShaderMaterial()), false);
   assert.equal(on(new THREE.MeshStandardMaterial(SOFT_EDGE)), true, 'an edge cut softly hides what lies behind it: a worn way far off lies in the same air as the ground beside it');
+  assert.equal(on(beyond(new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.98 }), 0, true)), true, 'the sea past the view\'s end lies in the same air as the sea before it');
   assert.equal(on(new THREE.MeshStandardMaterial({ transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor })), false);
   const shader = { vertexShader: '', fragmentShader: 'void main() {\n#include <fog_fragment>\ngl_FragColor.a = 1.0 - lookPart;\n}', uniforms: {} } as unknown as LookShader;
   assert.notEqual(patch.patch!(shader, { material: new THREE.MeshStandardMaterial(), record, tier: 'full' }), false);

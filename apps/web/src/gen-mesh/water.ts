@@ -40,10 +40,11 @@ export const seaMurk = (sea: { murk?: unknown }): number => (typeof sea.murk ===
 export type SeaCalm = { calm: number; shallow: string; without?: readonly [number, number, number, number] };
 export const seaCalm = (sea: { calm?: unknown; shallow?: unknown }): SeaCalm | null => (typeof sea.calm === 'number' && sea.calm > 0 && !onPhone() ? { calm: Math.min(1, sea.calm), shallow: typeof sea.shallow === 'string' ? sea.shallow : '#6f7a68' } : null);
 export type SeaBed = { x: number; z: number; r: number };
-/** `flow` m/s along +u (rivers), 0 for still water. `color` the deep tint. `letGo`: see LET_GO (waterMesh sets the view's end). */
-export function waterMaterial(opts: { flow?: number; color?: string; opacity?: number; letGo?: SeaBed | null; still?: SeaCalm | null } = {}): THREE.MeshStandardMaterial {
-  const flow = opts.flow ?? 0, color = opts.color ?? '#3a7ca8', opacity = opts.opacity ?? 0.8, bed = opts.letGo ?? null, still = opts.still ?? null, phone = onPhone();
-  const key = `${flow}|${color}|${opacity}|${bed ? `${bed.x} ${bed.z} ${bed.r}` : ''}${still ? `|${still.calm} ${still.shallow} ${still.without ?? ''}` : ''}`;
+/** `flow` m/s along +u (rivers), 0 for still water. `color` the deep tint. `letGo`: see LET_GO (waterMesh sets the view's end). `past`: a calm sea's
+ *  other part, past the view's end: the air greys it as it does this part, or the sea has a line where the one goes over into the other. */
+export function waterMaterial(opts: { flow?: number; color?: string; opacity?: number; letGo?: SeaBed | null; still?: SeaCalm | null; past?: boolean } = {}): THREE.MeshStandardMaterial {
+  const flow = opts.flow ?? 0, color = opts.color ?? '#3a7ca8', opacity = opts.opacity ?? 0.8, bed = opts.letGo ?? null, still = opts.still ?? null, past = opts.past === true, phone = onPhone();
+  const key = `${flow}|${color}|${opacity}|${bed ? `${bed.x} ${bed.z} ${bed.r}` : ''}${still ? `|${still.calm} ${still.shallow} ${still.without ?? ''}${past ? ' past' : ''}` : ''}`;
   const hit = cache.get(key); if (hit) return hit;
   // flowing water: a softer glint (no white glare bands at grazing angles)
   const m = new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: flow > 0 ? 0.34 : 0.18, metalness: flow > 0 ? 0.06 : 0.12, side: THREE.DoubleSide, depthWrite: false,
@@ -89,7 +90,7 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
     // a calm sea carries both in one program, with or without a bed (#10723: each costs a first visit a sixth of a second behind the cover): no bed is one of no width, and no cap one past everything
     if (!bed && !still) return;
     shader.uniforms.uViewEnd = shared.uViewEnd; shader.uniforms.uBed = { value: bed ? new THREE.Vector3(bed.x, bed.z, bed.r) : new THREE.Vector3() };
-    if (still) shader.uniforms.uAirCap = { value: bed ? AIR_CAP_M : 1e9 };
+    if (still) shader.uniforms.uAirCap = { value: bed || past ? AIR_CAP_M : 1e9 };
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uViewEnd;\nuniform vec3 uBed;${still ? '\nuniform float uAirCap;' : ''}`)
       .replace('#include <opaque_fragment>', (still ? 'if (uBed.z > 0.0) ' : '') + LET_GO_GLSL + '\n#include <opaque_fragment>')
       // the scene's own air, only never thicker than AIR_CAP_M. It keeps three's line: the page's colour grade is in it and the look
