@@ -362,3 +362,42 @@ fn a_fog_is_set_with_its_weather_and_ends_with_it() {
     let alone = asked(&alone, world).expect("asked");
     assert_eq!(alone.expect_err("no weather").name, PARTIAL);
 }
+
+/// A creator's weather of the very kind the world's own has at its end leaves none of its levels behind: the kind stays,
+/// the levels are the table's again, and its fog ends at the same moment.
+#[test]
+fn i11569_a_weather_of_the_kind_that_follows_it_takes_its_levels_with_it() {
+    let mut w = W::new();
+    let (at, until) = (HOUR, 3 * HOUR);
+    let k = w.sky.cfg.weather(w.sky.cfg.cal.local(until).unwrap());
+    let (kind, own) = (name(crate::daylight::KINDS[k]), crate::daylight::LEVELS[k]);
+    let full = [100, 100, 100];
+    assert_ne!(own, full);
+    let fog = Value::Array(vec![sky::int(90), sky::int(until)]);
+    let mut write = set(&mut w.sky, kind.clone(), full, at, until).expect("set");
+    write.changes.push(replica::effects::Change::Set {
+        node: w.root,
+        field: replica::mood::F_FOG,
+        to: fog.clone(),
+        by: None,
+    });
+    w.put(at, (Cause::World, Actor::World), write);
+    let now = w.sky();
+    assert_eq!((now.weather.clone(), now.levels), (kind.clone(), full));
+    assert_eq!(replica::mood::fog(&fog), Some((90, now.weather_next)));
+
+    let fire = (w.sky)
+        .fire(&name(sky::T_WEATHER), until, &now)
+        .expect("the fire");
+    assert!(fire.event.is_some(), "the world hears that it changed");
+    w.put(until, (Cause::World, Actor::World), fire);
+    let after = w.sky();
+    assert_eq!((after.weather.clone(), after.levels), (kind, own));
+    assert_ne!(after.weather_next, until, "the fog has ended too");
+
+    // The table's own next change of nothing writes nothing but when it is asked again.
+    let quiet = (w.sky)
+        .fire(&name(sky::T_WEATHER), until, &after)
+        .expect("the fire");
+    assert!(quiet.event.is_none() && quiet.changes.len() == 1);
+}

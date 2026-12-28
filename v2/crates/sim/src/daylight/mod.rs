@@ -34,7 +34,7 @@ pub const SLOTS: usize = (DAY_US / SLOT_US) as usize;
 /// Edges looked through for a change before a timer is set anyway (its fire then writes no event).
 const MOST_EDGES: usize = 10_000;
 
-const KINDS: [&str; 6] = [
+pub(crate) const KINDS: [&str; 6] = [
     "souls:clear",
     "souls:cloudy",
     "souls:rain",
@@ -43,7 +43,7 @@ const KINDS: [&str; 6] = [
     "souls:storm",
 ];
 /// Each kind's cloud, rain and wind, 0 to 100.
-const LEVELS: [[i64; 3]; 6] = [
+pub(crate) const LEVELS: [[i64; 3]; 6] = [
     [10, 0, 10],
     [75, 0, 20],
     [90, 60, 30],
@@ -478,7 +478,13 @@ impl Daylight {
         ))
     }
 
-    fn weather(&mut self, t: Micros, now: Option<&Name>) -> Result<Write, TimeRefusal> {
+    /// The weather from `t` on, written where its kind or its levels are not `now`'s: a creator's weather of the kind
+    /// that comes after it has levels of its own, and they end with it.
+    fn weather(
+        &mut self,
+        t: Micros,
+        now: Option<(&Name, [i64; 3])>,
+    ) -> Result<Write, TimeRefusal> {
         let local = self.cfg.cal.local(t)?;
         let day = local.div_euclid(DAY_US);
         let ruled = match &mut self.rule {
@@ -514,7 +520,7 @@ impl Daylight {
         )?;
         let kind = name(KINDS[k]);
         let [cloud, rain, wind] = LEVELS[k];
-        let sets = if now == Some(&kind) {
+        let sets = if now == Some((&kind, LEVELS[k])) {
             Vec::new()
         } else {
             vec![
@@ -555,7 +561,7 @@ impl Daylight {
         match timer.as_str() {
             sky::T_LIGHT => self.light(t, Some(&now.light)),
             sky::T_DAY => self.day(t, Some(now.date)),
-            sky::T_WEATHER => self.weather(t, Some(&now.weather)),
+            sky::T_WEATHER => self.weather(t, Some((&now.weather, now.levels))),
             _ => {
                 return Err(Refusal {
                     name: "timer-unknown",
