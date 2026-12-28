@@ -7127,6 +7127,16 @@ impl Clock {
                     })
                     .map_err(crate::setdown::PartRefusal::from)
             });
+            // Written without its maps: the walkers' ground follows with the next change. A landing's load is owed its map.
+            if let (Ok(part), None, Some(b)) = (&done, &town, &mut self.bodies)
+                && r.step != crate::assembly::Step::GenericLanding
+            {
+                eprintln!(
+                    "worldd: carry.ground-behind: a holder of {} has no place on its ground yet: the next change cuts it",
+                    replica::world_model::show(r.activity)
+                );
+                b.town.left_behind(part);
+            }
             if done.is_ok() {
                 for t in lifts {
                     self.turns.0.insert(t.crew, t);
