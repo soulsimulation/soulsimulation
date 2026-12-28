@@ -1,0 +1,120 @@
+// A creator's own shapes in the kit's contract 2 (full-kit.ts) and the light of their glow (own-lights.ts).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { kindDef } from './creator-kinds.ts';
+import { drawnFull, fullKit } from './full-kit.ts';
+import { solidsDef } from './source/stream-scene.ts';
+import { ownLights, saidLights, shines } from './own-lights.ts';
+import { buildKit } from '../gen-mesh/kit.mesh.ts';
+import { MaterialLib } from '../gen-mesh/materials.ts';
+
+const rev = 'a'.repeat(16);
+const bytes = (r: object) => new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', owner: 'thing', text: { card: 'a thing' }, ...r }));
+const looked = (shape: object, more: object = {}, kind = 'mine:thing') => kindDef(`${kind}@${rev}`, bytes({ kind, geometry: { bounds_mm: [2000, 2000, 2000] }, looks: { shape, ...(more as { looks?: object }).looks }, ...Object.fromEntries(Object.entries(more).filter(([k]) => k !== 'looks')) }))!;
+const args = (d: ReturnType<typeof looked>) => (d.def.make as unknown as { args: { v?: number; surfaces?: boolean; shapes: Record<string, unknown>[] } }).args;
+const lib = new MaterialLib();
+const meshes = (a: object) => { const out: THREE.Mesh[] = []; buildKit(a as never, { materials: lib, tint: (_t: unknown, c: string) => c } as never).traverse((o) => { if ((o as THREE.Mesh).isMesh) out.push(o as THREE.Mesh); }); return out; };
+const ball = { kind: 'sphere', at: [0, 1000, 0], r: 300, color: '#ff3c00', glow: 600 };
+
+test('a creator\'s own shapes get the whole kit; a record that says v: 1 keeps the old look', () => {
+  assert.equal(drawnFull(undefined), true); assert.equal(drawnFull(1), false);
+  const plain = looked({ v: 1, shapes: [ball] }), full = looked({ shapes: [ball] });
+  assert.equal(args(plain).v, undefined); assert.equal(plain.def.components.lights, undefined); assert.equal(plain.shine, undefined);
+  assert.equal(args(full).v, 2); assert.equal(args(full).surfaces, true);
+  assert.notEqual(plain.def.hash, full.def.hash);
+});
+test('geometry parts get it too, and their holes are in metres', () => {
+  const ring = [[-200, -200], [200, -200], [200, 200], [-200, 200]], outer = ring.map((p) => p.map((x) => x * 4));
+  const d = kindDef(`mine:wall@${rev}`, bytes({ kind: 'mine:wall', geometry: { bounds_mm: [1600, 200, 1600], parts: [{ kind: 'extrude', at: [0, 0, 0], h: 200, polygon: outer, holes: [ring], material: 'stone' }] } }))!;
+  assert.deepEqual(args(d).shapes[0].holes, [[[-0.2, -0.2], [0.2, -0.2], [0.2, 0.2], [-0.2, 0.2]]]);
+  assert.ok(!d.def.name.endsWith('-box'));
+});
+test('the world\'s own kinds and the page\'s keep their look', () => {
+  for (const kind of ['eden:thing', 'mars:thing']) {
+    const d = looked({ shapes: [ball] }, {}, kind);
+    assert.equal(args(d).v, undefined, kind); assert.equal(d.def.components.lights, undefined, kind);
+    const boxes = solidsDef(`${kind}@${rev}`, [[0, 0, 500, 500, 0, 0, 1000]])!;
+    assert.equal((boxes.make as unknown as { args: { v?: number } }).args.v, undefined, kind);
+  }
+});
+test('a face whose number has no unit is left out, the shape and its other faces stay', () => {
+  const faces = [{ side: 'front', text: 'THE SEA', lines: 3 }, { side: 'back', text: 'THE SEA' }];
+  const d = kindDef(`mine:board@${rev}`, bytes({ kind: 'mine:board', geometry: { bounds_mm: [1000, 1000, 100], parts: [{ kind: 'box', at: [0, 500, 0], size: [1000, 1000, 100], material: 'wood', faces }] } }))!;
+  assert.deepEqual(args(d).shapes[0].faces, [faces[1]]); assert.ok(!d.def.name.endsWith('-box'));
+});
+test('a coloured glow keeps its colour, metal shines, a wall has its hole, a board its words', () => {
+  const glow = meshes(fullKit({ shapes: [{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color: '#ff3c00', glow: 0.6 }] }))[0];
+  assert.ok(glow.name.startsWith('kit:paint:') && (glow.material as THREE.MeshStandardMaterial).userData.kitGlowIntensity > 0);
+  const metal = meshes(fullKit({ shapes: [{ kind: 'box', at: [0, 1, 0], size: [1, 1, 1], material: 'metal' }] }))[0];
+  assert.ok((metal.material as THREE.MeshStandardMaterial).metalness > 0);
+  const board = meshes(fullKit({ shapes: [{ kind: 'box', at: [0, 1, 0], size: [1, 1, 0.1], material: 'wood', faces: [{ side: 'front', text: 'THE SEA' }] }] }));
+  assert.equal(board.length, 2);
+  const loft = fullKit({ shapes: [{ kind: 'loft', at: [0, 0, 0], h: 2, polygon: [[-1, -1], [1, -1], [1, 1], [-1, 1]], top: [[-0.4, -0.4], [0.4, -0.4], [0.4, 0.4], [-0.4, 0.4]] }] }) as { v?: number };
+  assert.equal(loft.v, 2);
+});
+test('what contract 2 refuses is drawn as before, an idle field is only left out', () => {
+  const odd = { shapes: [{ kind: 'nothing-we-know', at: [0, 0, 0] }] };
+  assert.equal(fullKit(odd), odd);
+  const own = { v: 1, shapes: [{ kind: 'box', at: [0, 0, 0], size: [1, 1, 1] }] };
+  assert.equal(fullKit(own), own);
+  const idle = fullKit({ shapes: [{ kind: 'box', at: [0, 0, 0], size: [1, 1, 1], arc: 1 }] }) as { v?: number; shapes: Record<string, unknown>[] };
+  assert.equal(idle.v, 2); assert.equal('arc' in idle.shapes[0], false);
+});
+test('a glow lights the ground in its colour, a pinprick does not, near ones are one light', () => {
+  const one = ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color: '#ff0000', glow: 1 }])!;
+  assert.equal(one.lights.length, 1); assert.equal(one.lights[0].color, '#ff0000'); assert.deepEqual(one.lights[0].at, [0, 1, 0]);
+  assert.ok(one.lights[0].range > 5 && one.lights[0].range <= 14);
+  assert.deepEqual(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.01, glow: 1 }])!.lights, []);
+  assert.equal(ownLights([{ kind: 'box', at: [0, 1, 0], size: [1, 1, 1] }]), null);
+  // a hanging strand shines from where it hangs, not from where its thing stands
+  const strand = ownLights([{ kind: 'sweep', at: [0, 0, 0], path: [[2, 3, 0], [2, 1, 0]], r: 0.03, glow: 1 }])!;
+  assert.deepEqual(strand.lights[0].at, [2, 1, 0]);
+  // two dozen beads are not a floodlight
+  assert.ok(ownLights(Array.from({ length: 24 }, (_, i) => ({ kind: 'sphere', at: [0.01 * i, 0.8, 0], r: 0.015, glow: 1 })))!.lights[0].range < 6);
+  // two colours of neon are two lights, and beads are dimmer than a lamp's bulb
+  assert.deepEqual(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color: '#ff3c00', glow: 1 }, { kind: 'sphere', at: [0.7, 1, 0], r: 0.3, color: '#2070ff', glow: 1 }])!.lights.map((l) => l.color).sort(), ['#2070ff', '#ff3c00']);
+  assert.ok(parseInt(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.05, color: '#ffffff', glow: 1 }])!.lights[0].color.slice(1, 3), 16) < 128);
+  // a large thing that shines faintly lights softly
+  assert.ok(parseInt(ownLights([{ kind: 'box', at: [0, 1, 0], size: [3, 3, 1], color: '#004000', glow: 1 }])!.lights[0].color.slice(3, 5), 16) < 100);
+  // a hoop's light is on its rim, not in the empty middle
+  assert.deepEqual(ownLights([{ kind: 'torus', at: [0, 1.4, 0], r: 0.35, r2: 0.05, glow: 1 }])!.lights[0].at, [0, 1.05, 0]);
+  // what lights the grass is the brightest thing there: a dark paint's glow is drawn stronger, a bright one's as it is
+  assert.deepEqual(['#29503a', '#2f6a58', '#84743e', '#8a8a70', '#ff3c00'].map((color) => ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, color, glow: 1 }])!.gain), [8, 4, 2, 2, 1]);
+  const row = Array.from({ length: 30 }, (_, i) => ({ kind: 'sphere', at: [i * 0.5, 2, 0], r: 0.15, glow: 1 }));
+  assert.ok(ownLights(row)!.lights.length <= 8);
+  assert.equal(ownLights([{ kind: 'sphere', at: [0, 1, 0], r: 0.3, glow: 1 }, { kind: 'sphere', at: [0.4, 1, 0], r: 0.3, glow: 1 }])!.lights.length, 1);
+});
+test('a lamp that is out lights nothing: its glow, its flame or the lamp itself put away by the looks table', () => {
+  const table = [{ part: 'bulb', field: 'lit', do: 'glow', at: { true: 1000, false: 0 } }], fire = [{ part: 'fire', field: 'burning', do: 'flame', at: { true: 1000, false: 0 } }];
+  assert.equal(shines(['bulb'], table, { lit: true }), true); assert.equal(shines(['bulb'], table, { lit: false }), false);
+  assert.equal(shines([null], table, { lit: false }), true); assert.equal(shines(['bulb', 'other'], table, { lit: false }), true);
+  assert.equal(shines(['fire'], fire, { burning: false }), false);
+  const logs = ownLights([{ kind: 'cyl', at: [0, 0.2, 0], r: 0.4, h: 0.3, role: 'fire', color: '#4a3220' }], {}, fire)!;
+  assert.match(logs.lights[0].color, /^#ff/); assert.equal(ownLights([{ kind: 'cone', at: [0, 1, 0], r: 0.3, h: 0.9, role: 'flame', glow: 0.001 }])!.parts[0], 'flame');
+  // a brazier's fire reaches about as far as the library's fires, a great one further
+  const reach = (r: number, h: number) => ownLights([{ kind: 'cone', at: [0, 1, 0], r, h, role: 'flame' }])!.lights[0].range;
+  assert.ok(reach(0.35, 0.9) < 9 && reach(0.35, 0.9) > 6 && reach(1.5, 3) > 12, `${reach(0.35, 0.9)} ${reach(1.5, 3)}`);
+  assert.deepEqual(logs.parts, ['fire']);
+});
+test('an uploaded model lights the ground as its record says; what is malformed is left out', () => {
+  const model = `upload:1220${'b'.repeat(64)}`, lit = looked(undefined as never, { looks: { model, lights: [{ at: [0, 2400, 100], reach_mm: 6000, color: '#FFC566' }, { at: [0, 1], reach_mm: 1 }, null] } });
+  assert.deepEqual(lit.def.components.lights, [{ at: [0, 2.4, 0.1], range: 6, color: '#ffc566', on: true }]);
+  assert.equal(looked(undefined as never, { looks: { model } }).def.components.lights, undefined);
+  assert.deepEqual(saidLights(Array.from({ length: 20 }, () => ({ at: [0, 0, 0], reach_mm: 90000 }))).map((l) => l.range), Array(8).fill(14));
+});
+test('at night what gives light is the brightest thing there, whatever its paint: dark, middle or pale', () => {
+  const NIGHT = 1.65, linear = (c: string) => new THREE.Color(c), top = (c: THREE.Color) => Math.max(c.r, c.g, c.b);
+  for (const color of ['#29503a', '#2f4164', '#84743e', '#6d8fd0', '#e8e2c0']) {
+    const d = looked({ shapes: [{ kind: 'sphere', at: [0, 1000, 0], r: 300, color, glow: 1000 }] }), [light] = d.def.components.lights as { color: string }[];
+    const glow = (meshes(args(d))[0].material as THREE.MeshStandardMaterial).emissiveIntensity * NIGHT * top(linear(color));
+    assert.ok(glow > 0.3, `${color} shines ${glow.toFixed(2)}`);
+    // the palest grass it can fall on gives back a third of it
+    assert.ok(glow > top(linear(light.color)) / 3, `${color}: ${glow.toFixed(2)} against its light ${light.color}`);
+  }
+});
+test('two shapes of one part that name two pivots are drawn in the full look, about the first', () => {
+  const leaf = (x: number) => ({ kind: 'cyl', at: [x, 500, 0], r: 200, h: 100, role: 'lid', pivot: [x, 500, 0] });
+  const d = args(looked({ shapes: [leaf(-300), leaf(300), { kind: 'extrude', at: [0, 0, 0], polygon: [[-400, -400], [400, -400], [0, 400]], h: 100, holes: [[[-50, -200], [50, -200], [0, -100]]] }] }));
+  assert.equal(d.v, 2); assert.deepEqual(d.shapes.map((s: { pivot?: number[] }) => s.pivot), [[-0.3, 0.5, 0], undefined, undefined]);
+});
