@@ -3240,7 +3240,7 @@ impl Bodies {
                     // #11675: what stands at a point of the open ground is read once, with the walk's goal.
                     let (mut goal, by) = match point {
                         Some(p) if node == self.town.ground => {
-                            match self.ground_point(a.body, p, true) {
+                            match self.ground_point(a.body, p, world.is_some()) {
                                 Ok((to, by)) => (Ok(to), by),
                                 Err(why) => (Err(why), None),
                             }

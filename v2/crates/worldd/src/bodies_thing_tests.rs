@@ -1236,6 +1236,23 @@ fn only_a_walk_a_soul_is_sent_on_goes_beside_what_stands_at_the_point() {
     assert!((600_000..=1_500_000).contains(&off), "{off} µm");
     let given = b.goal(None, walker, ground, Some(at)).unwrap_err();
     assert_eq!(given.name, "walk.no-ground-there", "{}", given.detail);
+    // The same where the walks start: the world's own (a wind-down's, a follower's), then a Soul's.
+    let asked = || Asked {
+        body: walker,
+        actor: Actor::Soul(walker),
+        ask: Ask::Walk {
+            node: ground,
+            point: Some(at),
+            gait: None,
+        },
+        fallbacks: Vec::new(),
+    };
+    let order = |n: u64| Id::new(Scope([0xc2; 16]), n).unwrap();
+    let own = b.start_own(vec![(order(1), asked())]);
+    let refused = own.iter().find_map(|(_, r)| r.as_ref().err());
+    assert_eq!(refused.map(|r| r.name), Some("walk.no-ground-there"));
+    let started = b.start_committed_in(&live.tree, vec![(order(2), asked())]);
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
 }
 
 /// #8833: a refusal's place to stand is told only to a Soul that may know it. A place on the floor of a closed
