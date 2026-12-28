@@ -51,15 +51,21 @@ function coloursOf(def: Def | null, key = ''): Record<string, unknown> {
 }
 /** What the scene scatters, by the thing it belongs to; looked through once each, and again when it has other parts. */
 class Scattered {
-  private readonly known = new WeakMap<THREE.Object3D, { parts: number; meshes: THREE.InstancedMesh[] }>();
+  private readonly known = new WeakMap<THREE.Object3D, { ids: number[]; meshes: THREE.InstancedMesh[] }>();
   meshes(world: THREE.Object3D): THREE.InstancedMesh[] {
     const out: THREE.InstancedMesh[] = [];
     for (const thing of world.children) {
-      const parts = thing.children.reduce((n, c) => n + 1 + c.children.length, 0); let had = this.known.get(thing);
-      if (!had || had.parts !== parts) { const meshes: THREE.InstancedMesh[] = []; for (const o of [thing, ...thing.children, ...thing.children.flatMap((c) => c.children)]) if ((o as THREE.InstancedMesh).isInstancedMesh && o.userData.scatter === true) meshes.push(o as THREE.InstancedMesh); this.known.set(thing, had = { parts, meshes }); }
+      let had = this.known.get(thing);
+      if (!had || !this.same(thing, had.ids)) { const parts = [...thing.children, ...thing.children.flatMap((c) => c.children)], meshes = [thing, ...parts].filter((o): o is THREE.InstancedMesh => (o as THREE.InstancedMesh).isInstancedMesh && o.userData.scatter === true); this.known.set(thing, had = { ids: parts.map((o) => o.id), meshes }); }
       for (const m of had.meshes) out.push(m);
     }
     return out;
+  }
+  /** The very same parts, not only as many: a thing that is drawn anew is taken down and put back in one go. */
+  private same(thing: THREE.Object3D, ids: readonly number[]) {
+    let n = 0; for (const c of thing.children) if (c.id !== ids[n++]) return false;
+    for (const c of thing.children) for (const o of c.children) if (o.id !== ids[n++]) return false;
+    return n === ids.length;
   }
 }
 
