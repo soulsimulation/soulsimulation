@@ -5886,8 +5886,9 @@ impl Assembly {
                 match fed_stating(&*tree, carriers, from, end, feed, &under, &mut unfed) {
                     Ok(f) => {
                         let f = match end.0.y < from.0.y {
-                            true => lowered_last(&*tree, carriers, from, end, feed, &under)
-                                .unwrap_or(f),
+                            true => {
+                                lowered_last(&*tree, carriers, from, end, feed, &under).unwrap_or(f)
+                            }
                             false => f,
                         };
                         let w = f.walks.clone();
