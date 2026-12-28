@@ -185,9 +185,12 @@ impl Engine {
             let times = self.failed.went(place, &who, reason.clone(), built);
             minutes = crate::assembly::minutes_after(times - 1).min(LONGEST);
         }
+        // #11635: with nobody named, those who stood by its way are waited for besides the clock.
+        let by_way = self.stood_by_way(tree, c, (parent, crew), &reason, now);
         let asm = self.asm.as_mut();
         let asm = asm.ok_or_else(|| refusal("seating-off", "the world's kinds join no parts"))?;
         let said = skip(asm, reason);
+        let said = asm.passed_by_those(place, by_way).unwrap_or(said);
         Ok(asm.passed_for(place, minutes, now).unwrap_or(said))
     }
 }

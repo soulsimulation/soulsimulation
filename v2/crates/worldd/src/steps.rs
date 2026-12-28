@@ -11,7 +11,7 @@ pub(super) use asks_aside::AskedAside;
 #[path = "engine/carried_aside.rs"]
 mod carried_aside;
 pub(super) use carried_aside::Aside;
-use carried_aside::Because;
+use carried_aside::{Because, shuts_in, spread};
 #[path = "engine/lies_there.rs"]
 mod lies_there;
 pub(super) use lies_there::{Lies, OwnWay};
@@ -2566,15 +2566,56 @@ impl Engine {
         parent: Id,
     ) -> Option<(Id, Vec3)> {
         let (ground, ways) = self.carried_way(tree, crew)?;
-        let (way, half) = *ways.first()?;
+        self.near_way(c, parent, ground, *ways.first()?)
+            .min_by_key(|(off, o)| (*off, o.id))
+            .map(|(_, o)| (o.id, o.pose.position))
+    }
+
+    /// Whoever is in no seat on `ground`, no member of build `parent`, within [`LED_NEAR`] of the room that `way` takes, and
+    /// how far off its line.
+    fn near_way<'a>(
+        &'a self,
+        c: &'a Controller,
+        parent: Id,
+        ground: Id,
+        (way, half): Way,
+    ) -> impl Iterator<Item = (i64, &'a sim::mover::Body)> + 'a {
         let members = self.activities.everyone(parent).unwrap_or_default();
         c.bodies()
-            .filter(|o| o.pose.frame.node == ground && o.pose.frame.slot.is_none())
-            .filter(|o| !members.iter().any(|m| m.body == o.id))
-            .map(|o| (off_way(o.pose.position, way), o.id, o.pose.position))
-            .filter(|(off, id, _)| *off <= half + class_radius(c, *id) * 1000 + LED_NEAR)
-            .min_by_key(|(off, id, _)| (*off, *id))
-            .map(|(_, id, at)| (id, at))
+            .filter(move |o| o.pose.frame.node == ground && o.pose.frame.slot.is_none())
+            .filter(move |o| !members.iter().any(|m| m.body == o.id))
+            .map(move |o| (off_way(o.pose.position, way), o))
+            .filter(move |(off, o)| *off <= half + class_radius(c, o.id) * 1000 + LED_NEAR)
+    }
+
+    /// #11635: with a `reason` that names nobody, who stands by the way of `crew`'s part to its place, no member of its build
+    /// `parent`, each where it stands; and whom the build found in the way of that part since its crew took it up, each
+    /// where it stood then, also when it has left meanwhile.
+    pub(super) fn stood_by_way(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        (parent, crew): (Id, Id),
+        reason: &crate::assembly::Stated,
+        now: Micros,
+    ) -> Vec<(Id, Vec3)> {
+        if reason.tested.is_some() {
+            return Vec::new();
+        }
+        let part = self.carries.get(&crew).map(|k| k.board);
+        let mut who = part.map_or_else(BTreeMap::new, |p| self.asked_aside.found_for(parent, p));
+        if let Some((ground, ways)) = self.carried_way(tree, crew)
+            && let Some(way) = ways.first()
+        {
+            for (_, o) in self.near_way(c, parent, ground, *way) {
+                if o.linear == Vec3::ZERO
+                    && let Some(at) = stands_at(tree, &self.entries, c, o.id, now)
+                {
+                    who.entry(o.id).or_insert(at);
+                }
+            }
+        }
+        who.into_iter().collect()
     }
 
     /// #9201: what one who leaves crew `activity` of a joined build steps clear of ([`StepClear`]): the ground, and
@@ -6449,10 +6490,31 @@ impl Engine {
                     // After a lay the carry's ordinary goal is over. Prefer stock already
                     // admitted for this raise over a second pickup.
                     // What lies on a floor of the build is fetched down when nothing else will do.
-                    let order = (geo.is_none(), up, !kept, !short, distance);
+                    let order = (geo.is_none(), up, !kept, !short, true, distance);
                     Some((order, n.id(), *h, load, takes, raise))
                 })
                 .collect();
+            // #11635: of those that are alike the one goes first that nobody could lift any more once another stands there.
+            if stock.len() > 1
+                && let Some(ph) = tree.handle(plan)
+                && let Some(at) = spot.filter(|at| at.y - origin.y < sim::ground::BODY_HIGH * 1000)
+                && let Ok(world) = sim::ground::scene::xform_to(tree, ph, gh)
+            {
+                for ((.., last, _), _, h, load, ..) in &mut stock {
+                    let shut = || {
+                        let n = tree.node(*h)?;
+                        let (p, kind) = (n.place()?, n.kind().as_str());
+                        let of = (parent.kind().as_str(), Some(slot));
+                        let turn = parent.place()?.orientation;
+                        let turn = asm
+                            .seating_turn(kind, of.0, of.1, p.orientation, turn)
+                            .ok()?;
+                        let stands = spread(load, (at, world.rot.then(turn).ok()?))?;
+                        Some(shuts_in(stands, spread(load, (p.position, p.orientation))?))
+                    };
+                    *last = shut() != Some(true);
+                }
+            }
             stock.sort_unstable_by_key(|(d, id, ..)| (*d, *id));
             let (mut picked, mut stood_on, mut blocked) = (None, None, None);
             for one in stock {
@@ -13751,7 +13813,14 @@ impl Engine {
         if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
             return reason.refusal;
         }
-        self.passes_over(tree, (parent, crew), place, (reason, stood), now)
+        self.passes_over(
+            tree,
+            &b.runner.controller,
+            (parent, crew),
+            place,
+            (reason, stood),
+            now,
+        )
     }
 
     /// Where the body in the way of a put stood at the refusal `tested`, when the reason names one (#8717 part 2): as it

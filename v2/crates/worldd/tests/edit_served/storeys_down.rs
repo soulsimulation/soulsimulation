@@ -35,6 +35,9 @@ const REAL_MOST: Duration = Duration::from_secs(75 * 60);
 const ANSWERS: i64 = 60_000_000;
 /// How soon the next part is out once nobody keeps it in its place any more.
 const GOES_ON: Duration = Duration::from_secs(120);
+/// The longest that nothing is done for a build once nobody is in its way any more (#11635): a carrier may have to walk
+/// round all of it first.
+const AT_ONCE: Duration = Duration::from_secs(20);
 
 /// The activity that takes the assembly at `site` down, as a client that is asked to join that finds it: of those that the
 /// assembly's own entry admits, the one that gives its members their work and has the parts come out.
@@ -117,7 +120,7 @@ impl Reader {
 /// An assembly set up whole, and its take-apart joined by everybody.
 struct Down {
     w: Seeded,
-    _server: Served,
+    _server: Option<Served>,
     hands: Vec<Hand>,
     bodies: Vec<Id>,
     site: Id,
@@ -268,8 +271,8 @@ fn comes_up_first(
     let author = creator(0xe6);
     static_creator(&w, author.0);
     let socket = d.join("s");
-    let server = serve_clocked(&w, &socket);
-    server.line("listening ", 120);
+    let mut server = Some(serve_clocked(&w, &socket));
+    server.as_ref().unwrap().line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let loose = |kind: &str, dx: i64, dz: i64, yaw: i64, n: usize| {
         let mut op = on_ground(&w, &rules, kind, ((x + dx) * 1000, (z + dz) * 1000));
@@ -350,7 +353,8 @@ fn comes_up_first(
             let got = socket_end(&mut h.s);
             assert_eq!(got.kind, 1, "goes to its place: {got:?}");
         }
-        goes_up(&w, &mut hands, site, set, past);
+        let restarts = tag.contains("-restart").then(|| server.take()).flatten();
+        goes_up(&w, &mut hands, site, set, past, restarts);
         if past.is_some() {
             return None;
         }
@@ -515,6 +519,36 @@ impl Past {
     }
 }
 
+/// #11635: the world restarts with nobody in the way of its build any more, and nothing said to it: one of `bodies` has a
+/// part in hand soon after.
+fn begins_again(w: &Seeded, mut server: Served, bodies: &[Id]) {
+    let tick = world_tick(w);
+    server.child.kill().unwrap();
+    server.child.wait().unwrap();
+    // From here the world runs on the machine's clock: its own time is read from its log.
+    CLOCKS.lock().unwrap().remove(&w.dir);
+    let server = super::deck_kinds::member_part::restart_on_time(w, tick);
+    server.line("listening ", 120);
+    let since = Instant::now();
+    let holds = |t: &replica::tree::Tree| {
+        let mut all = bodies.iter();
+        all.any(|b| sim::slots::hands::on_load(t, *b).is_some())
+    };
+    while !holds(served_copy(w).0.tree()) {
+        assert!(since.elapsed() < Duration::from_secs(600), "a slow machine");
+        std::thread::sleep(Duration::from_millis(250));
+        let last = logged_all(w).iter().rev().find_map(|p| {
+            let Some(Value::Uint(t)) = p.rest.get(&answers::TICK) else {
+                return None;
+            };
+            i64::try_from(*t).ok()
+        });
+        let ran = Duration::from_micros(((last.unwrap_or(tick) - tick) * TICK_US) as u64);
+        assert!(ran <= AT_ONCE, "no part in hand {ran:?} after the restart");
+    }
+    println!("AGAIN a part in hand, {:?} on", since.elapsed());
+}
+
 /// What the ground needs who sits on it: the body's entry with a form of its own that settles it where it stands.
 const RESTS: (&str, &str) = (
     "\"forms\": {",
@@ -523,7 +557,16 @@ const RESTS: (&str, &str) = (
 
 /// All of `hands` join one build of the plan at `site` and leave it once its first `set` places are filled: but for the
 /// last of them with `past`, who stands in its way and does that.
-fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Past>) {
+/// With a server in `restarts`, the world begins again as soon as that one has gone at last, and only what comes next is
+/// waited for.
+fn goes_up(
+    w: &Seeded,
+    hands: &mut [Hand],
+    site: Id,
+    set: usize,
+    past: Option<Past>,
+    restarts: Option<Served>,
+) {
     let out = usize::from(past.is_some()) + usize::from(past.is_some_and(Past::holds_hands));
     let (hands, out) = hands.split_at_mut(hands.len() - out);
     let (seventh, friend) = out.split_last_mut().unzip();
@@ -584,6 +627,9 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
     let (from, mut progress, mut filled) = (world_tick(w), world_tick(w), 0);
     let (mut asked, mut led, mut said, mut gone) = (None, None, None, None);
     let mut lifted = world_tick(w);
+    // #11635: once nobody is in the way any more, when a part was last taken in hand or set down, and the longest that
+    // nothing of that kind was done.
+    let mut idle: Option<(i64, (i64, i64))> = None;
     // One at something of its own has three minutes for it first, and is asked once more.
     let long = matches!(past, Some(Past::Busy | Past::HoldsHands));
     let stopped = if long || round { STOPPED * 2 } else { STOPPED };
@@ -603,6 +649,13 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
             if v.name.as_str() == "souls:carry-track" && past.is_some() {
                 println!("tick {at} {:?}", v.fields.get(&3));
                 lifted = world_tick(w);
+                if let Some((last, longest)) = &mut idle {
+                    let quiet = lifted - *last;
+                    if quiet > longest.0 {
+                        *longest = (quiet, at);
+                    }
+                    *last = lifted;
+                }
             }
             let who = v.fields.get(&3).and_then(|v| read_id(v).ok());
             if other_body.is_none() || who != other_body {
@@ -641,6 +694,9 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
                     assert!(when - asked >= ANSWERS, "led {} µs after", when - asked);
                     assert!(said.is_none(), "it said that it stays");
                     led = Some(when);
+                    // Whose hand they held stands there still.
+                    let last = !past.is_some_and(Past::holds_hands);
+                    idle = last.then(|| (world_tick(w), (0, 0)));
                 }
                 _ => {}
             }
@@ -684,6 +740,14 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
             );
             h.walk_to(w.ground, far);
             (gone, progress) = (Some((world_tick(w), filled)), world_tick(w));
+            idle = Some((world_tick(w), (0, 0)));
+            if let Some(server) = restarts {
+                let (me, stood) = (other_body.unwrap(), stood.unwrap());
+                while flat(body_at(w, me), stood) < 2_500_000 {
+                    pass(w, Duration::from_millis(250));
+                }
+                return begins_again(w, server, &bodies);
+            }
         }
         // Nobody parts the two; they let go of each other once the build says that it waits for that.
         if let (Some((h, _)), Some(both)) = (&mut other, held)
@@ -756,6 +820,12 @@ fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize, past: Option<Pa
             "UP {does:?}: {filled} parts in {} ticks",
             world_tick(w) - from
         );
+        if let Some((_, (longest, at))) = idle.filter(|_| filled == set) {
+            println!("LONGEST {longest} ticks with nothing done, until tick {at}");
+            let longest = Duration::from_micros((longest * TICK_US) as u64);
+            let quick = longest <= AT_ONCE;
+            assert!(quick, "nothing done for {longest:?}, until tick {at}");
+        }
     }
     if round {
         assert_eq!(led, None, "nobody moves it");
@@ -1743,6 +1813,13 @@ fn i11082_a_shade_goes_up_where_one_stands_who_goes_when_asked() {
 #[test]
 fn i11082_a_shade_goes_up_round_one_who_stays_where_a_bent_goes() {
     shade_goes_up("11082-shade-up-stays", IN_A_BENTS_PLACE, Past::Stays(0));
+}
+
+/// #11635: the world restarts just after that one has gone: the build goes on by itself all the same.
+#[test]
+fn i11635_a_shade_goes_on_after_a_restart_once_one_who_stayed_has_gone() {
+    let stays = Past::Stays(0);
+    shade_goes_up("11635-shade-restart", IN_A_BENTS_PLACE, stays);
 }
 
 /// On the straight way of its first bent, and nowhere that a part goes: with one who stays there no less than all of it

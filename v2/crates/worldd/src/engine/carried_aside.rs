@@ -162,6 +162,31 @@ fn shuts_itself(up: i64, load: &Load, lands: &Quad, ends: [(Vec3, i64); 2]) -> b
         && (ends.iter()).any(|(p, r)| sim::ground::cut_round(lands, [p.x, p.z], *r / 1000))
 }
 
+/// The ground that who lifts a part needs beyond its end, µm.
+const LIFTS: i64 = 700_000;
+
+/// The middle of a part of `load` at `pose` over the ground, and half of each side of its bounds there, the longer one
+/// first. None when it leans.
+pub(super) fn spread(load: &Load, (at, turn): (Vec3, Quat)) -> Option<(Vec3, [Vec3; 2])> {
+    let [width, length, _] = upright_sides(load, turn)?;
+    let middle = turn.rotate(load.middle).and_then(|m| at.plus(m)).ok()?;
+    Some((middle, [length, width]))
+}
+
+/// #11635: whether a part that stands with its bounds at `stands` leaves nobody room to lift one like it that lies with
+/// its bounds at `lies`, by one of its two ends ([`spread`]).
+pub(super) fn shuts_in(stands: (Vec3, [Vec3; 2]), lies: (Vec3, [Vec3; 2])) -> bool {
+    let off = |p: Vec3, by: Vec3, n: i64| Vec3::new(p.x + n * by.x, 0, p.z + n * by.z);
+    let (at, [long, across]) = stands;
+    let foot = [off(at, long, 1), off(at, long, -1)];
+    let (at, [length, width]) = lies;
+    [1, -1].into_iter().any(|n| {
+        let end = off(at, length, n);
+        let edge = [off(end, width, 1), off(end, width, -1)];
+        stretches_apart(foot, edge) < LIFTS + level_len(across)
+    })
+}
+
 /// What a crew with a way aside does this pass.
 pub(super) enum Step {
     Walks(Place),
@@ -457,7 +482,7 @@ impl Engine {
         if self.asides.get(&crew).is_some_and(Aside::is_far) {
             return self.over_until_changed(tree, b, (parent, crew), (&m, place), why, now);
         }
-        self.passes_over(tree, (parent, crew), place, why, now)
+        self.passes_over(tree, &b.runner.controller, (parent, crew), place, why, now)
     }
 
     /// #9242: somebody of no crew of build `parent` who walks and has come no nearer for some seconds because a carrier of
@@ -799,6 +824,19 @@ mod tests {
         assert_eq!(stretches_apart(part, [at(0, 700), at(0, 2_000)]), 700_000);
         assert_eq!(stretches_apart(part, [at(4_000, 400); 2]), 3_026_549);
         assert_eq!(stretches_apart(part, [at(200, 900); 2]), 900_000);
+    }
+
+    /// #11635: a frame 2 m wide and 3.7 m long that lies with one end 0.2 m off the foot of one that stands can't be lifted
+    /// there; 1 m off, or beside it, it can.
+    #[test]
+    fn i11635_a_part_that_stands_by_the_end_of_another_shuts_it_in() {
+        let at = |x: i64, z: i64| Vec3::new(x * 1000, 0, z * 1000);
+        let stands = (at(0, 0), [at(1_000, 0), at(0, 25)]);
+        let lies = |x, z| (at(x, z), [at(0, 1_850), at(1_000, 0)]);
+        assert!(shuts_in(stands, lies(500, -2_050)));
+        assert!(shuts_in(stands, lies(500, 2_050)), "from the other side");
+        assert!(!shuts_in(stands, lies(500, -2_850)), "there is room");
+        assert!(!shuts_in(stands, lies(3_000, -2_050)), "beside it");
     }
 
     /// #9242: with no ground near or far the next look is a second on, then two, and never more than sixteen.

@@ -157,6 +157,9 @@ pub(in crate::engine) struct AskedAside(
     BTreeSet<Id>,
     BTreeMap<Id, Id>,
     BTreeSet<Id>,
+    /// #11635: by build, the part it needed room for last, and whom it found in the way of that one, each where it stood
+    /// when it was found there first.
+    BTreeMap<Id, (Id, BTreeMap<Id, Vec3>)>,
 );
 
 impl AskedAside {
@@ -166,6 +169,21 @@ impl AskedAside {
             Some(who) => self.2.insert(build, who),
             None => self.2.remove(&build),
         };
+    }
+
+    /// Whom `build` found in the way of `part`, each where it stood then (#11635).
+    pub(in crate::engine) fn found_for(&self, build: Id, part: Id) -> BTreeMap<Id, Vec3> {
+        let found = self.4.get(&build).filter(|(p, _)| *p == part);
+        found.map(|(_, who)| who.clone()).unwrap_or_default()
+    }
+
+    /// `build` finds `body`, who stands `at`, in the way of `part` (#11635).
+    fn found(&mut self, (build, part): (Id, Id), body: Id, at: Vec3) {
+        let (of, who) = (self.4.entry(build)).or_insert_with(|| (part, BTreeMap::new()));
+        if *of != part {
+            (*of, *who) = (part, BTreeMap::new());
+        }
+        who.entry(body).or_insert(at);
     }
 
     /// `body` was asked aside by `build` where it stands, and says that it stays: there, or where it comes to stand when
@@ -187,6 +205,7 @@ impl AskedAside {
     pub(in crate::engine) fn retain(&mut self, are: impl Fn(&Id) -> bool) {
         self.0.retain(|(build, _), _| are(build));
         self.2.retain(|build, _| are(build));
+        self.4.retain(|build, _| are(build));
     }
 
     /// What `build` says of `body`, which it names `who`, besides that it is in its way: that it was asked, and how long
@@ -358,6 +377,11 @@ impl Engine {
             // One on its way already is asked nothing.
             if c.body(by).is_none() || b.moving(by).is_some() || c.crossing(by).is_some() {
                 continue;
+            }
+            if let Some(part) = needs.part
+                && let Some(at) = stands_at(tree, &self.entries, c, by, now)
+            {
+                self.asked_aside.found((parent, part), by, at);
             }
             let up = self.takes_from_under(tree, c, (parent, plan), by);
             let seen = self.visible_beside(tree, parent, by);

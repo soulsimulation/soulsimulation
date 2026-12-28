@@ -306,7 +306,7 @@ impl Engine {
     ) -> Refusal {
         let c = &b.runner.controller;
         let Ok(about) = self.about_way(tree, c, crew, (m.body, place.0), now) else {
-            return self.passes_over(tree, (build, crew), place, why, now);
+            return self.passes_over(tree, c, (build, crew), place, why, now);
         };
         let ready = (self.asm.as_ref()).and_then(|a| a.structure().waits(tree, place.0));
         let awaited = ready.is_some_and(|ready| self.awaited(tree, place.0, &ready, place.1));

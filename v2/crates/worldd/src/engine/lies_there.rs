@@ -141,6 +141,7 @@ impl Engine {
     pub(super) fn passes_over(
         &mut self,
         tree: &Tree,
+        c: &sim::controller::Controller,
         (parent, crew): (Id, Id),
         place: (Id, u64),
         (reason, stood): (Stated, Option<Vec3>),
@@ -161,6 +162,7 @@ impl Engine {
             things.any(|w| would_do(w.0) == Some(true))
         });
         let tried = tried.map(|l| l.part);
+        let by_way = self.stood_by_way(tree, c, (parent, crew), &reason, now);
         let Some(asm) = self.asm.as_mut() else {
             return reason.refusal;
         };
@@ -171,7 +173,10 @@ impl Engine {
                 let lies = (&named[..], l.watch, tried);
                 asm.skip_lying(tree, place, reason, joins, lies, now)
             }
-            None => asm.skip(tree, place, reason, joins, stood, now),
+            None => {
+                let said = asm.skip(tree, place, reason, joins, stood, now);
+                asm.passed_by_those(place, by_way).unwrap_or(said)
+            }
         }
     }
 

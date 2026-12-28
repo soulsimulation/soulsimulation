@@ -488,6 +488,8 @@ pub struct Assembly {
     /// How often each place with no way to it was tried again for the time that had passed, and nothing else, since
     /// something last changed for it (#9142, [`minutes_after`]). In memory only.
     rounds: BTreeMap<(Id, u64), u32>,
+    /// How often each place still empty was tried again because somebody had left its way (#11635). In memory only.
+    departed: BTreeMap<(Id, u64), u32>,
     /// How often a part was lifted for each empty place and set down again by the world itself before any fit began
     /// (#9202, [`Assembly::fell_short`]). In memory only.
     set_downs: BTreeMap<(Id, u64), u32>,
@@ -1604,6 +1606,10 @@ struct Skipped {
     amid: Vec<(Id, Id)>,
     /// #11082: whether the body named said that it stays there: with nothing changed, it is tried again more and more seldom.
     stays: bool,
+    /// #11635: where nobody is named, who stood by its crew's way, each where it stood then, and when that was: once one of
+    /// them has left it is tried again. They are compared, never named.
+    by_way: Vec<(Id, Vec3)>,
+    since: Micros,
 }
 
 impl Skipped {
@@ -4631,6 +4637,7 @@ impl Assembly {
             stalls: Stalls::default(),
             skipped: BTreeMap::new(),
             rounds: BTreeMap::new(),
+            departed: BTreeMap::new(),
             set_downs: BTreeMap::new(),
             sent: BTreeMap::new(),
             setting: BTreeMap::new(),
@@ -8359,6 +8366,8 @@ impl Assembly {
                 no_way: std::collections::BTreeSet::new(),
                 amid: Vec::new(),
                 stays: false,
+                by_way: Vec::new(),
+                since: now,
             },
         );
         refusal
@@ -8391,6 +8400,7 @@ impl Assembly {
         // over, so it is not met here; if one were, a join would have it tried again.
         let timed = reason.tested.is_none() || about.awaited || about.timed;
         let wait = minutes_after(self.rounds.get(&(plan, slot)).copied().unwrap_or(0));
+        let since = about.since;
         let again = timed.then_some(about.since + wait * TRIED_AGAIN_AFTER);
         let mut until = match (thing, stood) {
             (Some((t, _)), _) => format!("{} is moved, ", show(t)),
@@ -8435,6 +8445,8 @@ impl Assembly {
             lifted: false,
             stepped: false,
             stays: false,
+            by_way: Vec::new(),
+            since,
         };
         self.skipped.insert((plan, slot), skipped);
         refusal
@@ -8486,6 +8498,27 @@ impl Assembly {
         let s = (self.skipped.get_mut(&place)).filter(|s| minutes > 1 && s.filled.is_none())?;
         *s.again.as_mut()? = now + minutes * TRIED_AGAIN_AFTER;
         s.says_minutes(minutes);
+        Some(s.said.refusal.clone())
+    }
+
+    /// #11635: `place`, just passed over with a reason that names nobody, is tried again too once one of `who`, who stood by
+    /// its crew's way, has left: what the build says then. None where somebody is named, or no time is waited for.
+    pub(crate) fn passed_by_those(
+        &mut self,
+        place: (Id, u64),
+        who: Vec<(Id, Vec3)>,
+    ) -> Option<Refusal> {
+        let s = self.skipped.get_mut(&place)?;
+        if s.again.is_none() || s.said.tested.is_some() {
+            return None;
+        }
+        s.by_way = who;
+        let said = &mut s.said.refusal.detail;
+        *said = said.replacen(
+            " or a member joins",
+            ", somebody who stood by its way has left or a member joins",
+            1,
+        );
         Some(s.said.refusal.clone())
     }
 
@@ -8620,6 +8653,8 @@ impl Assembly {
     /// The count belongs to one uninterrupted vacancy. Check at commit, including
     /// when an edit fills a place and another empties it before any crew looks again.
     pub(crate) fn reset_filled(&mut self, tree: &Tree) {
+        self.departed
+            .retain(|&(p, slot), _| tree.handle(p).is_some() && in_slot(tree, p, slot).is_none());
         self.set_downs.retain(|&(p, slot), _| {
             if tree.handle(p).is_none() || in_slot(tree, p, slot).is_some() {
                 self.skipped.remove(&(p, slot));
@@ -8659,7 +8694,7 @@ impl Assembly {
         now: Micros,
     ) {
         self.rounds.retain(|(p, _), _| tree.handle(*p).is_some());
-        let rounds = &mut self.rounds;
+        let (rounds, departed) = (&mut self.rounds, &mut self.departed);
         self.skipped.retain(|(p, slot), s| {
             if tree.handle(*p).is_none() {
                 return false;
@@ -8716,13 +8751,23 @@ impl Assembly {
             let refilled = s.filled.is_some_and(|was| filled(tree, plan) != was);
             let joined = !joins.is_subset(&s.joins);
             let due = s.again.is_some_and(|at| now >= at);
+            // #11635: each such try comes later than the last, so that people who come and go don't have the same part
+            // lifted over and over.
+            let left = s.by_way.iter().any(|&(b, was)| moved_off(was, body_at(b)))
+                && now >= s.since
+                    + TRIED_AFTER_A_MOVE
+                        * minutes_after(departed.get(&(*p, *slot)).copied().unwrap_or(0));
+            if left {
+                let n = departed.entry((*p, *slot)).or_default();
+                *n = n.saturating_add(1);
+            }
             if moved || refilled || joined {
                 rounds.remove(&(*p, *slot));
             } else if due && (s.filled.is_some() || s.stays) {
                 let n = rounds.entry((*p, *slot)).or_default();
                 *n = n.saturating_add(1);
             }
-            if moved || refilled || joined || due {
+            if moved || refilled || joined || due || left {
                 eprintln!(
                     "worldd: member.place-tried-again: place {slot} of {} is passed over no more: {}",
                     show(*p),
@@ -8732,12 +8777,14 @@ impl Assembly {
                         "something in or about its way is not where it was"
                     } else if joined {
                         "a member has joined"
+                    } else if left {
+                        "somebody who stood by its way has left"
                     } else {
                         "its time has passed"
                     }
                 );
             }
-            !moved && !refilled && !joined && !due
+            !moved && !refilled && !joined && !due && !left
         });
     }
 
@@ -8920,6 +8967,48 @@ mod tests {
                 .retry_skipped(&w.tree, plan, &[a].into(), &|_| None, minute);
             assert_eq!(w.asm.skipped(plan, slot).is_none(), named.is_none());
         }
+    }
+
+    /// #11635: a place passed over with nobody named is tried again once one of those who stood by its way has left, not
+    /// when anybody else moves, not before 3 s, and later each time it was so. One passed over for somebody named isn't.
+    #[test]
+    fn i11635_a_place_is_tried_again_once_one_who_stood_by_its_way_has_left() {
+        let at = Vec3::new(8_000_000, 0, 3_000_000);
+        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+        let place = (w.ground, 7);
+        let [a, b] = w.bodies;
+        let pass = |w: &mut PutWorld, tested, now| {
+            let reason = Stated {
+                refusal: refusal("member.crew-held-up", "it came no nearer".to_owned()),
+                tested,
+            };
+            let stood = tested.map(|_| at);
+            w.asm.skip(&w.tree, place, reason, [a].into(), stood, now);
+            w.asm.passed_by_those(place, vec![(b, at)])
+        };
+        let s = 1_000_000;
+        let over = |w: &mut PutWorld, who: Id, now| {
+            let stands = |id| Some(if id == who { Vec3::ZERO } else { at });
+            w.asm
+                .retry_skipped(&w.tree, place.0, &[a].into(), &stands, now);
+            w.asm.skipped(place.0, place.1).is_some()
+        };
+        let said = pass(&mut w, None, 0).expect("it waits for them too");
+        let until = "until a minute has passed, somebody who stood by its way has left or a member";
+        assert!(said.detail.contains(until), "{said:?}");
+        assert!(!said.detail.contains(&show(b)), "{said:?}");
+        let other = w.stranger;
+        assert!(over(&mut w, other, 59 * s), "somebody else moves");
+        assert!(over(&mut w, b, 3 * s - 1), "not at once");
+        assert!(!over(&mut w, b, 3 * s), "one who stood there has left");
+        for (from, wait) in [(100 * s, 6 * s), (200 * s, 12 * s)] {
+            pass(&mut w, None, from);
+            assert!(over(&mut w, b, from + wait - 1), "later than the last");
+            assert!(!over(&mut w, b, from + wait));
+        }
+        pass(&mut w, None, 300 * s);
+        assert!(!over(&mut w, other, 360 * s), "its time has passed");
+        assert!(pass(&mut w, Some(Tested::Body(b)), 0).is_none(), "named");
     }
 
     /// #6503: where several things lie in the way, the place is tried again once any one of them is moved, not only the

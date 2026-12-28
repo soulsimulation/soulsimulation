@@ -3761,8 +3761,9 @@ pub(super) fn turned_back(
         worked_on().contains(&first)
     });
     let begun = logged_all(w).len();
-    let over =
-        format!("place {first} is passed over until a minute has passed or a member joins: ");
+    let over = format!(
+        "place {first} is passed over until a minute has passed, somebody who stood by its way has left or a member joins: "
+    );
     until("the first place is passed over", 120, &mut || {
         said_on(w, parent).is_some_and(|s| s.words.starts_with(&over))
     });

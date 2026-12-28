@@ -550,6 +550,20 @@ fn variant_12_two_stand_at_the_side_of_the_plan_for_two_minutes() {
     run("two at the side", "v12in3", Variant { within, ..PLAIN });
 }
 
+/// The same where the crew finds no place aside at all: it keeps the frame in hand, the build says why, and once the two
+/// have gone it goes on by itself.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_12_two_stand_at_its_side_with_no_place_to_leave_a_part() {
+    let v = Variant {
+        within: Some([(-900, -700), (-900, 700)]),
+        no_aside: true,
+        kept_in_hand: true,
+        ..PLAIN
+    };
+    run("two at the side, no place aside", "v12in4", v);
+}
+
 /// ... and with nobody there at all, the first frame lying from the start with one end where the second is to stand.
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]

@@ -180,6 +180,15 @@ A part is never set in twice from a spot where it shuts one of its crew in (#115
 a minute where that one stood; the crew ends nobody there and looks for another place to set the part in from. With no such
 place, the build says who would have no way out and by which part.
 
+A place passed over with nobody named isn't left to the clock alone (#11635). The build keeps, in memory only, who stood
+within a metre of the part's way to it, and whom it had found in the way of that part since it was lifted, each where
+they stood. Once one of them has left, the place is tried again: 3 s after it was passed over at the soonest, and twice
+as long after each such try, until a part is in it. The build says that it waits for that too, and names nobody. After a
+restart no place is passed over, and all of them are tried.
+
+Of several loose parts that would do for a place, the build takes first the one that nobody could lift any more once
+another stood there: one with an end within 0.7 m of the foot of the part to stand.
+
 A part being raised over somebody stays leaning, held, and is lowered once they have gone. While they stay, its crew
 stands it up again when its place allows it, at most three times. A crew that is refused the turn or the lowering at the
 spot where it lays such a part down waits with the same end as a refused put: a minute, then the part is set down and
