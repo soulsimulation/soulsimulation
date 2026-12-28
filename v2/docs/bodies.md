@@ -671,7 +671,7 @@ sleeps on, and one wandering or walking out starts its hour again.
 step or stairs, at its near end or its far one, with no room beside) is walked aside by the world. Once that walk has come
 no nearer for 3 s it is planned again round the shut way (`Town::plan_off`), so a second way out is taken first; with none,
 the ladder names who lies there (`sim::unstick::lying`), and `Bodies::sleepers_aside` has the sleeper rise, walk a few steps
-straight ahead and lie down again. The place is the nearest on that floor whose middle, head and feet are clear of every
+in a straight line and lie down again. The place is the nearest on that floor whose middle, head and feet are clear of every
 way's end near it, so whoever is moved is moved once; nobody goes twice for one walk, and a second walk that waits meanwhile
 waits for the same sleeper. The walk's clock stands while it waits, 20 s at most, and its act is timed anew from there. The
 sleeper stays `asleep` since when it was and keeps what it holds; its agent's next act has the body at once, and a restart
