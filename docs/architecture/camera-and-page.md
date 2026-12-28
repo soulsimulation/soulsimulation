@@ -49,7 +49,7 @@ The page is everything round the picture. It decides *what* to look at; the came
 | The commands the page may give the camera | `WorldViewerHandle` in `apps/web/src/WorldViewer.ts`: `setCameraMode`, `flyToSoul`, `selectSoul`, `canFollowSoul`, `framePlace`, `frameLocation` and the rest. These are presentation only. |
 | The camera's controls and help on screen | `apps/web/src/ViewerFrame.tsx` |
 | Labels, speech, cards over bodies | `LiveWorld.tsx` (labels and the speech layer, which read the same frame as the camera) |
-| Whether speech is shown as subtitles or as bubbles (the camera menu's Conversation; Automatic: subtitles while Broadcast or Follow has the camera, bubbles in Free) | `apps/web/src/subtitles.ts`, `Subtitles.tsx` |
+| Whether speech is shown as subtitles or as bubbles (the camera menu's Conversation; Automatic: subtitles while Broadcast or Follow has the camera, bubbles in Free) | `apps/web/src/conversation-look.ts` (the rule), `ConversationChoice.tsx` (the menu), `subtitles.ts` and `Subtitles.tsx` (the subtitles, a part of their own) |
 
 ## How the old page's camera reads the new engine's bodies
 

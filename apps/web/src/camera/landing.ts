@@ -10,7 +10,7 @@
 // Pure: the drawn world is asked through a probe (camera/place-probe.ts's contract) and the height of the land or water. It
 // chooses a view only; WorldRtsCamera flies there.
 import type { SolidProbe, V3 } from './place-shot.ts';
-type Mut3 = [number, number, number];
+import { along, clamp, wrap, type Mut3 } from './landing-way.ts';
 
 export type Body = { /** Its feet. */ at: V3; /** The unit way it faces on the ground. */ face: V3 };
 export type LandingWorld = {
@@ -68,9 +68,7 @@ const DOWN: V3 = [0, -1, 0], UP: V3 = [0, 1, 0], L = LANDING;
 const flat = (x: number, z: number) => Math.hypot(x, z);
 const ahead = (yaw: number): V3 => [Math.sin(yaw), 0, -Math.cos(yaw)];
 const yawTo = (a: V3, b: V3) => Math.atan2(b[0] - a[0], a[2] - b[2]);
-const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const gaze = (yaw: number, pitch: number): V3 => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 /** Round the compass in eight, and each turn away from a wish, the smallest first. */
 const ROUND = Array.from({ length: 8 }, (_, i) => ahead(i * 45 * DEG)), TURNS = [0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180].map((d) => d * DEG);
 
@@ -279,17 +277,6 @@ export function choosing<T>(world: LandingWorld, choose: (w: LandingWorld) => T,
 }
 const LATER = Symbol('later');
 
-/** Seconds in the air, for `metres` of way. */
-export const flightSeconds = (metres: number) => 0.8 + 0.8 * clamp((metres - 15) / 105, 0, 1);
-const ease = (t: number) => { const k = clamp(t, 0, 1); return k * k * (3 - 2 * k); };
-/** Where the eye is at `t` (0..1) of its way: the height first by `lead` (1: a straight line). */
-export function along(from: V3, to: V3, t: number, lead: number): Mut3 {
-  const k = ease(t), y = ease(t * lead); return [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * y, from[2] + (to[2] - from[2]) * k];
-}
-/** The view at `t`: the heading turns all the way, the pitch comes up in the second half. */
-export function viewAlong(from: { yaw: number; pitch: number }, to: { yaw: number; pitch: number }, t: number) {
-  return { yaw: from.yaw + wrap(to.yaw - from.yaw) * ease(t), pitch: from.pitch + (to.pitch - from.pitch) * ease((t - 0.35) / 0.65) };
-}
 /** How the eye may fly there without passing a solid: height first, else straight, else not at all (null: a dip to dark). */
 export function wayThere(w: Pick<LandingWorld, 'solid'>, from: V3, to: V3): number | null {
   for (const lead of [1.25, 1]) {

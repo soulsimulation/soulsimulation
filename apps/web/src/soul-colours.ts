@@ -1,7 +1,7 @@
 /** #10938: the colours of Souls' names, one rule for the conversation panel, the subtitles and the mark over a speaker's head.
  *  A Soul has one colour (at first threadSoulColours') wherever it can. In one conversation no two share one, nor have two much alike
  *  while there is another left: who comes later steps aside, and keeps that colour as long as the conversation lasts, and in the next. */
-import {threadSoulColours,type DialogueThread} from './dialogue-threads.ts';
+import {participants,threadSoulColours,type DialogueThread} from './dialogue-threads.ts';
 
 const panelColours=(ids:string[])=>[...threadSoulColours({members:ids,lines:[]} as unknown as DialogueThread).values()];
 /** All the colours there are, in the panel's order. */
@@ -33,3 +33,7 @@ export class SoulColours{
  }
 }
 export const soulColours=new SoulColours();
+/** The colours of those whose lines are `up` as subtitles: the panel's, unless two of them have one much alike. The dock hands it to the
+ *  subtitles: what their late part imports itself moves into the script all late parts share (#11039). */
+export const coloursUp=(up:readonly {soulId:string;thread:string}[],kept:ReadonlyMap<string,string>,threads:readonly DialogueThread[])=>coloursFor(up.map(u=>u.soulId),kept,id=>{
+ const t=threads.find(t=>t.id===up.find(u=>u.soulId===id)?.thread);return (t?soulColours.of(participants(t),t.id).get(id):undefined)??soulColours.liked(id);});

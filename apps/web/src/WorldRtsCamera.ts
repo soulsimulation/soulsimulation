@@ -5,10 +5,12 @@ import { editableEvent,manualCameraKeys,manualDirection,manualGear,manualTurn,MA
 import { CameraGlide,GEARS,HeightSpeed,IndoorFloor,KEY_EASE,SPEED_TOP_HEIGHT,moveWish,type ColumnRay } from './WorldCameraSpeed.ts';
 import { cameraGround, CAMERA_GROUND_MARGIN } from './WorldCameraGround.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
-import { along, choosing, flightSeconds, landing, viewAlong, wayThere, type Body, type Click, type Landing, type LandingWorld } from './camera/landing.ts';
+import type { Body, Click, Landing, LandingWorld } from './camera/landing.ts';
+import { along, flightSeconds, viewAlong } from './camera/landing-way.ts';
 import { PAGE_LENS } from './camera/free-lens.ts';
 import type { Way } from './camera/enter-building.ts';
 import { retryImport } from './retry-import.ts';
+import { loadAlone } from './quietly.ts';
 import type { MapNode } from './camera/space-map/inputs.ts';
 import type { V3 } from './camera/place-shot.ts';
 
@@ -57,7 +59,13 @@ const APPROACH_SECONDS = .5, APPROACH_STOP = 1.5;
 /** #10951: the way into buildings, a piece of its own: the page asks for it in quiet time once the world stands. Until it is there a
  *  double click lands before a house as before any thing. */
 let inside:typeof import('./camera/enter-building.ts')|null=null,insideLoad:Promise<unknown>|null=null;
-export const loadInside=()=>insideLoad??=retryImport('Way into buildings',()=>import('./camera/enter-building.ts')).then(m=>{inside=m;},()=>{insideLoad=null;});
+export const loadInside=()=>{void loadLanding();return insideLoad??=retryImport('Way into buildings',()=>import('./camera/enter-building.ts')).then(m=>{inside=m;},()=>{insideLoad=null;});};
+/** #11039: choosing where a double click sets the visitor down is a piece too, asked for in the same quiet time. A double click before it
+ *  is there waits for it, so long at most (ms); then, or when it does not come, the camera glides to the place as `flyTo` does. `from`: for a test. */
+type Landings=typeof import('./camera/landing.ts');
+let landings:Landings|null=null,landingsLoad:Promise<void>|null=null;
+export const loadLanding=(from:()=>Promise<Landings>=()=>import('./camera/landing.ts'))=>landingsLoad??=retryImport('Landing',()=>loadAlone(from)).then(m=>{landings=m;},()=>{landingsLoad=null;});
+const LANDING_WAIT = 3000;
 /** #10951: so long before the eye is in a door it looks once more whether that is still open. */
 const LAST_LOOK = .18;
 /** #10950: a frame's share for choosing a landing (ms), the frames it waits for large models' triangle cells, and the time after which the best so far is taken (ms). */
@@ -608,8 +616,8 @@ export class WorldRtsCamera {
     const hit=found??{point:this.pointerRay(e.clientX,e.clientY).ray.at(60,new THREE.Vector3()),normal:null};  // the sky: a window leads out all the same (#10951)
     const eye=this.camera.position.toArray(),half=Math.tan(PAGE_LENS*Math.PI/360);  // #11104: the lens it lands with, not Broadcast's, which may still be on
     const click:Click={eye,yaw:this.heading(),point:hit.point.toArray(),normal:hit.normal?.toArray()??null,half,aspect:this.camera.aspect,...(focus?'soul' in focus?focus:{thing:focus}:{})};
-    const {world,ready}=this.landingWorld(hit.point),memo=new Map<string,unknown>(),thing=focus&&'node' in focus?focus.node??null:null;
-    const next=choosing(world,all=>{
+    const memo=new Map<string,unknown>(),thing=focus&&'node' in focus?focus.node??null:null;
+    const choose=({choosing,landing,wayThere}:Landings)=>{const {world,ready}=this.landingWorld(hit.point);return choosing(world,all=>{
       let mine=0;const w:LandingWorld={...all,solid:(a,u,far)=>{mine++;return all.solid(a,u,far);}};
       const entry=inner?.enterBuilding({click,world:w,nodes,thing,wild:found?.wild,memo})??null;  // #10951: does this click mean "go inside", or out again?
       if(entry==='stay'||!entry&&!found)return 'stay' as const;
@@ -617,8 +625,12 @@ export class WorldRtsCamera {
       const door=(at:V3)=>nodes&&inner?.throughDoor(w,nodes,eye,at,memo)||null;  // open: in, or out, through it; else the picture goes dark on the way
       if(entry&&!there){const lead=entry.how==='doorstep'?wayThere(w,eye,entry.to.eye):null;return {to:entry.to,place:new THREE.Vector3(...entry.pivot),lead,toward:entry.by?new THREE.Vector3(...entry.by):hit.point,way:lead===null?door(entry.to.eye):null};}
       const lead=to&&wayThere(w,eye,to.eye);return to&&{to,place:hit.point,lead,toward:null,way:lead===null?door(to.eye):null};
-    },CHOOSE_MS,ready,CHOOSE_LIMIT);
-    const seek=()=>{const at=next()?.chosen;return at===undefined?null:()=>{if(at&&at!=='stay')this.flyToShot(at.to,at.place,at.lead,at.toward,at.way);else{this.flight=null;if(!at)this.flyTo(hit.point);}};},now=seek();if(now){now();return;}
+    },CHOOSE_MS,ready,CHOOSE_LIMIT);};
+    let next:ReturnType<typeof choose>|null=null,late=false;const until=performance.now()+LANDING_WAIT;if(!landings)void loadLanding().then(()=>{late=!landings;});
+    const seek=()=>{
+      if(!next&&!landings)return late||performance.now()>until?()=>{this.flight=null;if(found)this.flyTo(hit.point);}:null;
+      const at=(next??=choose(landings!))()?.chosen;return at===undefined?null:()=>{if(at&&at!=='stay')this.flyToShot(at.to,at.place,at.lead,at.toward,at.way);else{this.flight=null;if(!at)this.flyTo(hit.point);}};
+    },now=seek();if(now){now();return;}
     const view=this.camera.getWorldDirection(new THREE.Vector3()),here={yaw:this.heading(),pitch:pitchOf(view)};
     this.flyToShot({eye,...here},hit.point);Object.assign(this.flight!,{seconds:Infinity,land:{from:here,to:{eye,...here},lead:1,seek}});
   }

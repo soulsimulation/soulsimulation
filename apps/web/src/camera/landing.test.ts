@@ -5,10 +5,12 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createWorldOrbitControls, WorldNavigation } from '../WorldNavigation.ts';
-import { WorldRtsCamera } from '../WorldRtsCamera.ts';
+import { ALONE } from '../app-cdn.ts';
+import { loadLanding, WorldRtsCamera } from '../WorldRtsCamera.ts';
 import { cameraGround } from '../WorldCameraGround.ts';
 import { freeLens } from './free-lens.ts';
-import { choosing, flightSeconds, landing, LANDING, type Body, type Click, type LandingWorld } from './landing.ts';
+import { flightSeconds } from './landing-way.ts';
+import { choosing, landing, LANDING, type Body, type Click, type LandingWorld } from './landing.ts';
 
 type Ground = (x: number, z: number) => number | null;
 /** x, underside, z (its middle), width, height, depth. */
@@ -60,6 +62,24 @@ function good(f: F, what: string, floor: number, open = 3) {
   for (const dy of [-10, 0, 10]) for (const dp of [0, 8]) { const a = (v.yaw + dy) * DEG, b = (v.pitch + dp) * DEG, d = f.ray(v.p, new THREE.Vector3(Math.sin(a) * Math.cos(b), Math.sin(b), -Math.cos(a) * Math.cos(b)), open); assert.equal(d, null, `${what}: something ${d?.toFixed(2)} m ahead (${dy}, ${dp})`); }
   return v;
 }
+
+// ---- #11039: the choice of the place is a part of its own; these three run before it is there
+const AIR = { eye: [0, 30, 40], at: [0, 0, 0] } as const, spot = (f: F) => f.under(800, 450)!;
+test('the part does not come: the camera glides toward the place, and the next double click asks for it again', async () => {
+  const alive = setInterval(() => {}, 100), f = page(AIR); let asked = 0; try {
+    const error = new Error('offline'), load = loadLanding(async () => { asked++; throw error; }), place = spot(f), was = f.camera.position.distanceTo(place); f.twice(800, 450); f.frame(30);
+    assert.ok(f.rts.landing && Math.abs(f.camera.position.distanceTo(place) - was) < 1e-6, 'it waits'); await load; assert.ok((globalThis as unknown as Record<string, WeakSet<object>>)[ALONE].has(error), 'the page is not loaded anew for it'); f.frame(90);
+    assert.equal(asked, 2, 'tried once more'); assert.ok(!f.rts.landing); const now = f.camera.position.distanceTo(place); assert.ok(now >= 5 && now < 17, `${now.toFixed(1)} m from it`); assert.ok(f.view().pitch < -20, 'the old glide, from above');
+  } finally { clearInterval(alive); f.done(); }
+});
+test('the part takes long: after three seconds the camera glides; the wheel before that ends the wait, and nothing moves later', async () => {
+  const real = performance.now, f = page(AIR), g = page(AIR); let give = (_: typeof import('./landing.ts')) => {}, shift = 0; const load = loadLanding(() => new Promise((r) => { give = r; })); try {
+    performance.now = () => real.call(performance) + shift; const place = spot(f); f.twice(800, 450); g.twice(800, 450); f.frame(5); g.frame(5); g.send('wheel', 500, 500, { deltaY: 100, deltaMode: 0 }); assert.ok(!g.rts.landing, 'let go'); g.frame(90);
+    shift = 2500; f.frame(5); assert.ok(f.rts.landing, 'it waits still'); shift = 3500; f.frame(90); assert.ok(!f.rts.landing && f.camera.position.distanceTo(place) < 17);
+    const stands = g.camera.position.clone(); give(await import('./landing.ts')); await load; g.frame(60); assert.ok(g.camera.position.distanceTo(stands) < 1e-6);
+  } finally { performance.now = real; give(await import('./landing.ts')); f.done(); g.done(); }
+});
+test('once it is there: a double click lands at once', async () => { await loadLanding(); const f = page(AIR); try { f.twice(800, 450); land(f); good(f, 'from the air', 0); } finally { f.done(); } });
 
 for (const [shape, size] of [['a desktop', DESK], ['a phone held upright', PHONE]] as const)
   test(`from 5 to 300 m up, at every angle, on ${shape}: eye height, nearly level, 35 to 50 % sky, the place in the picture, no step back`, () => {
