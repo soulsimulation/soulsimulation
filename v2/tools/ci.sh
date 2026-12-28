@@ -270,18 +270,18 @@ older_run() {
 }
 # Whether the live release's engine starts on the worlds this build's served tests leave (#11651,
 # tests/edit_served/goes_back.rs): a rollback puts that engine back, and the worlds stay as this one wrote them. Part <0 to
-# 2> of edit_served, every third test, the driven and the plain worlds' tests with the last. Whether a test passes counts on
+# 2> of edit_served, every third test, the restart scenes with the last. Whether a test passes counts on
 # its own leg, so a red one is only said here: its world is asked all the same.
 goes_back() {
   local at live all mine
   at=$(mktemp -d "${TMPDIR:-/tmp}/b.XXXXXX"); mkdir "$at/w" "$at/t"
   live=$(tools/live-worldd.sh "$at/live")
-  step build-goes-back cargo test -p worldd --locked --test edit_served --test serve --test driven --no-run
+  step build-goes-back cargo test -p worldd --locked --test edit_served --test stage_restart --no-run
   all=$(cargo test -p worldd --locked --test edit_served -- --list --format terse | sed -n 's/: test$//p')
   mine=$(awk -v k="$1" 'NR % 3 == k' <<<"$all")
   # shellcheck disable=SC2086 # one filter per name
   step "worlds-of-the-tests-$1" worlds_of "$at" --test edit_served -- --exact $mine
-  [[ $1 != 2 ]] || step worlds-of-the-rest worlds_of "$at" --no-fail-fast --test serve --test driven
+  [[ $1 != 2 ]] || step worlds-of-the-rest worlds_of "$at" --test stage_restart
   step "goes-back-$1" env LIVE_WORLDD="$live" KEPT_WORLDS="$at/w" TMPDIR="$at/t" cargo test -p worldd --locked --test edit_served -- \
     --ignored --nocapture --exact goes_back::the_live_release_starts_on_every_world_the_tests_left
   rm -rf "${at:?}"

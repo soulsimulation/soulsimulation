@@ -22,6 +22,8 @@ enum Did {
     Ended(String),
     /// It ran; nobody has a body in it.
     Ran,
+    /// It ran; who has a body in it is not to be read from its files.
+    Unread(String),
     NoWalk(String),
     Walked,
 }
@@ -32,7 +34,10 @@ fn tried(by: &Path, kept: &Path, at: &Path) -> Did {
     let copied = Command::new("cp").arg("-R").arg(kept).arg(&dir).status();
     assert!(copied.expect("cp").success());
     // Everybody with a body in it, and where that last stood by itself.
-    let bodies = std::panic::catch_unwind(|| everybody(&dir)).unwrap_or_default();
+    let (bodies, unread) = match everybody(&dir) {
+        Ok(b) => (b, None),
+        Err(why) => (Vec::new(), Some(why)),
+    };
     let none = Id::new(Scope([0; 16]), 0).unwrap();
     let w = Seeded {
         dir,
@@ -60,7 +65,7 @@ fn tried(by: &Path, kept: &Path, at: &Path) -> Did {
     // The clock's own waits end the thread with a panic when the world goes under them.
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         pass(&w, Duration::from_secs(2));
-        let mut did = Did::Ran;
+        let mut did = unread.map_or(Did::Ran, Did::Unread);
         for b in bodies.iter().take(4) {
             did = match walks(&w, &socket, b) {
                 None => return Did::Walked,
@@ -90,28 +95,33 @@ struct Somebody {
     at: Vec3,
 }
 
-/// Each Soul with a body in the world in `dir`, those who stand on something first.
-fn everybody(dir: &Path) -> Vec<Somebody> {
-    let none = Id::new(Scope([0; 16]), 0).unwrap();
-    let w = Seeded {
-        dir: dir.to_owned(),
-        souls: Vec::new(),
-        root: none,
-        zone: none,
-        ground: none,
-        wall: Name::new("t:wall").unwrap(),
-    };
-    let (copy, _) = served_copy(&w);
-    let t = copy.tree();
+/// The world in `dir` as its files have it, by this build: each Soul with a body in it, those who stand on something
+/// first. The name of its header, which its first part says, finds that file under `views`.
+fn everybody(dir: &Path) -> Result<Vec<Somebody>, String> {
+    let log = std::fs::read(dir.join("log")).map_err(|e| e.to_string())?;
+    let log = sim::log::recover(&log).map_err(|e| format!("{e:?}"))?;
+    let parts = (log.records.iter())
+        .filter(|r| !sim::recorder::is_input(r))
+        .map(|r| replica::effects::Part::read(r).map_err(|e| format!("{e:?}")))
+        .collect::<Result<Vec<_>, _>>()?;
+    let first = parts.first().ok_or("no part in its log")?;
+    let header = under(&dir.join("views"), &replica::encode::to_hex(&first.header))
+        .ok_or("no header under its views")?;
+    let header = std::fs::read(header).map_err(|e| e.to_string())?;
+    let header = replica::effects::Header::read(&header).map_err(|e| format!("{e:?}"))?;
+    let mut copy = replica::apply::Replica::start(header.stored()).map_err(|e| format!("{e:?}"))?;
     let mut last = BTreeMap::new();
-    for p in logged_all(&w) {
-        let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) else {
-            continue;
-        };
-        for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-            last.insert(body, pose);
+    for part in &parts {
+        if !part.effects.is_empty() {
+            copy.apply(part).map_err(|e| format!("{e:?}"))?;
+        }
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                last.insert(body, pose);
+            }
         }
     }
+    let t = copy.tree();
     let mut all: Vec<(bool, Somebody)> = (last.into_iter())
         .filter_map(|(body, pose)| {
             let soul = (t.links_at(body).iter())
@@ -127,7 +137,15 @@ fn everybody(dir: &Path) -> Vec<Somebody> {
         })
         .collect();
     all.sort_by_key(|(placed, _)| *placed);
-    all.into_iter().map(|(_, b)| b).collect()
+    Ok(all.into_iter().map(|(_, b)| b).collect())
+}
+
+/// The file `name` somewhere under `dir`.
+fn under(dir: &Path, name: &str) -> Option<PathBuf> {
+    let all = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path());
+    let (folders, files): (Vec<_>, Vec<_>) = all.partition(|p| p.is_dir());
+    let here = files.into_iter().find(|p| p.ends_with(name));
+    here.or_else(|| folders.iter().find_map(|d| under(d, name)))
 }
 
 /// `b` walks 0.4 m one way or the other: none when it gets there, else what it was told last.
@@ -177,8 +195,8 @@ fn the_live_release_starts_on_every_world_the_tests_left() {
                         tried(by, world, &at)
                     };
                     let there = on(&live, "a");
-                    let here =
-                        (there != Did::Walked && there != Did::Ran).then(|| on(this_build(), "b"));
+                    let ran = matches!(there, Did::Walked | Did::Ran | Did::Unread(_));
+                    let here = (!ran).then(|| on(this_build(), "b"));
                     let _ = std::fs::remove_dir_all(&d);
                     rows.lock().unwrap().push((name, there, here));
                 }
@@ -194,8 +212,9 @@ fn the_live_release_starts_on_every_world_the_tests_left() {
         let is = match (there, here) {
             (Did::Walked, _) => "starts, and somebody walks",
             (Did::Ran, _) => "starts, and nobody has a body",
+            (Did::Unread(_), _) => "starts, and who has a body is not to be read here",
             (_, Some(Did::Walked)) => "NOT THERE, HERE IT DOES",
-            (Did::NoStart(_) | Did::Ended(_), Some(Did::Ran | Did::NoWalk(_))) => {
+            (Did::NoStart(_) | Did::Ended(_), Some(Did::Ran | Did::NoWalk(_) | Did::Unread(_))) => {
                 "NOT THERE, HERE IT DOES"
             }
             (Did::NoWalk(_), _) => "starts, and nobody may walk on either",
@@ -204,7 +223,7 @@ fn the_live_release_starts_on_every_world_the_tests_left() {
         *count.entry(is).or_insert(0) += 1;
         if is.starts_with("NOT") {
             lost.push(format!("{name}: there {there:?}, here {here:?}"));
-        } else if here.is_some() {
+        } else if here.is_some() || matches!(there, Did::Unread(_)) {
             println!("{name}: {is}: {there:?}");
         }
     }
@@ -215,4 +234,6 @@ fn the_live_release_starts_on_every_world_the_tests_left() {
         lost.len(),
         lost.join("\n")
     );
+    let walked = rows.iter().any(|(_, there, _)| *there == Did::Walked);
+    assert!(walked, "in none of them somebody walked");
 }
