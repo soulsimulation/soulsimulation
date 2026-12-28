@@ -2003,9 +2003,20 @@ export class HumanViews {
       const t = carryPoint(i,current,entry);
       if (!(biteK > 0 && armSide(v,i) === bite!.hand && v.spine?.head)) return t;
       const at = v.heldEntries!.entries.find((e) => e.id === entry.id)!.pos; // #11345: the thing goes to the mouth, the hand beside it
+      const own = lipsPalm(current,entry); if (own) return t.lerp(own,biteK);
       return t.lerp(mouthPalm(i).addScaledVector(_fwd,(at[0]-entry.pos[0])*1e-6).addScaledVector(_right,(at[2]-entry.pos[2])*1e-6),biteK);
     };
     const mouthPalm = (i: number) => v.spine!.head!.getWorldPosition(V()).addScaledVector(_fwd,EAT_PALM.fwd).addScaledVector(UP,EAT_PALM.up).addScaledVector(_right,armSide(v,i)==='left'?-EAT_PALM.side:EAT_PALM.side);
+    // The palm that has the thing's own point at the lips: the one the record of the bite or sip names (a cup's `rim`, a loaf's `bite`),
+    // where the thing's kind publishes it. Its height is that point's; the side of the thing nearest the face is at the lips, and the
+    // thing stands before them. None: the fixed palm above, as for a thing without such a point.
+    const lipsPalm = ({picture}: {picture: HeldPicture}, entry: Parameters<typeof heldGripBounds>[1]) => {
+      const point = v.consumeMove?.contact ? picture.contacts?.[v.consumeMove.contact] : undefined, box = point && heldGripBounds(picture,entry);
+      if (!point || !box) return undefined;
+      const turn = new THREE.Quaternion(entry.rot[1],entry.rot[2],entry.rot[3],entry.rot[0]).normalize();
+      const from = (x: number, y: number, z: number) => V().set(x-picture.grip[0],y-picture.grip[1],z-picture.grip[2]).applyQuaternion(turn).addScaledVector(V().fromArray(entry.pos),1e-6);
+      return v.spine!.head!.getWorldPosition(V()).addScaledVector(_fwd,CUP_LIPS.fwd-box.min.x).addScaledVector(UP,CUP_LIPS.up-from(...point).y).addScaledVector(_right,-from(0,point[1],0).z);
+    };
     // #11059: a way in the body's frame from `on`, along with the lean and the look of the frame (the head is bowed after the arms are drawn)
     const ownFrom = (on: string) => on === 'chest' ? v.arms.reduce((sum,a)=>sum.add(a.upper.getWorldPosition(V())),V()).divideScalar(v.arms.length) : v.spine![on==='hips'?'hips':'head']!.getWorldPosition(V());
     const ownWay = (i: number, on: string, [fwd,up,side]: Way, f: ActivityFrame) => {
@@ -2381,7 +2392,8 @@ export class HumanViews {
     // #11275: on the ground the sitting clip has the arms: a bite or a sip takes the hand that holds the thing from there to the mouth and back
     else if (canonicalHeld && biteK > 0 && v.groundSeat && clipBody && !armsElsewhere && !act?.hands && v.spine?.head && heldIn(bite!.hand)) {
       const i = v.arms.findIndex((_,k)=>armSide(v,k)===bite!.hand);
-      if (i >= 0) { targets[i]=mouthPalm(i); source='carry'; armTo(v.arms[i],targets[i]!,biteK,.98,h,V().copy(_right).multiplyScalar(bite!.hand === 'left' ? -.6 : .6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2)); h.updateMatrixWorld(true); }
+      const held = heldIn(bite!.hand)!, own = lipsPalm(held.current,held.entry);
+      if (i >= 0) { targets[i]=own ?? mouthPalm(i); source='carry'; armTo(v.arms[i],targets[i]!,biteK,.98,h,V().copy(_right).multiplyScalar(bite!.hand === 'left' ? -.6 : .6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2)); h.updateMatrixWorld(true); }
     }
     // A thing held on both sides: the body's other hand goes to its own side of it while nothing else has that hand, once the
     // thing is in, and leaves it as the thing is laid down. The thing itself stays with the hand the world names.
