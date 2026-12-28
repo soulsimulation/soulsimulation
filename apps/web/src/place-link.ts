@@ -31,13 +31,6 @@ export function linkPlace(search: string): LinkPlace | null {
   return null;
 }
 
-/** #10723: whether a page's address says where its camera opens, or says nothing of it. A named place, or somebody to follow, is found only once
- *  the world and its Souls are known, maybe after the cover is gone: then nothing may wait. `moment`: the hash names a time, not a place. */
-export function viewKnown(search: string, hash: string, moment: boolean): boolean {
-  const q = new URLSearchParams(search), place = linkPlace(search);
-  return !(place && 'place' in place) && !q.has('follow') && (moment || ['', '#', '#watch'].includes(hash));
-}
-
 /** How far back and up the camera stands from a linked point, m: a person there fills a fair part of the picture. */
 const BACK = 22, UP = 12;
 

@@ -1,7 +1,6 @@
 // Mesh halves of generators: one id → one builder. Files named `*.mesh.ts` anywhere under
 // gen-mesh/ register themselves (Vite glob), so lanes add files without touching this one.
 // Owner: L1. Spec <eden4>/33 §4.3.
-import type { Later } from '../later-things.ts';
 import type * as THREE from 'three';
 import type { Baked, Value } from '@souls/generators';
 import type { Entity, StoredDef, WorldModel } from '@souls/world-compiler';
@@ -44,9 +43,6 @@ export type MeshBuilder = {
   /** #7047: the same picture in steps, for a builder whose one thing can be seconds of work (a wide draped area): each
    *  `yield` is a point where the page may hand the main thread back. `build` is these steps run to the end. */
   buildSteps?(ctx: MeshCtx): Generator<void, THREE.Object3D | null>;
-  /** #10723: far from where a visitor arrives its picture may come after the page's first one (later-things.ts): it lies flat on the
-   *  land, which is seen without it, and is drawn with one transparent material that heeds its `opacity`. Null: it may not. */
-  later?(ctx: MeshCtx): Later | null;
 };
 
 const builders = new Map<string, MeshBuilder>();

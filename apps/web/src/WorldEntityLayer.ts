@@ -21,7 +21,6 @@ import { noteModeration, noteSnapshotVersion } from './moderation-hidden.ts';
 import { godFeature, isFlagDef } from './god-ui/features.ts';
 import { loadSnapshot } from './snapshot-wire.ts';
 import { snapshotModel } from './snapshot-model.ts';
-import { ComingIn, JUMP_M, LATER_BEYOND_M, firstUse, waits, type Later } from './later-things.ts';
 import { fixTerrain, fixedTerrain, oldViews, streamScene, streamSceneAsked } from './v2-engine/source/scene-offer.ts';
 import type { StreamSnapshot } from './v2-engine/source/stream-scene.ts';
 import type { SheetGround } from './v2-engine/source/sheet-ground.ts';
@@ -893,8 +892,7 @@ export class WorldEntityLayer {
       // drawn (the card then goes), and the rest follows between frames (fill). Elsewhere: everything, in snapshot order.
       const near = progressiveNearM();
       const byId = near === null ? null : byId0 ?? new Map(snap.entities.flatMap((e) => e.name ? [[e.name, e], [e.id, e]] as [string, Entity][] : [[e.id, e]] as [string, Entity][])), keyOf = byId && (keyOf0 ?? nearKeyOf(byId));
-      const wanted = near === null && !this.ring && !this.immutable && !q.has('shot') && !q.has('eyes') && !q.has('snapshots') && q.get('later') !== '0' ? this.putOff(m, snap.entities, [pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]) : snap.entities;   // #10723
-      let sorted: readonly Entity[] & { dist?: number[] } = !keyOf ? wanted : byDistance(snap.entities, keyOf, [pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]);  // P7: shapes by their nearest point; furniture with its building
+      let sorted: readonly Entity[] & { dist?: number[] } = !keyOf ? snap.entities : byDistance(snap.entities, keyOf, [pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]);  // P7: shapes by their nearest point; furniture with its building
       let far = near === null ? -1 : sorted.dist!.findIndex((d) => d > near);
       if (this.ring) {
         // PERF-STREAM: every thing into the ring (slices: 50,000 records), then only the arrival camera's ring is built now
@@ -922,7 +920,6 @@ export class WorldEntityLayer {
         else if (i < all.length) waited = await nextTask();
         if (signal.aborted || this.model !== m) return;
       }
-      for (const id of this.firstOnes) firstUse(this.drawn.get(id)?.obj); this.firstOnes.length = 0;
       this.active = true;
       if (this.coarse.size && !this.filling && !this.ring) { this.filling = true; this.fill = this.fillRest(m, all, all.length, pending, signal, false); }   // P7: refine the coarse terrain
     }
@@ -934,89 +931,6 @@ export class WorldEntityLayer {
       try { const p = prefetchBuilding({ def, entity: e, params: paramsOf(e, def), args: (def.make.args ?? {}) as Record<string, unknown> }); if (p) { pending.set(e.id, p); void p.then(() => pending.delete(e.id)); } } catch { /* built in place */ }
     }
   }
-  /** #10723: what the first picture was drawn without (later-things.ts), with its look; what is coming in; what came. */
-  private readonly later = new Map<string, string>();
-  private readonly comingIn = new ComingIn();
-  private readonly cameLater: string[] = [];
-  private readonly firstOnes: string[] = [];
-  /** The things to draw first: all but the wide ones far from the arrival whose builder lets them wait. A world without such has none to ask. */
-  private putOff(m: WorldModel, entities: readonly Entity[], target: [number, number], eye: [number, number]): readonly Entity[] {
-    this.endLater(); const may = new Map<string, Later>(), of: Entity[] = [];
-    for (const e of entities) {
-      const def = m.resolvedDef(e.def), builder = def && e.in.parent === 'world' && this.builderFor(e, def), later = builder && builder.later;
-      if (later) try { const l = later(this.ctxFor(e, def)); if (l) { may.set(e.id, l); of.push(e); } } catch { /* the draw meets the same error */ }
-    }
-    if (!of.length) return entities;
-    const near = byDistance(of, nearKeyOf(new Map(of.map((e) => [e.id, e]))), target, eye), { wait, first } = waits(near.map((e, i) => ({ of: e.id, later: may.get(e.id)!, away: near.dist![i] })));
-    for (const [id, look] of wait) { this.later.set(id, look); this.laterLook.set(id, look); } this.firstOnes.push(...first);
-    return wait.size ? entities.filter((e) => !wait.has(e.id)) : entities;
-  }
-  /** One picture's share of what waits: LATER_SLICE_MS of building, the nearest to the camera first. */
-  private laterStep(now: number) {
-    this.comingIn.step(now);
-    const m = this.model!, settle = (id: string) => { const look = this.later.get(id)!; this.later.delete(id); if (![...this.later.values()].includes(look)) this.comingIn.go(look, now); };
-    if (this.later.size && !this.building && !this.filling && liveOver()) {
-      const until = performance.now() + LATER_SLICE_MS;
-      for (const id of [...this.later.keys()]) if (!m.entities.has(id) || this.drawn.has(id)) settle(id);   // taken away, or an edit drew it
-      const under = this.streamParts && this.later.has(this.streamParts.e.id) ? m.entities.get(this.streamParts.e.id) : undefined;
-      const e = under ?? byDistance([...this.later.keys()].map((id) => m.entities.get(id)!), nearKeyOf(m.entities), [this.streamEye.x, this.streamEye.z], [this.streamEye.x, this.streamEye.z])[0];
-      if (e) m.readPass(() => {
-        if (!this.groundReady(e, until) || !this.partsReady(e, until, 'streamParts') || performance.now() >= until) return;   // goes on with it in the next picture
-        this.draw(e, false); this.dropParts('streamParts');
-        const d = this.drawn.get(e.id), of = (d?.obj as THREE.Mesh | undefined)?.material as THREE.Material | undefined;
-        if (d) { d.noFreeze = true; this.cameLater.push(e.id); }
-        // where an edit drew one of the same look meanwhile, that one is seen already, and nothing may make it vanish
-        if (of && ![...this.drawn.values()].some((o) => o !== d && (o.obj as THREE.Mesh).material === of)) this.comingIn.hold(this.later.get(e.id)!, of);
-        settle(e.id);
-      });
-    }
-    if (this.later.size || this.comingIn.size) return;
-    // all stand: they come to rest together, which the batches and the sun's shadow take note of once
-    for (const id of this.cameLater) { const d = this.drawn.get(id); if (d) { d.noFreeze = false; this.live.add(id); } } this.cameLater.length = 0;
-    try { performance.mark('sim:entity-later'); } catch { /* no User Timing */ }
-  }
-  /** #10723: of what isn't whole yet, the looks near one of `at` (within LATER_BEYOND_M); all of them where the place isn't known (null). */
-  private nearLooks(at: readonly (readonly [number, number])[] | null): Set<string> {
-    const m = this.model!, open = new Set(this.later.values()), of = [...this.laterLook].filter(([, look]) => open.has(look) || this.comingIn.has(look));
-    if (!at) return new Set(of.map(([, look]) => look));
-    const near = byDistance(of.flatMap(([id]) => m.entities.get(id) ?? []), nearKeyOf(m.entities), at[0], at[at.length - 1]);
-    return new Set(near.filter((_, i) => near.dist![i] <= LATER_BEYOND_M).map((e) => this.laterLook.get(e.id)!));
-  }
-  /** #10723: these looks are built now, in parts, and are whole at once. Before the cover goes, before a picture from near them (`landStands`),
-   *  and, all of them (null), before another camera takes its picture (WorldPlacePreviews). */
-  async buildBefore(at: readonly (readonly [number, number])[] | null, signal: AbortSignal): Promise<void> {
-    const m = this.model; if (!m || !this.later.size && !this.comingIn.size) return;
-    const looks = this.nearLooks(at); let waited = 0;
-    for (const id of [...this.later.keys()]) {
-      if (!looks.has(this.later.get(id)!)) continue;
-      for (const began = performance.now();;) {   // its record as it is now: an edit may come between two parts
-        const e = m.entities.get(id); if (!e || this.drawn.has(id)) break;
-        // land that keeps coming begins it again each time: after a while it is built in one go, so that this always ends
-        const now = performance.now(), until = now - began > BUILD_WHOLE_MS ? Infinity : now + buildSliceMs(waited); let built = false;
-        m.readPass(() => { if (this.groundReady(e, until) && this.partsReady(e, until, 'streamParts')) { this.draw(e, false); this.dropParts('streamParts'); built = true; } });
-        if (built) break; waited = await nextTask(); if (signal.aborted || this.model !== m) return;
-      }
-      this.later.delete(id);
-    }
-    for (const look of looks) this.comingIn.whole(look);
-  }
-  /** #10723: may a picture be drawn from here? Asked last before each one, whoever moved the camera: not while a ground within LATER_BEYOND_M
-   *  still waits. Then that ground is built first and the picture before stays (under the cover, or for a cut that waits). A ground that is
-   *  just coming in when the camera jumps to it is whole at once. Once all stand this is one comparison. */
-  landStands(at: readonly (readonly [number, number])[], signal: AbortSignal): boolean {
-    if (!this.later.size && !this.comingIn.size || !this.model) return true;
-    if (this.landAsked) return false;
-    const [x, z] = at[0], from = this.pictureFrom, looks = this.nearLooks(at), open = new Set(this.later.values());
-    if (!this.landLost && [...looks].some((l) => open.has(l))) {
-      this.landAsked = true; void this.buildBefore(at, signal).catch((e) => { this.landLost = true; console.warn('[land] a far ground could not be built first', e); }).then(() => { this.landAsked = false; }); return false;
-    }
-    if (!from || Math.hypot(x - from[0], z - from[1]) > JUMP_M) for (const look of looks) this.comingIn.whole(look);
-    this.pictureFrom = [x, z]; return true;
-  }
-  private landAsked = false; private landLost = false; private pictureFrom: [number, number] | null = null;
-  /** What waited, by its look, until the next first build. */
-  private readonly laterLook = new Map<string, string>();
-  private endLater() { this.comingIn.end(); this.later.clear(); this.laterLook.clear(); this.pictureFrom = null; this.landLost = false; this.cameLater.length = 0; this.firstOnes.length = 0; }
   /** The fill after a progressive first build (resolves when it is done or given up). */
   fill: Promise<void> = Promise.resolve();
   /** #7047: `inView` = the things up to it are in the arrival camera's view (viewFirst's shown and next): the fill draws
@@ -1403,8 +1317,7 @@ export class WorldEntityLayer {
     if (!this.active) return;
     this.sites.update(nowMs);
     if (this.undrawn.size) this.drawAgain();
-    const began = performance.now(); if (this.far && !this.building) this.groundStep(began + STREAM_SECTOR_MS);   // #10191
-    if ((this.later.size || this.comingIn.size || this.cameLater.length) && (performance.now() - began < 1 || this.frame % 3 === 0 || !this.later.size)) this.laterStep(nowMs);   // #10723: beside a square that is being made, every third picture
+    if (this.far && !this.building) this.groundStep(performance.now() + STREAM_SECTOR_MS);   // #10191
     if (this.ring && !this.building) this.streamStep();   // PERF-STREAM
     const moving = !this.immutable && arrivalOver();
     // W2b: fill old Eden's generated surface patterns (brick, ashlar, clapboard, tile, slate, turf blades) a few rows a
@@ -2007,7 +1920,7 @@ export class WorldEntityLayer {
   };
 
   dispose() {
-    this.endLater(); this.dropParts(); this.dropParts('streamParts'); for (const id of this.rolled.keys()) drawnWays.delete(id);
+    this.dropParts(); this.dropParts('streamParts'); for (const id of this.rolled.keys()) drawnWays.delete(id);
     this.decoderDisposed = true; this.decoder?.dispose();
     this.sites.dispose();
     for (const pool of [this.instancer, this.scatterPools, this.motionInstancer]) pool.group.removeEventListener('childadded', this.onPoolGeometryAdded);
@@ -2079,7 +1992,7 @@ export class WorldEntityLayer {
   /** `tiles` null: on the square whose pictures were made beforehand (`layAhead`). What waits for its turn to be drawn (`streamStep`) comes on the new ground by itself. */
   /** What lies on these tiles is laid on them again. What is not drawn yet comes later, a few ms a frame, on the ground as it is then: from
    *  the queue (`streamStep`), or, while the page fills in, from the fill, which draws all that its list has before it ends. */
-  private settle(tiles: Set<string>) { for (const e of this.model!.entities.values()) if (e.in.parent === 'world') { const world = this.drawn.get(e.id)?.world; if (world === undefined && (this.filling || this.streamQueued.has(e.id) || this.later.has(e.id))) continue; this.draw(e, false, !!world && this.reaches(e, tiles)); } }
+  private settle(tiles: Set<string>) { for (const e of this.model!.entities.values()) if (e.in.parent === 'world') { const world = this.drawn.get(e.id)?.world; if (world === undefined && (this.filling || this.streamQueued.has(e.id))) continue; this.draw(e, false, !!world && this.reaches(e, tiles)); } }
   /** The simple ground's colours: the real ground's own rule. */
   private farColours(): Colourer { const m = this.model!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette, base = m.constants.base; return (at, done) => groundColours(palette, base, at, done); }
   /** #10191: makes or mends the simple ground and says which squares need their real one; null where the ground is drawn whole. */
@@ -2609,10 +2522,6 @@ function groundColours(palette: string | undefined, base: number, at: Float64Arr
   }
   done(out); if (mottled.length) mottleSector(rgb as Float64Array, xz as Float64Array, Uint32Array.from(mottled), out, done, palette);
 }
-/** #10723: so much of a picture's time goes into what the first one was drawn without. */
-const LATER_SLICE_MS = 4;
-/** #10723: one ground that is waited for and still not built after this long is built in one go. */
-const BUILD_WHOLE_MS = 1500;
 /** Experimental `?stream=<m>` ring hysteresis and per-frame time slices. */
 const STREAM_OUTER_RATIO = 1.3, STREAM_SLICE_MS = 6, STREAM_SECTOR_MS = 4;
 /** A resync's draws run during play: short slices, the main thread free between them (applyDelta). */
