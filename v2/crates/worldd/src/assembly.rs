@@ -3709,13 +3709,15 @@ fn steps_of(w: &Walk, n: i64) -> R<Vec<Vec3>> {
 /// they carry it at, then lowered straight down into its place, so nobody walks bent over a part held low. The same
 /// ways, walks and checks as [`fed`]: each leg is swept (`feed.clear`) and each carrier, where it stands or walked
 /// beside the part (`feed.walk`), reaches its hold at every tick of both legs. Refused where one does not, nobody
-/// letting go on this order: the part then goes in as it was admitted, lowered first.
+/// letting go on this order, or would end where it can't stay (`under`: the other order may have had it step short of
+/// there): the part then goes in as it was admitted, lowered first.
 fn lowered_last<T>(
     t: &T,
     carriers: &[Carrier],
     from: (Vec3, Quat),
     to: (Vec3, Quat),
     feed: &Feed<T>,
+    under: Under,
 ) -> R<Fed> {
     let via = (Vec3::new(to.0.x, from.0.y, to.0.z), to.1);
     (feed.clear)(t, from, via)?;
@@ -3754,6 +3756,14 @@ fn lowered_last<T>(
         };
         holds(c, &steps_of(&walk, n)?)?;
         walks.push(walk);
+    }
+    let ends = |c: &Carrier| {
+        let walk = walks.iter().find(|w| w.body == c.body);
+        walk.map_or(c.feet, |w| w.to)
+    };
+    let unfit = |c: &Carrier| Some(under(c.body, ends(c))?.refusal(c.body));
+    if let Some(r) = carriers.iter().find_map(unfit) {
+        return Err(r);
     }
     Ok(Fed {
         before: Vec::new(),
@@ -5876,7 +5886,8 @@ impl Assembly {
                 match fed_stating(&*tree, carriers, from, end, feed, &under, &mut unfed) {
                     Ok(f) => {
                         let f = match end.0.y < from.0.y {
-                            true => lowered_last(&*tree, carriers, from, end, feed).unwrap_or(f),
+                            true => lowered_last(&*tree, carriers, from, end, feed, &under)
+                                .unwrap_or(f),
                             false => f,
                         };
                         let w = f.walks.clone();
@@ -10776,7 +10787,7 @@ mod tests {
         };
         let low = fed(&(), &crew, from, to, &feed).expect("fed");
         assert_eq!((low.via.0.y, low.lowers), (551_000, false));
-        let f = lowered_last(&(), &crew, from, to, &feed).expect("the other order");
+        let f = lowered_last(&(), &crew, from, to, &feed, NOBODY_UNDER).expect("the other order");
         assert_eq!(f.via, (Vec3::new(0, HEIGHT, 0), Quat::IDENTITY));
         assert!(f.lowers && f.lets.is_empty() && f.asides.is_empty());
         // The same slide, the same lowering, the same walks: only their order differs.
@@ -10788,7 +10799,7 @@ mod tests {
             walk: &|_, _, _, _| false,
             ..Feed { ..feed }
         };
-        assert!(lowered_last(&(), &crew, from, to, &shut).is_err());
+        assert!(lowered_last(&(), &crew, from, to, &shut, NOBODY_UNDER).is_err());
         let blocked = |_: &(), a: (Vec3, Quat), b: (Vec3, Quat)| match a.0.y > b.0.y && b.0.x == 0 {
             true => Err(refusal(WAY_BLOCKED, "a rail")),
             false => Ok(()),
@@ -10797,13 +10808,18 @@ mod tests {
             clear: &blocked,
             ..Feed { ..feed }
         };
-        let r = lowered_last(&(), &crew, from, to, &over).expect_err("a rail over its place");
+        let r = lowered_last(&(), &crew, from, to, &over, NOBODY_UNDER);
+        let r = r.expect_err("a rail over its place");
         assert_eq!(r.name, WAY_BLOCKED);
         let short = crew.map(|c| Carrier {
             reach: 900_000,
             ..c
         });
-        assert!(lowered_last(&(), &short, from, to, &feed).is_err());
+        assert!(lowered_last(&(), &short, from, to, &feed, NOBODY_UNDER).is_err());
+        // #11574: nor where one of them would end shut in.
+        let shut_in = |body: Id, _: Vec3| (body == id(2)).then_some(Unfit::Shut);
+        let r = lowered_last(&(), &crew, from, to, &feed, &shut_in);
+        assert_eq!(r.expect_err("no way out for the second").name, CUTS_OFF);
     }
 
     /// #6499: stopped on its way down, such a part is raised again first, its walkers standing by it, and they set off

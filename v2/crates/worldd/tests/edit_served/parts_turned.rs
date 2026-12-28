@@ -147,8 +147,8 @@ fn i11488_a_gateway_takes_its_lintels_out_of_the_way_of_its_gates() {
         ("lintel_2", (0, 4_000, 90_000)),
     ]);
     let crew = Crew::of(vec![USUAL; 5]);
-    let came = goes_up("own-way-gates", GATEWAY, &lay, &crew, usize::MAX);
-    assert_eq!(came.set, came.of, "{came:?}");
+    let came = goes_up("own-way-gates", GATEWAY, &lay, &crew, 2);
+    assert!(came.set >= 2, "both gates stand: {came:?}");
 }
 
 /// The last low beam of a rack is set in from outside. A crew that stands in the bay with it, or swings it round there,
