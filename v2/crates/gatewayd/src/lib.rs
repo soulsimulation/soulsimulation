@@ -357,7 +357,8 @@ struct Out {
 
 /// Whether `intent` only asks what became of the one its client sent under the same number: a cancel that names itself
 /// (#11637). The world answers a number once, so its answer is that intent's own, now or when it ends, or the refusal of
-/// this question (`order-not-open`): then that intent never came, and it never can.
+/// this question. `order-not-open`: that intent never came, and it never can. `intent.stale-seq` (a newer one was
+/// answered since) and `intent-key-reused` (open when the world started again): not known, never "not done".
 pub fn asks_own(intent: &replica::intents::Intent) -> bool {
     intent.verb.as_str() == replica::intents::CANCEL && intent.replaces == Some(intent.sequence)
 }
@@ -771,8 +772,8 @@ impl Gateway {
 
     /// A Soul's client asks what became of the intent it sent as `sequence` and has no answer for ([`asks_own`], #11637):
     /// allowed though that number is out or lately answered, since it does nothing. One this gateway still waits for is
-    /// told [`UNDER_WAY`]. The intent stays noted as its own sender sent it; a number not noted (a gateway started since)
-    /// is noted for the question.
+    /// told [`UNDER_WAY`]. One still out stays noted as its own sender sent it; a number lately answered, or not noted (a
+    /// gateway started since), is noted for the question.
     pub fn asking(
         &self,
         grant: Grant,

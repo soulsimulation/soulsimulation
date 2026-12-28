@@ -4719,13 +4719,14 @@ impl Clock {
             std::mem::swap(&mut self.next_intent, &mut self.check_next);
             self.checking = true;
         }
+        // #11637: a cancel that names itself: its client asks what became of the act it sent under this number.
+        let asks = intent.verb.as_str() == "souls:cancel" && intent.replaces == Some(sequence);
         // Sent again while still open (a gateway's resend after a reconnect): answered once, to both.
         if let Some(&id) = self.in_flight.get(&(key.clone(), sequence)) {
             if let Some(o) = self.open.get_mut(&id) {
                 o.waiters.push(reply.clone());
-                // #11637: its client asks what became of it (a cancel that names itself): it is under way, and goes on.
-                if intent.verb.as_str() == "souls:cancel"
-                    && intent.replaces == Some(sequence)
+                // Asked after (#11637): it is under way, and goes on.
+                if asks
                     && !self.progress.iter().any(|p| p.0 == id)
                     && let Some(due) = self.deadlines.of(id)
                 {
@@ -4756,6 +4757,16 @@ impl Clock {
         let mut ids = Vec::new();
         replica::unnamed::ids(&intent.to_value(), &mut |id| ids.push(id));
         self.arriving = Some((key.clone(), sequence, ids));
+        // #11637: asked after, and it never came: the number is closed here, before anybody is born or woken for a
+        // question. One that waits for its Soul's birth is about to be done, so the question waits behind it; one a
+        // restart found open is told as any other request under its number.
+        if asks
+            && !self.reopened.contains_key(&(key.clone(), sequence))
+            && !self.waits_for_birth(actor, sequence)
+        {
+            let a = self.refusal(actor, sequence, "order-not-open");
+            return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+        }
         // #8271: a check-only edit from anyone but a creator is refused here, before a Soul's act asks for its birth or
         // wakes its body: a check writes nothing.
         if check && !matches!(actor, Actor::Creator(_)) {
@@ -8499,6 +8510,15 @@ impl Clock {
             (Actor::Soul(s), Some(l)) => l.life.body_of(s).ok_or("intent.no-body"),
             _ => body_of(intent),
         }
+    }
+
+    /// Whether the intent `actor` sent as `sequence` waits here for its Soul's birth.
+    fn waits_for_birth(&self, actor: Actor, sequence: u64) -> bool {
+        self.life.as_ref().is_some_and(|l| {
+            l.unborn.iter().any(|(_, bytes, ..)| {
+                Intent::read(bytes).is_ok_and(|i| i.actor == actor && i.sequence == sequence)
+            })
+        })
     }
 
     /// The Soul of `intent` when it has no body here yet (C3). A body the log has for it (its `souls:body-of` link,
