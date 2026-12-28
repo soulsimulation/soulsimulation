@@ -96,7 +96,7 @@ struct Somebody {
 }
 
 /// The world in `dir` as its files have it, by this build: each Soul with a body in it, those who stand on something
-/// first. The name of its header, which its first part says, finds that file under `views`.
+/// first.
 fn everybody(dir: &Path) -> Result<Vec<Somebody>, String> {
     let log = std::fs::read(dir.join("log")).map_err(|e| e.to_string())?;
     let log = sim::log::recover(&log).map_err(|e| format!("{e:?}"))?;
@@ -104,10 +104,7 @@ fn everybody(dir: &Path) -> Result<Vec<Somebody>, String> {
         .filter(|r| !sim::recorder::is_input(r))
         .map(|r| replica::effects::Part::read(r).map_err(|e| format!("{e:?}")))
         .collect::<Result<Vec<_>, _>>()?;
-    let first = parts.first().ok_or("no part in its log")?;
-    let header = under(&dir.join("views"), &replica::encode::to_hex(&first.header))
-        .ok_or("no header under its views")?;
-    let header = std::fs::read(header).map_err(|e| e.to_string())?;
+    let header = std::fs::read(dir.join("header")).map_err(|e| format!("its header: {e}"))?;
     let header = replica::effects::Header::read(&header).map_err(|e| format!("{e:?}"))?;
     let mut copy = replica::apply::Replica::start(header.stored()).map_err(|e| format!("{e:?}"))?;
     let mut last = BTreeMap::new();
@@ -138,14 +135,6 @@ fn everybody(dir: &Path) -> Result<Vec<Somebody>, String> {
         .collect();
     all.sort_by_key(|(placed, _)| *placed);
     Ok(all.into_iter().map(|(_, b)| b).collect())
-}
-
-/// The file `name` somewhere under `dir`.
-fn under(dir: &Path, name: &str) -> Option<PathBuf> {
-    let all = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path());
-    let (folders, files): (Vec<_>, Vec<_>) = all.partition(|p| p.is_dir());
-    let here = files.into_iter().find(|p| p.ends_with(name));
-    here.or_else(|| folders.iter().find_map(|d| under(d, name)))
 }
 
 /// `b` walks 0.4 m one way or the other: none when it gets there, else what it was told last.

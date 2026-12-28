@@ -1,7 +1,7 @@
 //! `KEEP_WORLDS=<folder>`: every world a test serves is kept there as its end leaves it, for what is asked of a world
 //! after its test: whether the live release's engine starts on it (`edit_served/goes_back.rs`). A test ends its world with
 //! SIGKILL and removes the folder at once, so nothing can be copied then: while the world runs, its files are linked into
-//! the kept folder ten times a second, and a linked file stays whole when the test removes its own. A world started
+//! the kept folder thirty times a second, and a linked file stays whole when the test removes its own. A world started
 //! again goes on in the same files, so what it was started from is copied first. Linux, as the tests' full runs are;
 //! without the variable nothing here runs. The kept folder and the tests' temporary folder are on one file system.
 
@@ -59,7 +59,7 @@ pub fn while_it_runs(command: &Command, pid: u32) {
             if runs(pid) && is_kept(&dir, &to) {
                 clear(&to, &seen);
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(std::time::Duration::from_millis(30));
         }
     });
 }
