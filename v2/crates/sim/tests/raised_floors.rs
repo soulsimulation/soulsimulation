@@ -3,7 +3,8 @@
 //! open edges: a Soul steps up onto the tread and onto the top, walks along the top and steps down off it. One whose
 //! top is 900 mm up has no tread and no stair: a walk onto it is refused `walk.top-too-high`. A stage (a 940 mm deck,
 //! the size of the library's stage) is walked up by its own flight of steps, and the same stage without them is
-//! refused by the same name. `cargo test -p sim --test raised_floors -- --nocapture` prints each walk.
+//! refused by the same name. A top of exactly one step (220 mm) or two (440 mm) is walked onto and off as one a millimetre
+//! lower is; one of 460 mm is refused. `cargo test -p sim --test raised_floors -- --nocapture` prints each walk.
 
 mod common;
 
@@ -51,7 +52,12 @@ const YARD: &str = r#"{
 
 /// The town, the open ground and each platform's floor by its thing's name in the facts.
 fn yard(fixture: &[u8]) -> (Town, Id, impl Fn(&str) -> Id) {
-    let im = import_eden::load(YARD).expect("the yard loads");
+    yard_of(YARD, fixture)
+}
+
+/// [`yard`] of the facts `facts`.
+fn yard_of(facts: &str, fixture: &[u8]) -> (Town, Id, impl Fn(&str) -> Id + use<>) {
+    let im = import_eden::load(facts).expect("the yard loads");
     let floors: Vec<(String, Id)> = ["e_low", "e_high", "e_stage", "e_bare"]
         .iter()
         .map(|k| {
@@ -124,6 +130,55 @@ fn a_soul_steps_up_onto_a_low_platform_walks_along_its_top_and_steps_off() {
     println!("down: {ys:?} µm");
     assert_eq!(node_of(&off), ground, "back on the open ground");
     assert_eq!(off.pose.position.y, 0);
+}
+
+/// The low platform with its top at a height, a bare floor and one on a block: up onto it and down off it at one step,
+/// just under two and two; refused at 460 mm. A top no higher than one step is ground cover, walked as the open ground;
+/// a higher one has a tread at half its height. Before, a tread of exactly 220 mm was made and the open ground did not
+/// join it, so a top of 440 mm had steps nobody could take.
+#[test]
+fn a_top_of_exactly_one_step_or_two_is_walked_onto_and_off() {
+    let mut wrong = Vec::new();
+    for high in [219, 220, 439, 440, 460] {
+        for block in [false, true] {
+            let ways = up_and_down(high, block);
+            println!("{high} mm, on a block: {block}: {ways:?}");
+            let right = match &ways {
+                Ok(_) => high <= 440,
+                Err(name) => high > 440 && *name == TOP_TOO_HIGH,
+            };
+            if !right {
+                wrong.push((high, block, ways));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The heights, µm, on the way up onto the low platform, its top `high` mm up, and on the way down off it; or the name
+/// its walk is refused by.
+fn up_and_down(high: i64, block: bool) -> Result<[Vec<i64>; 2], &'static str> {
+    let mut top = format!(r#""floors": [{{"level": 1, "y": {high}, "#);
+    if block {
+        top = format!(r#""solids": [[0, 0, 1500, 1000, 0, 0, {high}, 0, 0]], {top}"#);
+    }
+    let facts = YARD.replacen(r#""floors": [{"level": 1, "y": 400, "#, &top, 1);
+    assert_ne!(facts, YARD);
+    let fixture = format!("souls/raised-floors-test/6/{high}/{block}");
+    let (mut t, ground, floor) = yard_of(&facts, fixture.as_bytes());
+    let cover = high <= sim::ground::STEP;
+    let low = if cover { ground } else { floor("e_low") };
+    let me = stand(&t, id(1), ground, mm(0, 0, 5_000));
+    let mut c = Runner::new(TICK);
+    walk(&mut c, &mut t, me, SPEED, low, mm(-1_000, high, 0)).map_err(|e| e.name)?;
+    let (on, up) = run(&mut c, &mut t, id(1));
+    assert_eq!(node_of(&on), low, "{high} mm: on the platform");
+    assert_eq!(on.pose.position.y, high * 1000, "on its top");
+    walk(&mut c, &mut t, on, SPEED, ground, mm(4_000, 0, -4_000)).map_err(|e| e.name)?;
+    let (off, down) = run(&mut c, &mut t, id(1));
+    assert_eq!(node_of(&off), ground, "{high} mm: back on the open ground");
+    assert_eq!(off.pose.position.y, 0);
+    Ok([up, down])
 }
 
 #[test]
