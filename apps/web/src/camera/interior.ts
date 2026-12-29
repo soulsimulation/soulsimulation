@@ -171,7 +171,7 @@ export type Door = { x: number; z: number; nx: number; nz: number };
 export type Spot = { x: number; z: number; kind: 'corner' | 'door'; floor: number; clear: number; leaf: number };
 /** #10945: another side is looked for than the one the camera at `from` films those round `mid` (x, z) from, whose `faces` (flat x, z, yaw, weight)
  *  count; `much`: how much things near the lens take of the picture there. */
-export type Side = { from: Vec3; mid: readonly [number, number]; faces: readonly number[]; much: number };
+export type Side = { from: Vec3; mid: readonly [number, number]; faces: readonly number[]; much: number; hidden: boolean };
 export type RoomPlan = {
   ring: Float64Array; y0: number; y1: number; roof: number;
   /** Middle, area (m²), shorter side of the outline's box (m). */
@@ -441,7 +441,8 @@ export class RoomPlans {
         if (failed.some((f) => Math.hypot(f[0] - e[0], f[2] - e[2]) < D.other.step)) continue;
         failed.push(e); tried++;
         while (this.spent + D.lead > this.most) yield;
-        if (!this.open(p, e, lead, EMPTY.clear, false)) continue;
+        // (a covered place only in exchange for another: from a clear one it would be left again as hidden)
+        if (!this.open(p, e, lead, EMPTY.clear, !side!.hidden)) continue;
         while (this.spent + D.other.rows.length * D.other.columns.length + side!.faces.length / 4 > this.most) yield;
         const d = Math.hypot(e[0] - lead[0], e[2] - lead[2]), much = this.before(p, e, lead, Math.min(D.fov, Math.max(lensFor(d, fill, D.fov), spanLens(e, bodies, aspect))), aspect), worth = score + D.other.faces * this.facesSeen(e, lead[1], side!.faces) - D.other.cost * much;
         if (much > D.other.much && much >= side!.much || worth <= top) continue;
@@ -908,7 +909,7 @@ export class Interior {
         if (D.stood >= O.soon && this.beforeIt === null && P.spent === 0) this.beforeIt = P.before(plan, e, D.bodies[0], Math.min(D.lens ?? I.direct.fov, Math.max(lensFor(flat, this.fill, I.direct.fov), spanLens(e, D.bodies, D.aspect ?? 1.78))), D.aspect ?? 1.78);
         else if (this.beforeIt !== null && D.stood >= (hidden || this.beforeIt > O.much ? O.soon : O.after) && spaced && t - this.at >= I.gap && t - this.sideAt >= O.after) {
           let x = 0, z = 0; const n = D.faces.length / 4; for (let k = 0; k < D.faces.length; k += 4) { x += D.faces[k] / n; z += D.faces[k + 1] / n; }
-          const other = view('side', D.bodies, null, false, null, null, { from: [e[0], e[1], e[2]], mid: [x, z], faces: D.faces, much: this.beforeIt });
+          const other = view('side', D.bodies, null, false, null, null, { from: [e[0], e[1], e[2]], mid: [x, z], faces: D.faces, much: this.beforeIt, hidden });
           if (other === 'pending') return this.held;
           this.sideAt = t;
           if (other) { this.set(other, true); this.at = t; this.settled = true; this.lostSince = this.beforeIt = null; return this.held; }
