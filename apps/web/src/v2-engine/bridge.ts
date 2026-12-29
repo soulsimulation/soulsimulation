@@ -456,8 +456,9 @@ export class V2Bridge {
     for (const m of p.moves ?? []) {
       const t = this.tracks.get(m.body);
       if (!t) continue;
-      // #11938: at an outlet of a thing it does not hold the mouth goes to the water, not the hand to the mouth (at-a-thing.ts)
-      const own = this.heldBy.get(m.target ?? '') === m.body, kind = this.nodes.get(m.target ?? '')?.kind ?? '', sip = isConsume(m.name), outlet = sip && !own && m.contact ? this.touchOf(m.target!, m.contact, 'outlet') : null;
+      // #11938: at an outlet of a thing it does not hold the mouth goes to the water, not the hand to the mouth (at-a-thing.ts); a sip begun from the hand
+      // stays one, also when its mug has left the hand as it ends
+      const own = this.heldBy.get(m.target ?? '') === m.body, kind = this.nodes.get(m.target ?? '')?.kind ?? '', sip = isConsume(m.name), outlet = sip && !own && m.contact && !t.consumes?.some((c) => c.start === m.start) ? this.touchOf(m.target!, m.contact, 'outlet') : null;
       if (sip && !outlet) { t.consumes = recordConsume(t.consumes, m); continue; }
       // #7453: a climb along a line of holds draws each hand and foot on the hold the world names (take-holds.ts)
       let climb: HoldClimb | null = null;
