@@ -8,10 +8,11 @@
 use replica::activity::RoleLink;
 use replica::encode::Name;
 use replica::ids::Id;
-use replica::pose::Vec3;
+use replica::pose::{Quat, Vec3};
 use replica::time::Micros;
 
 use super::{PAIR, World, n, world};
+use crate::activity::places;
 
 /// The pair's proposal lasts a minute.
 const LASTS: Micros = 60_000_000;
@@ -853,24 +854,30 @@ fn i11932_a_pair_across_a_table_is_laid_on_free_ground() {
         let along = |a: Vec3, b: Vec3, k: i64| {
             Vec3::new(a.x + (b.x - a.x) * k / 20, 0, a.z + (b.z - a.z) * k / 20)
         };
-        let todo = w.acts.pending_places(
-            |b| {
-                let k = bodies.iter().position(|x| *x == b)?;
-                Some((root, stands[k]))
-            },
-            |_| Size::Standard,
-            |_, _| {
-                (still.iter().zip(90..))
-                    .map(|(d, k)| {
-                        let id = Id::new(root.scope(), k).unwrap();
-                        (id, Vec3::new(o.x + d.x, 0, o.z + d.z), Size::Standard)
-                    })
-                    .collect()
-            },
-            |_, _, _| true,
-            |_, _, p, m| (0..=20).all(|k| !solid(along(p, m, k))),
-            |_| step,
-        );
+        // The search is spread over ticks; nobody is given a place before it has ended.
+        let todo = laid(&mut w, 2, |w, asked| {
+            w.acts.pending_places(
+                |b| {
+                    let k = bodies.iter().position(|x| *x == b)?;
+                    Some((root, stands[k]))
+                },
+                |_| Size::Standard,
+                |_, _| {
+                    (still.iter().zip(90..))
+                        .map(|(d, k)| {
+                            let id = Id::new(root.scope(), k).unwrap();
+                            (id, Vec3::new(o.x + d.x, 0, o.z + d.z), Size::Standard)
+                        })
+                        .collect()
+                },
+                |_, _, _| true,
+                |_, _, p, m| {
+                    *asked += 1;
+                    (0..=20).all(|k| !solid(along(p, m, k)))
+                },
+                |_| step,
+            )
+        });
         assert!(todo.iter().all(|t| t.0 == act));
         let at: Vec<Vec3> = todo.iter().map(|t| t.4).collect();
         let [a, b] = at[..] else {
@@ -914,4 +921,99 @@ fn i11932_a_pair_across_a_table_is_laid_on_free_ground() {
     // No distance said: as before.
     let (clear, off, _, _) = run(true, 1_600_000, None, None, &[]);
     assert!(!clear && off <= 2_000, "{off} µm");
+}
+
+/// The places given once their search for free ground has ended (#11932): `tick` asks for them and counts its questions
+/// about the ground, never more in one tick than [`places::ASKS`] and the `members`' own of the shift it is at.
+fn laid(
+    w: &mut World,
+    members: usize,
+    mut tick: impl FnMut(&mut World, &mut usize) -> Vec<(Id, Id, Id, Id, Vec3, Quat)>,
+) -> Vec<(Id, Id, Id, Id, Vec3, Quat)> {
+    for ticks in 1..=200 {
+        let mut asked = 0;
+        let todo = tick(w, &mut asked);
+        assert!(asked <= places::ASKS + members, "{asked} in one tick");
+        if !todo.is_empty() {
+            println!("i11932: laid after {ticks} ticks");
+            return todo;
+        }
+    }
+    panic!("the search never ended")
+}
+
+/// #11932: three or more keep what stands in their middle. A circle round a fire stays round it, one of its places in a
+/// bench or not, and so does a ring round a pole; with nothing in its middle, a ring moves off the bench. A ring of thirty
+/// among a hundred at rest with no free ground anywhere is searched over many ticks, and then stays where it stands.
+#[test]
+fn i11932_a_circle_keeps_what_stands_in_its_middle() {
+    use replica::kinds::sizes::Size;
+    // How far the ring's middle moved, and whether every place is free; `solid` is asked about points from the middle.
+    let run = |count: usize, still: usize, solid: &dyn Fn(i64, i64) -> bool| {
+        let mut w = world(count, 0x79);
+        shaped(&mut w, replica::arrange::Shape::Ring, 900_000, 30);
+        for r in &mut w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").roles {
+            r.within = Some(5_000_000);
+        }
+        let act = w.propose(0, 1_000);
+        w.join_at(0, act, "test:first", 1_000).expect("the lead");
+        for who in 1..count {
+            w.join_at(who, act, "souls:any", 1_000).expect("a listener");
+        }
+        let ask = w.ask(0, 2_000);
+        w.acts
+            .start(&mut w.tree, &mut w.c, ask, act)
+            .expect("started");
+        // They stand in a small ring round the middle of the ground.
+        let (root, bodies) = (w.root, w.bodies.clone());
+        let at: At = (bodies.iter().enumerate())
+            .map(|(k, b)| {
+                let turn = i64::try_from(k * 360_000 / count).unwrap();
+                let out = Quat::from_yaw_mdeg(turn).unwrap();
+                (*b, out.rotate(Vec3::new(1_500_000, 0, 0)).unwrap())
+            })
+            .collect();
+        let rest: Vec<(Id, Vec3, Size)> = (0..still)
+            .map(|k| {
+                let id = Id::new(root.scope(), 5_000 + k as u64).unwrap();
+                let (x, z) = (k as i64 % 10 - 5, k as i64 / 10 - 5);
+                (id, Vec3::new(x * 1_000_000, 0, z * 1_000_000), Size::Standard)
+            })
+            .collect();
+        let todo = laid(&mut w, count, |w, asked| {
+            w.acts.pending_places(
+                |b| at.get(&b).map(|p| (root, *p)),
+                |_| Size::Standard,
+                |_, _| rest.clone(),
+                |_, _, _| true,
+                |_, _, p, m| {
+                    *asked += 1;
+                    let half = Vec3::new((p.x + m.x) / 2, 0, (p.z + m.z) / 2);
+                    [p, half, m].iter().all(|q| !solid(q.x, q.z))
+                },
+                |_| None,
+            )
+        });
+        assert_eq!(todo.len(), count);
+        let sum = todo.iter().fold((0, 0), |s, t| (s.0 + t.4.x, s.1 + t.4.z));
+        let count = count as i64;
+        let middle = Vec3::new(sum.0 / count, 0, sum.1 / count);
+        let free = todo.iter().all(|t| !solid(t.4.x, t.4.z));
+        (apart(middle, Vec3::ZERO), free)
+    };
+    let (off, free) = run(4, 0, &|_, _| false);
+    assert!(off <= 5_000 && free, "on open ground: {off}");
+    let round = |x: i64, z: i64, r: i64| apart(Vec3::new(x, 0, z), Vec3::ZERO) < r;
+    // On the first of four places.
+    let bench = |x: i64, z: i64| (x - 600_000).abs() < 250_000 && z.abs() < 250_000;
+    let (off, free) = run(4, 0, &|x, z| round(x, z, 500_000));
+    assert!(off <= 5_000 && free, "round its fire: {off}");
+    let (off, _) = run(4, 0, &|x, z| round(x, z, 500_000) || bench(x, z));
+    assert!(off <= 5_000, "round its fire, beside a bench: {off}");
+    let (off, free) = run(6, 0, &|x, z| round(x, z, 330_000));
+    assert!(off <= 5_000 && free, "round its pole: {off}");
+    let (off, free) = run(4, 0, &bench);
+    assert!(free && (50_000..=900_000).contains(&off), "off the bench: {off}");
+    let (off, _) = run(30, 100, &|x, z| !round(x, z, 200_000));
+    assert!(off <= 5_000, "no free ground: {off}");
 }

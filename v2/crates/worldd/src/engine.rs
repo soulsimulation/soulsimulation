@@ -4246,7 +4246,7 @@ fn step_of(library: &[Move], kind: &ActivityKind) -> Option<i64> {
 }
 
 /// Where the two of `pair` (each with its role, in the order the activity will hold them) will stand once they have
-/// taken their places (`places::ahead`), on free ground (#11932, `places::laid_clear`, as `pending_places` lays them).
+/// taken their places (`places::ahead`), on free ground (#11932, `places::lay`, as `pending_places` lays them).
 /// Refused where a thing stands on a place or between the two and there is no free ground as near as `kind` allows: it
 /// is named. What is no thing (water, a slope) refuses nothing: they stay where they stand. With no `town` they are not
 /// laid, as those of an activity that has begun.
@@ -4257,7 +4257,7 @@ fn laid_ahead(
     step: Option<i64>,
     pair: [(Id, &replica::activity::Role); 2],
 ) -> R<Vec<Option<Vec3>>> {
-    use sim::activity::places::{Laid, ahead, laid_clear};
+    use sim::activity::places::{Laid, Lay, Search, ahead, lay};
     let at = |b: Id| (c.body(b)).map(|m| (sim::index::place_of(m).0, m.pose.position));
     let size = |b: Id| (c.build(b)).map_or(replica::kinds::sizes::Size::Standard, |x| x.size);
     let members = pair.map(|(b, r)| (r, at(b)));
@@ -4270,6 +4270,7 @@ fn laid_ahead(
     let middle = Vec3::new((p0.x + p1.x) / 2, p0.y, (p0.z + p1.z) / 2);
     let of = |k: usize, place: Vec3, stands: Vec3| Laid {
         body: pair[k].0,
+        size: size(pair[k].0),
         place,
         stands,
         within: pair[k].1.within,
@@ -4277,13 +4278,12 @@ fn laid_ahead(
     };
     let laid = [of(0, *a0, p0), of(1, *a1, p1)];
     let by = |p: Vec3, (dx, dz): (i64, i64)| Vec3::new(p.x + dx, p.y, p.z + dz);
-    let v = laid_clear(&laid, middle, |v| {
-        laid.iter().all(|m| {
-            c.body(m.body)
-                .is_some_and(|b| town.leads_from(b, by(m.place, v), by(middle, v)))
-        })
+    let (mut search, mut asks) = (Search::default(), usize::MAX);
+    let v = lay(&laid, middle, &[], &mut search, &mut asks, |m, v| {
+        c.body(m.body)
+            .is_some_and(|b| town.leads_from(b, by(m.place, v), by(middle, v)))
     });
-    if let Some(v) = v {
+    if let Lay::At(v) = v {
         for p in places.iter_mut().flatten() {
             *p = by(*p, v);
         }

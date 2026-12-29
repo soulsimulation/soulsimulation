@@ -2354,3 +2354,112 @@ fn a_body_goes_round_a_pond_only_while_it_costs_under_three_metres_a_metre_neare
         assert_eq!(past(&p), round, "ends on its {ends} side");
     }
 }
+
+/// #11932: what the search for free ground takes on Eden, as an activity's places are laid ([`sim::activity::places::lay`]):
+/// a dance of two, a touch of two and a ring of thirty among a hundred bodies at rest, at every 12 m of the map. For each,
+/// what it adds to a tick of the world (at most [`sim::activity::places::ASKS`] questions in it) and how many ticks it took, and
+/// the whole search at one time, as an accept asks it and as a search without ticks would; then the same where no ground
+/// is free, the dearest there is. 99 of 100 ticks are held under 2 ms (the brief's line). In release, with Eden's facts:
+/// `EDEN_FACTS=<file> cargo test --release -p sim --test spots i11932 -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement: run with --release -- --ignored --nocapture and EDEN_FACTS"]
+// The wall clock times the test, never the engine (as `tests/sizes.rs`).
+#[allow(clippy::disallowed_methods)]
+fn i11932_what_laying_places_on_free_ground_takes_measured() {
+    use replica::arrange::{Arrange, Facing, Shape, around_sized};
+    use replica::kinds::sizes::Size;
+    use sim::activity::places::{ASKS, Laid, Lay, Search, lay};
+    use std::time::Instant;
+    let t = changed_town("eden");
+    let ground = t.ground;
+    let middles: Vec<Vec3> = (-12..=12)
+        .flat_map(|x| (-12..=12).map(move |z| at_mm(x * 12_000, z * 12_000)))
+        .filter_map(|p| {
+            let y = t.map.spot(ground, p)?.at[1];
+            Some(Vec3::new(p.x, y * 1_000, p.z))
+        })
+        .collect();
+    let ring = Arrange {
+        shape: Shape::Ring,
+        apart: Some(1_000_000),
+        row: None,
+        facing: Facing::Centre,
+    };
+    let around = |n: u64| around_sized(&ring, n, &vec![Size::Standard; n as usize]);
+    let touch = [-275_000, 275_000].map(|x| (Vec3::new(x, 0, 0), 0)).to_vec();
+    let cases = [
+        ("a dance of two", around(2), Some(5_600_000), None),
+        ("a touch of two", touch, None, Some(700_000)),
+        ("a ring of thirty", around(30), Some(9_800_000), None),
+    ];
+    let mut dear = 0;
+    for (name, places, within, step) in cases {
+        for blocked in [false, true] {
+            let (mut tick, mut whole, mut ticks) = (Vec::new(), Vec::new(), 0);
+            let mut moved = 0;
+            for o in &middles {
+                let still: Vec<(Vec3, Size)> = (0..100)
+                    .map(|k| {
+                        let (x, z) = (k % 10 * 1_300_000, k / 10 * 1_300_000);
+                        let p = Vec3::new(o.x + x - 6_000_000, o.y, o.z + z - 6_000_000);
+                        (p, Size::Standard)
+                    })
+                    .collect();
+                let laid: Vec<Laid> = (places.iter().zip(1..))
+                    .map(|((p, _), k)| Laid {
+                        body: id(k),
+                        size: Size::Standard,
+                        place: Vec3::new(o.x + p.x, o.y, o.z + p.z),
+                        stands: *o,
+                        within,
+                        step,
+                    })
+                    .collect();
+                let bodies: Vec<_> = (laid.iter())
+                    .map(|m| stand(&t, m.body, ground, *o))
+                    .collect();
+                let two = laid.len() == 2;
+                let free = |m: &Laid, (dx, dz): (i64, i64)| {
+                    let by = |p: Vec3| Vec3::new(p.x + dx, p.y, p.z + dz);
+                    let b = bodies.iter().find(|b| b.id == m.body).expect("a body");
+                    let to = if two { by(*o) } else { by(m.place) };
+                    t.leads_from(b, by(m.place), to) && !blocked
+                };
+                let (mut search, mut n) = (Search::default(), 0);
+                loop {
+                    let mut asks = ASKS;
+                    let t0 = Instant::now();
+                    let got = lay(&laid, *o, &still, &mut search, &mut asks, free);
+                    tick.push(t0.elapsed().as_micros());
+                    n += 1;
+                    if got != Lay::GoesOn {
+                        moved += usize::from(!matches!(got, Lay::At((0, 0)) | Lay::Nowhere));
+                        break;
+                    }
+                }
+                ticks = ticks.max(n);
+                let t0 = Instant::now();
+                let (mut search, mut asks) = (Search::default(), usize::MAX);
+                lay(&laid, *o, &still, &mut search, &mut asks, free);
+                whole.push(t0.elapsed().as_micros());
+            }
+            tick.sort_unstable();
+            whole.sort_unstable();
+            let at = |v: &[u128], k: usize| v[(v.len() - 1) * k / 100];
+            println!(
+                "i11932 {name}{}: {} spots, moved at {moved}; a tick {} µs (median), {} (99 of 100), {} at most, at most \
+                 {ticks} ticks; all at once {} µs (median), {} (99 of 100), {} at most",
+                if blocked { ", no free ground" } else { "" },
+                middles.len(),
+                at(&tick, 50),
+                at(&tick, 99),
+                at(&tick, 100),
+                at(&whole, 50),
+                at(&whole, 99),
+                at(&whole, 100),
+            );
+            dear = dear.max(at(&tick, 99));
+        }
+    }
+    assert!(dear < 2_000, "{dear} µs in one tick");
+}

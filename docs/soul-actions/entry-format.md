@@ -605,9 +605,10 @@ reach from the places the two will take, not from where they stand (0.134 item 5
 can touch; each may step at most the move's reach to its place, so a pair farther apart is refused `together.too-far`
 before anyone moves. A walk to a place ends within 5 cm of it, so a kind's places sit at least 10 cm inside its moves'
 reach.
-The places are laid on free ground ([#11932](https://github.com/soulsimulation/soulsimulation/issues/11932)): where something solid stands on one, or between one and the middle, all of them move the
-least way to where nothing does, as far as `within_mm` or the move's reach allows. Where no such ground is near enough and
-a thing is in the way, the accept is refused `together.no-room` and names it. An activity at its own thing stays there.
+The places are laid on free ground ([#11932](https://github.com/soulsimulation/soulsimulation/issues/11932)): where something solid stands on one, or, of two, between them, all of
+them move the least way to where nothing does, as far as `within_mm` or the move's reach allows. Where two have no such
+ground near enough and a thing is in the way, the accept is refused `together.no-room` and names it. Three or more stay
+round what stands in their middle, a circle round its fire. An activity at its own thing stays there.
 A role's move whose last phase holds (`hold_hand`, 0.134 T2) lasts until a member leaves or walks; then both are let go.
 So is a touch of two (a handshake, a hug; not a wave, which only aims) that one of them leaves or walks away from while its
 moves run.

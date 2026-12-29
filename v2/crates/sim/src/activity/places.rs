@@ -12,9 +12,10 @@
 //! rest that are not its members (the leavers, standing where they stood) until its places keep their room from them
 //! ([`clear_of`], #7111).
 //!
-//! The frame set at the start is laid on free ground (#11932, [`laid_clear`]): where something solid stands on a place, or
-//! between a place and the middle (a table two just got up from), the whole shape moves the least way to where nothing
-//! does, no farther than every member may still walk to its place. All its members walk there, the first too.
+//! The frame set at the start is laid on free ground (#11932, [`lay`]): where something solid stands on a place, or, of
+//! two, between them (a table they just got up from), the whole shape moves the least way to where nothing does, no
+//! farther than every member may still walk to its place. All its members walk there, the first too. Three or more keep
+//! what stands in their middle (a fire): then they stay round it.
 
 use std::collections::BTreeSet;
 
@@ -192,7 +193,6 @@ pub fn clear_of(
     middle: Vec3,
     mut stood: impl FnMut((i64, i64)) -> usize,
 ) -> (i64, i64) {
-    let sq = |x: i64, z: i64| i128::from(x).pow(2) + i128::from(z).pow(2);
     let most = places
         .iter()
         .flat_map(|(_, a)| {
@@ -227,12 +227,18 @@ pub fn clear_of(
 
 /// Whether `places`, shifted by `v` (µm on the ground, x and z), each keep their room
 /// ([`replica::arrange::room_um`]) from every body of `still`: each with its size.
-pub fn keeps_room(places: &[(Vec3, Size)], still: &[(Vec3, Size)], v: (i64, i64)) -> bool {
+fn keeps_room(places: &[(Vec3, Size)], still: &[(Vec3, Size)], v: (i64, i64)) -> bool {
     places.iter().all(|(p, a)| {
         still.iter().all(|(o, b)| {
-            len(p.x + v.0 - o.x, p.z + v.1 - o.z) >= replica::arrange::room_um(*a, *b)
+            sq(p.x + v.0 - o.x, p.z + v.1 - o.z)
+                >= i128::from(replica::arrange::room_um(*a, *b)).pow(2)
         })
     })
+}
+
+/// The square of the length of `(x, z)` on the ground, µm².
+fn sq(x: i64, z: i64) -> i128 {
+    i128::from(x).pow(2) + i128::from(z).pow(2)
 }
 
 /// The shifts a shape is tried at, µm on the ground (x, z): the nearest first, [`SHIFT_STEP`] at a time in
@@ -246,17 +252,19 @@ fn shifts(bound: i64) -> impl Iterator<Item = (i64, i64)> {
                 .ok()
         })
         .collect();
-    (1..=bound / SHIFT_STEP).flat_map(move |k| {
-        let r = k * SHIFT_STEP;
-        let at = |w: &Vec3| (w.x * r / 1_000_000, w.z * r / 1_000_000);
-        ways.iter().map(at).collect::<Vec<_>>()
+    let round = ways.len();
+    (0..usize::try_from(bound / SHIFT_STEP).unwrap_or(0) * round).filter_map(move |k| {
+        let r = (i64::try_from(k / round).ok()? + 1) * SHIFT_STEP;
+        let w = ways[k % round];
+        Some((w.x * r / 1_000_000, w.z * r / 1_000_000))
     })
 }
 
-/// A member's place as its activity's places are first laid ([`laid_clear`], #11932).
+/// A member's place as its activity's places are first laid ([`lay`], #11932).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Laid {
     pub body: Id,
+    pub size: Size,
     /// Where its place is, unshifted, and where it stands now: µm, one node's frame.
     pub place: Vec3,
     pub stands: Vec3,
@@ -266,37 +274,101 @@ pub struct Laid {
     pub step: Option<i64>,
 }
 
-/// How far to shift places as they are first laid (#11932), µm on the ground (x, z): none where `free` holds of them as
-/// they are, else the least shift at which it does and every member may still walk to its place ([`Laid::within`],
-/// [`Laid::step`]); `None` when no shift does. Places whose activity says no such distance stay where they are, and so do
-/// those a member stands too far from to begin with (it is left where it is, as before).
-pub fn laid_clear(
+/// How far the search for free ground has come ([`lay`]): what it tries next, and the least shift found so far whose
+/// ground is free but where a body at rest keeps a place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Search {
+    next: usize,
+    beside: Option<(i64, i64)>,
+}
+
+/// What [`lay`] has found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lay {
+    /// The places are laid there: the shift, µm on the ground (x, z).
+    At((i64, i64)),
+    /// No shift the members may walk to has free ground.
+    Nowhere,
+    /// Not known yet: its asks are used up, and it goes on from its [`Search`] at the next.
+    GoesOn,
+}
+
+/// How many times the places being laid ask the ground in one tick, all activities together ([`lay`]): a count, never a
+/// clock, so every copy of the world finds the same ground at the same tick. The rest is asked in the ticks after.
+pub const ASKS: usize = 100;
+
+/// How far to shift places as they are first laid (#11932), µm on the ground (x, z): none where the ground of each is
+/// free (`free`: a member and the shift), else the least shift at which it is and every member may still walk to its
+/// place ([`Laid::within`], [`Laid::step`]), clear of the bodies `still` at rest too where there is such ground. Places
+/// whose activity says no such distance stay where they are, and so do those a member stands too far from to begin with
+/// (it is left where it is, as before). It asks at most `asks` times, and a few more to finish the shift it is at.
+pub fn lay(
     laid: &[Laid],
     middle: Vec3,
-    mut free: impl FnMut((i64, i64)) -> bool,
-) -> Option<(i64, i64)> {
-    let far = |a: Vec3, b: Vec3, v: (i64, i64)| len(a.x + v.0 - b.x, a.z + v.1 - b.z);
+    still: &[(Vec3, Size)],
+    search: &mut Search,
+    asks: &mut usize,
+    mut free: impl FnMut(&Laid, (i64, i64)) -> bool,
+) -> Lay {
+    let far = |a: Vec3, b: Vec3, v: (i64, i64)| sq(a.x + v.0 - b.x, a.z + v.1 - b.z);
+    let to = |r: i64| i128::from(r).pow(2);
     let near = |v: (i64, i64)| {
         laid.iter().all(|m| {
-            m.within.is_none_or(|w| far(middle, m.stands, v) <= w)
-                && m.step.is_none_or(|s| far(m.place, m.stands, v) <= s)
+            m.within.is_none_or(|w| far(middle, m.stands, v) <= to(w))
+                && m.step.is_none_or(|s| far(m.place, m.stands, v) <= to(s))
         })
     };
+    let apart = |a: Vec3, b: Vec3| len(a.x - b.x, a.z - b.z);
     let bound = laid
         .iter()
         .flat_map(|m| {
-            let within = m.within.map(|w| w + far(middle, m.stands, (0, 0)));
-            let step = m.step.map(|s| s + far(m.place, m.stands, (0, 0)));
+            let within = m.within.map(|w| w + apart(middle, m.stands));
+            let step = m.step.map(|s| s + apart(m.place, m.stands));
             within.into_iter().chain(step)
         })
         .min();
     let Some(bound) = bound.filter(|_| near((0, 0))) else {
-        return Some((0, 0));
+        return Lay::At((0, 0));
     };
-    if free((0, 0)) {
-        return Some((0, 0));
+    let places: Vec<(Vec3, Size)> = laid.iter().map(|m| (m.place, m.size)).collect();
+    // Only a body within the farthest shift, the shape's reach and its room of the middle can keep a place.
+    let reach = laid.iter().map(|m| apart(m.place, middle)).max();
+    let still: Vec<(Vec3, Size)> = still
+        .iter()
+        .filter(|(o, b)| {
+            let room = (laid.iter()).map(|m| replica::arrange::room_um(m.size, *b));
+            let most = room.max().unwrap_or(0);
+            far(middle, *o, (0, 0)) < to(bound + reach.unwrap_or(0) + most)
+        })
+        .copied()
+        .collect();
+    for v in std::iter::once((0, 0))
+        .chain(shifts(bound))
+        .skip(search.next)
+    {
+        if *asks == 0 {
+            return Lay::GoesOn;
+        }
+        *asks -= 1;
+        search.next += 1;
+        if !near(v) {
+            continue;
+        }
+        let clear = keeps_room(&places, &still, v);
+        if !clear && search.beside.is_some() {
+            continue;
+        }
+        let open = laid.iter().all(|m| {
+            *asks = asks.saturating_sub(1);
+            free(m, v)
+        });
+        match (open, clear) {
+            (true, true) => return Lay::At(v),
+            (true, false) => search.beside = Some(v),
+            _ => {}
+        }
     }
-    shifts(bound).find(|v| near(*v) && free(*v))
+    search.beside.map_or(Lay::Nowhere, Lay::At)
 }
 
 /// Where each member of a pair will stand once it has taken its place, before the pair starts (0.134 T1's accept
