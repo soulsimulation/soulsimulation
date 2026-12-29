@@ -1587,6 +1587,73 @@ fn i8813_a_soul_that_leaves_on_a_stair_puts_what_it_holds_at_its_height() {
     run.stop();
 }
 
+/// #11967: a walk sent to a Soul on a stair is answered while it is still on the stair, with the time left and no
+/// expected time; the answer with the expected time follows once it has landed and its way is known. Before, nothing was
+/// said until it had landed.
+#[test]
+fn i11967_a_walk_sent_on_a_stair_is_answered_on_the_stair() {
+    let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
+        .expect("the test world loads");
+    let above = im.nodes["building/floor-1"];
+    let (run, mut a, _b) = serve("i11967");
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    let to = |x: i64, y: u64, z: u64| {
+        let x = Value::Nint(x.unsigned_abs() - 1);
+        p(&[(1, Value::Array(vec![x, Value::Uint(y), Value::Uint(z)]))])
+    };
+    a.send(
+        "eden:walk",
+        Some(above),
+        to(-5_000_000, 3_000_000, 3_000_000),
+    );
+    // At most 1,200 looks, 50 ms apart, until she is 1 m up; the storey is 3 m high.
+    let height = |run: &Run| poses(run, body).last().map_or(0, |p| p.position.y);
+    assert!(
+        (0..1_200).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            height(&run) > 1_000_000
+        }),
+        "she climbs"
+    );
+    a.send(
+        "eden:walk",
+        Some(above),
+        to(-5_000_000, 3_000_000, 2_000_000),
+    );
+    let second = a.2;
+    // The second walk's progress answers in order: whether it names an expected time, and how high she was then.
+    let mut told = Vec::new();
+    while told.last().is_none_or(|(expected, _)| !expected) {
+        let mut len = [0u8; 4];
+        a.0.read_exact(&mut len).expect("an answer");
+        let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+        a.0.read_exact(&mut frame).unwrap();
+        let progress = answers::progress_of(&frame).is_some_and(|(_, s)| s == second);
+        let Value::Map(m) = decode(&frame).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(answer)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        if progress {
+            told.push((answer.contains_key(&answers::EXPECTED), height(&run)));
+        } else {
+            let of = answer.get(&2);
+            assert_ne!(of, Some(&Value::Uint(second)), "ended unheard: {answer:?}");
+        }
+    }
+    println!("#11967: {told:?}");
+    run.stop();
+    assert_eq!(
+        told.len(),
+        2,
+        "told at once, and again when its way is known"
+    );
+    assert!(!told[0].0, "no expected time before its way is known");
+    assert!(told[0].1 < 2_900_000, "told on the stair: {told:?}");
+}
+
 /// `[[name, value], ...]`: a form's arguments by name.
 fn named(pairs: &[(&str, Value)]) -> BTreeMap<u64, Value> {
     let a = pairs
