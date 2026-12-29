@@ -91,18 +91,18 @@ test('#11909: one that only its code tells is a small line, but a card on a page
 test('#11909: the lines show each code and close one by one; the card of such a request asks to compare it and cannot decline it', () => {
   const asking = listOf(asks('BCDF-GHJK', { name: 'Fern' }), asks('LMNP-QRST')), nothing = () => {};
   const small = renderToStaticMarkup(createElement(PairLines, { asking, large: false, onOpen: nothing, onClose: nothing }));
-  assert.equal(words(small), 'A new Soul is asking on your network. Is it yours? Fern Code in your chat: BCDF-GHJK ? It is mine × A new Soul Code in your chat: LMNP-QRST ? It is mine ×');
+  assert.equal(words(small), 'An agent on your network asks to make a new Soul. Is it yours? Fern Does your agent show you BCDF-GHJK ? It is mine × A new Soul Does your agent show you LMNP-QRST ? It is mine ×');
   assert.doesNotMatch(small, /<dialog|aria-modal/, 'it is no dialog');
-  assert.match(words(renderToStaticMarkup(createElement(PairLines, { asking, large: true, onOpen: nothing, onClose: nothing }))), /^Which code is in your chat\? Compare the code/);
+  assert.match(words(renderToStaticMarkup(createElement(PairLines, { asking, large: true, onOpen: nothing, onClose: nothing }))), /^Which of these codes does your agent show you\? Compare the code/);
   const html = card({ name: 'Fern', yours: false });
-  assert.match(words(html), /Is this the code in your chat\? BCDF-GHJK .*Compare the code\./);
+  assert.match(words(html), /Does your agent show you this code\? BCDF-GHJK .*Compare the code\./);
   assert.match(html, /data-pair-not-mine="BCDF-GHJK"/);
   assert.doesNotMatch(html, /data-pair-decline/);
 });
 
 test('#11909: the person\'s own card says it came of their New Soul text, and when the agent is on another network', () => {
   const near = words(card({ name: 'Fern', yours: true, near: true })), away = words(card({ name: 'Fern', yours: true, near: false }));
-  assert.match(near, /matches the one your agent shows you\. Claude Code asks to make a new Soul .*the text from your New Soul window.*if you passed the text on/);
+  assert.match(near, /matches the one your agent shows you\. Claude Code asks to make a new Soul .*Approve only if you gave your agent the text from New Soul yourself\. If you passed the text on/);
   assert.match(away, /Claude Code , on another network than this page, asks to make a new Soul/);
   assert.match(card({ yours: true }), /data-pair-decline="BCDF-GHJK"/);
   assert.match(words(card({ yours: true, label: 'chat app' })), /matches the one your chat app shows you/);

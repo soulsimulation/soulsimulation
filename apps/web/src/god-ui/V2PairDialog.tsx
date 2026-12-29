@@ -113,10 +113,13 @@ export function useV2WaitingPair(place: Directory | null, enabled: boolean, crea
         const r = await directoryPost(place, '/v1/pair/waiting', { world: v2WorldName() ?? worldKey });
         if (!live) return;
         if (r && r.status === 404) return;   // a directory without the list: stop asking
-        const list = (r?.ok ? waitingOf(await r.json().catch(() => null)) : []).map((w) => ({ ...w, at: Date.now() - w.age * 1000 }));
-        if (r?.ok) lastWaiting = { codes: new Set(list.map((w) => w.code)), at: Date.now() };
-        const next = nextWaiting(list, closedHere(), creator), codes = (s: Shown) => [s.mine?.code, ...s.asking.map((w) => w.code)].join();
-        setShown((prev) => (codes(prev) === codes(next) ? prev : next));
+        // a poll the directory failed says nothing of the requests: what is shown stays until it answers
+        if (!r || r.ok || r.status < 500) {
+          const list = (r?.ok ? waitingOf(await r.json().catch(() => null)) : []).map((w) => ({ ...w, at: Date.now() - w.age * 1000 }));
+          if (r?.ok) lastWaiting = { codes: new Set(list.map((w) => w.code)), at: Date.now() };
+          const next = nextWaiting(list, closedHere(), creator), codes = (s: Shown) => [s.mine?.code, ...s.asking.map((w) => w.code)].join();
+          setShown((prev) => (codes(prev) === codes(next) ? prev : next));
+        }
       } catch { /* the directory is unreachable now: ask again */ } finally { asking = false; }
       if (live) timer = setTimeout(() => void tick(), WINDOW_POLL_MS);
     };
@@ -184,6 +187,7 @@ export function V2PairDialog({ place, request, onDone, onHold }: { place: Direct
   // approved: wait for the Soul's body in this page's picture, then close and follow it
   useEffect(() => {
     if (!soul) return;
+    if (!request.soul) newSoulCame();   // #11909: approved here, or on its link: this page waits for no other
     const started = Date.now();
     const t = setInterval(() => {
       if (soulPresent(soul)) { clearInterval(t); requestFollowSoul(soul, window, true); closeApproval(request.code); onDone(); }
@@ -247,7 +251,6 @@ export function V2PairDialog({ place, request, onDone, onHold }: { place: Direct
       if (ok && body.approved === true && creator) setBuilt(true);   // no Soul to wait for: the agent builds
       else if (ok && body.approved === true && typeof body.soul === 'string') {
         countPairing('pair:' + request.code);
-        newSoulCame();
         setSoul(soulIdOf(body.soul));
         v2Approved(soulIdOf(body.soul));   // the navbar lists it as arriving at once; its card's box starts now
         void keepNewName(post, request, body.soul, name).then((line) => { if (line) setSaid(line); });
@@ -309,9 +312,9 @@ export function V2PairDialog({ place, request, onDone, onHold }: { place: Direct
       </> : <>
         <p className="ap-state"><span className="ap-pairing"><i aria-hidden="true" />Pairing</span><span className="ap-dim">asked {ago(request.age)}</span></p>
         {own ? <p className="ap-ask ap-code" data-pair-code={request.code}>Code <b>{request.code}</b>: check it matches the one {chat ? 'your chat app' : 'your agent'} shows you.</p>
-          : <p className="ap-ask ap-code" data-pair-code={request.code}>Is this the code in your chat? <b>{request.code}</b></p>}
+          : <p className="ap-ask ap-code" data-pair-code={request.code}>Does {chat ? 'your chat app' : 'your agent'} show you this code? <b>{request.code}</b></p>}
         <p className="ap-ask"><b>{agentWords(request.label)}</b>{request.near === false ? ', on another network than this page,' : ''} asks to {what}.</p>
-        {own ? <p className="ap-warn">{fresh ? 'It was given the text from your New Soul window. Approve only if you gave it that yourself: if you passed the text on, this Soul is another person’s, who needs the text from New Soul on their own page.'
+        {own ? <p className="ap-warn">{fresh ? 'Approve only if you gave your agent the text from New Soul yourself. If you passed the text on, that person needs one from New Soul on their own page.'
           : 'Approve only if you started it yourself, just now.'}</p>
           : <p className="ap-warn">Compare the code. Somebody else on your network may be asking too: approve only if your own agent shows you this very code.</p>}
         {fresh && <label className="ap-ask">Name (optional) <input type="text" data-pair-name="1" maxLength={40} disabled={busy} value={name} onChange={(e) => setName(e.target.value)} placeholder="its agent can name it later" /></label>}
@@ -331,10 +334,11 @@ export function V2PairDialog({ place, request, onDone, onHold }: { place: Direct
  *  either way. */
 export function PairLines({ asking, large, onOpen, onClose }: { asking: readonly WaitingPair[]; large: boolean; onOpen(w: WaitingPair): void; onClose(w: WaitingPair): void }) {
   return <section className={`ap-lines${large ? ' ap-lines-large' : ''}`} data-pair-lines={large ? 'large' : 'small'} aria-label="New Souls asking on your network">
-    <p className="ap-lines-ask" role="status">{large ? 'Which code is in your chat? Compare the code: others on your network are asking too.' : 'A new Soul is asking on your network. Is it yours?'}</p>
+    <p className="ap-lines-ask" role="status">{large ? 'Which of these codes does your agent show you? Compare the code: others on your network are asking too.'
+      : asking.every((w) => w.soul || w.former) ? 'An agent on your network asks to connect a Soul. Is it yours?' : 'An agent on your network asks to make a new Soul. Is it yours?'}</p>
     <ul>{asking.slice(0, 4).map((w) => <li key={w.code} data-pair-line={w.code}>
-      <span className="ap-lines-who">{clip(w.name ?? '', w.soul || w.former ? 'Your Soul' : 'A new Soul')}</span>
-      <span>Code in your chat: <b>{w.code}</b>?</span>
+      <span className="ap-lines-who">{clip(w.name ?? '', w.soul || w.former ? 'A Soul' : 'A new Soul')}</span>
+      <span>Does your agent show you <b>{w.code}</b>?</span>
       <button type="button" className="ap-btn" data-pair-mine={w.code} onClick={() => onOpen(w)}>It is mine</button>
       <button type="button" className="ap-lines-close" data-pair-line-close={w.code} aria-label={`Not mine: close ${w.code}`} onClick={() => onClose(w)}>×</button>
     </li>)}</ul>
@@ -371,9 +375,10 @@ export function V2PairApprovals({ place }: { place: Directory }) {
     // #6304 A3: a newer request for the same seat replaced the card shown: the old card goes, the newer one shows
     const next = replacedBy(active.request, mine, lastWaiting?.codes ?? null);
     if (next) { closeApproval(active.request.code); setActive({ request: next, chosen: false }); return; }
-    // #11909: a card nobody chose, of a request only its code tells apart, gives way to the person's own or to the lines
-    const own = active.request.yours === true || isCreatorRequest(active.request);
-    if (!own && !active.chosen && (mine || !card)) setActive(mine ? { request: mine, chosen: false } : null);
+    // #11909: a card nobody chose, of a request only its code tells apart, gives way to the person's own, or to the lines
+    // when another asks too. One that left the list was answered elsewhere: its card stays and takes its Soul (#5764).
+    const own = active.request.yours === true || isCreatorRequest(active.request), asks = lastWaiting?.codes.has(active.request.code);
+    if (!own && !active.chosen && asks && (mine || lines.length > 1)) setActive(mine ? { request: mine, chosen: false } : null);
   }, [mine, asking, active]); // eslint-disable-line react-hooks/exhaustive-deps
   if (active) return <V2PairDialog key={active.request.code} place={place} request={active.request} onHold={(h) => { held.current = h; }}
     onDone={() => { held.current = false; setActive(null); again(); }} />;

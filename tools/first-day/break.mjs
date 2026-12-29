@@ -521,7 +521,7 @@ async function previousSet({ out, repo, previous, served: test, pinned }) {
 async function localBench({ out, repo, template, headed, node18, node20 = null, oldCardMin, served, previous = null, newer = null, second, log, onStarting = () => {} }) {
   const { startStack } = await import('./first-day.mjs');
   const { walkHome, stopAgentProcesses } = await import('./agent.mjs');
-  const { openBrowser, pageState, waitLive } = await import('./page.mjs');
+  const { openBrowser, openLine, pageState, waitLive } = await import('./page.mjs');
   const { TEST_PERSON } = await import('./script.mjs');
   const stops = [], homes = [];
   const close = async () => { for (const f of stops.splice(0).reverse()) await f().catch?.(() => {}); };
@@ -569,7 +569,7 @@ async function localBench({ out, repo, template, headed, node18, node20 = null, 
         }
         return page;
       };
-      sides.push({ world, person: personOn(await open(), { pageState, open }) });
+      sides.push({ world, person: personOn(await open(), { pageState, openLine, open }) });
     }
     const config = await fetch(`${sides[0].world}/v1/config`).then((r) => r.json()).catch(() => null);
     let n = 0;
@@ -602,20 +602,21 @@ async function localBench({ out, repo, template, headed, node18, node20 = null, 
 /** The person at one world's page: the cards, the clicks, the Souls the page draws and what was said. The page shows
  *  one request's card at a time, the newest this tab has not put aside (Escape); a card put aside shows again only in
  *  a new tab (`reopen`). */
-function personOn(page, { pageState, open }) {
+function personOn(page, { pageState, openLine, open }) {
   let clicks = 0;
   /** The card on the page now: {code, name, pending, mine}. One already answered (approved, its Soul arriving or
    *  arrived) stays up until the person closes it, and no newer request shows meanwhile. */
-  const shown = ({ name = null, code = null } = {}) => page.evaluate(({ name, code }) => {
+  const shown = async ({ name = null, code = null } = {}) => { if (code) await openLine(page, code); return page.evaluate(({ name, code }) => {
     const c = document.querySelector('[data-pair-request][data-pair-scope="soul"]');
     if (!c) return null;
     const said = (c.querySelector('.ap-name')?.textContent ?? '').trim(), pending = c.dataset.pairState === 'pending';
     return { code: c.dataset.pairRequest, name: said, pending, mine: pending && ((!!code && c.dataset.pairRequest === code) || (!!name && said.toLowerCase() === name.toLowerCase())) };
-  }, { name, code }).catch(() => null);
+  }, { name, code }).catch(() => null); };
   const card = async (who) => { const c = await shown(who); return c?.mine ? c : null; };
   const aside = async () => { if (await shown()) { await page.keyboard.press('Escape').catch(() => {}); await pause(700); } };
   const press = async (what, c) => {
-    const done = await page.locator(`[data-pair-${what}="${c.code}"]`).first().click({ timeout: 5000 }).then(() => true, () => false);
+    // #11909: a request this page did not ask for cannot be declined there, only closed as not one's own
+    const done = await page.locator(`[data-pair-${what}="${c.code}"]${what === 'decline' ? `, [data-pair-not-mine="${c.code}"]` : ''}`).first().click({ timeout: 5000 }).then(() => true, () => false);
     if (done) clicks++;
     await pause(1000);
     return done;

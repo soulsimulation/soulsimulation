@@ -220,10 +220,12 @@ pub fn route(
                         // #11909: brought from the text of a signed-in person's page: offered to that person alone. Kept
                         // before the address, by which pages on the same network are offered an unmarked one.
                         let marked = match (text(&b, "for"), text(&b, "world")) {
-                            (Some(mark), Some(w)) => match p.ask_marked(&a.code, &mark, &w, now()) {
-                                Ok(took) => Some(took),
-                                Err(e) => return Some(refuse(500, e)),
-                            },
+                            (Some(mark), Some(w)) => {
+                                match p.ask_marked(&a.code, &mark, &w, now()) {
+                                    Ok(took) => Some(took),
+                                    Err(e) => return Some(refuse(500, e)),
+                                }
+                            }
                             _ => None,
                         };
                         if let Some(ip) = from {

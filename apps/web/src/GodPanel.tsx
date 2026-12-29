@@ -51,7 +51,7 @@ const PHONE = () => typeof matchMedia === 'function' && matchMedia(SMALL_SCREEN)
 const openKey = () => 'sim.godPanel.open' + (PHONE() ? '.phone' : '');
 const INTRO_KEY = `sim.godIntro:${worldKey}`;
 /** A modal dialog other than God's own open on the page (a pairing card, Explore). */
-const OTHER_MODAL = 'dialog[open]:not([data-god-modal]), [role="dialog"][aria-modal="true"]:not([data-god-modal])';
+const OTHER_MODAL = 'dialog[open]:not([data-god-modal]), [role="dialog"][aria-modal="true"]:not([data-god-modal]), [data-pair-dialog]';
 /** Lane HF: the approval link's dialog was closed on this page (the panel can remount; it must not come back). */
 let approvalClosed = false;   // G4: God opens by itself once, for a new owner whose agent is not connected
 type Souls = { controls?: { target: { x: number; z: number } } };
