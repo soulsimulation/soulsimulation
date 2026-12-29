@@ -11509,6 +11509,21 @@ impl Clock {
                     .map_err(Told::from),
                 None => self.start_listed(id, act, args, intent, tick, now),
             };
+            // #11276: a vehicle's own steer is the engine's to drive and to answer, with the steers of this tick below.
+            if let Some((vehicle, params)) = self.forms.steers(id) {
+                self.engine_acts.push(engine::Act {
+                    id,
+                    soul: match actor {
+                        Actor::Soul(s) => s,
+                        _ => body,
+                    },
+                    body,
+                    verb: engine::Verb::Steer,
+                    target: Some(vehicle),
+                    params,
+                });
+                continue;
+            }
             match r {
                 Ok(sim::forms::Asked::Applied(_)) => {
                     self.form_ended(id, "done".into(), None, None, Default::default(), now)

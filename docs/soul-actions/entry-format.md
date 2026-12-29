@@ -639,9 +639,20 @@ other body slot is a passenger seat), `steer` (a form of this kind, `who` is `ho
 the drive seat steers), `speed_mm_s` (whole millimetres per second above zero, 30000 at most), `ground` (`level`: ground without doors,
 stairs or ladders; `deep_water`: water deep enough to swim in), and on level ground, optional, `turn_mm` (the radius of its
 tightest bend, whole millimetres, 1000000 at most; its own length when it says none). Its size is `geometry.bounds_mm`, which is required.
+**The form that `steer` names drives** ([#11276](https://github.com/soulsimulation/soulsimulation/issues/11276)), on
+the ground and on the water alike. When its `move` step is made `toward` a thing the form takes, an act of it is the
+steer to that thing: first who may and every need of the form (a motor that runs), then the driving, whose answer is
+the act's. It is done once the vehicle is under way or refused by the driving's own name (`no-water-route`,
+`no-way-for-its-size`), never done while it only stands. It may be steered again on its way. It comes to stand beside
+the thing, on the side it comes from: half the thing's longer side, half its own length and a metre from the thing's
+middle. From what is drawn as a line or an outline (a road, a shore) it stands half its own length and a metre from the
+nearest place of it. A vehicle that is over the thing already (a boat on a lake) goes to its middle. On level ground,
+where that place is taken, it comes to the nearest free one within 8 m. With no thing named it is refused: it is not
+driven to whatever is nearest. The form has no run of its own then:
+no walk, no move, no effects.
 **Driven over level ground** ([#4932](https://github.com/soulsimulation/soulsimulation/issues/4932),
 `v2/crates/worldd/src/engine/driven.rs`). Whoever sits in the drive seat steers it to a point on the open ground
-(`carrier:steer`, `x` and `z`), and it goes there with everybody in it, by one rule for every such thing: only where there
+(`carrier:steer`, `x` and `z`), or to a thing by the form that `steer` names (its `toward`, above), and it goes there with everybody in it, by one rule for every such thing: only where there
 is room for all of its size, and beside it for each rider to step off (but for the first metre or so, where they got on),
 on ground level enough for it, in bends no tighter than its turning circle. With no such way the
 steer is refused `no-way-for-its-size`, naming its size, how wide a way it needs with its riders stepping off beside it, and
