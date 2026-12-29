@@ -604,7 +604,8 @@ mod tests {
     /// standing place by a wall (a band leader's), its slot 400 mm off the wall's face and its stand point 300 mm
     /// out from it, clear of the wall for every class: every class walks to its stand point (as a seat there, the
     /// fact lists none: a seated body's rise point on its exit is its way out), but only a class whose clearance
-    /// (its radius and the ground's margin) fits in 400 mm (small, standard) steps out of it standing; a medium or large body would stand in the
+    /// (its radius and the ground's margin) fits in 400 mm (small, standard, medium) steps out of it standing; a large
+    /// body would stand in the
     /// wall's clearance, with no way out along its step and no climb out, and its hand-in is refused
     /// `place-no-stand-point`. A raised standing place, on its platform's top, lets every class out (its step passes
     /// over its own box), so none is listed. Each class's answer is the walk's and the hand-in's rule together.
@@ -647,11 +648,7 @@ mod tests {
                 .map(Size::name)
                 .collect()
         };
-        assert_eq!(
-            by(&standing, s),
-            ["medium", "large"],
-            "too large to step out"
-        );
+        assert_eq!(by(&standing, s), ["large"], "too large to step out");
         assert_eq!(
             by(&standing, p),
             Vec::<&str>::new(),
@@ -813,9 +810,9 @@ mod tests {
     }
 
     /// #8492: a seat of several places is unable for a class only when none of its places takes it. A standing seat
-    /// of two places: place 0 by wall a, in a medium or large body's clearance of it (as in the test above), place 1
+    /// of two places: place 0 by wall a, in a large body's clearance of it (as in the test above), place 1
     /// 6.5 m along it, past the wall's end, open. Every class walks to place 1 and steps out of it, so no class is
-    /// listed, though place 0 alone would list medium and large.
+    /// listed, though place 0 alone would list large.
     #[test]
     fn a_seat_whose_first_place_is_boxed_in_and_next_open_lists_no_class() {
         let im = by_a_wall();
@@ -843,7 +840,7 @@ mod tests {
         let kinds = entries(None);
         let one = [place(Vec::new())];
         let alone = PlaceClasses::of(&mut town, &kinds, &one);
-        assert!(alone.cannot(s, 1, Size::Medium) && alone.cannot(s, 1, Size::Large));
+        assert!(alone.cannot(s, 1, Size::Large));
         let two = [place(vec![Vec3::new(0, 0, 6_500_000)])];
         let fact = PlaceClasses::of(&mut town, &kinds, &two);
         assert_eq!(
@@ -851,15 +848,15 @@ mod tests {
             0,
             "listed for no class: place 1 takes every one"
         );
-        // Each place by the hand-in's own rule: place 0 lets no medium body out, place 1 does.
+        // Each place by the hand-in's own rule: place 0 lets no large body out, place 1 does.
         let e = &super::hand_ins(&town, &kinds, &two, &two)[0];
-        assert!(!super::rises_out(&town, &two[0], 0, e, Size::Medium));
-        assert!(super::rises_out(&town, &two[0], 1, e, Size::Medium));
+        assert!(!super::rises_out(&town, &two[0], 0, e, Size::Large));
+        assert!(super::rises_out(&town, &two[0], 1, e, Size::Large));
         // The same on one thread as on many.
         let on_one = PlaceClasses::of_on(&mut town, &kinds, &two, 1);
         assert_eq!(on_one.to_json().to_json(), fact.to_json().to_json());
         // The world sends a body where the fact says (#8492 review): the hand-in's predicate (`Slots::takes`, which
-        // picks its place) agrees with the fact's rule place by place, for every class, and a medium walker joining
+        // picks its place) agrees with the fact's rule place by place, for every class, and a large walker joining
         // the empty seat is aimed at place 1, not place 0, where its hand-in would be refused.
         let mut slots = sim::slots::Slots::new();
         slots.add(two[0].clone()).expect("a place");
@@ -878,12 +875,12 @@ mod tests {
                 );
             }
         }
-        let medium = Build {
-            size: Size::Medium,
+        let large = Build {
+            size: Size::Large,
             ..Build::STANDARD
         };
         let skip =
-            |k: u32, walker: Id| !slots.takes(&town, &two[0], k, Stance::Stand, walker, medium);
+            |k: u32, walker: Id| !slots.takes(&town, &two[0], k, Stance::Stand, walker, large);
         let aimed = crate::acts::aim_places(
             &mut BTreeMap::new(),
             (s, 1),
@@ -926,10 +923,10 @@ mod tests {
     }
 
     /// #8492: an edit far past 3 m of a seat's walk end that changes the rise of another of its places judges it again.
-    /// The standing seat of `two_walls`: place 0 at `s`, boxed in by wall a for a medium or large body, and place 1
+    /// The standing seat of `two_walls`: place 0 at `s`, boxed in by wall a for a large body, and place 1
     /// 12 m north, open, so no class is listed. Wall b moved 16 m west boxes place 1 in as wall a boxes place 0, none
-    /// of it within 3 m of the seat's walk end (place 0's stand point): the seat is judged again and lists medium and
-    /// large, as a start would; moved back, it lists none.
+    /// of it within 3 m of the seat's walk end (place 0's stand point): the seat is judged again and lists large,
+    /// as a start would; moved back, it lists none.
     #[test]
     fn an_edit_far_from_the_walk_end_that_boxes_in_another_place_judges_the_seat_again() {
         let im = two_walls();
@@ -967,7 +964,7 @@ mod tests {
             .filter(|&z| fact.cannot(s, 1, z))
             .map(Size::name)
             .collect();
-        assert_eq!(unable, ["medium", "large"], "both places boxed in");
+        assert_eq!(unable, ["large"], "both places boxed in");
         assert_eq!(
             fact.to_json().to_json(),
             fresh(&mut town),

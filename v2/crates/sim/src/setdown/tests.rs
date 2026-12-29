@@ -1042,6 +1042,10 @@ fn a_wider_holder_sets_a_weight_down_on_its_own_ground() {
                 m(gap),
                 placed.as_ref().map_err(|r| r.name)
             );
+            // A medium body keeps so little (#11952) that the standard one's place is outside its own cut too.
+            if old && size == Size::Medium {
+                continue;
+            }
             if old {
                 let r = placed.expect_err("the old place is inside the holder's own cut");
                 assert_eq!(r.name, "off-surface", "{size:?}: {}", r.detail);
