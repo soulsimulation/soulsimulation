@@ -143,6 +143,9 @@ await test('P1, #2516: a Clerk world page loads its sign-in only when the page c
 });
 test('lane PUX: the New Soul prompt carries the signed-in window code, and only a well-formed one',()=>{
  assert.equal(agentOnboarding('https://sim.example/worlds/w/bench-hamlet','Bench Hamlet','ABCD-EFGH').instructionsUrl,'https://sim.example/worlds/w/bench-hamlet/instructions.md?for=ABCD-EFGH');
+ // #11909: the directory's mark
+ assert.match(agentOnboarding('https://sim.example/w/eden','Eden 2026','0123456789abcdef').text,/\/w\/eden\/instructions\.md\?for=0123456789abcdef and make me a Soul/);
+ assert.doesNotMatch(agentOnboarding('https://sim.example/w/eden','Eden 2026','0123456789abcdeg').text,/for=/);
  assert.match(agentOnboarding('https://sim.example/worlds/w/bench-hamlet','Bench Hamlet','ABCD-EFGH').text,/instructions\.md\?for=ABCD-EFGH /);
  for(const bad of [null,undefined,'','abcd-efgh','ABCD-EFG0','ABCD-EFGH&x=1'])assert.equal(agentOnboarding('https://sim.example/worlds/w/bench-hamlet','Bench Hamlet',bad).instructionsUrl,'https://sim.example/worlds/w/bench-hamlet/instructions.md');
 });
