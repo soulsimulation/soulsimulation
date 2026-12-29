@@ -65,7 +65,7 @@ import { applyWorldRealism } from './WorldEdenRealism.ts';
 import { stepSurfaceKit } from './WorldEdenSurfaceKit.ts';
 import { seaMurk, waterMaterial, waterMesh } from './gen-mesh/water.ts';
 import { assetUrl, loadAsset } from './gen-mesh/gltf-assets.ts';
-import { FAR_HALF_M, farGeometry, farMaterials } from './far-forms.ts';
+import { FAR_HALF_M, farGeometry, farMaterials, together, type Stands } from './far-forms.ts';
 import { modelLoads, PHONE_TIGHT_LOADS } from './gen-mesh/model-loads.ts';
 import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
@@ -225,6 +225,7 @@ export class WorldEntityLayer {
     const reach = Array.isArray(box) && box.length === 3 ? Math.hypot(Number(box[0]) || 0, Number(box[2]) || 0) / 2 * sc + 4 : 8;
     const phone = this.streaming?.phone, own = phone ? (def as { size?: { box?: unknown } }).size?.box : null;   // #8120: a small thing only from near by
     const near = phone && Array.isArray(own) && own.length === 3 ? nearBuildM(phone, Math.hypot(Number(own[0]) || 0, Number(own[1]) || 0, Number(own[2]) || 0) / 2 * Math.max(1, Math.abs(Number((e as { s?: unknown }).s)) || 1), r !== e) : undefined;
+    const g = phone ? this.houses.get(r.id) : undefined; if (g) { ring.set(e.id, g.x, g.z, g.r + 4, pinned || this.whole.has(e.id), near); return; }   // a house comes near as one, with what is in it
     ring.set(e.id, p[0] as number, p[2] as number, reach, pinned || this.whole.has(e.id), near);
   }
   /** Take a drawn thing out of the picture now (it left the ring): its instance slot, pool instances, batch membership and
@@ -273,6 +274,17 @@ export class WorldEntityLayer {
   private readonly farGroup = new THREE.Group(); private farLook = 0;
   readonly farStats = { made: 0, whole: 0, none: 0, triangles: 0, bytes: 0, left: 0, ms: 0, kinds: {} as Record<string, number> };
   private dropForm(id: string) { const f = this.farForms.get(id); if (!f) return; this.farForms.delete(id); if (f.mesh) { f.mesh.removeFromParent(); f.mesh.geometry.dispose(); this.staticRevision++; } }
+  private houses = new Map<string, { x: number; z: number; r: number }>();
+  /** Which large things stand together, as the world is now. */
+  private housesOf(m: WorldModel) {
+    const all: Stands[] = [];
+    for (const e of m.entities.values()) {
+      const def = this.farBig(e) && !(e as { shape?: unknown }).shape ? m.resolvedDef(e.def) : undefined; if (!def || meshFor(def)?.gen !== 'building/1') continue;
+      const wp = m.worldPose(e), box = (def as unknown as { size: { box: number[] } }).size.box, c = Math.abs(Math.cos(wp.yaw)), s = Math.abs(Math.sin(wp.yaw)), hx = box[0]! / 2 * wp.s, hz = box[2]! / 2 * wp.s;
+      all.push({ id: e.id, x: wp.x, z: wp.z, hx: hx * c + hz * s, hz: hx * s + hz * c });
+    }
+    this.houses = together(all);
+  }
   private farBig(e: Entity): boolean {
     if (e.in.parent === 'world' && (e as { shape?: unknown }).shape) return true;
     const box = e.in.parent === 'world' ? (this.model!.resolvedDef(e.def) as { size?: { box?: unknown } } | undefined)?.size?.box : null;
@@ -301,11 +313,12 @@ export class WorldEntityLayer {
         let built: THREE.Object3D | null = null; try { built = this.build(e, def); } catch { /* it has no simple form: drawn when the camera comes */ } this.dropParts('streamParts');
         if (!built) { this.farForms.set(e.id, { e, mesh: null }); this.farStats.none++; (this.farStats.kinds[def.ref ?? e.def] ??= 0); this.farStats.kinds[def.ref ?? e.def]!++; continue; }
         if (typeof built.userData.instanceKey === 'string' && instanceable(built)) { this.retainGeometry(built); disposeObject(built); this.releaseGeometry(built); this.keepWhole(e); continue; }
-        this.retainGeometry(built); const g = farGeometry(built); disposeObject(built); this.releaseGeometry(built);
+        const wp = m.worldPose(e), mesh = new THREE.Mesh(NO_SHAPE, farMaterials()); mesh.name = 'far form'; mesh.position.set(wp.x, wp.y, wp.z); mesh.rotation.set(0, wp.yaw, 0); applyTilt(mesh, e); mesh.scale.setScalar(wp.s); mesh.updateMatrix(); mesh.matrixAutoUpdate = false; mesh.raycast = () => {};
+        this.retainGeometry(built); const g = farGeometry(built, mesh.matrix); disposeObject(built); this.releaseGeometry(built);
         if (!g) { this.keepWhole(e, 'empty'); continue; }
-        const mesh = new THREE.Mesh(g, g.groups.length > 1 ? farMaterials() : farMaterials()[0]!), wp = m.worldPose(e); mesh.name = 'far form'; mesh.position.set(wp.x, wp.y, wp.z); mesh.rotation.set(0, wp.yaw, 0); applyTilt(mesh, e); mesh.scale.setScalar(wp.s); mesh.updateMatrix(); mesh.matrixAutoUpdate = false; mesh.raycast = () => {};
+        mesh.geometry = g; mesh.castShadow = mesh.receiveShadow = true;
         this.farGroup.add(mesh); mesh.updateMatrixWorld(true); this.farForms.set(e.id, { e, mesh }); this.staticRevision++;
-        this.farStats.made++; this.farStats.triangles += g.index!.count / 3; this.farStats.bytes += g.attributes.position!.count * 15 + g.index!.array.byteLength;
+        this.farStats.made++; this.farStats.triangles += g.index!.count / 3; this.farStats.bytes += g.attributes.position!.count * 19 + g.index!.array.byteLength;
       }
     });
     this.farStats.left = q.length; this.farStats.ms += performance.now() - t0;
@@ -970,6 +983,7 @@ export class WorldEntityLayer {
       let far = near === null ? -1 : sorted.dist!.findIndex((d) => d > near);
       if (this.ring) {
         // PERF-STREAM: every thing into the ring (slices: 50,000 records), then only the arrival camera's ring is built now
+        if (this.streaming?.phone) this.housesOf(m);
         let until = performance.now() + buildSliceMs(0), n = 0;
         for (const e of snap.entities) { const def = m.resolvedDef(e.def); if (def) this.ringSet(e, def); if ((++n & 1023) === 0 && performance.now() >= until) { const waited = await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + buildSliceMs(waited); } }
         this.streamEye.set(pose.eye[0], pose.eye[1], pose.eye[2]); this.streamEyeSet = true;
@@ -2070,7 +2084,7 @@ export class WorldEntityLayer {
     for (const owner of this.geometryOwners.keys()) this.releaseGeometry(owner);
     for(const p of this.past.values())this.noPast(p);this.past.clear();
     this.drawn.clear();this.lain.clear();this.tugged.clear();this.live.clear();this.visDirty.clear();this.openings.clear();this.dependents.clear();this.interiors.clear();this.hostState.clear();this.glowSteady.clear();this.glowAnim.clear();
-    for (const id of [...this.farForms.keys()]) this.dropForm(id); this.whole.clear(); this.farQueue = null; this.farPending.clear(); this.farAsked.clear(); this.farGroup.removeFromParent(); this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.dropFar(); this.landFrom(null);
+    for (const id of [...this.farForms.keys()]) this.dropForm(id); this.whole.clear(); this.houses.clear(); this.farQueue = null; this.farPending.clear(); this.farAsked.clear(); this.farGroup.removeFromParent(); this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.dropFar(); this.landFrom(null);
     this.recordedItems.clear();this.missingItemAt.clear();this.lightMoves.clear();this.keptIn.clear();this.movingBoxes.clear();
     for (const m of this.materials.values()) m.dispose();
     this.materials.clear();
@@ -2671,6 +2685,7 @@ function groundColours(palette: string | undefined, base: number, at: Float64Arr
   done(out); if (mottled.length) mottleSector(rgb as Float64Array, xz as Float64Array, Uint32Array.from(mottled), out, done, palette);
 }
 /** Experimental `?stream=<m>` ring hysteresis and per-frame time slices. */
+const NO_SHAPE = new THREE.BufferGeometry();
 /** #8120: how often a phone looks where the Souls are, to keep what is round them built. */
 const SOULS_EVERY_MS = 1000;
 const STREAM_OUTER_RATIO = 1.3, STREAM_SLICE_MS = 6, STREAM_SECTOR_MS = 4;

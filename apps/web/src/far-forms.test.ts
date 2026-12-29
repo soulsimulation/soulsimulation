@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { farGeometry } from './far-forms.ts';
+import { farGeometry, together } from './far-forms.ts';
 
 const lit = (hex: number) => new THREE.MeshStandardMaterial({ color: hex });
 test('#8120: a simple form keeps the shape and its colours, and loses the trims', () => {
@@ -15,4 +15,12 @@ test('#8120: a simple form keeps the shape and its colours, and loses the trims'
   assert.ok(tones['001']! > 3 && tones['100']! > 100 && (tones['010'] ?? 0) < 40 * 24 / 4, JSON.stringify(tones));   // few of the 960 points of the trims
   const one = farGeometry(new THREE.Mesh(new THREE.BoxGeometry(8, 4, 6, 40, 20, 30), lit(0xffffff)))!; assert.ok(one.index!.count / 3 < 0.8 * 2 * (40 * 20 + 40 * 30 + 20 * 30) * 2);
   assert.equal(farGeometry(new THREE.Group()), null);
+});
+
+test('#8120: wings and storeys that touch are one house, a street of joined houses is several', () => {
+  const box = (id: string, x: number, z: number, hx = 4, hz = 3) => ({ id, x, z, hx, hz });
+  const g = together([box('hall', 0, 0), box('storey', 0, 0), box('wing', 7.05, 0, 3), box('alone', 40, 0)]);
+  assert.deepEqual(['hall', 'storey', 'wing'].map((id) => Math.round(g.get(id)!.x * 1000)), [3025, 3025, 3025]); assert.equal(g.has('alone'), false);
+  const street = together(Array.from({ length: 20 }, (_, i) => box('h' + i, i * 8, 0))), radii = [...street.values()].map((s) => s.r);
+  assert.ok(Math.max(...radii) <= 25 && new Set([...street.values()].map((s) => s.x)).size > 3);
 });
