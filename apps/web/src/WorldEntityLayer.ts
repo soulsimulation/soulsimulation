@@ -2472,7 +2472,7 @@ export class WorldEntityLayer {
     const entity = { id: entry.id, def: resolved.def.ref, in: { parent: 'world' }, state: resolved.state,
       ...(entry.params ? { params: entry.params } : {}) } as Entity;
     const object = this.build(entity, resolved.def); if (!object) return null;
-    weather(object, entity, 1);   // #11553: worn in the hand as where it stood
+    weather(object, { ...entity, id: entry.origin ?? entityId(entry.id) }, 1);   // #11553: worn in the hand as where it stood, with the same stains: by the id it is drawn by there
     this.retainGeometry(object);
     const box = modelBox(resolved.def) ?? heldMeshBounds(object);
     if (box.isEmpty()) { disposeObject(object); this.releaseGeometry(object); return null; }
