@@ -68,19 +68,51 @@ for (const tall of [1.5, 1.75, 2]) {
     assert.ok(Math.min(...head.map((q) => q.p.z)) > z / 1000 && Math.max(...feet.map((q) => q.p.z)) < 0, said);
     views.clear(); setHumanGround(null);
   });
-  test(`somebody of ${tall} m gets in and out over the edge: no leg more than 10 mm inside it`, async () => {
+  test(`somebody of ${tall} m gets in and out over the edge: no leg more than 10 mm inside it, and no hop`, async () => {
     setHumanGround(() => 0); const views = new HumanViews(); views.setTemplates([await template(tall)]);
-    const deep: string[] = [];
+    const deep: string[] = [], hops: string[] = [];
     for (const kind of ['lie', 'rise'] as const) {
-      const on = kind === 'lie'; let worst = 0, what = '';
-      for (let age = 0; age <= (on ? 2 : 1.3) + 1e-9; age += 0.05) {
+      const on = kind === 'lie'; let worst = 0, what = '', was: THREE.Vector3[] | undefined; const went: number[] = [];
+      for (let n = 0; n <= (on ? 120 : 78); n++) {
+        const age = n / 60;
         const layGlide: LayGlide = { kind, key: `${kind}${tall}`, age, up, edge, within, by, lies: yaw, stand: { p: by, yaw: from }, place: { p: P, yaw } };
         views.setFrame([{ ...(on ? lying(age) : { ...lying(age), seatHeight: undefined, layIn: undefined, p: by, yaw: from, activity: 'idle' }), postureChange: { from: on ? 'idle' : 'lie', to: on ? 'lie' : 'idle', age }, layGlide } as SampledHuman], 5 + age); views.render(1);
-        for (const { p, bone } of skin(views)) if (LEG.test(bone) && p.y > SHOD) { const d = inWall(p); if (d > worst) { worst = d; what = `${bone} at ${age.toFixed(2)} s, (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`; } }
+        const now = skin(views); went.push(was ? Math.max(...now.map(({ p }, i) => p.distanceTo(was![i]))) : 0); was = now.map(({ p }) => p);
+        for (const { p, bone } of now) if (LEG.test(bone) && p.y > SHOD) { const d = inWall(p); if (d > worst) { worst = d; what = `${bone} at ${age.toFixed(2)} s, (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`; } }
       }
+      went.forEach((m, i) => { if (i > 1 && i < went.length - 1 && m > 0.025 && m > 2 * Math.max(went[i - 1], went[i + 1])) hops.push(`${kind}: ${(m * 1000).toFixed(0)} mm in one picture at ${(i / 60).toFixed(2)} s`); });
       if (worst > 0.01) deep.push(`${kind}: ${(worst * 1000).toFixed(0)} mm, ${what}`);
     }
-    assert.deepEqual(deep, []);
+    assert.deepEqual(deep, []); assert.deepEqual(hops, []);
     views.clear(); setHumanGround(null);
   });
 }
+
+for (const deg of [0, 5, 9, 20]) {
+  test(`in a place long enough for them, with a slope of ${deg} degrees, they lie on it from hips to head, their hips at its point`, async () => {
+    setHumanGround(() => 0); const said: string[] = [];
+    for (const tall of [1.5, 1.75, 1.9]) {
+      const rise = deg / 180 * Math.PI, high = 0.4, ends = [1.2, 1] as const, views = new HumanViews(); views.setTemplates([await template(tall)]);
+      views.setFrame([lying(5, { seatHeight: high, layIn: [...ends, rise] })], 5); views.render(1);
+      const all = skin(views).map(({ p, bone }) => ({ bone, along: p.z - z / 1000, over: p.y - high - Math.max(0, p.z - z / 1000) * Math.tan(rise) }));
+      const least = (of: RegExp) => Math.min(...all.filter((q) => of.test(q.bone)).map((q) => q.over)), [head, trunk] = [least(/^Head/), least(/^(Hips|Pelvis|Spine|Abdomen|Torso|Chest|Body)/)];
+      const [crown, soles] = [Math.max(...all.map((q) => q.along)), Math.min(...all.map((q) => q.along))];
+      const hips = all.filter((q) => /^Hips/.test(q.bone)).map((q) => q.along), mid = hips.reduce((a, b) => a + b, 0) / hips.length;
+      const right = hips.length > 0 && Math.abs(mid) < 0.15 && crown < ends[1] && soles > -ends[0] && Math.min(head, trunk) > -0.01 && head < 0.05 && trunk < 0.05;
+      if (!right) said.push(`${tall} m: hips at ${mid.toFixed(2)}, crown at ${crown.toFixed(2)}, soles at ${soles.toFixed(2)}, head ${(head * 1000).toFixed(0)} mm over the place, trunk ${(trunk * 1000).toFixed(0)}`);
+      views.clear();
+    }
+    setHumanGround(null); assert.deepEqual(said, []);
+  });
+}
+
+test('whoever lies there lies still: nothing of them jumps from one picture to the next', async () => {
+  setHumanGround(() => 0); const jumps: string[] = [];
+  for (const [name, ends, high] of [['the tub', within, up], ['a longer place', [1.2, 1, slope], 0.4], ['a steep one', [1.2, 1, 1], 0.4], ['a shallow one', [1.2, 1, 0.3], 0.4], ['a flat one', [1.2, 1, 0], 0.4]] as const) for (const tall of [1.5, 1.75, 2]) {
+    const views = new HumanViews(); views.setTemplates([await template(tall)]); let was: THREE.Vector3[] | undefined, worst = 0;
+    for (let n = 0; n <= 45; n++) { views.setFrame([lying(2 + n / 30, { seatHeight: high, layIn: ends })], 2 + n / 30); views.render(1); const now = skin(views).map(({ p }) => p); if (was) for (let i = 0; i < now.length; i++) worst = Math.max(worst, now[i].distanceTo(was[i])); was = now; }
+    if (worst > 0.005) jumps.push(`${tall} m in ${name}: ${(worst * 1000).toFixed(0)} mm`);
+    views.clear();
+  }
+  setHumanGround(null); assert.deepEqual(jumps, []);
+});

@@ -10,6 +10,9 @@ import type { LieIn } from './lie-in.ts';
 /** How far the skin stays from the place, and the soles and the crown from its ends, m. */
 const SKIN = 0.012, END = 0.02;
 const MAX_EXTENSION = 0.995;
+/** On a slope less steep than this, radians, the head is held up at the neck as far as it reaches deeper than the back, HEAD_UP at most, as on a bed: to lie
+ *  further down it, as on a steep one, would take a body off its place before its head is clear. */
+const SHALLOW = 0.5, HEAD_UP = 0.95;
 type Each = (each: (p: THREE.Vector3) => void) => void;
 type LaidBody = { spine: Spine; legs: Leg[]; arms: Arm[]; ankle: THREE.Vector3[]; holder: THREE.Object3D; /** the drawn skin of each part, world m */ skin: { trunk: Each; head: Each; foot: (side: number) => Each; shin: (side: number) => Each } };
 /** What was measured of a body as it was laid there last: kept once it lies still, so that a picture costs no second look at its skin. */
@@ -38,17 +41,23 @@ function lieWithin(b: LaidBody, shape: LieIn, p: readonly [number, number, numbe
   const rest = head?.quaternion.clone(), nod = (share: number) => { if (head && rest) { head.quaternion.copy(rest); if (tip * share > 1e-4) turn(head, axis, tip * share); h.updateMatrixWorld(true); } };
   if (!was) {
     // the hips rest on the floor, the shoulders and the head on the slope, the head along it; so far towards the feet that the head is inside its end
-    const least = thick * Math.tan(slope / 2), from = start ?? { lean: slope, along: least, up: 0 }; ({ lean, along: slid, up } = from);
+    const least = thick * Math.tan(slope / 2), from = start ?? { lean: slope, along: least, up: 0, tip: 0 }, shallow = slope < SHALLOW; ({ lean, along: slid, up } = from);
+    let bow = shallow && start ? from.tip - (slope - lean) : 0;
     for (let n = 0, most = start ? 3 : 14; n <= most; n++) {
-      tip = slope - lean; laid(1); nod(1); // the head lies along the slope, whatever the back does
+      tip = slope - lean + bow; laid(1); nod(1); // the head lies along the slope, whatever the back does, but for how far it is held up
       let low = -Infinity, high = -Infinity, crown = -Infinity; b.skin.trunk((q) => { const by = under(q) - q.y; if (along(q) <= 0) low = Math.max(low, by); else high = Math.max(high, by); });
-      b.skin.head((q) => { high = Math.max(high, under(q) - q.y); crown = Math.max(crown, along(q)); });
+      let deep = -Infinity, lever = 0; const neck = head ? along(at(head)) : 0;
+      b.skin.head((q) => { const by = under(q) - q.y; if (by > deep) { deep = by; lever = along(q) - neck; } crown = Math.max(crown, along(q)); });
+      if (!shallow) high = Math.max(high, deep);
       if (!Number.isFinite(low + high + crown)) break;
-      if (n === most) { up += Math.max(0, low, high); break; } // the little that is left the whole body does
+      if (n === most) { up += Math.max(0, low, high, deep); break; } // the little that is left the whole body does
       const over = crown - (end - END), more = high - low; up += low;
-      // who leans as far as the slope does and still is in it lies a little further from it
-      slid = Math.max(least, slid + (lean >= slope && more > 0 ? Math.max(over, more / Math.tan(Math.max(slope, 0.1))) : over) * 0.8);
-      lean = Math.max(0, Math.min(slope, lean + more / Math.max(0.3, crown + slid)));
+      if (shallow) bow = Math.max(0, Math.min(HEAD_UP, bow + (deep - low) / Math.max(0.08, lever)));
+      // who would still be in a steep slope leaning as far as it does lies further from it, by just so much: told by one figure with its sign, so that nobody
+      // who only just lies clear of it slides to and fro
+      const long = Math.max(0.3, crown + slid), deepest = more - (slope - lean) * long;
+      slid = Math.max(least, slid + (shallow ? over : Math.max(over, deepest / Math.tan(slope))) * 0.8);
+      lean = Math.max(0, Math.min(slope, lean + more / long));
     }
   }
   laid(k); nod(k);
@@ -123,7 +132,9 @@ function legsOver(legs: Leg[], ankle: THREE.Vector3[], way: THREE.Vector3, top: 
     let low = 0, out = 0; const was = at(leg.foot); foot(leg.side)((p) => { low = Math.max(low, was.y - p.y); out = Math.max(out, p.sub(was).dot(way)); });
     const y = Math.min(long * 0.5, top + OVER + low - joint.y); let far = Math.sqrt(long * long - y * y);
     if (into && into.in > 0) far += (Math.min(far, Math.max(0.1, into.ends - out - END - (joint.x - into.from[0]) * way.x - (joint.z - into.from[2]) * way.z)) - far) * into.in;
-    legTo(leg, ankle[i], end.lerp(V().copy(joint).addScaledVector(way, far).setY(joint.y + y), k), UP, MAX_EXTENSION, q);
+    // the knees come up from where they were
+    const bent = knee.clone().sub(joint), line = end.clone().sub(joint).normalize(), pole = bent.addScaledVector(line, -bent.dot(line)).normalize().lerp(UP, k);
+    legTo(leg, ankle[i], end.lerp(V().copy(joint).addScaledVector(way, far).setY(joint.y + y), k), pole, MAX_EXTENSION, q);
   });
 }
 /** How far over the edge the heels pass, m. */
