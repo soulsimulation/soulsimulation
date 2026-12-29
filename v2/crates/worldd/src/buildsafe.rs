@@ -2016,8 +2016,10 @@ fn held_at(
     }
     let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
     let local = sim::setdown::body_on(tree, frame, pose.position, &given, now).ok()?;
+    // By the town, which has the land read: the tree alone would read every floor of the world, for each body in a place.
+    let deck = |thing| town.deck_under(thing);
     let (floor, point, _) =
-        crate::edit_places::on_floor(tree, Some(town.ground), frame.node, local)?;
+        crate::edit_places::on_floor_with(tree, Some(town.ground), (frame.node, local), deck)?;
     Some((floor, point))
 }
 
@@ -2166,6 +2168,24 @@ mod i9097_held_at_tests {
                 _ => {}
             }
         }
+        // Things all over the ground, which nobody asks of.
+        if let J::Obj(top) = &mut f
+            && let Some(J::Arr(a)) = top.get_mut("things")
+        {
+            for k in 0..200 {
+                let (id, x, z) = (
+                    format!("far-{k}"),
+                    5_000 * (k % 20),
+                    20_000 + 5_000 * (k / 20),
+                );
+                a.push(
+                    parse(&format!(
+                        r#"{{"id":"{id}","def":"core-stage@1","ref":"core-stage@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"{id}"}}"#
+                    ))
+                    .unwrap(),
+                );
+            }
+        }
         let im = import_eden::load(&f.to_json()).expect("the world loads");
         let (stage, raft, ground) = (im.nodes["stage"], im.nodes["raft"], im.nodes["ground"]);
         let town = sim::walk::town::Town::new(
@@ -2197,6 +2217,14 @@ mod i9097_held_at_tests {
         let (x, z) = (-5_000_000, -10_000_000);
         let at = held_at(&town, Some(&*points), 50_000_000, seated(stage)).expect("placed");
         assert_eq!(at.0, ground, "on the open ground");
+        // The clock asks this of each body in a place, some ticks of a carry: it reads the thing, not the world.
+        town.tree.reset_reads();
+        held_at(&town, Some(&*points), 50_000_000, seated(stage)).expect("placed again");
+        let (nodes, _) = town.tree.reads();
+        assert!(
+            (1..100).contains(&nodes),
+            "{nodes} nodes read, with 200 things elsewhere"
+        );
         assert!(
             (at.1.x - x).abs() <= 1 && (at.1.z - (z - 3_000_000)).abs() <= 1,
             "3 m along the stage, not at its origin: {at:?}"
