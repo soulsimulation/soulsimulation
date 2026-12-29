@@ -610,16 +610,29 @@ test('#10945: a ride nobody can be seen in, chosen and refused at once, does not
   }
 });
 test('#10945: a line said long ago does not put the short look elsewhere off, one said now does',()=>{
-  const looks=(said:number)=>{
+  const looks=(said:number,read?:number)=>{
     const d=new WorldDirector(1,{cast:true}),shots:{who:string;from:number;to:number}[]=[];
     for(let t=0;t<200;t+=.25){
-      const c=d.choose({bodies:[body('a',0,0,'operate'),body('b',2,0,'operate'),body('far',60,0,'sit'),body('too',61,0,'sit')],speaking:new Map([['a',{at:Math.min(t,said),thread:'x'}]]),now:t,landmarks:[],daylight:.8});
+      const c=d.choose({bodies:[body('a',0,0,'operate'),body('b',2,0,'operate'),body('far',60,0,'sit'),body('too',61,0,'sit')],speaking:new Map([['a',{at:Math.min(t,said),thread:'x',...(read?{until:read}:{})}]]),now:t,landmarks:[],daylight:.8});
       const who=c?.kind==='subjects'&&(c.focus==='far'||c.focus==='too')?'far':'work';
       if(shots.at(-1)?.who!==who)shots.push({who,from:t,to:t});shots.at(-1)!.to=t;
     }
     return shots.filter(s=>s.who==='far'&&s.to<199&&s.to-s.from<=MIN_CUT).length;
   };
-  assert.deepEqual([looks(0),looks(Infinity)],[3,0]);
+  assert.deepEqual([looks(0),looks(Infinity),looks(0,300)],[3,0,0],'and none while a long line can still be read');
+});
+test('#10945: beside one who plays and no picture can be had of, the neighbours take turns, not always the first by name',()=>{
+  const at=(x:number,z:number):Landmark=>({id:`v${x}`,label:'V',p:[x+10,20,z+10],target:[x,1,z]}),views=[at(20,20),at(-30,20),at(0,-40)];
+  for(let seed=1;seed<=4;seed++){
+    const d=new WorldDirector(seed,{cast:true}),air:Record<string,number>={};let key='',since=0;
+    for(let t=0;t<400;t+=.25){
+      const c=d.choose({bodies:[body('p',0,0,'operate'),body('q',2,0),body('r',-2,0),body('s',0,2)],speaking:new Map(),now:t,landmarks:views,daylight:.8})!;
+      if(c.key!==key){d.noteCut(t);key=c.key;since=t;}
+      if(c.kind!=='subjects')continue;
+      if(c.focus==='p')d.reject(c.key,t);else{air[c.focus]=(air[c.focus]??0)+1;if(t-since>=8)d.reject(c.key,t);}
+    }
+    const a=['q','r','s'].map(x=>air[x]??0);assert.ok(Math.max(...a)<=2.2*Math.min(...a),`seed ${seed}: ${a}`);
+  }
 });
 test('#10945: with nobody else, or others as silent as they are, those who sit together are shown as long as before',()=>{
   const alone=beside(seated('p','q'),()=>[]),both=beside(seated('p','q'),pair('sit'));
@@ -738,4 +751,12 @@ test('#10945: while one plays and somebody stands with them, no second town view
     }
     assert.ok(starts.length && starts.every((t, i) => !i || t - starts[i - 1] >= 30), `seed ${seed}: views at ${starts}`);
   }
+});
+
+test('#10945: a rider no picture shows is no choice while anybody else is there, nor somebody to go over to',()=>{
+  const at=(shut:boolean,others:boolean)=>(t:number):DirectorInput=>({bodies:[{...body('r',60,0,'sit',20),riding:true},...(others?[body('b',0,0)]:[])],speaking:new Map(),now:t,landmarks:[],...(shut?{shut:new Set(['r'])}:{})});
+  const d=()=>new WorldDirector(3,{cast:true});
+  assert.ok(run(d(),at(false,true),0,90).includes('ride:r'),'one who is seen has turns');
+  assert.ok(!run(d(),at(true,true),0,90).includes('ride:r'),'one who is not has none');
+  assert.deepEqual(run(d(),at(true,false),0,30),['ride:r'],'with nobody else there, still that one');
 });
