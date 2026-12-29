@@ -620,6 +620,9 @@ move. The world says each role's movements, in order and which of them touch, in
 `"on_beat": true` (0.134 T3) puts the move on the world's beat: each member's begins on one beat, at its own body, and
 again on the next beat after it ends, until the member leaves. The role's link `most` is how many take it, so a dance
 (`dance_together`) offered to several takes up to thirty, standing in a ring sized by who joined (#7534).
+An activity whose moves take the legs (a dance, a bow), or that stands its members in pairs, is not taken up from a chair
+or a bed (#11933): the yes, or the join, is refused `together.not-standing`, which says who has to stand up first, and is
+taken once they have. One made with the hands, the voice or the eyes alone (applause, a wave) is, from where they sit.
 A role whose `places` stand it in `"shape": "pairs"` on open ground (#6491) pairs the activity's members in the order
 they join (0 and 1, 2 and 3), and the activity's node says who is whose partner (its field 5). Each pair keeps its own
 two places, partners facing across `row_mm` (else `apart_mm`; within the held move's reach) and each pair `apart_mm`
