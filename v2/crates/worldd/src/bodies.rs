@@ -2439,21 +2439,25 @@ impl Bodies {
         }
         // The stand point of the free slot the world picks for `body` (C19), else of the thing's seat. Never a place
         // taken back while its thing is carried (#8726, #8513).
-        let place = (!self.slots.withheld(node))
+        let offered = !self.slots.withheld(node);
+        let free = offered
+            .then(|| self.slots.free(&self.runner.controller, body, node))
+            .flatten()
+            .and_then(|slot| self.slots.place_in(node, slot));
+        if let Some(s) = free {
+            return s.stand().map(|p| Target::new(s.floor, p));
+        }
+        // None free: where one can stand by it (#8794), before where nobody can; beside whoever is in it (#11914).
+        let taken = offered
             .then(|| {
-                self.slots
-                    .free(&self.runner.controller, body, node)
-                    .and_then(|slot| self.slots.place_in(node, slot))
-                    // None free: where one can stand by it (#8794), before where nobody can.
-                    .or_else(|| {
-                        let mut of = self.slots.places_of(node);
-                        of.find(|p| !self.slots.no_ground(node, p.place.slot))
-                    })
+                let mut of = self.slots.places_of(node);
+                of.find(|p| !self.slots.no_ground(node, p.place.slot))
                     .or_else(|| self.slots.place(node))
             })
             .flatten();
-        if let Some(s) = place {
-            return s.stand().map(|p| Target::new(s.floor, p));
+        if let Some(s) = taken {
+            let (to, end) = (Target::new(s.floor, s.stand()?), s.walk_end()?);
+            return Ok(self.off_sitters(body, s.floor, end).unwrap_or(to));
         }
         // 0.133 Q2: a walk to another Soul's body ends beside it, at speaking distance on the walker's side (a seated
         // one: at the thing it sits in); a walk to a building ends inside it, in its main room.
@@ -2677,6 +2681,89 @@ impl Bodies {
         None
     }
 
+    /// The bodies in places on floor `floor` (seated, lying, or standing in one) other than `body`, each with the least
+    /// distance `body` keeps from it at rest, µm ([`Size::apart_mm`]): #11914.
+    fn sitters(&self, body: Id, floor: Id) -> Vec<([i64; 2], i64)> {
+        let mine = self.town.size_of(body);
+        (self.slots.in_places_on(floor, body).into_iter())
+            .map(|(who, at)| (at, mine.apart_mm(self.town.size_of(who)) * 1000))
+            .collect()
+    }
+
+    /// #11914: where a walk to `at` on floor `floor` (µm, its frame), the standing point of a place that is taken, ends
+    /// when that point is nearer whoever is in a place there than two bodies at rest keep: the nearest point to it, on
+    /// rings [`sim::spots::REACH_PITCH`] apart out to [`OFF_SITTER`] and on each ring the one nearest the walker, that is
+    /// clear of them all and that nobody has taken ([`Self::taken_by`]), where a body may stand with no wall between it
+    /// and `at` ([`sim::walk::town::View::stand_beside`], asked of [`OFF_SITTER_TRIES`] at most; of the nearest ground,
+    /// where nobody can stand on `at`). `None` when `at` is clear of them, and when there is no such point: the walk goes
+    /// to `at`, and its end says that others held it off ([`Self::in_sitters`]).
+    fn off_sitters(&mut self, body: Id, floor: Id, at: Vec3) -> Option<Target> {
+        let near = OFF_SITTER + Size::Giant.apart_mm(Size::Giant) * 1000;
+        let sitters: Vec<_> = (self.sitters(body, floor).into_iter())
+            .filter(|(q, _)| flat2([at.x, at.z], *q) <= i128::from(near).pow(2))
+            .collect();
+        // A walk is done within `AT_SPOT` of its place.
+        let clear = |p: [i64; 2]| {
+            let room = |apart: i64| i128::from(apart + skills::route::AT_SPOT);
+            (sitters.iter()).all(|&(q, apart)| flat2(p, q) >= room(apart).pow(2))
+        };
+        if clear([at.x, at.z]) {
+            return None;
+        }
+        let from = self
+            .pose(body)
+            .filter(|(f, _)| *f == floor)
+            .map_or(at, |(_, p)| p);
+        let pitch = sim::spots::REACH_PITCH;
+        let n = OFF_SITTER / pitch;
+        let mut points: Vec<(i64, i128, [i64; 2])> = (-n..=n)
+            .flat_map(|i| (-n..=n).map(move |j| (i, j)))
+            .map(|(i, j)| {
+                let p = [at.x + i * pitch, at.z + j * pitch];
+                ((i * i + j * j).isqrt(), flat2(p, [from.x, from.z]), p)
+            })
+            .filter(|&(ring, _, p)| ring <= n && clear(p))
+            .collect();
+        points.sort_unstable();
+        // Only those near enough to take one of the points.
+        let mut takers = self.takers(body, floor);
+        takers.retain(|(_, q, room)| {
+            flat2([at.x, at.z], [q.x, q.z]) <= (i128::from(OFF_SITTER) + room).pow(2)
+        });
+        let free = |p: Vec3| {
+            (takers.iter()).all(|(_, q, room)| flat2([p.x, p.z], [q.x, q.z]) >= room.pow(2))
+        };
+        let view = self.town.view_for(body).ok()?;
+        let by = match view.on_map(floor, at) {
+            true => at,
+            false => view.stand_near(floor, at, OFF_SITTER, None)?,
+        };
+        (points.into_iter())
+            .map(|(_, _, [x, z])| Vec3::new(x, at.y, z))
+            .filter(|p| free(*p) && view.on_map(floor, *p))
+            .take(OFF_SITTER_TRIES)
+            .find_map(|p| view.stand_beside(floor, p, by))
+            .map(|p| Target::new(floor, p))
+    }
+
+    /// Whether `body`, its walk to `node` over, stands nearer somebody in a place than two bodies at rest keep, where
+    /// `node` is a thing with every place taken or a body in one of its places (#11914). Who walks to a free place
+    /// stands where that place has it stand.
+    fn in_sitters(&self, body: Id, node: Id) -> bool {
+        let thing = self.slots.held_by(node).unwrap_or(node);
+        let taken = !self.slots.withheld(thing)
+            && self.slots.place(thing).is_some()
+            && self
+                .slots
+                .free(&self.runner.controller, body, thing)
+                .is_none();
+        taken
+            && self.pose(body).is_some_and(|(floor, at)| {
+                (self.sitters(body, floor).into_iter())
+                    .any(|(q, apart)| flat2([at.x, at.z], q) < i128::from(apart).pow(2))
+            })
+    }
+
     /// The body that holds `node` in `tree`: the nearest body above it, at any depth (a thing in a bag in a hand).
     fn holder_of(&self, tree: &Tree, node: Id) -> Option<Id> {
         let above = |id: Id| tree.handle(id).and_then(|h| tree.node(h))?.parent();
@@ -2851,6 +2938,19 @@ impl Bodies {
     /// both are standard. A body only walking past, or holding or standing on a place farther off (a ring out), has not
     /// taken it. The nearest such body; the smaller id of two as near.
     fn taken_by(&self, body: Id, node: Id, p: Vec3) -> Option<Id> {
+        let gap = |q: Vec3| (i128::from(q.x - p.x).pow(2) + i128::from(q.z - p.z).pow(2)).isqrt();
+        (self.takers(body, node).into_iter())
+            .filter_map(|(b, q, room)| {
+                let d = gap(q);
+                (d < room).then_some((d, b))
+            })
+            .min()
+            .map(|(_, b)| b)
+    }
+
+    /// Everybody but `body` that takes ground of node `node` from it ([`Self::taken_by`]'s rule): who, where its granted
+    /// place is or it stands at rest, and the room `body` keeps from there, µm.
+    fn takers(&self, body: Id, node: Id) -> Vec<(Id, Vec3, i128)> {
         let size = |b: Id| {
             self.runner
                 .controller
@@ -2867,7 +2967,6 @@ impl Bodies {
             };
             i128::from(both + extra) * 1000
         };
-        let gap = |q: Vec3| (i128::from(q.x - p.x).pow(2) + i128::from(q.z - p.z).pow(2)).isqrt();
         let moving = self.runner.running_bodies();
         let holders = self
             .runner
@@ -2903,12 +3002,8 @@ impl Bodies {
             .map(|m| (m.id, m.pose.position));
         holders
             .chain(still)
-            .filter_map(|(b, q)| {
-                let d = gap(q);
-                (d < room(size(b))).then_some((d, b))
-            })
-            .min()
-            .map(|(_, b)| b)
+            .map(|(b, q)| (b, q, room(size(b))))
+            .collect()
     }
 
     /// Whether `body` stands beside the one that has taken point `p` of node `node` (µm, [`Self::taken_by`]: at rest there,
@@ -4362,6 +4457,33 @@ impl Bodies {
                             }
                         }
                     }
+                }
+                // #11914: a walk to a Soul in a place, or to a thing with every place taken, that ended nearer whoever
+                // is in one than two bodies keep (it sat down meanwhile) goes on to a point beside it; with none, it is
+                // done as near as the others allow.
+                if how.is_ok()
+                    && !behind
+                    && !self.thing_moved.contains_key(&id)
+                    && let Some(&(t, None)) = self.walked_to.get(&id)
+                    && self.in_sitters(body, t)
+                {
+                    let n = self.walked_again.get(&id).copied().unwrap_or(0);
+                    if n < WALK_AGAIN
+                        && let Ok(goal) = self.goal(world, body, t, None)
+                    {
+                        self.walked_again.insert(id, n + 1);
+                        let walk =
+                            Box::new(Route::sent(self.pace((id, body), None), self.runner.tick));
+                        if self.runner.send(body, walk, goal, id).is_ok() {
+                            self.short.remove(&id);
+                            continue;
+                        }
+                    }
+                    self.short.insert(id);
+                    self.stopped_short.insert(
+                        id,
+                        (self.gap_of(world, t, body).unwrap_or(0), HeldOff::Crowd),
+                    );
                 }
                 if behind
                     && how.is_ok()
@@ -6317,6 +6439,17 @@ fn off_side(
         off += room - gap + 1_000;
     }
     None
+}
+
+/// How far from the standing point of a taken place a walk to it looks for a point beside whoever is in it, µm (#11914):
+/// as far as a move's walk looks past somebody who rests on its stand point.
+const OFF_SITTER: i64 = sim::spots::TAKEN_MOST;
+/// Of how many of those points it measures the short walk to the standing point, at most.
+const OFF_SITTER_TRIES: usize = 24;
+
+/// The square of the distance between two points on the level, µm².
+fn flat2(p: [i64; 2], q: [i64; 2]) -> i128 {
+    i128::from(p[0] - q[0]).pow(2) + i128::from(p[1] - q[1]).pow(2)
 }
 
 /// How far from another Soul a walk to its body ends, µm (0.133 Q2): near enough to talk, out of its space.
