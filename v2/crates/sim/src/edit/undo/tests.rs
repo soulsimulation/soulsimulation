@@ -1743,7 +1743,10 @@ fn i11801_the_numbers_a_thing_is_drawn_by_are_undone_with_its_boxes() {
     w.edit(vec![set(F_SOLIDS, boxes(100))], None);
     assert_eq!(held(&w), [None, Some(boxes(100))]);
     let says = Value::Bytes(br#"{"openings":[{"id":"window-1","width":1.7}]}"#.to_vec());
-    w.edit(vec![set(F_PARAMS, says.clone()), set(F_SOLIDS, boxes(200))], None);
+    w.edit(
+        vec![set(F_PARAMS, says.clone()), set(F_SOLIDS, boxes(200))],
+        None,
+    );
     let (none, wide) = (Value::Bytes(b"{}".to_vec()), [says, boxes(200)].map(Some));
     let r = w.undo(&mut ok()).expect("undone");
     assert!(r.stays.is_empty(), "nothing stays");

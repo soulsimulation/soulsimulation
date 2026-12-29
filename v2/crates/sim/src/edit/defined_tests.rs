@@ -721,8 +721,11 @@ fn i11801_what_a_thing_is_shown_as_is_a_kind_in_use_and_is_undone_with_its_boxes
     // and the boxes with it. Once the definition is back, it is undone whole.
     let (def, _) = w.define(1, &wide).expect("defined again");
     assert_eq!(has(&w), own);
-    w.edit(vec![as_wide(), set(F_SOLIDS, open[1].clone().expect("boxes"))])
-        .expect("shown as the wide one");
+    w.edit(vec![
+        as_wide(),
+        set(F_SOLIDS, open[1].clone().expect("boxes")),
+    ])
+    .expect("shown as the wide one");
     w.edit(vec![set(F_SHOWN_AS, Value::Uint(0)), set(F_SOLIDS, shut)])
         .expect("shown as itself");
     let (number, _) = *w.history.steps().last().expect("that edit");
