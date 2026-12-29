@@ -73,6 +73,7 @@
 #![allow(clippy::disallowed_types)]
 
 pub mod locked;
+pub mod reach;
 pub mod shut;
 pub mod way;
 
@@ -3179,14 +3180,7 @@ impl Map {
         // On one piece, the line inside it, unless a shore this body may cross leaves it, or a doorway of the open ground
         // leads from one side of something to its other side (a gate, #11141): across a pond may be shorter than round it,
         // and through a fence than round its end.
-        let shore = cross
-            && self.pieces[from.piece as usize].portals.iter().any(|&p| {
-                let l = self.portals[p as usize].link;
-                l != NONE
-                    && (by.has & (WADE | SWIM) != 0
-                        && matches!(self.links[l as usize].kind, Kind::Wade | Kind::Swim)
-                        || self.leads_back(l))
-            });
+        let shore = cross && self.leaves_and_returns(from.piece, by.has);
         let direct = match direct {
             Some(d) if !shore => return Ok(d),
             d => d,
