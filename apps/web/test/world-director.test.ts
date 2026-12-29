@@ -668,6 +668,49 @@ test('#10945: who has a load in hand counts as at work, on foot too, and is not 
   assert.equal(c.score, 6); assert.equal(c.phase, 'walking', 'the camera goes along with one who walks with a load');
 });
 
+test('#11994: a load handed on takes the camera along: who only stands by one who holds something is no scene that keeps it', () => {
+  // two carry a part and hand it up to two of the three who wait near them; those lift it for ten seconds, the first two stand
+  const at = (t: number): DirectorInput => { const below = t < 20, above = t >= 19 && t < 32;
+    return { bodies: [{ ...body('a', 0, 0, 'idle'), carries: below }, { ...body('b', 2, 0, 'idle'), carries: below }, { ...body('c', 1, 3, 'idle'), carries: above }, { ...body('d', 2, 3, 'idle'), carries: above }, body('e', 3, 3, 'idle')],
+      speaking: new Map(), now: t, landmarks: [], daylight: 1 }; };
+  for (let seed = 1; seed <= 20; seed++) {
+    const d = new WorldDirector(seed, { cast: true }); const late: string[] = [];
+    // (a shot begun just before keeps its shortest hold)
+    for (let t = 0; t < 32; t += .25) { const c = d.choose(at(t)), on = c?.kind === 'subjects' ? c.focus : 'view'; if (t > 20 + MIN_HOLD && !'cd'.includes(on)) late.push(`${t} s: ${on}`); }
+    assert.deepEqual(late, [], `seed ${seed}: it still films who only stands there`);
+  }
+  const of = (id: string) => candidates(at(25)).find(c => c.focus === id)!;
+  assert.equal(of('c').score, 6); assert.ok(of('a').score <= ACTING, `${of('a').key} ${of('a').score}`); assert.ok(of('a').score > 2.5, 'still a scene when the two who lift cannot be shown');
+});
+
+test('#11994: who takes a load up is filmed, also when they were on screen a moment ago and somebody who does nothing is now', () => {
+  // two carry one part after another, resting twelve seconds between two; two others, twenty metres off, climb while they rest, and then stand about
+  const at = (t: number): DirectorInput => { const u = t % 30, on = u < 18;
+    return { bodies: [{ ...body('a', 0, 0, 'idle'), carries: on }, { ...body('b', 2, 0, 'idle'), carries: on }, body('c', 20, 0, u >= 23 && u < 26 ? 'climb-up' : 'idle'), body('d', 21, 0, u >= 25 && u < 27 ? 'climb-up' : 'idle')],
+      speaking: new Map(), now: t, landmarks: [], daylight: 1 }; };
+  for (let seed = 1; seed <= 20; seed++) {
+    const d = new WorldDirector(seed, { cast: true }), late: string[] = []; let shot = { key: '', souls: [] as string[], t0: 0 };
+    // (the page tells it each shot once it is over)
+    const told = (c: ReturnType<typeof d.choose>, t: number) => { const key = c?.key ?? ''; if (key === shot.key) return; if (shot.key) d.remember({ key: shot.key, souls: shot.souls, t0: shot.t0, t1: t, scale: 'M', move: 'still', view: null, place: null, tier: null }); shot = { key, souls: c?.kind === 'subjects' ? [c.focus] : [], t0: t }; };
+    for (let t = 0; t < 180; t += .25) { const c = d.choose(at(t)), on = c?.kind === 'subjects' ? c.focus : 'view', u = t % 30; told(c, t); if (t > 30 && u > MIN_HOLD + HANDS_LINGER && u < 18 && !'ab'.includes(on)) late.push(`${t} s: ${on}`); }
+    assert.deepEqual(late, [], `seed ${seed}: they carry, and it films who does nothing`);
+  }
+});
+
+test('#11994: a walker\'s turn ends when somebody takes a load up, however lately they were on screen', () => {
+  // two carry for eighteen of every forty seconds; another, twenty metres off, walks from six seconds before that until ten seconds into it
+  const at = (t: number): DirectorInput => { const u = t % 40, k = (u + 6) % 40, on = u < 18, walks = k < 16;
+    return { bodies: [{ ...body('a', 0, 0, 'idle'), carries: on }, { ...body('b', 2, 0, 'idle'), carries: on }, body('c', walks ? 20 + k : 20, 0, walks ? 'walk' : 'idle'), body('d', 30, 20, 'idle')], speaking: new Map(), now: t, daylight: 1,
+      landmarks: [1, 2, 3].map(i => ({ id: 'v' + i, label: 'view', p: [60 * i, 5, 60] as [number, number, number], target: [0, 0, 0] as [number, number, number] })) }; };
+  for (let seed = 1; seed <= 20; seed++) {
+    const d = new WorldDirector(seed, { cast: true }), late: string[] = []; let shot = { key: '', souls: [] as string[], t0: 0 };
+    for (let t = 0; t < 300; t += .25) { const c = d.choose(at(t)), key = c?.key ?? '', f = c?.kind === 'subjects' ? c.focus : 'view', u = t % 40;
+      if (key !== shot.key) { if (shot.key) d.remember({ key: shot.key, souls: shot.souls, t0: shot.t0, t1: t, scale: shot.souls.length ? 'M' : 'W', move: 'still', view: shot.souls.length ? null : shot.key, place: null, tier: null }); shot = { key, souls: f === 'view' ? [] : [f], t0: t }; }
+      if (t > 40 && u > 4 && u < 18 && !'ab'.includes(f)) late.push(`${t} s: ${key}`); }
+    assert.deepEqual(late, [], `seed ${seed}: they carry, and it films who walks or stands`);
+  }
+});
+
 test('#10945, #11098: one reads where no shot of it is good and both views are far off: a view is shown, never nothing', () => {
   const far: Landmark[] = [{ id: 'v', label: 'V', p: [130, 20, 130], target: [120, 1, 120] }, { id: 'w', label: 'W', p: [-130, 20, 90], target: [-120, 1, 80] }];
   for (const daylight of [.8, 0]) for (let seed = 1; seed <= 8; seed++) {

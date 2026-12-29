@@ -5387,6 +5387,10 @@ fn puts_in_hand(entry: &Json) -> bool {
 /// kettle, `TAP_REACH` in today's tea).
 pub const HERE_REACH_MM: i64 = 20_000;
 
+/// A node of [`Here`]: its place, and whether it lies in the open: in no closed container and in nothing that is shown to
+/// some alone.
+type InCell = (replica::tree::Handle, Vec3, bool);
+
 /// Every node with a place in the zone's frame, by square cell of [`HERE_REACH_MM`] across x and z, with that place:
 /// the set a `here` selector reads ([`ranked_things`]). A thing within the reach of an anchor lies in the anchor's
 /// cell or one of its eight neighbours, so a selector reads those nine cells, not every node of the tree (an even load
@@ -5396,7 +5400,7 @@ pub const HERE_REACH_MM: i64 = 20_000;
 /// writes only entries that change no node. Cells are a [`BTreeMap`], read by key only; the ranked list is sorted by a
 /// total order, so the order a cell keeps its nodes in reaches nothing.
 pub(crate) struct Here {
-    cells: BTreeMap<(i64, i64), Vec<(replica::tree::Handle, Vec3)>>,
+    cells: BTreeMap<(i64, i64), Vec<InCell>>,
     /// #8122: the kinds, by plain name and by entry, of the nodes with a place that a `here` selector could name
     /// ([`named_here`]: seen by everyone, no body, no named place) and that lie in no closed container: what is out in
     /// the world at all, wherever. Gathered on the walk that fills the cells, so a refusal that found none near reads
@@ -5417,7 +5421,7 @@ impl Here {
     /// it, as `node_where` moves them (neither a course nor a run turns its node): one tree walk, and a step read only
     /// where a node sits in a slot that runs or has a course.
     pub(crate) fn of(tree: &Tree, kinds: &Json, now: Micros) -> Self {
-        let mut cells: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
+        let mut cells: BTreeMap<(i64, i64), Vec<InCell>> = BTreeMap::new();
         let mut out = BTreeSet::new();
         let mut kept: BTreeMap<String, Vec<Id>> = BTreeMap::new();
         // The kinds whose entry, or the rule kept for one with none, closes what they hold, read once: a look-up in the
@@ -5461,7 +5465,8 @@ impl Here {
             let within = (shut || closed, private || of_some);
             stack.extend(below.map(|c| (*c, step, within)));
             if let Some(p) = still.and_then(|p| p.plus(step).ok()) {
-                cells.entry(Self::cell(p)).or_default().push((h, p));
+                let open = !shut && !private;
+                cells.entry(Self::cell(p)).or_default().push((h, p, open));
                 // Asked of a node only while its kind is not yet known to be out: a kind's first open thing settles it.
                 let new = [kind, entry].iter().any(|k| !out.contains(*k));
                 if !shut && new && named_here(tree, &n) {
@@ -5489,6 +5494,37 @@ impl Here {
         kinds.iter().any(|k| self.out.contains(*k) || kept(k))
     }
 
+    /// The thing of one of `kinds` that is out in the open nearest to `at`, however far, of those that `may` (the asker
+    /// may use it), and how far it is, whole metres (#11935). Ties by thing. A walk over every node: asked only for the
+    /// words of a refusal.
+    fn nearest(
+        &self,
+        tree: &Tree,
+        kinds: &[&str],
+        at: Vec3,
+        may: &dyn Fn(Id) -> bool,
+    ) -> Option<(Id, i64)> {
+        if !kinds.iter().any(|k| self.out.contains(*k)) {
+            return None;
+        }
+        let of_kind = |n: &replica::tree::NodeRef<'_>| {
+            let entry = entry_of(n);
+            let entry = entry.split_once('@').map_or(entry, |(p, _)| p);
+            kinds.iter().any(|k| *k == plain(n.kind()) || *k == entry)
+        };
+        let gap = |p: Vec3| {
+            let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+            d(at.x, p.x) + d(at.y, p.y) + d(at.z, p.z)
+        };
+        let (d2, id) = (self.cells.values().flatten())
+            .filter(|(_, _, open)| *open)
+            .filter_map(|(h, p, _)| Some((tree.node(*h)?, *p)))
+            .filter(|(n, _)| of_kind(n) && named_here(tree, n) && may(n.id()))
+            .map(|(n, p)| (gap(p), n.id()))
+            .min()?;
+        Some((id, i64::try_from((d2.isqrt() + 500_000) / 1_000_000).ok()?))
+    }
+
     fn cell(p: Vec3) -> (i64, i64) {
         let side = HERE_REACH_MM * 1_000;
         (p.x.div_euclid(side), p.z.div_euclid(side))
@@ -5496,7 +5532,7 @@ impl Here {
 
     /// Every node in the cell of `at` and its eight neighbours, with its place: a superset of those within
     /// [`HERE_REACH_MM`] of `at` across x and z.
-    fn near(&self, at: Vec3) -> impl Iterator<Item = &(replica::tree::Handle, Vec3)> {
+    fn near(&self, at: Vec3) -> impl Iterator<Item = &InCell> {
         let (x, z) = Self::cell(at);
         (-1..=1)
             .flat_map(move |i| (-1..=1).map(move |j| Some((x.checked_add(i)?, z.checked_add(j)?))))
@@ -5777,7 +5813,7 @@ fn under_way_refusal(
     let rest = slots.and_then(|s| s.next_rest(carrier, now));
     let back = rest.map_or_else(
         || "; it never rests at a stop long enough to board; next: choose a place or thing not on it".to_owned(),
-        |(t, s)| format!("; at rest at a stop at {t} us, in {s} s"),
+        |(_, s)| format!("; at rest at a stop in {s} s"),
     );
     let on = replica::world_model::show(carrier);
     let words = format!("{on} is under way{back}");
@@ -6568,7 +6604,7 @@ fn off_this_floor(
     }?;
     let (d2, thing) = near?
         .near(anchor)
-        .filter_map(|(h, _)| tree.node(*h))
+        .filter_map(|(h, ..)| tree.node(*h))
         .filter(|n| n.audience() == replica::world_model::Audience::Everyone)
         .filter(|n| set.takes(n, Some(&[Some(anchor)])) == Err(NotOne::OtherFloor))
         // (the floor is asked before the closed containers: asked again without it, each other condition holds)
@@ -6650,8 +6686,8 @@ fn ranked_things_at(
         true => anchor.map_or_else(Vec::new, |a| {
             near.get_or_init(|| Here::of(tree, kinds, now))
                 .near(a)
-                .filter(|(_, p)| within_here(a, *p))
-                .map(|(h, _)| *h)
+                .filter(|(_, p, _)| within_here(a, *p))
+                .map(|(h, ..)| *h)
                 .collect()
         }),
         false => (set.holder)

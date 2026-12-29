@@ -5711,7 +5711,7 @@ fn i9048_a_held_things_place_is_its_riders_plus_its_offset() {
         let here = Here::of(&tree, &kinds, now);
         let h = tree.handle(can).unwrap();
         assert!(
-            here.near(can_at).any(|(c, p)| *c == h && *p == can_at),
+            here.near(can_at).any(|(c, p, _)| *c == h && *p == can_at),
             "the here index places the can where it is at {now} µs"
         );
     }
@@ -6282,7 +6282,7 @@ fn a_thing_the_world_moves_is_found_where_its_walk_has_it() {
         if now % (50 * M) == 0 {
             let here = Here::of(&tree, &kinds, now);
             let h = tree.handle(thing).unwrap();
-            assert!(here.near(want).any(|(n, p)| *n == h && *p == want));
+            assert!(here.near(want).any(|(n, p, _)| *n == h && *p == want));
         }
         far = far.max((on.x - at.x).abs() + (on.z - at.z).abs());
     }
@@ -6346,7 +6346,7 @@ fn a_thing_the_world_moves_upstairs_is_found_where_its_walk_has_it() {
         if now % (50 * M) == 0 {
             let here = Here::of(&tree, &kinds, now);
             let h = of(&tree, room);
-            assert!(here.near(want).any(|(n, p)| *n == h && same(*p, want)));
+            assert!(here.near(want).any(|(n, p, _)| *n == h && same(*p, want)));
         }
         far = far.max((want.x - still.x).abs() + (want.z - still.z).abs());
     }

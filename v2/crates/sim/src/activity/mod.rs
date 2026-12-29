@@ -263,6 +263,7 @@ fn stand_in(kind: &Name, roles: &BTreeSet<Name>) -> ActivityKind {
         most: usize::MAX,
         beat: false,
         follows: None,
+        across: false,
     }
 }
 
@@ -595,6 +596,9 @@ pub struct Activities {
     /// them; they are given the new one.
     again: BTreeSet<(Id, Id)>,
     frames: BTreeMap<Id, Option<(Id, places::Frame)>>,
+    /// The activities whose places are being laid on free ground (#11932, [`places::lay`]), each with how far its search
+    /// has come.
+    laying: BTreeMap<Id, places::Search>,
     stands: BTreeMap<Id, BTreeMap<Id, usize>>,
     /// Shapes that closed up after a leave and are still to be laid clear of bodies at rest that are not their members
     /// (#7111, [`places::clear_of`]); and how far each activity's frame has moved since it was set, µm: a member is
@@ -806,6 +810,7 @@ impl Activities {
             placing: BTreeMap::new(),
             again: BTreeSet::new(),
             frames: BTreeMap::new(),
+            laying: BTreeMap::new(),
             closing: BTreeSet::new(),
             shifted: BTreeMap::new(),
             stands: BTreeMap::new(),
@@ -1882,6 +1887,12 @@ impl Activities {
         Ok(())
     }
 
+    /// Whether the places of `activity`'s members are still to be laid, on free ground (#11932): not once it has
+    /// started, nor those of one bound to its thing (B10), which is played there.
+    pub fn lays_places(&self, activity: Id) -> bool {
+        !self.started(activity) && self.live.get(&activity).is_some_and(|l| !l.bound)
+    }
+
     /// Whether a bound activity's thing is gone from `tree` (B10: a creator's edit removed it, and the activity's node
     /// and links with it).
     pub fn stranded(&self, tree: &Tree) -> bool {
@@ -2322,6 +2333,7 @@ impl Activities {
         self.placing.remove(&activity);
         self.again.retain(|(a, _)| *a != activity);
         self.frames.remove(&activity);
+        self.laying.remove(&activity);
         self.stands.remove(&activity);
         self.closing.remove(&activity);
         self.shifted.remove(&activity);
@@ -3137,17 +3149,30 @@ impl Activities {
     /// and its size: a shape that closes up after a leave moves its frame off those that are not its members (#7111,
     /// [`places::clear_of`]), and only where `stand_at` says no fewer of its members could stand on their places (a
     /// body, a node and a point: whether the body may stand there and reach it).
+    ///
+    /// #11932: as the frame is set, the places are laid on free ground ([`places::lay`]): `open` says whether a body may
+    /// stand on a place of a node with nothing solid between it and another point (of two whose kind says they
+    /// stand across from each other, their middle; around each of a dance, [`places::SPARE`] where there is such ground),
+    /// `step` how far
+    /// a member of a kind may step to its place where its moves say (a touch). They are laid clear of bodies at rest that
+    /// are not members too, where there is such ground; with no free ground at all they stay where the members stand. The
+    /// search asks the ground [`places::ASKS`] times a tick, and its members' places are given once it has ended. An
+    /// activity bound to its thing is played at that thing, and is not moved off it; all others stay round what stands in
+    /// their middle.
     pub fn pending_places(
         &mut self,
         at: impl Fn(Id) -> Option<(Id, Vec3)>,
         size: impl Fn(Id) -> Size,
         still: impl Fn(Id, Id) -> Vec<(Id, Vec3, Size)>,
         mut stand_at: impl FnMut(Id, Id, Vec3) -> bool,
+        mut open: impl FnMut(Id, Id, Vec3, Vec3) -> bool,
+        step: impl Fn(&ActivityKind) -> Option<i64>,
     ) -> Vec<(Id, Id, Id, Id, Vec3, Quat)> {
         let live = &self.live;
         self.placing.retain(|a, _| live.contains_key(a));
         let mut out = Vec::new();
         let mut none = Vec::new();
+        let mut asks = places::ASKS;
         for (activity, bodies) in &self.placing {
             if bodies.is_empty() {
                 continue;
@@ -3212,6 +3237,7 @@ impl Activities {
                 };
                 stands.push((m.clone(), k.and_then(|k| role.get(k).copied()), 0));
             }
+            let first_laid = !self.frames.contains_key(activity);
             let mut frame = *self.frames.entry(*activity).or_insert_with(|| {
                 let pos: Option<Vec<(Id, Vec3)>> =
                     l.node.members.iter().map(|m| at(m.body)).collect();
@@ -3227,6 +3253,68 @@ impl Activities {
                 let pts: Vec<Vec3> = pos.iter().map(|p| p.1).collect();
                 places::Frame::of(&pts, first).ok().map(|f| (node, f))
             });
+            // #11932: laid for the first time, the places move off what stands on them, and two who stand across from each
+            // other off what is between them. All others stay round what stands in their middle. The search goes on from
+            // tick to tick, and they wait for it.
+            if first_laid && !l.bound && frame.is_some() {
+                self.laying.insert(*activity, places::Search::default());
+            }
+            if let (Some(search), Some((node, f))) = (self.laying.get_mut(activity), frame) {
+                let (step, o) = (step(kind), f.origin);
+                let laid: Vec<places::Laid> = stands
+                    .iter()
+                    .filter_map(|(m, s, reach)| {
+                        let (p, yaw) = (*s)?;
+                        let within = kind.role(&m.role).and_then(|r| r.within);
+                        Some(places::Laid {
+                            body: m.body,
+                            size: size(m.body),
+                            place: f.place(p, yaw).ok()?.0,
+                            stands: at(m.body)?.1,
+                            within: within.map(|w| w.saturating_add(*reach)),
+                            step,
+                        })
+                    })
+                    .collect();
+                let two = kind.across && l.node.members.len() == 2;
+                let round = !two && laid.first().is_some_and(|m| !open(m.body, node, o, o));
+                let others: Vec<(Vec3, Size)> = still(*activity, node)
+                    .into_iter()
+                    .filter(|(b, _, _)| !l.node.members.iter().any(|m| m.body == *b))
+                    .map(|(_, p, s)| (p, s))
+                    .collect();
+                let by = |p: Vec3, (dx, dz): (i64, i64)| Vec3::new(p.x + dx, p.y, p.z + dz);
+                let v = match round {
+                    true => places::Lay::At((0, 0)),
+                    false => {
+                        // A dance has room around each member too: they move there, beat after beat.
+                        let spare = (kind.across && kind.beat).then_some(places::SPARE);
+                        places::lay(&laid, o, &others, spare, search, &mut asks, |m, v, way| {
+                            let p = by(m.place, v);
+                            let to = match way {
+                                Some(w) => by(p, w),
+                                None if two => by(o, v),
+                                None => p,
+                            };
+                            open(m.body, node, p, to)
+                        })
+                    }
+                };
+                if v == places::Lay::GoesOn {
+                    continue;
+                }
+                self.laying.remove(activity);
+                if let places::Lay::At(v) = v
+                    && v != (0, 0)
+                {
+                    let moved = places::Frame {
+                        origin: by(o, v),
+                        yaw: f.yaw,
+                    };
+                    frame = Some((node, moved));
+                    self.frames.insert(*activity, frame);
+                }
+            }
             // #6481: the members of a shape on the beat take their places together, once every move among them has
             // ended (a move may hold its legs; the next waits until they have): one left standing at rest while the
             // others walk holds the spot it stands on from their places (the spot tables, #5617).
@@ -3462,6 +3550,7 @@ impl Activities {
             self.placing.remove(&activity);
             self.again.retain(|(a, _)| *a != activity);
             self.frames.remove(&activity);
+            self.laying.remove(&activity);
             self.stands.remove(&activity);
             self.closing.remove(&activity);
             self.shifted.remove(&activity);

@@ -605,6 +605,15 @@ reach from the places the two will take, not from where they stand (0.134 item 5
 can touch; each may step at most the move's reach to its place, so a pair farther apart is refused `together.too-far`
 before anyone moves. A walk to a place ends within 5 cm of it, so a kind's places sit at least 10 cm inside its moves'
 reach.
+The places are laid on free ground ([#11932](https://github.com/soulsimulation/soulsimulation/issues/11932)): where something solid stands on one, all of them move the least way to
+where nothing does, as far as `within_mm` or the move's reach allows. `"roles": {"across": true, ...}`, a line of the activity
+beside its roles and no part of its pin, says that two members stand across from each other and need the ground between
+them free as well: a dance of two, a hold, a touch. Those of them on the
+beat (`on_beat`: a dance) are laid where each member has half a metre to spare on every side too, if there is such ground and it leads straight there. Where two such
+have no free ground near enough and a thing is in the way, the accept is refused `together.no-room` and names it
+(where more ground is in reach than one answer can ask about, it is taken, and the search goes on). Without
+the word, and in any activity of three or more, they stay round what stands in their middle: a story circle round its fire.
+An activity at its own thing stays there.
 A role's move whose last phase holds (`hold_hand`, 0.134 T2) lasts until a member leaves or walks; then both are let go.
 So is a touch of two (a handshake, a hug; not a wave, which only aims) that one of them leaves or walks away from while its
 moves run.
@@ -662,8 +671,9 @@ steer is refused `no-way-for-its-size`, naming its size, how wide a way it needs
 the nearest place a way was found to, and nothing moves; at a point where it has no room whichever way it faces it is refused
 so at once, before any way is looked for, and named the nearest place that has, on the same side of a wall or a fence where
 there is one, or the road beside it. A point on a road is come to in the lane beside it: there this is asked only once no way
-was found by the roads. Where none was found by the act's deadline, or within what one search may read, it is refused
-`no-way-in-time`, which says that there may be one all the same. A steer that also says how far from the point another place
+was found by the roads. Where none was found by half a second before the act's deadline, or within what one search may read,
+it is refused `no-way-in-time`, which says that there may be one all the same, and names the place nearest to the point that a
+way was found to by then, with how far that still is from there; or it says that none is nearer than where it stands. A steer that also says how far from the point another place
 will do (parameter 2, µm, 8 m at most) is not refused for want of room at the point: it comes to the point where it can,
 else to the nearest place that near with room for it, and it leaves whatever stands or comes to stand there room to let
 everybody out and to drive off again. So two steered to one place both come there, also when they set off at the same moment.

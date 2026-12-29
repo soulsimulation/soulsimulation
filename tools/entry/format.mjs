@@ -1501,11 +1501,16 @@ function bounds(f, path, err) {
  *  sized by how many hold it). */
 function roles(entry, err) {
   const table = section(entry, 'roles', err), links = isObj(entry.links) ? entry.links : {}, slots = isObj(entry.slots) ? entry.slots : {};
-  const named = Object.keys(table).filter(n => n !== 'now' && n !== 'lasts_s');
+  const isAcross = (n) => n === 'across' && !isObj(table[n]);
+  const named = Object.keys(table).filter(n => n !== 'now' && n !== 'lasts_s' && !isAcross(n));
   if (named.length > ROLES_MOST) err('roles', `kind.too-many: ${named.length} roles; an activity has at most ${ROLES_MOST}`);
   for (const n of named) if (n.length > ROLE_NAME_MOST) err(`roles.${n.slice(0, ROLE_NAME_MOST)}…`, `a role's name is a short plain word, ${ROLE_NAME_MOST} letters at most`);
   for (const [name, r] of Object.entries(table)) {
     if (name === 'now') continue; // the activity's now line, a member of this section (below), never a role
+    if (isAcross(name)) { // #11932: two of its members need the ground between them free; a role may have the name
+      if (r !== true) err('roles.across', 'true, or left out');
+      continue;
+    }
     if (name === 'lasts_s') { // #6481: how long a proposal of this activity lasts, s (else 60; 180 with a shape), never a role
       if (!(isInt(r) && r > 0)) err('roles.lasts_s', 'how long a proposal lasts: a whole number of seconds above zero');
       continue;
@@ -1533,7 +1538,7 @@ function roles(entry, err) {
     if (r.leads !== undefined) {
       if (!Array.isArray(r.leads) || !r.leads.length) err(`${p}.leads`, 'a list of this kind\'s other roles, never empty');
       else r.leads.forEach((n, i) => {
-        if (typeof n !== 'string' || n === name || n === 'now' || n === 'lasts_s' || !(n in table) || r.leads.indexOf(n) < i) err(`${p}.leads.${i}`, 'names another role of this kind, once');
+        if (typeof n !== 'string' || n === name || n === 'now' || n === 'lasts_s' || isAcross(n) || !(n in table) || r.leads.indexOf(n) < i) err(`${p}.leads.${i}`, 'names another role of this kind, once');
       });
     }
     // #10932: what an act's step may offer whoever holds this role, and whose; without it nothing is ever offered here.

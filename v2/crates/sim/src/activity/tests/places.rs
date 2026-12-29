@@ -8,10 +8,11 @@
 use replica::activity::RoleLink;
 use replica::encode::Name;
 use replica::ids::Id;
-use replica::pose::Vec3;
+use replica::pose::{Quat, Vec3};
 use replica::time::Micros;
 
 use super::{PAIR, World, n, world};
+use crate::activity::places;
 
 /// The pair's proposal lasts a minute.
 const LASTS: Micros = 60_000_000;
@@ -365,6 +366,8 @@ fn take(w: &mut World, at: &mut At) -> Vec<Id> {
         |_| replica::kinds::sizes::Size::Standard,
         |_, _| Vec::new(),
         |_, _, _| true,
+        |_, _, _, _| true,
+        |_| None,
     );
     for t in &todo {
         assert_eq!(t.3, root);
@@ -479,6 +482,8 @@ fn i6481_twenty_stand_in_rows() {
         |_| replica::kinds::sizes::Size::Standard,
         |_, _| Vec::new(),
         |_, _, _| true,
+        |_, _, _, _| true,
+        |_| None,
     );
     assert_eq!(todo.len(), 20);
     assert!(todo.iter().all(|t| t.5 == todo[0].5), "all face one way");
@@ -620,6 +625,8 @@ fn i6481_a_place_not_taken_is_skipped_and_a_move_finishes_first() {
         |_| replica::kinds::sizes::Size::Standard,
         |_, _| Vec::new(),
         |_, _, _| true,
+        |_, _, _, _| true,
+        |_| None,
     );
     assert_eq!(first.len(), 5);
     for t in &first {
@@ -690,6 +697,8 @@ fn i6481_after_a_restart_the_ring_is_derived_again_where_it_stands() {
         |_| replica::kinds::sizes::Size::Standard,
         |_, _| Vec::new(),
         |_, _, _| true,
+        |_, _, _, _| true,
+        |_| None,
     );
     assert_eq!(again.len(), 6);
     for t in &again {
@@ -726,6 +735,8 @@ fn i6481_one_on_its_way_when_the_ring_changes_takes_the_new_place() {
         |_| replica::kinds::sizes::Size::Standard,
         |_, _| Vec::new(),
         |_, _, _| true,
+        |_, _, _, _| true,
+        |_| None,
     );
     assert_eq!(old.len(), 3);
     // A fourth joins while they walk; then their walks end at the old places.
@@ -780,6 +791,8 @@ fn i7111_a_ring_that_closes_up_is_laid_clear_of_a_leaver_at_rest() {
             |_| Size::Standard,
             |_, _| still.clone(),
             |_, _, p| !walled || apart(p, old) <= 870_000,
+            |_, _, _, _| true,
+            |_| None,
         );
         assert_eq!(todo.len(), 6, "every member left takes its place again");
         let nearest = todo.iter().map(|t| apart(t.4, at[&leaver])).min().unwrap();
@@ -806,4 +819,254 @@ fn i7111_a_ring_that_closes_up_is_laid_clear_of_a_leaver_at_rest() {
             assert!(apart(mid, old) <= 5_000, "the ring closed round its middle");
         }
     }
+}
+
+/// #11932: a pair that starts across a solid thing takes its places on the nearest ground where both are free and nothing
+/// stands between either and the middle: a ring round a middle, and two stands face to face, which only step as far as
+/// their touch reaches. Off a body at rest too, where there is such ground. Where none is near enough they stay where they
+/// stand, and so do those of an activity that says no distance.
+#[test]
+fn i11932_a_pair_across_a_table_is_laid_on_free_ground() {
+    use replica::kinds::sizes::Size;
+    // A box 0.7 m by `long` round the middle between the two, who stand 1.3 m apart along x; a body keeps 0.28 m off it.
+    let table = |long: i64| {
+        move |x: i64, z: i64| x.abs() < 350_000 + 280_000 && z.abs() < long / 2 + 280_000
+    };
+    let of = |ring: bool,
+              beat: bool,
+              solid: &dyn Fn(i64, i64) -> bool,
+              within: Option<i64>,
+              step: Option<i64>,
+              still: &[Vec3]| {
+        let mut w = world(2, 0x77);
+        if ring {
+            shaped(&mut w, replica::arrange::Shape::Ring, 1_000_000, 30);
+        } else {
+            let k = w.acts.kinds.get_mut(&n(PAIR)).expect("the pair");
+            k.roles[0].stands = vec![(Vec3::new(-275_000, 0, 0), 90_000)];
+            k.roles[1].stands = vec![(Vec3::new(275_000, 0, 0), 270_000)];
+        }
+        for r in &mut w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").roles {
+            r.within = within;
+        }
+        let k = w.acts.kinds.get_mut(&n(PAIR)).expect("the pair");
+        (k.across, k.beat) = (true, beat);
+        let act = w.pair(0, 1, 0);
+        let (root, bodies) = (w.root, w.bodies.clone());
+        let o = w.c.body(bodies[0]).expect("a body").pose.position;
+        let stands = [
+            Vec3::new(o.x - 650_000, 0, o.z),
+            Vec3::new(o.x + 650_000, 0, o.z),
+        ];
+        let solid = |p: Vec3| solid(p.x - o.x, p.z - o.z);
+        let along = |a: Vec3, b: Vec3, k: i64| {
+            Vec3::new(a.x + (b.x - a.x) * k / 20, 0, a.z + (b.z - a.z) * k / 20)
+        };
+        // The search is spread over ticks; nobody is given a place before it has ended.
+        let todo = laid(&mut w, if beat { 20 } else { 2 }, |w, asked| {
+            w.acts.pending_places(
+                |b| {
+                    let k = bodies.iter().position(|x| *x == b)?;
+                    Some((root, stands[k]))
+                },
+                |_| Size::Standard,
+                |_, _| {
+                    (still.iter().zip(90..))
+                        .map(|(d, k)| {
+                            let id = Id::new(root.scope(), k).unwrap();
+                            (id, Vec3::new(o.x + d.x, 0, o.z + d.z), Size::Standard)
+                        })
+                        .collect()
+                },
+                |_, _, _| true,
+                |_, _, p, m| {
+                    *asked += 1;
+                    (0..=20).all(|k| !solid(along(p, m, k)))
+                },
+                |_| step,
+            )
+        });
+        assert!(todo.iter().all(|t| t.0 == act));
+        let at: Vec<Vec3> = todo.iter().map(|t| t.4).collect();
+        let [a, b] = at[..] else {
+            panic!("two places: {todo:?}")
+        };
+        let clear = (0..=20).all(|k| !solid(along(a, b, k)));
+        let mid = Vec3::new((a.x + b.x) / 2 - o.x, 0, (a.z + b.z) / 2 - o.z);
+        // Each looks along its body's +x: at the other.
+        for (t, to) in [(&todo[0], b), (&todo[1], a)] {
+            let f = t.5.rotate(Vec3::new(1_000_000, 0, 0)).unwrap();
+            let (dx, dz) = (to.x - t.4.x, to.z - t.4.z);
+            assert!(
+                f.x * (dx / 1000) + f.z * (dz / 1000) > 0,
+                "it faces the other"
+            );
+        }
+        (clear, len_of(mid), apart(a, b), mid)
+    };
+    fn len_of(p: Vec3) -> i64 {
+        apart(p, Vec3::ZERO)
+    }
+    let run = |ring: bool, long: i64, within: Option<i64>, step: Option<i64>, still: &[Vec3]| {
+        of(ring, false, &table(long), within, step, still)
+    };
+    // A table: both walk to the ground beside its end, as near as that is, and stand as far from each other as ever.
+    let (clear, off, between, mid) = run(true, 1_600_000, Some(5_000_000), None, &[]);
+    assert!(clear && (1_080_000..=1_200_000).contains(&off), "{off} µm");
+    assert!((between - 1_200_000).abs() <= 5_000, "{between} µm apart");
+    // Somebody rests on one of those places: laid clear of them as well.
+    let there = Vec3::new(mid.x + 600_000, 0, mid.z);
+    let (clear, off, _, other) = run(true, 1_600_000, Some(5_000_000), None, &[there]);
+    assert!(clear && off <= 2_500_000 && apart(mid, other) > 5_000);
+    // A dance goes on to where each has half a metre to spare, and takes the nearest without it where that is too far
+    // (0.9 m, and the ring's own 0.6 m).
+    let (clear, off, between, _) = of(true, true, &table(1_600_000), Some(5_000_000), None, &[]);
+    assert!(clear && (1_580_000..=1_700_000).contains(&off), "{off} µm");
+    assert!((between - 1_200_000).abs() <= 5_000, "{between} µm apart");
+    let (clear, off, _, _) = of(true, true, &table(1_600_000), Some(900_000), None, &[]);
+    assert!(clear && (1_080_000..=1_130_000).contains(&off), "{off} µm");
+    // Between two walls 1.4 m apart, with room enough past either: they dance where they are.
+    let walls = |_: i64, z: i64| (370_000..1_030_000).contains(&z.abs());
+    let (clear, off, _, _) = of(true, true, &walls, Some(5_000_000), None, &[]);
+    assert!(clear && off <= 2_000, "{off} µm");
+    // Nearer than any free ground: they stay where they stood.
+    let (clear, off, _, _) = run(true, 1_600_000, Some(500_000), None, &[]);
+    assert!(!clear && off <= 2_000, "{off} µm");
+    // A touch reaches 0.7 m: past something narrow they step aside together, past a table they do not.
+    let (clear, off, between, _) = run(false, 100_000, None, Some(700_000), &[]);
+    assert!(
+        clear && off > 0 && (between - 550_000).abs() <= 2_000,
+        "{off}, {between}"
+    );
+    let (clear, off, _, _) = run(false, 1_600_000, None, Some(700_000), &[]);
+    assert!(!clear && off <= 2_000, "{off} µm");
+    // No distance said: as before.
+    let (clear, off, _, _) = run(true, 1_600_000, None, None, &[]);
+    assert!(!clear && off <= 2_000, "{off} µm");
+}
+
+/// The places given once their search for free ground has ended (#11932): `tick` asks for them and counts its questions
+/// about the ground, never more in one tick than [`places::ASKS`] and the `members`' own of the shift it is at.
+fn laid(
+    w: &mut World,
+    members: usize,
+    mut tick: impl FnMut(&mut World, &mut usize) -> Vec<(Id, Id, Id, Id, Vec3, Quat)>,
+) -> Vec<(Id, Id, Id, Id, Vec3, Quat)> {
+    for ticks in 1..=200 {
+        let mut asked = 0;
+        let todo = tick(w, &mut asked);
+        assert!(asked <= places::ASKS + members, "{asked} in one tick");
+        if !todo.is_empty() {
+            println!("i11932: laid after {ticks} ticks");
+            return todo;
+        }
+    }
+    panic!("the search never ended")
+}
+
+/// #11932: only two whose kind says they stand across from each other need their middle free. A circle round a fire stays
+/// round it, begun by two or by four, one of its places in a bench or not, and so does a ring round a pole; a third who
+/// joins the two moves its middle no more. With nothing in its middle, a ring moves off the bench. Two of the kind that
+/// says so move off the fire; three of it stay. A ring of thirty among a hundred at rest with no free ground anywhere is
+/// searched over many ticks, and then stays where it stands.
+#[test]
+fn i11932_a_circle_keeps_what_stands_in_its_middle() {
+    use replica::kinds::sizes::Size;
+    // How far the ring's middle moved, and whether every place is free; `solid` is asked about points from the middle.
+    let run = |count: usize, across: bool, still: usize, solid: &dyn Fn(i64, i64) -> bool| {
+        let mut w = world(count + 1, 0x79);
+        shaped(&mut w, replica::arrange::Shape::Ring, 900_000, 30);
+        for r in &mut w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").roles {
+            r.within = Some(5_000_000);
+        }
+        w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").across = across;
+        let act = w.propose(0, 1_000);
+        w.join_at(0, act, "test:first", 1_000).expect("the lead");
+        for who in 1..count {
+            w.join_at(who, act, "souls:any", 1_000).expect("a listener");
+        }
+        let ask = w.ask(0, 2_000);
+        w.acts
+            .start(&mut w.tree, &mut w.c, ask, act)
+            .expect("started");
+        // They stand in a small ring round the middle of the ground.
+        let (root, bodies) = (w.root, w.bodies.clone());
+        let mut at: At = (bodies.iter().take(count).enumerate())
+            .map(|(k, b)| {
+                let turn = i64::try_from(k * 360_000 / count).unwrap();
+                let out = Quat::from_yaw_mdeg(turn).unwrap();
+                (*b, out.rotate(Vec3::new(1_500_000, 0, 0)).unwrap())
+            })
+            .collect();
+        let rest: Vec<(Id, Vec3, Size)> = (0..still)
+            .map(|k| {
+                let id = Id::new(root.scope(), 5_000 + k as u64).unwrap();
+                let (x, z) = (k as i64 % 10 - 5, k as i64 / 10 - 5);
+                (
+                    id,
+                    Vec3::new(x * 1_000_000, 0, z * 1_000_000),
+                    Size::Standard,
+                )
+            })
+            .collect();
+        let give = |w: &mut World, at: &At, count: usize| {
+            let todo = laid(w, count, |w, asked| {
+                w.acts.pending_places(
+                    |b| at.get(&b).map(|p| (root, *p)),
+                    |_| Size::Standard,
+                    |_, _| rest.clone(),
+                    |_, _, _| true,
+                    |_, _, p, m| {
+                        *asked += 1;
+                        let half = Vec3::new((p.x + m.x) / 2, 0, (p.z + m.z) / 2);
+                        [p, half, m].iter().all(|q| !solid(q.x, q.z))
+                    },
+                    |_| None,
+                )
+            });
+            assert_eq!(todo.len(), count);
+            let sum = todo.iter().fold((0, 0), |s, t| (s.0 + t.4.x, s.1 + t.4.z));
+            let n = count as i64;
+            let free = todo.iter().all(|t| !solid(t.4.x, t.4.z));
+            (todo, Vec3::new(sum.0 / n, 0, sum.1 / n), free)
+        };
+        let (todo, middle, free) = give(&mut w, &at, count);
+        // One more joins from 2 m off once they stand: the ring widens round the same middle.
+        for t in &todo {
+            at.insert(t.1, t.4);
+            w.acts.placed(t.0, t.1);
+        }
+        if count < 30 {
+            at.insert(bodies[count], Vec3::new(0, 0, 2_000_000));
+            w.join_at(count, act, "souls:any", 3_000).expect("one more");
+            let (_, now, _) = give(&mut w, &at, count + 1);
+            assert!(apart(now, middle) <= 5_000, "the middle stays: {now:?}");
+        }
+        (apart(middle, Vec3::ZERO), free)
+    };
+    let (off, free) = run(4, false, 0, &|_, _| false);
+    assert!(off <= 5_000 && free, "on open ground: {off}");
+    let round = |x: i64, z: i64, r: i64| apart(Vec3::new(x, 0, z), Vec3::ZERO) < r;
+    let fire = |x: i64, z: i64| round(x, z, 500_000);
+    for count in [2, 3, 4] {
+        let (off, free) = run(count, false, 0, &fire);
+        assert!(off <= 5_000 && free, "{count} round their fire: {off}");
+    }
+    let (off, free) = run(2, true, 0, &fire);
+    assert!(off >= 500_000 && free, "two across from each other: {off}");
+    let (off, free) = run(3, true, 0, &fire);
+    assert!(off <= 5_000 && free, "three round it: {off}");
+    // On the first of four places.
+    let bench = |x: i64, z: i64| (x - 600_000).abs() < 250_000 && z.abs() < 250_000;
+    let (off, _) = run(4, false, 0, &|x, z| fire(x, z) || bench(x, z));
+    assert!(off <= 5_000, "round its fire, beside a bench: {off}");
+    let (off, free) = run(6, false, 0, &|x, z| round(x, z, 330_000));
+    assert!(off <= 5_000 && free, "round its pole: {off}");
+    let (off, free) = run(4, false, 0, &bench);
+    assert!(
+        free && (50_000..=900_000).contains(&off),
+        "off the bench: {off}"
+    );
+    let (off, _) = run(30, false, 100, &|x, z| !round(x, z, 200_000));
+    assert!(off <= 5_000, "no free ground: {off}");
 }
