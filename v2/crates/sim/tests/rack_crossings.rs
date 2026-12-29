@@ -47,8 +47,9 @@ macro_rules! entry {
 }
 
 /// The parts, in the order they are built: frames, beams, joists, sheets, then the stair.
-const PARTS: [(&str, &str); 5] = [
+const PARTS: [(&str, &str); 6] = [
     entry!("rack_upright_12ft"),
+    entry!("rack_upright_6m"),
     entry!("deck_beam"),
     entry!("two_by_four"),
     entry!("plywood_sheet"),
@@ -56,6 +57,7 @@ const PARTS: [(&str, &str); 5] = [
 ];
 const BAY: (&str, &str) = entry!("deck_single");
 const ROW: (&str, &str) = entry!("deck_row_2");
+const STOREYS: (&str, &str) = entry!("deck_row_2_storey_2");
 
 /// The deck's top, mm.
 const DECK: i64 = 2010;
@@ -298,6 +300,29 @@ fn both_ladders_onto_a_bays_deck_are_offered_and_its_edges_are_in_nobodys_way() 
             ["open"; 2]
         );
     }
+}
+
+/// #11952: a medium body, 780 mm wide, that may go nearer to a wall than the others climbs the frames of a row of two
+/// storeys as they do: each ladder is read for it as for a standard body.
+#[test]
+fn i11952_a_medium_body_goes_up_the_ladders_of_a_row_of_two_storeys() {
+    let mut site = Site::built(STOREYS.1);
+    let mut read = |size: Size| {
+        let mut ladders = Vec::new();
+        for (of, l, line) in site.ways(size) {
+            if l.kind == Kind::Ladder {
+                let up = [line.first(), line.last()].map(|p| p.map(|p| [p.y / 1000, p.z / 1000]));
+                println!("#11952 | {size:?} | {of} | {up:?} | {}", told(&l));
+                ladders.push((of, l.id, told(&l)));
+            }
+        }
+        ladders.sort();
+        ladders
+    };
+    let standard = read(Size::Standard);
+    let open = |l: &&(String, Id, &'static str)| l.2 == "open";
+    assert!(standard.iter().filter(open).count() >= 2, "{standard:?}");
+    assert_eq!(read(Size::Medium), standard);
 }
 
 /// The limit, measured: the step from an outer ladder onto the deck leads through the frame, which goes on up beside
