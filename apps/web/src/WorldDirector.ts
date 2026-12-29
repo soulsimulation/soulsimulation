@@ -576,6 +576,7 @@ export class WorldDirector {
     const over = this.stoodLong(input, settled) ? this.goesOver(input, offered, settled as SubjectChoice) : null, choice = over ?? settled;
     if (choice) this.soulFirst = false;
     if (!over && this.stoodLong(input, choice)) { this.turns++; this.turnedAt = now; }
+    if (aside && choice?.kind === 'landmark' && choice !== this.current) choice.near = true;
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
     if (choice && choice.key !== this.current?.key) {
