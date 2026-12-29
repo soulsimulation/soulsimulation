@@ -236,14 +236,14 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    the catalogue whether or not one was there, so the New world dialog offers it (`Empty plain`, first). A kind added
    to the library reaches every empty world made after the next release in its template, and one made before it by
    the release's move (a fork gets added kinds, above).
-   `mars-camp` is made again from the catalogue's own facts, entries, entry point, moves and bodies: a new world of it
-   starts as before. `eden-2026` takes its facts from the repository (#9562): `bundle` exports them from its old-format
-   genesis (`EXPORTED` in `release.sh`; 12.7 MB, never committed), `placement` adds the release's kinds, keeps the
-   catalogue's entry point, moves and bodies, and prints, in a check too, what a new world starts with before and after. A
-   release cut without the `EXPORTED` line makes it again from the catalogue's facts, by then the repository's; with
-   `.aside/eden-2026.own` copied back over `templates/eden-2026` first, it makes the old one again, on its own build. The
-   first `eden-2026`, as the release before #9562 made it, is kept for good in `templates/.aside/eden-2026.own`;
-   `.aside/eden-2026` holds only the last release's.
+   `eden-2026` (#9562) and `mars-camp` (#11825) take their facts from the repository: `bundle` exports them from their
+   old-format genesis with their world's map, which names what each thing is (`EXPORTED` in `release.sh`; 12.7 MB and
+   1.9 MB, never committed), `placement` adds the release's kinds, keeps the catalogue's entry point, moves and bodies,
+   and prints, in a check too, what a new world starts with before and after. A release cut without a template's
+   `EXPORTED` line makes it again from the catalogue's facts, by then the repository's; with `.aside/<name>.own` copied
+   back over `templates/<name>` first, it makes the old one again, on its own build. The first of each, as the release
+   before it was exported made it, is kept for good in `templates/.aside/<name>.own`; `.aside/<name>` holds only the last
+   release's. Any other template in the catalogue is made again from its own facts and entries, as it was.
    `rollback-v2.yml` leaves the templates alone, as below. **Going back to a release from before #9562** (its own
    `release.sh`, 0.197 or older): first let this release's placement finish (`release.sh placement <sha> run` until it
    says so), then remove the older release's mark, `releases/<its sha>/moved/placement`, or it says "already done" and changes nothing; run

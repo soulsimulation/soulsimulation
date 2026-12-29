@@ -6348,6 +6348,101 @@ fn a_thing_the_world_moves_upstairs_is_found_where_its_walk_has_it() {
     assert!(far > M, "it goes somewhere: {far}");
 }
 
+/// #11276: a vehicle steered to a thing is asked to a place beside it: short of a road's nearest point and not of where
+/// the road's node stands (its parent's origin), and of a pier's end and not only of its middle; over a lake or a pier
+/// already, to the middle; as near as that already, to where it is.
+#[test]
+fn i11276_a_steer_to_a_thing_goes_beside_it_as_wide_as_it_is() {
+    use replica::rules::json::{Value as Json, parse};
+    let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    let drawn = |id: &str, shape: &str| {
+        (
+            id.to_owned(),
+            [0, 0],
+            format!(r#""worldShape": true, "shape": {{{shape}}}"#),
+        )
+    };
+    let boat = |id: &str, at: [i64; 2]| (id.to_owned(), at, r#""solids": []"#.to_owned());
+    let things = [
+        drawn(
+            "road",
+            r#""path": [[-40000, -40000], [-20000, -40000]], "width": 2000"#,
+        ),
+        drawn(
+            "lake",
+            r#""area": [[100000, 100000], [200000, 100000], [200000, 200000], [100000, 200000]]"#,
+        ),
+        ("pier".to_owned(), [30_000, 0], r#""solids": []"#.to_owned()),
+        boat("boat-by-the-road", [-30_000, -30_000]),
+        boat("boat-at-the-road", [-30_000, -39_000]),
+        boat("boat-off-the-pier", [60_000, 0]),
+        boat("boat-over-the-pier", [36_000, 0]),
+        boat("boat-on-the-lake", [110_000, 150_000]),
+    ];
+    let kind_of = |id: &str| id.split('-').next().unwrap().to_owned();
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => {
+                for (name, form) in [
+                    ("road", "line"),
+                    ("lake", "area"),
+                    ("pier", "point"),
+                    ("boat", "point"),
+                ] {
+                    let hash =
+                        replica::ids::sha256(format!("souls/testworld/core-{name}@1").as_bytes());
+                    let hash = replica::encode::to_hex(&hash);
+                    let kind = format!(
+                        r#"{{"ref": "core-{name}@1", "hash": "{hash}", "name": "core:{name}", "form": "{form}",
+                        "layer": "solid", "door": false, "mesh": false, "slots": 0}}"#
+                    );
+                    a.push(parse(&kind).unwrap());
+                }
+            }
+            ("things", Json::Arr(a)) => {
+                for (id, [x, z], more) in &things {
+                    let kind = kind_of(id);
+                    let thing = format!(
+                        r#"{{"id": "{id}", "def": "core-{kind}@1", "ref": "core-{kind}@1", "parent": null,
+                        "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "{id}", {more}}}"#
+                    );
+                    a.push(parse(&thing).unwrap());
+                }
+            }
+            _ => {}
+        }
+    }
+    let imported = import_eden::load(&facts.to_json()).expect("the imported world");
+    let tree = &imported.tree;
+    let key = |id: &str| {
+        let n = tree.node(tree.handle(imported.nodes[id]).unwrap()).unwrap();
+        entry_of(&n).to_owned()
+    };
+    let bounds = |b: &str| parse(&format!(r#"{{"geometry": {{"bounds_mm": {b}}}}}"#)).unwrap();
+    let entry = bounds("[1400, 1000, 3200]");
+    let kinds = Json::Obj(vec![
+        (key("pier"), bounds("[3000, 1000, 20000]")),
+        (key("boat-by-the-road"), entry.clone()),
+    ]);
+    let goes = |boat: &str, to: &str| {
+        let (boat, to) = (imported.nodes[boat], imported.nodes[to]);
+        let asked = steer_point(tree, &kinds, (boat, &entry), (to, None), 0).expect("a place");
+        let replica::encode::Value::Array(at) = &asked[&1] else {
+            panic!("a point")
+        };
+        [0, 1].map(|k| int_of(&at[k]).unwrap() / 1_000)
+    };
+    // Half the boat's 3.2 m and a metre: 2.6 m.
+    assert_eq!(goes("boat-by-the-road", "road"), [-30_000, -37_400]);
+    assert_eq!(goes("boat-at-the-road", "road"), [-30_000, -39_000]);
+    assert_eq!(goes("boat-off-the-pier", "pier"), [42_600, 0]);
+    assert_eq!(goes("boat-over-the-pier", "pier"), [32_600, 0]);
+    assert_eq!(goes("boat-on-the-lake", "lake"), [147_400, 150_000]);
+}
+
 /// #10423: a walk ended with nobody in its way who could step aside names a next step, whoever or whatever stopped it.
 #[test]
 fn i10423_a_walk_stopped_by_no_walker_says_what_to_do_next() {
@@ -6374,6 +6469,83 @@ fn i10423_a_walk_stopped_by_no_walker_says_what_to_do_next() {
             "{words}"
         );
     }
+}
+
+/// #11452: over every kind and form of the library, each place of the asked thing by its full id binds the same steps
+/// and effects as by its name, and a form takes another thing's place only when it selects its places elsewhere.
+#[test]
+fn i11452_every_place_of_every_kind_is_the_same_by_its_full_id() {
+    use skills::form_runner::{Arg, Args, args_in, bind_effects_args, bind_with};
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let (node, thing) = (id(5), id(6));
+    let content = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let mut files = Vec::new();
+    for family in std::fs::read_dir(content).unwrap() {
+        let family = family.unwrap().path();
+        if family.is_dir() {
+            files.extend(
+                (std::fs::read_dir(family).unwrap())
+                    .map(|f| f.unwrap().path())
+                    .filter(|f| f.extension().is_some_and(|e| e == "json")),
+            );
+        }
+    }
+    files.sort();
+    let (mut own, mut elsewhere) = (0, Vec::new());
+    for file in &files {
+        let entry = replica::rules::json::parse(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let kind = entry.get("kind").and_then(Json::str).unwrap_or_default();
+        let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+        for (form, f) in entry.get("forms").and_then(Json::obj).unwrap_or(&[]) {
+            let takes = f.get("takes").and_then(Json::obj).unwrap_or(&[]);
+            for (key, take) in takes {
+                if take.get("type").and_then(Json::str) != Some("slot") {
+                    continue;
+                }
+                if !takes_its_own(take) {
+                    let place = take.get("select").and_then(|s| s.get("in"));
+                    let place = place.and_then(Json::str).unwrap_or("nowhere");
+                    elsewhere.push(format!("{kind} {form} {key} in {place}"));
+                    continue;
+                }
+                own += 1;
+                for (n, (name, _)) in (1..).zip(slots) {
+                    let mut things: BTreeMap<String, Id> = takes
+                        .iter()
+                        .filter(|(_, t)| t.get("type").and_then(Json::str) == Some("thing"))
+                        .map(|(k, _)| (k.clone(), thing))
+                        .collect();
+                    let number = BTreeMap::from([(key.clone(), n)]);
+                    let short: Args = args_in(&entry, &things, &number).unwrap();
+                    things.insert(key.clone(), node);
+                    let given = args_in(&entry, &things, &number).unwrap();
+                    assert_eq!(given[key], Arg::Slot(node, n));
+                    let mut full = given.clone();
+                    by_own_name(&entry, form, node, &mut full);
+                    let case = format!("{kind} {form} {key}={name}");
+                    assert_eq!(full, short, "{case}");
+                    assert_eq!(
+                        bind_with(&entry, form, &full),
+                        bind_with(&entry, form, &short),
+                        "{case}: its steps"
+                    );
+                    assert_eq!(
+                        bind_effects_args(&entry, form, &full),
+                        bind_effects_args(&entry, form, &short),
+                        "{case}: its effects"
+                    );
+                    // Another thing's place stays another thing's.
+                    let mut other = given.clone();
+                    by_own_name(&entry, form, thing, &mut other);
+                    assert_eq!(other, given, "{case}: asked of another thing");
+                }
+            }
+        }
+    }
+    println!("{own} arguments take the thing's own places; elsewhere: {elsewhere:#?}");
+    assert!(own > 80, "{own}");
+    let looks = |e: &String| e.ends_with(" in parent") || e.ends_with(" in here");
+    assert!(elsewhere.iter().all(looks), "{elsewhere:#?}");
 }
 
 /// #11715: how far a Soul is from what stands on another floor is measured with both in the zone's one frame, however

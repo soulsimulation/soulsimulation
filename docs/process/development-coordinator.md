@@ -12,11 +12,15 @@ milestone. An **area** owns a capability, files or contracts. A **lane** is one 
 assignment. A journey can cross many areas. Give each task one primary home and link dependencies
 instead of duplicating it.
 
-The current section of #6385 orders the work. Its linked trackers hold the outcomes and
-ordered issues. The plan reader uses the table headings `Lane` and `Tracker` and checklist headings
-`Horizon 1, in order` for first candidates and `Horizon 2, in order` for gated or held work.
-Keep those spellings for the reader. The column called Lane identifies a grouping. It reserves no
-worker. Old waves, comments and unchecked boxes alone do not authorize dispatch.
+#6385 is the whole plan on one page: eight areas (stays up, does what it is told, together, god mode,
+owners, players develop Souls, looks and filming, fast) in three lists: first, then, this week and next.
+Below them it keeps what comes later and what waits for the owner's word. A true but small find goes as one
+line on its area's low list, #11836 to #11843. The page replaced the lane trackers #6386 to #6396 on
+29 December 2026. They are closed; a decision that a page quotes from one still holds. Old waves, comments and
+unchecked boxes alone do not authorize dispatch.
+
+`node tools/coordinator/status.mjs --plan 6385` still looks for the older page's headings (`Lane`, `Tracker`,
+`Horizon 1, in order`) and counts no task of this one: read the page itself.
 
 ## Start or resume
 
@@ -24,8 +28,7 @@ worker. Old waves, comments and unchecked boxes alone do not authorize dispatch.
    and a handoff. Read the owner's latest instructions and messages, the private state, the latest
    checkpoint on #6385 and the board handback together. Confirm the previous writer has stopped.
    A handoff preserves a pause. Only an explicit start or continuing authorization permits work.
-2. Read the constitution, the plan and its trackers. Run `node tools/coordinator/status.mjs --plan 6385`
-   and `node tools/coordinator/status.mjs`. Inspect open PRs and merges on both the world and client
+2. Read the constitution and the plan. Run `node tools/coordinator/status.mjs`. Inspect open PRs and merges on both the world and client
    repositories, including late merges since the handback. Check the client tag, world pin, actual
    deployment and nightly separately. Reconcile the board, active jobs and worktrees before assigning
    anything. Check the issue and linked evidence directly when a summary disagrees.
@@ -133,7 +136,8 @@ never authorization. Keep unrelated authorized work moving.
 
 The coordinator alone writes the board. Keep private addresses, bindings, permissions, messages and
 resource details out of public issues and proofs. Maintain the tasks, tranches, areas, parts, checks,
-release evidence and summary. Add a new task to its tranche and tracker in the same wave. Record claims,
+release evidence and summary. Add a new task to its area of the plan, or as one line to its low list, in the
+same wave. Record claims,
 actual lane counts by role, effort against ceiling, blockers, next steps and the reason for any delay.
 Keep completed, superseded, held and awaiting proof distinguishable.
 

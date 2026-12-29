@@ -511,8 +511,9 @@ test('#10945: who has a load in hand counts as at work, on foot too, and is not 
   const crew = (t: number, works: boolean): DirectorInput => { const on = works && t % 35 < 18, x = on ? (t % 35) * .8 : 0;
     return { bodies: [{ ...body('a', x, 0, on ? 'walk' : 'idle'), carries: on }, { ...body('b', x + 2, 0, on ? 'walk' : 'idle'), carries: on }, body('c', 5, 4, 'idle'), body('d', 6, 4, 'idle'), body('e', 7, 4, 'idle'), body('f', -3, 3, 'idle'),
       body('x', -110, 15, 'sleep'), body('y', -30, 87, 'sleep'), body('z', 60, 130, 'sleep')], speaking: new Map(), now: t, landmarks: far, daylight: .1 }; };
-  const film = (seed: number, works: (t: number) => boolean, to: number) => { const d = new WorldDirector(seed, { cast: true }), out: { t: number; k: string; carried: boolean }[] = [];
-    for (let t = 0; t < to; t += .25) { const i = crew(t, works(t)), c = d.choose(i); out.push({ t, k: c?.kind === 'subjects' ? c.focus : 'view', carried: c?.kind === 'subjects' && !!i.bodies.find(b => b.id === c.focus)?.carries }); } return out; };
+  const film = (seed: number, works: (t: number) => boolean, to: number) => { const d = new WorldDirector(seed, { cast: true }), out: { t: number; k: string; carried: boolean }[] = []; let anew = false;
+    // (a shot asked for anew is a cut on the page, which says so)
+    for (let t = 0; t < to; t += .25) { const i = crew(t, works(t)), c = d.choose(i); if (d.anew && !anew) d.noteCut(t); anew = d.anew; out.push({ t, k: c?.kind === 'subjects' ? c.focus : 'view', carried: c?.kind === 'subjects' && !!i.bodies.find(b => b.id === c.focus)?.carries }); } return out; };
   for (let seed = 1; seed <= 10; seed++) {
     const shot = film(seed, () => true, 200), air = (f: (k: string) => boolean) => shot.filter(s => f(s.k)).length / shot.length;
     assert.equal(air(k => 'xyz'.includes(k) || k === 'view'), 0, `seed ${seed}: sleepers and the empty house`);
@@ -531,5 +532,21 @@ test('#10945, #11098: one reads where no shot of it is good and both views are f
     const d = new WorldDirector(seed, { cast: true }); let none = 0, view = 0, n = 0;
     for (let t = 0; t < 240; t += .25) { const c = d.choose({ bodies: [body('reader', 0, 0, 'read'), body('idles', 118, 118)], speaking: new Map(), now: t, landmarks: far, daylight }); n++; if (!c) none++; else if (c.kind === 'landmark') view++; else d.reject(c.key, t); }
     assert.equal(none, 0, `seed ${seed}: nothing for ${none / 4} s`); assert.ok(view / n > .9, `seed ${seed}: a view for ${view / 4} s`);
+  }
+});
+
+test('#10945: in a world with views nobody holds the camera: a ride makes room when its share is used up, and no one, whatever they do, is on screen over 60 s without a cut while anything else can be shown', () => {
+  const at = (x: number, z: number): Landmark => ({ id: `v${x}`, label: 'V', p: [x + 10, 20, z + 10], target: [x, 1, z] }), views = [at(20, 20), at(-80, 20), at(0, -120)];
+  const rests: [string, DirectorInput['bodies']][] = [['three stand', [body('a', 0, 0), body('b', 30, 5), body('c', -20, 9)]], ['one sleeps', [body('a', 0, 0, 'sleep')]], ['nobody else', []]];
+  // (with stories, #6513, no view comes while Souls act, and a fresh picture of the same ones is the planner's: a ride has none)
+  for (const stories of [false, true]) for (const what of stories ? ['ride'] : ['ride', 'carry', 'dance', 'read', 'operate', 'talk']) for (const [rest, others] of stories ? rests.slice(0, 1) : rests) for (const [cx, r] of [[300, 60], [0, 90], [20, 15]]) for (let seed = 1; seed <= 3; seed++) {
+    const d = new WorldDirector(seed, { cast: true, stories }); let key = '', since = 0, longest = 0, on = 0, n = 0, anew = false;
+    for (let t = 0; t < 600; t += .25) {
+      const a = t * 2 / r, still = what === 'read' || what === 'dance' || what === 'talk' ? 0 : a, me = { ...body('r', cx + r * Math.cos(still), r * Math.sin(still), what === 'ride' ? 'sit' : what === 'carry' ? 'walk' : what === 'talk' ? 'idle' : what), ...(what === 'ride' ? { riding: true } : {}), ...(what === 'carry' ? { carries: 'x' } : {}) };
+      const c = d.choose({ bodies: [me, ...others] as DirectorInput['bodies'], speaking: what === 'talk' ? new Map([['r', { thread: 'x', at: Math.floor(t / 4) * 4 }]]) as never : new Map(), now: t, landmarks: views, daylight: .8, stories: [] }), mine = c?.kind === 'subjects' && c.focus === 'r'; n++;
+      if (mine) on++; if ((c?.key ?? '-') !== key || d.anew && !anew) { d.noteCut(t); key = c?.key ?? '-'; since = t; } else if (mine) longest = Math.max(longest, t - since); anew = d.anew;
+    }
+    const say = `${stories ? 'stories, ' : ''}${what}, ${rest}, round ${cx} at ${r} m, seed ${seed}: at most ${longest} s, ${Math.round(100 * on / n)} % of the time`;
+    assert.ok(longest <= 60, say); if (what === 'ride') assert.ok(longest <= 30 && on / n < .75, say); else assert.ok(on / n > .4, `shown for what it does: ${say}`);
   }
 });

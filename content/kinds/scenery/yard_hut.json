@@ -2,8 +2,25 @@
   "format": "souls-entry/1",
   "kind": "eden:yard_hut",
   "owner": "thing",
+  "geometry": {"bounds_mm": [2800, 2195, 2600], "solids_mm": [[-1240, 0, 40, 1100, 0, 0, 2100], [1240, 0, 40, 1100, 0, 0, 2100], [0, -1060, 1200, 40, 0, 0, 2100], [-850, 1060, 350, 40, 0, 0, 2100], [850, 1060, 350, 40, 0, 0, 2100]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:yard_hut",
+    "shape": {
+      "round": 0,
+      "palette": {"wall":"#b5aa98","roof":"#c9c6bd"},
+      "tags": ["structure","shed"],
+      "shapes": [
+        {"kind":"box","at":[-1240,1050,0],"size":[80,2100,2200],"tint":"wall"},
+        {"kind":"box","at":[1240,1050,0],"size":[80,2100,2200],"tint":"wall"},
+        {"kind":"box","at":[0,1050,-1060],"size":[2400,2100,80],"tint":"wall"},
+        {"kind":"box","at":[-850,1050,1060],"size":[700,2100,80],"tint":"wall"},
+        {"kind":"box","at":[850,1050,1060],"size":[700,2100,80],"tint":"wall"},
+        {"kind":"box","at":[0,2160,0],"size":[2800,70,2600],"tint":"roof"}
+      ]
+    }
+  },
   "text": {
     "card": "A small shed of boards and sheet metal in a yard, open at the front.",
     "building": "building",
