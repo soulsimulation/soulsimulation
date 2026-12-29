@@ -31,7 +31,7 @@ fn side(p: Xz, q: Xz, r: Xz) -> i128 {
 }
 
 /// Whether the stretch `a`-`b` meets the convex outline `ring`.
-fn meets(ring: &[Xz], a: Xz, b: Xz) -> bool {
+pub(super) fn meets(ring: &[Xz], a: Xz, b: Xz) -> bool {
     let n = ring.len();
     let turn = (0..n)
         .map(|k| side(ring[0], ring[k], ring[(k + 1) % n]))

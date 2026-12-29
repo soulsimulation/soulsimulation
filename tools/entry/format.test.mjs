@@ -225,6 +225,13 @@ test('E107: a kind says whether the ground under its slots is blocked, "boxed" (
   refused(bad, 'geometry.under', 'open');
 });
 
+test('#11864: a kind says how far round its middle nobody goes down on the ground, 1 to 2500 whole mm', () => {
+  const fire = load('content/kinds/camp/campfire.json');
+  assert.equal(fire.geometry.clear_mm, 900);
+  assert.deepEqual(F.validateEntry(fire), []);
+  for (const clear_mm of [0, -1, 2501, 900.5, '900', null]) { const bad = copy(fire); bad.geometry.clear_mm = clear_mm; refused(bad, 'geometry.clear_mm', '2500'); }
+});
+
 const row0 = kinds => kinds.get('mars:deck_row_2');
 test('E301.4: a place\'s joins, a join point\'s brace and brace_levels are accepted; bad joins are refused by name', () => {
   const kinds = new Map(F.loadDir(root + 'content/kinds').map(p => JSON.parse(readFileSync(p, 'utf8'))).map(e => [e.kind, e]));

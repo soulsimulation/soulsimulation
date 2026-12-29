@@ -384,7 +384,17 @@ impl Run {
     /// [`Run::open`], with the slope deck and its own ground tile when `slope` (#9014): a world with a terrain tile judges
     /// places off it otherwise, so only the test that needs it has it.
     fn open_with(tag: &str, slope: bool) -> Run {
-        let text = facts(slope);
+        Run::of(tag, facts(slope))
+    }
+
+    /// One served world of these facts.
+    fn of(tag: &str, text: String) -> Run {
+        Run::sized(tag, text, "0,14", None)
+    }
+
+    /// [`Run::of`], its Souls born at `at` (`x,z`, m), with a catalogue of a body of the size class `class` and a
+    /// standard one to wear.
+    fn sized(tag: &str, text: String, at: &str, class: Option<&str>) -> Run {
         let im = import_eden::load(&text).expect("the facts load");
         let lineage = im.nodes["world"].scope();
         let d = std::env::temp_dir().join(format!("put-floor-{tag}-{}", std::process::id()));
@@ -400,12 +410,23 @@ impl Run {
             .arg(&dir)
             .arg("--entries")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"))
-            .args(["--souls", "0", "--at", "0,14", "--creator"])
+            .args(["--souls", "0", "--at", at, "--creator"])
             .arg(format!("{}-1", to_hex(&creator.scope().0)))
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&seeded.stderr);
         assert!(seeded.status.success(), "seed: {said}");
+        if let Some(class) = class {
+            let body = |class: &str, hash: &str| {
+                format!(
+                    r#"{{"preset":"{class}","hash":"{}","size":"{class}","height":1750,"hover":0}}"#,
+                    hash.repeat(32)
+                )
+            };
+            let both = [body(class, "66"), body("standard", "67")].join(",");
+            let all = format!(r#"{{"format":"souls/bodies/1","bodies":[{both}]}}"#);
+            std::fs::write(dir.join("bodies.json"), all).unwrap();
+        }
         let served = serve(&dir);
         let soul = |n| {
             let id = Id::new(Scope([0xc1; 16]), n).unwrap();
@@ -1109,4 +1130,427 @@ fn i9014_from_the_ground_up_a_slope_a_place_under_a_deck_is_walked_nearer_to() {
     );
     assert_eq!(stand, None, "no place to stand as a fact");
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+/// #11675, served: a walk to a point where a thing stands goes to the nearest place beside it on the same storey, and
+/// its end says so: `walk.goal-moved`, how far from the point (field 7), the thing (field 9) and `thing` (field 10).
+///
+/// - **A counter in the open**: a crate on the open ground (before, refused `walk.no-ground-there`).
+/// - **A table under a roof**: a crate in the building's lower storey, from outside and from the room (before, the
+///   walk went to the floor above it, where the point is free).
+/// - **A bed upstairs**: a crate on the upper floor, from that floor (before, the walk went down to the room under it).
+#[test]
+fn i11675_a_walk_to_where_a_thing_stands_ends_beside_it_on_the_same_storey() {
+    let mut r = Run::open("beside");
+    let in_building = |p: [i64; 3]| {
+        let w = in_world(
+            &r.im.tree,
+            r.id("building"),
+            Vec3::new(p[0] * 1_000, p[1] * 1_000, p[2] * 1_000),
+        )
+        .expect("the building is placed");
+        [w.x / 1_000, w.z / 1_000]
+    };
+    let (table, bed) = (in_building([500, 0, 3_500]), in_building([500, 0, -3_500]));
+    let down = r.place(table, Some(("building", Some(0))));
+    let up = r.place(bed, Some(("building", Some(1))));
+    let (low, high) = ("building/floor-0", "building/floor-1");
+    for (name, from, place, want) in [
+        ("crate_2", (low, [-900, 0, 3_500]), down, low),
+        ("crate_3", (high, [-900, STOREY, -3_500]), up, high),
+    ] {
+        let (on, at) = r.put_named(0, name, from, "in", place).expect("put");
+        println!("#11675 | {name} rests on {want} at {at:?} mm");
+        assert_eq!(on, r.id(want), "{name}");
+    }
+    let open = [BOWLS_AT[0] + 13_000, BOWLS_AT[1]];
+    let mut wrong = Vec::new();
+    for (what, from, point, thing, want) in [
+        (
+            "in the open",
+            ("ground", [0, 0, 9_000]),
+            open,
+            "crate_4",
+            "ground",
+        ),
+        (
+            "under the upper floor, from outside",
+            ("ground", [0, 0, 9_000]),
+            table,
+            "crate_2",
+            low,
+        ),
+        (
+            "under the upper floor, from the room",
+            (low, [-900, 0, 3_500]),
+            table,
+            "crate_2",
+            low,
+        ),
+        (
+            "on the upper floor, from that floor",
+            (high, [-900, STOREY, -3_500]),
+            bed,
+            "crate_3",
+            high,
+        ),
+    ] {
+        let (on, off, end, why) = r.walk_to_point(from, point);
+        println!(
+            "#11675 | a point {what} | on {}, {off} mm from it | refused: {why:?} | end {end:?} |",
+            r.named(on)
+        );
+        // Clear of the crate's side (0.25 m) by the body's room, and no farther than its corner asks.
+        if why.is_some()
+            || on != r.id(want)
+            || !(530..=900).contains(&off)
+            || !says_beside(&end, r.id(thing), off)
+        {
+            wrong.push(what);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
+}
+
+/// The fields of the last `souls:move-ended` of `body` in the log.
+fn walk_end(dir: &Path, body: Id) -> BTreeMap<u64, Value> {
+    let ended = parts(dir).into_iter().flat_map(|p| p.effects);
+    let ended = ended.filter_map(|e| e.events).flatten();
+    ended
+        .filter(|v| v.name.as_str() == answers::MOVE_ENDED)
+        .rfind(|v| v.fields.get(&1) == Some(&body.to_value()))
+        .map(|v| v.fields)
+        .expect("a walk of its ended")
+}
+
+/// Whether a walk's end says that it went beside `thing`, `off` mm from the point it was sent to (#11675).
+fn says_beside(end: &BTreeMap<u64, Value>, thing: Id, off: i64) -> bool {
+    end.get(&2) == Some(&Value::Bytes(answers::GOAL_MOVED.into()))
+        && end.get(&9) == Some(&thing.to_value())
+        && end.get(&10) == Some(&Value::Bytes(b"thing".to_vec()))
+        && matches!(end.get(&7), Some(Value::Uint(mm)) if (*mm as i64 - off).abs() <= 2)
+}
+
+impl Run {
+    /// The second Soul walks to `from` (a floor or the ground, mm in its frame), then is sent to `point` of the open
+    /// ground's plan, mm: what it stands on then, how far from the point, mm, its walk's end, and why it was refused.
+    fn walk_to_point(
+        &mut self,
+        from: (&str, [i64; 3]),
+        point: [i64; 2],
+    ) -> (Id, i64, BTreeMap<u64, Value>, Option<String>) {
+        let (ground, on) = (self.id("ground"), self.id(from.0));
+        let (soul, body) = &mut self.souls[1];
+        let body = *body;
+        soul.walk(on, from.1);
+        let to = Value::Array(vec![int(point[0] * 1_000), int(0), int(point[1] * 1_000)]);
+        let came = soul.act("eden:walk", Some(ground), BTreeMap::from([(1, to)]));
+        let (on, at) = placed(&self.dir, body).expect("the body is in the log");
+        let w = in_world(&self.im.tree, on, at).expect("placed");
+        let (x, z) = (w.x / 1_000 - point[0], w.z / 1_000 - point[1]);
+        let off = (x * x + z * z).isqrt();
+        (on, off, walk_end(&self.dir, body), came.err())
+    }
+
+    /// The second Soul puts on the catalogue's body of the size class `class`.
+    fn wear(&mut self, class: &str) {
+        let words = Value::Bytes(class.as_bytes().to_vec());
+        let words = BTreeMap::from([(worldd::words::WORDS, words)]);
+        let ask = BTreeMap::from([(1, Value::Map(words))]);
+        let mut worn = Err(String::new());
+        for _ in 0..10 {
+            let soul = &mut self.souls[1].0;
+            worn = soul.act(skills::wear::VERB, None, ask.clone()).map(|_| ());
+            // Its body moved between the asking and the change: ask again.
+            if !(worn.as_ref()).is_err_and(|e| e.starts_with("body-change-stale")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        worn.unwrap_or_else(|e| panic!("wear {class}: {e}"));
+    }
+
+    /// The same, once it has walked to `at` of the open ground, mm: where a smaller body ended close to a wall or an edge
+    /// a larger one may have no room.
+    fn wear_in_the_open(&mut self, class: &str, at: [i64; 3]) {
+        let ground = self.id("ground");
+        self.souls[1].0.walk(ground, at);
+        self.wear(class);
+    }
+
+    /// The facts' name of a node.
+    fn named(&self, id: Id) -> String {
+        let found = self.im.nodes.iter().find(|(_, n)| **n == id);
+        found.map_or("another node", |(k, _)| k.as_str()).to_owned()
+    }
+}
+
+/// Where the hut stands, mm: 4 m square inside, its floor 0.2 m up, open to its front (+z), its back wall a sill 0.9 m
+/// high, a window over it and a lintel.
+const HUT: [i64; 2] = [-16_000, 8_000];
+
+/// #11675: the test world with the hut, a table 1.2 by 0.8 m in it under the window.
+fn with_hut() -> String {
+    let mut f = json::parse(&facts(false)).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let Some((_, Json::Arr(things))) = top.iter_mut().find(|(k, _)| k == "things") else {
+        panic!("things")
+    };
+    let [x, z] = HUT;
+    let ring = "[[-2000,-2000],[2000,-2000],[2000,2000],[-2000,2000]]";
+    let hut = format!(
+        r#"{{"id":"hut","def":"core-platform@1","ref":"core-platform@1","parent":null,"pose":[{x},0,{z},0],
+            "world":[{x},0,{z},0],"scale_ppm":1000000,"name":"hut",
+            "solids":[[0,-2100,2200,100,0,0,1100,0,0],[0,-2100,2200,100,0,2300,2700,0,0],
+                      [-2100,0,100,2000,0,0,2700,0,0],[2100,0,100,2000,0,0,2700,0,0]],
+            "floors":[{{"level":0,"y":200,"polygon":{ring}}}],
+            "rooms":[{{"id":"in","name":"In","floor":0,"pose":[0,200,0,0],"height":2400,"polygon":{ring}}}]}}"#
+    );
+    let table = format!(
+        r#"{{"id":"table","def":"core-bowl@1","ref":"core-bowl@1","parent":"hut","pose":[0,200,-1590,0],
+            "world":[{x},200,{z},0],"scale_ppm":1000000,"slot":{{"room":"in"}},"name":"table",
+            "solids":[[0,0,600,400,0,0,750,0,0]]}}"#,
+        z = z - 1_590
+    );
+    things.extend([hut, table].map(|t| json::parse(&t).unwrap()));
+    f.to_json()
+}
+
+/// #11675, served: a point on a table under a window, 0.2 m in from the wall: the nearest place to stand lies outside,
+/// under the sill, and the walk still ends in the room, from the room and from outside. A building's own wall parts
+/// two sides at any height that stops a body.
+#[test]
+fn i11675_a_table_under_a_window_is_walked_to_in_its_room() {
+    let mut r = Run::of("under-window", with_hut());
+    let point = [HUT[0], HUT[1] - 1_800];
+    let mut wrong = Vec::new();
+    for (what, from) in [
+        ("from the room", ("hut/floor-0", [0, 200, 1_000])),
+        ("from outside", ("ground", [HUT[0], 0, HUT[1] + 5_000])),
+    ] {
+        let (on, off, end, why) = r.walk_to_point(from, point);
+        println!(
+            "#11675 | a table under a window, {what} | on {}, {off} mm from the point | refused: {why:?} | end {end:?} |",
+            r.named(on)
+        );
+        // The room's nearest place is past the table's front, 0.9 m from the point; the one outside 0.7 m.
+        if why.is_some()
+            || on != r.id("hut/floor-0")
+            || !(880..=1_150).contains(&off)
+            || !says_beside(&end, r.id("table"), off)
+        {
+            wrong.push(what);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
+}
+
+/// The first cottage of the template Pond village, and the round table in its living room.
+const COTTAGE: &str = "eden-house-1";
+const COTTAGE_TABLE: &str = "living-table";
+
+/// The template Pond village's facts, and the ids of its first cottage's lower floor and of the table in it.
+fn village() -> (String, String, String) {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(format!("{root}/worlds/templates/pond-village/facts.json"));
+    let text = text.expect("the template's facts");
+    let f = json::parse(&text).unwrap();
+    let things = f.get("things").and_then(Json::arr).unwrap();
+    let of = |t: &Json, key: &str| {
+        t.get(key)
+            .and_then(Json::str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let house = things.iter().find(|t| of(t, "name") == COTTAGE);
+    let house = of(house.expect("the cottage"), "id");
+    let inside = |t: &&Json| of(t, "name") == COTTAGE_TABLE && of(t, "parent") == house;
+    let table = things.iter().find(inside);
+    let table = of(table.expect("the cottage's table"), "id");
+    (text, format!("{house}/floor-0"), table)
+}
+
+/// #11675, served: a body of the medium class walks from outside through a cottage's front door (1.2 m wide; it needs
+/// 0.9 m) to a point beside the table, and out again.
+///
+/// - **Where it fits**, 1 m from the table: it ends there.
+/// - **A little too close for it**, 0.41 m from the table's leg, where a standard body fits: it ends beside the table in
+///   the same room and says so. Before, the only floor found at that point for its size was the flat roof, and the walk
+///   was refused `spot-none-free`.
+#[test]
+fn i11675_a_medium_body_walks_through_a_cottage_door_to_a_point_beside_a_table() {
+    let (text, room, table) = village();
+    let mut r = Run::sized("cottage", text, "35,24", Some("medium"));
+    r.wear("medium");
+    let outside = ("ground", [35_175, 0, 22_000]);
+    let mut wrong = Vec::new();
+    for (what, point, moved) in [
+        ("where it fits", [35_175, 16_500], false),
+        ("too close to its leg", [35_175, 15_000], true),
+    ] {
+        let (on, off, end, why) = r.walk_to_point(outside, point);
+        println!(
+            "#11675 | a medium body, a point beside the table, {what} | on {}, {off} mm from it | refused: {why:?} | end {end:?} |",
+            r.named(on)
+        );
+        let said = says_beside(&end, r.id(&table), off);
+        if why.is_some() || on != r.id(&room) || off > 200 || said != moved {
+            wrong.push(what);
+        }
+    }
+    let (on, off, _, why) = r.walk_to_point((&room, [1_175, 100, 1_500]), [35_175, 22_000]);
+    println!(
+        "#11675 | a medium body, out again | on {}, {off} mm from it | refused: {why:?} |",
+        r.named(on)
+    );
+    if why.is_some() || on != r.id("ground") || off > 200 {
+        wrong.push("out again");
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
+}
+
+/// Whether a walk's end says how far from the point it was sent to it ended, `off` mm, and names no thing (#11757).
+fn says_off(end: &BTreeMap<u64, Value>, off: i64) -> bool {
+    end.get(&2) == Some(&Value::Bytes(answers::GOAL_MOVED.into()))
+        && !end.contains_key(&9)
+        && !end.contains_key(&10)
+        && matches!(end.get(&7), Some(Value::Uint(mm)) if (*mm as i64 - off).abs() <= 2)
+}
+
+/// Where the ledge stands, mm: a deck 2.4 m up over open ground, with a wall 1.1 m high along its west edge.
+const LEDGE: [i64; 2] = [-26_000, -8_000];
+
+/// #11757: the test world with the ledge.
+fn with_ledge() -> String {
+    let mut f = json::parse(&facts(false)).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let Some((_, Json::Arr(things))) = top.iter_mut().find(|(k, _)| k == "things") else {
+        panic!("things")
+    };
+    let wall = format!(
+        r#""solids":[[-2950,0,50,4000,0,{LOFT_Y},{},0,0]]"#,
+        LOFT_Y + 1_100
+    );
+    let ledge = deck("ledge", LEDGE, LOFT_Y).to_json();
+    let ledge = ledge.replacen(r#""solids":[]"#, &wall, 1);
+    assert!(ledge.contains(&wall), "the ledge has its wall");
+    things.push(json::parse(&ledge).unwrap());
+    f.to_json()
+}
+
+/// #11757, served, for a standard and a medium body: a point a little too close to a wall or a floor's edge is walked to
+/// on the storey nearest the walker's own height, and the end says how far from the point it is.
+///
+/// - **A room under an upper floor**, 0.1 m from a wall that floor does not have: from outside, the room's nearest place
+///   (before, the floor above). The same point asked from the upper floor, and from the roof, where nothing stands: that
+///   floor's, and the roof's, at the point.
+/// - **A wall beside a drop**, and an open edge, of a deck over open ground: the deck (before, the ground under it).
+/// - **The outside of the building's wall**: the ground, never the room behind it.
+#[test]
+fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
+    let mut r = Run::sized("wall", with_ledge(), "-30,14", Some("medium"));
+    let in_building = |r: &Run, p: [i64; 3]| {
+        let at = Vec3::new(p[0] * 1_000, p[1] * 1_000, p[2] * 1_000);
+        let w = in_world(&r.im.tree, r.id("building"), at).expect("the building is placed");
+        [w.x / 1_000, w.z / 1_000]
+    };
+    let wall = in_building(&r, [2_800, 0, 4_700]);
+    let outer = in_building(&r, [0, 0, -BUILDING_WIDTH / 2 - 300]);
+    let (low, high, roof) = ("building/floor-0", "building/floor-1", "building/floor-2");
+    let (ledge, loft) = ("ledge/floor-0", "loft/floor-0");
+    let [x, z] = in_building(&r, [0, 0, -9_000]);
+    let outside = ("ground", [x, 0, z]);
+    let mut wrong = Vec::new();
+    for class in ["standard", "medium"] {
+        for (what, from, point, want, moved) in [
+            ("outside the building", outside, outer, "ground", true),
+            ("in a room, from outside", outside, wall, low, true),
+            (
+                "the same, from the upper floor",
+                (high, [5_000, STOREY, 4_700]),
+                wall,
+                high,
+                false,
+            ),
+            (
+                "the same, from the roof",
+                (roof, [0, 2 * STOREY, 4_700]),
+                wall,
+                roof,
+                false,
+            ),
+            (
+                "by a wall beside a drop",
+                (ledge, [0, LOFT_Y, 0]),
+                [LEDGE[0] - 2_700, LEDGE[1]],
+                ledge,
+                true,
+            ),
+            (
+                "by an open edge",
+                (loft, [0, LOFT_Y, 0]),
+                [LOFT[0] - 2_800, LOFT[1]],
+                loft,
+                true,
+            ),
+        ] {
+            if class == "medium" {
+                // Up the stairs and the ladder as a standard body (they are too narrow for the larger one), and
+                // changed there, in the middle of the floor.
+                r.wear("standard");
+                let on = r.id(from.0);
+                r.souls[1].0.walk(on, from.1);
+                r.wear(class);
+            }
+            let (on, off, end, why) = r.walk_to_point(from, point);
+            println!(
+                "#11757 | {class}, {what} | on {}, {off} mm from it | refused: {why:?} | end {end:?} |",
+                r.named(on)
+            );
+            let most = if moved { 550 } else { 200 };
+            if why.is_some() || on != r.id(want) || off > most || moved != says_off(&end, off) {
+                wrong.push(format!("{class}, {what}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
+}
+
+/// #11757, served: a point 0.28 m from the back wall of a cottage's living room, its flat roof over it, is walked to in
+/// the room by a standard and by a medium body, from outside and from the room. Before, the walk took the roof for its
+/// goal and was refused `spot-none-free`.
+#[test]
+fn i11757_a_point_close_to_a_cottage_wall_is_walked_to_in_its_room() {
+    let (text, room, _) = village();
+    let mut r = Run::sized("cottage-wall", text, "35,24", Some("medium"));
+    let point = [35_175, 12_500];
+    let mut wrong = Vec::new();
+    for class in ["standard", "medium"] {
+        if class == "medium" {
+            r.wear_in_the_open(class, [35_175, 0, 22_000]);
+        }
+        for (what, from) in [
+            ("from outside", ("ground", [35_175, 0, 22_000])),
+            ("from the room", (room.as_str(), [1_175, 100, 1_500])),
+        ] {
+            let (on, off, end, why) = r.walk_to_point(from, point);
+            println!(
+                "#11757 | {class}, a cottage wall, {what} | on {}, {off} mm from it | refused: {why:?} | end {end:?} |",
+                r.named(on)
+            );
+            if why.is_some() || on != r.id(&room) || off > 400 || !says_off(&end, off) {
+                wrong.push(format!("{class}, {what}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
 }

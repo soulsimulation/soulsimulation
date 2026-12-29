@@ -2612,6 +2612,8 @@ pub enum Woke {
     /// Others keep the body from the place it walks to (#10315): that walk is planned again from where it stands
     /// ([`Runner::place_walk`]).
     Crowded,
+    /// The body walks this step first, then makes the move, or takes the posture, the runner asked for (#11864).
+    First(Step),
     /// The Soul leaves the run.
     Leave,
 }
@@ -2972,6 +2974,11 @@ impl Runner {
         self.steps.truncate(self.at + 1);
     }
 
+    /// Puts `walk` after the walk in progress (#11864): the run goes on there before it ends.
+    pub fn walk_next(&mut self, walk: Step) {
+        self.steps.insert((self.at + 1).min(self.steps.len()), walk);
+    }
+
     /// The step after the one in progress, if the run has not ended and there is one.
     pub fn next_step(&self) -> Option<&Step> {
         self.step()?;
@@ -3133,7 +3140,10 @@ impl Runner {
                 });
                 if !approach && !self.past {
                     let next = self.steps.get(self.at + 1);
+                    // One told from where the body stood (#11864) is planned once: from where it is by then, it is
+                    // another place.
                     self.goal = stands_in
+                        .filter(|_| on != Some(host.body()))
                         .filter(|_| matches!(next, Some(Step::Move { .. })))
                         .map(|p| (p, to));
                 }
@@ -3377,6 +3387,7 @@ impl Runner {
         }
         let step = self.steps.get(self.at).cloned();
         // A move is left at its next phase boundary; anything else at once. A run left has no effect from then on.
+        // (A hand move repeated for a while is left at once by the world itself: `sim::forms::Forms::leave`.)
         if why == Woke::Leave {
             if matches!(
                 step,
@@ -3428,6 +3439,15 @@ impl Runner {
         match (why, step) {
             (Woke::Planning, Some(Step::WalkTo { .. }) | None) if self.planning => self.begin(host),
             (Woke::Start, _) if self.at == 0 && self.timer.is_none() => self.begin(host),
+            // The world has the body walk to free ground before the step it asked for (#11864).
+            (Woke::First(walk), Some(Step::Move { .. } | Step::Settle { .. })) => {
+                self.steps.insert(self.at, walk);
+                self.hand = self.hand.map(|h| h + usize::from(h >= self.at));
+                if let Some(t) = self.timer.take() {
+                    host.clear_timer(t);
+                }
+                self.begin(host)
+            }
             // The walk again, a whole one: its plan is asked at the next wake, once the world aims it at the place.
             (Woke::Crowded, _) => {
                 let Some(walk) = self.place_walk() else {

@@ -145,7 +145,7 @@ mod support_facts;
 use check_times::say_checked;
 
 use crate::acts::{self, Acts};
-use crate::bodies::{self, Ask, Asked, Bodies, Cut, HeldFrom, Placed};
+use crate::bodies::{self, Ask, Asked, Bodies, Cut, HeldFrom, HeldOff, Placed};
 use crate::buildsafe;
 use crate::checkers::{self, Act, Candidate, Rules, SpotAct};
 use crate::directory::Directory;
@@ -463,6 +463,8 @@ pub enum Event {
     PlacesNoneTake(Vec<(Id, bool)>),
     /// The directory's Souls file as it now reads, and where the answers to the intents it causes go (W11b).
     Directory(Box<(Directory, Reply)>),
+    /// What came of the acts a creator had tried (#11555), or why nothing did.
+    Tried(Box<R<Value>>),
     /// A gateway connection that is told each Soul's wind-down word (#3784): now, all of them, then each change.
     States(Reply),
     /// #5378: a gateway connection's word of whose clients are connected ([`crate::away::PRESENCE`]): the connection,
@@ -560,6 +562,9 @@ pub struct Ran {
     pub ways_kept: (usize, usize),
     /// Nothing in hand, so the world may sleep (`Clock::still`, O2).
     pub still: bool,
+    /// When the next of what things, their activities and their runs do by themselves is due (`Clock::next_due` without
+    /// the sky's, the bodies' and the leaves'), none when nothing is (#11555).
+    pub due: Option<Micros>,
     /// Lockstep: every answer frame the answers thread sent since the last report, in the order sent (#6999: a
     /// served test's clock reads which intents its ticks answered).
     pub answered: Vec<Vec<u8>>,
@@ -1335,6 +1340,8 @@ pub struct Config {
     pub place_classes: Option<crate::place_classes::Served>,
     /// The crossings kept open with no room for a whole body (#9127, [`crate::kept_ways`]): made again after an edit.
     pub kept_ways: Option<crate::kept_ways::List>,
+    /// What a creator's acts are tried in (#11555, [`crate::tryout`]); none, and the world refuses to try any.
+    pub tries: Option<crate::tryout::Base>,
     pub library_words: Arc<BTreeMap<Id, Vec<u8>>>,
     /// Called once at start with the log's durable mark; what it gives is handed each part record as it is appended
     /// (its number and bytes): a view tier's `offer`, so a stream writer follows the world (V1b).
@@ -1461,6 +1468,15 @@ pub fn notice_key(soul: Id) -> Vec<u8> {
 }
 /// The link from a body to its Soul (K10).
 const BODY_OF: &str = "souls:body-of";
+
+/// A creator's question whose acts are being tried (#11555): who waits for the answer.
+struct Trying {
+    key: Vec<u8>,
+    sequence: u64,
+    actor: Actor,
+    waiters: Vec<Reply>,
+    stamps: Stamps,
+}
 
 /// The spots births try round `at`, by `entry`: rings 1 m apart from 1 m out, eight of them and then
 /// [`sim::life::FAR_RINGS`] further (16 m in all).
@@ -1734,6 +1750,7 @@ impl Config {
             no_reach: Arc::default(),
             place_classes: None,
             kept_ways: None,
+            tries: None,
             library_words: Arc::default(),
             follow: None,
             rate: None,
@@ -2204,6 +2221,9 @@ struct Clock {
     check_next: u64,
     /// While a check's arrival is taken, `next_intent` holds `check_next`'s counter and this is set.
     checking: bool,
+    /// The thread that tries a creator's acts in a throwaway copy (#11555), and the question it is at.
+    tries: Option<Sender<crate::tryout::Ask>>,
+    trying: Option<Trying>,
     lineage: Scope,
     zone: Id,
     epoch: u64,
@@ -2269,8 +2289,9 @@ struct Clock {
     down_late: BTreeMap<Id, Micros>,
     /// How far from its target the walk being ended stood, mm, for its end's field 7 ([`Clock::note_away`]).
     away_next: Option<u64>,
-    /// The passage a walk's goal was moved off, for the next note (fields 9 and 10, #5254).
-    passage_next: Option<(Id, sim::links::Kind)>,
+    /// The passage a walk's goal was moved off, or the thing that stands there, for the next note (fields 9 and 10,
+    /// #5254, #11675).
+    passage_next: Option<crate::bodies::MovedOff>,
     /// [`Clock::form_ended`]'s words for the next note (#5063: a move made from afar), field 8.
     words_next: Option<String>,
     /// The other body nearest a crowded walk's point, for the next note (field 11, A2-4).
@@ -3784,15 +3805,17 @@ pub const DONE_SHORT: &str = "done.as-near-as-the-crowd-allows";
 /// A walk done at a place moved off the point it was sent to (#5254): that point in a doorway's or a stair's clearance,
 /// moved out to a walker's clearance of it (A3: [`sim::spots::CLEAR`], 0.7 m, round its ends, half that past its width
 /// along its line), however far that is; or
-/// off the ground a body stands on, within a walker's goal tolerance of it ([`crate::bodies::STOPPED_SHORT_MM`]). A walk
+/// off the ground a body stands on, within a walker's goal tolerance of it ([`crate::bodies::STOPPED_SHORT_MM`]); or
+/// where a thing stands, the walk done beside it (#11675). A walk
 /// held off its point by a crowd is [`DONE_SHORT`] (A2-4) instead. Said as its end's word, with how far (field 7, mm)
 /// and, for a passage, the thing it belongs to (field 9) and its kind (field 10: `doorway`, `stairs`, `ramp`, `ladder`
-/// or `step`).
+/// or `step`); for a thing that stands there, it and `thing`.
 pub const GOAL_MOVED: &str = "walk.goal-moved";
 
-/// A passage's kind as a walk's end names it (field 10, [`GOAL_MOVED`]).
-fn passage_word(kind: sim::links::Kind) -> &'static str {
+/// A passage's kind as a walk's end names it (field 10, [`GOAL_MOVED`]); none, a thing that stands there.
+fn passage_word(kind: Option<sim::links::Kind>) -> &'static str {
     use sim::links::Kind;
+    let Some(kind) = kind else { return "thing" };
     match kind {
         Kind::Doorway => "doorway",
         Kind::Stairs => "stairs",
@@ -3809,7 +3832,8 @@ fn passage_word(kind: sim::links::Kind) -> &'static str {
 pub const ACT_DEADLINE: &str = "souls:act-deadline";
 /// A leave waits: every exit spot of the body's standing place is taken (#7472). Field 8 says what is in the way.
 pub const WAY_OUT_BLOCKED: &str = "souls:way-out-blocked";
-/// A sit waits: a body stands still in its way and is told so (#8853). Field 8 names it and says how long.
+/// A sit waits: a body stands still in its way and is told so (#8853), or its cabin is not at the ride's platform yet
+/// (#11813). Field 8 names what it waits for and says how long.
 pub const WAY_WAITS: &str = "souls:place-way-waits";
 
 /// A progress answer waiting for its tick's end: its act, to whom, its actor and sequence, µs left and µs expected.
@@ -4613,6 +4637,40 @@ impl Clock {
         self.replies.push((waiters, frame, stamps));
     }
 
+    /// Hands acts to the thread that tries them (#11555), or says why not.
+    fn ask_try(&self, actor: Actor, acts: Vec<Vec<u8>>, again: u64) -> Result<(), &'static str> {
+        let Some(tries) = &self.tries else {
+            return Err("try.unavailable");
+        };
+        if self.trying.is_some() {
+            return Err("try.busy");
+        }
+        let ask = crate::tryout::Ask {
+            actor,
+            acts,
+            again,
+            version: self.replica.version(),
+        };
+        tries.send(ask).map_err(|_| "try.unavailable")
+    }
+
+    /// Answers the creator whose acts were tried, him alone: nothing of it is logged or kept.
+    fn tried(&mut self, told: R<Value>) {
+        let Some(t) = self.trying.take() else {
+            return;
+        };
+        let (actor, sequence) = (t.actor, t.sequence);
+        let a = match told {
+            Ok(told) => Answer::Tried {
+                actor,
+                sequence,
+                told,
+            },
+            Err(r) => self.refused(actor, sequence, &r),
+        };
+        self.answered_as(true, t.key, sequence, None, None, &a, (t.waiters, t.stamps));
+    }
+
     /// Withdraw a placement or a lift before answering it. A map already with the checker can arrive later.
     fn stop_put(&mut self, id: Id, now: Micros) {
         if let Some(e) = self.engine.as_mut() {
@@ -4731,8 +4789,11 @@ impl Clock {
         let kept = edits
             .then(|| edit::wire::kept_asked(&intent.parameters))
             .flatten();
-        let check =
-            edits && (kept.is_some() || edit::wire::check_only(&intent.parameters) == Ok(true));
+        let tried = edits
+            .then(|| edit::wire::try_asked(&intent.parameters))
+            .flatten();
+        let question = kept.is_some() || tried.is_some();
+        let check = edits && (question || edit::wire::check_only(&intent.parameters) == Ok(true));
         if check {
             std::mem::swap(&mut self.next_intent, &mut self.check_next);
             self.checking = true;
@@ -4740,6 +4801,11 @@ impl Clock {
         // #11637: a cancel that names itself: its client asks what became of the act it sent under this number.
         let asks = intent.verb.as_str() == "souls:cancel" && intent.replaces == Some(sequence);
         // Sent again while still open (a gateway's resend after a reconnect): answered once, to both.
+        if let Some(t) = &mut self.trying
+            && (&t.key, t.sequence) == (&key, sequence)
+        {
+            return t.waiters.push(reply);
+        }
         if let Some(&id) = self.in_flight.get(&(key.clone(), sequence)) {
             if let Some(o) = self.open.get_mut(&id) {
                 o.waiters.push(reply.clone());
@@ -4789,6 +4855,28 @@ impl Clock {
         // wakes its body: a check writes nothing.
         if check && !matches!(actor, Actor::Creator(_)) {
             let a = self.refusal(actor, sequence, "edit.not-the-creator");
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+        }
+        // #11555: tried in a process of its own, to the world's creator alone; one try at a time.
+        if let Some((acts, again)) = tried {
+            let why = match self.creator.is(actor) {
+                Some(true) => match self.ask_try(actor, acts, again) {
+                    Ok(()) => {
+                        self.trying = Some(Trying {
+                            key,
+                            sequence,
+                            actor,
+                            waiters: vec![reply],
+                            stamps,
+                        });
+                        return;
+                    }
+                    Err(why) => why,
+                },
+                Some(false) => "edit.not-the-creator",
+                None => "edit.creator-not-read-yet",
+            };
+            let a = self.refusal(actor, sequence, why);
             return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
         // #8862: read from memory and answered at once, to the world's creator alone.
@@ -5499,8 +5587,11 @@ impl Clock {
                             None => Err("intent.not-an-edit"),
                         }
                     }
-                    // The kept edits' question was answered as it came (#8862).
-                    (true, Ok(edit::wire::Asked::Kept(_)) | Err(_)) => Err("intent.not-an-edit"),
+                    // The questions were answered as they came (#8862, #11555).
+                    (
+                        true,
+                        Ok(edit::wire::Asked::Kept(_) | edit::wire::Asked::Try(..)) | Err(_),
+                    ) => Err("intent.not-an-edit"),
                 }
             }
             // A Soul puts its held thing down (E4, #3604): checked off the clock thread, committed at a tick.
@@ -7532,7 +7623,7 @@ impl Clock {
                     .map_err(edit_lowering)?;
                 // Nobody's place is taken from under them, as an edit's rule is (#10360).
                 if let (Some(b), Some(places)) = (&self.bodies, &places) {
-                    places.check(&b.slots, &b.runner.controller)?;
+                    places.check(&b.slots, &b.runner.controller, self.replica.tree())?;
                 }
                 let sizes = self
                     .bodies
@@ -7869,7 +7960,7 @@ impl Clock {
                     let (c, maps) = held.insert((c, maps));
                     let structure = update.as_ref().map_or(&self.structure, |u| &u.structure);
                     if let Some(b) = &self.bodies {
-                        places.check(&b.slots, &b.runner.controller)?;
+                        places.check(&b.slots, &b.runner.controller, self.replica.tree())?;
                     }
                     let current = self
                         .bodies
@@ -7929,7 +8020,7 @@ impl Clock {
                 let (c, maps) = held.insert((c, maps));
                 let structure = update.as_ref().map_or(&self.structure, |u| &u.structure);
                 if let Some(b) = &self.bodies {
-                    places.check(&b.slots, &b.runner.controller)?;
+                    places.check(&b.slots, &b.runner.controller, self.replica.tree())?;
                 }
                 let current = self
                     .bodies
@@ -11506,6 +11597,21 @@ impl Clock {
                     .map_err(Told::from),
                 None => self.start_listed(id, act, args, intent, tick, now),
             };
+            // #11276: a vehicle's own steer is the engine's to drive and to answer, with the steers of this tick below.
+            if let Some((vehicle, params)) = self.forms.steers(id) {
+                self.engine_acts.push(engine::Act {
+                    id,
+                    soul: match actor {
+                        Actor::Soul(s) => s,
+                        _ => body,
+                    },
+                    body,
+                    verb: engine::Verb::Steer,
+                    target: Some(vehicle),
+                    params,
+                });
+                continue;
+            }
             match r {
                 Ok(sim::forms::Asked::Applied(_)) => {
                     self.form_ended(id, "done".into(), None, None, Default::default(), now)
@@ -11956,10 +12062,9 @@ impl Clock {
                 continue;
             }
             self.words_next = Some(words);
-            let event = if why == sim::forms::WAY_WAITS {
-                WAY_WAITS
-            } else {
-                WAY_OUT_BLOCKED
+            let event = match why {
+                sim::forms::WAY_WAITS | sim::forms::CABIN_WAITS => WAY_WAITS,
+                _ => WAY_OUT_BLOCKED,
             };
             self.note(id, event, None, now);
             self.form_started(id, run, now);
@@ -13679,10 +13784,10 @@ impl Clock {
         // A walk held off its goal by a crowd standing at it ends done as near as the crowd allows (A2-4, after being
         // sent again while the crowd might move); one with no way nearer is a named stop.
         let (how, said) = match (how, stopped) {
-            (Ok(()), Some((mm, false))) => {
+            (Ok(()), Some((mm, by @ (HeldOff::Ground | HeldOff::Wall)))) => {
                 stopped_refusal = Refusal {
                     name: "walk.stopped-short",
-                    detail: stopped_short_detail(mm, thing),
+                    detail: stopped_short_detail(mm, by, thing),
                 };
                 (Err("walk.stopped-short".to_owned()), Some(&stopped_refusal))
             }
@@ -14813,6 +14918,14 @@ impl Clock {
             searched: self.bodies.as_ref().map_or(0, Bodies::searched),
             ways_kept: self.engine.as_ref().map_or((0, 0), Engine::ways_kept),
             still: self.still(),
+            due: [
+                self.engine.as_ref().and_then(Engine::next_due),
+                self.loose.next_due(),
+                self.forms.next_due(),
+            ]
+            .into_iter()
+            .flatten()
+            .min(),
             answered: Vec::new(),
         }
     }
@@ -14825,12 +14938,18 @@ impl Clock {
 /// #8513: `thing` is given for a walk to a thing whose place had changed when the walk came to where it was last sent
 /// and that was not sent on again: how far from the thing the body stands now, mm, when both are in one frame. Its
 /// words say only that, with no count, and name nobody and no place.
-fn stopped_short_detail(mm: u64, thing: Option<Option<u64>>) -> String {
+fn stopped_short_detail(mm: u64, by: HeldOff, thing: Option<Option<u64>>) -> String {
     if let Some(away) = thing {
         let far = away.map_or_else(String::new, |mm| format!(" {mm} mm from it"));
         return format!(
             "stopped{far}: it had moved again when the walk came to where it was sent; next: look for where it is \
              now, then walk to it again once it is at rest"
+        );
+    }
+    if by == HeldOff::Wall {
+        return format!(
+            "stopped {mm} mm short of where it was sent: that is behind a wall or in another room, and no free \
+             place there can be walked to now; next: look for a door to it, or walk again once others have left"
         );
     }
     format!(
@@ -16079,6 +16198,13 @@ pub fn start<S: Storage + 'static>(
     // #8919: the closed kinds, read here from the world's entries and nowhere else: what one holds stays out of other
     // Souls' sync answers (#3915), a walk never goes to it (#8513), and the creator is told of it as such (#8862).
     let closed = Arc::new(crate::closed::Closed::of(rules.kinds.obj().unwrap_or(&[])));
+    let tries = (cfg.tries.take())
+        .map(|base| {
+            let read = (Arc::clone(&rules.kinds), Arc::clone(&closed));
+            crate::tryout::start(base, Arc::clone(&publisher), read, events.clone())
+        })
+        .transpose()
+        .map_err(io)?;
     let edits = walkers
         .clone()
         .map(|m| {
@@ -16259,6 +16385,8 @@ pub fn start<S: Storage + 'static>(
         next_intent,
         check_next: CHECK_IDS,
         checking: false,
+        tries,
+        trying: None,
         lineage: cfg.lineage,
         zone,
         epoch: cfg.epoch,
@@ -16686,6 +16814,7 @@ pub fn start<S: Storage + 'static>(
                         }
                         c.undone.push(*k);
                     }
+                    Event::Tried(told) => c.tried(*told),
                     Event::PlacesNoneTake(changed) => {
                         c.edit_job_back();
                         if !changed.is_empty() {
@@ -18065,6 +18194,10 @@ fn edit_checker(
                                 &p,
                                 &physical,
                                 &souls,
+                                &|body| {
+                                    let mut there = snapshot.movers.iter();
+                                    there.any(|b| b.moved.id == body && b.free_on_its_feet())
+                                },
                                 reserved.clone(),
                             )?;
                             stages.end(measures::EDIT_PLACES);
@@ -23068,7 +23201,12 @@ mod tests {
     /// something.
     #[test]
     fn a5619_a4_a_stopped_short_walks_next_is_whole_in_its_answer() {
-        let words = stopped_short_detail(999_999, None);
+        for by in [HeldOff::Wall, HeldOff::Ground] {
+            let words = stopped_short_detail(999_999, by, None);
+            let whole = replica::intents::answer_detail(&words);
+            assert_eq!(whole.as_deref(), Some(words.as_str()), "not cut");
+        }
+        let words = stopped_short_detail(999_999, HeldOff::Ground, None);
         assert_eq!(
             replica::intents::answer_detail(&words).as_deref(),
             Some(words.as_str()),

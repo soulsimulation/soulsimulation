@@ -813,6 +813,57 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
     place.end();
 }
 
+/// #11276: the steer its entry names drives it: the car comes to stand by the thing named. A passenger's is refused by
+/// its own words, and one that names nothing where nothing is near is told so; neither moves it.
+#[test]
+fn i11276_the_steer_a_car_s_entry_names_drives_it_to_the_thing_named() {
+    let place = Place::with("steered-by-its-form", &[CAR]);
+    let served = serve(&place.dir);
+    let (mut a, _) = place.join(1);
+    let (mut b, _) = place.join(2);
+    a.form("ride", place.thing);
+    b.form("board", place.thing);
+    let toward = |thing: Id| {
+        let arg = Value::Array(vec![Value::Bytes(b"toward".to_vec()), thing.to_value()]);
+        BTreeMap::from([(1, Value::Array(vec![arg]))])
+    };
+    let load = toward(place.im.nodes[LOAD.0]);
+    let not = b.act("eden:steer", Some(place.thing), load.clone());
+    assert!(
+        not.is_err_and(|e| e.starts_with("not-permitted: who may: whoever sits in its driver"))
+    );
+    let nowhere = a.act("eden:steer", Some(place.thing), BTreeMap::new());
+    assert!(nowhere.is_err_and(|e| e.starts_with("thing.none-selected: toward")));
+    let start = START.map(|v| v * 1_000);
+    assert!(beside(place.ride().now().at, start, 10), "it stands");
+    let load_again = load.clone();
+    a.done("eden:steer", place.thing, load);
+    // Accepted is under way: it is on a course, not only its driver's hands at the wheel.
+    until(&place, Duration::from_secs(20), |r| !r.stands());
+    // Steered once more on its way: its driver sits in it, so nobody waits for it to be back at a stop.
+    a.done("eden:steer", place.thing, load_again.clone());
+    let ride = place.stands(Duration::from_secs(120));
+    ride.check(&[]);
+    let end = ride.now().at;
+    println!(
+        "steered to the thing at {:?} mm it stands at {end:?}",
+        LOAD.1
+    );
+    // Beside it, not on its spot: half its own length and a metre short of it, on the side it came from.
+    let (load_at, half) = (LOAD.1.map(|v| v * 1_000), CAR.half[1] * 1_000);
+    assert!(beside(end, load_at, 8_100), "{end:?}");
+    assert!(!beside(end, load_at, CAR.half[1] + 900), "{end:?}");
+    assert!(end[1] > load_at[1] + half, "{end:?}");
+    // Steered to it once more it says that it stands there already, and does not creep nearer.
+    let again = a.act("eden:steer", Some(place.thing), load_again);
+    assert!(again.is_err_and(|e| e.starts_with("way-too-short: it stands there already")));
+    // Named nothing with something near: it is not driven to whatever is nearest.
+    let nearest = a.act("eden:steer", Some(place.thing), BTreeMap::new());
+    assert!(nearest.is_err_and(|e| e.starts_with("steer-needs-a-point: toward")));
+    drop(served);
+    place.end();
+}
+
 /// The place a refused steer names, mm.
 fn named(why: &str) -> [i64; 2] {
     let near = why.split("can come to (").nth(1).expect("a place");

@@ -259,7 +259,10 @@
       "carries": [
         "title",
         "first_page"
-      ]
+      ],
+      "draw": {
+        "library": "books"
+      }
     }
   },
   "motion": {

@@ -275,3 +275,12 @@ test('#9535: a kind misspelt in a selector\'s list, or in a place\'s, is refused
   assert.deepEqual(placed.map(f => [f.rule, f.path]), [['refs', 'slots.rack.kinds.1']], JSON.stringify(placed));
   assert.match(placed[0].fix, /did you mean eden:sink\?/);
 });
+
+test('#11696: the check itself says which shape a page would not draw', () => {
+  const e = ex(0); e.kind = 'fixture:hopper';
+  const said = shapes => C.checkText(JSON.stringify({...e, looks: {shape: {shapes}}})).findings.filter(f => f.rule === 'drawn');
+  const loft = {kind: 'loft', at: [0, 0, 0], h: 500, polygon: [[-300, -300], [300, -300], [300, 300], [-300, 300]], top: [[-100, -100], [100, -100], [100, 100], [-100, 100]]};
+  assert.deepEqual(said([loft]), []);
+  assert.match(JSON.stringify(said([{...loft, top: loft.top.slice(1)}])), /looks\.shape\.shapes\.0/);
+  assert.match(JSON.stringify(said([{kind: 'arch', at: [0, 500, 0], size: [900, 1000, 200], polygon: loft.polygon}])), /an extrude with that outline/);
+});

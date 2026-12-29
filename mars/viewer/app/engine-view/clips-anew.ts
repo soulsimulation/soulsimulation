@@ -32,7 +32,7 @@ export function clipsAnew(mixer: THREE.AnimationMixer, idle: THREE.AnimationActi
   if (!l) { idle.play(); walk.play(); return; }
   for (const { kept: k, from } of l.of) {
     const b = k.buffer, n = k.valueSize, orig = n * k._origIndex;
-    from.toArray(b as unknown as number[], orig);
+    b[orig] = from.x; b[orig + 1] = from.y; b[orig + 2] = from.z; if (n > 3) b[orig + 3] = (from as THREE.Quaternion).w;
     for (let i = 0; i < n; i++) b[n + i] = b[2 * n + i] = b[orig + i];
     k._setIdentity(); k.cumulativeWeight = 0; k.cumulativeWeightAdditive = 0;
   }
