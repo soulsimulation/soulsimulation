@@ -203,6 +203,26 @@ pub(crate) fn way_closed(
     closed_by(&by).or_else(|| (!placed.is_empty()).then(|| stopped_by(&placed, "")))
 }
 
+/// [`way_closed`] when all who close the way sleep there (#11528): they are not asked, and the world had nowhere to walk them.
+pub(crate) fn way_slept(
+    closed: &crate::closed::Closed,
+    tree: &Tree,
+    body: Id,
+    by: &OnLine,
+) -> String {
+    let seen = |id: Id| closed.tells_of(tree, id, Some(body)).then_some(id);
+    slept(&by.iter().map(|&(id, ..)| seen(id)).collect::<Vec<_>>())
+}
+
+/// [`way_slept`] of `by`, none for one kept from the asker.
+fn slept(by: &[Option<Id>]) -> String {
+    format!(
+        "{} {} asleep in the way, with no room beside; next: walk by another way, or send this again later",
+        named(by),
+        if by.len() == 1 { "lies" } else { "lie" }
+    )
+}
+
 /// What a walk ended [`BLOCKED`] says when nobody who could step aside closes its way (#10423): those held in a place of
 /// a thing who do (`placed`, none for one kept from the asker), else the thing or the edge nearest (`thing`,
 /// [`blocker`]); and the one next step.
@@ -353,6 +373,8 @@ impl Walk {
             return (None, false);
         }
         let mut planned = None;
+        // One that stood before a way somebody slept before is timed from where it goes on (#11528).
+        self.planned &= !b.runner.timed_anew(self.order);
         if !self.planned
             && let Some(metrics) = b.runner.route_metrics(self.body, self.order)
         {
@@ -3561,6 +3583,11 @@ impl Sight<'_> {
 }
 
 impl Reach for Sight<'_> {
+    fn laid(&self, node: Id, at: Vec3) -> Option<Vec3> {
+        let n = self.tree.node(self.tree.handle(node)?)?;
+        laid_on_drawn_shape(&n, self.kinds.get(entry_of(&n))?, at)
+    }
+
     fn free_ground(
         &self,
         mine: &sim::forms::free_ground::Lain,

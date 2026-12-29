@@ -17,7 +17,7 @@
 //! against the kinds the world pins (its kinds text, read with `world_model::parse_kinds`).
 
 use crate::apply::Replica;
-use crate::edit::{OPS_MOST, Op, Ref, Spot};
+use crate::edit::{OPS_MOST, Op, Ref, Spot, openings};
 use crate::effects::{Actor, Body, Change, Effect, read_id};
 use crate::encode::{Name, Value, decode, encode, from_hex, to_hex};
 use crate::ids::{Id, Scope, Version};
@@ -709,6 +709,9 @@ fn field_value(v: &json::Value) -> Result<Value, String> {
 /// "at": [x, y, z], "slot": n, "fields": {"<n>": value}}, {"op": "move", "node": <node>, "at": [..]}, {"op": "set",
 /// "node": <node>, "field": n, "value": v}, {"op": "remove", "node": <node>}]`, positions in micrometres; a place or
 /// a move may add `"yaw"`, a turn about +y in millidegrees.
+/// `{"op": "link-out", "link": "<id>", "field": n}` takes a link away with its row in its owner's field `n` (#11801: an
+/// opening of a wall, field 22). A row that names a link by its id inside a field writes it as the id's two values,
+/// `[{"hex": "<32 hex>"}, <counter>]`.
 /// A `doorway` names its leaf, owning `from` and other `to` places, with `at: [x,z]`, `yaw`, `width` and `height`
 /// in the existing doorway row's millimetres/millidegrees, in the owning room's building frame.
 fn ops_of(text: &str) -> Result<Vec<Op>, String> {
@@ -906,9 +909,18 @@ fn ops_in(v: &json::Value) -> Result<Vec<Op>, String> {
                         _ => Op::RowsOut { node, field, rows },
                     }
                 }
+                Some("link-out") => Op::LinkOut {
+                    link: o
+                        .get("link")
+                        .and_then(json::Value::str)
+                        .and_then(id_of_text)
+                        .ok_or("the link to take away is an id, \"<32 hex>-<counter>\"")?,
+                    field: uint_of(o.get("field"), "the field of its row")?,
+                },
                 _ => {
                     return Err(
-                        "op is place, move, set, remove, doorway, link, rows or rows-out".into(),
+                        "op is place, move, set, remove, doorway, link, link-out, rows or rows-out"
+                            .into(),
                     );
                 }
             })
@@ -1451,6 +1463,9 @@ struct Held {
     kind: Rc<str>,
     parent: Option<Id>,
     doorway: bool,
+    /// The link its field 7 names, and the links it owns.
+    link: Option<Id>,
+    owned: Vec<Rc<Owned>>,
     /// #9050: the entry it borrows (field 27), whose places it has too.
     borrows: Option<Rc<str>>,
     /// The fields asked for by number, as the copy holds them (the fields a rows operation merges into).
@@ -1467,6 +1482,13 @@ enum Seen {
     Node(Box<SeenNode>),
 }
 
+/// A link as its owner's record has it.
+struct Owned {
+    link: Id,
+    ty: String,
+    ends: Vec<Id>,
+}
+
 struct SeenNode {
     id: Id,
     kind: Rc<str>,
@@ -1474,7 +1496,7 @@ struct SeenNode {
     /// Its children's hashes (field 10).
     below: Vec<Rc<[u8]>>,
     /// The links it owns (field 9's first ends).
-    owned: Vec<Id>,
+    owned: Vec<Rc<Owned>>,
     /// The link its field 7 names.
     link: Option<Id>,
     /// #9050: the entry it borrows (field 27).
@@ -1491,6 +1513,21 @@ struct SeenNode {
 struct HeldCache {
     seen: BTreeMap<Rc<[u8]>, (u64, Seen)>,
     walk: u64,
+}
+
+/// A link of a record's field 9: `[link, {1: type, 2: [end, end], ...}]`.
+fn owned_of(p: &[Value]) -> Option<Owned> {
+    let link = read_id(p.first()?).ok()?;
+    let of = |k: u64| match p.get(1) {
+        Some(Value::Map(m)) => m.get(&k),
+        _ => None,
+    };
+    let ends = match of(2) {
+        Some(Value::Array(ends)) => ends.iter().filter_map(|e| read_id(e).ok()).collect(),
+        _ => Vec::new(),
+    };
+    let ty = text_of(of(1)).unwrap_or_default();
+    Some(Owned { link, ty, ends })
 }
 
 /// What a record says for [`held`], and whether that may be kept by its hash: not while a definition's entry is
@@ -1523,7 +1560,7 @@ fn seen_of(copy: &Copy, m: &BTreeMap<u64, Value>) -> Result<(Seen, bool), String
         Some(Value::Array(owned)) => owned
             .iter()
             .filter_map(|p| match p {
-                Value::Array(p) => p.first().and_then(|l| read_id(l).ok()),
+                Value::Array(p) => Some(Rc::new(owned_of(p)?)),
                 _ => None,
             })
             .collect(),
@@ -1613,7 +1650,7 @@ fn held(
             Seen::Chunk(cs) => todo.extend(cs.iter().cloned()),
             Seen::Node(n) => {
                 todo.extend(n.below.iter().cloned());
-                live.extend(n.owned.iter().copied());
+                live.extend(n.owned.iter().map(|o| o.link));
                 if let Some(link) = n.link {
                     names_link.insert(n.id, link);
                 }
@@ -1634,6 +1671,8 @@ fn held(
                     kind: n.kind.clone(),
                     parent: n.parent,
                     doorway: false,
+                    link: n.link,
+                    owned: n.owned.clone(),
                     borrows: n.borrows.clone(),
                     fields,
                     definition,
@@ -1799,16 +1838,51 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         .iter()
         .filter_map(|op| match op {
             Op::Rows { node, field, .. } | Op::RowsOut { node, field, .. } => Some((*node, *field)),
+            // #11801: a thing's openings are judged with their links.
+            Op::Set {
+                node,
+                field: openings::F_DOORWAYS,
+                ..
+            } => Some((*node, openings::F_DOORWAYS)),
             _ => None,
         })
         .collect();
-    let wanted = targets
+    let mut wanted: BTreeSet<(Id, u64)> = targets
         .iter()
         .filter_map(|(r, f)| match r {
             Ref::Node(id) => Some((*id, *f)),
             Ref::New(_) => None,
         })
         .collect();
+    // The owner of a link that goes, and of a doorway whose door goes, is known by the copy alone (#11801).
+    let out = |op: &Op| matches!(op, Op::LinkOut { .. });
+    let mut owners: BTreeMap<Id, (Id, Rc<Owned>)> = BTreeMap::new();
+    let rows_of_links =
+        ops.iter().any(out) || targets.iter().any(|(_, f)| *f == openings::F_DOORWAYS);
+    if rows_of_links {
+        let nodes = match held(&copy.copy, &mut copy.held.borrow_mut(), &wanted) {
+            Ok(n) => n,
+            Err(e) => return no(None, "edit.copy", &e),
+        };
+        for (id, h) in &nodes {
+            owners.extend(h.owned.iter().map(|o| (o.link, (*id, Rc::clone(o)))));
+        }
+        for op in &ops {
+            match op {
+                Op::LinkOut { link, field } => {
+                    wanted.extend(owners.get(link).map(|(at, _)| (*at, *field)));
+                }
+                Op::Remove {
+                    node: Ref::Node(id),
+                } => {
+                    let link = nodes.get(id).and_then(|h| h.link);
+                    let at = link.and_then(|l| owners.get(&l));
+                    wanted.extend(at.map(|(at, _)| (*at, openings::F_DOORWAYS)));
+                }
+                _ => {}
+            }
+        }
+    }
     let nodes = match held(&copy.copy, &mut copy.held.borrow_mut(), &wanted) {
         Ok(n) => n,
         Err(e) => return no(None, "edit.copy", &e),
@@ -1842,6 +1916,18 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         .collect();
     let mut gone: BTreeSet<Ref> = BTreeSet::new();
     let mut fields: BTreeMap<(Ref, u64), Value> = BTreeMap::new();
+    // #11801: as `edit::check` keeps them.
+    let mut links_gone: BTreeSet<Id> = BTreeSet::new();
+    let mut moves: BTreeSet<Ref> = BTreeSet::new();
+    let mut opens: BTreeMap<Id, usize> = BTreeMap::new();
+    let mut linked: BTreeSet<Ref> = BTreeSet::new();
+    let mut hangs_now: BTreeMap<(Ref, u64), Value> = BTreeMap::new();
+    let mut hung: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+    for (id, h) in nodes.iter().filter(|_| rows_of_links) {
+        if let Some(link) = h.link {
+            hung.entry(link).or_default().push(*id);
+        }
+    }
     let mut written = 0usize;
     // Each held node's children, made at the batch's first remove.
     let mut below: Option<BTreeMap<Id, Vec<Id>>> = None;
@@ -1984,6 +2070,9 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     if let Some((code, words)) = crate::fields::world_only(*field) {
                         return Err((code, words.into()));
                     }
+                    if *field == openings::F_DOORWAYS && linked.contains(node) {
+                        return Err((openings::ROW, openings::SET_FIRST.into()));
+                    }
                     let (k, _) = named(*node)?;
                     crate::ground_palette::check(*field, &k, to)
                         .map_err(|why| (crate::ground_palette::UNKNOWN, why))?;
@@ -2124,6 +2213,32 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     }
                     Ok(())
                 }
+                Op::LinkOut { link, field } => {
+                    if let Some((code, words)) = crate::fields::world_only(*field) {
+                        return Err((code, words.into()));
+                    }
+                    let there = owners.get(link).filter(|(_, o)| {
+                        let ended = o.ends.iter().any(|e| gone.contains(&Ref::Node(*e)));
+                        !links_gone.contains(link) && !ended
+                    });
+                    let Some((at, o)) = there else {
+                        return Err((openings::MISSING, openings::not_here(*link)));
+                    };
+                    let at = Ref::Node(*at);
+                    let door = crate::edit::hanging(&hung, &hangs_now, &gone, *link);
+                    let door = door.map(|d| (ref_text(d), d == at));
+                    let now = fields.get(&(at, *field)).or_else(|| match at {
+                        Ref::Node(id) => nodes.get(&id).and_then(|h| h.fields.get(field)),
+                        Ref::New(_) => None,
+                    });
+                    let to = openings::taken_out((*link, &o.ty), *field, now, door)?;
+                    written =
+                        crate::edit::write_size(None, written, crate::encode::encoded_len(&to))
+                            .map_err(|r| (r.name, r.detail))?;
+                    fields.insert((at, *field), to);
+                    links_gone.insert(*link);
+                    Ok(())
+                }
                 Op::Remove { node } => match named(*node)? {
                     (_, None) => Err(("edit.root", "the zone's root is not removed".to_owned())),
                     _ => Ok(()),
@@ -2208,12 +2323,22 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
             _ => {}
         }
         match op {
-            Op::Doorway { name, door, .. } => {
+            Op::Doorway {
+                name, door, from, ..
+            } => {
                 links.insert(*name);
                 doorways.insert(*door);
+                linked.insert(*from);
             }
-            Op::Link { name, door, .. } => {
+            Op::Link {
+                name,
+                door,
+                ends,
+                owner,
+                ..
+            } => {
                 links.insert(*name);
+                linked.insert(ends[usize::from(*owner == crate::world_model::End::Second)]);
                 if let Some(door) = door {
                     doorways.insert(*door);
                 }
@@ -2230,8 +2355,9 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     Ref::New(*name),
                     text_of(placed.get(&crate::tree::F_BORROWS)),
                 );
-                if placed.get(&7).is_some_and(|v| read_id(v).is_ok()) {
+                if let Some(v) = placed.get(&7).filter(|v| read_id(v).is_ok()) {
                     doorways.insert(Ref::New(*name));
+                    hangs_now.insert((Ref::New(*name), openings::F_HANGS), v.clone());
                 }
                 for (f, v) in placed {
                     if targets.contains(&(Ref::New(*name), *f)) {
@@ -2247,13 +2373,33 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 borrows_now.insert(*node, text_of(Some(to)));
             }
             Op::Set { node, field: 7, to } => {
+                hangs_now.insert((*node, openings::F_HANGS), to.clone());
                 if read_id(to).is_ok() {
                     doorways.insert(*node);
                 } else {
                     doorways.remove(node);
                 }
             }
+            Op::Move { node, .. } => {
+                moves.insert(*node);
+            }
             Op::Remove { node } => {
+                // A door's opening goes with it, link and row.
+                let hangs = match (hangs_now.get(&(*node, openings::F_HANGS)), node) {
+                    (Some(v), _) => read_id(v).ok(),
+                    (None, Ref::Node(id)) => nodes.get(id).and_then(|h| h.link),
+                    (None, Ref::New(_)) => None,
+                };
+                let of = hangs.and_then(|l| owners.get(&l));
+                if let Some((at, o)) = of.filter(|(_, o)| o.ty == openings::DOORWAY) {
+                    links_gone.insert(o.link);
+                    let key = (Ref::Node(*at), openings::F_DOORWAYS);
+                    let held = nodes.get(at).and_then(|h| h.fields.get(&key.1));
+                    if let Some(now) = fields.get(&key).or(held) {
+                        let left = openings::without(now, o.link);
+                        fields.insert(key, left);
+                    }
+                }
                 // Its subtree goes with it: every held node and placed name below it.
                 let below = below.get_or_insert_with(|| {
                     let mut below: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
@@ -2278,6 +2424,35 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 }
             }
             _ => {}
+        }
+        if let Op::Set { node, field, .. }
+        | Op::Rows { node, field, .. }
+        | Op::RowsOut { node, field, .. } = op
+            && let (openings::F_DOORWAYS, Ref::Node(id)) = (*field, node)
+        {
+            opens.insert(*id, i);
+        }
+    }
+    for (owner, i) in &opens {
+        let at = Ref::Node(*owner);
+        let Some(h) = nodes.get(owner).filter(|_| !gone.contains(&at)) else {
+            continue;
+        };
+        let stays = |o: &&Rc<Owned>| {
+            o.ty == openings::DOORWAY
+                && !links_gone.contains(&o.link)
+                && !o.ends.iter().any(|e| gone.contains(&Ref::Node(*e)))
+        };
+        let links: Vec<Id> = h.owned.iter().filter(stays).map(|o| o.link).collect();
+        let door = |link: Id| {
+            let d = crate::edit::hanging(&hung, &hangs_now, &gone, link)?;
+            let moved = moves.contains(&d) || matches!(d, Ref::New(_));
+            Some((ref_text(d), d == at, moved))
+        };
+        let was = h.fields.get(&openings::F_DOORWAYS);
+        let now = fields.get(&(at, openings::F_DOORWAYS));
+        if let Err((code, why)) = openings::go_together(was, now, &links, &links_gone, &door) {
+            return no(Some(*i), code, &why);
         }
     }
     // `kind.in-use`: a removed definition's kind is still the kind of a thing the batch leaves.

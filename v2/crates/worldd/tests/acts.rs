@@ -2159,6 +2159,8 @@ mod display_follows;
 mod door_swing;
 #[path = "acts/effect_refused.rs"]
 mod effect_refused;
+#[path = "acts/either_way.rs"]
+mod either_way;
 #[path = "acts/entry_limits.rs"]
 mod entry_limits;
 #[path = "acts/form_walk_bodies.rs"]

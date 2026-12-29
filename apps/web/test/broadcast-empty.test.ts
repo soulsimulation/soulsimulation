@@ -279,6 +279,15 @@ test('#7991: a shot left on near twice is not re-picked from the same place: the
   assert.deepEqual([...kept.after], [-1], 'filmed again from the other side only');
 });
 
+test('#10945: a cut to a picture with something right before the lens is never on screen: the same Soul is there from another place at once', async () => {
+  const loader = fakeStage({ answer: 'shot', calls: 0, places: true }), camera = new WorldBroadcast(loader); camera.hints = eden;
+  const roots = [stair()], sides: number[] = [];
+  for (let i = 0; i < 120; i++) { if (i === 90) await loaded(); // (the page has drawn for a while: the stairs are known when the planner's first cut comes)
+    const t = i / 60, s = camera.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / 60, roots);
+    if (s && 'planned' in s) sides.push(Math.sign(s.pose.position[0])); }
+  assert.ok(sides.length > 10); assert.deepEqual([...new Set(sides)], [-1], 'not one picture from behind the stairs');
+});
+
 /** #11329: a round thing 5 m across, as a tree's crown is, `side` m beside the line from the lens to the Soul and `up` m over the ground, its middle `at` m off. */
 function round(at: number, side: number, up: number): THREE.Mesh {
   const forward = LOOK.clone().sub(EYE).setY(0).normalize(), m = new THREE.Mesh(new THREE.IcosahedronGeometry(2.5, 1), material);
