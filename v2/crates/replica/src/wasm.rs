@@ -1060,6 +1060,97 @@ pub fn wire_edits_kept(
     edit_intent(id, true, sequence, basis, &asked, &(None, None), false)
 }
 
+/// #11555: a creator's question what comes of `acts`, each a Soul's intent as `wireIntent` makes it, in hexadecimal, a
+/// space between two: tried in that order, all of them `again` times, by a stand-in in a throwaway copy. A library
+/// without this function cannot ask it.
+#[wasm_bindgen(js_name = wireTry)]
+pub fn wire_try(
+    scope: &[u8],
+    counter: u64,
+    sequence: u64,
+    basis: &[u8],
+    acts: &str,
+    again: u64,
+) -> Result<Vec<u8>, JsError> {
+    let scope = Scope(
+        scope
+            .try_into()
+            .map_err(|_| JsError::new("scope-not-16-bytes"))?,
+    );
+    let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
+    let acts = acts.split_whitespace().map(from_hex);
+    let acts = acts
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| JsError::new("act-not-hexadecimal"))?;
+    let asked = crate::edit::wire::Asked::Try(acts, again);
+    // As the world reads it, so that too many are refused here.
+    crate::edit::wire::asked(&crate::edit::wire::parameters_of(&asked)).map_err(js)?;
+    edit_intent(id, true, sequence, basis, &asked, &(None, None), false)
+}
+
+/// #11555: what came of tried acts, from an answer frame (kind 7), as JSON: `{"rows": [{"act"?, "answer"?, "from_ms",
+/// "to_ms", "changes": [...], "more"?}], "ran_ms", "stand_in"?, "cut_short", "left_out"}`. `act` is the act's place among
+/// those asked, `answer` its own answer frame in hexadecimal, which every reader of a frame reads; the last row, with
+/// neither, is what began by itself afterwards. Times are the copy's own, from its start.
+#[wasm_bindgen(js_name = wireTried)]
+pub fn wire_tried(frame: &[u8]) -> Result<String, JsError> {
+    let not = || JsError::new("frame-not-what-came-of-a-try");
+    let Value::Map(m) = decode(frame).map_err(js)?.value else {
+        return Err(not());
+    };
+    let Some(Value::Map(a)) = m.get(&2) else {
+        return Err(not());
+    };
+    let (Some(Value::Uint(7)), Some(Value::Map(told))) = (a.get(&3), a.get(&4)) else {
+        return Err(not());
+    };
+    let Some(Value::Array(rows)) = told.get(&1) else {
+        return Err(not());
+    };
+    let number = |m: &BTreeMap<u64, Value>, k: u64| match m.get(&k) {
+        Some(Value::Uint(n)) => *n,
+        _ => 0,
+    };
+    let mut out = Vec::new();
+    for row in rows {
+        let Value::Map(row) = row else {
+            return Err(not());
+        };
+        let mut s = String::from("{");
+        if row.contains_key(&1) {
+            s.push_str(&format!("\"act\":{},", number(row, 1)));
+        }
+        if let Some(Value::Bytes(b)) = row.get(&2) {
+            s.push_str(&format!("\"answer\":\"{}\",", to_hex(b)));
+        }
+        let (from, to) = (number(row, 3) / 1_000, number(row, 4) / 1_000);
+        s.push_str(&format!("\"from_ms\":{from},\"to_ms\":{to}"));
+        // `{"changes": [...], "more"?: n}` as the world wrote it, read here so that only a record of it goes on.
+        if let Some(Value::Bytes(b)) = row.get(&5) {
+            let text = std::str::from_utf8(b).map_err(js)?;
+            let Ok(crate::rules::json::Value::Obj(o)) = crate::rules::json::parse(text) else {
+                return Err(not());
+            };
+            for (k, v) in o {
+                s.push_str(&format!(",{}:{}", json_str(&k), v.to_json()));
+            }
+        }
+        s.push('}');
+        out.push(s);
+    }
+    let stand_in = told.get(&3).and_then(|v| read_id(v).ok());
+    let stand_in = stand_in.map_or(String::new(), |id| {
+        format!(",\"stand_in\":\"{}\"", id_text(id))
+    });
+    Ok(format!(
+        "{{\"rows\":[{}],\"ran_ms\":{},\"cut_short\":{},\"left_out\":{}{stand_in}}}",
+        out.join(","),
+        number(told, 2) / 1_000,
+        number(told, 4) == 1,
+        number(told, 5),
+    ))
+}
+
 /// #8862: the kept edits of an answer frame (kind 6), newest first, as JSON: `{"edits": [{"first", "at", "state":
 /// "made"|"undone"|"redone", "turned"?, "things": [{"did": "placed"|"moved"|"changed"|"removed", "id", "kind", "in"?,
 /// "in_kind"?, "closed"?}], "more"?, "build"?, "step"?}], "older"}`.
@@ -1605,6 +1696,15 @@ pub fn defined_kinds(copy: &WasmCopy) -> Result<String, JsError> {
 #[wasm_bindgen(js_name = definitionKind)]
 pub fn definition_kind() -> String {
     defined::kind().0.clone()
+}
+
+/// The acts of a record that nobody can ever do (#11555, [`crate::kinds::never`]): `[{"act", "at", "why", "instead", "until"?}]`,
+/// `at` where in the act, `until` what its creator does by hand to have it done after all. Empty for a text that is no record: [`define_name`] says what is wrong with that.
+#[wasm_bindgen(js_name = kindNever)]
+pub fn kind_never(record: &str) -> String {
+    let entry = crate::rules::json::parse(record);
+    let rows = entry.map(|e| crate::kinds::never::as_json(&e).to_json());
+    rows.unwrap_or_else(|_| "[]".to_owned())
 }
 
 /// A record's full name and canonical bytes as the world would keep them (#3697): `{"ok": true, "kind": "<full>",
