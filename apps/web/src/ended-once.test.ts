@@ -41,7 +41,7 @@ const ended = (o?: ConstructorParameters<typeof Tab>[0], href?: string, things?:
 
 test('a phone\'s page that ended without a word: the next opening builds nothing and says why', async () => {
   const p = ended().open(); assert.ok(p.held); assert.equal(p.shown.length, 1);
-  assert.equal(p.parts.p.textContent, 'Eden 2026 is too large for this phone\u2019s browser. It runs on a computer.');
+  assert.equal(p.parts.p.textContent, 'Eden 2026 is probably too large for this phone\u2019s browser. It runs on a computer.');
   assert.match(p.shown[0].style.backgroundImage, /thumbs\/eden\/a\.jpg/);
   assert.equal(p.parts.a.href, '/', 'until the site has answered: its other worlds');
   await new Promise((r) => setImmediate(r));
