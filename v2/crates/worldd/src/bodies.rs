@@ -2699,10 +2699,12 @@ impl Bodies {
         let sitters: Vec<_> = (self.sitters(body, floor).into_iter())
             .filter(|(q, _)| flat2([at.x, at.z], *q) <= i128::from(near).pow(2))
             .collect();
-        let clear = |p: [i64; 2], more: i64| {
-            (sitters.iter()).all(|&(q, apart)| flat2(p, q) >= i128::from(apart + more).pow(2))
+        // A walk is done within `AT_SPOT` of its place.
+        let clear = |p: [i64; 2]| {
+            let room = |apart: i64| i128::from(apart + skills::route::AT_SPOT);
+            (sitters.iter()).all(|&(q, apart)| flat2(p, q) >= room(apart).pow(2))
         };
-        if clear([at.x, at.z], 0) {
+        if clear([at.x, at.z]) {
             return None;
         }
         let from = self
@@ -2711,17 +2713,20 @@ impl Bodies {
             .map_or(at, |(_, p)| p);
         let pitch = sim::spots::REACH_PITCH;
         let n = OFF_SITTER / pitch;
-        // A walk is done within `AT_SPOT` of its place.
         let mut points: Vec<(i64, i128, [i64; 2])> = (-n..=n)
             .flat_map(|i| (-n..=n).map(move |j| (i, j)))
             .map(|(i, j)| {
                 let p = [at.x + i * pitch, at.z + j * pitch];
                 ((i * i + j * j).isqrt(), flat2(p, [from.x, from.z]), p)
             })
-            .filter(|&(ring, _, p)| ring <= n && clear(p, skills::route::AT_SPOT))
+            .filter(|&(ring, _, p)| ring <= n && clear(p))
             .collect();
         points.sort_unstable();
-        let takers = self.takers(body, floor);
+        // Only those near enough to take one of the points.
+        let mut takers = self.takers(body, floor);
+        takers.retain(|(_, q, room)| {
+            flat2([at.x, at.z], [q.x, q.z]) <= (i128::from(OFF_SITTER) + room).pow(2)
+        });
         let free = |p: Vec3| {
             (takers.iter()).all(|(_, q, room)| flat2([p.x, p.z], [q.x, q.z]) >= room.pow(2))
         };
