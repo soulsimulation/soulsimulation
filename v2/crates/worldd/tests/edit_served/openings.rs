@@ -336,7 +336,9 @@ fn i11801_a_window_at_a_shut_wall_opens_nothing_and_the_answer_says_so() {
     let (left, right) = (cx - hx + 650, cx + hx - 650);
     let at = |along: i64| Spot {
         slot: None,
-        position: x.back(Vec3::new(along * 1_000, x.pos.y, cz * 1_000)).unwrap(),
+        position: x
+            .back(Vec3::new(along * 1_000, x.pos.y, cz * 1_000))
+            .unwrap(),
         orientation: Quat::IDENTITY,
         support: Support::Surface {
             surface: room,

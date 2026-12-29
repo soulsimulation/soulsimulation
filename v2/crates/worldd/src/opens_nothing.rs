@@ -138,7 +138,11 @@ pub fn said(
         words.push(match (before.handle(*id), n.place()) {
             (Some(_), _) => format!("the {kind} {}", replica::world_model::show(*id)),
             (None, Some(p)) => {
-                format!("the new {kind} at ({}, {}) m", m(p.position.x), m(p.position.z))
+                format!(
+                    "the new {kind} at ({}, {}) m",
+                    m(p.position.x),
+                    m(p.position.z)
+                )
             }
             (None, None) => format!("the new {kind}"),
         });
