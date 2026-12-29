@@ -1,18 +1,18 @@
 ---
 title: help memory
-description: "The Soul client's `help memory`. When: the past, what your Soul remembers, a promise."
+description: "The Soul client's `help memory`. When: the past, memories, a promise."
 audience: agents
-updated: 2026-12-28
+updated: 2026-12-29
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.41/src/help/memory.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.43/src/help/memory.md
 generated: true
 ---
 
 # help memory
 
-_Generated from Soul client 0.6.41, the release the worlds serve: what `help memory` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.43, the release the worlds serve: what `help memory` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
-When: the past, what your Soul remembers, a promise.
+When: the past, memories, a promise.
 
 Recall in two steps: `memory <words>` searches what your Soul remembers and returns each line with its ids; then `find` or `inspect` those ids for where and what they are now. Compose your own words; fewer find more.
 

@@ -346,6 +346,16 @@ test('#6929: a form may say it ends its activity (`ends`, the words of why, by k
   refused(lone, `forms.${form}.ends`, 'roles are its links');
 });
 
+test('an act may be walked from either end only when it is two walks to two ends (#11808)', () => {
+  const bridge = JSON.parse(readFileSync(new URL('../../content/kinds/places/bridge.json', import.meta.url), 'utf8'));
+  assert.equal(bridge.forms.cross.either_way, true);
+  assert.deepEqual(F.validateEntry(bridge), []);
+  for (const change of [(f) => { f.either_way = 'yes'; }, (f) => { f.steps.pop(); }, (f) => { f.steps[1].point = f.steps[0].point; }, (f) => { f.steps.splice(1, 0, {step: 'wait', us: 1000000}); }]) {
+    const e = copy(bridge); change(e.forms.cross);
+    refused(e, 'forms.cross.either_way', '');
+  }
+});
+
 test('souls#7921: a role may say its `turn`, a field and its value or an enum field whose values name the role; a wrong shape is refused by name', () => {
   const chess = load('content/kinds/games/chess_table.json'), checkers = load('content/kinds/games/checkers_table.json');
   assert.deepEqual(chess.roles.white.turn, {field: 'turn'});

@@ -2969,6 +2969,11 @@ impl Runner {
         }
     }
 
+    /// Makes the step in progress the run's last: what was to follow it is done already (#11808).
+    pub fn last_is_this(&mut self) {
+        self.steps.truncate(self.at + 1);
+    }
+
     /// Puts `walk` after the walk in progress (#11864): the run goes on there before it ends.
     pub fn walk_next(&mut self, walk: Step) {
         self.steps.insert((self.at + 1).min(self.steps.len()), walk);
@@ -3382,6 +3387,7 @@ impl Runner {
         }
         let step = self.steps.get(self.at).cloned();
         // A move is left at its next phase boundary; anything else at once. A run left has no effect from then on.
+        // (A hand move repeated for a while is left at once by the world itself: `sim::forms::Forms::leave`.)
         if why == Woke::Leave {
             if matches!(
                 step,

@@ -1,4 +1,5 @@
 import type { Hug } from './hug-pose.ts';
+import type { Work } from './at-work.ts';
 import type { Alongside } from './hanging.ts';
 import * as THREE from 'three';
 import { FLUTE_FADE, PIANO_FADE, PIANO_STEP, drumHands, pianoHands, pianoLanes, voiceAt, type Accompanist } from './piano-score.ts';
@@ -24,7 +25,7 @@ const keyedIds = (wholeBody: boolean) => [...KEYED].filter(([, d]) => d.whole_bo
 export const CLIPPED: ReadonlySet<string> = new Set(Object.values(DRAWS).flatMap((d) => d.clip && d.activity ? [d.activity] : []));
 /** Overlay ids drawn on top of their base posture (sit / idle / sit-ground). #10933: a world's own movements are, all of
  *  them: a body makes them where it stands or sits. */
-const OVERLAY_POSES: readonly string[] = ['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'fist-bump', 'give', 'take', 'shrug', 'look-around', 'slump', 'look', 'touch', 'reach'];
+const OVERLAY_POSES: readonly string[] = ['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'handwork', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'fist-bump', 'give', 'take', 'shrug', 'look-around', 'slump', 'look', 'touch', 'reach'];
 export const ACTIVITY_OVERLAYS: ReadonlySet<string> = new Set([...OVERLAY_POSES, ...keyedIds(false), ...CLIPPED, ...OWN_ONCE, ...OWN_LOOPS]);
 /** Whole-body ids: the body point stays put and the viewer lays the body out from it along pose.yaw. */
 export const LYING: ReadonlySet<string> = new Set(['lie', 'nap', 'situps', 'bench-press', 'hammock', 'stargaze']);
@@ -169,6 +170,8 @@ export type ActivityFrame = {
   flute?:{weight:number};
   /** #2197: 0–1, how far the right hand has brought the food up to this rig's own mouth (humans.ts places it from the head). */
   mouth?: number;
+  /** Where the hands of one at work are about the point the world names (at-work.ts); without a point they are where `hands` has them. */
+  work?: Work;
   /** #8364: 0–1, how far the reaching hand is at the point the world names (a take's thing, a put's rest: humans.ts). */
   reach?: number;
   hands: [HandGoal | null, HandGoal | null] | null;
@@ -232,7 +235,7 @@ export function onRecordedHand(f: ActivityFrame | null, hand: 'left' | 'right' |
   if (!f || hand !== 'left' || !f.hands || (f.hands[0] && !f.rest?.[0]) || !f.hands[1]) return f;
   const swap = <T>(pair: [T, T]): [T, T] => [pair[1], pair[0]];
   return { ...f, hands: swap(f.hands), ...(f.handW ? { handW: swap(f.handW) } : {}), ...(f.handWeights ? { handWeights: swap(f.handWeights) } : {}), ...(f.rest ? { rest: swap(f.rest) } : {}), ...(f.places ? { places: swap(f.places) } : {}),
-    ...(f.curl ? { curl: swap(f.curl) } : {}), ...(f.rootHands ? { rootHands: swap(f.rootHands) } : {}), ...(f.meet ? { meet: swap(f.meet) } : {}), ...(f.fist ? { fist: swap(f.fist) } : {}) };
+    ...(f.curl ? { curl: swap(f.curl) } : {}), ...(f.rootHands ? { rootHands: swap(f.rootHands) } : {}), ...(f.meet ? { meet: swap(f.meet) } : {}), ...(f.fist ? { fist: swap(f.fist) } : {}), ...(f.work ? { work: { ...f.work, off: swap(f.work.off) } } : {}) };
 }
 /** Singing at a mic stand: the right hand eases onto the mic and holds it there; the left hangs easy and moves a little
  *  with the beat; she sways with the beat (one sway over two beats, eased in), leans a little toward the mic, her head
@@ -436,6 +439,10 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
       f.hands = [[0.3, -0.1, down + 0.02], [0.3 + 0.12 * k, -0.08, down + 0.02 - 0.06 * k]]; f.look = 0.35; return f; }
     case 'craft': { const s = Math.abs(Math.sin(t * 3)) * 0.08;
       f.hands = [[0.44, -0.08, -0.44], [0.46, 0.02, -0.36 + s]]; f.lean = 0.18; f.look = 0.45; return f; }
+    // work that goes on for a while: one hand makes small strokes where the world has the work, its palm a hand's breadth short of it,
+    // so that the fingers are there and not in it; the other lies by the work
+    case 'handwork': { const s = 0.5 - 0.5 * Math.cos(t * 5), far = Math.sin(t * 0.7) * 0.05;
+      f.hands = [[0.42, -0.08, -0.42], [0.44, 0.02 + far, -0.38 + 0.07 * s]]; f.work = { off: [null, [-0.1, far, 0.05 + 0.07 * s]], k: 1 }; f.rest = [true, false]; f.lean = 0.16; f.look = 0.4; return f; }
     case 'post-letter': { const k = S(tri(t * 0.5));
       f.hands = [null, [0.32 + 0.2 * k, 0.02, -0.25 + 0.05 * k]]; f.look = 0.1; return f; }
     case 'use-computer': { const ty = Math.sin(t * 11) * 0.012, mouse = S(Math.max(0, Math.sin(t * 0.37) - 0.55) * 2.2);

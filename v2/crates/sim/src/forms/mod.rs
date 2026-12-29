@@ -112,6 +112,7 @@
 pub mod ahead;
 pub mod amounts;
 mod chance;
+mod either_way;
 pub mod free_ground;
 mod links;
 mod posture;
@@ -753,6 +754,8 @@ struct Noted {
     leave: bool,
     /// It lets go of its own thing ([`lets_go`]), which is not asked again for whose it is.
     lets_go: bool,
+    /// Its two walks go to the ends of a way, whichever comes first ([`either_way`], #11808).
+    either_way: bool,
 }
 
 /// A body whose walk brought it to the place its act takes (#9214): the host decides whether what the act needs of the
@@ -832,7 +835,11 @@ fn off_thing<G: Geometry, R>(
     on: Option<Id>,
     off: Vec3,
 ) -> Option<Vec3> {
-    let node = on.unwrap_or(fr.node);
+    point_off(w, fr.body, on.unwrap_or(fr.node), off)
+}
+
+/// The point `off` from the origin of `node`, in the frame `body` stands in ([`off_thing`]).
+fn point_off<G: Geometry, R>(w: &World<'_, G, R>, body: Id, node: Id, off: Vec3) -> Option<Vec3> {
     let (parent, origin) = match w.geometry.read(node) {
         Some(s) => (s.parent?, s.position),
         None => {
@@ -840,10 +847,7 @@ fn off_thing<G: Geometry, R>(
             (n.parent()?, n.place().map_or(Vec3::ZERO, |p| p.position))
         }
     };
-    let (p, frame) = (
-        add(origin, off),
-        w.controller.body(fr.body)?.pose.frame.node,
-    );
+    let (p, frame) = (add(origin, off), w.controller.body(body)?.pose.frame.node);
     if parent == frame {
         Some(p)
     } else {
@@ -1101,6 +1105,10 @@ pub const WAY_WAITS: &str = "place-way-waits";
 /// The longest a sit waits on a body standing still in its way (#8853), µs: the bound a leave waits on its way out
 /// ([`WAY_OUT_WAIT`]), the one bounded wait of an accepted act.
 pub const WAY_WAIT: Micros = WAY_OUT_WAIT;
+/// A sit waits at the platform for its cabin (#11813): the seat goes round with a ride and is not there yet, or has just
+/// left. The sit is held, named once with when the cabin comes, and begins by itself then
+/// ([`crate::slots::Slots::cabin_comes`], [`crate::slots::PLATFORM_WAIT`]).
+pub const CABIN_WAITS: &str = "cabin-waits";
 /// How long a body the crowd kept from its place stands before it walks on to it (#10315), µs. It walks on until it has
 /// its place, and is no longer sent on [`WAY_WAIT`] after the first time it was kept from it: this bounds the ways
 /// planned in that time.
@@ -1372,6 +1380,8 @@ pub struct Forms {
     left: BTreeSet<RunId>,
     /// Runs whose sit waits on a body standing still in its way (#8853): when the wait ends, and the body last named.
     still_way: BTreeMap<RunId, (Micros, Id)>,
+    /// Runs whose sit waits at the platform for its cabin (#11813): when it comes.
+    cabins: BTreeMap<RunId, Micros>,
     /// The bodies each such wait has told: each is told once per wait, however often it is found in the way again.
     still_told: BTreeMap<RunId, BTreeSet<Id>>,
     /// Runs whose last walk the crowd ended short of its goal (#10315), until the step after it is taken or refused.
@@ -2233,6 +2243,27 @@ impl Forms {
             })
     }
 
+    /// Whether `run` is in a move that its act repeats for a while and that claims no leg.
+    fn works_on<G: Geometry, R: Reach>(&self, w: &World<'_, G, R>, run: RunId) -> bool {
+        use replica::bodies::{Class, Want};
+        let Some(Step::Move {
+            name,
+            repeat: Some(_),
+            ..
+        }) = self.runs.get(&run).and_then(|fr| fr.runner.step())
+        else {
+            return false;
+        };
+        named(w.library, w.tree, name).is_some_and(|m| {
+            !m.claims.iter().any(|c| {
+                matches!(
+                    c,
+                    Want::All(Class::Locomotion) | Want::One(Class::Locomotion)
+                )
+            })
+        })
+    }
+
     /// The Soul on `body` leaves its run: taken at once (`form-not-running` when there is none), and the run ends
     /// `left` at the next stable moment (the runner's rule). When `intent` names the act waiting on that run (#4187),
     /// only the waiting act is left: it ends `left` now and never starts, and the run goes on.
@@ -2273,8 +2304,9 @@ impl Forms {
             self.finish(w, run, name("left"), now);
             return Ok(());
         }
-        // A round (#7374) is safe to stop at any tick: the body stands where it is and lets go.
-        if self.runs.get(&run).is_some_and(|fr| fr.rounding) {
+        // A round (#7374) is safe to stop at any tick: the body stands where it is and lets go. So is a move the act
+        // makes again and again for a while, when it takes no leg (work at a bench): no round of it is one to finish.
+        if self.runs.get(&run).is_some_and(|fr| fr.rounding) || self.works_on(w, run) {
             self.finish(w, run, name("left"), now);
             return Ok(());
         }
@@ -2712,6 +2744,9 @@ impl Forms {
             && let Some(p) = w.tree.handle(node).and_then(|h| w.tree.node(h)?.place())
         {
             form_runner::turn(&mut steps, p.orientation)?;
+        }
+        if noted.either_way {
+            either_way::nearer_first(w, body, node, &mut steps);
         }
         // A move on the body itself (a wave, a stretch) is made where it stands: no approach walk to its own point,
         // which a seated body's legs would refuse (`resource-held`, #4143). So is a move on the thing whose seat or
@@ -3702,6 +3737,11 @@ impl Forms {
                 named: BTreeSet::new(),
                 leave,
                 lets_go,
+                either_way: act
+                    .entry
+                    .get("forms")
+                    .and_then(|f| f.get(act.form)?.get("either_way"))
+                    == Some(&replica::rules::json::Value::Bool(true)),
             },
         );
     }
@@ -4830,6 +4870,44 @@ impl Forms {
                     )
                     .pop()
                     .map(|(_, r)| r);
+                // #11813: its cabin is not at the platform: who walked there waits for it, when it comes soon.
+                let comes = matches!(&taken, Some(Err(r)) if r.name == "boarding-frame-away")
+                    .then(|| places.slots.cabin_comes(node, slot, now))
+                    .flatten();
+                if let Some(comes) = comes {
+                    self.seat_way.insert(run, (node, slot, lie, stand));
+                    // (once for each time it is to come: it may leave before the way to it is clear)
+                    if self.cabins.insert(run, comes) == Some(comes) {
+                        return;
+                    }
+                    fr.due = comes
+                        .saturating_add(span(fr.runner.ahead(), fr.runner.limits()))
+                        .min(fr.intent.expiry);
+                    // Its deadline's timer moves with it, as that of a sit held by a body in its way does.
+                    if let Some((&id, _)) = self.by_timer.iter().find(|(_, r)| **r == run)
+                        && w.due.clear(body, id).is_ok()
+                    {
+                        let _ = w.due.set(crate::timers::Timer {
+                            node: body,
+                            id,
+                            due: fr.due,
+                            name: name("souls:form-deadline"),
+                        });
+                    }
+                    self.waits.push((
+                        run,
+                        Refusal {
+                            name: CABIN_WAITS,
+                            detail: format!(
+                                "{}: your place on it is at the platform in {} s; you wait for it there and get in \
+                                 by yourself",
+                                show(node),
+                                secs_to(comes, now)
+                            ),
+                        },
+                    ));
+                    return;
+                }
                 match taken {
                     Some(Ok(n)) => {
                         // #8853: a sit that waited on a still body has its whole step from now, and its act is due
@@ -5548,6 +5626,7 @@ impl Forms {
         self.seat_way.remove(&run);
         self.still_way.remove(&run);
         self.still_told.remove(&run);
+        self.cabins.remove(&run);
         self.ended_short.remove(&run);
         let kept = self.crowded.remove(&run).is_some();
         self.rise_way.remove(&run);
@@ -5806,6 +5885,11 @@ impl Forms {
         }
         if self.walks.is_empty() {
             return;
+        }
+        for fr in self.runs.values_mut().filter(|fr| fr.walk.is_some()) {
+            if either_way::in_by_the_other(w, fr) {
+                fr.runner.last_is_this();
+            }
         }
         let staged = step(w.tree, w.geometry, now, w.seed, w.mint, &mut self.walks);
         // #7273: each walk's own entries (its marks) and its end go to its body as a body's own walk's do.

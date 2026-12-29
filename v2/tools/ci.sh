@@ -5,7 +5,7 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
-# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-nightly-storeys, worldd-slots, goes-back-0 to -3, wasm, client, optimised, speed-bars, facts-sim-0 to -4, facts-worldd-0 to -6,
+# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-nightly-storeys, worldd-slots, goes-back-0 to -4, wasm, client, optimised, speed-bars, facts-sim-0 to -4, facts-worldd-0 to -6,
 # facts-tools, crowd-gate or walk (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-nightly-storeys, worldd-slots, goes-back, speed-bars, crowd-gate and
 # the facts legs only in the daily and manual full runs, walk only when a world template changes). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
@@ -15,7 +15,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules and hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-nightly-storeys | worldd-slots | goes-back-[0-3] | wasm | client | optimised | speed-bars | facts-sim-[0-4] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | eden-uses | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-nightly-storeys | worldd-slots | goes-back-[0-4] | wasm | client | optimised | speed-bars | facts-sim-[0-4] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | eden-uses | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 # V2_SKIP: steps the change cannot reach, as ci-scope.mjs says (NOT_SIM): `sim-tests` is the sim crate's tests and the hatch.
 skip=${V2_SKIP:-}
 case "$skip" in '' | sim-tests) ;; *) echo "ci.sh: unknown V2_SKIP '$skip'" >&2; exit 2 ;; esac
@@ -291,23 +291,26 @@ older_run() {
 }
 # Whether the live release's engine starts on the worlds this build's served tests leave (#11651,
 # tests/edit_served/goes_back.rs): a rollback puts that engine back, and the worlds stay as this one wrote them. Part <0 to
-# 3> of edit_served, every fourth test, the restart scenes with 1, the shortest (28 Dec: 22, 23, 33 and 39 minutes with
-# them in 3; the job's limit is 45). Whether a test passes counts on its own leg, so a red one is only said here: its
-# world is asked all the same.
+# 4> of edit_served (`goes_back_part`), the restart scenes with 4. Until 28 Dec part 1 was a whole fourth and had those
+# scenes too, and took the job's 45 minutes. Whether a test passes counts on its own leg, so a red one is only said here:
+# its world is asked all the same.
 goes_back() {
   local at live all mine
   at=$(mktemp -d "${TMPDIR:-/tmp}/b.XXXXXX"); mkdir "$at/w" "$at/t"
   live=$(tools/live-worldd.sh "$at/live")
   step build-goes-back cargo test -p worldd --locked --test edit_served --test stage_restart --no-run
   all=$(cargo test -p worldd --locked --test edit_served -- --list --format terse | sed -n 's/: test$//p')
-  mine=$(awk -v k="$1" 'NR % 4 == k' <<<"$all")
+  mine=$(goes_back_part "$1" <<<"$all")
   # shellcheck disable=SC2086 # one filter per name
   step "worlds-of-the-tests-$1" worlds_of "$at" --test edit_served -- --exact $mine
-  [[ $1 != 1 ]] || step worlds-of-the-rest worlds_of "$at" --test stage_restart
+  [[ $1 != 4 ]] || step worlds-of-the-rest worlds_of "$at" --test stage_restart
   step "goes-back-$1" env LIVE_WORLDD="$live" KEPT_WORLDS="$at/w" TMPDIR="$at/t" cargo test -p worldd --locked --test edit_served -- \
     --ignored --nocapture --exact goes_back::the_live_release_starts_on_every_world_the_tests_left
   rm -rf "${at:?}"
 }
+# The names on standard input that part <0 to 4> runs: 0, 2 and 3 every fourth one, 1 and 4 half of the last fourth each.
+# Every name is in one part, so a new test needs no list.
+goes_back_part() { awk -v k="$1" '(NR % 8 == 5 ? 4 : NR % 4) == k'; }
 # The worlds of the tests in the arguments, kept in <folder>/w; one file system holds them and the tests' own folder.
 worlds_of() {
   local at=$1; shift
@@ -907,7 +910,7 @@ if on worldd-nightly-storeys && [[ -n $full ]]; then tests_worldd_nightly 1; fi
 [[ -z ${stair_failed:-} ]] || { echo "ci.sh: the stair's hundred seeds are under their bar (#9251)" >&2; exit 1; }
 [[ -z ${older_failed:-} ]] || { echo "ci.sh: a world an older build made did not pass here, or that build could not be fetched (#10197)" >&2; exit 1; }
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
-for k in 0 1 2 3; do if on "goes-back-$k" && [[ -n $full ]]; then goes_back "$k"; fi; done
+for k in 0 1 2 3 4; do if on "goes-back-$k" && [[ -n $full ]]; then goes_back "$k"; fi; done
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 # Five legs for sim: in three and in four, its slowest tests shared one (34 and 32 minutes, #11154). The two steps below are
 # on the legs with the shortest tests.

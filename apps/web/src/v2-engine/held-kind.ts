@@ -2,7 +2,7 @@
 import type {StoredDef} from '@souls/world-compiler';
 import type {HeldEntry} from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 /** What a thing in a hand is drawn as; `points`: those its kind names, its `grip`s among them (held-hold.ts). */
-export type HeldKind = {def:StoredDef;points:Record<string,{role:string;at:[number,number,number]}>;state:Record<string,boolean|number|string>};
+export type HeldKind = {def:StoredDef;points:Record<string,{role:string;at:[number,number,number]}>;state:Record<string,boolean|number|string|{value:number;per_s:number;set_us:number}>};
 /** Whether a def is the box of a kind's bounds (creator-kinds.ts `kindDef`): its look has not come, or it has none. */
 export const isBox=(def:StoredDef):boolean=>def.ref.endsWith('-box@1');
 type Resolver = (entry:HeldEntry,resolvedDef?:(ref:string)=>StoredDef|undefined)=>HeldKind|null;
