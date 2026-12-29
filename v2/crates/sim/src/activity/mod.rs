@@ -3140,7 +3140,9 @@ impl Activities {
     /// body, a node and a point: whether the body may stand there and reach it).
     ///
     /// #11932: as the frame is set, the places are laid on free ground ([`places::lay`]): `open` says whether a body may
-    /// stand on a place of a node with nothing solid between it and another point (of two whose kind says they stand across from each other, their middle), `step` how far
+    /// stand on a place of a node with nothing solid between it and another point (of two whose kind says they
+    /// stand across from each other, their middle; around each of a dance, [`places::SPARE`] where there is such ground),
+    /// `step` how far
     /// a member of a kind may step to its place where its moves say (a touch). They are laid clear of bodies at rest that
     /// are not members too, where there is such ground; with no free ground at all they stay where the members stand. The
     /// search asks the ground [`places::ASKS`] times a tick, and its members' places are given once it has ended. An
@@ -3273,10 +3275,19 @@ impl Activities {
                 let by = |p: Vec3, (dx, dz): (i64, i64)| Vec3::new(p.x + dx, p.y, p.z + dz);
                 let v = match round {
                     true => places::Lay::At((0, 0)),
-                    false => places::lay(&laid, o, &others, search, &mut asks, |m, v| {
-                        let p = by(m.place, v);
-                        open(m.body, node, p, if two { by(o, v) } else { p })
-                    }),
+                    false => {
+                        // A dance has room around each member too: they move there, beat after beat.
+                        let spare = (kind.across() && kind.beat).then_some(places::SPARE);
+                        places::lay(&laid, o, &others, spare, search, &mut asks, |m, v, way| {
+                            let p = by(m.place, v);
+                            let to = match way {
+                                Some(w) => by(p, w),
+                                None if two => by(o, v),
+                                None => p,
+                            };
+                            open(m.body, node, p, to)
+                        })
+                    }
                 };
                 if v == places::Lay::GoesOn {
                     continue;

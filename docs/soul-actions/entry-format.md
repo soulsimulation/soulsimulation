@@ -607,7 +607,8 @@ before anyone moves. A walk to a place ends within 5 cm of it, so a kind's place
 reach.
 The places are laid on free ground ([#11932](https://github.com/soulsimulation/soulsimulation/issues/11932)): where something solid stands on one, all of them move the least way to
 where nothing does, as far as `within_mm` or the move's reach allows. `"across": true` on a role says that two members
-stand across from each other and need the ground between them free as well: a dance of two, a hold, a touch. Where two such
+stand across from each other and need the ground between them free as well: a dance of two, a hold, a touch. Those of them on the
+beat (`on_beat`: a dance) are laid where each member has half a metre to spare on every side too, if there is such ground. Where two such
 have no free ground near enough and a thing is in the way, the accept is refused `together.no-room` and names it
 (where more ground is in reach than one answer can ask about, it is taken, and the search goes on). Without
 the word, and in any activity of three or more, they stay round what stands in their middle: a story circle round its fire.

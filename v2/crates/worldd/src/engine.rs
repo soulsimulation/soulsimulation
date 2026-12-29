@@ -4280,7 +4280,7 @@ fn laid_ahead(
     let laid = [of(0, *a0, p0), of(1, *a1, p1)];
     let by = |p: Vec3, (dx, dz): (i64, i64)| Vec3::new(p.x + dx, p.y, p.z + dz);
     let (mut search, mut asks) = (Search::default(), AT_ONCE);
-    let v = lay(&laid, middle, &[], &mut search, &mut asks, |m, v| {
+    let v = lay(&laid, middle, &[], None, &mut search, &mut asks, |m, v, _| {
         c.body(m.body)
             .is_some_and(|b| town.leads_from(b, by(m.place, v), by(middle, v)))
     });

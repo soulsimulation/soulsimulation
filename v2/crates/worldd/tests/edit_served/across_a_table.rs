@@ -100,6 +100,12 @@ fn i11932_two_across_a_table_dance_beside_it() {
         let p = v3(a.x + (b.x - a.x) * k / 20, 0, a.z + (b.z - a.z) * k / 20);
         assert!(!inside(p), "the table is between them: {a:?}, {b:?}");
     }
+    // Each has half a metre to spare on every side, less what a walk to a place ends short of it.
+    for p in [a, b] {
+        for (x, z) in [(450_000, 0), (-450_000, 0), (0, 450_000), (0, -450_000)] {
+            assert!(!inside(v3(p.x + x, 0, p.z + z)), "against the table: {p:?}");
+        }
+    }
     let apart = sim::spots::flat(a, b);
     assert!((apart - 1_200_000).abs() <= 150_000, "{apart} µm apart");
     for (p, from) in [(a, before[0]), (b, before[1])] {

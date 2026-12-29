@@ -276,10 +276,11 @@ pub struct Laid {
 }
 
 /// How far the search for free ground has come ([`lay`]): what it tries next, and the least shift found so far whose
-/// ground is free but where a body at rest keeps a place.
+/// ground is free but where a member has less room around it than asked, or a body at rest keeps a place.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Search {
     next: usize,
+    tight: Option<(i64, i64)>,
     beside: Option<(i64, i64)>,
 }
 
@@ -294,6 +295,25 @@ pub enum Lay {
     GoesOn,
 }
 
+/// How much ground, µm, each member of a dance has to spare on every side of its body where there is such ground, so that
+/// it moves beside a thing, not against it.
+pub const SPARE: i64 = 500_000;
+
+/// The ways round a place its room is asked in ([`lay`]), `spare` µm long on the ground (x, z).
+fn sides(spare: i64) -> [(i64, i64); 8] {
+    let slant = spare * 707 / 1_000;
+    [
+        (spare, 0),
+        (slant, slant),
+        (0, spare),
+        (-slant, slant),
+        (-spare, 0),
+        (-slant, -slant),
+        (0, -spare),
+        (slant, -slant),
+    ]
+}
+
 /// How many times the places being laid ask the ground in one tick, all activities together ([`lay`]): a count, never a
 /// clock, so every copy of the world finds the same ground at the same tick. The rest is asked in the ticks after.
 pub const ASKS: usize = 100;
@@ -304,16 +324,19 @@ pub const AT_ONCE: usize = 5 * ASKS;
 
 /// How far to shift places as they are first laid (#11932), µm on the ground (x, z): none where the ground of each is
 /// free (`free`: a member and the shift), else the least shift at which it is and every member may still walk to its
-/// place ([`Laid::within`], [`Laid::step`]), clear of the bodies `still` at rest too where there is such ground. Places
+/// place ([`Laid::within`], [`Laid::step`]), clear of the bodies `still` at rest too where there is such ground. With
+/// `spare` (µm), the least of those with that much free ground on every side of each member as well (`free` with the way
+/// from its place), where there is one. Places
 /// whose activity says no such distance stay where they are, and so do those a member stands too far from to begin with
 /// (it is left where it is, as before). It asks at most `asks` times, and a few more to finish the shift it is at.
 pub fn lay(
     laid: &[Laid],
     middle: Vec3,
     still: &[(Vec3, Size)],
+    spare: Option<i64>,
     search: &mut Search,
     asks: &mut usize,
-    mut free: impl FnMut(&Laid, (i64, i64)) -> bool,
+    mut free: impl FnMut(&Laid, (i64, i64), Option<(i64, i64)>) -> bool,
 ) -> Lay {
     let far = |a: Vec3, b: Vec3, v: (i64, i64)| sq(a.x + v.0 - b.x, a.z + v.1 - b.z);
     let to = |r: i64| i128::from(r).pow(2);
@@ -360,20 +383,30 @@ pub fn lay(
             continue;
         }
         let clear = keeps_room(&places, &still, v);
-        if !clear && search.beside.is_some() {
+        if !clear && (search.tight.is_some() || search.beside.is_some()) {
             continue;
         }
-        let open = laid.iter().all(|m| {
+        let mut ask = |m: &Laid, way: Option<(i64, i64)>| {
             *asks = asks.saturating_sub(1);
-            free(m, v)
-        });
-        match (open, clear) {
-            (true, true) => return Lay::At(v),
-            (true, false) => search.beside = Some(v),
-            _ => {}
+            free(m, v, way)
+        };
+        if !laid.iter().all(|m| ask(m, None)) {
+            continue;
         }
+        if !clear {
+            search.beside = Some(v);
+            continue;
+        }
+        let roomy = spare.is_none_or(|s| {
+            let ways = sides(s);
+            (laid.iter()).all(|m| ways.iter().all(|w| ask(m, Some(*w))))
+        });
+        if roomy {
+            return Lay::At(v);
+        }
+        search.tight.get_or_insert(v);
     }
-    search.beside.map_or(Lay::Nowhere, Lay::At)
+    (search.tight.or(search.beside)).map_or(Lay::Nowhere, Lay::At)
 }
 
 /// Where each member of a pair will stand once it has taken its place, before the pair starts (0.134 T1's accept

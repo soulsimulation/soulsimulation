@@ -829,7 +829,12 @@ fn i7111_a_ring_that_closes_up_is_laid_clear_of_a_leaver_at_rest() {
 fn i11932_a_pair_across_a_table_is_laid_on_free_ground() {
     use replica::kinds::sizes::Size;
     // A box 0.7 m by `long` round the middle between the two, who stand 1.3 m apart along x; a body keeps 0.28 m off it.
-    let run = |ring: bool, long: i64, within: Option<i64>, step: Option<i64>, still: &[Vec3]| {
+    let of = |ring: bool,
+              beat: bool,
+              long: i64,
+              within: Option<i64>,
+              step: Option<i64>,
+              still: &[Vec3]| {
         let mut w = world(2, 0x77);
         if ring {
             shaped(&mut w, replica::arrange::Shape::Ring, 1_000_000, 30);
@@ -841,6 +846,7 @@ fn i11932_a_pair_across_a_table_is_laid_on_free_ground() {
         for r in &mut w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").roles {
             (r.within, r.across) = (within, true);
         }
+        w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").beat = beat;
         let act = w.pair(0, 1, 0);
         let (root, bodies) = (w.root, w.bodies.clone());
         let o = w.c.body(bodies[0]).expect("a body").pose.position;
@@ -855,7 +861,7 @@ fn i11932_a_pair_across_a_table_is_laid_on_free_ground() {
             Vec3::new(a.x + (b.x - a.x) * k / 20, 0, a.z + (b.z - a.z) * k / 20)
         };
         // The search is spread over ticks; nobody is given a place before it has ended.
-        let todo = laid(&mut w, 2, |w, asked| {
+        let todo = laid(&mut w, if beat { 18 } else { 2 }, |w, asked| {
             w.acts.pending_places(
                 |b| {
                     let k = bodies.iter().position(|x| *x == b)?;
@@ -899,6 +905,9 @@ fn i11932_a_pair_across_a_table_is_laid_on_free_ground() {
     fn len_of(p: Vec3) -> i64 {
         apart(p, Vec3::ZERO)
     }
+    let run = |ring: bool, long: i64, within: Option<i64>, step: Option<i64>, still: &[Vec3]| {
+        of(ring, false, long, within, step, still)
+    };
     // A table: both walk to the ground beside its end, as near as that is, and stand as far from each other as ever.
     let (clear, off, between, mid) = run(true, 1_600_000, Some(5_000_000), None, &[]);
     assert!(clear && (1_080_000..=1_200_000).contains(&off), "{off} µm");
@@ -907,6 +916,12 @@ fn i11932_a_pair_across_a_table_is_laid_on_free_ground() {
     let there = Vec3::new(mid.x + 600_000, 0, mid.z);
     let (clear, off, _, other) = run(true, 1_600_000, Some(5_000_000), None, &[there]);
     assert!(clear && off <= 2_500_000 && apart(mid, other) > 5_000);
+    // A dance goes on to where each has half a metre to spare, and takes the nearest without it where that is too far.
+    let (clear, off, between, _) = of(true, true, 1_600_000, Some(5_000_000), None, &[]);
+    assert!(clear && (1_580_000..=1_700_000).contains(&off), "{off} µm");
+    assert!((between - 1_200_000).abs() <= 5_000, "{between} µm apart");
+    let (clear, off, _, _) = of(true, true, 1_600_000, Some(1_300_000), None, &[]);
+    assert!(clear && (1_080_000..=1_130_000).contains(&off), "{off} µm");
     // Nearer than any free ground: they stay where they stood.
     let (clear, off, _, _) = run(true, 1_600_000, Some(500_000), None, &[]);
     assert!(!clear && off <= 2_000, "{off} µm");
