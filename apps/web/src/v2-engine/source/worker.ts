@@ -170,6 +170,17 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   return ifRead(rec, replica.roamAt); // #10179: what the world itself moves, if the replica can say where it is or it has a look to stand in
 }
 
+/** #8120: the replica's memory for a world, taken in one step before its baseline is read: a state is some 8.5 times its
+ *  baseline's bytes there. It grows 64 KB at a time otherwise, more than a thousand times for a big world, and an engine that cannot
+ *  grow it where it lies (a phone's) copies all of it each time. Room that is not used is never touched, and so costs nothing. */
+const ROOM_PER_BYTE = 10;
+type Room = { memory: WebAssembly.Memory; __wbindgen_malloc?: (bytes: number, align: number) => number; __wbindgen_free?: (at: number, bytes: number, align: number) => void };
+function takeRoom(module: unknown, bytes: number) {
+  const wasm = module as Room | undefined;
+  if (!wasm?.__wbindgen_malloc || !wasm.__wbindgen_free || wasm.memory.buffer.byteLength >= bytes) return;
+  const at = wasm.__wbindgen_malloc(bytes, 1);
+  if (at) wasm.__wbindgen_free(at, bytes, 1); // kept by the allocator, for what comes next
+}
 const everyIn = (copy: StreamPlayer): NodeRec[] => everyNode((which, arg) => decode(copy.query(encode(new Map<number, unknown>([[1, which], [2, arg]])))), () => decode(copy.snapshot()) as Map<number, unknown>[], nodeRec);
 
 type StreamPointer = Pointer & { header: string; baseline?: string; generation?: string; legacyVersion?: number; legacyNext?: number; legacyHash?: string; handoffFrom?: string };
@@ -178,7 +189,7 @@ async function run(stream: URL) {
   // #4898: the first pointer is asked for while the WASM loads; only reading it needs the WASM.
   refused = false;
   let asked: Promise<Uint8Array | null> | null = get(new URL('pointer', stream), READ_MS).catch(() => null);
-  await init();
+  const wasm = await init();
   // A starting/restarting world may not have published its pointer yet. Keep one bounded read in flight;
   // parse only after it answers, outside the retry catch, so invalid pointer bytes remain a visible error.
   let first: Uint8Array | null = null;
@@ -548,6 +559,7 @@ async function run(stream: URL) {
     if ((globalThis.crypto?.subtle ? hex(new Uint8Array(await crypto.subtle.digest('SHA-256', baseline as BufferSource))) : sha256Hex(baseline)) !== p.baseline) throw new Error('stream-baseline-hash');
     refuseFormat(p, baseline);
     coverTo ??= performance.now() + COVER_MS;
+    takeRoom(wasm, baseline.length * ROOM_PER_BYTE);
     const nextPlayer = StreamPlayer.fromBaseline(header, baseline);
     let nodes: NodeRec[], nextVersion: number;
     try {
