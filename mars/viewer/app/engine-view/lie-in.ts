@@ -15,3 +15,24 @@ export function laidIn(s: { length_mm?: unknown; slope_mdeg?: unknown; edge_mm?:
   const [feet, head] = Array.isArray(s.length_mm) ? s.length_mm : [], within = lieInOf([feet / 1000, head / 1000, (typeof s.slope_mdeg === 'number' ? s.slope_mdeg : 0) / 180_000 * Math.PI]);
   return { ...(within ? { within } : {}), ...(typeof s.edge_mm === 'number' && s.edge_mm > 0 ? { edge: s.edge_mm } : {}) };
 }
+
+/** How far a body has come at one moment of its way between two poses, shares: `u` all of it but, where it says so, its knees, its hips and the way it is
+ *  turned; `up`: how much higher it is than straight between the two, m. Over an edge also `away`: m off it; `lifts`: the legs held out over it; `draws`: drawn in. */
+export type Course = { u: number; knee?: number; hip?: number; turn?: number; up?: number; away?: number; lifts?: number; draws?: number };
+/** The same easing as rig.ts has, which loads the renderer. */
+const smooth = (k: number) => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k));
+/** Over the edge of a place no lower than it (a bed, a bench): how long sitting down there (or standing up from it) takes, and the swing of the legs up (or down), s: getting up is
+ *  quicker, as a walk may follow it. In the swing the knees are straight first, the hips begin to straighten half-way, and the body lifts a little, m: less into a place at the height of a
+ *  bed or a bench than into one lower down, where a rim may stand above it, or 0.8 m up and more, where short legs hang from its edge. They turn faster than they sit down.
+ *  The world has no record of the way over the edge: a listed stand-in. How high the edge is the entry says, where it is not as high as the place (#11741, lie-within.ts). */
+export const PLAIN = {
+  SIT: { lie: 0.6, rise: 0.5 }, SWING: { lie: 1.1, rise: 0.8 },
+  course: (q: number, swings: boolean, place: number, _edge?: number): Course => swings
+    ? { u: smooth((q - 0.25) / 0.75), knee: smooth(q * 2), hip: smooth((q - 0.5) / 0.5), up: (0.03 + 0.05 * Math.max(0, Math.min(1, Math.max((0.45 - place) / 0.1, (place - 0.5) / 0.3)))) * Math.sin(Math.PI * q) }
+    : { u: smooth(q), turn: smooth(Math.min(1, q * 1.6)) },
+};
+/** How far somebody is on their way `age` s after it began: 0 standing beside the place, 1 sitting on its edge, 2 lying. */
+export function stageOf({ SIT, SWING }: Pick<typeof PLAIN, 'SIT' | 'SWING'>, kind: 'lie' | 'rise', age: number): number {
+  const sit = SIT[kind], swing = SWING[kind];
+  return kind === 'lie' ? age < sit ? age / sit : 1 + (age - sit) / swing : age < swing ? 2 - age / swing : 1 - (age - swing) / sit;
+}

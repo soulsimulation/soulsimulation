@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { UP, armTo, legTo, palmToward, place, setWorldQuat, smooth, turn, type Arm, type Leg, type Spine } from './rig.ts';
-import type { LieIn } from './lie-in.ts';
+import type { Course, LieIn } from './lie-in.ts';
 
 /** How far the skin stays from the place, and the soles and the crown from its ends, m. */
 const SKIN = 0.012, END = 0.02;
@@ -105,11 +105,9 @@ export function intoPlace<R>(v: Body<R>, { head, trunk }: { head: R; trunk: R },
 /** Over an edge that is higher than the place itself: whoever comes turns their back to it before they sit down on it, lifts their legs over it, turns
  *  on it, and only then comes down into the place. How long each half takes, s. */
 export const SIT = { lie: 0.8, rise: 0.5 }, SWING = { lie: 1.2, rise: 0.8 };
-/** How far a body has come at one moment of its way between two poses, shares: `u` all of it but, where it says so, its knees, its hips and the way it is
- *  turned; `up`: how much higher it is than straight between the two, m. Over an edge also `away`: m off it; `lifts`: the legs held out over it; `draws`: drawn in. */
-export type Course = { u: number; knee?: number; hip?: number; turn?: number; up?: number; away?: number; lifts?: number; draws?: number };
-/** Share `q` of sitting down on an edge `high` m above the place, or (`swings`) of the swing over it. As they turn their back to it they are a little off it: knees and toes need the room. */
-export function course(q: number, swings: boolean, high: number): Course {
+/** Share `q` of sitting down on an edge at height `edge` over the place at `place`, or (`swings`) of the swing over it. As they turn their back to it they are a little off it: knees and toes need the room. */
+export function course(q: number, swings: boolean, place: number, edge = place): Course {
+  const high = edge - place;
   if (!swings) return { u: smooth((q - 0.35) / 0.65), turn: smooth(q / 0.55), away: 0.1 * Math.sin(Math.PI * Math.min(1, q / 0.75)) };
   const u = smooth((q - 0.2) / 0.44), down = smooth((q - 0.62) / 0.38);
   return { u, up: 0.05 * Math.sin(Math.PI * Math.min(1, q / 0.64)) + high * (u - down), lifts: smooth(q / 0.24) * (1 - down), draws: smooth((q - 0.4) / 0.22) };

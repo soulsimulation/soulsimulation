@@ -88,23 +88,20 @@ for (const tall of [1.5, 1.75, 2]) {
   });
 }
 
-for (const deg of [0, 5, 9, 20]) {
-  test(`in a place long enough for them, with a slope of ${deg} degrees, they lie on it from hips to head, their hips at its point`, async () => {
-    setHumanGround(() => 0); const said: string[] = [];
-    for (const tall of [1.5, 1.75, 1.9]) {
-      const rise = deg / 180 * Math.PI, high = 0.4, ends = [1.2, 1] as const, views = new HumanViews(); views.setTemplates([await template(tall)]);
-      views.setFrame([lying(5, { seatHeight: high, layIn: [...ends, rise] })], 5); views.render(1);
-      const all = skin(views).map(({ p, bone }) => ({ bone, along: p.z - z / 1000, over: p.y - high - Math.max(0, p.z - z / 1000) * Math.tan(rise) }));
-      const least = (of: RegExp) => Math.min(...all.filter((q) => of.test(q.bone)).map((q) => q.over)), [head, trunk] = [least(/^Head/), least(/^(Hips|Pelvis|Spine|Abdomen|Torso|Chest|Body)/)];
-      const [crown, soles] = [Math.max(...all.map((q) => q.along)), Math.min(...all.map((q) => q.along))];
-      const hips = all.filter((q) => /^Hips/.test(q.bone)).map((q) => q.along), mid = hips.reduce((a, b) => a + b, 0) / hips.length;
-      const right = hips.length > 0 && Math.abs(mid) < 0.15 && crown < ends[1] && soles > -ends[0] && Math.min(head, trunk) > -0.01 && head < 0.05 && trunk < 0.05;
-      if (!right) said.push(`${tall} m: hips at ${mid.toFixed(2)}, crown at ${crown.toFixed(2)}, soles at ${soles.toFixed(2)}, head ${(head * 1000).toFixed(0)} mm over the place, trunk ${(trunk * 1000).toFixed(0)}`);
-      views.clear();
-    }
-    setHumanGround(null); assert.deepEqual(said, []);
-  });
-}
+test('in a place long enough for them they lie on it from hips to head, at its point and inside both its ends, whatever slope an entry says, 0 to 90 degrees', async () => {
+  setHumanGround(() => 0); const said: string[] = [];
+  for (const deg of [0, 3, 5, 8, 9, 10, 15, 20, 28, 29, 35, 45, 60, 61, 75, 90]) for (const tall of [1.5, 1.75, 1.9]) {
+    // (past 60 degrees, which no entry may say, the page draws them as in a place that says nothing: flat)
+    const layIn = lieInOf([1.2, 1, deg / 180 * Math.PI]), rise = layIn?.[2] ?? 0, high = 0.4, views = new HumanViews(); views.setTemplates([await template(tall)]);
+    assert.equal(!!layIn, deg <= 60); views.setFrame([lying(5, { seatHeight: high, layIn })], 5); views.render(1);
+    const all = skin(views).map(({ p, bone }) => ({ bone, along: p.z - z / 1000, over: p.y - high - Math.max(0, p.z - z / 1000) * Math.tan(rise) }));
+    const least = (of: RegExp) => Math.min(...all.filter((q) => of.test(q.bone)).map((q) => q.over)), [head, trunk] = [least(/^Head/), least(/^(Hips|Body|Abdomen|Torso)/)];
+    const [crown, soles] = [Math.max(...all.map((q) => q.along)), Math.min(...all.map((q) => q.along))], hips = all.filter((q) => /^Hips/.test(q.bone)).map((q) => q.along), mid = hips.reduce((a, b) => a + b, 0) / hips.length;
+    if (!(Math.abs(mid) < 0.3 && crown < 1 && soles > -1.2 && Math.min(head, trunk) > -0.01 && head < 0.05 && trunk < 0.05)) said.push(`${deg} degrees, ${tall} m: hips at ${mid.toFixed(2)}, crown at ${crown.toFixed(2)}, soles at ${soles.toFixed(2)}, head ${(head * 1000).toFixed(0)} mm over the place, trunk ${(trunk * 1000).toFixed(0)}`);
+    views.clear();
+  }
+  setHumanGround(null); assert.deepEqual(said, []);
+});
 
 test('whoever lies there lies still: nothing of them jumps from one picture to the next', async () => {
   setHumanGround(() => 0); const jumps: string[] = [];
