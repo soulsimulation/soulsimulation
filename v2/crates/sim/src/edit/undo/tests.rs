@@ -1748,7 +1748,7 @@ fn i11801_the_numbers_a_thing_is_drawn_by_are_undone_with_its_boxes() {
     let r = w.undo(&mut ok()).expect("undone");
     assert!(r.stays.is_empty(), "nothing stays");
     assert_eq!(held(&w), [Some(none), Some(boxes(100))]);
-    w.redo(&mut ok()).expect("redone");
+    w.redo().expect("redone");
     assert_eq!(held(&w), wide);
 }
 
