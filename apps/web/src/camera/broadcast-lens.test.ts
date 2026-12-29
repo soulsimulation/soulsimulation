@@ -497,17 +497,18 @@ test('Broadcast\'s place has nothing drawn close before the lens and shows every
 
 test('Broadcast\'s choice of a place goes through the drawn scene once, and on a slow device stops asking more than the head after a few milliseconds', async () => {
   const { FollowPlanner, OPEN } = await import('./planner/planner.ts');
-  for (const slow of [0, OPEN.ms + 1]) {
+  const machine = performance.now; let ms = 1000; performance.now = () => ms;  // (its own clock: only a look costs time)
+  try { for (const slow of [0, OPEN.ms + 1]) {
     let gone = 0, inside = false, out = 0, short = 0;
     const probe = Object.assign((ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
       if (!inside) out++;
       if (Math.hypot(bx - ax, by - ay, bz - az) > OPEN.near + 1e-6) return true;
-      short++; for (const end = performance.now() + slow; performance.now() < end;); return false;
+      short++; ms += slow; return false;
     }, { together: <T>(run: () => T): T => { gone++; inside = true; try { return run(); } finally { inside = false; } } });
     const pose = new FollowPlanner(new SpaceMap(), probe).update(0, 1 / 30, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, lens: 45 }, { eye: [40, 1.6, 40], look: [0, 1, 0], fov: 45, aspect: 16 / 9 });
     assert.deepEqual([gone, out], [1, 0], 'one pass, every look in it');
     if (slow) { assert.equal(short, 1, `${short} looks close to the lens`); assert.ok(Math.hypot(pose.eye[0], pose.eye[2]) < 30, `it films from ${pose.eye}`); } else assert.ok(short > 1);
-  }
+  } } finally { performance.now = machine; }
 });
 
 /** How near a line passes to the head of a Soul standing at `p` (m). */

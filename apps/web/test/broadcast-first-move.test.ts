@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { afterEach, beforeEach, test } from 'node:test';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { arrivalMark } from '../src/arrival-marks.ts';
 import { BOWS, FIRST_MOVE, FirstMove, measure, Opener, OPENS, Search, wayBy, type Look, type Drawn } from '../src/camera/first-move.ts';
@@ -8,6 +8,9 @@ import { onScreen, SHARES, type MoveIn } from '../src/camera/broadcast-moves.ts'
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
 
 // #11377: once an opening the camera travels from the overview to the first scene, then only cuts.
+// The page looks for a way for a few milliseconds a picture. Here each look at the clock is 0.05 ms later, so every picture does the same share of the search on a fast machine and on a busy one.
+const machine = performance.now; let ms = 0;
+beforeEach(() => { ms = 0; performance.now = () => ms += .05; }); afterEach(() => { performance.now = machine; });
 type V3 = [number, number, number];
 const apart = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const turned = (a: Look, b: Look) => { const d = (p: Look) => { const v = p.target.map((x, i) => x - p.position[i]), l = Math.hypot(...v); return v.map(x => x / l); }, [u, v] = [d(a), d(b)]; return Math.acos(Math.min(1, u[0] * v[0] + u[1] * v[1] + u[2] * v[2])) * 180 / Math.PI; };

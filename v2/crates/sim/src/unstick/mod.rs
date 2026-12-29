@@ -26,7 +26,9 @@
 //!   order ends by name, `goal-unreachable`, naming what it
 //!   waited for and a next step ([`UNREACHABLE_NEXT`]); one that ends inside another body's room is then stepped back
 //!   out of it, as a step aside of its own body, so it stands with the room a walk answered done keeps ([`back_out`],
-//!   #5711). Each is a [`Record`] in [`Ladder::log`].
+//!   #5711). Each is a [`Record`] in [`Ladder::log`]. Where somebody lies at an end of its way with no room
+//!   beside, no rung helps: it is planned round them, or the world walks one who sleeps aside, or its order ends and
+//!   says who lies there ([`lying`], #11528).
 //! - **Still bodies** (Gene's decision, 0.132 A2-3: no Soul is left stuck). When the only way is blocked, the world
 //!   moves a still body aside by the smallest step that clears the walker's line: across that line, to
 //!   [`CLEAR`] from it, onto legal ground and clear of every other body, the nearer side first, at walking speed and
@@ -70,18 +72,20 @@
 //!
 //! Integers only: µm and µs. Not here: the order to stay (E3), refusing edits (G2), the auditor (K11), births (K10).
 
+pub mod lying;
 pub mod town;
 
 use crate::controller::{Controller, Track};
 use crate::gaits::Ground;
 use crate::ground::Piece;
 use crate::ground::exits::{self, Finding};
-use crate::host::{Runner, named, waiting};
+use crate::host::{Runner, lies_on_floor, named, waiting};
 use crate::links::turns::ROOM;
 use crate::routes::Mask;
 use crate::walk::stall::OnLine;
-use crate::walk::town::Town;
+use crate::walk::town::{LYING_NEAR, Town};
 use crate::walk::{Leg, World, node_of};
+use lying::{LYING_BY, Past};
 use replica::effects::Refusal;
 use replica::encode::Value;
 use replica::host::{F_HELD, F_SHOULDER, Progress};
@@ -102,6 +106,9 @@ pub const SHOULDER: Micros = 9_000_000;
 /// The next step a `goal-unreachable` ending names (E16): what its Soul can do that the ladder has not.
 pub const UNREACHABLE_NEXT: &str =
     "next: ask those in the way to make way, then walk again, or walk by another way";
+/// And one whose way ends where somebody lies (#11528), whom asking does not move while they sleep.
+pub const LIES_NEXT: &str =
+    "next: walk by another way, or walk again when nobody lies there any more";
 /// Then its order ends by name. The design's 20 s is a bound; 15 s ends a jam that starts within 5 s of a walk's
 /// start inside 20 s of it.
 pub const END: Micros = 15_000_000;
@@ -1090,6 +1097,11 @@ pub struct Ladder {
     /// Who stands for something on its way that goes by, as long as an end of that is known (#4932): no rung for them,
     /// and their time without progress begins anew after it. The caller says who.
     pub let_by: BTreeSet<Id>,
+    /// The walks that stand before a way at whose end somebody lies ([`lying`], #11528).
+    lying: BTreeMap<Id, lying::Lying>,
+    /// Whether the caller answers [`Ladder::lie_before`]: the world walks one who sleeps out of a way. Else such a walk
+    /// ends.
+    pub asks_who_lies: bool,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -1223,6 +1235,8 @@ impl Ladder {
             .retain(|who, _| running.contains(who) || outs.contains(who));
         let walkers = &self.walkers;
         self.clocks.retain(|who, _| walkers.contains_key(who));
+        let walks = |who: &Id, order: Id| walkers.get(who).is_some_and(|w| w.order == order);
+        self.lying.retain(|who, l| walks(who, l.order));
         self.shut
             .retain(|who, _| runner.controller.body(*who).is_some());
     }
@@ -2000,7 +2014,35 @@ impl Ladder {
                 }
             }
             let idle = c.idle;
-            if idle >= END {
+            // Before a link, or as near it as whoever lies there lets it come.
+            let link = waits
+                .map(|(l, _)| l)
+                .or(leg.link.filter(|_| gap <= LYING_BY));
+            let lies = match link {
+                Some(l) if !held && (idle >= REROUTE || self.lying.contains_key(&who)) => {
+                    let to = (l, leg.link.map(|_| leg.to));
+                    lying::lie_at(runner, town, who, to, &BTreeSet::new())
+                }
+                _ => OnLine::new(),
+            };
+            let lies = match self.past_lying(runner, town, (who, order), link, lies) {
+                Past::Shut(by) => by,
+                Past::Open(false) => OnLine::new(),
+                Past::Open(true) => {
+                    self.clocks.insert(who, fresh);
+                    continue;
+                }
+                Past::Waits => {
+                    if let Some(c) = self.clocks.get_mut(&who) {
+                        c.at = now;
+                    }
+                    continue;
+                }
+            };
+            let Some(c) = self.clocks.get_mut(&who) else {
+                continue;
+            };
+            if idle >= END || !lies.is_empty() {
                 // E16: the ending names a next step, as every refusal does.
                 let way =
                     |l: Id| format!("the {} ({})", town.called(l), replica::world_model::show(l));
@@ -2022,13 +2064,25 @@ impl Ladder {
                         )
                     }
                 };
-                let detail = format!(
-                    "you came no nearer for {} seconds, {place}; {UNREACHABLE_NEXT}",
-                    idle / SECOND
-                );
+                let detail = match link {
+                    Some(l) if !lies.is_empty() => format!(
+                        "somebody lies at {}, with no room beside; {LIES_NEXT}",
+                        way(l)
+                    ),
+                    _ => format!(
+                        "you came no nearer for {} seconds, {place}; {UNREACHABLE_NEXT}",
+                        idle / SECOND
+                    ),
+                };
                 // #5711: read before the ending drops its ask.
                 let thing = runner.thing_of(who);
-                if self.served
+                if self.served && !lies.is_empty() {
+                    let mut near: Vec<_> = lies.iter().map(|&(id, far, _)| (far, id)).collect();
+                    near.sort_unstable();
+                    self.shut
+                        .insert(who, near.into_iter().map(|(_, id)| id).collect());
+                    self.closed.insert(order, (lies, OnLine::new()));
+                } else if self.served
                     && let Some(by) = self.closers(runner, town, who)
                 {
                     let placed = self.placed_closers(runner, town, who).unwrap_or_default();

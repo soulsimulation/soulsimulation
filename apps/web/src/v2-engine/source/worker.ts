@@ -32,6 +32,7 @@ import { drop } from './unread.ts';
 import { FarGround, type GroundMsg, type Tile } from './far-ground.ts';
 import { asQueried, EarlyRows, readTold, type Change } from './early-rows.ts';
 import { PassedParts } from './passed-parts.ts';
+import { roomFor, takeRoom } from './room.ts';
 
 /** Parts fetched at once from the one played (#3822): a joiner far behind is not one round trip a part. 64 (#4898):
  *  a cold arrival on an hour-old checkpoint reads some 7,000 small part files. Only while no read is refused (#5068). */
@@ -176,7 +177,7 @@ async function run(stream: URL) {
   // #4898: the first pointer is asked for while the WASM loads; only reading it needs the WASM.
   refused = false;
   let asked: Promise<Uint8Array | null> | null = get(new URL('pointer', stream), READ_MS).catch(() => null);
-  await init();
+  const started = await init();
   // A starting/restarting world may not have published its pointer yet. Keep one bounded read in flight;
   // parse only after it answers, outside the retry catch, so invalid pointer bytes remain a visible error.
   let first: Uint8Array | null = null;
@@ -546,11 +547,11 @@ async function run(stream: URL) {
     if ((globalThis.crypto?.subtle ? hex(new Uint8Array(await crypto.subtle.digest('SHA-256', baseline as BufferSource))) : sha256Hex(baseline)) !== p.baseline) throw new Error('stream-baseline-hash');
     refuseFormat(p, baseline);
     coverTo ??= performance.now() + COVER_MS;
+    const state = (decode(baseline) as Map<number, unknown>).get(3) as Map<number, unknown>, nextVersion = num(state.get(1));
+    if (!player) takeRoom(started, roomFor(baseline.length, (state.get(2) as unknown[] | undefined)?.length ?? 0));   // once: before the first world is read
     const nextPlayer = StreamPlayer.fromBaseline(header, baseline);
-    let nodes: NodeRec[], nextVersion: number;
+    let nodes: NodeRec[];
     try {
-      const baselineRecord = decode(baseline) as Map<number, unknown>;
-      nextVersion = num((baselineRecord.get(3) as Map<number, unknown>).get(1));
       if (p.legacyHash && nextPlayer.publicHash() !== p.legacyHash) throw new Error('stream-handoff-baseline');
       late.clear(); // this baseline's words hold all its state names
       if (said) addWords(await wordsFile(path(p, 'baseline.text'), said, WORDS_TRIES));

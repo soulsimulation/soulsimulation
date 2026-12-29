@@ -1,7 +1,7 @@
 // #10950: a double click lands at a person's height, looking ahead. The page's own parts (WorldNavigation, OrbitControls,
 // WorldRtsCamera, the ground clamp) in LiveWorld's order of a frame; the drawn world is boxes and a land.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { afterEach, beforeEach, test } from 'node:test';
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createWorldOrbitControls, WorldNavigation } from '../WorldNavigation.ts';
@@ -9,6 +9,10 @@ import { WorldRtsCamera } from '../WorldRtsCamera.ts';
 import { cameraGround } from '../WorldCameraGround.ts';
 import { freeLens } from './free-lens.ts';
 import { choosing, flightSeconds, landing, LANDING, type Body, type Click, type LandingWorld } from './landing.ts';
+
+// The page thinks for a few milliseconds a picture. Here each look at the clock is 0.05 ms later: every picture does the same share on a fast machine and on a busy one.
+const machine = performance.now; let ms = 0;
+beforeEach(() => { ms = 0; performance.now = () => ms += .05; }); afterEach(() => { performance.now = machine; });
 
 type Ground = (x: number, z: number) => number | null;
 /** x, underside, z (its middle), width, height, depth. */
