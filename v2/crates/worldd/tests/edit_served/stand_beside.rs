@@ -33,27 +33,11 @@ fn i11884_nobody_comes_to_stand_in_one_who_lies() {
         assert_eq!(got.kind, 1, "{got:?}");
         ends
     };
-    let at = to(0, lawn);
+    to(0, lawn);
     let away = to(1, v3(lawn.x + 4 * M, 0, lawn.z + 3 * M));
     let me = body_of(&w, w.souls[0]);
     // An hour of it: they lie there for the whole of the row.
     hands[0].send("eden:stargaze", me, BTreeMap::new());
-    let ahead = {
-        let mut turn = None;
-        for p in logged_all(&w) {
-            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
-                for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                    turn = if b == me {
-                        Some(pose.orientation)
-                    } else {
-                        turn
-                    };
-                }
-            }
-        }
-        turn.expect("a body row").rotate(v3(M, 0, 0)).unwrap()
-    };
-    let along = |mm: i64| v3(at.x + ahead.x * mm / 1000, 0, at.z + ahead.z * mm / 1000);
     let mut to = |k: usize, at: Vec3| {
         hands[k].walk_to(w.ground, at);
         let got = socket_end(&mut hands[k].s);
@@ -67,6 +51,24 @@ fn i11884_nobody_comes_to_stand_in_one_who_lies() {
     };
     // The world gets them down first.
     to(1, v3(away.x - M, 0, away.z));
+    // Which way they lie, now that they do.
+    let (at, ahead) = {
+        let mut turn = None;
+        for p in logged_all(&w) {
+            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if b == me {
+                        turn = Some(pose);
+                    }
+                }
+            }
+        }
+        let lies = turn.expect("a body row");
+        println!("#11884 | they lie at {lies:?}");
+        let ahead = lies.orientation.rotate(v3(M, 0, 0)).unwrap();
+        (lies.position, ahead)
+    };
+    let along = |mm: i64| v3(at.x + ahead.x * mm / 1000, 0, at.z + ahead.z * mm / 1000);
     for mm in [0, 570, -570, 300] {
         let ends = to(1, along(mm));
         let gap = sim::spots::to_segment(ends, along(570), along(-570));
