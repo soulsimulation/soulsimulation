@@ -22,7 +22,8 @@ import { userAuthHeaders } from '../auth-session.ts';
 import { worldKey, worldPath } from '../world-path.ts';
 import { requestFollowSoul, soulPresent } from '../follow-soul-request.ts';
 import { loadAlone } from '../quietly.ts';
-import { closeApproval, closedHere, lineHere, listSaid, newSoulAwaited, newSoulCame, safeLocal, WINDOW_POLL_MS } from './window-approvals.ts';
+import { approvedElsewhere, closeApproval, closedHere, lineHere, listSaid, newSoulAwaited, newSoulCame, replacedBy, safeLocal, WINDOW_POLL_MS } from './window-approvals.ts';
+export { approvedElsewhere, replacedBy };
 import { countPairing } from '../visitor-counts.ts';
 import { accountSoulsOf, v2Approved, v2WorldName } from '../v2-engine/owner-mailbox.ts';
 import { v2Creator } from './god-api.ts';
@@ -80,21 +81,6 @@ export function nextWaiting(list: readonly WaitingPair[], closed: ReadonlySet<st
 /** The codes the directory's list held at its last answer, and when (a card still asking reads it: approvedElsewhere). */
 let lastWaiting: { codes: ReadonlySet<string>; at: number } | null = null;
 
-/** First run (#5764): a card still asking whose request has left the waiting list was answered somewhere else, most
- *  often on the agent's pairing link. The Soul it made is the one Soul of the person's on this world (`now`) that was
- *  not theirs when the card opened (`before`); null while there is not exactly one. */
-export function approvedElsewhere(before: ReadonlySet<string> | null, now: readonly { id: string }[]): string | null {
-  if (!before) return null;
-  const fresh = now.filter((s) => !before.has(s.id));
-  return fresh.length === 1 ? fresh[0].id : null;
-}
-
-/** #6304 A3: the card shown (`active`) was replaced: it left the directory's list (`listed`, its last answer) and a
- *  newer request for the same seat (the same grant) is waiting (`next`). That one is shown in its place; the old card
- *  goes. A new Soul's request has no grant to match, and keeps its own card. */
-export function replacedBy(active: WaitingPair | null, next: WaitingPair | null, listed: ReadonlySet<string> | null): WaitingPair | null {
-  return active && next && listed && next.code !== active.code && !listed.has(active.code) && !!active.soul && next.soul === active.soul ? next : null;
-}
 
 type Shown = ReturnType<typeof nextWaiting>;
 const NONE: Shown = { mine: null, asking: [] };

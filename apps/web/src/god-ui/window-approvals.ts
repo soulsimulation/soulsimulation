@@ -5,6 +5,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { local as safeLocal, session as safeSession } from '../browser-storage.ts';
 import { worldKey } from '../world-path.ts';
 import * as J from './join-api.ts';
+import type { WaitingPair } from './V2PairDialog.tsx';
 
 export const WINDOW_POLL_MS = 2000; // PAIR: worst case 2 s + one request, under the 3 s bar (was 4500: the modal took 0-4.5 s, walked 4.3 s)
 const KEY = `sim.approvalsClosed:${worldKey}`;
@@ -125,3 +126,19 @@ export function listSaid(codes: Iterable<string>): void { const closed = closedH
 /** Whether a request is a line on the page now; the answer ends it. */
 export function lineHere(line: boolean): () => void { tell({ line }); return () => tell({ line: false }); }
 export const useRequestsHere = () => useSyncExternalStore((f) => { readers.add(f); return () => { readers.delete(f); }; }, () => here, () => here);
+
+/** First run (#5764): a card still asking whose request has left the waiting list was answered somewhere else, most
+ *  often on the agent's pairing link. The Soul it made is the one Soul of the person's on this world (`now`) that was
+ *  not theirs when the card opened (`before`); null while there is not exactly one. */
+export function approvedElsewhere(before: ReadonlySet<string> | null, now: readonly { id: string }[]): string | null {
+  if (!before) return null;
+  const fresh = now.filter((s) => !before.has(s.id));
+  return fresh.length === 1 ? fresh[0].id : null;
+}
+
+/** #6304 A3: the card shown (`active`) was replaced: it left the directory's list (`listed`, its last answer) and a
+ *  newer request for the same seat (the same grant) is waiting (`next`). That one is shown in its place; the old card
+ *  goes. A new Soul's request has no grant to match, and keeps its own card. */
+export function replacedBy(active: WaitingPair | null, next: WaitingPair | null, listed: ReadonlySet<string> | null): WaitingPair | null {
+  return active && next && listed && next.code !== active.code && !listed.has(active.code) && !!active.soul && next.soul === active.soul ? next : null;
+}
