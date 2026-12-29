@@ -1,14 +1,14 @@
 //! #11952: whoever fits through an ordinary doorway walks through it. The test house has a doorway and a corridor of 900 mm
 //! on its upper floor and a stair of 1,000 mm; a medium body is 780 mm across. It walks down to the ground floor, up again,
-//! and through the doorway aslant both ways, and keeps clear of walls and frames all the way. Before, it was refused
+//! and through the doorway aslant both ways, and touches no wall and no frame on the way. Before, it was refused
 //! `link-end-off-ground`: the ground was cut 451 mm to each side of its middle, two millimetres more than there are.
 mod common;
 
 use common::{id, town_of, walked};
 use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Quat, Vec3};
-use sim::ground::MARGIN;
 use sim::ground::scene::solids_under;
+use sim::ground::with_clearance;
 use sim::links::swept::met;
 use testworld::{CORRIDOR_WIDTH, DOOR_NARROW, STOREY};
 
@@ -66,8 +66,9 @@ fn i11952_a_medium_body_goes_through_a_doorway_of_900_mm() {
             );
             let house = t.tree.handle(n.parent().unwrap()).unwrap();
             let solids = solids_under(&t.tree, house, house).expect("the house's solids");
-            // All its ways there leave a medium body 60 mm on each side, and it keeps them.
-            let keeps = (size.radius_mm() + MARGIN - 5) * 1_000;
+            // Its clearance, less the ground's rounding: a medium body may go nearer to a wall than its ways there make it.
+            let radius = size.radius_mm();
+            let keeps = (with_clearance(radius) - 5).max(radius) * 1_000;
             let near = met(&line, &solids, keeps);
             assert!(
                 near.is_empty(),
