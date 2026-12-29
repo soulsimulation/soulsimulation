@@ -97,6 +97,18 @@ fn each_fault_is_named_by_its_path() {
         assert_eq!(why.0, "kind.invalid", "{why:?}");
         assert!(why.1.starts_with(&format!("{path}: ")), "{path}: {why:?}");
     }
+    // Round a ring each has a place of its own: two in one place would stand still.
+    let ring = v("true", "false").replace(r#""right"]"#, r#""right","mid"]"#);
+    let with_mid = |x: i64| {
+        let mid = format!(
+            r#""mid":{{"admits":"body","posture":"stand","most":1,"at_mm":[{x},100,0],"stand":"above"}},"shelf""#
+        );
+        let text = lift(&ring, "").replace(r#""shelf""#, &mid);
+        read_given(text.as_bytes(), &|_| false).map(|_| ())
+    };
+    assert!(with_mid(0).is_ok(), "{:?}", with_mid(0));
+    let why = with_mid(400).expect_err("two in one place");
+    assert!(why.1.starts_with("slots.mid.at_mm: "), "{why:?}");
     let driven = r#","vehicle":{"drive":"left","steer":"go","speed_mm_s":800,"ground":"level"}"#;
     let both = lift(good, driven);
     assert!(read_given(both.as_bytes(), &|_| false).is_err());

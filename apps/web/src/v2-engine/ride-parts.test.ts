@@ -94,4 +94,6 @@ test('#11169: a merry-go-round of a creator\'s own, drawn by one uploaded file, 
     assert.ok(mark.getWorldPosition(new THREE.Vector3()).distanceTo(new THREE.Vector3(...now[0])) < 0.01, `step ${k}`); assert.equal(roof.getWorldQuaternion(new THREE.Quaternion()).y, 0);
   }
   const { shape: _s, ...plain } = e.looks; assert.equal(hasMotion(read({ ...e, looks: plain } as never)), false);
+  // its turning piece may have any name a shape's may, also one that is no role of the kit
+  for (const role of ['big_deck', 'Platform']) { const own = structuredClone(e); own.looks.shape = { shapes: [{ piece: 'Platform', role, pivot: hub }] }; Object.assign(own, JSON.parse(JSON.stringify(own).replaceAll('"wheel"', `"${role}"`))); const d = read(own); assert.equal(d.make.kind, 'mesh', role); assert.equal((d.make as unknown as { parts: ModelPart[] }).parts[0].role, role); assert.ok(hasMotion(d), role); }
 });

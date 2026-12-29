@@ -154,6 +154,18 @@ pub fn check(entry: &Json) -> Result<(), String> {
             "three or more go round, in the order they follow each other; one that goes to and fro says \"returns\": true",
         );
     }
+    // Round a ring each goes to where the next one is: two in one place have no way between them.
+    let place = |name: &str| entry.get("slots")?.get(name)?.get("at_mm");
+    let mut there = (0..carries.len()).filter(|&i| {
+        let at = place(carries[i]);
+        at.is_some() && carries[..i].iter().any(|n| place(n) == at)
+    });
+    if !one && !returns && let Some(i) = there.next() {
+        return at(
+            &format!("slots.{}.at_mm", carries[i]),
+            "a place of its own on the ring: another one lies there already, and the ride would stand still",
+        );
+    }
     let start = r.get("start").and_then(Json::str);
     let form = start.and_then(|n| entry.get("forms")?.get(n));
     if form.is_none_or(|f| f.get("starts").and_then(Json::str) != Some("act")) {
