@@ -2453,7 +2453,7 @@ export class WorldEntityLayer {
   }
 
   private heldKind(entry:HeldEntry){return heldKindOf(entry,ref=>this.model?.resolvedDef(ref));}
-  private holdOf(kind:HeldKind,size:NonNullable<HeldPicture['bounds']>){return holdOf(Object.values(kind.points).filter(p=>p.role==='grip').map(p=>p.at),size);}
+  private holdOf(kind:HeldKind,size:NonNullable<HeldPicture['bounds']>){const contacts=Object.entries(kind.points).filter(([,p])=>p.role==='contact').map(([name,p])=>[name,p.at] as const);return {...holdOf(Object.values(kind.points).filter(p=>p.role==='grip').map(p=>p.at),size),...(contacts.length?{contacts:Object.fromEntries(contacts)}:{})};}
   /** The sizes of the things drawn in hands, by what they were drawn as: a probe of one that is not a kit's recipe needs no more. */
   private readonly heldSizes=new Map<string,NonNullable<HeldPicture['bounds']>>();
   private heldLook(entry:HeldEntry,kind:HeldKind){return JSON.stringify([kind.def.hash,kind.state,entry.params??null]);}
