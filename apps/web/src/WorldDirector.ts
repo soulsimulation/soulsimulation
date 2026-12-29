@@ -1067,7 +1067,8 @@ export class WorldDirector {
     if (!this.cast || now - this.lastView >= VIEW_AGAIN) return null;
     const busy = bodies.filter(b => !b.riding && this.atItAt.has(b.id) && doing(b).score >= ACTING), beside = (id: string) => { const p = bodies.find(b => b.id === id)?.p; return !!p && busy.some(b => flat(b.p, p) <= BESIDE); };
     const free = (this.offered ?? []).filter(c => c.tier == null && c.key === 'soul:' + c.focus && !/sleeping|swimming/.test(c.label) && now - (this.refusedFrom.get(c.focus) ?? -Infinity) >= REFUSED_AGAIN && beside(c.focus));
-    const c = free.sort((a, b) => +(b.score >= ACTING) - +(a.score >= ACTING) || this.refusedUntil(a) - this.refusedUntil(b) || a.key.localeCompare(b.key))[0];
+    const shown = (c: SubjectChoice) => this.shown.focus.get(c.focus) ?? -1e9; // (of neighbours alike the one shown longest ago)
+    const c = free.sort((a, b) => +(b.score >= ACTING) - +(a.score >= ACTING) || this.refusedUntil(a) - this.refusedUntil(b) || shown(a) - shown(b) || a.key.localeCompare(b.key))[0];
     if (!c) return null;
     for (const id of c.members) { this.banned.delete('soul:' + id); this.refusedSoul.delete(id); } this.banned.delete(c.key); this.cooling.delete(c.key);
     if (c.key === this.current?.key && now - this.turnedAt >= MIN_HOLD) { this.turns++; this.turnedAt = now; } return c;

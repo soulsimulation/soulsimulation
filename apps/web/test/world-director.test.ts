@@ -621,6 +621,19 @@ test('#10945: a line said long ago does not put the short look elsewhere off, on
   };
   assert.deepEqual([looks(0),looks(Infinity)],[3,0]);
 });
+test('#10945: beside one who plays and no picture can be had of, the neighbours take turns, not always the first by name',()=>{
+  const at=(x:number,z:number):Landmark=>({id:`v${x}`,label:'V',p:[x+10,20,z+10],target:[x,1,z]}),views=[at(20,20),at(-30,20),at(0,-40)];
+  for(let seed=1;seed<=4;seed++){
+    const d=new WorldDirector(seed,{cast:true}),air:Record<string,number>={};let key='',since=0;
+    for(let t=0;t<400;t+=.25){
+      const c=d.choose({bodies:[body('p',0,0,'operate'),body('q',2,0),body('r',-2,0),body('s',0,2)],speaking:new Map(),now:t,landmarks:views,daylight:.8})!;
+      if(c.key!==key){d.noteCut(t);key=c.key;since=t;}
+      if(c.kind!=='subjects')continue;
+      if(c.focus==='p')d.reject(c.key,t);else{air[c.focus]=(air[c.focus]??0)+1;if(t-since>=8)d.reject(c.key,t);}
+    }
+    const a=['q','r','s'].map(x=>air[x]??0);assert.ok(Math.max(...a)<=2.2*Math.min(...a),`seed ${seed}: ${a}`);
+  }
+});
 test('#10945: with nobody else, or others as silent as they are, those who sit together are shown as long as before',()=>{
   const alone=beside(seated('p','q'),()=>[]),both=beside(seated('p','q'),pair('sit'));
   assert.ok(alone.longest>=20&&alone.quiet>.5,JSON.stringify(alone));assert.ok(both.longest>=20&&Math.abs(both.quiet-both.busy)<.2,JSON.stringify(both));
