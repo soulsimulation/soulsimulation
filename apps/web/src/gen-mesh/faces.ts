@@ -15,7 +15,9 @@ const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[
 export const FACE_TEXTURE_BUDGET = Object.freeze({ bytes: 192 * 2 ** 20, count: 1024 });
 const textures = new Map<string, { t: THREE.Texture; bytes: number }>(); // insertion order = recency
 const materials = new Map<string, THREE.MeshStandardMaterial>();
-let loader: THREE.TextureLoader | undefined, cachedBytes = 0;
+let loader: THREE.TextureLoader | undefined, cachedBytes = 0, most: number = FACE_TEXTURE_BUDGET.bytes;
+/** A phone in a very large world keeps a twelfth of the pictures. */
+export function keepFewFacePictures(few: boolean): void { most = few ? FACE_TEXTURE_BUDGET.bytes / 12 : FACE_TEXTURE_BUDGET.bytes; }
 const rgbaBytes = (w: number, h: number) => Math.round(w * h * 4 * 4 / 3);
 /** The face texture cache as it stands (tests and probes). */
 export const faceTextureCache = () => ({ textures: textures.size, bytes: cachedBytes, materials: materials.size });
@@ -26,7 +28,7 @@ function cached(key: string): THREE.Texture | undefined {
 function resize(key: string, bytes: number) { const e = textures.get(key); if (e) { cachedBytes += bytes - e.bytes; e.bytes = bytes; evict(key); } }
 function evict(keep: string) {
   for (const [key, e] of textures) {
-    if (cachedBytes <= FACE_TEXTURE_BUDGET.bytes && textures.size <= FACE_TEXTURE_BUDGET.count) break;
+    if (cachedBytes <= most && textures.size <= FACE_TEXTURE_BUDGET.count) break;
     if (key === keep) continue;
     textures.delete(key); cachedBytes -= e.bytes;
     for (const [k, m] of materials) if (m.map === e.t) { m.dispose(); materials.delete(k); }

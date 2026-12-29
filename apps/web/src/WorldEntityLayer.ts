@@ -33,6 +33,9 @@ import {buildKit} from './gen-mesh/kit.mesh.ts';
 import {isSprayShape} from './fx/water.ts';
 import { meshFor, type MeshBuilder, type MeshCtx } from './gen-mesh/index.ts';
 import { makeRoom } from './gen-mesh/ecology.mesh.ts';
+import { buildOnce, letGoShapes } from './gen-mesh/building-kit.ts';
+import { keepFewSignPictures } from './gen-mesh/kits/sign.mesh.ts';
+import { keepFewFacePictures } from './gen-mesh/faces.ts';
 import { clearBuildingPrefetch, keepFewBuildings, prefetchBuilding, releaseBuildingWorkersWhenIdle } from './gen-mesh/building.mesh.ts';
 import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
@@ -65,7 +68,7 @@ import { applyWorldRealism } from './WorldEdenRealism.ts';
 import { stepSurfaceKit } from './WorldEdenSurfaceKit.ts';
 import { seaMurk, waterMaterial, waterMesh } from './gen-mesh/water.ts';
 import { assetUrl, loadAsset } from './gen-mesh/gltf-assets.ts';
-import { FAR_HALF_M, corners, farGeometry, farMaterials, LIGHT_CORNERS, together, type Stands } from './far-forms.ts';
+import { FAR_HALF_M, corners, farGeometry, farMaterials, FAR_PICTURE_BYTES, LIGHT_CORNERS, pictureBytes, together, type Stands } from './far-forms.ts';
 import { modelLoads, PHONE_TIGHT_LOADS } from './gen-mesh/model-loads.ts';
 import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
@@ -310,12 +313,12 @@ export class WorldEntityLayer {
         if (meshFor(def)?.world) { q.shift(); this.keepWhole(e, 'laid'); continue; }
         if (!this.groundReady(e, until) || !this.partsReady(e, until, 'streamParts')) break;
         q.shift(); this.farAsked.delete(e.id);
-        let built: THREE.Object3D | null = null; try { built = this.build(e, def); } catch { /* it has no simple form: drawn when the camera comes */ } this.dropParts('streamParts');
+        let built: THREE.Object3D | null = null; try { built = buildOnce(() => this.build(e, def)); } catch { /* it has no simple form: drawn when the camera comes */ } this.dropParts('streamParts');
         if (!built) { this.farForms.set(e.id, { e, mesh: null }); this.farStats.none++; (this.farStats.kinds[def.ref ?? e.def] ??= 0); this.farStats.kinds[def.ref ?? e.def]!++; continue; }
         if (typeof built.userData.instanceKey === 'string' && instanceable(built)) { this.retainGeometry(built); disposeObject(built); this.releaseGeometry(built); this.keepWhole(e); continue; }
-        const n = corners(built); if (n > 0 && n < LIGHT_CORNERS) { this.retainGeometry(built); disposeObject(built); this.releaseGeometry(built); this.keepWhole(e, 'light'); continue; }
+        const n = corners(built); if (n > 0 && n < LIGHT_CORNERS && (this.farPictures += pictureBytes(built, new Set())) <= FAR_PICTURE_BYTES) { this.retainGeometry(built); disposeObject(built); this.releaseGeometry(built); this.keepWhole(e, 'light'); continue; }
         made = true; const wp = m.worldPose(e), mesh = new THREE.Mesh(NO_SHAPE, farMaterials()); mesh.name = 'far form'; mesh.position.set(wp.x, wp.y, wp.z); mesh.rotation.set(0, wp.yaw, 0); applyTilt(mesh, e); mesh.scale.setScalar(wp.s); mesh.updateMatrix(); mesh.matrixAutoUpdate = false; mesh.raycast = () => {};
-        this.retainGeometry(built); const g = farGeometry(built, mesh.matrix); disposeObject(built); this.releaseGeometry(built);
+        this.retainGeometry(built); const g = farGeometry(built, mesh.matrix); disposeObject(built); this.releaseGeometry(built); letGoShapes(built);
         if (!g) { this.keepWhole(e, 'empty'); continue; }
         mesh.geometry = g; mesh.castShadow = mesh.receiveShadow = true;
         this.farGroup.add(mesh); mesh.updateMatrixWorld(true); this.farForms.set(e.id, { e, mesh }); this.staticRevision++;
@@ -325,6 +328,7 @@ export class WorldEntityLayer {
     this.farStats.left = q.length; this.farStats.ms += performance.now() - t0;
     (window as unknown as { __soulsFar?: unknown }).__soulsFar = this.farStats;   // probes
   }
+  private farPictures = 0;
   private readonly farAsked = new Set<string>();
   private keepWhole(e: Entity, why = 'shared') { const k = why + ' ' + e.def; this.farStats.kinds[k] = (this.farStats.kinds[k] ?? 0) + 1; this.farAsked.delete(e.id); this.whole.add(e.id); this.farStats.whole++; this.tryDraw(e, false); }
   /** Per frame under streaming: re-evaluate the ring when the camera moved, unload what left and draw what entered (nearest
@@ -920,7 +924,7 @@ export class WorldEntityLayer {
     arrivalMark('snapshot-model-ready');
     { const m = this.model; this.instancer.coming = () => [...new Set([...m.entities.values()].map((e) => e.def))].map((ref) => m.resolvedDef(ref)); }
     // PERF-STREAM: by distance from here on (a frozen context capture is never streamed: it draws the whole world once)
-    this.streaming = this.immutable ? null : this.streamOption(snap.entities.length); keepFewBuildings(!!this.streaming?.phone); if (this.streaming?.phone) modelLoads.tighten(PHONE_TIGHT_LOADS);   // #8120
+    this.streaming = this.immutable ? null : this.streamOption(snap.entities.length); { const few = !!this.streaming?.phone; keepFewBuildings(few); keepFewSignPictures(few); keepFewFacePictures(few); } if (this.streaming?.phone) modelLoads.tighten(PHONE_TIGHT_LOADS);   // #8120
     this.ring = this.streaming ? new StreamRing(this.streaming) : null;
     if (this.farGroundOn()) { await loadFarGround(); if (signal.aborted) return; }   // #10191: under way since the snapshot came
     // lane PERF-SNAPSHOT: the snapshot's arrival used to be one main-thread task of ~0.4 s on Eden 2026 (parse, model, the
@@ -2085,7 +2089,7 @@ export class WorldEntityLayer {
     for (const owner of this.geometryOwners.keys()) this.releaseGeometry(owner);
     for(const p of this.past.values())this.noPast(p);this.past.clear();
     this.drawn.clear();this.lain.clear();this.tugged.clear();this.live.clear();this.visDirty.clear();this.openings.clear();this.dependents.clear();this.interiors.clear();this.hostState.clear();this.glowSteady.clear();this.glowAnim.clear();
-    for (const id of [...this.farForms.keys()]) this.dropForm(id); this.whole.clear(); this.houses.clear(); this.farQueue = null; this.farPending.clear(); this.farAsked.clear(); this.farGroup.removeFromParent(); this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.dropFar(); this.landFrom(null);
+    for (const id of [...this.farForms.keys()]) this.dropForm(id); this.whole.clear(); this.houses.clear(); this.farPictures = 0; this.farQueue = null; this.farPending.clear(); this.farAsked.clear(); this.farGroup.removeFromParent(); this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.dropFar(); this.landFrom(null);
     this.recordedItems.clear();this.missingItemAt.clear();this.lightMoves.clear();this.keptIn.clear();this.movingBoxes.clear();
     for (const m of this.materials.values()) m.dispose();
     this.materials.clear();

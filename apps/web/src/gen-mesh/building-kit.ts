@@ -235,6 +235,18 @@ export const SHARED_GEOMETRY_CAP = 4096;
 let geometryCap = SHARED_GEOMETRY_CAP;
 export function capSharedGeometries(n = SHARED_GEOMETRY_CAP): void { geometryCap = n; }
 const sharedGeometries = new Map<string, THREE.BufferGeometry>();
+/** #8120: true while something is built only to be looked at once (its simple form, far-forms.ts): nothing of it goes into a store, and `letGo` frees it. */
+let once = false;
+export const builtOnce = () => once;
+export function buildOnce<T>(make: () => T): T { once = true; try { return make(); } finally { once = false; } }
+/** Give an array's memory back now, not when the browser next collects. It is empty afterwards: only for arrays nobody else holds. */
+export function letGo(a: { buffer: ArrayBufferLike; byteLength: number } | undefined): void {
+  const b = a?.buffer as (ArrayBuffer & { transfer?: (n: number) => ArrayBuffer }) | undefined; if (b && b.byteLength === a!.byteLength && b.byteLength > 0) b.transfer?.(0);
+}
+/** Free the shapes under `root` that were built once. */
+export function letGoShapes(root: THREE.Object3D): void {
+  root.traverse((o) => { const g = (o as THREE.Mesh).geometry; if (!g?.userData.once) return; delete g.userData.once; for (const a of Object.values(g.attributes)) letGo((a as THREE.BufferAttribute).array); if (g.index) letGo(g.index.array); });
+}
 function fnv(h: number, a: Float32Array): number {
   const u = new Uint32Array(a.buffer, a.byteOffset, a.length);
   for (let i = 0; i < u.length; i++) { const x = u[i]; h = Math.imul(h ^ (x & 0xffff), 16777619); h = Math.imul(h ^ (x >>> 16), 16777619); }
@@ -250,7 +262,8 @@ function soupKey(b: Buf, face: number[] | null, pane: Float32Array | null): stri
 function sharedGeometry(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
   let g = sharedGeometries.get(key);
   if (g) { sharedGeometries.delete(key); sharedGeometries.set(key, g); return g; }   // most recent last
-  g = make(); g.userData.sharedKey = key; sharedGeometries.set(key, g);
+  g = make(); if (once) { g.userData.once = true; return g; }
+  g.userData.sharedKey = key; sharedGeometries.set(key, g);
   while (sharedGeometries.size > geometryCap) { const [k, old] = sharedGeometries.entries().next().value!; sharedGeometries.delete(k); old.dispose(); }
   return g;
 }

@@ -123,3 +123,10 @@ export function together(things: readonly Stands[], most = 25): Map<string, { x:
 /** Corners of a picture's shapes: what is light already gains nothing from a simple form, and may carry writing. */
 export function corners(root: THREE.Object3D): number { let n = 0; root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) n += (m.geometry?.attributes.position?.count ?? 0) * ((m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : 1); }); return n; }
 export const LIGHT_CORNERS = 400;
+/** Bytes of the pictures on it that are not in `seen` yet (and are now): what stays whole from afar brings them along. */
+export function pictureBytes(root: THREE.Object3D, seen: Set<THREE.Texture>): number {
+  let n = 0; root.traverse((o) => { const m = (o as THREE.Mesh).material; for (const one of m ? Array.isArray(m) ? m : [m] : []) { const t = (one as THREE.MeshStandardMaterial).map, i = t?.image as { width?: number; height?: number } | undefined; if (!t || seen.has(t)) continue; seen.add(t); n += (i?.width ?? 512) * (i?.height ?? 512) * 8; } });
+  return n;
+}
+/** The nearest few keep their writing. */
+export const FAR_PICTURE_BYTES = 8 * 2 ** 20;
