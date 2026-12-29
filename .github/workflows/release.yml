@@ -988,6 +988,14 @@ jobs:
           } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: '${{ needs.preflight.outputs.sha }}', persist-credentials: false }
+      # Going on after a red look: the look's own script comes from main, so that one whose own fault it was can be mended first. What
+      # is looked at, tagged and published stays the release's commit.
+      - name: The look's own script
+        env:
+          FROM: ${{ inputs.go_on_from != '' && github.sha || needs.preflight.outputs.sha }}
+        run: |
+          if [ "$FROM" != "$(git rev-parse HEAD)" ]; then git fetch --depth 1 origin "$FROM"; git checkout "$FROM" -- tools/release/look.mjs; fi
+          echo "The look's script (tools/release/look.mjs) is that of $FROM; all else here is $(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { dest: '${{ env.PER_RUN }}/setup-pnpm' }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

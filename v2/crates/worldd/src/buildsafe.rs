@@ -550,21 +550,7 @@ pub fn with_buildings(
     let (Some(floor), Some(room)) = (pinned(FLOOR), pinned(ROOM)) else {
         return Ok(BTreeSet::new());
     };
-    // The creator's kinds this batch defines, by full name, before any of its places is read.
-    let batch: BTreeMap<String, Arc<defined::Defined>> = edit
-        .ops
-        .iter()
-        .filter_map(|op| match op {
-            Op::Place { kind, fields, .. } if defined::is_definition(kind.as_str()) => {
-                let full = defined::named(fields)?;
-                let Some(replica::encode::Value::Bytes(b)) = fields.get(&defined::ENTRY) else {
-                    return None;
-                };
-                Some((full.to_owned(), defined::stored(full, b)?))
-            }
-            _ => None,
-        })
-        .collect();
+    let batch = defined_here(edit);
     let creators = |k: &str| {
         batch
             .get(k)
@@ -631,8 +617,8 @@ pub fn with_buildings(
         };
         // A kind that declares ways (racks, lane C: a frame's ladders and standing places, a sheet's top, a stair
         // flight) brings the floors and the stair and ladder links the import gives a seeded thing of it. A creator's
-        // record brings only those: `defined::read` refuses a `building` section, and none is read from one here.
-        if own.is_some() || entry.get("building").is_none() {
+        // record says either these or a `building` section (#11540), checked when it was read (`kinds::building`).
+        if entry.get("building").is_none() {
             if fields.contains_key(&F_SOLIDS)
                 || floored.contains(name)
                 || !admits(kind.as_str(), FLOOR, None)
@@ -668,6 +654,17 @@ pub fn with_buildings(
             || !admits(kind.as_str(), FLOOR, None)
         {
             continue;
+        }
+        // Its parts are as large as its kind says, whatever size it is drawn at.
+        if own.is_some() && fields.contains_key(&import_eden::F_SCALE) {
+            return Err(replica::edit::Refused {
+                op: Some(k),
+                name: "edit.building-plan",
+                detail: format!(
+                    "{}: a building with rooms has the size its kind says; next: define it at the size you want",
+                    plain(kind.as_str())
+                ),
+            });
         }
         let door = pinned(DOOR).filter(|d| admits(kind.as_str(), plain(d), Some("thing")));
         let parts = Parts {
@@ -1042,33 +1039,53 @@ pub fn ids_most(entries: &Json) -> BTreeMap<String, u64> {
         .collect()
 }
 
+/// The creator's kinds `edit` defines, by full name, as its places of them read them: a definition sent without its full
+/// name has the one its record gives. One the world will refuse is read as one it holds: with nothing it can't be read
+/// by, so nothing is built from a section that is wrong, and the check says what is.
+pub(crate) fn defined_here(
+    edit: &replica::edit::Edit,
+) -> BTreeMap<String, Arc<replica::kinds::defined::Defined>> {
+    use replica::kinds::defined;
+    let definition = |op: &replica::edit::Op| {
+        let replica::edit::Op::Place { kind, fields, .. } = op else {
+            return None;
+        };
+        if !defined::is_definition(kind.as_str()) {
+            return None;
+        }
+        let Some(replica::encode::Value::Bytes(b)) = fields.get(&defined::ENTRY) else {
+            return None;
+        };
+        match defined::named(fields) {
+            Some(full) => defined::stored(full, b),
+            None => defined::read(b, &|_| false).ok().map(Arc::new),
+        }
+    };
+    let all = edit.ops.iter().filter_map(definition);
+    all.map(|d| (d.full.clone(), d)).collect()
+}
+
 /// How many ids `edit`'s places of building kinds may mint with their parts beyond its own operations' ([`ids_most`]),
 /// as [`with_buildings`] would add them, and its places of parts the joints [`crate::edit_joins`] adds. Under a build
 /// claim no building brings parts, but a part placed into a bay's slot is still joined: the count is the same, at most
-/// a few ids more than are minted. A creator's kind (#6859), not in `most`, counts the floors and ways its definition
-/// declares, read from `tree` or from this edit's own definitions, as [`with_buildings`] reads it.
+/// a few ids more than are minted. A creator's kind (#6859), not in `most`, counts the building (#11540) or the floors and
+/// ways its definition declares, read from `tree` or from this edit's own definitions, as [`with_buildings`] reads it.
 pub fn parts_ids(
     edit: &replica::edit::Edit,
     most: &BTreeMap<String, u64>,
     tree: &replica::tree::Tree,
 ) -> u64 {
     use replica::kinds::defined;
+    let batch = std::cell::LazyCell::new(|| defined_here(edit));
     let own = |kind: &str| {
-        edit.ops
-            .iter()
-            .find_map(|op| match op {
-                replica::edit::Op::Place {
-                    kind: k, fields, ..
-                } if defined::is_definition(k.as_str()) && defined::named(fields) == Some(kind) => {
-                    match fields.get(&defined::ENTRY) {
-                        Some(replica::encode::Value::Bytes(b)) => defined::stored(kind, b),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            })
+        batch
+            .get(kind)
+            .cloned()
             .or_else(|| defined::defined_named(tree, kind))
-            .and_then(|d| import_eden::placed::way_ids_most(&d.entry))
+            .and_then(|d| {
+                import_eden::placed::ids_most(&d.entry)
+                    .or_else(|| import_eden::placed::way_ids_most(&d.entry))
+            })
     };
     edit.ops
         .iter()
@@ -1193,6 +1210,8 @@ pub struct Committed {
 pub struct BodySnapshot {
     pub bodies: Arc<Vec<Who>>,
     pub classes: BTreeMap<Id, Size>,
+    /// The locked doors and who may undo each (#11442).
+    pub locks: Arc<sim::links::locks::Locks>,
     pub movers: Vec<sim::controller::BuildBasis>,
     pub map: Option<Arc<MapBasis>>,
 }
@@ -1221,6 +1240,8 @@ pub struct PreparedMaps {
     pub surfaces: sim::walk::town::RebindSurfaces,
     /// What a refusal calls the floors the change concerns (#11070), for who is told who stands there.
     called: Option<Called>,
+    /// The guard on what stands of an act's things, where their state says so (#11564).
+    pub standing: Option<Box<crate::follows::Judged>>,
     /// How often `rebinds` were placed anew at the write itself ([`Self::placed_here`]).
     pub here: u32,
 }
@@ -1302,6 +1323,19 @@ impl PreparedMaps {
         Self::prepare_rebuilt(copy, part, source, movers, None, false)
     }
 
+    /// [`PreparedMaps::prepare_part`] with the ground `kept` that the part's guard built (#9242): installed when it is for
+    /// this part on this basis ([`sim::edit::PlannedMap::reuse`]), else built here.
+    pub fn prepare_kept(
+        copy: &Replica,
+        part: Arc<Part>,
+        kept: sim::edit::PlannedMap,
+        source: &MapBasis,
+        movers: &[sim::controller::BuildBasis],
+    ) -> Result<Self, replica::edit::Refused> {
+        let kept = kept.reuse(&part, source.ground, &source.stamp, &source.basis);
+        Self::prepare_rebuilt(copy, part, source, movers, kept, false)
+    }
+
     /// The same preparation on a tree that is not the published copy's (#9369: a copy of the checker's own town's), on a
     /// thread that is not the checker's: its cuts are not counted with the checker's. `near` gets the bodies the change
     /// must place again, of which a refusal to place one says no name.
@@ -1381,6 +1415,7 @@ impl PreparedMaps {
             rebinds,
             surfaces,
             called,
+            standing: None,
             here: 0,
         })
     }
@@ -1546,6 +1581,7 @@ impl Moving {
         let now = Arc::new(BodySnapshot {
             bodies: Arc::new(moving(bodies)),
             classes,
+            locks: Arc::clone(&bodies.town.locks),
             movers: bodies
                 .runner
                 .controller
@@ -1922,6 +1958,17 @@ impl TownCopy {
         }
         crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
         let town = self.built.as_mut().and_then(|(_, _, t)| t.as_mut())?;
+        // A served test's look after every part, not one an hour (`crate::town_compare`).
+        #[cfg(debug_assertions)]
+        if self.changed && !whole && std::env::var_os("WORLDD_TEST_TOWN_COMPARED").is_some() {
+            let differs = town.kept().differences();
+            let same = differs.as_ref().is_ok_and(Vec::is_empty);
+            let says = if same { "as built whole" } else { "DIFFERS" };
+            eprintln!("worldd: test-town: {} parts on it: {says}", self.parts);
+            if !same {
+                eprintln!("worldd: test-town: {differs:.1500?}");
+            }
+        }
         if idle {
             self.looks.idle(town, self.parts);
         }

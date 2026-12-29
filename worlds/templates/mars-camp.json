@@ -883,7 +883,7 @@
           "def": {
             "schema": "def/1",
             "name": "mars-spoon",
-            "version": 1,
+            "version": 2,
             "description": "A wooden spoon.",
             "tags": [
               "item",
@@ -899,23 +899,23 @@
                   {
                     "kind": "box",
                     "at": [
-                      0,
+                      -0.04,
                       0.01,
-                      0.04
+                      0
                     ],
                     "size": [
-                      0.025,
+                      0.13,
                       0.012,
-                      0.13
+                      0.025
                     ],
                     "tint": "wood"
                   },
                   {
                     "kind": "sphere",
                     "at": [
-                      0,
+                      0.05,
                       0.015,
-                      -0.05
+                      0
                     ],
                     "r": 0.028,
                     "segments": 6,
@@ -934,9 +934,9 @@
             },
             "size": {
               "box": [
-                0.06,
+                0.18,
                 0.05,
-                0.18
+                0.06
               ]
             },
             "palette": {
@@ -1100,7 +1100,7 @@
           "def": {
             "schema": "def/1",
             "name": "mars-pencil",
-            "version": 1,
+            "version": 2,
             "description": "A pencil.",
             "tags": [
               "item",
@@ -1124,7 +1124,7 @@
                     "h": 0.17,
                     "segments": 8,
                     "tint": "wood",
-                    "pitch": 1.5707963267948966
+                    "roll": 1.5707963267948966
                   }
                 ],
                 "round": 0.015
@@ -1141,7 +1141,7 @@
               "box": [
                 0.17,
                 0.05,
-                0.17
+                0.05
               ]
             },
             "palette": {
@@ -1445,6 +1445,174 @@
             },
             "layer": "solid"
           }
+        },
+        {
+          "op": "define",
+          "def": {
+            "schema": "def/1",
+            "name": "camp-lectern",
+            "version": 1,
+            "description": "A speaker's lectern with a level writing surface, on a low step.",
+            "tags": [
+              "civic",
+              "podium",
+              "speech",
+              "venue",
+              "prop"
+            ],
+            "form": "point",
+            "make": {
+              "kind": "gen",
+              "gen": "kit/2",
+              "args": {
+                "shapes": [
+                  {
+                    "kind": "extrude",
+                    "at": [
+                      0,
+                      0.03,
+                      0
+                    ],
+                    "polygon": [
+                      [
+                        -0.57,
+                        -0.42
+                      ],
+                      [
+                        0.57,
+                        -0.42
+                      ],
+                      [
+                        0.57,
+                        0.42
+                      ],
+                      [
+                        -0.57,
+                        0.42
+                      ]
+                    ],
+                    "h": 0.1,
+                    "tint": "step"
+                  },
+                  {
+                    "kind": "extrude",
+                    "at": [
+                      0,
+                      0.175,
+                      0
+                    ],
+                    "polygon": [
+                      [
+                        -0.27,
+                        -0.195
+                      ],
+                      [
+                        0.27,
+                        -0.195
+                      ],
+                      [
+                        0.27,
+                        0.195
+                      ],
+                      [
+                        -0.27,
+                        0.195
+                      ]
+                    ],
+                    "h": 0.89,
+                    "tint": "wood"
+                  },
+                  {
+                    "kind": "box",
+                    "at": [
+                      0,
+                      1.09,
+                      0.04
+                    ],
+                    "size": [
+                      0.68,
+                      0.05,
+                      0.5
+                    ],
+                    "round": 0,
+                    "tint": "top"
+                  },
+                  {
+                    "kind": "box",
+                    "at": [
+                      0,
+                      0.75,
+                      0.232
+                    ],
+                    "size": [
+                      0.4,
+                      0.4,
+                      0.01
+                    ],
+                    "round": 0,
+                    "tint": "badge"
+                  }
+                ],
+                "round": 0.03
+              }
+            },
+            "params": {
+              "step": {
+                "type": "color",
+                "default": "#b9b3a6",
+                "doc": "step colour"
+              },
+              "wood": {
+                "type": "color",
+                "default": "#6e4a30",
+                "doc": "wood colour"
+              },
+              "top": {
+                "type": "color",
+                "default": "#9a6b46",
+                "doc": "top colour"
+              },
+              "badge": {
+                "type": "color",
+                "default": "#c79a3a",
+                "doc": "badge colour"
+              }
+            },
+            "slots": [
+              {
+                "id": "speaker",
+                "kind": "stand",
+                "p": [
+                  0,
+                  0.16,
+                  -0.5
+                ],
+                "yaw": 0,
+                "accepts": {},
+                "capacity": 1
+              }
+            ],
+            "components": {
+              "venue": {
+                "presenter": "speaker",
+                "audience": "front",
+                "capacity": 60
+              }
+            },
+            "palette": {
+              "step": "#b9b3a6",
+              "wood": "#6e4a30",
+              "top": "#9a6b46",
+              "badge": "#c79a3a"
+            },
+            "size": {
+              "box": [
+                1.14,
+                1.115,
+                0.84
+              ]
+            }
+          }
         }
       ]
     },
@@ -1683,7 +1851,7 @@
         },
         {
           "op": "place",
-          "def": "core/podium@1",
+          "def": "camp-lectern@1",
           "name": "class-lectern",
           "r": 0,
           "in": {
@@ -2080,7 +2248,8 @@
         },
         {
           "op": "place",
-          "def": "mars-spoon@1",
+          "def": "mars-spoon@2",
+          "r": 1.5707963,
           "name": "prep-spoon",
           "in": {
             "parent": "kitchen/prep-table",
@@ -2122,7 +2291,8 @@
         },
         {
           "op": "place",
-          "def": "mars-spoon@1",
+          "def": "mars-spoon@2",
+          "r": 1.5707963,
           "name": "spoon-1",
           "in": {
             "parent": "kitchen/dining-table",
@@ -2150,7 +2320,8 @@
         },
         {
           "op": "place",
-          "def": "mars-spoon@1",
+          "def": "mars-spoon@2",
+          "r": 1.5707963,
           "name": "spoon-2",
           "in": {
             "parent": "kitchen/dining-table",
@@ -2178,7 +2349,8 @@
         },
         {
           "op": "place",
-          "def": "mars-spoon@1",
+          "def": "mars-spoon@2",
+          "r": 1.5707963,
           "name": "spoon-3",
           "in": {
             "parent": "kitchen/dining-table",
@@ -2206,7 +2378,8 @@
         },
         {
           "op": "place",
-          "def": "mars-spoon@1",
+          "def": "mars-spoon@2",
+          "r": 1.5707963,
           "name": "spoon-4",
           "in": {
             "parent": "kitchen/dining-table",
@@ -2248,7 +2421,8 @@
         },
         {
           "op": "place",
-          "def": "mars-pencil@1",
+          "def": "mars-pencil@2",
+          "r": 1.5707963267948966,
           "name": "sketch-pencil",
           "in": {
             "parent": "living-room/drawing-table",

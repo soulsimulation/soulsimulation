@@ -38,6 +38,7 @@
     {"name": "r", "drawn": true, "least": -1000000, "most": 1000000, "what": "a length of 1 km at most"},
     {"name": "path", "drawn": true, "least": -1000000, "most": 1000000, "what": "a length of 1 km at most"},
     {"name": "row", "drawn": true, "least": -1000000, "most": 1000000, "what": "a length of 1 km at most"},
+    {"name": "w", "drawn": true, "least": -1000000, "most": 1000000, "what": "a length of 1 km at most"},
     {"name": "scale", "drawn": true, "least": -10000, "most": 10000, "what": "a stretch of ten times at most"},
     {"name": "yaw", "drawn": true, "least": -9007199254740991, "most": 9007199254740991, "what": "a whole number"},
     {"name": "segments", "drawn": true, "least": -9007199254740991, "most": 9007199254740991, "what": "a whole number"},

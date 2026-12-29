@@ -6,7 +6,7 @@
 use super::*;
 
 /// The creator's batch `ops`, sent again on `edit.stale`.
-fn edit(
+pub(super) fn edit(
     w: &Seeded,
     world: &mut UnixStream,
     actor: Actor,
@@ -30,7 +30,7 @@ fn edit(
 }
 
 /// A thing on the open ground at `(x, z)`, in mm.
-fn on_ground(
+pub(super) fn on_ground(
     w: &Seeded,
     name: u64,
     kind: &str,

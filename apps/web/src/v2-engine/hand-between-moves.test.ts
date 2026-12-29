@@ -157,7 +157,8 @@ test('#8653: between the place it rests at and the hand, a thing never goes belo
           if (x.cup && (moment === TAKE || over(x, z)) && mm(x.cup.y) < top - 2) bad.thing.push(`${at} ${mm(x.cup.y) - top} mm`);
           // (the hand comes from beside the body, below the bench: it is up within the first 0.12 s of its 0.4 s way, and goes down the last third of its 0.5 s back)
           if (x.at < moment - 280_000 || x.at > moment + 580_000) continue;
-          if (over(x, z) && mm(x.palm.left.y) < top + 38) bad.palm.push(`${at} ${mm(x.palm.left.y) - top - 40} mm`);
+          // (#11395: 4 mm, not 2: at the edge of the 20 cm the palm is already on its way to a lap that lies higher; its skin stays over the surface, below)
+          if (over(x, z) && mm(x.palm.left.y) < top + 36) bad.palm.push(`${at} ${mm(x.palm.left.y) - top - 40} mm`);
           if (over(x, z) && mm(x.low) < top - 10) bad.hand.push(`${at} ${mm(x.low) - top} mm`);
         }
         assert.deepEqual(bad, { thing: [], palm: [], hand: [] }, 'the cup\'s foot under its surface; the palm under the grip\'s height; the hand\'s own skin more than 10 mm under the surface');
