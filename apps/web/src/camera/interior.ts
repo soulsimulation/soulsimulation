@@ -143,14 +143,14 @@ export const INTERIOR = {
    *  more (`fill` over that is what the lens is set for); a place where the lens that holds them all leaves the farthest
    *  smaller costs up to `cost`. `low`: what a thing on the map before the lead's feet or knees costs, each.
    *  `other` (#10945): several who are at something are shown from another side once the picture has stood `after` s, or `soon` s when things near the
-   *  lens take more than `much` of it (`before`: asked along `rows` by `columns` of the picture). The other side is `apart` or more round them; of `tries` places
+   *  lens take more than `much` of it (`before`: asked along `rows` by `columns` of the picture). The other side is `apart` or more round them; of `tries` places, `step` m from each other,
    *  that show the lead the one with the most faces (`faces`) and the least before it (`cost` for a whole picture of it); one with more than `much`
    *  before it, and no less than now, is none, and the camera stays. A new lead in the picture already is not cut to for a place less than `like`
    *  round them and less than `size` times as far or as near: that would be the same picture again.
    *  Lines of sight: a look at the lead asks at most `lead`, at another body `body`; a search asks at most `lines` a
    *  frame, `first` in the one frame that has no shot to keep, and one that found nothing is made again after `rest` s. */
   direct: { fov: 58, walker: 0.3, gone: 3, close: 1, tight: 2.5, long: 4, twice: 60, calm: 10, stay: 20, aside: 0.5, steep: { aim: 1.05, from: 15 * DEG, over: 5 * DEG, cost: 1 }, lead: 24, body: 9, lines: 30, first: 72, rest: 5, back: 100 * DEG, eyes: [1.55, 1.9], far: 5, tries: 10, apart: 0.8, large: { near: 1.6, share: 0.25, radius: 0.3, height: 1.75, wait: 1.5, again: 6, ahead: 2.5, gain: 0.4, pass: 1.4, rest: 0.3, behind: 1, apart: 10 * DEG }, size: { few: 0.4, many: 0.3, fill: 0.02, cost: 6, low: 0.4 }, cover: 0.2, coverTurns: [-20 * DEG, -10 * DEG, 0, 10 * DEG, 20 * DEG], coverTilts: [-10 * DEG, 0, 10 * DEG],
-    other: { after: 20, soon: 8, much: 0.12, apart: 60 * DEG, faces: 1.5, cost: 8, tries: 8, rows: [-0.7, 0, 0.7], columns: [-0.9, -0.6, -0.3, 0, 0.3, 0.6, 0.9], like: 30 * DEG, size: 1.4 } },
+    other: { after: 20, soon: 8, much: 0.12, apart: 60 * DEG, faces: 1.5, cost: 8, tries: 8, step: 1.5, rows: [-0.7, 0, 0.7], columns: [-0.9, -0.6, -0.3, 0, 0.3, 0.6, 0.9], like: 30 * DEG, size: 1.4 } },
 };
 /** Broadcast's subject this frame: where its bodies stand (feet, the lead first), the places it is not filmed from, and the
  *  lens on screen (degrees tall) with the frame's width over its height. */
@@ -172,11 +172,6 @@ export type Spot = { x: number; z: number; kind: 'corner' | 'door'; floor: numbe
 /** #10945: another side is looked for than the one the camera at `from` films those round `mid` (x, z) from, whose `faces` (flat x, z, yaw, weight)
  *  count; `much`: how much things near the lens take of the picture there. */
 export type Side = { from: Vec3; mid: readonly [number, number]; faces: readonly number[]; much: number };
-/** Of those faces the share a camera at (x, z) sees from three-quarter front on, one in profile a half. */
-const facesSeen = (x: number, z: number, faces: readonly number[]): number => {
-  let n = 0; for (let k = 0; k < faces.length; k += 4) n += Math.max(0, Math.min(1, 0.5 + 0.8 * Math.cos(Math.atan2(z - faces[k + 1], x - faces[k]) - faces[k + 2])));
-  return faces.length ? (4 * n) / faces.length : 0;
-};
 export type RoomPlan = {
   ring: Float64Array; y0: number; y1: number; roof: number;
   /** Middle, area (m²), shorter side of the outline's box (m). */
@@ -354,6 +349,15 @@ export class RoomPlans {
     return false;
   }
 
+  /** Broadcast (#10945): of those `faces` (flat x, z, yaw, weight; feet at `y`) the share a camera at `e` sees from three-quarter front on, one in profile a half, one hidden not at all. */
+  private facesSeen(e: Vec3, y: number, faces: readonly number[]): number {
+    let n = 0;
+    for (let k = 0; k < faces.length; k += 4) {
+      const x = faces[k], z = faces[k + 1], u = Math.max(0.1, 1 - 0.3 / (Math.hypot(x - e[0], z - e[2]) || 1)), on = Math.max(0, Math.min(1, 0.5 + 0.8 * Math.cos(Math.atan2(e[2] - z, e[0] - x) - faces[k + 2])));
+      if (on && this.line(e, e[0] + (x - e[0]) * u, e[1] + (y + 1.5 - e[1]) * u, e[2] + (z - e[2]) * u)) n += on;
+    }
+    return (4 * n) / faces.length;
+  }
   /** Broadcast (#10945): how much of the picture from `e` to `b` (feet) through a lens of `lens` degrees things of room `p` take that stand in the nearer half of the way. */
   before(p: RoomPlan, e: Vec3, b: Vec3, lens: number, aspect: number): number {
     const O = INTERIOR.direct.other, d = Math.hypot(b[0] - e[0], b[2] - e[2]), turn = Math.atan2(b[2] - e[2], b[0] - e[0]), tilt = Math.atan2(b[1] + 1.2 - e[1], d), half = Math.tan((lens * DEG) / 2);
@@ -415,7 +419,6 @@ export class RoomPlans {
         for (const h of LOW) if (!sees(this.map, e, lead[0], lead[1] + h, lead[2])) score -= S.low;
         // (from three-quarter front on, no face is better than another; profile and back lose to it)
         if (front !== null) score += 1.2 * Math.min(0.64, Math.cos(Math.atan2(z - lead[2], x - lead[0]) - front));
-        if (side) score += D.other.faces * facesSeen(x, z, side.faces);
         if (clear && span > D.fov) score -= D.large.behind;
         if (clear) for (let k = 3; k < all.length; k += 3) {
           const turn = Math.atan2(all[k + 2] - z, all[k] - x) - Math.atan2(lead[2] - z, lead[0] - x);
@@ -433,14 +436,14 @@ export class RoomPlans {
       list.sort((a, b) => a.share - b.share || b.score - a.score);
       let failed: Vec3[] = [], most = 0, last = 0, tried = 0, top = -Infinity;
       for (const { e, share, score } of side ? list : []) {
-        // (one a Soul fills is no other side; each place looked from is a metre from the last ones)
+        // (one a Soul fills is no other side; each place looked from is `step` from the last ones)
         if (share || tried >= D.other.tries) break;
-        if (failed.some((f) => Math.hypot(f[0] - e[0], f[2] - e[2]) < D.apart)) continue;
+        if (failed.some((f) => Math.hypot(f[0] - e[0], f[2] - e[2]) < D.other.step)) continue;
         failed.push(e); tried++;
         while (this.spent + D.lead > this.most) yield;
         if (!this.open(p, e, lead, EMPTY.clear, false)) continue;
-        while (this.spent + D.other.rows.length * D.other.columns.length > this.most) yield;
-        const d = Math.hypot(e[0] - lead[0], e[2] - lead[2]), much = this.before(p, e, lead, Math.min(D.fov, Math.max(lensFor(d, fill, D.fov), spanLens(e, bodies, aspect))), aspect), worth = score - D.other.cost * much;
+        while (this.spent + D.other.rows.length * D.other.columns.length + side!.faces.length / 4 > this.most) yield;
+        const d = Math.hypot(e[0] - lead[0], e[2] - lead[2]), much = this.before(p, e, lead, Math.min(D.fov, Math.max(lensFor(d, fill, D.fov), spanLens(e, bodies, aspect))), aspect), worth = score + D.other.faces * this.facesSeen(e, lead[1], side!.faces) - D.other.cost * much;
         if (much > D.other.much && much >= side!.much || worth <= top) continue;
         top = worth; out.best = hold(e, lead, fill, 'corner');
       }
@@ -899,11 +902,11 @@ export class Interior {
         if (v && (!beside || v.kind === 'near' && !near)) { this.set(v, true); this.at = t; this.lostSince = null; return this.held; }
       }
       // Broadcast (#10945): several who are at something, the same picture for long, or a thing near the lens over much of it: once more from another side
-      if (D && D.stood !== undefined && D.faces?.length && !s.moving && !hidden && !flight) {
+      if (D && D.stood !== undefined && D.faces?.length && !s.moving && !flight) {
         const O = I.direct.other, plan = P.of(want)!;
         if (D.stood < 1) this.beforeIt = null;
         if (D.stood >= O.soon && this.beforeIt === null && P.spent === 0) this.beforeIt = P.before(plan, e, D.bodies[0], D.lens ?? I.direct.fov, D.aspect ?? 1.78);
-        else if (this.beforeIt !== null && D.stood >= (this.beforeIt > O.much ? O.soon : O.after) && free && t - this.at >= I.gap && t - this.sideAt >= O.soon) {
+        else if (this.beforeIt !== null && D.stood >= (hidden || this.beforeIt > O.much ? O.soon : O.after) && spaced && t - this.at >= I.gap && t - this.sideAt >= O.soon) {
           let x = 0, z = 0; const n = D.faces.length / 4; for (let k = 0; k < D.faces.length; k += 4) { x += D.faces[k] / n; z += D.faces[k + 1] / n; }
           const other = view('side', D.bodies, null, false, null, null, { from: [e[0], e[1], e[2]], mid: [x, z], faces: D.faces, much: this.beforeIt });
           if (other === 'pending') return this.held;
