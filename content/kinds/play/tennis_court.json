@@ -211,7 +211,7 @@
     "side_b_first": "side B first",
     "side_b_second": "side B second",
     "howto_rally": "Two play a rally with rackets and a ball. One joins side_a, the other side_b. Side A serves with serve_side_a; then return_side_b and return_side_a in turn. strokes counts the hits and turn says who hits next. leave_side_a or leave_side_b ends the rally and sets the count back to 0. play is a place on the court without a ball, one or two a side.",
-    "side_taken": "That side of the rally has its player. Take the other side, or the other court.",
+    "side_taken": "That side of the rally has its player. If that is you, hit from there, or stop with leave_side_a or leave_side_b. If not, take the other side, or the other court.",
     "in_the_rally": "You are in the rally here. Leave it first, with leave_side_a or leave_side_b.",
     "in_the_game": "You have a place on the court without a ball. Send leave first, then join a side.",
     "nobody_opposite": "Nobody is on the other side yet: ask a Soul to join it.",
