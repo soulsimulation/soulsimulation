@@ -488,6 +488,14 @@ test('#10945: of two who go on for five minutes in a small room none that shows 
   assert.ok(Math.max(...times) <= 7, `${times}`); // (forty pictures: the room holds six or seven such places)
 });
 
+test('#10945: after four pictures in a row from inside a small room one is taken from outside, through its door', () => {
+  const lead: Vec3 = [3, 0, 2.5], places = new UsedPlaces(), two = { a: { p: lead, yaw: Math.PI, activity: 'play-music' } }, plans = new RoomPlans(room(6, 5)), p = plans.of(plans.map.roomAt(3, 1, 2.5))!, e: Vec3 = [-2, 1.55, 2.5];
+  const door = { ...p, spots: [...p.spots.filter((s) => s.kind !== 'door'), { x: e[0], z: e[2], kind: 'door' as const, floor: 1, clear: 1, leaf: 1 }] };
+  const less = () => { places.doors(door); const s: Spotted = { e, score: 0, share: 0 }, i: Spotted = { e: [1, 1.55, 2.3], score: 0, share: 0 }; for (const x of [s, i]) places.rate(x, lead, 58, 16 / 9, []); return s.score - i.score > 5; };
+  const seen: boolean[] = []; for (const [k, at] of ([[0.6, 0.6], [5.4, 0.6], [0.6, 4.4], [5.4, 4.4], [e[0], e[2]]] as const).entries()) { places.at(k * 10, two, lead, () => false).stood([at[0], 1.55, at[1]], lead); seen.push(less()); }
+  assert.deepEqual(seen.slice(2), [false, true, false]);
+});
+
 test('the one who sat down by the camera is in the next picture too (#11164): both whole while both fit, the lead alone when the other has gone, and no jump then', async () => {
   // (the lead stays; the other walks in, sits down 1.45 m from the lens, and 11 s after the camera has left goes out along the wall)
   let both = 0, frames = 0, left = 0; const bad: string[] = [];
