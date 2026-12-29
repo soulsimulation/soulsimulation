@@ -146,7 +146,9 @@ impl Sight<'_> {
                 ways.map(|(k, t)| along(at, turned(ahead, t), k * EDGE_STEP))
                     .find(|p| view.on_map(node, *p))
             };
-            let at = Some(at).filter(|p| view.on_map(node, *p)).or_else(near_by)?;
+            let at = Some(at)
+                .filter(|p| view.on_map(node, *p))
+                .or_else(near_by)?;
             let here = line(at, ahead);
             if free(here, 0) && (again || clear(view, node, here)) {
                 return Some(Free::Here);
