@@ -522,6 +522,30 @@ test('one stands and one rides: the standing one is never on for longer than twe
   assert.ok(ride/n<=.27&&ride>0,`${ride/n}`);
 });
 
+// #10945: a still scene changes soon, one where something goes on stays longer; a pair or a group is no exception
+const beside=(quiet:(t:number)=>ReturnType<typeof body>[],busy:(t:number)=>ReturnType<typeof body>[],speaking:(t:number)=>DirectorInput['speaking']=()=>new Map())=>{
+  const runs:[string,number][]=[];for(let seed=1;seed<=6;seed++){const d=new WorldDirector(seed,{cast:true});let last='';
+    for(let t=0;t<300;t+=.25){const c=d.choose({bodies:[...quiet(t),...busy(t)],speaking:speaking(t),now:t,landmarks:L,daylight:.8}),k=c?.kind!=='subjects'?'view':'ab'.includes(c.focus)?'busy':'quiet';if(k!==last)runs.push([k,0]);runs.at(-1)![1]+=.25;last=k;}}
+  const of=(k:string)=>runs.filter(r=>r[0]===k).map(r=>r[1]),air=(k:string)=>of(k).reduce((a,b)=>a+b,0)/1800;
+  return{longest:Math.max(0,...of('quiet')),quiet:air('quiet'),busy:air('busy'),view:air('view')};
+};
+const seated=(...ids:string[])=>(_:number)=>ids.map((id,i)=>body(id,i,0,'sit')),pair=(a:string)=>(_:number)=>[body('a',40,0,a),body('b',41.5,0,a)];
+test('#10945: several who sit together in silence are left after twelve seconds for somebody who does something, and not gone back to at once',()=>{
+  for(const ids of [['p','q'],['p','q','r','s']]){const s=beside(seated(...ids),pair('operate'));assert.ok(s.longest<=STILL_HOLD+1&&s.quiet<=.3&&s.busy>=.6,`${ids}: ${JSON.stringify(s)}`);}
+});
+test('#10945: with nobody else, or others as silent as they are, those who sit together are shown as long as before',()=>{
+  const alone=beside(seated('p','q'),()=>[]),both=beside(seated('p','q'),pair('sit'));
+  assert.ok(alone.longest>=20&&alone.quiet>.5,JSON.stringify(alone));assert.ok(both.longest>=20&&Math.abs(both.quiet-both.busy)<.2,JSON.stringify(both));
+});
+test('#10945: a slow game, a meal, music and a talk with long pauses are no silence: nobody goes over from them after twelve seconds',()=>{
+  const moves=(what:string,every:number,lasts=2)=>(t:number)=>[body('p',0,0,t%every<lasts?what:'sit'),body('q',1,0,(t+every/2)%every<lasts?what:'sit')];
+  const cases:[string,(t:number)=>ReturnType<typeof body>[],((t:number)=>DirectorInput['speaking'])?][]=[
+    ['a move every 30 s',moves('operate',60)],['a clip of a move every 30 s',moves('clip:move-piece',60)],['a meal, a bite every 20 s',moves('eat',40)],
+    ['one plays, three listen',()=>[body('m',0,0,'play-guitar'),...seated('p','q','r')(0).map(b=>({...b,p:[b.p[0]+1.5,0,1]}))]],
+    ['a word every 25 s',seated('p','q'),t=>new Map([['p',{thread:'x',at:Math.floor(t/25)*25}]])]];
+  for(const [name,quiet,speaking] of cases){const s=beside(quiet,pair('operate'),speaking);assert.ok(s.longest>=20,`${name}: ${JSON.stringify(s)}`);}
+});
+
 test('#10945: who has a load in hand counts as at work, on foot too, and is not left in the middle of it; while somebody does something neither a Soul asleep alone nor a view with nobody there is shown', () => {
   // the rack in Mars College: two carry a part every 35 s, four wait by it, three sleep far out, and the only view is of an empty house
   const far: Landmark[] = [{ id: 'house', label: 'House', p: [130, 20, 130], target: [120, 1, 120] }];

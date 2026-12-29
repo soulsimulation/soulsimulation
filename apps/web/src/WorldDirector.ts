@@ -597,7 +597,7 @@ export class WorldDirector {
     const found = this.carrying(input, all) ?? this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), settled = found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always({ ...input, landmarks: views }, raw);
     const over = this.stoodLong(input, settled) ? this.goesOver(input, offered, settled as SubjectChoice) : null, choice = over ?? settled;
     if (choice) this.soulFirst = false;
-    if (!over && this.stoodLong(input, choice)) { this.turns++; this.turnedAt = now; }
+    if (!over && this.stoodLong(input, choice) && !this.silent(input, choice as SubjectChoice)) { this.turns++; this.turnedAt = now; }
     if (aside && choice?.kind === 'landmark' && choice !== this.current) choice.near = true;
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
@@ -1018,18 +1018,21 @@ export class WorldDirector {
     if (c.story) return c.story.base + freshness(c.story, now) - Math.min(SHOWN_MOST, Math.floor(this.aired(c.key, now - SHOWN_WINDOW) / SHOWN_STEP)) - cooling + BUSY_LEAN * Math.max(0, c.members.length - 1);
     return c.score - cooling + (this.fresh(c, now) ? 4 : 0);
   }
-  /** Whether the shot on screen is of one who only stands there and has been from this side for STILL_HOLD s. */
+  /** Whether the shot on screen is of one who only stands there, or of several who are silent together, and has been from this side for STILL_HOLD s. */
   private stoodLong(input: DirectorInput, c: DirectorChoice | null): boolean {
-    return c?.kind === 'subjects' && c.key === this.current?.key && input.now - Math.max(this.turnedAt, this.lastCut, this.screenCut, this.since) >= STILL_HOLD && this.stands(input, c);
+    return c?.kind === 'subjects' && c.key === this.current?.key && input.now - Math.max(this.turnedAt, this.lastCut, this.screenCut, this.since) >= STILL_HOLD && (this.stands(input, c) || this.silent(input, c));
   }
   /** Whom the camera goes over to from one who only stands there: of those who do something the one not shown for longest,
-   *  of several never shown the nearest; null: nobody does. */
+   *  of several never shown the nearest; null: nobody does. From several who are silent together only to who really does something, and not back to
+   *  their silence for COOLDOWN s (a talk or a game of theirs is another choice). */
   private goesOver(input: DirectorInput, offered: readonly SubjectChoice[], from: SubjectChoice): SubjectChoice | null {
     const now = input.now, at = (id: string) => input.bodies.find((b) => b.id === id)?.p ?? [Infinity, 0, Infinity], here = at(from.focus);
-    const to = offered.filter((c) => c.score >= LANDMARK_SCORE && !c.members.includes(from.focus) && this.refusedUntil(c) <= now && !(this.away && c.tier === 1)) // (#7704: not back to those the floor has just turned away from)
+    const silent = this.silent(input, from);
+    const to = offered.filter((c) => c.score >= LANDMARK_SCORE && !c.members.includes(from.focus) && !(silent && (this.silent(input, c) || c.members.some((m) => from.members.includes(m)))) && this.refusedUntil(c) <= now && !(this.away && c.tier === 1)) // (#7704: not back to those the floor has just turned away from)
       .map((c) => ({ c, shown: this.shown.focus.get(c.focus) ?? -Infinity, far: flat(at(c.focus), here) }))
       .sort((a, b) => (a.shown === b.shown ? 0 : a.shown - b.shown) || a.far - b.far || a.c.key.localeCompare(b.c.key))[0]?.c;
     if (!to) return null;
+    if (silent) for (const m of from.members) for (const k of ['soul:', 'group:']) this.cooling.set(k + m, now + COOLDOWN);
     this.cooling.delete(to.key); this.over = { key: to.key, until: now + OVER_HOLD };
     return this.marked(to, 0, now);
   }
@@ -1037,6 +1040,13 @@ export class WorldDirector {
   /** Whether this is one Soul who only stands (or sits) there, and nothing more (STILL_HOLD). */
   private stands(input: DirectorInput, c: SubjectChoice): boolean {
     return this.cast && c.members.length === 1 && c.tier == null && c.score < LANDMARK_SCORE && !this.walker(input, c.focus);
+  }
+  /** #10945: whether these are several who only sit or stand together: none of them, nor anybody beside them, has done, said or carried anything for
+   *  SOMEBODY_AT_IT s, or walks. A slow game, a meal and music are being at it (`atIt`); so is who comes or goes. */
+  private silent(input: DirectorInput, c: SubjectChoice): boolean {
+    if (!this.cast || c.tier != null || c.members.length < 2 || c.label !== 'company' && c.label !== 'group') return false;
+    const here = input.bodies.find((b) => b.id === c.focus)?.p; if (!here) return false;
+    return !input.bodies.some((b) => (c.members.includes(b.id) || flat(b.p, here) < GROUP) && (this.atItAt.has(b.id) || this.walker(input, b.id)));
   }
   private decide(input: DirectorInput, all: SubjectChoice[], floor: 'only' | 'away' | null = null, mine: { ids: string[]; share: number; on: boolean } | null = null): DirectorChoice | null {
     const now = input.now;
