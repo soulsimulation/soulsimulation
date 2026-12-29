@@ -123,7 +123,7 @@ export function* thingsThen(then: Nodes, now: Nodes, drawn: (eid: string) => Ent
 
 /** The pictures of these records of another moment, by the layer's id, made as the page makes today's: the world's own things
  *  as its first scene has them, a creator's by their kinds. `now`: today's nodes, which hold what the kinds say. `shapeOf`: the
- *  build's own word for a kind none of them defines, as when the last thing of it is gone (#11865). */
+ *  build's own word for a kind none of them defines, or only by name, as when the last thing of it is gone (#11865). */
 export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, model: NonNullable<ReturnType<ThenHost['worldNow']>>, stateOf: StateOf = () => null, shapeOf?: (kind: string) => unknown): Map<string, Picture> {
   const as = (n: NodeRec) => told(n, there(now.get(n.id)));
   const out = new Map<string, Picture>(), own = new Set<string>(), made = new Set<string>(), frames = new Set<string>(), kinds = new Set<string>();
@@ -154,7 +154,7 @@ export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, mo
     for (const nodes of [then, now]) for (const n of nodes.values()) {
       if (n.defines) { if (kinds.has(plain(n.defines))) defines.push(n); } else if (nodes === now && n.origin && !n.origin.includes('/') && kinds.has(plain(n.kind)) && model.entities.has(n.origin)) like.set(plain(n.kind), n);
     }
-    if (shapeOf) for (const kind of new Set([...made].map((id) => then.get(id)!.kind))) if (!defines.some((n) => plain(n.defines!) === plain(kind))) { const d = shapeOf(kind) as NodeRec | null; if (d) defines.push(d); }
+    if (shapeOf) for (const kind of new Set([...made].map((id) => then.get(id)!.kind))) if (!defines.some((n) => plain(n.defines!) === plain(kind) && n.entry?.length)) { const d = shapeOf(kind) as NodeRec | null; if (d) defines.push(d); }
     reader.apply([...defines, ...like.values(), ...[...frames, ...made].flatMap((id) => { const n = then.get(id); return n ? as(n) : []; })] as never, []);
     const d = reader.next({ seq: 0, model: { entities: new Map([...like.values()].map((n) => [n.origin!, model.entities.get(n.origin!)!])), defs: { has: () => false }, resolvedDef: (ref: string) => model.resolvedDef(ref) } } as never, 0, undefined, made);
     const defs = new Map(((d?.diff.defs ?? []) as StoredDef[]).map((x) => [x.ref, x]));

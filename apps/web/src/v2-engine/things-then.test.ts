@@ -83,6 +83,9 @@ test('#11865: a thing that is gone is drawn also when no thing of its kind is le
   assert.deepEqual([...of().values()].filter((p) => p.defs.length).length, 0, 'nobody says what they looked like');
   const drawn = of((kind) => parts.shapeOf(kind)), post = drawn.get(entityId('p.1'))!, stool = drawn.get(entityId('p.2'))!;
   assert.deepEqual([post.e.p, post.defs[0]?.ref === post.e.def, stool.e.p, stool.defs[0]?.ref === stool.e.def], [[2, 0, -1], true, [3, 0, 0], true]);
+  // the world's own record of a kind of the build is its name alone, with nothing in it
+  const named = [then, now].map((w) => new Map([...w, ...['x:upstand@aa', 'x:wigwag@bb'].map((k, i) => [`k.${i}`, { ...node(`k.${i}`, 'souls:kind', [0, 0, 0]), parent: null, defines: k, entry: new Uint8Array(0) }] as const)])), again = picturesOf(new Set(['p.1', 'p.2']), named[0] as never, named[1] as never, model as never, undefined, (kind) => parts.shapeOf(kind));
+  assert.deepEqual([again.get(entityId('p.1'))?.defs.length, again.get(entityId('p.2'))?.defs.length], [1, 1], 'a name alone says nothing of its looks');
   // and so on the page: both stand where they stood
   const from = { changes: [], parts: { recorded: { *nodesAt() { yield* then.values(); }, hasSamples: () => false }, shapeOf: (kind: string) => parts.shapeOf(kind) } } as unknown as PastWindow, asked: Picture[] = [];
   const host: ThenHost = { worldNow: () => model as never, draws: () => false, near: () => true, pictureThen: (p) => { asked.push(p); return { object: { userData: {} } as never, dispose: () => {} }; } };
