@@ -576,6 +576,9 @@ export class WorldDirector {
     this.together = this.togetherOn(now, all);
     const offered = [...all];
     if (this.cast) this.share(input, all);
+    for (const [id, until] of this.hushed) if (until <= now) this.hushed.delete(id);
+    if (this.hushed.size && all.some(c => this.atItAt.has(c.focus) && this.refusedUntil(c) <= now))
+      all.splice(0, all.length, ...all.filter(c => c.key === this.current?.key || !c.members.some(id => this.hushed.has(id)) || !this.silent(input, c)));
     // (nor, with no view left, one who only stands about somewhere, in place of whoever is at it: the camera stays, from another side. Asked
     // once a ride whose share is used up is out: that one makes room for them)
     if (busy && views.length && (aside ? !input.landmarks.length : this.overdue) && all.some(c => c.score >= LANDMARK_SCORE)) {
@@ -608,6 +611,10 @@ export class WorldDirector {
       const on = this.current;
       if (on?.kind === 'subjects' && input.saying && this.refusedUntil(on) <= now && (choice.kind === 'landmark' || choice.score < 2 * on.score)
         && this.line.waits(on.members.filter(id => ids.has(id)), choice.kind === 'subjects' ? choice.members : [], input.saying)) { this.mark(on, input); this.rememberTalk(); return on; }
+      if (on?.kind === 'subjects' && this.silent(input, on)) for (const m of on.members) {
+        this.hushed.set(m, now + COOLDOWN);
+        if (choice.kind === 'subjects' && this.atItAt.has(choice.focus)) for (const k of ['soul:', 'group:']) this.cooling.set(k + m, now + COOLDOWN);
+      }
       this.lastCut = now; this.noise.clear();
     }
     this.line.done();
@@ -646,8 +653,9 @@ export class WorldDirector {
   }
   /** Who that is, and when each last did. */
   private atItAt = new Map<string, number>();
-  /** Who was left in silence (`goesOver`): one who begins something is not kept waiting for having been on a moment ago. */
-  private hushed = new Set<string>();
+  /** Who was on screen in silence with others, and until when they are not gone back to while somebody who is at something can be shown, though
+   *  that one pauses between two moves. One of them who begins something is not kept waiting. */
+  private hushed = new Map<string, number>();
   /** #10945: whoever carries is not left for another in the middle of it (CARRY_HOLD). */
   private carrying(input: DirectorInput, all: readonly SubjectChoice[]): SubjectChoice | null {
     const cur = this.current; if (cur?.kind !== 'subjects' || !(input.now - (this.loadedAt.get(cur.focus) ?? -Infinity) < CARRY_HOLD)) return null;
@@ -1037,7 +1045,6 @@ export class WorldDirector {
       .map((c) => ({ c, shown: this.shown.focus.get(c.focus) ?? -Infinity, far: flat(at(c.focus), here) }))
       .sort((a, b) => (a.shown === b.shown ? 0 : a.shown - b.shown) || a.far - b.far || a.c.key.localeCompare(b.c.key))[0]?.c;
     if (!to) return null;
-    if (silent) for (const m of from.members) { this.hushed.add(m); for (const k of ['soul:', 'group:']) this.cooling.set(k + m, now + COOLDOWN); }
     this.cooling.delete(to.key); this.over = { key: to.key, until: now + OVER_HOLD };
     return this.marked(to, 0, now);
   }
