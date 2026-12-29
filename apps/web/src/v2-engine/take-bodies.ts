@@ -4,12 +4,13 @@
 
 import { lookBody, seedOf } from '../humanoid/look.ts';
 import type { BodySlot } from './source/kind-bounds.ts';
-import { insideReady, lieInOf, type LieIn } from '../../../../mars/viewer/app/engine-view/lie-in.ts';
+import { insideReady, laidIn, type LieIn } from '../../../../mars/viewer/app/engine-view/lie-in.ts';
 import { roundAt, STEERING_HANDS, type Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
 import type { Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
 import type { HeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-record.ts';
+import { isPlayer } from './source/source.ts';
 import { floorUnder } from './take-floor.ts';
 
 /** #10414: the tops of the two pedals of the thing a body drives, as built, and the thing's own middle, m from the body's
@@ -118,12 +119,6 @@ const UNDER_PIVOT = 300;
  *  beside it, mm in the thing's own frame; `climbed` (#11367): it is reached by a line of holds. */
 export type BodyPlace = BodySlot & { line?: true; by?: number[]; climbed?: true; /** #11741: its ends and its slope, and the edge one gets in over, mm over the floor */ within?: LieIn; edge?: number };
 
-/** #11741: what an entry says of a place to lie in: `length_mm`, `slope_mdeg` and `edge_mm` of its slot. */
-function laidIn(s: { length_mm?: unknown; slope_mdeg?: unknown; edge_mm?: unknown }): { within?: LieIn; edge?: number } {
-  const [feet, head] = Array.isArray(s.length_mm) ? s.length_mm : [], within = lieInOf([feet / 1000, head / 1000, (typeof s.slope_mdeg === 'number' ? s.slope_mdeg : 0) / 180_000 * Math.PI]);
-  return { ...(within ? { within } : {}), ...(typeof s.edge_mm === 'number' && s.edge_mm > 0 ? { edge: s.edge_mm } : {}) };
-}
-
 /** #11544: a body's place of a thing `k` times as large as its kind. */
 export function placeTimes(p: BodyPlace, k: number): BodyPlace {
   const at = (v: number[]) => v.map((x) => x * k), round = (r: Round | null): Round | null => r && { ...r, at: [r.at[0] * k, r.at[1] * k, r.at[2] * k], r: r.r * k };
@@ -195,6 +190,37 @@ export function instrumentOf(kind: string | undefined): string | null {
   const name = kind.split('@')[0].split(':').pop()!.toLowerCase();
   for (const [re, instrument] of INSTRUMENT_WORDS) if (re.test(name)) return instrument;
   return null;
+}
+
+/** #11931: whoever a thing is played by: the ends of its kind's own `player` link, while its `music` is not `silent`. */
+export type Plays = { at: number; kind: string | null };
+const sounds = (state: Record<string, unknown> | null) => typeof state?.music === 'string' && state.music !== 'silent';
+type Thing = { id: string; kind: string; links?: [string, string][]; players?: string[] };
+/** #11931: who plays what as the stream says it, kept for the page (bridge.ts). */
+export class Players {
+  /** The things with a player by their kind's own link, and who: a Soul (a kind's link is `from` a Soul), or a body. */
+  private readonly of = new Map<string, string[]>();
+  /** A thing's record came. */
+  see(n: Thing): void {
+    const by = n.players ?? n.links?.flatMap(([type, end]) => (isPlayer(type) ? [end] : []));
+    if (by?.length) this.of.set(n.id, by); else this.of.delete(n.id);
+  }
+  gone(id: string): void { this.of.delete(id); }
+  /** What each body plays from `at` on: the kind of the thing that has it for its player, while its music sounds. */
+  observe<N extends Thing>(at: number, nodes: ReadonlyMap<string, N>, tracks: ReadonlyMap<string, { node: { soul?: string | null } | null; plays?: Plays[] }>, state: (n: N) => Record<string, unknown> | null): void {
+    const plays = new Map<string, string>();
+    for (const [id, bodies] of this.of) { const n = nodes.get(id); if (n && sounds(state(n))) for (const b of bodies) plays.set(b, n.kind); }
+    for (const [id, t] of tracks) { const kind = plays.get(id) ?? plays.get(t.node?.soul?.replace(/^soul-(\w+)-(\d+)$/, '$1.$2') ?? '') ?? null; if ((t.plays?.at(-1)?.kind ?? null) !== kind) (t.plays ??= []).push({ at, kind }); }
+  }
+  /** Keeps the last word before `cut` and what came after it. */
+  forget(plays: Plays[] | undefined, cut: number): void { while (plays && plays.length > 1 && plays[1].at < cut) plays.shift(); }
+}
+/** The instrument the body plays by the world's record at `t`, or null. A guitar or a bass is held, and drawn in the hand that holds it (#11483). */
+export function soloAt(plays: readonly Plays[] | undefined, t: number): string | null {
+  let kind: string | null = null;
+  for (const p of plays ?? []) { if (p.at > t) break; kind = p.kind; }
+  const instrument = kind && instrumentOf(kind);
+  return instrument === 'guitar' || instrument === 'bass' ? null : instrument;
 }
 
 /** A change of what a body holds: world time (µs) and the prop, null when its hands are empty again. */

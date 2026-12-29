@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { templateFromGltf } from './people.ts';
-import { insideReady } from './lie-in.ts';
+import { lieInOf, insideReady } from './lie-in.ts';
 import { HumanViews, setHumanGround, type LayGlide, type SampledHuman } from './humans.ts';
 
 await insideReady(); // drawn with it here, as on a page that has seen somebody lie down once
@@ -115,4 +115,8 @@ test('whoever lies there lies still: nothing of them jumps from one picture to t
     views.clear();
   }
   setHumanGround(null); assert.deepEqual(jumps, []);
+});
+
+test('ends that are none, a slope down or one past 60 degrees say nothing of a place', () => {
+  const [a, b] = within; assert.deepEqual([[a, b, 0], [a, b, Math.PI / 3], [a, b, -0.1], [a, b, Math.PI / 2], [0, b, 0], [a, b]].map((v) => !!lieInOf(v)), [true, true, false, false, false, false]);
 });

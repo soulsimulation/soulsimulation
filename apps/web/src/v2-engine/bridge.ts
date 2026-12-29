@@ -10,7 +10,7 @@ import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { overAnEdge } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, newestAt, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
-import { heldEntriesAt, bodySlotsOf, placeTimes, propOf, seatOf, seededLooksReady, SEAT_REACH, type BodyPlace, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { heldEntriesAt, bodySlotsOf, placeTimes, propOf, seatOf, seededLooksReady, SEAT_REACH, Players, type BodyPlace, type CatalogueBody, type Held, type Plays, type Seat } from './take-bodies.ts';
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
@@ -64,6 +64,8 @@ type NodeRec = { id: string; kind: string; parent: string | null; slot: number |
   family?: DefaultFamily;
   /** #8127: its public links, `[type, other end]` (source.ts): an activity's member, a role on a thing. */
   links?: [string, string][];
+  /** #11931: who plays it, in a look back (source.ts). */
+  players?: string[];
   /** A moving node's course (field 80, #3603), its canonical bytes, for the replica's `courseAt`. */
   course?: Uint8Array;
   /** #11544: field 23, how large it is, parts per million of its kind's own size (source/shape-fields.ts). */
@@ -255,7 +257,7 @@ export class V2Bridge {
   private readonly kindDrives = new Map<string, boolean>();
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
-  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** #11275: how it was on the ground, by its own posture. */ onGround?: OnGround[]; /** The posture a place held it in, until its record says another. */ placed?: unknown; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
+  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; plays?: Plays[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** #11275: how it was on the ground, by its own posture. */ onGround?: OnGround[]; /** The posture a place held it in, until its record says another. */ placed?: unknown; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
   /** Each held thing's holder (a body node id). */
   private readonly heldBy = new Map<string, string>();
   /** Saids kept (saidKey, with when each was said: the last SAID_KEEP_US only, so a part played again is said once), and
@@ -528,7 +530,7 @@ export class V2Bridge {
     // the chunks run ahead of the parts, so `until` would fall in a chunk already made and no later one would carry its
     // `leaving` mark (takes.ts chunkOf). Any body that leaves the public stream is beamed; today that is a retire
     // (the world's life:leave).
-    for (const id of removed) { this.nodes.delete(id); const t = this.tracks.get(id); if (t) t.gone ??= Math.max(at, (this.view.takes.serverTick + this.chunk) * TICK_US); this.letGo(id, observedAt); }
+    for (const id of removed) { this.nodes.delete(id); this.players.gone(id); const t = this.tracks.get(id); if (t) t.gone ??= Math.max(at, (this.view.takes.serverTick + this.chunk) * TICK_US); this.letGo(id, observedAt); }
     // V5 (0.133): every record first, so a body listed before the seat or room it is in is placed in it (a history
     // bundle's state lists a seated body before its bench: it was drawn nowhere for the whole bundle)
     for (const n of nodes) {
@@ -549,6 +551,7 @@ export class V2Bridge {
       if (n.turns) { if (!this.driven.has(n.id)) this.driven.set(n.id, { n, at }); } else if (this.driven.has(n.id)) this.putDown(n, observedAt);
       if (n.parent === null) this.view.world = n.id;
       if (!isBody(n)) {
+        this.players.see(n);
         // A thing whose frame is a body is in its hand (souls:hold); put down, it is not. #8364: from the world's own time
         // of the take, and to that of the put (the layer draws it where it rests from that tick: picture-hands.ts). #8850: by
         // the last of its changes in the part; those before it are in already (handChanges)
@@ -595,8 +598,12 @@ export class V2Bridge {
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
     if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, hands.filter((h) => !removed.includes(h.node)));
+    this.players.observe(observedAt, this.nodes, this.tracks, thingState);
     return moved;
   }
+
+  /** #11931: who plays what, by the things' own links. */
+  private readonly players = new Players();
 
   /** #4932: thing `n`, driven until now, stands where it was put down at `at`. With no places of its way (`driven`) it stood where the
    *  ride began until then: said as a way that ends here, so whoever is in it goes with it, and neither is there before the other. */
@@ -1329,7 +1336,7 @@ export class V2Bridge {
       }
       // (nobody's body is one the world has as a thing; a Soul's own kind of body is a Soul's, also while its link is not read)
       out.push({ node: id, entity, soul, ...(n.soul || /:body$/.test(n.kind.split('@')[0]) ? {} : { empty: true as const }), name: nameOf(id, n), description: n.description ?? '', samples: toItsLanding(toItsSeat(offTheLine(t.samples, t.seatMoves), t.seatMoves, t.holdClimbs, this.chunk > CHUNK), t.seatMoves), heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
-        ...(t.standing ? { standing: t.standing } : {}), ...(t.onGround ? { onGround: t.onGround } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });
+        ...(t.standing ? { standing: t.standing } : {}), ...(t.onGround ? { onGround: t.onGround } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.plays ? { plays: t.plays } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });
     }
     this.sitDown(out);
     this.nativeBodies=new Map(out.map(b=>[b.node,b.entity]));
@@ -1490,6 +1497,7 @@ export class V2Bridge {
       let hi = 0;
       while (t.heldEntries && hi + 1 < t.heldEntries.length && t.heldEntries[hi + 1].observedAt < cut) hi++;
       if (hi) t.heldEntries!.splice(0, hi);
+      this.players.forget(t.plays, cut);
       // Retain the last begun consume before the window, including its recorded endings.
       let ci = 0;
       while (t.consumes && ci + 1 < t.consumes.length && t.consumes[ci + 1].start < cut) ci++;

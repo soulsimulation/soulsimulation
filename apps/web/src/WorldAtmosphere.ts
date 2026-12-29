@@ -11,10 +11,10 @@ import {findAnchors,underCover} from './atmosphere/finder.ts';
 import {insideBuilding} from './atmosphere/indoors.ts';
 import {installAtmosphereChunks,ATMOS,MIST,SHEEN,DUST,NOISE_MAP} from './atmosphere/chunks.ts';
 import {desertDustAt,parseDustOverride,DESERT_DUST_SEED,type DustSample} from './atmosphere/desert-dust.ts';
-import {SkyDome,bowSunGate} from './atmosphere/sky.ts';
+import {SkyDome,bowSunGate,MOON_R} from './atmosphere/sky.ts';
 import {RainbowThings} from './atmosphere/rainbow-things.ts';
 import {skyLook,type SkyLook} from './atmosphere/palettes.ts';
-import {hasSky,hazeOf,moodOf,MoodLight,paintSky,type Mood} from './atmosphere/mood.ts';
+import {hasSky,hazeOf,moodOf,MoodLight,northernLights,paintSky,type Mood} from './atmosphere/mood.ts';
 import {COVER_A,updateRainCover,rainCoverRendering,disposeRainCover} from './atmosphere/rain-cover.ts';
 import {MotionPatches,ROTOR,RIPPLE,SKY_OBJECTS} from './atmosphere/motion.ts';
 import {Rain} from './atmosphere/rain.ts';
@@ -165,7 +165,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
   if(worldBalloons)balloons.setTracks(tracks as number[][]);else balloons.setTracks(null);
   fogBanks.setBand(worldFog?(band as number[]).slice(0,4):null,worldFog?Number((band as number[])[4]??0):0);palAt=at;setPalette(pal);setMood(own);
  }
- function setMood(rows:unknown){if(rows===moodShown)return;moodShown=rows;mood=moodOf(rows);scene.userData.skyMine=hasSky(mood);scene.userData.lightMine=mood&&(mood.sun||mood.light)?{sun:!!mood.sun,light:!!mood.light}:null;}
+ function setMood(rows:unknown){if(rows===moodShown)return;moodShown=rows;mood=moodOf(rows);sky.wear({moon:!!mood?.moon,aurora:!!mood?.aurora},phoneTier());scene.userData.moonMine=!!mood?.moon;scene.userData.skyMine=hasSky(mood);scene.userData.lightMine=mood&&(mood.sun||mood.light)?{sun:!!mood.sun,light:!!mood.light}:null;}
  function setPalette(pal:unknown){palShown=pal;palLook=skyLook(pal);desert=pal==='mars-desert';}
  function scanLighthouses(){
   // W2: a god world's lighthouses (GodWorldLiving publishes their lanterns); at most four beam pairs
@@ -261,8 +261,11 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    u.uDusk.value.set(cWarm.r,cWarm.g,cWarm.b,dusk+glow.strength*.12*(1-state.fog));
    u.uCloudLit.value.lerp(cTmp.setRGB(...glow.rgb).multiplyScalar(.95),glow.strength*.28*(1-state.fog));
    sky.uniforms.uBow.value.y*=1-.5*b.illumination*moonUp;
+   if(mood?.moon){const c=mood.moon.colour;u.uMoonOwn.value.set(c.r,c.g,c.b,MOON_R*mood.moon.size);u.uMoonUp.value=u.uMoon.value.w;}
    setGrade(day,b.warmth,b.blueHour,state.cloud);
-  }else{u.uSun.value.w=0;u.uMoon.value.w=0;u.uDusk.value.w=0;u.uMoonLight.value.set(0,0,1,0);setGrade(day,0,0,state.cloud);}
+  }else{u.uSun.value.w=0;u.uMoon.value.w=0;u.uMoonUp.value=0;u.uDusk.value.w=0;u.uMoonLight.value.set(0,0,1,0);setGrade(day,0,0,state.cloud);}
+  u.uStars.value.set(u.uBow.value.y,mood?.stars??1);u.uBow.value.y*=u.uStars.value.y;
+  if(mood?.aurora)northernLights(mood.aurora,u,day,state.cloud,state.fog,frame.reducedMotion?0:frame.seconds);
   halos.update(frame.reducedMotion?0:frame.seconds,Math.pow(1-day,1.5),frame.reducedMotion);
   sky.follow(frame.camera);
  }
