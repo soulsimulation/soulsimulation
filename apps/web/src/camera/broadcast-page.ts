@@ -29,6 +29,8 @@ export type StageShot = { pose: Pose; beat: Beat | Step; lead: string; move: Mov
 export type StageRound = { round: Step; lead: string; souls: string[] };
 /** What a body is drawn doing that is no beat (follow-page.ts `PLAIN`): a change to anything else is a Soul acting. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
+/** The activity of one asleep on the ground (engine-view/asleep-pose.ts), and how much lower than one who stands it is measured (m). */
+const ASLEEP = 'sleep', HUDDLED = .6;
 /** #11216: acts of the whole body: a picture wider than a close shows the feet too. */
 const WHOLE = /^(mars:|clip:)*(dance|jump|stretch|yoga|pushups|situps|pull-ups|dips|lift-weights|play-)/;
 /** Told or listened to: a talk goes on. */
@@ -239,7 +241,8 @@ export class BroadcastStage {
     // #5765: the Souls of the shot, and whether its Soul started speaking or acting this frame
     // (#6509: the Soul the scale is measured on first: a scene's focus, as the rundown records it)
     const ids = b.kind === 'scene' ? input.members.map((m) => m.id).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
-    const at = ids.map((id) => f.entities[id]?.p).filter((p): p is readonly number[] => !!p);
+    // (#11868: one asleep on the ground sits there with its head on its knees: what is measured from the ground of one who stands lies so much lower)
+    const at = ids.flatMap((id) => { const e = f.entities[id]; return e?.p ? [e.activity === ASLEEP ? [e.p[0], e.p[1] - HUDDLED, e.p[2]] : e.p] : []; });
     // #11164: a place in a room taken because somebody sat down right by the lens shows that Soul too, while both
     // fit: until the next cut, for the lens stands till then, so a close asked meanwhile is a medium of the two
     const near = this.follow.interior.beside; this.follow.interior.beside = null;
