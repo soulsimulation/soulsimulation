@@ -524,6 +524,8 @@ fn serve_by(
     if NO_MINUTE.get() {
         command.env("WORLDD_TEST_NO_MINUTE", "1");
     }
+    // The logs here are replayed and held against the state of their last tick, on either clock (#11928).
+    command.env("WORLDD_STATE_EVERY_TICK", "1");
     command.envs(envs.iter().copied());
     command
         .args(["serve", "--dir"])
@@ -4393,6 +4395,8 @@ mod operator;
 mod room_in_a_place;
 #[path = "edit_served/tied_to_hidden.rs"]
 mod tied_to_hidden;
+#[path = "edit_served/to_a_floor.rs"]
+mod to_a_floor;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;

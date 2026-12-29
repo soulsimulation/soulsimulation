@@ -6258,6 +6258,32 @@ impl<'a> View<'a> {
         self.level_keyed(body, p).map(|(_, _, node, at)| (node, at))
     }
 
+    /// [`View::level_under`] where the open ground itself is meant (#11941), whatever floors lie over it and however high
+    /// `body` stands: the ground at the very point, if `body` may stand on it there.
+    pub fn ground_under(&self, body: &Body, p: Vec3) -> Option<(Id, Vec3)> {
+        let (has, _) = self.wet(body);
+        let s = (self.map).spot_for(self.ground, Vec3::new(p.x, 0, p.z), has)?;
+        let at = Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000);
+        Some((self.ground, at))
+    }
+
+    /// Whether [`View::ground_under`] has ground for `body` within `out` (µm) of `p`, on the rings of
+    /// [`View::level_near`].
+    pub fn ground_near(&self, body: &Body, p: Vec3, out: i64) -> bool {
+        let pitch = crate::spots::REACH_PITCH;
+        (0..=out / pitch).any(|k| {
+            let n = (6_283 * k / 1_000).max(6);
+            (0..n).any(|j| {
+                let off = Quat::from_yaw_mdeg(j * 360_000 / n)
+                    .and_then(|q| q.rotate(Vec3::new(0, 0, k * pitch)));
+                off.is_ok_and(|o| {
+                    let q = Vec3::new(p.x + o.x, 0, p.z + o.z);
+                    self.ground_under(body, q).is_some()
+                })
+            })
+        })
+    }
+
     /// [`View::level_under`], only a level the walk may reach.
     pub fn level_reached(&self, body: &Body, p: Vec3) -> Option<(Id, Vec3)> {
         let level = self.level_keyed(body, p).filter(|(far, ..)| !far);

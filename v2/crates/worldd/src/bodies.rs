@@ -2342,7 +2342,17 @@ impl Bodies {
     /// seat's stand point) is that place or none. Any other is refused `walk.no-ground-there`, naming the
     /// nearest point the walker may stand on and reach on the spot tables' rings out to 7 m (map lookups only). With the
     /// target, what stands at the point when the walk goes beside it, read once here for the walk's end.
-    fn ground_point(&mut self, body: Id, p: Vec3, sent: bool) -> R<(Target, Option<Beside>)> {
+    ///
+    /// Where the ground itself is `meant` (#11941: its target stands on the ground, or it went there and is sent on), no floor
+    /// over the point is the goal while there is ground to stand on there: whoever is on a balcony and follows
+    /// somebody in the street goes down to the street.
+    fn ground_point(
+        &mut self,
+        body: Id,
+        p: Vec3,
+        sent: bool,
+        meant: bool,
+    ) -> R<(Target, Option<Beside>)> {
         let ground = self.town.ground;
         let Some(b) = self.runner.controller.body(body).cloned() else {
             return Ok((Target::new(ground, p), None));
@@ -2350,10 +2360,20 @@ impl Bodies {
         // A point in a passage's clearance on the open ground (#5254) as before: the spot tables move it out. One on
         // a floor above the ground goes to that floor (the top of a frame's ladder is in the ladder's clearance).
         let passage = self.town.passage_at(ground, p).is_some();
-        if sent && let Some(by) = self.beside_thing(body, p) {
+        if meant
+            && !passage
+            && let Some((node, at)) = self.town.view_for(body)?.ground_under(&b, p)
+        {
+            return Ok((Target::new(node, at), None));
+        }
+        if sent && let Some(by) = self.beside_thing(body, p, meant) {
             return Ok((Target::new(by.node, by.at), Some(by)));
         }
+        let near = i64::try_from(STOPPED_SHORT_MM).unwrap_or(0) * 1000;
         let view = self.town.view_for(body)?;
+        if meant && !passage && view.ground_near(&b, p, near) {
+            return Ok((Target::new(ground, p), None));
+        }
         match view.level_under(&b, p) {
             Some((node, at)) if node != ground || !passage => {
                 return Ok((Target::new(node, at), None));
@@ -2363,7 +2383,6 @@ impl Bodies {
         }
         // Ground within a walker's goal tolerance: the level it is on, the point in its frame (#5596: a point in the
         // clearance of a raised floor's wall is walked to on that floor, not on the open ground beside the building).
-        let near = i64::try_from(STOPPED_SHORT_MM).unwrap_or(0) * 1000;
         if let Some((node, at)) = view.level_near(&b, p, near) {
             return Ok((Target::new(node, at), None));
         }
@@ -2393,7 +2412,7 @@ impl Bodies {
 
     /// #11675: where `body`'s walk to point `p` of the open ground goes when a thing stands there or a wall is too near
     /// ([`sim::walk::town::View::beside_thing`]), but in a passage's clearance, which moves it out of its own.
-    fn beside_thing(&mut self, body: Id, p: Vec3) -> Option<Beside> {
+    fn beside_thing(&mut self, body: Id, p: Vec3, meant: bool) -> Option<Beside> {
         let b = *self.runner.controller.body(body)?;
         let radius = self.town.size_of(body).radius_mm();
         if self.town.passage_at(self.town.ground, p).is_some() {
@@ -2403,7 +2422,7 @@ impl Bodies {
         self.town
             .view_for(body)
             .ok()?
-            .beside_thing(&b, radius, p, near)
+            .beside_thing(&b, radius, p, near, meant)
     }
 
     /// Where a walk to `node` goes: `point` in its frame, on a node a body stands on (`no-surface` on any other); with none, the stand point of `node`'s seat; else a free
@@ -2430,7 +2449,7 @@ impl Bodies {
         if let Some(p) = point {
             if node == self.town.ground {
                 let sent = world.is_some();
-                return self.ground_point(body, p, sent).map(|(to, _)| to);
+                return self.ground_point(body, p, sent, true).map(|(to, _)| to);
             }
             if !self.town.surfaces.contains_key(&node) && !self.town.map.is_floor(node) {
                 return Err(refusal("no-surface", node));
@@ -2612,7 +2631,14 @@ impl Bodies {
                 .map(|(frame, at)| Target::new(frame, at))
                 .ok_or_else(|| refusal("body-unknown", body)),
             ThingAt::Held(holder) => self.goal(world, body, holder, None),
-            ThingAt::At(t) => Ok(self.off_low(world, body, node, t).unwrap_or(t)),
+            // A floor that is ground cover, far from its own point: the thing it is of, whose shape says where it lies.
+            ThingAt::At(t) => match self.far_cover(world, node, t) {
+                Some(of) => self.goal(world, body, of, None),
+                None => Ok(self
+                    .on_floor(body, node, t)
+                    .or_else(|| self.off_low(world, body, node, t))
+                    .unwrap_or(t)),
+            },
         }
     }
 
@@ -2633,6 +2659,37 @@ impl Bodies {
             spot::Spot::Stand(t) => Ok(ThingAt::At(t)),
             spot::Spot::Slot { .. } => Err(refusal("move.no-point", node)),
         }
+    }
+
+    /// #11905: the thing whose floor `node` is, where that floor is ground cover (a footpath, a low deck: the open ground is
+    /// walked there, and the map has no patch of it) and lies all farther than [`FLOOR_NEAR`] from its own point `t`.
+    fn far_cover(&self, world: Option<&World<'_>>, node: Id, t: Target) -> Option<Id> {
+        let tree = world.map_or(&self.town.tree, |w| w.tree);
+        let n = tree.node(tree.handle(node)?)?;
+        if self.town.map.is_floor(node) || !n.fields().contains_key(&select::F_SURFACES) {
+            return None;
+        }
+        let gap = select::gap(tree, node, t.node, t.point()).ok()?;
+        (n.parent()).filter(|&of| gap > FLOOR_NEAR * 1_000 && of != self.town.ground)
+    }
+
+    /// #11905: where a walk to floor `node` goes when its own point `t` is nowhere on it: the point on it nearest `body`. A deck
+    /// laid by its outline alone has its own point at the origin of what it stands on, however far off that is; so a walk
+    /// to it was refused for having no ground near. `None` for any other node, and for a floor that has a place to
+    /// stand near its own point.
+    fn on_floor(&self, body: Id, node: Id, t: Target) -> Option<Target> {
+        /// How far off `body` may be, mm.
+        const ANY: i64 = 10_000_000;
+        let map = &self.town.map;
+        if !map.is_floor(node)
+            || t.node == node && map.floor_spot(node, t.point(), FLOOR_NEAR).is_some()
+        {
+            return None;
+        }
+        let (frame, at) = self.pose(body)?;
+        let from = select::point_in(&self.town.tree, frame, at, node).ok()?;
+        let [x, y, z] = map.floor_spot(node, from, ANY)?.at.map(|mm| mm * 1000);
+        Some(Target::new(node, Vec3::new(x, y, z)))
     }
 
     /// #8812: where a walk to thing `node` at `t` ends when the walkers' ground does not go round it: the thing has
@@ -3509,7 +3566,8 @@ impl Bodies {
                     // #11675: what stands at a point of the open ground is read once, with the walk's goal.
                     let (mut goal, by) = match point {
                         Some(p) if node == self.town.ground => {
-                            match self.ground_point(a.body, p, world.is_some()) {
+                            // One the world itself sends (`commit` is a tick's own orders) knows its target's floor.
+                            match self.ground_point(a.body, p, world.is_some(), !commit) {
                                 Ok((to, by)) => (Ok(to), by),
                                 Err(why) => (Err(why), None),
                             }
@@ -6464,6 +6522,9 @@ fn beside(at: Vec3, from: Option<Vec3>, d: i64) -> Vec3 {
     }
     Vec3::new(at.x + dx * d / len, at.y, at.z + dz * d / len)
 }
+
+/// How near its own point a floor is looked for, mm (#11905): as far as a walk's own places lie round its target.
+const FLOOR_NEAR: i64 = 7_000;
 
 /// How far around a body a walk to a place looks for what to face, µm ([`notable_near`]): a few steps, so a Soul faces
 /// what is beside it, never a thing across the square.
