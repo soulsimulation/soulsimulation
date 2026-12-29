@@ -280,3 +280,14 @@ test('a Soul filmed since the day who begins something and is still on screen at
     for (let t = 0; t < 60; t += .25) { const c = d.choose({ bodies: [body('a', 0, 0, t >= 10 ? 'paint' : 'idle')], speaking: new Map(), now: t, landmarks: t < 15 ? L : L.map(l => ({ ...l, target: [10, 1, 0] as const })), daylight: t < 23 ? .8 : 0 }), k = c?.kind === 'subjects' ? c.focus : 'view'; if (out.at(-1)?.[1] !== k) out.push([t, k]); }
     assert.deepEqual(out.slice(0, 2), [[0, 'a'], [24, 'view']], `seed ${seed}: ${out.join(' | ')}`); }
 });
+
+test('#10945: while two carry, a view is the one with Souls near it, whatever the tour would draw next', async () => {
+  const view = (id: string, x: number, z: number) => ({ id, label: id, p: [x + 25, 20, z + 25] as P, target: [x, 1, z] as P });
+  for (let seed = 1; seed <= 6; seed++) {
+    const b = new WorldBroadcast({ ...fakeStage(), views: () => new Promise(() => {}) } as never, seed), seen = new Set<string>(); let near = 0;
+    b.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, views: [view('empty-house', 150, 150), view('yard', 0, 0), view('street', -160, 90)], holding: () => new Set(Math.floor(film) % 35 < 20 ? ['soul0', 'soul1'] : []) }) as never;
+    await loaded(); const c = cast([[0, 0, 0], [2, 0, 0], [6, 0, 5]], []);
+    for (let t = 0; t < 200; t += .1) { film = t; const s = b.sample(c.frame, c.records, scene as never, 100 + Math.round(t * 20), .05, 16 / 9, t, .016); const m = /tour:.*:(empty-house|yard|street)/.exec(s?.shot ?? ''); if (m && t > 40) { seen.add(m[1]); near++; } }
+    assert.ok(near > 0, `seed ${seed}: no view at all`); assert.deepEqual([...seen], ['yard'], `seed ${seed}`);
+  }
+});
