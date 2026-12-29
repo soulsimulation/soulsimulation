@@ -58,7 +58,7 @@ export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:C
  if(records.error)errors.push('carry-record:'+records.error);
  // Static construction parts keep their recorded quaternion too; the actual furnished piece path stays untouched.
  const held=new Set(observations.filter(o=>o.grips.phase!=='souls:released').map(o=>o.grips.load));
- for(const n of records.loadNodesAt(at,held)){const id=n.id;
+ for(const n of records.loadNodesAt(at,new Set(observations.map(o=>o.grips.load)))){const id=n.id;
   if(isBody(n)||goesAlong(records,n,at,held))continue;
   const pose=records.pose(id,at);if(pose){loads[layerDraws(n)&&n.origin?n.origin:entityId(id)]=pose;evidence[id]=records.evidence(id,at);}
  }

@@ -267,3 +267,9 @@ test('#11169: a thing of a kind that is carried is drawn where its course has it
  feed({from:2000000,to:3000000,nodes:[n('boat','ground',{pos:[5000000,0,0]})]});assert.deepEqual(carryPageAt(3000000,byBody,parts)!.loads[box].p,[5,.5,0],'put down: at its new place');
  feed({from:3000000,to:4000000,nodes:[n('boat','crew',{slot:1,course})],carryChanges:[{at:3500000,node:'crew',members},{at:3500000,node:'crew',grips:{...grips(3500000),load:'boat'}}]});for(const us of[3500000,4000000])assert.deepEqual(at(us).slice(0,2),[boat,box],'in the hands of those who carry it, and what stands in it with it, though it keeps the course of its mooring');
 });
+
+test('#11169: a thing of a kind the page does not know as carried stays drawn when its crew lets go and is gone at once, as one it knows does',()=>{for(const kind of['fixture:part','fixture:crate']){const{parts,members,byBody,grips,feed}=fixture(),crate=entityId('crate');
+ feed({to:1000000,nodes:[n('was','ground',{pos:[2000000,0,0],slots:[[1,0,0,0]]}),n('crate','was',{kind,slot:1})],carryChanges:[{at:0,node:'was',members},{at:0,node:'was',grips:{...grips(0),crew:'was',load:'crate'}}]});
+ feed({from:1000000,to:2000000,removed:['was'],nodes:[n('crate','ground',{kind,pos:[2000000,0,0]})],carryChanges:[{at:1000000,node:'was',grips:{...grips(1000000,6,'souls:released'),crew:'was',load:'crate'}}]});
+ for(const at of[500000,1000000,1100000,1250000])assert.deepEqual(carryPageAt(at,byBody,parts)!.loads[crate]?.p,[2,0,0],`${kind} at ${at}`);
+}});
