@@ -35,6 +35,18 @@ fn way_at() -> Vec3 {
 /// One who stands at `from` (mm from the way's middle) crosses `times` times: where they are after each, and how often
 /// they came past its middle.
 fn crossed(word: &str, walls: &[[i64; 4]], from: [i64; 2], times: i64) -> Vec<([i64; 2], usize)> {
+    let borrowed = borrowing(create(way(), "test:borrower", ground(), way_at()), WAY, &[]);
+    crossed_on(borrowed, word, walls, from, times)
+}
+
+/// The same on the way `laid`, whose middle is at [`way_at`].
+fn crossed_on(
+    laid: (Id, Change),
+    word: &str,
+    walls: &[[i64; 4]],
+    from: [i64; 2],
+    times: i64,
+) -> Vec<([i64; 2], usize)> {
     let at = way_at();
     let start = Vec3::new(at.x + from[0] * 1000, 0, at.z + from[1] * 1000);
     let (g, who) = (ground(), id(300));
@@ -42,7 +54,7 @@ fn crossed(word: &str, walls: &[[i64; 4]], from: [i64; 2], times: i64) -> Vec<([
         zone_place(),
         vec![
             create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
-            borrowing(create(way(), "test:borrower", g, at), WAY, &[]),
+            laid,
             create(who, WALKER, g, start),
         ],
     );
@@ -150,4 +162,27 @@ fn i11808_who_comes_in_by_the_other_end_is_not_sent_back() {
     assert!(is_at(at, -HALF), "{at:?}");
     // (once outside the lane, once in it)
     assert_eq!(past, 2);
+}
+
+/// A way drawn along a line of its own, as Eden's bridges are: it is placed at the world's origin, far off, and its ends
+/// are the line's. Measured by the origin, the same end was the nearer one from everywhere.
+#[test]
+fn i11808_a_way_drawn_along_a_line_is_crossed_once_from_either_end() {
+    let at = way_at();
+    let mm = |v: i64| match u64::try_from(v) {
+        Ok(v) => Value::Uint(v),
+        Err(_) => Value::Nint(v.unsigned_abs() - 1),
+    };
+    let end = |by: i64| Value::Array(vec![mm(at.x / 1000 + by), mm(at.z / 1000)]);
+    let line = Value::Array(vec![end(-HALF), end(HALF)]);
+    for (from, first) in [([-8_000, 1_500], HALF), ([8_000, 1_500], -HALF)] {
+        let drawn = create(way(), "test:borrower", ground(), Vec3::ZERO);
+        let laid = borrowing(drawn, WAY, &[(import_eden::F_LINE, line.clone())]);
+        let went = crossed_on(laid, EITHER, &[], from, 2);
+        for (k, (at, past)) in went.iter().enumerate() {
+            let end = if k % 2 == 0 { first } else { -first };
+            assert!(is_at(*at, end), "from {from:?}, act {k}: {at:?}");
+            assert_eq!(*past, 1, "from {from:?}, act {k}: past the middle");
+        }
+    }
 }
