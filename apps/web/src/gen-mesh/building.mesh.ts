@@ -119,7 +119,7 @@ export function prefetchBuilding(ctx: Pick<MeshCtx, 'def' | 'entity' | 'params' 
 }
 /** Drop geometry that was made but never taken (a world's first build is over). */
 export function clearBuildingPrefetch() { made.clear(); }
-/** For an isolated context page after layer.start/fill, never a live viewer: retire the
+/** For an isolated context page after layer.start/fill, and a phone (#8120: two workers' memory), whose later builds start a fresh pool: retire the
  * geometry pool when all replies have arrived. Timed-out jobs may still finish, so do
  * not terminate them or delay capture. Built template geometry stays intact; a later
  * prefetch cancels pending retirement or creates a fresh pool after retirement. */

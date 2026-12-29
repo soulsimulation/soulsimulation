@@ -32,7 +32,7 @@ import { GENERATORS, expandKitProgram } from '@souls/generators';
 import {buildKit} from './gen-mesh/kit.mesh.ts';
 import {isSprayShape} from './fx/water.ts';
 import { meshFor, type MeshBuilder, type MeshCtx } from './gen-mesh/index.ts';
-import { clearBuildingPrefetch, prefetchBuilding } from './gen-mesh/building.mesh.ts';
+import { clearBuildingPrefetch, prefetchBuilding, releaseBuildingWorkersWhenIdle } from './gen-mesh/building.mesh.ts';
 import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { roll, type Rolled } from './gen-mesh/rolling.ts';
@@ -65,7 +65,7 @@ import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
 import { covered, dropLate, eagerShas, lateModels, planEager, planLate } from './gen-mesh/lazy-assets.ts';
 import { waitingThings } from './rendering/look/first-names.ts';
-import { progressiveNearM } from './quality-tier.ts';
+import { browserNearBuild, nearBuildM, progressiveNearM, type NearBuild } from './quality-tier.ts';
 import { contextStamp } from './context-stamp.ts';
 import { arrivalMark, arrivalOver, liveOver } from './arrival-marks.ts';
 import { computeVertexNormals } from './gen-mesh/fast-geometry.ts';
@@ -170,7 +170,7 @@ export class WorldEntityLayer {
    *  streams in what the camera approaches and unloads what it left beyond `outer` (removed from its batch, pool or
    *  instance slot at once; built again when it comes back). The ground is then drawn as a large world's is (`far`). Opt in with `?stream=<m>`; off by default at every world size.
    *  Distance alone is not a visibility bound: far geometry, shadows and offset children can still be visible. */
-  streaming: { inner: number; outer: number } | null = null;
+  streaming: { inner: number; outer: number; /** #8120: not asked for in the address: a phone in a world with very many things. The ground stays as it is. */ phone?: NearBuild } | null = null;
   private ring: StreamRing | null = null;
   private readonly streamEye = new THREE.Vector3(); private streamEyeSet = false;
   private streamQueue: string[] = []; private readonly streamQueued = new Set<string>();
@@ -182,11 +182,13 @@ export class WorldEntityLayer {
   streamFrom(eye: THREE.Vector3) { this.streamEye.copy(eye); this.streamEyeSet = true; }
   /** What the ring decided for a thing (tests, probes): wanted, queued, drawn. */
   streamState(id: string) { return this.ring ? { wanted: this.ring.isWanted(id), queued: this.streamQueued.has(id), drawn: this.drawn.has(id), ringed: this.ring.has(id) } : null; }
-  private streamOption(): { inner: number; outer: number } | null {
+  private streamOption(things = 0): WorldEntityLayer['streaming'] {
     const q = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('stream');
     if (q === '0' || q === 'off') return null;
     const inner = q !== null && Number.isFinite(Number(q)) && Number(q) > 0 ? Number(q) : 0;
-    return inner > 0 ? { inner, outer: inner * STREAM_OUTER_RATIO } : null;
+    if (inner > 0) return { inner, outer: inner * STREAM_OUTER_RATIO };
+    const phone = browserNearBuild();
+    return phone && things >= phone.things ? { inner: phone.maxM, outer: phone.maxM * STREAM_OUTER_RATIO, phone } : null;
   }
   /** A thing's ring entry from its root's stored pose or shape (no slot bakes: a building's furniture goes with its building).
    *  Pinned (always built): Souls' bodies and what they carry, things without a pose (world-wide landforms), the horizon
@@ -206,7 +208,9 @@ export class WorldEntityLayer {
     if (!Array.isArray(p) || p.length < 3 || !Number.isFinite(p[0]) || !Number.isFinite(p[2])) { ring.set(e.id, 0, 0, 0, true); return; }
     const box = (rdef as { size?: { box?: unknown } }).size?.box, sc = Math.max(1, Math.abs(Number((r as { s?: unknown }).s)) || 1);
     const reach = Array.isArray(box) && box.length === 3 ? Math.hypot(Number(box[0]) || 0, Number(box[2]) || 0) / 2 * sc + 4 : 8;
-    ring.set(e.id, p[0] as number, p[2] as number, reach, pinned);
+    const phone = this.streaming?.phone, own = phone ? (def as { size?: { box?: unknown } }).size?.box : null;   // #8120: a small thing only from near by
+    const near = phone && Array.isArray(own) && own.length === 3 ? nearBuildM(phone, Math.hypot(Number(own[0]) || 0, Number(own[1]) || 0, Number(own[2]) || 0) / 2 * Math.max(1, Math.abs(Number((e as { s?: unknown }).s)) || 1), r !== e) : undefined;
+    ring.set(e.id, p[0] as number, p[2] as number, reach, pinned, near);
   }
   /** Take a drawn thing out of the picture now (it left the ring): its instance slot, pool instances, batch membership and
    *  scene object; its geometry when nothing else drawn shares it. Built again by draw() when it comes back. */
@@ -299,7 +303,7 @@ export class WorldEntityLayer {
   private farGroundOn(): boolean {
     const q = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('stream');
     // a ground that comes in sheets has no other full tiles than those near the camera, whatever its size
-    return !!this.land || !this.immutable && q !== '0' && q !== 'off' && (!!this.ring || largeGround(this.model!.ground().extent));
+    return !!this.land || !this.immutable && q !== '0' && q !== 'off' && (!!this.ring && !this.streaming?.phone || largeGround(this.model!.ground().extent));
   }
   /** Until `until`: gives back the real ground of squares the camera left, then goes on with the nearest one missing. */
   private groundStep(until: number) {
@@ -837,7 +841,7 @@ export class WorldEntityLayer {
     arrivalMark('snapshot-model-ready');
     { const m = this.model; this.instancer.coming = () => [...new Set([...m.entities.values()].map((e) => e.def))].map((ref) => m.resolvedDef(ref)); }
     // PERF-STREAM: by distance from here on (a frozen context capture is never streamed: it draws the whole world once)
-    this.streaming = this.immutable ? null : this.streamOption();
+    this.streaming = this.immutable ? null : this.streamOption(snap.entities.length);
     this.ring = this.streaming ? new StreamRing(this.streaming) : null;
     if (this.farGroundOn()) { await loadFarGround(); if (signal.aborted) return; }   // #10191: under way since the snapshot came
     // lane PERF-SNAPSHOT: the snapshot's arrival used to be one main-thread task of ~0.4 s on Eden 2026 (parse, model, the
@@ -903,7 +907,8 @@ export class WorldEntityLayer {
         for (const e of snap.entities) { const def = m.resolvedDef(e.def); if (def) this.ringSet(e, def); if ((++n & 1023) === 0 && performance.now() >= until) { const waited = await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + buildSliceMs(waited); } }
         this.streamEye.set(pose.eye[0], pose.eye[1], pose.eye[2]); this.streamEyeSet = true;
         const { enter } = this.ring.update(pose.eye[0], pose.eye[2], true);
-        sorted = enter.flatMap((id) => { const e = m.entities.get(id); return e ? [e] : []; }); far = -1;
+        if (near === null || !this.streaming?.phone) { sorted = enter.flatMap((id) => { const e = m.entities.get(id); return e ? [e] : []; }); far = -1; }
+        else { const dist: number[] = [], kept = sorted.filter((e, i) => this.ring!.isWanted(e.id) && dist.push(sorted.dist![i]!)); sorted = Object.assign(kept, { dist }); far = dist.findIndex((d) => d > near); }   // #8120: the nearest before the card, as ever
         if (!workersLater) { this.prefetchBuildings(m, sorted, pending); await nextTask(); if (signal.aborted || this.model !== m) return; }
         (window as unknown as { __soulsStream?: unknown }).__soulsStream = { inner: this.ring.inner, outer: this.ring.outer, things: this.ring.size, ring: sorted.length, stats: this.streamStats };   // probes
       }
@@ -924,7 +929,7 @@ export class WorldEntityLayer {
         if (signal.aborted || this.model !== m) return;
       }
       this.active = true;
-      if (this.coarse.size && !this.filling && !this.ring) { this.filling = true; this.fill = this.fillRest(m, all, all.length, pending, signal, false); }   // P7: refine the coarse terrain
+      if (this.coarse.size && !this.filling && (!this.ring || this.streaming?.phone)) { this.filling = true; this.fill = this.fillRest(m, all, all.length, pending, signal, false); }   // P7: refine the coarse terrain
     }
     } finally { this.building = false; if (!this.filling) clearBuildingPrefetch(); }
   }
@@ -966,7 +971,7 @@ export class WorldEntityLayer {
         const wait = i < all.length ? pending.get(all[i].id) : undefined;
         if (wait) await Promise.race([wait, new Promise((r) => setTimeout(r, 3000))]).then(() => pending.delete(all[i].id));
       }
-    } finally { this.filling = false; left.clear(); clearBuildingPrefetch(); try { performance.mark('sim:entity-filled'); } catch { /* no User Timing */ } }
+    } finally { this.filling = false; left.clear(); clearBuildingPrefetch(); if (progressiveNearM() !== null) releaseBuildingWorkersWhenIdle(); try { performance.mark('sim:entity-filled'); } catch { /* no User Timing */ } }
   }
 
   /** Consume hub messages (the viewer keeps the last 300 edge messages; we only act on newer diffs). */
