@@ -218,7 +218,7 @@ export class BroadcastStage {
     const lost = !!on && ((b.kind === 'scene' && input.members.some((m) => !bustInView(on.eye, on.look, on.fov, f.aspect, m.p)))
       || (!!first && asked?.scale !== 'C' && typeof does === 'string' && WHOLE.test(does) && !onScreen(on.eye, on.look, on.fov, f.aspect, [first[0], first[1] + 0.05, first[2]], 1)));
     // (what goes on is stayed on: the planner cuts a still scene sooner; one Soul's beat is part of its scene's talk)
-    if (first) seq?.places?.at(now, f.entities, first, (id) => id === choice.focus || id === b.lead || speaking.has(id));
+    if (first) seq?.places?.at(now, f.entities, first, (id) => id === choice.focus || id === b.lead || speaking.has(id), f.nearby);
     const busy = (scene?.members ?? input.members).some((m) => { const a = f.entities[m.id]?.activity; return speaking.has(m.id) || (typeof a === 'string' && (WHOLE.test(a) || TALKS.test(a))); });
     // (a wide of several, or of one who does something, is about people; one of a place, or of a Soul at rest, keeps its size)
     const going = asked?.scale === 'W' && asked.why !== 'place' && (busy || input.members.length > 1);

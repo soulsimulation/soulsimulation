@@ -19,11 +19,11 @@ type Use = { eye: Vec3; dx: number; dz: number; far: number; at: number };
 type Drawn = Readonly<Record<string, { p?: readonly number[]; yaw?: unknown; activity?: unknown } | undefined>>;
 
 export class UsedPlaces implements Shows {
-  private uses: Use[] = []; private now = 0; private lead: readonly number[] = [0, 0, 0]; private drawn: Drawn = {}; private about: (id: string) => boolean = () => false;
-  /** This frame: who is drawn, where the shot's first Soul stands, and whom the shot is about. */
-  at(now: number, drawn: Drawn, lead: readonly number[], about: (id: string) => boolean): this {
+  private uses: Use[] = []; private now = 0; private lead: readonly number[] = [0, 0, 0]; private drawn: Drawn = {}; private everybody: Drawn = {}; private about: (id: string) => boolean = () => false;
+  /** This frame: who may be in the picture, where the shot's first Soul stands, whom the shot is about, and everybody drawn (a scene stayed on holds only its own). */
+  at(now: number, drawn: Drawn, lead: readonly number[], about: (id: string) => boolean, everybody: Drawn = drawn): this {
     if (now < this.now) this.uses = this.vain = [];
-    this.now = now; this.drawn = drawn; this.lead = lead; this.about = about; return this;
+    this.now = now; this.everybody = everybody; this.drawn = drawn; this.lead = lead; this.about = about; return this;
   }
   /** The picture shown this frame, from `eye` toward `look`; one that moves is one place, where it is now. It outlives a leave of the stage. */
   stood(eye: Vec3, look: Vec3): void {
@@ -60,10 +60,10 @@ export class UsedPlaces implements Shows {
   /** Who is drawn near the shot's first Soul: gathered once a frame, when a place is looked for. */
   private around: { drawn: Drawn; by: { p: readonly number[]; walks: boolean }[] } | null = null;
   private near() {
-    if (this.around?.drawn === this.drawn) return this.around;
+    if (this.around?.drawn === this.everybody) return this.around;
     const by: { p: readonly number[]; walks: boolean }[] = [], [x, , z] = this.lead;
-    for (const id in this.drawn) { const b = this.drawn[id], p = b?.p; if (p && Math.hypot(p[0] - x, p[2] - z) < P.round) by.push({ p, walks: WALKS.test(String(b.activity)) }); }
-    return this.around = { drawn: this.drawn, by };
+    for (const id in this.everybody) { const b = this.everybody[id], p = b?.p; if (p && Math.hypot(p[0] - x, p[2] - z) < P.round) by.push({ p, walks: WALKS.test(String(b.activity)) }); }
+    return this.around = { drawn: this.everybody, by };
   }
   /** Whether somebody stands where the camera would. */
   private beside(e: Vec3): boolean { return this.near().by.some(({ p }) => Math.hypot(p[0] - e[0], p[2] - e[2]) < P.body && e[1] - p[1] > 0 && e[1] - p[1] < 2.5); }

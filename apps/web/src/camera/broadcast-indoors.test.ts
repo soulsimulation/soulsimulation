@@ -521,6 +521,12 @@ test('#10945: in a room somebody walks about in, they do not pass through the le
   assert.ok(least > 0.4, `${least.toFixed(2)} m from the lens`);
 });
 
+test('#10945: somebody who walks in the room counts though the scene stayed on holds only its own Souls', () => {
+  const lead: Vec3 = [3, 0, 2.5], places = new UsedPlaces(), p = new RoomPlans(room(6, 5)), plan = p.of(p.map.roomAt(3, 1, 2.5))!, own = { a: { p: lead, yaw: 0, activity: 'play-music' } }, e: Vec3 = [1, 1.55, 2.3];
+  const rated = (walker: Vec3) => { places.at(1, own, lead, () => true, { ...own, d: { p: walker, yaw: 0, activity: 'walk' } }); places.doors(plan); const s: Spotted = { e, score: 0, share: 0 }; places.rate(s, lead, 58, 16 / 9, []); return s.score; };
+  assert.equal(rated([4, 0, 4]), 0, 'as without the rule'); assert.notEqual(rated([4, 0, 9]), 0, 'one who walks outside does not count');
+});
+
 test('#10945: a place tried in vain is not tried again before the others, until the one filmed is somewhere else', () => {
   const lead: Vec3 = [3, 0, 2.5], places = new UsedPlaces(), e: Vec3 = [5.4, 1.55, 4.4];
   const score = (now: number, at: Vec3) => { places.at(now, {}, at, () => false); const s: Spotted = { e, score: 0, share: 0 }; places.rate(s, at, 58, 16 / 9, []); return s.score; };
