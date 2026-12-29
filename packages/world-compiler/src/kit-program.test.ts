@@ -29,12 +29,24 @@ test('admission refuses undeclared references and malformed/oversized programs w
 });
 test('the 80k triangle budget counts expanded primitives at definition and at instance overrides', () => {
   const args = { shapes: [{ kind: 'sphere', at: [0, 1, 0], r: .5, segments: 32, repeat: { n: '$count', step: [1, 0, 0] } }] };
-  const def = definition(args); def.params!.count = { type: 'int', min: 1, max: 512, default: 100 };
+  const def = definition(args); def.params!.count = { type: 'int', min: 1, max: 512, default: 90 };
   const w = world(), r = applyBatch(w, { ops: [{ op: 'define', def }] }, 'god', 0);
   assert.equal(r.result.accepted, false); if (!r.result.accepted) { assert.equal(r.result.failures[0].code, 'def.budget'); assert.equal(r.result.failures[0].limit, 80_000); }
   def.params!.count.default = 1;
   assert.equal(applyBatch(w, { ops: [{ op: 'define', def }] }, 'god', 1).result.accepted, true);
-  const placed = applyBatch(w, { ops: [{ op: 'place', def: 'program-prop@1', name: 'too-many', params: { count: 100 } }] }, 'god', 2);
+  const placed = applyBatch(w, { ops: [{ op: 'place', def: 'program-prop@1', name: 'too-many', params: { count: 90 } }] }, 'god', 2);
   assert.equal(placed.result.accepted, false); if (!placed.result.accepted) { const f = placed.result.failures[0]; assert.equal(f.code, 'def.budget'); assert.ok(f.field); assert.ok(f.fix); }
+  assert.equal(w.get('too-many'), undefined);
+});
+test('a kit of more than 96 shapes over the triangle bound is refused by the kit itself, with the count, the bound and what to reduce', () => {
+  const args = { shapes: [{ kind: 'sphere', at: [0, 1, 0], r: .5, segments: 32, repeat: { n: '$count', step: [1, 0, 0] } }] };
+  const def = definition(args); def.params!.count = { type: 'int', min: 1, max: 512, default: 100 };
+  const w = world(), said = /triangle estimate 102400 exceeds 80000; fix: reduce shapes/;
+  const r = applyBatch(w, { ops: [{ op: 'define', def }] }, 'god', 0);
+  assert.equal(r.result.accepted, false); if (!r.result.accepted) { const f = r.result.failures[0]; assert.equal(f.code, 'def.invalid'); assert.equal(f.field, 'make.args.shapes'); assert.match(f.fix!, said); }
+  def.params!.count.default = 1;
+  assert.equal(applyBatch(w, { ops: [{ op: 'define', def }] }, 'god', 1).result.accepted, true);
+  const placed = applyBatch(w, { ops: [{ op: 'place', def: 'program-prop@1', name: 'too-many', params: { count: 100 } }] }, 'god', 2);
+  assert.equal(placed.result.accepted, false); if (!placed.result.accepted) { const f = placed.result.failures[0]; assert.equal(f.code, 'def.invalid'); assert.match(f.fix!, said); }
   assert.equal(w.get('too-many'), undefined);
 });

@@ -4934,6 +4934,59 @@ fn a_flight_with_no_room_for_a_post_at_its_foot_has_room_once_the_post_is_gone()
     );
 }
 
+/// #11470: what is spread over level land is read again with the land and the water under it, and only there: a top as it
+/// is laid, the land itself down in a hollow dug under it, a landing once a pond stands in the hollow, the land again
+/// when the pond is gone. After each edit the town equals one built whole.
+#[test]
+fn i11470_a_hollow_and_a_pond_made_under_what_is_spread_equal_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&with_terrain(&w.text, &|_, _| 0));
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let (cx, cz) = (x + 8, z + 6);
+    let kind = building_kinds(&t).0;
+    let mut sheet = platform(
+        &t,
+        &kind,
+        Vec3::new(cx * M, 0, cz * M),
+        (8000, 6000),
+        15,
+        40,
+    );
+    let Changes::Changes(made) = &mut sheet.effects[0].body else {
+        unreachable!()
+    };
+    let Change::Create { fields, .. } = &mut made[0].change else {
+        unreachable!()
+    };
+    fields.insert(F_OUTLINE, polygon(-8000, 8000, -6000, 6000));
+    let high = |t: &Town| {
+        let frame = Frame {
+            node: t.ground,
+            slot: None,
+        };
+        let (at, who) = (Vec3::new(cx * M, 0, cz * M), Id::new(Scope([0x77; 16]), 2));
+        let body = t.surfaces[&t.ground].place(who.unwrap(), frame, at, Quat::IDENTITY);
+        body.map(|b| b.pose.position.y / 1000).ok()
+    };
+    let step = |t: &mut Town, what: &str, p: &Part, want: i64| {
+        let (whole, why, _) = apply(t, p);
+        assert!(!whole, "{what} is cut where it changes ({why:?})");
+        let mut w = whole_of(t);
+        assert_eq!((high(t), high(&w)), (Some(want), Some(want)), "{what}");
+        let d = differences(t, &mut w, 100);
+        assert!(d.is_empty(), "{what}: equals the whole: {d:?}");
+    };
+    step(&mut t, "the sheet laid", &sheet, 15);
+    let (hollow, _) = landform(&t, 50, (cx, cz), 5, -1_500, None);
+    step(&mut t, "a hollow dug under it", &hollow, -1_500);
+    let (pond, _) = landform(&t, 51, (cx, cz), 4, -200, Some(-100));
+    step(&mut t, "a pond in the hollow", &pond, 15);
+    let node = new_id(&t, 51);
+    let gone = part_on(&t, node, vec![Change::Remove { node }]);
+    step(&mut t, "the pond gone, its bed left", &gone, -1_700);
+}
+
 /// #8366: many edits in a row, drawn at random, on low platforms close beside each other over a terrain: one is placed,
 /// moved, or removed, a crate is set on one's floor or taken off it, or a hill or a pond is made among them, and many
 /// are undone. Their open edges step onto a neighbour's floor when it comes near and stop when it goes, at gaps from

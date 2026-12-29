@@ -131,6 +131,7 @@ pub(crate) use headroom::Headroom;
 pub mod open;
 pub mod scene;
 pub mod sizes;
+pub mod stands;
 
 #[cfg(test)]
 mod resting_parts;
@@ -967,7 +968,9 @@ fn prepare_on(
         }
     }
     let mut areas = Vec::new();
-    for a in s.areas.iter().filter(|a| !a.is_empty()) {
+    // What lies on the land is no top, and the ground reaches as far as it does all the same (#11470).
+    let laid = s.laid.iter().map(|l| &l.ring);
+    for a in s.areas.iter().chain(laid).filter(|a| !a.is_empty()) {
         areas.push(bounds(
             &a.iter().map(|p| g(*p)).collect::<Result<Vec<_>, _>>()?,
         ));
@@ -1059,7 +1062,8 @@ fn meets(
 ) {
     let around: Vec<[i32; 4]> = shapes.iter().map(|sh| bounds(&sh[0])).collect();
     for door in &g.doors {
-        if (door.y - door.ground - y).abs() >= BODY_LOW * 1000 {
+        // A step of exactly [`STEP`] is one ([`scene`] makes it): the ground joins it too.
+        if (door.y - door.ground - y).abs() > STEP * 1000 {
             continue;
         }
         let q0 = door.passage(g.d);
@@ -1820,6 +1824,8 @@ pub fn moves_solid(before: &Tree, effects: &[replica::effects::Effect]) -> bool 
     effects.iter().any(|e| match &e.body {
         Body::Changes(changes) => changes.iter().any(|c| match &c.change {
             Change::Remove { node } | Change::Reparent { node, .. } => solid(*node),
+            // What stands of a thing follows its state (#11564).
+            Change::Set { field, .. } => matches!(*field, scene::F_SOLIDS | scene::F_SURFACES),
             _ => false,
         }),
         // A take into a hand or a put out of one is written as a transfer (its leave names the thing).

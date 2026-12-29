@@ -113,6 +113,9 @@ const CORNERS = 600_000, STRIPS = 4;
 /** Metres the camera's square may go on before the wide land is laid out again round it. */
 const FAR_STEP = FAR / 8;
 
+/** Has the camera come so far since the last frame that the square round it is another? A cut does, and a long flight at few frames a second, in each of them. */
+export const leapt = (from: THREE.Vector3, to: THREE.Vector3, square: number) => from.distanceTo(to) > square / 4;
+
 /** The pictures are made a piece a frame, beside the ones in use, and change places with them when they are done. All
  *  programs and materials live as long as the map. */
 export class GroundMap {
@@ -129,7 +132,7 @@ export class GroundMap {
   private shown = new Sheet(); private next = new Sheet();
   private readonly spare = picture(THREE.UnsignedByteType); private readonly lee = picture(THREE.HalfFloatType, LEE); private readonly spareLee = picture(THREE.HalfFloatType, LEE);
   private readonly things = new THREE.WebGLRenderTarget(SIDE * 2, SIDE * 2, { type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
-  private work: Generator<void, void> | null = null; private whole: Whole = plainly; private readonly notes = new GroundNotes();
+  private work: Generator<void, void> | null = null; private whole: Whole = plainly; private atOnce = false; private readonly notes = new GroundNotes();
   private readonly uBase = { value: 0 }; private readonly uRegion = { value: new THREE.Vector3() }; private readonly uGround = { value: null as THREE.Texture | null }; private readonly none = { value: new THREE.Color() };
   private readonly paints = new Map<string, THREE.ShaderMaterial>();
   private readonly bare = this.slab(0); private readonly plant = this.slab(1);
@@ -150,12 +153,16 @@ export class GroundMap {
   /** The square in the making, or the one in use. */
   get aim() { return this.next.region ?? this.shown.region; }
   get busy() { return !!this.work || this.notes.busy; }
-  /** Begins a new set of pictures; `step` makes them. `changed`: where things are other than the last time; `eye`: what is near it comes first. */
-  start(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture, changed: readonly Square[] = [EVERYWHERE], eye: { x: number; z: number } = region) {
-    this.next.region = region; this.notes.start(region, SIDE, grounds, standing, scales, changed, eye); this.work = this.make(renderer, region, grounds, standing, scales, detail);
+  /** Are the pictures themselves still in the making? */
+  get drawing() { return !!this.work; }
+  /** Begins a new set of pictures; `step` makes them. `changed`: where things are other than the last time; `eye`: what is near it comes first.
+   *  `atOnce`: all of them in the next step, where the ones in use don't show the place the camera is at now. What was being made is given up. */
+  start(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture, changed: readonly Square[] = [EVERYWHERE], eye: { x: number; z: number } = region, atOnce = false) {
+    if (this.work) this.farOld = true; // the wide picture may have been given up half way
+    this.atOnce = atOnce; this.next.region = region; this.notes.start(region, SIDE, grounds, standing, scales, changed, eye); this.work = this.make(renderer, region, grounds, standing, scales, detail);
   }
-  /** The next piece, and the page's own part of it until `until`. A failed one gives the attempt up, and the pictures in use stay. */
-  step(until = Infinity, whole: Whole = plainly): void { if (!this.busy) return; this.whole = whole; try { this.notes.step(until); if (this.work?.next().done) this.work = null; } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
+  /** The next piece, or all of them (`atOnce`) up to one that lacks a program or that a busy driver has to wait for, and the page's own part of it until `until`. A failed one gives the attempt up, and the pictures in use stay. */
+  step(until = Infinity, whole: Whole = plainly): void { if (!this.busy) return; let on = this.atOnce; this.whole = (draw, needed, small) => { const all = whole(draw, needed, small); on &&= all; return all; }; try { this.notes.step(until); do if (this.work?.next().done) this.work = null; while (on && this.work); } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
   private *make(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture): Generator<void, void> {
     const { x, z, size, base } = region, half = size / 2, texel = size / SIDE, to = this.next, wind = this.wind.set(Math.cos(scales.wind), Math.sin(scales.wind));
     // looking straight down, with +x to the right and +z up in the picture, so that a place's texel is its share of the square

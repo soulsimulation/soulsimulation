@@ -74,6 +74,8 @@ enum BeforeJoining {
     WholeAsLeft,
     /// #7794, an assembly that is no rack: a timber shade's two bents, which nothing turns, and its two rails.
     Shade,
+    /// #11474: the same, each rail lay a little askew, and a beam lies across its pile.
+    CoveredShade,
     CoveredPile,
     PrivateFrames,
     AtEnd,
@@ -88,7 +90,7 @@ impl Yard {
         let d = scratch(tag);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let kinds = root.join("content/kinds");
-        let shade = matches!(before, BeforeJoining::Shade);
+        let shade = matches!(before, BeforeJoining::Shade | BeforeJoining::CoveredShade);
         let plan = kinds.join(match shade {
             true => "carpentry/shade_site.json",
             false => "construction/deck_single.json",
@@ -124,7 +126,14 @@ impl Yard {
         let author = creator(0xe3);
         static_creator(&w, author.0);
         let socket = d.join("s");
-        let s = serve_clocked(&w, &socket);
+        // #11485: every step of the crew that has the first part out is refused, for as long as it holds it.
+        let stops = [("WORLDD_TEST_STOPS", "0:1")];
+        let stops: &[_] = if tag.starts_with("stopped-") {
+            &stops
+        } else {
+            &[]
+        };
+        let s = serve_clocked_env(&w, &socket, stops);
         s.line("listening ", 120);
         let (_, rules) = served_copy(&w);
         let kind = plan.get("kind").unwrap().str().unwrap();
@@ -138,6 +147,11 @@ impl Yard {
             // Clear of where the four stand before they take the bay down.
             if r.0 == "sheet_1_1" {
                 (r.1, r.2) = (-2_500, 5_500);
+            }
+        }
+        for r in rows.iter_mut().filter(|r| r.0.starts_with("rail")) {
+            if matches!(before, BeforeJoining::CoveredShade) {
+                r.3 += ASKEW;
             }
         }
         for (label, dx, dz, yaw) in &rows {
@@ -252,6 +266,26 @@ impl Yard {
                 edit_from(&w, &socket, author, 100, &[block], false)[&1],
             )
         });
+        if matches!(before, BeforeJoining::CoveredShade) {
+            let rails = beams.iter().filter(|b| b.0.starts_with("rail"));
+            let blocks: Vec<Op> = rails
+                .zip(1..)
+                .map(|((_, _, lay), n)| {
+                    // Outwards from the shade, and between the two of the four who stand west of it.
+                    let out = (lay.x - at(0, 0).x).signum();
+                    let to = (lay.x + out * 400_000, lay.z + 800_000);
+                    let mut block = on_ground(&w, &rules, "mars:deck_beam", to);
+                    let Op::Place { name, at, .. } = &mut block else {
+                        unreachable!()
+                    };
+                    *name = n;
+                    at.orientation = Quat::from_yaw_mdeg(90_000).unwrap();
+                    block
+                })
+                .collect();
+            assert_eq!(blocks.len(), 2);
+            edit_from(&w, &socket, author, 100, &blocks, false);
+        }
         if matches!(before, BeforeJoining::AtEnd) {
             walk_all(
                 &mut hands,
@@ -924,6 +958,102 @@ fn i7794_four_joins_take_a_shades_timbers_down() {
     all_down(&y);
 }
 
+/// How far a rail of [`BeforeJoining::CoveredShade`] lay turned, mdeg: what lay turned from its ground's own line is laid
+/// as its crew holds it, and refused where it would tip.
+const ASKEW: i64 = 3_000;
+
+/// Four take a shade down. A beam lies across the pile of its first rail, and the rail would tip on it there and at each
+/// place beside. What lies there doesn't move by itself, so its crew goes on from place to place, and the build soon says that
+/// none is free. Before, they stood ten seconds at each.
+#[test]
+fn i11474_a_rail_that_would_tip_where_it_lay_is_tried_beside_it_at_once() {
+    let y = Yard::prepare("take-down-over", BeforeJoining::CoveredShade);
+    let (rail, crew, _) = y.in_hands(0);
+    let from = world_tick(&y.w);
+    let leader = who(&y.w, crew)[0];
+    let blocked = format!("member.lay-blocked: {} ", show(rail));
+    let (mut stood, mut longest) = ((body_at(&y.w, leader), from), Duration::ZERO);
+    let says = loop {
+        let says = super::teardown::build_says(&y.w, y.apart).unwrap_or_default();
+        if says.starts_with(&blocked) {
+            break says;
+        }
+        let feet = body_at(&y.w, leader);
+        if (feet.x - stood.0.x).abs() + (feet.z - stood.0.z).abs() >= 100_000 {
+            stood = (feet, world_tick(&y.w));
+        }
+        longest = longest.max(world_since(&y.w, stood.1));
+        assert!(
+            longest < Duration::from_secs(8),
+            "they stand at one place for {longest:?}: {says}{}",
+            y.seen()
+        );
+        let since = world_since(&y.w, from);
+        assert!(since < Duration::from_secs(150), "after {since:?}: {says}");
+        pass(&y.w, Duration::from_millis(500));
+    };
+    println!(
+        "all tried after {:?}, at one place for {longest:?} at most: {says}",
+        world_since(&y.w, from)
+    );
+    assert!(says.contains(sim::activity::carry::UNBALANCED), "{says}");
+}
+
+/// #11485: whatever stops those who have the first part out: they set it down elsewhere, and all the rest comes down.
+#[test]
+fn i11485_a_take_apart_stopped_for_good_sets_its_part_down_and_goes_on() {
+    by_themselves();
+    let y = Yard::prepare("stopped-shade", BeforeJoining::Shade);
+    let from = world_tick(&y.w);
+    let left = || y.beams.len() - y.down().len();
+    while left() > 0 {
+        assert!(
+            world_since(&y.w, from) < Duration::from_secs(500),
+            "{} of the parts still up:{}",
+            left(),
+            y.seen()
+        );
+        pass(&y.w, Duration::from_secs(1));
+    }
+    let said = ways_out(&y);
+    assert!((1..=3).contains(&said.len()), "{said:?}");
+    for words in said {
+        // What the crew does, and that the part is done with. Nothing in it is for somebody else to do.
+        let plain = words.contains("sets it down") && words.contains("goes on with the rest");
+        assert!(plain && !words.contains("next:"), "{words}");
+    }
+}
+
+/// What the record says each time a build found a way out.
+fn ways_out(y: &Yard) -> Vec<String> {
+    let backs_out = Value::Bytes(b"member.backs-out".to_vec());
+    let log = logged_all(&y.w);
+    let told = log.iter().flat_map(|part| &part.effects);
+    let told = told.flat_map(|e| e.events.iter().flatten());
+    told.filter(|ev| ev.fields.get(&2) == Some(&backs_out))
+        .map(|ev| match &ev.fields[&3] {
+            Value::Bytes(words) => String::from_utf8_lossy(words).into_owned(),
+            other => panic!("no words: {other:?}"),
+        })
+        .collect()
+}
+
+/// #11485: the two who hold that part leave once they are on their way with it. Nobody keeps them, and it lies.
+#[test]
+fn i11485_two_who_leave_on_their_way_out_are_let_go() {
+    by_themselves();
+    let mut y = Yard::prepare("stopped-leave", BeforeJoining::Shade);
+    let (part, _, ks) = y.in_hands(0);
+    let from = world_tick(&y.w);
+    while ways_out(&y).is_empty() {
+        let since = world_since(&y.w, from);
+        assert!(since < Duration::from_secs(120), "{}", y.seen());
+        pass(&y.w, Duration::from_secs(1));
+    }
+    y.leave(&ks);
+    assert_eq!(where_is(&y.w, part).0, Some(y.w.ground), "it lies");
+}
+
 /// How many of the parts lay inside the bay's own outline before it was built: while its frames stand no crew gets
 /// there, so they are laid beside it (#7794).
 fn inside_its_outline(y: &Yard) -> usize {
@@ -1262,46 +1392,18 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
     let by = y.bodies[4];
     let blocker = body_at(&y.w, by);
 
-    // The four start west of the bay. Time the obstruction from the
-    // first approach within a step of the occupied standing place.
-    let named = format!("{} is in the way", show(by));
-    let approach = loop {
-        let elapsed = world_since(&y.w, start);
-        assert!(
-            elapsed < Duration::from_secs(30),
-            "nobody approached: {}",
-            y.seen()
-        );
-        assert_eq!(where_is(&y.w, part), here);
-        assert_eq!(joints_at(&y.w, part), joined);
-        if y.bodies[..4].iter().any(|&id| {
-            let d = body_at(&y.w, id).minus(blocker).unwrap();
-            i128::from(d.x).pow(2) + i128::from(d.z).pow(2) <= 1_000_000_i128.pow(2)
-        }) {
-            break world_tick(&y.w);
-        }
-        pass(&y.w, Duration::from_millis(250));
+    // #11082: who stands where the crew has to work is asked aside. Until they go nobody takes this beam up, nor another
+    // from where they don't reach it; and the build goes on by itself once they have gone.
+    let out = |y: &Yard| {
+        let there = |b: &&(String, Id, Vec3)| where_is(&y.w, b.1).0 != here.0;
+        y.beams.iter().filter(there).count()
     };
-    loop {
-        let elapsed = world_since(&y.w, approach);
-        assert!(
-            elapsed <= Duration::from_secs(30),
-            "no named wait: {}",
-            y.seen()
-        );
+    while world_since(&y.w, start) < Duration::from_secs(30) {
         assert_eq!(body_at(&y.w, by), blocker);
         assert_eq!(where_is(&y.w, part), here);
         assert_eq!(joints_at(&y.w, part), joined);
-        if let Some(wait) = super::teardown::build_says(&y.w, y.apart)
-            && wait.contains("member.place-unreachable")
-            && wait.contains(&named)
-        {
-            println!(
-                "blocked after {elapsed:?} from approach, {:?} from join: {wait}",
-                world_since(&y.w, start)
-            );
-            break;
-        }
+        let says = super::teardown::build_says(&y.w, y.apart).unwrap_or_default();
+        assert!(!says.contains("grip-out-of-reach"), "{says}: {}", y.seen());
         pass(&y.w, Duration::from_millis(250));
     }
     walk_all(
@@ -1310,9 +1412,13 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
         &[(4, at(3_000, 5_000))],
         "the bystander clears the approach",
     );
-    let (beam, _, _) = y.in_hands(0);
-    assert_eq!(beam, part);
+    let gone = world_tick(&y.w);
+    while where_is(&y.w, part).0 == here.0 {
+        let waits = world_since(&y.w, gone);
+        assert!(waits <= Duration::from_secs(90), "{}", y.seen());
+        pass(&y.w, Duration::from_millis(500));
+    }
+    println!("out {:?} after they left", world_since(&y.w, gone));
     pass(&y.w, Duration::from_secs(2));
-    assert!(world_since(&y.w, start) <= Duration::from_secs(240));
-    y.check_pickups(1);
+    y.check_pickups(out(&y));
 }
