@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldDirector,activityScore,candidates,landmarkPose,ACTING,OVER_HOLD,STILL_HOLD,HANDS_LINGER,MIN_HOLD,MIN_CUT,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
+import {WorldDirector,activityScore,candidates,landmarkPose,ACTING,OVER_HOLD,STILL_HOLD,HANDS_LINGER,MIN_HOLD,MIN_CUT,MAX_HOLD,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
 import {WorldBroadcast,subjectFraction} from '../src/WorldBroadcast.ts';
 import {fakeStage,loaded} from './broadcast-stage-fake.ts';
 import {DRAWS} from '../src/v2-engine/draws.generated.ts';
@@ -580,6 +580,20 @@ test('#10945: one who is busy stays available: with nothing new to show of them 
       if (mine) { on++; if (t - since >= 10 && (t - since) % 10 === 0) if (d.goesOn(c, t)) sides++; else d.reject(c.key, t); }
     }
     assert.ok(sides > 0, `${say}: another side ${sides} times`); assert.ok(on / n >= .6, `${say}: on screen ${Math.round(100 * on / n)} % of the time`); assert.ok(away <= 9, `${say}: away ${away} s`);
+  }
+});
+
+test('#10945: one who is busy, refused once where there is no view, is there again after six seconds', () => {
+  const d = new WorldDirector(1, { cast: true }), at = (t: number): DirectorInput => ({ bodies: [body('b', 0, 0, 'operate')], speaking: new Map(), now: t, landmarks: [] });
+  run(d, at, 0, 20); d.reject(d.choose(at(20))!.key, 20); for (let t = 20.25; t < 26; t += .25) assert.equal(d.choose(at(t)), null, `at ${t} s`); assert.deepEqual(run(d, at, 26, 60), ['soul:b']);
+});
+
+test('#10945: back from a view, one who is busy stays at least as long as before it while nobody else is', () => {
+  const at = (x: number, z: number): Landmark => ({ id: `v${x}`, label: 'V', p: [x + 10, 20, z + 10], target: [x, 1, z] }), views = [at(20, 20), at(-30, 20), at(0, -40)];
+  for (let seed = 1; seed <= 5; seed++) {
+    const d = new WorldDirector(seed, { cast: true }), on: number[] = []; let key = '', since = 0;
+    for (let t = 0; t < 300; t += .25) { const c = d.choose({ bodies: [body('b', 0, 0, 'operate')], speaking: new Map(), now: t, landmarks: views, daylight: .8 }); if (c!.key !== key) { if (key.startsWith('soul:')) on.push(t - since); d.noteCut(t); key = c!.key; since = t; } }
+    assert.ok(on.length > 2 && on.every((s) => s >= MAX_HOLD - .5), `seed ${seed}: ${on}`);
   }
 });
 

@@ -148,6 +148,8 @@ const allAsleep = (i: DirectorInput) => !i.awakeUnseen && !!i.asleep && i.bodies
 const idleTurns = (i: DirectorInput) => night(i) || allAsleep(i);
 /** #11098: a refused Soul who is all there is to show is tried again after this long (s). */
 const REFUSED_AGAIN = 6;
+/** #10945: while somebody is busy no two views within this many seconds. */
+export const VIEW_AGAIN = 30;
 /** #11099: by day a sleeper has a turn once no Soul has been on screen for this long (s): after two views, not after each. */
 export const SLEEPER_EVERY = 2 * LANDMARK_HOLD;
 const nearView = (l: Landmark, bodies: readonly DirectorBody[]) => bodies.filter(b => Math.hypot(b.p[0] - l.target[0], b.p[2] - l.target[2]) < VIEW_NEAR).length;
@@ -454,12 +456,13 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.offered = null; this.over = null; this.work.clear(); this.loadedAt.clear(); this.atItAt.clear(); this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
+  reset() { this.offered = null; this.over = null; this.work.clear(); this.loadedAt.clear(); this.atItAt.clear(); this.refusedFrom.clear(); this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. `atOnce` (#7924): the shot
    *  on screen has had nothing to see for a while: it is left at once, not held to MIN_CUT after its cut. */
   reject(key: string, now: number, atOnce = false) {
     // (#10945: whoever is busy is soon there again: from another place, or with something new to show)
     const on = this.current, busy = this.cast && on?.kind === 'subjects' && on.key === key && !key.startsWith('ride:') && on.members.some(id => this.atItAt.has(id));
+    if (on?.kind === 'subjects' && on.key === key) for (const id of on.members) this.refusedFrom.set(id, now);
     const until = now + (busy ? MIN_HOLD : BAN_SECONDS), raw = this.talkRaw.get(key) ?? (this.heldTalk?.id === key ? this.heldTalk.rawKey : undefined);
     // A downstream solver can reject the still-held choice after its partition disappeared.
     if (raw !== undefined && !this.talkRaw.has(key)) this.talkBanned.set(raw, Math.max(this.talkBanned.get(raw) ?? -Infinity, until));
@@ -806,11 +809,12 @@ export class WorldDirector {
       if (other) return other;
     }
     if (cur?.kind === 'landmark' && input.landmarks.some(l => l.id === cur.landmark.id)) return cur;
+    const at = this.stayWith(now); if (at) return at;
     const l = [...input.landmarks].sort((a, b) => +this.banned.has('landmark:' + a.id) - +this.banned.has('landmark:' + b.id) || (this.viewAt.get(a.id) ?? -Infinity) - (this.viewAt.get(b.id) ?? -Infinity))[0];
     if (l) { this.viewAt.set(l.id, now); this.lastView = now; return { kind: 'landmark', key: 'landmark:' + l.id, label: l.label, score: LANDMARK_SCORE, landmark: l, since: now }; }
     // (its refusal stands: refused again, the 40 s begin anew, so it is asked for once in REFUSED_AGAIN s)
     const again = alone.sort((a, b) => until(a) - until(b))[0];
-    return again && until(again) - now <= BAN_SECONDS - REFUSED_AGAIN ? again : null;
+    return again && now - (this.refusedFrom.get(again.focus) ?? -Infinity) >= REFUSED_AGAIN ? again : null;
   }
   /** #6511: the quiet world: stories are on (`?director=stories`) and nobody has acted for QUIET_AFTER s. */
   private quiet(now: number) { return this.stories && !this.acting && now - this.lastLive >= QUIET_AFTER; }
@@ -1015,6 +1019,18 @@ export class WorldDirector {
   private backTo(c: SubjectChoice): boolean {
     return this.cast && this.current?.kind === 'landmark' && c.score >= ACTING && !c.key.startsWith('ride:') && this.atItAt.has(c.focus);
   }
+  /** #10945: a view was shown under VIEW_AGAIN s ago and somebody is busy: of those the one passed over longest ago, from another side, not a second
+   *  view. None refused under REFUSED_AGAIN s ago. */
+  private stayWith(now: number): SubjectChoice | null {
+    if (!this.cast || now - this.lastView >= VIEW_AGAIN) return null;
+    const c = (this.offered ?? []).filter(c => c.score >= ACTING && c.tier == null && !c.key.startsWith('ride:') && this.atItAt.has(c.focus) && now - (this.refusedFrom.get(c.focus) ?? -Infinity) >= REFUSED_AGAIN)
+      .sort((a, b) => this.refusedUntil(a) - this.refusedUntil(b) || a.key.localeCompare(b.key))[0];
+    if (!c) return null;
+    for (const id of c.members) { this.banned.delete('soul:' + id); this.refusedSoul.delete(id); } this.banned.delete(c.key); this.cooling.delete(c.key);
+    this.turns++; this.turnedAt = now; return c;
+  }
+  /** When each was refused last. */
+  private refusedFrom = new Map<string, number>();
   /** #6507: a drawn candidate, marked as a waiver of `waived` or as a return of Souls shown in the memory. */
   private marked(c: SubjectChoice | null, waived: number, now: number): SubjectChoice | null {
     if (!c || c.key === this.current?.key) return c;
@@ -1159,6 +1175,7 @@ export class WorldDirector {
     // (#6511: while Souls act a view is a beat of BRIDGE_HOLD)
     // (#10945: while somebody busy may be shown a view is a short look)
     const back = !!best && this.backTo(best) && held >= MIN_CUT;
+    if (back) this.cooling.delete(best!.key); // (and they stay)
     if (cur?.kind === 'landmark' && !back && held < (cur.bridge || (this.stories && this.acting && cur.key.startsWith('landmark:')) ? BRIDGE_HOLD : this.viewHold(cur)) && !(best && effective(best) >= 6)) return cur;
     // Nothing is happening (walkers and idlers are not a show): the town tour.
     const threshold = !input.landmarks.length ? -Infinity : LANDMARK_SCORE;
@@ -1263,6 +1280,7 @@ export class WorldDirector {
     const cur = this.current;
     if (cur?.kind === 'landmark' && (opening || now - this.since < this.viewHold(cur))) return cur;
     if (!opening && this.resting(input)) return null;
+    const at = opening ? null : this.stayWith(now); if (at) return at;
     // (#6513, the owner's pick: no town view while Souls act, the opening aside: they are what Broadcast films. A thing
     // alone is shown only while no story is on, as before; the quiet world keeps its tour)
     if (!opening && this.stories && this.acting) return null;

@@ -821,8 +821,9 @@ export class WorldBroadcast {
       }
       if (out === 'reject' && on()) { broadcastLog('reject', choice.key); scenes!.elsewhere(wallSeconds); }
       // (#10945: still busy: from another side, as `picker.turns` says in the next frame)
-      else if (out === 'reject' && this.picker.goesOn(choice, wallSeconds)) { broadcastLog('goes-on', choice.key); this.lastPick = -Infinity; const p = this.onScreen?.position; if (p) this.stage.screen(choice.focus, [p[0], p[1], p[2]], wallSeconds + EMPTY.rest); }
-      else if (out === 'reject') { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.refused = choice.key; }
+      // (and from this place none of those in the picture for a while, whoever of them comes next)
+      else if (out === 'reject') { const p = this.onScreen?.position, goes = this.picker.goesOn(choice, wallSeconds); if (p && view) for (const id of new Set([choice.focus, ...this.framing?.souls ?? []])) this.stage.screen(id, [p[0], p[1], p[2]], wallSeconds + EMPTY.rest / 2);
+        if (goes) { broadcastLog('goes-on', choice.key); this.lastPick = -Infinity; } else { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.refused = choice.key; } }
       else if (out && !('round' in out)) {
         { const s = on(); if (s && wallSeconds < s.plain) { s.plain = -Infinity; s.settled = true; } }
         if (this.round) { this.round = null; this.tracker.reset(); }
