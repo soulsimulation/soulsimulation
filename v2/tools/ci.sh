@@ -660,7 +660,7 @@ step edit-check-resyncs node --input-type=module -e '
   r.initSync({ module: readFileSync("target/wasm-load/pkg/replica_bg.wasm") });
   const rows = r.editCheckResyncs().trim().split("\n"), wrong = rows.filter((l) => !/ same ok$/.test(l));
   console.log(`edit-check-resyncs: WASM in Node ${process.version}, ${rows.length} checks, ${wrong.length} wrong`, wrong);
-  if (wrong.length || rows.length !== 80) process.exit(1);'
+  if (wrong.length || rows.length !== 120) process.exit(1);'
 # #9050: editCheck takes a place into a slot its parent borrows (field 27) as the world's edit check, write and commit do.
 step edit-check-borrowed node --input-type=module -e '
   import { readFileSync } from "node:fs"; import { pathToFileURL } from "node:url";
