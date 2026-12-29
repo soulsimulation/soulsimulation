@@ -39,7 +39,7 @@ pub enum Is {
 }
 
 /// The mood's parts.
-pub const PARTS: [(&str, Is); 14] = [
+pub const PARTS: [(&str, Is); 15] = [
     ("mood:zenith", Is::Colour(0)),
     ("mood:horizon", Is::Colour(0x20)),
     ("mood:sun", Is::Colour(0x60)),
@@ -58,6 +58,11 @@ pub const PARTS: [(&str, Is); 14] = [
     (
         "mood:moon-size",
         Is::From(50, 1500, "percent of the page's own"),
+    ),
+    // Its phase. Not said, it is the date's.
+    (
+        "mood:moon-lit",
+        Is::From(0, 100, "percent of its face, 100 a full moon"),
     ),
     ("mood:stars", Is::From(0, 300, "percent of the page's own")),
     // The northern lights: their colour low in the sky, the one they fade into above it, and how strong they are.
@@ -204,6 +209,8 @@ mod tests {
             list(&[("mood:sun-strength", 30), ("mood:light-strength", 150)]),
             list(&[("mood:moon", 0xf4_efe2), ("mood:moon-size", 1500)]),
             list(&[("mood:moon-size", 50), ("mood:stars", 0)]),
+            list(&[("mood:moon-lit", 0)]),
+            list(&[("mood:moon-size", 1500), ("mood:moon-lit", 100)]),
             list(&[("mood:aurora", 0x39_ff9c), ("mood:aurora-strength", 200)]),
             list(&[("mood:aurora-top", 0x40), ("mood:aurora-strength", 0)]),
             list(&PARTS.map(|(n, is)| match is {
@@ -231,6 +238,10 @@ mod tests {
                 "50 to 1500 percent of the page's own, not 1501",
             ),
             (list(&[("mood:moon-size", 6)]), "50 to 1500"),
+            (
+                list(&[("mood:moon-lit", 101)]),
+                "0 to 100 percent of its face, 100 a full moon, not 101",
+            ),
             (list(&[("mood:stars", 301)]), "0 to 300"),
             (list(&[("mood:aurora-strength", 201)]), "0 to 200"),
             (Value::Uint(3), "a list"),

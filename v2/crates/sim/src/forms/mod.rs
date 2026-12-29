@@ -2093,6 +2093,16 @@ impl Forms {
             .collect()
     }
 
+    /// The bodies that go out at the far end of a way they cross ([`either_way`], #11970): the last walk of the act.
+    pub fn walks_over(&self) -> BTreeSet<Id> {
+        let over = |fr: &&FormRun| {
+            fr.noted.either_way
+                && matches!(fr.runner.step(), Some(Step::WalkTo { .. }))
+                && fr.runner.next_step().is_none()
+        };
+        self.runs.values().filter(over).map(|fr| fr.body).collect()
+    }
+
     /// Each body whose step in progress is a walk right before a `move`: the move's name, the thing it is made at and
     /// the point of it, if it names one, so the world can end the walk within that move's own reach of the thing
     /// (#4072: a `touch` on a long bench).
@@ -5376,6 +5386,10 @@ impl Forms {
                         return;
                     }
                 }
+                // #11884: others keep off the ground its body takes, for as long as it is there.
+                if let Some(down) = free_ground::Down::of(&found).filter(|_| !in_slot) {
+                    free_ground::takes(w.controller, body, Some(down));
+                }
                 let Some(fr) = self.runs.get_mut(&run) else {
                     return;
                 };
@@ -5741,6 +5755,8 @@ impl Forms {
         let Some(fr) = self.runs.remove(&run) else {
             return;
         };
+        let down = self.stays_down(w, &fr, how.as_str() == "done");
+        free_ground::takes(w.controller, fr.body, down);
         self.by_body.remove(&fr.body);
         self.by_intent.remove(&fr.intent.id);
         let mine: Vec<Id> = self

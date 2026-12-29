@@ -64,7 +64,7 @@ function workChild(kinds, name) {
   if (kind !== `${name}_activity`) fail(`${name} must publish ${name}_activity`);
   const [error] = validateEntry(source);
   if (error) fail(`${source.kind} ${error.path}: ${error.reason}`);
-  const roles = Object.keys(source.roles ?? {}).filter(name => name !== 'now' && name !== 'lasts_s');
+  const roles = Object.keys(source.roles ?? {}).filter(name => name !== 'now' && name !== 'lasts_s' && name !== 'across');
   if (roles.length < 2) fail(`${source.kind} needs at least two activity roles`);
   if (source.state?.member_steps?.default !== 'assembly') fail(`${source.kind} needs member_steps.default assembly`);
   return {kind, most: 1};

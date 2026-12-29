@@ -1485,6 +1485,8 @@ struct Sight<'a> {
     sit_walks: BTreeMap<Id, SeatApproach>,
     /// The bodies whose walk in progress is to be there, not to act from there ([`Forms::goal_walks`]).
     goals: BTreeSet<Id>,
+    /// Of those, the ones going out at the far end of a way they cross ([`Forms::walks_over`], #11970).
+    over: BTreeSet<Id>,
     /// The move each walk in progress comes right before ([`Forms::walk_moves`]).
     walk_moves: BTreeMap<Id, MoveNext>,
     planning: &'a RefCell<Planning>,
@@ -2038,6 +2040,67 @@ impl Sight<'_> {
             Json::Int(mm) => i64::try_from(*mm).ok()?.checked_mul(1000),
             _ => None,
         }
+    }
+
+    /// Where a walk that goes out at the far end `end` of a way ends (#11970): on the ground a metre past it, straight on
+    /// from the way's middle, where that end is an area. Before, it ended as every walk into an area does, on its near side:
+    /// 1.6 m before the end, on the planks. The nearest such place to the line on, with nothing between it and the end that
+    /// stops a body on a straight line; no route is searched, for this runs on the clock. `None` for any other walk, and
+    /// where there is no such place: it ends as before.
+    fn past_the_end(&self, body: Id, step: usize, node: Id, end: Vec3) -> Option<Vec3> {
+        // From how far out, µm, and between the places tried there; how far to either side.
+        const OUT: i64 = 1_000_000;
+        const PITCH: i64 = 100_000;
+        const SIDE: i64 = 300_000;
+        let &(at_step, thing, _) = self.walks.get(&body)?;
+        if at_step != step || !self.over.contains(&body) {
+            return None;
+        }
+        self.area_radius(body, step)?;
+        let n = self.tree.node(self.tree.handle(thing)?)?;
+        if n.parent() != Some(node) {
+            return None;
+        }
+        let entry = entry_in(self.kinds, self.tree, &n)?;
+        let middle = match laid_on_drawn_shape(&n, &entry, Vec3::ZERO) {
+            Some(p) => p,
+            None => n.place()?.position,
+        };
+        let [dx, dz] = [end.x - middle.x, end.z - middle.z].map(i128::from);
+        let long = (dx * dx + dz * dz).isqrt().max(1);
+        let spot = |out: i64, side: i64| {
+            let [out, side] = [out, side].map(i128::from);
+            let on = |d: i128| i64::try_from(d / long).ok();
+            let [x, z] = [on(dx * out - dz * side)?, on(dz * out + dx * side)?];
+            Some(Vec3::new(end.x + x, end.y, end.z + z))
+        };
+        let me = self.bodies.get(&body)?.pose;
+        let build = *self.builds.get(&body)?;
+        let radius = build.size.radius_mm() * 1000;
+        self.with_view(body, |v| {
+            // Where the way's own end covers the ground there, nobody stands on the end's point: what stands beside it says
+            // whether the line on is free.
+            let stood = v.on_map(node, end);
+            let round = OUT + 6 * PITCH + SIDE + radius;
+            let bb = [end.x - round, end.z - round, end.x + round, end.z + round];
+            let solids = match stood {
+                true => Vec::new(),
+                false if node == v.ground() => v.ground_solids_near(bb, thing),
+                false => return None,
+            };
+            (0..=5)
+                .flat_map(|k| [0, SIDE, -SIDE].map(|side| (OUT + k * PITCH, side)))
+                .filter_map(|(out, side)| spot(out, side))
+                .find_map(|p| {
+                    let p = v.stand_reached(node, p, (me.frame.node, me.position))?;
+                    let free = match stood {
+                        true => v.straight_on(node, end, p, build),
+                        false => sim::links::swept::clear(&[end, p], &solids, radius),
+                    };
+                    free.then_some(p)
+                })
+        })
+        .flatten()
     }
 
     /// What a form's own walk of `body` at step `step` to the stand point `at` of `node` is planned with for the move
@@ -2611,17 +2674,25 @@ impl Geometry for Sight<'_> {
             Some((floor, ring, middle, on, near)) => (floor, middle, Some((ring, on)), near),
             None => (node, at, None, reach),
         };
-        // A walk to be in an area ends within reach of the area's circle, not of its middle.
-        let reach = reach.saturating_add(self.area_radius(body, step).unwrap_or(0));
+        // A walk to be in an area ends within reach of the area's circle, not of its middle; one over a way, on the
+        // other side of it.
+        let past = self.past_the_end(body, step, node, at);
+        let reach = match past {
+            Some(_) => reach,
+            None => reach.saturating_add(self.area_radius(body, step).unwrap_or(0)),
+        };
         // A walk before a sit goes to the seat's own stand point, the one its sit is measured from.
         let sat = matches!(self.sit_walks.get(&body), Some(&(at_step, ..)) if at_step == step);
         let (node, at, held) = match self.sit_walks.get(&body) {
             Some(&(at_step, floor, stand, held)) if at_step == step => (floor, stand, held),
             _ => (node, at, None),
         };
-        let (node, at) = self
-            .area_floor(body, step, node, at, reach, shape.is_some())
-            .unwrap_or((node, at));
+        let (node, at) = match past {
+            Some(p) => (node, p),
+            None => self
+                .area_floor(body, step, node, at, reach, shape.is_some())
+                .unwrap_or((node, at)),
+        };
         // A point of a thing placed in or on another thing, or held, is resolved through that host to the floor the
         // host stands on (#8529). An approach's point is left as it is: with no way to it, its move is tried from
         // where the body stands.
@@ -4568,6 +4639,9 @@ struct AboutLink {
     /// may end a little off it, beside whoever is in the way ([`HELD_BESIDE_MM`]), and be done: that body is not
     /// dropped where it was let in, however near the thing `within_mm` is (#10978).
     began: Option<(Id, Vec3)>,
+    /// The body had the thing in its hands then: it walked to nothing, so nothing beyond `within_mm` is let pass once
+    /// it has set the thing down or handed it on (#11939).
+    in_hand: bool,
 }
 
 /// How far beyond its link's reach a walk to the thing may still end and be done, beside whoever stands in its way, µm.
@@ -4666,6 +4740,7 @@ fn about_links(entry: &Json, form: &str, node: Id, body: Id) -> Vec<AboutLink> {
                 node,
                 ty: replica::audience::link_type(kind, name),
                 began: None,
+                in_hand: false,
             })
         })
         .collect()
@@ -5387,6 +5462,10 @@ fn puts_in_hand(entry: &Json) -> bool {
 /// kettle, `TAP_REACH` in today's tea).
 pub const HERE_REACH_MM: i64 = 20_000;
 
+/// A node of [`Here`]: its place, and whether it lies in the open: in no closed container and in nothing that is shown to
+/// some alone.
+type InCell = (replica::tree::Handle, Vec3, bool);
+
 /// Every node with a place in the zone's frame, by square cell of [`HERE_REACH_MM`] across x and z, with that place:
 /// the set a `here` selector reads ([`ranked_things`]). A thing within the reach of an anchor lies in the anchor's
 /// cell or one of its eight neighbours, so a selector reads those nine cells, not every node of the tree (an even load
@@ -5396,7 +5475,7 @@ pub const HERE_REACH_MM: i64 = 20_000;
 /// writes only entries that change no node. Cells are a [`BTreeMap`], read by key only; the ranked list is sorted by a
 /// total order, so the order a cell keeps its nodes in reaches nothing.
 pub(crate) struct Here {
-    cells: BTreeMap<(i64, i64), Vec<(replica::tree::Handle, Vec3)>>,
+    cells: BTreeMap<(i64, i64), Vec<InCell>>,
     /// #8122: the kinds, by plain name and by entry, of the nodes with a place that a `here` selector could name
     /// ([`named_here`]: seen by everyone, no body, no named place) and that lie in no closed container: what is out in
     /// the world at all, wherever. Gathered on the walk that fills the cells, so a refusal that found none near reads
@@ -5417,7 +5496,7 @@ impl Here {
     /// it, as `node_where` moves them (neither a course nor a run turns its node): one tree walk, and a step read only
     /// where a node sits in a slot that runs or has a course.
     pub(crate) fn of(tree: &Tree, kinds: &Json, now: Micros) -> Self {
-        let mut cells: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
+        let mut cells: BTreeMap<(i64, i64), Vec<InCell>> = BTreeMap::new();
         let mut out = BTreeSet::new();
         let mut kept: BTreeMap<String, Vec<Id>> = BTreeMap::new();
         // The kinds whose entry, or the rule kept for one with none, closes what they hold, read once: a look-up in the
@@ -5461,7 +5540,8 @@ impl Here {
             let within = (shut || closed, private || of_some);
             stack.extend(below.map(|c| (*c, step, within)));
             if let Some(p) = still.and_then(|p| p.plus(step).ok()) {
-                cells.entry(Self::cell(p)).or_default().push((h, p));
+                let open = !shut && !private;
+                cells.entry(Self::cell(p)).or_default().push((h, p, open));
                 // Asked of a node only while its kind is not yet known to be out: a kind's first open thing settles it.
                 let new = [kind, entry].iter().any(|k| !out.contains(*k));
                 if !shut && new && named_here(tree, &n) {
@@ -5489,6 +5569,37 @@ impl Here {
         kinds.iter().any(|k| self.out.contains(*k) || kept(k))
     }
 
+    /// The thing of one of `kinds` that is out in the open nearest to `at`, however far, of those that `may` (the asker
+    /// may use it), and how far it is, whole metres (#11935). Ties by thing. A walk over every node: asked only for the
+    /// words of a refusal.
+    fn nearest(
+        &self,
+        tree: &Tree,
+        kinds: &[&str],
+        at: Vec3,
+        may: &dyn Fn(Id) -> bool,
+    ) -> Option<(Id, i64)> {
+        if !kinds.iter().any(|k| self.out.contains(*k)) {
+            return None;
+        }
+        let of_kind = |n: &replica::tree::NodeRef<'_>| {
+            let entry = entry_of(n);
+            let entry = entry.split_once('@').map_or(entry, |(p, _)| p);
+            kinds.iter().any(|k| *k == plain(n.kind()) || *k == entry)
+        };
+        let gap = |p: Vec3| {
+            let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+            d(at.x, p.x) + d(at.y, p.y) + d(at.z, p.z)
+        };
+        let (d2, id) = (self.cells.values().flatten())
+            .filter(|(_, _, open)| *open)
+            .filter_map(|(h, p, _)| Some((tree.node(*h)?, *p)))
+            .filter(|(n, _)| of_kind(n) && named_here(tree, n) && may(n.id()))
+            .map(|(n, p)| (gap(p), n.id()))
+            .min()?;
+        Some((id, i64::try_from((d2.isqrt() + 500_000) / 1_000_000).ok()?))
+    }
+
     fn cell(p: Vec3) -> (i64, i64) {
         let side = HERE_REACH_MM * 1_000;
         (p.x.div_euclid(side), p.z.div_euclid(side))
@@ -5496,7 +5607,7 @@ impl Here {
 
     /// Every node in the cell of `at` and its eight neighbours, with its place: a superset of those within
     /// [`HERE_REACH_MM`] of `at` across x and z.
-    fn near(&self, at: Vec3) -> impl Iterator<Item = &(replica::tree::Handle, Vec3)> {
+    fn near(&self, at: Vec3) -> impl Iterator<Item = &InCell> {
         let (x, z) = Self::cell(at);
         (-1..=1)
             .flat_map(move |i| (-1..=1).map(move |j| Some((x.checked_add(i)?, z.checked_add(j)?))))
@@ -5777,7 +5888,7 @@ fn under_way_refusal(
     let rest = slots.and_then(|s| s.next_rest(carrier, now));
     let back = rest.map_or_else(
         || "; it never rests at a stop long enough to board; next: choose a place or thing not on it".to_owned(),
-        |(t, s)| format!("; at rest at a stop at {t} us, in {s} s"),
+        |(_, s)| format!("; at rest at a stop in {s} s"),
     );
     let on = replica::world_model::show(carrier);
     let words = format!("{on} is under way{back}");
@@ -6568,7 +6679,7 @@ fn off_this_floor(
     }?;
     let (d2, thing) = near?
         .near(anchor)
-        .filter_map(|(h, _)| tree.node(*h))
+        .filter_map(|(h, ..)| tree.node(*h))
         .filter(|n| n.audience() == replica::world_model::Audience::Everyone)
         .filter(|n| set.takes(n, Some(&[Some(anchor)])) == Err(NotOne::OtherFloor))
         // (the floor is asked before the closed containers: asked again without it, each other condition holds)
@@ -6650,8 +6761,8 @@ fn ranked_things_at(
         true => anchor.map_or_else(Vec::new, |a| {
             near.get_or_init(|| Here::of(tree, kinds, now))
                 .near(a)
-                .filter(|(_, p)| within_here(a, *p))
-                .map(|(h, _)| *h)
+                .filter(|(_, p, _)| within_here(a, *p))
+                .map(|(h, ..)| *h)
                 .collect()
         }),
         false => (set.holder)
@@ -7604,6 +7715,7 @@ impl Acts {
                     node: target,
                     ty: ty.as_str().to_owned(),
                     began: None,
+                    in_hand: false,
                 };
                 let known = |a: &AboutLink| (a.body, a.node, &a.ty) == (body, target, &link.ty);
                 if link.current(&self.kinds, tree).is_some() && !self.about.iter().any(known) {
@@ -7638,6 +7750,7 @@ impl Acts {
                     node,
                     ty: tree.ty(l).as_str().to_owned(),
                     began: None,
+                    in_hand: false,
                 };
                 if soul == l.other && link.current(&self.kinds, tree).is_some() {
                     out.push(link);
@@ -7663,13 +7776,18 @@ impl Acts {
             let Some((within,membership))=a.current(&self.kinds,tree) else {return false};
             let now = b.pose(a.body);
             let near = |reach| crate::parts::placed_near(tree, now, a.body, a.node, reach);
+            if a.began.is_none() {
+                let thing = tree.handle(a.node).and_then(|h| tree.node(h));
+                a.in_hand = thing.and_then(|n| n.parent()) == Some(a.body);
+            }
             let stood = a.began.or(now);
             a.began = stood;
             let stands = stood.zip(now).is_some_and(|((from, was), (on, at))| {
                 let gap = |x: i64, y: i64| i128::from(x - y).pow(2);
                 from == on && gap(was.x, at.x) + gap(was.z, at.z) <= i128::from(STOOD).pow(2)
             });
-            let far = !(near(within) || stands && near(within.saturating_add(LET_IN_BESIDE)));
+            let beside = stands && !a.in_hand && near(within.saturating_add(LET_IN_BESIDE));
+            let far = !(near(within) || beside);
             let why = if far {
                 OUT_OF_REACH
             } else if away.contains(&a.body) {
@@ -7950,6 +8068,7 @@ impl Acts {
                 node: l.other,
                 ty: ty.as_str().to_owned(),
                 began: None,
+                in_hand: false,
             };
             if !matches!(about.current(&self.kinds, tree), Some((_, None))) || !gone.insert(l.link)
             {
@@ -8434,6 +8553,7 @@ impl Acts {
             swing_sets,
             sit_walks,
             goals: self.forms.goal_walks(),
+            over: self.forms.walks_over(),
             walk_moves: next
                 .into_iter()
                 .filter_map(|(b, (mv, thing, point))| {

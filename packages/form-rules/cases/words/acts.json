@@ -4,7 +4,7 @@
   "stage": ["steps", "effects"],
   "hatch": ["module", "reads", "reads[].field", "reads[].arg", "steps_most", "answers", "answers.field", "answers.fields", "why"],
   "select": ["select.of", "select.kind", "select.has", "select.in", "select.anchor", "select.order", "select.rank"],
-  "slot": ["admits", "posture", "most", "at_mm", "yaw_mdeg", "turn_mdeg", "approach_mdeg", "stand", "board_mm", "fits_mm", "apart_mm", "arrange", "kinds", "row", "place", "end", "joins", "holds_mm", "grips_mm", "places_mm", "hang", "hands_at", "by_name"],
+  "slot": ["admits", "posture", "most", "at_mm", "yaw_mdeg", "turn_mdeg", "approach_mdeg", "stand", "board_mm", "fits_mm", "apart_mm", "arrange", "kinds", "row", "place", "end", "joins", "holds_mm", "grips_mm", "places_mm", "hang", "hands_at", "by_name", "edge_mm", "length_mm", "slope_mdeg"],
   "link": ["n", "from", "most", "most_per", "per", "within_mm", "while_member", "clears", "audience"],
   "field": ["n", "type", "default", "audience", "values", "unit", "min", "max", "ends", "of", "most", "key"],
   "audience": ["rule", "link"],

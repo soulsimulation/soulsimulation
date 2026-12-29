@@ -81,7 +81,7 @@ export function takeoffIn(answer) {
   return m ? Number(m[1]) : null;
 }
 
-/** A boarding refused `boarding-frame-away` names when the ride is back at its stop ("back at its stop at … us, in N s")
+/** A boarding refused `boarding-frame-away` names when the ride is back at its stop ("back at its stop in N s")
  *  → N, or null. */
 export function backIn(answer) {
   const m = /back at its stop[^"]*?in (\d+(?:\.\d+)?) ?s/.exec(JSON.stringify(answer ?? ''));

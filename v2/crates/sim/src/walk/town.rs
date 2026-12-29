@@ -1708,6 +1708,64 @@ impl Town {
         .then_some(p)
     }
 
+    /// Whether a walk of `body` may end at `at` ([`Town::walk_spot`]) and the ground leads it straight from there to `to`
+    /// (µm, the frame of the node it stands on), so that nothing solid stands on that place or between the two (#11932).
+    pub fn leads_from(&self, body: &Body, at: Vec3, to: Vec3) -> bool {
+        let node = node_of(body);
+        let on = self.surfaces_for(self.size_of(body.id));
+        self.walk_spot(body, node, at)
+            .zip(on.and_then(|s| s.get(&node)))
+            .and_then(|(p, s)| Some((s.land(body, p).ok()?, s)))
+            .is_some_and(|(b, s)| s.leads_to(&b, [to.x, to.z]))
+    }
+
+    /// The thing whose solids stand in `body`'s way on the straight line from `at` to `to` (µm, the frame of the node it
+    /// stands on), the one nearest `to`: on the open ground a thing that stands on it, on a floor what its building is
+    /// made of or holds. None where no thing does (water, a slope).
+    pub fn between(&self, body: &Body, at: Vec3, to: Vec3) -> Option<Id> {
+        use crate::ground::scene::{Solid, carried, solids_of};
+        let (node, size) = (node_of(body), self.size_of(body.id));
+        let reach = size.radius_mm() * 1000;
+        let mut met: Vec<(i64, Id)> = Vec::new();
+        let mut look = |id: Id, s: &Solid| {
+            if !crate::links::swept::clear(&[at, to], std::slice::from_ref(s), reach) {
+                let c = (0..2).map(|i| s.ring.iter().map(|p| p[i]).sum::<i64>() / 4);
+                let c: Vec<i64> = c.collect();
+                let far = dist2_xz([c[0], c[1]], [to.x, to.z]);
+                met.push((i64::try_from(far.isqrt()).unwrap_or(i64::MAX), id));
+            }
+        };
+        if node == self.ground {
+            let bb = [
+                at.x.min(to.x) - reach,
+                at.z.min(to.z) - reach,
+                at.x.max(to.x) + reach,
+                at.z.max(to.z) + reach,
+            ];
+            for (id, s) in self.basis.index.boxes_near(bb, body.id) {
+                look(id, s);
+            }
+        } else {
+            let (_, _, buildings, _) = self.geometry(size).ok()?;
+            let of = buildings.iter().find(|b| b.floors.contains_key(&node))?;
+            let (top, frame) = (self.tree.handle(of.thing)?, self.tree.handle(node)?);
+            let mut stack = vec![top];
+            while let Some(h) = stack.pop() {
+                if h != top && carried(&self.tree, h) {
+                    continue;
+                }
+                let mut own = Vec::new();
+                if let (Some(n), Ok(x)) = (self.tree.node(h), xform_to(&self.tree, h, frame))
+                    && solids_of(&self.tree, h, &x, &mut own).is_ok()
+                {
+                    own.iter().for_each(|s| look(n.id(), s));
+                }
+                stack.extend(self.tree.children(h).unwrap_or(&[]).iter().copied());
+            }
+        }
+        met.into_iter().min().map(|(_, id)| id)
+    }
+
     /// The floors a body of `size` walks on to from `floor` in steps alone, `floor` first, and the points where a way that
     /// can be crossed leads onto one of them from elsewhere (a ladder's end, a flight's), each with its floor, in that
     /// floor's frame (#9142). Lookups alone, no route search.
@@ -5456,6 +5514,13 @@ impl World for Town {
             .map(|m| (m.who, m.node, m.at, self.size_of(m.who)))
             .filter(|(_, _, _, size)| self.surfaces_for(*size).is_some())
             .collect::<Vec<_>>();
+        // Whoever is down on the floor (#11884), by an act that runs on or none: nobody is given a place in it.
+        let down = marks
+            .iter()
+            .filter(|m| !m.carried && m.crossing.is_none())
+            .filter_map(|m| Some((m.who, m.node, m.down?, self.size_of(m.who))))
+            .filter(|(_, _, _, size)| self.surfaces_for(*size).is_some())
+            .collect::<Vec<_>>();
         // A crew's member at rest holding a claim, where it stands (#6940): the world never steps it aside, so it keeps
         // the walk's room from the places of walkers in no crew. One carried or crossing stands nowhere yet.
         let holding = marks
@@ -5514,6 +5579,7 @@ impl World for Town {
         }
         spots.crews = marks.iter().filter(|m| m.crew).map(|m| m.who).collect();
         spots.holding = holding;
+        spots.down = down;
         spots.places_of = marks
             .iter()
             .filter_map(|m| Some((m.who, m.place_of?)))
@@ -5967,6 +6033,22 @@ impl<'a> View<'a> {
         self.surface_of(body).is_some_and(|s| {
             s.land(body, start)
                 .is_ok_and(|b| [b.pose.position.x, b.pose.position.z] == from && s.leads_to(&b, to))
+        })
+    }
+
+    /// Whether the ground of `node` carries a body of `build` straight from `from` to `to` ([`Surface::leads_to`]): one
+    /// look along that line, no route search, so the clock may ask it (#11970).
+    pub fn straight_on(
+        &self,
+        node: Id,
+        from: Vec3,
+        to: Vec3,
+        build: replica::kinds::sizes::Build,
+    ) -> bool {
+        let frame = Frame { node, slot: None };
+        self.surfaces.get(&node).is_some_and(|s| {
+            s.place_built(node, frame, from, Quat::IDENTITY, build)
+                .is_ok_and(|b| s.leads_to(&b, [to.x, to.z]))
         })
     }
 

@@ -1608,7 +1608,9 @@ mod retention_tests {
         let (asks, sealed) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(100)));
         // An older world: its records by hash, the root's hash, and how many records were read.
         type Older = (BTreeMap<Vec<u8>, Vec<u8>>, Vec<u8>);
-        let older: Arc<Mutex<Option<Older>>> = Arc::new(Mutex::new(None));
+        // Behind an `Arc`: the world takes it at each question, and 16,500 records copied each time ran past the 5 s the
+        // runtime waits (#11517).
+        let older: Arc<Mutex<Option<Arc<Older>>>> = Arc::new(Mutex::new(None));
         let (read, gone) = (
             Arc::new(AtomicU64::new(0)),
             Arc::new(tokio::sync::Notify::new()),
@@ -1649,7 +1651,7 @@ mod retention_tests {
                             Some(_) => refused,
                             None => says.lock().unwrap().clone(),
                         });
-                    } else if let Some((records, root)) = older {
+                    } else if let Some((records, root)) = older.as_deref() {
                         if let Some(Value::Array(hashes)) = m.get(&wire::RECORDS) {
                             records_read.fetch_add(hashes.len() as u64, Ordering::SeqCst);
                             let given = |h: &Value| match h {
@@ -1660,7 +1662,8 @@ mod retention_tests {
                             reply.insert(wire::RECORDS, Value::Array(given));
                         } else {
                             reply.insert(wire::SCOPE, Value::Array(vec![other.to_value()]));
-                            reply.insert(wire::IDS, Value::Array(vec![Value::Bytes(root)]));
+                            let root = Value::Bytes(root.clone());
+                            reply.insert(wire::IDS, Value::Array(vec![root]));
                         }
                     } else {
                         panic!("a world that answers whose body is not read whole")
@@ -1746,7 +1749,7 @@ mod retention_tests {
         // The world is another build after the next connection: when its first proof is made, and what it was.
         let moved = async |to: Option<Older>, records: u64| {
             let (connection, _) = gw.link.asks_bodies();
-            *older.lock().unwrap() = to;
+            *older.lock().unwrap() = to.map(Arc::new);
             gone.notify_one();
             while gw.link.asks_bodies().0 == connection {
                 tokio::time::sleep(Duration::from_millis(5)).await;

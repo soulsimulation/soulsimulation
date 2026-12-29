@@ -2784,12 +2784,9 @@ impl Bodies {
         points.sort_unstable();
         // Only those near enough to take one of the points.
         let mut takers = self.takers(body, floor);
-        takers.retain(|(_, q, room)| {
-            flat2([at.x, at.z], [q.x, q.z]) <= (i128::from(OFF_SITTER) + room).pow(2)
-        });
-        let free = |p: Vec3| {
-            (takers.iter()).all(|(_, q, room)| flat2([p.x, p.z], [q.x, q.z]) >= room.pow(2))
-        };
+        let gap = |p: Vec3, [from, to]: [Vec3; 2]| sim::spots::to_segment(p, from, to);
+        takers.retain(|&(_, along, room)| gap(at, along) <= OFF_SITTER + room);
+        let free = |p: Vec3| (takers.iter()).all(|&(_, along, room)| gap(p, along) >= room);
         let view = self.town.view_for(body).ok()?;
         let by = match view.on_map(floor, at) {
             true => at,
@@ -2993,12 +2990,13 @@ impl Bodies {
     /// its way there; or another body at rest (no skill runs on it) standing that near the point. The room is the one
     /// the spot tables keep between a place and a holder (`sim::spots`): both bodies' radii, and 140 mm more unless
     /// both are standard. A body only walking past, or holding or standing on a place farther off (a ring out), has not
-    /// taken it. The nearest such body; the smaller id of two as near.
+    /// taken it. Nor may anybody stand in one that is down on the floor (`sim::spots::IN_ONE_DOWN`, #11884): it has taken
+    /// every point that near the line it takes, whatever it does there. The nearest such body; the smaller id of two as
+    /// near.
     fn taken_by(&self, body: Id, node: Id, p: Vec3) -> Option<Id> {
-        let gap = |q: Vec3| (i128::from(q.x - p.x).pow(2) + i128::from(q.z - p.z).pow(2)).isqrt();
         (self.takers(body, node).into_iter())
-            .filter_map(|(b, q, room)| {
-                let d = gap(q);
+            .filter_map(|(b, [from, to], room)| {
+                let d = sim::spots::to_segment(p, from, to);
                 (d < room).then_some((d, b))
             })
             .min()
@@ -3006,8 +3004,9 @@ impl Bodies {
     }
 
     /// Everybody but `body` that takes ground of node `node` from it ([`Self::taken_by`]'s rule): who, where its granted
-    /// place is or it stands at rest, and the room `body` keeps from there, µm.
-    fn takers(&self, body: Id, node: Id) -> Vec<(Id, Vec3, i128)> {
+    /// place is or it stands at rest (a point twice, or the line of one that is down on the floor), and the room `body`
+    /// keeps from there, µm.
+    fn takers(&self, body: Id, node: Id) -> Vec<(Id, [Vec3; 2], i64)> {
         let size = |b: Id| {
             self.runner
                 .controller
@@ -3022,7 +3021,7 @@ impl Bodies {
             } else {
                 140
             };
-            i128::from(both + extra) * 1000
+            (both + extra) * 1000
         };
         let moving = self.runner.running_bodies();
         let holders = self
@@ -3057,9 +3056,18 @@ impl Bodies {
                     && !self.runner.controller.carried(m.id)
             })
             .map(|m| (m.id, m.pose.position));
+        let controller = &self.runner.controller;
+        let down = controller
+            .bodies()
+            .filter(|m| m.id != body && m.pose.frame.node == node && !controller.carried(m.id))
+            .filter_map(|m| {
+                let along = sim::host::down_at(controller, m)?;
+                Some((m.id, along, sim::spots::IN_ONE_DOWN))
+            });
         holders
             .chain(still)
-            .map(|(b, q)| (b, q, room(size(b))))
+            .map(|(b, q)| (b, [q, q], room(size(b))))
+            .chain(down)
             .collect()
     }
 
