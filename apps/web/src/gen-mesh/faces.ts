@@ -21,13 +21,16 @@ export function keepFewFacePictures(few: boolean): void { most = few ? FACE_TEXT
 /** #8120: the longest side of a painted picture on a phone in a very large world: more than its page is wide in pixels there. A street of signs at
  *  1,024 was 40 MB in one second. */
 const PHONE_PAINTED = 640;
-/** Puts a painted picture that is larger than that onto a canvas of that size, and empties the large one. */
+/** Copies a painted picture onto `to`, no longer than that, and empties the first one. */
+export function copyPainted(from: HTMLCanvasElement, to: HTMLCanvasElement): void {
+  const k = Math.min(1, PHONE_PAINTED / Math.max(from.width, from.height)); to.width = Math.max(1, Math.round(from.width * k)); to.height = Math.max(1, Math.round(from.height * k));
+  const g = to.getContext('2d'); if (g) { g.imageSmoothingQuality = 'high'; g.drawImage(from, 0, 0, to.width, to.height); }
+  from.width = from.height = 0;
+}
+/** Gives a texture whose painted picture is larger than that a smaller one. */
 export function shrinkPainted(t: THREE.Texture): boolean {
-  const c = t.image as HTMLCanvasElement | undefined; if (typeof HTMLCanvasElement === 'undefined' || !(c instanceof HTMLCanvasElement)) return false;
-  const k = PHONE_PAINTED / Math.max(c.width, c.height); if (!(k < 1)) return false;
-  const small = document.createElement('canvas'); small.width = Math.max(1, Math.round(c.width * k)); small.height = Math.max(1, Math.round(c.height * k));
-  const g = small.getContext('2d'); if (!g) return false;
-  g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, small.width, small.height); t.image = small; c.width = c.height = 0; return true;
+  const c = t.image as HTMLCanvasElement | undefined; if (typeof HTMLCanvasElement === 'undefined' || !(c instanceof HTMLCanvasElement) || Math.max(c.width, c.height) <= PHONE_PAINTED) return false;
+  const small = document.createElement('canvas'); copyPainted(c, small); t.image = small; return true;
 }
 const rgbaBytes = (w: number, h: number) => Math.round(w * h * 4 * 4 / 3);
 /** The face texture cache as it stands (tests and probes). */

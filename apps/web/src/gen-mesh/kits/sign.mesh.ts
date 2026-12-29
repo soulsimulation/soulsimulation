@@ -18,7 +18,7 @@ import { drawWork } from './work.ts';
 import type { Laid } from './laid.ts';
 import { laidGroup } from './laid.mesh.ts';
 import { builtOnce } from '../building-kit.ts';
-import { shrinkPainted } from '../faces.ts';
+import { copyPainted, shrinkPainted } from '../faces.ts';
 
 type Face = { at: [number, number, number]; w: number; h: number; yaw?: number; pitch?: number; bg?: string; ink?: string; font?: string; line?: number; media?: boolean; slot?: number; fadeDays?: number;
   /** #5766: a slide face (creator-kinds.ts `textFaces`): it shows the thing's text field `shows`, lit while it has words */
@@ -347,7 +347,9 @@ export function slidePlane(entity: string, f: Face, index: number, live = true, 
     // an id that is no row stays on the face as the words the speaker typed, so a slip is seen on the screen
     const typed = slide?.picture && !url ? `picture: ${slide.picture}` : null;
     const drawn = slide && typed ? (slide.title ? { ...slide, lines: [...slide.lines, typed] } : { ...slide, title: typed }) : slide;
-    drawSlide(canvas, drawn, f, image && { image, w: image.naturalWidth, h: image.naturalHeight });
+    const sheet = pictureCap < Infinity ? document.createElement('canvas') : canvas;
+    drawSlide(sheet, drawn, f, image && { image, w: image.naturalWidth, h: image.naturalHeight });
+    if (sheet !== canvas) copyPainted(sheet, canvas);
     texture.needsUpdate = true; plane.material = slide && f.lit ? glow : matte; plane.userData.slide = slide;
     plane.userData.picture = slide?.picture ? (url ? (image ? 'shown' : 'loading') : 'slide.picture-unknown') : undefined;
   };
