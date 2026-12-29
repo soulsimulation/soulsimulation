@@ -207,7 +207,10 @@ mod tests {
             name(taken_out((id(4), DOORWAY), F_DOORWAYS, Some(&now), None)),
             Some(ROW)
         );
-        assert_eq!(name(taken_out((id(4), DOORWAY), F_DOORWAYS, None, None)), Some(ROW));
+        assert_eq!(
+            name(taken_out((id(4), DOORWAY), F_DOORWAYS, None, None)),
+            Some(ROW)
+        );
         let other = taken_out((id(2), DOORWAY), 21, Some(&now), None);
         assert_eq!(name(other), Some(ROW));
         let own = taken_out((id(2), "souls:member"), F_DOORWAYS, Some(&now), None);

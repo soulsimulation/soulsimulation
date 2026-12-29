@@ -988,17 +988,13 @@ fn effects(
                 let (ty, ends, by, _) = tree.link(*link).ok_or_else(missing)?;
                 let owner = ends[usize::from(by == replica::world_model::End::Second)];
                 let now = field(tree, &fields, owner, *on);
-                let to = replica::edit::openings::taken_out(
-                    (*link, ty.as_str()),
-                    *on,
-                    Some(&now),
-                    None,
-                )
-                .map_err(|(name, detail)| Refused {
-                    op: Some(index),
-                    name,
-                    detail,
-                })?;
+                let to =
+                    replica::edit::openings::taken_out((*link, ty.as_str()), *on, Some(&now), None)
+                        .map_err(|(name, detail)| Refused {
+                            op: Some(index),
+                            name,
+                            detail,
+                        })?;
                 fields.insert((owner, *on), to.clone());
                 let unlink = Change::Unlink { link: *link };
                 let set = Change::Set {

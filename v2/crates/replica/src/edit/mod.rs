@@ -1522,7 +1522,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 let door = hanging(hung.get_or_init(|| hung_in(tree)), &fields, &gone, *link);
                 let door = door.map(|d| (ref_text(d), d == Ref::Node(at)));
                 let now = value(Ref::Node(at), *field);
-                let to = match openings::taken_out((*link, ty.as_str()), *field, now.as_ref(), door) {
+                let to = match openings::taken_out((*link, ty.as_str()), *field, now.as_ref(), door)
+                {
                     Ok(to) => to,
                     Err((name, why)) => return refuse(here, name, why),
                 };

@@ -260,7 +260,12 @@ fn i11801_an_opening_of_a_house_goes_with_its_door() {
     assert_eq!(s.wall(owner), was, "nothing was written");
     // Its door taken out of it first and then away: the opening stays, and may move or go in the same batch.
     let door = hung.door.unwrap();
-    let unhung = [set(door, 7, int(0)), Op::Remove { node: Ref::Node(door) }];
+    let unhung = [
+        set(door, 7, int(0)),
+        Op::Remove {
+            node: Ref::Node(door),
+        },
+    ];
     let alone = [&unhung[..], &[out(hung.id)]].concat();
     s.takes("the door away, then its opening", &alone);
     assert_eq!(s.wall(owner).2.len() + 1, was.2.len());
