@@ -38,7 +38,7 @@ import { WholeLine } from './camera/whole-line.ts';
 /** `carries` (#10945): it has its hands on a load, as the world's record of the holds says: it carries, lifts or places it. */
 export type DirectorBody = { id: string; p: readonly number[]; activity?: string; riding?: boolean; inWater?: boolean; carries?: boolean };
 /** `rank` (#6511, camera/broadcast-views.ts): the night order, 0 lit, 1 the rest, 2 water and open ground; absent 1. */
-export type Landmark = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; rank?: number };
+export type Landmark = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; rank?: number; dull?: true };
 export type DirectorInput = {
   bodies: readonly DirectorBody[];
   /** entity id → conversation thread and when it last spoke (seconds, same clock as `now`). */
@@ -96,7 +96,7 @@ export type DirectorChoice = SubjectChoice | LandmarkChoice;
 
 /** DIRECTOR2: never two cuts within MIN_CUT seconds; an event is "fresh" (worth a visit) for FRESH seconds; arrivals score for ARRIVAL. */
 export const MIN_CUT = 6, FRESH = 10, ARRIVAL = 12, PAIR_LINGER = MIN_CUT;
-export const MIN_HOLD = 8, CONVERSATION_MIN_HOLD = 12, MAX_HOLD = 24, CONVERSATION_MAX_HOLD = 36, LANDMARK_HOLD = 14, OPENING = 7;
+export const MIN_HOLD = 8, CONVERSATION_MIN_HOLD = 12, MAX_HOLD = 24, CONVERSATION_MAX_HOLD = 36, LANDMARK_HOLD = 14, DULL_HOLD = 8, OPENING = 7;
 /** Below this, nothing is happening: show the town. */
 export const LANDMARK_SCORE = 2.5;
 /** C21 (`cast` option): a walking Soul's turn between town views lasts at most CAST_HOLD seconds; a walker moves at
@@ -818,7 +818,7 @@ export class WorldDirector {
   private spent(input: DirectorInput, now: number, floor: 'only' | 'away' | null): DirectorChoice | null {
     if (!this.quiet(now) || !input.landmarks.length || this.resting(input)) return null;
     const turn = this.cast ? this.castTurn(input, floor) : null; if (turn) return turn;
-    const cur = this.current; if (cur?.kind === 'landmark' && cur.key.startsWith('landmark:') && (now - this.since < QUIET_RUN || input.landmarks.length < 2)) return cur;
+    const cur = this.current; if (cur?.kind === 'landmark' && cur.key.startsWith('landmark:') && (now - this.since < (cur.landmark.dull ? DULL_HOLD : QUIET_RUN) || input.landmarks.length < 2)) return cur;
     // (#5182: at night one with a Soul near, when any has)
     let l: Landmark | null = null, at = Infinity; const near = night(input) ? nearViews(input) : [];
     for (const x of near.length ? near : input.landmarks) { const t = cur?.kind === 'landmark' && cur.landmark.id === x.id ? Infinity : this.viewAt.get(x.id) ?? -Infinity; if (t < at) { at = t; l = x; } }
@@ -1295,7 +1295,7 @@ export class WorldDirector {
       // day in a world with one view, or (#11099) now and then while nobody is awake
       if (cur?.kind === 'landmark' && held >= LANDMARK_HOLD && (!allAsleep(input) || now - this.viewsFrom >= SLEEPER_EVERY && (night(input) || now - Math.max(-Infinity, ...this.shown.focus.values()) >= SLEEPER_EVERY))) { const turn = this.idleTurn(input, all, floor, cur.landmark); if (turn) return turn; }
       // #6511: in the quiet world a view runs on (the tour's next move) while views have had under QUIET_SHARE
-      if (cur?.kind === 'landmark' && cur.key.startsWith('landmark:') && this.quiet(now) && held < QUIET_RUN && this.viewShare(now - QUIET_WINDOW, false) < QUIET_SHARE) return cur;
+      if (cur?.kind === 'landmark' && cur.key.startsWith('landmark:') && this.quiet(now) && held < QUIET_RUN && !cur.landmark.dull && this.viewShare(now - QUIET_WINDOW, false) < QUIET_SHARE) return cur;
       if (this.cast && cur?.kind === 'landmark' && held >= LANDMARK_HOLD) { const turn = this.castTurn(input, floor); if (turn) return turn; }
       // (#7964: while views rest, the best Soul there is)
       return this.landmark(input, now, false) ?? this.spent(input, now, floor) ?? (this.resting(input) ? best ?? this.castTurn(input, floor) ?? all.find(c => c.key !== cur?.key) ?? cur : null);
@@ -1328,8 +1328,8 @@ export class WorldDirector {
     this.thingAt = now; this.thingHold = THING_HOLD + THING_MORE * this.random();
     return { kind: 'landmark', key: s.key, label: 'thing', score: LANDMARK_SCORE, landmark: { id: s.key, label: 'thing', p: s.aim.eye, target: s.aim.target }, since: now };
   }
-  /** #6510: how long a view is held: a town view LANDMARK_HOLD, a thing alone its drawn length. */
-  private viewHold(c: LandmarkChoice): number { return c.key.startsWith('thing:') ? this.thingHold : LANDMARK_HOLD; }
+  /** #6510: how long a view is held: a town view LANDMARK_HOLD (#11980: one with little in it DULL_HOLD, and it never runs on), a thing alone its drawn length. */
+  private viewHold(c: LandmarkChoice): number { return c.key.startsWith('thing:') ? this.thingHold : c.landmark.dull ? DULL_HOLD : LANDMARK_HOLD; }
   /** #6508: a Soul of the viewer's alone, labelled and scored as `candidates` gives a lone Soul. */
   private checkIn(b: DirectorBody): SubjectChoice {
     const { score, label } = doing(b);
