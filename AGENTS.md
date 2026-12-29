@@ -62,6 +62,9 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
   zod as its only dependency, named diagnostics. Kernel changes apply or are refused with a reason.
 - Never bypass support, ownership or admission; never move through forbidden geometry, teleport or silently respawn.
   Renderers, pose adapters and cameras observe state and never own a second movement path.
+- **A build never stands still.** Where a step of a joined build has stood for 60 seconds, the world finishes it: the
+  part goes into its place or comes out, and whoever is in the way is moved aside. One general rule, up and down; in a
+  build it goes before the line above.
 - **Taking part is a fifth order.** A Soul that joins a started activity asks for that activity's moves until it
   leaves. Each move the world gives it names its join as the cause. Leave is always accepted. Joined construction
   may keep it pending until the next physically safe operation checkpoint through general activity/entry

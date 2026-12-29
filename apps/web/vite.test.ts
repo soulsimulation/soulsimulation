@@ -165,7 +165,7 @@ test('what the page reads of an entry is the same in the build\'s copy of it', (
   const drawn = (e: Entry) => {
     const d = kindDef(`${e.kind}@00000000000000000001`, new TextEncoder().encode(JSON.stringify(e))); if (!d) return null;
     const { make, size, palette, state, tags } = d.def as unknown as Record<string, unknown>;
-    return { make, size, palette, state, tags, fields: d.fields, texts: d.texts };
+    return { make, size, palette, state, tags, fields: d.fields, texts: d.texts, grips: Object.values(d.points ?? {}).filter((p) => p.role === 'grip') /* all the page reads of its points: in a hand, and lent to a kind with no entry (#11542) */ };
   };
   const readers: Record<string, (e: Entry) => unknown> = { drawn, strikes: (e) => strikesOf(e as never), front: (e) => thingFront(e as never, 0), ride: (e) => rideFacts(e as never),
     turning: (e) => { const t = turningParts(e as never); return t && { ...t, parts: [...t.parts] }; },
@@ -191,7 +191,7 @@ test('whatever reads the build\'s copy of an entry is among the readers asked ab
   const src = new URL('./src/', import.meta.url), found: Record<string, number> = {};
   for (const f of readdirSync(src, { recursive: true }) as string[]) { if (!/(?<!\.test)\.tsx?$/.test(f)) continue;
     const n = readFileSync(new URL(f, src), 'utf8').match(/\bkindEntry\(/g)?.length; if (n) found[f] = n; }
-  assert.deepEqual(found, { 'LiveWorld.tsx': 1 /* front */, 'camera/world-facts.ts': 2 /* tune, strikes */, 'v2-engine/bridge.ts': 4 /* contacts and grips, ride, drive, moved */, 'v2-engine/creator-kinds.ts': 1 /* drawn */, 'v2-engine/struck-then.ts': 1 /* strikes */ },
+  assert.deepEqual(found, { 'LiveWorld.tsx': 1 /* front */, 'camera/world-facts.ts': 2 /* tune, strikes */, 'v2-engine/bridge.ts': 5 /* contacts and grips, ride, drive, moved; whether there is one (#11542) */, 'v2-engine/creator-kinds.ts': 2 /* drawn; whether there is one (#11542) */, 'v2-engine/struck-then.ts': 1 /* strikes */ },
     'a new one goes into `readers` of the test above, then here');
 });
 

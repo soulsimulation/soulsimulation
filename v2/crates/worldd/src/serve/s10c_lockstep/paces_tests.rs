@@ -5,6 +5,8 @@ use super::*;
 use sim::gaits::Paces;
 use worldd::bodies::read_row;
 
+mod rule_tests;
+
 /// A tick, µs.
 const TICK: i64 = 50_000;
 /// How far each long walk goes, µm.
@@ -80,13 +82,17 @@ struct Paced {
 }
 
 impl Paced {
-    fn start(
+    fn start(world: (&str, &[(String, Json)]), paces: Option<Paces>, souls: u64) -> Paced {
+        Paced::start_with(world, souls, |cfg| cfg.paces = paces)
+    }
+
+    fn start_with(
         (facts, entries): (&str, &[(String, Json)]),
-        paces: Option<Paces>,
         souls: u64,
+        more: impl FnOnce(&mut Config),
     ) -> Paced {
         let creator = Id::new(Scope([0x5c; 16]), 1).unwrap();
-        let mut w = Lock::start_with(facts, entries, creator, |cfg| cfg.paces = paces);
+        let mut w = Lock::start_with(facts, entries, creator, more);
         let souls: Vec<Id> = (1..=souls)
             .map(|k| Id::new(Scope([0x5d; 16]), k).unwrap())
             .collect();
@@ -211,7 +217,11 @@ fn a_world_walks_twice_as_fast_and_the_one_beside_it_notices_nothing() {
 #[test]
 fn a_crew_carries_its_load_past_a_wall_in_a_fast_world_at_the_engines_own_pace() {
     let (facts, entries, slots) = walled_yard();
-    let mut p = Paced::start((&facts, &entries), fast(), 2);
+    past_a_wall(Paced::start((&facts, &entries), fast(), 2), &slots);
+}
+
+/// The crew of the test above in the world of `p`, whose walk is twice the engine's.
+fn past_a_wall(mut p: Paced, slots: &BTreeMap<String, u64>) {
     let (bay, frame) = (p.nodes["site-bay"], p.nodes["yard-frame-1"]);
     let g = p.w.built.ground;
     // Their places at the frame, 0.98 m either side of its middle along x ([`run`]).

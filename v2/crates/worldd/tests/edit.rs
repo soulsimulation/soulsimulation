@@ -2254,6 +2254,63 @@ fn what_a_tilted_thing_has_high_up_lies_in_a_helpers_area_where_the_tilt_puts_it
     stays_inside(r, 2, "doorway 0 of name 3 reaches 3000 mm over");
 }
 
+/// #11569: a ground's own colours are taken on the open ground and on a thing with an outline that lies on it, placed so
+/// or set later. A room has an outline too, in its own frame and on no ground: refused, placed or set.
+#[test]
+fn a_grounds_colours_lie_on_the_ground_and_never_on_a_room() {
+    use replica::mood::{F_GROUND_COLOURS, MALFORMED};
+    // The helper's area lies clear of the ground's own point, (0, 0), and of what is placed here.
+    let mut g = Grounds::new([90_000, 90_000, 91_000, 91_000]);
+    let [house, floor, room, thing] = [
+        "testworld:building",
+        "eden:floor",
+        "eden:room",
+        "testworld:box",
+    ]
+    .map(|k| g.kind(k));
+    let (lead, ground) = (g.lead, Ref::Node(g.ground));
+    let row = |rgb: u64| Value::Array(vec![text("ground:base"), Value::Uint(rgb)]);
+    let red = || (F_GROUND_COLOURS, Value::Array(vec![row(0x9c_3b22)]));
+    let outline = || {
+        (
+            11,
+            points(&[[0, 0], [2_000, 0], [2_000, 2_000], [0, 2_000]]),
+        )
+    };
+    let set = |node: Id| Op::Set {
+        node: Ref::Node(node),
+        field: F_GROUND_COLOURS,
+        to: red().1,
+    };
+    let at = || spot(50_000_000, None);
+    let house_with = |own: Vec<(u64, Value)>| {
+        vec![
+            place(1, &house, ground, at()),
+            place(2, &floor, Ref::New(1), spot(0, None)),
+            with(place(3, &room, Ref::New(2), spot(0, None)), 0, own),
+        ]
+    };
+    let area = |own| vec![with(place(1, &thing, ground, at()), 0, own)];
+    let refused = |r: Result<Committed, Refused>, op: usize| {
+        let r = r.map(|_| ()).expect_err("refused");
+        assert_eq!((r.op, r.name), (Some(op), MALFORMED), "{r:?}");
+        assert!(r.detail.contains("lies on it"), "{}", r.detail);
+    };
+    refused(g.edit(lead, None, house_with(vec![outline(), red()])), 2);
+    let built = g.edit(lead, None, house_with(vec![outline()]));
+    let in_house = built.expect("a house with a room").names[&3];
+    refused(g.edit(lead, None, vec![set(in_house)]), 0);
+    refused(g.edit(lead, None, area(vec![red()])), 0);
+
+    let laid = g.edit(lead, None, area(vec![outline(), red()]));
+    laid.expect("placed with its colours");
+    let laid = g.edit(lead, None, area(vec![outline()]));
+    let later = laid.expect("an area").names[&1];
+    for node in [later, g.ground] {
+        g.edit(lead, None, vec![set(node)]).expect("set on it");
+    }
+}
+
 /// A course (field 80) there and back through `stations` (mm, [x, z]), with a heading (millidegrees) at each when `yaws`
 /// has them.
 fn course_of(stations: &[[i64; 2]], yaws: &[i64]) -> replica::schedule::course::Course {
@@ -3662,6 +3719,68 @@ fn r4_a_recolour_is_the_creators_alone_logged_streamed_and_kept_across_a_restart
 
     let reread = w.close();
     assert_eq!(tint_of(&reread, cr), Some(seat), "kept across a restart");
+}
+
+/// #11553: how worn and overgrown a thing looks is the creator's to set, streamed as it is written, refused by name
+/// where it does not read, with nothing written, and kept over a restart.
+#[test]
+fn i11553_how_weathered_a_thing_is_is_streamed_refused_when_malformed_and_kept() {
+    use replica::weathered::F_WORN;
+    let mut w = W::new();
+    let (room, cr, _) = w.furnish();
+    let says = |v: &[u64]| Value::Array(v.iter().map(|n| Value::Uint(*n)).collect());
+    let held = |live: &Replica| {
+        let Some(Value::Map(n)) = live.node(cr) else {
+            panic!("the node")
+        };
+        match n.get(&6) {
+            Some(Value::Map(fields)) => fields.get(&F_WORN).cloned(),
+            _ => None,
+        }
+    };
+    let set = |to: Value| Op::Set {
+        node: Ref::Node(cr),
+        field: F_WORN,
+        to,
+    };
+    let v = w.live.version();
+    w.edit(w.creator(), v, vec![set(says(&[60, 20]))])
+        .expect("worn and a little overgrown");
+    assert_eq!(held(&w.live), Some(says(&[60, 20])));
+    assert_eq!(held(&w.client), Some(says(&[60, 20])), "the client's copy");
+    let (log, v) = (w.log_hash(), w.live.version());
+    let link = Op::Link {
+        name: 1,
+        ty: Name::new("test:link").expect("a name"),
+        ends: [Ref::Node(cr), Ref::Node(room)],
+        owner: replica::world_model::End::First,
+        field: F_WORN,
+        row: vec![Value::Uint(7)],
+        door: None,
+        bare: false,
+    };
+    for op in [
+        set(says(&[101, 0])),
+        set(says(&[60])),
+        set(Value::Uint(60)),
+        link,
+    ] {
+        let r = w
+            .edit(w.creator(), v, vec![op.clone()])
+            .expect_err("malformed");
+        assert_eq!(
+            (r.op, r.name),
+            (Some(0), "edit.weathered-malformed"),
+            "{op:?}"
+        );
+    }
+    assert_eq!(w.log_hash(), log, "nothing refused reached the log");
+    let reread = w.close();
+    assert_eq!(
+        held(&reread),
+        Some(says(&[60, 20])),
+        "kept across a restart"
+    );
 }
 
 /// #10471: a creator writes boxes and surfaces of up to 1 km each way on a thing; larger ones are refused by name, set

@@ -66,7 +66,7 @@ const told = (a: NodeRec, b: NodeRec | undefined): NodeRec => (a.fields && b
 
 /** The state a thing was drawn in then, or null where it is drawn as it is now. */
 function stateThen(a: NodeRec, b: NodeRec, e: Entity | undefined, stateOf: StateOf): State | null {
-  if (!e || (same(a.fields, b.fields) && same(a.tint, b.tint))) return null;
+  if (!e || (same(a.fields, b.fields) && same(a.tint, b.tint) && same(a.weathered, b.weathered))) return null;
   const was = stateOf(told(a, b), e), is = was && stateOf(b, e);
   // what is said today and was not then is unsaid, not left as it is
   return was && !same(was, is) ? { ...Object.fromEntries(Object.keys(is!).map((k) => [k, undefined])), ...was } : null;
@@ -274,7 +274,7 @@ export class ThingsPast {
     for (const [id, t] of s.things) {
       const n = t.pose && s.then.get(t.node);
       if (!n || s.made.has(id) || (t.same && host.draws(id))) continue;
-      const record = looks(id, n, t.state ?? [n.fields ?? null, n.tint ?? null]), key = this.known.get(record), k = key && this.kept.get(key);
+      const record = looks(id, n, t.state ?? [n.fields ?? null, n.tint ?? null, n.weathered ?? null]), key = this.known.get(record), k = key && this.kept.get(key);
       if (k) { use(id, key!, k); continue; }
       const point = (n.line ?? n.outline)?.[0];
       if ((point && host.near(point[0] / 1000, point[1] / 1000)) || host.near(t.pose!.p[0], t.pose!.p[2])) need.push([id, n, record]);

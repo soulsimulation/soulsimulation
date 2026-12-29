@@ -175,7 +175,7 @@ pub(super) fn check_turn_room(
 /// The one of `members` farthest from where it holds the load on the plan as the turn begins, how far, µm, and its hold's
 /// point there (#6502): each hold kept on `activity`'s node ([`super::holds_on`]), measured to the middle of its two
 /// hands as a lift measures it (`Hold::middle`), the load where the crew's node holds it now. None for a load whose
-/// kind keeps no holds.
+/// kind keeps no holds. The farthest is the one who is farthest past its own reach (#6521).
 fn farthest_hold(
     tree: &Tree,
     c: &Controller,
@@ -204,7 +204,8 @@ fn farthest_hold(
         let at = add(node.0, node.1.rotate(o).ok()?)?;
         let (dx, dz) = (i128::from(at.x - feet.x), i128::from(at.z - feet.z));
         let off = i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX);
-        if most.is_none_or(|m| off > m.1) {
+        let past = |(body, off, _): (Id, i64, Vec3)| off - super::reach_more(c, body);
+        if most.is_none_or(|m| past((h.body, off, at)) > past(m)) {
             most = Some((h.body, off, at));
         }
     }
@@ -214,18 +215,17 @@ fn farthest_hold(
 /// How far inside [`GRIP_REACH`] of its hold the place told to a carrier out of reach is, µm.
 const REACH_ROOM: i64 = 50_000;
 
-/// #6502: the refusal of a turn whose carrier `who` stands `off` µm from its hold at `at`, beyond [`GRIP_REACH`]: its
+/// #6502: the refusal of a turn whose carrier `who` stands `off` µm from its hold at `at`, beyond its `reach`: its
 /// crew sets the load down (straight down), it walks to the point told, on its own side of its hold and within reach,
 /// and they take the load again.
 fn out_of_reach(
     activity: Id,
     load: Id,
     (who, off, at): (Id, i64, Vec3),
-    feet: Vec3,
+    (feet, reach): (Vec3, i64),
 ) -> super::Refusal {
     let near = |hold: i64, foot: i64| {
-        let d =
-            i128::from(foot - hold) * i128::from(GRIP_REACH - REACH_ROOM) / i128::from(off.max(1));
+        let d = i128::from(foot - hold) * i128::from(reach - REACH_ROOM) / i128::from(off.max(1));
         hold + i64::try_from(d).unwrap_or(0)
     };
     refusal(
@@ -235,7 +235,7 @@ fn out_of_reach(
              take {} {}, then the same turn",
             show(who),
             off / 1000,
-            GRIP_REACH / 1000,
+            reach / 1000,
             show(activity),
             show(who),
             super::metres(near(at.x, feet.x)),
@@ -465,8 +465,10 @@ impl Engine {
             .track
             .last()
             .and_then(|(_, p, q)| farthest_hold(tree, c, activity, (*p, *q), &members));
-        if let Some(far) = farthest.filter(|f| f.1 > GRIP_REACH) {
+        let reach = |body| GRIP_REACH + super::reach_more(c, body);
+        if let Some(far) = farthest.filter(|f| f.1 > reach(f.0)) {
             let (_, feet) = stands(c, far.0)?;
+            let feet = (feet, reach(far.0));
             return Err(out_of_reach(activity, carry.board, far, feet));
         }
         // The load as it is held, at every tick of the turn, against its ground's fixed geometry.

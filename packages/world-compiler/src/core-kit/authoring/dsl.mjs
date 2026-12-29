@@ -2,7 +2,8 @@
 // helpers; build.mjs writes the JSON the server loads. Shapes are kit/2 primitives (rounded
 // low-poly: capsules, spheres, rounded boxes, lathes), coordinates in metres, +z is the front,
 // y = 0 is the ground. Colours default to the def palette via `tint` keys so instances recolour.
-import { kitArgs, kitPhysics } from '../../../../generators/src/kit.ts';
+import { readFileSync } from 'node:fs';
+import { KIT_ROLES, kitArgs, kitPhysics } from '../../../../generators/src/kit.ts';
 
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const v = (a) => a.map(r3);
@@ -68,6 +69,32 @@ export function mirror(shapes) {
   });
 }
 export const withRole = (role, pivot, shapes) => shapes.map((s) => ({ ...s, role, pivot: v(pivot) }));
+
+const LENGTH = new Set(['at', 'size', 'r', 'r2', 'h', 'round', 'profile', 'path', 'polygon', 'pivot']), ANGLE = new Set(['roll', 'arc', 'yaw', 'pitch']);
+export function inMetres(x, key) {
+  if (Array.isArray(x)) return x.map((y) => inMetres(y, key));
+  if (typeof x !== 'number' || key === 'segments') return x;
+  if (LENGTH.has(key) || key === 'scale' || key === 'glow') return x / 1000;
+  if (ANGLE.has(key)) return (x * Math.PI) / 180_000;
+  throw new Error(`looks.shape: no unit for ${key}`);
+}
+/** The library's fields for those a looks table reads, from the entry that declares them. */
+export const fieldsOf = (path, entry, table) => Object.fromEntries([...new Set(table.map((r) => r.field))].map((k) => { const f = entry.state[k];
+  if (!['bool', 'enum', 'int'].includes(f?.type) || f.unit === 'permille') throw new Error(`${path}: no picture of its field ${k}`);
+  return [k, f.type === 'enum' ? { type: 'enum', values: f.values, default: f.default } : { type: f.type === 'int' ? 'number' : 'bool', default: f.default }]; }));
+/**
+ * #10998: the picture of a kind as its content entry says it (`content/kinds/<path>.json`), so there is one table: its
+ * shapes (whole mm, millidegrees and permille there) with the parts that show or move, its palette, the looks table that
+ * moves them, and the state fields that table reads. For `kitDef`: `shapes`, `palette` and the rest as its extras.
+ */
+export function ofKind(path) {
+  const entry = JSON.parse(readFileSync(new URL(`../../../../../content/kinds/${path}.json`, import.meta.url), 'utf8')), { shape, table } = entry.looks;
+  // a part no row of the table moves is drawn with the rest
+  const moves = new Set(table.flatMap((r) => (r.part ? [r.part] : Object.values(r.at ?? {}))));
+  const shapes = shape.shapes.map(({ role, pivot, ...s }) => Object.fromEntries(Object.entries(KIT_ROLES.includes(role) && moves.has(role) ? { ...s, role, ...(pivot ? { pivot } : {}) } : s).map(([k, x]) => [k, inMetres(x, k)])));
+  const state = fieldsOf(path, entry, table);
+  return { shapes, palette: shape.palette, extra: { state, extraArgs: { looks_table: table } } };
+}
 
 /**
  * One def/1 for a kit/2 thing. `palette` maps tint keys → default colours; every tint key becomes a

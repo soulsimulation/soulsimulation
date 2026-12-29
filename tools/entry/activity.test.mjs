@@ -26,6 +26,11 @@ test('A1: each short file expands to its hand-written entry, apart from form nam
   assert.ok(lines.findIndex((l) => l.startsWith('  "looks"')) <= 30);
 });
 
+test('every short file says all its entry says, so writing an entry anew loses nothing', () => {
+  // A generated entry changed by hand (a quiz's solid parts, #11449) differs from its short file, and is lost when written again.
+  assert.deepEqual(check().filter((r) => r.differences.length), []);
+});
+
 test('A1: the forms written for a role', () => {
   const e = expand(party());
   assert.deepEqual(Object.keys(e.forms), ['join_host', 'leave_host', 'join_guest', 'leave_guest']);

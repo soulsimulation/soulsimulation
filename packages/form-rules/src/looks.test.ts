@@ -122,3 +122,24 @@ test('a row of the time of day turns a clock\'s hands by the world\'s hour, with
   for (const row of [...other, { ...table[0], over_us: 1 }]) assert.match(checkTable([row], {}).join(), /the time of day turns or slides a part/);
   assert.match(checkTable([{ ...table[0], field: 'nope' }], {}).join(), /names a state field of the kind, or @time_of_day/);
 });
+
+test("a row touches only its own thing's parts, whatever the part is called", () => {
+  const names = ['__proto__', 'constructor', 'toString', 'hasOwnProperty'];
+  const kept = [Object.prototype, Object, Object.prototype.toString, Object.prototype.hasOwnProperty] as object[];
+  const before = kept.map((o) => Object.getOwnPropertyNames(o).sort());
+  try {
+    for (const name of names) {
+      const table = [
+        { part: name, do: 'show', field: 'on', at: { true: 1, false: 0 } }, { part: name, do: 'rotate', axis: 'y', field: 'turn', range: [0, 90000], to: [0, 90000] },
+        { do: 'pick', field: 'form', at: { a: name, b: 'leaf' } },
+      ] as LookRow[];
+      looks({ table, state: { on: false, turn: 90000, form: 'b' } });
+      assert.deepEqual(kept.map((o) => Object.getOwnPropertyNames(o).sort()), before, name);
+      assert.deepEqual(looks({ table: [{ part: 'lid', do: 'show', field: 'on', at: { true: 1, false: 0 } }] as LookRow[], state: { on: true } }), { lid: { show: true } });
+    }
+    const drawn = looks({ table: [{ part: 'constructor', do: 'show', field: 'on', at: { true: 1, false: 0 } }] as LookRow[], state: { on: false } });
+    assert.deepEqual(Object.entries(drawn), [['constructor', { show: false }]]);
+  } finally {
+    kept.forEach((o, i) => { for (const k of Object.getOwnPropertyNames(o)) if (!before[i].includes(k)) Reflect.deleteProperty(o, k); });
+  }
+});
