@@ -154,6 +154,8 @@ const LAND_FIRST_MS = 1500;
 export async function loadFarGround() { return farGround ??= await loadAlone(() => import('./FarGround.ts')).catch(() => null); }
 
 const NONE: ReadonlySet<string> = new Set();
+/** How large a thing in a hand is, times its kind's own size. */
+const timesOf=(e:HeldEntry)=>(e.scale||1_000_000)/1_000_000;
 export class WorldEntityLayer {
   readonly group = new THREE.Group();
   active = false;
@@ -2472,7 +2474,7 @@ export class WorldEntityLayer {
     const entity = { id: entry.id, def: resolved.def.ref, in: { parent: 'world' }, state: resolved.state,
       ...(entry.params ? { params: entry.params } : {}) } as Entity;
     const object = this.build(entity, resolved.def); if (!object) return null;
-    weather(object, { ...entity, id: entry.origin ?? entityId(entry.id) }, 1);   // #11553: worn in the hand as where it stood, with the same stains: by the id it is drawn by there
+    weather(object, { ...entity, id: entry.origin ?? entityId(entry.id) }, timesOf(entry));   // #11553: worn in the hand as where it stood, with the same stains: by the id it is drawn by there
     this.retainGeometry(object);
     const box = modelBox(resolved.def) ?? heldMeshBounds(object);
     if (box.isEmpty()) { disposeObject(object); this.releaseGeometry(object); return null; }
@@ -2481,13 +2483,16 @@ export class WorldEntityLayer {
     // one drawn as its box, or before the page knows its kinds' grips, is asked for again: its look can come while it is held
     const points=Object.keys(resolved.points).length,rough=isBox(resolved.def)||!kindEntriesGeneration();
     const current=()=>{const now=this.heldKind(entry);return !!now&&now.def.ref===resolved.def.ref&&Object.keys(now.points).length===points;};
-    return { object, ...this.holdOf(resolved,size), bounds: size, ...(rough?{current}:{}), dispose: () => {
+    object.scale.multiplyScalar(timesOf(entry));
+    return { object, ...this.holdOf(resolved,size,entry), ...(rough?{current}:{}), dispose: () => {
       if (disposed) return; disposed = true; object.removeFromParent(); disposeObject(object); this.releaseGeometry(object);
     } };
   }
 
   private heldKind(entry:HeldEntry){return heldKindOf(entry,ref=>this.model?.resolvedDef(ref));}
-  private holdOf(kind:HeldKind,size:NonNullable<HeldPicture['bounds']>){const contacts=Object.entries(kind.points).filter(([,p])=>p.role==='contact').map(([name,p])=>[name,p.at] as const);return {...holdOf(Object.values(kind.points).filter(p=>p.role==='grip').map(p=>p.at),size),...(contacts.length?{contacts:Object.fromEntries(contacts)}:{})};}
+  /** Where hands hold it, where it is touched and its measures: `own` is its kind's own, a larger or smaller one's go with it (#11544). */
+  private holdOf(kind:HeldKind,own:NonNullable<HeldPicture['bounds']>,entry:HeldEntry){const k=timesOf(entry),at=([x,y,z]:readonly [number,number,number])=>[x*k,y*k,z*k] as const,size={min:at(own.min),max:at(own.max)};
+    const contacts=Object.entries(kind.points).filter(([,p])=>p.role==='contact').map(([name,p])=>[name,at(p.at)] as const);return {bounds:size,...holdOf(Object.values(kind.points).filter(p=>p.role==='grip').map(p=>at(p.at)),size),...(contacts.length?{contacts:Object.fromEntries(contacts)}:{})};}
   /** The sizes of the things drawn in hands, by what they were drawn as: a probe of one that is not a kit's recipe needs no more. */
   private readonly heldSizes=new Map<string,NonNullable<HeldPicture['bounds']>>();
   private heldLook(entry:HeldEntry,kind:HeldKind){return JSON.stringify([kind.def.hash,kind.state,entry.params??null]);}
@@ -2495,7 +2500,7 @@ export class WorldEntityLayer {
   /** Same canonical kit recipe, isolated from live prototype/effect/material and geometry-owner caches. */
   private probeHeld(entry:HeldEntry,resolved:HeldKind):HeldPicture|null {
     const model=modelBox(resolved.def),known=model?{min:model.min.toArray(),max:model.max.toArray()}:this.heldSizes.get(this.heldLook(entry,resolved));
-    if(known){const object=new THREE.Group();return {object,...this.holdOf(resolved,known),bounds:known,dispose(){object.removeFromParent();}};}
+    if(known){const object=new THREE.Group();return {object,...this.holdOf(resolved,known,entry),dispose(){object.removeFromParent();}};}
     const def=resolved.def;if(def.make.kind!=='gen'||def.make.gen!=='kit/2')return null;
     const entity={id:entry.id,def:def.ref,in:{parent:'world'},state:resolved.state,...(entry.params?{params:entry.params}:{})} as Entity;
     const params=paramsOf(entity,def),args=def.make.args??{};
@@ -2512,7 +2517,7 @@ export class WorldEntityLayer {
       object=applyLook(object,ctx);if(!object)return null;
       const box=heldMeshBounds(object);if(box.isEmpty())return null;
       const metadata=new THREE.Group(),size={min:box.min.toArray(),max:box.max.toArray()};
-      return {object:metadata,...this.holdOf(resolved,size),bounds:size,dispose(){metadata.removeFromParent();}};
+      return {object:metadata,...this.holdOf(resolved,size,entry),dispose(){metadata.removeFromParent();}};
     } finally {
       if(object)object.traverse(c=>{const m=c as THREE.Mesh;if(!m.isMesh)return;geometries.add(m.geometry);for(const mat of Array.isArray(m.material)?m.material:[m.material])if(!initialMaterials.has(mat))mat.dispose();});
       for(const geometry of geometries)geometry.dispose();materials.dispose();object?.removeFromParent();

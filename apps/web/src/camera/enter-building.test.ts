@@ -3,7 +3,7 @@
 // where its windows and doors are. Things a player made have no rooms: those are boxes with faces, seen from their front only.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { afterEach, beforeEach, test } from 'node:test';
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createWorldOrbitControls } from '../WorldNavigation.ts';
@@ -13,6 +13,10 @@ import { buildingOf, ENTER, enterBuilding, onWay, roomsOf, stands, throughDoor, 
 import { choosing, type Body, type Click, type LandingWorld } from './landing.ts';
 import type { MapNode } from './space-map/inputs.ts';
 import type { V3 } from './place-shot.ts';
+
+// The page thinks for a few milliseconds a picture. Here each look at the clock is 0.05 ms later: every picture does the same share on a fast machine and on a busy one.
+const machine = performance.now; let ms = 0;
+beforeEach(() => { ms = 0; performance.now = () => ms += .05; }); afterEach(() => { performance.now = machine; });
 
 const DEG = Math.PI / 180, DESK = 16 / 9, PHONE = 390 / 844, HALF = Math.tan(22.5 * DEG);
 const read = (f: string | URL) => new Map((JSON.parse(readFileSync(f, 'utf8')) as MapNode[]).map((n) => [n.id, n])), leaf = (k: string) => k.split('@')[0].split(':').pop()!;

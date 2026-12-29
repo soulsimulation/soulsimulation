@@ -268,7 +268,8 @@ test('a Soul who begins something late in its turn at night stays, but not on on
         const a = Math.atan2(shot.pose.position[2], shot.pose.position[0]); if (side === side) turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(a - side), Math.cos(a - side)))); side = a;
       }
       const say = `${own ? 'as it is' : 'no angle of its own'}: on screen ${from.toFixed(1)} to ${to.toFixed(1)} s, fresh angles asked at ${asked.map((t) => t.toFixed(1))}, turned ${turned.toFixed(2)}`;
-      assert.ok(from < 14.3 && to > 51 && to < 52, say); const cuts = [from, ...asked, to]; assert.ok(cuts.every((t, i) => !i || t - cuts[i - 1] <= 28.4), say); assert.ok(asked.length && turned > .3, say);
+      assert.ok(from < 14.3 && to > 51 && to < 52, say); const cuts = [from, ...asked.filter((t) => t < to), to]; // (the view after it is short, and they are back within the minute)
+      assert.ok(cuts.every((t, i) => !i || t - cuts[i - 1] <= 28.4), say); assert.ok(asked.length && turned > .3, say);
     }
   } finally { (PROGRAMME as { hold: number }).hold = hold; g.location = was; }
 });

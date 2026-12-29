@@ -71,6 +71,7 @@ use crate::links::{
     ground_doors, steps_from,
 };
 use crate::mover::{Body, PieceCut, Surface};
+use crate::routes::reach::Reach;
 use crate::routes::{
     By, CLIMB, HANDS, Hop, Map, Mask, Ready, Route, Scratch, Spot, nearest_dry, on_pieces,
 };
@@ -100,7 +101,11 @@ const AT_EDGE: i64 = 20;
 /// How near its end a straight walk [`Town::walks_straight`] checks must come, µm: the mover's rounding.
 pub const STRAIGHT_WITHIN: i64 = 10_000;
 /// How far a crossing's landing may be moved onto the far surface, µm: less than a body's radius (#3168).
-const LAND: i64 = HUMAN_RADIUS * 1000;
+pub(crate) const LAND: i64 = HUMAN_RADIUS * 1000;
+/// What a landing beside one who lies keeps besides both radii, µm: the ground's rounding (#11528).
+const LANDS_APART: i64 = 20_000;
+/// How near an end's middle those who lie there are looked at, µm: more than half of any end and both radii (#11528).
+pub(crate) const LYING_NEAR: i64 = 5_000_000;
 /// How far from a link's near end a crossing may be asked, µm (the walk asks within 50 mm of it, #3168).
 const REACH: i64 = 1_000_000;
 /// How long a walker stands at a locked door, planned again from there, before its walk ends, µs (#11442).
@@ -1451,6 +1456,7 @@ impl Town {
         } = self;
         let tree: &Tree = tree;
         let mut g = Grounds {
+            walks: Walks::default(),
             tree,
             map: MapRef::Own(map),
             surfaces,
@@ -1487,6 +1493,7 @@ impl Town {
         } = self;
         let tree: &Tree = tree;
         let mut g = Grounds {
+            walks: Walks::default(),
             tree,
             map: MapRef::Own(map),
             surfaces,
@@ -1502,6 +1509,7 @@ impl Town {
             .get_mut(&size)
             .filter(|_| size != Size::Standard)
             .map(|c| Grounds {
+                walks: Walks::default(),
                 tree,
                 map: MapRef::Own(&mut c.map),
                 surfaces: &c.surfaces,
@@ -4967,8 +4975,9 @@ impl Levels<'_> {
     }
 
     /// Whether a walk to point `p` of the open ground's plan goes to a floor by it, though the body may stand on the ground
-    /// there (`gap` µm off its own height): at the edge of a floor nearer its own height it stays up there
-    /// ([`View::beside_thing`], #11757). By where the map has that floor's places, so a little past its edge counts too.
+    /// there (`gap` µm off its own height): at the edge of a floor of its own storey, in the building it is in, it stays up
+    /// there ([`View::beside_thing`], #11757). By where the map has that floor's places, so a little past its edge counts
+    /// too.
     fn over_edge(&self, from: (Id, Vec3), gap: i64, p: Vec3) -> bool {
         if gap < beside::APART / 2 {
             return false;
@@ -4976,10 +4985,12 @@ impl Levels<'_> {
         let Some(own) = self.stood(from).map(|s| s.own) else {
             return false;
         };
+        let near = gap.min(beside::APART);
         self.floors_near(p, beside::BY_EDGE).into_iter().any(|n| {
-            plan_in(self.tree, self.ground, n, p)
-                .and_then(|at| self.map.floor_spot(n, at, beside::BY_EDGE / 1_000))
-                .is_some_and(|s| (self.map.world(s.piece, s.at)[1] * 1_000 - own).abs() < gap)
+            beside::one_building(self.tree, self.ground, from.0, n)
+                && plan_in(self.tree, self.ground, n, p)
+                    .and_then(|at| self.map.floor_spot(n, at, beside::BY_EDGE / 1_000))
+                    .is_some_and(|s| (self.map.world(s.piece, s.at)[1] * 1_000 - own).abs() < near)
         })
     }
 
@@ -5045,6 +5056,7 @@ struct Grounds<'a> {
     /// Whether a place at a doorway's mouth may be told ([`Ground::mouth`]); off, a form's walk tries only places clear
     /// of every passage (the planner's first passes, [`View::stand_near_shape`]).
     mouths: bool,
+    walks: Walks,
 }
 
 /// N5's map as the spot tables search it: the town's own (its searches keep their caches), or a view's shared map
@@ -5080,6 +5092,43 @@ impl MapRef<'_> {
             MapRef::Own(m) => m.walked(r, from, to),
             MapRef::Shared(m, sc) => m.walked_in(sc, r, from, to),
         }
+    }
+
+    /// How far a body walks to `to`, mm ([`Map::reached`]).
+    fn reached(&mut self, reach: &mut Reach, tree: &Tree, to: Spot) -> Option<u64> {
+        let found = match self {
+            MapRef::Own(m) => {
+                let mut sc = Scratch::default();
+                let w = m.reached(&mut sc, reach, tree, to);
+                m.keep(&mut sc);
+                w
+            }
+            MapRef::Shared(m, sc) => m.reached(sc, reach, tree, to),
+        };
+        found.map(|(walk, _)| walk)
+    }
+}
+
+/// The walks a [`Grounds`] was asked for (#11751). Many places are weighed by the walk from one asker, so the second walk
+/// from a place begins one search from there, and every later one goes on with it; a place asked from once has a route of its
+/// own, straight to its goal.
+#[derive(Default)]
+struct Walks {
+    once: Vec<Spot>,
+    reach: Option<Reach>,
+}
+
+impl Walks {
+    /// The search from `from`, when a walk from there was asked for before.
+    fn again(&mut self, from: Spot) -> Option<&mut Reach> {
+        if self.reach.as_ref().is_none_or(|r| r.from() != from) {
+            if !self.once.contains(&from) {
+                self.once.push(from);
+                return None;
+            }
+            self.reach = Some(Reach::new(from, HANDS | CLIMB));
+        }
+        self.reach.as_mut()
     }
 }
 
@@ -5332,6 +5381,9 @@ impl Ground for Grounds<'_> {
         }
         // A place up a ladder is a place (racks T6: a frame's standing place): the walk there is the body's, which
         // still needs the climb.
+        if let Some(reach) = self.walks.again(from) {
+            return Some(self.map.reached(reach, self.tree, to)? as i64 * 1000);
+        }
         let r = self.map.route(self.tree, from, to, HANDS | CLIMB).ok()?;
         // As a body could walk it, not by the coarse search's middles of the squares' edges (#5012's short walk).
         Some(self.map.walked(&r, from, to) as i64 * 1000)
@@ -5429,6 +5481,7 @@ impl World for Town {
         gs.insert(
             Size::Standard,
             Grounds {
+                walks: Walks::default(),
                 tree,
                 map: MapRef::Own(map),
                 surfaces,
@@ -5445,6 +5498,7 @@ impl World for Town {
             gs.insert(
                 size,
                 Grounds {
+                    walks: Walks::default(),
                     tree,
                     map: MapRef::Own(&mut g.map),
                     surfaces: &g.surfaces,
@@ -5480,21 +5534,15 @@ impl World for Town {
     }
 
     fn turns(&mut self, marks: &[Mark], at: Micros) -> Result<(), Refusal> {
-        let Town {
-            turns,
-            buildings,
-            crossings,
-            link_at,
-            ..
-        } = self;
         // A crossing ends when the controller no longer carries the body.
         let carried: BTreeSet<Id> = marks
             .iter()
             .filter(|m| m.crossing.is_some())
             .map(|m| m.who)
             .collect();
-        crossings.retain(|who, _| carried.contains(who));
-        let Some(turns) = turns.as_mut() else {
+        self.crossings.retain(|who, _| carried.contains(who));
+        // Out of the town while they are written, which is read beside them.
+        let Some(mut turns) = self.turns.take() else {
             return Ok(());
         };
         // The links waited for, crossed, or with a state already.
@@ -5506,7 +5554,7 @@ impl World for Town {
         ids.extend(turns.owners.values().flat_map(|m| m.keys().copied()));
         let mut refused = None;
         for id in ids {
-            let Some(l) = find_link(link_at, buildings, id) else {
+            let Some(l) = find_link(&self.link_at, &self.buildings, id) else {
                 continue;
             };
             // A wide link is taken in turns while anyone waits for it or is inside it (A2-4; #6719: its line is one
@@ -5535,7 +5583,7 @@ impl World for Town {
                     f.waiting[k].push((gap, m.who));
                 }
                 if m.crossing == Some(id)
-                    && let Some(c) = crossings.get(&m.who)
+                    && let Some(c) = self.crossings.get(&m.who)
                 {
                     f.inside
                         .push((c.from, dist2(c.start, m.at).isqrt() as i64, m.who));
@@ -5545,7 +5593,6 @@ impl World for Town {
             // LANDING_ROOM of the end's middle, the link too narrow for another spot: the narrower of its two ends'
             // half spans, as the spots a landing may take instead are kept (`end_room`). Else none is let in that the
             // landing then holds.
-            let landing = i128::from(LANDING_ROOM) * i128::from(LANDING_ROOM);
             let narrow_end = l
                 .ends
                 .iter()
@@ -5553,25 +5600,34 @@ impl World for Town {
                 .min()
                 .is_some_and(|h| h < LANDING_ROOM);
             for (k, e) in l.ends.iter().enumerate() {
-                f.room[k] = e.is_some_and(|e| {
-                    !marks.iter().any(|m| {
-                        let d = dist2(m.at, e.middle());
-                        m.node == e.floor
-                            && m.crossing.is_none()
-                            && m.waiting.map(|w| w.0) != Some(id)
-                            && if m.staying {
-                                narrow_end && d < landing
-                            } else {
-                                d < i128::from(ROOM) * i128::from(ROOM)
-                            }
-                    })
+                let Some(e) = e else { continue };
+                let near = |m: &Mark, far: i64| {
+                    m.node == e.floor && dist2(m.at, e.middle()) < i128::from(far).pow(2)
+                };
+                f.room[k] = !marks.iter().any(|m| {
+                    m.crossing.is_none()
+                        && m.waiting.map(|w| w.0) != Some(id)
+                        && !m.lies
+                        && match m.staying {
+                            true => narrow_end && near(m, LANDING_ROOM),
+                            false => near(m, ROOM),
+                        }
                 });
+                // Who lies there counts where one who waits at the other end lands nowhere past them (#11528).
+                let lying: Vec<_> = (marks.iter())
+                    .filter(|m| m.lies && near(m, LYING_NEAR))
+                    .map(|m| (m.who, m.at))
+                    .collect();
+                f.room[k] &= lying.is_empty()
+                    || (f.waiting[1 - k].iter())
+                        .all(|&(_, who)| self.lies_before(who, id, k, &lying).is_empty());
             }
             // One link's refusal does not stop the others' writes; the first is returned once all are written.
             if let Err(r) = turns.write(l.owner, l, &f, at) {
                 refused.get_or_insert(r);
             }
         }
+        self.turns = Some(turns);
         refused.map_or(Ok(()), Err)
     }
 
@@ -5593,6 +5649,41 @@ pub struct RouteMetrics {
 }
 
 impl Town {
+    /// [`Town::plan_with_metrics`] by another way than the links `off`, on which somebody lies whom no walk moves
+    /// (#11528); the way over them when there is no other, and whether it is the only one.
+    #[allow(clippy::type_complexity)]
+    pub fn plan_off(
+        &mut self,
+        body: &Body,
+        node: Id,
+        goal: Vec3,
+        off: Option<&BTreeSet<Id>>,
+    ) -> (Result<(Vec<Leg>, RouteMetrics), Refusal>, bool) {
+        let Some(off) = off.filter(|o| !o.is_empty()) else {
+            return (self.plan_with_metrics(body, node, goal), false);
+        };
+        let size = self.size_of(body.id);
+        let other = |t: &mut Town, off: &BTreeSet<Id>| match size {
+            Size::Standard => t.map.keep_off(off),
+            _ => {
+                if let Some(g) = t.classes.get_mut(&size) {
+                    g.map.keep_off(off);
+                }
+            }
+        };
+        other(self, off);
+        let by_another = self.plan_with_metrics(body, node, goal);
+        other(self, &BTreeSet::new());
+        match by_another {
+            Ok(way) => (Ok(way), false),
+            Err(_) => {
+                let way = self.plan_with_metrics(body, node, goal);
+                let only = way.is_ok();
+                (way, only)
+            }
+        }
+    }
+
     /// The existing route search, with its metrics retained. Called by the planner, never by the clock.
     pub fn plan_with_metrics(
         &mut self,
@@ -6325,6 +6416,7 @@ impl<'a> View<'a> {
     pub fn stand_beside(&self, node: Id, p: Vec3, to: Vec3) -> Option<Vec3> {
         let mut scratch = self.scratch.borrow_mut();
         let mut g = Grounds {
+            walks: Walks::default(),
             tree: self.tree,
             map: MapRef::Shared(self.map, &mut scratch),
             surfaces: self.surfaces,
@@ -6359,6 +6451,7 @@ impl<'a> View<'a> {
         let (tree, surfaces, buildings, ground) =
             (self.tree, self.surfaces, self.buildings, self.ground);
         let mut g = Grounds {
+            walks: Walks::default(),
             tree,
             map: MapRef::Shared(self.map, &mut scratch),
             surfaces,
@@ -6468,6 +6561,7 @@ impl<'a> View<'a> {
     ) -> Option<Vec3> {
         let mut scratch = self.scratch.borrow_mut();
         let mut g = Grounds {
+            walks: Walks::default(),
             tree: self.tree,
             map: MapRef::Shared(self.map, &mut scratch),
             surfaces: self.surfaces,
@@ -6508,6 +6602,7 @@ impl<'a> View<'a> {
         };
         let mut scratch = self.scratch.borrow_mut();
         let mut g = Grounds {
+            walks: Walks::default(),
             tree: self.tree,
             map: MapRef::Shared(self.map, &mut scratch),
             surfaces: self.surfaces,
@@ -6532,6 +6627,7 @@ impl<'a> View<'a> {
     fn stand_near_any(&self, node: Id, at: Vec3, reach: i64, door: Option<Id>) -> Option<Vec3> {
         let mut scratch = self.scratch.borrow_mut();
         let mut g = Grounds {
+            walks: Walks::default(),
             tree: self.tree,
             map: MapRef::Shared(self.map, &mut scratch),
             surfaces: self.surfaces,
@@ -7407,6 +7503,133 @@ fn link_seen(
     })
 }
 
+/// An end of a way between two floors, in the frame of the floor it is on ([`Town::ends_near`]).
+pub(crate) struct WayEnd {
+    a: Vec3,
+    b: Vec3,
+    /// Square to it, thousandths.
+    square: [i64; 2],
+    inner: Option<Vec3>,
+}
+
+impl WayEnd {
+    /// How far `p` is from it, µm, and from the ground `ahead` µm before it, on either side the way may leave it by.
+    pub(crate) fn far_from(&self, p: Vec3, ahead: i64) -> i64 {
+        let mid = |a: i64, b: i64| a + (b - a) / 2;
+        let m = Vec3::new(mid(self.a.x, self.b.x), p.y, mid(self.a.z, self.b.z));
+        let [sx, sz] = self.square;
+        let out = |side: i64| {
+            Vec3::new(
+                m.x + side * sx * ahead / 1_000,
+                p.y,
+                m.z + side * sz * ahead / 1_000,
+            )
+        };
+        let end = to_segment(p, self.a, self.b);
+        let sides = [1, -1].into_iter().filter(|&side| {
+            // Not the side the way itself is on.
+            (self.inner).is_none_or(|o| {
+                i128::from(o.x - m.x) * i128::from(side * sx)
+                    + i128::from(o.z - m.z) * i128::from(side * sz)
+                    <= 0
+            })
+        });
+        sides
+            .map(|side| to_segment(p, m, out(side)))
+            .fold(end, i64::min)
+    }
+}
+
+impl Town {
+    /// Where a crossing of `link` to its end `k` stands a body of `size` there, as [`Town::track_of`] lands it, and the
+    /// other spots along that end, the nearest first, that a crossing may take instead ([`crate::host::landing_offs`]).
+    fn lands_at(&self, size: Size, link: Id, k: usize) -> Option<(Vec3, Vec<Vec3>)> {
+        let (map, surfaces, buildings, _) = self.geometry(size).ok()?;
+        let (b, l) = (buildings.iter()).find_map(|b| Some((b, b.link(link)?)))?;
+        let e = l.ends[k]?;
+        let own = [l.line.first(), l.line.last()][k];
+        let aim = match own {
+            Some(p) if e.floor == self.ground => b.place.point(*p).ok()?,
+            _ => e.middle(),
+        };
+        let aim = (map.spot_near(e.floor, aim, AT_EDGE)).map_or(aim, |s| {
+            Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000)
+        });
+        let surface = surfaces.get(&e.floor)?;
+        let most = LAND.min(size.radius_mm() * 1000);
+        let (_, at) = surface.nearest_within(aim, most, &|_| true)?;
+        let half = |e: &crate::links::End| flat2(e.a, e.b).isqrt() as i64 / 2;
+        let span = (l.ends.iter()).map(|e| e.as_ref().map_or(0, half)).min()?;
+        let long = (2 * half(&e)).max(1);
+        let along = |off: i64| {
+            let part = |a: i64, b: i64| (b - a) * off / long;
+            Vec3::new(at.x + part(e.a.x, e.b.x), at.y, at.z + part(e.a.z, e.b.z))
+        };
+        let others = (crate::host::landing_offs(span).flat_map(|off| [off, -off]))
+            .map(along)
+            .filter(|&q| {
+                let on = surface.nearest_within(q, 0, &|_| true);
+                on.is_some_and(|(_, p)| (p.x, p.z) == (q.x, q.z))
+            })
+            .collect();
+        Some((at, others))
+    }
+
+    /// Every end on `node` of a way between two floors, within `reach` (µm) of `at`.
+    pub(crate) fn ends_near(&self, node: Id, at: Vec3, reach: i64) -> Vec<WayEnd> {
+        let links = self.buildings.iter().flat_map(|b| &b.links);
+        let ends = links.flat_map(|l| [(l.ends[0], l.ends[1]), (l.ends[1], l.ends[0])]);
+        ends.filter_map(|(e, other)| {
+            let e = e.filter(|e| e.floor == node && flat2(e.middle(), at) <= sq(reach))?;
+            // Square to the end, away from the way: the side the other end isn't on, where that is in one frame.
+            let (dx, dz) = (e.b.x - e.a.x, e.b.z - e.a.z);
+            let long = i64::try_from((sq(dx) + sq(dz)).isqrt()).ok()?.max(1);
+            Some(WayEnd {
+                a: e.a,
+                b: e.b,
+                square: [-dz * 1_000 / long, dx * 1_000 / long],
+                inner: other.filter(|o| o.floor == node).map(|o| o.middle()),
+            })
+        })
+        .collect()
+    }
+
+    /// The far end of `link` for a body on `node` at `at`: which it is, its floor and its middle.
+    pub(crate) fn far_side(&self, link: Id, node: Id, at: Vec3) -> Option<(usize, Id, Vec3)> {
+        let l = self.buildings.iter().find_map(|b| b.link(link))?;
+        let near = (0..2)
+            .filter(|&k| l.ends[k].is_some_and(|e| e.floor == node))
+            .min_by_key(|&k| l.ends[k].map_or(i128::MAX, |e| dist2(at, e.middle())))?;
+        l.ends[1 - near].map(|e| (1 - near, e.floor, e.middle()))
+    }
+
+    /// Who of `lying` (bodies, each where it lies on the floor of end `k` of `link`) keeps `who` from landing there
+    /// (#11528), with how far from its landing each lies: those within [`LANDING_ROOM`] of it, as whoever stands there
+    /// does, when no other spot along the end is clear of them all. None where it lands.
+    pub(crate) fn lies_before(
+        &self,
+        who: Id,
+        link: Id,
+        k: usize,
+        lying: &[(Id, Vec3)],
+    ) -> Vec<(Id, i64)> {
+        let size = self.size_of(who);
+        let Some((at, others)) = self.lands_at(size, link, k) else {
+            return Vec::new();
+        };
+        let far = |p: Vec3, q: Vec3| flat2(p, q).isqrt() as i64;
+        let radii = |o: Id| (size.radius_mm() + self.size_of(o).radius_mm()) * 1000 + LANDS_APART;
+        let by: Vec<_> = (lying.iter().map(|&(o, p)| (o, far(p, at))))
+            .filter(|&(_, d)| d < LANDING_ROOM + LANDS_APART)
+            .collect();
+        let clear = |q: &Vec3| lying.iter().all(|&(o, p)| far(p, *q) >= radii(o));
+        match others.iter().any(clear) {
+            true => Vec::new(),
+            false => by,
+        }
+    }
+}
+
 impl Links for Town {
     fn track(
         &mut self,
@@ -7436,9 +7659,10 @@ impl Links for Town {
     }
 
     fn end_room(&self, body: Id, link: Id) -> Option<i64> {
-        let l = find_link(&self.link_at, &self.buildings, link)?;
+        // Its own class's ends, cut for its radius (#11528: a body of another size was offered no other spot at all).
+        let (_, _, buildings, link_at) = self.geometry(self.size_of(body)).ok()?;
+        let l = find_link(link_at, buildings, link)?;
         let half = |e: &crate::links::End| flat2(e.a, e.b).isqrt() as i64 / 2;
-        (self.size_of(body) == Size::Standard).then_some(())?;
         l.ends.iter().map(|e| e.as_ref().map_or(0, half)).min()
     }
 
