@@ -51,6 +51,20 @@ function steeredFrom(entry: unknown): { slot: string; holds?: number[]; line?: t
   return point?.role === 'grip' && spot(point.at_mm) ? { slot, holds: point.at_mm } : null;
 }
 
+/** Where a hand rests is this far to its side at least, and what lies under it is taken for this thick, mm. */
+const ASIDE = 150, RIM = 20;
+/** #11169: where the hands of whoever drives a thing rest when it has nothing they steer it by (a boat brought as one closed model,
+ *  whose oars cannot move): the contact points its entry has in reach on either side of that place, on what runs its way there (the
+ *  rim), one for each hand; nothing for a thing with other than one on a side. */
+function restsOf(entry: unknown, at: readonly number[], yawMdeg: number): { holds?: number[]; rounds?: [Round, Round] } {
+  const e = entry as { points?: Record<string, { role?: unknown; at_mm?: unknown }> }, a = yawMdeg / 180_000 * Math.PI, [c, s] = [Math.cos(a), Math.sin(a)];
+  const near = Object.values(e.points ?? {}).flatMap((p) => p?.role === 'contact' && Array.isArray(p.at_mm) && p.at_mm.length === 3 && p.at_mm.every(Number.isFinite) && p.at_mm[1] >= at[1] && Math.hypot(...p.at_mm.map((v, i) => v - at[i])) <= ARM ? [p.at_mm as Round['at']] : []);
+  const [left, right] = [1, -1].map((side) => near.filter((p) => side * ((p[0] - at[0]) * c - (p[2] - at[2]) * s) >= ASIDE));
+  if (left.length !== 1 || right.length !== 1) return {};
+  const on = (q: Round['at']): Round => ({ at: q, along: [s, 0, c], r: RIM });
+  return { holds: left[0].map((v, i) => (v + right[0][i]) / 2), rounds: [on(left[0]), on(right[0])] };
+}
+
 /** #11076: what is round where whoever faces the thing's front holds it with both hands, the left and the right. */
 function roundsOf(shapes: unknown, at: number[]): { rounds?: [Round | null, Round | null] } {
   const [left, right] = [1, -1].map((side) => roundAt(shapes, [at[0] + side * STEERING_HANDS * 500, at[1], at[2]]));
@@ -128,7 +142,7 @@ export function bodySlotsOf(entry: unknown): BodyPlace[] {
     const posture = s.posture === 'sit' || s.posture === 'lie' ? s.posture : 'stand', yaw = typeof s.yaw_mdeg === 'number' ? s.yaw_mdeg : 0;
     const feet = posture === 'sit' ? feetOf(entry, s.at_mm, yaw) : undefined, hung = posture === 'stand' ? null : hangOf(entry, s.at_mm);
     const by = posture === 'lie' && typeof s.stand === 'string' ? e.points?.[s.stand]?.at_mm : undefined;
-    return [{ row: [i + 1, ...s.at_mm, yaw, typeof s.most === 'number' ? s.most : 1], posture, ...(Array.isArray(by) && by.length === 3 && by.every(Number.isSafeInteger) ? { by: by as number[] } : {}), ...(Array.isArray(s.holds_mm) && s.holds_mm.length ? { climbed: true as const } : {}), ...(steered?.slot === name ? { ...(steered.holds ? { holds: steered.holds, ...roundsOf(shapes, steered.holds) } : {}), ...(steered.line ? { line: true } : {}), ...(pedals ? { pedals } : {}) } : {}), ...(levers && driven === name ? { levers, ...(thick ? { thick } : {}) } : {}), ...(hung ? { ...hung, ...(yaw ? { holds: undefined, rounds: undefined } : {}) } : {}), ...(feet === undefined ? {} : { feet }) }];
+    return [{ row: [i + 1, ...s.at_mm, yaw, typeof s.most === 'number' ? s.most : 1], posture, ...(Array.isArray(by) && by.length === 3 && by.every(Number.isSafeInteger) ? { by: by as number[] } : {}), ...(Array.isArray(s.holds_mm) && s.holds_mm.length ? { climbed: true as const } : {}), ...(steered?.slot === name ? { ...(steered.holds ? { holds: steered.holds, ...roundsOf(shapes, steered.holds) } : {}), ...(steered.line ? { line: true } : {}), ...(pedals ? { pedals } : {}) } : {}), ...(levers && driven === name ? { levers, ...(thick ? { thick } : {}) } : {}), ...(!levers && !pedals && !steered && driven === name && posture === 'sit' ? restsOf(entry, s.at_mm, yaw) : {}), ...(hung ? { ...hung, ...(yaw ? { holds: undefined, rounds: undefined } : {}) } : {}), ...(feet === undefined ? {} : { feet }) }];
   });
 }
 

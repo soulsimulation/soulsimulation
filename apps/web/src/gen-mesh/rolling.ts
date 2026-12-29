@@ -21,6 +21,9 @@ type Part = { o: THREE.Object3D; perM: number; apart?: number };
 const parts = new WeakMap<THREE.Object3D, Part[]>();
 const box = new THREE.Box3(), own = new THREE.Box3(), way = new THREE.Vector3(), toThing = new THREE.Matrix4(), local = new THREE.Matrix4();
 
+/** #11169: whether a model of `obj` is still to come (mesh.mesh.ts `fills`): what it has is looked for again until it is in. */
+const waits = (obj: THREE.Object3D) => { let w = false; obj.traverse((o) => { if (o.userData.fills) w = true; }); return w; };
+
 /** The parts of a thing, as built, that turn as it goes, with their turn in radians for each metre of its own frame. */
 function rollingParts(obj: THREE.Object3D): Part[] {
   const known = parts.get(obj); if (known) return known;
@@ -37,7 +40,7 @@ function rollingParts(obj: THREE.Object3D): Part[] {
   const beside = out.filter((p) => Math.abs(p.o.position.x) > 0.1), axles = beside.map((p) => p.o.position.z), last = Math.min(...axles), ahead = Math.max(...axles) - last;
   if (ahead > 0.1) for (const p of beside) if (p.o.position.z > last + ahead - 0.1) { p.apart = ahead; p.o.rotation.order = 'YXZ'; }
   if (out.length) for (const o of cranks) out.push({ o, perM: crankTurn(1) });
-  parts.set(obj, out);
+  if (out.length || !waits(obj)) parts.set(obj, out);
   return out;
 }
 
@@ -46,7 +49,7 @@ const levers = new WeakMap<THREE.Object3D, THREE.Object3D[]>(), leverTurn = new 
  *  now (levers.ts), each about its pivot, and lie as they are built while nobody does. */
 function swing(obj: THREE.Object3D): void {
   let own = levers.get(obj);
-  if (!own) { own = []; obj.traverse((o) => { if (o.userData.role === 'lever' && o.userData.pivoted === true) own!.push(o); }); levers.set(obj, own); }
+  if (!own) { own = []; obj.traverse((o) => { if (o.userData.role === 'lever' && o.userData.pivoted === true) own!.push(o); }); if (own.length || !waits(obj)) levers.set(obj, own); }
   if (!own.length) return;
   const s = swungLevers.get(String(obj.userData.entity));
   for (const o of own) {

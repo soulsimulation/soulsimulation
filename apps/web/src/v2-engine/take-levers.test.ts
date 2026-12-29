@@ -1,6 +1,6 @@
 // #11068: whoever drives a thing by two levers (a boat's oars) has a hand on each while it goes, from the stream to the drawn
 // parts; a second thing with two hand levers, which is no boat, by the same rule.
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -12,6 +12,11 @@ import { shapeInMetres } from '../../../../tools/entry/look.mjs';
 import { buildKit, parseKitArgs } from '../gen-mesh/kit.mesh.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
 import { roll } from '../gen-mesh/rolling.ts';
+import { mergeStatic } from '../gen-mesh/static-merge.ts';
+import { keptApart, setOnPivots, type ModelPart } from '../gen-mesh/model-parts.ts';
+import { hangRoles } from '../gen-mesh/hanging.ts';
+import { hangers } from '../../../../mars/viewer/app/engine-view/hanging.ts';
+import { kindDef } from './creator-kinds.ts';
 import transport from '../../../../packages/world-compiler/src/core-kit/transport.json' with { type: 'json' };
 import { V2Bridge, type CourseAt } from './bridge.ts';
 import { coursePlaces, goesAt } from './course-samples.ts';
@@ -19,6 +24,8 @@ import { steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-
 import { bodySlotsOf, defaultLookOf, entityWithLook } from './take-bodies.ts';
 import { DT, TICK_US } from './takes.ts';
 
+(globalThis as { location?: unknown }).location ??= { pathname: '/', search: '', href: 'http://souls.test/', origin: 'http://souls.test' };
+const { instantiate } = await import('../gen-mesh/gltf-assets.ts');
 const Q = 2 ** 30, T0 = 1_000_000_000_000, E = entityWithLook('v2_b_7', defaultLookOf('b.7')), OUT = T0 + 2_000_000, STOP = T0 + 7_000_000;
 const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0] as [number, number, number], rot: [Q, 0, 0, 0] as [number, number, number, number], at: null };
 const boat = JSON.parse(readFileSync(new URL('../../../../content/kinds/vehicles/rowing_boat.json', import.meta.url), 'utf8'));
@@ -112,4 +119,68 @@ test('the page\'s library boat has the oars of its entry, and no bench comes out
     for (let i = 0; i < g.count; i++) { v.fromBufferAttribute(g as THREE.BufferAttribute, i).applyMatrix4(m.matrixWorld); if (Math.abs(v.x) < .3) continue; seen++;
       const side = Math.sign(v.x), wall = new THREE.Raycaster(new THREE.Vector3(3 * side, v.y, v.z), new THREE.Vector3(-side, 0, 0)).intersectObject(hull, true)[0]; if (!wall || Math.abs(wall.point.x) < Math.abs(v.x)) out.push(v.toArray().map((x) => +x.toFixed(3))); } });
   assert.ok(seen >= 24); assert.deepEqual(out, []);
+});
+
+// #11169: a creator's own things, each brought as one file (`looks.model`), whose entry says which of its pieces move
+const UPLOAD = `upload:1220${'ab'.repeat(32)}`;
+const defOf = (entry: unknown) => (kindDef('yard:own@' + '0'.repeat(64), new TextEncoder().encode(JSON.stringify(entry)))!.def as unknown as { make: { kind: string; parts?: ModelPart[] } }).make;
+/** A file as the loader gives it, `pieces` of it (name, colour, middle and size in metres) under one node, 0.4 m off the middle; and the picture of a thing of it. */
+function brought(entry: unknown, pieces: [string, number, number[], number[]][], box: [number, number, number]) {
+  const scene = new THREE.Group(), under = new THREE.Group(); under.position.set(.4, 0, 0); scene.add(under);
+  for (const [name, color, at, size] of pieces) { const m = new THREE.Mesh(new THREE.BoxGeometry(...size as [number, number, number]), new THREE.MeshStandardMaterial({ color })); m.position.set(at[0], at[1], at[2]); m.name = THREE.PropertyBinding.sanitizeNodeName(name); m.userData.name = name; under.add(m); }
+  const make = defOf(entry), names = make.parts?.map((p) => p.name) ?? []; let merged: unknown;
+  keptApart(scene, names, () => { merged = mergeStatic(scene, false); }); assert.ok(merged, 'what stands still is drawn as few');
+  const thing = new THREE.Group(), model = instantiate({ scene, animations: [], userData: { bounds: new THREE.Box3().setFromObject(scene, true) } } as never, { box, apart: true });
+  // it is asked to roll before its file is in, as a thing somebody sits in is
+  thing.userData.entity = 'e_thing'; thing.userData.fills = Promise.resolve(); roll(thing, null); delete thing.userData.fills;
+  thing.add(model.object); setOnPivots(thing, model.object, make.parts ?? []); thing.updateMatrixWorld(true);
+  return { thing, make };
+}
+const oar = (s: number) => ({ piece: s > 0 ? 'Oar.L' : 'Oar R', role: 'lever', at: [425 * s, 620, -407], pivot: [612 * s, 540, -40] });
+const own = { ...boat, kind: 'yard:own', looks: { model: UPLOAD, shape: { tags: ['boat'], shapes: [oar(1), oar(-1)] } }, points: { ...boat.points, oar_left: { role: 'contact', at_mm: oar(1).at }, oar_right: { role: 'contact', at_mm: oar(-1).at } } };
+
+test('#11169: the oars of a boat brought as one file, named by its entry, are pulled by whoever rows it, a hand on each; the rest of the file stays as it is', () => {
+  const { thing, make } = brought(own, [['hull', 0x224433, [0, .2, 0], [1.3, .4, 3]], ['seat', 0xaa8855, [0, .35, 0], [1, .05, .4]], ['rim', 0x553311, [0, .42, 0], [1.3, .04, 3]],
+    ['Oar.L', 0xccaa66, [.8, .5, .3], [1, .04, 1.6]], ['Oar R', 0xccaa66, [-.8, .5, .3], [1, .04, 1.6]]], [2.6, .52, 3]);
+  assert.deepEqual(make.parts, [{ name: 'Oar.L', role: 'lever', pivot: [.612, .54, -.04] }, { name: 'Oar R', role: 'lever', pivot: [-.612, .54, -.04] }]);
+  const levers = thing.children.filter((o) => o.userData.role === 'lever'), middle = (o: THREE.Object3D) => new THREE.Box3().setFromObject(o, true).getCenter(new THREE.Vector3());
+  assert.equal(levers.length, 2); levers.forEach((l, i) => assert.ok(middle(l).distanceTo(new THREE.Vector3(i ? -.8 : .8, .5, .3)) < 1e-6, 'it lies where the file has it'));
+  const at = rowed(own), grips = [oar(1), oar(-1)].map((o, i) => { const g = new THREE.Vector3(...o.at.map((x) => x / 1000)); return { o: levers[i], local: g.sub(levers[i].position) }; });
+  for (const s of [1, 9.2]) { assert.equal(at(s).hands, null); roll(thing, null); for (const l of levers) assert.ok(l.quaternion.angleTo(new THREE.Quaternion()) < 1e-6); }
+  for (const s of [3.5, 4.5, 5.5, 6.9]) {
+    const f = at(s); thing.position.set(...f.thing.p); roll(thing, null); thing.updateMatrixWorld(true);
+    for (const { o, local } of grips) { const g = o.localToWorld(local.clone()); assert.ok(Math.min(...[f.hands!.hands.left, f.hands!.hands.right].map((h) => g.distanceTo(new THREE.Vector3(...h)))) < .003, `a hand is on its oar at ${s} s`); assert.ok(o.quaternion.angleTo(new THREE.Quaternion()) > .05); }
+  }
+});
+
+test('#11169: who rows a boat that is one closed model rests a hand on its rim at either side, while it goes and while it lies; a name the file has not moves nothing', () => {
+  const rim = (s: number) => [600 * s, 520, -150], closed = { ...own, looks: { model: UPLOAD, shape: { tags: ['boat'] } }, points: { ...own.points, oar_left: { role: 'contact', at_mm: rim(1) }, oar_right: { role: 'contact', at_mm: rim(-1) } } }, at = rowed(closed);
+  for (const s of [1, 4, 9]) {
+    const f = at(s); assert.equal(f.hands, null); assert.ok(f.steers, `at ${s} s`);
+    // it faces the boat's back: its left hand is on the boat's right side
+    for (const [hand, side] of [['left', -1], ['right', 1]] as const) { const want = [f.thing.p[0] + rim(side)[0] / 1000, rim(side)[1] / 1000, f.thing.p[2] + rim(side)[2] / 1000], got = f.steers!.hands[hand], round = f.steers!.rounds![hand]!; assert.ok(Math.hypot(...want.map((x, i) => x - got[i])) < .003, `${hand} at ${got}, not ${want}`); assert.ok(Math.abs(round.along[2]) > .999, 'it runs along the boat'); }
+  }
+  assert.equal(at(4).steers!.hands.left.length, 3); assert.equal(rowed(closed, 2)(4).steers, null, 'who rides along holds nothing');
+  const { thing } = brought({ ...own, looks: { ...own.looks, shape: { shapes: [{ ...oar(1), piece: 'no such' }] } } }, [['a', 1, [0, .2, 0], [1, .4, 3]], ['b', 2, [0, .4, 0], [1, .1, 3]], ['c', 3, [0, .5, 0], [1, .1, 3]]], [1, .55, 3]);
+  assert.equal(thing.children.length, 1);
+});
+
+test('#11169: a wheel of a brought cart rolls by the way it goes, and the seat of a brought swing hangs from its bar: the same rows, no boat', () => {
+  const wheel = (s: number) => ({ piece: `wheel ${s}`, role: 'wheel', at: [500 * s, 300, 0], pivot: [500 * s, 300, 0] }), cart = { ...boat, kind: 'yard:cart', looks: { model: UPLOAD, shape: { shapes: [wheel(1), wheel(-1)] } } };
+  const c = brought(cart, [['bed', 1, [0, .5, 0], [.8, .1, 1.6]], ['rail', 2, [0, .6, .7], [.8, .1, .1]], ['bar', 3, [0, .45, -.7], [.8, .1, .1]], ['wheel 1', 4, [.5, .3, 0], [.08, .6, .6]], ['wheel -1', 4, [-.5, .3, 0], [.08, .6, .6]]], [1.08, .65, 1.6]).thing;
+  const was = roll(c, null); c.position.z += .15; roll(c, was);
+  for (const w of c.children.filter((o) => o.userData.role === 'wheel')) assert.ok(Math.abs(w.rotation.x - .5) < 1e-6, `${w.rotation.x}`);
+  const swing = { ...boat, kind: 'yard:swing', vehicle: undefined, forms: {}, slots: { seat: { admits: 'body', posture: 'sit', most: 1, at_mm: [0, 450, 0], stand: 'landing' } }, points: { landing: boat.points.landing }, looks: { model: UPLOAD, shape: { shapes: [{ piece: 'seat and ropes', role: 'hang', at: [0, 1300, 0], pivot: [0, 2000, 0] }] } } };
+  const w = brought(swing, [['post', 1, [.8, 1, 0], [.1, 2, .1]], ['post2', 1, [-.8, 1, 0], [.1, 2, .1]], ['beam', 2, [0, 2, 0], [1.7, .1, .1]], ['seat and ropes', 3, [0, 1.2, 0], [.5, 1.6, .2]]], [1.7, 2.05, .2]).thing;
+  hangRoles(w, 'e_swing'); hangers.get('e_swing')!.deref()!([{ pivot: [0, 2, 0], axis: 'x', angle: .3 }] as never);
+  assert.ok(Math.abs(w.children.find((o) => o.userData.role === 'hang')!.rotation.x - .3) < 1e-9); assert.ok(bodySlotsOf(swing)[0].hang, 'and its seat goes with it');
+});
+
+test('#11169: of the library\'s kinds only what has a grip there, or hangs, is held by hand: a rowing boat\'s oars, a shared meal\'s bowls and the rest are as before', () => {
+  const root = new URL('../../../../content/kinds/', import.meta.url); let held = 0, seen = 0;
+  for (const dir of readdirSync(root, { withFileTypes: true })) if (dir.isDirectory()) for (const f of readdirSync(new URL(`${dir.name}/`, root))) {
+    if (!f.endsWith('.json')) continue; const e = JSON.parse(readFileSync(new URL(`${dir.name}/${f}`, root), 'utf8')) as { points?: Record<string, { role: string; at_mm?: number[] }> }; seen++;
+    for (const p of bodySlotsOf(e)) if (p.holds && !p.hang) { held++; assert.ok(Object.values(e.points ?? {}).some((x) => x.role === 'grip' && String(x.at_mm) === String(p.holds)), `${f}: ${p.holds}`); }
+  }
+  assert.ok(seen > 100 && held >= 3, `${seen} kinds, ${held} held`);
 });
