@@ -178,9 +178,11 @@ export WORLDS_ROOT
 ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar proxy.tar)
 # The repository's templates kept as a genesis, not as facts (#9562), each `<name> <genesis> <map>`: `bundle` exports
 # their facts, so the generated 12 MB are never committed.
-EXPORTED=('eden-2026 worlds/templates/eden-2026.json content/worlds/eden/map.json')
-# Templates whose first copy, as the release before #9562 made it, `placement` keeps for good: .aside/<name>.own.
-FIRST_KEPT=(eden-2026)
+EXPORTED=('eden-2026 worlds/templates/eden-2026.json content/worlds/eden/map.json'
+  'mars-camp worlds/templates/mars-camp.json content/worlds/mars/map.json')
+# Templates whose first copy, as the release before it was exported made it (Eden: #9562, the camp: #11825),
+# `placement` keeps for good: .aside/<name>.own.
+FIRST_KEPT=(eden-2026 mars-camp)
 # Unit files a release does not lay (install.sh does); units.tar carries them so the move can say which are older here.
 UNITS_COMPARED=(worldd@.service souls-gateway@.service souls-agents.service souls-alarms.service souls-place.service souls-cost.service)
 # The front door's files (#6558): proxy.tar, unpacked to $LIB/proxy by the move; Caddy's folder, whose
@@ -2225,7 +2227,7 @@ placement() {
         cp -Rp "$tpl/$t" "$next/$t.own" || refuse "release.template-own: it could not be copied to keep; nothing renamed"
         keep+=("$t")
       fi
-      if [ -f "$rel/templates/$t/facts.json" ]; then echo "${sha:0:12} first placed the repository's $t (#9562)" > "$next/$t.exported"; fi
+      if [ -f "$rel/templates/$t/facts.json" ]; then echo "${sha:0:12} first placed the repository's $t" > "$next/$t.exported"; fi
     elif [ -f "$rel/templates/$t/facts.json" ] && [ ! -d "$tpl/.aside/$t.own" ]; then
       echo "warn: release.template-own: $t: the one kept is gone, and the catalogue's is the repository's by now: none is kept in its place"
     fi

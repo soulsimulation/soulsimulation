@@ -2,8 +2,36 @@
   "format": "souls-entry/1",
   "kind": "eden:tyre_tower",
   "owner": "thing",
+  "geometry": {"bounds_mm": [1520, 4465, 1360], "solids_mm": [[20, 30, 620, 620, 0, 0, 2600], [200, 0, 430, 430, 0, 2600, 4000]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:tyre_tower",
+    "shape": {
+      "round": 0,
+      "palette": {"tyre":"#2e2c2a","band1":"#c9654a","band2":"#4f9a94","tin":"#b9bcb8"},
+      "tags": ["landmark","art"],
+      "shapes": [
+        {"kind":"cyl","at":[0,130,60],"r":620,"h":250,"segments":9,"tint":"tyre"},
+        {"kind":"cyl","at":[67,390,16],"r":598,"h":250,"segments":9,"tint":"band1"},
+        {"kind":"cyl","at":[98,650,-51],"r":576,"h":250,"segments":9,"tint":"tyre"},
+        {"kind":"cyl","at":[86,910,-44],"r":554,"h":250,"segments":9,"tint":"band2"},
+        {"kind":"cyl","at":[53,1170,28],"r":532,"h":250,"segments":9,"tint":"tyre"},
+        {"kind":"cyl","at":[41,1430,59],"r":510,"h":250,"segments":9,"tint":"band1"},
+        {"kind":"cyl","at":[74,1690,3],"r":488,"h":250,"segments":9,"tint":"tyre"},
+        {"kind":"cyl","at":[141,1950,-57],"r":466,"h":250,"segments":9,"tint":"band2"},
+        {"kind":"cyl","at":[208,2210,-34],"r":444,"h":250,"segments":9,"tint":"tyre"},
+        {"kind":"cyl","at":[238,2470,39],"r":422,"h":250,"segments":9,"tint":"band1"},
+        {"kind":"cyl","at":[225,2730,54],"r":400,"h":250,"segments":9,"tint":"tyre"},
+        {"kind":"cyl","at":[193,2990,-10],"r":378,"h":250,"segments":9,"tint":"band2"},
+        {"kind":"cyl","at":[181,3250,-60],"r":356,"h":250,"segments":9,"tint":"tyre"},
+        {"kind":"box","at":[260,3900,0],"size":[60,1100,60],"tint":"tin","collide":false},
+        {"kind":"box","at":[260,4400,0],"size":[1000,130,50],"tint":"tin","roll":0,"collide":false},
+        {"kind":"box","at":[260,4400,0],"size":[1000,130,50],"tint":"tin","roll":59989,"collide":false},
+        {"kind":"box","at":[260,4400,0],"size":[1000,130,50],"tint":"tin","roll":119977,"collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "A leaning tower of painted tyres with a tin star at its top.",
     "art": "art",

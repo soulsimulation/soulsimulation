@@ -40,7 +40,8 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renam
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../tools/lib/is-main.mjs';
-import { switchRelease, SwitchRefused } from './served/switch.mjs';
+import { dress, SERVED_PIN, servedPin, switchRelease, SwitchRefused } from './served/switch.mjs';
+export { SERVED_PIN, servedPin };
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const PIN = join(here, 'release.json');
@@ -165,10 +166,6 @@ export async function fetchRelease(r, { cache = CACHE, from, get = fetch, fetchF
   } finally { rmSync(part, { force: true }); }
 }
 
-/** The served set's copy of the pin: the pin, and the world serving it (`release`, the Souls release, or null). */
-export const SERVED_PIN = 'release.json';
-export const servedPin = (pin, { release = null, protocol }) => ({ ...pin, world: { release, protocol, kit: pin.kit.version } });
-
 /**
  * The served set the pin names, into `out` (replaced): fetched by hash, its kit's protocol the world's, unpacked and
  * checked by K43's switch (served/switch.mjs), the pin's minVersion written into its soul-client.json, and a copy of
@@ -180,10 +177,7 @@ export async function served({ out, pin = readPin(), protocol = worldProtocol(),
   rmSync(out, { recursive: true, force: true });
   rmSync(`${out}.previous`, { recursive: true, force: true });
   await switchRelease({ served: out, pin, from: file });
-  const manifest = join(out, 'soul-client.json'), c = JSON.parse(readFileSync(manifest, 'utf8'));
-  if (c.minVersion !== pin.minVersion) writeFileSync(manifest, JSON.stringify({ ...c, minVersion: pin.minVersion }, null, 2) + '\n');
-  writeFileSync(join(out, SERVED_PIN), JSON.stringify(servedPin(pin, { release, protocol }), null, 2) + '\n');
-  return { ...c, minVersion: pin.minVersion };
+  return dress(out, pin, { release, protocol });
 }
 
 /** The pick-up check: every release the pin names fetched by hash, unpacked and checked; the kit's protocol the world's. */
@@ -222,7 +216,7 @@ export function pinTo(version, { file = PIN, read = readReleaseJson, min, live }
 }
 
 /** A release's own release.json (version, hash, length, kit), from its `soul` GitHub release. */
-const readReleaseJson = (v) => {
+export const readReleaseJson = (v) => {
   const g = spawnSync('gh', ['release', 'download', `v${v}`, '--repo', REPOSITORY, '--pattern', 'release.json', '--output', '-'], { encoding: 'utf8' });
   if (g.error || g.status !== 0) refuse('pin.unreachable', `gh release download v${v} --repo ${REPOSITORY}: ${(g.error?.message ?? g.stderr).trim()}`);
   return JSON.parse(g.stdout);

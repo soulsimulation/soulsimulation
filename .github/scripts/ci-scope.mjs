@@ -122,9 +122,9 @@ const KIT_MODULES = SHARE.flatMap(path => {
   return posix.extname(path) ? [] : [String.raw`${quoted(path)}/[^/]*(?<!\.test)\.mjs`];
 }).join('|');
 /** What the ops-tools job tests (#6362): the release tools, the runner setup, v2's release and proxy tools, the world
- * kit's pack and the modules it carries, and the release and kit workflows; the connector's install, its unit and the
- * client pin (0.159). */
-export const OPS_PATHS = new RegExp(String.raw`^(?:tools/(?:release|ci|kit)/|v2/tools/ops/(?:release|proxy|tests)/|v2/tools/ops/(?:install\.sh|units/souls-mcp\.service)$|v2/client/release\.json$|\.github/workflows/(?:release(?:-v2)?|kit)\.yml$|(?:${KIT_MODULES})$)`);
+ * kit's pack and the modules it carries, and the release, client-ship and kit workflows; the connector's install, its
+ * unit, and the client pin (0.159) with the switch client-ship runs (#6099). */
+export const OPS_PATHS = new RegExp(String.raw`^(?:tools/(?:release|ci|kit)/|v2/tools/ops/(?:release|proxy|tests)/|v2/tools/ops/(?:install\.sh|units/souls-mcp\.service)$|v2/client/(?:release\.json|pin\.mjs|served/(?:serve|switch)\.mjs)$|\.github/workflows/(?:release(?:-v2)?|client-ship|kit)\.yml$|(?:${KIT_MODULES})$)`);
 export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$|test\/compat\/|served\/(?:switch|serve)\.mjs$)/;
 
 export const JOBS = [
@@ -196,8 +196,8 @@ export const JOBS = [
   // minutes), full runs only like the nightly leg: on the worldd leg they took it past its 45-minute limit on 7 Dec (#6793).
   { name: 'v2-worldd-slots', kind: 'v2', leg: 'worldd-slots', assets: false, steps: [], fullOnly: true },
   // Whether the live release's engine starts on what this build writes (#11651: `ci.sh goes-back-<k>`), full runs only: a
-  // release stands on the last of them. In four parts: in three, one of them took its 45 minutes.
-  ...[0, 1, 2, 3].map(k => ({ name: `v2-goes-back-${k}`, kind: 'v2', leg: `goes-back-${k}`, assets: false, steps: [], fullOnly: true })),
+  // release stands on the last of them. In five parts: in three and in four, one of them took its 45 minutes.
+  ...[0, 1, 2, 3, 4].map(k => ({ name: `v2-goes-back-${k}`, kind: 'v2', leg: `goes-back-${k}`, assets: false, steps: [], fullOnly: true })),
   // The walk of every committed template (#10160: `ci.sh walk`, v2/tools/walk-gate/walk.mjs), when a template changes. Its
   // gate step, V3-walk, is in the `packages` job, which is heavy, so a pull request left it to the daily run: a chalkboard that
   // sealed off a corner of Eden's market was green (#10143). `within`: the full runs' packages leg walks them already.

@@ -5,7 +5,7 @@ import { heldKindOf, entityId, isBox, type HeldKind } from './v2-engine/held-kin
 import { kindEntriesGeneration } from './v2-engine/kind-entries.ts';
 import type { Made, PastThings } from './v2-engine/history-feed.ts';
 import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-motion.ts';
-import {lockPose, paletteTint, applyLook} from './gen-mesh/vocab-look.ts';
+import {lockPose, paletteTint, applyLook, looksNow, keptAwake} from './gen-mesh/vocab-look.ts';
 import { drawnMove, still } from './v2-engine/drawn-frame.ts';
 import { drivenThings } from './v2-engine/driven-things.ts';
 import { handStep } from './v2-engine/hand-step.ts';
@@ -32,6 +32,7 @@ import { GENERATORS, expandKitProgram } from '@souls/generators';
 import {buildKit} from './gen-mesh/kit.mesh.ts';
 import {isSprayShape} from './fx/water.ts';
 import { meshFor, type MeshBuilder, type MeshCtx } from './gen-mesh/index.ts';
+import { makeRoom } from './gen-mesh/ecology.mesh.ts';
 import { clearBuildingPrefetch, prefetchBuilding } from './gen-mesh/building.mesh.ts';
 import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
@@ -45,6 +46,9 @@ import {wateringDiffAhead} from './watering-diff-clock.ts';
 import {defLights} from './WorldNightLights.ts';
 import {pourJets, spoutJets, waterJets} from './fx/water-jets.ts';
 import {setSteam, steam} from './fx/steam.ts';
+import {LateGivenOff} from './fx/given-off-late.ts';
+import type {GivesOffDef} from './fx/given-off.ts';
+import {EDEN_WATER_DAYLIGHT} from '../../../mars/viewer/app/engine-view/content/environment/eden-water-readability/daylight.ts';
 import {isGrowingDef, plantGroup, plantLookOf, posePlants, type PlantGroup, type PlantLook} from './fx/plant-growth.ts';
 import {itemDiffAhead} from './item-diff-clock.ts';
 import {ropeSwing,swinging} from './gen-mesh/struck-swing.ts';
@@ -686,6 +690,8 @@ export class WorldEntityLayer {
   private plantTweens = new Map<string, { from: PlantLook; to: PlantLook; t0: number; dur: number }>();
   private pours = new Map<string, THREE.Points>();
   /** Entry 43: steam over kettles and cups of tea (world space, placed each frame); the depicted tick their heat is read at. */
+  private givenOff?: LateGivenOff; private picturesThen = 0;
+  private givesOff() { return this.givenOff ??= new LateGivenOff(this.thingsGroup, { clock: looksNow, day: () => EDEN_WATER_DAYLIGHT.value, phone: () => this.freezeSettled, still: () => this.reducedMotion(), things: this.thingsNear, stirred: () => this.stirred, floor: (x, z) => this.groundPeek(x, z) }); }
   private steamers = new Map<string, { pts: THREE.Points; kind: 'kettle' | 'cup' | 'part'; lamp?: THREE.Mesh; part?: THREE.Object3D }>();
   private depictedTick = Infinity;
   private figures = new Map<string, Figure>();
@@ -1024,6 +1030,7 @@ export class WorldEntityLayer {
       if (planning) this.opening ??= this.opensOn!(this, innerWidth / Math.max(1, innerHeight));   // before they count in what was built, as LiveWorld framed it
       const handed = new Set(d.handed ?? []), inPlace = new Set(d.inPlace ?? []); // #8653: `inPlace` things appear where they are, with no drop
       const met = this.shapesThatChange(d.diff);   // before the model forgets what was there
+      const laid = this.laidElsewhere(d.diff.upserts, (id) => handed.has(id) || !!d.glides?.includes(id));
       for (const id of d.diff.removes) { this.touched.add(id); if (this.filling) this.wentInFill.add(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
       const alone = covered() || this.lookedBack ? NONE : this.placedAlone(d.diff.upserts, (id) => handed.has(id) || inPlace.has(id));   // #10759: nobody sees a thing fall into place behind the cover, but they would see it hang there when the cover goes
       const existingParents = new Set(d.diff.upserts.map(e => e.in.parent).filter(id => this.model!.entities.has(id)));
@@ -1051,6 +1058,7 @@ export class WorldEntityLayer {
         // children ride with a moved parent: refresh their targets without easing
         for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid) && drawNow(c)) this.tryDraw(c, this.gliding.has(cid)); }
       } finally { this.gliding = this.fromHand = NONE; }
+      for (const e of makeRoom(this.model, laid)) { this.dropLaidAhead(e.id); if (drawNow(e)) this.joins.add(e.id); }   // #11851
       for (const [joined, things] of met) for (const e of joined(this.model, things)) if (!things.some((t) => t.id === e.id)) { this.dropLaidAhead(e.id); if (drawNow(e)) this.joins.add(e.id); }
       // a deck's rail opens where another thing's stair lands on it (gen-mesh deck/1): redraw decks when such a thing came or went
       const links = (e: Entity) => { const def = this.model!.resolvedDef(e.def); try { return !!def && !!this.model!.bake(def, e.params ?? {}, e.seed ?? 0, e.shape).links?.length; } catch { return false; } };
@@ -1065,6 +1073,11 @@ export class WorldEntityLayer {
     for (const id of diff.removes) add(m.entities.get(id));
     for (const e of diff.upserts) { const was = m.entities.get(e.id); if (was && was.def === e.def && JSON.stringify([was.params, was.shape]) === JSON.stringify([e.params, e.shape])) continue; add(was); add(e); }
     return out;
+  }
+  /** #11851: what a diff lays somewhere else, or anew: woods make room for it. Not what comes out of a hand or glides along. */
+  private laidElsewhere(upserts: readonly Entity[], moving: (id: string) => boolean): Entity[] {
+    const lies = (e: Entity) => JSON.stringify([e.def, e.in, e.params, e.shape, (e as { p?: unknown }).p, (e as { r?: unknown }).r]);
+    return upserts.filter((e) => { if (e.in.parent !== 'world' || moving(e.id)) return false; const was = this.model!.entities.get(e.id); return !was || lies(was) !== lies(e); });
   }
   /** Things that meet one that changed: each is drawn again, one a picture, as a long one takes a while. One without a
    *  picture is among them: it may have lain wholly under the one that moved. */
@@ -1153,8 +1166,10 @@ export class WorldEntityLayer {
     // of one that moves otherwise (a car) its lamps alone: lit as they were then (#11079)
     const step=runs?(t:number)=>animate(object,e,def,t,{y:0,yaw:0}):c.light||c.lights?(t:number)=>syncLightGlow(object,e,def,m,t):undefined;step?.(this.now/1000);
     this.retainGeometry(object);
+    // what it gave off then, in puffs of its own time; only while the picture stands in the scene
+    const gave=(def as GivesOffDef).gives_off?`then ${this.picturesThen++}`:null;if(gave)this.givesOff().put(gave,def as GivesOffDef,e.state,()=>{for(let o:THREE.Object3D|null=object;o;o=o.parent)if(o===this.thingsGroup)return object;return null;},object,e.id);
     const stand=new THREE.Group();stand.name=object.name;stand.userData.laid=!!meshFor(def)?.world;stand.add(object);
-    return{object:stand,...(step?{step}:{}),dispose:()=>{stand.removeFromParent();disposeObject(object);
+    return{object:stand,...(step?{step}:{}),dispose:()=>{stand.removeFromParent();if(gave)this.givenOff?.drop(gave);disposeObject(object);
       if(!this.ring)object.traverse(o=>{const g=(o as THREE.Mesh).geometry;if(g)this.loose.add(g);});
       stand.remove(object);this.releaseGeometry(object);}};
   }
@@ -1379,7 +1394,7 @@ export class WorldEntityLayer {
     if (this.freezeSettled && !this.thingsGroup.matrixWorld.equals(this.frozenUnder)) { this.frozenUnder.copy(this.thingsGroup.matrixWorld); for (const [id, d] of this.drawn) if (d.frozen) { this.thaw(d); this.live.add(id); } }
     // Entry 34: taps run to their basin unless a held can catches the stream this frame (below); growth and wilt ease
     for (const jets of this.tapJets.values()) (jets.material as THREE.ShaderMaterial).uniforms.uDrop.value = jets.userData.dropDefault;
-    this.stepSteam();
+    this.stepSteam(); this.givenOff?.step();
     for (const [id, tw] of this.plantTweens) {
       const d = this.drawn.get(id), grp = d?.obj.getObjectByName('plant growth') as PlantGroup | undefined;
       if (!d || !grp) { this.plantTweens.delete(id); continue; }
@@ -1687,7 +1702,7 @@ export class WorldEntityLayer {
   private freeze(d: Drawn) {
     let live = false;
     d.obj.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh || o.userData.animates) live = true; });
-    if (live) { d.noFreeze = true; return; }
+    if (live) { d.noFreeze = true; keptAwake.set(d.obj, d); return; }
     const list: THREE.Object3D[] = [];
     d.obj.traverse((o) => { if (o.matrixAutoUpdate) { o.updateMatrix(); o.matrixAutoUpdate = false; list.push(o); } o.addEventListener('childadded', this.onFrozenChild); });
     d.obj.updateMatrixWorld(true);
@@ -1784,6 +1799,12 @@ export class WorldEntityLayer {
       if (s) { const dx = s.center.x - x, dz = s.center.z - z; if (dx * dx + dz * dz > s.radius * s.radius) continue; }
       out.push(o);
     }
+    return out;
+  };
+  /** What stands within `r` m of (x, z), but for the ground and the water: for what drips (fx/given-off-below.ts). */
+  private readonly thingsNear = (x: number, z: number, r: number): THREE.Object3D[] => {
+    const out = this.group.children.filter((g) => g !== this.thingsGroup && g !== this.terrainGroup && g !== this.waterGroup);
+    for (const d of this.drawn.values()) { const s = d.frozen ? d.sphere : undefined; if (d.obj.parent === this.thingsGroup && (!s || Math.hypot(s.center.x - x, s.center.z - z) <= s.radius + r)) out.push(d.obj); }
     return out;
   };
   private baseGround: THREE.Object3D | null = null; private baseChildren = -1;
@@ -1964,7 +1985,7 @@ export class WorldEntityLayer {
   dispose() {
     this.dropParts(); this.dropParts('streamParts'); for (const id of this.rolled.keys()) drawnWays.delete(id);
     this.decoderDisposed = true; this.decoder?.dispose();
-    this.sites.dispose();
+    this.sites.dispose(); this.givenOff?.dispose();
     for (const pool of [this.instancer, this.scatterPools, this.motionInstancer]) pool.group.removeEventListener('childadded', this.onPoolGeometryAdded);
     this.instancer.dispose(); this.scatterPools.dispose(); this.motionInstancer.dispose();
     this.cover.dispose();
@@ -2359,6 +2380,8 @@ export class WorldEntityLayer {
       this.plantShown.set(e.id, shown);
     }
     { const grip = (def as unknown as { slots?: { kind: string; p: number[] }[] }).slots?.find((x) => x.kind === 'carry'); if (grip) { built.userData.handleGrip = [...grip.p]; delete built.userData.instanceKey; } }
+    // what its kind says it gives off (fx/given-off.ts), from where it stands as it is drawn, in one draw with all others
+    if ((def as GivesOffDef).gives_off) this.givesOff().put(e.id, def as GivesOffDef, e.state, () => { const d = this.drawn.get(e.id); return d && !d.removing && d.shown !== false ? d.obj : null; }, built); else this.givenOff?.drop(e.id);
     // SA-D2: a thing whose looks table has a steam row steams from that part (by the table, not by what the thing is called)
     { const sp = built.userData.lookSteamPart as THREE.Object3D | undefined, old = this.steamers.get(e.id);
       if (sp) { delete built.userData.instanceKey; if (old) old.part = sp; else { const pts = steam('cup'); this.thingsGroup.add(pts); this.steamers.set(e.id, { pts, kind: 'part', part: sp }); } }
@@ -2424,7 +2447,7 @@ export class WorldEntityLayer {
   /** What a thing's picture had around it (jets, steam, growth, where it is kept or held). */
   private forget(id: string) {
     this.goes(id);
-    this.held.delete(id); this.horizonBy.delete(id);
+    this.held.delete(id); this.horizonBy.delete(id); this.givenOff?.drop(id);
     this.tapJets.delete(id); this.growing.delete(id); this.plantShown.delete(id); this.plantTweens.delete(id);
     { const pour = this.pours.get(id); if (pour) { pour.removeFromParent(); (pour.material as THREE.Material).dispose(); this.pours.delete(id); } }
     { const st = this.steamers.get(id); if (st) { st.pts.removeFromParent(); (st.pts.material as THREE.Material).dispose(); st.lamp?.removeFromParent(); this.steamers.delete(id); } } this.keptIn.delete(id);
