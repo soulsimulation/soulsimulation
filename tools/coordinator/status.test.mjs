@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkStates, collect, format, parseSince, planItem, queueDepth, workflowOf } from './status.mjs';
+import { checkStates, collect, collectPlan, format, formatAgenda, parsePlan, parseSince, planItem, queueDepth, workflowOf } from './status.mjs';
 
 const NOW = Date.parse('2026-11-05T06:00:00Z');
 
@@ -89,4 +89,58 @@ test('planItem: number, title (a title may hold " · "), checklist ceiling, afte
   assert.deepEqual(planItem('- [x] #6341 Front door · 1.5 h · leverage 5 · after #6088, #6338 · second read'), { number: 6341, done: true, title: 'Front door', ceiling: 1.5, depends: '#6088, #6338' });
   assert.equal(planItem('- [ ] after release 2 · #12 · 3 h'), null, 'a checklist line that is not a task');
   assert.equal(planItem('| #6386 | lane |'), null);
+});
+
+const PLAN = `One page.
+
+# 1. First: the essentials
+
+**Stays up**
+- [ ] #11 A test Soul acts
+- [x] #12 The launcher alone
+
+**God mode**
+- [ ] soulsimulation/soul#7 A line of the client
+- [ ] #13 An edit is quick
+
+# 2. Then
+A sentence about the order.
+
+**Stays up**
+- [ ] #14 A second watch
+- [ ] #13 An edit is quick
+
+# 4. Later
+
+**Stays up**
+- [ ] #15 Not counted
+
+# 5. Waiting for the owner's word
+
+**Together**
+- [ ] #16 One Soul alone
+
+# Low lists
+- #17 Stays up
+`;
+
+test('parsePlan: the tasks of lists 1 to 3 by area, once each; what waits for the owner and other repositories apart', () => {
+  const { tasks, needsGene, elsewhere } = parsePlan(PLAN);
+  assert.deepEqual(tasks.map(t => [t.lane, t.list, t.number, t.done]), [['Stays up', 1, 11, false], ['Stays up', 1, 12, true], ['God mode', 1, 13, false], ['Stays up', 2, 14, false]]);
+  assert.equal(needsGene, '**Together**\n- [ ] #16 One Soul alone');
+  assert.deepEqual(elsewhere, ['soulsimulation/soul#7 A line of the client']);
+});
+
+test('collectPlan + formatAgenda: one table per area; a page it cannot read is an error, not an empty plan', async () => {
+  const issue = (n, state) => ({ number: n, state, title: `t${n}`, body: '', labels: { nodes: [] }, timelineItems: { nodes: [] }, closedByPullRequestsReferences: { nodes: [] } });
+  const api = {
+    get: async () => [{ body: PLAN }],
+    graphql: async q => (q.includes('latestRelease') ? { repository: { latestRelease: null, pullRequests: { nodes: [] } } }
+      : { repository: Object.fromEntries([11, 12, 13, 14].map(n => [`i${n}`, issue(n, n === 12 ? 'CLOSED' : 'OPEN')])) }),
+  };
+  const text = formatAgenda(await collectPlan({ repo: 'o/r', plan: 1, api, now: 0 }));
+  assert.match(text, /## Stays up\n\nDone 1 of 3\. On: nothing\. Next: #11\./);
+  assert.match(text, /\| #14 \| ready .* \| 2\. A second watch \|/);
+  assert.match(text, /- soulsimulation\/soul#7 A line of the client/);
+  await assert.rejects(collectPlan({ repo: 'o/r', plan: 1, api: { ...api, get: async () => ({ body: '| Lane | Tracker |' }) } }), /no task this reads/);
 });

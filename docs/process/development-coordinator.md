@@ -19,8 +19,8 @@ line on its area's low list, #11836 to #11843. The page replaced the lane tracke
 29 December 2026. They are closed; a decision that a page quotes from one still holds. Old waves, comments and
 unchecked boxes alone do not authorize dispatch.
 
-`node tools/coordinator/status.mjs --plan 6385` still looks for the older page's headings (`Lane`, `Tracker`,
-`Horizon 1, in order`) and counts no task of this one: read the page itself.
+`node tools/coordinator/status.mjs --plan 6385` lists the open tasks of the three lists by area, each with its
+state, pull request and what it waits on.
 
 ## Start or resume
 
