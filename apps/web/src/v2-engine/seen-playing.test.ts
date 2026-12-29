@@ -20,9 +20,10 @@ const Q = 2 ** 30, S = 1_000_000, T0 = 1_000_000_000_000, MUSIC = 28;
 const id = (n: number) => [new Uint8Array(16), n], name = (n: number) => nativeId(id(n)), everyone = new Map([[1, 1]]);
 const raw = (n: number, kind: string, parent: number | null, at: number[], music?: string) => new Map<number, unknown>([[1, id(n)], [2, kind], ...(parent === null ? [] : [[3, id(parent)]] as [number, unknown][]),
   [6, new Map<number, unknown>(music ? [[MUSIC, music]] : [])], [7, new Map<number, unknown>([[2, at], [3, [Q, 0, 0, 0]]])], [8, new Map([[1, T0]])]]);
-const PLACE = 0, BODY = 1, THING = 2;
-const thing = (kind: string, music: string) => raw(THING, kind, PLACE, [0, 0, 0], music), body = () => raw(BODY, 'souls:body@1', PLACE, [0, 0, 900_000]);
-const link = (type = 'eden:player@1', audience: unknown = everyone) => new Map<number, unknown>([[1, type], [2, [id(BODY), id(THING)]], [3, 0], [4, audience]]);
+const PLACE = 0, BODY = 1, THING = 2, SOUL = 7;
+const thing = (kind: string, music: string) => raw(THING, kind, PLACE, [0, 0, 0], music), body = () => ({ ...nodeRec(raw(BODY, 'souls:body@1', PLACE, [0, 0, 900_000])), soul: `soul-${'00'.repeat(16)}-${SOUL}` });
+/** A kind's `player` link is from the Soul, as the world writes it: its other end is no body. */
+const link = (type = 'eden:player@1', audience: unknown = everyone, by = SOUL) => new Map<number, unknown>([[1, type], [2, [id(by), id(THING)]], [3, 0], [4, audience]]);
 const entity = entityOf(name(BODY));
 type Drawn = { activity?: string; state?: { instrument?: string; heardAtThing?: boolean } };
 const shown = (chunks: readonly { take: unknown; fromTick: number; toTick: number }[], at: number) => {
@@ -33,10 +34,10 @@ const shown = (chunks: readonly { take: unknown; fromTick: number; toTick: numbe
 };
 
 /** The live page: the thing plays and has its player from `on` to `off`. */
-function live(kind: string, on = 2, off = 6, more: (s: number) => object = () => ({}), type = 'eden:player') {
+function live(kind: string, on = 2, off = 6, more: (s: number) => object = () => ({}), type = 'eden:player', by = SOUL) {
   const bridge = new V2Bridge({ rulesVersion: 'test/1' }), give = (m: object) => bridge.receive(m as never);
-  const rec = (playing: boolean): NodeRec => ({ ...nodeRec(thing(kind, playing ? 'calm' : 'silent')), ...(playing ? { links: [[type, name(BODY)]] } : {}) });
-  give({ t: 'snapshot', s: { nodes: [nodeRec(raw(PLACE, 'souls:place@1', null, [0, 0, 0])), nodeRec(body()), rec(false)], removed: [] } });
+  const rec = (playing: boolean): NodeRec => ({ ...nodeRec(thing(kind, playing ? 'calm' : 'silent')), ...(playing ? { links: [[type, name(by)]] } : {}) });
+  give({ t: 'snapshot', s: { nodes: [nodeRec(raw(PLACE, 'souls:place@1', null, [0, 0, 0])), body(), rec(false)], removed: [] } });
   for (let s = 0; s < 10; s += 0.5) give({ t: 'part', p: { number: s * 2, from: T0 + s * S, to: T0 + (s + 0.5) * S, nodes: s === on ? [rec(true)] : s === off ? [rec(false)] : [], removed: [], samples: [], ...more(s) } });
   return (s: number) => shown(bridge.view.takes.chunks as never, T0 + s * S);
 }
@@ -46,6 +47,8 @@ test('a player is drawn playing while the music sounds, and rests when it stops'
     const at = live(kind);
     assert.deepEqual([at(1), at(4), at(8)], [['idle', null], ['play-music', instrument], ['idle', null]], kind);
   }
+  assert.deepEqual(live('eden:drum_kit@1', 2, 6, undefined, undefined, BODY)(4), ['play-music', 'drums'], 'a link from the body itself');
+  assert.deepEqual(live('eden:drum_kit@1', 2, 6, undefined, undefined, 8)(4), ['idle', null], 'somebody else plays');
 });
 
 test('a guitar is drawn in the hand that holds it, and another link is no player', () => {
@@ -68,19 +71,19 @@ const bundle = (written: boolean, off = 6, l = link()) => new Map<number, unknow
   new Map<number, unknown>([[2, T0 + off * S], [7, [new Map<number, unknown>([[1, 6], [2, id(9)]])]]])]]])]]);
 
 test('who plays is read from a bundle\'s public links, as the live page reads a record\'s', () => {
-  assert.deepEqual(playersIn(bundle(false)), [[T0 + 2 * S, name(THING), [name(BODY)]], [T0 + 6 * S, name(THING), []]]);
-  assert.deepEqual(playersIn(bundle(true)), [[0, name(THING), [name(BODY)]], [T0 + 6 * S, name(THING), []]]);
+  assert.deepEqual(playersIn(bundle(false)), [[T0 + 2 * S, name(THING), [name(SOUL)]], [T0 + 6 * S, name(THING), []]]);
+  assert.deepEqual(playersIn(bundle(true)), [[0, name(THING), [name(SOUL)]], [T0 + 6 * S, name(THING), []]]);
   for (const l of [link('eden:listener@1'), link('souls:player@1'), link('eden:player@1', new Map([[1, 2]]))]) assert.deepEqual(playersIn(bundle(true, 6, l)), []);
-  assert.deepEqual(publicLinks([[null, 'eden:player@1', id(BODY), everyone]], nativeId), [['eden:player', name(BODY)]]);
-  const gone = bundle(true), change = ((gone.get(6) as Map<number, unknown[]>).get(8)![0] as Map<number, unknown[]>).get(7)![0] as Map<number, unknown>; change.set(1, 2); change.set(2, id(BODY));
-  assert.deepEqual(playersIn(gone), [[0, name(THING), [name(BODY)]], [T0 + 6 * S, name(THING), []]], 'a body taken away');
+  assert.deepEqual(publicLinks([[null, 'eden:player@1', id(SOUL), everyone]], nativeId), [['eden:player', name(SOUL)]]);
+  const gone = bundle(true), change = ((gone.get(6) as Map<number, unknown[]>).get(8)![0] as Map<number, unknown[]>).get(7)![0] as Map<number, unknown>; change.set(1, 2); change.set(2, id(SOUL));
+  assert.deepEqual(playersIn(gone), [[0, name(THING), [name(SOUL)]], [T0 + 6 * S, name(THING), []]], 'a player taken away');
   assert.deepEqual([playersIn(null), playersIn(new Map())], [[], []]);
 });
 
 /** A look back over the ten seconds of a bundle in which the music begins at 2 s and never says that it stops. */
 async function past(written: boolean) {
   (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/history/' };
-  const nodes = [raw(PLACE, 'souls:place@1', null, [0, 0, 0]), body(), thing('eden:drum_kit@1', written ? 'calm' : 'silent')].map(nodeRec);
+  const nodes = [nodeRec(raw(PLACE, 'souls:place@1', null, [0, 0, 0])), body(), nodeRec(thing('eden:drum_kit@1', written ? 'calm' : 'silent'))];
   const told = written ? [] : [{ at: T0 + 2 * S, nodes: [nodeRec(thing('eden:drum_kit@1', 'calm'))], removed: [], samples: [] }];
   const with_ = withPlayers(playersIn(bundle(written)), T0, nodes, told, (at, list) => ({ at, nodes: list, removed: [], samples: [] }));
   const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {

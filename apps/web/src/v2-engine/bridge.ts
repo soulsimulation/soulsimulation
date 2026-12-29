@@ -598,13 +598,13 @@ export class V2Bridge {
     return moved;
   }
 
-  /** #11931: the things with a player by their kind's own link, and who. */
+  /** #11931: the things with a player by their kind's own link, and who: a Soul (a kind's link is `from` a Soul), or a body. */
   private readonly instruments = new Map<string, string[]>();
   /** #11931: what each body plays from `at` on: the kind of the thing that has it for its player, while its music sounds. */
   private observePlays(at: number): void {
     const plays = new Map<string, string>();
     for (const [id, bodies] of this.instruments) { const n = this.nodes.get(id); if (n && sounds(thingState(n))) for (const b of bodies) plays.set(b, n.kind); }
-    for (const [id, t] of this.tracks) { const kind = plays.get(id) ?? null; if ((t.plays?.at(-1)?.kind ?? null) !== kind) (t.plays ??= []).push({ at, kind }); }
+    for (const [id, t] of this.tracks) { const kind = plays.get(id) ?? plays.get(t.node?.soul?.replace(/^soul-(\w+)-(\d+)$/, '$1.$2') ?? '') ?? null; if ((t.plays?.at(-1)?.kind ?? null) !== kind) (t.plays ??= []).push({ at, kind }); }
   }
 
   /** #4932: thing `n`, driven until now, stands where it was put down at `at`. With no places of its way (`driven`) it stood where the
