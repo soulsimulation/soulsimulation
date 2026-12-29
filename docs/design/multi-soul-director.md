@@ -120,6 +120,128 @@ are about 1.4 GB, and ten are 2.9 GB and slow to start together.
 
 **The size this holds to (#6437).** Alpha's fleet is ten Souls of one home in one world on one machine, one process each, started at most three at a time and tried again up to three times; on 7 December (Eden, a busy laptop) ten started together all answered in about 4 s, 20 of 20, with about 2.1 GB in all. One process per world and home (#6444) becomes necessary past twenty Souls of one home in one world (over 4 GB at about 210 MB each in Eden), or as soon as ten staggered cannot all answer within 60 s.
 
+### One copy of the world for several Souls (#6444)
+
+Un-parked on 28 December 2026: an owner asked for fifteen Souls. This is a measurement and a design; nothing here is
+built. Measured that night: both tables of several Souls with `tools/client-eval/director/shared.mjs` in
+soulsimulation/soul, the rest (the layers, the quiet process, the walking minute, S1) with one-off scripts that are not
+kept. Client source at `e05f1e0dd`, a local world of the whole Eden template (10,427 rows, 503 kinds), one home, fake minds, a laptop with 16
+cores and other work on it. Memory is the physical footprint. The engine was a build of 24 December.
+
+**Where one Soul's memory goes.** Each layer was loaded in turn in a process of its own, with whole collections between.
+
+| Layer | Live | One for every Soul of the world? |
+|---|---|---|
+| Node itself | 15 MB footprint | yes, in one process |
+| The client's code | 10 MB heap | yes, in one process |
+| The library's WASM memory, the copy's records in it | 33 MB | yes |
+| The same records decoded, with their buffers | 24 MB heap, 14 MB beside it | yes |
+| Rows | 9 MB | yes |
+| The catalog of kinds | 5 MB | yes, for Souls of one body kind |
+| The rules' state of the world | 5 MB | all but the acting Soul's own links |
+| Titles, places, the first `look` | 7 MB | yes, but for the brief |
+| `find`'s index and the rows' words, made at the first search and never let go (until S1) | 47 MB | yes |
+| The Soul's own: queues, receipts, events, wakes | about 6 MB (the real process less the layers above) | no |
+
+What the process holds beyond that is garbage and memory not given back. A real process stood at 236 MB when quiet
+after only looking, about 290 MB when quiet after one search, 320 MB while looking and 385 MB right after a search. It
+gave its garbage back within 40 s of its last command, three Souls of three. The client keeps no walking map of its own:
+the library checks moves against the copy. So about 6 MB of one Soul is that Soul; the rest is the world, held again.
+
+**The deciding measurement: two Souls on one copy, against two processes.** `reads` is a model: one saved copy, loaded
+once, and each Soul's `look` made from it by the client's own readers. It has no socket and no sync. Two runs, 40 looks each.
+
+| Souls | A process each: memory | One copy: memory | `look` p50 / p95, separate | One copy, one after another | One copy, all at once | Longest hold of the loop, one copy |
+|---|---|---|---|---|---|---|
+| 2 | 593 to 595 MB | 304 to 317 MB | 12 / 15 ms | 12 to 13 / 15 to 16 ms | 22 to 24 / 28 to 29 ms | 45 to 72 ms |
+| 5 | 1.5 GB | 320 to 333 MB | 12 to 13 / 15 to 16 ms | 12 to 13 / 16 to 20 ms | 36 to 39 / 63 to 73 ms | 82 to 127 ms |
+| 10 | 3.0 GB | 351 to 356 MB | 13 / 16 to 17 ms | 13 / 17 to 18 ms | 70 to 74 / 121 to 135 ms | 125 to 245 ms |
+| 15 | 4.4 to 4.5 GB | 383 to 388 MB | 12 / 15 ms | 12 to 13 / 17 to 18 ms | 95 to 97 / 176 ms | 183 to 233 ms |
+
+One more Soul on the same copy costs 6 MB in the model. `look` is as fast as in its own process, until several Souls
+ask in the same instant: then they stand in line. **A trap:** the client's readers keep their last result for one kinds
+object. With a kinds object for each Soul, two Souls undid each other's work at every look: 21 ms instead of 12. Souls of one body kind must be given the same object.
+
+The shipped background process, a process a Soul against a worker thread a Soul (each with its own copy):
+
+| Souls | Separate processes | Threads of one process | `look` p50, one after another | Its p95 | `look` p50 / p95, all at once |
+|---|---|---|---|---|---|
+| 1 | 320 MB | 338 MB | 28 / 30 ms | 38 / 46 ms | 27 / 32 and 30 / 38 ms |
+| 2 | 638 MB | 564 MB | 30 / 33 ms | 38 / 44 ms | 31 / 40 and 32 / 39 ms |
+| 5 | 1.6 GB | 1.2 GB | 34 / 35 ms | 44 / 45 ms | 35 / 45 and 35 / 42 ms |
+| 10 | 3.1 GB | 2.3 GB | 36 / 37 ms | 152 / 170 ms | 44 / 60 and 46 / 57 ms |
+| 15 | 4.8 GB | 3.4 GB | 41 / 38 ms | 165 / 184 ms | 66 / 96 and 57 / 84 ms |
+
+(First number separate, second threads.) With all fifteen walking for a minute, separate processes used 74 s of CPU in
+all and threads 117 s. In a separate process the loop was held about 2 s of that minute for one Soul, 1.4 s of it by the
+world's frames, which one copy takes once.
+
+**Three ways compared, at fifteen Souls**
+
+| | Memory at 15 | What one crash takes down | Effort (estimates) | The constraint at risk |
+|---|---|---|---|---|
+| (a) One process, one thread, one copy; each Soul a part of it | about 0.6 GB; 0.9 GB as two processes of up to eight (estimates: 320 to 385 MB, and 12 to 16 MB for each more Soul) | An error in one Soul's part: that Soul, if caught at its edge. Memory run out or a fault in Node or the library: every Soul of the process, which starts again from the saved copy in about 1 s | about 31 h | "one Soul's crash does not stop another" |
+| (b) A process a Soul, the immutable part shared as bytes | about 4.3 GB (estimate: at most 38 MB saved for each Soul after the first) | One Soul | 15 to 20 h, and a library build with shared memory | none, but it does not reach the goal |
+| (c) One process, a thread a Soul, each with its copy | 3.4 GB looking, 3.8 GB walking (measured) | A thrown error: one Soul. A fault in Node or the library: all | about 8 h | the same as (a), for a quarter of the saving |
+
+(b) saves little because what is large is JavaScript objects (decoded records, rows, index), and neither a mapped file
+nor a `SharedArrayBuffer` can hold those: only the library's 33 MB and the kinds' 5 MB are bytes. Reading everything
+from bytes would mean writing every reader again. (c) works today with almost no change, but each thread decodes the
+world again. It also cannot start in a home whose path is long: the socket is then reached with `process.chdir`, which
+a thread may not call. A fourth way, a process for the world that small Soul processes ask, was set aside: `daemon.mjs`
+reads the copy's rows directly in 94 lines, and each would become a wait.
+
+**Recommended: (a), with the number of Souls in a process as a setting.** With 1 it is today's client. The proposal is 8:
+fifteen Souls are then two processes and about 0.9 GB instead of 4.8 GB, a fault takes down at most eight, and a ninth
+Soul is never refused, it starts the second process. One thread for all fifteen is not proposed at first. Walking all at
+once they would need between about 10 s and 55 s of it a minute (both estimates): the loop time counted, 1.4 s for the
+world's frames once and 0.6 s for each Soul, and all CPU counted as if it were the loop's.
+
+**How it is built**
+
+- **A world part, one a process and world:** the copy, its sync and the entries applied to it, the rows, the kinds, the
+  search index, and the saved copy's writer.
+- **A Soul part, one a Soul:** its login, its own gateway socket, its Unix socket and lock, intents and receipts, events,
+  queue, listener, wakes, plan and schedule. Commands, names and `--soul` reach the same Unix socket as today.
+- **One saved copy on disk per world and home.** Today there is one per Soul (11 MB each in Eden, in its runtime
+  folder): the issue took it to be shared already. One process writes it, under a lock; any may read it.
+- **A Soul reads the shared copy only while it is that Soul's own view.** The world keeps some things from some Souls:
+  what is in a closed container, and fields with an audience ([audience.md](../../v2/docs/audience.md), rule 3). The
+  fifteen copies had equal roots each time they were read, but that is this world on that night, not a rule. So each Soul
+  goes on receiving its own stream. One Soul's stream feeds the shared copy, and an entry is readable by another Soul
+  only once that Soul's own stream has brought the same entry. A Soul whose stream or roots differ leaves for a copy of
+  its own at once, and may come back when its roots are equal again.
+- **An error stays in its Soul.** Every callback of a Soul part runs under that Soul's name; an error that nothing
+  caught ends and restarts that part alone. When the process itself ends, each Soul's state is on disk as today: an
+  intent's sequence is written before it is sent, and nothing sends it twice.
+
+**A small safe step first (S1).** `find`'s index and the words it keeps of each row are built at the first search and kept
+until the process ends: 55 MB of heap on the saved copy of this world. Let go after ten minutes with no search, with a
+whole collection after it, they gave back 46 MB for each Soul that has searched (three runs of three), about 0.7 GB for
+fifteen, and the next search took about 0.1 s instead of 0.01 s, with the same answers. It is worth keeping with the shared copy too.
+
+**Tasks.** Ceilings in agent-hours, 31 h with S1. T1 to T4 change nothing an owner sees. T3 and T4 were sized by their
+`let`s alone: count again before either starts, and split it if it does not fit its 4 h.
+
+| Task | What | Ceiling | Must not break |
+|---|---|---|---|
+| S1 | `find`'s index is let go after ten minutes with no search | 2 h | What a search finds; a search while the index is built again |
+| T1 | The world part in a file of its own, still one Soul a process | 4 h | Entries applied and compared as now; `status`'s counts; `look`'s time |
+| T2 | One saved copy per world and home, one writer | 3 h | A damaged or foreign file is set aside, never read; a Soul whose view differs never reads another's |
+| T3 | The seven files beside `daemon.mjs` hold one Soul's values in an object, not in the module (17 `let`s; with bound references about 147 names) | 3 h | Every command's answer |
+| T4 | `daemon.mjs`'s own state (73 `let` lines, about 113 variables, and about 68 constant maps, sets and lists) in a Soul part that can be made twice; no `process.exit` inside it | 4 h | The order of a stop: last writes, lock, answer; no intent sent twice |
+| T5 | The rule of whose view is read: feeder, take-over when it leaves, a Soul's leaving and coming back | 4 h | No Soul reads what the world keeps from it, tested with a closed container and a field with an audience |
+| T6 | The host: takes a Soul on, lets one go, starts the next process at the limit; errors kept in their Soul | 4 h | `quit` stops one Soul; one login, socket, queue and listener a Soul; two chats with different Souls (#6438) |
+| T7 | Upgrade, Away, `cast` and `doctor` know a process of several Souls | 3 h | The upgrade's hand-over loses nothing (#6436); the automation contract, word for word |
+| T8 | Proof at fifteen in Eden, then the setting goes from 1 to 8 | 4 h | The switch waits for: under 1.2 GB; `look` p95 under 0.5 s with all asking at once; one Soul's error and one process killed, with nothing lost |
+
+**The size at which it is worth building:** from ten Souls of one home in one world, because #6437's ten still started
+and answered in about 4 s on 2.1 GB and #6207's five ran their live hour without it, while at today's 320 MB each ten
+take 3.1 GB and fifteen 4.8 GB, nearly all of it the same world.
+
+Not measured: the shared copy with real sockets and sync (T8), a world with something hidden from some of the Souls,
+Linux and Windows, and a process that has run for days.
+
 ## 4. The loop
 
 ```
@@ -262,5 +384,5 @@ For 0.157: 17 h of ceilings. After: 15 h.
 ## 13. Not decided here
 
 - The exact lines of `cast` and `turn` (K51, K52), within the byte limits above.
-- Whether the shared copy is worth building (K58 measures first).
+- When the shared copy is built: its design and tasks are in section 3 (#6444).
 - How many Souls one director should hold. Five is the aim; the budget, not this design, is what limits more.
