@@ -22,7 +22,8 @@ const ASKED: usize = 256;
 /// [`SHORT_OF_SHORE`] off, and its way is looked at every metre.
 const REACHED: i64 = SHORT_OF_SHORE + 1_000_000;
 /// How far its way there takes it at least for a place to be named, µm: nearer, it lies at that place already, and a steer
-/// there would not move it.
+/// there would not move it. As far from where the way to each place named before it ends: nearer, it is the same spot
+/// under another name.
 const MOVES: i64 = 2_000_000;
 
 impl Acts {
@@ -73,7 +74,8 @@ impl Acts {
     }
 
     /// The landings and the shores on the vehicle's ground that `leads` takes it to, nearest first, each with how far it
-    /// is, whole metres: none it is over or lies at already, and none kept from `body`.
+    /// is, whole metres: none it is over or lies at already, none that ends where one named before it does, and none kept
+    /// from `body`.
     fn places_it_reaches(
         &self,
         tree: &Tree,
@@ -115,6 +117,7 @@ impl Acts {
             })
             .collect();
         there.sort_unstable();
+        let mut ends = vec![here];
         (there.into_iter().take(ASKED))
             .filter(|(_, id, _)| {
                 replica::who_may::kept_from(tree, *id, who).is_none()
@@ -125,7 +128,11 @@ impl Acts {
                     return false;
                 };
                 let off = |p: [i64; 2]| (end.x - p[0]).abs().max((end.z - p[1]).abs());
-                off(*at) <= REACHED && off(here) >= MOVES
+                let new = off(*at) <= REACHED && ends.iter().all(|&p| off(p) >= MOVES);
+                if new {
+                    ends.push([end.x, end.z]);
+                }
+                new
             })
             .map(|(um, id, _)| (id, ((um + 500_000) / 1_000_000).max(1)))
             .take(NAMED)

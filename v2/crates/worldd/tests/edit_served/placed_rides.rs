@@ -362,6 +362,14 @@ fn i11936_a_steer_that_names_no_place_is_told_where_the_boat_can_go() {
     let why = asked(&mut ada);
     assert!(why.ends_with(&next(far)), "the other landing: {why}");
     assert!(place_in(&why, near).is_none(), "not where it lies: {why}");
+
+    // A second landing at the far one's spot leads to where that one does: one of the two is told.
+    y.place(120, "eden:pier", [46_000, -90_000]);
+    let twin = piers(&y, &[far, other, near]);
+    let why = asked(&mut ada);
+    assert_eq!(why.matches(" m away").count(), 1, "one spot, once: {why}");
+    let told = [far, twin].map(|id| place_in(&why, id).is_some());
+    assert!(told[0] != told[1], "one of the two: {why}");
 }
 
 /// The pond is taken away while Ada is out on it: the boat goes nowhere at once, brings her back the way it came, and is on
