@@ -32,6 +32,13 @@ const QUEUE: usize = 8;
 /// (`answers::AUDIT_TIME`, 2 ms), for a loaded machine.
 const AUDIT_MOST_US: u64 = 100_000;
 
+/// The printer's gauge in `health.json` (its `audit` that begins with the passes; the phases have one too).
+fn gauge(health: &str) -> Option<String> {
+    let (_, g) = health.split_once("\"audit\":{\"passes")?;
+    let (g, _) = g.split_once('}')?;
+    Some(format!("{{\"passes{g}}}"))
+}
+
 /// The world, run in the child: its numbers on one line of stdout.
 fn child() {
     let mut w = toggles::World::build(1, BODIES, 0);
@@ -64,19 +71,13 @@ fn child() {
     // A clock that had waited on the printer ends that tick now, and its phase tells how long it was.
     until("the clock goes on", &|| world.beat.read().0 > last + 1);
     until("the printer catches up", &|| {
-        m.health(0)
-            .split_once("\"audit\":{")
-            .is_some_and(|(_, g)| g.split('}').next().unwrap().contains("\"queued\":0,"))
+        gauge(&m.health(0)).is_none_or(|g| g.contains("\"queued\":0,"))
     });
     let audit = PHASES
         .iter()
         .position(|p| *p == "audit")
         .expect("the audit phase");
-    let health = m.health(0);
-    let gauge = health
-        .split_once("\"audit\":{\"passes")
-        .and_then(|(_, g)| g.split_once('}'))
-        .map(|(g, _)| format!("{{\"passes{g}}}"));
+    let gauge = gauge(&m.health(0));
     println!(
         "audit-print: {per_pass} faults a pass; {ticks} ticks in {} s; worst tick {} us (p99 {} us); audit phase \
          worst {} us (p99 {} us); auditor {}",
