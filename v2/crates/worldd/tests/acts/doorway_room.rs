@@ -11,43 +11,41 @@ const TICK: i64 = 50_000;
 /// its way.
 const LONG: i64 = 40_000_000;
 
-/// The doorway from the open ground into the test building: its end on the ground and its end on the floor, and a point
-/// 4 m and 2.5 m straight off each.
-struct Door {
-    ground: Id,
-    floor: Id,
+/// A way between two floors: the two, its end on each, and a point straight off each.
+struct Way {
+    nodes: [Id; 2],
     ends: [Vec3; 2],
     off: [Vec3; 2],
 }
 
-fn door(town: &Town, ground: Id, floor: Id) -> Door {
+/// The only way of `kind` between `one` and `other`, with the points off it so many mm away.
+fn way(town: &Town, kind: sim::links::Kind, [one, other]: [Id; 2], off: [i64; 2]) -> Way {
     let on = |e: &Option<sim::links::End>, n: Id| e.is_some_and(|e| e.floor == n);
     let link = (town.buildings.iter())
         .flat_map(|b| b.links.iter())
         .find(|l| {
-            l.kind == sim::links::Kind::Doorway
-                && l.ends.iter().any(|e| on(e, ground))
-                && l.ends.iter().any(|e| on(e, floor))
+            l.kind == kind
+                && l.ends.iter().any(|e| on(e, one))
+                && l.ends.iter().any(|e| on(e, other))
         })
-        .expect("a way in");
+        .expect("a way");
     let end = |n: Id| {
         let e = link.ends.iter().flatten().find(|e| e.floor == n);
         e.expect("an end").middle()
     };
-    let (out, inside) = (end(ground), end(floor));
+    let (here, there) = (end(one), end(other));
     let from = |n: Id, p: Vec3, to: Id| town.seen_from(n, p, to).expect("one world");
     // Straight on from `b`, away from `a`, by `mm`.
     let on = |a: Vec3, b: Vec3, mm: i64| {
         let d = flat(a, b) / 1000;
         Vec3::new(b.x + (b.x - a.x) * mm / d, b.y, b.z + (b.z - a.z) * mm / d)
     };
-    Door {
-        ground,
-        floor,
-        ends: [out, inside],
+    Way {
+        nodes: [one, other],
+        ends: [here, there],
         off: [
-            on(from(floor, inside, ground), out, 4_000),
-            on(from(ground, out, floor), inside, 2_500),
+            on(from(other, there, one), here, off[0]),
+            on(from(one, here, other), there, off[1]),
         ],
     }
 }
@@ -56,12 +54,30 @@ fn flat(p: Vec3, q: Vec3) -> i64 {
     (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64
 }
 
-/// Where who walks starts, on which side of the door, with an idle body at the door's end on each side of `idle`: how
-/// the walk to the other side ended, and after how long.
-fn through(outward: bool, idle: [bool; 2]) -> (Result<(), String>, i64) {
+/// Who stands at the ends of the way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Who {
+    Nobody,
+    /// With nothing to do.
+    Idle,
+    /// By its own order to stay there.
+    Stays,
+}
+
+/// One walks through the door (or up the stairs), or with `back` the other way, with `at` at its two ends: how the walk
+/// ended, and after how long.
+fn through(stairs: bool, back: bool, at: [Who; 2]) -> (Result<(), String>, i64) {
     let (town, nodes) = town_named();
-    let d = door(&town, nodes["ground"], nodes["building/floor-0"]);
-    let nodes = [d.ground, d.floor];
+    let [ground, below, above] =
+        ["ground", "building/floor-0", "building/floor-1"].map(|n| nodes[n]);
+    let d = if stairs {
+        let kind = sim::links::Kind::Stairs;
+        way(&town, kind, [below, above], [1_500, 1_500])
+    } else {
+        let kind = sim::links::Kind::Doorway;
+        way(&town, kind, [ground, below], [4_000, 2_500])
+    };
+    let nodes = d.nodes;
     let place = |who: u64, side: usize, at: Vec3| {
         let frame = Frame {
             node: nodes[side],
@@ -73,18 +89,22 @@ fn through(outward: bool, idle: [bool; 2]) -> (Result<(), String>, i64) {
             .place(id(who), frame, at, Quat::IDENTITY)
             .expect("it stands")
     };
-    let (from, to) = if outward { (1, 0) } else { (0, 1) };
+    let (from, to) = if back { (1, 0) } else { (0, 1) };
     let mut placed = vec![place(100, from, d.off[from])];
     placed.extend(
         [0, 1]
             .into_iter()
-            .filter(|&side| idle[side])
+            .filter(|&side| at[side] != Who::Nobody)
             .map(|side| place(101 + side as u64, side, d.ends[side])),
     );
     let mut b = Bodies::new(town, TICK).expect("the bodies");
     for p in placed {
         b.add_body(humanoid(), p).expect("a body");
     }
+    let stay = [0, 1].into_iter().filter(|&side| at[side] == Who::Stays);
+    b.runner
+        .staying
+        .extend(stay.map(|side| id(101 + side as u64)));
     let begun = b.start(vec![(
         id(1),
         Asked {
@@ -112,18 +132,37 @@ fn through(outward: bool, idle: [bool; 2]) -> (Result<(), String>, i64) {
 }
 
 #[test]
-fn i11875_who_stands_idle_at_a_doorway_makes_room() {
-    for outward in [true, false] {
-        for idle in [[false, false], [true, false], [false, true], [true, true]] {
-            let (how, took) = through(outward, idle);
-            println!(
-                "#11875 {}, somebody outside {}, inside {}: {how:?} after {} ms",
-                if outward { "out" } else { "in" },
-                idle[0],
-                idle[1],
-                took / 1000
-            );
-            assert_eq!(how, Ok(()), "outward {outward}, idle {idle:?}");
+fn i11875_who_stands_idle_at_a_way_through_makes_room() {
+    use Who::{Idle, Nobody};
+    for stairs in [false, true] {
+        for back in [true, false] {
+            for at in [
+                [Nobody, Nobody],
+                [Idle, Nobody],
+                [Nobody, Idle],
+                [Idle, Idle],
+            ] {
+                let (how, took) = through(stairs, back, at);
+                println!(
+                    "#11875 stairs {stairs}, back {back}, {at:?}: {how:?} after {} ms",
+                    took / 1000
+                );
+                assert_eq!(how, Ok(()), "stairs {stairs}, back {back}, {at:?}");
+            }
         }
+    }
+}
+
+/// One who is to stay in the doorway stays there: whoever wants through is told that there is no way, as before.
+#[test]
+fn i11875_who_is_to_stay_in_a_doorway_stays() {
+    use Who::{Nobody, Stays};
+    for (back, at) in [(true, [Stays, Nobody]), (false, [Nobody, Stays])] {
+        let (how, took) = through(false, back, at);
+        println!(
+            "#11875 back {back}, {at:?}: {how:?} after {} ms",
+            took / 1000
+        );
+        assert_eq!(how, Err("goal-unreachable".to_owned()), "back {back}");
     }
 }
