@@ -608,7 +608,8 @@ reach.
 The places are laid on free ground ([#11932](https://github.com/soulsimulation/soulsimulation/issues/11932)): where something solid stands on one, all of them move the least way to
 where nothing does, as far as `within_mm` or the move's reach allows. `"across": true` on a role says that two members
 stand across from each other and need the ground between them free as well: a dance of two, a hold, a touch. Where two such
-have no free ground near enough and a thing is in the way, the accept is refused `together.no-room` and names it. Without
+have no free ground near enough and a thing is in the way, the accept is refused `together.no-room` and names it
+(where more ground is in reach than one answer can ask about, it is taken, and the search goes on). Without
 the word, and in any activity of three or more, they stay round what stands in their middle: a story circle round its fire.
 An activity at its own thing stays there.
 A role's move whose last phase holds (`hold_hand`, 0.134 T2) lasts until a member leaves or walks; then both are let go.

@@ -4248,7 +4248,8 @@ fn step_of(library: &[Move], kind: &ActivityKind) -> Option<i64> {
 /// Where the two of `pair` (each with its role, in the order the activity will hold them) will stand once they have
 /// taken their places (`places::ahead`), on free ground (#11932, `places::lay`, as `pending_places` lays them).
 /// Refused where a thing stands on a place or between the two and there is no free ground as near as `kind` allows: it
-/// is named. What is no thing (water, a slope) refuses nothing: they stay where they stand. With no `town` they are not
+/// is named; ground not yet asked about after [`AT_ONCE`](sim::activity::places::AT_ONCE) refuses nothing. Nor does what
+/// is no thing (water, a slope): they stay where they stand. With no `town` they are not
 /// laid: those of an activity that has begun, or whose kind doesn't say they stand across from each other.
 fn laid_ahead(
     c: &Controller,
@@ -4257,7 +4258,7 @@ fn laid_ahead(
     step: Option<i64>,
     pair: [(Id, &replica::activity::Role); 2],
 ) -> R<Vec<Option<Vec3>>> {
-    use sim::activity::places::{Laid, Lay, Search, ahead, lay};
+    use sim::activity::places::{AT_ONCE, Laid, Lay, Search, ahead, lay};
     let at = |b: Id| (c.body(b)).map(|m| (sim::index::place_of(m).0, m.pose.position));
     let size = |b: Id| (c.build(b)).map_or(replica::kinds::sizes::Size::Standard, |x| x.size);
     let members = pair.map(|(b, r)| (r, at(b)));
@@ -4278,16 +4279,21 @@ fn laid_ahead(
     };
     let laid = [of(0, *a0, p0), of(1, *a1, p1)];
     let by = |p: Vec3, (dx, dz): (i64, i64)| Vec3::new(p.x + dx, p.y, p.z + dz);
-    let (mut search, mut asks) = (Search::default(), usize::MAX);
+    let (mut search, mut asks) = (Search::default(), AT_ONCE);
     let v = lay(&laid, middle, &[], &mut search, &mut asks, |m, v| {
         c.body(m.body)
             .is_some_and(|b| town.leads_from(b, by(m.place, v), by(middle, v)))
     });
-    if let Lay::At(v) = v {
-        for p in places.iter_mut().flatten() {
-            *p = by(*p, v);
+    match v {
+        Lay::At(v) => {
+            for p in places.iter_mut().flatten() {
+                *p = by(*p, v);
+            }
+            return Ok(places);
         }
-        return Ok(places);
+        // `pending_places` looks on, from tick to tick.
+        Lay::GoesOn => return Ok(places),
+        Lay::Nowhere => {}
     }
     let met = |m: &Laid| town.between(c.body(m.body)?, m.place, middle);
     match laid.iter().find_map(met) {

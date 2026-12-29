@@ -298,6 +298,10 @@ pub enum Lay {
 /// clock, so every copy of the world finds the same ground at the same tick. The rest is asked in the ticks after.
 pub const ASKS: usize = 100;
 
+/// How many times the accept of an offer asks it, at one time, before it answers: all of a touch's shifts, and the
+/// nearest of a dance's. What it leaves open is asked in the ticks after it, so nothing is refused unasked.
+pub const AT_ONCE: usize = 5 * ASKS;
+
 /// How far to shift places as they are first laid (#11932), µm on the ground (x, z): none where the ground of each is
 /// free (`free`: a member and the shift), else the least shift at which it is and every member may still walk to its
 /// place ([`Laid::within`], [`Laid::step`]), clear of the bodies `still` at rest too where there is such ground. Places
