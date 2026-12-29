@@ -8,7 +8,7 @@ import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
 import type { RideSide } from './scene-hold.ts';
 import type { SceneStay } from './scene-stay.ts';
 import { scenesPiece } from './scenes-load.ts';
-import { WorldDirector, MIN_CUT, MAX_HOLD, activityScore, candidates, placeOf, landmarkPose, type DirectorBody, type DirectorChoice, type Landmark } from './WorldDirector.ts';
+import { WorldDirector, BREATH_EVERY, MIN_CUT, MAX_HOLD, activityScore, candidates, placeOf, landmarkPose, type DirectorBody, type DirectorChoice, type Landmark } from './WorldDirector.ts';
 import { WORLD_PLACE_VIEWS, REGION_PLACE_VIEWS } from './WorldPlaces.ts';
 import { WorldTour, openingMove, type TourView } from './WorldTour.ts';
 import { speakingNow, speaksNow } from './dialogue-speaking.ts';
@@ -835,7 +835,7 @@ export class WorldBroadcast {
       }
       if (out === 'reject' && on()) { broadcastLog('reject', choice.key); scenes!.elsewhere(wallSeconds); }
       // (#10945: still at work, and only silence besides: from another side, as `picker.turns` says in the next frame)
-      else if (out === 'reject' && this.picker.goesOn(choice, wallSeconds)) { broadcastLog('goes-on', choice.key); this.lastPick = -Infinity; }
+      else if (out === 'reject' && this.picker.goesOn(choice, wallSeconds)) { broadcastLog('goes-on', choice.key); this.lastPick = -Infinity; const p = this.onScreen?.position; if (p) this.stage.screen(choice.focus, [p[0], p[1], p[2]], wallSeconds + BREATH_EVERY); }
       else if (out === 'reject') { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.refused = choice.key; }
       else if (out && !('round' in out)) {
         { const s = on(); if (s && wallSeconds < s.plain) { s.plain = -Infinity; s.settled = true; } }

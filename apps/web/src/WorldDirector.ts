@@ -605,10 +605,11 @@ export class WorldDirector {
     this.act(input, all);
     // (#11098: several of the rules keep the choice on screen; a Soul or scene the page has refused is none. A view's refusal only means: leave it now)
     const found = this.carrying(input, all) ?? this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), settled = found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always({ ...input, landmarks: views }, raw);
+    this.otherSide = false;
     const over = this.stoodLong(input, settled) ? this.goesOver(input, offered, settled as SubjectChoice) : null, choice = over ?? this.breathe({ ...input, landmarks: input.landmarks.length ? input.landmarks : views }, offered) ?? settled;
     if (choice) this.soulFirst = false;
     // (#10945: any town view whoever is at work is left for, with only silence besides, is a short one)
-    if (this.quietThere && !this.breath && choice?.kind === 'landmark' && this.current?.kind === 'subjects' && this.atItAt.has(this.current.focus)) this.breath = { from: this.current.key, view: choice.key };
+    if (this.quietThere && !this.breath && choice?.kind === 'landmark' && this.current?.kind === 'subjects' && this.atItAt.has(this.current.focus)) this.breath = { from: this.current.key, of: this.current.members, view: choice.key };
     if (!over && this.stoodLong(input, choice) && !this.silent(input, choice as SubjectChoice)) { this.turns++; this.turnedAt = now; }
     if (aside && choice?.kind === 'landmark' && choice !== this.current) choice.near = true;
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
@@ -627,7 +628,7 @@ export class WorldDirector {
       this.lastCut = now; this.noise.clear();
     }
     this.line.done();
-    if (choice && choice !== this.current) { if (choice.key !== this.current?.key) { this.since = this.shownAt = now; this.turns = 0; this.turn = choice.kind === 'subjects' && (choice === this.idler || (choice.score < LANDMARK_SCORE && idleTurns(input))) ? 'idle' : null; this.dozer = this.turn && !night(input) && allAsleep(input) ? choice.key : null; } this.current = choice; }
+    if (choice && choice !== this.current) { if (choice.key !== this.current?.key) { this.since = this.shownAt = now; if (this.otherSide) { this.turns++; this.turnedAt = now; } else this.turns = 0; this.turn = choice.kind === 'subjects' && (choice === this.idler || (choice.score < LANDMARK_SCORE && idleTurns(input))) ? 'idle' : null; this.dozer = this.turn && !night(input) && allAsleep(input) ? choice.key : null; } this.current = choice; }
     if (choice?.kind !== 'subjects' || choice.tier !== 1) this.waited = false;
     if (choice) this.mark(choice, input);
     this.rememberTalk();
@@ -664,7 +665,7 @@ export class WorldDirector {
   private atItAt = new Map<string, number>();
   /** Who was on screen in silence with others, and until when they are not gone back to while somebody who is at something can be shown, though
    *  that one pauses between two moves. One of them who begins something is not kept waiting. */
-  private hushed = new Map<string, number>(); private quietThere = false; private breathAt = -Infinity; private breath: { from: string; view: string | null } | null = null;
+  private hushed = new Map<string, number>(); private quietThere = false; private breathAt = -Infinity; private breath: { from: string; of: readonly string[]; view: string | null } | null = null; private otherSide = false;
   /** #10945: whoever carries is not left for another in the middle of it (CARRY_HOLD). */
   private carrying(input: DirectorInput, all: readonly SubjectChoice[]): SubjectChoice | null {
     const cur = this.current; if (cur?.kind !== 'subjects' || !(input.now - (this.loadedAt.get(cur.focus) ?? -Infinity) < CARRY_HOLD)) return null;
@@ -1070,22 +1071,24 @@ export class WorldDirector {
       this.breath = null; if (on?.kind !== 'subjects' || on.key !== b.from) return null;
       const p = input.bodies.find(x => x.id === on.focus)?.p, busy = input.speaking.size > 0 || offered.some(c => this.fresh(c, now));
       const v = busy || !p || now - this.lastCut < MIN_CUT ? null : this.landmark(input, now, false, [p[0], p[2]]);
-      if (v?.kind === 'landmark') { this.breath = { from: b.from, view: v.key }; return v; }
+      if (v?.kind === 'landmark') { this.breath = { ...b, view: v.key }; return v; }
       this.turns++; this.turnedAt = now; return null;
     }
     if (on?.key === b.view && this.since > -Infinity && now - Math.max(this.lastCut, this.since) < MIN_CUT) return on;
     this.breath = null; if (on?.kind === 'landmark') this.breathAt = now;
     const to = offered.filter(c => this.atItAt.has(c.focus) && this.refusedUntil(c) <= now);
-    return to.find(c => c.key !== b.from) ?? to[0] ?? null;
+    const next = to.find(c => c.key !== b.from) ?? to[0] ?? null;
+    // (over to one who is in the picture already, or back to them after a view: from another side)
+    this.otherSide = !!next && next.members.some(m => b.of.includes(m)); return next;
   }
   /** The page has nothing new to show of the Soul on screen. One still at work, when several who are silent together are all there is
    *  besides, is shown from another side (`turns`) and not barred; asked again within MIN_HOLD s it is another matter: something is in the way. */
   goesOn(c: DirectorChoice, now: number): boolean {
     if (!this.cast || c.kind !== 'subjects' || c.key !== this.current?.key || c.tier != null || !this.atItAt.has(c.focus) || !this.quietThere) return false;
     // (somebody else at work, though they pause: over to them, not to the town)
-    if (this.offered?.some(o => o.focus !== c.focus && this.atItAt.has(o.focus) && this.refusedUntil(o) <= now)) { this.breath = { from: c.key, view: c.key }; return false; }
+    if (this.offered?.some(o => o.focus !== c.focus && this.atItAt.has(o.focus) && this.refusedUntil(o) <= now)) { this.breath = { from: c.key, of: c.members, view: c.key }; return false; }
     if (now - Math.max(this.turnedAt, this.since) < MIN_HOLD) return false;
-    if (now - Math.max(this.lastView, this.breathAt) >= BREATH_EVERY) this.breath = { from: c.key, view: null }; else { this.turns++; this.turnedAt = now; }
+    if (now - Math.max(this.lastView, this.breathAt) >= BREATH_EVERY) this.breath = { from: c.key, of: c.members, view: null }; else { this.turns++; this.turnedAt = now; }
     return true;
   }
   /** #10945: whether these are several who only sit or stand together: none of them, nor anybody beside them, has done, said or carried anything for

@@ -546,15 +546,16 @@ const BIRDBATH:[number,string,string,number,number][]=[[0.0,"ana","idle",42.0,34
 /** The scene as Broadcast plays it: the director is told what was on screen, and at `refused` s that the one on screen can't be filmed; after `told` s
  *  from one side there is nothing new to show of a choice. */
 const birdbath=(seed:number,refused=Infinity,views:Landmark[]=[],told=Infinity)=>{
-  const d=new WorldDirector(seed,{cast:true}),shots:{who:string;from:number;to:number}[]=[],now=new Map<string,ReturnType<typeof body>>();let i=0,open:{key:string;souls:string[];t0:number}|null=null,left=refused,side=0,turns=0;
+  const d=new WorldDirector(seed,{cast:true}),shots:{who:string;from:number;to:number;stood:number}[]=[],now=new Map<string,ReturnType<typeof body>>();let i=0,open:{key:string;souls:string[];t0:number}|null=null,left=refused,side=0,turns=0,drawn=0;const scene=(w?:string)=>w==='ana'||w==='ben'?'work':w; // (`stood`: how long one picture stands; the two at work are in it together)
   for(let t=0;t<120;t+=.05){
     for(;i<BIRDBATH.length&&BIRDBATH[i][0]<=t;i++){const [,id,a,x,z]=BIRDBATH[i];now.set(id,body(id,x,z,a));}
     const c=d.choose({bodies:[...now.values()],speaking:new Map(),now:t,landmarks:views,daylight:.8}),key=c?.key??'none',who=c?.kind!=='subjects'?'view':'eli fay'.includes(c.focus)?'silent':c.focus;
     if(!open||open.key!==key||t-open.t0>=8){if(open)d.remember({key:open.key,souls:open.souls,t0:open.t0,t1:t,scale:'M',move:'still',view:open.souls.length?null:open.key,place:null,tier:null});if(open?.key!==key){d.noteCut(t);side=t;}open={key,souls:c?.kind==='subjects'?c.members:[],t0:t};}
     if(t>=left&&c?.kind==='subjects'&&c.members.length===1){d.reject(key,t);left=Infinity;}
-    if(d.turns!==turns){turns=d.turns;side=t;}
+    if(d.turns!==turns){turns=d.turns;side=t;if(d.anew)drawn=t;}
+    if(scene(shots.at(-1)?.who)!==scene(who))drawn=t;
     if(c?.kind==='subjects'&&t-side>=told&&!d.goesOn(c,t))d.reject(key,t);
-    if(shots.at(-1)?.who!==who)shots.push({who,from:t,to:t});shots.at(-1)!.to=t;
+    if(shots.at(-1)?.who!==who)shots.push({who,from:t,to:t,stood:0});const on=shots.at(-1)!;on.to=t;on.stood=Math.max(on.stood,t-drawn);
   }
   return shots;
 };
@@ -578,6 +579,8 @@ test('#10945: on a recorded scene a town view between those at work is short and
     assert.ok(views.length>=2&&views.every((s,k)=>s.to-s.from<=MIN_CUT+.5&&(!k||s.from-views[k-1].to>=30)),say);
     assert.ok(air('silent')>=.1*120&&air('silent')<=.25*120&&air('ana')+air('ben')>=.6*120,say);
     assert.ok(shots.every(s=>s.to-s.from<=MAX_HOLD+1),say);
+    // (side by side they are in one picture: over from one to the other is a new side, or it stands too long)
+    assert.ok(shots.every(s=>s.stood<=15),`${say}; stood ${shots.map(s=>s.stood.toFixed(0))}`);
   }
 });
 test('#10945: with nobody else, or others as silent as they are, those who sit together are shown as long as before',()=>{
