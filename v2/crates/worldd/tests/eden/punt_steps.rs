@@ -45,10 +45,15 @@ fn steps_of(facts: &str) -> Vec<String> {
             J::Int(n) => *n as i64,
             _ => i64::MAX,
         };
-        let on_the_bank = floor.get("polygon").and_then(J::arr).unwrap().iter().all(|p| {
-            let p = p.arr().unwrap();
-            (-34_800..=-30_000).contains(&int(&p[0])) && int(&p[1]).abs() == 1_300
-        });
+        let on_the_bank = floor
+            .get("polygon")
+            .and_then(J::arr)
+            .unwrap()
+            .iter()
+            .all(|p| {
+                let p = p.arr().unwrap();
+                (-34_800..=-30_000).contains(&int(&p[0])) && int(&p[1]).abs() == 1_300
+            });
         if deck && on_the_bank {
             out.push(id);
         }
@@ -120,7 +125,11 @@ impl Ride {
             std::thread::sleep(Duration::from_secs(1));
             let (node, p) = end_pose(dir).expect("a body");
             let m = |v: i64| v as f64 / 1e6;
-            let on = if node == self.ground { "" } else { " (not on the ground)" };
+            let on = if node == self.ground {
+                ""
+            } else {
+                " (not on the ground)"
+            };
             format!("x {:.1} z {:.1} feet {:.2}{on}", m(p.x), m(p.z), m(p.y))
         };
         let top = self.walk(soul, -28.0);
@@ -129,7 +138,10 @@ impl Ride {
         for _ in 0..10 {
             let w = BTreeMap::from([(1, Value::Map(words.clone()))]);
             worn = soul.act(skills::wear::VERB, None, w);
-            if !worn.as_ref().is_err_and(|e| e.starts_with("body-change-stale")) {
+            if !worn
+                .as_ref()
+                .is_err_and(|e| e.starts_with("body-change-stale"))
+            {
                 break;
             }
             std::thread::sleep(Duration::from_secs(1));
@@ -205,10 +217,15 @@ fn punt_steps_as_one_thing_do_what_the_twelve_boards_do() {
     let bodies = scratch.join("bodies.json");
     let list = CLASSES.iter().enumerate().map(|(k, class)| {
         let hash = format!("{}{}", k + 1, k + 1).repeat(32);
-        format!(r#"{{"preset":"{class}","hash":"{hash}","size":"{class}","height":1700,"hover":0}}"#)
+        format!(
+            r#"{{"preset":"{class}","hash":"{hash}","size":"{class}","height":1700,"hover":0}}"#
+        )
     });
     let list: Vec<String> = list.collect();
-    let catalogue = format!(r#"{{"format":"souls/bodies/1","bodies":[{}]}}"#, list.join(","));
+    let catalogue = format!(
+        r#"{{"format":"souls/bodies/1","bodies":[{}]}}"#,
+        list.join(",")
+    );
     std::fs::write(&bodies, catalogue).unwrap();
     let creator = Id::new(Scope([0xc7; 16]), 1).unwrap();
     let named = format!("{}-1", replica::encode::to_hex(&creator.scope().0));
@@ -219,7 +236,12 @@ fn punt_steps_as_one_thing_do_what_the_twelve_boards_do() {
     let shown = lines.iter().find_map(|l| l.trim().strip_prefix(&tag));
     let shown = shown.expect("the punt's id line");
     let punt = Id::new(lineage, shown.split(':').nth(1).unwrap().parse().unwrap()).unwrap();
-    let ride = Ride { ground, punt, period, t0 };
+    let ride = Ride {
+        ground,
+        punt,
+        period,
+        t0,
+    };
     let slow = Some(Duration::from_secs(400));
 
     let mut soul = join(&dir, 1, lineage);
@@ -236,7 +258,9 @@ fn punt_steps_as_one_thing_do_what_the_twelve_boards_do() {
     let mut sequence = 0;
     let away: Vec<Op> = gone
         .iter()
-        .map(|id| Op::Remove { node: Ref::Node(im.nodes[id]) })
+        .map(|id| Op::Remove {
+            node: Ref::Node(im.nodes[id]),
+        })
         .collect();
     creator_edit(&mut connect(&dir), creator, lineage, &mut sequence, &away).expect("removed");
     std::thread::sleep(Duration::from_secs(20));
@@ -245,7 +269,10 @@ fn punt_steps_as_one_thing_do_what_the_twelve_boards_do() {
     drop((soul, served));
     served = serve_again(&dir);
     let none = counts(&dir);
-    assert_eq!(live, none[1], "the classes told after the edit are those of a start");
+    assert_eq!(
+        live, none[1],
+        "the classes told after the edit are those of a start"
+    );
 
     // One new kind and one thing of it.
     let everyone = replica::world_model::Audience::Everyone;
@@ -273,7 +300,10 @@ fn punt_steps_as_one_thing_do_what_the_twelve_boards_do() {
             slot: None,
             position: AT,
             orientation: Quat::IDENTITY,
-            support: Support::Surface { surface: ground, height: 0 },
+            support: Support::Surface {
+                surface: ground,
+                height: 0,
+            },
         },
         audience: everyone,
         fields: BTreeMap::from([(101, Value::Bytes(PLACE.as_bytes().to_vec()))]),
@@ -287,12 +317,29 @@ fn punt_steps_as_one_thing_do_what_the_twelve_boards_do() {
     drop(served);
     served = serve_again(&dir);
     let one = counts(&dir);
-    assert_eq!(live, one[1], "the classes told after the edit are those of a start");
+    assert_eq!(
+        live, one[1],
+        "the classes told after the edit are those of a start"
+    );
     for (what, k) in [("uses no body reaches", 0), ("places closed to a class", 1)] {
-        println!("{what}: {} with the boards, {} with none, {} with the one thing", first[k].len(), none[k].len(), one[k].len());
-        println!("  only with none: {:?}", none[k].difference(&first[k]).collect::<Vec<_>>());
-        println!("  only with the boards: {:?}", first[k].difference(&none[k]).collect::<Vec<_>>());
-        println!("  the one thing's own: {:?}", one[k].symmetric_difference(&first[k]).collect::<Vec<_>>());
+        println!(
+            "{what}: {} with the boards, {} with none, {} with the one thing",
+            first[k].len(),
+            none[k].len(),
+            one[k].len()
+        );
+        println!(
+            "  only with none: {:?}",
+            none[k].difference(&first[k]).collect::<Vec<_>>()
+        );
+        println!(
+            "  only with the boards: {:?}",
+            first[k].difference(&none[k]).collect::<Vec<_>>()
+        );
+        println!(
+            "  the one thing's own: {:?}",
+            one[k].symmetric_difference(&first[k]).collect::<Vec<_>>()
+        );
     }
 
     let mut soul = reconnect(&dir, 1, seq, lineage);
