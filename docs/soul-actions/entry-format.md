@@ -1243,7 +1243,8 @@ entries.slot-narrowed`), and gets the release's other entries.
   sends next, its `leave` of the thing. It releases no one: each member leaves by its own leave, as ever. Only an
   entry whose roles are its links may say it.
 - **either_way** (#11808, optional): `true` on an act of two walks, to one end of the thing and to the other (a bridge's
-  `cross`): it is walked from the end the walker comes to and ends at the other, so asked again it goes back. Without it
+  `cross`): it is walked from the end the walker comes to and ends at the other, so asked again it goes back. Where the
+  far end is an area it ends on the ground past it (#11970), or by that end where nobody can stand there. Without it
   the two walks keep their written order, as a round or a procession wants.
 - **takes**: named arguments, typed `slot`, `part`, `thing`, `text`, `duration`, `count` or `placement` (one of the
   placement words below, chosen when the form is done; a `put` step's `place.at` may be such an argument). A `slot` or `thing` may
