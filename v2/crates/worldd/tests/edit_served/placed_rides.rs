@@ -106,6 +106,10 @@ impl Shore {
 
     /// The creator puts down a thing of the library's `kind`: its id.
     fn place(&self, seq: u64, kind: &str, at: [i64; 2]) -> Id {
+        self.place_with(seq, kind, at, BTreeMap::new())
+    }
+
+    fn place_with(&self, seq: u64, kind: &str, at: [i64; 2], fields: BTreeMap<u64, Value>) -> Id {
         let is = |k: &str| replica::world_model::plain(k) == kind;
         let (_, rules) = served_copy(&self.w);
         let full = rules.kinds.keys().find(|k| is(k)).expect("pinned").clone();
@@ -117,7 +121,7 @@ impl Shore {
                 parent: Ref::Node(self.w.ground),
                 at: self.spot(at),
                 audience: Audience::Everyone,
-                fields: BTreeMap::new(),
+                fields,
             },
         );
         self.of(kind).expect("it was put down")
@@ -363,8 +367,17 @@ fn i11936_a_steer_that_names_no_place_is_told_where_the_boat_can_go() {
     assert!(why.ends_with(&next(far)), "the other landing: {why}");
     assert!(place_in(&why, near).is_none(), "not where it lies: {why}");
 
-    // A second landing at the far one's spot leads to where that one does: one of the two is told.
-    y.place(120, "eden:pier", [46_000, -90_000]);
+    // A second landing, drawn round the far one's planks, leads to where that one does: one of the two is told.
+    let corner = |[x, z]: [i64; 2]| Value::Array([x, z].map(int).to_vec());
+    let round = [
+        [36_000, -92_000],
+        [56_000, -92_000],
+        [56_000, -88_000],
+        [36_000, -88_000],
+    ];
+    let drawn = Value::Array(round.map(corner).to_vec());
+    let drawn = BTreeMap::from([(import_eden::F_OUTLINE, drawn)]);
+    y.place_with(120, "eden:pier", [0, 0], drawn);
     let twin = piers(&y, &[far, other, near]);
     let why = asked(&mut ada);
     assert_eq!(why.matches(" m away").count(), 1, "one spot, once: {why}");
