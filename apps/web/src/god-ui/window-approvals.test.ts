@@ -103,5 +103,7 @@ test('#11909: a page waits for its agent from the first press of New Soul until 
   assert.equal(a.newSoulAwaited(s, 1000 + a.ASKED_MS), 1000 + a.ASKED_MS);
   a.newSoulCame(s);
   assert.equal(a.newSoulAwaited(s, 1001 + a.ASKED_MS), null);
+  a.newSoulAsked(s, 5000, 'elsewhere');
+  assert.deepEqual([a.newSoulAwaited(s, 6000, 'elsewhere'), a.newSoulAwaited(s, 6000)], [5000, null], 'pressed on the home page: the world it is for waits, no other');
   assert.equal(a.newSoulAwaited(null, 1000), null);
 });
