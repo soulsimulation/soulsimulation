@@ -29,11 +29,13 @@ fn wave_world(
         json::parse(&std::fs::read_to_string(root.join("greetings/wave_together.json")).unwrap())
             .unwrap();
     super::member_steps::work(&mut entry, "moves");
-    std::fs::copy(
-        root.join("scenery/pier_stump.json"),
-        entries.join("pier_stump.json"),
-    )
-    .unwrap();
+    // A post, 10 cm thick: it fits between the two where they are born.
+    let post = std::fs::read_to_string(root.join("scenery/pier_stump.json")).unwrap();
+    let thin = post
+        .replace("[300, 1100, 300]", "[100, 1100, 100]")
+        .replace("[0, 0, 150, 150, 0, 0, 1100]", "[0, 0, 50, 50, 0, 0, 1100]");
+    assert_ne!(thin, post);
+    std::fs::write(entries.join("pier_stump.json"), thin).unwrap();
     // Two required places: the world waits for both joined members before placing either.
     let json::Value::Obj(root) = &mut entry else {
         panic!("entry")
