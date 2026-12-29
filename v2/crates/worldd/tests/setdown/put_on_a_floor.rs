@@ -1378,7 +1378,7 @@ fn village() -> (String, String, String) {
 /// 0.79 m) to a point beside the table, and out again.
 ///
 /// - **Where it fits**, 1 m from the table: it ends there.
-/// - **A little too close for it**, 0.37 m from the table's leg, where a standard body fits: it ends beside the table in
+/// - **A little too close for it**, 0.36 m from the table's leg, where a standard body fits: it ends beside the table in
 ///   the same room and says so. Before, the only floor found at that point for its size was the flat roof, and the walk
 ///   was refused `spot-none-free`.
 #[test]
@@ -1390,7 +1390,7 @@ fn i11675_a_medium_body_walks_through_a_cottage_door_to_a_point_beside_a_table()
     let mut wrong = Vec::new();
     for (what, point, moved) in [
         ("where it fits", [35_175, 16_500], false),
-        ("too close to its leg", [35_175, 14_960], true),
+        ("too close to its leg", [35_175, 15_050], true),
     ] {
         let (on, off, end, why) = r.walk_to_point(outside, point);
         println!(
