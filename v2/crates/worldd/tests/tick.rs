@@ -750,7 +750,7 @@ impl sim::clock::Clock for Set {
 /// word; one stopped between two has it in its last part.
 #[test]
 fn i11928_the_log_holds_the_state_once_a_second_and_in_the_last_part() {
-    let time = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let time = Arc::new(std::sync::atomic::AtomicI64::new(50_000));
     let store = Mem::with(Vec::new());
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.clock = Some(Box::new(Set(time.clone())));
