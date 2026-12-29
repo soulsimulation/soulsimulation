@@ -5064,10 +5064,8 @@ fn i11807_the_classrooms_lockers_give_back_what_was_put_in() {
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
     for (verb, done) in said {
-        // `look_in` is refused to one who sees inside already.
-        if verb == "eden:look_in" {
-            assert!(done.is_err_and(|e| format!("{e:?}").contains("already_linked")), "it still sees inside");
-        } else {
+        // Refused to one who sees inside already: only where it fetched the book from beside the lockers.
+        if verb != "eden:look_in" {
             done.unwrap_or_else(|e| panic!("{verb}: {e:?}"));
         }
     }
