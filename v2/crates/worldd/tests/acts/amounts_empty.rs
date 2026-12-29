@@ -48,6 +48,9 @@ fn entry_of(kind: &str) -> Json {
         "eden:planter" => {
             include_str!("../../../../../content/kinds/garden/planter.json")
         }
+        "eden:watering_can" => {
+            include_str!("../../../../../content/kinds/garden/watering_can.json")
+        }
         "eden:workbench" => include_str!("../../../../../content/kinds/furniture/workbench.json"),
         "eden:pot" => include_str!("../../../../../content/kinds/kitchen/pot.json"),
         "eden:hand_spindle" => include_str!("../../../../../content/kinds/fibre/hand_spindle.json"),
@@ -536,6 +539,36 @@ fn planter(stage: &str, compost: u64) -> Thing {
         (34, Value::Uint(compost)),
     ]);
     (it(), "eden:planter", it_at(), fields, None)
+}
+
+/// #11954: a bed watered from a can takes what the can has, and the can has that much less.
+#[test]
+fn a_bed_is_watered_with_what_is_in_the_can_and_an_empty_can_is_refused() {
+    println!("a sown planter, a can with 250 g beside it");
+    let still = |value| {
+        replica::timed::Timed {
+            value,
+            per_s: 0,
+            set_us: 0,
+        }
+        .to_value()
+    };
+    let mut bed = planter("seed", 0);
+    bed.3.insert(28, still(398_500));
+    let can = beside();
+    let mut r = Round::new(vec![
+        bed,
+        (can, "eden:watering_can", beside_at(), count(28, 250), None),
+    ]);
+    r.act(can, "take", &[], 10).act(it(), "water", &[], 20);
+    let soil = r.field(it(), 28);
+    let soil = soil.as_ref().and_then(replica::timed::Timed::from_value);
+    assert_eq!(soil.map(|t| t.value), Some(648_500), "250 g more, in mg");
+    assert_eq!(r.field(can, 28), Some(Value::Uint(0)), "out of the can");
+    r.act(it(), "water", &[], 20);
+    assert!(r.why.contains("fill it first"), "it says: {}", r.why);
+    assert_eq!(r.ends(), ["take: yes", "water: yes", "water: field_differs"]);
+    r.world.stop();
 }
 
 #[test]
