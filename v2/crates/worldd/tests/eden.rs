@@ -4948,7 +4948,8 @@ fn walk_by_form(facts: &str, at: &str, today: &str, verb: &str, tag: &str) -> Wa
 }
 
 /// The rows of `track` (as [`Walked`]'s) where the body stood on the open ground on wading ground or water, by Eden's
-/// own walk map (`facts`): a walker (hands, no wading or swimming) may never be there.
+/// own walk map (`facts`): a walker (hands, no wading or swimming) may never be there. The map answers for whole
+/// millimetres, and a walk may keep to the water's very edge: a row counts only with no dry ground a millimetre from it.
 fn wet_rows(facts: &str, track: &[(u64, Id, f64, f64)]) -> Vec<(u64, f64, f64)> {
     let im = import_eden::load(&std::fs::read_to_string(facts).unwrap()).expect("Eden loads");
     let ground = im.nodes["ground"];
@@ -4961,14 +4962,20 @@ fn wet_rows(facts: &str, track: &[(u64, Id, f64, f64)]) -> Vec<(u64, f64, f64)> 
     )
     .expect("the town");
     let all = sim::routes::WADE | sim::routes::SWIM;
+    let beside = [(-1_000, 0), (1_000, 0), (0, -1_000), (0, 1_000)];
     track
         .iter()
         .filter(|t| t.1 == ground)
         .filter(|t| {
             let at = replica::pose::Vec3::new((t.2 * 1e6) as i64, 0, (t.3 * 1e6) as i64);
-            town.map
+            let wet = town
+                .map
                 .spot_for(ground, at, all)
-                .is_some_and(|s| town.map.piece(s.piece).ground != sim::gaits::Ground::Dry)
+                .is_some_and(|s| town.map.piece(s.piece).ground != sim::gaits::Ground::Dry);
+            wet && !beside.iter().any(|(x, z)| {
+                let by = replica::pose::Vec3::new(at.x + x, 0, at.z + z);
+                town.map.spot_for(ground, by, 0).is_some()
+            })
         })
         .map(|t| (t.0, t.2, t.3))
         .collect()
@@ -4976,8 +4983,9 @@ fn wet_rows(facts: &str, track: &[(u64, Id, f64, f64)]) -> Vec<(u64, f64, f64)> 
 
 /// #3890 A1: born on either bank of the west river's stone bridge (today's e_d10385f7, a deck of 18 stepped slabs laid
 /// in the world's frame from (-252, -61) to (-225, -55) m, over the 7 m river), a Soul crosses it by its own entry
-/// (`cross`: `end_a`, then `end_b`), three starts a bank. Each ends `done` within 2.5 m of the east end, having stood
-/// on the deck, and never stands in the river ([`wet_rows`]).
+/// (`cross`), three starts a bank. Each ends `done` within 2.5 m of the end across the river (#11808: who came from the
+/// east crossed twice and was back in the east), having come past the deck's middle once, and never stands in the river
+/// ([`wet_rows`]).
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn i3890_the_river_stone_bridge_is_crossed_from_each_bank() {
@@ -5018,10 +5026,22 @@ fn i3890_the_river_stone_bridge_is_crossed_from_each_bank() {
         let end = w.track.last().map(|t| (t.1, t.2, t.3));
         let on_deck = w.track.iter().any(|t| t.1 == deck);
         let wet = wet_rows(&facts, &w.track).len();
-        let to_end = end.map_or(f64::INFINITY, |e| (e.1 + 225.0).hypot(e.2 + 55.0));
+        // (its west end at (-252, -61), its east end at (-225, -55))
+        let across = if at.starts_with("-25") {
+            (-225.0, -55.0)
+        } else {
+            (-252.0, -61.0)
+        };
+        let to_end = end.map_or(f64::INFINITY, |e| (e.1 - across.0).hypot(e.2 - across.1));
+        // How often it comes past the river's middle: the side by the way along the deck.
+        let mut sides: Vec<bool> = (w.track.iter())
+            .map(|t| (t.2 + 238.5) * 27.0 + (t.3 + 58.0) * 6.0 > 0.0)
+            .collect();
+        sides.dedup();
+        let past = sides.len().saturating_sub(1);
         println!(
-            "BRIDGE from ({at}): {:?} in {:.1} s; on the deck {on_deck}; {wet} rows in water; ends {to_end:.2} m from \
-             the east end, on {}",
+            "BRIDGE from ({at}): {:?} in {:.1} s; on the deck {on_deck}; past the middle {past} times; {wet} rows in water; \
+             ends {to_end:.2} m from the end across, on {}",
             w.done.as_ref().map(|_| "done"),
             w.secs,
             if end.map(|e| e.0) == Some(deck) {
@@ -5030,7 +5050,7 @@ fn i3890_the_river_stone_bridge_is_crossed_from_each_bank() {
                 "the ground"
             }
         );
-        if w.done.is_err() || !on_deck || wet > 0 || to_end > 2.5 {
+        if w.done.is_err() || !on_deck || past != 1 || wet > 0 || to_end > 2.5 {
             wrong.push(*at);
         }
     }
@@ -5047,7 +5067,7 @@ fn i11827_a_soul_slides_down_the_parks_slide() {
     let text = std::fs::read_to_string(&facts).unwrap();
     let im = import_eden::load(&text).expect("Eden loads");
     let slide = im.nodes[&facts_id(&text, "park-slide")];
-    let (served, mut soul, dir) = serve(&facts, "17.0,97.0", "i11827", im.nodes["world"].scope());
+    let (served, mut soul, dir) = serve(&facts, "21.0,97.0", "i11827", im.nodes["world"].scope());
     soul.0
         .set_read_timeout(Some(Duration::from_secs(300)))
         .unwrap();
@@ -5093,7 +5113,8 @@ fn i11827_a_soul_slides_down_the_parks_slide() {
         assert!(off.abs() < 60 && p[0].abs() < 60, "over the chute: {p:?}");
     }
     let (seated, end) = rows.last().expect("a row");
-    let (x, z) = (end[0] - 20_000, end[2] - 101_500);
+    // The slide stands at (24.0, 99.5): the playground went 4 m east (#11386).
+    let (x, z) = (end[0] - 24_000, end[2] - 101_500);
     assert!(
         !seated && x.abs() < 1_500 && z.abs() < 1_500,
         "by its foot: {end:?}"
@@ -5143,6 +5164,18 @@ fn i3890_a_soul_walks_round_the_park_pond() {
             .map(|r| r.join().unwrap())
             .collect::<Vec<_>>()
     });
+    // The measure itself: a row on the line that is the water's edge in the west is not wet, one 5 mm past it and one 1 m
+    // past it are.
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let ground = import_eden::load(&text).expect("Eden loads").nodes["ground"];
+    let rows = [
+        (-18.445_112, 112.728_4),
+        (-18.440_21, 112.727_41),
+        (-17.465, 112.531),
+    ]
+    .map(|(x, z)| (0, ground, x, z));
+    let wet: Vec<_> = rows[1..].iter().map(|r| (r.0, r.2, r.3)).collect();
+    assert_eq!(wet_rows(&facts, &rows), wet);
     let mut wrong = Vec::new();
     for (at, w) in &walks {
         // The shores in their order (south, east, north, west, south): each the next one the track comes within 3 m of.
@@ -6114,7 +6147,7 @@ fn l42_water_and_the_garden_from_outside() {
         ],
     );
     wrong.extend(served_steps(
-        "19.0,96.0",
+        "23.0,96.0",
         "l42park",
         &[
             ("e_b729d948", "turn_on", &[], "done"),
@@ -7543,7 +7576,7 @@ fn every_picnic_table_parasol_table_and_bench_walk_sit_rise_walk() {
     for (c, chunk) in groups.chunks(4).enumerate() {
         std::thread::scope(|s| {
             for (j, group) in chunk.iter().enumerate() {
-                let (failed, facts, ids) = (&failed, &facts, &im.nodes);
+                let (failed, facts, ids, all) = (&failed, &facts, &im.nodes, &all);
                 s.spawn(move || {
                     let at = format!("{:.1},{:.1}", group[0].2 + 3.0, group[0].3 + 3.0);
                     let tag = format!("sweep{}", c * 4 + j);
@@ -7556,6 +7589,9 @@ fn every_picnic_table_parasol_table_and_bench_walk_sit_rise_walk() {
                             (soul, end_pose(&dir).expect("its birth logged"))
                         })
                         .collect();
+                    for ((_, name, ..), (_, home)) in group.iter().zip(&souls) {
+                        println!("{name}: its Soul was born at {home:?}");
+                    }
                     std::thread::scope(|s2| {
                         for ((id, name, ..), (soul, home)) in group.iter().zip(souls) {
                             let dir = &dir;
@@ -7568,7 +7604,11 @@ fn every_picnic_table_parasol_table_and_bench_walk_sit_rise_walk() {
                                 let ok = ok
                                     || ROUTE_GAPS.contains(&id.as_str())
                                         && line.ends_with("rise done, walk on goal-unreachable");
-                                let line = format!("{name} ({id}): {line}");
+                                let mut line = format!("{name} ({id}): {line}");
+                                if !ok {
+                                    let by = stands_by(dir, all, home);
+                                    line = format!("{line}; its last point {by}");
+                                }
                                 println!("{line}");
                                 if !ok {
                                     failed.lock().unwrap().push(line);
@@ -7593,6 +7633,60 @@ fn every_picnic_table_parasol_table_and_bench_walk_sit_rise_walk() {
 
 /// Things the sweep's walk home from is refused `goal-unreachable` (see its note).
 const ROUTE_GAPS: [&str; 2] = ["e_bc93004a", "e_c6e13060"];
+
+/// Which bodies were last logged and which things of the facts lie within 1.5 m of `point` (its node, µm), how far off,
+/// and at which tick each body last moved: what a walk there that ended short had about it. The walker is among them.
+fn stands_by(
+    dir: &Path,
+    all: &replica::rules::json::Value,
+    point: (Id, replica::pose::Vec3),
+) -> String {
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut last = BTreeMap::new();
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let Ok(Value::Map(m)) = decode(&r).map(|d| d.value) else {
+            continue;
+        };
+        let Some(Value::Array(rows)) = m.get(&answers::BODIES) else {
+            continue;
+        };
+        for (who, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+            last.insert(who, (m.get(&answers::TICK).cloned(), pose));
+        }
+    }
+    let far = |x: i64, z: i64| ((x - point.1.x) as f64 / 1e6).hypot((z - point.1.z) as f64 / 1e6);
+    // On one node a body's own frame says how far off it is; a thing's place is told in the ground's.
+    let mut by: Vec<(f64, String)> = last
+        .into_iter()
+        .filter(|(_, (_, pose))| pose.frame.node == point.0)
+        .map(|(who, (tick, pose))| {
+            let p = pose.position;
+            let what = format!(
+                "{who:?} in slot {:?}, last moved at {tick:?}",
+                pose.frame.slot
+            );
+            (far(p.x, p.z), what)
+        })
+        .collect();
+    let things = all.get("things").and_then(|t| t.arr()).unwrap_or(&[]);
+    by.extend(things.iter().filter_map(|t| {
+        let at = |k: usize| match t.get("world")?.arr()?.get(k)? {
+            replica::rules::json::Value::Int(v) => i64::try_from(*v).ok()?.checked_mul(1000),
+            _ => None,
+        };
+        let name = t.get("name")?.str()?.to_owned();
+        Some((far(at(0)?, at(2)?), format!("{name} (as from the ground)")))
+    }));
+    by.retain(|(far, _)| *far <= 1.5);
+    by.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let by: Vec<_> = (by.iter())
+        .map(|(far, what)| format!("{what} {far:.3} m off"))
+        .collect();
+    format!("{point:?} has by it: {}", by.join("; "))
+}
 
 /// One Soul's walk to `thing`, sit on it, rise and walk on at once back to `home` (the node and point, µm, where it was
 /// born): how each ended, and whether the sit, the rise and the walk on were done with the body logged in one
@@ -7818,14 +7912,14 @@ const SEATS: &[(&str, &str, &str, &str, &str)] = &[
     ("sofa", "178.8,39.2", "e_fa425262", "eden:sit", "eden:rise"),
     (
         "see-saw",
-        "19.0,106.0",
+        "23.0,106.0",
         "e_a75004f7",
         "eden:ride",
         "eden:get_off",
     ),
     (
         "swing after",
-        "18.0,99.0",
+        "22.0,99.0",
         "e_7dacb4f7",
         "eden:swing",
         "eden:get_off",
@@ -7877,8 +7971,8 @@ fn every_eden_seat_is_taken_and_left_from_outside() {
     // The swing is sent and not waited for: `after` s on, its get_off follows on the same socket; then both answers.
     // Born 4 m off, 12 s on it swings; born 10 m off, 2 s on it is still walking there.
     for (what, at, after) in [
-        ("swing during", "18.0,99.0", 12),
-        ("swing walking", "24.0,99.0", 2),
+        ("swing during", "22.0,99.0", 12),
+        ("swing walking", "28.0,99.0", 2),
     ] {
         if !wanted(what) {
             continue;
@@ -9032,7 +9126,7 @@ fn eden_outdoor_things_do_what_a_person_asks() {
             out
         });
         let park = s.spawn(|| {
-            let (served, first, dir) = serve(&facts, "18.0,99.0", "outdoor-park", lineage);
+            let (served, first, dir) = serve(&facts, "22.0,99.0", "outdoor-park", lineage);
             drop(first);
             let out = ask_all(&dir, AT_THE_PARK, PARK_HERE, false, &ids, lineage);
             drop(served);

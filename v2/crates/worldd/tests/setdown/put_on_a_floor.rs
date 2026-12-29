@@ -1453,6 +1453,9 @@ fn with_ledge() -> String {
 ///   floor's, and the roof's, at the point.
 /// - **A wall beside a drop**, and an open edge, of a deck over open ground: the deck (before, the ground under it).
 /// - **The outside of the building's wall**: the ground, never the room behind it.
+/// - **The ground under a deck's edge** (#11386): the ground, at the point, for whoever is not on that deck: from the
+///   ground, and from a roof and an upper floor of a building (before, the deck's edge). The medium body has no way down
+///   from those two: it is refused, there and to the open ground alike, and stays.
 #[test]
 fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
     let mut r = Run::sized("wall", with_ledge(), "-30,14", Some("medium"));
@@ -1500,6 +1503,41 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
                 loft,
                 true,
             ),
+            (
+                "under that edge, from the ground",
+                outside,
+                [LOFT[0] - 2_800, LOFT[1]],
+                "ground",
+                false,
+            ),
+            (
+                "under that edge, from a roof",
+                (roof, [0, 2 * STOREY, 4_700]),
+                [LOFT[0] - 2_800, LOFT[1]],
+                "ground",
+                false,
+            ),
+            (
+                "under that edge, from an upper floor",
+                (high, [5_000, STOREY, 4_700]),
+                [LOFT[0] - 2_800, LOFT[1]],
+                "ground",
+                false,
+            ),
+            (
+                "the open ground, from the roof",
+                (roof, [0, 2 * STOREY, 4_700]),
+                [x, z],
+                "ground",
+                false,
+            ),
+            (
+                "the open ground, from the upper floor",
+                (high, [5_000, STOREY, 4_700]),
+                [x, z],
+                "ground",
+                false,
+            ),
         ] {
             if class == "medium" {
                 // Up the stairs and the ladder as a standard body (they are too narrow for the larger one), and
@@ -1514,6 +1552,14 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
                 "#11757 | {class}, {what} | on {}, {off} mm from it | refused: {why:?} | end {end:?} |",
                 r.named(on)
             );
+            // The larger body has no way down, not even to the open ground: it is told so, and stays where it is.
+            if class == "medium" && want == "ground" && [high, roof].contains(&from.0) {
+                let told = why.is_some_and(|w| w.starts_with("spot-none-free: "));
+                if !told || on != r.id(from.0) {
+                    wrong.push(format!("{class}, {what}"));
+                }
+                continue;
+            }
             let most = if moved { 550 } else { 200 };
             if why.is_some() || on != r.id(want) || off > most || moved != says_off(&end, off) {
                 wrong.push(format!("{class}, {what}"));

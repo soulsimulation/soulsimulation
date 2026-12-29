@@ -34,6 +34,7 @@
 pub mod cells;
 pub mod claims;
 pub mod kept;
+pub mod openings;
 pub mod reach;
 pub mod wire;
 
@@ -157,6 +158,12 @@ pub enum Op {
         node: Ref,
         field: u64,
         rows: Vec<Value>,
+    },
+    /// A link away together with its row in its owner's `field` (#11801), what [`Op::Link`] made: an opening of a wall that
+    /// stands there. Never one alone, and never while a door hangs in it ([`openings`]).
+    LinkOut {
+        link: Id,
+        field: u64,
     },
 }
 
@@ -897,6 +904,46 @@ fn not_too_many_look<'a>(
     )
 }
 
+/// What hangs in each link of the tree: the doors whose field 7 names it (#11801).
+fn hung_in(tree: &crate::tree::Tree) -> BTreeMap<Id, Vec<Id>> {
+    let mut hung: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+    let mut open = vec![tree.root()];
+    while let Some(h) = open.pop() {
+        if let Some(n) = tree.node(h)
+            && let Some(Ok(link)) = n
+                .fields()
+                .get(&openings::F_HANGS)
+                .map(crate::effects::read_id)
+        {
+            hung.entry(link).or_default().push(n.id());
+        }
+        open.extend(tree.children(h).unwrap_or(&[]));
+    }
+    hung
+}
+
+/// What hangs in `link` as a batch leaves it: of those that did (`hung`) and those whose field 7 it wrote (`fields`), one
+/// that it does not take away (`gone`).
+pub(crate) fn hanging(
+    hung: &BTreeMap<Id, Vec<Id>>,
+    fields: &BTreeMap<(Ref, u64), Value>,
+    gone: &BTreeSet<Ref>,
+    link: Id,
+) -> Option<Ref> {
+    let names = |v: &Value| crate::effects::read_id(v).is_ok_and(|l| l == link);
+    let did = hung
+        .get(&link)
+        .into_iter()
+        .flatten()
+        .map(|id| Ref::Node(*id));
+    let still = did.filter(|r| fields.get(&(*r, openings::F_HANGS)).is_none_or(names));
+    let new = fields
+        .iter()
+        .filter(|((_, f), v)| *f == openings::F_HANGS && names(v));
+    let mut all = still.chain(new.map(|((r, _), _)| *r));
+    all.find(|r| !gone.contains(r))
+}
+
 /// Checks `edit` on `copy` (see the module's notes). Runs off the clock thread.
 pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, Refused> {
     if !claims::admits(&edit, copy, world.creator) {
@@ -1008,6 +1055,12 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
     let mut fields: BTreeMap<(Ref, u64), Value> = BTreeMap::new();
     let mut owned: BTreeMap<Ref, OwnedDoor> = BTreeMap::new();
     let mut written = 0usize;
+    // #11801: the links the batch takes away, what it moves, whose openings it writes, and which get a new one first.
+    let mut links_gone: BTreeSet<Id> = BTreeSet::new();
+    let mut moves: BTreeSet<Ref> = BTreeSet::new();
+    let mut opens: BTreeMap<Id, usize> = BTreeMap::new();
+    let mut linked: BTreeSet<Ref> = BTreeSet::new();
+    let hung: std::cell::OnceCell<BTreeMap<Id, Vec<Id>>> = std::cell::OnceCell::new();
     for (i, op) in edit.ops.iter().enumerate() {
         let here = Some(i);
         // The kind of a node the batch names, and its parent, as the batch has left it so far.
@@ -1248,8 +1301,12 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     reads.push((i, *id));
                 }
                 changed.insert(*node);
+                moves.insert(*node);
             }
             Op::Set { node, field, to } => {
+                if *field == openings::F_DOORWAYS && linked.contains(node) {
+                    return refuse(here, openings::ROW, openings::SET_FIRST);
+                }
                 if *field == DOOR_GEOMETRY {
                     return refuse(
                         here,
@@ -1338,6 +1395,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 fields.insert((*node, *field), to.clone());
                 changed.insert(*node);
+                if let (openings::F_DOORWAYS, Ref::Node(id)) = (*field, node) {
+                    opens.insert(*id, i);
+                }
                 if *field == 7 {
                     if crate::effects::read_id(to).is_ok() {
                         doorways.insert(*node);
@@ -1444,6 +1504,34 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 fields.insert((*node, *field), to);
                 changed.insert(*node);
+                if let (openings::F_DOORWAYS, Ref::Node(id)) = (*field, node) {
+                    opens.insert(*id, i);
+                }
+            }
+            Op::LinkOut { link, field } => {
+                if let Some((code, words)) = crate::fields::world_only(*field) {
+                    return refuse(here, code, words);
+                }
+                let there = tree.link(*link).filter(|_| !links_gone.contains(link));
+                let there = there
+                    .filter(|(_, ends, ..)| !ends.iter().any(|e| gone.contains(&Ref::Node(*e))));
+                let Some((ty, ends, owner, _)) = there else {
+                    return refuse(here, openings::MISSING, openings::not_here(*link));
+                };
+                let at = ends[usize::from(owner == End::Second)];
+                let door = hanging(hung.get_or_init(|| hung_in(tree)), &fields, &gone, *link);
+                let door = door.map(|d| (ref_text(d), d == Ref::Node(at)));
+                let now = value(Ref::Node(at), *field);
+                let to = match openings::taken_out((*link, ty.as_str()), *field, now.as_ref(), door)
+                {
+                    Ok(to) => to,
+                    Err((name, why)) => return refuse(here, name, why),
+                };
+                written = write_size(here, written, encoded_len(&to))?;
+                reads.extend(ends.map(|id| (i, id)));
+                fields.insert((Ref::Node(at), *field), to);
+                changed.insert(Ref::Node(at));
+                links_gone.insert(*link);
             }
             Op::Link {
                 name,
@@ -1533,6 +1621,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     return refuse(here, "edit.link", "the owner's field is not a list of rows");
                 }
                 changed.insert(at);
+                linked.insert(at);
                 if let Some(door) = door {
                     named(*door)?;
                     let linked = match door {
@@ -1646,12 +1735,15 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     }
                 }
                 changed.extend([*door, *from]);
+                linked.insert(*from);
             }
             Op::Remove { node } => {
                 let (rk, parent) = named(*node)?;
                 if parent.is_none() {
                     return refuse(here, "edit.root", "the zone's root is not removed");
                 }
+                // The link a door hangs in, as the batch has left it: one it was taken out of before stays.
+                let hangs = value(*node, openings::F_HANGS);
                 if defined::is_definition(&rk) {
                     let full = match node {
                         Ref::Node(id) => tree
@@ -1735,18 +1827,23 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     changed.insert(wall);
                 }
                 // A door's removal also changes its passage's owner; concurrent edits to its rows must be stale.
-                if let Ref::Node(id) = node
-                    && let Some(link) = tree.handle(*id).and_then(|h| tree.node(h)).and_then(|n| {
-                        n.fields()
-                            .get(&7)
-                            .and_then(|v| crate::effects::read_id(v).ok())
-                    })
-                    && let Some((_, ends, owner, _)) = tree.link(link)
+                if let Some(link) = hangs.and_then(|v| crate::effects::read_id(&v).ok())
+                    && let Some((ty, ends, owner, _)) = tree.link(link)
                 {
-                    reads.push((
-                        i,
-                        ends[usize::from(owner == crate::world_model::End::Second)],
-                    ));
+                    let at = ends[usize::from(owner == crate::world_model::End::Second)];
+                    reads.push((i, at));
+                    // Its opening goes with it, link and row.
+                    if ty.as_str() == openings::DOORWAY {
+                        links_gone.insert(link);
+                        let rows = (Ref::Node(at), openings::F_DOORWAYS);
+                        let now = fields.get(&rows).cloned().or_else(|| {
+                            let n = tree.handle(at).and_then(|h| tree.node(h))?;
+                            n.fields().get(&openings::F_DOORWAYS).cloned()
+                        });
+                        if let Some(now) = now {
+                            fields.insert(rows, openings::without(&now, link));
+                        }
+                    }
                 }
                 // The subtree on the copy (a placed node's is in the batch), each node read and changed.
                 let mut stack: Vec<Ref> = vec![*node];
@@ -1780,6 +1877,42 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 "edit.too-many-nodes",
                 format!("over {NODES_MOST} changed nodes"),
             );
+        }
+    }
+    // #11801: the openings of a thing whose rows the batch wrote go together with their links, and their doors with them.
+    for (owner, i) in &opens {
+        let at = Ref::Node(*owner);
+        if gone.contains(&at) {
+            continue;
+        }
+        let h = tree.handle(*owner);
+        let there = h.and_then(|h| tree.links_of(h)).unwrap_or(&[]);
+        let links: Vec<Id> = there
+            .iter()
+            .filter(|e| !links_gone.contains(&e.link))
+            .filter_map(|e| Some((e.link, tree.link(e.link)?)))
+            .filter(|(_, (ty, ends, by, _))| {
+                ty.as_str() == openings::DOORWAY
+                    && ends[usize::from(*by == End::Second)] == *owner
+                    && !ends.iter().any(|e| gone.contains(&Ref::Node(*e)))
+            })
+            .map(|(link, _)| link)
+            .collect();
+        let door = |link: Id| {
+            let d = hanging(hung.get_or_init(|| hung_in(tree)), &fields, &gone, link)?;
+            Some((
+                ref_text(d),
+                d == at,
+                moves.contains(&d) || matches!(d, Ref::New(_)),
+            ))
+        };
+        let was = h.and_then(|h| tree.node(h));
+        let was = was
+            .as_ref()
+            .and_then(|n| n.fields().get(&openings::F_DOORWAYS));
+        let now = fields.get(&(at, openings::F_DOORWAYS));
+        if let Err((name, why)) = openings::go_together(was, now, &links, &links_gone, &door) {
+            return refuse(Some(*i), name, why);
         }
     }
     // `kind.in-use`: a removed definition's kind is still the kind of a thing the batch leaves (#3697).

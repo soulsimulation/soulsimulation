@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # The crowd gate (#6523): one command, one verdict, absolute bars. Eden 2026 served in lockstep in one process
 # (`v2/crates/worldd/tests/acts/crowd_gate.rs`), four scenes of ten world-minutes, three seeds each, the first seed of
-# each run twice. Prints a table per scene and `crowd-gate: PASS` or `crowd-gate: FAIL` (exit 0 or 1), and writes
-# `.local/crowd-gate/crowd-gate.json` and the full log beside it.
+# each run twice, and of `event-60` seeds 3 to 19 once more: its bar 4 is read over 20 seeds (limits.json). Four runs side
+# by side: the three other scenes, and `event-60`'s seeds in parts. Prints a table per scene and `crowd-gate: PASS` or
+# `crowd-gate: FAIL` for each run (exit 0 when all pass, 1 when one fails), and writes `.local/crowd-gate/crowd-gate.json`
+# and the full log beside it, the parts' in `part-<n>/` there.
 #
 #   v2/tools/bench/crowd-gate/run.sh [--fast]     # --fast: one seed a scene
 #
@@ -27,14 +29,33 @@ fi
 facts=$(cd "$(dirname "$facts")" && pwd)/$(basename "$facts")
 out=$root/.local/crowd-gate
 mkdir -p "$out"
-rm -f "$out/crowd-gate.json" # an older run's report is never read as this one's
+rm -f "$out"/crowd-gate.json "$out"/part-*/crowd-gate.json # an older run's report is never read as this one's
 cd "$root/v2"
-cargo build -p worldd --release --tests --quiet
-EDEN_FACTS=$facts CROWD_GATE_SEEDS=$seeds CROWD_GATE_OUT=$out \
-  cargo test -p worldd --release --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact \
-  >"$out/crowd-gate.log" 2>&1 || true
-grep -E '^(crowd-gate|  )' "$out/crowd-gate.log" || true
-grep -q '^crowd-gate: PASS' "$out/crowd-gate.log" && exit 0
-grep -q '^crowd-gate: FAIL' "$out/crowd-gate.log" && exit 1
-echo "crowd-gate: the run did not finish; see $out/crowd-gate.log" >&2
+cargo build -p worldd --release --test acts --quiet
+gate() { # <folder> <first seed> <seeds> [<variable>=<value> ...]
+  local dir=$out/$1 from=$2 n=$3
+  shift 3
+  mkdir -p "$dir"
+  env EDEN_FACTS="$facts" CROWD_GATE_SEED_FROM="$from" CROWD_GATE_SEEDS="$n" CROWD_GATE_OUT="$dir" "$@" \
+    cargo test -p worldd --release --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact \
+    >"$dir/crowd-gate.log" 2>&1 || true
+}
+if [[ $seeds == 1 ]]; then
+  gate . 0 1
+  logs=("$out/crowd-gate.log")
+else
+  event=CROWD_GATE_SCENES=event-60
+  gate . 0 3 CROWD_GATE_SCENES=mingle-24,indoors-12,gather-50 &
+  { gate part-1 0 3 $event; gate part-2 3 3 $event CROWD_GATE_ONCE=1; } &
+  gate part-3 6 7 $event CROWD_GATE_ONCE=1 &
+  gate part-4 13 7 $event CROWD_GATE_ONCE=1 &
+  wait
+  logs=("$out/crowd-gate.log" "$out"/part-{1,2,3,4}/crowd-gate.log)
+fi
+grep -hE '^(crowd-gate|  )' "${logs[@]}" || true
+if [[ $(cat "${logs[@]}" | grep -cE '^crowd-gate: (PASS|FAIL)') == "${#logs[@]}" ]]; then
+  if grep -q '^crowd-gate: FAIL' "${logs[@]}"; then exit 1; fi
+  exit 0
+fi
+echo "crowd-gate: a run did not finish; see the logs in $out" >&2
 exit 2

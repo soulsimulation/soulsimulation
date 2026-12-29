@@ -30,6 +30,13 @@ use sim::host::{Planned, Runner};
 use sim::unstick::{Ladder, Record, Rung};
 use sim::walk::town::Town;
 
+/// The ladder of a served world, which walks one who sleeps before a way out of it ([`crate::bodies`], #11528).
+fn ladder() -> Ladder {
+    let mut ladder = Ladder::served();
+    ladder.asks_who_lies = true;
+    ladder
+}
+
 /// The ladder over a served world's walkers. Its records are taken from it as they are written ([`Unstuck::after`]),
 /// so it holds a tick's at most, never every rung climbed in the world's life (#2803).
 pub struct Unstuck {
@@ -48,7 +55,7 @@ pub struct Unstuck {
 impl Default for Unstuck {
     fn default() -> Unstuck {
         Unstuck {
-            ladder: Ladder::served(),
+            ladder: ladder(),
             asked_out: BTreeSet::new(),
             found: BTreeSet::new(),
             again: BTreeMap::new(),

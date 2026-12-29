@@ -8,7 +8,7 @@ import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
 import type { RideSide } from './scene-hold.ts';
 import type { SceneStay } from './scene-stay.ts';
 import { scenesPiece } from './scenes-load.ts';
-import { WorldDirector, MIN_CUT, MAX_HOLD, activityScore, candidates, placeOf, landmarkPose, type DirectorBody, type DirectorChoice, type Landmark } from './WorldDirector.ts';
+import { WorldDirector, BREATH_EVERY, MIN_CUT, MAX_HOLD, activityScore, candidates, placeOf, landmarkPose, type DirectorBody, type DirectorChoice, type Landmark } from './WorldDirector.ts';
 import { WORLD_PLACE_VIEWS, REGION_PLACE_VIEWS } from './WorldPlaces.ts';
 import { WorldTour, openingMove, type TourView } from './WorldTour.ts';
 import { speakingNow, speaksNow } from './dialogue-speaking.ts';
@@ -637,31 +637,9 @@ export class WorldBroadcast {
     // time) only where the Souls fall on the frame is measured.)
     const rays = roots.length > 0;
     if (rays && (now - this.emptyPrepared >= 1 || now < this.emptyPrepared || roots.length !== this.emptyRoots)) { this.rendered.prepare(roots); this.emptyPrepared = now; this.emptyRoots = roots.length; return; }
-    const tall = (b: SampledEntity) => b.activity === 'sit' ? 1.35 : 1.75;
-    const body = (x: string, b: SampledEntity, short = 0) => ({ [x]: { p: [b.p[0], b.p[1], b.p[2]] as [number, number, number], yaw: 0, points: bodyPoints(b.p, tall(b), pose.position, short) } });
-    const sighted = (x: string, b: SampledEntity, short = 0) => this.rendered.seen(pose, [x], body(x, b, short)) >= EMPTY.clear;
-    // (#7964: the Souls a viewer can make out on the frame, the largest first; the first few are looked for on the scene)
-    const framed = this.people.flatMap(x => { const b = frame[x], s = b ? spanInFrame(pose, aspect, b.p, tall(b)) : 0; return b && s >= EMPTY.least ? [{ x, b, s }] : []; }).sort((a, b) => b.s - a.s);
-    const id = framing.souls[0] ?? null, e = id ? frame[id] : undefined;
-    const head = e ? [e.p[0], e.p[1] + tall(e) * .92, e.p[2]] as [number, number, number] : null;
-    // (#7980: what stands between the lens and the subject is measured against the subject's own distance; a shot of
-    // Souls casts its rays that far, no further than EMPTY.near short of it)
-    const subject = e ? Math.hypot(e.p[0] - pose.position[0], e.p[1] + tall(e) * .6 - pose.position[1], e.p[2] - pose.position[2]) : Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
-    const far = framing.souls.length ? Math.max(EMPTY.near, EMPTY.short * subject) + .05 : EMPTY.wall + 1;
-    // (#7991: the share of the frame's area covered, on the finer COVER_GRID, only once the depth grid meets a near, facing
-    // solid in a shot of Souls: most frames meet none and cast no more rays)
-    // (#11329: nor is what lies on the ground they stand on in the way)
-    const filmed = framing.souls.filter(x => frame[x]), ground = filmed.length ? Math.min(...filmed.map(x => frame[x].p[1])) + EMPTY.foot : -Infinity;
-    const planes: number[] = [];
-    const [depths, lead, souls, cover, across, all] = !rays ? [[], null, framed.length > 0, 0, 0, true] as const : this.rendered.drawn(() => {
-      this.stay?.look();
-      const d = this.rendered.depths(pose, aspect, EMPTY_GRID, far, ground), c = framing.souls.length && acrossShare(d, subject) > 0 ? this.rendered.depths(pose, aspect, COVER_GRID, far, ground, planes) : [];
-      return [d, !id ? null : !!e && !!head && inFrame(pose, aspect, head) && sighted(id, e), framed.slice(0, EMPTY.look).some(f => sighted(f.x, f.b)),
-        coverShare(d, subject) > 0 ? coverShare(c, subject, COVER_AREA) : 0, acrossShare(c, subject, planes), filmed.every(x => x === id || sighted(x, frame[x], EMPTY.about))] as const;
-    });
-    const look = Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
+    const { looked, all, cover, id } = this.lookAt(pose, framing.souls, frame, aspect, rays);
     // (#11868: with nobody awake a view without anybody is what there is to show)
-    const looked = emptyWhy(depths, look, lead, souls, subject, cover, across), why: EmptyWhy | null = looked === 'none' && !this.up ? null : looked;
+    const why: EmptyWhy | null = looked === 'none' && !this.up ? null : looked;
     // #7980: a shot of the planner's covered near the lens: the planner is asked for another place for the same subject
     // at once (the shot is left below if it is still covered EMPTY.hold s on)
     if (why === 'cover' && framing.path === 'planner' && emptyMode() !== 'keep') this.stage?.screened?.([pose.position[0], pose.position[1], pose.position[2]]);
@@ -678,7 +656,43 @@ export class WorldBroadcast {
     // from elsewhere)
     if (why !== 'none' && framing.path === 'planner' && id) this.stage?.screen?.(id, [pose.position[0], pose.position[1], pose.position[2]], now + EMPTY.rest);
     if (this.stay?.staying && key === this.stay.staying.id) { broadcastLog('empty', `${key} ${why}`); this.stay.unseen(now); this.empty.reset(); return; }
-    broadcastLog('empty', `${key} ${why}`); this.picker.reject(key, now, true); if (why === 'none') this.picker.restViews(now); this.lastPick = -Infinity; this.refused = key; this.stage?.leave(); this.empty.reset();
+    broadcastLog('empty', `${key} ${why}`);
+    // (#10945: something in the way of one who is busy: another place first, the same Soul)
+    if (why !== 'none' && this.choice && this.picker.goesOn(this.choice, now)) { broadcastLog('goes-on', key); this.lastPick = -Infinity; this.stage?.leave(); this.empty.reset(); return; }
+    this.picker.reject(key, now, true); if (why === 'none') this.picker.restViews(now); this.lastPick = -Infinity; this.refused = key; this.stage?.leave(); this.empty.reset();
+  }
+  /** Whether something stands right before the lens in a picture not shown yet. */
+  private blocked(q: { eye: Vec3; look: Vec3; fov: number }, of: readonly string[], frame: Record<string, SampledEntity>, aspect: number, now: number, roots: readonly THREE.Object3D[]): boolean {
+    if (!roots.length || roots.length !== this.emptyRoots || now - this.emptyPrepared > 2 || emptyMode() !== 'on') return false;
+    const { looked } = this.lookAt({ position: [...q.eye], target: [...q.look], fov: q.fov } as CameraPose, of, frame, aspect, true);
+    return looked === 'cover' || looked === 'near';
+  }
+  /** What a picture from `pose` of `of` shows of the scene as last drawn (with no `rays` only where the Souls fall on it). */
+  private lookAt(pose: CameraPose, of: readonly string[], frame: Record<string, SampledEntity>, aspect: number, rays: boolean) {
+    const tall = (b: SampledEntity) => b.activity === 'sit' ? 1.35 : 1.75;
+    const body = (x: string, b: SampledEntity, short = 0) => ({ [x]: { p: [b.p[0], b.p[1], b.p[2]] as [number, number, number], yaw: 0, points: bodyPoints(b.p, tall(b), pose.position, short) } });
+    const sighted = (x: string, b: SampledEntity, short = 0) => this.rendered.seen(pose, [x], body(x, b, short)) >= EMPTY.clear;
+    // (#7964: the Souls a viewer can make out on the frame, the largest first; the first few are looked for on the scene)
+    const framed = this.people.flatMap(x => { const b = frame[x], s = b ? spanInFrame(pose, aspect, b.p, tall(b)) : 0; return b && s >= EMPTY.least ? [{ x, b, s }] : []; }).sort((a, b) => b.s - a.s);
+    const id = of[0] ?? null, e = id ? frame[id] : undefined;
+    const head = e ? [e.p[0], e.p[1] + tall(e) * .92, e.p[2]] as [number, number, number] : null;
+    // (#7980: what stands between the lens and the subject is measured against the subject's own distance; a shot of
+    // Souls casts its rays that far, no further than EMPTY.near short of it)
+    const subject = e ? Math.hypot(e.p[0] - pose.position[0], e.p[1] + tall(e) * .6 - pose.position[1], e.p[2] - pose.position[2]) : Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
+    const far = of.length ? Math.max(EMPTY.near, EMPTY.short * subject) + .05 : EMPTY.wall + 1;
+    // (#7991: the share of the frame's area covered, on the finer COVER_GRID, only once the depth grid meets a near, facing
+    // solid in a shot of Souls: most frames meet none and cast no more rays)
+    // (#11329: nor is what lies on the ground they stand on in the way)
+    const filmed = of.filter(x => frame[x]), ground = filmed.length ? Math.min(...filmed.map(x => frame[x].p[1])) + EMPTY.foot : -Infinity;
+    const planes: number[] = [];
+    const [depths, lead, souls, cover, across, all] = !rays ? [[], null, framed.length > 0, 0, 0, true] as const : this.rendered.drawn(() => {
+      this.stay?.look();
+      const d = this.rendered.depths(pose, aspect, EMPTY_GRID, far, ground), c = of.length && acrossShare(d, subject) > 0 ? this.rendered.depths(pose, aspect, COVER_GRID, far, ground, planes) : [];
+      return [d, !id ? null : !!e && !!head && inFrame(pose, aspect, head) && sighted(id, e), framed.slice(0, EMPTY.look).some(f => sighted(f.x, f.b)),
+        coverShare(d, subject) > 0 ? coverShare(c, subject, COVER_AREA) : 0, acrossShare(c, subject, planes), filmed.every(x => x === id || sighted(x, frame[x], EMPTY.about))] as const;
+    });
+    const look = Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
+    return { looked: emptyWhy(depths, look, lead, souls, subject, cover, across), all, cover, id };
   }
   private direct(frame: Record<string, SampledEntity>, records: Record<string, Entity>, scene: SpatialScene | null,
     tick: number, dt: number, aspect: number, wallSeconds: number, movementDt: number,renderRoots:readonly THREE.Object3D[]=[] ) {
@@ -743,7 +757,7 @@ export class WorldBroadcast {
       const once = !!this.overview?.since && !this.chosen && wallSeconds - this.overview.since >= 1; if (once) { this.chosen = true; this.picker.reset(); }
       if (!stay && wallSeconds < this.stays && this.choice?.kind === 'subjects' && frame[this.choice.focus] && this.refused !== this.choice.key) { /* it stays */ } else if (to && !once && this.choice?.kind === 'subjects' && (this.leaving || to.has(this.choice.focus))) this.picker.arrived(wallSeconds); else this.choice = pick(to ? [] : landmarks);
       if (go) { this.owed = -Infinity; if (this.choice?.kind === 'landmark') { this.picker.reject(this.choice.key, wallSeconds, true); this.choice = pick([]) ?? pick(landmarks); } }
-      if (this.choice?.key !== this.refused) this.refused = null;
+      if (this.choice?.key !== this.refused || this.choice && this.picker.free(this.choice, wallSeconds)) this.refused = null; // (#10945: or its refusal is over, as they have begun something)
       if (this.choice?.key !== before) { const cuts = ((globalThis as unknown as { __soulsBroadcastCuts?: { t: number; key: string; label: string }[] }).__soulsBroadcastCuts ??= []); cuts.push({ t: Date.now() / 1000, key: this.choice?.key ?? '', label: this.choice?.label ?? '' }); if (cuts.length > 400) cuts.shift(); }
     }
     const choice = this.choice;
@@ -802,7 +816,8 @@ export class WorldBroadcast {
       // (#10939: a shot that goes on from another framing is begun again on the stage as a return, which opens on one)
       // (#10946: and one stayed on that has stood its longest, with nothing new from the planner)
       if (scenes?.stoodLong(wallSeconds)) this.begunAnew = false;
-      if (this.picker.turns !== this.turnsSeen) { this.turnsSeen = this.picker.turns; this.begunAnew = false; }
+      // (#10945: another side is another place, for everybody in the picture)
+      if (this.picker.turns !== this.turnsSeen) { this.turnsSeen = this.picker.turns; this.begunAnew = false; const p = view?.position; if (p && this.framing?.path === 'planner') for (const id of new Set([choice.focus, ...this.framing.souls ?? []])) this.stage.screen(id, [p[0], p[1], p[2]], wallSeconds + EMPTY.rest / 2); }
       const anew = on() ? on()!.anew > -Infinity : this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice;
       if (anew && !this.begunAnew) this.stage.leave(); this.begunAnew = anew;
       if (this.over && !this.stage.arriving) this.stage.arriving = 'choosing'; // (#11377: from its first picture on, or that one sets a lens of its own)
@@ -816,8 +831,17 @@ export class WorldBroadcast {
         this.stage.refuse(); this.round = null; this.tracker.reset();
         out = film();
       }
+      // (#10945: a cut to a picture with something right before the lens isn't shown: from another place at once, twice at most)
+      for (let n = 0, was: Vec3 | null = null; n < 2 && out && out !== 'reject' && 'pose' in out && out.pose.cut; n++) {
+        const q = out.pose; if (was && Math.hypot(q.eye[0] - was[0], q.eye[1] - was[1], q.eye[2] - was[2]) < 1) break;
+        if (!this.blocked(q, out.souls.length ? out.souls : [out.lead], frame, aspect, wallSeconds, renderRoots)) break;
+        broadcastLog('blocked', choice.key); was = [q.eye[0], q.eye[1], q.eye[2]]; this.stage.screen(choice.focus, was, wallSeconds + EMPTY.rest); this.stage.leave(); out = film();
+      }
       if (out === 'reject' && on()) { broadcastLog('reject', choice.key); scenes!.elsewhere(wallSeconds); }
-      else if (out === 'reject') { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.refused = choice.key; }
+      // (#10945: still busy: from another side, as `picker.turns` says in the next frame)
+      // (and from this place none of those in the picture for a while, whoever of them comes next)
+      else if (out === 'reject') { const p = this.onScreen?.position, goes = this.picker.goesOn(choice, wallSeconds); if (p && view) for (const id of new Set([choice.focus, ...this.framing?.souls ?? []])) this.stage.screen(id, [p[0], p[1], p[2]], wallSeconds + EMPTY.rest / 2);
+        if (goes) { broadcastLog('goes-on', choice.key); this.lastPick = -Infinity; } else { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.refused = choice.key; } }
       else if (out && !('round' in out)) {
         { const s = on(); if (s && wallSeconds < s.plain) { s.plain = -Infinity; s.settled = true; } }
         if (this.round) { this.round = null; this.tracker.reset(); }

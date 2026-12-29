@@ -67,6 +67,7 @@ use replica::host::{
     F_WAITING, Host, MakePlan, Near, Progress, Seen, Skill, WalkPlan,
 };
 use replica::ids::{Id, Minter, Scope};
+use replica::kinds::sizes::{Build, Size};
 use replica::pose::{ControllerInput, Quat, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
@@ -733,6 +734,14 @@ pub fn carry_past(
             ));
             continue;
         };
+        // It stands, and asks again the next tick.
+        let stands = |c: &mut Controller| {
+            c.set(
+                body,
+                driver,
+                Part::Velocity(Vec3::ZERO, replica::pose::Mode::Surface),
+            )
+        };
         let r = match links.track(&b, link, speed, at) {
             // A link taken in turns (#6263): its crossing lands only on a spot APART from every body, standing there
             // or being carried to land there: the end's middle, else the nearest free spot along the end the link's
@@ -752,18 +761,25 @@ pub fn carry_past(
                 });
                 let along = along_end(links, &b, link, &t);
                 let lands = t.arrive.or_else(|| t.line.last().copied());
-                let free = lands.is_none_or(|p| landing_free(controller, landed, body, t.to, p))
-                    || match along
-                        .iter()
-                        .copied()
-                        .find(|q| landing_free(controller, landed, body, t.to, q.stand))
-                    {
-                        Some(q) => {
-                            t.land_on(q);
-                            true
-                        }
-                        None => false,
-                    };
+                let to = t.to;
+                let room = |p: Vec3| landing_free(controller, landed, body, to, p);
+                let middle = lands.is_none_or(room);
+                // On one who lies there it lands beside them, and so does a body wider than the standard one, which keeps
+                // more than LANDING_ROOM (#11528).
+                let lies = lands.is_some_and(|p| on_one_lying(controller, body, to, p));
+                let wide = controller.build(body).map(|b| b.size) != Some(Size::Standard);
+                let mut free = middle;
+                if !middle || lies {
+                    let near = || along.iter().copied().find(|q| room(q.stand));
+                    let other = (lies || wide)
+                        .then(|| beside(controller, links, &b, link, &t, room))
+                        .flatten()
+                        .or_else(|| (!middle && !wide).then(near).flatten());
+                    if let Some(q) = other {
+                        land_beside(&mut t, q);
+                        free = true;
+                    }
+                }
                 if free {
                     t.hold = true;
                     let lands = links.lands_on(body);
@@ -776,26 +792,37 @@ pub fn carry_past(
                     }
                     r
                 } else {
-                    // None free: it stands and asks again.
-                    controller.set(
-                        body,
-                        driver,
-                        Part::Velocity(Vec3::ZERO, replica::pose::Mode::Surface),
-                    )
+                    // None free.
+                    stands(controller)
                 }
             }
             // Any other crossing (#7549): at its end it lands on a free spot along the end instead when a body stands
             // where it lands ([`Controller::land_along`]); none is being carried across the link the other way, one
             // begun this tick too (#6719, #7664: its line is one track); whoever goes the same way is a body's room
-            // ahead (#10258); and none being carried over another link lands there first.
-            Ok(Some(t))
-                if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving)
-                    && !controller.landing_met(body, &t, LANDING_ROOM)
-                    && !controller.oncoming(body, &t)
+            // ahead (#10258); and none being carried over another link lands there first. Where somebody stands on the
+            // landing as it sets out, it is given such a spot at once (#11528: one asleep there never goes, and every
+            // walk that way ended there).
+            Ok(Some(mut t))
+                if !controller.oncoming(body, &t)
                     && !controller.abreast(body, &t, LANDING_ROOM) =>
             {
-                let lands = links.lands_on(body);
+                // Read before the landing is moved: they go by where the track lands.
                 let ends = along_end(links, &b, link, &t);
+                let mut taken = controller.landing_taken(body, &t, LANDING_ROOM, &leaving);
+                let lands = t.arrive.or_else(|| t.line.last().copied());
+                if (taken || lands.is_some_and(|p| on_one_lying(controller, body, t.to, p)))
+                    && let Some(q) = beside(controller, links, &b, link, &t, |_| true)
+                {
+                    land_beside(&mut t, q);
+                    taken = false;
+                }
+                if taken || controller.landing_met(body, &t, LANDING_ROOM) {
+                    if let Err(r) = stands(controller) {
+                        refused.push((body, r));
+                    }
+                    continue;
+                }
+                let lands = links.lands_on(body);
                 let r = controller
                     .cross(body, driver, t)
                     .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)))
@@ -811,11 +838,7 @@ pub fn carry_past(
             // A shut door being opened, a body standing where it would land (#4215) or on its way there over another
             // link, or one being carried across the link the other way (#6719) or beside it (#10258): it stands and
             // asks again.
-            Ok(_) => controller.set(
-                body,
-                driver,
-                Part::Velocity(Vec3::ZERO, replica::pose::Mode::Surface),
-            ),
+            Ok(_) => stands(controller),
             Err(r) => Err(r),
         };
         if let Err(r) = r {
@@ -823,6 +846,73 @@ pub fn carry_past(
         }
     }
     refused
+}
+
+/// How far to either side of its middle a crossing may land on an end `half` wide to each (#11528): one
+/// [`LANDING_ROOM`] after the other, and its corner.
+pub(crate) fn landing_offs(half: i64) -> impl Iterator<Item = i64> {
+    (1..)
+        .map(|k| k * LANDING_ROOM)
+        .take_while(move |&off| off < half)
+        .chain([half])
+}
+
+/// Where else along `link`'s far end `track` lands `body` when somebody is where it lands (#11528), of the spots that are
+/// `free`: the first clear of every body's room there, before those on the legs of one who lies; else, at a way out only
+/// just wide enough, the one farthest from them that leaves the bodies themselves apart.
+fn beside(
+    controller: &Controller,
+    links: &impl Links,
+    body: &Moved,
+    link: Id,
+    track: &Track,
+    free: impl Fn(Vec3) -> bool,
+) -> Option<EndSpot> {
+    let mut spots = end_spots(links, body, link, track, |half| {
+        landing_offs(half).collect()
+    });
+    spots.retain(|q| free(q.stand));
+    let clear = |q: &&EndSpot| controller.room_at(body.id, track.to, q.stand);
+    let apart = |q: &&EndSpot| controller.apart_at(body.id, track.to, q.stand);
+    (spots.iter())
+        .find(|q| clear(q) && !on_one_lying(controller, body.id, track.to, q.stand))
+        .or_else(|| spots.iter().find(clear))
+        .or_else(|| spots.iter().max_by_key(apart))
+        .filter(|q| apart(q) >= 0)
+        .copied()
+}
+
+/// Whether `body`, stood at `at` on `node`, would be on somebody who lies there, head to feet ([`near_points`], #11528).
+fn on_one_lying(controller: &Controller, body: Id, node: Id, at: Vec3) -> bool {
+    let radius = |id| {
+        let build = controller.build(id).unwrap_or(Build::STANDARD);
+        build.size.radius_mm() * 1000
+    };
+    let far = radius(body) + Size::Giant.radius_mm() * 1000 + LYING_ENDS;
+    let near = controller.near().bodies_within(node, [at.x, at.z], far);
+    near.iter().any(|&(o, _)| {
+        let room = i128::from(radius(body) + radius(o)).pow(2);
+        let on = |p: Vec3| i128::from(p.x - at.x).pow(2) + i128::from(p.z - at.z).pow(2) < room;
+        o != body
+            && (controller.body(o)).is_some_and(|b| {
+                lies_down(controller, b) && near_points(controller, b).any(|(_, p)| on(p))
+            })
+    })
+}
+
+/// Lands `track` on `spot`, along its end from where it did. Where its line led to the link's own end first, just before
+/// it (#6817), that point moves along with it: the way doesn't lead over whoever it lands beside (#11528).
+fn land_beside(track: &mut Track, spot: EndSpot) {
+    let was = track.line.last().copied();
+    track.land_on(spot);
+    if let (Some(was), [_, .., own, _]) = (was, &mut track.line[..]) {
+        let off = |a: Vec3, b: Vec3| (a.x - b.x, a.z - b.z);
+        let (x, z) = off(*own, was);
+        if x.abs().max(z.abs()) < LANDING_ROOM {
+            let (x, z) = off(spot.line, was);
+            *own = Vec3::new(own.x + x, own.y, own.z + z);
+        }
+    }
 }
 
 /// Whether `at` on `node` is free for `body` to land on (#6263): no other body stands within [`LANDING_ROOM`] of it (x
@@ -858,6 +948,22 @@ fn between((a, b): (Vec3, Vec3), p: Vec3) -> bool {
 /// collision radius, [`Links::end_room`]), each on ground it may stand on. None when the track lands it in another frame
 /// than its line's.
 fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<EndSpot> {
+    end_spots(links, body, link, track, |half| {
+        (1..)
+            .map(|k| k * LANDING_ROOM)
+            .take_while(|&off| off <= half)
+            .collect()
+    })
+}
+
+/// The spots along `link`'s far end as far from its middle, to either side, as `offs` gives for its half width.
+fn end_spots(
+    links: &impl Links,
+    body: &Moved,
+    link: Id,
+    track: &Track,
+    offs: impl Fn(i64) -> Vec<i64>,
+) -> Vec<EndSpot> {
     let Some(half) = links.end_room(body.id, link) else {
         return Vec::new();
     };
@@ -879,9 +985,8 @@ fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<E
     let here = crate::walk::node_of(body);
     // Beside one who stays the crossing lands off the middle already (#11082): never past a corner of the end.
     let end = (links.end_on(link, track.to)).filter(|&end| between(end, last));
-    (1..)
-        .map(|k| k * LANDING_ROOM)
-        .take_while(|&off| off <= half)
+    offs(half)
+        .into_iter()
         .flat_map(|off| [off, -off])
         .map(|off| Vec3::new(last.x + dx * off / len, last.y, last.z + dz * off / len))
         .filter(|&q| end.is_none_or(|end| between(end, q)) && links.stands(body, track.to, q))
@@ -923,6 +1028,11 @@ pub struct Runner {
     pub granted: BTreeMap<Id, Vec3>,
     /// The walks granted an overflow point round a crowded target, until they end (A2-5).
     pub overflow: BTreeSet<Id>,
+    /// The links each order's walk is planned round, if there is another way (#11528: somebody lies there whom no walk
+    /// moves), and whether its last plan found none. The ladder says so; an order whose ask has ended is dropped.
+    keeps_off: BTreeMap<Id, (BTreeSet<Id>, bool)>,
+    /// The orders whose walk is timed anew from its next plan, or from now ([`Runner::timed_anew`]).
+    anew: BTreeSet<Id>,
     /// The bodies granted a place a wall divides from their target ([`crate::spots::Granted::behind`]), until they are
     /// sent anew: their walk ends short of it.
     pub behind: BTreeSet<Id>,
@@ -1130,6 +1240,8 @@ pub struct Wants {
     pub places: Vec<(Moved, Target, Id)>,
     /// Only larger walks whose refusal may name a smaller preset. Keyed by order.
     pub narrow: BTreeMap<Id, crate::planner::NarrowAsk>,
+    /// The links a walk is planned round if it can be ([`Runner::keeps_off`]). Keyed by order.
+    pub off: BTreeMap<Id, BTreeSet<Id>>,
     /// The walkers that need a new line and whose straight way to the leg's end was not clear: the body as it stood
     /// and the leg's end.
     pub lines: Vec<(Moved, Vec3)>,
@@ -1164,6 +1276,8 @@ pub struct Planned {
     pub places: BTreeMap<Id, (Id, Placed)>,
     /// Optional width evidence belonging to the same walk refusal, keyed by body.
     pub narrow: BTreeMap<Id, crate::planner::Narrow>,
+    /// The orders whose way leads over a link they were to keep off ([`Wants::off`]): there is no other.
+    pub only_way: BTreeSet<Id>,
     /// What to tell a walk refused at a locked door (#11442), keyed by body, with its order.
     pub said: BTreeMap<Id, (Id, String)>,
     /// The walks whose granted place a change of the ground took away in the planner's spot tables (A2-5): planned
@@ -1209,6 +1323,7 @@ impl Planned {
         {
             self.places.clear();
             self.narrow.clear();
+            self.only_way.clear();
             self.said.clear();
             self.lines.clear();
             self.reach.clear();
@@ -1236,6 +1351,10 @@ impl Planned {
                 self.narrow.remove(body);
             }
         }
+        for (order, _) in later.places.values() {
+            self.only_way.remove(order);
+        }
+        self.only_way.extend(later.only_way);
         self.places.extend(later.places);
         self.narrow.extend(later.narrow);
         self.said.extend(later.said);
@@ -1621,6 +1740,16 @@ impl Across<'_> {
     }
 }
 
+/// Whether `b` lies on a floor, in no place of a thing, and is not on its way (#11528): asleep or not, no walk moves it.
+pub(crate) fn lies_on_floor(controller: &Controller, b: &Moved) -> bool {
+    b.pose.frame.slot.is_none() && !controller.carried(b.id) && lies_down(controller, b)
+}
+
+/// Whether `b` lies, on a floor or in a place, by its stance or by a move that laid it down; not one that sits.
+fn lies_down(controller: &Controller, b: &Moved) -> bool {
+    (controller.lies(b)).is_some_and(|(_, [from, to])| from < to)
+}
+
 /// Where body `b` is among the near, in the frame of the node the index holds it on: where it stands, or, held in a
 /// slot (seated), its place's point on the floor the index holds it at (#6995), at its own height. A seated body's
 /// position is in its slot's frame; read in the floor's it would put it at that frame's origin (#6185, #7406).
@@ -1755,6 +1884,8 @@ impl Runner {
             asks: BTreeMap::new(),
             granted: BTreeMap::new(),
             overflow: BTreeSet::new(),
+            keeps_off: BTreeMap::new(),
+            anew: BTreeSet::new(),
             behind: BTreeSet::new(),
             left_spot: BTreeSet::new(),
             route_metrics: BTreeMap::new(),
@@ -1848,6 +1979,45 @@ impl Runner {
         self.behind.remove(&body);
         self.route_metrics.remove(&body);
         Ok(())
+    }
+
+    /// `body`'s walk is planned again, over another link than `link` if there is one (#11528). [`Runner::only_way`] says so
+    /// once it is.
+    pub(crate) fn keep_off(&mut self, body: Id, link: Id) {
+        let Some(&(_, order)) = self.asks.get(&body) else {
+            return;
+        };
+        let (off, only) = self.keeps_off.entry(order).or_default();
+        off.insert(link);
+        *only = false;
+        self.anew.insert(order);
+        self.route_metrics.remove(&body);
+        self.granted.remove(&body);
+        self.overflow.remove(&body);
+    }
+
+    /// Nobody lies on `link` any more: `body`'s walk may be planned over it.
+    pub(crate) fn off_no_more(&mut self, body: Id, link: Id) {
+        if let Some((_, order)) = self.asks.get(&body)
+            && let Some((off, only)) = self.keeps_off.get_mut(order)
+            && off.remove(&link)
+        {
+            *only = false;
+            self.anew.insert(*order);
+        }
+    }
+
+    /// Whether `order`'s walk, which stood before a way somebody lay before, is to be timed anew: once each time it is
+    /// led by another way, or its way is free (#11528).
+    pub fn timed_anew(&mut self, order: Id) -> bool {
+        self.anew.remove(&order)
+    }
+
+    /// Whether `body`'s walk has no other way than over a link it was to keep off, as its last plan found.
+    pub(crate) fn only_way(&self, body: Id) -> bool {
+        (self.asks.get(&body))
+            .and_then(|(_, order)| self.keeps_off.get(order))
+            .is_some_and(|&(_, only)| only)
     }
 
     /// The world gives `body`'s walk a route (`F_ROUTE`), walked from its first leg.
@@ -1970,6 +2140,7 @@ impl Runner {
                 crossing: controller.carrying(b.id),
                 carried: controller.carried(b.id),
                 staying: staying.contains(&b.id),
+                lies: lies_on_floor(controller, b),
                 spot,
                 // Held off the ground or moved by a skill, it is not at rest.
                 rests: !running.contains(&b.id)
@@ -2230,6 +2401,14 @@ impl Runner {
     /// not a claim of its runs (a crew restored after a restart without its claims still holds its part).
     pub fn holders(&mut self, bodies: BTreeSet<Id>) {
         self.holders = bodies;
+    }
+
+    /// Whether `body` takes part in anything now, as the world last said ([`Runner::activity_memberships`],
+    /// [`Runner::crews`]), or holds somebody.
+    pub fn takes_part(&self, body: Id) -> bool {
+        self.crews.contains(&body)
+            || (self.activity_memberships.get(&body)).is_some_and(|of| !of.is_empty())
+            || self.held_pairs.iter().any(|&(a, b)| a == body || b == body)
     }
 
     /// Whether the world's contacts last said `body` holds something ([`Runner::holders`]).
@@ -2522,14 +2701,23 @@ impl Runner {
                 self.out_lines.clear();
             }
         }
+        if !self.keeps_off.is_empty() || !self.anew.is_empty() {
+            let orders: BTreeSet<Id> = self.asks.values().map(|&(_, o)| o).collect();
+            self.keeps_off.retain(|o, _| orders.contains(o));
+            self.anew.retain(|o| orders.contains(o));
+        }
         for (who, target, order) in waiting {
             let Some(body) = self.controller.body(who).copied() else {
                 continue;
             };
+            let off = self.keeps_off.get(&order).map(|(off, _)| off.clone());
             if let Some(planned) = planned {
                 // The planner's answer to the last tick's ask, for this order; else asked again.
                 match planned.places.get(&who) {
                     Some((o, Ok((p, legs, metrics)))) if *o == order => {
+                        if let Some((_, only)) = self.keeps_off.get_mut(&order) {
+                            *only = planned.only_way.contains(&order);
+                        }
                         self.route_metrics.insert(who, (order, *metrics));
                         self.granted.insert(who, p.at);
                         self.left_spot.remove(&who);
@@ -2552,17 +2740,24 @@ impl Runner {
                                 .is_some_and(|&(o, sent)| o == order && b.out(sent))
                             {
                                 self.out_places.insert(who, (order, b.next));
+                                wants.off.extend(off.map(|o| (order, o)));
                                 wants.places.push((body, target, order));
                             }
                         }
-                        None => wants.places.push((body, target, order)),
+                        None => {
+                            wants.off.extend(off.map(|o| (order, o)));
+                            wants.places.push((body, target, order));
+                        }
                     },
                 }
                 continue;
             }
             match town.spot(who, &target) {
-                Some(Ok(p)) => match town.plan_with_metrics(&body, p.node, p.at) {
-                    Ok((legs, metrics)) => {
+                Some(Ok(p)) => match town.plan_off(&body, p.node, p.at, off.as_ref()) {
+                    (Ok((legs, metrics)), only) => {
+                        if let Some((_, was)) = self.keeps_off.get_mut(&order) {
+                            *was = only;
+                        }
                         self.route_metrics.insert(who, (order, metrics));
                         self.granted.insert(who, p.at);
                         self.left_spot.remove(&who);
@@ -2575,7 +2770,7 @@ impl Runner {
                         };
                         self.route(who, &legs);
                     }
-                    Err(e) => self.end(who, named(e.name)),
+                    (Err(e), _) => self.end(who, named(e.name)),
                 },
                 Some(Err(name)) => self.end(who, named(name)),
                 None => {}
