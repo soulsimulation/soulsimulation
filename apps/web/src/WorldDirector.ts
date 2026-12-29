@@ -149,7 +149,7 @@ const idleTurns = (i: DirectorInput) => night(i) || allAsleep(i);
 /** #11098: a refused Soul who is all there is to show is tried again after this long (s). */
 const REFUSED_AGAIN = 6;
 /** #10945: while somebody is busy no two views within this many seconds. */
-export const VIEW_AGAIN = 30;
+export const VIEW_AGAIN = 30, BESIDE = 4;
 /** #11099: by day a sleeper has a turn once no Soul has been on screen for this long (s): after two views, not after each. */
 export const SLEEPER_EVERY = 2 * LANDMARK_HOLD;
 const nearView = (l: Landmark, bodies: readonly DirectorBody[]) => bodies.filter(b => Math.hypot(b.p[0] - l.target[0], b.p[2] - l.target[2]) < VIEW_NEAR).length;
@@ -462,7 +462,7 @@ export class WorldDirector {
   reject(key: string, now: number, atOnce = false) {
     // (#10945: whoever is busy is soon there again: from another place, or with something new to show)
     const on = this.current, busy = this.cast && on?.kind === 'subjects' && on.key === key && !key.startsWith('ride:') && on.members.some(id => this.atItAt.has(id));
-    if (on?.kind === 'subjects' && on.key === key) for (const id of on.members) this.refusedFrom.set(id, now);
+    if (on?.kind === 'subjects' && on.key === key) this.refusedFrom.set(on.focus, now);
     const until = now + (busy ? MIN_HOLD : BAN_SECONDS), raw = this.talkRaw.get(key) ?? (this.heldTalk?.id === key ? this.heldTalk.rawKey : undefined);
     // A downstream solver can reject the still-held choice after its partition disappeared.
     if (raw !== undefined && !this.talkRaw.has(key)) this.talkBanned.set(raw, Math.max(this.talkBanned.get(raw) ?? -Infinity, until));
@@ -809,7 +809,7 @@ export class WorldDirector {
       if (other) return other;
     }
     if (cur?.kind === 'landmark' && input.landmarks.some(l => l.id === cur.landmark.id)) return cur;
-    const at = this.stayWith(now); if (at) return at;
+    const at = this.stayWith(now, bodies); if (at) return at;
     const l = [...input.landmarks].sort((a, b) => +this.banned.has('landmark:' + a.id) - +this.banned.has('landmark:' + b.id) || (this.viewAt.get(a.id) ?? -Infinity) - (this.viewAt.get(b.id) ?? -Infinity))[0];
     if (l) { this.viewAt.set(l.id, now); this.lastView = now; return { kind: 'landmark', key: 'landmark:' + l.id, label: l.label, score: LANDMARK_SCORE, landmark: l, since: now }; }
     // (its refusal stands: refused again, the 40 s begin anew, so it is asked for once in REFUSED_AGAIN s)
@@ -1020,15 +1020,19 @@ export class WorldDirector {
     return this.cast && this.current?.kind === 'landmark' && c.score >= ACTING && !c.key.startsWith('ride:') && this.atItAt.has(c.focus);
   }
   /** #10945: a view was shown under VIEW_AGAIN s ago and somebody is busy: of those the one passed over longest ago, from another side, not a second
-   *  view. None refused under REFUSED_AGAIN s ago. */
-  private stayWith(now: number): SubjectChoice | null {
+   *  view. None refused under REFUSED_AGAIN s ago;
+   *  then who is awake BESIDE them, whose picture shows them too. */
+  private stayWith(now: number, bodies: readonly DirectorBody[]): SubjectChoice | null {
     if (!this.cast || now - this.lastView >= VIEW_AGAIN) return null;
-    const c = (this.offered ?? []).filter(c => c.score >= ACTING && c.tier == null && !c.key.startsWith('ride:') && this.atItAt.has(c.focus) && now - (this.refusedFrom.get(c.focus) ?? -Infinity) >= REFUSED_AGAIN)
-      .sort((a, b) => this.refusedUntil(a) - this.refusedUntil(b) || a.key.localeCompare(b.key))[0];
+    const busy = bodies.filter(b => !b.riding && this.atItAt.has(b.id) && doing(b).score >= ACTING), beside = (id: string) => { const p = bodies.find(b => b.id === id)?.p; return !!p && busy.some(b => flat(b.p, p) <= BESIDE); };
+    const free = (this.offered ?? []).filter(c => c.tier == null && c.key === 'soul:' + c.focus && !/sleeping|swimming/.test(c.label) && now - (this.refusedFrom.get(c.focus) ?? -Infinity) >= REFUSED_AGAIN && beside(c.focus));
+    const c = free.sort((a, b) => +(b.score >= ACTING) - +(a.score >= ACTING) || this.refusedUntil(a) - this.refusedUntil(b) || a.key.localeCompare(b.key))[0];
     if (!c) return null;
     for (const id of c.members) { this.banned.delete('soul:' + id); this.refusedSoul.delete(id); } this.banned.delete(c.key); this.cooling.delete(c.key);
-    this.turns++; this.turnedAt = now; return c;
+    if (c.key === this.current?.key && now - this.turnedAt >= MIN_HOLD) { this.turns++; this.turnedAt = now; } return c;
   }
+  /** Whether a refusal of this choice is over (the page holds its own until then). */
+  free(c: DirectorChoice, now: number): boolean { return c.kind === 'subjects' && this.refusedUntil(c) <= now; }
   /** When each was refused last. */
   private refusedFrom = new Map<string, number>();
   /** #6507: a drawn candidate, marked as a waiver of `waived` or as a return of Souls shown in the memory. */
@@ -1280,7 +1284,7 @@ export class WorldDirector {
     const cur = this.current;
     if (cur?.kind === 'landmark' && (opening || now - this.since < this.viewHold(cur))) return cur;
     if (!opening && this.resting(input)) return null;
-    const at = opening ? null : this.stayWith(now); if (at) return at;
+    const at = opening ? null : this.stayWith(now, input.bodies.filter(b => isUp(b, input))); if (at) return at;
     // (#6513, the owner's pick: no town view while Souls act, the opening aside: they are what Broadcast films. A thing
     // alone is shown only while no story is on, as before; the quiet world keeps its tour)
     if (!opening && this.stories && this.acting) return null;
