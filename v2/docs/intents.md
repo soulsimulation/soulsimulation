@@ -123,7 +123,8 @@ prove interrupted pending operations or crash replay.
    an undo or a redo that put something down where nobody can board it says so too (`souls:no-ground`, #10384: a boat
    with no ground to stand on near enough), and an edit, and its check, that shuts something off that was open
    (`souls:shuts-off`, #11342: a thing or a place nobody gets to any more, a doorway or stair nobody passes, a floor no
-   walk reaches). With those of #10401, #10422 and #10415,
+   walk reaches), or that puts a window where the wall that holds it is shut (`souls:opens-nothing`, #11801: it stands
+   there, and nobody sees out by it). With those of #10401, #10422 and #10415,
    `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact,
    at most 32 (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or `join`; why
    `changed` (by the body 5, when everyone may see it), `holds` (5 was put in it or on it since), `in-use` (things are

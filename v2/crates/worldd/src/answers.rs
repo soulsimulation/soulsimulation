@@ -3102,7 +3102,8 @@ type Checked = (
     crate::edit_places::Projection,
     (Vec<String>, Option<engine::Physical>),
     // What its answer says beside: what became of the state values that their fields do not take
-    // ([`crate::state_values`]), and what the edit shuts off ([`crate::shuts`]).
+    // ([`crate::state_values`]), what the edit shuts off ([`crate::shuts`]), and what opens nothing
+    // ([`crate::opens_nothing`]).
     Option<crate::undo::said::Said>,
 );
 
@@ -18256,6 +18257,11 @@ fn edit_checker(
                                 let shuts = crate::shuts::said(&shuts, (&*t, &*after), &guard, &hidden);
                                 t.enter(None);
                                 said = crate::undo::said::and(said, shuts);
+                                // #11801: a window it puts where the wall stays shut: said, and never refused.
+                                let (was, is) = (&t.tree, &after.tree);
+                                let nothing = crate::opens_nothing::of(is, after.ground, &places_part, &entries);
+                                let nothing = crate::opens_nothing::said(&nothing, (was, is), &hidden);
+                                said = crate::undo::said::and(said, nothing);
                             }
                             stages.end(measures::EDIT_SHUTS);
                             Ok((
