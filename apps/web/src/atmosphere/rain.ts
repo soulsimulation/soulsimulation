@@ -48,18 +48,19 @@ void main(){
  vUv=vec3(0.0);
  if(aKind>.5){leaf();return;}
  vC=mix(vec3(.4,.43,.5),vec3(.86,.89,.94),uRain.z);
- float speed=10.0+aSeed.y*3.0;
+ // #11832: each drop falls at its own pace, length and slant, as rain in gusty air does, and none is a ruled line
+ float own=fract(aSeed.x*31.7+aSeed.z*11.3),speed=8.5+own*5.0;vec2 side=uWind.xz+(vec2(fract(aSeed.z*23.9),fract(aSeed.x*41.3))-.5)*1.5;
  vec3 base=vec3(aSeed.x*BOX,fract(aSeed.y*7.31)*H,aSeed.z*BOX);
  float y=mod(base.y-uRain.x*speed-uCam.y,H);
  vec3 p=vec3(uCam.x+mod(base.x-uCam.x,BOX)-BOX*.5,uCam.y-H*.45+y,uCam.z+mod(base.z-uCam.z,BOX)-BOX*.5);
- vec3 vel=normalize(vec3(uWind.x,-speed,uWind.z));
- p.xz+=vec2(uWind.x,uWind.z)*(y/speed);
- p-=vel*aSeed.w*(.6+aSeed.x*.35);
+ vec3 vel=normalize(vec3(side.x,-speed,side.y));
+ p.xz+=side*(y/speed);
+ p-=vel*aSeed.w*(.2+.5*own*own);vUv=vec3(aSide,aSeed.w,0.0);
  float on=step(fract(aSeed.x*13.7+aSeed.z*7.9),uRain.y);
  vec3 toCam=uCam-p;float dist=length(toCam);
- p+=normalize(cross(vel,toCam))*aSide*max(.006,dist*.0011);
+ p+=normalize(cross(vel,toCam))*aSide*max(.007,dist*.0013);
  vec4 mv=viewMatrix*vec4(p,1.0);
- vA=on*smoothstep(.8,3.0,dist)*(1.0-smoothstep(BOX*.3,BOX*.5,length(p.xz-uCam.xz)))*(.17+.33*uRain.z)*(1.0-aSeed.w*.75);
+ vA=on*smoothstep(.8,3.0,dist)*(1.0-smoothstep(BOX*.3,BOX*.5,length(p.xz-uCam.xz)))*(.17+.33*uRain.z)*(1.0-aSeed.w*.85)*1.35;
  gl_Position=projectionMatrix*mv;
  if(on<.5)gl_Position=vec4(2.0,2.0,2.0,1.0);
 }`;
@@ -68,7 +69,7 @@ uniform vec4 uRain;
 varying float vA;
 varying vec3 vC;
 varying vec3 vUv;
-void main(){if(vUv.z>1.5){if(dot(vUv.xy,vUv.xy)>1.0)discard;}else if(vUv.z>.5&&abs(vUv.x)>(1.0-vUv.y*vUv.y)*.95)discard;gl_FragColor=vec4(vC,vA);
+void main(){if(vUv.z>1.5){if(dot(vUv.xy,vUv.xy)>1.0)discard;}else if(vUv.z>.5&&abs(vUv.x)>(1.0-vUv.y*vUv.y)*.95)discard;gl_FragColor=vec4(vC,vUv.z<.5?vA*(1.0-vUv.x*vUv.x):vA);
  #include <colorspace_fragment>
 }`;
 export const RAIN_DROPS=4200,LEAVES=280,MOTES=700;
