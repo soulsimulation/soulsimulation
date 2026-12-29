@@ -810,7 +810,10 @@ export async function firstDay(opts) {
     toJudge.forEach((x, i) => Object.assign(x, verdicts[i]));
     for (const x of steps) x.pass = x.notMeasured ? null : stepPassed(x);
     rep.passed = steps.filter((x) => x.pass).length;
-    if (outFilm && keepsFilm(steps)) { mkdirSync(join(out, 'public'), { recursive: true }); copyFileSync(outFilm, join(out, 'public', 'signed-out.webm')); rep.keptFilm = 'signed-out.webm'; }
+    if (outFilm && keepsFilm(steps)) {
+      try { mkdirSync(join(out, 'public'), { recursive: true }); copyFileSync(outFilm, join(out, 'public', 'signed-out.webm')); rep.keptFilm = 'signed-out.webm'; }
+      catch (e) { log(`the signed-out film could not be kept: ${e.message}`); }   // the report is worth more than its film
+    }
     const repro = (x) => `${x.ask ? `Pair a fresh agent from Eden's New Soul prompt, then tell it "${x.ask}" and watch the Soul on the page.` : `Walk the first day to step ${x.id} (${x.title}) on a fresh Eden.`} Rerun: node tools/first-day/first-day.mjs --local${x.id.startsWith('E') ? ` --explore ${x.id}` : ''}`;
     rep.findings = findingsOf(steps, { repro });
     rep.confusing = confusingOf(rep.turns);
