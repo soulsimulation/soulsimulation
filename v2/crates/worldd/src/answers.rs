@@ -13889,6 +13889,7 @@ impl Clock {
             encode(&Value::Map(fields)).unwrap_or_default()
         });
         self.records += u64::from(record.is_some());
+        let ran = done.map(|d| (d, self.ran()));
         let size = record.as_ref().map_or(0, |r| r.len() as u64);
         if let Some(m) = &self.measures {
             m.log_waiting.handed(size);
@@ -13904,7 +13905,7 @@ impl Clock {
             bare: Vec::new(),
             parts: Vec::new(),
             words: 0,
-            ran: done.map(|d| (d, self.ran())),
+            ran,
             to: None,
         });
     }
