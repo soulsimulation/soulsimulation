@@ -54,6 +54,11 @@ async function waitFor(what, f, ms = 120_000) {
     assert.ok(Date.now() < until, `${what}: not in ${ms / 1000} s\n${procs.map((p) => p.said.slice(-1500)).join('\n--\n')}`);
   }
 }
+/** `ready`, and when the world is not ready what its programs said and which of them ended: the refusal names neither. */
+const served = () => ready(config, folder, port).catch((error) => {
+  const said = [...units].map(([unit, p]) => `${unit}, ${p.over === undefined ? 'running' : `ended (${p.over})`}:\n${p.said.slice(-1500)}`);
+  throw new Error(`${error.message}\n${said.join('\n--\n')}`, { cause: error });
+});
 const freePort = () => new Promise((ok) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => ok(p)); }); });
 const post = async (path, body) => (await fetch(`http://${directory}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
 const listed = async () => (await (await fetch(`http://${directory}/v1/worlds`)).json()).worlds.some((w) => w.name === WORLD);
@@ -123,7 +128,7 @@ async function compacted(records = 5) {
   cut.writeUInt32LE(~c >>> 0, 28);
   writeFileSync(`${path}.cut`, cut); writeFileSync(path, log.fill(0, 32, at));
   for (const unit of [`worldd@${instance}`, `souls-gateway@${instance}`]) await systemctl('/usr/bin/systemctl', ['start', unit]);
-  await ready(config, folder, port);
+  await served();
   return at;
 }
 const said = [];
@@ -201,7 +206,7 @@ before(async () => {
   await systemctl('/usr/bin/systemctl', ['start', `souls-gateway@${instance}`]);
   const pointer = await waitFor('the world publishes its stream', () => JSON.parse(readFileSync(join(folder, 'views/world.json'), 'utf8')).stream);
   writeFileSync(config.worldRoutes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { [WORLD]: { gateway: `http://127.0.0.1:${port}`, stream: `/s/w/${instance}/${pointer}`, history: `/s/w/${instance}/history/`, canonical: true } } }));
-  await ready(config, folder, port);
+  await served();
   await waitFor('its first checkpoint', () => readdirSync(join(folder, 'checkpoints')).length);
 });
 

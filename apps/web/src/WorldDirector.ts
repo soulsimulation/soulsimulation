@@ -410,6 +410,8 @@ export class WorldDirector {
   private screenCut = -Infinity;
   /** #6883: the last fresh framing the programme glided to (`noteFresh`). */
   private freshAt = -Infinity;
+  /** #10945: somebody is at something, and the picture on screen has stood CARRY_HOLD s without a cut. */
+  private overdue = false;
   /** #10939, #11185: the turn of a Soul who stood idle when its shot began (`idleTurn`; by night any shot of one): it still does
    *  ('idle': as long as a view's), it has begun something since ('begun'), or it has, and its first framing has run HOLD_LIMIT
    *  ('anew'). null: any other shot. This alone says it is one: the clock's rules in `decide` ask nothing else. */
@@ -532,8 +534,9 @@ export class WorldDirector {
     const now = input.now;
     if (input.behind) { this.started = now - OPENING; this.lastCut = this.screenCut = -Infinity; }
     // #10945: while somebody awake is at something, a view with none of those who are near it is no scene (once the opening is over)
-    let aside = false; const views = input.landmarks;
-    if (this.atIt(input) && this.started !== null && now - this.started >= OPENING) { const who = input.bodies.filter(b => this.atItAt.has(b.id)); aside = views.length > 0; input = { ...input, landmarks: views.filter(l => nearView(l, who)) }; }
+    // (but nobody holds the camera: once a picture has stood HOLD_LIMIT s without a cut, who only stands beside them counts again, and after CARRY_HOLD s any view)
+    let aside = false; const views = input.landmarks, busy = this.atIt(input), stood = this.cast && this.current?.kind === 'subjects' ? now - Math.max(this.lastCut, this.freshAt, this.shownAt) : 0; this.overdue = busy && stood >= CARRY_HOLD;
+    if (busy && stood < CARRY_HOLD && this.started !== null && now - this.started >= OPENING) { const who = input.bodies.filter(b => this.atItAt.has(b.id)); aside = views.length > 0; input = { ...input, landmarks: views.filter(l => nearView(l, who)) }; }
     // The opening starts when the town views are available (the Eden scenery may arrive a moment after people).
     // A placeholder framing before the scenery loads does not count against cut discipline: the opening is the real first cut.
     // #5182: at night with Souls drawn there is no opening hold either (the first view would be dark ground).
@@ -555,10 +558,8 @@ export class WorldDirector {
     const raw = candidates({ ...input, arrivals: input.arrivals ?? (input.stories ? new Map() : this.arrivals(input)) });
     this.normalizeTalk(raw); this.offered = [...raw];
     // (#10945: nor is a Soul asleep alone)
-    const dozes = this.atItAt.size ? new Set(input.bodies.filter(b => !isUp(b, input)).map(b => b.id)) : null;
+    const dozes = this.atItAt.size && (stood < CARRY_HOLD || views.length) ? new Set(input.bodies.filter(b => !isUp(b, input)).map(b => b.id)) : null;
     const all = raw.filter(c => !this.banned.has(c.key) && !this.talkAlias(c.key, this.talkBanned) && !(dozes?.has(c.focus) && (c.members.length === 1 || c.members.every(id => dozes.has(id)))));
-    // (nor, with no view left, one who only stands about somewhere, in place of whoever is at it: the camera stays, from another side)
-    if (aside && !input.landmarks.length && all.some(c => c.score >= LANDMARK_SCORE)) all.splice(0, all.length, ...all.filter(c => c.score >= LANDMARK_SCORE));
     for (const c of all) if (c.key.startsWith('pair:')) this.pairs.set(c.key, { c, until: now + PAIR_LINGER });
     const ids = new Set(input.bodies.map(b => b.id));
     for (const [k, p] of this.pairs) {
@@ -571,6 +572,14 @@ export class WorldDirector {
     this.together = this.togetherOn(now, all);
     const offered = [...all];
     if (this.cast) this.share(input, all);
+    // (nor, with no view left, one who only stands about somewhere, in place of whoever is at it: the camera stays, from another side. Asked
+    // once a ride whose share is used up is out: that one makes room for them)
+    if (busy && views.length && (aside ? !input.landmarks.length : this.overdue) && all.some(c => c.score >= LANDMARK_SCORE)) {
+      const who = input.bodies.filter(b => this.atItAt.has(b.id)), beside = (id: string) => { const p = input.bodies.find(b => b.id === id)?.p; return !!p && who.some(w => flat(w.p, p) <= VIEW_NEAR); };
+      all.splice(0, all.length, ...all.filter(c => c.score >= LANDMARK_SCORE || stood >= HOLD_LIMIT && (this.stories || beside(c.focus)))); // (#6513: with stories no view comes while Souls act)
+    }
+    // (and with nobody but such a ride there, the views are back)
+    if (aside && !all.length) input = { ...input, landmarks: views };
     this.count(input);
     for (const [k, e] of this.eventSeen) if (now - e[1] > 5) this.eventSeen.delete(k);
     this.track(input);
@@ -1052,12 +1061,13 @@ export class WorldDirector {
     else if (limit) {
       // #5708: no cut on screen for HOLD_LIMIT seconds: another subject (none of these Souls), else a town view; with
       // neither, it stays (the planner's fresh angles are then the only change)
+      // (#10945: the views that are back after CARRY_HOLD s come after whoever is awake, one shown a moment ago too)
       // (#7069: while views wait for their turn (#6511), any other Soul: the limit holds)
       // (#7704: a view that waited for them, due, has its turn first)
       if (this.waited && this.stories && this.acting && input.landmarks.length && floor !== 'only' && this.viewDue(now)) { const v = this.landmark(input, now, false, this.nextStory(input)); if (v?.kind === 'landmark') { this.waited = false; return v; } }
       const others = all.filter(c => !cur.members.includes(c.focus)), worthy = others.filter(c => effective(c) >= LANDMARK_SCORE);
-      const b = this.bounded(worthy.length ? worthy : input.landmarks.length && !this.viewHeld(now) ? [] : others, input);
-      const next = this.returnOrView(b.waived, input, floor, true) ? null : this.marked(this.draw(b.pool, input, effective), b.waived, now);
+      const b = this.bounded(worthy.length ? worthy : input.landmarks.length && !this.overdue && !this.viewHeld(now) ? [] : others, input);
+      const next = !this.overdue && this.returnOrView(b.waived, input, floor, true) ? null : this.marked(this.draw(b.pool, input, effective), b.waived, now);
       // (#6506: while only tier-1 shots may be drawn, a town view does not take their place)
       // (#6511: while a story is live a view only when one is due; else it stays)
       if (next || (input.landmarks.length && floor !== 'only' && !this.viewHeld(now))) { this.cooling.set(cur.key, now + COOLDOWN); return next ?? this.landmark(input, now, false) ?? this.spent(input, now, floor) ?? cur; }
