@@ -18,7 +18,7 @@ impl W {
     }
 
     /// One of `kind` on the open ground at `at`, mm, put down before its kind had a box.
-    fn put(&mut self, kind: &str, at: [i64; 2]) -> Id {
+    fn old_one(&mut self, kind: &str, at: [i64; 2]) -> Id {
         let mut op = self.place((1, self.ground), kind, BTreeMap::new());
         if let Op::Place { at: spot, .. } = &mut op {
             spot.position = Vec3::new(at[0] * 1000, 0, at[1] * 1000);
@@ -86,8 +86,8 @@ fn garden() -> (W, String, Id) {
 #[test]
 fn a_start_gives_no_box_that_shuts_off_ground_and_says_which_it_left() {
     let (mut w, clipped, ring) = garden();
-    let across = w.put(&clipped, GAP);
-    let [clear, beside] = [[-80_000, 60_000], [-60_000, 52_000]].map(|at| w.put(&clipped, at));
+    let across = w.old_one(&clipped, GAP);
+    let [clear, beside] = [[-80_000, 60_000], [-60_000, 52_000]].map(|at| w.old_one(&clipped, at));
     let (given, left, said) = w.looked(&[across, clear, beside], &[]);
     assert_eq!(given, [clear, beside]);
     assert_eq!(left, BTreeMap::from([(across, sim::borders::SHUTS)]));
@@ -121,7 +121,7 @@ fn a_start_gives_no_box_that_shuts_off_ground_and_says_which_it_left() {
 #[test]
 fn a_start_leaves_a_way_through_several() {
     let (mut w, clipped, _) = garden();
-    let row = [[-60_000, 55_000], GAP].map(|at| w.put(&clipped, at));
+    let row = [[-60_000, 55_000], GAP].map(|at| w.old_one(&clipped, at));
     let (_, left, said) = w.looked(&row, &[]);
     assert!(!left.is_empty() && said.len() == left.len(), "{said:?}");
     w.begin();
@@ -130,7 +130,7 @@ fn a_start_leaves_a_way_through_several() {
     let (mut w, clipped, ring) = garden();
     let gaps = line(&[[4_000, 2_000], [20_000, 2_000]]);
     w.set(ring, F_OPENINGS, gaps).unwrap();
-    let two = [GAP, [-60_000, 64_000]].map(|at| w.put(&clipped, at));
+    let two = [GAP, [-60_000, 64_000]].map(|at| w.old_one(&clipped, at));
     w.begin();
     assert!(w.way(OUTSIDE, MIDDLE).is_ok());
     assert!(two.iter().any(|id| w.boxes(*id).is_none()));
@@ -142,7 +142,7 @@ fn a_start_leaves_a_way_through_several() {
 fn a_start_puts_no_first_box_into_somebody() {
     let mut w = W::new();
     let clipped = w.define_as(CLIPPED.to_vec());
-    let [at, other] = [MIDDLE, [-80_000, 60_000]].map(|at| w.put(&clipped, at));
+    let [at, other] = [MIDDLE, [-80_000, 60_000]].map(|at| w.old_one(&clipped, at));
     let (given, left, said) = w.looked(&[at, other], &[stands_at(&w, MIDDLE)]);
     assert_eq!(given, [other]);
     assert_eq!(left, BTreeMap::from([(at, sim::borders::OPEN)]));
@@ -186,7 +186,7 @@ fn a_start_gives_no_first_box_before_a_houses_only_door() {
         let mut w = W::new();
         let kind = w.define_as(block.to_vec());
         let along = |(p, d): (i64, i64)| p / 1000 + (out - clear) * d / long;
-        let id = w.put(&kind, [(before.x, dx), (before.z, dz)].map(along));
+        let id = w.old_one(&kind, [(before.x, dx), (before.z, dz)].map(along));
         assert_eq!(w.begin(), 1);
         assert_eq!(w.boxes(id).is_none(), stays, "{out} mm before the front");
         assert_eq!(w.mark(id), stays.then(|| int(5)));
@@ -198,7 +198,7 @@ fn a_start_gives_no_first_box_before_a_houses_only_door() {
 #[test]
 fn one_that_was_left_without_gets_its_box_once_it_is_taken() {
     let (mut w, clipped, _) = garden();
-    let across = w.put(&clipped, GAP);
+    let across = w.old_one(&clipped, GAP);
     w.begin();
     assert_eq!(w.mark(across), Some(int(5)));
     let text = br#"{"format":"souls-entry/1","kind":"way:walker","owner":"family"}"#;

@@ -511,7 +511,8 @@ fn a_start_judges_each_body_at_its_own_size() {
         for (size, stands) in [(Size::Standard, usual), (Size::Giant, giant)] {
             let bodies = (&who[..], &BTreeMap::from([(soul(), size)]));
             let world = (w.live.tree(), w.live.header());
-            let given = given_boxes(world, &w.entries, bodies, Vec::new(), &mut Vec::new()).unwrap();
+            let given =
+                given_boxes(world, &w.entries, bodies, Vec::new(), &mut Vec::new()).unwrap();
             assert_eq!(given.0[0].len() == 1, stands, "{size:?} at {at:?}");
             assert_eq!(given.1.len() == 1, !stands, "{size:?} at {at:?}");
         }

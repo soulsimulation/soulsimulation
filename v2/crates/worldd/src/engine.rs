@@ -4806,7 +4806,9 @@ impl Engine {
     fn in_hands(&self, tree: &Tree, h: Handle) -> bool {
         let up = |h: &Handle| tree.node(*h)?.parent().and_then(|p| tree.handle(p));
         std::iter::successors(up(&h), up).any(|h| {
-            let kind = tree.node(h).and_then(|n| self.rules.kinds.get(n.kind().as_str()));
+            let kind = tree
+                .node(h)
+                .and_then(|n| self.rules.kinds.get(n.kind().as_str()));
             kind.is_some_and(|k| k.owner == "family")
         })
     }
