@@ -25,7 +25,7 @@ uniform vec4 uAuroraAt; // xyz slow turns, w drift of the rays
 float auroraFold(vec2 q){return sin(q.x*.8+q.y*.35+uAuroraAt.x+1.4*sin(q.y*.55+uAuroraAt.y))+.5*sin(q.y*1.25-q.x*.5+uAuroraAt.z+.9*sin(q.x*.7-uAuroraAt.x));}
 vec3 aurora(vec3 d){
  const float RISE=1.5;
- vec2 at=d.xz/max(d.y,.05);float away=length(at),soft=.05+.04*away,even=min(1.0,away*away*.026); // as soft to the eye far off as near, and its rays even there: else a fold low in the sky ends in an upright edge, and is full of scratches
+ vec2 at=d.xz/max(d.y,.05);float away=length(at),soft=.05+.065*away,even=min(1.0,away*away*.026); // as soft to the eye far off as near, and its rays even there: else a fold low in the sky ends in an upright edge, and is full of scratches
  float gaps=mix(smoothstep(.25,.7,textureLod(uNoise,at*.045-uAuroraAt.w*.5,0.0).g),.42,even);if(gaps<=0.0)return vec3(0.0); // here and there the curtain is open: there it costs nothing
  float h0=1.0,f0=auroraFold(at),was=auroraFold(at*(1.0-RISE/float(AURORA_PARTS)));vec3 sum=vec3(0.0);
  for(int i=1;i<=AURORA_PARTS;i++){
@@ -117,9 +117,11 @@ void main(){
     vec2 uv=vec2(dot(o,e1),dot(o,e2));
     float maria=texture2D(uNoise,uv*.33+.21).b;${own.moon?'maria=mix(maria,texture2D(uNoise,uv*.71+.4).g,.45);':''}
     float albedo=.78-.3*${own.moon?'smoothstep(.3,.72,maria)':'smoothstep(.45,.75,maria)'};
-    vec3 moon=${own.moon?'uMoonOwn.rgb':'vec3(.96,.94,.88)'}*(albedo*lit+.035);
+    vec3 moon=${own.moon?`uMoonOwn.rgb*albedo*(1.0+.3*uMoonLight.y);
+    // its lit part in the colour given, never darker than the sky before it; its dark part is that sky, with a breath of earthshine
+    const vec3 L=vec3(.2126,.7152,.0722);moon=mix(air+uMoonOwn.rgb*.035*uMoonLight.y,moon*clamp(dot(air,L)/max(dot(moon,L),1e-3),1.0,2.5),lit)`:'vec3(.96,.94,.88)*(albedo*lit+.035)'};
     float a=smoothstep(1.0,${own.moon?'1.0-.00116/R,r2)*uMoonUp;shine=a*lit':'.92,r2)*uMoon.w'};
-    col=mix(col,${own.moon?'max(air,moon*(1.0+.3*uMoonLight.y))':'moon*(1.0+.3*uMoonLight.y)'},a);
+    col=mix(col,${own.moon?'moon':'moon*(1.0+.3*uMoonLight.y)'},a);
    }
   }
   float ang=${own.moon?'(max(R,sqrt(max(0.0,2.0*(1.0-c))))-R+.0145)*sqrt(min(1.0,.0145/R))':'sqrt(max(0.0,2.0*(1.0-c)))'};
