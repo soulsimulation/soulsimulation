@@ -6,7 +6,7 @@ import { SpaceMap } from './space-map/space-map.ts';
 import { SpaceWorkerState } from './space-map/space-map.worker.ts';
 import type { MapNode } from './space-map/inputs.ts';
 import { Interior, INTERIOR, RoomPlans, type Spotted, type Vantage } from './interior.ts';
-import { UsedPlaces } from './used-places.ts';
+import { PLACES, UsedPlaces } from './used-places.ts';
 import { before, OTHER, OtherSides } from './other-side.ts';
 import { FollowPlanner, type Pose, type View } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
@@ -473,7 +473,7 @@ test('#10945: a place in a room is one that shows a face: of the other of two, w
   const faces = (two: string) => { const s: Spotted = { e, score: 0, share: 0 }; places(two).rate(s, lead, 58, 16 / 9, []); return s.faces; };
   assert.deepEqual([faces('sit'), faces('play-music')], [[], [[other[0], other[2]]]], 'one who only sits there is none of them');
 });
-test('#10945: of two who go on for five minutes in a small room no place comes again within half a minute, and none over and over', () => {
+test('#10945: of two who go on for five minutes in a small room none that shows a face comes again within twenty seconds, and none over and over', () => {
   const plans = new RoomPlans(room(6, 5)), lead: Vec3 = [3, 0, 2.5], other: Vec3 = [3.8, 0, 2.9], i = plans.map.roomAt(3, 1, 2.5), taken: { eye: Vec3; t: number }[] = [], places = new UsedPlaces(); plans.look = drawn([]); plans.most = Infinity;
   const drawnTwo = { a: { p: lead, yaw: 0, activity: 'play-music' }, b: { p: other, yaw: 1, activity: 'play-music' } };
   for (let t = 0; t < 300; t += 7.5) {
@@ -484,8 +484,8 @@ test('#10945: of two who go on for five minutes in a small room no place comes a
     for (let u = 0; u <= 7.4; u += 0.1) places.at(t + u, drawnTwo, lead, () => false).stood(eye, [lead[0], 1.2, lead[2]]);
   }
   const like = (a: typeof taken[0], b: typeof taken[0]) => Math.hypot(a.eye[0] - b.eye[0], a.eye[2] - b.eye[2]) < 0.8, times = taken.map((a) => taken.filter((b) => like(a, b)).length);
-  taken.forEach((a, k) => taken.slice(k + 1).forEach((b) => { if (b.t - 7.5 - a.t < 30) assert.ok(!like(a, b), `${a.eye} at ${a.t} and ${b.t} s`); }));
-  assert.ok(Math.max(...times) <= 6, `${times}`);
+  taken.forEach((a, k) => taken.slice(k + 1).forEach((b) => { if (b.t - 7.5 - a.t < PLACES.just) assert.ok(!like(a, b), `${a.eye} at ${a.t} and ${b.t} s`); }));
+  assert.ok(Math.max(...times) <= 7, `${times}`); // (forty pictures: the room holds six or seven such places)
 });
 
 test('the one who sat down by the camera is in the next picture too (#11164): both whole while both fit, the lead alone when the other has gone, and no jump then', async () => {

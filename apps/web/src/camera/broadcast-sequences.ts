@@ -100,7 +100,7 @@ export const SEQUENCES = {
   ] as readonly Step[],
   loop: 2,
   /** #10945: a scene opened again while one of it is at something: these in turn, half near, then one of them near, each longer than a still scene's. */
-  goesOn: [{ why: 'establish-again', scale: 'M', move: 'still', on: 'group', len: [11, 15] }, { why: 'establish-again', scale: 'C', move: 'still', on: 'same', len: [9, 12] }] as readonly Step[],
+  goesOn: [{ why: 'establish-again', scale: 'M', move: 'still', on: 'group', len: [12, 17] }, { why: 'establish-again', scale: 'C', move: 'still', on: 'same', len: [10, 14] }] as readonly Step[],
   /** #6509: the story ended while it is filmed: a pull-out wide, then the choice is spent. */
   closing: { why: 'closing', scale: 'W', move: 'pull-out', on: 'group', len: [6, 10] } as Step,
   /** #6577: the establish beat is a move round the story (the group tracker's orbit, dolly, crane or push, `moves`) for

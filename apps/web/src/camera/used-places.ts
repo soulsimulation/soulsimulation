@@ -1,5 +1,6 @@
 // #10945: where in a room Broadcast films from. A place from which a face shows (turned to the lens within `turn`, in the picture, nobody before it) comes
-// before any other, one a picture was taken from within `again` s (`near` m from it or less, looking the same way within `like`) after all others; each time
+// before any other; of these, one a picture was taken from within `again` s (`near` m from it or less, looking the same way within `like`) after the others,
+// and one left less than `just` s ago after all; each time
 // it was in the last `long` s costs `cost`, and as much again a place about as far off (`size` times) as the last. Interior asks it (`Interior.direct`);
 // only Broadcast's sequences hold one, so Follow never downloads it.
 import { OLD, type RoomPlan, type RoomPlans, type Shows, type Spotted } from './interior.ts';
@@ -9,7 +10,7 @@ import { inRing } from './space-map/space-map.ts';
 
 export { OtherSides } from './other-side.ts';
 
-export const PLACES = { turn: 75 * DEG, again: 60, long: 300, most: 40, near: 0.8, like: 30 * DEG, cost: 0.8, size: 1.4, in: 0.85, wide: 0.3, some: 0.5, by: 5, floor: 1.5 };
+export const PLACES = { turn: 75 * DEG, again: 60, just: 20, long: 300, most: 40, near: 1, like: 30 * DEG, cost: 1.5, size: 1.4, in: 0.85, wide: 0.3, some: 0.5, by: 5, floor: 1.5 };
 const P = PLACES;
 /** Drawn doing nothing, or at rest on a seat. */
 const NOTHING = /^((idle|stand|walk|jog|run|turn).*|sit|lie|lean)$/;
@@ -39,7 +40,8 @@ export class UsedPlaces implements Shows {
   rate(s: Spotted, lead: Vec3, lens: number, aspect: number, all: readonly number[]): void {
     const e = s.e, d = Math.hypot(e[0] - lead[0], e[2] - lead[2]) || 1, was = this.uses.at(-1)?.far, faces = this.faces(e, lead, lens, aspect, all);
     const uses = this.uses.filter((u) => Math.hypot(u.eye[0] - e[0], u.eye[2] - e[2]) <= P.near && ((lead[0] - e[0]) * u.dx + (lead[2] - e[2]) * u.dz) / d > Math.cos(P.like));
-    s.score -= (uses.some((u) => this.now - u.at < P.again) ? 2 * OLD : 0) + (faces.length ? 0 : OLD / 5) + P.cost * (uses.length + (was && Math.max(was / d, d / was) < P.size ? 1 : 0)) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
+    const ago = this.now - Math.max(-Infinity, ...uses.map((u) => u.at));
+    s.score -= (ago < P.just ? 2 * OLD : ago < P.again ? OLD * 0.4 : 0) + (faces.length ? 0 : OLD * 0.8) + P.cost * (uses.length + (was && Math.max(was / d, d / was) < P.size ? 1 : 0)) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
   }
   /** The faces (x, z) a camera at `e` that looks at `lead` through `lens` degrees shows, of whoever does something near the shot's first Soul, or is what it is about. */
   private faces(e: Vec3, lead: Vec3, lens: number, aspect: number, all: readonly number[]): [number, number][] {
