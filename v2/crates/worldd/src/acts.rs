@@ -3583,6 +3583,11 @@ impl Sight<'_> {
 }
 
 impl Reach for Sight<'_> {
+    fn laid(&self, node: Id, at: Vec3) -> Option<Vec3> {
+        let n = self.tree.node(self.tree.handle(node)?)?;
+        laid_on_drawn_shape(&n, self.kinds.get(entry_of(&n))?, at)
+    }
+
     fn free_ground(
         &self,
         mine: &sim::forms::free_ground::Lain,

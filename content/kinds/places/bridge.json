@@ -43,6 +43,7 @@
     "cross": {
       "who": "anyone",
       "starts": "act",
+      "either_way": true,
       "needs": [],
       "steps": [
         {
