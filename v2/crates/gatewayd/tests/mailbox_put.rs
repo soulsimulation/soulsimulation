@@ -393,7 +393,8 @@ async fn an_agents_question_for_the_kept_edits_is_told_to_the_owner_as_a_questio
     for (sequence, asked, told) in [
         (1, Asked::Kept(None), mailbox::ASKS_KEPT),
         (2, Asked::Kept(Some(41)), mailbox::ASKS_KEPT),
-        (3, Asked::Undo, VERB),
+        (3, Asked::Try(vec![vec![1]], 1), mailbox::ASKS_TRY),
+        (4, Asked::Undo, VERB),
     ] {
         let intent = Intent {
             actor: creator,

@@ -403,6 +403,15 @@ async fn an_operator_edits_beside_the_creator_each_named_and_what_is_closed_stay
     assert!(word(&said, "detail").contains("nothing was allowed"));
 }
 
+/// A safe whose number is its creator's alone.
+const SAFE: &str = r#"{ "format": "souls-entry/1", "kind": "yard:safe", "owner": "thing", "motion": { "how": "fixed" },
+  "state": { "number": { "n": 28, "type": "int", "unit": "count", "default": 0, "audience": { "rule": "creator" } } },
+  "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
+  "geometry": { "bounds_mm": [600, 900, 600] }, "text": { "name": "safe" },
+  "forms": { "turn": { "who": "anyone", "starts": "act", "needs": [],
+    "steps": [{ "step": "walk_to", "point": "front" }],
+    "effects": [{ "change": "set", "field": "number", "to": 5, "event": "turned" }] } } }"#;
+
 /// The creator put a mug in a chest, and a Soul hides in a wardrobe. An operator is told that somebody or something is
 /// in its way and not what; it gets for the mug's id what an id that never was gets; it puts nothing in, undoes and
 /// redoes nothing there, and sets no claims. The chest whole it takes away and brings back. The creator does and is told all
@@ -542,6 +551,79 @@ async fn an_operator_neither_changes_nor_learns_what_is_in_a_closed_container() 
             .replace(&format!("Soul {hider}"), "somebody you cannot see"),
         "somebody, and not who"
     );
+
+    // #11555: so does the refusal of any other edit of the wardrobe while it is in there.
+    let slots = || set(wardrobe, sim::ground::scene::F_SLOTS, Value::Array(vec![]));
+    let (told, _) = send(&mut theirs, ask(creator, latest(), edited(slots()))).await;
+    let (kept_from, _) = send(&mut ops, ask(operator, latest(), edited(slots()))).await;
+    println!("#11555: {} | {}", told.detail, kept_from.detail);
+    for got in [&told, &kept_from] {
+        assert_eq!((got.kind, got.reason.as_str()), (2, "edit.in-use"));
+    }
+    assert!(told.detail.contains(&format!("Soul {hider} ")), "{told:?}");
+    assert!(!kept_from.detail.contains(&hider), "{kept_from:?}");
+    assert!(kept_from.detail.contains("somebody"), "{kept_from:?}");
+
+    // #11555: what a try says of a field that is the creator's alone: an operator is told it as if it had never been set.
+    let own = Name::new(&replica::kinds::defined::kind().0).unwrap();
+    let mut op = place(
+        &own,
+        w.root,
+        Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+    );
+    if let Op::Place { fields, .. } = &mut op {
+        fields.insert(
+            replica::kinds::defined::ENTRY,
+            Value::Bytes(SAFE.as_bytes().to_vec()),
+        );
+    }
+    let (got, _) = send(&mut theirs, ask(creator, latest(), edited(op))).await;
+    assert_eq!(got.kind, 1, "a kind of its own: {got:?}");
+    let safe = replica::kinds::defined::read(SAFE.as_bytes(), &|_| false)
+        .unwrap()
+        .full;
+    let op = place(&Name::new(&safe).unwrap(), w.ground, ground(-10));
+    let (got, _) = send(&mut theirs, ask(creator, latest(), edited(op))).await;
+    assert_eq!(got.kind, 1, "one of it: {got:?}");
+    let safe = got.names[&1];
+    let op = edited(set(safe, 28, Value::Uint(7)));
+    let (got, _) = send(&mut theirs, ask(creator, latest(), op)).await;
+    assert_eq!(got.kind, 1, "its number: {got:?}");
+    let turn = Intent {
+        actor: Actor::Soul(w.souls[0]),
+        verb: Name::new("yard:turn").unwrap(),
+        target: Some(Target::Node(safe)),
+        parameters: BTreeMap::new(),
+        sequence: 1,
+        basis: basis(w.root.scope(), 0),
+        expiry: i64::MAX,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    let turn = || Asked::Try(vec![encode(&turn.to_value()).unwrap()], 1);
+    put(&mut theirs, ask(creator, latest(), turn())).await;
+    let told = next(&mut theirs).await;
+    put(&mut ops, ask(operator, latest(), turn())).await;
+    let kept_from = next(&mut ops).await;
+    for (told, knows) in [(told, true), (kept_from, false)] {
+        let (rows, _) = super::tryout::rows(&told);
+        let is = |c: &&json::Value| c.get("field").and_then(json::Value::str) == Some("number");
+        let set = rows[0].changes.iter().find(is).expect("it was turned");
+        assert_eq!(set.get("to"), Some(&json::Value::Int(5)));
+        assert_eq!(
+            set.get("from") == Some(&json::Value::Int(7)),
+            knows,
+            "{set:?}"
+        );
+    }
 
     // The mug by its id: word for word what an id that never was gets, whatever is asked of it.
     let never = Id::new(hidden.scope(), 1 << 40).unwrap();
