@@ -11,13 +11,13 @@ test('the served replica is loaded from the posted address, and that message nev
   const m = await import('./replica-served.ts');
   mkdirSync(new URL('../../../../.local/', import.meta.url), { recursive: true });
   const dir = mkdtempSync(join(new URL('../../../../.local/', import.meta.url).pathname, 'replica-served-'));
-  writeFileSync(join(dir, 'replica.js'), 'export let started = false; export default async function init() { started = true; } export class StreamPlayer {} export const readPointer = () => "{}";\n');
+  writeFileSync(join(dir, 'replica.js'), 'export let started = false; export default async function init() { started = true; return { memory: 'its exports' }; } export class StreamPlayer {} export const readPointer = () => "{}";\n');
   const init = m.default();
   let stopped = 0;
   for (const f of listeners) f({ data: { stream: 'https://x/s/eden/' }, stopImmediatePropagation: () => { stopped++; } });
   assert.equal(stopped, 0, 'the stream message is the reader\'s');
   for (const f of listeners) f({ data: { replica: pathToFileURL(join(dir, 'replica.js')).href }, stopImmediatePropagation: () => { stopped++; } });
-  await init;
+  assert.deepEqual(await init, { memory: 'its exports' }, 'what the module gave at its start is handed on: the reader takes room through it (#11962)');
   assert.equal(stopped, 1, 'the replica message stops there');
   assert.equal(typeof m.StreamPlayer, 'function'); assert.equal(m.readPointer(), '{}');
 });
