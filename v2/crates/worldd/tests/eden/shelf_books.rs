@@ -39,7 +39,7 @@ fn read(fields: &BTreeMap<u64, Value>, dir: &Path) -> (String, String) {
         Some(String::from_utf8(words.get(&r)?.clone()).unwrap())
     };
     let (title, page) = (of(29).expect("a title"), of(30).expect("a first page"));
-    let library = include_str!("../../../../content/library/books.json");
+    let library = include_str!("../../../../../content/library/books.json");
     let rows = replica::rules::json::parse(library).unwrap();
     let rows = rows.get("books").and_then(|b| b.arr()).unwrap();
     assert!(
