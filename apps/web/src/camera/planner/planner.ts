@@ -497,7 +497,7 @@ export class FollowPlanner {
     if (only) this.borne = t + OPEN.after; else if (this.fresh || s.jumped) { this.borne = 0; this.dull = []; }
     if (recut) this.fresh = true;
     // (Broadcast indoors: the bodies it films, and the places the stage or the drawn scene has given up)
-    if (this.interior) this.interior.direct = this.direct ? { bodies: input.members.map((m): Vec3 => [m.p[0], m.p[1], m.p[2]]), avoid: this.distrusted.filter((d) => d.until > t), lens: Math.min(input.lens ?? INTERIOR.direct.fov, INTERIOR.direct.fov), aspect: view.aspect, stray: recut } : null;
+    if (this.interior) this.interior.direct = this.direct ? { bodies: input.members.map((m): Vec3 => [m.p[0], m.p[1], m.p[2]]), avoid: this.distrusted.filter((d) => d.until > t), lens: Math.min(input.lens ?? INTERIOR.direct.fov, INTERIOR.direct.fov), aspect: view.aspect, stray: recut, ...(this.busy && input.scene?.faces && input.scene.faces.length > 4 ? { stood: t - this.cutAt, faces: input.scene.faces } : {}) } : null;
     const indoors = this.indoors(t, dt, s, view);
     if (indoors) { this.only = false; if (recut) this.strayed = this.dimmed = 0; if (indoors.cut) this.reached(t, indoors.eye, s, true); this.going = null; return indoors; }
     if (!this.shot || s.jumped || changed || this.fresh) this.pending = null;
@@ -613,7 +613,7 @@ export class FollowPlanner {
       this.room = this.shot = want; this.next = null; this.pending = null; this.reason = 'enter'; this.since = t; this.failAt = Infinity;
       this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0;
       // (Broadcast: a new subject in the picture already, best filmed from the same place: no cut, the lens goes to it gently)
-      if (was && seen && Math.hypot(want.anchor![0] - was[0], want.anchor![2] - was[2]) < INTERIOR.direct.aside && Math.abs(want.anchor![1] - was[1]) < 0.1) { want.anchor = was; this.rig.steer(want); I.took(t); }
+      if (was && seen && Math.abs(want.anchor![1] - was[1]) < 0.4 && I.likes(was, want.anchor as Vec3, s.centre)) { want.anchor = was; this.rig.steer(want); I.took(t); }
       else { this.count('enter'); this.rig.cut(t, want, s); this.pendingCut = true; I.took(t); }
     } else if (!want && !wait && t >= this.decideAt && (I.handed || this.space.roomAt(s.centre[0], s.centre[1] + 1, s.centre[2]) === 0 && !this.entering(s, true))) {
       // (C15: only once the Soul is out of every room, and not on its way into the next: a doorway between two rooms
