@@ -7,7 +7,11 @@ import { GENERATORS, type Value } from '@souls/generators';
 import { buildingLayout } from '../../../../packages/generators/src/building.ts';
 import { doorBeam } from '../../../../packages/generators/src/door-frame.ts';
 import { expandKitProgram } from '@souls/generators';
-import { leafToFrame } from './kit-leaf.ts';
+import * as THREE from 'three';
+import { isHouseDoor, leafToFrame } from './kit-leaf.ts';
+import { MaterialLib } from './materials.ts';
+import { meshFor } from './registry.ts';
+import './kit.mesh.ts';
 import { buildingBuffers } from './building-buffers.ts';
 
 const defaults = (fields: Record<string, { default?: unknown }>) => Object.fromEntries(Object.entries(fields).filter(([, f]) => f.default !== undefined).map(([k, f]) => [k, f.default as Value]));
@@ -88,11 +92,11 @@ test('over the door thing in a bare doorway the wall is closed down to its beam,
   }
 });
 
-test('a shut leaf ends at its frame\'s beam and the posts carry it; the beam, what is on the leaf and everything without such a frame stay', () => {
+test('a shut leaf ends at its frame\'s beam and the posts carry it; the beam and what is on the leaf stay', () => {
   const box = (s: { at: number[]; size?: number[]; h?: number; kind: string }) => (s.kind === 'box' ? [s.at[1] - s.size![1] / 2, s.at[1] + s.size![1] / 2] : [s.at[1], s.at[1] + s.h!]);
   const touched: string[] = [];
   for (const d of coreLibrary().all()) {
-    if (d.make.kind !== 'gen' || !d.make.gen.startsWith('kit')) continue;
+    if (!isHouseDoor(d) || d.make.kind !== 'gen') continue;
     const was = expandKitProgram(d.make.args, defaults(d.params as Record<string, { default?: unknown }>)), is = leafToFrame(was); if (is === was) continue;
     touched.push(d.ref); assert.equal(is.shapes.length, was.shapes.length);
     const moved = is.shapes.filter((s, i) => s !== was.shapes[i]), beam = is.shapes.find((s) => s.kind === 'extrude' && s.at[1] === 2.27)!;
@@ -100,4 +104,17 @@ test('a shut leaf ends at its frame\'s beam and the posts carry it; the beam, wh
     is.shapes.forEach((s, i) => { if (s === was.shapes[i]) return; const [foot, top] = box(s), under = beam.at[1] - top; assert.ok(Math.abs(foot - box(was.shapes[i])[0]) < 1e-9, 'its foot stays'); assert.ok(under > -1e-9 && under <= (s.role ? 0.0121 : 1e-9), `${s.kind} ends ${under} m under the beam`); });
   }
   assert.deepEqual(touched.sort(), ['core-door@1', 'core-door@2', 'core-door@3']);
+});
+
+test('a cupboard with a drawer over its door and a gate with air under its beam are drawn as they were built', () => {
+  const box = (x: number, foot: number, top: number, w: number, d = 0.1, more = {}) => ({ kind: 'box', at: [x, (foot + top) / 2, 0], size: [w, top - foot, d], color: '#888888', ...more });
+  const leaf = (top: number) => box(0, 0.02, top, 0.9, 0.05, { role: 'door', pivot: [-0.45, 0, 0] });
+  const cupboard = [box(-0.5, 0, 0.9, 0.04, 0.5), box(0.5, 0, 0.9, 0.04, 0.5), box(0, 0.9, 0.94, 1.1, 0.6), leaf(0.7), box(0, 0.72, 0.89, 0.9, 0.05, { role: 'drawer' })];
+  const gate = [box(-0.51, 0, 1.35, 0.1), box(0.51, 0, 1.35, 0.1), box(0, 1.35, 1.45, 1.3, 0.14), leaf(1.2)];
+  for (const [ref, shapes, top] of [['v2-cupboard@1', cupboard, 0.7], ['v2-gate@1', gate, 1.2], ['v2-core-door@1', gate, 1.2], ['core-door@2', gate, 1.338]] as const) {
+    const def = { ref, name: ref, hash: ref, make: { kind: 'gen', gen: 'kit/2', args: { v: 2, round: 0, shapes } }, tags: [], components: {} };
+    const obj = meshFor(def as never)!.build({ def, entity: { id: 'e_a', state: {} }, params: {}, args: def.make.args, materials: new MaterialLib(), tint: (_k: unknown, c: string) => c } as never)!;
+    const door = obj.children.filter((o) => o.userData.role === 'door'); assert.ok(door.length, ref);
+    const high = Math.max(...door.map((o) => new THREE.Box3().setFromObject(o).max.y)); assert.ok(Math.abs(high - top) < 1e-3, `${ref}: the leaf ends at ${high} m, expected ${top} m`);
+  }
 });

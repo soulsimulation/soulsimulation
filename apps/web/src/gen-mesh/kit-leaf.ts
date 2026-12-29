@@ -12,10 +12,14 @@ function span(s: KitShape): Span | null {
 /** A leaf ends this far under the beam it shuts against; a beam at most this far over it is its frame's. */
 const PLAY = 0.012, OVER = 0.2;
 
+/** The library's own door, the one a house's doorway is framed for (door-frame.ts). A door, gate or cupboard somebody made is not it. */
+export const isHouseDoor = (def: { ref: string }): boolean => /^core[-/]door@\d+$/.test(def.ref);
+
 /**
- * #11801: a leaf hinged between two posts under a crossbeam shuts against that beam, and the posts carry it. The library's doors leave
- * 14 cm open over the leaf and 4 cm over the posts, which a wall used to hide. The leaf's panel and the posts are drawn up to the
- * beam; what is on the leaf stays where it is, and so do the beam, the way through and every measure the world has.
+ * #11801: the library's door shuts against its frame's beam, and the posts carry it. As modelled it leaves 14 cm open over the leaf and
+ * 4 cm over the posts, which a wall used to hide. The leaf's panel and the posts are drawn up to the beam; what is on the leaf stays
+ * where it is, and so do the beam, the way through and every measure the world has. Asked only for that door ([`isHouseDoor`]): what a
+ * creator built is drawn as it was built, its gaps too.
  */
 export function leafToFrame(args: KitArgs): KitArgs {
   const leaf = args.shapes.filter((s) => s.role === 'door'); if (!leaf.length) return args;
