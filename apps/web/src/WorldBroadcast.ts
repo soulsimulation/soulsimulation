@@ -276,7 +276,7 @@ export class WorldBroadcast {
     this.blank = null;
     const filmed = !!shot && 'planned' in shot, film = this.framing as Framing | null;
     const r = this.opener?.step({ now, over: over.pose, since, still: lessMotion() || !!o.view.indoors, awaits: this.wait.size > 0, bodies: this.people.flatMap(id => frame[id] ? [frame[id].p] : []),
-      scene: filmed && this.choice?.kind === 'subjects' && frame[this.choice.focus] ? { key: this.choice.key, pose: shot.pose } : null, alone: !this.stirs, rays: (anew, run) => { if (anew) this.rendered.prepare(roots);
+      scene: filmed && this.choice?.kind === 'subjects' && frame[this.choice.focus] ? { key: this.choice.key, pose: shot.pose } : null, alone: !this.stirs, none: !this.travels.size, rays: (anew, run) => { if (anew) this.rendered.prepare(roots);
         return this.rendered.drawn(() => run(this.stands({ clear: (p, r) => this.rendered.clear(p, r), open: (a, b) => this.rendered.reach(a, b) === Infinity }, filmed ? shot.pose.position : null))); } }) ?? (since !== null && now - since >= (!this.stirs ? ALONE_STANDS : this.wait.size && !this.choice ? FIGURE_WAIT : OVERVIEW_STANDS) ? { on: 'cut' as const, pose: over.pose, kept: false } : { on: 'over' as const, pose: over.pose });
     if (r.refuse) this.chosen = true;
     if (r.refuse) { this.picker.reject(r.refuse, now, true); this.choice = null; this.lastPick = -Infinity; }

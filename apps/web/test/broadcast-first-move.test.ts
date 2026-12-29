@@ -332,11 +332,17 @@ test('a first scene too far from the overview: no travel over the land, a cut to
     const f = await film(await page({ a: { p: [x, 0, 0], activity: 'dance' } }), 0, 24), c = cuts(f);
     assert.ok(apart(f.at(-1)!.pose.target, [x, 1, 0]) < 3, `${x}: it is filmed`);
     assert.equal(f.some(q => q.shot === 'first-move'), goes, `${x} m`);
-    if (goes) assert.deepEqual(c, []); else { assert.equal(c.length, 1, `${x}: ${c}`); assert.ok(c[0] >= OPENS.stands && c[0] < OPENS.stands + 1, `${x}: cut at ${c[0]}`); }
+    if (goes) assert.deepEqual(c, []); else { assert.equal(c.length, 1, `${x}: ${c}`); assert.ok(c[0] >= OPENS.far && c[0] < OPENS.far + 1, `${x}: cut at ${c[0]}`); }
   }
   // (carried off while the camera is on its way)
   const souls: Record<string, { p: V3; activity?: string }> = { a: { p: [0, 0, 0], activity: 'dance' } }, f = await film(await page(souls), 0, 16, t => { if (t > 6) souls.a.p = [900, 0, 0]; });
   assert.ok(f.some(q => q.shot === 'first-move')); assert.equal(cuts(f).length, 1); assert.ok(apart(f.at(-1)!.pose.target, [900, 1, 0]) < 3);
+});
+
+test('whoever is awake dances under a roof, where no move goes: the overview stands three seconds, then one cut to them', async () => {
+  const p = await page({ a: { p: [120, 0, 20], activity: 'dance' }, b: { p: [122, 0, 20], activity: 'dance' }, c: { p: [-20, 0, 5] } }, { sleep: ['c'] }), b = p.b as unknown as { unfit(b: { id: string }, asleep?: ReadonlySet<string>): boolean }; b.unfit = () => true;
+  const f = await film(p, 0, 12), c = cuts(f.filter(q => q.t < 9)); assert.equal(c.length, 1, `${c}`); assert.ok(c[0] >= OPENS.far && c[0] < OPENS.far + .5, `cut at ${c[0]}`);
+  assert.ok(!f.some(q => q.shot === 'first-move')); assert.ok(apart(f.find(q => q.t > c[0] + .1)!.pose.target, [121, 1, 20]) < 4, 'to the dancers');
 });
 
 test('the planner is told that it only prepares an arrival from the first picture it films, and until the camera is there', async () => {
