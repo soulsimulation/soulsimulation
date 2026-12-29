@@ -578,7 +578,7 @@ export class WorldDirector {
     // #7048: nor by day when Souls are awake and none of them is near the opening view (the first view would be an empty town).
     if (input.landmarks.length && this.started === null) {
       // (awake: not asleep, and out of the water, where a lone Soul is never a shot of its own)
-      const awake = input.bodies.filter(b => !/sleeping|swimming/.test(doing(b).label) && !b.inWater);
+      const awake = input.bodies.filter(b => isUp(b, input));
       // (#11099: with nobody awake the sleepers count, those out of the water)
       const there = allAsleep(input) ? input.bodies.filter(b => !b.inWater && doing(b).label !== 'swimming') : awake;
       // (#11377: a page that has just stood on its world's heart with nobody awake goes on to other views; a sleeper has its turn later)
@@ -595,8 +595,11 @@ export class WorldDirector {
     if (input.shut?.size) { const open = raw.filter(c => !(c.key.startsWith('ride:') && input.shut!.has(c.focus))); if (open.length || views.length) raw.splice(0, raw.length, ...open); }
     this.normalizeTalk(raw); this.offered = [...raw];
     // (#10945: nor is a Soul asleep alone)
-    const dozes = this.atItAt.size && (stood < CARRY_HOLD || views.length) ? new Set(input.bodies.filter(b => !isUp(b, input)).map(b => b.id)) : null;
-    const all = raw.filter(c => !this.banned.has(c.key) && !this.talkAlias(c.key, this.talkBanned) && !(dozes?.has(c.focus) && (c.members.length === 1 || c.members.every(id => dozes.has(id)))));
+    // (#12020: nor, by the world's word, while anybody is awake; a shot that runs keeps its least time)
+    const least = now - this.lastCut < MIN_HOLD ? this.current?.key : null, up = !!input.asleep?.size && input.bodies.some(b => isUp(b, input));
+    const dozes = up || this.atItAt.size && (stood < CARRY_HOLD || views.length) ? new Set(input.bodies.filter(b => !isUp(b, input)).map(b => b.id)) : null;
+    const free = raw.filter(c => !this.banned.has(c.key) && !this.talkAlias(c.key, this.talkBanned)), stirring = free.filter(c => !(dozes?.has(c.focus) && (c.members.length === 1 || c.members.every(id => dozes.has(id)))) || !this.atItAt.size && c.key === least);
+    const all = stirring.length || views.length || this.atItAt.size ? stirring : free;
     for (const c of all) if (c.key.startsWith('pair:')) this.pairs.set(c.key, { c, until: now + PAIR_LINGER });
     const ids = new Set(input.bodies.map(b => b.id));
     for (const [k, p] of this.pairs) {

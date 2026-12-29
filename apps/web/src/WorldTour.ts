@@ -8,7 +8,7 @@
  * night prefers lit town streets and close views, dawn/dusk the skylines and panoramas, day everything.
  * A move is checked once against the drawn scenery before it runs (its path stays clear of walls and the view keeps
  * its target in sight); otherwise a safer move on the same view is used. No per-frame cost beyond a pose. */
-export type TourView = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; /** #11980: next to the world's other views there is little in it. */ dull?: true };
+export type TourView = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; /** #11980: next to the world's other views there is little in it. */ dull?: true; /** #12020: it is of all that stands there: no move ends close to its middle. */ whole?: true };
 export type TourPose = { position: [number, number, number]; target: [number, number, number]; fov: number };
 export type MoveType = 'flyover' | 'crane-up' | 'crane-down' | 'dolly' | 'orbit' | 'push' | 'glide' | 'detail';
 export type TourMove = { view: TourView; type: MoveType; seconds: number; at: (k: number) => TourPose };
@@ -147,7 +147,7 @@ export class WorldTour {
     if (PANORAMA.test(v.label) || h > 30) out.push('flyover', 'flyover', 'crane-down', 'orbit');
     else if (h < 8) out.push('glide', 'glide', 'dolly', 'orbit', 'push');
     else out.push('orbit', 'orbit', 'crane-up', 'crane-down', 'dolly', 'push');
-    if (r > 14 && h < 30) out.push('detail', ...(night ? ['detail', 'detail'] as MoveType[] : []));
+    if (r > 14 && h < 30 && !v.whole) out.push('detail', ...(night ? ['detail', 'detail'] as MoveType[] : []));
     return out.filter(t => t !== this.recentTypes.at(-1));
   }
   private pick<T>(items: readonly T[], weight: (x: T) => number) {

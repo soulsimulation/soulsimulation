@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { viewsFor, clusters, aerial, most, worldOrbit, sunInLens, sunClear, nightRank, AERIAL_LOW, AERIAL_HIGH, SUN_CLEAR, type FoundView } from '../src/camera/broadcast-views.ts';
-import { makeMove, type MoveType } from '../src/WorldTour.ts';
+import { makeMove, WorldTour, type MoveType } from '../src/WorldTour.ts';
 import { WorldDirector, drawLandmark, MEMORY, DULL_HOLD, LANDMARK_HOLD, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
 import { stories, type Story, type StoryActivity } from '../src/camera/broadcast-interest.ts';
 
@@ -190,6 +190,12 @@ test('#12020: a view of where Souls are stands as near as most of them allow, an
   let last = 0;
   for (const w of [4, 12, 20, 28]) { const bodies = [body('a', 100, 100), body('b', 100 + w, 100), body('c', 100 + w / 2, 100 + w)], [q] = area(bodies), h = q.p[1] - q.target[1]; assert.ok(h >= last, `${w} m apart: ${h} m up after ${last}`); last = h; for (const b of bodies) assert.ok(inPicture(q, b), `${w} m apart: ${b.id} is in the picture`); }
   assert.ok(last > AERIAL_LOW + 10, 'far apart is still seen from high up: ' + last);
+  // no move ends close to the middle, where somebody may stand or nobody: a ring of eight, by night too
+  const ring = Array.from({ length: 8 }, (_, i) => body('r' + i, 114 + 12 * Math.cos(i * 45 * DEG), 114 + 12 * Math.sin(i * 45 * DEG))), [of] = area(ring);
+  for (let seed = 1; seed <= 60; seed++) { const tour = new WorldTour([of], seed), daylight = seed % 2 ? .8 : .1; tour.pose(0, { daylight }); assert.notEqual(tour.current!.type, 'detail', `seed ${seed}`); }
+  // four hundred Souls: the tight ones among them
+  const many = Array.from({ length: 400 }, (_, i) => body('m' + i, i < 280 ? 100 + i % 17 : 100 + (i * 7) % 90, i < 280 ? 100 + i % 13 : 100 + (i * 11) % 90)), all = clusters(many)[0]; most(all, many);
+  assert.ok(most(all, many).r < 12, 'the 280 who are together: ' + most(all, many).r);
   // (nobody left out of so few)
   const c = clusters(three)[0]; assert.deepEqual(most(c, three), c);
 });

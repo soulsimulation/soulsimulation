@@ -103,8 +103,9 @@ const sideLight = (vx: number, vz: number, sun: readonly number[] | null) => { i
  *  send the camera up and away from the others. Its cell stays the cluster's: the view keeps its id. */
 export function most(cl: Cluster, bodies: readonly { p: readonly number[] }[]): Cluster {
   const of = bodies.map(b => b.p).filter(p => off(p, cl.c) <= cl.r + 1e-6), k = Math.max(AREA_MIN, Math.ceil(of.length * 2 / 3)); if (of.length <= k) return cl;
-  const near = of.map(p => [...of].sort((x, y) => off(x, p) - off(y, p)).slice(0, k)), best = near.reduce((a, x) => off(x[k - 1], x[0]) < off(a[k - 1], a[0]) ? x : a);
-  return { ...round(best), cell: cl.cell, n: cl.n };
+  // (looked for from two dozen of them at most: the views are remade once a second)
+  const step = Math.ceil(of.length / 24), at = of.filter((_, i) => i % step === 0).map(p => ({ p, d: of.map(q => off(q, p)).sort((x, y) => x - y)[k - 1] })).reduce((a, x) => x.d < a.d ? x : a).p;
+  return { ...round([...of].sort((x, y) => off(x, at) - off(y, at)).slice(0, k)), cell: cl.cell, n: cl.n };
 }
 
 /** An aerial over a cluster: the eye AERIAL_LOW to AERIAL_HIGH up, just high enough to have all of it in the picture (#12020), about AERIAL_DOWN below
@@ -118,7 +119,7 @@ export function aerial(cl: Cluster, daylight: number | null, sun: readonly numbe
   for (let d = 0; d < DIRS; d++) {
     // from the south-west first (the arrival's side), then round: ties keep the earlier
     const bearing = Math.atan2(1.1, -.9) + (d * 2 * Math.PI) / DIRS, ex = cl.c[0] + Math.cos(bearing) * flat, ez = cl.c[2] + Math.sin(bearing) * flat;
-    const view: FoundView = { id: `area:${cl.cell}`, label: `Where ${cl.n} Souls are`, p: [ex, target[1] + h, ez], target, kind: 'area', rank: 1 };
+    const view: FoundView = { id: `area:${cl.cell}`, label: `Where ${cl.n} Souls are`, p: [ex, target[1] + h, ez], target, kind: 'area', rank: 1, whole: true };
     if (!sunClear(view, sun)) continue;
     let score = 0;
     if (backdrop?.(cl.c[0], cl.c[2], bearing, rose)) score += Math.min(1, rose[1] / 100) - Math.min(1, rose[2] / 30);
