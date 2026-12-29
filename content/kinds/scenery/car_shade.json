@@ -2,8 +2,24 @@
   "format": "souls-entry/1",
   "kind": "eden:car_shade",
   "owner": "thing",
+  "geometry": {"bounds_mm": [3200, 2340, 5800], "solids_mm": [[-1500, -2700, 45, 45, 0, 0, 2260], [-1500, 2700, 45, 45, 0, 0, 2260], [1500, -2700, 45, 45, 0, 0, 2260], [1500, 2700, 45, 45, 0, 0, 2260]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:car_shade",
+    "shape": {
+      "round": 0,
+      "palette": {"roof":"#d5d4ce","post":"#7a6a58"},
+      "tags": ["structure","shade"],
+      "shapes": [
+        {"kind":"box","at":[0,2300,0],"size":[3200,80,5800],"tint":"roof"},
+        {"kind":"box","at":[-1500,1130,-2700],"size":[90,2260,90],"tint":"post"},
+        {"kind":"box","at":[-1500,1130,2700],"size":[90,2260,90],"tint":"post"},
+        {"kind":"box","at":[1500,1130,-2700],"size":[90,2260,90],"tint":"post"},
+        {"kind":"box","at":[1500,1130,2700],"size":[90,2260,90],"tint":"post"}
+      ]
+    }
+  },
   "text": {
     "card": "A flat roof on four posts, for one car.",
     "shelter": "shelter",

@@ -2,8 +2,23 @@
   "format": "souls-entry/1",
   "kind": "eden:wall_lean_gas",
   "owner": "thing",
+  "geometry": {"bounds_mm": [3020, 1100, 1150], "solids_mm": [[-200, 300, 370, 170, 0, 0, 1100], [750, 350, 375, 225, 0, 0, 480], [1350, 400, 160, 160, 0, 0, 340]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:wall_lean_gas",
+    "shape": {
+      "round": 0,
+      "palette": {"white":"#dcd9d0","blue":"#4f7f96","rust":"#8a5236"},
+      "tags": ["clutter"],
+      "shapes": [
+        {"kind":"cyl","at":[-400,550,300],"r":170,"h":1100,"segments":7,"tint":"white","collide":false},
+        {"kind":"cyl","at":[0,550,300],"r":170,"h":1100,"segments":7,"tint":"white","collide":false},
+        {"kind":"box","at":[750,240,350],"size":[750,480,450],"tint":"blue","collide":false},
+        {"kind":"cyl","at":[1350,170,400],"r":160,"h":340,"segments":7,"tint":"rust","collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "Two gas bottles, a cool box and a bucket beside a wall.",
     "supplies": "supplies",

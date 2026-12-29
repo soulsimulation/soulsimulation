@@ -3,7 +3,15 @@
 # v2/docs/runbook/install.md.
 #
 #   bash install.sh plan --from <bundle>        prints what apply would change, and changes nothing (the default)
-#   bash install.sh apply --from <bundle>       as root: makes it so; a second run changes nothing
+#   bash install.sh apply --from <bundle>       as root: makes it so; a second run changes nothing. Refused on a machine
+#                                               that has worlds, unless it also gets --machine-has-worlds: it replaces
+#                                               the programs a release laid (#9982)
+#   bash install.sh launcher plan <commit>      the launcher (supervisor) and its three unit files alone, as the release
+#   bash install.sh launcher apply <commit> <hash>   of <commit> built and staged them; <hash> is their list's, from that
+#   bash install.sh launcher undo               release's own run. Starts, stops and restarts nothing; undo puts back what
+#                                               stood there (#9982; v2/docs/runbook/install.md)
+#   bash install.sh launcher which              read only: the installed launcher's hash, and the commit of the release
+#                                               that names it, or the date it was laid (`remote` adds what changed since)
 #   bash install.sh uninstall                   as root: removes what apply made, and only that
 #   bash install.sh check                       the test: nothing it writes is today's system's (a repo checkout)
 #   bash install.sh bundle <out> <cargo release dir> <page dist dir> [<templates> [<served client>]]
@@ -17,7 +25,8 @@
 #                                               (release.sh bundle's mcp.tar; v2/docs/runbook/mcp.md)
 #   bash install.sh appearance <out>            release.sh `appearance binding`'s tool alone, as a release's
 #                                               ops/appearance holds it (release.sh bundle; needs zod in packages/ground)
-#   INSTALL_TARGET=<ssh target> bash install.sh remote <plan|apply|uninstall> <bundle>
+#   INSTALL_TARGET=<ssh target> bash install.sh remote <plan|apply|uninstall> <bundle> [--machine-has-worlds]
+#   INSTALL_TARGET=<ssh target> bash install.sh remote launcher <plan|apply|undo|which> [<commit> [<hash>]]
 #                                               runs it on another machine through `$INSTALL_SSH <target> <command>`
 #
 # What it makes: the unprivileged user souls; the programs in /usr/local/lib/souls (supervisor, worldd, gatewayd and
@@ -417,6 +426,247 @@ uninstall() {
   act "systemctl daemon-reload" systemctl daemon-reload
 }
 
+# The launcher alone (#9982). A release builds the launcher and stages it with the unit files it does not lay
+# (release.sh LAUNCHER: $DATA/releases/<commit>/launcher/, files.json naming each by hash). This lays those bytes on a
+# machine that runs that release, and nothing else: no other program, tree, unit or setting, and no service is
+# started, stopped or restarted. A running service goes on with its process and the program it started with.
+LAUNCHER=(supervisor worldd@.service souls-gateway@.service souls-agents.service)
+# What stood there before: `before/` and `new/` the files, `laid` a line `<name> <hash laid> <hash before>` each,
+# `laying` while a step is unfinished. Root's alone.
+BEFORE=$ETC/launcher-before
+
+place_of() { if [ "$1" = supervisor ]; then echo "$LIB/$1"; else echo "$UNITS/$1"; fi; }
+file_hash() { { sha256sum "$1" 2> /dev/null || shasum -a 256 "$1"; } | awk '{print "1220" substr($1, 1, 64); exit}'; }
+# named <manifest.json | files.json> <name>: the hash a release gives it (release.sh writes one name a line)
+named() { sed -n 's/^{"name":"\([^"]*\)","hash":"\(1220[0-9a-f]\{64\}\)".*/\1 \2/p' "$1" | awk -v n="$2" '$1 == n {print $2; exit}'; }
+# A unit's settings, one a line: without comments, a line that ends in a backslash with the next, as systemd reads them.
+settings() {
+  awk '/^[[:space:]]*[#;]/ {next} {whole = whole $0} /\\$/ {sub(/\\$/, " ", whole); next} {tell()} END {tell()}
+    function tell() {if (whole !~ /^[[:space:]]*$/) print whole; whole = ""}' "$1"
+}
+# The names only of the settings read: a line that is none is not shown.
+names() {
+  awk '/^[[:space:]]*[A-Za-z][A-Za-z0-9-]*[[:space:]]*=/ {sub(/[[:space:]]*=.*/, ""); sub(/^[[:space:]]*/, ""); print; next}
+    /^\[[A-Za-z0-9-]+\][[:space:]]*$/ {print; next} {print "(a line that names no setting)"}'
+}
+
+# launcher_from <commit> <list>: refuses unless this machine runs that release and the list names every file whole.
+launcher_from() {
+  local rel=$R$DATA/releases/$1 n
+  [ -f "$rel/manifest.json" ] || die "launcher: no release $1 on this machine; nothing changed"
+  [ -f "$2" ] || die "launcher: release $1 carries no launcher (its run says why, warn: release.launcher); nothing changed"
+  grep -qF "\"commit\":\"$1\"" "$2" || die "launcher: the list is not release $1's; nothing changed"
+  for n in gatewayd directoryd; do
+    [ -f "$R$LIB/$n" ] && [ "$(file_hash "$R$LIB/$n")" = "$(named "$rel/manifest.json" "$n")" ] ||
+      die "launcher: $n here is not release $1's, so this machine does not run that release; nothing changed"
+  done
+  recorded "tree $LIB" || die "launcher: this install did not make $LIB; nothing changed"
+  for n in "${LAUNCHER[@]}"; do
+    [ -n "$(named "$2" "$n")" ] || die "launcher: the list names no $n; nothing changed"
+    [ -f "$R$(place_of "$n")" ] || die "launcher: no $(place_of "$n") here: a full install comes first; nothing changed"
+    [ "$n" = supervisor ] || recorded "file $UNITS/$n" || die "launcher: this install did not lay $n; nothing changed"
+  done
+}
+
+# running <pattern>...: `<unit> <process>` of each active service, for counts only (never printed: they name worlds)
+running() {
+  local u
+  systemctl list-units --state=active --type=service --no-legend --plain "$@" | awk '{print $1}' | while read -r u; do
+    echo "$u $(systemctl show -p MainPID --value "$u")"
+  done
+}
+
+launcher_plan() {
+  local sha=$1 from=$R$DATA/releases/$1/launcher n now then changes=0
+  launcher_from "$sha" "$from/files.json"
+  echo "launcher: release $sha"
+  echo "launcher: its list files.json is $(file_hash "$from/files.json"): apply wants this hash from that release's own run"
+  for n in "${LAUNCHER[@]}"; do
+    now=$(file_hash "$R$(place_of "$n")") then=$(named "$from/files.json" "$n")
+    [ "$(file_hash "$from/$n")" = "$then" ] || die "launcher: the staged $n is not what its list names; nothing changed"
+    if [ "$now" = "$then" ]; then
+      echo "same  $(place_of "$n") $now"
+      continue
+    fi
+    changes=$((changes + 1))
+    echo "would replace $(place_of "$n")"
+    echo "        now  $now"
+    echo "        then $then"
+    [ "$n" != supervisor ] || continue
+    # Only the names of settings that go: a file changed by hand may hold what no log should show.
+    settings "$R$(place_of "$n")" > "$tmp/now"
+    settings "$from/$n" > "$tmp/then"
+    grep -vxFf "$tmp/then" "$tmp/now" | names | sed 's/^/        - /' || true
+    grep -vxFf "$tmp/now" "$tmp/then" | sed 's/^/        + /' || true
+  done
+  echo "would start, stop or restart: nothing"
+  if [ -z "$R" ]; then
+    echo "running now: $(running 'worldd@*' | grep -c . || true) worlds, $(running 'souls-gateway@*' | grep -c . || true) gateways, $(running souls-agents.service | grep -c . || true) relay, $(running "$ALARMS" | grep -c . || true) alarm daemon. Each keeps its process, and takes the new files when it next starts;"
+    echo "  systemd reads the units again at once, so a changed limit, or what a unit does when its service ends, holds from then on"
+  fi
+  echo "plan: $changes of ${#LAUNCHER[@]} files; nothing changed"
+}
+
+# launcher_lay <new|before> <name>...: each file renamed over the one that stands, those that differ only.
+launcher_lay() {
+  local from=$BEFORE/$1 n at mode
+  shift
+  for n in "$@"; do
+    at=$(place_of "$n") mode=644
+    [ "$n" != supervisor ] || mode=755
+    ! cmp -s "$from/$n" "$at" || continue
+    install -p -m "$mode" -o root -g root "$from/$n" "${at%/*}/.${at##*/}.new" && mv -f "${at%/*}/.${at##*/}.new" "$at" || return 1
+    [ "$n" = supervisor ] || UNITS_CHANGED=1
+  done
+}
+
+# launcher_loaded: systemd has read the three units, and finds no fault in them.
+launcher_loaded() {
+  local u
+  [ "$UNITS_CHANGED" = 0 ] || systemctl daemon-reload || return 1
+  for u in worldd@launcher-check.service souls-gateway@launcher-check.service souls-agents.service; do
+    [ "$(systemctl show -p LoadState --value "$u")" = loaded ] || return 1
+  done
+}
+
+# The launcher before the units: a new unit may ask what an old launcher does not know. Back in the other order.
+launcher_forth() { launcher_lay new supervisor && launcher_lay new "${LAUNCHER[@]:1}" && launcher_loaded; }
+launcher_back() { launcher_lay before "${LAUNCHER[@]:1}" && launcher_loaded && launcher_lay before supervisor; }
+
+launcher_apply() {
+  local sha=$1 want=$2 work=$ETC/.launcher-step n h was changes=0 before after
+  [ ! -e "$BEFORE/laying" ] || die "launcher: an earlier step did not finish: launcher undo first; nothing changed"
+  # Root's own copies, checked after the copy: the data folder is the user $ACCOUNT's.
+  trap 'rm -rf "$tmp" "$ETC/.launcher-step"' EXIT
+  rm -rf "$work"
+  mkdir -m 700 "$work" "$work/new" "$work/before"
+  launcher_from "$sha" "$DATA/releases/$sha/launcher/files.json"
+  cp "$DATA/releases/$sha/launcher/files.json" "$work/files.json"
+  [ "$(file_hash "$work/files.json")" = "$want" ] || die "launcher: the list here is $(file_hash "$work/files.json"), not the one named; nothing changed"
+  for n in "${LAUNCHER[@]}"; do
+    cp "$DATA/releases/$sha/launcher/$n" "$work/new/$n"
+    [ "$(file_hash "$work/new/$n")" = "$(named "$work/files.json" "$n")" ] || die "launcher: the staged $n is not what its list names; nothing changed"
+    cp -p "$(place_of "$n")" "$work/before/$n"
+    h=$(file_hash "$work/before/$n")
+    [ "$h" = "$(named "$work/files.json" "$n")" ] || changes=$((changes + 1))
+    echo "$n $(named "$work/files.json" "$n") $h" >> "$work/laid"
+  done
+  if [ "$changes" = 0 ]; then
+    rm -rf "$work"
+    echo "launcher: release $sha's are in place; nothing to change"
+    return 0
+  fi
+  chmod 755 "$work/new/supervisor"
+  [ "$("$work/new/supervisor" hash "$work/new/supervisor" 2> /dev/null)" = "$(named "$work/files.json" supervisor)" ] ||
+    die "launcher: it does not start on this machine; nothing changed"
+  before=$(running 'worldd@*' 'souls-*')
+  touch "$work/laying"
+  rm -rf "$BEFORE"
+  mv "$work" "$BEFORE"
+  # From here to the end of the laying nothing is printed and a lost connection does not stop it.
+  trap '' HUP INT TERM
+  if ! launcher_forth > "$BEFORE/said" 2>&1; then
+    if launcher_back >> "$BEFORE/said" 2>&1; then
+      rm -f "$BEFORE/laying"
+      die "launcher: the files could not be laid or systemd refused a unit: what stood there is back"
+    fi
+    die "launcher: the files could not be laid, nor all put back: see $BEFORE/said on the machine, then launcher undo"
+  fi
+  rm -f "$BEFORE/laying"
+  trap - HUP INT TERM
+  while read -r n h was; do [ "$h" = "$was" ] || echo "did lay $(place_of "$n") $h"; done < "$BEFORE/laid"
+  after=$(running 'worldd@*' 'souls-*')
+  launcher_ran "$before" "$after"
+  echo "applied: the launcher of release $sha, $changes of ${#LAUNCHER[@]} files; undone by: launcher undo"
+}
+
+# launcher_ran <running before> <running after>: how many go on with their process. A world may wake or sleep meanwhile.
+launcher_ran() {
+  local all kept
+  all=$(printf '%s\n' "$1" | grep -c . || true)
+  kept=$(printf '%s\n' "$1" | grep . | grep -cxFf <(printf '%s\n' "$2" | grep . || echo none) || true)
+  echo "launcher: $kept of $all running services keep their process"
+  [ "$kept" = "$all" ] || echo "warn: launcher: $((all - kept)) ended or started again meanwhile; this step asked for none"
+}
+
+launcher_undo() {
+  local n h was now before after
+  [ -f "$BEFORE/laid" ] || {
+    echo "launcher: nothing to undo"
+    return 0
+  }
+  while read -r n h was; do
+    now=$(file_hash "$(place_of "$n")")
+    [ "$now" = "$h" ] || [ "$now" = "$was" ] || die "launcher: $(place_of "$n") is neither what the step laid nor what stood there before: another hand laid it since; nothing changed"
+    [ "$(file_hash "$BEFORE/before/$n")" = "$was" ] || die "launcher: the kept $n is not what stood there; nothing changed"
+  done < "$BEFORE/laid"
+  before=$(running 'worldd@*' 'souls-*')
+  touch "$BEFORE/laying"
+  # An undo cut short may have put the units back and not told systemd: tell it whatever stands here now.
+  UNITS_CHANGED=1
+  trap '' HUP INT TERM
+  launcher_back > "$BEFORE/said" 2>&1 || die "launcher: not all could be put back: see $BEFORE/said on the machine, then launcher undo again"
+  trap - HUP INT TERM
+  while read -r n h was; do [ "$h" = "$was" ] || echo "did put back $(place_of "$n") $was"; done < "$BEFORE/laid"
+  rm -rf "$BEFORE"
+  after=$(running 'worldd@*' 'souls-*')
+  launcher_ran "$before" "$after"
+  echo "undone: the launcher and its unit files are what they were"
+}
+
+# launcher_which: what is here. The list that the step laid it by comes first, since a later release may stage the same
+# launcher, and a release's folder may go. The date is the file's own, which the step keeps when it puts a file back.
+launcher_which() {
+  local now f pid at=$R$LIB/supervisor
+  [ -f "$at" ] || die "launcher: none here"
+  now=$(file_hash "$at")
+  echo "launcher: installed $now"
+  while IFS= read -r f; do
+    [ "$(named "$f" supervisor)" = "$now" ] || continue
+    sed -n 's/^{"commit":"\([0-9a-f]*\)".*/launcher: commit \1/p' "$f"
+    now=""
+    break
+  done < <(
+    [ ! -r "$R$BEFORE/files.json" ] || echo "$R$BEFORE/files.json"
+    ls -t "$R$DATA"/releases/*/launcher/files.json 2> /dev/null || true
+  )
+  [ -z "$now" ] || echo "launcher: laid $(stat -c %Y "$at" 2> /dev/null || stat -f %m "$at")"
+  [ -z "$R" ] || return 0
+  pid=$(systemctl show -p MainPID --value "$ALARMS")
+  if [ "${pid:-0}" = 0 ]; then
+    echo "launcher: the alarm daemon does not run"
+  elif [ "$(file_hash "/proc/$pid/exe")" = "$(file_hash "$at")" ]; then
+    echo "launcher: the alarm daemon runs this one"
+  else
+    echo "launcher: the alarm daemon runs another one, until it next starts"
+  fi
+}
+
+# launcher_words <plan|apply|undo|which> [<commit> [<hash>]]: refuses any other shape (they go into a remote command too).
+launcher_words() {
+  [[ "$*" =~ ^(plan\ [0-9a-f]{40}|apply\ [0-9a-f]{40}\ 1220[0-9a-f]{64}|undo|which)$ ]] ||
+    die "launcher plan <commit> | apply <commit> <hash of its files.json> | undo | which"
+}
+
+launcher() {
+  launcher_words "$@"
+  tmp=$(mktemp -d) # global: the EXIT trap reads it
+  trap 'rm -rf "$tmp"' EXIT
+  if [ "$1" = plan ] || [ "$1" = which ]; then
+    [ -n "$R" ] || machine
+    "launcher_$1" "${@:2}"
+    return 0
+  fi
+  [ -z "$R" ] || die "INSTALL_ROOT is for plans only"
+  [ "$(id -u)" = 0 ] || die "launcher $1 runs as root"
+  machine
+  "launcher_$1" "${@:2}"
+}
+
+# How many worlds this machine has: a full install is for one that has none (#9982).
+worlds_here() { { find "$R$DATA/worlds/worlds" -mindepth 1 -maxdepth 1 -type d 2> /dev/null || true; } | grep -c . || true; }
+HAS_WORLDS="this machine has worlds. A full install replaces the programs, the origin and the scripts its release laid, and new worlds are then refused (placement-build-mismatch) until the next release. The launcher alone: launcher plan <commit>"
+
 # A2: plans into an empty folder and checks that nothing it would make, and no unit, user or port it names, is one
 # today's installer or units name (read from tools/world-launcher/deploy, so this file names none of them).
 check() {
@@ -482,6 +732,7 @@ check() {
   grep -qxF "install: already there and not made by this install: file $UNITS/$HOST" "$tmp/plan4.err" ||
     die "check: a differing release-laid unit is not named in the refusal"
   echo "check: a released machine: the release's units are not the install's; an identical shared unit is adopted, another refused"
+  check_launcher
   grep -qxF "would dir $ETC 751 root:root" "$tmp/plan" && grep -qxF "would perms $ETC 751 root:$ACCOUNT" "$tmp/plan" ||
     die "check: a fresh install does not make $ETC 751"
   (
@@ -563,6 +814,62 @@ check() {
   [ "$(grep -c '' "$ours")" -gt 10 ] && [ "$(grep -c '' "$theirs")" -gt 10 ] || die "check found too little to compare"
   echo "check: $(grep -c '' "$ours") paths, users, units and ports of this install against $(grep -c '' "$theirs") of today's system: $([ $bad = 0 ] && echo none shared || echo SHARED)"
   return $bad
+}
+
+# #9982, on a stand-in machine and as plans only (launcher-step.sh lays and undoes under a real systemd): the plan names
+# each file by hash and what changes; it refuses a machine that does not run that release, a staged file that is not
+# what the list names, a release without a launcher; and a full install says that it would refuse where worlds are.
+check_launcher() {
+  local m=$tmp/launcher sha rel n
+  sha=$(printf 'a%.0s' $(seq 40)) rel=$m$DATA/releases/$sha
+  grep -qxF "LAUNCHER=(${LAUNCHER[*]})" "$HERE/release/release.sh" || die "check: a release stages other launcher files than the install lays"
+  mkdir -p "$m$LIB" "$m$ETC" "$m$UNITS" "$rel/launcher"
+  printf '%s\n' "${OWNED[@]}" > "$m$STATE"
+  for n in gatewayd directoryd; do echo "$n" > "$m$LIB/$n"; done
+  echo old > "$m$LIB/supervisor"
+  echo new > "$rel/launcher/supervisor"
+  for n in "${LAUNCHER[@]:1}"; do cp "$HERE/units/$n" "$rel/launcher/$n" && cp "$HERE/units/$n" "$m$UNITS/$n"; done
+  sed -i.bak 's/^RestartPreventExitStatus=.*/RestartPreventExitStatus=75/; s/^MemoryMax=.*/&\nX-By-Hand=secret \\\n# a note \\\n  secret two \\\n  secret=three\nsecret four/' "$m$UNITS/worldd@.service"
+  listing() { # <folder> <name>...
+    local d=$1
+    shift
+    printf '{"commit":"%s","version":"0.0.1","artifacts":[\n' "$sha"
+    for n in "$@"; do printf '{"name":"%s","hash":"%s","bytes":1},\n' "$n" "$(file_hash "$d/$n")"; done | sed '$s/,$//'
+    echo ']}'
+  }
+  listing "$m$LIB" gatewayd directoryd > "$rel/manifest.json"
+  listing "$rel/launcher" "${LAUNCHER[@]}" > "$rel/launcher/files.json"
+  asked() { INSTALL_ROOT=$m bash "$0" launcher plan "$sha" > "$tmp/launcher.out" 2>&1; }
+  refused() { ! asked && grep -qF "$1" "$tmp/launcher.out" || die "check: the launcher's plan does not refuse with '$1': $(cat "$tmp/launcher.out")"; }
+  asked || die "check: the launcher's plan refused: $(cat "$tmp/launcher.out")"
+  for n in "launcher: its list files.json is $(file_hash "$rel/launcher/files.json"): apply wants this hash from that release's own run" \
+    "would replace $LIB/supervisor" "        now  $(file_hash "$m$LIB/supervisor")" "        then $(file_hash "$rel/launcher/supervisor")" \
+    "would replace $UNITS/worldd@.service" "        - RestartPreventExitStatus" "        + RestartPreventExitStatus=75 76" "        - X-By-Hand" \
+    "        - (a line that names no setting)" \
+    "same  $UNITS/souls-agents.service $(file_hash "$HERE/units/souls-agents.service")" "would start, stop or restart: nothing" "plan: 2 of 4 files; nothing changed"; do
+    grep -qxF -- "$n" "$tmp/launcher.out" || die "check: the launcher's plan does not say '$n': $(cat "$tmp/launcher.out")"
+  done
+  ! grep -q secret "$tmp/launcher.out" || die "check: the launcher's plan prints what was written by hand"
+  echo other >> "$rel/launcher/souls-agents.service"
+  refused "the staged souls-agents.service is not what its list names"
+  mv "$rel/launcher" "$rel/none"
+  refused "carries no launcher"
+  mv "$rel/none" "$rel/launcher"
+  # which: the date where no release names the installed file, the commit where one does
+  INSTALL_ROOT=$m bash "$0" launcher which > "$tmp/launcher.out"
+  grep -qxE 'launcher: laid [0-9]{10}' "$tmp/launcher.out" || die "check: which does not give the date: $(cat "$tmp/launcher.out")"
+  cp "$rel/launcher/supervisor" "$m$LIB/supervisor"
+  INSTALL_ROOT=$m bash "$0" launcher which > "$tmp/launcher.out"
+  grep -qxF "launcher: commit $sha" "$tmp/launcher.out" || die "check: which does not give the commit: $(cat "$tmp/launcher.out")"
+  echo later >> "$m$LIB/gatewayd"
+  refused "this machine does not run that release"
+  mkdir -p "$tmp/placed$DATA/worlds/worlds/a"
+  INSTALL_ROOT=$tmp/placed bash "$0" plan --from "$tmp/b" > "$tmp/full.out" || die "check: the plan of a full install over worlds refused"
+  grep -qF "apply will refuse without --machine-has-worlds" "$tmp/full.out" || die "check: a full install does not say that it refuses a machine with worlds"
+  INSTALL_ROOT=$tmp/placed bash "$0" plan --from "$tmp/b" --machine-has-worlds > "$tmp/full.out" || die "check: the plan of a full install told of the worlds refused"
+  ! grep -qF "apply will refuse" "$tmp/full.out" || die "check: a full install told of the worlds still refuses"
+  rm -rf "$tmp/placed$DATA/worlds"
+  echo "check: the launcher alone: planned by hash, refused where that release does not run; a full install refuses a machine with worlds unless told"
 }
 
 # The origin's files, as the install and a release's move (v2/tools/ops/release/release.sh) put them in $LIB/origin.
@@ -720,17 +1027,34 @@ bundle() {
 }
 
 remote() {
-  local action=$1 from=$2 target=${INSTALL_TARGET:?set INSTALL_TARGET to the machine to install on} cmd
-  case $action in plan | apply | uninstall) ;; *) die "remote plan|apply|uninstall <bundle>" ;; esac
+  local action=$1 from=${2:-} named="" target=${INSTALL_TARGET:?set INSTALL_TARGET to the machine to install on} cmd
+  if [ "$action" = launcher ]; then
+    shift
+    launcher_words "$@"
+    cmd="set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT; cat > \"\$d/install.sh\"; bash \"\$d/install.sh\" launcher $*"
+    if [ "$1" != which ]; then
+      # shellcheck disable=SC2086 # INSTALL_SSH is a command with its options
+      ${INSTALL_SSH:-ssh -o BatchMode=yes -o ConnectTimeout=20} "$target" "$cmd" < "$0"
+      return
+    fi
+    # shellcheck disable=SC2086
+    named=$(${INSTALL_SSH:-ssh -o BatchMode=yes -o ConnectTimeout=20} "$target" "$cmd" < "$0")
+    echo "$named"
+    # shellcheck disable=SC2046 # two words
+    node "$HERE/launcher-since.mjs" $(sed -n 's/^launcher: commit /commit /p; s/^launcher: laid /laid /p' <<< "$named")
+    return
+  fi
+  case $action in plan | apply | uninstall) ;; *) die "remote plan|apply|uninstall <bundle>, or remote launcher ..." ;; esac
   [ -f "$from/install.sh" ] || die "$from is not a bundle"
-  cmd="set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT; tar -xzf - -C \"\$d\"; bash \"\$d/install.sh\" $action --from \"\$d\""
+  case ${3:-} in "") ;; --machine-has-worlds) named=" --machine-has-worlds" ;; *) die "remote $action <bundle> [--machine-has-worlds]" ;; esac
+  cmd="set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT; tar -xzf - -C \"\$d\"; bash \"\$d/install.sh\" $action --from \"\$d\"$named"
   [ "$action" != uninstall ] || cmd="set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT; tar -xzf - -C \"\$d\"; bash \"\$d/install.sh\" uninstall"
   # shellcheck disable=SC2086 # INSTALL_SSH is a command with its options
   COPYFILE_DISABLE=1 tar -C "$from" -czf - . | ${INSTALL_SSH:-ssh -o BatchMode=yes -o ConnectTimeout=20} "$target" "$cmd"
 }
 
 main() {
-  local cmd=${1:-plan} from=""
+  local cmd=${1:-plan} from="" told=0
   shift || true
   while [ $# -gt 0 ]; do
     case $1 in
@@ -738,6 +1062,7 @@ main() {
         from=${2:-}
         shift
         ;;
+      --machine-has-worlds) told=1 ;;
       *) break ;;
     esac
     shift
@@ -748,6 +1073,7 @@ main() {
       [ -n "$R" ] || machine
       preflight "${from:?plan --from <bundle>}"
       install_all "$from"
+      [ "$told" = 1 ] || [ "$(worlds_here)" = 0 ] || echo "install: apply will refuse without --machine-has-worlds: $HAS_WORLDS"
       [ "$CHANGES" -gt 0 ] && echo "plan: $CHANGES changes; nothing changed" || echo "plan: nothing to change"
       ;;
     apply)
@@ -755,6 +1081,7 @@ main() {
       [ "$(id -u)" = 0 ] || die "apply runs as root"
       MODE=apply
       machine
+      [ "$told" = 1 ] || [ "$(worlds_here)" = 0 ] || die "$HAS_WORLDS. To install all the same: --machine-has-worlds. Nothing changed"
       preflight "${from:?apply --from <bundle>}"
       install_all "$from"
       echo "applied: $CHANGES changes (nothing started but $ALARMS, $COST_TIMER, $USAGE_TIMER and $HOST)"
@@ -766,6 +1093,7 @@ main() {
       uninstall
       echo "uninstalled: $CHANGES changes"
       ;;
+    launcher) launcher "$@" ;;
     check) check ;;
     bundle) bundle "$@" ;;
     origin) origin_files "$@" ;;
@@ -774,7 +1102,7 @@ main() {
     mcp) mcp_files "$@" ;;
     appearance) appearance_files "$@" ;;
     remote) remote "$@" ;;
-    *) die "plan|apply|uninstall|check|bundle|origin|ops|watch|mcp|appearance|remote (see the top of $0)" ;;
+    *) die "plan|apply|uninstall|launcher|check|bundle|origin|ops|watch|mcp|appearance|remote (see the top of $0)" ;;
   esac
 }
 
