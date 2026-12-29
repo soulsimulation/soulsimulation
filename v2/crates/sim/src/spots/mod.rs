@@ -2433,6 +2433,7 @@ impl Spots {
                     size: h.size,
                 };
                 tb.sides(&g, h.target);
+                tb.rooms(&g, h.target);
                 h.behind = tb.places.get(h.index).is_some_and(Place::off);
             }
         }

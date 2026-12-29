@@ -2595,6 +2595,56 @@ fn a_full_kitchen_sends_nobody_to_the_next_room() {
     }
 }
 
+/// A house whose kitchen nobody in the living room can walk into.
+struct Shut(House);
+
+impl Ground for Shut {
+    fn stand(&self, n: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        self.0.stand(n, p)
+    }
+    fn passage(&self, n: Id, p: Vec3) -> bool {
+        self.0.passage(n, p)
+    }
+    fn walk(&mut self, n: Id, a: Vec3, m: Id, b: Vec3) -> Option<i64> {
+        let one_side = (a.x > DOOR_X) == (b.x > DOOR_X);
+        one_side.then(|| self.0.walk(n, a, m, b)).flatten()
+    }
+    fn overflow_at(&self, _: Id, _: Vec3) -> Vec<(Id, Vec3)> {
+        Vec::new()
+    }
+    fn room(&self, n: Id, p: Vec3) -> Option<Id> {
+        self.0.room(n, p)
+    }
+}
+
+/// Who can only come as far as the next room is told so, and is told so again for a new order once the ground was made
+/// anew: its place there is no place at the table.
+#[test]
+fn a_place_held_in_the_next_room_is_still_none_at_the_thing_once_the_ground_is_made_anew() {
+    let mut g = Shut(House {
+        named: true,
+        open: false,
+    });
+    let mut spots = Spots::new();
+    let mut asked = |order: u64, anew: bool| {
+        let ask = to_divided(1, order, 5_000_000, 0);
+        if anew {
+            spots.invalidate_geometry();
+        }
+        for at in 0..3 {
+            spots.write(&mut g, &[ask], at).unwrap();
+        }
+        let got = spots.granted(ask.who, &target(0)).expect("answered");
+        got.expect("a place in the living room")
+    };
+    let got = [(1, false), (2, false), (3, true)].map(|(order, anew)| asked(order, anew));
+    println!("{got:?}");
+    assert!(
+        got.iter().all(|p| p.at.x > DOOR_X && p.behind),
+        "in the next room, and said to be: {got:?}"
+    );
+}
+
 /// A house whose table stands on the porch, just outside its door: in no room.
 struct Porch(House);
 

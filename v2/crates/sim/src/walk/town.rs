@@ -4942,7 +4942,7 @@ impl Levels<'_> {
         };
         self.floors_near(p, beside::BY_EDGE).into_iter().any(|n| {
             plan_in(self.tree, self.ground, n, p)
-                .and_then(|at| self.map.spot_near(n, at, beside::BY_EDGE / 1_000))
+                .and_then(|at| self.map.floor_spot(n, at, beside::BY_EDGE / 1_000))
                 .is_some_and(|s| (self.map.world(s.piece, s.at)[1] * 1_000 - own).abs() < gap)
         })
     }
