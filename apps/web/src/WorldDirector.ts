@@ -165,6 +165,9 @@ const nearView = (l: Landmark, bodies: readonly DirectorBody[]) => bodies.filter
 /** #5182: the town views with a Soul within VIEW_NEAR metres of their target (at night a view with nobody in it is dark ground). */
 export function nearViews(input: DirectorInput): Landmark[] { return input.landmarks.filter(l => nearView(l, input.bodies) > 0); }
 
+/** #11994: whether the one on screen does nothing (a walker's turn, or a shot whose key has changed since, too); of a group only one beside who holds something. */
+const standsBy = (on: SubjectChoice, all: readonly SubjectChoice[], bodies: readonly DirectorBody[]) => { const b = /^(soul|group|cast):/.test(on.key) ? bodies.find(o => o.id === on.focus) : undefined;
+  return !!b && !b.carries && doing(b).score < ACTING && (!all.some(c => c.focus === b.id && c.label === 'group') || bodies.some(o => o.carries && !o.inWater && flat(o.p, b.p) < GROUP)); };
 const WORKING = /dance|paint|garden|plant|eat|read|write|cook|drink|play|craft|yoga|stretch|jump|pushup|situp|browse|piano|game|wave|post-letter|work|bow|clap|cheer|point|nod|shake-head|give|take|sing|fish|feed|swing|seesaw|picnic|tell-story/;
 /** Paired touch gestures (together.ts PAIRED, and a hand-over: the giver poses give, the taker take; both bodies share one
  *  start) and the CN5 choreographed games. */
@@ -298,7 +301,7 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
     if (label === 'swimming' || b.inWater) { score = .8; label = 'swimming'; }
     if (label !== 'swimming' && label !== 'sleeping' && crowd.length >= 3 && active >= 2 && score < 4 + .5 * (crowd.length - 3)) {
       // (#11994: who only stands by one who holds something: the work is theirs, and they are the scene)
-      score = !b.carries && crowd.some(o => o.carries && !o.inWater) ? ACTING : Math.min(6, 4 + .5 * (crowd.length - 3)); label = 'group';
+      score = !b.carries && crowd.some(o => o.carries && !o.inWater) ? Math.max(score, ACTING) : Math.min(6, 4 + .5 * (crowd.length - 3)); label = 'group';
     }
     const members = [b.id, ...near.map(o => o.id).sort()].slice(0, label === 'group' ? 6 : 3);
     if (label === 'group') for (const o of crowd) if (!members.includes(o.id) && members.length < 6) members.push(o.id);
@@ -1227,7 +1230,7 @@ export class WorldDirector {
     // (#6883: and rather than cut to a return, the subject on screen stays while it may: staying is no return)
     const stay = bounded.waived === 1 && !!curNow && !this.isCooling(curNow.key);
     // (#11994: but nobody who does nothing is stayed with, nor a view shown, in place of who has a load in hand, however lately they were on screen)
-    const loaded = this.cast && bounded.waived === 1 && curNow && curNow.score < ACTING ? bounded.pool.filter(c => input.bodies.some(b => b.id === c.focus && b.carries && !b.inWater)) : [];
+    const loaded = this.cast && bounded.waived === 1 && cur?.kind === 'subjects' && standsBy(cur, all, input.bodies) ? bounded.pool.filter(c => input.bodies.some(b => b.id === c.focus && b.carries && !b.inWater)) : [];
     const best = !loaded.length && (this.returnOrView(bounded.waived, input, floor, floor === 'away', bounded.pool) || stay) ? null : this.marked(this.draw(loaded.length ? loaded : bounded.pool, input, effective), bounded.waived, now);
     // Opening: an establishing view of the town before the first cut, unless something big is on (#6506: or on screen
     // already: once shown, its novelty lowers its draw, and the opening view cut away from it)
@@ -1257,7 +1260,7 @@ export class WorldDirector {
       // C21: a walker's turn lasts while it walks, at most CAST_HOLD; something happening takes over by the usual rules
       // (fresh after MIN_CUT, much better after 3 s, better after MIN_HOLD); then a town view
       const better = best && effective(best) >= LANDMARK_SCORE ? effective(best) - LANDMARK_SCORE : -Infinity;
-      const taken = !!best && ((held >= MIN_CUT && this.fresh(best, now) && better > 0) || (held >= 3 && better >= 4) || (held >= MIN_HOLD && better >= 1));
+      const taken = !!best && ((held >= MIN_CUT && this.fresh(best, now) && better > 0) || (held >= 3 && (better >= 4 || loaded.length > 0)) || (held >= MIN_HOLD && better >= 1));
       if (!taken) { if (held < CAST_HOLD && this.walker(input, cur.focus)) return cur; return input.landmarks.length && !(this.viewHeld(now) && best) ? this.landmark(input, now, false) ?? this.spent(input, now, floor) ?? best : best; }
     }
     // #11185: by day another Soul who begins to walk takes over from one who stands idle, as soon as a cut may come
