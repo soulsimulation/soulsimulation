@@ -107,15 +107,21 @@ export function useWindowApprovals(enabled: boolean, requests = false): (J.Appro
   return waiting;
 }
 
+/** The codes closed here: this tab's cards, and those said not to be this person's in any tab (#11909). */
+export const closedHere = () => new Set([...closedApprovals(), ...closedApprovals(safeLocal())]);
+
 /** #7772, #11909: what this world's waiting list has told the page (V2PairDialog.tsx says it, GodPanel.tsx reads it before
  *  God Mode opens by itself). `known`: it has answered. `waited`: a request waited here at some time of this visit. `line`:
  *  one is a line on the page now, which a modal would lie over. */
-export type RequestsHere = { known: boolean; waited: boolean; line: boolean };
-let here: RequestsHere = { known: false, waited: false, line: false };
+let here = { known: false, waited: false, line: false };
 const readers = new Set<() => void>();
-export function requestsHere(said: Partial<RequestsHere>): void {
-  const next = { known: here.known || !!said.known, waited: here.waited || !!said.waited, line: said.line ?? here.line };
+const tell = (said: Partial<typeof here>) => {
+  const next = { ...here, ...said };
   if (next.known === here.known && next.waited === here.waited && next.line === here.line) return;
   here = next; for (const f of [...readers]) f();
-}
-export const useRequestsHere = (): RequestsHere => useSyncExternalStore((f) => { readers.add(f); return () => { readers.delete(f); }; }, () => here, () => here);
+};
+/** The list answered: the codes waiting now. */
+export function listSaid(codes: Iterable<string>): void { const closed = closedHere(); tell({ known: true, waited: here.waited || [...codes].some((c) => !closed.has(c)) }); }
+/** Whether a request is a line on the page now; the answer ends it. */
+export function lineHere(line: boolean): () => void { tell({ line }); return () => tell({ line: false }); }
+export const useRequestsHere = () => useSyncExternalStore((f) => { readers.add(f); return () => { readers.delete(f); }; }, () => here, () => here);

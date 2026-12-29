@@ -6,15 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { act } from 'react';
-type Visit = { /** ms to the owner's status, to the list's answers */ status: number; list: number; /** when a request starts and stops waiting */ from?: number; to?: number; /** the list fails until then */ failsTo?: number; /** the person was here before: the one time is used; and opens God Mode at */ opens?: number; look: number[] };
-type Seen = { open: boolean; line: boolean; used: boolean };
-const VISITS: Record<string, Visit> = {
-  statusFirst: { status: 60, list: 900, from: 0, to: 3500, look: [700, 2000, 7000] },
-  listFirst: { status: 900, list: 60, from: 0, to: 3500, look: [700, 2000, 7000] },
-  nobody: { status: 60, list: 60, look: [1000] },
-  noList: { status: 60, list: 60, failsTo: 9000, from: 9000, look: [3000, 7500, 12500] },
-  ownHand: { status: 60, list: 60, from: 2500, opens: 1200, look: [1800, 6000] },
-};
+type Seen = { opened: number; open: boolean; line: boolean; used: boolean };
 class Node_ {
   childNodes: Node_[] = []; parentNode: Node_ | null = null; attributes: Record<string, string> = {}; style: Record<string, string> = {}; nodeValue: string | null = null;
   readonly nodeType: number; readonly nodeName: string; readonly ownerDocument: unknown;
@@ -43,50 +35,60 @@ Object.defineProperty(g, 'sessionStorage', { value: kept(), configurable: true }
 Object.assign(g, { HTMLDialogElement: class {}, MutationObserver: class { observe() {} disconnect() {} } });
 const row = process.env.GOD_ROW;
 if (row) {
-  const v = VISITS[row], t0 = Date.now(), at = () => Date.now() - t0;
+  // the order is held by gates, not by times: an answer comes when its gate opens
+  let owner = row !== 'listFirst', list = row !== 'statusFirst' && row !== 'noList', asks = row === 'listFirst' || row === 'statusFirst', told = 0, listed = 0;
+  const gate = async (open: () => boolean) => { while (!open()) await new Promise((r) => setTimeout(r, 10)); };
   g.fetch = async (url: string) => {
-    const u = String(url), slow = u.includes('/v1/god/status') ? v.status : u.includes('/v1/pair/waiting') ? v.list : 30;
-    await new Promise((r) => setTimeout(r, slow));
-    if (u.includes('/v1/god/status')) return Response.json({ worldId: 'eden', name: 'Eden', hasOwner: true, you: 'owner', pending: [], entities: 0, seq: 0, base: '', agents: 0 });
-    if (u.includes('/v1/pair/waiting')) return at() < (v.failsTo ?? 0) ? new Response('{}', { status: 503 })
-      : Response.json({ waiting: at() >= (v.from ?? Infinity) && at() < (v.to ?? Infinity) ? [{ code: 'BCDF-GHJK', device: 'laptop', label: 'Claude Code', soul: null, age: 0, former: null, name: null, yours: false }] : [] });
+    const u = String(url); await new Promise((r) => setTimeout(r, 10));
+    if (u.includes('/v1/god/status')) { await gate(() => owner); told++; return Response.json({ worldId: 'eden', name: 'Eden', hasOwner: true, you: 'owner', pending: [], entities: 0, seq: 0, base: '', agents: 0 }); }
+    if (u.includes('/v1/pair/waiting')) { await gate(() => list); listed++; return Response.json({ waiting: asks ? [{ code: 'BCDF-GHJK', device: 'laptop', label: 'Claude Code', soul: null, age: 0, former: null, name: null, yours: false }] : [] }); }
     return Response.json({}, { status: 404 });
   };
   const { createRoot } = await import('react-dom/client');
   const { publishSession } = await import('../auth-session.ts');
   publishSession({ mode: 'dev', ready: true, authed: true, label: 'p', getToken: async () => 'dev:pat', login() {}, logout() {} } as never);
   const { V2PairApprovals } = await import('./V2PairDialog.tsx'), { GodPanel } = await import('../GodPanel.tsx'), { godState, openGod } = await import('./god-store.ts');
-  const box = create('div'), root = createRoot(box as unknown as HTMLElement), seen: Seen[] = [];
-  if (v.opens) (g.localStorage as Storage).setItem('sim.godIntro:eden', '1');
-  const start = at();
+  const box = create('div'), root = createRoot(box as unknown as HTMLElement), mark = 'sim.godIntro:eden', store = g.localStorage as Storage;
+  let opened = 0, was = false;
+  const line = () => box.textContent.includes('BCDF-GHJK');
+  const step = () => act(async () => { await new Promise((r) => setTimeout(r, 10)); const now = godState().open; if (now && !was) opened++; was = now; });
+  const until = async (what: string, is: () => boolean) => { for (const t = Date.now(); !is(); await step()) if (Date.now() - t > 40_000) throw new Error(`never: ${what}`); };
+  const pass = async (ms: number) => { const t = Date.now(); await until(`${ms} ms`, () => Date.now() - t >= ms); };
+  const say = async () => { await step(); console.log(`SEEN ${JSON.stringify({ opened, open: godState().open, line: line(), used: store.getItem(mark) === '1' })}`); };
+  if (row === 'ownHand') store.setItem(mark, '1');   // here before
   await act(async () => root.render(<><GodPanel flagMode={false} onFlagMode={() => {}} /><V2PairApprovals place={{ directory: 'https://d.example' }} /></>));
-  let opened = false;
-  for (const ms of v.look) {
-    while (at() - start < ms) { if (v.opens && !opened && at() - start >= v.opens) { opened = true; await act(async () => openGod('agent')); } await act(async () => { await new Promise((r) => setTimeout(r, 20)); }); }
-    seen.push({ open: godState().open, line: box.textContent.includes('BCDF-GHJK'), used: (g.localStorage as Storage).getItem('sim.godIntro:eden') === '1' });
+  if (row === 'statusFirst' || row === 'listFirst') {
+    if (row === 'statusFirst') { await until('the owner', () => told > 0); await pass(500); await say(); list = true; } else { await until('the line', line); await say(); owner = true; }
+    await until('both', () => told > 0 && line()); await pass(500); await say();
+    asks = false; await until('answered', () => !line()); await pass(500); await say();
+  } else if (row === 'nobody') { await until('God Mode', () => godState().open); await say(); }
+  else if (row === 'noList') {
+    await until('the owner', () => told > 0); await pass(500); await say();
+    await until('God Mode', () => godState().open); await say();
+    asks = list = true; await until('the line', line); await pass(500); await say();
+  } else {
+    await until('both', () => told > 0 && listed > 0); await pass(500); await act(async () => openGod('agent')); await say();
+    asks = true; await until('the line', line); await pass(500); await say();
   }
-  console.log(`SEEN ${JSON.stringify(seen)}`);
   process.exit(0);
 }
 const visit = async (name: string): Promise<Seen[]> => {
-  const child = spawn(process.execPath, [...process.execArgv.filter((a) => !a.startsWith('--test')), import.meta.filename], { env: { ...process.env, GOD_ROW: name, NODE_TEST_CONTEXT: '' }, timeout: 60_000 });
+  const child = spawn(process.execPath, [...process.execArgv.filter((a) => !a.startsWith('--test')), import.meta.filename], { env: { ...process.env, GOD_ROW: name, NODE_TEST_CONTEXT: '' }, timeout: 120_000 });
   let out = '', err = ''; child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { err += d; });
-  await new Promise((r) => child.on('close', r));
-  const line = /SEEN (.*)/.exec(out); assert.ok(line, `${out.slice(-600)}\n${err.slice(-1500)}`);
-  return JSON.parse(line[1]);
+  const code = await new Promise((r) => child.on('close', r));
+  assert.equal(code, 0, `${out.slice(-600)}\n${err.slice(-1500)}`);
+  return [...out.matchAll(/^SEEN (.*)$/gm)].map((m) => JSON.parse(m[1]));
 };
-const visits = Object.fromEntries(row ? [] : Object.keys(VISITS).map((k) => { const p = visit(k); p.catch(() => {}); return [k, p]; }));   // all at once
-const s = (open: boolean, line: boolean, used: boolean): Seen => ({ open, line, used });
+const s = (opened: number, open: boolean, line: boolean, used: boolean): Seen => ({ opened, open, line, used });
+const AWAY = s(0, false, false, false), LINE = s(0, false, true, false);
 test('the owner is known first, then a request: God Mode stays away, also once it is answered, and keeps its one time', async () => {
-  assert.deepEqual(await visits.statusFirst, [s(false, false, false), s(false, true, false), s(false, false, false)]);
+  assert.deepEqual(await visit('statusFirst'), [AWAY, LINE, AWAY]);
 });
-test('a request is known first, then the owner: the same', async () => {
-  assert.deepEqual(await visits.listFirst, [s(false, true, false), s(false, true, false), s(false, false, false)]);
-});
-test('nobody asks: God Mode opens by itself, as it did', async () => { assert.deepEqual(await visits.nobody, [s(true, false, true)]); });
+test('a request is known first, then the owner: the same', async () => { assert.deepEqual(await visit('listFirst'), [LINE, LINE, AWAY]); });
+test('nobody asks: God Mode opens by itself, as it did', async () => { assert.deepEqual(await visit('nobody'), [s(1, true, false, true)]); });
 test('the list does not answer: it opens after 6 s, and makes way for the line that comes then, with its one time kept', async () => {
-  assert.deepEqual(await visits.noList, [s(false, false, false), s(true, false, true), s(false, true, false)]);
+  assert.deepEqual(await visit('noList'), [AWAY, s(1, true, false, true), s(1, false, true, false)]);
 });
 test('opened by the person: it stays when a line comes', async () => {
-  assert.deepEqual((await visits.ownHand).map((x) => [x.open, x.line]), [[true, false], [true, true]]);
+  assert.deepEqual(await visit('ownHand'), [s(1, true, false, true), s(1, true, true, true)]);
 });
