@@ -100,7 +100,7 @@ test('the list does not answer: it opens after 6 s, and makes way for the line t
 test('opened by the person: it stays when a line comes', async () => {
   assert.deepEqual(await visit('ownHand'), [s(1, true, false, true), s(1, true, true, true)]);
 });
-for (const by of ['pointerdown', 'keydown', 'wheel', 'copy'])
+for (const by of ['pointerdown', 'click', 'keydown', 'wheel', 'copy'])
   test(`opened by itself, then touched (${by}): it is the person's and stays when a line comes`, async () => {
     assert.deepEqual(await visit(`touched:${by}`), [s(1, true, false, true), s(1, true, true, true)]);
   });

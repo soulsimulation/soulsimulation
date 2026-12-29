@@ -56,8 +56,8 @@ const OTHER_MODAL = 'dialog[open]:not([data-god-modal]), [role="dialog"][aria-mo
 const WORD_MS = 6000;
 /** God Mode is open because it opened by itself, and the person has not touched it yet. */
 let byItself = false;
-/** What makes it the person's own (#11983). */
-const TOUCHES = ['pointerdown', 'keydown', 'wheel', 'copy'] as const;
+/** What makes it the person's own (#11983); a screen reader or a voice presses with a click alone. */
+const TOUCHES = ['pointerdown', 'click', 'keydown', 'wheel', 'copy'] as const;
 /** Lane HF: the approval link's dialog was closed on this page (the panel can remount; it must not come back). */
 let approvalClosed = false;   // G4: God opens by itself once, for a new owner whose agent is not connected
 type Souls = { controls?: { target: { x: number; z: number } } };
