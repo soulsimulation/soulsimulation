@@ -2612,7 +2612,14 @@ impl Bodies {
                 .map(|(frame, at)| Target::new(frame, at))
                 .ok_or_else(|| refusal("body-unknown", body)),
             ThingAt::Held(holder) => self.goal(world, body, holder, None),
-            ThingAt::At(t) => Ok(self.off_low(world, body, node, t).unwrap_or(t)),
+            // A floor that is ground cover, far from its own point: the thing it is of, whose shape says where it lies.
+            ThingAt::At(t) => match self.far_cover(world, node, t) {
+                Some(of) => self.goal(world, body, of, None),
+                None => Ok(self
+                    .on_floor(body, node, t)
+                    .or_else(|| self.off_low(world, body, node, t))
+                    .unwrap_or(t)),
+            },
         }
     }
 
@@ -2633,6 +2640,37 @@ impl Bodies {
             spot::Spot::Stand(t) => Ok(ThingAt::At(t)),
             spot::Spot::Slot { .. } => Err(refusal("move.no-point", node)),
         }
+    }
+
+    /// #11905: the thing whose floor `node` is, where that floor is ground cover (a footpath, a low deck: the open ground is
+    /// walked there, and the map has no patch of it) and lies all farther than [`FLOOR_NEAR`] from its own point `t`.
+    fn far_cover(&self, world: Option<&World<'_>>, node: Id, t: Target) -> Option<Id> {
+        let tree = world.map_or(&self.town.tree, |w| w.tree);
+        let n = tree.node(tree.handle(node)?)?;
+        if self.town.map.is_floor(node) || !n.fields().contains_key(&select::F_SURFACES) {
+            return None;
+        }
+        let gap = select::gap(tree, node, t.node, t.point()).ok()?;
+        (n.parent()).filter(|&of| gap > FLOOR_NEAR * 1_000 && of != self.town.ground)
+    }
+
+    /// #11905: where a walk to floor `node` goes when its own point `t` is nowhere on it: the point on it nearest `body`. A deck
+    /// laid by its outline alone has its own point at the origin of what it stands on, however far off that is; so a walk
+    /// to it was refused for having no ground near. `None` for any other node, and for a floor that has a place to
+    /// stand near its own point.
+    fn on_floor(&self, body: Id, node: Id, t: Target) -> Option<Target> {
+        /// How far off `body` may be, mm.
+        const ANY: i64 = 10_000_000;
+        let map = &self.town.map;
+        if !map.is_floor(node)
+            || t.node == node && map.floor_spot(node, t.point(), FLOOR_NEAR).is_some()
+        {
+            return None;
+        }
+        let (frame, at) = self.pose(body)?;
+        let from = select::point_in(&self.town.tree, frame, at, node).ok()?;
+        let [x, y, z] = map.floor_spot(node, from, ANY)?.at.map(|mm| mm * 1000);
+        Some(Target::new(node, Vec3::new(x, y, z)))
     }
 
     /// #8812: where a walk to thing `node` at `t` ends when the walkers' ground does not go round it: the thing has
@@ -6464,6 +6502,9 @@ fn beside(at: Vec3, from: Option<Vec3>, d: i64) -> Vec3 {
     }
     Vec3::new(at.x + dx * d / len, at.y, at.z + dz * d / len)
 }
+
+/// How near its own point a floor is looked for, mm (#11905): as far as a walk's own places lie round its target.
+const FLOOR_NEAR: i64 = 7_000;
 
 /// How far around a body a walk to a place looks for what to face, µm ([`notable_near`]): a few steps, so a Soul faces
 /// what is beside it, never a thing across the square.

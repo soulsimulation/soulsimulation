@@ -4393,6 +4393,8 @@ mod operator;
 mod room_in_a_place;
 #[path = "edit_served/tied_to_hidden.rs"]
 mod tied_to_hidden;
+#[path = "edit_served/to_a_floor.rs"]
+mod to_a_floor;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;
