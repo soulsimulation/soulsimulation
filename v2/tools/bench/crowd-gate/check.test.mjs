@@ -81,6 +81,10 @@ test('a bar counted over more seeds than a night\'s three takes them from the pa
   assert.match(check(report(3), own, quiet).missed.join(), /event-60 bar 4 \(what 4\): 12 over 9 seeds, the bar is 0/);
   for (const parts of [[], [part(3, 1)], [part(3, 1), part(3, 1)], [part(3, 1), null]])
     assert.match(check(report(3), own, parts).faults[0], /event-60 bar 4: its limit is for 9 seeds/);
+  const fell = part(6, 0); Object.assign(fell.scenes[0], { faults: 0, panicked: 1 });
+  assert.deepEqual(check(report(3), own, [part(3, 0), fell]).faults, ['event-60, part 2: 0 faults and 1 panics in the world']);
+  own.scenes['event-60'].bars[4].commit = 'b'.repeat(40);
+  assert.match(check(report(3), own, [part(3, 1), part(6, 1)]).faults[0], /main was 9 at bbbbbbbbb/);
   const rested = part(3, 1); rested.scenes[0].by_seed.forEach((e) => { e.rest_s = 1.25; });
   assert.ok(stood([report(3), rested]).includes('event-60: 12 pairs at rest too near over 6 seeds, 3.75 s in all'));
 });

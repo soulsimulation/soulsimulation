@@ -81,7 +81,10 @@ export function check(report, limits, parts = []) {
     const got = report?.scenes?.find((s) => s.scene === scene);
     if (!got) { faults.push(`${scene}: the scene is missing from the report`); rows.push([scene, ...BARS.map(() => 'missing')]); continue; }
     if (got.seeds !== want.seeds) faults.push(`${scene}: ${got.seeds} seeds run, the limits are for ${want.seeds}`);
-    if (got.faults !== 0 || got.panicked !== 0) faults.push(`${scene}: ${got.faults} faults and ${got.panicked} panics in the world`);
+    for (const [i, r] of [report, ...parts].entries()) {
+      const s = r?.scenes?.find((x) => x.scene === scene);
+      if (s && (s.faults !== 0 || s.panicked !== 0)) faults.push(`${scene}${i ? `, part ${i}` : ''}: ${s.faults} faults and ${s.panicked} panics in the world`);
+    }
     rows.push([scene, ...BARS.map((n) => {
       const bar = got.bars.find((b) => b.bar === n), w = want.bars[n];
       if (!bar || !w || !Array.isArray(bar.figures) || bar.figures.length !== w.limit.length || !bar.figures.every(Number.isFinite)) {
@@ -90,7 +93,7 @@ export function check(report, limits, parts = []) {
       const f = w.seeds ? counted([report, ...parts], scene, n, w.seeds) : figures(bar);
       if (!f) { faults.push(`${scene} bar ${n}: its limit is for ${w.seeds} seeds, and the report and its parts do not hold them`); return 'missing'; }
       const worse = f.some((x, i) => x > w.limit[i]);
-      if (worse) faults.push(`${scene} bar ${n} (${bar.what}): ${f.join(' / ')}, over the limit ${w.limit.join(' / ')} (main was ${w.main.join(' / ')} at ${limits.commit.slice(0, 9)})`);
+      if (worse) faults.push(`${scene} bar ${n} (${bar.what}): ${f.join(' / ')}, over the limit ${w.limit.join(' / ')} (main was ${w.main.join(' / ')} at ${(w.commit ?? limits.commit).slice(0, 9)})`);
       const pass = w.seeds ? f.every((x) => x === 0) : bar.pass;
       if (!pass) missed.push(`${scene} bar ${n} (${bar.what}): ${w.seeds ? `${f.join(' / ')} over ${w.seeds} seeds` : bar.measured}, the bar is ${bar.limit}`);
       return `${n === 8 ? (pass ? 'same' : 'differs') : f.join(' / ')}${pass ? '' : ' ✗'}${worse ? ' worse' : ''}`;
