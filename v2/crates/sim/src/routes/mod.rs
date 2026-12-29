@@ -444,6 +444,9 @@ impl LinkRec {
     }
 }
 
+/// Where an end of a link is: the floor it lies on, and its middle there, mm, in that floor's frame.
+pub(crate) type EndAt = (Id, [i64; 2]);
+
 /// The map of a world's walkable ground and links for one size class.
 #[derive(Clone)]
 pub struct Map {
@@ -1889,6 +1892,22 @@ impl Map {
                 }),
             })
             .collect()
+    }
+
+    /// How wide `link` is, mm, and the middle of each of its ends that lies on ground: the floor it is on and where, mm, in
+    /// that floor's frame.
+    pub(crate) fn link_ends(&self, link: Id) -> Option<(i64, [Option<EndAt>; 2])> {
+        let l = self.links.iter().find(|l| !l.gone && l.id == link)?;
+        let middle = |end: &Vec<u32>| {
+            let of = || end.iter().map(|&p| &self.portals[p as usize]);
+            let on = &self.pieces[of().next()?.pieces[0] as usize];
+            let along = |k: usize| {
+                let ends = || of().flat_map(move |p| [p.a[k], p.b[k]]);
+                Some((ends().min()? + ends().max()?) / 2)
+            };
+            Some((on.at.node, [along(0)?, along(1)?]))
+        };
+        Some((l.width / 1000, [0, 1].map(|k| middle(&l.ends[k]))))
     }
 
     /// The pieces the ends of each link lie on, both ends together, in [`Map::links`]' order (gone links left out).
