@@ -567,3 +567,36 @@ test('#10945: in a world with views nobody holds the camera: a ride makes room w
     assert.ok(longest <= 60, say); if (what === 'ride') assert.ok(longest <= 30 && on / n < .75, say); else assert.ok(on / n > .4, `shown for what it does: ${say}`);
   }
 });
+
+test('#10945: one who is busy stays available: with nothing new to show of them another side, refused twice only a few seconds away, and a view meanwhile is a short look', () => {
+  const at = (x: number, z: number): Landmark => ({ id: `v${x}`, label: 'V', p: [x + 10, 20, z + 10], target: [x, 1, z] }), views = [at(20, 20), at(-30, 20), at(0, -40)];
+  for (const what of ['operate', 'dance', 'read']) for (let seed = 1; seed <= 5; seed++) {
+    const d = new WorldDirector(seed, { cast: true }), say = `${what}, seed ${seed}`; let key = '', since = 0, left = -Infinity, away = 0, on = 0, n = 0, sides = 0;
+    for (let t = 0; t < 300; t += .25) {
+      const c = d.choose({ bodies: [body('b', 0, 0, what), body('s', 6, 4, 'sleep')], speaking: new Map(), now: t, landmarks: views, daylight: .8, asleep: new Set(['s']) });
+      if (t < 20) continue; n++;
+      const mine = c?.kind === 'subjects' && c.focus === 'b'; assert.ok(c?.kind !== 'subjects' || mine, `${say}: ${c?.key} at ${t}`);
+      if (c!.key !== key) { d.noteCut(t); key = c!.key; since = t; if (!mine) left = t; else if (left > -Infinity) away = Math.max(away, t - left); }
+      if (mine) { on++; if (t - since >= 10 && (t - since) % 10 === 0) if (d.goesOn(c, t)) sides++; else d.reject(c.key, t); }
+    }
+    assert.ok(sides > 0, `${say}: another side ${sides} times`); assert.ok(on / n >= .6, `${say}: on screen ${Math.round(100 * on / n)} % of the time`); assert.ok(away <= 9, `${say}: away ${away} s`);
+  }
+});
+
+test('#10945: of two who are busy one with nothing new makes room for the other', () => {
+  const d = new WorldDirector(3, { cast: true }), at = (t: number): DirectorInput => ({ bodies: [body('a', 0, 0, 'operate'), body('b', 3, 0, 'operate')], speaking: new Map(), now: t, landmarks: [] });
+  run(d, at, 0, 20); const c = d.choose(at(20))!, was = (c as { focus: string }).focus;
+  assert.equal(d.goesOn(c, 20), false); d.reject(c.key, 20); run(d, at, 20.25, 27); assert.notEqual((d.choose(at(27)) as { focus: string }).focus, was);
+});
+
+test('#10945: one passed over while they did nothing is shown as soon as they begin something, not forty seconds later', () => {
+  const at = (x: number, z: number): Landmark => ({ id: `v${x}`, label: 'V', p: [x + 10, 20, z + 10], target: [x, 1, z] }), views = [at(20, 20), at(-30, 20), at(0, -40)];
+  for (let seed = 1; seed <= 8; seed++) {
+    const d = new WorldDirector(seed, { cast: true }); let refused = NaN, back = NaN;
+    for (let t = 0; t < 120 && Number.isNaN(back); t += .25) {
+      const c = d.choose({ bodies: [body('b', 0, 0, t >= refused + 7 ? 'operate' : 'sit')], speaking: new Map(), now: t, landmarks: views, daylight: 0 }), mine = c?.kind === 'subjects' && c.focus === 'b';
+      if (mine && Number.isNaN(refused)) { d.reject(c.key, t); refused = t; } else if (mine && t >= refused + 7) back = t;
+    }
+    assert.ok(back - refused <= 7 + 6.5, `seed ${seed}: refused at ${refused} s, begins 7 s later, shown ${back - refused - 7} s after that`);
+  }
+});

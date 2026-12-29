@@ -458,7 +458,9 @@ export class WorldDirector {
   /** The solver could only frame this choice small or not at all: leave it alone for a while. `atOnce` (#7924): the shot
    *  on screen has had nothing to see for a while: it is left at once, not held to MIN_CUT after its cut. */
   reject(key: string, now: number, atOnce = false) {
-    const until = now + BAN_SECONDS, raw = this.talkRaw.get(key) ?? (this.heldTalk?.id === key ? this.heldTalk.rawKey : undefined);
+    // (#10945: whoever is busy is soon there again: from another place, or with something new to show)
+    const on = this.current, busy = this.cast && on?.kind === 'subjects' && on.key === key && !key.startsWith('ride:') && on.members.some(id => this.atItAt.has(id));
+    const until = now + (busy ? MIN_HOLD : BAN_SECONDS), raw = this.talkRaw.get(key) ?? (this.heldTalk?.id === key ? this.heldTalk.rawKey : undefined);
     // A downstream solver can reject the still-held choice after its partition disappeared.
     if (raw !== undefined && !this.talkRaw.has(key)) this.talkBanned.set(raw, Math.max(this.talkBanned.get(raw) ?? -Infinity, until));
     // (#7069: the choice on screen is left at once only when nothing was cut on screen for it: one the planner filmed
@@ -466,6 +468,14 @@ export class WorldDirector {
     else this.banned.set(key, until);
     if (this.current?.key === key && this.current.kind === 'subjects' && this.current.members.length === 1) this.refusedSoul.set(this.current.focus, until);
     if (this.current?.key === key) { this.since = -Infinity; this.lastCut = atOnce ? -Infinity : this.screenCut; } }
+
+  /** The page has nothing new to show of the Soul on screen. One who is busy, with nobody else who is, is shown from another side (`turns`) and
+   *  not barred; asked again within MIN_HOLD s it is another matter: something is in the way. */
+  goesOn(c: DirectorChoice, now: number): boolean {
+    if (!this.cast || c.kind !== 'subjects' || c.key !== this.current?.key || c.tier != null || c.key.startsWith('ride:') || !this.atItAt.has(c.focus) || now - Math.max(this.turnedAt, this.since) < MIN_HOLD
+      || this.offered?.some(o => o.focus !== c.focus && this.atItAt.has(o.focus) && this.refusedUntil(o) <= now)) return false;
+    this.turns++; this.turnedAt = now; return true;
+  }
 
   /** C21 fix round (`?broadcast=new` only): a cut Broadcast showed at `now` on another path (the planner's own, a
    *  switch to a ride or back): the next change of choice keeps MIN_CUT from it too. One cut clock for every path. */
@@ -637,7 +647,11 @@ export class WorldDirector {
   /** #10945: whether somebody awake does something, or did up to SOMEBODY_AT_IT s ago: moves something, carries, dances, rides, talks. */
   private atIt(input: DirectorInput): boolean {
     const now = input.now, says = (id: string) => { const s = input.speaking.get(id); return !!s && now - s.at < SPEECH_RECENT; };
-    for (const b of input.bodies) if (b.riding || (isUp(b, input) && (doing(b).score >= ACTING || says(b.id)))) this.atItAt.set(b.id, now);
+    for (const b of input.bodies) if (b.riding || (isUp(b, input) && (doing(b).score >= ACTING || says(b.id)))) {
+      // (one passed over while they did nothing, who begins something: there is something new to show of them)
+      if (this.cast && !b.riding && !this.atItAt.has(b.id)) { this.banned.delete('soul:' + b.id); this.refusedSoul.delete(b.id); }
+      this.atItAt.set(b.id, now);
+    }
     for (const [id, t] of this.atItAt) if (t > now || now - t >= SOMEBODY_AT_IT) this.atItAt.delete(id);
     return this.atItAt.size > 0;
   }
@@ -991,9 +1005,15 @@ export class WorldDirector {
   }
   /** #6883: every candidate would bring Souls back too soon (bound 1) and a town view may be shown instead: the view is
    *  taken, not the waiver (not while only tier-1 shots may be drawn, #6506). #7069: when the camera must `leave` (the
-   *  floor turns away, or HOLD_LIMIT) and views wait for their turn (#6511), the waiver: else it could never leave. */
-  private returnOrView(waived: number, input: DirectorInput, floor: 'only' | 'away' | null, leave = false): boolean {
+   *  floor turns away, or HOLD_LIMIT) and views wait for their turn (#6511), the waiver: else it could never leave.
+   *  #10945: nor in place of one who is busy, once a view has been there: back to them. */
+  private returnOrView(waived: number, input: DirectorInput, floor: 'only' | 'away' | null, leave = false, pool: readonly SubjectChoice[] = []): boolean {
+    if (!leave && pool.some(c => this.backTo(c))) return false;
     return waived === 1 && input.landmarks.length > 0 && floor !== 'only' && !(leave && this.viewHeld(input.now));
+  }
+  /** #10945: a view is on screen and this is somebody busy (no ride): back to them, however lately they were shown. */
+  private backTo(c: SubjectChoice): boolean {
+    return this.cast && this.current?.kind === 'landmark' && c.score >= ACTING && !c.key.startsWith('ride:') && this.atItAt.has(c.focus);
   }
   /** #6507: a drawn candidate, marked as a waiver of `waived` or as a return of Souls shown in the memory. */
   private marked(c: SubjectChoice | null, waived: number, now: number): SubjectChoice | null {
@@ -1013,7 +1033,7 @@ export class WorldDirector {
   /** A candidate's score now: cooling and freshness. #6506: a story's heat is its base, plus its freshness (falling in
    *  a line), less its air time over the last SHOWN_WINDOW seconds. */
   private effective(c: SubjectChoice, now: number) {
-    const cooling = this.isCooling(c.key) ? 3 : 0;
+    const cooling = !this.isCooling(c.key) ? 0 : this.backTo(c) ? 1 : 3;
     // (#6513: a story leans toward the busiest group)
     if (c.story) return c.story.base + freshness(c.story, now) - Math.min(SHOWN_MOST, Math.floor(this.aired(c.key, now - SHOWN_WINDOW) / SHOWN_STEP)) - cooling + BUSY_LEAN * Math.max(0, c.members.length - 1);
     return c.score - cooling + (this.fresh(c, now) ? 4 : 0);
@@ -1088,7 +1108,7 @@ export class WorldDirector {
     const bounded = this.bounded(worth.length ? worth : all, input);
     // (#6883: and rather than cut to a return, the subject on screen stays while it may: staying is no return)
     const stay = bounded.waived === 1 && !!curNow && !this.isCooling(curNow.key);
-    const best = this.returnOrView(bounded.waived, input, floor, floor === 'away') || stay ? null : this.marked(this.draw(bounded.pool, input, effective), bounded.waived, now);
+    const best = this.returnOrView(bounded.waived, input, floor, floor === 'away', bounded.pool) || stay ? null : this.marked(this.draw(bounded.pool, input, effective), bounded.waived, now);
     // Opening: an establishing view of the town before the first cut, unless something big is on (#6506: or on screen
     // already: once shown, its novelty lowers its draw, and the opening view cut away from it)
     // (#7964: not once an opening with no Soul in view was left: views rest)
@@ -1137,7 +1157,9 @@ export class WorldDirector {
     // #6511: a bridge is followed by the story it was a view of
     if (cur?.kind === 'landmark' && cur.bridge && held >= MIN_CUT) { const s = all.find(c => c.story?.key === this.bridgeTo); if (s && this.allowed(s, input) !== 1) return s; } // (#7724: not to a return)
     // (#6511: while Souls act a view is a beat of BRIDGE_HOLD)
-    if (cur?.kind === 'landmark' && held < (cur.bridge || (this.stories && this.acting && cur.key.startsWith('landmark:')) ? BRIDGE_HOLD : this.viewHold(cur)) && !(best && effective(best) >= 6)) return cur;
+    // (#10945: while somebody busy may be shown a view is a short look)
+    const back = !!best && this.backTo(best) && held >= MIN_CUT;
+    if (cur?.kind === 'landmark' && !back && held < (cur.bridge || (this.stories && this.acting && cur.key.startsWith('landmark:')) ? BRIDGE_HOLD : this.viewHold(cur)) && !(best && effective(best) >= 6)) return cur;
     // Nothing is happening (walkers and idlers are not a show): the town tour.
     const threshold = !input.landmarks.length ? -Infinity : LANDMARK_SCORE;
     if (!best || effective(best) < threshold) {
