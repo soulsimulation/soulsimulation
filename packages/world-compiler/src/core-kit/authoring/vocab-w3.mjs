@@ -47,7 +47,7 @@ const fixtures = [
     // #11741: hollow, as its kind's entry has it; on feet it stands a little off the floor, its rim, its inside and its taps where they were
     shapes: [...when('variant=built-in', TUB.foot), ...when('variant=clawfoot', [...TUB.foot.map((s) => ({ ...s, at: [s.at[0], 0.09, s.at[2]], h: s.at[1] + s.h - 0.09 })),
       ...[[-0.26, -0.68], [0.26, -0.68], [-0.26, 0.68], [0.26, 0.68]].map(([x, z]) => sph([x, 0.07, z], 0.06, 'brass', { seg: 5 }))]), ...TUB.rest],
-    palette: { porcelain: C.porcelain, inside: '#dfe4e4', water: '#8ec5d6', chrome: C.chrome, brass: C.brass }, slots: [bedSlot('soak', [0, 0.1, 0.23], PI)], components: { bed: {} } }),
+    palette: { porcelain: C.porcelain, inside: '#dfe4e4', water: '#8ec5d6', chrome: C.chrome, brass: C.brass }, extraArgs: { v: 2 } /* a part that moves is see-through only in the kit's contract 2: the water */, slots: [bedSlot('soak', [0, 0.1, 0.23], PI)], components: { bed: {} } }),
   vocabDef({ ...BATH, name: 'shower', synonyms: ['shower stall', 'shower cubicle', 'walk-in shower', 'shower cabin', 'wet room'],
     description: 'A glass shower cubicle (0.9 × 0.9 m, 2.1 m tall) with a tray, a chrome head and a door; switch it on and the water runs. Stand in it.',
     actuators: [['power', { default: false }]], label: 'the shower', ranges: { sx: [0.9, 1.4], sy: [0.95, 1.1], sz: [0.9, 1.4] },
