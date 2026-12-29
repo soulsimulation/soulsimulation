@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldDirector,activityScore,candidates,landmarkPose,ACTING,HANDS_LINGER,MIN_HOLD,MIN_CUT,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
+import {WorldDirector,activityScore,candidates,landmarkPose,ACTING,OVER_HOLD,STILL_HOLD,HANDS_LINGER,MIN_HOLD,MIN_CUT,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
 import {WorldBroadcast,subjectFraction} from '../src/WorldBroadcast.ts';
 import {fakeStage,loaded} from './broadcast-stage-fake.ts';
 import {DRAWS} from '../src/v2-engine/draws.generated.ts';
@@ -493,4 +493,21 @@ test('the camera goes to whoever pours or pushes, stays between two pushes, and 
     const after:string[]=[];for(let t=end+HANDS_LINGER+MIN_HOLD;t<end+60;t+=.25)after.push(d.choose(input(t))?.key??'none');
     assert.ok(!after.includes('soul:hands'),`${does}: ${[...new Set(after)].join()}`);
   }
+});
+
+// #10945: from one who only stands there the camera goes over to who does something, a ride's share used up or not
+test('one stands and one rides: the standing one is never on for longer than twelve seconds while the ride goes on',()=>{
+  for(const seed of [1,2,3]){
+    const d=new WorldDirector(seed,{cast:true}),runs:[string,number][]=[];
+    for(let t=0;t<300;t+=.25){
+      const c=d.choose({bodies:[{...body('rider',20+t,0,'sit'),riding:true},body('stands',0,0)],speaking:new Map(),now:t,landmarks:[]}),k=c?.kind==='subjects'?c.focus:'none';
+      if(runs.at(-1)?.[0]!==k)runs.push([k,0]);runs.at(-1)![1]+=.25;
+    }
+    const say=runs.map(([k,n])=>`${k} ${n}`).join(', '),stood=runs.slice(1).filter(r=>r[0]==='stands').map(r=>r[1]),rode=runs.slice(1,-1).filter(r=>r[0]==='rider').map(r=>r[1]);
+    assert.ok(stood.length>5&&Math.max(...stood)<=STILL_HOLD+1,say);assert.ok(Math.min(...rode)>=MIN_HOLD&&Math.max(...rode)<=OVER_HOLD+1,say);
+  }
+  // with somebody dancing too a ride keeps its quarter
+  const d=new WorldDirector(1,{cast:true});let ride=0,n=0;
+  for(let t=0;t<600;t+=.25){const c=d.choose({bodies:[{...body('rider',20+t,0,'sit'),riding:true},body('stands',0,0),body('dances',-30,0,'dance')],speaking:new Map(),now:t,landmarks:L});n++;if(c?.kind==='subjects'&&c.focus==='rider')ride++;}
+  assert.ok(ride/n<=.27&&ride>0,`${ride/n}`);
 });

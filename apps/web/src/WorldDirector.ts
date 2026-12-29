@@ -98,6 +98,9 @@ export const CAST_HOLD = 18, CAST_SPEED = .6;
 /** One Soul who only stands (or sits) there is shown this long from one side (s); while the choice stays with them, the shot then
  *  begins again from another. Whom the camera shows, and for how long in all, doesn't change by it. */
 export const STILL_HOLD = 12;
+/** Then the camera rather goes over to somebody who does something, if anybody does: one kept away until now by a ride's share
+ *  (RIDE_SHARE) or because they were shown a moment ago (COOLDOWN) too. A ride gone over to has this long (s), its share used up or not. */
+export const OVER_HOLD = 15;
 /** #5708 (`cast` option; the owner): nothing is on screen longer than 30 s without a cut: a choice still on its first
  *  framing HOLD_LIMIT seconds after the last cut gives way to something else (the planner's own 25 s fresh angle comes
  *  first). A ride takes at most RIDE_SHARE of any RIDE_WINDOW seconds of air time (so of any 10 minutes too), and is
@@ -433,7 +436,7 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.offered = null; this.work.clear(); this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
+  reset() { this.offered = null; this.over = null; this.work.clear(); this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. `atOnce` (#7924): the shot
    *  on screen has had nothing to see for a while: it is left at once, not held to MIN_CUT after its cut. */
   reject(key: string, now: number, atOnce = false) {
@@ -541,6 +544,7 @@ export class WorldDirector {
     // comes back into the draw is the ride already shown, not a fresh event that takes the camera from Souls together)
     for (const c of all) if (EVENT.test(c.key)) { const e = this.eventSeen.get(c.key); if (!e || now - e[1] > 5) this.eventSeen.set(c.key, [now, now]); else e[1] = now; }
     this.together = this.togetherOn(now, all);
+    const offered = [...all];
     if (this.cast) this.share(input, all);
     this.count(input);
     for (const [k, e] of this.eventSeen) if (now - e[1] > 5) this.eventSeen.delete(k);
@@ -552,9 +556,10 @@ export class WorldDirector {
     const floor = this.floor(input, all);
     this.act(input, all);
     // (#11098: several of the rules keep the choice on screen; a Soul or scene the page has refused is none. A view's refusal only means: leave it now)
-    const found = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), choice = found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always(input, raw);
+    const found = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), settled = found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always(input, raw);
+    const over = this.stoodLong(input, settled) ? this.goesOver(input, offered, settled as SubjectChoice) : null, choice = over ?? settled;
     if (choice) this.soulFirst = false;
-    if (choice?.kind === 'subjects' && choice.key === this.current?.key && now - Math.max(this.turnedAt, this.lastCut, this.screenCut, this.since) >= STILL_HOLD && this.stands(input, choice)) { this.turns++; this.turnedAt = now; }
+    if (!over && this.stoodLong(input, choice)) { this.turns++; this.turnedAt = now; }
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
     if (choice && choice.key !== this.current?.key) {
@@ -610,7 +615,7 @@ export class WorldDirector {
     this.lastNow = now;
     while (this.air.length && this.air[0].t <= now - RIDE_WINDOW) this.air.shift();
     const used = this.air.reduce((a, x) => a + x.dt, 0), cap = RIDE_SHARE * RIDE_WINDOW;
-    for (let i = all.length - 1; i >= 0; i--) if (riding.has(all[i].focus) && (all[i].key === cur?.key ? used >= cap : used + MIN_HOLD > cap)) all.splice(i, 1);
+    for (let i = all.length - 1; i >= 0; i--) if (riding.has(all[i].focus) && !(all[i].key === cur?.key && all[i].key === this.over?.key && now < this.over.until) && (all[i].key === cur?.key ? used >= cap : used + MIN_HOLD > cap)) all.splice(i, 1);
     // #7667: nor while Souls together are live on screen: the ride waits for their end or HOLD_LIMIT, then has its turn
     if (this.together) for (let i = all.length - 1; i >= 0; i--) if (riding.has(all[i].focus) && all[i].key !== cur?.key) all.splice(i, 1);
   }
@@ -951,6 +956,22 @@ export class WorldDirector {
     if (c.story) return c.story.base + freshness(c.story, now) - Math.min(SHOWN_MOST, Math.floor(this.aired(c.key, now - SHOWN_WINDOW) / SHOWN_STEP)) - cooling + BUSY_LEAN * Math.max(0, c.members.length - 1);
     return c.score - cooling + (this.fresh(c, now) ? 4 : 0);
   }
+  /** Whether the shot on screen is of one who only stands there and has been from this side for STILL_HOLD s. */
+  private stoodLong(input: DirectorInput, c: DirectorChoice | null): boolean {
+    return c?.kind === 'subjects' && c.key === this.current?.key && input.now - Math.max(this.turnedAt, this.lastCut, this.screenCut, this.since) >= STILL_HOLD && this.stands(input, c);
+  }
+  /** Whom the camera goes over to from one who only stands there: of those who do something the one not shown for longest,
+   *  of several never shown the nearest; null: nobody does. */
+  private goesOver(input: DirectorInput, offered: readonly SubjectChoice[], from: SubjectChoice): SubjectChoice | null {
+    const now = input.now, at = (id: string) => input.bodies.find((b) => b.id === id)?.p ?? [Infinity, 0, Infinity], here = at(from.focus);
+    const to = offered.filter((c) => c.score >= LANDMARK_SCORE && !c.members.includes(from.focus) && this.refusedUntil(c) <= now && !(this.away && c.tier === 1)) // (#7704: not back to those the floor has just turned away from)
+      .map((c) => ({ c, shown: this.shown.focus.get(c.focus) ?? -Infinity, far: flat(at(c.focus), here) }))
+      .sort((a, b) => (a.shown === b.shown ? 0 : a.shown - b.shown) || a.far - b.far || a.c.key.localeCompare(b.c.key))[0]?.c;
+    if (!to) return null;
+    this.cooling.delete(to.key); this.over = { key: to.key, until: now + OVER_HOLD };
+    return this.marked(to, 0, now);
+  }
+  private over: { key: string; until: number } | null = null;
   /** Whether this is one Soul who only stands (or sits) there, and nothing more (STILL_HOLD). */
   private stands(input: DirectorInput, c: SubjectChoice): boolean {
     return this.cast && c.members.length === 1 && c.tier == null && c.score < LANDMARK_SCORE && !this.walker(input, c.focus);
