@@ -48,11 +48,12 @@ fn i11905_a_walk_to_the_floor_of_a_far_deck_ends_on_it() {
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 120);
     let mut hand = Hand::new(&socket, &w, w.souls[0]);
-    let body = body_of(&w, w.souls[0]);
     // From beside its middle, and once more from where it stands on it.
     for from in ["the ground", "the deck itself"] {
         hand.send("eden:walk", deck, BTreeMap::new());
         let got = socket_end(&mut hand.s);
+        // Its body is made by its first intent.
+        let body = body_of(&w, w.souls[0]);
         let (on, _, at) = where_is(&w, body);
         println!(
             "to the deck's floor from {from}: {} {}, at {at:?} on {on:?}",
