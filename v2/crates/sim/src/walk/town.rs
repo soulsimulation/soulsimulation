@@ -6036,6 +6036,22 @@ impl<'a> View<'a> {
         })
     }
 
+    /// Whether the ground of `node` carries a body of `build` straight from `from` to `to` ([`Surface::leads_to`]): one
+    /// look along that line, no route search, so the clock may ask it (#11970).
+    pub fn straight_on(
+        &self,
+        node: Id,
+        from: Vec3,
+        to: Vec3,
+        build: replica::kinds::sizes::Build,
+    ) -> bool {
+        let frame = Frame { node, slot: None };
+        self.surfaces.get(&node).is_some_and(|s| {
+            s.place_built(node, frame, from, Quat::IDENTITY, build)
+                .is_ok_and(|b| s.leads_to(&b, [to.x, to.z]))
+        })
+    }
+
     fn straight(&self, body: &Body, to: [i64; 2], within: i64) -> Result<bool, Refusal> {
         let node = node_of(body);
         let s = self

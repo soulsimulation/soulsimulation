@@ -113,7 +113,7 @@ export type FrameOpts = { /** #11292: how this body holds the one it hugs (hug-p
   /** #11263: two who greet each other by the world's own times, seconds from the act's start: their hands touch at `contact`, begin to
    *  let go at `leaves` and are back at `end`; `at`: where they meet, world metres. Undefined: the library's times (GREETS). */
   meets?: { contact: number; leaves: number; end: number; at?: readonly [number, number, number]; /** #11938: how high `at` is over the feet, in heights of this body's own shoulders. */ up?: number };
-instrument?:string;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:string;
+instrument?:string;/** #12026 */ playedAt?:PlayedAt;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:string;
   /** Entry 36: whom a singer sings along with (her voice and the head/breath motion follow its sung notes), and, after
    *  her singing ended, the seconds since (the hand lets go of the mic and the pose eases out). */
   accompanist?: Accompanist | null; released?: number; priorAge?:number;
@@ -155,6 +155,15 @@ export const carriedProp = (kind: PropKind, activity: string): PropKind => (kind
 const SH = 1.34, HALF = 0.19;
 /** core/piano@1 highest keys: black centre .795 m + half thickness .01 m. */
 export const PIANO_KEY_HEIGHT = .805;
+/** #12026: the middle of the keys whoever plays has before it, m from its ground point (how far ahead, how high, how far to its right, looked at
+ *  square to the keys), how many times its kind's size the thing is, and how far square is to the right of the way the body faces, radians: as the
+ *  world says it (takes.ts `playedAt`), else the usual ones, from their bench. */
+export type PlayedAt=readonly [number,number,number,number,number];
+const USUAL:PlayedAt=[.55,.78,0,1,0];
+/** Who stands at keys lower than this, m, bends to them: from there down the arms alone are too short. */
+const STANDS_TO=.8;
+/** Of such keys at their own size: the highest over that middle; how far a palm is short of it; and how far to a side a hand goes, all m. */
+const KEYS_OVER=PIANO_KEY_HEIGHT-USUAL[1],PALM_SHORT=.13,KEYS_ASIDE=.6;
 /** Ease free piano arms in/out on recorded activity age; explicit engine hand targets still win. */
 export { PIANO_FADE };
 
@@ -167,7 +176,7 @@ export type ActivityFrame = {
   /** [left, right]; null = that arm is left to the base posture (dangling / hand on thigh). */
   handWeights?:[number,number];
   /** Piano contact plane and per-hand lift above it, from the shared audible score. */
-  piano?:{height:number;lift:[number,number];weight:number};
+  piano?:{height:number;lift:[number,number];weight:number;at:PlayedAt};
   flute?:{weight:number};
   /** #2197: 0–1, how far the right hand has brought the food up to this rig's own mouth (humans.ts places it from the head). */
   mouth?: number;
@@ -409,12 +418,13 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
     // Entry 14: the hands strike the keys at the score's own onsets (the same notes the visitor hears), moving along the
     // keys with pitch; between notes they lift a little. Clocked by world seconds, not the per-person phase.
     case 'play-piano': { const [l, r] = pianoHands(opts.actorId ?? id, seconds);
-      // Standing keyboards retain their shoulder-relative layout; this contact plane belongs to the piano bench.
-      if(!seated){f.hands=[[.42,-.02+l.along,-.36+.028*(1-l.press)],[.42,-.02-r.along,-.36+.028*(1-r.press)]];f.lean=.1;f.look=.3;return f;}
+      // Standing where the world says no place for the hands: about the shoulders.
+      if(!seated&&!opts.playedAt){f.hands=[[.42,-.02+l.along,-.36+.028*(1-l.press)],[.42,-.02-r.along,-.36+.028*(1-r.press)]];f.lean=.1;f.look=.3;return f;}
       const lift:[number,number]=[.028*(1-l.press),.028*(1-r.press)],[laneL,laneR]=pianoLanes(opts.actorId??id,seconds);
-      f.hands = [[.42,0,0],[.42,0,0]];f.rootHands=[[.42,.17+laneL,PIANO_KEY_HEIGHT+.04],[.42,.17-laneR,PIANO_KEY_HEIGHT+.04]];
+      const at=opts.playedAt??USUAL,height=at[1]+KEYS_OVER*at[3],on=(x:number)=>Math.max(at[2]-KEYS_ASIDE*at[3],Math.min(at[2]+KEYS_ASIDE*at[3],x)),palm=at[0]-PALM_SHORT,c=Math.cos(at[4]),n=Math.sin(at[4]);
+      f.hands = [[palm,0,0],[palm,0,0]];const hand=(x:number,side:number):HandGoal=>[palm*c-x*n,side*(palm*n+x*c),height+.04];f.rootHands=[hand(on(-.17-laneL),-1),hand(on(.17-laneR),1)];
       f.curl=[0,0];const age=opts.released??opts.since??PIANO_FADE,k=Math.max(0,Math.min(1,age/PIANO_FADE));
-      f.piano={height:PIANO_KEY_HEIGHT,lift,weight:opts.released===undefined?S(k):S(Math.max(0,Math.min(1,(opts.priorAge??PIANO_FADE)/PIANO_FADE)))*(1-S(k))};f.lean=.1;f.look=.3;return f; }
+      f.piano={height,at,lift,weight:opts.released===undefined?S(k):S(Math.max(0,Math.min(1,(opts.priorAge??PIANO_FADE)/PIANO_FADE)))*(1-S(k))};f.lean=seated?.1:.1+Math.max(0,Math.min(.6,5*(STANDS_TO-at[1])));f.look=.3;return f; }
     case 'play-music': { const s = Math.sin(t * 6) * 0.06;
       // Entry 26: the sticks meet the drums at the drum part's own hits (the sound the visitor hears), lifting between them
       if(opts.instrument==='drums'){const [l,r]=drumHands(opts.actorId ?? id,seconds);f.hands=[[.38,.05,-.26+l.lift*.16],[.38+r.reach*.06,.05+r.reach*.1,-.26+r.lift*.16+r.reach*.04]];f.look=.18;}
