@@ -977,13 +977,15 @@ fn cover_in(entry: &Json, name: &str) -> Result<Option<crate::world_model::Cover
 /// several names a place for each; #10175, [`tops_within`]: its tops read, and lie within it; #10391,
 /// [`not_too_many`]: no more places and boxes than a kind may have; #10434, #10440,
 /// [`numbers_within`]: no number past the most of its kind; [`acts_spelled`]: its acts and their arguments by names an
-/// act is sent with; [`super::act_words`]: each made of words the world reads, and doing something; #10933,
+/// act is sent with; [`texts_plain`]: every other text of it is a plain word;
+/// [`super::act_words`]: each made of words the world reads, and doing something; #10933,
 /// [`super::own_moves::check`]: its own movements within their limits, and every movement it names one there is). A
 /// stored record is read by [`read`] alone, so a revision kept before keeps its bytes and is still found (`stored`,
 /// [`kinds_in`], [`entry_named`]).
 pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     let d = read_as(sent, boot, Whose::New)?;
     acts_spelled(&d.entry)?;
+    texts_plain(&d.entry)?;
     super::act_words::acts_worded(&d.entry)?;
     effect_words_checked(&d.entry)?;
     super::newer::acts_known(&d.entry)?;
@@ -1215,6 +1217,85 @@ fn acts_spelled(entry: &Json) -> Result<(), Why> {
         }
     }
     Ok(())
+}
+
+/// The signs that no plain word holds, wherever they stand, the curly quotes with the
+/// straight ones.
+const SIGNS: &str = "!\"$&'()*;<=>?[\\]`{|}‘’‚‛“”„‟";
+
+/// The first sign in `text` that no plain word holds: one of [`SIGNS`], a line's end or another
+/// control sign, or at a word's start `#`, `~` and `-`. A number below zero is none, nor is a `-` by
+/// itself.
+fn sign_in(text: &str) -> Option<char> {
+    let starts = |word: &str| {
+        let first = word.chars().next()?;
+        let rest = &word[first.len_utf8()..];
+        let number = rest.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+        (matches!(first, '#' | '~') || matches!(first, '-' | '–' | '—' | '―') && !number)
+            .then_some(first)
+    };
+    let sign = |c: &char| SIGNS.contains(*c) || c.is_control();
+    (text.chars().find(sign)).or_else(|| text.split(char::is_whitespace).find_map(starts))
+}
+
+/// `text` as it could be written instead: `_` where such signs stand, and none before a word.
+fn without_signs(text: &str) -> String {
+    let odd = |c: char| SIGNS.contains(c) || c.is_control();
+    let words = text.split(' ').map(|word| {
+        let word = word.trim_start_matches(['#', '~', '-', '–', '—', '―']);
+        let parts: Vec<&str> = word.split(odd).filter(|p| !p.is_empty()).collect();
+        parts.join("_")
+    });
+    let words: Vec<String> = words.filter(|w| !w.is_empty()).collect();
+    words.join(" ").chars().take(40).collect()
+}
+
+/// `text`, at `at` of a record, is a plain word, or several ([`sign_in`]).
+fn text_plain(text: &str, at: &str) -> Result<(), Why> {
+    let Some(sign) = sign_in(text) else {
+        return Ok(());
+    };
+    // A long one is shown by its start, so the rule is still in the words however they are cut.
+    let mut shown: String = text.chars().take(40).collect();
+    if shown.len() < text.len() {
+        shown.push('…');
+    }
+    let instead = match without_signs(text) {
+        w if sign_in(&w).is_some() || w.is_empty() => "write a word of letters".to_owned(),
+        w => format!("{w:?} would do"),
+    };
+    invalid(format!(
+        "{at}: {shown:?} has {sign:?}, which no name or value may hold there; {instead}"
+    ))
+}
+
+/// The names and values of a kind are plain words: a slot, a choice, a default, a value a need asks
+/// for. So is each key of a new record and each text in it ([`text_plain`]). Free are the texts only
+/// people or the page read: `text`, `looks`, a card's tags and a list of drawn parts, whose `when` is written with such
+/// signs. A colour's value in `geometry` is `#` and its digits. It asks the whole record, so a section or a word that
+/// comes later is under it too. The operator's own import ([`read_given`]) isn't asked.
+fn texts_plain(entry: &Json) -> Result<(), Why> {
+    fn walk(v: &Json, at: &str, free: bool) -> Result<(), Why> {
+        let colour = |s: &str| {
+            let hex = s.strip_prefix('#').filter(|_| at.starts_with("geometry."));
+            hex.is_some_and(|h| h.len() <= 8 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        };
+        match v {
+            Json::Str(s) if !free && !colour(s) => text_plain(s, at),
+            Json::Arr(a) => {
+                let free = free || matches!(at, "card.tags" | "geometry.parts");
+                let mut rows = a.iter().enumerate();
+                rows.try_for_each(|(i, v)| walk(v, &format!("{at}.{i}"), free))
+            }
+            Json::Obj(o) => o.iter().try_for_each(|(k, v)| {
+                text_plain(k, at)?;
+                walk(v, &format!("{at}.{k}"), free)
+            }),
+            _ => Ok(()),
+        }
+    }
+    let sections = entry.obj().unwrap_or(&[]);
+    (sections.iter()).try_for_each(|(k, v)| walk(v, k, matches!(k.as_str(), "text" | "looks")))
 }
 
 /// `kind.too-many` (#10391): a kind has at most [`SLOT_PLACES_MOST`] places in a slot for things, [`PLACES_MOST`] in all
@@ -2686,6 +2767,162 @@ mod tests {
                 "links": {{"holder": {{"n": 1, "from": "body", "most": 1, "audience": {{"rule": "everyone"}}}}}},
                 "forms": {{"light": {{"who": "anyone", "starts": "act", "effects": [{effects}]}}}}}}"#
         )
+    }
+
+    /// A kind with a word in each place that holds a name or a value.
+    const BENCH: &str = r##"{"format": "souls-entry/1", "kind": "yard:bench", "owner": "thing",
+      "state": {"on": {"n": 28, "type": "bool", "default": false, "audience": {"rule": "everyone"}},
+        "way": {"n": 29, "type": "enum", "values": ["up", "low"], "default": "low", "audience": {"rule": "everyone"}},
+        "over": {"n": 30, "type": "timed", "default": {"value": 0, "per_s": 0, "set_us": 0}, "audience": {"rule": "everyone"}},
+        "rows": {"n": 31, "type": "list", "most": 4, "of": {"lane": {"type": "int"}}, "default": [], "audience": {"rule": "everyone"}},
+        "note": {"n": 32, "type": "text", "default": "blank", "audience": {"rule": "everyone"}}},
+      "links": {"holder": {"n": 1, "from": "body", "most": 1}},
+      "points": {"front": {"role": "stand", "at_mm": [0, 0, 700]}},
+      "slots": {"left": {"admits": "body", "posture": "sit", "at_mm": [0, 450, 0], "stand": "front"}},
+      "children": {"mat": {"kind": "yard:mat", "most": 1}},
+      "geometry": {"bounds_mm": [1200, 900, 1200],
+        "parts": {"lid": {"field": "on", "axis": "x", "pivot_mm": [0, 0, 0], "turn_mdeg": {"true": 9000, "false": 0}}}},
+      "forms": {"play": {"who": "anyone", "starts": "act", "steps": [{"step": "wait", "us": 1}],
+        "needs": [{"need": "state", "field": "way", "not": "gone", "says": "busy"},
+          {"need": "state", "field": "note", "is": "written"}],
+        "takes": {"tune": {"type": "value", "of": ["waltz", "jig"], "default": "reel"},
+          "times": {"type": "count", "default": 2}, "long": {"type": "duration", "default": 3},
+          "which": {"type": "field", "of": ["on"], "default": "that"},
+          "whom": {"type": "thing", "default": "me",
+            "select": {"of": "things", "in": "here", "anchor": "me", "order": "nearest", "rank": 1}}}}},
+      "text": {"busy": "It's busy; wait!"},
+      "looks": {"shape": {"palette": {"oak": "#8c6849"}, "shapes": [{"kind": "box", "when": "@on=1&!@way"}]}}}"##;
+
+    /// Each name and each value of a new record is a plain word, whichever it is; the
+    /// refusal names the place, the sign and a word that would do. A record stored before is read as it was.
+    #[test]
+    fn a_name_or_value_that_is_no_plain_word_is_refused() {
+        let asked = |sent: &str| read_new(sent.as_bytes(), &|_| false).map(|_| ());
+        assert_eq!(asked(BENCH), Ok(()));
+        // (what stands there, its place)
+        for (word, at) in [
+            (r#""over""#, "state"),
+            (r#""lane""#, "state.rows.of"),
+            (r#""blank""#, "state.note.default"),
+            (r#""holder""#, "links"),
+            (r#""front""#, "points"),
+            (r#""left""#, "slots"),
+            (r#""mat""#, "children"),
+            (r#""lid""#, "geometry.parts"),
+            (r#""jig""#, "forms.play.takes.tune.of.1"),
+            (r#""reel""#, "forms.play.takes.tune.default"),
+            (" 2}", "forms.play.takes.times.default"),
+            (" 3}", "forms.play.takes.long.default"),
+            (r#""that""#, "forms.play.takes.which.default"),
+            (r#""default": "me""#, "forms.play.takes.whom.default"),
+            (r#""gone""#, "forms.play.needs.0.not"),
+            (r#""written""#, "forms.play.needs.1.is"),
+            (r#""busy""#, "forms.play.needs.0.says"),
+            (r#""oak""#, "looks.shape.palette"),
+        ] {
+            for (odd, sign, instead) in [
+                ("a$b", '$', "a_b"),
+                ("a`b", '`', "a_b"),
+                ("a;b", ';', "a_b"),
+                ("a'b", '\'', "a_b"),
+                ("a’b", '’', "a_b"),
+                ("a\\nb", '\n', "a_b"),
+                ("-a", '-', "a"),
+                ("a -b", '-', "a b"),
+                ("#a", '#', "a"),
+            ] {
+                let there = match word {
+                    " 2}" | " 3}" => format!(" \"{odd}\"}}"),
+                    r#""default": "me""# => format!("\"default\": \"{odd}\""),
+                    _ => format!("\"{odd}\""),
+                };
+                let sent = BENCH.replace(word, &there);
+                assert_ne!(sent, BENCH, "{word}");
+                let (code, why) = asked(&sent).expect_err(&sent);
+                assert_eq!(code, "kind.invalid", "{word} as {odd}: {why}");
+                // Some are refused by the kind's loader already, which knows no such character there.
+                if !why.contains("is not a name") {
+                    let has = format!("has {sign:?}, ");
+                    let ends = format!("; {instead:?} would do");
+                    assert!(
+                        why.starts_with(&format!("{at}: ")),
+                        "{word} as {odd}: {why}"
+                    );
+                    assert!(why.contains(&has) && why.ends_with(&ends), "{why}");
+                }
+                let kept = read(sent.as_bytes(), &|_| false);
+                let old = kept.err().map(|(_, why)| why);
+                let known = old.as_ref().is_none_or(|why| why.contains("is not a name"));
+                assert!(known, "a stored one, {word} as {odd}: {old:?}");
+            }
+        }
+    }
+
+    /// What creators write today stays right: names in any spelling, a space, nothing at all,
+    /// and in a kit as the client sends it its tags, its colours, its parts' names and when each is drawn.
+    #[test]
+    fn a_harmless_text_is_taken() {
+        let asked = |sent: &str| read_new(sent.as_bytes(), &|_| false).map(|_| ());
+        // By this rule: another refuses some of them, as a space in a link's name, as it did before.
+        let plain = |sent: &str| texts_plain(&json::parse(sent).unwrap());
+        for word in ["over", "holder", "front", "left", "mat", "lid"] {
+            for other in ["top-shelf", "topShelf", "isOn", "2nd", "top shelf"] {
+                let sent = BENCH.replace(&format!("\"{word}\""), &format!("\"{other}\""));
+                assert_eq!(plain(&sent), Ok(()), "{word} as {other}");
+            }
+        }
+        for word in ["reel", "that", "gone"] {
+            for other in ["", "slow jig", "-5", "-0.5", "a - b"] {
+                let sent = BENCH.replace(&format!("\"{word}\""), &format!("\"{other}\""));
+                assert_eq!(plain(&sent), Ok(()), "{word} as {other:?}");
+            }
+        }
+        for word in ["blank", "written"] {
+            let sent = BENCH.replace(&format!("\"{word}\""), "\"\"");
+            assert_eq!(plain(&sent), Ok(()), "{word} as nothing");
+        }
+        let kit = |colour: &str| {
+            format!(
+                r##"{{"format": "souls-entry/1", "kind": "kit:chair", "owner": "thing",
+                  "geometry": {{"bounds_mm": [500, 900, 500], "palette": {{"{colour}": "#8c6849"}},
+                    "parts": [{{"kind": "box", "at_mm": [0, 400, 0], "size_mm": [500, 80, 500], "tint": "{colour}",
+                      "role": "back rest", "when": "!@lit"}},
+                      {{"kind": "box", "at_mm": [0, 800, 0], "size_mm": [500, 80, 500], "when": "@n>=2&@side=front"}}]}},
+                  "text": {{"name": "Chair"}}, "card": {{"tags": ["garden furniture", "children's"]}}}}"##
+            )
+        };
+        assert_eq!(asked(&kit("dark oak")), Ok(()));
+        let (_, why) = asked(&kit("oak!")).unwrap_err();
+        assert_eq!(
+            why,
+            "geometry.palette: \"oak!\" has '!', which no name or value may hold there; \"oak\" would do"
+        );
+    }
+
+    /// Every kind of the library may be defined anew as far as its texts go.
+    #[test]
+    fn the_librarys_texts_are_plain() {
+        let content = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content");
+        let (mut dirs, mut kinds) = (vec![content.join("kinds")], 0);
+        while let Some(dir) = dirs.pop() {
+            for at in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
+                if at.is_dir() {
+                    dirs.push(at);
+                } else if at.extension().is_some_and(|x| x == "json") {
+                    let mut entry = json::parse(&std::fs::read_to_string(&at).unwrap()).unwrap();
+                    if let Json::Obj(sections) = &mut entry {
+                        // What a creator's kind may have. A building's doors hold numbers for the page as one text
+                        // here (`params`), which a creator's can't.
+                        sections.retain(|(k, _)| {
+                            SECTIONS.contains(&k.as_str()) && k.as_str() != "building"
+                        });
+                    }
+                    texts_plain(&entry).unwrap_or_else(|e| panic!("{}: {e:?}", at.display()));
+                    kinds += 1;
+                }
+            }
+        }
+        assert!(kinds > 400, "{kinds} kinds read");
     }
 
     /// A form or an argument no act can be sent with is refused when the kind is defined, by its name; a record stored
