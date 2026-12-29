@@ -265,8 +265,8 @@ test('#8874: the knees do not hitch in the frame a wave or a nod cuts a reach sh
 /** The farthest the chest turns in one frame, degrees: 6 in a far lean's own swing, 8 as a body sits down out of it (main, which has
  *  no lean, 8 too); the lean dropped at once was 20 to 58, and the next place's taken at once 25 to 60. */
 const TORSO_FRAME = 10;
-/** The farthest a hand goes in one frame, m, as a body turns round and sits down out of a far lean: 0.116 and 0.123 one after the other, no jump (#9684: those were 0.35 to 0.38). */
-const SITS_DOWN = 0.125;
+/** The farthest a hand goes in one frame, m, as a body turns round and sits down out of a far lean: 0.128, 0.130 and 0.129 one after the other, no jump (#9684: those were 0.35 to 0.38). It was 0.121 while the body sank evenly on the way to the seat; since #11713 it stays up longer and the hand has farther to come. */
+const SITS_DOWN = 0.131;
 const GOES_ON: [string, Reach][] = [...[100_000, 300_000, 600_000].map((at): [string, Reach] => [`sits down ${at / 1e6} s after a far take`, { mode: 'take', hand: 1, ahead: 900, sitsDown: at }]), ['sits down 0.3 s after a far put', { mode: 'put', hand: 2, ahead: 900, aside: 350, sitsDown: 300_000 }],
   ...[500_000, 900_000, 1_300_000].map((after): [string, Reach] => [`takes a near thing with the other hand ${after / 1e6} s after a far one`, { mode: 'take', hand: 1, ahead: 900, aside: -200, then: { after, ahead: 400, aside: 200 } }]),
   ['takes a far thing with the other hand 0.5 s after a near one', { mode: 'take', hand: 2, ahead: 400, aside: 200, then: { after: 500_000, ahead: 900, aside: -200 } }], ['takes two far things, one with each hand', { mode: 'take', hand: 1, ahead: 900, aside: -300, then: { after: 500_000, ahead: 900, aside: 300 } }]];
