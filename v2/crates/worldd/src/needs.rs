@@ -2990,9 +2990,9 @@ pub fn hand_reach(
     if let Some(rest) = back {
         let show = replica::world_model::show(node);
         let words = match rest {
-            Some((t, s)) => format!(
+            Some((_, s)) => format!(
                 "the form's hand step is done where the body stands, and {show} is beyond its reach, on a thing under \
-                 way: at rest at a stop at {t} us, in {s} s"
+                 way: at rest at a stop in {s} s"
             ),
             None => format!(
                 "the form's hand step is done where the body stands, and {show} is beyond its reach, on a thing under \
@@ -5249,5 +5249,28 @@ mod tests {
             assert_eq!(why.refusal.name, name);
             assert!(why.refusal.detail.contains(words), "{}", why.refusal.detail);
         }
+    }
+
+    /// #11937: no refusal of these files tells the world's clock, a long number nobody can read the time by; they say in
+    /// how many seconds. A text with a time in it ends that time in its unit, so the unit of the clock is what is sought.
+    #[test]
+    fn i11937_no_refusal_tells_the_worlds_clock() {
+        let files = [
+            ("needs.rs", include_str!("needs.rs")),
+            ("acts.rs", include_str!("acts.rs")),
+            ("carrier.rs", include_str!("carrier.rs")),
+            ("slots/mod.rs", include_str!("../../sim/src/slots/mod.rs")),
+        ];
+        let clock = ["}", " us"].concat();
+        let told: Vec<String> = files
+            .iter()
+            .flat_map(|(file, text)| text.lines().map(move |l| (file, l.trim())))
+            .filter(|(_, l)| {
+                let mut after = l.split(&clock).skip(1);
+                after.any(|rest| !rest.starts_with(char::is_alphanumeric))
+            })
+            .map(|(file, l)| format!("{file}: {l}"))
+            .collect();
+        assert!(told.is_empty(), "{told:#?}");
     }
 }
