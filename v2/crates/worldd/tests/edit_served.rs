@@ -4335,6 +4335,8 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     assert_eq!(rose.kind, 1, "still seated, so it rises: {rose:?}");
 }
 
+#[path = "edit_served/across_a_table.rs"]
+mod across_a_table;
 #[path = "edit_served/added_kind_made.rs"]
 mod added_kind_made;
 #[path = "edit_served/added_place.rs"]

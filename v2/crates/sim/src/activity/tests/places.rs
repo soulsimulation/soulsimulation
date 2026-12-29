@@ -365,6 +365,8 @@ fn take(w: &mut World, at: &mut At) -> Vec<Id> {
         |_| replica::kinds::sizes::Size::Standard,
         |_, _| Vec::new(),
         |_, _, _| true,
+        |_, _, _, _| true,
+        |_| None,
     );
     for t in &todo {
         assert_eq!(t.3, root);
@@ -479,6 +481,8 @@ fn i6481_twenty_stand_in_rows() {
         |_| replica::kinds::sizes::Size::Standard,
         |_, _| Vec::new(),
         |_, _, _| true,
+        |_, _, _, _| true,
+        |_| None,
     );
     assert_eq!(todo.len(), 20);
     assert!(todo.iter().all(|t| t.5 == todo[0].5), "all face one way");
@@ -620,6 +624,8 @@ fn i6481_a_place_not_taken_is_skipped_and_a_move_finishes_first() {
         |_| replica::kinds::sizes::Size::Standard,
         |_, _| Vec::new(),
         |_, _, _| true,
+        |_, _, _, _| true,
+        |_| None,
     );
     assert_eq!(first.len(), 5);
     for t in &first {
@@ -690,6 +696,8 @@ fn i6481_after_a_restart_the_ring_is_derived_again_where_it_stands() {
         |_| replica::kinds::sizes::Size::Standard,
         |_, _| Vec::new(),
         |_, _, _| true,
+        |_, _, _, _| true,
+        |_| None,
     );
     assert_eq!(again.len(), 6);
     for t in &again {
@@ -726,6 +734,8 @@ fn i6481_one_on_its_way_when_the_ring_changes_takes_the_new_place() {
         |_| replica::kinds::sizes::Size::Standard,
         |_, _| Vec::new(),
         |_, _, _| true,
+        |_, _, _, _| true,
+        |_| None,
     );
     assert_eq!(old.len(), 3);
     // A fourth joins while they walk; then their walks end at the old places.
@@ -780,6 +790,8 @@ fn i7111_a_ring_that_closes_up_is_laid_clear_of_a_leaver_at_rest() {
             |_| Size::Standard,
             |_, _| still.clone(),
             |_, _, p| !walled || apart(p, old) <= 870_000,
+            |_, _, _, _| true,
+            |_| None,
         );
         assert_eq!(todo.len(), 6, "every member left takes its place again");
         let nearest = todo.iter().map(|t| apart(t.4, at[&leaver])).min().unwrap();
@@ -806,4 +818,94 @@ fn i7111_a_ring_that_closes_up_is_laid_clear_of_a_leaver_at_rest() {
             assert!(apart(mid, old) <= 5_000, "the ring closed round its middle");
         }
     }
+}
+
+/// #11932: a pair that starts across a solid thing takes its places on the nearest ground where both are free and nothing
+/// stands between either and the middle: a ring round a middle, and two stands face to face, which only step as far as
+/// their touch reaches. Off a body at rest too, where there is such ground. Where none is near enough they stay where they
+/// stand, and so do those of an activity that says no distance.
+#[test]
+fn i11932_a_pair_across_a_table_is_laid_on_free_ground() {
+    use replica::kinds::sizes::Size;
+    // A box 0.7 m by `long` round the middle between the two, who stand 1.3 m apart along x; a body keeps 0.28 m off it.
+    let run = |ring: bool, long: i64, within: Option<i64>, step: Option<i64>, still: &[Vec3]| {
+        let mut w = world(2, 0x77);
+        if ring {
+            shaped(&mut w, replica::arrange::Shape::Ring, 1_000_000, 30);
+        } else {
+            let k = w.acts.kinds.get_mut(&n(PAIR)).expect("the pair");
+            k.roles[0].stands = vec![(Vec3::new(-275_000, 0, 0), 90_000)];
+            k.roles[1].stands = vec![(Vec3::new(275_000, 0, 0), 270_000)];
+        }
+        for r in &mut w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").roles {
+            r.within = within;
+        }
+        let act = w.pair(0, 1, 0);
+        let (root, bodies) = (w.root, w.bodies.clone());
+        let o = w.c.body(bodies[0]).expect("a body").pose.position;
+        let stands = [
+            Vec3::new(o.x - 650_000, 0, o.z),
+            Vec3::new(o.x + 650_000, 0, o.z),
+        ];
+        let solid = |p: Vec3| {
+            (p.x - o.x).abs() < 350_000 + 280_000 && (p.z - o.z).abs() < long / 2 + 280_000
+        };
+        let along = |a: Vec3, b: Vec3, k: i64| {
+            Vec3::new(a.x + (b.x - a.x) * k / 20, 0, a.z + (b.z - a.z) * k / 20)
+        };
+        let todo = w.acts.pending_places(
+            |b| {
+                let k = bodies.iter().position(|x| *x == b)?;
+                Some((root, stands[k]))
+            },
+            |_| Size::Standard,
+            |_, _| {
+                (still.iter().zip(90..))
+                    .map(|(d, k)| {
+                        let id = Id::new(root.scope(), k).unwrap();
+                        (id, Vec3::new(o.x + d.x, 0, o.z + d.z), Size::Standard)
+                    })
+                    .collect()
+            },
+            |_, _, _| true,
+            |_, _, p, m| (0..=20).all(|k| !solid(along(p, m, k))),
+            |_| step,
+        );
+        assert!(todo.iter().all(|t| t.0 == act));
+        let at: Vec<Vec3> = todo.iter().map(|t| t.4).collect();
+        let [a, b] = at[..] else {
+            panic!("two places: {todo:?}")
+        };
+        let clear = (0..=20).all(|k| !solid(along(a, b, k)));
+        let mid = Vec3::new((a.x + b.x) / 2 - o.x, 0, (a.z + b.z) / 2 - o.z);
+        // Each looks along its body's +x: at the other.
+        for (t, to) in [(&todo[0], b), (&todo[1], a)] {
+            let f = t.5.rotate(Vec3::new(1_000_000, 0, 0)).unwrap();
+            let (dx, dz) = (to.x - t.4.x, to.z - t.4.z);
+            assert!(f.x * (dx / 1000) + f.z * (dz / 1000) > 0, "it faces the other");
+        }
+        (clear, len_of(mid), apart(a, b), mid)
+    };
+    fn len_of(p: Vec3) -> i64 {
+        apart(p, Vec3::ZERO)
+    }
+    // A table: both walk to the ground beside its end, as near as that is, and stand as far from each other as ever.
+    let (clear, off, between, mid) = run(true, 1_600_000, Some(5_000_000), None, &[]);
+    assert!(clear && (1_080_000..=1_200_000).contains(&off), "{off} µm");
+    assert!((between - 1_200_000).abs() <= 5_000, "{between} µm apart");
+    // Somebody rests on one of those places: laid clear of them as well.
+    let there = Vec3::new(mid.x + 600_000, 0, mid.z);
+    let (clear, off, _, other) = run(true, 1_600_000, Some(5_000_000), None, &[there]);
+    assert!(clear && off <= 2_500_000 && apart(mid, other) > 5_000);
+    // Nearer than any free ground: they stay where they stood.
+    let (clear, off, _, _) = run(true, 1_600_000, Some(500_000), None, &[]);
+    assert!(!clear && off <= 2_000, "{off} µm");
+    // A touch reaches 0.7 m: past something narrow they step aside together, past a table they do not.
+    let (clear, off, between, _) = run(false, 100_000, None, Some(700_000), &[]);
+    assert!(clear && off > 0 && (between - 550_000).abs() <= 2_000, "{off}, {between}");
+    let (clear, off, _, _) = run(false, 1_600_000, None, Some(700_000), &[]);
+    assert!(!clear && off <= 2_000, "{off} µm");
+    // No distance said: as before.
+    let (clear, off, _, _) = run(true, 1_600_000, None, None, &[]);
+    assert!(!clear && off <= 2_000, "{off} µm");
 }

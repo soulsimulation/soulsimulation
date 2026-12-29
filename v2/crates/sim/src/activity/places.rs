@@ -11,12 +11,17 @@
 //! up; the frame stays the one set at the start, but for a shape that closes up after a leave, which moves off bodies at
 //! rest that are not its members (the leavers, standing where they stood) until its places keep their room from them
 //! ([`clear_of`], #7111).
+//!
+//! The frame set at the start is laid on free ground (#11932, [`laid_clear`]): where something solid stands on a place, or
+//! between a place and the middle (a table two just got up from), the whole shape moves the least way to where nothing
+//! does, no farther than every member may still walk to its place. All its members walk there, the first too.
 
 use std::collections::BTreeSet;
 
 use replica::activity::Role;
 use replica::effects::Refusal;
 use replica::encode::Name;
+use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{Quat, Vec3};
 
@@ -210,18 +215,29 @@ pub fn clear_of(
         .filter(|(o, _)| sq(o.x - middle.x, o.z - middle.z) < far)
         .copied()
         .collect();
-    let clear = |v: (i64, i64)| {
-        places.iter().all(|(p, a)| {
-            near.iter().all(|(o, b)| {
-                sq(p.x + v.0 - o.x, p.z + v.1 - o.z)
-                    >= i128::from(replica::arrange::room_um(*a, *b)).pow(2)
-            })
-        })
-    };
+    let clear = |v: (i64, i64)| keeps_room(places, &near, v);
     if near.is_empty() || clear((0, 0)) {
         return (0, 0);
     }
     let unshifted = stood((0, 0));
+    shifts(bound)
+        .find(|v| clear(*v) && stood(*v) >= unshifted)
+        .unwrap_or((0, 0))
+}
+
+/// Whether `places`, shifted by `v` (µm on the ground, x and z), each keep their room
+/// ([`replica::arrange::room_um`]) from every body of `still`: each with its size.
+pub fn keeps_room(places: &[(Vec3, Size)], still: &[(Vec3, Size)], v: (i64, i64)) -> bool {
+    places.iter().all(|(p, a)| {
+        still.iter().all(|(o, b)| {
+            len(p.x + v.0 - o.x, p.z + v.1 - o.z) >= replica::arrange::room_um(*a, *b)
+        })
+    })
+}
+
+/// The shifts a shape is tried at, µm on the ground (x, z): the nearest first, [`SHIFT_STEP`] at a time in
+/// [`SHIFT_WAYS`] ways round, out to `bound`.
+fn shifts(bound: i64) -> impl Iterator<Item = (i64, i64)> {
     let ways: Vec<Vec3> = (0..SHIFT_WAYS)
         .filter_map(|k| {
             Quat::from_yaw_mdeg(k * 360_000 / SHIFT_WAYS)
@@ -230,17 +246,57 @@ pub fn clear_of(
                 .ok()
         })
         .collect();
-    let mut r = SHIFT_STEP;
-    while r <= bound {
-        for w in &ways {
-            let v = (w.x * r / 1_000_000, w.z * r / 1_000_000);
-            if clear(v) && stood(v) >= unshifted {
-                return v;
-            }
-        }
-        r += SHIFT_STEP;
+    (1..=bound / SHIFT_STEP).flat_map(move |k| {
+        let r = k * SHIFT_STEP;
+        let at = |w: &Vec3| (w.x * r / 1_000_000, w.z * r / 1_000_000);
+        ways.iter().map(at).collect::<Vec<_>>()
+    })
+}
+
+/// A member's place as its activity's places are first laid ([`laid_clear`], #11932).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Laid {
+    pub body: Id,
+    /// Where its place is, unshifted, and where it stands now: µm, one node's frame.
+    pub place: Vec3,
+    pub stands: Vec3,
+    /// How far from the middle it may stand and still walk to its place, µm; none where its role does not say.
+    pub within: Option<i64>,
+    /// How far it may step to its place, µm: a touch's move reaches no farther.
+    pub step: Option<i64>,
+}
+
+/// How far to shift places as they are first laid (#11932), µm on the ground (x, z): none where `free` holds of them as
+/// they are, else the least shift at which it does and every member may still walk to its place ([`Laid::within`],
+/// [`Laid::step`]); `None` when no shift does. Places whose activity says no such distance stay where they are, and so do
+/// those a member stands too far from to begin with (it is left where it is, as before).
+pub fn laid_clear(
+    laid: &[Laid],
+    middle: Vec3,
+    mut free: impl FnMut((i64, i64)) -> bool,
+) -> Option<(i64, i64)> {
+    let far = |a: Vec3, b: Vec3, v: (i64, i64)| len(a.x + v.0 - b.x, a.z + v.1 - b.z);
+    let near = |v: (i64, i64)| {
+        laid.iter().all(|m| {
+            m.within.is_none_or(|w| far(middle, m.stands, v) <= w)
+                && m.step.is_none_or(|s| far(m.place, m.stands, v) <= s)
+        })
+    };
+    let bound = laid
+        .iter()
+        .flat_map(|m| {
+            let within = m.within.map(|w| w + far(middle, m.stands, (0, 0)));
+            let step = m.step.map(|s| s + far(m.place, m.stands, (0, 0)));
+            within.into_iter().chain(step)
+        })
+        .min();
+    let Some(bound) = bound.filter(|_| near((0, 0))) else {
+        return Some((0, 0));
+    };
+    if free((0, 0)) {
+        return Some((0, 0));
     }
-    (0, 0)
+    shifts(bound).find(|v| near(*v) && free(*v))
 }
 
 /// Where each member of a pair will stand once it has taken its place, before the pair starts (0.134 T1's accept
@@ -253,7 +309,7 @@ pub fn clear_of(
 /// members are not all on one node, when the frame cannot be set, or when it stands farther from the middle than its
 /// role's `within`.
 pub fn ahead(
-    members: &[(&Role, Option<(replica::ids::Id, Vec3)>)],
+    members: &[(&Role, Option<(Id, Vec3)>)],
     sizes: &[Size],
 ) -> Vec<Option<Vec3>> {
     let shaped = members.iter().map(|m| m.0).find(|r| r.shape.is_some());
