@@ -96,13 +96,16 @@ fn clear(view: &View<'_>, node: Id, [a, b]: Line) -> bool {
 }
 
 impl Sight<'_> {
+    /// How tall `body` is, µm.
+    fn tall_of(&self, body: Id) -> i64 {
+        (self.builds.get(&body))
+            .map_or(sim::slots::STANDARD_BUILD.height_mm, |b| b.height_mm)
+            .saturating_mul(1000)
+    }
+
     /// The line the body `body` takes where it is down as `down` at `p`, facing `ahead`.
     fn line_of(&self, body: Id, down: Down, p: Vec3, ahead: Vec3) -> Line {
-        let tall = self
-            .builds
-            .get(&body)
-            .map_or(sim::slots::STANDARD_BUILD.height_mm, |b| b.height_mm)
-            .saturating_mul(1000);
+        let tall = self.tall_of(body);
         let ends = down.along(tall, self.radius_of(body));
         ends.map(|by| along(p, ahead, by))
     }
@@ -115,19 +118,21 @@ impl Sight<'_> {
         }
         let (node, at) = (sim::walk::node_of(me), me.pose.position);
         let stands = at;
-        // On a surface shorter than the body every way (one sheet of a deck of several) its map says nothing of what the
-        // body lies across: there only the bodies count, those on the surfaces beside it with them.
-        let [feet, head] =
-            self.line_of(mine.body, mine.down, Vec3::ZERO, Vec3::new(1_000_000, 0, 0));
-        let long = head.x - feet.x + 2 * self.radius_of(mine.body);
+        // Where the ground of a surface ends within a body's length every way (one sheet of a deck of several) its map
+        // says nothing of what the body lies across: there only the bodies count, those on the surfaces beside it too.
+        let long = self.tall_of(mine.body) / 1000 - 2 * self.radius_of(mine.body) / 1000;
         let small = self
             .with_view(mine.body, |view| {
-                let ring = &view.surfaces().get(&node)?.ring;
-                let reach = |of: fn(&[i64; 2]) -> i64| {
-                    let (least, most) = (ring.iter().map(of).min()?, ring.iter().map(of).max()?);
-                    Some(most - least)
-                };
-                Some(reach(|c| c[0])?.max(reach(|c| c[1])?) < long)
+                let pieces = view.surfaces().get(&node)?.pieces();
+                let mut reach = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+                for [x, _, z] in pieces.iter().flat_map(|p| p.vertices.iter().copied()) {
+                    let [a, b, c, d] = reach;
+                    reach = [a.min(x), b.min(z), c.max(x), d.max(z)];
+                    if i64::from(reach[2] - reach[0]).max(i64::from(reach[3] - reach[1])) >= long {
+                        return Some(false);
+                    }
+                }
+                Some(true)
             })
             .flatten()
             .unwrap_or(false);
