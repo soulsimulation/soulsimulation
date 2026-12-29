@@ -8,7 +8,7 @@
 
 use super::{Guard, Known, Who, check, check_on, guard, guard_on};
 use crate::ground::exits;
-use crate::ground::scene::{F_SLOTS, F_SOLIDS, F_TILES};
+use crate::ground::scene::{F_DOORWAYS, F_SLOTS, F_SOLIDS, F_TILES};
 use crate::ground::{HUMAN_RADIUS, Scene, Turn, cut_floor};
 use crate::links::locks::{Lock, Locks};
 use crate::links::{Building, Doors, F_STAIRS, Kind};
@@ -957,6 +957,79 @@ fn i9097_a_body_held_by_no_seat_is_judged_where_its_place_puts_it() {
         vec![],
         "over the stage's origin, 3 m from her"
     );
+}
+
+/// #11801: an opening of a fence moved along it, its link the same and open before and after: who is partway through is
+/// in what stands there now, and refuses it; who stands beside it does not, nor does a shift that leaves them in it.
+#[test]
+fn i11801_an_opening_moved_from_under_a_body_is_refused() {
+    let mut w = world();
+    let g = w.ground;
+    let (x0, z0) = (-40_000, 30_000);
+    // The boxes of a fence 8 m long with an opening of 1.2 m at `at`, and the row of that opening's link.
+    let boxes = |at: i64| {
+        [(-4_000, at - 600), (at + 600, 4_000)]
+            .map(|(a, b)| solid((a + b) / 2, 0, (b - a) / 2, 100, 2_000))
+    };
+    let link = id(9_200);
+    let ends = {
+        let (fence, c) = w.new_box(on(g, Vec3::new(x0 * MM, 0, z0 * MM), surface(g)), &boxes(0));
+        w.setup(vec![c]);
+        [g, fence]
+    };
+    let there = |w: &W| {
+        let n = w.tree.node(w.tree.handle(g).unwrap()).unwrap();
+        match n.fields().get(&F_DOORWAYS) {
+            Some(Value::Array(rows)) => rows.clone(),
+            _ => Vec::new(),
+        }
+    };
+    let before = there(&w);
+    let rows = |at: i64| {
+        let kind = Value::Text(Name::new("eden:gate").unwrap());
+        let rest = [x0 + at, z0, 0, 1_200, 2_000].map(int);
+        let row = [link.to_value(), kind].into_iter().chain(rest).collect();
+        let mut rows = before.clone();
+        rows.push(Value::Array(row));
+        Change::Set {
+            node: g,
+            field: F_DOORWAYS,
+            to: Value::Array(rows),
+            by: None,
+        }
+    };
+    let made = Change::Link {
+        link,
+        ty: Name::new("eden:doorway").unwrap(),
+        ends,
+        owner: replica::world_model::End::First,
+        audience: Audience::Everyone,
+    };
+    w.setup(vec![made, rows(0)]);
+    let moved = |at: i64| {
+        let list = |s: &[i64; 9]| Value::Array(s.iter().map(|&v| int(v)).collect());
+        let fence = Change::Set {
+            node: ends[1],
+            field: F_SOLIDS,
+            to: Value::Array(boxes(at).iter().map(list).collect()),
+            by: None,
+        };
+        vec![fence, rows(at)]
+    };
+    let at = |z: i64| Vec3::new(x0 * MM, 0, (z0 + z) * MM);
+    let through = Who {
+        crossing: Some(link),
+        ..standing(1, g, at(0))
+    };
+    let (beside, bodies) = (standing(2, g, at(2_000)), std::slice::from_ref(&through));
+    let (_, v) = w.check(creator(), moved(2_400), bodies);
+    print("#11801 the opening it is in moved 2.4 m on", &v);
+    assert_eq!(v.len(), 1);
+    assert_eq!((v[0].name, v[0].soul), (BURIES, through.soul));
+    let (_, v) = w.check(creator(), moved(200), bodies);
+    assert_eq!(v, vec![], "0.2 m on it is in it still");
+    let (_, v) = w.check(creator(), moved(2_400), &[beside]);
+    assert_eq!(v, vec![], "beside it");
 }
 
 #[test]

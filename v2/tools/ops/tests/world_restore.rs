@@ -164,6 +164,8 @@ impl Served {
             .env_remove("SOULS_BACKUP_KEY_FILE")
             .env_remove("WORLDD_STORE")
             .env_remove("DIRECTORY_STORE_URL")
+            // A restored world is held against the state of the last record that was shipped (#11928).
+            .env("WORLDD_STATE_EVERY_TICK", "1")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         for (k, v) in env {

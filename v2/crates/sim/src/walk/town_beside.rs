@@ -118,8 +118,17 @@ impl View<'_> {
     /// Where a walk of `body`, of `radius` mm, to the point `p` of the open ground's plan (µm; its height is not read)
     /// goes when no body of that size may stand there: the module's rule, `near` (µm) a walker's goal tolerance.
     /// `None`: as [`View::level_under`] and [`View::level_near`] have it.
-    pub fn beside_thing(&self, body: &Body, radius: i64, p: Vec3, near: i64) -> Option<Beside> {
-        let found = self.level_keyed(body, p);
+    /// Where the ground itself is `meant` (#11941), and it is none to stand on at `p`: on the ground's storey, not the
+    /// walker's.
+    pub fn beside_thing(
+        &self,
+        body: &Body,
+        radius: i64,
+        p: Vec3,
+        near: i64,
+        meant: bool,
+    ) -> Option<Beside> {
+        let found = self.level_keyed(body, p).filter(|_| !meant);
         // On its own level already, or within a storey of it by both heights: no other floor is nearer.
         if found.is_some_and(|(far, gap, ..)| !far && gap < APART / 2) {
             return None;
@@ -136,6 +145,10 @@ impl View<'_> {
         let stood = xform_to(self.tree, self.tree.handle(from.0)?, ground)
             .and_then(|x| x.point(from.1))
             .ok()?;
+        let own = match meant {
+            true => self.terrain(body, p),
+            false => stood.y,
+        };
         let reach = (with_clearance(radius) + 2) * 1_000;
         let bb = [p.x - reach, p.z - reach, p.x + reach, p.z + reach];
         let mut about = About::default();
@@ -158,7 +171,7 @@ impl View<'_> {
         let (y, on) = floors
             .chain([(self.terrain(body, p), None)])
             .filter(|(y, _)| under(*y))
-            .min_by_key(|(y, _)| ((y - stood.y).abs(), -y))?;
+            .min_by_key(|(y, _)| ((y - own).abs(), -y))?;
         let on = on.filter(|&on| self.map.is_floor(on));
         let storey = |h: i64| (h - y).abs() < APART;
         if found.is_some_and(|(_, _, node, at)| height(node, at).is_none_or(storey)) {

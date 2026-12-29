@@ -15,7 +15,6 @@ import { freshOpening, inView, Programme, Trajectories, type Beat, type Programm
 import type { Beat as Step, Lens, Scale, Sequences } from './broadcast-sequences.ts';
 import { bustInView, Moves, onScreen, want, type MoveIn, type MoveKind, SHARES } from './broadcast-moves.ts';
 import { INTERIOR, sizeFor, spanLens } from './interior.ts';
-import { OtherSides } from './other-side.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
 import { loadAlone } from '../quietly.ts';
@@ -69,7 +68,7 @@ export class BroadcastStage {
 
   /** `sequences` (#6509, unless `?shots=timetable`): a choice is covered by sequences of scales and moves
    *  (broadcast-sequences.ts), not the programme's timetable. */
-  constructor(seed: number, sequences?: Sequences) { this.traj = new Trajectories(seed); this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); this.follow.interior.sides = new OtherSides(); }
+  constructor(seed: number, sequences?: Sequences) { this.traj = new Trajectories(seed); this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); this.follow.interior.sides = sequences?.sides ?? null; this.follow.interior.plans.lately = sequences?.places ?? null; }
   /** #6507: the choice the last beat filmed. */
   private shownKey: string | null = null;
   /** #6510: the choice whose close beat was filmed (a close, or the closing wide), while it stays on screen. */
@@ -219,6 +218,7 @@ export class BroadcastStage {
     const lost = !!on && ((b.kind === 'scene' && input.members.some((m) => !bustInView(on.eye, on.look, on.fov, f.aspect, m.p)))
       || (!!first && asked?.scale !== 'C' && typeof does === 'string' && WHOLE.test(does) && !onScreen(on.eye, on.look, on.fov, f.aspect, [first[0], first[1] + 0.05, first[2]], 1)));
     // (what goes on is stayed on: the planner cuts a still scene sooner; one Soul's beat is part of its scene's talk)
+    if (first) seq?.places?.at(now, f.entities, first, (id) => id === choice.focus || id === b.lead || speaking.has(id), f.nearby);
     const busy = (scene?.members ?? input.members).some((m) => { const a = f.entities[m.id]?.activity; return speaking.has(m.id) || (typeof a === 'string' && (WHOLE.test(a) || TALKS.test(a))); });
     // (a wide of several, or of one who does something, is about people; one of a place, or of a Soul at rest, keeps its size)
     const going = asked?.scale === 'W' && asked.why !== 'place' && (busy || input.members.length > 1);
@@ -281,6 +281,7 @@ export class BroadcastStage {
     // planner's own lens, and no close measured C)
     this.moved = m.move || asked ? { ...out, eye: m.eye, look: m.look, fov: m.fov, ...(m.cut ? { cut: true } : {}) } : out;
     if (!asked && this.moved.fov > most) this.moved = { ...this.moved, fov: most };
+    seq?.places?.stood(this.moved.eye, this.moved.look);
     // #6883: the Souls the shot films (a scene: its group's members, the choice's focus first), for the rundown
     const shows = b.kind === 'scene' ? ids.filter((id) => !!f.entities[id]).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
     return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move ?? this.traj.took, souls: shows, ...(asked ? { scale: asked.scale } : {}), ...(going ? { wide: true as const } : {}) };
@@ -290,4 +291,6 @@ export class BroadcastStage {
 const same = (a: readonly number[], b: readonly number[]) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
 /** #6509: the sequences' programme (unless `?shots=timetable`), loaded apart: the camera chunk stays as it was. */
-export const sequences = async (seed: number): Promise<Sequences> => new (await loadAlone(() => import('./broadcast-sequences.ts'))).Sequences(seed);
+export const sequences = async (seed: number): Promise<Sequences> => {
+  const [s, u] = await Promise.all([loadAlone(() => import('./broadcast-sequences.ts')), loadAlone(() => import('./used-places.ts'))]), made = new s.Sequences(seed); made.places = new u.UsedPlaces(); made.sides = new u.OtherSides(); return made;
+};

@@ -424,7 +424,9 @@ impl Floor {
                         held += 1;
                         for h in &h.holds {
                             let (at, f) = (pose.point(h.middle()).unwrap(), feet[&h.body]);
-                            far = far.max(((at.x - f.x).pow(2) + (at.z - f.z).pow(2)).isqrt());
+                            let off = ((at.x - f.x).pow(2) + (at.z - f.z).pow(2)).isqrt();
+                            // One who is wider reaches farther on the plan ([`Deck::more`]).
+                            far = far.max(off - self.row.more.get(&h.body).unwrap_or(&0));
                             low = low.max(f.y - at.y);
                         }
                     }
