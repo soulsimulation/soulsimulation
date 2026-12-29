@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickQualityTier, PHONE_DETAIL, PHONE_NEAR_M, PHONE_SHADOW_EVERY, PHONE_PIXEL_RATIO, PHONE_BODIES, progressiveNearM, DESKTOP_SHADOW_EVERY, DESKTOP_DETAIL_FAST, DESKTOP_DETAIL, DESKTOP_BODIES, stillMayFreeze } from './quality-tier.ts';
+import { pickQualityTier, PHONE_DETAIL, PHONE_NEAR_M, PHONE_SHADOW_EVERY, PHONE_PIXEL_RATIO, PHONE_BODIES, progressiveNearM, DESKTOP_SHADOW_EVERY, DESKTOP_DETAIL_FAST, DESKTOP_DETAIL, DESKTOP_BODIES, stillMayFreeze, landmarks, nearBuildM } from './quality-tier.ts';
 
 const phone = { search: '', coarsePointer: true, screen: [390, 844] as const };
 test('a touch phone gets the phone tier: capped pixels, small shadow map, shadow every few frames', () => {
@@ -47,4 +47,15 @@ test('a picture page keeps every thing by itself; with &merged still things free
   for (const search of ['?shot', '?shot=1', '?shot=1&look=next']) assert.equal(stillMayFreeze(search), false, search);
   const { readFileSync } = await import('node:fs'), page = readFileSync(new URL('./LiveWorld.tsx', import.meta.url), 'utf8');
   assert.match(page, /mayFreeze=stillMayFreeze\(location\.search\)/); assert.match(page, /const still=quality\.freezeStill&&!eyes&&mayFreeze;/, 'the page asks this one question');
+});
+
+test('#8120: how near a phone builds a thing goes by its size, between two limits, half as far for what is inside another', () => {
+  const b = { things: 5000, px: 8, minM: 40, maxM: 160, soulM: 25 };
+  assert.equal(nearBuildM(b, 0.1, false), 40);
+  assert.equal(nearBuildM(b, 1, false), 100);
+  assert.equal(nearBuildM(b, 1, true), 50);
+  assert.equal(nearBuildM(b, 9, false), 160);
+});
+test('#8120: what a world has one or two of, and large, is drawn from afar on a phone; what it has many of, or a small one of, is not', () => {
+  assert.deepEqual([...landmarks([['wheel', 20], ['hall', 9], ['hall', 9], ['hall', 9], ['mill', 11], ['mill', 11], ['bench', 1], ['shed', 9], ['shed', 3]])], ['wheel', 'mill']);
 });

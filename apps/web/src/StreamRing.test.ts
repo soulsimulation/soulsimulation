@@ -71,3 +71,29 @@ test('moving entries retain only occupied cells while preserving wanted state an
   ring.delete('anchor'); assert.equal(ring.cellCount, 0);
   ring.clear(); assert.equal(ring.cellCount, 0);
 });
+
+test('#8120: a small thing has a shorter distance of its own, and is let go beyond it by the same margin', () => {
+  const ring = new StreamRing({ inner: 100, outer: 130, step: 0 });
+  ring.set('house', 90, 0); ring.set('cup', 90, 0, 0, false, 40); ring.set('soul', 500, 0, 0, true, 40); ring.set('wide', 90, 0, 0, false, 1000);
+  assert.deepEqual(ring.update(0, 0).enter.sort(), ['house', 'soul', 'wide'], 'the cup, 90 m away, is not wanted');
+  assert.deepEqual(ring.update(55, 0).enter, ['cup']);
+  assert.deepEqual(ring.update(40, 0), { enter: [], leave: [] }, '50 m: within 40 m and its margin (52 m)');
+  assert.deepEqual(ring.update(35, 0).leave, ['cup']);
+  assert.equal(ring.probe('cup'), false);
+  ring.set('cup', 70, 0, 0, false, 40);
+  assert.equal(ring.probe('cup'), true, 'moved to 35 m from the camera');
+  assert.equal(ring.entry('wide')!.inner, 100, 'never further than the ring');
+});
+
+test('#8120: what is round a Soul is wanted wherever the camera is, and is let go once the Soul has gone', () => {
+  const ring = new StreamRing({ inner: 100, outer: 130, step: 5 });
+  ring.set('cup', 0, 0, 0, false, 40); ring.set('far cup', 600, 0, 0, false, 40); ring.set('lone cup', 700, 0, 0, false, 40);
+  assert.deepEqual(ring.update(0, 0).enter, ['cup']);
+  ring.keepAround([[610, 0]], 25);
+  assert.deepEqual(ring.update(0, 0).enter, ['far cup'], 'though the camera has not moved');
+  assert.deepEqual(ring.update(0, 0), { enter: [], leave: [] });
+  ring.keepAround([[611, 0]], 25); ring.keepAround([[630, 0]], 25);
+  assert.deepEqual(ring.update(0, 0), { enter: [], leave: [] }, '30 m: within the margin');
+  ring.keepAround([], 25);
+  assert.deepEqual(ring.update(0, 0).leave, ['far cup']);
+});
