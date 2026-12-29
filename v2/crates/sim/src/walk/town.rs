@@ -6023,9 +6023,20 @@ impl<'a> View<'a> {
     /// that is the floor, not the open ground beside the building; from the open ground just outside a raised floor
     /// it is the open ground, `p` itself, as before. `None` with no ground within `out`.
     pub fn level_near(&self, body: &Body, p: Vec3, out: i64) -> Option<(Id, Vec3)> {
+        match self.ring_near(body, p, out)? {
+            (_, _, node, at) if node != self.ground => {
+                let local = self.plan_in(node, p)?;
+                Some((node, Vec3::new(local.x, at.y, local.z)))
+            }
+            _ => Some((self.ground, p)),
+        }
+    }
+
+    /// The level [`View::level_near`] goes by, with its key and the place found on it.
+    fn ring_near(&self, body: &Body, p: Vec3, out: i64) -> Option<Keyed> {
         let pitch = crate::spots::REACH_PITCH;
         let keyed = self.level_keyed_near(body, p, out);
-        let ring = (1..=out / pitch).find_map(|k| {
+        (1..=out / pitch).find_map(|k| {
             let n = (6_283 * k / 1_000).max(6);
             (0..n)
                 .filter_map(|j| {
@@ -6035,14 +6046,7 @@ impl<'a> View<'a> {
                     keyed(Vec3::new(p.x + off.x, 0, p.z + off.z))
                 })
                 .min_by_key(|(far, gap, ..)| (*far, *gap))
-        });
-        match ring? {
-            (_, _, node, at) if node != self.ground => {
-                let local = self.plan_in(node, p)?;
-                Some((node, Vec3::new(local.x, at.y, local.z)))
-            }
-            _ => Some((self.ground, p)),
-        }
+        })
     }
 
     /// The nearest point of the open ground's plan (µm, the ground's frame) round `p` where `body` would stand
@@ -7618,6 +7622,9 @@ mod passage_tests {
         );
     }
 }
+
+#[path = "town_beside.rs"]
+pub mod beside;
 
 #[path = "town_compared.rs"]
 pub mod compared;

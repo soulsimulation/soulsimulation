@@ -46,6 +46,19 @@ void test('material detail: lit materials only, one shared strength uniform, cla
  setMaterialDetail(3);assert.equal(u.x,1);setMaterialDetail(-1);assert.equal(u.x,0);
 });
 
+void test('material detail: the bump is whole near by and gone where a grain of it is finer than a pixel, on every surface alike (#11530)',()=>{
+ installMaterialDetail();const c=THREE.ShaderChunk.normal_fragment_maps,line=(name:string)=>new RegExp(`float ${name} = ([^;]+);`).exec(c)?.[1]??'';
+ // the shader's own two lines, worked out here for a pixel that covers `x` by `y` metres of the surface
+ const step=(a:number,b:number,v:number)=>{const t=Math.min(1,Math.max(0,(v-a)/(b-a)));return t*t*(3-2*t);};
+ const bump=(x:number,y:number)=>{const grains=new Function('max','length','dFdx','dFdy','vEdenNightWorld',`return ${line('edenGrains')}`)(Math.max,Math.abs,()=>x,()=>y,0) as number;
+  return new Function('smoothstep','edenGrains',`return ${line('edenBump')}`)(step,grains) as number;};
+ const grain=1/2.7;assert.ok(c.includes('edenNoise( edenP * 2.7 )'),'the size of a grain');
+ assert.equal(bump(.002,.002),1,'at one\'s feet');assert.equal(bump(grain/2,grain/2),1);assert.equal(bump(grain,.01),0);assert.equal(bump(.01,grain),0,'finer one way is enough');assert.equal(bump(3,3),0);
+ assert.ok(bump(.27,.1)>0&&bump(.27,.1)<1,'no edge between the two');
+ assert.match(c,/edenAmt \* edenBump \* uEdenDetail\.w \* edenG/,'the bump alone: colours stay');
+ assert.ok(c.indexOf('float edenGrains')<c.indexOf('if ( edenAmt > 0.0 )'),'a derivative inside a branch has no value');
+});
+
 void test('occlusion pass: depth rebuilt at texel centres with a highp sampler (no striped self-occlusion), stable 4×4 rotation',()=>{
  const post=new WorldPost() as unknown as {ao:THREE.ShaderMaterial;blur:THREE.ShaderMaterial;params:{radius:number}};
  const ao=post.ao.fragmentShader,blur=post.blur.fragmentShader;

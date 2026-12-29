@@ -126,7 +126,7 @@ depend on the machine, and nothing judges it.
 ## Going back to the live release
 
 A release that goes wrong is taken back by putting the engine before it back; the worlds stay as the new one wrote them.
-So every night `v2-goes-back-0` to `-3` (`v2/tools/ci.sh goes-back-<k>`, #11651) run the served tests and keep each world
+So every night `v2-goes-back-0` to `-4` (`v2/tools/ci.sh goes-back-<k>`, #11651) run the served tests and keep each world
 they leave, and start every one of them on the live release's engine, from its world kit (`v2/tools/live-worldd.sh`: the
 repository's latest release, no version in the code). A world has to start, run on for two seconds and let somebody walk
 0.4 m, or get up where everybody sits or lies. One that engine refuses and this build goes on with is red, by the name of

@@ -32,6 +32,7 @@ import { GENERATORS, expandKitProgram } from '@souls/generators';
 import {buildKit} from './gen-mesh/kit.mesh.ts';
 import {isSprayShape} from './fx/water.ts';
 import { meshFor, type MeshBuilder, type MeshCtx } from './gen-mesh/index.ts';
+import { makeRoom } from './gen-mesh/ecology.mesh.ts';
 import { clearBuildingPrefetch, prefetchBuilding } from './gen-mesh/building.mesh.ts';
 import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
@@ -1024,6 +1025,7 @@ export class WorldEntityLayer {
       if (planning) this.opening ??= this.opensOn!(this, innerWidth / Math.max(1, innerHeight));   // before they count in what was built, as LiveWorld framed it
       const handed = new Set(d.handed ?? []), inPlace = new Set(d.inPlace ?? []); // #8653: `inPlace` things appear where they are, with no drop
       const met = this.shapesThatChange(d.diff);   // before the model forgets what was there
+      const laid = this.laidElsewhere(d.diff.upserts, (id) => handed.has(id) || !!d.glides?.includes(id));
       for (const id of d.diff.removes) { this.touched.add(id); if (this.filling) this.wentInFill.add(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
       const alone = covered() || this.lookedBack ? NONE : this.placedAlone(d.diff.upserts, (id) => handed.has(id) || inPlace.has(id));   // #10759: nobody sees a thing fall into place behind the cover, but they would see it hang there when the cover goes
       const existingParents = new Set(d.diff.upserts.map(e => e.in.parent).filter(id => this.model!.entities.has(id)));
@@ -1051,6 +1053,7 @@ export class WorldEntityLayer {
         // children ride with a moved parent: refresh their targets without easing
         for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid) && drawNow(c)) this.tryDraw(c, this.gliding.has(cid)); }
       } finally { this.gliding = this.fromHand = NONE; }
+      for (const e of makeRoom(this.model, laid)) { this.dropLaidAhead(e.id); if (drawNow(e)) this.joins.add(e.id); }   // #11851
       for (const [joined, things] of met) for (const e of joined(this.model, things)) if (!things.some((t) => t.id === e.id)) { this.dropLaidAhead(e.id); if (drawNow(e)) this.joins.add(e.id); }
       // a deck's rail opens where another thing's stair lands on it (gen-mesh deck/1): redraw decks when such a thing came or went
       const links = (e: Entity) => { const def = this.model!.resolvedDef(e.def); try { return !!def && !!this.model!.bake(def, e.params ?? {}, e.seed ?? 0, e.shape).links?.length; } catch { return false; } };
@@ -1065,6 +1068,11 @@ export class WorldEntityLayer {
     for (const id of diff.removes) add(m.entities.get(id));
     for (const e of diff.upserts) { const was = m.entities.get(e.id); if (was && was.def === e.def && JSON.stringify([was.params, was.shape]) === JSON.stringify([e.params, e.shape])) continue; add(was); add(e); }
     return out;
+  }
+  /** #11851: what a diff lays somewhere else, or anew: woods make room for it. Not what comes out of a hand or glides along. */
+  private laidElsewhere(upserts: readonly Entity[], moving: (id: string) => boolean): Entity[] {
+    const lies = (e: Entity) => JSON.stringify([e.def, e.in, e.params, e.shape, (e as { p?: unknown }).p, (e as { r?: unknown }).r]);
+    return upserts.filter((e) => { if (e.in.parent !== 'world' || moving(e.id)) return false; const was = this.model!.entities.get(e.id); return !was || lies(was) !== lies(e); });
   }
   /** Things that meet one that changed: each is drawn again, one a picture, as a long one takes a while. One without a
    *  picture is among them: it may have lain wholly under the one that moved. */
