@@ -365,6 +365,8 @@ export class WorldEntityLayer {
       if (i) this.streamQueue.splice(0, i);
     }
     if (this.streaming?.phone && !this.filling && !this.streamQueue.length) this.farStep(m, ring, performance.now() + STREAM_SLICE_MS);
+    // #8120: on a phone the two workers go when nothing is asked of them for a while (some 60 MB); the next house starts new ones
+    if (this.streaming?.phone && !this.filling && this.housesAsked && !this.streamQueue.length && !this.farQueue?.length && performance.now() - this.housesAsked > 4000) { this.housesAsked = 0; releaseBuildingWorkersWhenIdle(); }
     this.streamStats.queued = this.streamQueue.length;
     const ms = performance.now() - t0; this.streamStats.stepMs = ms; if (ms > this.streamStats.maxStepMs) this.streamStats.maxStepMs = ms;
   }
@@ -1020,7 +1022,9 @@ export class WorldEntityLayer {
     }
     } finally { this.building = false; if (!this.filling) clearBuildingPrefetch(); }
   }
+  private housesAsked = 0;
   private prefetchBuildings(m: WorldModel, entities: readonly Entity[], pending: Map<string, Promise<void>>) {
+    if (entities.length) this.housesAsked = performance.now();
     for (const e of entities) {
       const def = m.resolvedDef(e.def); if (!def || def.make.kind !== 'gen' || meshFor(def)?.gen !== 'building/1') continue;
       try { const p = prefetchBuilding({ def, entity: e, params: paramsOf(e, def), args: (def.make.args ?? {}) as Record<string, unknown> }); if (p) { pending.set(e.id, p); void p.then(() => pending.delete(e.id)); } } catch { /* built in place */ }
