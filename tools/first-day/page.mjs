@@ -152,9 +152,9 @@ export async function openTimed(page, url, { sec = 15, everyMs = 100 } = {}) {
 }
 
 /** #11909: a request that did not come of this page's New Soul is a line on it, not a card. Says "It is mine" to the one
- *  with `code` (or to the first), so that its card comes up. → whether there was one to say it to. */
-export async function openLine(page, code = null) {
-  const lines = page.locator(code ? `[data-pair-mine="${code}"]` : '[data-pair-mine]');
+ *  with `code`, or with the asked-for `name` (or to the first), so that its card comes up. → whether there was one to say it to. */
+export async function openLine(page, code = null, name = null) {
+  const lines = code ? page.locator(`[data-pair-mine="${code}"]`) : name ? page.locator('[data-pair-line]', { hasText: name }).locator('[data-pair-mine]') : page.locator('[data-pair-mine]');
   if (!await lines.count().catch(() => 0)) return false;
   return lines.first().click({ timeout: 5000 }).then(() => true, () => false);
 }

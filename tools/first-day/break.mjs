@@ -606,7 +606,7 @@ function personOn(page, { pageState, openLine, open }) {
   let clicks = 0;
   /** The card on the page now: {code, name, pending, mine}. One already answered (approved, its Soul arriving or
    *  arrived) stays up until the person closes it, and no newer request shows meanwhile. */
-  const shown = async ({ name = null, code = null } = {}) => { if (code) await openLine(page, code); return page.evaluate(({ name, code }) => {
+  const shown = async ({ name = null, code = null } = {}) => { if (code || name) await openLine(page, code, name); return page.evaluate(({ name, code }) => {
     const c = document.querySelector('[data-pair-request][data-pair-scope="soul"]');
     if (!c) return null;
     const said = (c.querySelector('.ap-name')?.textContent ?? '').trim(), pending = c.dataset.pairState === 'pending';

@@ -180,8 +180,9 @@ export function V2PairDialog({ place, request, onDone, onHold }: { place: Direct
     raised.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
     return () => { raised.disconnect(); try { hide(); } catch { /* gone */ } };
   }, [request.code]);
-  // #11909: one closed as not this person's stays closed in every tab
+  // #11909: one closed as not this person's stays closed in every tab; Escape puts it aside in this one
   const close = () => { closeApproval(request.code, own || soul ? undefined : safeLocal()); onDone(); };
+  const aside = () => { closeApproval(request.code); onDone(); };
   const held = busy || !!soul || built;
   useEffect(() => { onHold?.(held); }, [held]); // eslint-disable-line react-hooks/exhaustive-deps
   // approved: wait for the Soul's body in this page's picture, then close and follow it
@@ -277,7 +278,7 @@ export function V2PairDialog({ place, request, onDone, onHold }: { place: Direct
   const fresh = !request.soul && !request.former;
   const what = request.soul ?'reconnect your Soul and control it' : request.former ? 'bring over your Soul from the old client and control it' : 'make a new Soul and control it';
   return <dialog ref={ref} className="ap-dialog" data-pair-dialog={request.code} aria-label="Approve your agent" tabIndex={-1}
-    onCancel={(e) => { e.preventDefault(); close(); }} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } }}>
+    onCancel={(e) => { e.preventDefault(); aside(); }} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); aside(); } }}>
     <div className="ap-card" data-pair-request={request.code} data-pair-scope={creator ? 'creator' : 'soul'} data-pair-state={over ? 'answered' : built ? 'approved' : soul ? 'arriving' : 'pending'}>
       <button type="button" className="ap-close" aria-label="Close" onClick={close}>×</button>
       {creator ? <div className="ap-head"><div className="ap-who"><b className="ap-name ap-name-whole" data-pair-heading="1">{godHeading(pageWorldName())}</b></div></div>
