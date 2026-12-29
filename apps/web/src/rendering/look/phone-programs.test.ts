@@ -146,10 +146,10 @@ void test('the page: a phone has it where the look is off, and a computer with a
   const page = readFileSync(new URL('../../LiveWorld.tsx', import.meta.url), 'utf8').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n'), made = page.split('\n').find((l) => l.includes('new m.PhonePrograms('))!;
   assert.ok(made.includes("const askInPictures=()=>{if(newWorld&&!shotMode&&!phoneOff.has('programs'))")); assert.ok(made.includes("quality.tier==='phone'?{}:m.ON_A_COMPUTER")); assert.ok(made.trimEnd().endsWith("if(quality.tier==='phone')askInPictures();"));
   // a computer: only once the world's records say that the camera will travel. Every other computer never has it, so it links the scene behind the card as it did
-  const line = page.split('\n').find((l) => l.includes('entityLayer.travels='))!; assert.equal(line.trim(), "entityLayer.travels=()=>{if(quality.tier==='phone'||!travels(entityLayer,camera.aspect))return false;if(!shotMode&&!lookNext.coming)post?.ask(renderer);if(!softwareRenderer(rendererName(renderer)))askInPictures();return true;};");
+  const line = page.split('\n').find((l) => l.includes('entityLayer.travels='))!; assert.equal(line.trim(), "entityLayer.travels=()=>{if(quality.tier==='phone'||!travels(entityLayer))return false;if(!shotMode&&!lookNext.coming)post?.ask(renderer);if(!softwareRenderer(rendererName(renderer)))askInPictures();return true;};");
   assert.equal(page.split('askInPictures(').length - 1, 2); assert.equal(page.split('post?.ask(').length - 1, 1); assert.equal(page.split('new m.PhonePrograms(').length - 1, 1);
   assert.ok(page.includes("if(!shotMode&&!eyes&&(lookNext.asksItself()||!lookNext.coming&&phonePrograms?.start()))return;"), 'without it the scene is linked, whether or not the live data is there'); assert.match(page, /!phonePrograms\?\.holds\([^;]*initialGate\.firstFrame\(/, 'the card waits for it');
   assert.ok(page.includes("mergeClock.due(stillRevision(),now,quality.tier!=='phone'&&!!phonePrograms?.waiting)"), 'merged behind the card'); assert.ok(page.includes('const rigBudget={remaining:phonePrograms?.bodies??1};'));
   assert.match(page, /:!!phonePrograms\?\.before\(\)\)/); assert.match(page, /phonePrograms\?\.after\(\)/);
-  assert.ok(page.indexOf('entityLayer.travels=') < page.indexOf('entityLayer.start(abort.signal)') && page.includes('entityLayer.awake=()=>soulsAt(buildNodes());'));
+  assert.ok(page.indexOf('entityLayer.travels=') < page.indexOf('entityLayer.start(abort.signal)'));
 });

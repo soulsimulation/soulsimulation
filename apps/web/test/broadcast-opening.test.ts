@@ -180,3 +180,13 @@ test('the page can ask whether it opens on its overview: from the start until th
   const q = await page(['a'], () => ({ views: hall, past: true })); q.b.opening = heart; assert.equal(q.b.opensOnOverview, false, 'a recording'); q.at(0); assert.equal(q.b.opensOnOverview, false);
   const r = await page(['a'], () => ({ first: { eye: [9, 9, 9] as const, target: [0, 0, 0] as const } })); assert.equal(r.at(0)?.shot, 'tour:push:' + FIRST); assert.equal(r.b.opensOnOverview, false, 'today\'s framing of a world without a heart');
 });
+
+test('#11868: nobody awake: the heart stands 15 s, then come two views, each for its time though nobody is in them, and only then a sleeper', async () => {
+  arrivalMark('card-done'); const far = [0, 60, 120].map((z, i) => ({ ...hall[0], id: `god:v${i}`, p: [-170, 12, 30 + z] as [number, number, number], target: [-200, 2, z] as [number, number, number] }));
+  for (const daylight of [.8, .05]) {
+    const p = await page(['a', 'b'], () => ({ views: far, daylight, sleep: () => new Map([['a', true], ['b', true]]) }), 'sleep'); (p.b as unknown as { cardAt: number }).cardAt = 0; p.b.opening = heart;
+    const keys: [number, string][] = []; for (let t = 0; t < 90; t += .1) { const k = p.at(t)?.shot === 'tour:push:' + FIRST ? 'heart' : p.inner.choice?.focus ?? (p.inner.choice as unknown as { key: string } | null)?.key ?? '-'; if (keys.at(-1)?.[1] !== k) keys.push([+t.toFixed(1), k]); }
+    const say = `${daylight}: ${keys.map((k) => k.join(' ')).join(', ')}`, slept = keys.findIndex(([, k]) => /^[ab]$/.test(k)); assert.equal(keys[0][1], 'heart'); assert.ok(keys[1][0] >= 14.8 && keys[1][0] < 16, say);
+    assert.ok(slept > 0 && keys[slept][0] >= 15 + 28 - .5 && keys[slept][0] < 75, say); assert.ok(keys.slice(1, slept).every(([t], i, l) => i === 0 || t - l[i - 1][0] >= 10), `no view is dropped early: ${say}`);
+  }
+});
