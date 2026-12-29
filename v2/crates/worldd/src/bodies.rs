@@ -2605,7 +2605,10 @@ impl Bodies {
                 .map(|(frame, at)| Target::new(frame, at))
                 .ok_or_else(|| refusal("body-unknown", body)),
             ThingAt::Held(holder) => self.goal(world, body, holder, None),
-            ThingAt::At(t) => Ok(self.off_low(world, body, node, t).unwrap_or(t)),
+            ThingAt::At(t) => Ok(self
+                .on_floor(body, node, t)
+                .or_else(|| self.off_low(world, body, node, t))
+                .unwrap_or(t)),
         }
     }
 
@@ -2626,6 +2629,26 @@ impl Bodies {
             spot::Spot::Stand(t) => Ok(ThingAt::At(t)),
             spot::Spot::Slot { .. } => Err(refusal("move.no-point", node)),
         }
+    }
+
+    /// #11905: where a walk to floor `node` goes when its own point `t` is nowhere on it: the point on it nearest `body`. A deck
+    /// laid by its outline alone has its own point at the origin of what it stands on, however far off that is; so a walk
+    /// to it was refused for having no ground near. `None` for any other node, and for a floor that has a place to
+    /// stand near its own point.
+    fn on_floor(&self, body: Id, node: Id, t: Target) -> Option<Target> {
+        /// How near its own point a floor is looked for, mm: as far as a walk's own places lie round its target.
+        const NEAR: i64 = 7_000;
+        /// How far off `body` may be, mm.
+        const ANY: i64 = 10_000_000;
+        let map = &self.town.map;
+        if !map.is_floor(node) || t.node == node && map.floor_spot(node, t.point(), NEAR).is_some()
+        {
+            return None;
+        }
+        let (frame, at) = self.pose(body)?;
+        let from = select::point_in(&self.town.tree, frame, at, node).ok()?;
+        let [x, y, z] = map.floor_spot(node, from, ANY)?.at.map(|mm| mm * 1000);
+        Some(Target::new(node, Vec3::new(x, y, z)))
     }
 
     /// #8812: where a walk to thing `node` at `t` ends when the walkers' ground does not go round it: the thing has
