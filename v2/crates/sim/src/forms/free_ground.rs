@@ -24,7 +24,7 @@ use replica::world_model::show;
 use skills::form_runner::{self, Step};
 
 use super::amounts::of_kind;
-use super::{FormRun, Forms, World, name, plain};
+use super::{FormRun, Forms, World, name};
 use crate::controller::{Controller, Stance};
 use crate::moves::Reach;
 
@@ -64,14 +64,15 @@ impl Down {
             .then_some(if m.lying { Down::Lies } else { Down::Prone })
     }
 
-    /// The posture the word of a `posture` field says, where it is one on the ground.
+    /// The posture the word of a `posture` field says, where it is one on the ground: `eden:lie` as an act of the body
+    /// wrote it, `lie` as a seat did.
     fn posture(word: &Value) -> Option<Down> {
         let Value::Text(word) = word else {
             return None;
         };
-        match plain(word.as_str()) {
-            "lie" => Some(Down::Lies),
-            "sit" | "kneel" => Some(Down::Sits),
+        match word.as_str().rsplit(':').next() {
+            Some("lie") => Some(Down::Lies),
+            Some("sit" | "kneel") => Some(Down::Sits),
             _ => None,
         }
     }

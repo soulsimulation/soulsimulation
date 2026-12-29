@@ -1,6 +1,6 @@
 //! #11884 in a served world, with the shipped body: one lies on the lawn for a good while, and whoever is sent into them
 //! ends beside them, at the middle, the head and the feet alike; and gets on from there.
-//! `cargo test -p worldd --test edit_served i11884 -- --nocapture`.
+//! `cargo test -p worldd --test edit_served stand_beside -- --nocapture`.
 
 use super::*;
 
@@ -13,6 +13,12 @@ fn i11884_nobody_comes_to_stand_in_one_who_watches_the_stars() {
 #[test]
 fn i11884_nobody_comes_to_stand_in_one_who_does_push_ups() {
     beside_one_who("pushbeside", "eden:push_ups", [0, 1_140]);
+}
+
+/// #12027: one who lay down by the ordinary act has no act running, only the posture it left them in.
+#[test]
+fn i12027_nobody_comes_to_stand_in_one_who_lay_down() {
+    beside_one_who("downbeside", "eden:lie_down", [-570, 570]);
 }
 
 /// `verb` is what they do, who lie from `ends[0]` to `ends[1]` mm along the way they face.

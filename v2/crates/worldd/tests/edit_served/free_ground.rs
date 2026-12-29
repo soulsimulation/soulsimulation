@@ -1,7 +1,7 @@
 //! #11864 in a served world, with the shipped body: two sit down on the lawn where they stand, and who lies down beside
 //! them then lies clear of both. Three who walked to one fire and warmed themselves there watch the stars beside it, and
 //! nobody lies in the fire or through another.
-//! `cargo test -p worldd --test edit_served i11864 -- --nocapture`.
+//! `cargo test -p worldd --test edit_served free_ground -- --nocapture`.
 
 use super::*;
 
@@ -78,6 +78,67 @@ fn i11864_two_sit_on_the_lawn_and_a_third_lies_clear_of_them() {
         assert!(gap >= 550_000, "{gap} µm from the one who sits: {p:?}");
     }
     println!("#11864 | served | two sit where they stood, the third lies at {p:?} |");
+}
+
+/// #12027: one is down on the lawn by the ordinary act `verb`; another is sent to them, comes to stand before them, facing
+/// them, and lies down there: neither of the two is in the other. Asked where they stand, they would lie with their feet
+/// in the first.
+fn lies_down_before_one_who(tag: &str, verb: &str) {
+    let d = scratch(tag);
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/body/humanoid.json");
+    std::fs::copy(root, entries.join("humanoid.json")).unwrap();
+    let text = testworld::generate(1, 0).unwrap().text;
+    let w = seed_entries(&d, &text, 2, (-40, 30), Some(&entries));
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let lawn = v3(-37 * M, 0, 30 * M);
+    for (k, at) in [(0, lawn), (1, v3(lawn.x, 0, lawn.z + 3 * M))] {
+        hands[k].walk_to(w.ground, at);
+        let got = socket_end(&mut hands[k].s);
+        assert_eq!(got.kind, 1, "{got:?}");
+    }
+    let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
+    let got = hands[0].act(verb, bodies[0], BTreeMap::new());
+    assert_eq!(got.kind, 1, "{verb}: {got:?}");
+    let first = pose_now(&w, bodies[0]);
+    hands[1].walk_to(w.ground, first.position);
+    let got = socket_end(&mut hands[1].s);
+    assert_eq!(got.kind, 1, "{got:?}");
+    let stood = pose_now(&w, bodies[1]);
+    let line = match verb {
+        "eden:lie_down" => lies_along(&first),
+        _ => vec![first.position],
+    };
+    let gap = |p: &replica::pose::Pose| {
+        let gaps = (lies_along(p).into_iter())
+            .flat_map(|q| line.iter().map(move |o| sim::spots::flat(q, *o)));
+        gaps.min().unwrap()
+    };
+    assert!(gap(&stood) < 400_000, "the row asks nothing: {stood:?}");
+    let got = hands[1].act("eden:lie_down", bodies[1], BTreeMap::new());
+    assert_eq!(got.kind, 1, "lies: {got:?}");
+    let lies = pose_now(&w, bodies[1]);
+    println!(
+        "#12027 | {verb} at {first:?}; the other stood at {stood:?}, {} µm if it lay there; lies at {lies:?}, {} µm off",
+        gap(&stood),
+        gap(&lies)
+    );
+    assert!(gap(&lies) >= 550_000, "{} µm from the first", gap(&lies));
+}
+
+#[test]
+fn i12027_who_lies_down_before_one_who_lies_is_clear_of_them() {
+    lies_down_before_one_who("lielie", "eden:lie_down");
+}
+
+#[test]
+fn i12027_who_lies_down_before_one_who_sits_is_clear_of_them() {
+    lies_down_before_one_who("liesit", "eden:sit_down");
 }
 
 /// Three are sent to one burning fire, warm themselves there and watch the stars from where they then stand, each asked
