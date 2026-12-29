@@ -2,8 +2,34 @@
   "format": "souls-entry/1",
   "kind": "eden:old_car",
   "owner": "thing",
+  "geometry": {"bounds_mm": [2400, 1780, 5260], "solids_mm": [[0, 0, 930, 2550, 0, 320, 760], [0, 0, 870, 2490, 0, 760, 880], [0, -350, 690, 770, 0, 1300, 1360]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:old_car",
+    "shape": {
+      "round": 0,
+      "palette": {"paint":"#d8d2c2","rust":"#7d5a44","chrome":"#a9aaa6","glass":"#3a444a","tyre":"#2b2826","lamp":"#d8d3c0"},
+      "tags": ["vehicle","scenery"],
+      "shapes": [
+        {"kind":"box","at":[0,540,0],"size":[1860,440,5100],"tint":"paint","collide":true},
+        {"kind":"box","at":[0,820,0],"size":[1740,120,4980],"tint":"paint","collide":true},
+        {"kind":"box","at":[0,460,2580],"size":[1880,140,100],"tint":"chrome","collide":false},
+        {"kind":"box","at":[0,460,-2580],"size":[1880,140,100],"tint":"chrome","collide":false},
+        {"kind":"box","at":[0,660,2560],"size":[1620,170,40],"tint":"lamp","collide":false},
+        {"kind":"box","at":[0,660,-2560],"size":[1620,120,40],"tint":"rust","collide":false},
+        {"kind":"box","at":[0,360,0],"size":[1880,100,4600],"tint":"rust","collide":false},
+        {"kind":"cyl","at":[-840,360,1581],"r":360,"h":240,"segments":8,"tint":"tyre","roll":90012,"collide":false},
+        {"kind":"cyl","at":[-840,360,-1530],"r":360,"h":240,"segments":8,"tint":"tyre","roll":90012,"collide":false},
+        {"kind":"cyl","at":[840,360,1581],"r":360,"h":240,"segments":8,"tint":"tyre","roll":90012,"collide":false},
+        {"kind":"cyl","at":[840,360,-1530],"r":360,"h":240,"segments":8,"tint":"tyre","roll":90012,"collide":false},
+        {"kind":"extrude","at":[740,880,0],"tint":"glass","collide":false,"polygon":[[0,-1500],[420,-1050],[420,350],[0,950]],"h":1480,"roll":90000},
+        {"kind":"box","at":[0,1330,-350],"size":[1380,60,1540],"tint":"paint","collide":true},
+        {"kind":"box","at":[0,1090,-980],"size":[1520,420,340],"tint":"paint","collide":false},
+        {"kind":"box","at":[0,1090,-200],"size":[1520,420,90],"tint":"paint","collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "A long low car of long ago, its paint gone dull; some have lost their wheels.",
     "rusty_car": "rusty car",

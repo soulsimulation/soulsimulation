@@ -2141,6 +2141,8 @@ mod attend;
 mod blocked_by_whom;
 #[path = "acts/borrowed.rs"]
 mod borrowed;
+#[path = "acts/cabin_comes.rs"]
+mod cabin_comes;
 #[path = "acts/crank_lamp.rs"]
 mod crank_lamp;
 #[path = "acts/crowd_5605.rs"]

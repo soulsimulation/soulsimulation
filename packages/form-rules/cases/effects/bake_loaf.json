@@ -1,0 +1,218 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "A baker kneads one portion, bakes it, takes out the familiar whole loaf and divides it. Two other diners each eat one of the four pieces. A competing bake leaves the other dough and the due time alone.",
+  "cases": [
+    {
+      "name": "an_obstructed_batch_can_finish_once_without_new_dough",
+      "world_timers": true,
+      "state": {
+        "actor": "a", "now_us": 31000000,
+        "nodes": {
+          "room": {"loose": ["s", "a"]},
+          "s": {"kind": "eden:stove", "fields": {"baking": 1}, "slots": {"oven": ["old"]}},
+          "old": {"kind": "eden:loaf"},
+          "a": {"hands": {"left": null, "right": null}}
+        }
+      },
+      "do": [
+        {"act": {"this": "old", "form": "take"}, "now_us": 31000000, "receipt": "clear", "expect": {"verdict": "yes"}},
+        {
+          "act": {"this": "s", "form": "resume_bake"}, "now_us": 32000000, "receipt": "check",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [{"event": "eden:bake_checked", "node": "s", "changes": []}],
+            "timers": [{"node": "s", "form": "loaf_ready", "after_us": 30000000, "event": 0}]
+          }
+        },
+        {
+          "act": {"this": "s", "form": "resume_bake"}, "now_us": 47000000, "receipt": "repeat",
+          "expect": {"verdict": "yes", "changes": [], "events": [{"event": "eden:bake_checked", "node": "s", "changes": []}], "timers": []}
+        },
+        {
+          "act": {"this": "s", "form": "loaf_ready"}, "actor": "s", "due": true, "now_us": 62000000, "receipt": "recover",
+          "expect": {
+            "verdict": "yes",
+            "changes": [{"change": "set", "node": "s", "field": "baking", "n": 32, "to": 0}, {"change": "create", "node": "recover.0", "kind": "eden:loaf", "to": {"node": "s", "slot": "oven"}}],
+            "timers": []
+          }
+        }
+      ],
+      "pending_after": {"s": []},
+      "after": {
+        "s": {"kind": "eden:stove", "fields": {"baking": 0}, "slots": {"oven": ["recover.0"]}},
+        "old": {"kind": "eden:loaf"},
+        "recover.0": {"kind": "eden:loaf"},
+        "a": {"hands": {"left": "old", "right": null}}
+      }
+    },
+    {
+      "name": "bake_with_both_hob_places_taken_and_cook_with_the_last_ingredients",
+      "world_timers": true,
+      "state": {
+        "actor": "a", "now_us": 0,
+        "nodes": {
+          "room": {"loose": ["s", "a"]},
+          "s": {"kind": "eden:stove", "fields": {"lit": 1, "ingredients": 1}, "slots": {"hob": ["full", "empty"]}},
+          "full": {"kind": "eden:pot", "fields": {"food": 7}},
+          "empty": {"kind": "eden:pot"},
+          "a": {"hands": {"left": "first", "right": "second"}},
+          "first": {"kind": "eden:bread_dough"},
+          "second": {"kind": "eden:bread_dough"}
+        }
+      },
+      "do": [
+        {
+          "act": {"this": "s", "form": "bake", "args": {"dough": "second"}}, "receipt": "load",
+          "expect": {"verdict": "yes", "changes": [{"change": "remove", "node": "second"}, {"change": "set", "node": "s", "field": "baking", "n": 32, "to": 1}]}
+        },
+        {"act": {"this": "s", "form": "cook", "args": {"pot": "empty"}}, "now_us": 20000000, "receipt": "cook", "expect": {"verdict": "yes"}},
+        {"act": {"this": "s", "form": "loaf_ready"}, "actor": "s", "due": true, "now_us": 30000000, "receipt": "done", "expect": {"verdict": "yes"}}
+      ],
+      "pending_after": {"s": []},
+      "after": {
+        "s": {"kind": "eden:stove", "fields": {"lit": 1, "ingredients": 0, "food": 12, "cooking": 0, "baking": 0}, "slots": {"hob": ["full", "empty"], "oven": ["done.0"]}},
+        "full": {"kind": "eden:pot", "fields": {"food": 7}},
+        "empty": {"kind": "eden:pot", "fields": {"food": 12}},
+        "a": {"hands": {"left": "first", "right": null}},
+        "first": {"kind": "eden:bread_dough"},
+        "second": null,
+        "done.0": {"kind": "eden:loaf"}
+      }
+    },
+    {
+      "name": "the_hot_oven_finishes_when_the_hob_is_switched_off",
+      "world_timers": true,
+      "state": {
+        "actor": "a", "now_us": 0,
+        "nodes": {
+          "room": {"loose": ["s", "a"]},
+          "s": {"kind": "eden:stove", "fields": {"lit": 1}},
+          "d": {"kind": "eden:bread_dough"},
+          "r": {"kind": "eden:bread_roll"},
+          "a": {"hands": {"left": "r", "right": "d"}, "effector_mm": [300, 830, 510]}
+        },
+        "moves": {"press": {"reach_mm": 600}}
+      },
+      "do": [
+        {
+          "act": {"this": "s", "form": "bake"}, "receipt": "start",
+          "expect": {"verdict": "yes", "changes": [{"change": "remove", "node": "d"}, {"change": "set", "node": "s", "field": "baking", "n": 32, "to": 1}]}
+        },
+        {"act": {"this": "s", "form": "switch_off"}, "now_us": 1000000, "receipt": "off", "expect": {"verdict": "yes"}},
+        {"act": {"this": "s", "form": "loaf_ready"}, "actor": "s", "due": true, "now_us": 30000000, "receipt": "done", "expect": {"verdict": "yes"}}
+      ],
+      "pending_after": {"s": []},
+      "after": {
+        "s": {"kind": "eden:stove", "fields": {"lit": 0, "baking": 0}, "slots": {"oven": ["done.0"]}},
+        "done.0": {"kind": "eden:loaf"},
+        "d": null,
+        "r": {"kind": "eden:bread_roll"},
+        "a": {"hands": {"left": "r", "right": null}, "effector_mm": [300, 830, 510]}
+      }
+    },
+    {
+      "name": "a_loaf_for_supper",
+      "world_timers": true,
+      "state": {
+        "actor": "a", "now_us": 0,
+        "nodes": {
+          "room": {"loose": ["board", "s", "a", "b", "c"]},
+          "board": {"kind": "eden:bread_board", "fields": {"dough": 1}},
+          "s": {"kind": "eden:stove", "fields": {"lit": true}},
+          "a": {"hands": {"left": null, "right": null}},
+          "b": {"hands": {"left": null, "right": "other"}},
+          "other": {"kind": "eden:bread_dough"},
+          "c": {"hands": {"left": null, "right": null}}
+        }
+      },
+      "do": [
+        {
+          "act": {"this": "board", "form": "knead"}, "now_us": 10000000, "receipt": "k",
+          "expect": {
+            "verdict": "yes",
+            "changes": [{"change": "set", "node": "board", "field": "dough", "n": 28, "to": 0}, {"change": "create", "node": "k.0", "kind": "eden:bread_dough", "to": {"node": "a", "hand": "left"}}],
+            "events": [{"event": "eden:dough_used", "node": "board", "changes": [0]}, {"event": "eden:dough_kneaded", "node": "board", "changes": [1]}]
+          }
+        },
+        {
+          "act": {"this": "s", "form": "bake", "args": {"dough": "k.0"}}, "now_us": 12000000, "receipt": "start",
+          "expect": {
+            "verdict": "yes",
+            "changes": [{"change": "remove", "node": "k.0"}, {"change": "set", "node": "s", "field": "baking", "n": 32, "to": 1}],
+            "events": [{"event": "eden:dough_loaded", "node": "s", "changes": [0]}, {"event": "eden:baking_started", "node": "s", "changes": [1]}, {"event": "eden:loaf_due", "node": "s", "changes": []}],
+            "timers": [{"node": "s", "form": "loaf_ready", "after_us": 30000000, "event": 2}]
+          }
+        },
+        {
+          "act": {"this": "s", "form": "bake", "args": {"dough": "other"}}, "actor": "b", "now_us": 27000000, "receipt": "busy",
+          "expect": {"verdict": "no", "reason": "field_differs", "need": 1}
+        },
+        {
+          "act": {"this": "s", "form": "loaf_ready"}, "due": true, "actor": "s", "now_us": 42000000, "receipt": "done",
+          "expect": {
+            "verdict": "yes",
+            "changes": [{"change": "set", "node": "s", "field": "baking", "n": 32, "to": 0}, {"change": "create", "node": "done.0", "kind": "eden:loaf", "to": {"node": "s", "slot": "oven"}}],
+            "events": [{"event": "eden:baking_finished", "node": "s", "changes": [0]}, {"event": "eden:loaf_baked", "node": "s", "changes": [1]}],
+            "timers": []
+          }
+        },
+        {
+          "act": {"this": "s", "form": "bake", "args": {"dough": "other"}}, "actor": "b", "now_us": 43000000, "receipt": "full",
+          "expect": {"verdict": "no", "reason": "slot_taken", "need": 2}
+        },
+        {"act": {"this": "done.0", "form": "take"}, "now_us": 44000000, "receipt": "out", "expect": {"verdict": "yes", "changes": [{"change": "reparent", "node": "done.0", "to": {"node": "a", "hand": "left"}}]}},
+        {"act": {"this": "done.0", "form": "quarter"}, "now_us": 47000000, "receipt": "q", "expect": {"verdict": "yes"}},
+        {"act": {"this": "q.0", "form": "take"}, "actor": "b", "now_us": 48000000, "receipt": "take1", "expect": {"verdict": "yes"}},
+        {"act": {"this": "q.0", "form": "bite"}, "actor": "b", "now_us": 49000000, "receipt": "eat1", "expect": {"verdict": "yes"}},
+        {"act": {"this": "q.0", "form": "bite"}, "actor": "b", "now_us": 50000000, "receipt": "again", "expect": {"verdict": "no", "reason": "field_differs", "need": 1}},
+        {"act": {"this": "q.1", "form": "take"}, "actor": "c", "now_us": 51000000, "receipt": "take2", "expect": {"verdict": "yes"}},
+        {"act": {"this": "q.1", "form": "bite"}, "actor": "c", "now_us": 52000000, "receipt": "eat2", "expect": {"verdict": "yes"}}
+      ],
+      "pending_after": {"s": []},
+      "after": {
+        "board": {"kind": "eden:bread_board", "fields": {"dough": 0}},
+        "s": {"kind": "eden:stove", "fields": {"lit": true, "baking": 0}, "slots": {"oven": []}},
+        "k.0": null, "done.0": null,
+        "other": {"kind": "eden:bread_dough"},
+        "q.0": {"kind": "eden:loaf_quarter", "fields": {"bites": 0}},
+        "q.1": {"kind": "eden:loaf_quarter", "fields": {"bites": 0}},
+        "q.2": {"kind": "eden:loaf_quarter"},
+        "q.3": {"kind": "eden:loaf_quarter"},
+        "a": {"hands": {"left": null, "right": null}},
+        "b": {"hands": {"left": "q.0", "right": "other"}},
+        "c": {"hands": {"left": "q.1", "right": null}}
+      }
+    },
+    {
+      "name": "pick_up_dough_already_kneaded",
+      "state": {"actor": "a", "nodes": {"room": {"loose": ["d", "a"]}, "d": {"kind": "eden:bread_dough"}, "a": {"hands": {"left": null, "right": null}}}},
+      "do": [
+        {
+          "act": {"this": "d", "form": "take"}, "receipt": "take",
+          "expect": {
+            "verdict": "yes",
+            "changes": [{"change": "reparent", "node": "d", "to": {"node": "a", "hand": "left"}}],
+            "events": [{"event": "eden:taken", "node": "d", "changes": [0]}]
+          }
+        }
+      ],
+      "after": {"a": {"hands": {"left": "d", "right": null}}}
+    },
+    {
+      "name": "the_empty_board_can_supply_another_batch",
+      "state": {"actor": "a", "nodes": {"board": {"kind": "eden:bread_board", "fields": {"dough": 0}}, "a": {"hands": {"left": null, "right": null}}}},
+      "do": [
+        {
+          "act": {"this": "board", "form": "lay_out_dough"}, "receipt": "fill",
+          "expect": {
+            "verdict": "yes",
+            "changes": [{"change": "set", "node": "board", "field": "dough", "n": 28, "to": 3}],
+            "events": [{"event": "eden:dough_laid_out", "node": "board", "changes": [0]}]
+          }
+        }
+      ],
+      "after": {"board": {"kind": "eden:bread_board", "fields": {"dough": 3}}}
+    }
+  ]
+}

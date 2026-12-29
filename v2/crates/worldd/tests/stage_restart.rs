@@ -306,6 +306,16 @@ fn connect(dir: &Path, n: u64, seq: u64, lineage: Scope) -> Client {
     Client(s, soul, seq, lineage, step(dir), None)
 }
 
+/// The wheel among `entries` stands three minutes at each step, as a ride that says nothing of it does: a restart takes
+/// longer than its own stop (#11813).
+fn stands_long(entries: &Path) {
+    let wheel = entries.join("big_wheel.json");
+    let text = std::fs::read_to_string(&wheel).unwrap();
+    let long = text.replace(r#""stands_ms": 10000,"#, "");
+    assert_ne!(long, text, "the wheel's own stop");
+    std::fs::write(&wheel, long).unwrap();
+}
+
 /// N2's test world with the stage at [`AT`], as facts, without the things named in `skip`; the stage's and the body's
 /// entries copied, as shipped, to `entries`.
 fn facts_without(entries: &Path, skip: &[&str]) -> String {
@@ -323,6 +333,7 @@ fn facts_without(entries: &Path, skip: &[&str]) -> String {
     ] {
         std::fs::copy(root.join(from), entries.join(to)).expect("a shipped entry");
     }
+    stands_long(entries);
     let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
     let Json::Obj(top) = &mut f else {
         panic!("facts")
@@ -1492,6 +1503,7 @@ fn i11118_a_world_saved_mid_turn_opens_on_the_rings_new_ways() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/rides/big_wheel.json");
     let log = released(&d, &dir, |release| {
         std::fs::copy(&shipped, release.join("big_wheel.json")).unwrap();
+        stands_long(release);
     });
     assert!(log.contains("change eden:big_wheel "), "{log}");
     let served = serve(&dir);
@@ -1506,6 +1518,26 @@ fn i11118_a_world_saved_mid_turn_opens_on_the_rings_new_ways() {
     let down = soul.act_said("hands:set-down", Some(bowl), here());
     println!("#11118 gondola {slot} by the platform at station {station}: {down:?}");
     assert!(down.is_ok(), "by the platform: {down:?}");
+    drop(served);
+    // #11813: the same saved world opens next with the wheel as it ships: every stop is as short as its entry says.
+    let log = released(&d, &dir, |release| {
+        std::fs::copy(&shipped, release.join("big_wheel.json")).unwrap();
+    });
+    assert!(log.contains("change eden:big_wheel "), "{log}");
+    let served = serve(&dir);
+    let from = answers::now();
+    let stops = || -> BTreeSet<i64> {
+        let all = courses(&dir, wheel, 32).into_values();
+        all.flat_map(|c| c.stations).map(|s| s.dwell).collect()
+    };
+    while stops() != BTreeSet::from([0, 10 * S]) {
+        assert!(answers::now() - from < 60 * S, "{:?}", stops());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    println!(
+        "#11813 the saved wheel stands at each stop for {:?} µs",
+        stops()
+    );
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
 }
