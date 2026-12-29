@@ -4269,6 +4269,93 @@ fn stands_on(tree: &Tree, c: &Controller, ground: Id, body: Id) -> R<Vec3> {
         .ok_or_else(|| refusal("body-unknown", show(body)))
 }
 
+/// How far a member of `kind` steps to its place, µm: as far as its moves at another member reach (0.134 T1), the
+/// shortest of them; none where it makes none, or moves on the beat.
+fn step_of(library: &[Move], kind: &ActivityKind) -> Option<i64> {
+    let roles = kind.roles.iter().filter(|_| !kind.beat);
+    roles
+        .flat_map(|r| r.moves().map(|m| (m, r.listed())))
+        .filter_map(|(mv, listed)| {
+            (library.iter()).find(|m| m.name == *mv && sim::moves::at_other(m, listed))
+        })
+        .map(|m| m.reach)
+        .min()
+}
+
+/// Where the two of `pair` (each with its role, in the order the activity will hold them) will stand once they have
+/// taken their places (`places::ahead`), on free ground (#11932, `places::lay`, as `pending_places` lays them).
+/// Refused where a thing stands on a place or between the two and there is no free ground as near as `kind` allows: it
+/// is named; ground not yet asked about after [`AT_ONCE`](sim::activity::places::AT_ONCE) refuses nothing. Nor does what
+/// is no thing (water, a slope): they stay where they stand. With no `town` they are not
+/// laid: those of an activity that has begun, or whose kind doesn't say they stand across from each other.
+fn laid_ahead(
+    c: &Controller,
+    town: Option<&sim::walk::town::Town>,
+    kind: &ActivityKind,
+    step: Option<i64>,
+    pair: [(Id, &replica::activity::Role); 2],
+) -> R<Vec<Option<Vec3>>> {
+    use sim::activity::places::{AT_ONCE, Laid, Lay, Search, ahead, lay};
+    let at = |b: Id| (c.body(b)).map(|m| (sim::index::place_of(m).0, m.pose.position));
+    let size = |b: Id| (c.build(b)).map_or(replica::kinds::sizes::Size::Standard, |x| x.size);
+    let members = pair.map(|(b, r)| (r, at(b)));
+    let mut places = ahead(&members, &pair.map(|(b, _)| size(b)));
+    let (Some(town), [(_, Some((_, p0))), (_, Some((_, p1)))], [Some(a0), Some(a1)]) =
+        (town, members, &places[..])
+    else {
+        return Ok(places);
+    };
+    let middle = Vec3::new((p0.x + p1.x) / 2, p0.y, (p0.z + p1.z) / 2);
+    let of = |k: usize, place: Vec3, stands: Vec3| Laid {
+        body: pair[k].0,
+        size: size(pair[k].0),
+        place,
+        stands,
+        within: pair[k].1.within,
+        step,
+    };
+    let laid = [of(0, *a0, p0), of(1, *a1, p1)];
+    let by = |p: Vec3, (dx, dz): (i64, i64)| Vec3::new(p.x + dx, p.y, p.z + dz);
+    let (mut search, mut asks) = (Search::default(), AT_ONCE);
+    let v = lay(
+        &laid,
+        middle,
+        &[],
+        None,
+        &mut search,
+        &mut asks,
+        |m, v, _| {
+            c.body(m.body)
+                .is_some_and(|b| town.leads_from(b, by(m.place, v), by(middle, v)))
+        },
+    );
+    match v {
+        Lay::At(v) => {
+            for p in places.iter_mut().flatten() {
+                *p = by(*p, v);
+            }
+            return Ok(places);
+        }
+        // `pending_places` looks on, from tick to tick.
+        Lay::GoesOn => return Ok(places),
+        Lay::Nowhere => {}
+    }
+    let met = |m: &Laid| town.between(c.body(m.body)?, m.place, middle);
+    match laid.iter().find_map(met) {
+        Some(thing) => Err(refusal(
+            "together.no-room",
+            format!(
+                "{}: {} stands between you and {}, and there is no free ground for you both as near as this allows; next: \
+                 walk to open ground, both of you, then accept again",
+                plain(kind.name.as_str()),
+                show(thing),
+                show(pair[0].0),
+            ),
+        )),
+        None => Ok(places),
+    }
+}
+
 /// #5434: whether `body` stands on a floor, so that it can hold: not in a slot (seated, lying) and not crossing a
 /// link (a ladder, a stair's run). A body the world itself walks beside a part or steps aside, on a track or a glide
 /// that is no link's, stands and holds as it goes.
@@ -6092,40 +6179,35 @@ impl Engine {
                         ));
                     }
                 }
+                // #11932: the places the two will take, on free ground; refused here, before anyone moves, where a thing
+                // stands between them and there is none.
+                let ahead = match (e.offered(offer), e.offered_roles(offer)) {
+                    (Some((kind, asker)), Some(names)) => {
+                        let step = step_of(&self.library, kind);
+                        match names.map(|n| kind.role(n)) {
+                            [Some(r0), Some(r1)] => {
+                                let to_lay = (kind.across && e.lays_places(offer)).then_some(town);
+                                laid_ahead(c, to_lay, kind, step, [(asker, r0), (a.body, r1)])?
+                            }
+                            _ => Vec::new(),
+                        }
+                    }
+                    _ => Vec::new(),
+                };
                 if let Some((kind, asker)) = e.offered(offer).filter(|(k, _)| !k.beat) {
                     let mut feet = Feet::of(c, &tree, &self.entries, [asker, a.body], now);
                     let pair = [asker, a.body];
-                    let roles = e
-                        .offered_roles(offer)
-                        .map(|r| r.map(|n| kind.role(n)))
-                        .unwrap_or_default();
                     let mut steps = Vec::new();
-                    if let [Some(r0), Some(r1)] = roles {
-                        let at = |b: Id| {
-                            c.body(b)
-                                .map(|m| (sim::index::place_of(m).0, m.pose.position))
-                        };
-                        let size = |b: Id| {
-                            c.build(b)
-                                .map_or(replica::kinds::sizes::Size::Standard, |x| x.size)
-                        };
-                        let ahead = sim::activity::places::ahead(
-                            &[(r0, at(pair[0])), (r1, at(pair[1]))],
-                            &[size(pair[0]), size(pair[1])],
-                        );
-                        for (b, p) in pair.into_iter().zip(ahead) {
-                            // A seated member is placed where it sits (`Bodies::take_places`).
-                            let seated = c.body(b).is_none_or(|m| m.pose.frame.slot.is_some());
-                            if let (Some(p), false, Some((_, now))) =
-                                (p, seated, feet.0.get_mut(&b))
-                            {
-                                let (dx, dz) = (i128::from(now[0] - p.x), i128::from(now[1] - p.z));
-                                steps.push((
-                                    b,
-                                    i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX),
-                                ));
-                                *now = [p.x, p.z];
-                            }
+                    for (b, p) in pair.into_iter().zip(ahead) {
+                        // A seated member is placed where it sits (`Bodies::take_places`).
+                        let seated = c.body(b).is_none_or(|m| m.pose.frame.slot.is_some());
+                        if let (Some(p), false, Some((_, now))) = (p, seated, feet.0.get_mut(&b)) {
+                            let (dx, dz) = (i128::from(now[0] - p.x), i128::from(now[1] - p.z));
+                            steps.push((
+                                b,
+                                i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX),
+                            ));
+                            *now = [p.x, p.z];
                         }
                     }
                     let all = kind.roles.iter();
@@ -16608,6 +16690,7 @@ impl Engine {
             c.build(b)
                 .map_or(replica::kinds::sizes::Size::Standard, |x| x.size)
         };
+        let (town, library) = (std::cell::RefCell::new(town), &self.library);
         self.activities.pending_places(
             |b| {
                 c.body(b)
@@ -16631,9 +16714,16 @@ impl Engine {
                 else {
                     return false;
                 };
-                town.view_for(body)
+                town.borrow_mut()
+                    .view_for(body)
                     .is_ok_and(|v| v.stand_reached(node, p, from).is_some())
             },
+            // #11932: the frame's node is the one every member stands on.
+            |body, _, p, middle| {
+                c.body(body)
+                    .is_some_and(|m| town.borrow().leads_from(m, p, middle))
+            },
+            |kind| step_of(library, kind),
         )
     }
 
