@@ -941,7 +941,7 @@ export class WorldEntityLayer {
     this.building = true;
     try {
     await nextTask(); if (signal.aborted) return;
-    if (this.streaming?.phone && !this.farCode) { this.farCode = await import('./far-forms.ts').catch(() => null); if (signal.aborted) return; }   // #8120: without it, what is far is left out
+    if (this.streaming?.phone && !this.farCode) { this.farCode = await loadAlone(() => import('./far-forms.ts')).catch(() => null); if (signal.aborted) return; }   // #8120: without it, what is far is left out
     // the loading bar's total: VOCAB-MECH lazy GLBs (gen-mesh/lazy-assets.ts) — only the eager set, nearest the arrival
     // lane PERF: nearest the arrival target (entity-arrival.ts frames the centre of what was built; ?at= for shots), not the origin
     const m0 = this.model, q = new URLSearchParams(location.search), at = q.get('at')?.split(',').map(Number), eyeQ = q.get('eye')?.split(',').map(Number);

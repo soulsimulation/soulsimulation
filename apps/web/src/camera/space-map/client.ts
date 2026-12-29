@@ -7,6 +7,7 @@
 
 import { SpaceMap } from './space-map.ts';
 import { bodyKind, type MapNode } from './inputs.ts';
+import { loadAlone } from '../../quietly.ts';
 import type { SpaceIn, SpaceOut } from './space-map.worker.ts';
 
 export type SpaceMapClient = {
@@ -50,6 +51,6 @@ export function startSpaceMap(make: () => Worker = mapWorker): SpaceMapClient {
 export function startSpaceMapLater(once: number, make?: () => Worker): SpaceMapClient {
   const map = new SpaceMap(), stats = { lastMs: 0, updates: 0, changes: 0 }, early: Parameters<SpaceMapClient['feed']>[0][] = [];
   let on: SpaceMapClient | null = null, stopped = false;
-  void import('./once.ts').then((m) => { if (stopped) return; on = m.startMapOnce(once, make ?? mapWorker, map, stats); for (const e of early.splice(0)) on.feed(e); });
+  void loadAlone(() => import('./once.ts')).then((m) => { if (stopped) return; on = m.startMapOnce(once, make ?? mapWorker, map, stats); for (const e of early.splice(0)) on.feed(e); }, () => { stopped = true; early.length = 0; });   // without it the camera has no map, as before any world's first tiles
   return { map, stats, feed(e) { if (on) on.feed(e); else if (!stopped) early.push(e); }, stop() { stopped = true; early.length = 0; on?.stop(); } };
 }
