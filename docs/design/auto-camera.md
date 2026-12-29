@@ -56,6 +56,9 @@ This is the default. What `?director=stories` adds stands below it.
   alone and a view with none of those near it (`VIEW_NEAR`) are no scenes. With everybody asleep or idle they are, as before,
   and so is any view where nothing else can be filmed (#11098). Nobody holds the camera by it: a ride whose share is used up
   makes room, after `HOLD_LIMIT` (28 s) without a cut whoever stands beside them counts again, and after `CARRY_HOLD` (45 s) any view.
+- **Next to nothing there.** A view found in the world is measured by what stands in it: every built block as an upright board
+  from the ground to its top, as the lens sees it (`fills`). One filled less than a quarter (`EMPTY_BESIDE`) of the fullest is not
+  offered; what lies flat fills next to nothing. The world's opening view and views somebody named stay.
 - **Draw.** A seeded draw among those within `BAND` (20 %) of the best; who, where and how was shown in the last `NOVELTY`
   (90 s) weighs less.
 - **Holds.** `MIN_HOLD` 8 s to `MAX_HOLD` 24 s, one Soul who only stands there `STILL_HOLD` 12 s
