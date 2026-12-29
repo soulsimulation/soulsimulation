@@ -1,0 +1,263 @@
+//! A thing that a start gives boxes for the first time, since a release gave its kind some (#12015): it gets them, but for
+//! one that would shut off ground that had a way out. That one stays as it was and is named.
+
+use super::borders::{MIDDLE, OUTSIDE, RING, soul, stands_at};
+use super::*;
+use sim::edit::safety::Who;
+
+/// A clipped hedge, 3 m long and 1 m thick, whose kind has a box by now.
+const CLIPPED: &[u8] = br#"{"format":"souls-entry/1","kind":"way:clipped","owner":"thing","geometry":{"bounds_mm":[3000,1200,1000],"solids_mm":[[0,0,1500,500,0,0,1200]]}}"#;
+
+/// The middle of the gap in [`garden`]'s hedge.
+const GAP: [i64; 2] = [-60_000, 56_000];
+
+impl W {
+    fn engine(&self) -> Engine {
+        let (header, scope) = (self.live.header().clone(), Scope([98; 16]));
+        Engine::new(header, self.rules.clone(), vec![], scope).with_loads(&self.entries)
+    }
+
+    /// One of `kind` on the open ground at `at`, mm, put down before its kind had a box.
+    fn put(&mut self, kind: &str, at: [i64; 2]) -> Id {
+        let mut op = self.place((1, self.ground), kind, BTreeMap::new());
+        if let Op::Place { at: spot, .. } = &mut op {
+            spot.position = Vec3::new(at[0] * 1000, 0, at[1] * 1000);
+        }
+        self.edit_with(vec![op], false).expect("put down")[&1]
+    }
+
+    fn write(&mut self, mut effects: Vec<Effect>) -> usize {
+        for (k, e) in effects.iter_mut().enumerate() {
+            e.envelope.sequence = self.live.version() + k as u64;
+        }
+        let n = effects.len();
+        if n > 0 {
+            let part = Part::of_effects(self.live.header().hash().to_bytes(), effects).unwrap();
+            self.live.apply(&part).unwrap();
+        }
+        n
+    }
+
+    /// The whole of what a start writes, written; how many entries.
+    fn begin(&mut self) -> usize {
+        let at = (self.live.tree(), self.live.header(), 9);
+        let effects = at_start(&self.engine(), at, None).expect("it starts");
+        self.write(effects)
+    }
+
+    /// What the world gives at a take or a lift while it runs.
+    fn running(&self) -> Vec<Effect> {
+        let engine = self.engine();
+        engine.resting_geometry(self.live.tree(), 9).unwrap()
+    }
+
+    fn mark(&self, id: Id) -> Option<Value> {
+        let tree = self.live.tree();
+        let n = tree.handle(id).and_then(|h| tree.node(h)).unwrap();
+        n.fields().get(&F_LAID).cloned()
+    }
+
+    /// Which of `first` a start gives [`CLIPPED`]'s box, the mark of each it leaves, and what it says.
+    fn looked(&self, first: &[Id], bodies: &[Who]) -> (Vec<Id>, BTreeMap<Id, u64>, Vec<String>) {
+        let one = [0, 0, 1_500, 500, 0, 0, 1_200].map(int).to_vec();
+        let boxes = Value::Array(vec![Value::Array(one)]);
+        let first = first.iter().map(|id| (*id, boxes.clone())).collect();
+        let (world, sizes) = ((self.live.tree(), self.live.header()), BTreeMap::new());
+        let mut said = Vec::new();
+        let given = given_boxes(world, &self.entries, (bodies, &sizes), first, &mut said);
+        let ([_, given], left) = given.unwrap();
+        (given.into_iter().map(|g| g.0).collect(), left, said)
+    }
+}
+
+/// A garden with a hedge round it that has its boxes, and one gap of 2 m in that.
+fn garden() -> (W, String, Id) {
+    let mut w = W::new();
+    let clipped = w.define_as(CLIPPED.to_vec());
+    let ring = w.edit(vec![w.lay(&w.hedged, &RING)]).unwrap()[&1];
+    w.set(ring, F_OPENINGS, line(&[[4_000, 2_000]])).unwrap();
+    assert!(w.way(OUTSIDE, MIDDLE).is_ok(), "in by the gap");
+    (w, clipped, ring)
+}
+
+/// A hedge that everybody walked through stands across the only way into a garden, and by a release its kind has a box. A
+/// start gives every other one its box, leaves that one as it was, and says which it is. So it stays while the world
+/// runs. Once there is another way in, a start gives it its box too.
+#[test]
+fn a_start_gives_no_box_that_shuts_off_ground_and_says_which_it_left() {
+    let (mut w, clipped, ring) = garden();
+    let across = w.put(&clipped, GAP);
+    let [clear, beside] = [[-80_000, 60_000], [-60_000, 52_000]].map(|at| w.put(&clipped, at));
+    let (given, left, said) = w.looked(&[across, clear, beside], &[]);
+    assert_eq!(given, [clear, beside]);
+    assert_eq!(left, BTreeMap::from([(across, sim::borders::SHUTS)]));
+    let [said] = &said[..] else {
+        panic!("{said:?}")
+    };
+    let name = called(w.live.tree(), across);
+    let names_it = said.starts_with(&name) && said.contains("would shut off the ground at (-");
+    assert!(names_it, "{said}");
+    // The same by all that a start does.
+    assert_eq!(w.begin(), 3);
+    assert_eq!((w.boxes(across), w.mark(across)), (None, Some(int(5))));
+    for id in [clear, beside] {
+        assert!(w.boxes(id).is_some() && w.mark(id).is_none());
+    }
+    assert!(w.way(OUTSIDE, MIDDLE).is_ok() && w.way(MIDDLE, OUTSIDE).is_ok());
+    assert_eq!(w.begin(), 0, "nothing new to write");
+    assert_eq!(w.running(), [], "a take somewhere else");
+    // Another gap, on the other side.
+    let gaps = line(&[[4_000, 2_000], [20_000, 2_000]]);
+    w.set(ring, F_OPENINGS, gaps).unwrap();
+    assert_eq!(w.running(), [], "not while the world runs");
+    assert_eq!(w.begin(), 2, "its box, and its mark taken off");
+    assert_eq!(w.mark(across), Some(int(0)));
+    assert_eq!(w.boxes(across).unwrap().len(), 1);
+    assert!(w.way(OUTSIDE, MIDDLE).is_ok(), "round by the other gap");
+    assert!(w.way([-60_000, 54_000], GAP).is_err(), "it is in the way");
+}
+
+/// Two in a row across the one gap, and one across each of two gaps: whichever get their boxes, the garden is reached.
+#[test]
+fn a_start_leaves_a_way_through_several() {
+    let (mut w, clipped, _) = garden();
+    let row = [[-60_000, 55_000], GAP].map(|at| w.put(&clipped, at));
+    let (_, left, said) = w.looked(&row, &[]);
+    assert!(!left.is_empty() && said.len() == left.len(), "{said:?}");
+    w.begin();
+    assert!(w.way(OUTSIDE, MIDDLE).is_ok());
+
+    let (mut w, clipped, ring) = garden();
+    let gaps = line(&[[4_000, 2_000], [20_000, 2_000]]);
+    w.set(ring, F_OPENINGS, gaps).unwrap();
+    let two = [GAP, [-60_000, 64_000]].map(|at| w.put(&clipped, at));
+    w.begin();
+    assert!(w.way(OUTSIDE, MIDDLE).is_ok());
+    assert!(two.iter().any(|id| w.boxes(*id).is_none()));
+}
+
+/// Whoever stands where its box would be is in its way as in anything's: it stays open until a start that finds nobody
+/// there.
+#[test]
+fn a_start_puts_no_first_box_into_somebody() {
+    let mut w = W::new();
+    let clipped = w.define_as(CLIPPED.to_vec());
+    let [at, other] = [MIDDLE, [-80_000, 60_000]].map(|at| w.put(&clipped, at));
+    let (given, left, said) = w.looked(&[at, other], &[stands_at(&w, MIDDLE)]);
+    assert_eq!(given, [other]);
+    assert_eq!(left, BTreeMap::from([(at, sim::borders::OPEN)]));
+    let [said] = &said[..] else {
+        panic!("{said:?}")
+    };
+    assert!(said.contains("somebody is in it"), "{said}");
+    assert_eq!(w.looked(&[at, other], &[]).1, BTreeMap::new());
+}
+
+/// Before a house's only door, close to its front: the house keeps its way out. One with room before the door gets its box.
+#[test]
+fn a_start_gives_no_first_box_before_a_houses_only_door() {
+    let w = W::new();
+    let town = w.town();
+    let house = town.buildings.iter().find_map(|b| {
+        let out = |l: &&sim::links::Link| l.nodes.contains(&w.ground) && l.blocked.is_none();
+        let ways: Vec<_> = b.links.iter().filter(out).collect();
+        let [l] = &ways[..] else { return None };
+        l.door?;
+        let [p, q] = [0, 1].map(|k| b.place.point(l.line[k]).unwrap());
+        Some(match l.ends[1]?.floor == w.ground {
+            true => (p, q),
+            false => (q, p),
+        })
+    });
+    let (within, before) = house.expect("a house with one door");
+    let [dx, dz] = [before.x - within.x, before.z - within.z].map(|v| v / 1000);
+    let long = (dx * dx + dz * dz).isqrt();
+    let clear = Size::Standard.radius_mm() + sim::ground::MARGIN;
+    // A block 3 m by 3 m, its middle `out` before the house's front.
+    let block = br#"{"format":"souls-entry/1","kind":"way:block","owner":"thing","geometry":{"bounds_mm":[3000,2000,3000],"solids_mm":[[0,0,1500,1500,0,0,2000]]}}"#;
+    for (out, stays) in [(1_700, true), (4_500, false)] {
+        let mut w = W::new();
+        let kind = w.define_as(block.to_vec());
+        let along = |(p, d): (i64, i64)| p / 1000 + (out - clear) * d / long;
+        let id = w.put(&kind, [(before.x, dx), (before.z, dz)].map(along));
+        assert_eq!(w.begin(), 1);
+        assert_eq!(w.boxes(id).is_none(), stays, "{out} mm before the front");
+        assert_eq!(w.mark(id), stays.then(|| int(5)));
+    }
+}
+
+/// One that was left without its box is taken up: in the hands it gets it and is marked no more, so it stands in the way
+/// where it is set down.
+#[test]
+fn one_that_was_left_without_gets_its_box_once_it_is_taken() {
+    let (mut w, clipped, _) = garden();
+    let across = w.put(&clipped, GAP);
+    w.begin();
+    assert_eq!(w.mark(across), Some(int(5)));
+    let text = br#"{"format":"souls-entry/1","kind":"way:walker","owner":"family"}"#;
+    let family = defined::read(text, &|_| false).unwrap();
+    let named = Name::new(&family.full).unwrap();
+    w.rules.kinds.insert(family.full, family.kind);
+    let there = stands_at(&w, OUTSIDE).pose;
+    let mut at_root = there;
+    at_root.frame.node = w.root;
+    at_root.position = Vec3::ZERO;
+    at_root.support = Support::Surface {
+        surface: w.root,
+        height: 0,
+    };
+    let kind = Name::new(&defined::kind().0).unwrap();
+    let says = BTreeMap::from([
+        (defined::NAME, Value::Text(named.clone())),
+        (defined::ENTRY, Value::Bytes(family.bytes)),
+    ]);
+    let definition = Id::new(Scope([0x5e; 16]), 4).unwrap();
+    for (node, kind, pose, fields) in [
+        (definition, kind, at_root, says),
+        (soul(), named, there, BTreeMap::new()),
+    ] {
+        let change = Change::Create {
+            node,
+            kind,
+            pose,
+            audience: Audience::Everyone,
+            fields,
+        };
+        w.write(vec![by_world(pose.frame.node, change)]);
+    }
+    let frame = |node| Frame { node, slot: None };
+    let change = Change::Reparent {
+        node: across,
+        from: frame(w.ground),
+        pose: Pose {
+            frame: frame(soul()),
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+    };
+    w.write(vec![by_world(across, change)]);
+    let gives = w.running();
+    assert_eq!(w.write(gives), 1);
+    assert_eq!(w.boxes(across).unwrap().len(), 1);
+    assert_eq!(w.mark(across), Some(int(0)));
+}
+
+fn by_world(node: Id, change: Change) -> Effect {
+    Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at: 7,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change,
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    }
+}

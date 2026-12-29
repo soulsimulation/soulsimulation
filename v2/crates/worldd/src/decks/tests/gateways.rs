@@ -281,7 +281,7 @@ fn started(w: &mut W, bodies: &[Who]) -> usize {
     let at = (w.live.tree(), &header, 9);
     let (mut effects, after) = stand_in(at, &w.entries, (bodies, &sizes));
     let tree = after.as_ref().unwrap_or(w.live.tree());
-    effects.extend(stand_up((tree, &header, 9), &w.entries, (bodies, &sizes)));
+    effects.extend(stand_up((tree, &header, 9), &w.entries, (bodies, &sizes), Vec::new()).0);
     let n = effects.len();
     if n > 0 {
         let part = part_of(w.live.tree(), &header, effects).unwrap();

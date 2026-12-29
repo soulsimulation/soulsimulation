@@ -340,6 +340,17 @@ pub const GATED: u64 = 3;
 /// in by it: whoever lives there and is out could not come home.
 pub const HOME: u64 = 4;
 
+/// [`F_LAID`] of a thing laid along no line that a world's start left without the boxes its kind has by now: they would
+/// shut off ground that has a way out, or a home (#12015). It gets them once a Soul has taken it away from there, or from
+/// a start that finds the way free.
+pub const SHUTS: u64 = 5;
+
+/// Whether a start left the thing with `fields`, laid along no line, without its boxes ([`OPEN`], [`SHUTS`]).
+pub fn held_back(fields: &BTreeMap<u64, Value>) -> bool {
+    matches!(fields.get(&F_LAID), Some(Value::Uint(OPEN | SHUTS)))
+        && ![F_LINE, F_SOLIDS].iter().any(|f| fields.contains_key(f))
+}
+
 /// Whether node `id` says an opening.
 pub fn opened(tree: &Tree, id: Id) -> bool {
     let n = tree.handle(id).and_then(|h| tree.node(h));
