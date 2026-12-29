@@ -1718,6 +1718,43 @@ fn i11553_undoing_how_weathered_a_thing_is_gives_back_what_it_was() {
     assert_eq!(held(&w), Some(says(&[])), "neither");
 }
 
+/// #11801: the numbers a thing is drawn by, given it for the first time with other boxes, as a library house whose
+/// window was made wider: one undo gives back both, one redo the others.
+#[test]
+fn i11801_the_numbers_a_thing_is_drawn_by_are_undone_with_its_boxes() {
+    use replica::edit::claims::F_PARAMS;
+    const F_SOLIDS: u64 = 12;
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, _, _) = w.furnish(None);
+    let held = |w: &W| {
+        let tree = w.live.tree();
+        let node = tree.node(tree.handle(cr).expect("the crate"));
+        let fields = node.expect("the crate").fields();
+        [F_PARAMS, F_SOLIDS].map(|k| fields.get(&k).cloned())
+    };
+    let set = |field, to| {
+        let node = Ref::Node(cr);
+        Op::Set { node, field, to }
+    };
+    let boxes = |wide: u64| {
+        let row = [0, 0, wide, 100, 0, 0, 300].map(Value::Uint).to_vec();
+        Value::Array(vec![Value::Array(row)])
+    };
+    w.edit(vec![set(F_SOLIDS, boxes(100))], None);
+    assert_eq!(held(&w), [None, Some(boxes(100))]);
+    let says = Value::Bytes(br#"{"openings":[{"id":"window-1","width":1.7}]}"#.to_vec());
+    w.edit(
+        vec![set(F_PARAMS, says.clone()), set(F_SOLIDS, boxes(200))],
+        None,
+    );
+    let (none, wide) = (Value::Bytes(b"{}".to_vec()), [says, boxes(200)].map(Some));
+    let r = w.undo(&mut ok()).expect("undone");
+    assert!(r.stays.is_empty(), "nothing stays");
+    assert_eq!(held(&w), [Some(none), Some(boxes(100))]);
+    w.redo().expect("redone");
+    assert_eq!(held(&w), wide);
+}
+
 /// 0.134 R4: a recolour is undone to the colour before it, and the first one to no tint (the empty list); redo gives
 /// the colour back.
 #[test]

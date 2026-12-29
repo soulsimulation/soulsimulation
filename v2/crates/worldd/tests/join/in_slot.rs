@@ -110,6 +110,7 @@ fn lecture() -> ActivityKind {
         most: 121,
         beat: false,
         follows: None,
+        across: false,
     }
 }
 

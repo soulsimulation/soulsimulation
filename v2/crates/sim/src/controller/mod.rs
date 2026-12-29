@@ -763,6 +763,9 @@ pub struct Controller {
     /// Which way each body held in a place would lie there, head to feet, on the floor it is marked on, 1 m long
     /// ([`Controller::mark_held`]).
     held_along: BTreeMap<Id, [i64; 2]>,
+    /// Who is down on a floor by an act that its stance says nothing of ([`Controller::goes_down`]): the node and the
+    /// point where it went down, and from where to where it lies along the way it faces, µm.
+    down: BTreeMap<Id, (Id, Vec3, [i64; 2])>,
     /// The bodies being carried across a link now, out of `near` while they cross (#6719: a walker still sees them,
     /// through their frames, [`Controller::crossers`]).
     crossing: BTreeSet<Id>,
@@ -1043,6 +1046,7 @@ impl Controller {
         self.woken.remove(&body);
         self.near.remove_body(body);
         self.held_along.remove(&body);
+        self.down.remove(&body);
         self.crossing.remove(&body);
         let was = self
             .bodies
@@ -1403,18 +1407,58 @@ impl Controller {
         true
     }
 
-    /// The way `b` lies, head to feet, on the floor where the near have it (x, z, 1 m long); `None` for one that does not
-    /// lie (#10258). One on the ground lies the way it faced.
-    pub fn lies_along(&self, b: &Moved) -> Option<[i64; 2]> {
+    /// `body` went down where it stands, by an act its stance says nothing of (#11884): `line` is from where to where it
+    /// lies along the way it faces, µm, twice 0 for one that sits. `None`: it is up again. It is up, too, once it is
+    /// somewhere else.
+    pub fn goes_down(&mut self, body: Id, line: Option<[i64; 2]>) {
+        let at = self
+            .body(body)
+            .map(|b| (b.pose.frame.node, b.pose.position));
+        match line.zip(at) {
+            Some((line, (node, p))) => self.down.insert(body, (node, p, line)),
+            None => self.down.remove(&body),
+        };
+    }
+
+    /// Who went down on `node` by such an act and lies from its own point on, the feet there ([`Controller::goes_down`]), in
+    /// id order.
+    pub(crate) fn lie_from_their_feet(&self, node: Id) -> impl Iterator<Item = Id> {
+        (self.down.iter())
+            .filter(move |(_, (on, _, [from, to]))| *on == node && *from >= 0 && from < to)
+            .map(|(id, _)| *id)
+    }
+
+    /// How `b` is down on the floor where the near have it: the way its head has it (x, z, 1 m long), and from where to
+    /// where it lies along that way, µm, twice 0 for one that sits; `None` for one that stands or moves (#10258, #11884).
+    /// One on the ground lies the way it faced.
+    pub fn lies(&self, b: &Moved) -> Option<([i64; 2], [i64; 2])> {
+        /// How far one may have been moved where it lies, µm.
+        const SHIFTED: i64 = 300_000;
         // Nobody who moves over the ground lies: most of those near a walker are asked no further.
-        if b.linear != Vec3::ZERO || self.input(b.id)?.stance != Stance::Lie {
+        if b.linear != Vec3::ZERO {
             return None;
         }
-        if b.pose.support == Support::Slot {
-            return self.held_along.get(&b.id).copied();
+        let held = b.pose.support == Support::Slot;
+        let line = match self.input(b.id)?.stance {
+            Stance::Lie => {
+                let build = self.build(b.id)?;
+                let half = (build.height_mm / 2 - build.size.radius_mm()).max(0) * 1000;
+                [-half, half]
+            }
+            Stance::Sit => [0, 0],
+            Stance::Stand => {
+                let (node, p, line) = self.down.get(&b.id).filter(|_| !held)?;
+                let q = b.pose.position;
+                let there = *node == b.pose.frame.node
+                    && (p.x - q.x).abs().max((p.z - q.z).abs()) <= SHIFTED;
+                there.then_some(*line)?
+            }
+        };
+        if held {
+            return Some((self.held_along.get(&b.id).copied()?, line));
         }
         let front = b.pose.orientation.rotate(Vec3::new(1_000_000, 0, 0)).ok()?;
-        Some([front.x, front.z])
+        Some(([front.x, front.z], line))
     }
 
     /// Hands `body`, held in a slot, over into `frame`, another slot, at `position` in its frame turned by `turn`, for

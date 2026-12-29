@@ -27,10 +27,10 @@
       "places": {
         "in": "this",
         "slots": {
-          "side_a_1": { "at_mm": [-400, 0, 0] },
-          "side_a_2": { "at_mm": [-1000, 0, 0] },
-          "side_a_3": { "at_mm": [-400, 0, 700] },
-          "side_a_4": { "at_mm": [-1000, 0, 700] }
+          "side_a_1": { "at_mm": [-400, 0, 0], "yaw_mdeg": 180000 },
+          "side_a_2": { "at_mm": [-1000, 0, 0], "yaw_mdeg": 180000 },
+          "side_a_3": { "at_mm": [-400, 0, 700], "yaw_mdeg": 180000 },
+          "side_a_4": { "at_mm": [-1000, 0, 700], "yaw_mdeg": 180000 }
         }
       },
       "howto": { "quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, one vote for each Soul and question, and a vote stands. Then ask_next_question, which anyone sends once there is a vote, opens the vote again; the Soul that asks a question does not vote on it. The first side to 5 wins, and the board says so by itself; a new game clears the count, and ask_next_question opens its first vote." }
@@ -42,10 +42,10 @@
       "places": {
         "in": "this",
         "slots": {
-          "side_b_1": { "at_mm": [400, 0, 0] },
-          "side_b_2": { "at_mm": [1000, 0, 0] },
-          "side_b_3": { "at_mm": [400, 0, 700] },
-          "side_b_4": { "at_mm": [1000, 0, 700] }
+          "side_b_1": { "at_mm": [400, 0, 0], "yaw_mdeg": 180000 },
+          "side_b_2": { "at_mm": [1000, 0, 0], "yaw_mdeg": 180000 },
+          "side_b_3": { "at_mm": [400, 0, 700], "yaw_mdeg": 180000 },
+          "side_b_4": { "at_mm": [1000, 0, 700], "yaw_mdeg": 180000 }
         }
       }
     },
