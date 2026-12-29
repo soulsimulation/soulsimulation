@@ -11,10 +11,15 @@
 //!   refuses any other `unknown-soul`.
 //! - `POST /v1/pair/poll` `{secret}` → `{pending: "authorization_pending" | "slow_down", interval?, fault?}`,
 //!   `{refused, device?}` or, once, `{token, grant}`, with `former` for a former Soul's request.
-//! - `POST /v1/pair/waiting` `{world}`, signed in → `{waiting: [{code, device, label, soul, age, former, name}]}`: the world's
-//!   Soul requests still pending, asked from this request's address in the last ten minutes (kept in memory only), so
-//!   the world page the owner has open shows the card (first day, 25 Nov). A creator's request is listed, its grant as
-//!   `soul`, only to the account holding that grant (#5006).
+//! - `POST /v1/pair/mark` `{world}`, signed in → `{mark}` (#11909): New Soul's text on that person's page carries it
+//!   (`instructions.md?for=<mark>`), and the agent's request brings it as `for`, answered `marked: true` when it stands.
+//!   That request is then that account's alone: another's show, approval or decline of it is refused 403 `not-offered`.
+//! - `POST /v1/pair/waiting` `{world}`, signed in → `{waiting: [{code, device, label, soul, age, former, name, yours,
+//!   near}]}`: the world's requests still pending, asked in the last ten minutes, that the world page the person has open
+//!   shows (first day, 25 Nov). `yours: true`: this account's own, by its page's mark or by the Soul it names. `yours:
+//!   false`: asked from this request's address (`near`; kept in memory only) with no mark, so only the code says whose it
+//!   is; one known to be another account's is not listed. A creator's request is listed, its grant as `soul`, only to the
+//!   account holding that grant (#5006).
 //! - `GET /pair` → the approval card. It shows and changes nothing until the signed-in owner acts in it.
 //! - `POST /v1/pair/show` (the card: its device, label, soul, scope, world, name, …) and `POST /v1/pair/approve`
 //!   `{code, confirm: true}` (#7891: with `soul`, one of the owner's Souls, or `name`, a new Soul's, for a new-Soul
@@ -212,11 +217,25 @@ pub fn route(
                         // superseded: its card says "Replaced", never a silent overwrite
                         let replaced = text(&b, "replaces")
                             .and_then(|old| p.supersede(&old, now()).ok().flatten());
+                        // #11909: brought from the text of a signed-in person's page: offered to that person alone. Kept
+                        // before the address, by which pages on the same network are offered an unmarked one.
+                        let marked = match (text(&b, "for"), text(&b, "world")) {
+                            (Some(mark), Some(w)) => {
+                                match p.ask_marked(&a.code, &mark, &w, now()) {
+                                    Ok(took) => Some(took),
+                                    Err(e) => return Some(refuse(500, e)),
+                                }
+                            }
+                            _ => None,
+                        };
                         if let Some(ip) = from {
                             p.ask_from(&a.code, ip, now());
                         }
                         let mut answer = json!({"code": a.code, "link": format!("{}/pair?code={}", p.public_url, a.code),
                                "interval": a.interval, "replaced": replaced});
+                        if let Some(took) = marked {
+                            answer["marked"] = json!(took);
+                        }
                         // #7561: a new Soul's look, kept for its birth; one refused is named here, and the request
                         // stands (the Soul is born with its seeded look)
                         match b.get("look") {
@@ -280,8 +299,24 @@ pub fn route(
                 }
             }
         }
-        // First day (25 Nov): the world page the signed-in owner has open lists this world's pending Soul requests
-        // asked from the same address, so the card comes up there; the owner matches the code before approving.
+        // #11909: the mark New Soul's text carries on this signed-in person's page of `world`
+        ("POST", "/v1/pair/mark") => {
+            let b = body();
+            let account = match signed_in(app, bearer, &b) {
+                Ok(a) => a,
+                Err(e) => return Some(refuse(status_of(e), e)),
+            };
+            let Some(world) = text(&b, "world") else {
+                return Some(refuse(400, "world"));
+            };
+            match p.mark(&account, &world, now()) {
+                Ok(mark) => json(200, json!({ "mark": mark }), "mark"),
+                Err(e @ "world") => refuse(400, e),
+                Err(e) => refuse(500, e),
+            }
+        }
+        // First day (25 Nov): the world page the signed-in owner has open lists this world's pending requests: its own
+        // (`yours`, #11909), and those asked from the same address, which it matches by the code before approving.
         ("POST", "/v1/pair/waiting") => {
             let b = body();
             let account = match signed_in(app, bearer, &b) {
@@ -291,18 +326,15 @@ pub fn route(
             let Some(world) = text(&b, "world").filter(|w| super::souls::is_world(w)) else {
                 return Some(refuse(400, "world"));
             };
-            let Some(ip) = from else {
-                return Some(json(200, json!({"waiting": []}), "waiting"));
-            };
             // #5006 row 3: the world's creator sees its agent's creator request too (its grant as `soul`).
             let held = app.store.grants(&account).unwrap_or_default();
             let holds = |g: &str| held.iter().any(|(h, _)| h == g);
-            match p.waiting(&world, ip, now(), holds) {
+            match p.waiting(&account, &world, from, now(), holds) {
                 Ok(list) => json(
                     200,
-                    json!({"waiting": list.into_iter().map(|(code, device, label, soul, age, former, name)| json!({
-                        "code": code, "device": device, "label": label, "soul": soul, "age": age, "former": former,
-                        "name": name,
+                    json!({"waiting": list.into_iter().map(|w| json!({
+                        "code": w.code, "device": w.device, "label": w.label, "soul": w.soul, "age": w.age,
+                        "former": w.former, "name": w.name, "yours": w.yours, "near": w.near,
                     })).collect::<Vec<_>>()}),
                     "waiting",
                 ),
@@ -337,6 +369,7 @@ pub fn route(
                         a.already(),
                     ),
                     Err(e @ "code-guesses") => refuse(429, e),
+                    Err(e @ "not-offered") => refuse(403, e),
                     Err(e) => refuse(fault(e).unwrap_or(404), e),
                 }
             } else if b.get("confirm").and_then(Value::as_bool) != Some(true) {
@@ -392,6 +425,7 @@ pub fn route(
                     },
                     Err(("code-guesses", _)) => refuse(429, "code-guesses"),
                     Err((e @ "unknown-code", _)) => refuse(404, e),
+                    Err((e @ "not-offered", _)) => refuse(403, e),
                     Err((e, device)) => json(
                         fault(e).unwrap_or(409),
                         json!({"refused": e, "device": device}),
@@ -418,6 +452,7 @@ pub fn route(
                 }
                 Ok(Declined::Approved) => refuse(409, "already-approved"),
                 Err(e @ "code-guesses") => refuse(429, e),
+                Err(e @ "not-offered") => refuse(403, e),
                 Err(e @ "store") => refuse(500, e),
                 Err(_) => refuse(404, "unknown-request"),
             }

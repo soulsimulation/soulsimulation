@@ -54,10 +54,11 @@ test('the creator\'s agent request shows only on its own world\'s page, for its 
   assert.equal(list.length, 2, 'a creator grant is a well-formed request');
   assert.equal(isCreatorRequest(list[0]!), true);
   assert.equal(isCreatorRequest(list[1]!), false);
-  assert.equal(nextWaiting(list, new Set(), GRANT)?.code, 'BCDF-GHJK', 'the owner: its agent\'s request first');
-  assert.equal(nextWaiting(list, new Set(), null)?.code, 'LMNP-QRST', 'anyone else: never a creator\'s request');
-  assert.equal(nextWaiting(list, new Set(), `creator-${'3c'.repeat(16)}-1`)?.code, 'LMNP-QRST', 'another world\'s creator grant is not this page\'s');
-  assert.equal(nextWaiting(list, new Set(['BCDF-GHJK']), GRANT)?.code, 'LMNP-QRST', 'a closed card stays closed');
+  assert.equal(nextWaiting(list, new Set(), GRANT).mine?.code, 'BCDF-GHJK', 'the owner: its agent\'s request first');
+  assert.equal(nextWaiting(list, new Set(), null).mine, null, 'anyone else: never a creator\'s request');
+  assert.deepEqual(nextWaiting(list, new Set(), null).asking.map((w) => w.code), ['LMNP-QRST']);
+  assert.equal(nextWaiting(list, new Set(), `creator-${'3c'.repeat(16)}-1`).mine, null, 'another world\'s creator grant is not this page\'s');
+  assert.equal(nextWaiting(list, new Set(['BCDF-GHJK']), GRANT).mine, null, 'a closed card stays closed');
 });
 
 test('#5764: a request approved on the agent\'s link gives the card on the open world page the Soul it made', () => {

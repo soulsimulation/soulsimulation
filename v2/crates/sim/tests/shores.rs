@@ -1030,6 +1030,48 @@ fn i8992_a_walks_level_under_a_deck_is_judged_with_the_bodys_own_abilities() {
     assert!(deck_too, "a point of the deck is walked to on the deck");
 }
 
+/// #11386: where a walk to a point under a deck's very edge is foretold to end, as the walk itself goes: on the deck for
+/// one who is on it, on the ground for one on another deck, as high or higher. Before, the deck nearest the walker's own
+/// height was named for all of them.
+#[test]
+fn i11386_a_walk_under_a_decks_edge_from_another_deck_is_foretold_on_the_ground() {
+    let deck = |name: &str, x: i64, y: i64| {
+        format!(
+            r#"{{"id": "{name}", "def": "core-platform@1", "ref": "core-platform@1", "parent": null,
+            "pose": [{x}, 0, 8000, 0], "world": [{x}, 0, 8000, 0], "scale_ppm": 1000000, "name": "{name}", "solids": [],
+            "floors": [{{"level": 0, "y": {y}, "polygon": [[-1000, -1000], [1000, -1000], [1000, 1000], [-1000, 1000]]}}]}}"#
+        )
+    };
+    let kind =
+        r#"{"ref": "core-platform@1", "hash": "ac", "name": "core:platform", "form": "point"}"#;
+    for high in [2_400, 6_000] {
+        let things = [deck("low", 1_500, 2_400), deck("other", 14_500, high)].join(", ");
+        let (mut t, nodes) = common::town_of(
+            world_with(Pond::Shallow, kind, &things),
+            b"souls/shores-edge/1",
+        );
+        let (ground, low, other) = (
+            nodes["ground"],
+            nodes["low/floor-0"],
+            nodes["other/floor-0"],
+        );
+        let edge = um([2.35, 8.0]);
+        let at = |y: i64| Vec3::new(0, y * 1_000, 0);
+        let (on_it, off_it) = t.with_ground(|_, g| {
+            let who = common::id(1);
+            (
+                g.walk_ends_on(who, (low, at(2_400)), ground, edge),
+                g.walk_ends_on(who, (other, at(high)), ground, edge),
+            )
+        });
+        println!(
+            "#11386 on the ground under the edge: from that deck {on_it}, from one {high} mm up {off_it}"
+        );
+        assert!(!on_it, "whoever is on that deck stays on it");
+        assert!(off_it, "from another deck, {high} mm up, it is the ground");
+    }
+}
+
 /// #10293: one who stands in the pond comes to a thing on its shore, on whose stand point somebody rests: its walk ends
 /// on a free place beside them, and there is a way there out of the water.
 #[test]
