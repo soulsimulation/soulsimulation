@@ -145,10 +145,13 @@ function parseWithImages(l: GLTFLoader, buffer: ArrayBuffer, path: string): Prom
   return parsed.then((g) => { release(); return g; }, (e: unknown) => { release(); throw e; });
 }
 export function assetFailed(sha: string) { return failed.has(sha); }
+/** Code on its way that draws something in the world (fx/given-off-late.ts): a still waits for it as for a model. */
+const parts = new Set<Promise<unknown>>();
+export function settlesWith(part: Promise<unknown>) { parts.add(part); const gone = () => { parts.delete(part); }; part.then(gone, gone); }
 /** W1: shot readiness includes parsing, texture upload and attached GLBs, without a fixed delay. */
 export async function whenAssetsSettled() {
   for (;;) {
-    const pending = [...cache.values()].filter(e => !e.settled).map(e => e.p);
+    const pending: Promise<unknown>[] = [...[...cache.values()].filter(e => !e.settled).map(e => e.p), ...parts];
     if (!pending.length) return;
     await Promise.allSettled(pending);
   }

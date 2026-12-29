@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { WorldDirector } from '../src/WorldDirector.ts';
-import { FIGURE_ALONE, FIGURE_WAIT, FIRST, staysOnArrival, Waiting } from '../src/camera/broadcast-opening.ts';
+import { FIGURE_ALONE, FIGURE_WAIT, FIRST, OVERVIEW_LATE, OVERVIEW_STANDS, staysOnArrival, Waiting } from '../src/camera/broadcast-opening.ts';
 import { arrivalMark } from '../src/arrival-marks.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
 
@@ -49,7 +49,7 @@ test('the first picture runs on without a cut when the rest is built', async () 
 });
 
 test('the world built, the camera goes to a Soul at once, or as soon as one has its figure; not to one asleep', async () => {
-  for (const night of [.1, .8]) for (const late of [0, 6]) for (const from of [4, 21.3, 40]) {
+  for (const night of [.1, .8]) for (const late of [0, 6]) for (const from of [OVERVIEW_STANDS, 21.3, 40]) {
     let first: Hints['first'] = { eye: [60, 25, 0], target: [0, 3, 0] }, undrawn = new Set(late ? ['a', 'b'] : []); const p = await page(['a', 'b'], () => ({ first, undrawn: () => undrawn, views: hall, daylight: night }));
     assert.deepEqual(filmed(p, 0, from), ['']); first = null;
     if (late) { assert.deepEqual(filmed(p, from, from + late), [''], 'no Soul without a figure'); undrawn = new Set(); }
@@ -60,6 +60,11 @@ test('the world built, the camera goes to a Soul at once, or as soon as one has 
   filmed(p, 0, 4); first = null; assert.deepEqual(filmed(p, 4, 6), ['']);
 });
 
+test('who looks at the past while a phone still builds keeps the first picture until somebody can be seen, as before', async () => {
+  let first: Hints['first'] = { eye: [60, 25, 0], target: [0, 3, 0] }, undrawn = new Set(['a']), past = false; const p = await page(['a'], () => ({ first, undrawn: () => undrawn, past, views: hall }));
+  const on = (from: number, to: number) => { for (let t = from; t < to; t += .1) assert.equal(p.at(t)!.shot, 'tour:push:' + FIRST, `at ${t.toFixed(1)}`); };
+  on(0, 2); past = true; on(2, 5); first = null; on(5, 6); undrawn = new Set(); assert.ok(filmed(p, 6.1, 40).includes('a'));
+});
 test('whose figure to fetch first: the Souls without one, the one in the busier scene first; nobody once all are drawn', async () => {
   let undrawn = new Set(['a', 'b']), first: Hints['first'] = { eye: [60, 25, 0], target: [0, 3, 0] };
   const p = await page(['a', 'b', 'c'], () => ({ first, undrawn: () => undrawn, views: hall }), 'idle', { b: 'dance', c: 'dance' });
@@ -130,4 +135,48 @@ test('a look back starts without the live list of Souls; a Soul gone from the li
   list = new Map([['a', false], ['c', false]]); const q = await page(['a', 'c'], () => ({ sleep: () => list }), 'idle', { c: 'dance' });
   assert.deepEqual(filmed(q, 0, 1), ['c']); list = new Map([['a', false]]); const here = () => (q.b as unknown as { people: string[] }).people.join();
   filmed(q, 1, 3.7); assert.equal(here(), 'a,c'); filmed(q, 3.7, 4.3); assert.equal(here(), 'a'); filmed(q, 4.3, 10); assert.ok(!filmed(q, 10, 40).includes('c'), 'its shot has run out');
+});
+
+test('a phone\'s first picture goes nowhere: no travel is asked for, and it ends on the picture a Soul has their figure (#11376)', async () => {
+  let first: Hints['first'] = { eye: [60, 25, 0], target: [0, 3, 0] }, undrawn = new Set(['a', 'b']), asked = 0; const p = await page(['a', 'b'], () => ({ first, undrawn: () => undrawn, views: hall }), 'dance');
+  (p.b as unknown as { firstModule: unknown }).firstModule = async () => { asked++; throw new Error('not on a phone'); }; p.b.opening = { id: 'god:hall', tour: true };
+  const shots: string[] = [], play = (from: number, to: number) => { for (let t = from; t < to - .01; t += .1) { const s = p.at(t)!.shot; if (shots.at(-1) !== s) shots.push(s); } };
+  play(0, 8); first = null; play(8, 14); assert.deepEqual(shots, ['tour:push:' + FIRST], 'it stands till then, all built or not'); assert.equal((p.b as unknown as { stage: { arriving?: unknown } }).stage.arriving || false, false);
+  undrawn = new Set(); p.at(14); assert.ok(p.inner.choice?.focus, 'at once'); play(14.1, 40); assert.ok(!shots.slice(1).some(x => x === 'first-move' || x === 'tour:push:' + FIRST), shots.join()); assert.equal(asked, 0);
+});
+
+// #11376: a world opens on its heart, by day and by night, whoever is about (quality-tier.ts says on which devices)
+const heart = { id: 'world:heart', p: [60, 25, 0] as const, target: [0, 8, 0] as const };
+const shots = (p: Awaited<ReturnType<typeof page>>, from: number, to: number) => { const out: string[] = []; for (let t = from; t < to; t += .1) { const w = p.at(t)?.shot === 'tour:push:' + FIRST ? 'heart' : p.inner.choice?.focus ?? ''; if (out.at(-1) !== w) out.push(w); } return out; };
+test('the opening view comes first by night, by day with nobody near it, and on a phone; behind the card it waits; then a Soul', async () => {
+  for (const daylight of [.05, .9]) for (const phone of [false, true]) for (const views of [hall, []]) {
+    const p = await page(['a', 'b'], () => ({ views, daylight })); if (phone) p.b.openingShown(); p.b.opening = heart;
+    assert.deepEqual(shots(p, 0, 9), ['heart'], 'the card is up: nobody sees it yet');
+    const at0 = p.at(9)!.pose!; assert.deepEqual([at0.position, at0.target], [heart.p, heart.target], 'the poster\'s own pose, and it has not moved');
+  }
+  arrivalMark('card-done');
+  for (const daylight of [.05, .9]) for (const phone of [false, true]) for (const views of [hall, []]) {
+    const p = await page(['a', 'b'], () => ({ views, daylight })); if (phone) p.b.openingShown(); (p.b as unknown as { cardAt: number }).cardAt = 9; p.b.opening = heart;
+    assert.deepEqual(shots(p, 9, 9 + OVERVIEW_STANDS - .2), ['heart']); assert.match(shots(p, 9 + OVERVIEW_STANDS - .2, 9 + OVERVIEW_STANDS + 1).at(-1)!, /^[ab]$/, `then a Soul (${daylight}, ${phone})`);
+    assert.ok(!shots(p, 9 + OVERVIEW_STANDS + 1, 60).includes('heart'), 'once');
+  }
+});
+
+test('a world with nobody in it opens on its heart too', async () => {
+  const p = await page([], () => ({ views: hall })); (p.b as unknown as { cardAt: number }).cardAt = 0; p.b.opening = heart;
+  assert.deepEqual(shots(p, 0, 14.8), ['heart'], 'there is nobody to go to: it stands'); assert.ok(p.at(15.1)!.shot!.startsWith('tour:')); assert.notEqual(p.at(15.2)!.shot, 'tour:push:' + FIRST);
+});
+
+test('a recording, and a viewer who comes over from another camera later, open on no heart; nor does one who comes back to it', async () => {
+  const p = await page(['a'], () => ({ views: hall, past: true })); p.b.opening = heart; assert.ok(!shots(p, 0, 9).includes('heart'));
+  const q = await page(['a'], () => ({ views: hall })); (q.b as unknown as { cardAt: number }).cardAt = 0; q.b.opening = heart; assert.ok(!shots(q, OVERVIEW_LATE + .5, 20).includes('heart'));
+  const r = await page(['a'], () => ({ views: hall })); (r.b as unknown as { cardAt: number }).cardAt = 0; r.b.opening = heart; assert.deepEqual(shots(r, 0, 2), ['heart']); assert.ok(!shots(r, 2 + OVERVIEW_STANDS + .5, 20).includes('heart'));
+});
+
+test('the page can ask whether it opens on its overview: from the start until that has ended, and not without one', async () => {
+  arrivalMark('card-done'); const p = await page(['a'], () => ({ views: hall })); assert.equal(p.b.opensOnOverview, false, 'a link to a Soul: none is set'); p.b.opening = heart; assert.equal(p.b.opensOnOverview, true, 'before the first picture');
+  (p.b as unknown as { cardAt: number }).cardAt = 9; const was: boolean[] = []; for (let t = 0; t < 30; t += .1) { const says = p.b.opensOnOverview, shown = p.at(t)?.shot === 'tour:push:' + FIRST; assert.equal(says, shown, `asked before the picture at ${t.toFixed(1)} s`); if (was.at(-1) !== shown) was.push(shown); }
+  assert.deepEqual(was, [true, false]);
+  const q = await page(['a'], () => ({ views: hall, past: true })); q.b.opening = heart; assert.equal(q.b.opensOnOverview, false, 'a recording'); q.at(0); assert.equal(q.b.opensOnOverview, false);
+  const r = await page(['a'], () => ({ first: { eye: [9, 9, 9] as const, target: [0, 0, 0] as const } })); assert.equal(r.at(0)?.shot, 'tour:push:' + FIRST); assert.equal(r.b.opensOnOverview, false, 'today\'s framing of a world without a heart');
 });
