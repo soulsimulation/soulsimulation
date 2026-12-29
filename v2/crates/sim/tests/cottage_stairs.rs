@@ -20,7 +20,7 @@ use replica::pose::{Frame, Quat, Vec3};
 use replica::tree::Handle;
 use replica::world_model::plain;
 use sim::ground::scene::solids_under;
-use sim::ground::sizes::needs;
+use sim::ground::sizes::needs_mm;
 use sim::ground::{BODY_HIGH, BODY_LOW, with_clearance};
 use sim::host::Runner;
 use sim::links::swept::in_the_way;
@@ -485,7 +485,7 @@ fn i8883_each_size_up_and_down_every_eden_cottage_flight() {
                 Err(e) => println!("  STOPPED {what}: {e}"),
             }
             // Every size up to medium has a way up and down every flight it fits.
-            let fits = needs(Kind::Stairs, size.radius_mm()) <= fl.width;
+            let fits = needs_mm(Kind::Stairs, size.radius_mm()) <= fl.width;
             if *size <= Size::Medium && fits && res.is_err() {
                 wrong.push(format!("{size:?} room={room} {what}"));
             }

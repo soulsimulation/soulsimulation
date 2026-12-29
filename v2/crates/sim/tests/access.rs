@@ -37,7 +37,7 @@ use replica::tree::Handle;
 use replica::world_model::plain;
 use sim::ground::Piece;
 use sim::ground::scene::Scene;
-use sim::ground::sizes::needs;
+use sim::ground::sizes::needs_mm;
 use sim::links::last_way::{KEPT, kept_ways};
 use sim::links::{Building, Kind};
 use sim::routes::ALL;
@@ -361,7 +361,7 @@ fn ways(t: &Town, thing: Id, floor: Id, size: Size, reading: Reading) -> String 
         .map(|l| {
             let wide = l.width / 1_000;
             let why = match l.blocked {
-                _ if wide < needs(l.kind, size.radius_mm()) => "link-too-narrow",
+                _ if wide < needs_mm(l.kind, size.radius_mm()) => "link-too-narrow",
                 why => why.unwrap_or("open"),
             };
             format!("{:?} {wide} mm {why}", l.kind)

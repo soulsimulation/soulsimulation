@@ -28,7 +28,7 @@ const FLIGHT_SPARE: i64 = 5;
 /// The width a body of `radius` mm needs on a way of `kind`, mm (#11952). A flight is walked along its own line, so the
 /// body's own width and [`FLIGHT_SPARE`] is enough; a doorway or a step is walked over ground that keeps the body's clearance. A ladder is
 /// climbed facing it: its width is not the body's.
-pub const fn needs(kind: Kind, radius: i64) -> i64 {
+pub const fn needs_mm(kind: Kind, radius: i64) -> i64 {
     match kind {
         Kind::Ladder => 0,
         Kind::Stairs | Kind::Ramp => 2 * (radius + FLIGHT_SPARE),
@@ -36,9 +36,9 @@ pub const fn needs(kind: Kind, radius: i64) -> i64 {
     }
 }
 
-/// A way of `kind`, `width_um` wide (0: not known), is too narrow for a body of `radius` mm ([`needs`]).
+/// A way of `kind`, `width_um` wide (0: not known), is too narrow for a body of `radius` mm ([`needs_mm`]).
 pub fn too_narrow(kind: Kind, width_um: i64, radius: i64) -> bool {
-    width_um > 0 && width_um < needs(kind, radius) * 1000
+    width_um > 0 && width_um < needs_mm(kind, radius) * 1000
 }
 
 fn refusal(name: &'static str, detail: String) -> Refusal {
@@ -180,14 +180,14 @@ mod tests {
         let of = |f: &dyn Fn(i64) -> i64| Size::ALL.map(|s| f(s.radius_mm()));
         assert_eq!(of(&clearance), [MARGIN, MARGIN, 50, MARGIN, MARGIN]);
         assert_eq!(
-            of(&|r| needs(Kind::Doorway, r)),
+            of(&|r| needs_mm(Kind::Doorway, r)),
             [520, 680, 880, 1_120, 2_720]
         );
         assert_eq!(
-            of(&|r| needs(Kind::Stairs, r)),
+            of(&|r| needs_mm(Kind::Stairs, r)),
             [410, 570, 790, 1_010, 2_610]
         );
-        assert_eq!(of(&|r| needs(Kind::Ladder, r)), [0; 5]);
+        assert_eq!(of(&|r| needs_mm(Kind::Ladder, r)), [0; 5]);
         assert!(!too_narrow(Kind::Stairs, 790_000, 390));
         assert!(too_narrow(Kind::Stairs, 789_000, 390));
         assert!(
