@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import { coreLibrary } from '@souls/world-compiler';
 import { GENERATORS, type Value } from '@souls/generators';
 import { buildingLayout } from '../../../../packages/generators/src/building.ts';
-import { doorPostsEnd } from '../../../../packages/generators/src/door-posts.ts';
+import { doorBeam } from '../../../../packages/generators/src/door-frame.ts';
+import { expandKitProgram } from '@souls/generators';
+import { leafToFrame } from './kit-leaf.ts';
 import { buildingBuffers } from './building-buffers.ts';
 
 const defaults = (fields: Record<string, { default?: unknown }>) => Object.fromEntries(Object.entries(fields).filter(([, f]) => f.default !== undefined).map(([k, f]) => [k, f.default as Value]));
@@ -65,10 +67,10 @@ test('shutters keep to the wall: none past the corner of the house or over the w
   assert.ok(reach([slid(mid - 0.6), more(mid + 0.6)]).every((xs) => !xs.length), 'none between two that stand close');
 });
 
-test('over the door thing in a bare doorway the wall is closed down to its posts, and no plinth stands in a wide door', () => {
-  const args = def.make.kind === 'gen' ? def.make.args as Record<string, unknown> : {}, front = buildingLayout(own, args).openings.find((o) => o.id === 'front-door')!, posts = doorPostsEnd(front.height, 0.1);
-  assert.ok(Math.abs(2.23 * 0.9 - 0.1 - posts) < 1e-9 && posts < front.height - 0.1, `the posts end ${posts} m over the floor`);
-  for (const width of [1.2, 1.6, 2]) {
+test('over the door thing in a bare doorway the wall is closed down to its beam, and no plinth stands in a wide door', () => {
+  const args = def.make.kind === 'gen' ? def.make.args as Record<string, unknown> : {}, front = buildingLayout(own, args).openings.find((o) => o.id === 'front-door')!, beam = doorBeam(front.height, 0.1);
+  assert.ok(Math.abs(2.27 * 0.9 - 0.1 - beam) < 1e-9 && beam < front.height - 0.1, `the beam begins ${beam} m over the floor`);
+  for (const width of [0.8, 1.2, 1.6, 2]) {
     const L = buildingLayout({ ...own, openings: [{ of: [...front.at], floor: 0, width }] as unknown as Value }, args), doors = L.openings.filter((o) => o.kind === 'door'); assert.equal(doors.find((o) => o.id === 'front-door')!.width, width);
     const tri = buildingBuffers({ L, params: own, presetTrim: undefined, paint: '#888888', seed: 1 }).raw.flatMap((s) => Array.from({ length: s.p.length / 9 }, (_, i) => Array.from(s.p.slice(i * 9, i * 9 + 9))));
     for (const o of doors) {
@@ -77,10 +79,25 @@ test('over the door thing in a bare doorway the wall is closed down to its posts
       const covered = (along: number, y: number) => tri.some((t) => { if ([0, 3, 6].some((k) => Math.abs(t[k + through] - mid[through]) > 0.2)) return false;
         const p = [0, 3, 6].map((k) => [t[k + across] - mid[across] - along, t[k + 1] - 0.1 - y]), side = p.map((a, i) => { const b = p[(i + 1) % 3]; return a[0] * b[1] - a[1] * b[0]; });
         return Math.abs(side[0] + side[1] + side[2]) > 1e-6 && (side.every((v) => v > 0) || side.every((v) => v < 0)); });
+      const over = o.width < 0.96 ? o.height : beam; // a doorway too narrow for the door thing stays bare, up to its top
       for (const along of [-0.41, 0.013, 0.42].map((k) => k * o.width)) {
-        for (const y of [posts + 0.01, posts + 0.06, o.height - 0.03]) assert.ok(covered(along, y), `${o.id}, ${width} m: open ${y} m over the floor`);
-        for (const y of [0.15, 0.31, 1.03, posts - 0.03]) assert.ok(!covered(along, y), `${o.id}, ${width} m: something stands in it ${y} m over the floor, ${along} m from its middle`);
+        for (const y of over < o.height ? [beam + 0.01, beam + 0.06, o.height - 0.03] : []) assert.ok(covered(along, y), `${o.id}, ${width} m: open ${y} m over the floor`);
+        for (const y of [0.15, 0.31, 1.03, over - 0.03]) assert.ok(!covered(along, y), `${o.id}, ${width} m: something stands in it ${y} m over the floor, ${along} m from its middle`);
       }
     }
   }
+});
+
+test('a shut leaf ends at its frame\'s beam and the posts carry it; the beam, what is on the leaf and everything without such a frame stay', () => {
+  const box = (s: { at: number[]; size?: number[]; h?: number; kind: string }) => (s.kind === 'box' ? [s.at[1] - s.size![1] / 2, s.at[1] + s.size![1] / 2] : [s.at[1], s.at[1] + s.h!]);
+  const touched: string[] = [];
+  for (const d of coreLibrary().all()) {
+    if (d.make.kind !== 'gen' || !d.make.gen.startsWith('kit')) continue;
+    const was = expandKitProgram(d.make.args, defaults(d.params as Record<string, { default?: unknown }>)), is = leafToFrame(was); if (is === was) continue;
+    touched.push(d.ref); assert.equal(is.shapes.length, was.shapes.length);
+    const moved = is.shapes.filter((s, i) => s !== was.shapes[i]), beam = is.shapes.find((s) => s.kind === 'extrude' && s.at[1] === 2.27)!;
+    assert.ok(was.shapes.includes(beam), 'the beam is as it was'); assert.equal(moved.length, 3, 'the panel and two posts');
+    is.shapes.forEach((s, i) => { if (s === was.shapes[i]) return; const [foot, top] = box(s), under = beam.at[1] - top; assert.ok(Math.abs(foot - box(was.shapes[i])[0]) < 1e-9, 'its foot stays'); assert.ok(under > -1e-9 && under <= (s.role ? 0.0121 : 1e-9), `${s.kind} ends ${under} m under the beam`); });
+  }
+  assert.deepEqual(touched.sort(), ['core-door@1', 'core-door@2', 'core-door@3']);
 });

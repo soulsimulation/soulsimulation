@@ -9,6 +9,7 @@ import { flameClusters, flameHint, isFlameShape, isSmokeShape, mountFlames, smok
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { shapeFaceMeshes } from './faces.ts'; // XP8 hook
 import { kitClassSurface, kitSurfaceAttribute, kitSurfaceSuffix } from './kit-surfaces.ts'; // Y1 / XP7 hook
+import { leafToFrame } from './kit-leaf.ts'; // #11801
 import { addShadowProxy } from './shadow-proxy.ts';
 import { isHome, lightHomeWindows } from './home-windows.ts';
 import { recolourOf } from './vocab-look.ts';
@@ -173,7 +174,7 @@ export function kitWhenKey(args: KitArgs | KitProgramArgs, params: Record<string
 }
 export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'> & { params?: Record<string, unknown>; state?: Record<string, unknown>; flameHint?: boolean; smokeFx?: boolean; args?: Record<string, unknown>; plant?: 'tree' | 'small' | null }): THREE.Group {
   // K2 hook: the same expansion runs before physics and before mesh construction.
-  const args = expandKitProgram(input, ctx.params);
+  const args = leafToFrame(expandKitProgram(input, ctx.params));
   const root = new THREE.Group();
   const byClass = new Map<string, THREE.BufferGeometry[]>();
   const byRole = new Map<string, KitShape[]>(), smoke: KitShape[] = [], discs: Disc[] = [];

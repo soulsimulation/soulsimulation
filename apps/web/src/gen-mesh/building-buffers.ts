@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import type { Value } from '@souls/generators';
 import type { BuildingLayout } from '../../../../packages/generators/src/building.ts';
-import { doorPostsEnd } from '../../../../packages/generators/src/door-posts.ts';
+import { doorBeam, DOOR_NARROWEST } from '../../../../packages/generators/src/door-frame.ts';
 import { Builder, hashStr, mix, rng, type Col, type RawSoup } from './building-kit.ts';
 
 type V2 = [number, number];
@@ -262,9 +262,9 @@ function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: Wa
   const jc = w.exterior ? o.trim : '#d8cbb1', into = 0.004;
   for (const sd of [-1, 1]) b.box(cx + sd * (hw + 0.035 - into), o.base, 0, 0.07, op.height + 0.07, T + 0.04, jc);
   b.box(cx, o.base + op.height - into, 0, op.width + 0.14, 0.08, T + 0.04, jc);
-  // #11801: over the frame of the door thing that stands in a bare doorway the lintel comes down to its posts, else there is a gap one sees through
-  const posts = op.leaf === false ? doorPostsEnd(op.height, FLOOR0) - 0.005 : op.height;
-  if (op.height - posts > 0.01) b.box(cx, o.base + posts, 0, op.width, op.height - posts, T + 0.03, jc);
+  // #11801: over the frame of the door thing that stands in a bare doorway the lintel comes down to its beam, else there is a gap one sees through
+  const beam = op.leaf === false && op.width >= DOOR_NARROWEST ? doorBeam(op.height, FLOOR0) - 0.004 : op.height;
+  if (op.height - beam > 0.01) b.box(cx, o.base + beam, 0, op.width, op.height - beam, T + 0.03, jc);
   // the leaf, standing open into the room (hinged on the left jamb); a bare doorway (op.leaf false) has none: a door
   // thing set in it is the door (#2282)
   if (op.leaf !== false) {

@@ -3,10 +3,10 @@
 // way the wall's outward normal does (core/door@2 swings out), stretched to the opening. Pure: the same params, args and
 // pose give the same doors, so a template rewrite and a live-world migration place the same things.
 import { buildingLayout, buildingPhysics } from './building.ts';
-import { doorStretchY } from './door-posts.ts';
+import { doorStretchY } from './door-frame.ts';
 
 /** core/door@2's frame is 1.16 m wide and 2.33 m tall at stretch 1; its stretch params are bounded to these. */
-const FRAME_W = 1.16, SX: [number, number] = [0.8, 1.8]; // its height: door-posts.ts
+const FRAME_W = 1.16, SX: [number, number] = [0.8, 1.8]; // its height: door-frame.ts
 const clamp = (v: number, [a, b]: [number, number]) => Math.min(b, Math.max(a, v));
 const r2 = (v: number) => Math.round(v * 100) / 100, r3 = (v: number) => Math.round(v * 1000) / 1000;
 
