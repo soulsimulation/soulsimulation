@@ -1463,6 +1463,8 @@ struct Sight<'a> {
     sit_walks: BTreeMap<Id, SeatApproach>,
     /// The bodies whose walk in progress is to be there, not to act from there ([`Forms::goal_walks`]).
     goals: BTreeSet<Id>,
+    /// Of those, the ones going out at the far end of a way they cross ([`Forms::walks_over`], #11970).
+    over: BTreeSet<Id>,
     /// The move each walk in progress comes right before ([`Forms::walk_moves`]).
     walk_moves: BTreeMap<Id, MoveNext>,
     planning: &'a RefCell<Planning>,
@@ -2016,6 +2018,39 @@ impl Sight<'_> {
             Json::Int(mm) => i64::try_from(*mm).ok()?.checked_mul(1000),
             _ => None,
         }
+    }
+
+    /// Where a walk that goes out at the far end `end` of a way ends (#11970): on the ground past it, straight on from the
+    /// way's middle, where that end is an area, so far out that whoever ends within `reach` of the place is off the way. Before, it ended as every
+    /// walk into an area does, on its near side: 1.6 m before the end, on the planks. `None` for any other walk, and where
+    /// no ground past the end lets somebody stand who comes from here: it ends as before.
+    fn past_the_end(&self, body: Id, step: usize, node: Id, end: Vec3, reach: i64) -> Option<Vec3> {
+        const OFF: i64 = 300_000;
+        let &(at_step, thing, _) = self.walks.get(&body)?;
+        if at_step != step || !self.over.contains(&body) {
+            return None;
+        }
+        self.area_radius(body, step)?;
+        let n = self.tree.node(self.tree.handle(thing)?)?;
+        if n.parent() != Some(node) {
+            return None;
+        }
+        let entry = entry_in(self.kinds, self.tree, &n)?;
+        let middle = match laid_on_drawn_shape(&n, &entry, Vec3::ZERO) {
+            Some(p) => p,
+            None => n.place()?.position,
+        };
+        let [dx, dz] = [end.x - middle.x, end.z - middle.z].map(i128::from);
+        let long = (dx * dx + dz * dz).isqrt();
+        let out = i128::from(2 * reach + OFF);
+        let on = |d: i128| i64::try_from(d * out / long.max(1)).ok();
+        let past = Vec3::new(end.x + on(dx)?, end.y, end.z + on(dz)?);
+        let me = self.bodies.get(&body)?.pose;
+        self.with_view(body, |v| {
+            let p = v.stand_near(node, past, reach, None)?;
+            v.stand_reached(node, p, (me.frame.node, me.position))
+        })
+        .flatten()
     }
 
     /// What a form's own walk of `body` at step `step` to the stand point `at` of `node` is planned with for the move
@@ -2589,17 +2624,25 @@ impl Geometry for Sight<'_> {
             Some((floor, ring, middle, on, near)) => (floor, middle, Some((ring, on)), near),
             None => (node, at, None, reach),
         };
-        // A walk to be in an area ends within reach of the area's circle, not of its middle.
-        let reach = reach.saturating_add(self.area_radius(body, step).unwrap_or(0));
+        // A walk to be in an area ends within reach of the area's circle, not of its middle; one over a way, on the
+        // other side of it.
+        let past = self.past_the_end(body, step, node, at, reach);
+        let reach = match past {
+            Some(_) => reach,
+            None => reach.saturating_add(self.area_radius(body, step).unwrap_or(0)),
+        };
         // A walk before a sit goes to the seat's own stand point, the one its sit is measured from.
         let sat = matches!(self.sit_walks.get(&body), Some(&(at_step, ..)) if at_step == step);
         let (node, at, held) = match self.sit_walks.get(&body) {
             Some(&(at_step, floor, stand, held)) if at_step == step => (floor, stand, held),
             _ => (node, at, None),
         };
-        let (node, at) = self
-            .area_floor(body, step, node, at, reach, shape.is_some())
-            .unwrap_or((node, at));
+        let (node, at) = match past {
+            Some(p) => (node, p),
+            None => self
+                .area_floor(body, step, node, at, reach, shape.is_some())
+                .unwrap_or((node, at)),
+        };
         // A point of a thing placed in or on another thing, or held, is resolved through that host to the floor the
         // host stands on (#8529). An approach's point is left as it is: with no way to it, its move is tried from
         // where the body stands.
@@ -8394,6 +8437,7 @@ impl Acts {
             swing_sets,
             sit_walks,
             goals: self.forms.goal_walks(),
+            over: self.forms.walks_over(),
             walk_moves: next
                 .into_iter()
                 .filter_map(|(b, (mv, thing, point))| {

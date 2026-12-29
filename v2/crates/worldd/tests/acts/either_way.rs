@@ -13,10 +13,18 @@ const EACH: i64 = 900;
 
 /// A way from its west end to its east end, `word` in its one act.
 fn entry(word: &str) -> Json {
+    let ends = format!(
+        r#""points": {{ "west": {{ "role": "stand", "at_mm": [-{HALF}, 0, 0] }},
+            "east": {{ "role": "stand", "at_mm": [{HALF}, 0, 0] }} }}"#
+    );
+    // (a bridge's ends are areas, 1 m round)
+    let areas = format!(
+        r#""areas": {{ "west": {{ "at_mm": [-{HALF}, 0, 0], "radius_mm": 1000 }},
+            "east": {{ "at_mm": [{HALF}, 0, 0], "radius_mm": 1000 }} }}"#
+    );
+    let ends = if word == TO_AREAS { areas } else { ends };
     parse(&format!(
-        r#"{{ "format": "souls-entry/1", "kind": "{WAY}", "owner": "place",
-          "points": {{ "west": {{ "role": "stand", "at_mm": [-{HALF}, 0, 0] }},
-            "east": {{ "role": "stand", "at_mm": [{HALF}, 0, 0] }} }},
+        r#"{{ "format": "souls-entry/1", "kind": "{WAY}", "owner": "place", {ends},
           "geometry": {{ "bounds_mm": [12000, 100, 2000] }},
           "forms": {{ "cross": {{ "who": "anyone", "starts": "act", {word} "needs": [],
             "steps": [{{ "step": "walk_to", "point": "west" }}, {{ "step": "walk_to", "point": "east" }}],
@@ -118,6 +126,8 @@ fn crossed_on(
 }
 
 const EITHER: &str = r#""either_way": true,"#;
+/// The same act between two areas.
+const TO_AREAS: &str = r#""either_way": true, "#;
 
 fn is_at(at: [i64; 2], x: i64) -> bool {
     (at[0] - x).abs() < 700 && at[1].abs() < 700
@@ -185,4 +195,26 @@ fn i11808_a_way_drawn_along_a_line_is_crossed_once_from_either_end() {
             assert_eq!(*past, 1, "from {from:?}, act {k}: past the middle");
         }
     }
+}
+
+/// #11970: between two areas, as a bridge's ends are, whoever crosses stands past the far end when the act is done. Before,
+/// it ended on the near side of that area, 1.6 m before the end, on the planks. With a wall right behind the far end there
+/// is no ground past it: it ends by the end, as before.
+#[test]
+fn i11970_who_crosses_stands_on_the_other_side() {
+    for (from, side) in [([-8_000, 1_500], 1), ([8_000, 1_500], -1)] {
+        let went = crossed(TO_AREAS, &[], from, 2);
+        for (k, (at, past)) in went.iter().enumerate() {
+            let out = at[0] * if k % 2 == 0 { side } else { -side } - HALF;
+            assert!(
+                (100..2_500).contains(&out),
+                "from {from:?}, act {k}: {at:?}"
+            );
+            assert_eq!(*past, 1, "from {from:?}, act {k}: past the middle");
+        }
+    }
+    let wall = [[HALF + 2_000, 0, 1_700, 4_000]];
+    let (at, past) = crossed(TO_AREAS, &wall, [-8_000, 1_500], 1)[0];
+    assert!((HALF - 1_800..HALF).contains(&at[0]), "{at:?}");
+    assert_eq!(past, 1);
 }

@@ -5043,7 +5043,9 @@ fn i3890_the_river_stone_bridge_is_crossed_from_each_bank() {
                 "the ground"
             }
         );
-        if w.done.is_err() || !on_deck || past != 1 || wet > 0 || to_end > 2.5 {
+        // (#11970: over it, not on its last planks)
+        let over = end.is_some_and(|e| e.0 != deck);
+        if w.done.is_err() || !on_deck || past != 1 || wet > 0 || to_end > 2.5 || !over {
             wrong.push(*at);
         }
     }
