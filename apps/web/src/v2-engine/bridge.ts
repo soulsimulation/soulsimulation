@@ -91,10 +91,10 @@ type PartRec = Passed & { number: number; from: number; to: number; nodes: NodeR
   leaves?: Record<string, number>;
   /** The world's dated changes of frame (its transfer records), with carry's: #8364 dates a take and a put by them. */
   carryChanges?: CarryChange[] };
-/** #8364: a thing into (`take`) or out of a body's hand at the world's time `at`, on hand slot `slot`: where the hand meets
- *  it (a take's, read before the part's records are in), or its pose in the hand (a put's, met where it then rests). */
 /** #11544: how large a thing is, times its kind's own size. */
 const timesOf = (n: { scale?: number }): number => (n.scale || 1_000_000) / 1_000_000;
+/** #8364: a thing into (`take`) or out of a body's hand at the world's time `at`, on hand slot `slot`: where the hand meets
+ *  it (a take's, read before the part's records are in), or its pose in the hand (a put's, met where it then rests). */
 type HandChange = { node: string; at: number; body: string; slot: number | null; take: boolean; touch: [number, number, number] | null; inHand?: [number, number, number]; /** #11242: from hand to hand */ given?: boolean; /** #11415 */ shape?: Shape | null };
 type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null; asleep?: true; stillUntil?: number | null;
   /** The world's time by its newest word, however far the page has played. */
