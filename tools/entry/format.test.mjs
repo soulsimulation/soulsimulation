@@ -177,6 +177,7 @@ const ENGINE_V2_WORDS = {
   stairs: 'E12 (#2783) and SA-F14 (#2884): a spot a rider may not step onto is stairs, a door or a ladder',
   roles: 'B5 (#2724) and SA-G1a (#2872): an activity\'s roles, each a link type its members hold',
   name: 'SA-F13 (#2852): each outcome of a draw has a name, carried on its event',
+  when: 'SA-F15 (#2853): what begins a reaction', light: 'E6 (#2755): the world announces its light, which a reaction may begin at (SA-F15)',
   floor: 'SA-G1b (#2873) and B5 (#2724): an activity\'s now line names the role whose members have the floor',
 };
 
@@ -462,6 +463,11 @@ test('#10154: an argument may state the value it has when the act leaves it out,
   for (const v of ['king', 0, null]) assert.deepEqual(at({ type: 'value', of: ['queen', 'rook'], default: v }), [D], `value ${JSON.stringify(v)}`);
   for (const type of ['thing', 'slot', 'text', 'part', 'placement']) assert.deepEqual(at({ type, default: 0 }), [D], `${type}: no value to state`);
   assert.deepEqual(at({ type: 'count', default: 0 }, 'timer'), [D], 'no Soul leaves out the argument of a timer\'s form');
+  // #11272: a thing left out is who acts, and only that; its selector may stand beside it
+  const select = { of: 'things', in: 'here', anchor: 'me', order: 'nearest', rank: 1 };
+  for (const take of [{ type: 'thing', default: 'me' }, { type: 'thing', default: 'me', select }]) assert.deepEqual(at(take), []);
+  for (const v of ['this', 'chair', true]) assert.deepEqual(at({ type: 'thing', default: v }), [D], `thing ${v}`);
+  assert.deepEqual(at({ type: 'thing', default: 'me' }, 'timer'), [D]);
 });
 
 test('#8300: a moving part turns as its looks draw it, and a point names a part it declares', () => {
@@ -531,6 +537,17 @@ test('#11141: a gate is a doorway by itself, and names the state that says wheth
   assert.deepEqual(gate(), []);
   for (const more of [{doorway: 'shut'}, {doorway: true}, {bounds_mm: [799, 1320, 160]}, {deck: {width_mm: 3000}}]) assert.ok(gate(more).includes('geometry.doorway'), JSON.stringify(more));
   assert.ok(gate({}, {default: true}).includes('geometry.doorway'));
+});
+
+test('#11564: boxes and floors that stand while a state has a value name that state and its values', () => {
+  const box = [[0, 0, 100, 100, 0, 0, 500]], up = {field: 'open', is: ['false'], solids_mm: box}, down = {field: 'open', is: ['true'], floors: [{top_mm: 40, size_mm: [900, 900]}]};
+  const lid = (rows, more = {}) => { const e = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/kinds/containers/garden_gate.json', import.meta.url)), 'utf8')); delete e.geometry.doorway; Object.assign(e.geometry, {solids_mm: [], while: rows}, more); return F.validateEntry(e).map(f => f.path); };
+  assert.deepEqual(lid([up, down]), []);
+  assert.deepEqual(lid([up], {solids_mm: undefined}), ['geometry.solids_mm']);
+  assert.deepEqual(lid([up], {doorway: 'open'}), ['geometry.while']);
+  for (const [row, path] of [[{...up, field: 'shut'}, 'field'], [{...up, is: [false]}, 'is'], [{...up, is: ['maybe']}, 'is'], [{...up, solids_mm: []}, 'solids_mm'], [{...down, floors: [{top_mm: 40}]}, 'floors'], [{...up, tops: []}, 'tops']]) assert.deepEqual(lid([row]), [`geometry.while.0.${path}`]);
+  assert.ok(lid([{field: 'open', is: ['true']}]).includes('geometry.while.0'));
+  assert.ok(lid([{...up, solids_mm: Array(65).fill(box[0])}]).includes('geometry.solids_mm'));
 });
 
 test('#10434: every number of a kind lies within the range the world takes', () => {

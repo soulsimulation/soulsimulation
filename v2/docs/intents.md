@@ -121,7 +121,9 @@ prove interrupted pending operations or crash replay.
    and so does an edit's whose state values were brought to ones their fields take (rule 15: `souls:state-value`,
    #9928), and a set-down's whose thing counts as somebody else's from then on (rule 16: `souls:counts-as`). An edit,
    an undo or a redo that put something down where nobody can board it says so too (`souls:no-ground`, #10384: a boat
-   with no ground to stand on near enough). With those of #10401, #10422 and #10415,
+   with no ground to stand on near enough), and an edit, and its check, that shuts something off that was open
+   (`souls:shuts-off`, #11342: a thing or a place nobody gets to any more, a doorway or stair nobody passes, a floor no
+   walk reaches). With those of #10401, #10422 and #10415,
    `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact,
    at most 32 (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or `join`; why
    `changed` (by the body 5, when everyone may see it), `holds` (5 was put in it or on it since), `in-use` (things are
@@ -266,7 +268,10 @@ the seat stands on (E106), and one riding a seat that moves is read in the ride'
 
 On an assembly, an activity whose members the world gives their work there (a build on its plan) is open once: a second of
 its kind, proposed or offered, is refused `activity-open-here` (#10278). The refusal names the open one, how many are in it,
-and the join, or that it has no free place. Anywhere else any number may be open.
+and the join, or that it has no free place. One of another kind that works on the same parts (taking an assembly apart
+while it is being built, or the other way round) is refused by the same name until the open one is over, also when that has
+nothing left to do: it is over once all who are in it have left it, and the refusal says so (#9142). Anywhere else any
+number may be open.
 
 While a crew's load is lifted (#5373) its carriers are bound to it: a walk names the crew in parameter 4 (it leads the
 whole crew), any other walk or act is refused `in-a-crew` (try `activity:leave`), and a step asked again once done

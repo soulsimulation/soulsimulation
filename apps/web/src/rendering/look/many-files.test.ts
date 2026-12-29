@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { levelSource, placedModels, placeModel } from '../../gen-mesh/placed-models.ts';
+import { levelSource, placedChanges, placedModels, placeModel } from '../../gen-mesh/placed-models.ts';
 import type { MeshCtx } from '../../gen-mesh/registry.ts';
 import { setHeldKindResolver } from '../../v2-engine/held-kind.ts';
 import { setTextureRenderer } from '../../gen-mesh/texture-budget.ts';
@@ -62,8 +62,8 @@ void test('worn while somebody looks: the own models stay until every file is re
   said.set('e_tower', { solids: OLD }); const v = view(t); await v.frames(); assert.deepEqual([v.asked, v.own], [[], ['tower', 'tower-panes']]);
   let told = 0; v.drawn.length = 0; said.set('e_tower', { solids: NEW }); await v.frames(); v.come.get('a')!.yes(); await v.frames(); for (const o of v.things) o.holder.addEventListener('childadded', () => told++);
   v.come.get('b')!.yes(); await v.frames(); assert.deepEqual(both(...v.drawn), ['own tower + own tower-panes', 'files']); assert.equal(told, 2, 'both things are told, so the batches let them go');
-  v.drawn.length = 0; said.set('e_tower', { solids: OLD }); await v.frames(); assert.deepEqual(both(...v.drawn), ['files', 'own tower + own tower-panes']);
-  said.set('e_tower', { solids: NEW }); await v.frames(); assert.equal(v.drawn.at(-1), 'files'); assert.equal(v.asked.length, 2, 'nothing is loaded twice');
+  const changes = placedChanges(); v.drawn.length = 0; said.set('e_tower', { solids: OLD }); await v.frames(); assert.deepEqual(both(...v.drawn), ['files', 'own tower + own tower-panes']); assert.equal(placedChanges(), changes + 1, 'whoever looks through the models is told (pane-glass.ts)');
+  said.set('e_tower', { solids: NEW }); await v.frames(); assert.equal(v.drawn.at(-1), 'files'); assert.equal(v.asked.length, 2, 'nothing is loaded twice'); assert.equal(placedChanges(), changes + 2, 'and told again');
 });
 
 void test('the way back for one who never had the own models, and the look switched off: the files stay until those are there', async (t) => {
@@ -107,6 +107,11 @@ void test('where the world is known to show the own models still, they are asked
   const v = view(t); await tick(); assert.deepEqual(v.own, ['tower', 'tower-panes'], 'before the world has said anything'); await v.frames(); assert.deepEqual(v.asked, []);
   said.set('e_tower', { solids: OLD }); await v.frames(); assert.deepEqual(v.asked, [], 'no file is asked for');
   v.drawn.length = 0; said.set('e_tower', { solids: NEW }); await v.frames(); await v.all(); await v.frames(); assert.deepEqual(both(...v.drawn), ['own tower + own tower-panes', 'files']);
+});
+
+void test('Little Martians has its new dome: a computer that opens it does not ask for the old one while it waits for the files', () => {
+  manyIn('verdelis-eden-1', true); assert.deepEqual(waitingThings(), ['eden-dome', 'eden-dome-glass']);
+  let asked = 0; addOwn({ name: 'eden-dome', entity: 'e_dome', file: 'f', holder: new THREE.Group(), own: new THREE.Group(), load: async () => { asked++; } }); assert.equal(asked, 0);
 });
 
 void test('a stored model of a named thing waits, any other is built as before', async () => {

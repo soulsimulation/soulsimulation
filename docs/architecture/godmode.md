@@ -169,8 +169,9 @@ one, or to help its creator.
   so the creator's seat, devices, sign-in and helpers stay as they are, also while both edit. Each edit is written and
   told as the operator's: the creator's list of kept edits says so, in words, with when, and the creator can undo it.
   An undo with no name takes back the asker's own newest edit, never the other's.
-- **From a computer connected as one.** `login <world url> --operator`, approved on the site by the person, makes a
-  connection of its own that ends after 30 days; one Approve makes the next. Neither an ordinary connection nor a web
+- **From a computer connected as one.** `login <world url> --operator`, approved on the site by the person or by an
+  administrator with `directoryd site-operator approve`, makes a connection of its own that ends after 30 days; one more
+  approval makes the next. Neither an ordinary connection nor a web
   sign-in gets an operator's token, whoever's it is.
 - **For one world, for a short time.** The gateway asks the directory and gives a token for 15 minutes
   (`v2/crates/gatewayd/src/operator.rs`). It asks again every 15 s while one lives and before each upload; the world

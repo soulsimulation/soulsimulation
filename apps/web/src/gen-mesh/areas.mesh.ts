@@ -6,7 +6,8 @@ import * as THREE from 'three';
 import type { WorldModel } from '@souls/world-compiler';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { landGoesOn } from './beyond.ts';
-import { groundBaseFor, groundRealismFor } from './ground-palette.ts';
+import { areaColourFor, areaPaintFor, groundBaseFor, groundRealismFor, laidSnow } from './ground-palette.ts';
+import { areasOf, mostlyOwn, SNOW } from './own-ground.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
 import { EDGE_M, SOFT_LIFT, softAlong, softAway, softGround, softOrder, softSides } from './soft-ground.ts';
 import { Soup, layerOf, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
@@ -75,7 +76,7 @@ registerMesh({
 });
 
 // ---------- lawn / ground paint ----------
-const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: '#f2f4f6', dirt: '#8a6a48' };
+const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: SNOW, dirt: '#8a6a48' };
 type EdgePaint = (x: number, z: number) => RGB | null;
 const edgePaints = new WeakMap<WorldModel, { of: number; paint: EdgePaint | null }>();
 /** What lies painted (`lawn/1` below) up to the world's edge, for what is drawn past it: the ground's last metres, from the edge to the
@@ -100,10 +101,11 @@ registerMesh({
   gen: 'lawn/1', world: true,
   *buildSteps(ctx) {
     const poly = areaOf(ctx); if (!poly) return null;
+    const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette, own = areaColourFor(pal);   // #11569: a place's own colours, whatever is laid there
     const mat = String(ctx.params.material ?? 'grass'), base = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass);
     const fade = num(ctx.params.fade, 0);
     if (fade > 0) {   // no outline to be seen (soft-ground.ts): the corners say how far it is, in squares of 8 m where the ground is flat
-      const soup = new Soup(), color = typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass;
+      const soup = new Soup(), { c: [mx, mz] } = areaFrame(poly), color = own?.(mx, mz) ?? (typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass);
       const sides = softSides(poly, String(ctx.params.whole ?? ''), String(ctx.params.out ?? '')), away = softAway(sides.fade), past = softAway(sides.past);
       yield* drapeAreaSteps(soup, poly, 2, G(ctx), SOFT_LIFT, (x, z) => [away(x, z) / EDGE_M, past(x, z) / EDGE_M, 0], { cells: 4, edge: 0 });
       const mesh = soupMesh(soup, `soft ground ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false }); if (!mesh) return null;
@@ -112,21 +114,21 @@ registerMesh({
       return mesh;
     }
     const edge = num(ctx.params.edge, 1), stripes = ctx.params.stripes === true && mat === 'grass', fr = areaFrame(poly), soup = new Soup(true);
-    const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette, ground = rgb(groundBaseFor(pal));
+    const ground = rgb(groundBaseFor(pal)), turf = groundRealismFor(pal) && !stripes && (mat === 'grass' || mat === 'moss') && !(own && mostlyOwn(areasOf(pal), poly)), wear = areaPaintFor(pal, turf), snow = mat === 'snow' ? laidSnow(typeof ctx.params.color === 'string' ? ctx.params.color : PAINT.snow) : null;
     // the squares of the land itself (`TERRAIN_STEP`): in smaller ones the land rose through the paint wherever a hollow began
     yield* drapeAreaSteps(soup, poly, 2, G(ctx), 0.02, (x, z, d) => {
-      let c = scale(base, 0.92 + hf(x, z) * 0.14);
+      let c = snow ? snow(x, z, 0.97 + hf(x, z) * 0.06) : scale(base, 0.92 + hf(x, z) * 0.14);
       if (mat === 'rock') c = scale(c, 0.85 + h01(Math.floor(x / 1.5), Math.floor(z / 1.5), 3) * 0.3);
       // mown stripes read from a height like old Eden's commons: 3.5 m bands, light 1.2x / dark 0.9x
       if (stripes) { const a = (x - fr.c[0]) * fr.u[0] + (z - fr.c[1]) * fr.u[1]; c = scale(c, Math.floor(a / 3.5) % 2 === 0 ? 1.2 : 0.9); }
-      if (edge > 0 && d < edge) c = mix(ground, c, Math.min(1, d / edge * (0.7 + hf(x, z, 2) * 0.6)));
-      return c;
+      if (edge > 0 && d < edge) c = mix(ground, c, Math.min(1, Math.max(snow ? 0.7 : 0, d / edge * (0.7 + hf(x, z, 2) * 0.6))));   // snow lies up to its outline
+      return wear ? wear(c, x, z, 0.97 + hf(x, z) * 0.06) : c;
     });   // every square, none joined (`far`): sheets that overlap lie at the same height only while their triangles are the same
     const mesh = soupMesh(soup, `lawn ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false, layer: layerOf(poly, ctx.entity.born ?? 0) });
     // On Eden's meadow, unstriped turf lawns take the same realism ground shader as the terrain around them. W2b: a grass
     // lawn is mown like old Eden's commons (the shader's 3.2 m bands along its long side). Authored stripes keep their own
     // crisp vertex bands (the turf's blade texture would mute them).
-    if (mesh && groundRealismFor(pal) && !stripes && (mat === 'grass' || mat === 'moss')) mesh.material = meadowTurf(mat === 'grass' ? (fr.hl >= fr.hw ? fr.v : fr.u) : undefined);
+    if (mesh && turf) mesh.material = meadowTurf(mat === 'grass' ? (fr.hl >= fr.hw ? fr.v : fr.u) : undefined);
     return mesh;
   },
 });
@@ -200,8 +202,22 @@ registerMesh({
       for (const e of [-1, 1]) seg(L(e * sv, -bs), L(e * sv, bs), 0.05);
       seg(L(-sv, 0), L(sv, 0), 0.05);
       for (const s of [-1, 1]) soup.cyl(P3(0, s * np, 0), 0.05, 1.07, rgb('#3a3d40'), 8);
-      for (let j = 0; j <= 9; j++) soup.rod(P3(0, -np, 0.1 + j * 0.1), P3(0, np, 0.1 + j * 0.1 - (j === 9 ? 0.15 : 0.12 * (1 - Math.abs(j - 9) / 9) * 0)), 0.006, rgb('#2a2d30'), 3);
-      soup.rod(P3(0, -np, 0.98), P3(0, np, 0.98), 0.03, WHITE, 4);
+      // The central strap pulls the tape down. Follow the same curve with both sets of cords.
+      const cord = rgb('#20272b'), height = (x: number) => 0.914 + 0.156 * (x / np) ** 2;
+      const divisions = 8, columns = 2 * Math.ceil(np / 0.115);
+      for (let i = 1; i < columns; i++) {
+        const x = np * (2 * i / columns - 1);
+        // The pitch is drawn on both sides. Use flat strips for the fine mesh.
+        const l = x - 0.008, r = x + 0.008, top = height(x) - 0.055;
+        soup.quad(P3(0, l, 0.11), P3(0, r, 0.11), P3(0, r, top), P3(0, l, top), cord);
+      }
+      for (let i = 0; i < divisions; i++) {
+        const l = np * (2 * i / divisions - 1), r = np * (2 * (i + 1) / divisions - 1);
+        const row = (x: number, j: number, dy: number) => P3(0.003, x, 0.11 + (height(x) - 0.175) * j / 8 + dy);
+        for (let j = 0; j <= 8; j++) soup.quad(row(l, j, -0.008), row(r, j, -0.008), row(r, j, 0.008), row(l, j, 0.008), cord);
+        soup.rod(P3(0, l, height(l) - 0.04), P3(0, r, height(r) - 0.04), 0.04, WHITE, 6);
+      }
+      soup.rod(P3(0, 0, 0.05), P3(0, 0, height(0) - 0.04), 0.028, WHITE, 5);
     } else if (sport === 'basketball') {
       rect(-hl + 1, -hw + 1, hl - 1, hw - 1, 0.05); seg(L(0, -hw + 1), L(0, hw - 1), 0.05); circle(0, 0, 1.8, 0, Math.PI * 2, 0.05);
       for (const e of [-1, 1]) {

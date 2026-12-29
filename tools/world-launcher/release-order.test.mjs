@@ -202,3 +202,11 @@ test('#11394: going on from a red run checks the live build again and then publi
   // and without it, red eyes still stop a real ship: ship fails on their verdict
   assert.deepEqual(ran(play(graph, { dry_run: false }, ['ship', 'eyes']), 'publish', 'feed'), ['skipped', 'skipped']);
 });
+
+test('going on takes one file from main, the look\'s own script, and only the look does', () => {
+  const steps = yml.split(/^ {6}- /m).filter((s) => /github\.sha/.test(s) && /go_on_from/.test(s));
+  assert.equal(steps.length, 1);
+  assert.match(yml.slice(yml.indexOf('\n  look:\n'), yml.indexOf('\n  first-day:\n')), /name: The look's own script/);
+  assert.match(steps[0], /FROM: \$\{\{ inputs\.go_on_from != '' && github\.sha \|\| needs\.preflight\.outputs\.sha \}\}/);
+  assert.deepEqual(steps[0].match(/git checkout .*?(?=;|$)/gm), ['git checkout "$FROM" -- tools/release/look.mjs']);
+});

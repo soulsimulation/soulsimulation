@@ -17,15 +17,12 @@ export const FORMAT = 'souls-entry/1';
 
 /** Every section has a number, so a section can be added without moving the others. Sections 1 to 19 are the kind's
  *  meaning and are covered by its hash; sections 20 and up sit beside it under their own hash (contract T3, #2640).
- *  Section 10 is Engine v2 T3's table of referenced kinds, written by the encoder, never in a file; 12 is `reactions`. */
+ *  Section 10 is Engine v2 T3's table of referenced kinds, written by the encoder, never in a file. */
 export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, roams: 12, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
-  looks: 20, text: 21, card: 22, howtos: 23, building: 24, ground: 25, crew: 26, moves: 27});
+  looks: 20, text: 21, card: 22, howtos: 23, building: 24, ground: 25, crew: 26, moves: 27, reactions: 28});
 export const BESIDE_FROM = 20;
 /** The key naming the short file an entry is written from (#6478): no section, never hashed. */
 export const FROM = 'from';
-/** Sections a later task defines. Until it lands, an entry that carries one is refused with that task's name. */
-export const RESERVED = Object.freeze({reactions: 'SA-F15'});
-
 /** What a kind is the kind of: a thing, a body's family, or a kind of ground or place (Engine v2 E21, #2791). */
 export const OWNERS = Object.freeze(['thing', 'family', 'place']);
 export const FIELD_TYPES = Object.freeze(['bool', 'enum', 'int', 'duration', 'text', 'list', 'schedule', 'timed']);
@@ -98,10 +95,11 @@ export const PER = Object.freeze(['parent']);
 export const MOVED_BY = Object.freeze(['carry', 'push']);
 /** `settle`: a body takes a ground posture where it stands, with no slot (SA-G3, #2875). */
 export const STEPS = Object.freeze(['walk_to', 'sit', 'rise', 'move', 'take', 'put', 'use_held', 'wait', 'settle']);
-/** `transfer` moves an amount between two int fields of one name (SA-F2b, #2844), or between two fields of one thing
+/** `add` moves an int field by a whole number, as far as its bounds let it (#11548); `transfer` moves an amount between two int fields of one name (SA-F2b, #2844), or between two fields of one thing
  *  (`into_field`); `draw` is an outcome nobody chose,
- *  from a weighted table the world draws from (SA-F13, #2852). */
-export const CHANGES = Object.freeze(['set', 'reparent', 'link', 'unlink', 'create', 'remove', 'timer', 'transfer', 'draw']);
+ *  from a weighted table the world draws from (SA-F13, #2852); `offer` makes the actor's own give of what it holds to
+ *  whoever holds a role (#10932): it changes nothing, each of them takes it by a yes of its own. */
+export const CHANGES = Object.freeze(['set', 'add', 'reparent', 'link', 'unlink', 'create', 'remove', 'timer', 'transfer', 'draw', 'offer']);
 /** An activity's roles (SA-G1a, #2872; Engine v2 B5, #2724): how much a role is needed, and where its members may be. */
 export const ROLE_NEEDS = Object.freeze(['required', 'replaceable', 'optional']);
 export const PLACES_IN = Object.freeze(['this', 'here']);
@@ -170,7 +168,7 @@ export const GRIP_CLEAR_MM = 150;
 export const LENGTH_MOST_MM = 100_000_000, OWN_LENGTH_MOST_MM = 1_000_000, SPEED_MOST_MM_S = 100_000, TIME_MOST_US = 31_536_000_000_000, DAY_S = 86_400;
 export const OWN_SECTIONS = ['geometry', 'points', 'slots', 'areas', 'crew'];
 // #10471: the lengths of a drawn shape (`looks.shape`), whole mm whose names don't say so, and its stretch in permille.
-export const DRAWN_LENGTHS = ['at', 'size', 'r', 'r2', 'h', 'round', 'profile', 'path', 'polygon', 'holes', 'top', 'p', 'pivot', 'width', 'height', 'depth', 'first', 'column', 'row'];
+export const DRAWN_LENGTHS = ['at', 'size', 'r', 'r2', 'h', 'round', 'profile', 'path', 'polygon', 'holes', 'top', 'p', 'pivot', 'width', 'height', 'depth', 'first', 'column', 'row', 'w'];
 export const DRAWN_SCALE_MOST = 10_000;
 /** The part of an entry that what is named `key` is in, given the part around it: as `Under::named` in the world. */
 export const partOf = (part, key) => part === 'whole' ? (OWN_SECTIONS.includes(key) ? 'own' : key === 'looks' ? 'looks' : 'other')
@@ -190,6 +188,8 @@ export const mostOf = (key, step, part = 'other') =>
 export const leastOf = (key, step, part = 'other') => key === 'within_mm' ? 1 : -mostOf(key, step, part)[0];
 /** The most places one slot for things has, the most in all of them, and the most walk boxes: replica::kinds::defined's. */
 export const SLOT_PLACES_MOST = 64, PLACES_MOST = 256, SOLIDS_MOST = 64;
+/** The most roles an activity has, and the most letters of a role's name (#10932): replica::kinds::defined's. */
+export const ROLES_MOST = 12, ROLE_NAME_MOST = 32;
 /** A standard body's hand band over its feet and its reach across to a grip, mm (`GRIP_BAND_MM`, `GRIP_REACH_MM`). */
 export const GRIP_BAND_MM = [600, 1400], GRIP_REACH_MM = 500;
 
@@ -364,7 +364,6 @@ export function validateEntry(entry) {
   scan(entry, '', err);
   for (const key of Object.keys(entry)) {
     if (key === 'hatch') err(key, 'a hatch is declared by the form that uses it, under its "hatch" key; there is no section of this name');
-    else if (key in RESERVED) err(key, `section "${key}" is not defined yet; ${RESERVED[key]} adds it`);
     else if (key === 'extends') err(key, 'a published kind is written out in full; it extends nothing');
     // #6478: an entry written by tools/entry/activity.mjs names its short file first. A comment, in no section and no hash.
     else if (key === FROM) { if (!(typeof entry.from === 'string' && /^content\/activities\/[a-z0-9_/-]+\.json$/.test(entry.from))) err(key, 'the short file this entry is written from, "content/activities/<name>.json"'); }
@@ -520,16 +519,19 @@ export function validateEntry(entry) {
   for (const [n, k] of placed) if (k > SLOT_PLACES_MOST) err(`slots.${n}.places_mm`, `kind.too-many: ${k} places; a slot has at most ${SLOT_PLACES_MOST}`);
   const inAll = placed.reduce((sum, [, k]) => sum + k, 0);
   if (inAll > PLACES_MOST) err('slots', `kind.too-many: its slots for things have ${inAll} places in all; a kind has at most ${PLACES_MOST}`);
-  if (entry.geometry?.solids_mm?.length > SOLIDS_MOST) err('geometry.solids_mm', `kind.too-many: ${entry.geometry.solids_mm.length} boxes; a kind has at most ${SOLIDS_MOST}`);
+  const whiles = Array.isArray(entry.geometry?.while) ? entry.geometry.while : [];
+  const boxes = [entry.geometry, ...whiles].reduce((sum, g) => sum + (Array.isArray(g?.solids_mm) ? g.solids_mm.length : 0), 0);
+  if (boxes > SOLIDS_MOST) err('geometry.solids_mm', `kind.too-many: ${boxes} boxes; a kind has at most ${SOLIDS_MOST}`);
   rows(slots, err);
   places(entry, points, slots, err);
   if (entry.geometry !== undefined) {
     if (!isObj(entry.geometry)) err('geometry', 'an object');
     else {
-      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'deck', 'border', 'doorway', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
+      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'deck', 'border', 'doorway', 'while', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
       // The thing's own walk boxes, [cx, cz, hx, hz, yaw_mdeg, y0, y1] in whole mm, as the engine reads them (solids_of).
       const sol = entry.geometry.solids_mm;
-      if (sol !== undefined && !(Array.isArray(sol) && sol.length > 0 && sol.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]))) err('geometry.solids_mm', 'a list of walk boxes, each seven whole millimetres [cx, cz, hx, hz, yaw_mdeg, y0, y1]: half sizes and heights none below 0, the top above the bottom');
+      const boxed = v => Array.isArray(v) && v.length > 0 && v.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]);
+      if (sol !== undefined && !boxed(sol) && !(whiles.length > 0 && Array.isArray(sol) && sol.length === 0)) err('geometry.solids_mm', 'a list of walk boxes, each seven whole millimetres [cx, cz, hx, hz, yaw_mdeg, y0, y1]: half sizes and heights none below 0, the top above the bottom');
       // #10175: the tops things are set down on, as drawn (replica::kinds::ways::Top)
       const tops = entry.geometry.tops, pair = v => Array.isArray(v) && v.length === 2 && v.every(isInt);
       if (tops !== undefined && !(Array.isArray(tops) && tops.length > 0 && tops.length <= 16)) err('geometry.tops', 'a list of 1 to 16 tops, or left out');
@@ -568,6 +570,26 @@ export function validateEntry(entry) {
         if (!(size?.[0] >= 800 && size[0] <= 20000)) err('geometry.doorway', 'on a thing 800 to 20000 mm wide');
         if (deck !== undefined || border !== undefined) err('geometry.doorway', 'doorway, or deck or border, not both');
       }
+      // #11564: what stands only while a state has a value, as `follows.rs` reads it.
+      if (entry.geometry.while !== undefined) {
+        if (!(whiles.length > 0 && whiles.length <= 16)) err('geometry.while', 'a list of 1 to 16 rows, or left out');
+        if (!Array.isArray(sol)) err('geometry.solids_mm', 'beside while it says what always stands, [] when nothing does');
+        for (const word of ['deck', 'border', 'doorway']) if (entry.geometry[word] !== undefined) err('geometry.while', `not together with geometry.${word}`);
+        for (const word of ['building', 'roams', 'vehicle', 'ride']) if (entry[word] !== undefined) err('geometry.while', `not together with a ${word} section`);
+        whiles.forEach((w, k) => {
+          const p = `geometry.while.${k}`;
+          if (!isObj(w)) { err(p, 'an object'); return; }
+          only(w, ['field', 'is', 'solids_mm', 'floors'], p, err);
+          const of = entry.state?.[w.field];
+          if (typeof w.field !== 'string' || !['bool', 'enum', 'int'].includes(of?.type)) { err(`${p}.field`, 'a bool, an enum or an int of the thing\'s state'); return; }
+          const known = v => typeof v === 'string' && (of.type === 'bool' ? ['true', 'false'].includes(v) : of.type === 'enum' ? (of.values ?? []).some(n => String(n).split(':').at(-1) === v) : /^(0|-?[1-9]\d*)$/.test(v));
+          if (!(Array.isArray(w.is) && w.is.length > 0 && w.is.every(known))) err(`${p}.is`, `a list of values of ${w.field}, each in quotes`);
+          if (w.solids_mm !== undefined && !boxed(w.solids_mm)) err(`${p}.solids_mm`, 'a list of walk boxes, as geometry.solids_mm');
+          const flat = f => isObj(f) && isInt(f.top_mm) && pair(f.size_mm) && f.size_mm.every(v => v > 0) && (f.at_mm === undefined || pair(f.at_mm)) && f.while_joined === undefined;
+          if (w.floors !== undefined && !(Array.isArray(w.floors) && w.floors.length > 0 && w.floors.every(flat))) err(`${p}.floors`, 'a list of floors, as geometry.floors, none while_joined');
+          if (w.solids_mm === undefined && w.floors === undefined) err(p, 'solids_mm or floors, or both');
+        });
+      }
       if (entry.geometry.front !== undefined && !FRONTS.includes(entry.geometry.front)) err('geometry.front', `one of ${FRONTS.join(', ')}: "z" is the front the frame names, "none" a thing with no front (a round table)`);
       // The ground under its slots (E107): "boxed", the default, blocks the span of its legs up to a seat or a top; "open" never does (a rack's parts).
       if (entry.geometry.under !== undefined && !['boxed', 'open'].includes(entry.geometry.under)) err('geometry.under', '"boxed" (the default) or "open": whether the ground under its slots is blocked');
@@ -579,6 +601,7 @@ export function validateEntry(entry) {
     if (!IDENT.test(name)) err(`forms.${name}`, 'a form name is lower_snake_case');
     form(f, `forms.${name}`, ctx, err);
   }
+  reactions(entry, ctx, err);
   for (const [key, v] of Object.entries(text)) if (typeof v !== 'string' || !IDENT.test(key)) err(`text.${key}`, 'text is a table of name to words');
   if (entry.looks !== undefined && !isObj(entry.looks)) err('looks', 'an object (its table is SA-D1a\'s)');
   faces(entry, state, links, forms, err);
@@ -1005,6 +1028,74 @@ function roams(entry, err) {
   if (entry.motion?.how !== 'fixed') err('motion.how', 'fixed: nobody carries or pushes a thing that wanders');
 }
 
+/** What may begin a reaction and what one may do: one closed list with the engine and the check gate's own check of the
+ *  released kinds (packages/form-rules/src/reactions.ts, which also finds reactions that would set each other off). */
+export const REACTIONS = JSON.parse(readFileSync(new URL('../../content/reactions.json', import.meta.url), 'utf8'));
+/** Section 28, `reactions` (SA-F15, #2853; #11548): what the thing begins by itself, each `{"when", "needs"?, "do"}`. The
+ *  world does one as an act of its own (`who: "world"`) of the reaction's name, so its needs and its changes are checked
+ *  as such an act's. It changes its own thing and nothing else, as `replica::kinds::reactions` reads it. */
+function reactions(entry, ctx, err) {
+  const all = entry.reactions;
+  if (all === undefined) return;
+  if (!isObj(all)) return err('reactions', 'an object, each {"when", "needs", "do"} by its name');
+  if (Object.keys(all).length > REACTIONS.most) err('reactions', `${REACTIONS.most} at most`);
+  for (const [name, r] of Object.entries(all)) {
+    const p = `reactions.${name}`;
+    if (!IDENT.test(name)) err(p, 'a name is lower_snake_case');
+    if (name in ctx.forms) err(p, 'one of its acts has this name; give the reaction another');
+    else if (Object.hasOwn(REACTIONS.names_taken, name)) err(p, `the name "${name}" is taken: ${REACTIONS.names_taken[name]}; next: give the reaction another`);
+    if (!isObj(r)) { err(p, 'an object: {"when", "needs", "do"}'); continue; }
+    only(r, ['when', 'needs', 'do'], p, err);
+    begins(r.when, `${p}.when`, ctx, err);
+    (Array.isArray(r.needs) ? r.needs : []).forEach((n, i) => {
+      if (!REACTIONS.needs.includes(n?.need) || n.end !== undefined) err(`${p}.needs.${i}`, `nobody does a reaction, so it needs only what is so of the thing: ${REACTIONS.needs.join(', ')}`);
+    });
+    if (!(Array.isArray(r.do) && r.do.length > 0)) { err(`${p}.do`, 'a list of one change or more'); continue; }
+    const effects = r.do.map((e, i) => {
+      const at = `${p}.do.${i}`, def = isObj(e) ? REACTIONS.effects[e.change] : undefined;
+      if (!def) { err(`${at}.change`, `a reaction changes the thing it is written on and nothing else: ${Object.keys(REACTIONS.effects).join(', ')}`); return null; }
+      if (e.target !== undefined && e.target !== 'this') err(`${at}.target`, 'a reaction changes its own thing; next: write one on the other thing that begins on "near_changed" or "linked_changed"');
+      only(e, ['change', 'target', 'event', ...def.takes, ...(def.may ?? [])], at, err);
+      const {type, min, max} = ctx.state[e.field] ?? {};
+      if (e.change === 'set' && isInt(e.to) && (e.to < min || e.to > max)) err(`${at}.to`, `a value written out that "${e.field}" may hold`);
+      if (def.types.length && !def.types.includes(type)) { err(`${at}.field`, `"${e.change}" is of a field of this kind of the type ${def.types.join(', ')}`); return null; }
+      const {target, per_s: rate, ...kept} = {event: name, ...e};
+      return e.change === 'rate' ? {...kept, change: 'set', rate} : kept;
+    });
+    // (its changes stand under `do`; one refused above is not looked at again)
+    const own = (path, why) => {
+      const i = path.startsWith(`${p}.effects.`) ? path.slice(p.length + 9).split('.')[0] : undefined;
+      if (i === undefined || effects[i] !== null) err(i === undefined ? path : path.replace('.effects.', '.do.'), why);
+    };
+    form({who: 'world', starts: 'timer', needs: r.needs ?? [], steps: [], effects}, p, ctx, own);
+  }
+}
+
+/** What begins a reaction, its `when`, `w` at `p`. */
+function begins(w, p, ctx, err) {
+  if (!isObj(w)) return err(p, 'what begins it: {"on", ...}');
+  const def = REACTIONS.triggers[w.on], runs = REACTIONS.world_runs;
+  if (!def || !runs.includes(w.on)) return err(`${p}.on`, `the world runs ${runs.join(', ')}`);
+  only(w, ['on', ...def.takes, ...(def.may ?? []), ...(def.carries_value ? REACTIONS.filters : [])], p, err);
+  for (const k of ['within_mm', 'at_least']) {
+    const [least, most] = REACTIONS[k];
+    if ((w[k] !== undefined || (k === 'within_mm' && (def.takes.includes(k) || def.may?.includes(k)))) && !(isInt(w[k]) && w[k] >= least && w[k] <= most)) err(`${p}.${k}`, `a whole number from ${least} to ${most}`);
+  }
+  if (w.on === 'gestured' && !(typeof w.gesture === 'string' && w.gesture)) err(`${p}.gesture`, 'the move somebody makes, as "wave"');
+  if (w.on === 'near_changed' && !(typeof w.kind === 'string' && KIND.test(w.kind.split('@')[0]))) err(`${p}.kind`, 'a kind, "namespace:name"');
+  if (w.on === 'linked_changed' && ctx.links[w.link]?.from !== 'thing') err(`${p}.link`, 'names a link of this kind declared "from": "thing"');
+  if (!def.carries_value) return;
+  const own = w.on === 'changed', plain = ['bool', 'enum', 'int', 'duration'];
+  const looks = own ? Object.keys(ctx.state).filter((f) => plain.includes(ctx.state[f]?.type)) : def.fields;
+  if (!(typeof w.field === 'string' && (looks?.includes(w.field) ?? true))) { err(`${p}.field`, looks ? `one of ${looks.join(', ')}` : 'the field it looks at'); return; }
+  const values = own ? ctx.state[w.field].values : def.values?.[w.field];
+  for (const k of REACTIONS.filters) {
+    if (w[k] === undefined) continue;
+    if (!['boolean', 'string'].includes(typeof w[k]) && !isInt(w[k])) err(`${p}.${k}`, 'a flag, a whole number or a name');
+    else if (typeof w[k] === 'string' && looks && !values?.includes(w[k])) err(`${p}.${k}`, `${w.field} is never "${w[k]}"${values ? `; it is one of ${values.join(', ')}` : ''}`);
+  }
+}
+
 export const MOTIONS = Object.freeze(['one_hand', 'two_hands', 'pushed_by_one', 'two_souls', 'wheeled', 'fixed']);
 export const CARRIED = Object.freeze({one_hand: 1, two_hands: 2});
 export const PUSHED = Object.freeze({pushed_by_one: 1, wheeled: 1, two_souls: 2});
@@ -1346,6 +1437,9 @@ function bounds(f, path, err) {
  *  sized by how many hold it). */
 function roles(entry, err) {
   const table = section(entry, 'roles', err), links = isObj(entry.links) ? entry.links : {}, slots = isObj(entry.slots) ? entry.slots : {};
+  const named = Object.keys(table).filter(n => n !== 'now' && n !== 'lasts_s');
+  if (named.length > ROLES_MOST) err('roles', `kind.too-many: ${named.length} roles; an activity has at most ${ROLES_MOST}`);
+  for (const n of named) if (n.length > ROLE_NAME_MOST) err(`roles.${n.slice(0, ROLE_NAME_MOST)}…`, `a role's name is a short plain word, ${ROLE_NAME_MOST} letters at most`);
   for (const [name, r] of Object.entries(table)) {
     if (name === 'now') continue; // the activity's now line, a member of this section (below), never a role
     if (name === 'lasts_s') { // #6481: how long a proposal of this activity lasts, s (else 60; 180 with a shape), never a role
@@ -1355,7 +1449,7 @@ function roles(entry, err) {
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }
-    only(r, ['need', 'least', 'turns', 'crew', 'places', 'move', 'on_beat', 'follows', 'open', 'part', 'turn', 'leads'], p, err);
+    only(r, ['need', 'least', 'turns', 'crew', 'places', 'move', 'moves', 'on_beat', 'follows', 'open', 'part', 'turn', 'leads', 'handed'], p, err);
     // #6373: how many members the role needs before the activity starts (absent: none when optional, else one), and
     // `turns: false` when its members are never turned to face the others (hands on a load).
     if (r.least !== undefined && !(isInt(r.least) && r.least >= 0)) err(`${p}.least`, 'a whole number, zero or more, or left out');
@@ -1377,6 +1471,17 @@ function roles(entry, err) {
       else r.leads.forEach((n, i) => {
         if (typeof n !== 'string' || n === name || n === 'now' || n === 'lasts_s' || !(n in table) || r.leads.indexOf(n) < i) err(`${p}.leads.${i}`, 'names another role of this kind, once');
       });
+    }
+    // #10932: what an act's step may offer whoever holds this role, and whose; without it nothing is ever offered here.
+    if (r.handed !== undefined) {
+      const h = r.handed, hp = `${p}.handed`;
+      if (!isObj(h) || Object.keys(h).length !== 2 || !('kinds' in h && 'by' in h)) err(hp, 'an object: {"kinds", "by"}');
+      else if (!(Array.isArray(h.kinds) && h.kinds.length)) err(`${hp}.kinds`, 'a list of kinds, never empty');
+      else {
+        const odd = h.kinds.findIndex((k) => !(typeof k === 'string' && k.includes(':')));
+        if (odd >= 0) err(`${hp}.kinds.${odd}`, 'a kind, "namespace:name"');
+        else if (!(typeof h.by === 'string' && Object.hasOwn(links, h.by) && links[h.by]?.from === 'body')) err(`${hp}.by`, 'names a role or a link of this kind, from a body');
+      }
     }
     // 0.135 G2: the role whose member follows the other's.
     if (r.follows !== undefined && r.follows !== true) err(`${p}.follows`, 'true, or left out');
@@ -1536,7 +1641,7 @@ function form(f, path, ctx, err) {
   for (const [name, a] of Object.entries(takes)) {
     const p = `${path}.takes.${name}`;
     if (!IDENT.test(name) || !isObj(a)) { err(p, 'an argument is a lower_snake_case name and an object'); continue; }
-    only(a, CHOICE_TYPES.includes(a.type) ? ['type', 'of', 'default'] : ['slot', 'part'].includes(a.type) ? ['type', 'select', 'of'] : NUMBER_TYPES.includes(a.type) ? ['type', 'select', 'default'] : ['type', 'select'], p, err);
+    only(a, CHOICE_TYPES.includes(a.type) ? ['type', 'of', 'default'] : ['slot', 'part'].includes(a.type) ? ['type', 'select', 'of'] : NUMBER_TYPES.includes(a.type) || a.type === 'thing' ? ['type', 'select', 'default'] : ['type', 'select'], p, err);
     if (!ARG_TYPES.includes(a.type)) err(`${p}.type`, `must be one of ${ARG_TYPES.join(', ')}`);
     if (a.select !== undefined) select(a.select, `${p}.select`, err);
     // #10154: the value the argument has when the act leaves it out, of its own type: only a Soul's act leaves one out.
@@ -1544,6 +1649,11 @@ function form(f, path, ctx, err) {
       if (NUMBER_TYPES.includes(a.type)) { if (!(Number.isSafeInteger(a.default) && a.default >= 0)) err(`${p}.default`, `the ${a.type} it is when the act leaves it out: a whole number, zero or more`); }
       else if (!(Array.isArray(a.of) && a.of.includes(a.default))) err(`${p}.default`, 'the choice it is when the act leaves it out: one of its "of"');
       if (a.select !== undefined) err(`${p}.default`, 'an argument is chosen by its "select" or states its value, not both');
+      if (f.starts !== 'act') err(`${p}.default`, 'only a form a Soul starts (starts: act) has arguments to leave out');
+    }
+    // #11272: a thing left out may be who acts. Its `select` stays beside it, for a world from before that reads no `me`.
+    if (a.default !== undefined && a.type === 'thing') {
+      if (a.default !== 'me') err(`${p}.default`, 'the thing it is when the act leaves it out: only "me", the body of who acts; any other is chosen by its "select"');
       if (f.starts !== 'act') err(`${p}.default`, 'only a form a Soul starts (starts: act) has arguments to leave out');
     }
     // #7036: a slot argument may list its choices, slots of this thing (a role's own places): any other is refused
@@ -1846,13 +1956,39 @@ function form(f, path, ctx, err) {
       if (isArg(e.amount)) arg(e.amount, `${p}.amount`, ['count']);
       else if (e.amount === 'room') { if (e.into === 'this' && ctx.state[lands]?.type === 'int' && !isInt(ctx.state[lands].max)) err(`${p}.amount`, `"room" fills to the field's max; "${lands}" has none`); }
       else if (!(isInt(e.amount) && e.amount > 0)) err(`${p}.amount`, 'a whole number above zero, a count argument, or "room"');
+    } else if (e.change === 'add') {
+      only(e, ['change', 'field', 'by', 'event'], p, err);
+      if (ctx.state[e.field]?.type !== 'int') err(`${p}.field`, 'names an int state field of this kind; add moves it by "by" as far as its min and max let it');
+      if (!(isInt(e.by) && e.by !== 0)) err(`${p}.by`, 'a whole number, not zero');
     } else if (e.change === 'timer') {
       only(e, ['change', 'form', 'after_us', 'keep_pending', 'event'], p, err);
       if (ctx.forms[e.form]?.starts !== 'timer') err(`${p}.form`, 'names a form of this kind that a timer starts');
-      if (!(isInt(e.after_us) && e.after_us > 0)) err(`${p}.after_us`, 'whole microseconds above zero');
+      if (isArg(e.after_us)) arg(e.after_us, `${p}.after_us`, ['duration']);
+      else if (!(isInt(e.after_us) && e.after_us > 0)) err(`${p}.after_us`, 'whole microseconds above zero, or a duration argument');
       if ('keep_pending' in e && e.keep_pending !== true) err(`${p}.keep_pending`, 'true, or left out to replace a pending timer');
+    } else if (e.change === 'offer') {
+      only(e, ['change', 'what', 'to', 'event'], p, err);
+      offered(f, e, p, ctx, err);
     }
   });
+}
+
+/** What an `offer` offers and to which role (#10932), as the world reads it (v2/crates/replica/src/kinds/handed.rs), in the
+ *  same words: refused where the form is no member's act, takes its actor out of a role or does not need the kind in a
+ *  hand, or where the role does not say that it is handed that kind by the actor's role. */
+function offered(f, e, p, ctx, err) {
+  const only1 = (v, k) => (isObj(v) && Object.keys(v).length === 1 && typeof v[k] === 'string' ? v[k] : undefined);
+  if (isObj(e.what)) only(e.what, ['held'], `${p}.what`, err);
+  if (isObj(e.to)) only(e.to, ['link'], `${p}.to`, err);
+  const plain = (k) => k.split('@')[0], isRole = (r) => r !== 'now' && Object.hasOwn(ctx.roles, r) && isObj(ctx.roles[r]);
+  const held = only1(e.what, 'held'), to = only1(e.to, 'link'), by = only1(f.who, 'link');
+  if (held === undefined || !held.includes(':')) { err(`${p}.what`, '{"held": <kind>}: what the actor holds of a kind'); return; }
+  if (to === undefined || !isRole(to) || !Object.hasOwn(ctx.links, to) || ctx.links[to]?.from !== 'body') { err(`${p}.to`, '{"link": <a role of this kind, from a body>}'); return; }
+  if (by === undefined) { err(`${p}.to`, 'only a member hands on: the form\'s who is {"link": <its role>}'); return; }
+  const same = (k) => typeof k === 'string' && plain(k) === plain(held), told = ctx.roles[to].handed;
+  if (!(isObj(told) && Array.isArray(told.kinds) && told.kinds.some(same) && told.by === by)) { err(`${p}.to`, `role "${to}" does not say it is handed ${plain(held)} by "${by}": "handed": {"kinds": ["${plain(held)}"], "by": "${by}"}`); return; }
+  if (!(Array.isArray(f.needs) ? f.needs : []).some((n) => isObj(n) && n.need === 'hand' && same(n.holds))) { err(`${p}.what`, `the form needs {"need": "hand", "holds": "${plain(held)}"}`); return; }
+  if (f.effects.some((x) => isObj(x) && x.change === 'unlink' && (x.from === undefined || x.from === 'actor') && typeof x.link === 'string' && isRole(x.link))) err(`${p}.to`, 'a leave is always taken and hands nothing on: offer in an act before it');
 }
 
 /** A hatch: one pure function, named by the hash of its module, with the fields and arguments it reads and a step limit.

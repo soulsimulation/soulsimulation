@@ -5,8 +5,8 @@ import {participants} from './dialogue-threads.ts';
 import {coloursFor,soulColours} from './soul-colours.ts';
 import {session,watchSession} from './auth-session.ts';
 import {playSpeed} from './v2-engine/history.ts';
-import {bubbleCould,headPlaces,POPUP_NEAR_M,showSpeech} from './dialogue-speaking.ts';
-import {arrowOf,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,noRoomOver,onConversationChoice,RECENT_MS,rowsOf,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
+import {bubbleCould,headPlaces,POPUP_NEAR_M,showSpeech,speakingNow} from './dialogue-speaking.ts';
+import {arrowOf,besideWords,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,liftOver,noRoomOver,onConversationChoice,RECENT_MS,rowsOf,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
 import {TICK_US} from './v2-engine/tick.ts';
 import './Subtitles.css';
 
@@ -37,6 +37,35 @@ export function useBuildBar(root:RefObject<HTMLDivElement|null>):number{
  });
  useEffect(()=>()=>{watched.current.stop();watched.current={home:null,stop:()=>{}};},[]);
  return up;
+}
+/** Words over the heads of Souls who stand close together stand one over the other, and above the Build bar or its tray (#11039). Read a few
+ *  times a second, when the dock is told of the world, and at once when a line begins; in between each line rides on its head. Raised by their margin, which glides
+ *  (DialogueDock.css): `translate` is LiveWorld's, in every picture. A conversation's button stands beside them. Nothing is read with subtitles, or with one line on its head and no bar. */
+export function useWordsApart(root:RefObject<HTMLDivElement|null>,build:number,look:SpeechLook){
+ const stood=useRef(new Map<HTMLElement,{line:string|undefined;up:number}>()),open=useRef(false),aside=useRef(false),placed=useRef(()=>{});
+ useEffect(()=>{const place=placed.current=()=>{
+  const frame=root.current,was=stood.current;if(!frame||look!=='bubbles'&&!was.size)return;
+  const bar=build>0?frame.querySelector('[data-build-bar]')?.getBoundingClientRect():undefined,same=open.current===!!bar;open.current=!!bar;
+  // the lines that stand, and how far up each was put; all are new when the bar comes or goes
+  const lines=look==='bubbles'?[...frame.querySelectorAll<HTMLElement>('.world-speech-bubble>.dialogue-popup:not([hidden])')].map(p=>{const el=p.parentElement!,line=p.dataset.key,w=was.get(el);return {el,line,was:same&&w?.line===line?w?.up:undefined};}):[];
+  const now=new Map(lines.map(l=>[l.el,{line:l.line,up:l.was??0}])),free:{left:number;right:number;top:number;bottom:number}[]=[];
+  if(lines.length>(bar||lines[0]?.was?0:1)){
+   const words=lines.map(l=>{const r=l.el.getBoundingClientRect(),up=Number.parseFloat(getComputedStyle(l.el).marginTop)||0;return {...l,left:r.left,right:r.right,top:r.top-up,bottom:r.bottom-up,since:speakingNow.get(l.el.dataset.soulId??'')?.since};}).filter(w=>w.right>w.left);
+   liftOver(bar,words,frame.querySelector('.world-hud')?.getBoundingClientRect().bottom,frame.clientHeight/3).forEach((up,i)=>{const w=words[i]!;now.get(w.el)!.up=up;if(!bar||w.bottom-up<=bar.top||w.right<=bar.left||w.left>=bar.right)free.push({left:w.left,right:w.right,top:w.top-up,bottom:w.bottom-up});});
+  }
+  for(const el of new Set([...was.keys(),...now.keys()])){const up=now.get(el)?.up??0;if(up===(was.get(el)?.up??0))continue;const fresh=now.has(el)&&now.get(el)!.line!==was.get(el)?.line;/* begins in its place, only who stands glides */if(fresh)el.style.transition='none';el.style.marginTop=up?`${-up}px`:'';if(fresh){void el.offsetWidth;el.style.transition='';}}
+  stood.current=now;
+  // a conversation's button that would cover them goes beside them, and beside another's that stands there; back when they have ended
+  const words=free.length;if(!words&&!aside.current)return;aside.current=false;
+  const buttons=[...frame.querySelectorAll<HTMLElement>('.conversation-marker')].map(el=>{const r=el.getBoundingClientRect(),was=-Number.parseFloat(el.style.marginLeft)||0,by=-Number.parseFloat(getComputedStyle(el).marginLeft)||0;return {el,was,left:r.left+by,right:r.right+by,top:r.top,bottom:r.bottom};}).sort((a,b)=>b.left-a.left);
+  for(const {el,was,...at} of buttons){const by=words?besideWords(at,free,was):0;if(by!==was)el.style.marginLeft=by?`${-by}px`:'';if(by)aside.current=true;free.push({...at,left:at.left-by,right:at.right-by});}
+ };
+  // once more when the world stands still: a line is painted a moment after the dock is told of it
+  place();const again=look==='bubbles'?setTimeout(place,300):undefined;return()=>clearTimeout(again);
+ });
+ // a line that begins is placed before it is first drawn; a Soul's first one comes into the page with its bubble
+ useEffect(()=>{const frame=root.current;if(!frame||look!=='bubbles')return;const seen=new MutationObserver(all=>{if(all.some(m=>m.type==='childList'?[...m.addedNodes].some(n=>n instanceof HTMLElement&&n.matches('.world-speech-bubble')):(m.target as Element).classList.contains('dialogue-popup')))placed.current();});seen.observe(frame,{subtree:true,childList:true,attributes:true,attributeFilter:['data-key','hidden']});return()=>seen.disconnect();},[look]);
+ useEffect(()=>()=>{for(const el of stood.current.keys())el.style.marginTop='';},[]);
 }
 /** How speech is shown now, and whose places in the picture the subtitles need. `noRoom`: subtitles have no place, bubbles do. */
 export function useSpeechLook(state:WorldViewerState|null,threads:readonly DialogueThread[],held:boolean,noRoom:boolean):{look:SpeechLook;wanted:readonly string[]}{
@@ -98,8 +127,9 @@ export function Subtitles({root,screen:s,state,threads,held,look,build,readInCar
   const f=frame.getBoundingClientRect(),panel=frame.querySelector<HTMLElement>('.human-panel:not([hidden])')?.getBoundingClientRect(),dock=frame.querySelector<HTMLElement>('.dialogue-dock.contextual')?.getBoundingClientRect();
   const wide=!media('(max-width: 700px)'),set=(k:string,v:number)=>{const t=v>0?`${Math.ceil(v)}px`:'0px';if(el.style.getPropertyValue(k)!==t)el.style.setProperty(k,t);};
   set('--right',wide&&panel?.width?f.right-panel.left:0);set('--left',wide&&dock?.width?dock.right-f.left:0);set('--above',Math.max(build,!wide&&panel?.height?f.bottom-panel.top:0));
-  // on a phone also above the chip at the foot, when there is one; lines that stand don't sink when it goes
-  if(!wide)foot.current=Math.max(foot.current??0,...[...frame.querySelectorAll('.soul-chip')].map(e=>e.getBoundingClientRect()).filter(r=>r.height>0).map(r=>f.bottom-r.top));
+  // on a phone also above the chip at the foot, when there is one; lines that stand don't sink when it goes. Where the chip rests, not where it is
+  // while it slides in from above: the highest is kept
+  if(!wide)foot.current=Math.max(foot.current??0,...[...frame.querySelectorAll<HTMLElement>('.soul-chip')].filter(e=>e.offsetParent&&e.offsetHeight>0).map(e=>{const p=e.offsetParent!;return f.bottom-p.getBoundingClientRect().top-p.clientTop-e.offsetTop;}));
   set('--foot',wide?0:foot.current!);
   // a plate that lies under its own Soul's words goes until they are said: the name is at their front
   const words=[...el.querySelectorAll('p')].map(p=>p.getBoundingClientRect());

@@ -1,4 +1,5 @@
 import type { Hug } from './hug-pose.ts';
+import type { Alongside } from './hanging.ts';
 import * as THREE from 'three';
 import { FLUTE_FADE, PIANO_FADE, PIANO_STEP, drumHands, pianoHands, pianoLanes, voiceAt, type Accompanist } from './piano-score.ts';
 import {gameContact,type RecordedGame} from './recorded-games.ts';
@@ -64,6 +65,8 @@ export function propFor(activity: string, prop?: string, instrument?:string): Pr
 export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; at?: [number, number, number];
   /** #10973: `at` is where the thing's kind declares the contact, not the record's own touch: the hand goes on from it to the second point (SECOND). */
   declared?: boolean;
+  /** #11213: the hand goes along with that point of whoever is in a hanging place, as far as the arm goes. */
+  along?: Alongside;
   /** #11060: a creator's own movement: the hand rests on the point until `second`, and there is no press without a point. */
   rests?: boolean };
 export function formPresses(value: unknown): readonly FormPress[] | undefined {
@@ -184,7 +187,7 @@ export type ActivityFrame = {
   /** Torso lean (rad, + forward) and side lean (rad, + to the right). */
   lean: number; side: number;
   /** Whole-body layout: 'back' = lying face up, 'front' = face down (plank); `raise` lifts the upper body (rad). */
-  lying: null | { face: 'back' | 'front'; raise: number };
+  lying: null | { face: 'back' | 'front'; raise: number; /** on a raised thing the feet stand on the ground beside it, else the legs lie on it */ planted?: true };
   /** Head pitch (rad, + down: looking at a book or the keys). */
   look: number;
   /** Head yaw about the world up axis (rad, + toward the body's left): a pointing Soul looking where it points. */
@@ -286,6 +289,25 @@ export const danceStyle = (id: string): 0 | 1 | 2 => Math.floor(idPhase(id) * 3)
 
 /** `id`: whose phase the pose has; WORLD_BEAT for a member of an activity (`opts.actorId` is then the body). */
 export function activityFrame(activity: string, base: string, seconds: number, id: string, opts: FrameOpts = {}): ActivityFrame | null {
+  const f = frameOf(activity, base, seconds, id, opts);
+  return f && (opts.groundSeat || base === 'sit-ground') ? overTheKnees(f, activity) : f;
+}
+/** #11314: acts whose hands have a place of their own on the ground (eat, read), or are at a thing or a place in the world: left as they are. */
+const HANDS_PLACED: ReadonlySet<string> = new Set(['eat', 'read', 'reach', 'touch', 'pick-up', 'put-down', 'point', 'operate', 'post-letter', 'use-computer', 'play-piano', 'row', 'ride', 'swing', 'seesaw']);
+/** #11314: the goals below are written for a body that stands or has a chair. On the ground its knees are up before it, a little lower than
+ *  its shoulders: the lower a goal, the nearer to the chest and the midline it is held, and never lower than the knees. An arm that only
+ *  hangs has its hand on the knee, where sitting has it. */
+function overTheKnees(f: ActivityFrame, activity: string): ActivityFrame {
+  if (!f.hands || f.pairedContact || f.rootHands || HANDS_PLACED.has(activity)) return f;
+  const handW: [number, number] = [f.handW?.[0] ?? 1, f.handW?.[1] ?? 1];
+  const hands = f.hands.map((g, i) => { if (!g) return null;
+    const [ahead, out, up] = g, low = S(Math.max(0, Math.min(1, (0.3 - up) / 0.2)));
+    handW[i] *= S(Math.min(1, Math.hypot(ahead - 0.05, out - 0.02, Math.max(0, up + 0.6)) / 0.3));
+    return [Math.min(ahead, 0.14) + Math.max(0, ahead - 0.14) * (1 - 0.6 * low), Math.min(out, out + (-0.1 + 0.25 * (out + 0.1) - out) * low), up < 0.12 ? 0.12 - 0.16 * (1 - Math.exp((up - 0.12) / 0.16)) : up] as const;
+  }) as unknown as ActivityFrame['hands'];
+  return { ...f, lean: Math.min(f.lean, 0.2), feetOut: 0, hands, ...(f.handW || handW[0] < 1 || handW[1] < 1 ? { handW } : {}) };
+}
+function frameOf(activity: string, base: string, seconds: number, id: string, opts: FrameOpts): ActivityFrame | null {
   const inStep = id === WORLD_BEAT, ph = inStep ? 0 : idPhase(id), t = inStep ? seconds * (ON_BEAT[activity] ?? 1) : seconds + ph * 7, seated = base === 'sit' || base === 'sit-ground';
   const gap = Math.max(0.3, Math.min(1.6, opts.gap ?? GAP[activity] ?? 0.9)), mid = gap / 2;
   const MEET = opts.meetUp ?? 0, MH = opts.shHalf ?? HALF;
@@ -296,6 +318,9 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     if (!out) return out;
     const w = 1 - S(Math.min(1, opts.released / GESTURE_RETURN));
     out.lean *= w; out.look *= w; out.side *= w; out.handW = [w * (out.handW?.[0] ?? 1), w * (out.handW?.[1] ?? 1)];
+    // #11382: a hand cut off where it met another's goes back the way it came, as when they let go, and only then is the arm its own again:
+    // faded from out there by its joints, the arm of one who sits swung round the other way, 60 cm in one picture
+    out.meet?.forEach((m, i) => { if (m?.k) { out.handW![i] *= Math.min(1 / w, 2); out.meet![i] = { ...m, k: m.k * w }; } });
     return out;
   }
   const met = opts.meets ? [opts.meets.contact, opts.meets.leaves, opts.meets.end] as const : GREETS[activity] ?? [0, 0, 0];
@@ -468,8 +493,8 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     case 'touch': { const k = env(0.35, 0.9); f.hands = [null, [0.1 + 0.4 * k, 0.04, -0.6 + 0.3 * k]]; f.lean = 0.1 * k; f.look = 0.2 * k; return f; }
     case 'lie': f.lying = { face: 'back', raise: 0 }; f.hands = [[0.42, 0.1, -0.3], [0.42, 0.1, -0.3]]; return f;
     case 'nap': f.lying = { face: 'back', raise: 0 }; f.hands = [[0.3, -0.12, 0.06], [0.34, -0.08, 0.06]]; return f;
-    case 'situps': { const k = S(tri(t * 0.55)); f.lying = { face: 'back', raise: 1.1 * k }; f.hands = [[0.1, -0.12, 0.15], [0.1, -0.12, 0.15]]; return f; }
-    case 'bench-press': { const k = S(tri(t * 0.45)); f.lying = { face: 'back', raise: 0 }; f.hands = [[0.22 + 0.38 * k, 0.16, -0.02], [0.22 + 0.38 * k, 0.16, -0.02]]; return f; }
+    case 'situps': { const k = S(tri(t * 0.55)); f.lying = { face: 'back', raise: 1.1 * k, planted: true }; f.hands = [[0.1, -0.12, 0.15], [0.1, -0.12, 0.15]]; return f; }
+    case 'bench-press': { const k = S(tri(t * 0.45)); f.lying = { face: 'back', raise: 0, planted: true }; f.hands = [[0.22 + 0.38 * k, 0.16, -0.02], [0.22 + 0.38 * k, 0.16, -0.02]]; return f; }
     case 'pull-ups': { const k = S(tri(t * 0.4)); f.hands = [[0.06, 0.16, 0.66 - 0.42 * k], [0.06, 0.16, 0.66 - 0.42 * k]]; f.hop = 0.12 + 0.42 * k; f.look = -0.15; return f; }
     case 'dips': { const k = S(tri(t * 0.5)); f.hands = [[0.0, 0.14, -0.32 - 0.14 * (1 - k)], [0.0, 0.14, -0.32 - 0.14 * (1 - k)]]; f.hop = 0.18 + 0.14 * k; f.lean = 0.12; return f; }
     case 'lift-weights': { const a = S(tri(t * 0.5)), b = S(tri(t * 0.5 + 1)); f.hands = [[0.18 + 0.12 * a, -0.04, -0.5 + 0.38 * a], [0.18 + 0.12 * b, -0.04, -0.5 + 0.38 * b]]; f.feetOut = 0.1; return f; }

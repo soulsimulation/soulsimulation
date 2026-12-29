@@ -8,6 +8,7 @@
 // look is the one it was brought over with, which the directory lists. Initials stay only when the drawing fails.
 import type { HomeSoul } from './HomeSouls.tsx';
 import { portraitBody } from '../v2-engine/portrait-body.ts';
+import { loadAlone } from '../quietly.ts';
 
 /** A drawn portrait as a `data:` PNG URL, or null when it could not be drawn. */
 export type DrawPortrait = (soul: HomeSoul) => Promise<string | null>;
@@ -44,7 +45,7 @@ export async function keepHomePortraits(souls: readonly HomeSoul[], draw: DrawPo
 /** The world page's portrait of a Soul's paired look, drawn by HomeSoulBody.tsx's chunk (the kit and rig it already
  *  carries for the modal), so the home's first load carries none of it. */
 export const drawWithKit: DrawPortrait = async (soul) => {
-  const kit = await import('./HomeSoulBody.tsx');
+  const kit = await loadAlone(() => import('./HomeSoulBody.tsx'));
   return kit.homePortrait(soul.id, lookToDraw(soul, kit.seededLook));
 };
 

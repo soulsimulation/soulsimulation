@@ -1,5 +1,6 @@
-import {EDEN_VIEWER_PLACES} from './WorldEdenPlaceData.ts';
+import {EDEN_PLACE_NAMES} from './eden-place-names.ts';
 import {humanActivity} from './human-activity.ts';
+import { loadAlone } from './quietly.ts';
 import { DOING } from './v2-engine/doing.ts';
 
 /** VF1: human names for the ids a Soul's "doing" can carry ("commons-bench-east", "walk:region-park",
@@ -7,11 +8,11 @@ import { DOING } from './v2-engine/doing.ts';
  * under a known place reads as "East bench, Commons gathering lawn"; anything else becomes plain words.
  * Presentation only: never use these strings as identifiers. */
 const NAMES=new Map<string,string>();
-for(const p of EDEN_VIEWER_PLACES)if(p.name&&p.name!==p.id)NAMES.set(p.id,p.name);
-/** P7c: World's activity-spot labels (~22 KB br of /w/eden data) load beside the page instead of before its first frame
+for(const [id,name] of Object.entries(EDEN_PLACE_NAMES))if(name&&name!==id)NAMES.set(id,name);
+/** P7c: World's activity-spot labels (eden-spot-names.json) load beside the page instead of before its first frame
  * (a phone's arrival waits for every byte in front of it); until then those ids read as plain words. */
-export const placeNamesReady:Promise<void>=import('../../../worlds/eden/activity-spots.v1.json',{with:{type:'json'}}).then((m:{default:{spots?:{id?:unknown;label?:unknown}[]}})=>{
- for(const s of m.default.spots??[])if(typeof s.id==='string'&&typeof s.label==='string'&&s.label)NAMES.set(s.id,s.label);
+export const placeNamesReady:Promise<void>=loadAlone(()=>import('./eden-spot-names.json',{with:{type:'json'}})).then((m:{default:Record<string,string>})=>{
+ for(const [id,label] of Object.entries(m.default))NAMES.set(id,label);
 },()=>{});
 
 const ID=/^[a-z0-9]+([-_:.][a-z0-9]+)+$/i;

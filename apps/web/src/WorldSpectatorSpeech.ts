@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type {TalkLine} from '@souls/protocol';
-import {EDEN_VIEWER_PLACES,type ViewerPlace} from './WorldEdenPlaceData.ts';
+import {EDEN_ENCLOSED,edenPlaceName,type EnclosedPlace} from './eden-place-names.ts';
 /** W4 spectator speech: show WHO CAN HEAR each line. Spectators see everything;
  * Souls only hear their channel. Draws only what the speech record says.
  *
@@ -20,13 +20,14 @@ export type SpectatorSpeech={id:string;at:number;speaker:string;speakerName:stri
  heardBy?:string[];
  /** Innermost enclosed place around the speaker, if any (speech stays inside it). */
  within:string|null};
-const placeById=new Map(EDEN_VIEWER_PLACES.map(p=>[p.id,p]));
+type Enclosed={id:string;level:number;depth:number;polygon:[number,number][]};
+const enclosed=EDEN_ENCLOSED.map(([id,level,depth,...c]:EnclosedPlace):Enclosed=>({id,level,depth,polygon:Array.from({length:c.length/2},(_,i)=>[c[2*i],c[2*i+1]])}));
+const enclosedById=new Map(enclosed.map(p=>[p.id,p]));
 const insidePoly=(x:number,z:number,poly:readonly [number,number][])=>{let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const [xi,zi]=poly[i],[xj,zj]=poly[j];if((zi>z)!==(zj>z)&&x<(xj-xi)*(z-zi)/(zj-zi)+xi)c=!c;}return c;};
-const depth=(p:ViewerPlace)=>{let d=0;for(let q:ViewerPlace|undefined=p;q?.parent;q=placeById.get(q.parent))d++;return d;};
 /** Innermost enclosed place containing a world position (level-aware), or null. */
-export function enclosingPlace(x:number,y:number,z:number,places:readonly ViewerPlace[]=EDEN_VIEWER_PLACES):ViewerPlace|null{
- const level=y>2.4?Math.round(y/3):0;let best:ViewerPlace|null=null;
- for(const p of places){if(!p.enclosed||!insidePoly(x,z,p.polygon))continue;if(p.level!==0&&p.level!==level)continue;if(!best||depth(p)>depth(best))best=p;}
+export function enclosingPlace(x:number,y:number,z:number,places:readonly Enclosed[]=enclosed):Enclosed|null{
+ const level=y>2.4?Math.round(y/3):0;let best:Enclosed|null=null;
+ for(const p of places){if(!insidePoly(x,z,p.polygon))continue;if(p.level!==0&&p.level!==level)continue;if(!best||p.depth>best.depth)best=p;}
  return best;
 }
 export function speechFromTalk(line:TalkLine,speakerAt:readonly [number,number,number]|null):SpectatorSpeech{
@@ -39,12 +40,12 @@ const PALETTE=['#ffd166','#06d6a0','#4cc9f0','#f78c6b','#c77dff','#90be6d','#f15
 export function conversationColour(id:string){let h=2166136261;for(let i=0;i<id.length;i++){h^=id.charCodeAt(i);h=Math.imul(h,16777619);}return PALETTE[(h>>>0)%PALETTE.length];}
 /** Short chip shown on the speaker's label: what the line was and who could hear it. */
 export function channelChip(s:SpectatorSpeech,nameOf:(soulId:string)=>string):{text:string;colour:string;private:boolean}{
- const inside=s.within?placeById.get(s.within)?.name:null,where=inside?` · inside ${inside}`:'';
+ const inside=s.within?edenPlaceName(s.within):null,where=inside?` · inside ${inside}`:'';
  const heard=s.heardBy?(s.heardBy.length?` · heard by ${s.heardBy.slice(0,4).map(nameOf).join(', ')}${s.heardBy.length>4?` +${s.heardBy.length-4}`:''}`:' · nobody in earshot'):'';
  switch(s.channel.kind){
   case 'conversation':{const others=s.channel.members.filter(m=>m!==s.speaker).map(nameOf),sealed=!!s.channel.private,label=sealed?'🔒 private':'💬 conversation';return {text:others.length?`${label} · with ${others.join(', ')}${where}${sealed?' — only they hear':''}`:`${label}${where}`,colour:conversationColour(s.channel.conversationId),private:sealed};}
   case 'enclosure':return {text:heard?`🏠 ${inside??'inside'}${heard}`:`🏠 ${inside??'inside'} — only those inside hear`,colour:'#ffe8b0',private:false};
-  case 'audience':return {text:`📣 to the audience · ${placeById.get(s.channel.placeId)?.name??''}${heard}`,colour:'#bde0fe',private:false};
+  case 'audience':return {text:`📣 to the audience · ${edenPlaceName(s.channel.placeId)??''}${heard}`,colour:'#bde0fe',private:false};
   default:return {text:heard?`💬 aloud${heard}`:`💬 aloud — heard within ~${Math.round(s.channel.radius)} m`,colour:'#ffffff',private:false};
  }
 }
@@ -70,7 +71,7 @@ export class SpectatorSpeechLayer{
    const colour=new THREE.Color(conversationColour(id)),fade=Math.max(0,1-Math.max(0,age-12)/8);
    for(let i=1;i<ps.length;i++){const l=this.tether(t++),pos=l.geometry.attributes.position as THREE.BufferAttribute;pos.setXYZ(0,ps[0].x,ps[0].y-.25,ps[0].z);pos.setXYZ(1,ps[i].x,ps[i].y-.25,ps[i].z);pos.needsUpdate=true;l.computeLineDistances();
     const m=l.material as THREE.LineDashedMaterial;m.color.copy(colour);m.opacity=.85*fade;l.visible=fade>0;}}
-  for(const [id,fade] of outlined){const place=placeById.get(id);if(!place)continue;const loop=this.outline(o++),pos=loop.geometry.attributes.position as THREE.BufferAttribute,n=Math.min(32,place.polygon.length),y=place.level*3+.06;
+  for(const [id,fade] of outlined){const place=enclosedById.get(id);if(!place)continue;const loop=this.outline(o++),pos=loop.geometry.attributes.position as THREE.BufferAttribute,n=Math.min(32,place.polygon.length),y=place.level*3+.06;
    for(let i=0;i<32;i++){const [x,z]=place.polygon[Math.min(i,n-1)];pos.setXYZ(i,x,y,z);}pos.needsUpdate=true;loop.geometry.setDrawRange(0,n);(loop.material as THREE.LineBasicMaterial).opacity=.9*fade;loop.visible=true;}
   for(let i=t;i<this.tethers.length;i++)this.tethers[i].visible=false;for(let i=r;i<this.rings.length;i++)this.rings[i].visible=false;for(let i=o;i<this.outlines.length;i++)this.outlines[i].visible=false;
  }

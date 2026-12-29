@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "mars-two",
-  "totals": {"things": 174, "roots": 123, "seats": 72, "unreachable": 8, "oneWay": 0, "noRoom": 26, "goalless": 4, "float": 50, "unusable": 6},
+  "totals": {"things": 174, "roots": 123, "seats": 72, "unreachable": 8, "oneWay": 0, "noRoom": 26, "goalless": 4, "float": 50, "unusable": 6, "farDown": 0},
   "places": {
     "boat-2": {"float": 1},
     "chiba": {"noRoom": 4},
@@ -162,5 +162,6 @@
     ["study-chair-6 e_d6506d17 slot 1 (sit, no class takes it)", "mimos"],
     ["tool-library-floor-cushion e_a0741c1e slot 1 (sit, no class takes it)", "tool-library-floor-cushion"],
     ["tool-library-floor-cushion-3 e_4e45f2af slot 1 (sit, no class takes it)", "tool-library-floor-cushion-3"]
-  ]
+  ],
+  "farDown": []
 }

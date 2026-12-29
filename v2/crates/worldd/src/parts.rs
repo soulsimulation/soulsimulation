@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use replica::encode::{Value as Cbor, encode};
 use replica::ids::{Id, Scope, sha256};
+use replica::kinds::newer;
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::Tree;
@@ -115,6 +116,10 @@ impl Parts {
             let ns = kind.split_once(':').map_or("world", |(n, _)| n);
             for (role, v) in roles {
                 let Some(part) = v.get("part") else { continue };
+                // #11180: a part of a role with a word this version doesn't know is not played.
+                if newer::of_roles(entry).any(|(r, _)| r == role) {
+                    continue;
+                }
                 let Some(act) = part.get("act").and_then(Json::str) else {
                     continue;
                 };

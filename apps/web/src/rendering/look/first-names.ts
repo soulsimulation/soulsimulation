@@ -14,6 +14,14 @@ export const LOOK_WORLDS: ReadonlyMap<string, { readonly on: boolean; readonly p
   ['mars-2027-1', { on: true, phone: false }],
 ]);
 
+/** By world, the `wear` (0 kept up, 1 neglected) its houses' walls, roofs and trim are drawn with where a house names none of its own.
+ *  A house's own word wins, 0 too. It stands here and not in worlds.ts because it holds from the first picture on, on every device, and
+ *  whether the look is on or off. A world without a line: 0. */
+const HOUSE_WEAR: ReadonlyMap<string, number> = new Map([
+  ['mars-2027-1', 0.3], // a desert town with years on it, #11531
+]);
+export const houseWear = (own: unknown, world = pageWorldId): number => Number(own ?? (world && HOUSE_WEAR.get(world))) || 0;
+
 /** `?look=next` on, `?look=off` (or `flat`, which also drops today's look pass) off, whatever the world says; else its default. */
 export function lookNextWanted(search: string, worldDefault: boolean): boolean {
   const ask = new URLSearchParams(search).get('look');
@@ -35,8 +43,8 @@ export function lookHere(world: string, tier: LookTier, search: string, site = s
 export const LOOK_MANY: ReadonlyMap<string, readonly string[]> = new Map([['verdelis-eden-1', ['eden-dome','eden-dome-glass']]]);
 /** Worlds of LOOK_MANY that, as far as this release knows, still show these things by their own models. There the own files are
  *  asked for at once, as without a look, and the many files take over once the world is ready for them. A world leaves this
- *  list with the first release after that. */
-export const OWN_FIRST: ReadonlySet<string> = new Set(['verdelis-eden-1']);
+ *  list with the first release after that; none is in it now. */
+export const OWN_FIRST: ReadonlySet<string> = new Set<string>();
 /** Such a thing as it was built (gen-mesh/mesh.mesh.ts): its own model comes into `own` when `load` is called. */
 export type OwnModel = { name: string; entity: string; file: string; holder: THREE.Object3D; own: THREE.Object3D; load(): Promise<unknown>;
   asked?: Promise<unknown>; loaded?: boolean; timer?: ReturnType<typeof setTimeout> };

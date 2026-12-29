@@ -31,7 +31,9 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    last group waits for every answer still owed, four times the probe's plus the 10 s a world keeps an act open before
    it ends it `act.timed-out` (a creator's edit, undo or redo 8 s, inside its client's 10 s wait; a move can run
    longer: its deadline is its route's time), within the start bound (0.147.0: Eden's window ended on a god's edit that took about
-   7 s to check). An intent left with no end is named in the refusal: its Soul, verb, target and sequence, the copy's
+   7 s to check). There an act the copy has accepted has as long as the copy says it has left, and a tick's wait on top,
+   within the start bound (a sit in a copy of Eden had not ended after 18 s); one never answered gets
+   no more time. An intent left with no end is named in the refusal: its Soul, verb, target and sequence, the copy's
    last answer for it and the world's. Invariants, not hashes: two builds fed the same intents need not
    write the same bytes. A failed rehearsal leaves the pin where it was. When the release staged library entries for
    the world (`<world>/entries.next`, `worldd entries stage`, [release.md](../release.md)), the copy gets those
@@ -233,7 +235,10 @@ bash v2/tools/ops/world-rollback.sh <world>   # back to the build that deploy le
 The wrappers call the `deploy` program as `deploy <world> <build hash> [--window-s 60] [--records 200]` and `deploy
 rollback <world> <to hash> --from <hash>`. `deploy <world> <build hash> --rehearse-only` runs step 1 alone and stops:
 it reads no pin, restarts nothing, takes no step lock and writes only under `$WORLDS_ROOT/rehearsals/`, so a staged
-build can be rehearsed against every live world before a release moves any. `world-deploy.sh` takes the build from the install
+build can be rehearsed against every live world before a release moves any. It ends with
+the kinds of the world that have words the build doesn't know, or `none` (`kinds with words this build doesn't know:
+...`): that build refuses an act or a role with such a word, by its name. A build from before that line (0.201 and
+older) never says it: for one of those `none` means not asked. `world-deploy.sh` takes the build from the install
 (`/usr/local/lib/souls/worldd`, staged under its hash) and the build it leaves from the world's pin (`deploy pinned
 <world>`), which it keeps in `$WORLDS_ROOT/deploys/<world>` for `world-rollback.sh`. The install puts `deploy` in
 `/usr/local/lib/souls`. `release.sh` uses the same probe.

@@ -78,6 +78,7 @@ use sim::gaits::Paces;
 use sim::host::Runner;
 use sim::host::{Batches, Planned, ReachKey, ReachQuestion, Wants};
 use sim::life::{Born, Life, Retired, Standing};
+use sim::links::locks::DOOR_LOCKED;
 use sim::mover::Body as Moved;
 use sim::moves::{Fired, Instance, Moves, Reach};
 use sim::planner::{Planner, Thread};
@@ -519,6 +520,8 @@ pub struct Bodies {
     pub unstuck: crate::unstick::Unstuck,
     /// The rule's own move going on each body, by its intent id.
     wind_moves: BTreeMap<Id, Id>,
+    /// #11082: the walk off others' work the world has each such body take ([`Bodies::lead_off`]), by its id.
+    led_off: BTreeMap<Id, Id>,
     /// #5774: each away body the world is lifting out of a standing slot ([`Bodies::stand_away`]), with what it then
     /// steps back from, so it does not stand where the next Soul takes the slot.
     step_back: BTreeMap<Id, StepBack>,
@@ -543,6 +546,10 @@ pub struct Bodies {
     rooms: Rooms,
     /// #8641: how fast a walk, a jog and a run go in this world ([`Bodies::set_paces`]).
     paces: Paces,
+    /// #11543: the world's own rule for how fast a Soul goes on a walk ([`Bodies::ask_pace`]), if it has one.
+    pub(crate) pace_rule: Option<crate::addons::pace::Rule>,
+    /// What that rule said for the acts under way.
+    own_pace: crate::addons::pace::Said,
     /// #8641: the bodies that carry a load with their crew, as the engine last said ([`crate::engine::Engine::tell_laden`]).
     /// Said only in a world whose paces are its own; empty in every other.
     pub(crate) laden: BTreeSet<Id>,
@@ -819,6 +826,8 @@ impl Bodies {
             slots: Slots::new(),
             orders: sim::orders::Orders::new(),
             paces: Paces::default(),
+            pace_rule: None,
+            own_pace: Default::default(),
             laden: BTreeSet::new(),
             moves: Moves::new(),
             due: DueList::new(),
@@ -869,6 +878,7 @@ impl Bodies {
             held_off: Vec::new(),
             unstuck: crate::unstick::Unstuck::default(),
             wind_moves: BTreeMap::new(),
+            led_off: BTreeMap::new(),
             step_back: BTreeMap::new(),
             place_moves: BTreeMap::new(),
             places_off: BTreeMap::new(),
@@ -2220,6 +2230,7 @@ impl Bodies {
                 );
             }
         }
+        w.locks = Arc::clone(&self.town.locks);
         let before = self.planner.pending();
         self.planner.send(w);
         self.sent += (self.planner.pending() - before) as u64;
@@ -2411,9 +2422,15 @@ impl Bodies {
         }
         // A landform or another place on the ground (a range, a sea, a lake, a wood, a square, a path): a walk to it
         // ends at its edge, on the open ground, wherever the walker stands (a floor too). First on it at the point of
-        // its edge nearest the walker, when its middle is ground the walker may stand on and reach: an area
-        // [`select::GAP`] inside its outline, a line on itself, so a walk to a square, a wood or a path ends on it.
-        // Where that is no place to stand or the walker's walk cannot reach it (a sea, a ridge), from the point stood back [`select::GAP`] outside its edge (a wide line's side) it steps back
+        // its edge nearest the walker, when its middle is ground the walker may stand on and reach, or was before
+        // something was put there: an area [`select::GAP`] inside its outline, a line on itself, so a walk to a square,
+        // a wood or a path ends on it. Where something stands at that point, on it where it is free nearest that point
+        // ([`ground_within`]), else at its middle, else nearest that, else on a floor over it there (a deck that covers
+        // it whole). With none of these, and things all over it, it is refused by name ([`Covered`]): never done from
+        // outside.
+        // Where it is no place to stand or the walker's walk cannot reach it (a sea, a ridge), and where one thing
+        // covers it whole (a tower's own plot), from the point stood back [`select::GAP`] outside its edge (a wide
+        // line's side) it steps back
         // toward the walker a metre at a time to the first point a body may stand on that the walker's walk may reach
         // (`View::stand_reached`, no route search): the nearest walkable point at its edge on the walker's way there.
         // A walker already within it on its ground, or with no such point nearer it, is there. One within it on a floor
@@ -2428,11 +2445,16 @@ impl Bodies {
             let here = select::point_in(tree, frame, at, ground)?;
             let gap = select::gap(tree, node, ground, here)?;
             if gap <= half {
-                if frame != ground
-                    && let Some(p) =
-                        ground_within(&mut self.town, body, node, ground, here, half, (frame, at))?
-                {
-                    return Ok(Target::new(ground, p));
+                if frame != ground {
+                    let on = GroundOf {
+                        node,
+                        ground,
+                        half,
+                        from: (frame, at),
+                    };
+                    if let Some(p) = ground_within(&mut self.town, body, &on, here, None)? {
+                        return Ok(Target::new(ground, p));
+                    }
                 }
                 return Ok(Target::new(frame, at));
             }
@@ -2452,11 +2474,11 @@ impl Bodies {
             let from = (frame, at);
             // On it only when it is ground to stand on: its middle is (a square, a wood, a path), not a sea's or a
             // mountain's (its slopes may be on the map and still no way up).
-            let walkable = self
+            let stood = self
                 .town
                 .view_for(body)?
-                .stand_reached(ground, middle, from)
-                .is_some();
+                .stand_reached(ground, middle, from);
+            let walkable = stood.is_some();
             // First-day round 2 (0.139): a district round water (a harbour, its middle the sea between its piers) is
             // walked into by the nearest area it holds whose middle the walker may stand on and reach (its
             // boardwalk), the same way; stood back from, it ended over its border, in the park beside it. Only an
@@ -2468,11 +2490,58 @@ impl Bodies {
             {
                 return self.goal(world, body, inner, None);
             }
+            // Ground under what stands at its middle is ground to stand on.
+            let over = built_over(&mut self.town, body, middle)?;
+            if walkable || over.is_some() {
+                let town = &mut self.town;
+                let edge_on = along(on);
+                if let Some(p) = town.view_for(body)?.stand_reached(ground, edge_on, from) {
+                    return Ok(Target::new(ground, p));
+                }
+                // On a line is within a step of it, however narrow it is kept.
+                let near = if area { half } else { half.max(select::GAP) };
+                let on = GroundOf {
+                    node,
+                    ground,
+                    half: near,
+                    from,
+                };
+                let mut covered = Covered {
+                    all: over.is_some(),
+                    whole: over.unwrap_or_default(),
+                };
+                if let Some(p) = ground_within(town, body, &on, edge_on, Some(&mut covered))? {
+                    return Ok(Target::new(ground, p));
+                }
+                if let Some(p) = stood {
+                    return Ok(Target::new(ground, p));
+                }
+                if let Some(p) = ground_within(town, body, &on, middle, Some(&mut covered))? {
+                    return Ok(Target::new(ground, p));
+                }
+                if let Some(b) = self.runner.controller.body(body) {
+                    let view = town.view_for(body)?;
+                    let level = |p: Vec3| view.level_reached(b, p).filter(|(on, _)| *on != ground);
+                    let floor = level(edge_on).or_else(|| level(middle));
+                    if let Some((floor, at)) = floor {
+                        return Ok(Target::new(floor, at));
+                    }
+                }
+                // Under one thing alone it is that thing's place: walked to beside it.
+                if covered.all && covered.whole.is_empty() {
+                    return Err(Refusal {
+                        name: "walk.no-ground-there",
+                        detail: format!(
+                            "{} is built over: nowhere to stand on it that this body can reach within {} m of its \
+                             nearest edge or of its middle; next: look, then walk to what stands on it",
+                            replica::world_model::show(node),
+                            OFF_FLOOR / 1_000_000
+                        ),
+                    });
+                }
+            }
             let view = self.town.view_for(body)?;
-            let mut tries = walkable
-                .then_some(on)
-                .into_iter()
-                .chain((0..).map(|k| first + k * 1_000_000));
+            let mut tries = (0..).map(|k| first + k * 1_000_000);
             while let Some(s) = tries.next().filter(|s| *s < len) {
                 if let Some(p) = view.stand_reached(ground, along(s), from) {
                     return Ok(Target::new(ground, p));
@@ -2857,6 +2926,17 @@ impl Bodies {
         planned: &Planned,
         name: &str,
     ) -> Option<Refusal> {
+        // #11442: which door is locked and what to do, as the search or the door itself told.
+        if name == DOOR_LOCKED {
+            let said = planned.said.get(&body).filter(|(order, _)| *order == id);
+            let detail = said
+                .map(|(_, words)| words.clone())
+                .or_else(|| self.town.turned_away(body))?;
+            return Some(Refusal {
+                name: DOOR_LOCKED,
+                detail,
+            });
+        }
         let (name, detail) = match name {
             "spot-none-near" => (
                 "spot-none-near",
@@ -3083,15 +3163,48 @@ impl Bodies {
         &self.paces
     }
 
-    /// The speed of a walk of `body` at `gait`, µm a second: its world's, or the engine's own while the body carries a
-    /// load with its crew. The room and the time a carry keeps are reckoned for that pace (`crate::engine::CREW_PACE`),
-    /// so no world makes a loaded crew faster or slower (#8641). Every walk sent over the ground asks here.
-    pub(crate) fn pace(&self, body: Id, gait: Option<&str>) -> i64 {
+    /// Whether the world has paces that are not the engine's own, for everybody (#8641) or by a rule (#11543).
+    pub(crate) fn own_paces(&self) -> bool {
+        self.pace_rule.is_some() || self.paces != Paces::default()
+    }
+
+    /// #11543: asks the world's own rule, if it has one, how fast `body` goes on the walks of the act `id` that starts at
+    /// `now` in `tree`: once, before the first of them is sent. What it says holds for that act alone, however often its
+    /// walk is sent again ([`Bodies::pace`]); a walk the world itself sends has an id of its own and goes at the world's
+    /// pace. A crew with its load is not asked for.
+    pub(crate) fn ask_pace(
+        &mut self,
+        tree: &Tree,
+        (id, body): (Id, Id),
+        gait: Option<&str>,
+        now: Micros,
+    ) {
+        let Some(rule) = &self.pace_rule else { return };
+        let said = match self.laden.contains(&body) {
+            true => None,
+            false => {
+                let hands = (self.runner.controller.claims(body))
+                    .map(|c| sim::slots::hands::hands(c.family()))
+                    .unwrap_or_default();
+                rule.per_cent(&crate::addons::pace::asked(tree, body, &hands, gait, now))
+            }
+        };
+        let live = self.live.get(&body).map(|(id, _)| *id);
+        self.own_pace.keep((id, body), said, live);
+    }
+
+    /// The speed of a walk of `body` at `gait` for the act `id`, µm a second: its world's, as much faster or slower as a
+    /// rule of the world's own said when the act started ([`Bodies::ask_pace`]), or the engine's own while the body
+    /// carries a load with its crew. The room and the time a carry keeps are reckoned for that pace
+    /// (`crate::engine::CREW_PACE`), so no world makes a loaded crew faster or slower (#8641). Every walk sent over the
+    /// ground asks here.
+    pub(crate) fn pace(&self, (id, body): (Id, Id), gait: Option<&str>) -> i64 {
         if self.laden.contains(&body) {
-            speed(gait)
-        } else {
-            self.paces.speed(gait)
+            return speed(gait);
         }
+        let own = self.paces.speed(gait);
+        let said = self.own_pace.of((id, body));
+        said.map_or(own, |per_cent| crate::addons::pace::at(own, per_cent))
     }
 
     /// [`Bodies::start`] for a move the world sends inside a tick (a queue's take, the wind-down's, a follower's walk
@@ -3167,6 +3280,12 @@ impl Bodies {
                 out.push((id, Err(r)));
                 continue;
             }
+            if let Ask::Lie { thing } = &ask
+                && let Err(r) = self.slots.may_lie(a.body, *thing, None)
+            {
+                out.push((id, Err(r)));
+                continue;
+            }
             if let Verdict::No(n) = move_check::check(&ask, &self.seen(world, a.body, &ask)) {
                 // #8933: a sit or a lie on a thing with no free place because nobody can stand at it is said so
                 // (#8794), not told the place is taken; nor where the one left is a place taken by name only (#10926).
@@ -3230,6 +3349,17 @@ impl Bodies {
                             self.runner.now,
                         )
                     });
+                    // #11383: only one that would be there before that turn is over; one from farther off sets out.
+                    let turning = turning.filter(|(_, until)| {
+                        let left = until - self.runner.now;
+                        let from = self.runner.controller.body(a.body).map(|b| b.pose);
+                        let ends = goal.as_ref().ok().map(|g| (g.node, g.point()));
+                        from.zip(ends).is_none_or(|(p, to)| {
+                            let from = (p.frame.node, p.position);
+                            let pace = self.pace((id, a.body), gait);
+                            crate::swing::there_in(&self.town.tree, from, to, pace, left)
+                        })
+                    });
                     if let Some((thing, until)) = turning {
                         let ms = (until - self.runner.now + 999) / 1000;
                         out.push((
@@ -3252,7 +3382,8 @@ impl Bodies {
                         self.walked_to.insert(id, (g.node, Some(g.point())));
                     }
                     self.replace(a.body);
-                    let walk = Box::new(Route::sent(self.pace(a.body, gait), self.runner.tick));
+                    let walk =
+                        Box::new(Route::sent(self.pace((id, a.body), gait), self.runner.tick));
                     let r = goal.and_then(|g| self.runner.send(a.body, walk, g, id));
                     if r.is_ok() {
                         self.live.insert(a.body, (id, Live::Walk));
@@ -3603,7 +3734,7 @@ impl Bodies {
         };
         let goal = self.goal(None, body, floor, Some(to));
         self.replace(body);
-        let walk = Box::new(Route::sent(self.pace(body, None), self.runner.tick));
+        let walk = Box::new(Route::sent(self.pace((id, body), None), self.runner.tick));
         if goal
             .and_then(|g| self.runner.send(body, walk, g, id))
             .is_err()
@@ -3785,6 +3916,8 @@ impl Bodies {
                 taken: self.taken,
                 next: self.sent,
             });
+            self.town
+                .answers_past(&self.runner.controller, &mut planned);
             self.unstuck.planned(&self.runner, &planned);
             // Observe immediately before each controller step, not at publication: a single call may catch up
             // many ticks, and the first moving sample already contains a whole step of displacement.
@@ -4020,7 +4153,8 @@ impl Bodies {
                     if n < WALK_AGAIN {
                         self.walked_again.insert(id, n + 1);
                         let goal = self.goal(world, body, t, Some(p));
-                        let walk = Box::new(Route::sent(self.pace(body, None), self.runner.tick));
+                        let walk =
+                            Box::new(Route::sent(self.pace((id, body), None), self.runner.tick));
                         if goal
                             .and_then(|g| self.runner.send(body, walk, g, id))
                             .is_ok()
@@ -4086,8 +4220,10 @@ impl Bodies {
                         };
                         match goal {
                             Ok(g) => {
-                                let walk =
-                                    Box::new(Route::sent(self.pace(body, None), self.runner.tick));
+                                let walk = Box::new(Route::sent(
+                                    self.pace((id, body), None),
+                                    self.runner.tick,
+                                ));
                                 if n < WALK_AGAIN && self.runner.send(body, walk, g, id).is_ok() {
                                     self.walked_again.insert(id, n + 1);
                                     match is {
@@ -4375,6 +4511,7 @@ impl Bodies {
         self.motion_starts.remove(&r.body);
         self.wind.remove(r.body);
         self.wind_moves.remove(&r.body);
+        self.led_off.remove(&r.body);
         self.sleeping.remove(&r.body);
         self.place_moves.retain(|(_, b), _| *b != r.body);
         self.places_off.retain(|(_, b), _| *b != r.body);
@@ -4418,6 +4555,8 @@ struct WindGround<'a> {
 /// How near another body a spot may be, µm: room to stand, and room to lie down.
 const ROOM: i64 = 800_000;
 const ROOM_LYING: i64 = 1_500_000;
+/// How far a spot is from ground others work on, µm (#11441): the largest class of body fits, and a walk may end short.
+const KEPT_OFF: i64 = 1_600_000;
 /// How far from where the log had it a restart looks for a clear point, µm.
 const RESTART_SEARCH: i64 = 5_000_000;
 
@@ -4429,6 +4568,13 @@ impl Ground for WindGround<'_> {
         }
         if p.frame.node == self.b.town.ground {
             return Some([p.position.x, p.position.z]);
+        }
+        // Up on what others work on: beside that, for its way off it.
+        let up = |w: &&sim::slots::worked::Worked| {
+            w.floor == self.b.town.ground && w.up.contains(&p.frame.node)
+        };
+        if let Some(w) = self.b.slots.worked().iter().find(up) {
+            return Some(w.middle);
         }
         // On a building's floor: where that is on the open ground.
         let place = self
@@ -4476,12 +4622,38 @@ impl Ground for WindGround<'_> {
     fn clear(&self, p: [i64; 2], lying: bool) -> bool {
         let room = if lying { ROOM_LYING } else { ROOM };
         self.outdoors(p)
+            && !(lying && self.b.slots.worked_at((self.b.town.ground, p), KEPT_OFF))
             && self.b.runner.controller.bodies().all(|m| {
                 let q = m.pose.position;
                 m.pose.frame.node != self.b.town.ground
                     || (i128::from(q.x - p[0])).pow(2) + (i128::from(q.z - p[1])).pow(2)
                         >= i128::from(room).pow(2)
             })
+    }
+
+    fn kept(&self, body: Id) -> bool {
+        !self.b.slots.worked().is_empty()
+            && crate::engine::join_place(&self.b.runner.controller, &self.b.slots, body)
+                .is_some_and(|at| self.b.slots.worked_at(at, self.b.radius(body)))
+    }
+
+    fn leads(&self, body: Id, [x, z]: [i64; 2]) -> bool {
+        let ground = self.b.town.ground;
+        let to = |m: &sim::mover::Body| {
+            let s = self.b.town.surfaces_for(self.b.size(body))?.get(&ground)?;
+            let at = Vec3::new(x, 0, z);
+            let frame = Frame {
+                node: ground,
+                slot: None,
+            };
+            let to = s
+                .place(body, frame, at, replica::pose::Quat::IDENTITY)
+                .ok()?;
+            // From another floor its walk finds the way down, or ends short.
+            Some(m.pose.frame.node != ground || self.b.town.may_walk_to(m, to.pose.position))
+        };
+        let m = self.b.runner.controller.body(body);
+        m.and_then(to).unwrap_or(false)
     }
 
     fn outdoors(&self, p: [i64; 2]) -> bool {
@@ -4529,6 +4701,31 @@ fn asleep_shape() -> SkillShape {
 }
 
 impl Bodies {
+    /// Who sleeps, as a site reads it (#11441): whoever the wind-down put to sleep, and whoever lies in a place of a thing.
+    pub fn sleepers(&self) -> impl Iterator<Item = Id> + '_ {
+        self.runner
+            .controller
+            .ids()
+            .filter(|b| self.asleep(*b) || self.slots.stance(*b) == Some(Stance::Lie))
+    }
+
+    /// The grounds that are worked on are `grounds` from `now` (#11441): nobody lies down on them, and whoever found no
+    /// way off one looks again.
+    pub fn work_on(&mut self, grounds: Vec<sim::slots::worked::Worked>, now: Micros) {
+        self.slots.work_on(grounds);
+        self.wind.look_again(now);
+    }
+
+    fn size(&self, body: Id) -> replica::kinds::sizes::Size {
+        let build = self.runner.controller.build(body);
+        build.map_or(replica::kinds::sizes::Size::Standard, |b| b.size)
+    }
+
+    /// `body`'s radius, µm.
+    fn radius(&self, body: Id) -> i64 {
+        self.size(body).radius_mm() * 1000
+    }
+
     /// The wind-down's moves due at body time `at` (B16): each through the moves every intent takes (a rise, N7's
     /// walk to a point on the open ground), or a lie where the body stands; each written as the world's record.
     /// Nothing is read when nothing is due: a sleeping body costs no tick time.
@@ -4588,7 +4785,7 @@ impl Bodies {
         let y = if node == self.town.ground { 0 } else { to.y };
         let goal = self.goal(None, body, node, Some(Vec3::new(to.x, y, to.z)));
         self.replace(body);
-        let mut walk = Box::new(Route::sent(self.pace(body, None), self.runner.tick));
+        let mut walk = Box::new(Route::sent(self.pace((id, body), None), self.runner.tick));
         // #7475: it ends on its place, not up to a spot's reach short of it.
         walk.spot_within = skills::route::ON_SPOT;
         let r = goal.and_then(|g| self.runner.send(body, walk, g, id));
@@ -5080,7 +5277,7 @@ impl Bodies {
             let Ok(id) = self.mint.mint() else { continue };
             let goal = self.goal(None, body, s.floor, Some(to));
             self.replace(body);
-            let walk = Box::new(Route::sent(self.pace(body, None), self.runner.tick));
+            let walk = Box::new(Route::sent(self.pace((id, body), None), self.runner.tick));
             if goal
                 .and_then(|g| self.runner.send(body, walk, g, id))
                 .is_ok()
@@ -5122,6 +5319,108 @@ impl Bodies {
         }
     }
 
+    /// #11082: `body` walks to `to` on `node` for others' work, as on an order of its own, by the path every walk
+    /// takes: planned from where it stands, its turn taken at a ladder. Whatever its own agent does but speak ends it
+    /// ([`Bodies::ends_lead`]). Whether it starts: never for one who holds something, as for every step aside, but for a
+    /// posture on the ground, which any walk ends.
+    pub fn lead_off(&mut self, body: Id, (node, to): (Id, Vec3)) -> bool {
+        if !sim::unstick::walks_off(&self.runner, body) {
+            return false;
+        }
+        let Ok(id) = self.mint.mint() else {
+            return false;
+        };
+        // On a floor of a thing the place is as high as that floor lies in it; the open ground's is its map's.
+        let high = if node == self.town.ground { 0 } else { to.y };
+        let ask = Ask::Walk {
+            node,
+            point: Some(Vec3::new(to.x, high, to.z)),
+            gait: None,
+        };
+        let started = self.start_own(vec![(
+            id,
+            Asked {
+                body,
+                actor: Actor::World,
+                ask,
+                fallbacks: Vec::new(),
+            },
+        )]);
+        let starts = started.iter().all(|(_, r)| r.is_ok());
+        if starts {
+            self.led_off.insert(body, id);
+        }
+        starts
+    }
+
+    /// `body` stands on something that is about to be moved, which lies on `ground` as `x` has it: the world carries it
+    /// from there to the nearest place on that ground where it may stand, whatever it does. Whether it goes.
+    pub fn carries_off(&mut self, body: Id, ground: Id, x: &sim::ground::scene::Xform) -> bool {
+        use sim::unstick::Unstick;
+        let c = &self.runner.controller;
+        let Some(m) = c.body(body) else {
+            return false;
+        };
+        let Ok(at) = x.point(m.pose.position) else {
+            return false;
+        };
+        let size = self.town.size_of(body);
+        let taken: Vec<(Vec3, i64)> = (c.bodies().filter(|o| o.id != body))
+            .filter_map(|o| {
+                let stands = (o.pose.frame.node, o.pose.position);
+                let (on, p) = c.lands_at(o.id).unwrap_or(stands);
+                let apart = size.apart_mm(self.town.size_of(o.id)) * 1000;
+                (on == ground).then_some((p, apart))
+            })
+            .collect();
+        let to = (self.town.out_to(body, ground, at, &taken))
+            .or_else(|| self.town.nearest_for(body, ground, at));
+        let Some((to, line)) = to.and_then(|to| Some((to, x.back(to).ok()?))) else {
+            return false;
+        };
+        let track = sim::controller::Track {
+            link: None,
+            line: vec![line],
+            speed: WALK,
+            to: ground,
+            arrive: Some(to),
+            hold: false,
+        };
+        self.runner.end_order(body);
+        self.runner.controller.carry_on(body, track).is_ok()
+    }
+
+    /// Whether `body` walks as [`Bodies::lead_off`] has it.
+    pub fn leads_off(&self, body: Id) -> bool {
+        let led = self.led_off.get(&body);
+        led.is_some_and(|id| self.moving(body) == Some(*id))
+    }
+
+    /// Whether the last walk that [`Bodies::lead_off`] had `body` take was ended by its own agent.
+    pub fn broke_lead(&self, body: Id) -> bool {
+        !self.led_off.contains_key(&body)
+    }
+
+    /// `body`'s own agent does something else with it: its walk off others' work ends where it is, on a ladder at the
+    /// nearer end.
+    pub fn ends_lead(&mut self, body: Id) {
+        let walks = self.leads_off(body);
+        if let Some(id) = self.led_off.remove(&body).filter(|_| walks) {
+            self.cancel(id);
+            self.runner.controller.back_if_nearer(body);
+        }
+    }
+
+    /// When `body`'s own agent last did anything (B16), where the world keeps that.
+    pub fn last_acted(&self, body: Id) -> Option<Micros> {
+        self.wind.state(body).map(|s| s.last)
+    }
+
+    /// Whether the world has `body` asleep where it is, on the ground or in a bed (B16).
+    pub fn asleep(&self, body: Id) -> bool {
+        self.sleeping.contains_key(&body) || self.wind.state(body).is_some_and(|s| s.slept)
+    }
+
     /// The body lies down where it stands on the ground and is held lying, with no end.
     fn lie_ground(&mut self, body: Id) {
         if self.sleeping.contains_key(&body) || self.slots.held_by(body).is_some() {
@@ -5155,6 +5454,19 @@ impl Bodies {
         if self.wind.acted(body, now).is_none() {
             return;
         }
+        self.let_go(body, now);
+    }
+
+    /// Something was done at `at` in a joint activity `body` takes part in ([`crate::taking_part`]): it counts as silent
+    /// from then at the earliest. One the rule had walking about is let go, and stays for what goes on.
+    pub fn took_part(&mut self, body: Id, at: Micros, now: Micros) {
+        if self.wind.took_part(body, at) {
+            self.let_go(body, now);
+        }
+    }
+
+    /// The rule lets go of `body`, and the world writes that it is awake.
+    fn let_go(&mut self, body: Id, now: Micros) {
         if let Some(id) = self.wind_moves.remove(&body) {
             self.cancel(id);
         }
@@ -5428,6 +5740,27 @@ mod map_tests {
             maps.reprepare(&now).unwrap();
             assert_eq!(maps.rebinds.len(), 1);
             bodies.check_map(maps).expect("bound to who is there");
+        });
+    }
+
+    /// #11243: the turn to who gives one something takes nobody's legs from what has them: one who stands free turns, one
+    /// asleep on the ground keeps its facing.
+    #[test]
+    fn i11243_one_asleep_on_the_ground_is_not_turned() {
+        prepared(|bodies, body, _| {
+            let toward = |z| {
+                let to = Vec3::new(0, 0, z);
+                sim::controller::facing_toward(Vec3::ZERO, to).unwrap()
+            };
+            let (south, north) = (toward(1_000_000), toward(-1_000_000));
+            assert_ne!(south, north);
+            turn_free(&mut bodies.runner.controller, body, south);
+            let facing = |b: &Bodies| b.runner.controller.input(body).unwrap().facing;
+            assert_eq!(facing(bodies), south, "it stands free");
+            bodies.lie_ground(body);
+            assert!(bodies.sleeping.contains_key(&body), "it lies asleep");
+            turn_free(&mut bodies.runner.controller, body, north);
+            assert_eq!(facing(bodies), south, "asleep it keeps its facing");
         });
     }
 
@@ -5788,54 +6121,106 @@ fn place_half_width(tree: &Tree, node: Id) -> Option<(i64, bool)> {
 /// the river ends.
 const INNER_REACH: i64 = 20_000_000;
 
-/// How far round a walker on a floor within a place [`ground_within`] looks for the place's ground, µm: across the
-/// largest building's floor to its walls.
+/// How far round a point of a place (a walker on a floor within it, its edge nearest the walker) [`ground_within`] looks
+/// for the place's ground, µm: across the largest building's floor to its walls.
 const OFF_FLOOR: i64 = 30_000_000;
 
-/// #7123: where a walker on a floor within place `node` (a building or a deck standing on the place's ground `ground`)
-/// steps onto that ground: of the points on rings [`sim::spots::PITCH`] apart round `here` (µm, the ground's frame), out
-/// to [`OFF_FLOOR`], the first, ring by ring, within `half` of the place where a body may stand that the walk from
-/// `from` may reach (`View::stand_reached`, map lookups only, no route search). `None` with none: the walker is there
-/// where it stands, as before.
+/// The ground of a place that [`ground_within`] looks on, for a walk from `from`: the points of `ground` within `half`
+/// (µm) of `node`.
+struct GroundOf {
+    node: Id,
+    ground: Id,
+    half: i64,
+    from: (Id, Vec3),
+}
+
+/// What stands at the points of a place that a walk looked for ground at, in vain ([`ground_within`]).
+struct Covered {
+    /// Whether something stands at each of them. Not at one that is no ground, nor at ground the walk cannot reach.
+    all: bool,
+    /// The children of the ground each of which stands at every one of them.
+    whole: Vec<Id>,
+}
+
+/// #7123: where a walker on a floor within a place (a building or a deck standing on the place's ground) steps onto that
+/// ground, and where one walks to whose place is taken at `here`: of the points on rings [`sim::spots::PITCH`] apart
+/// round `here` (µm, the ground's frame), out to [`OFF_FLOOR`] or the place's end, the first, ring by ring, on the
+/// place `on` where a body may stand that the walk may reach (`View::stand_reached`, map lookups only, no route
+/// search). `None` with none; what stands at the points it tried goes into `covered`.
 fn ground_within(
     town: &mut Town,
     body: Id,
-    node: Id,
-    ground: Id,
+    on: &GroundOf,
     here: Vec3,
-    half: i64,
-    from: (Id, Vec3),
+    mut covered: Option<&mut Covered>,
 ) -> R<Option<Vec3>> {
-    let pitch = sim::spots::PITCH;
-    let within =
-        |town: &Town, p: Vec3| select::gap(&town.tree, node, ground, p).is_ok_and(|g| g <= half);
+    let (node, ground, half) = (on.node, on.ground, on.half);
+    let end = select::farthest(&town.tree, node, ground, here)?.unwrap_or(OFF_FLOOR);
+    let out = end.saturating_add(half).min(OFF_FLOOR);
+    let built = match &covered {
+        Some(_) => Some(built_near(town, body, here, out)?),
+        None => None,
+    };
     // Ring by ring: its points within the place (the tree's question), then the first where a body may stand that the
     // walk may reach (the view's), the spot it snaps to still within the place.
-    for k in 1..=OFF_FLOOR / pitch {
-        let n = (6_283 * k / 1_000).max(6);
-        let ring: Vec<Vec3> = (0..n)
-            .filter_map(|j| {
-                let off = Quat::from_yaw_mdeg(j * 360_000 / n)
-                    .and_then(|q| q.rotate(Vec3::new(0, 0, k * pitch)))
-                    .ok()?;
-                Some(Vec3::new(here.x + off.x, 0, here.z + off.z))
-            })
-            .filter(|p| within(town, *p))
-            .collect();
+    for k in 1..=out / sim::spots::PITCH {
+        let ring = ring_within(&town.tree, on, here, k)?;
         if ring.is_empty() {
             continue;
         }
-        let stood: Vec<Vec3> = {
-            let view = town.view_for(body)?;
-            ring.iter()
-                .filter_map(|p| view.stand_reached(ground, *p, from))
-                .collect()
-        };
-        if let Some(p) = stood.into_iter().find(|p| within(town, *p)) {
+        let view = town.view_for(body)?;
+        let stood: Vec<Vec3> = (ring.iter())
+            .filter_map(|p| view.stand_reached(ground, *p, on.from))
+            .collect();
+        if let (Some(c), Some(built)) = (&mut covered, &built)
+            && c.all
+        {
+            c.all = ring.iter().all(|p| view.built_over(*p, built));
+            for p in &ring {
+                if c.whole.is_empty() {
+                    break;
+                }
+                c.whole.retain(|w| built.at([p.x, p.z]).any(|k| k == *w));
+            }
+        }
+        let within = select::points_within(&town.tree, node, ground, &stood, half)?;
+        if let Some((p, _)) = stood.into_iter().zip(within).find(|(_, w)| *w) {
             return Ok(Some(p));
         }
     }
     Ok(None)
+}
+
+/// The points of the `k`th ring round `here` ([`ground_within`]) that lie on the place `on`.
+fn ring_within(tree: &Tree, on: &GroundOf, here: Vec3, k: i64) -> R<Vec<Vec3>> {
+    let n = (6_283 * k / 1_000).max(6);
+    let ring: Vec<Vec3> = (0..n)
+        .filter_map(|j| {
+            let off = Quat::from_yaw_mdeg(j * 360_000 / n)
+                .and_then(|q| q.rotate(Vec3::new(0, 0, k * sim::spots::PITCH)))
+                .ok()?;
+            Some(Vec3::new(here.x + off.x, 0, here.z + off.z))
+        })
+        .collect();
+    let within = select::points_within(tree, on.node, on.ground, &ring, on.half)?;
+    let on_it = ring.into_iter().zip(within).filter(|(_, w)| *w);
+    Ok(on_it.map(|(p, _)| p).collect())
+}
+
+/// What stands on the open ground within `out` (µm) of `at`, with the room `body` keeps from it, for
+/// `View::built_over`.
+fn built_near(town: &mut Town, body: Id, at: Vec3, out: i64) -> R<sim::ground::open::Built> {
+    let room = (town.size_of(body).radius_mm() + sim::ground::MARGIN) * 1000;
+    let bb = [at.x - out, at.z - out, at.x + out, at.z + out];
+    Ok(town.view_for(body)?.built_near(bb, room))
+}
+
+/// The children of the ground that stand at `at` of it, where `body` has no ground to stand on for them. `None` of a
+/// point where nothing stands, or that is ground to stand on, or water.
+fn built_over(town: &mut Town, body: Id, at: Vec3) -> R<Option<Vec<Id>>> {
+    let built = built_near(town, body, at, 0)?;
+    let over = town.view_for(body)?.built_over(at, &built);
+    Ok(over.then(|| built.at([at.x, at.z]).collect()))
 }
 
 /// The area within area `node` (a child of `ground` too, [`place_half_width`]) whose middle the walker at `from` may
@@ -6665,16 +7050,19 @@ mod taken_tests {
             .expect("added");
         b.add_body_built(humanoid(), b2, short).expect("added");
         let reach = sim::slots::standing_reach(short);
-        assert_eq!(b.slots.reach_of(one), sim::slots::STANDARD_REACH);
-        assert_eq!(b.slots.reach_of(two), reach);
-        assert_eq!(b.slots.shared_reach(&[one, two]), reach);
+        assert_eq!(b.slots.own_reach(one), sim::slots::STANDARD_REACH);
+        assert_eq!(b.slots.own_reach(two), reach);
+        assert_eq!(
+            b.slots.shared_reach(&[one, two]),
+            sim::slots::STANDARD_REACH
+        );
         let look = Build {
             height_mm: 1_500,
             ..Build::STANDARD
         };
         b.check_height(one, look).expect("a free body's height");
         b.admit_height(one, look).expect("admitted");
-        assert_eq!(b.slots.reach_of(one), sim::slots::standing_reach(look));
+        assert_eq!(b.slots.own_reach(one), sim::slots::standing_reach(look));
         assert_eq!(
             b.check_height(
                 two,

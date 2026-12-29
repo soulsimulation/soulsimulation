@@ -20,7 +20,7 @@ export type Pedals = { at: [[number, number, number], [number, number, number]];
 /** A body's place in a thing's slot, as the take draws it: its seat's height over the floor (mm), lying or riding, the
  *  heading it faces out of, and (#6812) `in`, the page's id of the thing whose slot it is, so the body is drawn in that
  *  thing's drawn frame (a boat's bob and roll). */
-export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; /** #4932: the way it faces at world time t, once its thing was driven off */ turns?: (t: number) => number | null; /** #4932: the way it faced as it was left, where the thing had been driven since */ left?: number; /** #4932: what it steers its thing by, m from its ground point: how far ahead of it, how high, how far to its right */ holds?: [number, number, number]; /** #11076: and what is round there, for the left hand and the right, in the same axes */ rounds?: [Round | null, Round | null]; /** #10414: what it pedals its thing by (`Pedals`) */ pedals?: Pedals; /** #11068: what it drives its thing by, that thing's node, and when it set out and stopped as of world time t */ levers?: Levers & { thing: string; pulls: (t: number) => Pulls | null }; /** #11134: the place hangs, and goes to and fro with whoever is in it (hanging.ts); `most`: as far as it may go for what stands round it as of world time t */ hang?: Omit<Hangs, 'most' | 'since' | 'until' | 'off'> & { most: (t: number) => number }; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
+export type Seat = { height: number; lie: boolean; /** #11303: of who lies in it: where one stands beside it, m from its point: towards their feet, and to their one side */ beside?: [number, number]; ride?: true; heading?: number; /** #4932: the way it faces at world time t, once its thing was driven off */ turns?: (t: number) => number | null; /** #4932: the way it faced as it was left, where the thing had been driven since */ left?: number; /** #4932: what it steers its thing by, m from its ground point: how far ahead of it, how high, how far to its right */ holds?: [number, number, number]; /** #11076: and what is round there, for the left hand and the right, in the same axes */ rounds?: [Round | null, Round | null]; /** #10414: what it pedals its thing by (`Pedals`) */ pedals?: Pedals; /** #11068: what it drives its thing by, that thing's node, and when it set out and stopped as of world time t */ levers?: Levers & { thing: string; pulls: (t: number) => Pulls | null }; /** #11134: the place hangs, and goes to and fro with whoever is in it (hanging.ts); `most`: as far as it may go for what stands round it as of world time t */ hang?: Omit<Hangs, 'most' | 'since' | 'until' | 'off'> & { most: (t: number) => number }; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
 /** #6812: the highest seat (mm over the floor) the page's seated pose reaches with its feet on the floor
  *  (mars/viewer/app/engine-view/humans.ts takes a seat height up to 1.2 m). A higher seat (a carousel's horse) is drawn
  *  with the body's feet off the floor, so its seat is still where the world has the slot. */
@@ -113,12 +113,13 @@ function hangOf(entry: unknown, at: readonly number[]): { hang: NonNullable<Body
 /** A place that hangs is this near under its pivot, to the side, and at least this far down, mm. */
 const UNDER_PIVOT = 300;
 
-/** A body's place; `line` (#10926): its thing goes along its line while somebody sits there. */
-export type BodyPlace = BodySlot & { line?: true };
+/** A body's place; `line` (#10926): its thing goes along its line while somebody sits there; `by` (#11264): the point its entry has one stand at
+ *  beside it, mm in the thing's own frame; `climbed` (#11367): it is reached by a line of holds. */
+export type BodyPlace = BodySlot & { line?: true; by?: number[]; climbed?: true };
 
 /** Body places declared by an entry. Their numbers follow the native entry order, including non-body slots. */
 export function bodySlotsOf(entry: unknown): BodyPlace[] {
-  const e = entry as { owner?: unknown; slots?: Record<string, { admits?: unknown; at_mm?: unknown; posture?: unknown; yaw_mdeg?: unknown; most?: unknown }> } | null;
+  const e = entry as { owner?: unknown; slots?: Record<string, { admits?: unknown; at_mm?: unknown; posture?: unknown; yaw_mdeg?: unknown; most?: unknown; stand?: unknown; holds_mm?: unknown }>; points?: Record<string, { at_mm?: unknown }> } | null;
   if (!e || e.owner !== 'thing' || !e.slots || typeof e.slots !== 'object') return [];
   const steered = steeredFrom(entry), pedals = steered ? pedalsOf(entry) : null, levers = leversOf(entry), shapes = (entry as { looks?: { shape?: { shapes?: unknown } } }).looks?.shape?.shapes, driven = (entry as { vehicle?: { drive?: unknown } }).vehicle?.drive;
   const thick = levers ? roundAt(shapes, levers[0][1])?.r : undefined;
@@ -126,7 +127,8 @@ export function bodySlotsOf(entry: unknown): BodyPlace[] {
     if (s?.admits !== 'body' || !Array.isArray(s.at_mm) || s.at_mm.length !== 3 || !s.at_mm.every(Number.isSafeInteger)) return [];
     const posture = s.posture === 'sit' || s.posture === 'lie' ? s.posture : 'stand', yaw = typeof s.yaw_mdeg === 'number' ? s.yaw_mdeg : 0;
     const feet = posture === 'sit' ? feetOf(entry, s.at_mm, yaw) : undefined, hung = posture === 'stand' ? null : hangOf(entry, s.at_mm);
-    return [{ row: [i + 1, ...s.at_mm, yaw, typeof s.most === 'number' ? s.most : 1], posture, ...(steered?.slot === name ? { ...(steered.holds ? { holds: steered.holds, ...roundsOf(shapes, steered.holds) } : {}), ...(steered.line ? { line: true } : {}), ...(pedals ? { pedals } : {}) } : {}), ...(levers && driven === name ? { levers, ...(thick ? { thick } : {}) } : {}), ...(hung ? { ...hung, ...(yaw ? { holds: undefined, rounds: undefined } : {}) } : {}), ...(feet === undefined ? {} : { feet }) }];
+    const by = posture === 'lie' && typeof s.stand === 'string' ? e.points?.[s.stand]?.at_mm : undefined;
+    return [{ row: [i + 1, ...s.at_mm, yaw, typeof s.most === 'number' ? s.most : 1], posture, ...(Array.isArray(by) && by.length === 3 && by.every(Number.isSafeInteger) ? { by: by as number[] } : {}), ...(Array.isArray(s.holds_mm) && s.holds_mm.length ? { climbed: true as const } : {}), ...(steered?.slot === name ? { ...(steered.holds ? { holds: steered.holds, ...roundsOf(shapes, steered.holds) } : {}), ...(steered.line ? { line: true } : {}), ...(pedals ? { pedals } : {}) } : {}), ...(levers && driven === name ? { levers, ...(thick ? { thick } : {}) } : {}), ...(hung ? { ...hung, ...(yaw ? { holds: undefined, rounds: undefined } : {}) } : {}), ...(feet === undefined ? {} : { feet }) }];
   });
 }
 

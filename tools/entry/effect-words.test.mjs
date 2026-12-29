@@ -9,7 +9,7 @@ import * as F from './format.mjs';
 const {words} = JSON.parse(readFileSync(new URL('../../packages/form-rules/cases/words/effects.json', import.meta.url), 'utf8'));
 // A change taken here and not read by the engine, which refuses a new kind that has it. No shipped entry has one. Once
 // the engine learns it, it goes from here to the list.
-const NOT_THE_ENGINES = ['draw'];
+const NOT_THE_ENGINES = [];
 // Taken here and read by the engine, which refuses a new kind that has it all the same: an act that ties its thing to the
 // one it names (#9211). A creator can't undo such a tie yet; the word goes to the list with the change that lets one.
 const NOT_YET = {link: ['from.arg']};
@@ -28,7 +28,7 @@ const entry = (effect) => ({
   forms: {
     later: {starts: 'timer', effects: []},
     act: {who: 'anyone', starts: 'act', needs: [{need: 'hand', holds: 'test:cup'}], effects: [effect],
-      takes: {thing: {type: 'thing'}, slot: {type: 'slot'}, field: {type: 'field', of: ['flag', 'other']}, value: {type: 'value', of: ['x', 'y']}, count: {type: 'count'}}},
+      takes: {thing: {type: 'thing'}, slot: {type: 'slot'}, field: {type: 'field', of: ['flag', 'other']}, value: {type: 'value', of: ['x', 'y']}, count: {type: 'count'}, duration: {type: 'duration'}}},
   },
 });
 const AT = 'forms.act.effects.0';
@@ -41,16 +41,19 @@ const expected = (effect, at) => errors(effect).filter((e) => e.path === `${AT}$
 // One right effect or more of each change: together they have every word.
 const RIGHT = {
   set: [{field: 'flag', to: true}, {field: 'a', by: 1}, {field: 'heat', to: null, rate: 1}],
+  add: [{field: 'a', by: 1}],
+  draw: [{outcomes: [{name: 'won', weight: 1, event: 'won', set: [{field: 'flag', to: true}]}]}],
   reparent: [{what: 'this', into: 'actor_hand'}],
   link: [{link: 'turn', from: 'actor'}, {link: 'tie', from: {arg: 'thing'}}],
   unlink: [{link: 'turn', from: 'actor', to: {next: 'side'}}],
   create: [{kind: 'test:cup', into: 'here', set: [{field: 'full', to: true}]}],
   remove: [{what: 'this'}],
   timer: [{form: 'later', after_us: 1, keep_pending: true}],
+  offer: [{what: {held: 'test:cup'}, to: {link: 'side'}}],
   transfer: [{field: 'a', from: 'this', into: 'this', into_field: 'b', amount: 1}],
 };
 // What an object in the place of a plain value may hold: each word with a value that is right somewhere.
-const HELD = [...['thing', 'slot', 'field', 'value', 'count'].map((arg) => ({arg})), {next: 'side'}, {held: 'test:cup'}];
+const HELD = [...['thing', 'slot', 'field', 'value', 'count', 'duration'].map((arg) => ({arg})), {next: 'side'}, {held: 'test:cup'}, {field: 'a'}];
 
 function taken(change) {
   const out = new Set();
@@ -73,12 +76,21 @@ function taken(change) {
         const list = (item) => ({...effect, [w]: [item]});
         for (const x of expected(list({...right[w][0], [NOBODYS]: 1}), `.${w}.0`)) out.add(`${w}[].${x}`);
         for (const x of Object.keys(right[w][0])) for (const held of HELD) {
-          if (!errors(list({...right[w][0], [x]: held})).length) out.add(`${w}[].${x}.${Object.keys(held)[0]}`);
+          if (!errors(list({...right[w][0], [x]: held})).some((e) => e.path !== `${AT}.event`)) out.add(`${w}[].${x}.${Object.keys(held)[0]}`);
+        }
+        // A list in a list: what each outcome of a draw sets.
+        for (const [x, inner] of Object.entries(right[w][0])) if (Array.isArray(inner)) {
+          const deep = (item) => list({...right[w][0], [x]: [item]});
+          for (const y of expected(deep({...inner[0], [NOBODYS]: 1}), `.${w}.0.${x}.0`)) out.add(`${w}[].${x}[].${y}`);
+          for (const y of Object.keys(inner[0])) for (const held of HELD) {
+            if (!errors(deep({...inner[0], [y]: held})).some((e) => e.path !== `${AT}.event`)) out.add(`${w}[].${x}[].${y}.${Object.keys(held)[0]}`);
+          }
         }
       }
     }
   }
-  for (const w of ['change', 'event']) assert.ok(out.delete(w), `${change} takes ${w}`);
+  // (each outcome of a draw has an event of its own)
+  for (const w of change === 'draw' ? ['change'] : ['change', 'event']) assert.ok(out.delete(w), `${change} takes ${w}`);
   return out;
 }
 

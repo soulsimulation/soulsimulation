@@ -577,6 +577,10 @@ fn entries() -> Json {
         "post": { "who": "anyone", "starts": "act", "takes": { "letter": { "type": "thing", "select": { "of": "things",
             "kind": "test:letter", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } } },
           "needs": [{ "need": "held_by_actor", "thing": { "arg": "letter" } }], "steps": [], "effects": [] },
+        "hand_in": { "who": "anyone", "starts": "act", "takes": { "letter": { "type": "thing", "select": { "of": "things",
+            "kind": "test:letter", "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "held_by_actor", "thing": { "arg": "letter" } }], "steps": [],
+          "effects": [{ "change": "remove", "what": { "arg": "letter" }, "event": "handed_in" }] },
         "stock": { "who": "anyone", "steps": [],
           "effects": [{ "change": "create", "kind": "PLANK", "into": "rest", "event": "stocked" }] },
         "overstock": { "who": "anyone", "steps": [],
@@ -1802,7 +1806,7 @@ fn c24_a_forms_timer_fires_and_starts_its_form_with_the_world_as_actor() {
         if r.tree().timers().len() == 1 {
             println!("{now} µs: pending {:?}", r.tree().timers().values().next());
         }
-        ended.extend(acts.ended(r.tree()));
+        ended.extend(acts.ended(r.tree(), now));
         fired.append(&mut acts.fired);
     }
     println!("timer entries: {timers:?}\nfired: {fired:?}\nended: {ended:?}");
@@ -1882,7 +1886,7 @@ fn i6369_a_take_lowers_the_stock_and_its_restock_comes_600_s_after_the_last_take
                     acts.forms.logged(e);
                 }
             }
-            ended.extend(acts.ended(r.tree()));
+            ended.extend(acts.ended(r.tree(), *now));
             acts.fired.clear();
         }
         ended
@@ -2029,7 +2033,7 @@ fn i3991_fired_timers_are_kept_one_tick_over_a_long_run() {
                 acts.forms.logged(e);
             }
         }
-        let _ = acts.ended(r.tree());
+        let _ = acts.ended(r.tree(), now);
     }
     println!("#3991 fired over {tick} ticks: {total}, most kept at once: {most}");
     assert!(total > 10_000, "the timer fired again and again: {total}");
@@ -2159,6 +2163,8 @@ mod entry_limits;
 mod form_walk_bodies;
 #[path = "acts/form_walk_marks.rs"]
 mod form_walk_marks;
+#[path = "acts/hand_on.rs"]
+mod hand_on;
 #[path = "acts/hand_place.rs"]
 mod hand_place;
 #[path = "acts/hands_full.rs"]
@@ -2215,6 +2221,8 @@ mod sloped_ground;
 mod spoken_as_one_rises;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
+#[path = "acts/turns_to_the_giver.rs"]
+mod turns_to_the_giver;
 #[path = "acts/way_to_ones_place.rs"]
 mod way_to_ones_place;
 

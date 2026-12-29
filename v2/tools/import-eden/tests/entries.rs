@@ -60,8 +60,9 @@ fn import_fields() -> BTreeMap<u64, String> {
 /// A thing's entry fields and the import's fields share one numbering on the thing's node, so an entry's state field
 /// numbered like an import field reads the import's value (today's id, def, name …) and its forms refuse or misbehave
 /// on a served Eden (#1960: 99 of 173 Eden kinds with entries did). No entry's state field takes an import field's
-/// number, but the door's, which are the engine's own door fields on purpose (`sim::links`: `open` is the import's
-/// `F_OPEN`, and `locked` is `F_LOCKED`, a number the import gives only the open ground). Nor does one take a number
+/// number, but the door's two, on purpose: `open` is the engine's own door field (`sim::links::F_OPEN`), which the
+/// import writes on a door, and `locked`, which the engine reads by the entry's words alone (`sim::links::locks`), has
+/// the number the import gives only the open ground (`F_TILE_SIZE`), never a door. Nor does one take a number
 /// the engine keeps on things (`replica::fields`: the door leaf's owned geometry, which an edit refuses to set, a moving
 /// thing's course, hours …), or leave the entries' 28 to 79.
 #[test]
@@ -70,7 +71,7 @@ fn no_entry_state_field_takes_a_number_the_import_or_engine_writes() {
     assert!(reserved.len() > 20 && reserved.get(&1).map(String::as_str) == Some("F_ORIGIN"));
     let shared: [(&str, &str, u64); 2] = [
         ("eden:door", "open", sim::links::F_OPEN),
-        ("eden:door", "locked", sim::links::F_LOCKED),
+        ("eden:door", "locked", import_eden::F_TILE_SIZE),
     ];
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let mut found = BTreeMap::new();

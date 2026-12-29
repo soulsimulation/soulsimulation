@@ -387,8 +387,15 @@ impl Touch {
         match e {
             Effect::Set { field: n, .. }
             | Effect::Add { field: n, .. }
+            | Effect::AddWithin { field: n, .. }
             | Effect::Timed { field: n, .. } => {
                 self.writes.insert(field(*n)?);
+            }
+            // Any of its outcomes may be the one.
+            Effect::Draw { outcomes } => {
+                for (n, _) in outcomes.iter().flat_map(|o| &o.sets) {
+                    self.writes.insert(field(*n)?);
+                }
             }
             Effect::Transfer {
                 field,
@@ -433,6 +440,7 @@ impl Touch {
             | Effect::RemoveHeld { .. }
             | Effect::Timer { .. }
             | Effect::Here
+            | Effect::Offer { .. }
             | Effect::End { .. } => {}
         }
         Some(())

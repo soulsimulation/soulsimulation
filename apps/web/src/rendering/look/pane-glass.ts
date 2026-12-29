@@ -22,6 +22,7 @@
 // On phones there is one draw, of the faces turned to the eye: the same colour, and the mirrored light in the glass's hue.
 import * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
+import { placedChanges } from '../../gen-mesh/placed-models.ts';
 import { isPane, paneWears as wears } from './glass-film.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { mirrorLevels } from './inside-mirror.ts';
@@ -397,9 +398,11 @@ export function paneBodies(meshes: Iterable<THREE.Mesh>, shell: readonly string[
 /** The panes that threw a shadow before. While the look is on they throw none, on every tier: the page's shadow maps know
  *  no colour, and a pane that keeps out all of the sun is not glass. */
 const shades = new Set<THREE.Mesh>();
-/** How often the scene is walked for panes nobody has looked at yet, for their shadow falls into view before they do. */
+/** How often the scene is walked for panes nobody has looked at yet, for their shadow falls into view before they do. When a
+ *  model or another of its levels has just come it is walked at once: else the panes of one part of a shell laid the floor
+ *  under it in shade until the next walk. */
 const LOOK_AGAIN_MS = 500;
-let lookedAt = -Infinity;
+let lookedAt = -Infinity, lookedFor = -1;
 /** Returns true when a shadow came or went. */
 function noShadows(scene: THREE.Scene, record: LookRecord, again: boolean): boolean {
   const glass = record.glass.thickness > 0, now = performance.now(); let differs = false;
@@ -409,8 +412,8 @@ function noShadows(scene: THREE.Scene, record: LookRecord, again: boolean): bool
     if (glass && root === scene) { if (mesh.castShadow) { mesh.castShadow = false; differs = true; } continue; }
     mesh.castShadow = true; shades.delete(mesh); differs = true;
   }
-  if (!glass || (!again && now - lookedAt < LOOK_AGAIN_MS)) return differs;
-  lookedAt = now;
+  if (!glass || (!again && lookedFor === placedChanges() && now - lookedAt < LOOK_AGAIN_MS)) return differs;
+  lookedAt = now; lookedFor = placedChanges();
   scene.traverse((o) => {
     const mesh = o as THREE.Mesh, { material } = mesh;
     if (!mesh.isMesh || !mesh.castShadow || !mesh.geometry.attributes._pane || Array.isArray(material) || !isPane(material, mesh, record)) return;
@@ -443,6 +446,8 @@ function placeBodies(meshes: readonly THREE.Mesh[], shell: readonly string[]) {
     asking.push(markPaneSides(mesh, new THREE.Vector3((body.min.x + body.max.x) / 2, body.min.y * 0.75 + body.max.y * 0.25, (body.min.z + body.max.z) / 2)));
   }
 }
+/** Once more before whoever keeps the shadow of still things (still-sun.ts, -95): some models change between two frames. */
+registerLookFrame({ id: 'panes-shadows', order: -96, frame({ scene, light, record }) { if (lookedFor !== placedChanges() && noShadows(scene, record, false)) shadowsAnew(light); } });
 registerLookFrame({
   id: 'panes', order: 60,
   start: ({ scene, light }) => () => {

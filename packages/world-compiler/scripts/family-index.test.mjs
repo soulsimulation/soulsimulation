@@ -24,11 +24,15 @@ test('checked static index rebuilds without writes and preserves the historical 
   // #11071 set core-bicycle's basket 35 mm back, against the handlebar post: it hung before it.
   // #11068 gave core-rowing-boat its kind entry's benches and oars, each oar a lever about its rowlock.
   // #11134 gave core-swings and core-hammock the parts that hang, and the swings' seats and ropes their entry's places.
+  // #11264 made core-hammock's cloth hollow, at the height one lies at.
   // #11071 gave 25 more their kind entries' mended parts (authoring/as-entry.mjs): nothing of them hangs, and they block what they blocked.
   // #11283 took the solids off core-rowing-boat's oars: they closed the front seat of a canoe moored beside it.
   // #11269: ten drawings whose parts hung in the air or lay in one plane with another part.
   // #11281: six more, and the fox, whose tail was tilted the wrong way like the squirrel's.
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '388e93935c48e8cf6ee545f14eeef2e9104c52d4f90a7c333abd37fe622f7978');
+  // #10998 gave core-bowl, core-stove, core-fridge and core-sink the parts, state and looks table of their kind entries.
+  // #11005 gave 33 more (tables, seats, books, washing, garden, storage) theirs; the shop counter's apples lie on its shop form alone, and a drinking fountain's water does not glow.
+  // #11804 enclosed the firebox of core-hearth and hid its flame when the fire is out.
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), 'cc47f19bae06d56ca2513adaa6f73ae13c3b91ac000edf5a932789c2f7c3474b');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {

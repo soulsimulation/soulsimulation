@@ -82,8 +82,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
      <sha> check`, then `run`; a dry run runs only the check. A label resumes a reseed that stopped; `fresh` refuses,
      naming the label to resume, when Eden is already pinned to this build or a reseed to it is not undone. Eden is
      the canary of the move that follows. The label and the undo line reach the summary even when it stops. Its undo
-     is `rollback-v2.yml -f reseed=<label>`, which takes a turn in the `release` group. Store calls retry a dropped
-     connection, a stall or a 5xx with back-off (world-aside's `tried`).
+     is `rollback-v2.yml -f reseed=<label> -f dry_run=false`, which takes a turn in the `release` group. Store calls
+     retry a dropped connection, a stall or a 5xx with back-off (world-aside's `tried`).
    - **What a start reads (`release.sh reads`).** Read only, in a dry run too, and asked again by the move before it
      changes anything: could every world that runs or sleeps, and the directory, start again? A world whose start cannot
      read a file its settings name is down on every build, and a rehearsal, run without those settings, passes. It is
@@ -325,12 +325,46 @@ and `release.yml`'s publish makes them once, after both releases passed and Eden
 
 ## The served client without a release
 
-`v2/client/served/switch.mjs --served /usr/local/lib/souls/client --pin <release.json> --from <file or address>
-[--check <world address>]` serves a client release chosen by version and the SHA-256 of its file, with no restart
-(K43, [soul-repository.md](../../docs/design/soul-repository.md#4-the-soul-release)). A file that hashes to anything
-else is refused before anything is touched; the folder before is kept as `client.previous`, and put back when the
-world's `/v1/config` does not then give the new version and hash. A rollback is the earlier pin, switched again.
-The `client-ship.yml` that will run it needs a concurrency group of its own, so two switches never run at once.
+The worlds on the machine answer their client addresses from one folder, `/usr/local/lib/souls/client`, read on each
+request, so a new Soul client can take its place there and no world, gateway or page restarts (K43,
+[soul-repository.md](../../docs/design/soul-repository.md#4-the-soul-release)). `client-ship.yml` does it:
+
+```
+gh workflow run client-ship.yml --ref main -f version=<x.y.z>                                  # a dry run: every check, nothing changed
+gh workflow run client-ship.yml --ref main -f version=<x.y.z> -f dry_run=false
+gh workflow run client-ship.yml --ref main -f version=<the one before> -f step=back -f dry_run=false
+```
+
+**What it serves.** Only the client the pin on main names (`v2/client/release.json`), taken by its hash; `version` must
+be that one, and above the client served now. The folder then holds what a release of that pin would have put there:
+the pin's window, and the Souls release and protocol the folder named before. The oldest client the worlds accept stays
+as it is: that moves only with a Souls release.
+
+**It stops, with nothing changed,** when the version is not the pin's; when a release, an install or a rollback runs or
+waits, or anything holds `release.lock` on the machine (the job takes that lock itself, without waiting, and holds it
+from its first look at the folder until its last check, so a release that starts meanwhile is refused); when the
+release the worlds run has no tag `v<release>` yet, or the client's kit is not in it (such a client goes out with the
+next release); and when the file, the folder's release, client, protocol or oldest accepted client is not the one
+expected. Once the client is switched a world must name it, else the folder before is put back. `ship.no-answer` is the
+one stop that leaves it open: the connection broke, so look at what the site serves first.
+
+**A run the machine broke off** between the two renames (it went down in that instant) leaves no served folder: the
+site names no client, and `client.previous` holds the one before. The next real run sees that, puts it back under the
+same lock, says so and goes on; a dry run only says it (`ship.broken-off`). Was it a release's move that broke off, it
+changes nothing (`ship.live-unknown`): that release has to be finished.
+
+**One step back** goes to the client the last such run replaced, under the same Souls release (kept as
+`client.previous`), and only while the pin lists it by the same hash. It helps homes that have not taken the later
+client yet. A client never goes back by itself, so a home that has taken it keeps it: for those only a newer client
+helps. The pin stays as it is, so the next Souls release serves the later client again unless the pin changes first.
+
+**What it leaves alone.** The chat-app connector ([runbook/mcp.md](runbook/mcp.md)) runs a copy of its own, which only a
+release replaces: chat-app users keep the old client, and the last line of every run says so. A release started on a
+commit from before the pin moved puts the earlier client back.
+
+The parts: `v2/tools/ops/release/client-ship.mjs` decides on the runner and sends the file; `v2/client/served/switch.mjs
+--live` switches the folder on the machine. The job has a concurrency group of its own: in `release`, a run that comes
+to wait would take the place of a release already waiting.
 
 ## What a run prints
 
@@ -342,8 +376,14 @@ by its owner only, the last 20,000 lines).
 ## A rollback
 
 ```sh
-gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live build> -f worlds="<world> ..."
+gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live build> -f worlds="<world> ..."  # the dry run (default)
+gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live build> -f worlds="<world> ..." -f dry_run=false
 ```
+
+The dry run asks the machine whether both builds are there and which build each world is pinned to, says so for each
+world, and changes nothing. It doesn't ask whether the old build can read a world: only the rollback itself does, and it
+leaves a world it can't take back as it is. Its last line is the command of the real rollback, but for the worlds' names,
+which the public log never shows: put in the same ones.
 
 Each world goes back by `deploy rollback`: its pin must be `from` (`rollback.wrong-from` otherwise, changing nothing),
 the old build must read every schema the new one writes (`rollback.schema-unread`) and every format it keeps
@@ -409,9 +449,10 @@ when one of them cannot be read:
 
 ## Configuration
 
-The workflows run in a GitHub environment chosen by the input `target`: `scratch` (a throwaway machine) or
-`production`. Each environment holds `DEPLOY_SSH_KEY` and `SIM_DEPLOY_KNOWN_HOSTS` (secrets) and `SIM_DEPLOY_HOST`
-and `SIM_DEPLOY_USER` (variables or secrets), as `install-v2.yml`; the machine is one O17's install made.
+The workflows run in the GitHub environment `production`, the only choice of the input `target`. They need
+`DEPLOY_SSH_KEY` and `SIM_DEPLOY_KNOWN_HOSTS` (secrets) and `SIM_DEPLOY_HOST` and `SIM_DEPLOY_USER` (variables or
+secrets), as `install-v2.yml`; the machine is one O17's install made. When one has no value, the job stops before it
+does anything and names it.
 
 ## Proving it without a machine
 
@@ -437,8 +478,8 @@ dies when served (`plant`), or one that never serves (`mute`).
 
 ## Known limits
 
-- The workflows have not been dispatched: a new workflow runs only once it is on main, and the `scratch` and
-  `production` environments wait for the owner's checklist. Every step they run was run on a scratch machine.
+- `rollback-v2.yml` has never been dispatched. The rollback and the undo it runs were run on a scratch
+  machine; its look (`rollback check`) only with stand-ins.
 - `install.sh apply` with an older bundle writes its own page, directoryd, origin and their units over released ones.
 - The scratch machine runs no directory and no origin (`scratch.sh` sets `RELEASE_SERVICES` empty), so its move skips
   them; `release.test.mjs` proves that step with stand-ins for `systemctl` and `curl`.
