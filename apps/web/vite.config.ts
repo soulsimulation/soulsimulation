@@ -28,6 +28,19 @@ function shaderComments(): Plugin {
     transform(code, id) { return /\/src\/rendering\/look\/[^?]+\.ts$/.test(id.replace(/\\/g, '/')) ? { code: withoutShaderComments(code), map: null } : null; } };
 }
 
+// three's DRACOLoader names five decoder files of its own as defaults, which the build would copy into assets/ (1.3 MB, asked
+// for by nobody): every loader of the page is given `/mars-assets/draco/` (LiveWorld.tsx, gen-mesh/gltf-loader.ts).
+export const withoutDracoDefaults = (code: string) => code.replace(/new URL\( '\.\.\/libs\/draco\/[\w/.]+', import\.meta\.url \)\.toString\(\)/g, "''");
+function noDracoCopies(): Plugin {
+  return { name: 'souls-no-draco-copies', apply: 'build', enforce: 'pre',
+    transform(code, id) {
+      if (!/\/three\/examples\/jsm\/loaders\/DRACOLoader\.js$/.test(id.replace(/\\/g, '/'))) return null;
+      const out = withoutDracoDefaults(code);
+      if (/libs\/draco\//.test(out)) throw Error('DRACOLoader.js names a decoder file in a way withoutDracoDefaults does not know (three changed?)');
+      return { code: out, map: null };
+    } };
+}
+
 // Lane L3h: a new world's /v1/world/snapshot GET leaves from index.html's head, before any chunk downloads
 // (src/snapshot-prefetch.ts); WorldEntityLayer.start takes that response. The workbench page has no world.
 // Lane W1: the same script GETs /v1/config and opens the world's socket with the anonymous hello useSouls's Connection sends
@@ -232,6 +245,8 @@ function checkChunks(): Plugin {
       const byFile = new Map(chunks.map((c) => [c.fileName, c]));
       const main = chunks.find((c) => c.isEntry && c.name === 'main'), early = chunks.find((c) => c.isEntry && c.name === 'early');
       if (!main || !early) return; // not the app build
+      const decoders = Object.keys(bundle).filter((f) => /draco[^/]*\.(js|wasm)$/.test(f));
+      if (decoders.length) throw Error(`vendor chunks: ${decoders.join(', ')}: the page loads its model decoder from mars-assets/draco/ (noDracoCopies)`);
       const seen = new Set<string>(), walk = (f: string) => { for (const i of byFile.get(f)?.imports ?? []) if (!seen.has(i)) { seen.add(i); walk(i); } };
       walk(early.fileName);
       const late = [...seen].filter((f) => ['main', 'app-shared'].includes(byFile.get(f)?.name ?? ''));
@@ -348,6 +363,7 @@ function vendorGroups() {
   const reads = (id: string) => pkg(id) === 'three' && /\/examples\/jsm\/(?:loaders\/(?:GLTF|DRACO)Loader|libs\/meshopt_decoder\.module|utils\/BufferGeometryUtils)\.js$/.test(id);
   return [
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).vendor(id) ? 'vendor' : null), priority: 3 },
+    { name: (id: string) => (id.endsWith('/src/WorldEdenPlaceData.ts') ? 'old-eden-places' : null), priority: 2, includeDependenciesRecursively: false },  // the first Eden's whole place table, only for old-eden.js
     { name: (id: string) => (reads(id) ? 'model-reader' : null), priority: 2, includeDependenciesRecursively: false },  // only these: three itself stays in vendor
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).shared.has(id) || isReact(id) ? 'app-shared' : null), priority: 1, includeDependenciesRecursively: false },
   ];
@@ -522,7 +538,7 @@ function builtUrl(filename: string, { hostType }: { hostType: 'js' | 'css' | 'ht
 
 export default defineConfig({
   experimental: { renderBuiltUrl: builtUrl },
-  plugins: [shaderComments(), snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kindBounds(), kindModels()],
+  plugins: [shaderComments(), noDracoCopies(), snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kindBounds(), kindModels()],
   worker: { plugins: () => [kindModels()] },
   define: { __BUILD__: JSON.stringify(process.env.BUILD_ID ?? 'dev'), __SIM_ARRIVAL_ENABLED__: process.env.SIM_ARRIVAL_UI_ENABLED==='1', __SIM_CHAT_APP_DOOR__: chatAppDoorOn(process.env),   // #6424: on since #6242 passed; SIM_CHAT_APP_DOOR=0 turns it off
     __SIM_GOATCOUNTER__: JSON.stringify(process.env.SIM_GOATCOUNTER ?? 'simeden'),

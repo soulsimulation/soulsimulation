@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {EDEN_VIEWER_PLACES} from './WorldEdenPlaceData.ts';
+import type {ViewerPlace} from './WorldEdenPlaceData.ts';
 /** W2 eyes + W5 map snapshots (edge §9/§13): small, low-quality images rendered
  * on demand from the same scene the viewer draws. Gene's sizes: first-person
  * 320×180 and overhead 256×256, low-quality JPEG; the overhead map defaults to
@@ -31,7 +31,7 @@ export function renderOverhead(renderer:THREE.WebGLRenderer,scene:THREE.Scene,at
 }
 /** Labelled map of Eden (W5): orthographic top-down over the layout bounds with
  * named top-level places and optional Soul markers. */
-export function renderMap(renderer:THREE.WebGLRenderer,scene:THREE.Scene,opts:{bounds?:[number,number,number,number];souls?:{name:string;x:number;z:number}[];quality?:number}={}){
+export function renderMap(renderer:THREE.WebGLRenderer,scene:THREE.Scene,opts:{bounds?:[number,number,number,number];souls?:{name:string;x:number;z:number}[];places?:readonly ViewerPlace[];quality?:number}={}){
  const [x0,z0,x1,z1]=opts.bounds??[-100,-65,105,85],[w,h]=SNAPSHOT_SIZES.map,rt=target(w,h),cx=(x0+x1)/2,cz=(z0+z1)/2,half=Math.max((x1-x0)/2,(z1-z0)/2*w/h);
  const camera=new THREE.OrthographicCamera(-half,half,half*h/w,-half*h/w,.1,400);camera.position.set(cx,150,cz);camera.up.set(0,0,-1);camera.lookAt(cx,0,cz);camera.updateMatrixWorld();
  const toPx=(x:number,z:number)=>[(x-(cx-half))/(2*half)*w,(z-(cz-half*h/w))/(2*half*h/w)*h] as const;
@@ -39,7 +39,7 @@ export function renderMap(renderer:THREE.WebGLRenderer,scene:THREE.Scene,opts:{b
   ctx.font='600 10px system-ui,sans-serif';ctx.textAlign='center';ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.65)';ctx.fillStyle='#fff';
   // Larger places first; skip a label whose box would overlap one already drawn.
   const area=(poly:[number,number][])=>Math.abs(poly.reduce((t,[x,z],i)=>{const [x2,z2]=poly[(i+1)%poly.length];return t+x*z2-x2*z;},0))/2;
-  const candidates=EDEN_VIEWER_PLACES.filter(p=>['building','venue','pavilion','water','outdoor','garden'].includes(p.kind)&&p.parent!==null&&(p.parent==='eden'||p.parent==='eden-east'||p.parent==='field')).sort((a,b)=>area(b.polygon)-area(a.polygon));
+  const candidates=(opts.places??[]).filter(p=>['building','venue','pavilion','water','outdoor','garden'].includes(p.kind)&&p.parent!==null&&(p.parent==='eden'||p.parent==='eden-east'||p.parent==='field')).sort((a,b)=>area(b.polygon)-area(a.polygon));
   const boxes:[number,number,number,number][]=[];
   for(const p of candidates){const n=p.polygon.length,[mx,mz]=p.polygon.reduce(([a,b],[x,z])=>[a+x/n,b+z/n],[0,0]),[px,py]=toPx(mx,mz),name=p.name.replace(/ \(.*\)$/,''),tw=ctx.measureText(name).width,box:[number,number,number,number]=[px-tw/2-2,py-10,px+tw/2+2,py+3];
    if(boxes.some(b=>box[0]<b[2]&&b[0]<box[2]&&box[1]<b[3]&&b[1]<box[3]))continue;boxes.push(box);ctx.strokeText(name,px,py);ctx.fillText(name,px,py);}

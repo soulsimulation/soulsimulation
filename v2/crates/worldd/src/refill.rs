@@ -205,7 +205,7 @@ fn touched(effects: &[Effect]) -> (BTreeSet<Id>, BTreeSet<Id>) {
 }
 
 /// Every thing of `tree`.
-fn all(tree: &Tree) -> BTreeSet<Id> {
+pub(crate) fn all(tree: &Tree) -> BTreeSet<Id> {
     let (mut out, mut open) = (BTreeSet::new(), vec![tree.root()]);
     while let Some(h) = open.pop() {
         out.extend(tree.node(h).map(|n| n.id()));

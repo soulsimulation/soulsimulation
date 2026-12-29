@@ -1,0 +1,60 @@
+{
+ "format": "souls-entry/1",
+ "kind": "atelier:pen",
+ "owner": "thing",
+ "geometry": {
+  "under": "open",
+  "bounds_mm": [
+   4300,
+   2000,
+   5000
+  ],
+  "solids_mm": [
+   [
+    -2100,
+    0,
+    50,
+    2500,
+    0,
+    0,
+    2000
+   ],
+   [
+    2100,
+    0,
+    50,
+    2500,
+    0,
+    0,
+    2000
+   ],
+   [
+    0,
+    -2450,
+    2050,
+    50,
+    0,
+    0,
+    2000
+   ],
+   [
+    0,
+    2450,
+    2050,
+    50,
+    0,
+    0,
+    2000
+   ]
+  ]
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "text": {
+  "card": "Four walls 2 m high with no way in."
+ },
+ "card": {
+  "text": "card"
+ }
+}

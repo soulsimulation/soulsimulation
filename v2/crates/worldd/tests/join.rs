@@ -1977,7 +1977,15 @@ fn lockstep_on(
     rx.recv().unwrap();
     let answers = replies
         .iter()
-        .map(|rx| rx.recv_timeout(Duration::from_secs(20)).expect("an answer"))
+        .map(|rx| {
+            // A progress answer (C20) is read past.
+            loop {
+                let frame = (rx.recv_timeout(Duration::from_secs(20))).expect("an answer");
+                if !answers::is_progress(&frame) {
+                    return frame;
+                }
+            }
+        })
         .collect();
     w.stop();
     let log = store.0.lock().unwrap().bytes.clone();
@@ -2485,6 +2493,7 @@ fn i10989_a_body_not_everybody_sees_keeps_its_record() {
     let gone = id(78);
     let s = State {
         last: 0,
+        part: None,
         wander: Some(5),
         zombie: None,
         slept: false,
@@ -2510,4 +2519,110 @@ fn i10989_a_body_not_everybody_sees_keeps_its_record() {
     let of: Vec<Id> = missing.iter().map(|e| e.envelope.node).collect();
     assert_eq!(of, [vessel()], "a start says it of the public one alone");
     assert!(missing.iter().all(|e| read(e).is_none()));
+}
+
+/// #11637: `soul`'s client asks what became of the act it sent as `sequence`: a cancel that names itself.
+fn asks_after(sequence: u64, soul: Id) -> Vec<u8> {
+    let mut i = Intent::read(&soul_intent_nth(sequence, soul, "souls:hold", p(&[]))).unwrap();
+    (i.verb, i.replaces) = (name("souls:cancel"), Some(sequence));
+    encode(&i.to_value()).unwrap()
+}
+
+fn says(frame: &[u8], reason: &str) -> bool {
+    frame.windows(reason.len()).any(|w| w == reason.as_bytes())
+}
+
+/// What an answer says, without how long the world took over it (its measures, O4: each answer has its own).
+fn unmeasured(frame: &[u8]) -> Value {
+    let Value::Map(mut m) = decode(frame).unwrap().value else {
+        panic!("an answer")
+    };
+    m.remove(&3);
+    Value::Map(m)
+}
+
+/// The bodies of `soul` in the world `log` leaves.
+fn bodies_of(log: &[u8], soul: Id) -> Vec<Id> {
+    let r = replayed(log);
+    let t = r.tree();
+    t.links_at(soul)
+        .iter()
+        .filter(|e| t.ty(e).as_str() == "souls:body-of")
+        .map(|e| t.link(e.link).unwrap().1[0])
+        .collect()
+}
+
+/// #11637: a question after an act that never came changes nothing. A Soul with no body asks after a join that was lost:
+/// it is told `order-not-open` and nobody is born, not by the join either, should it come after all.
+#[test]
+fn i11637_asking_after_a_join_that_never_came_births_nobody() {
+    let script = vec![
+        (2, asks_after(1, ada())),
+        (10, soul_intent(ada(), JOIN, p(&[(1, words("Ada"))]))),
+    ];
+    let (log, told) = lockstep_run(None, None, script);
+    assert!(says(&told[0], "order-not-open"));
+    let [first, late] = [&told[0], &told[1]].map(|f| unmeasured(f));
+    assert_eq!(late, first, "the number is closed");
+    assert!(bodies_of(&log, ada()).is_empty());
+}
+
+/// #11637: a join that waits for its birth is about to be done: asked after in the same tick, it is done once, and the
+/// question is told so.
+#[test]
+fn i11637_a_join_waiting_for_its_birth_is_born_once_and_told_so() {
+    let script = vec![
+        (2, soul_intent(ada(), JOIN, p(&[(1, words("Ada"))]))),
+        (2, asks_after(1, ada())),
+    ];
+    let (log, told) = lockstep_run(None, None, script);
+    let [join, asked] = [&told[0], &told[1]].map(|f| unmeasured(f));
+    assert_eq!(asked, join, "the join's own answer");
+    assert!(!says(&told[0], "order-not-open"));
+    assert_eq!(bodies_of(&log, ada()).len(), 1);
+}
+
+/// #11637: a question about a later act waits behind the join too, which is then done as asked: born with its name.
+#[test]
+fn i11637_a_question_about_a_later_act_leaves_the_waiting_join_whole() {
+    let join = soul_intent(ada(), JOIN, p(&[(1, words("Ada"))]));
+    let script = vec![(2, join), (2, asks_after(2, ada()))];
+    let (log, told) = lockstep_run(None, None, script);
+    assert!(!says(&told[0], "intent.stale-seq"), "the join is done");
+    assert!(says(&told[1], "order-not-open"));
+    let [body] = bodies_of(&log, ada())[..] else {
+        panic!("born once")
+    };
+    let r = replayed(&log);
+    let t = r.tree();
+    let n = t.node(t.handle(body).unwrap()).unwrap();
+    assert!(n.fields().contains_key(&NAME), "by the join, with its name");
+}
+
+/// #11637: nor does the question wake a body that sleeps; an act of its agent does (#10989).
+#[test]
+fn i11637_asking_after_an_act_wakes_nobody() {
+    WIND.with(|w| {
+        w.set(Some(skills::wind_down::Knobs {
+            wander: 1_000_000,
+            zombie: 2_000_000,
+            leg_min: 500_000,
+            leg_max: 500_000,
+            bound: 12_000_000,
+            ..skills::wind_down::KNOBS
+        }))
+    });
+    let join = soul_intent(ada(), JOIN, p(&[(1, words("Ada"))]));
+    let (slept, _) = lockstep_on(Vec::new(), None, None, vec![(2, join)], 400);
+    let body = bodies_of(&slept, ada())[0];
+    let word = |log: &[u8]| wind_said(log, body).0.last().map(|e| e.0.clone());
+    assert_eq!(word(&slept).as_deref(), Some("souls:asleep"));
+    let ask = vec![(410, asks_after(2, ada()))];
+    let (asked, told) = lockstep_on(slept.clone(), None, None, ask, 430);
+    assert!(says(&told[0], "order-not-open"));
+    assert_eq!(word(&asked).as_deref(), Some("souls:asleep"));
+    let act = soul_intent_nth(3, ada(), answers::DESCRIBE, p(&[(1, words("Ada"))]));
+    let (woke, _) = lockstep_on(asked, None, None, vec![(440, act)], 460);
+    assert_eq!(word(&woke).as_deref(), Some("souls:awake"));
+    WIND.with(|w| w.set(None));
 }

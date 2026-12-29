@@ -1,0 +1,88 @@
+{
+ "format": "souls-entry/1",
+ "kind": "atelier:two_gates",
+ "owner": "thing",
+ "slots": {
+  "gate_1": {
+   "admits": "thing",
+   "kinds": [
+    "atelier:gate"
+   ],
+   "most": 1,
+   "at_mm": [
+    -1500,
+    0,
+    -1500
+   ]
+  },
+  "gate_2": {
+   "admits": "thing",
+   "kinds": [
+    "atelier:wicket"
+   ],
+   "most": 1,
+   "at_mm": [
+    1500,
+    0,
+    -1500
+   ]
+  },
+  "bar_1": {
+   "admits": "thing",
+   "kinds": [
+    "atelier:bar"
+   ],
+   "most": 1,
+   "at_mm": [
+    -2350,
+    1900,
+    0
+   ],
+   "joins": [
+    {
+     "to": "gate_1",
+     "own": "end_l",
+     "its": "seat_front_l"
+    }
+   ]
+  },
+  "bar_2": {
+   "admits": "thing",
+   "kinds": [
+    "atelier:bar"
+   ],
+   "most": 1,
+   "at_mm": [
+    650,
+    1900,
+    0
+   ],
+   "joins": [
+    {
+     "to": "gate_2",
+     "own": "end_l",
+     "its": "seat_front_l"
+    }
+   ]
+  }
+ },
+ "children": {
+  "build": {
+   "kind": "mars:carry_activity",
+   "most": 1
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   4900,
+   3100,
+   3200
+  ]
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "loose": {
+  "ever": true
+ }
+}

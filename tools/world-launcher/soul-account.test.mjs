@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { OWN_CHILDREN } from './soul-own-children.mjs';
 
 const cli = fileURLToPath(new URL('./soul/eden.mjs', import.meta.url));
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -105,9 +106,9 @@ async function world(t, { accountLogin = true } = {}) {
     secrets: () => [...[...grants.values()].map((g) => g.token), ...[...requests.values()].map((q) => q.pollSecret), ...[...approvals.values()].flatMap((a) => [a.pollSecret, a.token])].filter(Boolean) };
 }
 const runIn = (cwd, home, printed = []) => (...args) => new Promise((resolve) => {
-  const child = spawn(process.execPath, [cli, ...args], { cwd, env: { ...process.env, HOME: home, SOULS_HOME: '', SOULS_PRINCIPAL: '', EDEN_TIME_SCALE: '0.01' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [cli, ...args], { cwd, env: { ...process.env, ...OWN_CHILDREN, HOME: home, SOULS_HOME: '', SOULS_PRINCIPAL: '', EDEN_TIME_SCALE: '0.01' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = ''; child.stdout.on('data', (c) => { out += c; }); child.stderr.on('data', (c) => { err += c; });
-  child.on('exit', (code) => { printed.push({ args: args.join(' '), text: out + err }); let d = null; try { d = JSON.parse(out); } catch { /* words */ } resolve({ code, d, out, err }); });
+  child.on('close', (code) => { printed.push({ args: args.join(' '), text: out + err }); let d = null; try { d = JSON.parse(out); } catch { /* words */ } resolve({ code, d, out, err }); });
 });
 const read = (root, file) => JSON.parse(readFileSync(join(root, file), 'utf8'));
 /** Edit a home file the way the client writes it: a temp file beside it, then a rename, so a running command never reads half of it. */
