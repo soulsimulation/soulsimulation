@@ -748,7 +748,8 @@ cable car or a balloon of their own. It is checked when it is defined, and each 
 path, with what to write there. Without the section a round of seats is a bench: it goes nowhere.
 What goes round with the seats of a ring (a platform and its horses, a wheel's rim) is drawn by parts with `"role": "wheel"` and
 their `pivot` in the ring's middle, or by any other role that a row of `looks.table` turns (`"do": "rotate"`) about the ring's
-axis. Every other part stands still, and the riders go past it.
+axis. On a ring that turns over, a cabin that hangs upright under its rider is `"role": "gondola"` with its `pivot` where it
+hangs; drawn as `wheel` it is upside down at the top. Every other part stands still, and the riders go past it.
 
 A ride whose stops lie apart in the world has a `line` ([#10182](https://github.com/soulsimulation/soulsimulation/issues/10182))
 in place of `stops` and `start`: the whole thing goes from stop to stop with its riders, a bus as well as a train or a

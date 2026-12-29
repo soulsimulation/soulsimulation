@@ -57,9 +57,9 @@ test('#11025: the page draws no second car where a ride has its own; a cable car
   const car = (e: Entry) => needsCar(rideFacts(e), Object.values(e.slots).map((s) => s.at_mm?.[1]).filter(Number.isFinite));
   assert.deepEqual(['big_wheel', 'carousel', 'cable_car'].map((k) => car(entry(k))), [false, false, true]);
   assert.equal(turningParts(entry('cable_car')), null);
-  // no gondola of its own, or a table that turns nothing: riders on a ring that turns over need a car, as before
-  const bare = entry('big_wheel'); bare.looks.table = bare.looks.table.filter((r) => r.part !== 'gondola'); assert.equal(car(bare), true);
-  const still = entry('big_wheel'); still.looks.table = []; assert.deepEqual([turningParts(still)?.role, turningParts(still)?.hung, car(still)], ['wheel', false, true]);
+  // its gondolas hang whether or not the table names them; with none of its own, riders on a ring that turns over need a car, as before
+  const bare = entry('big_wheel'); (bare.looks as unknown as { shape: { shapes: { role?: string }[] } }).shape.shapes = (bare.looks as unknown as { shape: { shapes: { role?: string }[] } }).shape.shapes.filter((s) => s.role !== 'gondola'); assert.equal(car(bare), true);
+  const still = entry('big_wheel'); still.looks.table = []; assert.deepEqual([turningParts(still)?.role, turningParts(still)?.hung, car(still)], ['wheel', true, false]);
 });
 
 test('#11606: the platform of a creator\'s own carousel goes round with its riders, though no row of its looks table says so; a wheel at its edge does not', () => {

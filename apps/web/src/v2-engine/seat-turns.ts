@@ -67,7 +67,7 @@ export function turningParts(e: RideEntry | null): { axis: Axis; role: string; h
   const near = Math.min(...at.map(flat)) / 2;
   const role = [...turned, WHEEL].find((r) => pivots(r) === 1 && flat(shapes.find((x) => x?.role === r && x.pivot)!.pivot) < near);
   if (!role) return null;
-  const hung = axis === 'z' && turned.has(HUNG) && pivots(HUNG) > 1;
+  const hung = axis === 'z' && pivots(HUNG) > 1; // motion.ts hangs them so whatever the table says
   return { axis, role, hung, parts: new Set([role, ...(hung ? [HUNG] : [])]) };
 }
 /** The kit's role for what turns about its own pivot: round the ring's middle that is with the seats, also where no row of the table says so. */
