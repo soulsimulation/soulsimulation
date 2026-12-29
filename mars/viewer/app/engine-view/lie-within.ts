@@ -11,7 +11,7 @@ import type { LieIn } from './lie-in.ts';
 const SKIN = 0.012, END = 0.02;
 const MAX_EXTENSION = 0.995;
 type Each = (each: (p: THREE.Vector3) => void) => void;
-export type LaidBody = { spine: Spine; legs: Leg[]; arms: Arm[]; ankle: THREE.Vector3[]; holder: THREE.Object3D; /** the drawn skin of each part, world m */ skin: { trunk: Each; head: Each; foot: (side: number) => Each; shin: (side: number) => Each } };
+type LaidBody = { spine: Spine; legs: Leg[]; arms: Arm[]; ankle: THREE.Vector3[]; holder: THREE.Object3D; /** the drawn skin of each part, world m */ skin: { trunk: Each; head: Each; foot: (side: number) => Each; shin: (side: number) => Each } };
 /** What was measured of a body as it was laid there last: kept once it lies still, so that a picture costs no second look at its skin. */
 export type LaidIn = { key: string; still: boolean; lean: number; along: number; up: number; tip: number; front: number; ankles: [number, number][] };
 
@@ -22,7 +22,7 @@ const V = () => new THREE.Vector3(), at = (o: THREE.Object3D) => o.getWorldPosit
  * share `k` it is laid into the place as `shape` has it. `was`: as it was laid last, to do the same again;
  * `start`: what to begin the measuring from, where they are not still yet.
  */
-export function lieWithin(b: LaidBody, shape: LieIn, p: readonly [number, number, number], d: THREE.Vector3, floor: number, k: number, was?: LaidIn, start?: LaidIn): Omit<LaidIn, 'key' | 'still'> {
+function lieWithin(b: LaidBody, shape: LieIn, p: readonly [number, number, number], d: THREE.Vector3, floor: number, k: number, was?: LaidIn, start?: LaidIn): Omit<LaidIn, 'key' | 'still'> {
   const [feet, end, slope] = shape, h = b.holder, axis = V().crossVectors(d, UP), along = (q: THREE.Vector3) => (q.x - p[0]) * d.x + (q.z - p[2]) * d.z;
   const under = (q: THREE.Vector3) => floor + SKIN + Math.max(0, along(q)) * Math.tan(slope);
   h.updateMatrixWorld(true);
@@ -81,15 +81,42 @@ export function lieWithin(b: LaidBody, shape: LieIn, p: readonly [number, number
 /** Where on the belly the hands lie: so many times the hips' height over the floor up from them. */
 const HAND_UP = 1.2;
 
+/** A body as the page holds it (humans.ts `View`), `R` its lists of drawn points; `skin`: goes through one of them. */
+type Body<R> = { cur: { p: readonly [number, number, number] }; spine?: Spine; legs: Leg[]; arms: Arm[]; ankle: THREE.Vector3[]; rig: { holder: THREE.Object3D }; surf: { foot: Map<number, R>; leg?: Map<number, R> }; layIn?: LieIn; laidIn?: LaidIn };
+type Skin<R> = (refs: R | undefined) => Each;
+/** Whoever lies in a place whose entry says its ends and its slope lies in it as those let them, by share `k`; `still` for a while, as they were laid there then. */
+export function intoPlace<R>(v: Body<R>, { head, trunk }: { head: R; trunk: R }, skin: Skin<R>, yaw: number, floor: number, k: number, still: boolean): void {
+  if (k <= 1e-4 || v.legs.length < 2) return;
+  const p = v.cur.p, key = `${v.layIn}|${p}|${yaw}|${floor}`, was = v.laidIn?.key === key ? v.laidIn : undefined, settled = k >= 1 && still;
+  const laid = lieWithin({ spine: v.spine!, legs: v.legs, arms: v.arms, ankle: v.ankle, holder: v.rig.holder, skin: { head: skin(head), trunk: skin(trunk), foot: (side) => skin(v.surf.foot.get(side)), shin: (side) => skin(v.surf.leg?.get(side)) } },
+    v.layIn!, p, V().set(-Math.cos(yaw), 0, -Math.sin(yaw)), floor, k, settled && was?.still ? was : undefined, was);
+  v.laidIn = { key, still: settled, ...laid };
+}
+
 /** Over an edge that is higher than the place itself: whoever comes turns their back to it before they sit down on it, lifts their legs over it, turns
  *  on it, and only then comes down into the place. How long each half takes, s. */
-export const RIM_SIT = { lie: 0.8, rise: 0.5 }, RIM_SWING = { lie: 1.2, rise: 0.8 };
-/** How far each has come at share `q` of sitting down on it (`turns`, `sits`), and of the swing over it (`lifts`: the legs; `turns`; `down`). */
-export const ontoRim = (q: number) => ({ turns: smooth(q / 0.55), sits: smooth((q - 0.35) / 0.65) });
-export const overRim = (q: number) => ({ lifts: smooth(q / 0.24) * (1 - smooth((q - 0.62) / 0.38)), turns: smooth((q - 0.2) / 0.44), draws: smooth((q - 0.4) / 0.22), down: smooth((q - 0.62) / 0.38) });
+export const SIT = { lie: 0.8, rise: 0.5 }, SWING = { lie: 1.2, rise: 0.8 };
+/** How far a body has come at one moment of its way between two poses, shares: `u` all of it but, where it says so, its knees, its hips and the way it is
+ *  turned; `up`: how much higher it is than straight between the two, m. Over an edge also `away`: m off it; `lifts`: the legs held out over it; `draws`: drawn in. */
+export type Course = { u: number; knee?: number; hip?: number; turn?: number; up?: number; away?: number; lifts?: number; draws?: number };
+/** Share `q` of sitting down on an edge `high` m above the place, or (`swings`) of the swing over it. As they turn their back to it they are a little off it: knees and toes need the room. */
+export function course(q: number, swings: boolean, high: number): Course {
+  if (!swings) return { u: smooth((q - 0.35) / 0.65), turn: smooth(q / 0.55), away: 0.1 * Math.sin(Math.PI * Math.min(1, q / 0.75)) };
+  const u = smooth((q - 0.2) / 0.44), down = smooth((q - 0.62) / 0.38);
+  return { u, up: 0.05 * Math.sin(Math.PI * Math.min(1, q / 0.64)) + high * (u - down), lifts: smooth(q / 0.24) * (1 - down), draws: smooth((q - 0.4) / 0.22) };
+}
+/** Between standing and lying over the edge of `g` (humans.ts `LayGlide`), as far as `way` says: off the edge while they turn, their legs over it. */
+export function overIt<R>(v: Body<R>, g: { by: readonly number[]; place: { p: readonly number[] }; stand: { p: readonly number[] }; lies: number; edge?: number; within?: LieIn }, way: Course, skin: Skin<R>): void {
+  const h = v.rig.holder, p = g.place.p, dx = g.by[0] - p[0], dz = g.by[2] - p[2], off = Math.hypot(dx, dz);
+  if (way.away && off > 1e-3) { h.position.x += dx * way.away / off; h.position.z += dz * way.away / off; }
+  h.updateMatrixWorld(true); if (!way.lifts) return;
+  // the way they face: off the edge, and the short way round to the way they will lie
+  const from = Math.atan2(dz, dx), facing = from + Math.atan2(Math.sin(g.lies - from), Math.cos(g.lies - from)) * way.u;
+  legsOver(v.legs, v.ankle, V().set(Math.cos(facing), 0, Math.sin(facing)), g.stand.p[1] + g.edge!, (side) => skin(v.surf.foot.get(side)), way.lifts, g.within && { from: p, ends: g.within[0], in: way.draws! }); h.updateMatrixWorld(true);
+}
 /** The legs of whoever turns on an edge at height `top`, by share `k` held out straight over it, `way` (level, a unit vector) the way they face. As
  *  they come round to the end at the feet, `ends` m on along `way` from the point `from`, the knees draw them in before it, by share `in`. */
-export function legsOver(legs: Leg[], ankle: THREE.Vector3[], way: THREE.Vector3, top: number, foot: (side: number) => Each, k: number, into?: { from: readonly number[]; ends: number; in: number }) {
+function legsOver(legs: Leg[], ankle: THREE.Vector3[], way: THREE.Vector3, top: number, foot: (side: number) => Each, k: number, into?: { from: readonly number[]; ends: number; in: number }) {
   if (k <= 1e-4) return;
   legs.forEach((leg, i) => {
     const joint = at(leg.upper), knee = at(leg.lower), end = leg.lower.localToWorld(ankle[i].clone()), long = (joint.distanceTo(knee) + knee.distanceTo(end)) * 0.985, q = leg.foot.getWorldQuaternion(new THREE.Quaternion());
@@ -102,8 +129,9 @@ export function legsOver(legs: Leg[], ankle: THREE.Vector3[], way: THREE.Vector3
 /** How far over the edge the heels pass, m. */
 const OVER = 0.03;
 /** Who sits on an edge sits on it with their skin: how much higher than it a seat is that is made for them, m. */
-export const ON_RIM = 0.045;
-/** How far they step off it as they turn their back to it, m: knees and toes need the room. */
-export const FROM_RIM = 0.1;
-/** How high a seat is that a body sits on with its feet on the ground and its thighs level, m. */
-export const kneeHigh = (legs: Leg[], ankle: THREE.Vector3[]) => Math.min(...legs.map((leg, i) => at(leg.lower).distanceTo(leg.lower.localToWorld(ankle[i].clone())) * 1.05));
+const ON_RIM = 0.045;
+/** How high a seat they sit on as they sit on an edge at height `edge`, and how much higher than that they are then, m: one higher than their knees is
+ *  sat on with the feet off the ground. */
+export function perchOn(edge: number, legs: Leg[], ankle: THREE.Vector3[]): [seat: number, hop: number] {
+  const seat = Math.min(edge + ON_RIM, ...legs.map((leg, i) => at(leg.lower).distanceTo(leg.lower.localToWorld(ankle[i].clone())) * 1.05)); return [seat, edge + ON_RIM - seat];
+}

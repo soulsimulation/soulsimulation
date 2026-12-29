@@ -4,7 +4,7 @@
 
 import { lookBody, seedOf } from '../humanoid/look.ts';
 import type { BodySlot } from './source/kind-bounds.ts';
-import { lieInOf, type LieIn } from '../../../../mars/viewer/app/engine-view/lie-in.ts';
+import { insideReady, lieInOf, type LieIn } from '../../../../mars/viewer/app/engine-view/lie-in.ts';
 import { roundAt, STEERING_HANDS, type Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
 import type { Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
@@ -157,6 +157,7 @@ export function seatOf(kind: string, slot: readonly number[] | undefined, declar
 export function seatOf(kind: string, slot: readonly number[] | undefined, declared?: BodySlot): Seat | undefined {
   if (declared?.posture === 'stand') return undefined;
   const place = declared as BodyPlace | undefined;
+  if (place?.within || place?.edge) void insideReady(); // #11741: how one is drawn there, on its way before the picture of it
   return { height: Math.max(0, (slot?.[2] ?? 0) - (declared?.feet ?? 0)), lie: declared ? declared.posture === 'lie' : LIE_ON.test(kind), ...(place?.within ? { within: place.within } : {}), ...(place?.edge ? { edge: place.edge } : {}) };
 }
 

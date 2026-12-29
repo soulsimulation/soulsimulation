@@ -67,8 +67,8 @@ import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop,
 import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
 import { handsOnLap } from './hands-on-lap.ts';
-import type { LieIn } from './lie-in.ts';
-import { FROM_RIM, ON_RIM, RIM_SIT, RIM_SWING, kneeHigh, legsOver, lieWithin, ontoRim, overRim, type LaidIn } from './lie-within.ts';
+import { inside, insideReady, type LieIn } from './lie-in.ts';
+import type { Course, LaidIn } from './lie-within.ts';
 import { lowestOf } from './lowest-point.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
 import {measureStairRigContact,stairContactEnvelope,stairBearingRotation,type StairRigContact} from './stair-rig-contact.ts';
@@ -189,8 +189,8 @@ type Spot = { p: [number, number, number]; yaw: number };
 export type LayGlide = { kind: 'lie' | 'rise'; key: string; age: number; up: number; by: [number, number, number]; lies: number; stand: Spot; place: Spot; back?: number; hold?: { line: HoldLineTake; at: number }; high?: true; /** #11741: how high the edge is, m over the ground beside it, where the entry says one higher than the place; and what it says of the place's ends */ edge?: number; within?: LieIn };
 /** Over its edge: how long sitting down there (or standing up from it) takes, and the swing of the legs up (or down), s: getting up is quicker, as a walk may follow it; how far in front of
  *  the hips the feet stand, m; how much the hips lift as the legs swing, m, into a place at the height of a bed or a bench, and into one lower down, where a rim may stand above it (a bathtub), or 0.8 m up and more, where short legs hang from its edge; when in the swing the hips begin to straighten; how much faster than it sits the body turns; how much less than half round that turn is, radians; LAY_END, how long a change of posture without a height is drawn, s.
- *  The world has no record of the way over the edge: a listed stand-in. How high the edge is the entry says, where it is not as high as the place (#11741). RIM_LIFT, how much the hips lift as the legs go over one like that, m. */
-const LAY_SIT = { lie: 0.6, rise: 0.5 }, LAY_SWING = { lie: 1.1, rise: 0.8 }, LAY_FEET = 0.3, LAY_LIFT = [0.03, 0.08], LAY_HIP = 0.5, LAY_TURN = 1.6, LAY_SIDE = 0.02, RIM_LIFT = 0.05;
+ *  The world has no record of the way over the edge: a listed stand-in. How high the edge is the entry says, where it is not as high as the place (#11741). */
+const LAY_SIT = { lie: 0.6, rise: 0.5 }, LAY_SWING = { lie: 1.1, rise: 0.8 }, LAY_FEET = 0.3, LAY_LIFT = [0.03, 0.08], LAY_HIP = 0.5, LAY_TURN = 1.6, LAY_SIDE = 0.02;
 export const LAY_END = 2;
 type Laid = { bones: DrawnOrigin['bones']; p: THREE.Vector3; q: THREE.Quaternion; hip: THREE.Vector3 };
 /** Root-sibling feet retain the authored shin-end offset during a seated pose blend. */
@@ -1454,7 +1454,7 @@ export class HumanViews {
       v.into = spanAge !== undefined && f.prevActivity === 'reach' && f.activityAge !== undefined && f.activityAge < spanAge ? f.activityAge : undefined;
       v.clipOrigin = f.clipOrigin;
       v.seatSample = seatPlan || SEATED.has(base) || f.clipOrigin && SEATED.has(baseOf(f.clipOrigin.sample.activity ?? 'idle', f.clipOrigin.sample.baseActivity)) ? f : undefined;
-      v.seatPlan = seatPlan; v.seatGlide = f.seatGlide; v.layGlide = f.layGlide && !f.on && !f.grip && !f.handHold && !f.sleepPose ? f.layGlide : undefined; v.layBy = f.layBy; v.layBeside = f.layBeside; v.layIn = f.layIn;
+      v.seatPlan = seatPlan; v.seatGlide = f.seatGlide; v.layGlide = f.layGlide && !f.on && !f.grip && !f.handHold && !f.sleepPose ? f.layGlide : undefined; v.layBy = f.layBy; v.layBeside = f.layBeside; v.layIn = f.layIn; if (f.layIn || f.layGlide?.edge) void insideReady();
       v.heldArmOrigin=f.heldArmOrigin;v.heldArmKnown=f.heldArmKnown;
       v.postureChange = f.postureChange;
       v.restFrom = f.restAge === undefined ? undefined : t - f.restAge;
@@ -2923,8 +2923,8 @@ export class HumanViews {
   private overTheEdge(v: View, g: LayGlide, time: number, sourcePose: boolean) {
     const h = v.rig.holder, joints = poseBones(v.rig.model), pc = v.postureChange!, hipOf = (view: View) => view.spine?.body.getWorldPosition(V()) ?? view.rig.holder.position.clone();
     const taken = (view: View): Laid => { view.rig.holder.updateMatrixWorld(true); return { bones: poseBones(view.rig.model).map((o) => ({ p: o.position.clone(), q: o.quaternion.clone() })), p: view.rig.holder.position.clone(), q: view.rig.holder.quaternion.clone(), hip: hipOf(view) }; };
-    const dx = g.by[0] - g.place.p[0], dz = g.by[2] - g.place.p[2], off = Math.hypot(dx, dz);
-    let ends = v.layEnds?.key === g.key ? v.layEnds.ends : null;
+    const dx = g.by[0] - g.place.p[0], dz = g.by[2] - g.place.p[2], off = Math.hypot(dx, dz), over = g.edge ? inside : undefined, key = over ? g.key + 'over' : g.key;
+    let ends = v.layEnds?.key === key ? v.layEnds.ends : null;
     if (!ends) {
       const k = off > 1e-3 ? Math.max(0, off - LAY_FEET) / off : 0;
       const drawn = (f: Omit<SampledHuman, 'id'>, age: number) => {
@@ -2935,15 +2935,15 @@ export class HumanViews {
       const out = Math.atan2(dz, dx), side = LAY_SIDE * Math.sign(Math.sin(g.lies - out));
       const lying = g.kind === 'rise' || g.back !== undefined, was = GAIT_ACTS.has(pc.from) || g.hold && !lying ? 'idle' : pc.from, from = lying ? g.place : g.stand;
       // an edge higher than their knees is sat on with the feet off the ground, not with the thighs down through it
-      const perch = g.edge === undefined ? g.up : Math.min(g.edge + ON_RIM, kneeHigh(v.legs, v.ankle)), hop = g.edge === undefined ? 0 : g.edge + ON_RIM - perch;
-      ends = [drawn({ p: [...from.p], yaw: from.yaw, walk: 0, activity: was, baseActivity: pc.fromBase, ...(lying ? { seatHeight: g.up, ...(g.within ? { layIn: g.within } : {}) } : g.hold ? { holdLine: g.hold.line, holdTime: g.hold.at } : {}) } as unknown as SampledHuman, 0),
+      const [perch, hop] = over ? over.perchOn(g.edge!, v.legs, v.ankle) : [g.up, 0];
+      ends = [drawn({ p: [...from.p], yaw: from.yaw, walk: 0, activity: was, baseActivity: pc.fromBase, ...(lying ? { seatHeight: g.up, layIn: g.within } : g.hold ? { holdLine: g.hold.line, holdTime: g.hold.at } : {}) } as unknown as SampledHuman, 0),
         drawn({ p: [g.place.p[0] + dx * k, g.stand.p[1], g.place.p[2] + dz * k], yaw: out + side, walk: 0, activity: 'sit', baseActivity: 'sit', seatHeight: perch } as unknown as SampledHuman, 0),
         ...(g.back !== undefined ? [drawn({ p: [...g.stand.p], yaw: g.stand.yaw, walk: 0, activity: 'idle', baseActivity: 'idle' } as unknown as SampledHuman, 0)] : [])];
-      if (hop > 0) { ends[1].p.y += hop; ends[1].hip.y += hop; }
-      if (!sourcePose) v.layEnds = { key: g.key, ends };
+      ends[1].p.y += hop; ends[1].hip.y += hop;
+      if (!sourcePose) v.layEnds = { key, ends };
     }
     // `up`: 0 standing beside it, 1 sitting on its edge, 2 lying; what is drawn now is the end the body goes to
-    const live = taken(v), rims = g.edge !== undefined, sit = (rims ? RIM_SIT : LAY_SIT)[g.kind], swing = (rims ? RIM_SWING : LAY_SWING)[g.kind], up = g.kind === 'lie' ? g.age < sit ? g.age / sit : 1 + (g.age - sit) / swing : g.age < swing ? 2 - g.age / swing : 1 - (g.age - swing) / sit;
+    const live = taken(v), sit = (over?.SIT ?? LAY_SIT)[g.kind], swing = (over?.SWING ?? LAY_SWING)[g.kind], up = g.kind === 'lie' ? g.age < sit ? g.age / sit : 1 + (g.age - sit) / swing : g.age < swing ? 2 - g.age / swing : 1 - (g.age - swing) / sit;
     if (g.back === undefined && (g.kind === 'lie' ? up >= 2 : up <= 0)) return;
     const swings = up > 1, q = swings ? Math.min(1, up - 1) : up, undone = g.back === undefined ? 1 : smooth(g.back);
     // given up: from where it stood as it began to where the world has it now
@@ -2951,17 +2951,14 @@ export class HumanViews {
     const lie = g.kind === 'lie' && g.back === undefined ? live : ends[0], [a, b] = swings ? [ends[1], lie] : [stand, ends[1]];
     // the knees are straight before the legs come in over the edge, and bend once they are out again; the hips stay bent until they are in
     // #11741: over an edge that stands above the place they turn on it with their legs over it, and only then come down inside
-    const rim = swings && rims ? overRim(q) : null, onto = !swings && rims ? ontoRim(q) : null, drop = rim ? g.edge! - g.up : 0;
-    const u = rim ? rim.turns : onto ? onto.sits : swings ? smooth((q - 0.25) / 0.75) : smooth(q), knee = rim ? u : swings ? smooth(q * 2) : u, hip = rim ? u : swings ? smooth((q - LAY_HIP) / (1 - LAY_HIP)) : u;
+    const way: Course = over ? over.course(q, swings, g.edge! - g.up) : swings ? { u: smooth((q - 0.25) / 0.75), knee: smooth(q * 2), hip: smooth((q - LAY_HIP) / (1 - LAY_HIP)), up: (LAY_LIFT[0] + (LAY_LIFT[1] - LAY_LIFT[0]) * Math.max(0, Math.min(1, Math.max((0.45 - g.up) / 0.1, (g.up - 0.5) / 0.3)))) * Math.sin(Math.PI * q) } : { u: smooth(q), turn: smooth(Math.min(1, q * LAY_TURN)) };
+    const { u, knee = u, hip = u, turn = u, up: lift = 0 } = way;
     const pace = new Map<THREE.Object3D, number>(v.legs.flatMap((leg) => [[leg.lower, knee], [leg.upper, hip]]));
     joints.forEach((o, i) => { const k = pace.get(o) ?? u; o.position.lerpVectors(a.bones[i].p, b.bones[i].p, k); o.quaternion.slerpQuaternions(a.bones[i].q, b.bones[i].q, k); });
-    h.quaternion.slerpQuaternions(a.q, b.q, swings ? u : onto?.turns ?? smooth(Math.min(1, q * LAY_TURN))); h.position.lerpVectors(a.p, b.p, u); h.updateMatrixWorld(true);
-    h.position.add(a.hip.clone().lerp(b.hip.clone().setY(b.hip.y + drop), u).sub(hipOf(v))); if (rim) h.position.y += RIM_LIFT * Math.sin(Math.PI * Math.min(1, q / 0.64)) - drop * rim.down; else if (onto && off > 1e-3) { const by = FROM_RIM * Math.sin(Math.PI * Math.min(1, q / 0.75)) / off; h.position.x += dx * by; h.position.z += dz * by; } else if (swings) h.position.y += (LAY_LIFT[0] + (LAY_LIFT[1] - LAY_LIFT[0]) * Math.max(0, Math.min(1, Math.max((0.45 - g.up) / 0.1, (g.up - 0.5) / 0.3)))) * Math.sin(Math.PI * q); h.updateMatrixWorld(true);
+    h.quaternion.slerpQuaternions(a.q, b.q, turn); h.position.lerpVectors(a.p, b.p, u); h.updateMatrixWorld(true);
+    h.position.add(a.hip.clone().lerp(b.hip, u).sub(hipOf(v))); h.position.y += lift; h.updateMatrixWorld(true);
     v.legs.forEach((leg, i) => place(leg.foot, leg.lower.localToWorld(v.ankle[i].clone()))); h.updateMatrixWorld(true);
-    if (rim) { // the way they face: off the edge, and round to the way they will lie
-      const [a0, a1] = [Math.atan2(g.by[2] - g.place.p[2], g.by[0] - g.place.p[0]), g.lies], facing = lerpAngle(a0, a1, rim.turns);
-      legsOver(v.legs, v.ankle, V().set(Math.cos(facing), 0, Math.sin(facing)), g.stand.p[1] + g.edge!, (side) => (each) => eachSkinnedWorld(v.surf.foot.get(side), _vp, each), rim.lifts, g.within && { from: g.place.p, ends: g.within[0], in: rim.draws }); h.updateMatrixWorld(true);
-    }
+    over?.overIt(v, g, way, skinOf);
     // hips and feet each go straight, so the bent legs between would reach into the ground: the body goes over it instead
     const low = g.stand.p[1] - Math.min(...v.legs.map((leg) => lowestY(v.surf.foot.get(leg.side))));
     if (low > 0 && !g.high) { h.position.y += low; h.updateMatrixWorld(true); }
@@ -3192,7 +3189,7 @@ export class HumanViews {
         // the back / head rest on the ground under each part of them
         let need = -Infinity;
         need = restNeed(v, sleeper ? 'sleep' : 'lie', bench, floor);
-        if (Number.isFinite(need) && rest > 0) { h.position.y += need * rest; h.updateMatrixWorld(true); if (bench && v.layIn && v.spine) intoPlace(v, v.spine, v.layIn, yaw, floor, rest); else { if (bench && bench < LOW_PLACE && v.spine) limbsOnMat(v, v.spine, floor, rest); if (bench) headOnBed(v, floor, rest); } }
+        if (Number.isFinite(need) && rest > 0) { h.position.y += need * rest; h.updateMatrixWorld(true); if (bench && inside && v.layIn && v.spine) inside.intoPlace(v, headAndTrunk(v), skinOf, yaw, floor, rest, (v.since ?? Infinity) > HEAD_SETTLED); else { if (bench && bench < LOW_PLACE && v.spine) limbsOnMat(v, v.spine, floor, rest); if (bench) headOnBed(v, floor, rest); } }
       } else if ((body === 'swim' || body === 'tread') && one === lib.cur && v.shore) {
         const p0 = clipProbe(t, one.clip, 0), root = v.rig.model.getObjectByName('Root');
         if (!p0 || !root) continue;
@@ -3698,13 +3695,8 @@ function limbsOnMat(v: View, spine: Spine, floor: number, k: number): void {
   if (k >= 1 && (v.since ?? Infinity) > HEAD_SETTLED && v.onMat?.key === key) { tipped(b, v.onMat.tip); rise(v.onMat.up); b.holder.updateMatrixWorld(true); return; }
   const tip = settle(b, k, (part) => groundNeed(v, floor, part, false, true, true), rise); v.onMat = { key, tip, up: b.holder.position.y - y };
 }
-/** #11741: whoever lies in a place whose entry says its ends and its slope lies in it as those let them (lie-within.ts), by share `k`; still for a while, as they were laid there then. */
-function intoPlace(v: View, spine: Spine, shape: LieIn, yaw: number, floor: number, k: number): void {
-  if (k <= 1e-4 || v.legs.length < 2) return;
-  const p = v.cur.p, key = `${shape}|${p}|${yaw}|${floor}`, part = (refs: VertexRefs | undefined) => (each: (q: THREE.Vector3) => void) => eachSkinnedWorld(refs, _vp, each), { head, trunk } = headAndTrunk(v), settled = k >= 1 && (v.since ?? Infinity) > HEAD_SETTLED;
-  const laid = lieWithin({ spine, legs: v.legs, arms: v.arms, ankle: v.ankle, holder: v.rig.holder, skin: { head: part(head), trunk: part(trunk), foot: (side) => part(v.surf.foot.get(side)), shin: (side) => part(v.surf.leg?.get(side)) } }, shape, p, V().set(-Math.cos(yaw), 0, -Math.sin(yaw)), floor, k, settled && v.laidIn?.key === key && v.laidIn.still ? v.laidIn : undefined, v.laidIn?.key === key ? v.laidIn : undefined);
-  v.laidIn = { key, still: settled, ...laid };
-}
+/** The drawn skin of a part of a body, each point in the world. */
+const skinOf = (refs: VertexRefs | undefined) => (each: (q: THREE.Vector3) => void) => eachSkinnedWorld(refs, _vp, each);
 /** #11264: whoever lies with their back on a bed lies on it with their head too: it is behind the back's line, so it comes up at the neck as far as
  *  that takes (by share `k`), HEAD_UP at most. */
 const HEAD_UP = .95, /** lying still from then on, s */ HEAD_SETTLED = 3;

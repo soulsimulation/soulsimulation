@@ -8,7 +8,10 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { templateFromGltf } from './people.ts';
+import { insideReady } from './lie-in.ts';
 import { HumanViews, setHumanGround, type LayGlide, type SampledHuman } from './humans.ts';
+
+await insideReady(); // drawn with it here, as on a page that has seen somebody lie down once
 
 async function template(height: number) {
   const loader = new GLTFLoader();
