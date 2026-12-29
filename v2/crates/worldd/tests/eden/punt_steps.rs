@@ -1,5 +1,6 @@
 //! The commons pond's steps as one thing of a creator's own kind (`punt_steps.json`), for an Eden that has none: the
 //! twelve boards of the template (#10448) at the same places, sizes and heights, each a floor the kind declares.
+//! Its one walk box is the lowest board's foot, in the ground: a kind that says none gets its whole bounds as one.
 //!
 //! A served Eden, three times on one folder: as the template has it; with the twelve boards and their place removed by
 //! its creator; and with the one thing placed there instead. Each time the forms no body reaches and the places a class
@@ -349,9 +350,15 @@ fn punt_steps_as_one_thing_do_what_the_twelve_boards_do() {
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&scratch);
-    assert_ne!(first[0], none[0], "without the steps the punt is out of reach");
+    assert_ne!(
+        first[0], none[0],
+        "without the steps the punt is out of reach"
+    );
     assert_eq!(one, first, "nothing else is open or closed");
-    assert_eq!(thing, boards, "every class does with the one thing what it does with the boards");
+    assert_eq!(
+        thing, boards,
+        "every class does with the one thing what it does with the boards"
+    );
     let standard = &boards[1];
     assert!(standard.iter().all(|s| s.contains("done")), "{standard:?}");
     assert_eq!(below, 0, "nobody below what they stand on");
