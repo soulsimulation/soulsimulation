@@ -79,7 +79,8 @@
      "one"
     ]
    },
-   "move": "hug"
+   "move": "hug",
+   "across": true
   },
   "other": {
    "need": "required",
@@ -89,7 +90,8 @@
      "other"
     ]
    },
-   "move": "hug"
+   "move": "hug",
+   "across": true
   }
  },
  "motion": {

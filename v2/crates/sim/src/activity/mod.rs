@@ -256,6 +256,7 @@ fn stand_in(kind: &Name, roles: &BTreeSet<Name>) -> ActivityKind {
                 link: None,
                 least: 0,
                 turns: false,
+                across: false,
             })
             .collect(),
         proposal_lasts: 0,
@@ -3139,12 +3140,12 @@ impl Activities {
     /// body, a node and a point: whether the body may stand there and reach it).
     ///
     /// #11932: as the frame is set, the places are laid on free ground ([`places::lay`]): `open` says whether a body may
-    /// stand on a place of a node with nothing solid between it and another point (of two, their middle), `step` how far
+    /// stand on a place of a node with nothing solid between it and another point (of two whose kind says they stand across from each other, their middle), `step` how far
     /// a member of a kind may step to its place where its moves say (a touch). They are laid clear of bodies at rest that
     /// are not members too, where there is such ground; with no free ground at all they stay where the members stand. The
     /// search asks the ground [`places::ASKS`] times a tick, and its members' places are given once it has ended. An
-    /// activity bound to its thing is played at that thing, and is not moved off it; three or more stay round what stands
-    /// in their middle.
+    /// activity bound to its thing is played at that thing, and is not moved off it; all others stay round what stands in
+    /// their middle.
     pub fn pending_places(
         &mut self,
         at: impl Fn(Id) -> Option<(Id, Vec3)>,
@@ -3239,8 +3240,9 @@ impl Activities {
                 let pts: Vec<Vec3> = pos.iter().map(|p| p.1).collect();
                 places::Frame::of(&pts, first).ok().map(|f| (node, f))
             });
-            // #11932: laid for the first time, the places move off what stands on them and, of two, between them. Three or
-            // more stay round what stands in their middle. The search goes on from tick to tick, and they wait for it.
+            // #11932: laid for the first time, the places move off what stands on them, and two who stand across from each
+            // other off what is between them. All others stay round what stands in their middle. The search goes on from
+            // tick to tick, and they wait for it.
             if first_laid && !l.bound && frame.is_some() {
                 self.laying.insert(*activity, places::Search::default());
             }
@@ -3261,7 +3263,7 @@ impl Activities {
                         })
                     })
                     .collect();
-                let two = l.node.members.len() == 2;
+                let two = kind.across() && l.node.members.len() == 2;
                 let round = !two && laid.first().is_some_and(|m| !open(m.body, node, o, o));
                 let others: Vec<(Vec3, Size)> = still(*activity, node)
                     .into_iter()

@@ -380,7 +380,7 @@ fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Resul
                 o,
                 &[
                     "need", "least", "turns", "crew", "places", "move", "moves", "on_beat",
-                    "follows", "open", "part", "turn", "leads", "handed",
+                    "follows", "across", "open", "part", "turn", "leads", "handed",
                 ],
                 &p,
             )?;
@@ -424,6 +424,7 @@ fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Resul
                 ("turns", "false, or left out"),
                 ("follows", "true, or left out"),
                 ("on_beat", "true, or left out"),
+                ("across", "true, or left out"),
             ] {
                 let want = k != "turns";
                 if v.get(k).is_some_and(|b| *b != Json::Bool(want)) {

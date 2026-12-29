@@ -79,7 +79,8 @@
      "one"
     ]
    },
-   "move": "high_five"
+   "move": "high_five",
+   "across": true
   },
   "other": {
    "need": "required",
@@ -89,7 +90,8 @@
      "other"
     ]
    },
-   "move": "high_five"
+   "move": "high_five",
+   "across": true
   }
  },
  "motion": {

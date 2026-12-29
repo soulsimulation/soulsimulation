@@ -605,10 +605,12 @@ reach from the places the two will take, not from where they stand (0.134 item 5
 can touch; each may step at most the move's reach to its place, so a pair farther apart is refused `together.too-far`
 before anyone moves. A walk to a place ends within 5 cm of it, so a kind's places sit at least 10 cm inside its moves'
 reach.
-The places are laid on free ground ([#11932](https://github.com/soulsimulation/soulsimulation/issues/11932)): where something solid stands on one, or, of two, between them, all of
-them move the least way to where nothing does, as far as `within_mm` or the move's reach allows. Where two have no such
-ground near enough and a thing is in the way, the accept is refused `together.no-room` and names it. Three or more stay
-round what stands in their middle, a circle round its fire. An activity at its own thing stays there.
+The places are laid on free ground ([#11932](https://github.com/soulsimulation/soulsimulation/issues/11932)): where something solid stands on one, all of them move the least way to
+where nothing does, as far as `within_mm` or the move's reach allows. `"across": true` on a role says that two members
+stand across from each other and need the ground between them free as well: a dance of two, a hold, a touch. Where two such
+have no free ground near enough and a thing is in the way, the accept is refused `together.no-room` and names it. Without
+the word, and in any activity of three or more, they stay round what stands in their middle: a story circle round its fire.
+An activity at its own thing stays there.
 A role's move whose last phase holds (`hold_hand`, 0.134 T2) lasts until a member leaves or walks; then both are let go.
 So is a touch of two (a handshake, a hug; not a wave, which only aims) that one of them leaves or walks away from while its
 moves run.
@@ -1753,7 +1755,8 @@ reads only the full entry. The short file has `format` (`"souls-activity/1"`), `
 `category` and `synonyms` (words of the card), `geometry`, `roles`, and optionally `owner`, `state`, `links` (beyond the
 roles'), `points` (beyond the stands), `forms` (beyond join and leave), `motion`, `loose`, `looks` and `text`, each as an entry writes it. Any
 other key is refused by name. A role has `need`, `most` (its link's most) and `places`, the keys of a role above
-(`open`, `part`, `least`, `turns`, `crew`, `turn`, `leads`, `move`, `moves`, `on_beat`, `follows`, `handed`), and:
+(`open`, `part`, `least`, `turns`, `crew`, `turn`, `leads`, `move`, `moves`, `on_beat`, `follows`,
+`across`, `handed`), and:
 
 - `places`: `{"in": "this", "slots": {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}}` writes the slots and their stand
   points (`stand` left out is `by_<slot>`); `{"in": "this", "posture": "sit", "slots": {"<slot>": {"at_mm", "stand",

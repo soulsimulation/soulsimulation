@@ -379,6 +379,7 @@ fn touch(plain: &str, lasts: Micros, mv: &str) -> ActivityKind {
         link: None,
         least: 1,
         turns: true,
+        across: true,
     };
     ActivityKind {
         name: name(&full(plain)),
@@ -436,6 +437,7 @@ fn greeting(plain: &str, text: &str) -> ActivityKind {
                 link: None,
                 least: 1,
                 turns: true,
+                across: true,
             }
         })
         .collect();

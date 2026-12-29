@@ -36,7 +36,8 @@
     "within_mm": 3000
    },
    "move": "hold_hand",
-   "on_beat": true
+   "on_beat": true,
+   "across": true
   },
   "other": {
    "need": "required",
@@ -49,7 +50,8 @@
     "facing": "partner"
    },
    "move": "hold_hand",
-   "on_beat": true
+   "on_beat": true,
+   "across": true
   }
  },
  "motion": {

@@ -36,7 +36,8 @@
     "within_mm": 5000
    },
    "move": "dance",
-   "on_beat": true
+   "on_beat": true,
+   "across": true
   },
   "other": {
    "need": "required",
@@ -48,7 +49,8 @@
     "facing": "centre"
    },
    "move": "dance",
-   "on_beat": true
+   "on_beat": true,
+   "across": true
   }
  },
  "motion": {

@@ -85,6 +85,7 @@ fn lecture() -> ActivityKind {
         }),
         least: 1,
         turns: true,
+        across: false,
     };
     ActivityKind {
         name: name(&full(LECTURE)),

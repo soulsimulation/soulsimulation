@@ -1513,7 +1513,7 @@ function roles(entry, err) {
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }
-    only(r, ['need', 'least', 'turns', 'crew', 'places', 'move', 'moves', 'on_beat', 'follows', 'open', 'part', 'turn', 'leads', 'handed'], p, err);
+    only(r, ['need', 'least', 'turns', 'crew', 'places', 'move', 'moves', 'on_beat', 'follows', 'across', 'open', 'part', 'turn', 'leads', 'handed'], p, err);
     // #6373: how many members the role needs before the activity starts (absent: none when optional, else one), and
     // `turns: false` when its members are never turned to face the others (hands on a load).
     if (r.least !== undefined && !(isInt(r.least) && r.least >= 0)) err(`${p}.least`, 'a whole number, zero or more, or left out');
@@ -1551,6 +1551,8 @@ function roles(entry, err) {
     if (r.follows !== undefined && r.follows !== true) err(`${p}.follows`, 'true, or left out');
     // 0.134 T3: the move begins on the world's beat, and again on the next after it ends, until the member leaves.
     if (r.on_beat !== undefined && r.on_beat !== true) err(`${p}.on_beat`, 'true, or left out');
+    // #11932: two of its members stand with nothing solid between them.
+    if (r.across !== undefined && r.across !== true) err(`${p}.across`, 'true, or left out');
     if (!ROLE_NEEDS.includes(r.need)) err(`${p}.need`, `one of ${ROLE_NEEDS.join(', ')}`);
     // 0.134 T1: the move (content/moves) a member of this role aims at the other member when the activity starts.
     if (r.move !== undefined && !(typeof r.move === 'string' && (/^[a-z][a-z0-9_]*$/.test(r.move) || FULL.test(r.move)))) err(`${p}.move`, 'a movement by its name, or one of another kind by its full name');

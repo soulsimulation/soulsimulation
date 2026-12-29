@@ -79,7 +79,8 @@
      "one"
     ]
    },
-   "move": "fist_bump"
+   "move": "fist_bump",
+   "across": true
   },
   "other": {
    "need": "required",
@@ -89,7 +90,8 @@
      "other"
     ]
    },
-   "move": "fist_bump"
+   "move": "fist_bump",
+   "across": true
   }
  },
  "motion": {

@@ -179,6 +179,7 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> Result<Vec<ActivityKind>, S
                 link,
                 least,
                 turns,
+                across: v.get("across") == Some(&Json::Bool(true)),
             });
         }
         // 0.135 G3: the stands its roles resolve to (from the entry's slots and points) are part of what is pinned; a

@@ -118,6 +118,9 @@ pub struct Role {
     /// Whether its members are turned to face the others (#423); false when they must not be (#6373, the entry's
     /// `turns: false`: hands on a load).
     pub turns: bool,
+    /// Whether it takes the ground between its members too (#11932, the entry's `across`: a dance of two, a hold, a
+    /// touch): two stand with nothing solid between them. False where they may stand round something.
+    pub across: bool,
 }
 
 impl Role {
@@ -338,6 +341,7 @@ impl ActivityKind {
                 within,
                 least,
                 turns,
+                across: false,
                 link: None,
             });
         }
@@ -421,6 +425,11 @@ impl ActivityKind {
     /// shape ([`ActivityKind::arranged`]).
     pub fn placed(&self, role: &Role) -> bool {
         !role.stands.is_empty() || self.arranged(role).is_some()
+    }
+
+    /// Whether two of its members stand with nothing solid between them (#11932): a role of it says so.
+    pub fn across(&self) -> bool {
+        self.roles.iter().any(|r| r.across)
     }
 
     /// Whether any role of the kind says where its members stand.

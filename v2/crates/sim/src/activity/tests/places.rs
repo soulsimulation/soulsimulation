@@ -839,7 +839,7 @@ fn i11932_a_pair_across_a_table_is_laid_on_free_ground() {
             k.roles[1].stands = vec![(Vec3::new(275_000, 0, 0), 270_000)];
         }
         for r in &mut w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").roles {
-            r.within = within;
+            (r.within, r.across) = (within, true);
         }
         let act = w.pair(0, 1, 0);
         let (root, bodies) = (w.root, w.bodies.clone());
@@ -942,18 +942,20 @@ fn laid(
     panic!("the search never ended")
 }
 
-/// #11932: three or more keep what stands in their middle. A circle round a fire stays round it, one of its places in a
-/// bench or not, and so does a ring round a pole; with nothing in its middle, a ring moves off the bench. A ring of thirty
-/// among a hundred at rest with no free ground anywhere is searched over many ticks, and then stays where it stands.
+/// #11932: only two whose kind says they stand across from each other need their middle free. A circle round a fire stays
+/// round it, begun by two or by four, one of its places in a bench or not, and so does a ring round a pole; a third who
+/// joins the two moves its middle no more. With nothing in its middle, a ring moves off the bench. Two of the kind that
+/// says so move off the fire; three of it stay. A ring of thirty among a hundred at rest with no free ground anywhere is
+/// searched over many ticks, and then stays where it stands.
 #[test]
 fn i11932_a_circle_keeps_what_stands_in_its_middle() {
     use replica::kinds::sizes::Size;
     // How far the ring's middle moved, and whether every place is free; `solid` is asked about points from the middle.
-    let run = |count: usize, still: usize, solid: &dyn Fn(i64, i64) -> bool| {
-        let mut w = world(count, 0x79);
+    let run = |count: usize, across: bool, still: usize, solid: &dyn Fn(i64, i64) -> bool| {
+        let mut w = world(count + 1, 0x79);
         shaped(&mut w, replica::arrange::Shape::Ring, 900_000, 30);
         for r in &mut w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").roles {
-            r.within = Some(5_000_000);
+            (r.within, r.across) = (Some(5_000_000), across);
         }
         let act = w.propose(0, 1_000);
         w.join_at(0, act, "test:first", 1_000).expect("the lead");
@@ -966,7 +968,7 @@ fn i11932_a_circle_keeps_what_stands_in_its_middle() {
             .expect("started");
         // They stand in a small ring round the middle of the ground.
         let (root, bodies) = (w.root, w.bodies.clone());
-        let at: At = (bodies.iter().enumerate())
+        let mut at: At = (bodies.iter().take(count).enumerate())
             .map(|(k, b)| {
                 let turn = i64::try_from(k * 360_000 / count).unwrap();
                 let out = Quat::from_yaw_mdeg(turn).unwrap();
@@ -980,40 +982,65 @@ fn i11932_a_circle_keeps_what_stands_in_its_middle() {
                 (id, Vec3::new(x * 1_000_000, 0, z * 1_000_000), Size::Standard)
             })
             .collect();
-        let todo = laid(&mut w, count, |w, asked| {
-            w.acts.pending_places(
-                |b| at.get(&b).map(|p| (root, *p)),
-                |_| Size::Standard,
-                |_, _| rest.clone(),
-                |_, _, _| true,
-                |_, _, p, m| {
-                    *asked += 1;
-                    let half = Vec3::new((p.x + m.x) / 2, 0, (p.z + m.z) / 2);
-                    [p, half, m].iter().all(|q| !solid(q.x, q.z))
-                },
-                |_| None,
-            )
-        });
-        assert_eq!(todo.len(), count);
-        let sum = todo.iter().fold((0, 0), |s, t| (s.0 + t.4.x, s.1 + t.4.z));
-        let count = count as i64;
-        let middle = Vec3::new(sum.0 / count, 0, sum.1 / count);
-        let free = todo.iter().all(|t| !solid(t.4.x, t.4.z));
+        let give = |w: &mut World, at: &At, count: usize| {
+            let todo = laid(w, count, |w, asked| {
+                w.acts.pending_places(
+                    |b| at.get(&b).map(|p| (root, *p)),
+                    |_| Size::Standard,
+                    |_, _| rest.clone(),
+                    |_, _, _| true,
+                    |_, _, p, m| {
+                        *asked += 1;
+                        let half = Vec3::new((p.x + m.x) / 2, 0, (p.z + m.z) / 2);
+                        [p, half, m].iter().all(|q| !solid(q.x, q.z))
+                    },
+                    |_| None,
+                )
+            });
+            assert_eq!(todo.len(), count);
+            let sum = todo.iter().fold((0, 0), |s, t| (s.0 + t.4.x, s.1 + t.4.z));
+            let n = count as i64;
+            let free = todo.iter().all(|t| !solid(t.4.x, t.4.z));
+            (todo, Vec3::new(sum.0 / n, 0, sum.1 / n), free)
+        };
+        let (todo, middle, free) = give(&mut w, &at, count);
+        // One more joins from 2 m off once they stand: the ring widens round the same middle.
+        for t in &todo {
+            at.insert(t.1, t.4);
+            w.acts.placed(t.0, t.1);
+        }
+        if count < 30 {
+            at.insert(bodies[count], Vec3::new(0, 0, 2_000_000));
+            w.join_at(count, act, "souls:any", 3_000)
+                .expect("one more");
+            let (_, now, _) = give(&mut w, &at, count + 1);
+            assert!(apart(now, middle) <= 5_000, "the middle stays: {now:?}");
+        }
         (apart(middle, Vec3::ZERO), free)
     };
-    let (off, free) = run(4, 0, &|_, _| false);
+    let (off, free) = run(4, false, 0, &|_, _| false);
     assert!(off <= 5_000 && free, "on open ground: {off}");
     let round = |x: i64, z: i64, r: i64| apart(Vec3::new(x, 0, z), Vec3::ZERO) < r;
+    let fire = |x: i64, z: i64| round(x, z, 500_000);
+    for count in [2, 3, 4] {
+        let (off, free) = run(count, false, 0, &fire);
+        assert!(off <= 5_000 && free, "{count} round their fire: {off}");
+    }
+    let (off, free) = run(2, true, 0, &fire);
+    assert!(off >= 500_000 && free, "two across from each other: {off}");
+    let (off, free) = run(3, true, 0, &fire);
+    assert!(off <= 5_000 && free, "three round it: {off}");
     // On the first of four places.
     let bench = |x: i64, z: i64| (x - 600_000).abs() < 250_000 && z.abs() < 250_000;
-    let (off, free) = run(4, 0, &|x, z| round(x, z, 500_000));
-    assert!(off <= 5_000 && free, "round its fire: {off}");
-    let (off, _) = run(4, 0, &|x, z| round(x, z, 500_000) || bench(x, z));
+    let (off, _) = run(4, false, 0, &|x, z| fire(x, z) || bench(x, z));
     assert!(off <= 5_000, "round its fire, beside a bench: {off}");
-    let (off, free) = run(6, 0, &|x, z| round(x, z, 330_000));
+    let (off, free) = run(6, false, 0, &|x, z| round(x, z, 330_000));
     assert!(off <= 5_000 && free, "round its pole: {off}");
-    let (off, free) = run(4, 0, &bench);
-    assert!(free && (50_000..=900_000).contains(&off), "off the bench: {off}");
-    let (off, _) = run(30, 100, &|x, z| !round(x, z, 200_000));
+    let (off, free) = run(4, false, 0, &bench);
+    assert!(
+        free && (50_000..=900_000).contains(&off),
+        "off the bench: {off}"
+    );
+    let (off, _) = run(30, false, 100, &|x, z| !round(x, z, 200_000));
     assert!(off <= 5_000, "no free ground: {off}");
 }

@@ -12,10 +12,11 @@
 //! rest that are not its members (the leavers, standing where they stood) until its places keep their room from them
 //! ([`clear_of`], #7111).
 //!
-//! The frame set at the start is laid on free ground (#11932, [`lay`]): where something solid stands on a place, or, of
-//! two, between them (a table they just got up from), the whole shape moves the least way to where nothing does, no
-//! farther than every member may still walk to its place. All its members walk there, the first too. Three or more keep
-//! what stands in their middle (a fire): then they stay round it.
+//! The frame set at the start is laid on free ground (#11932, [`lay`]): where something solid stands on a place, or
+//! between two whose kind says they stand across from each other ([`Role::across`]: a table two dancers just got up
+//! from), the whole shape moves the least way to where nothing does, no farther than every member may still walk to its
+//! place. All its members walk there, the first too. All others keep what stands in their middle (a fire): then they stay
+//! round it.
 
 use std::collections::BTreeSet;
 

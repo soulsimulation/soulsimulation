@@ -4249,7 +4249,7 @@ fn step_of(library: &[Move], kind: &ActivityKind) -> Option<i64> {
 /// taken their places (`places::ahead`), on free ground (#11932, `places::lay`, as `pending_places` lays them).
 /// Refused where a thing stands on a place or between the two and there is no free ground as near as `kind` allows: it
 /// is named. What is no thing (water, a slope) refuses nothing: they stay where they stand. With no `town` they are not
-/// laid, as those of an activity that has begun.
+/// laid: those of an activity that has begun, or whose kind doesn't say they stand across from each other.
 fn laid_ahead(
     c: &Controller,
     town: Option<&sim::walk::town::Town>,
@@ -6130,7 +6130,7 @@ impl Engine {
                         let step = step_of(&self.library, kind);
                         match names.map(|n| kind.role(n)) {
                             [Some(r0), Some(r1)] => {
-                                let to_lay = e.lays_places(offer).then_some(town);
+                                let to_lay = (kind.across() && e.lays_places(offer)).then_some(town);
                                 laid_ahead(c, to_lay, kind, step, [(asker, r0), (a.body, r1)])?
                             }
                             _ => Vec::new(),
