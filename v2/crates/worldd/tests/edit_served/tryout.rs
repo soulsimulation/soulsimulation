@@ -11,7 +11,8 @@ const GATE: &str = r#"{ "format": "souls-entry/1", "kind": "yard:gate", "owner":
     "step": { "n": 28, "type": "int", "unit": "count", "default": 0, "audience": { "rule": "everyone" } },
     "ringing": { "n": 29, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
     "open": { "n": 30, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
-    "wound": { "n": 31, "type": "bool", "default": false, "audience": { "rule": "everyone" } } },
+    "wound": { "n": 31, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
+    "drops": { "n": 32, "type": "int", "unit": "count", "default": 0, "audience": { "rule": "everyone" } } },
   "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
   "geometry": { "bounds_mm": [600, 900, 600] }, "text": { "name": "gate" },
   "forms": {
@@ -36,6 +37,15 @@ const GATE: &str = r#"{ "format": "souls-entry/1", "kind": "yard:gate", "owner":
         { "change": "timer", "form": "run_down", "after_us": 540000000, "event": "will_run_down" }] },
     "run_down": { "who": "world", "starts": "timer", "steps": [], "needs": [{ "need": "state", "field": "wound", "is": true }],
       "effects": [{ "change": "set", "field": "wound", "to": false, "event": "ran_down" }] },
+    "tap": { "who": "anyone", "starts": "act", "needs": [],
+      "steps": [{ "step": "walk_to", "point": "front" }],
+      "effects": [{ "change": "set", "field": "drops", "to": 1, "event": "tapped" },
+        { "change": "timer", "form": "drip", "after_us": 90000000, "event": "will_drip" }] },
+    "drip": { "who": "world", "starts": "timer", "steps": [], "needs": [{ "need": "state", "field": "drops", "at_least": 1, "at_most": 1 }],
+      "effects": [{ "change": "set", "field": "drops", "to": 2, "event": "dripped" },
+        { "change": "timer", "form": "drop", "after_us": 100000000, "event": "will_drop" }] },
+    "drop": { "who": "world", "starts": "timer", "steps": [], "needs": [{ "need": "state", "field": "drops", "at_least": 2 }],
+      "effects": [{ "change": "set", "field": "drops", "to": 3, "event": "dropped" }] },
     "shut": { "who": "world", "starts": "timer", "steps": [], "needs": [{ "need": "state", "field": "open", "is": true }],
       "effects": [{ "change": "set", "field": "open", "to": false, "event": "shut" }] } } }"#;
 
@@ -44,6 +54,8 @@ pub(super) struct Tried {
     act: Option<u64>,
     answer: Option<Got>,
     pub(super) changes: Vec<json::Value>,
+    /// How long it is, in seconds of the copy's time.
+    long: u64,
 }
 
 impl Tried {
@@ -85,6 +97,10 @@ pub(super) fn rows(told: &Value) -> (Vec<Tried>, BTreeMap<u64, Value>) {
                 _ => None,
             },
             changes: changes.get("changes").unwrap().arr().unwrap().to_vec(),
+            long: match (r.get(&3), r.get(&4)) {
+                (Some(Value::Uint(from)), Some(Value::Uint(to))) => (to - from) / 1_000_000,
+                _ => panic!("from and to: {r:?}"),
+            },
         }
     };
     (list.iter().map(row).collect(), t.clone())
@@ -150,12 +166,41 @@ async fn i11555_acts_are_tried_in_a_copy_and_the_world_is_as_it_was() {
     );
     assert_eq!(fields(&r), before, "the world's own gate is as it was");
 
-    // What begins nine minutes later is seen by a fast machine; a slow one says that its time was up before it.
+    // What begins nine minutes later is seen, and then it is still; a slow machine says that its time was up before it.
     let told = r.ask(&Asked::Try(vec![act(&r, "wind")], 1)).await;
     let (rows, told) = self::rows(&told);
     let seen = is(rows[1].set("wound"), off);
     println!("#11555: ran down {seen}, {:?} µs", told.get(&2));
     assert_eq!(told.get(&4), Some(&Value::Uint(u64::from(!seen))));
+    let (whole, still, time) = (Value::Uint(0), Value::Uint(1), Value::Uint(2));
+    match told.get(&6) {
+        // (a minute after it, the ten minutes are nearly over: either way it was seen)
+        Some(why) if *why == whole || *why == still => assert!(seen, "{} s", rows[1].long),
+        why => assert_eq!(why, Some(&time), "it never stops before it"),
+    }
+
+    // Drops with more than a still minute between them: each is waited for, and a minute after the last it ends.
+    let told = r.ask(&Asked::Try(vec![act(&r, "tap")], 1)).await;
+    let (rows, told) = self::rows(&told);
+    println!("#11555: drops, {} s, {:?}", rows[1].long, told.get(&6));
+    if told.get(&6) == Some(&time) {
+        assert!(rows[1].long < 260, "slow, or it would have ended");
+    } else {
+        assert_eq!(told.get(&6), Some(&still));
+        assert_eq!(rows[1].set("drops"), Some(&json::Value::Int(3)));
+        assert!((248..=265).contains(&rows[1].long), "{} s", rows[1].long);
+        assert_eq!(told.get(&4), Some(&Value::Uint(0)));
+    }
+
+    // A bell fades and nothing more is to come: it says that it looked for about a minute, not ten.
+    let told = r.ask(&Asked::Try(vec![act(&r, "ring_low")], 1)).await;
+    let (rows, told) = self::rows(&told);
+    println!("#11555: a bell, {} s, {:?}", rows[1].long, told.get(&6));
+    if told.get(&6) != Some(&time) {
+        assert_eq!(told.get(&6), Some(&still));
+        assert!((60..=75).contains(&rows[1].long), "{} s", rows[1].long);
+        assert!(is(rows[1].set("ringing"), off), "it faded by itself");
+    }
 
     // Two times over, and an act of a thing that isn't there.
     let told = r.ask(&Asked::Try(vec![act(&r, "ring_low")], 2)).await;
