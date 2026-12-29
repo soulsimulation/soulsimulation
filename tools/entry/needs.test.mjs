@@ -65,6 +65,7 @@ test('what a kettle and a watering can are filled at: each kind on their lists s
   const sources = new Map(files.map(f => [load(`content/kinds/${f}.json`)].map(e => [e.kind, e])[0]));
   for (const file of ['kitchen/kettle', 'garden/watering_can']) {
     const held = load(`content/kinds/${file}.json`);
+    assert.deepEqual(held.forms.fill.steps.map(x => [x.step, x.point ?? x.toward]), [['walk_to', {arg: 'from'}], ['move', {arg: 'from'}]], `${file}: it is filled where the water is, never from afar`);
     for (const kind of held.forms.fill.takes.from.select.kind) {
       const from = sources.get(kind);
       assert.ok(from, `${file}: ${kind} ships`);
