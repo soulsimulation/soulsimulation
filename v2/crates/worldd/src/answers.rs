@@ -2109,7 +2109,8 @@ struct Open {
     check: bool,
     /// #9568: a set-down's deadline, until its asker is told that the world has begun on it (once, [`progress`]).
     untold: Option<Micros>,
-    /// #11967: a walk, a sit, a lie or a rise whose asker has heard nothing of it yet.
+    /// #11967: a walk, a sit, a lie or a rise whose asker has heard nothing of it yet (one to a described spot, from
+    /// the tick that binds the spot).
     unheard: bool,
 }
 
@@ -14231,7 +14232,12 @@ impl Clock {
             // A described spot is bound here, once; the move then starts with this tick's moves.
             if let Some(s) = act.spot.take() {
                 match bind_spot(s, act.body, actor) {
-                    Ok(asked) => self.moving.push((id, asked)),
+                    Ok(asked) => {
+                        if let Some(o) = self.open.get_mut(&id) {
+                            o.unheard = true;
+                        }
+                        self.moving.push((id, asked));
+                    }
                     Err(reason) => self.end(id, |c| c.refusal(actor, sequence, &reason)),
                 }
                 continue;
