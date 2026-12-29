@@ -23,6 +23,23 @@ export function closeApproval(id: string, storage: Pick<Storage, 'getItem' | 'se
   try { storage?.setItem(KEY, JSON.stringify([...next].slice(-20))); } catch { /* private mode: this tab only */ }
   return next;
 }
+/** #11909: New Soul was opened in this tab, so its person expects an agent's request; kept over a reload, until a Soul
+ *  came of it ([`newSoulCame`]) or for [`ASKED_MS`]. */
+export const ASKED_MS = 60 * 60_000;
+const ASKED_KEY = `sim.newSoulAsked:${worldKey}`;
+export function newSoulAsked(storage: Pick<Storage, 'getItem' | 'setItem'> | null = safeSession(), now = Date.now()): void {
+  if (newSoulAwaited(storage, now) !== null) return;   // opened again while still waiting: since the first time
+  try { storage?.setItem(ASKED_KEY, String(now)); } catch { /* private mode: the small line only */ }
+}
+export function newSoulCame(storage: Pick<Storage, 'removeItem'> | null = safeSession()): void {
+  try { storage?.removeItem(ASKED_KEY); } catch { /* as above */ }
+}
+/** Since when this tab's person waits for their agent's request, or null. */
+export function newSoulAwaited(storage: Pick<Storage, 'getItem'> | null = safeSession(), now = Date.now()): number | null {
+  try { const at = Number(storage?.getItem(ASKED_KEY) || NaN); return now - at >= 0 && now - at < ASKED_MS ? at : null; } catch { return null; }
+}
+/** #11909: a request closed here as not this person's stays closed in every tab of this browser. */
+export const safeLocal = (): Storage | null => { try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; } };
 function safeSession(): Storage | null { try { return typeof sessionStorage === 'undefined' ? null : sessionStorage; } catch { return null; } }
 
 /** The Soul's picture only from this site or https (the server builds it; never a script URL). */

@@ -151,9 +151,18 @@ export async function openTimed(page, url, { sec = 15, everyMs = 100 } = {}) {
   return { sec: at, response: await nav };
 }
 
+/** #11909: a request that did not come of this page's New Soul is a line on it, not a card. Says "It is mine" to the one
+ *  with `code` (or to the first), so that its card comes up. → whether there was one to say it to. */
+export async function openLine(page, code = null) {
+  const lines = page.locator(code ? `[data-pair-mine="${code}"]` : '[data-pair-mine]');
+  if (!await lines.count().catch(() => 0)) return false;
+  return lines.first().click({ timeout: 5000 }).then(() => true, () => false);
+}
+
 /** The pending approval card on the page, the new engine's (`data-pair-request`, `scope` soul or creator) or the account
  *  card (`data-approval`). → {code, scope, name, text} or null */
-export function readCard(page, scope = 'soul') {
+export async function readCard(page, scope = 'soul') {
+  if (scope === 'soul') await openLine(page);
   return page.evaluate((scope) => {
     const shown = (el) => el.getClientRects().length > 0;
     for (const c of document.querySelectorAll('[data-pair-request][data-pair-state="pending"]')) {

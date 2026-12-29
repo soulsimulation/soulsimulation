@@ -2,7 +2,7 @@ import { local } from '../browser-storage.ts';
 import { notifyAccountChanged } from '../account-refresh.ts';
 // X2 (0.134): the pairing card's script, copied from v2/web/src/pairing/card.ts; the page is apps/web/pair.html.
 import { browserSession, localTestSignIn, sessionRequest, type BrowserSession } from './signin.ts';
-import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, FAULT_LINE, isChatApp, isFault, loginWords, oneRefused, pairWords, refusedLine, returnOf, SOUL_IS, stillWaiting, suggestSoulName } from './words.ts';
+import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, FAULT_LINE, isChatApp, isFault, loginWords, NOT_OFFERED, oneRefused, pairWords, refusedLine, returnOf, SOUL_IS, stillWaiting, suggestSoulName } from './words.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -66,7 +66,7 @@ async function show() {
     }
     $('said').textContent = answeredLine(body.answered); return;
   }
-  if (status !== 200) { $('said').textContent = isFault(body.refused) ? 'This could not be checked just now. Reload this page in a few seconds.' : `Nothing to approve: ${body.refused}`; return; }
+  if (status !== 200) { $('said').textContent = isFault(body.refused) ? 'This could not be checked just now. Reload this page in a few seconds.' : body.refused === 'not-offered' ? NOT_OFFERED : `Nothing to approve: ${body.refused}`; return; }
   if (request) {
     const r = body.request;
     words = loginWords(r.operator === true); say();

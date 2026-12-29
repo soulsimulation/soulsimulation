@@ -62,3 +62,49 @@ test('A3: a replaced request\'s card says so, and the world page shows the newer
   assert.equal(replacedBy(old, w('BCDF-GHJM', 'soul-0123'), new Set(['BCDF-GHJM'])), null, 'another seat\'s request replaces nothing');
   assert.equal(replacedBy(w('BCDF-GHJK', null), w('BCDF-GHJL', null), new Set(['BCDF-GHJL'])), null, 'a new Soul\'s card keeps its own course');
 });
+
+const { nextWaiting, pairView, PairLines, waitingOf } = await import('./V2PairDialog.tsx');
+const words = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const asks = (code: string, more: Record<string, unknown> = {}) => ({ code, device: 'laptop', label: 'Claude Code', soul: null, age: 3, former: null, name: null, ...more });
+const listOf = (...rows: unknown[]) => waitingOf({ waiting: rows });
+
+test('#11909: a request known to be the person\'s own comes up as its card, whoever else asks', () => {
+  const shown = nextWaiting(listOf(asks('BCDF-GHJK', { yours: false, near: true }), asks('LMNP-QRST', { yours: true, near: true })), new Set(), null);
+  for (const since of [null, 0]) assert.deepEqual([pairView(shown, since).card?.code, pairView(shown, since).lines], ['LMNP-QRST', []]);
+});
+
+test('#11909: one that only its code tells is a small line, but a card on a page that waits for its agent; two are lines there', () => {
+  const at = 1_800_000_000_000, row = (code: string, asked: number) => ({ ...listOf(asks(code, { yours: false }))[0]!, at: asked });
+  const one = { mine: null, asking: [row('BCDF-GHJK', at)] }, two = { mine: null, asking: [row('LMNP-QRST', at + 9000), ...one.asking] };
+  const view = (s: typeof one, since: number | null) => { const v = pairView(s, since); return [v.card?.code ?? null, v.lines.map((w) => w.code), v.large]; };
+  assert.deepEqual(view(one, null), [null, ['BCDF-GHJK'], false], 'nobody pressed New Soul here');
+  assert.deepEqual(view(one, at - 5000), ['BCDF-GHJK', [], true], 'pressed before it asked');
+  assert.deepEqual(view(one, at + 5000), [null, ['BCDF-GHJK'], false], 'it asked before New Soul was pressed: not this page\'s');
+  assert.deepEqual(view(two, at - 5000), [null, ['LMNP-QRST', 'BCDF-GHJK'], true], 'both, each with its code');
+  assert.deepEqual(view(two, at + 5000), ['LMNP-QRST', [], true], 'only the one asked since');
+  assert.deepEqual(view({ mine: null, asking: [] }, at), [null, [], false]);
+  // a directory that does not say whose it is: only the code tells
+  assert.deepEqual(nextWaiting(listOf(asks('BCDF-GHJK')), new Set(), null).asking.map((w) => w.code), ['BCDF-GHJK']);
+  assert.deepEqual(nextWaiting(listOf(asks('BCDF-GHJK')), new Set(['BCDF-GHJK']), null).asking, [], 'closed stays closed');
+});
+
+test('#11909: the lines show each code and close one by one; the card of such a request asks to compare it and cannot decline it', () => {
+  const asking = listOf(asks('BCDF-GHJK', { name: 'Fern' }), asks('LMNP-QRST')), nothing = () => {};
+  const small = renderToStaticMarkup(createElement(PairLines, { asking, large: false, onOpen: nothing, onClose: nothing }));
+  assert.equal(words(small), 'A new Soul is asking on your network. Is it yours? Fern Code in your chat: BCDF-GHJK ? It is mine × A new Soul Code in your chat: LMNP-QRST ? It is mine ×');
+  assert.doesNotMatch(small, /<dialog|aria-modal/, 'it is no dialog');
+  assert.match(words(renderToStaticMarkup(createElement(PairLines, { asking, large: true, onOpen: nothing, onClose: nothing }))), /^Which code is in your chat\? Compare the code/);
+  const html = card({ name: 'Fern', yours: false });
+  assert.match(words(html), /Is this the code in your chat\? BCDF-GHJK .*Compare the code\./);
+  assert.match(html, /data-pair-not-mine="BCDF-GHJK"/);
+  assert.doesNotMatch(html, /data-pair-decline/);
+});
+
+test('#11909: the person\'s own card says it came of their New Soul text, and when the agent is on another network', () => {
+  const near = words(card({ name: 'Fern', yours: true, near: true })), away = words(card({ name: 'Fern', yours: true, near: false }));
+  assert.match(near, /matches the one your agent shows you\. Claude Code asks to make a new Soul .*the text from your New Soul window.*if you passed the text on/);
+  assert.match(away, /Claude Code , on another network than this page, asks to make a new Soul/);
+  assert.match(card({ yours: true }), /data-pair-decline="BCDF-GHJK"/);
+  assert.match(words(card({ yours: true, label: 'chat app' })), /matches the one your chat app shows you/);
+  assert.match(refusedLine('not-offered'), /somebody else's New Soul window.*press New Soul/);
+});
