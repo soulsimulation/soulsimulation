@@ -46,8 +46,8 @@ export type DistanceDetailOptions = {
  *  thousand things ended it within half a minute on an iPhone 12. A thing is built once the camera is near enough for it to show
  *  `px` CSS pixels of radius (half of that for what is inside another: seen through a window), at the least from `minM` and at the most
  *  from `maxM` metres, and let go again beyond that; and all that is within `soulM` of a Soul, so that a cut to one finds it there. `things`: worlds with fewer are built whole, as before.
- *  Measured there (29 Dec 2026): most of the page's weight is the world itself, not what is built; what is built had to come down to 50 m, with
- *  nothing merged (LiveWorld `plain`) and the camera's map drawn once (space-map/client.ts). */
+ *  Measured there (29 Dec 2026): most of the page's weight is the world itself, not what is built; what is built whole had to come down to 50 m
+ *  (what is large stands beyond in a simple form, far-forms.ts), with nothing merged (LiveWorld `plain`) and the camera's map drawn once (space-map/once.ts). */
 export type NearBuild = { things: number; px: number; minM: number; maxM: number; soulM: number };
 export const PHONE_NEAR_BUILD: NearBuild = Object.freeze({ things: 5000, px: 8, minM: 40, maxM: 50, soulM: 25 });
 /** CSS pixels a metre fills at a metre's distance on a phone held upright (45 degrees over some 660 px). */
