@@ -327,7 +327,7 @@ fn i10197_a_world_made_before_is_turned_at_the_start_it_was_asked_for() {
     // The copy is the world as it stood, and a start goes on from it.
     let back = twin(&d, &w, "back");
     std::fs::remove_dir_all(back.dir.join("checkpoints")).unwrap();
-    std::fs::remove_dir_all(back.dir.join("views")).unwrap();
+    let _ = std::fs::remove_dir_all(back.dir.join("views"));
     for e in std::fs::read_dir(w.dir.join(KEPT)).unwrap() {
         let from = e.unwrap().path();
         let to = back.dir.join(from.file_name().unwrap());
