@@ -704,7 +704,9 @@ keeping its offset from the stop's stand point and its height over the floor the
 or more seats) the seats of an upright one (a big wheel) turn one step at a time between their declared points; a level
 one (a carousel) stands for 30 seconds with every seat where it is declared, then goes twice round without a stop
 (#11280). Every other seat waits
-3 minutes at a stop. So a ride's seat is declared where it waits for riders, beside its stop and within standing reach.
+3 minutes at a stop. `stands_ms`, optional, says how long it stands at each stop instead (5000 to 600000): a big wheel of
+sixteen gondolas that stands 10 s at each is once round in four minutes, and one that stands 3 minutes in three quarters of
+an hour (#11813). So a ride's seat is declared where it waits for riders, beside its stop and within standing reach.
 A thing whose riders sit still in it has no `ride`: the steps on the two sides of a cab are the `stand` points of its
 seats, never `stops`, which would carry the seats out through its side (#10108).
 The page draws a cabin at a seat that moves where the thing itself has nothing under the rider there: a ride whose `ground` is
@@ -712,7 +714,10 @@ The page draws a cabin at a seat that moves where the thing itself has nothing u
 own (a big wheel's gondolas); none in a cab or on a carousel's horse (#10093). A rider
 boards only at its seat's own stop, gets off at any stop within reach, and is carried on between them (a rise there is
 refused `boarding-frame-away`; a form that sits is refused before any walk while no cabin waits at its stop, saying
-when the next with a free place is back, or that no place in them is free). What a Soul that leaves the world held on such a seat stays on the seat, rides on with it, and
+when the next with a free place is back, or that no place in them is free). Where its places come to the platform one after
+another, a form that sits is given the one that is there when its Soul is, not the one there as it is asked; a Soul whose
+place is not there yet, or has just left, waits for it at the platform, up to 4 minutes, told once in how many seconds it
+comes (#11813). What a Soul that leaves the world held on such a seat stays on the seat, rides on with it, and
 is put down by the world beside the stand point of the next stop riders get off at, clear of it and of every other
 thing, once the seat stands there ([#8926](https://github.com/soulsimulation/soulsimulation/issues/8926)). A trip ends when the seats next come to a stop: the fields its `start` form `set` (a bool or a
 whole number, such as `under_way`) go back to their defaults, so a ride set off once is boarded again. A kind is a
