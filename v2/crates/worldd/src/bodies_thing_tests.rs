@@ -1260,6 +1260,69 @@ fn only_a_walk_a_soul_is_sent_on_goes_beside_what_stands_at_the_point() {
     assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
 }
 
+/// #11941: from a deck 2.4 m up, a walk the world itself sends to a point of the ground under that deck (a follower's to
+/// where its leader stands), and one to a described place found there, end on the ground. The same point asked for by
+/// the Soul's own `walk x,z`, which names no floor, is the one on its own storey, as before.
+#[test]
+fn i11941_a_place_known_to_be_on_the_ground_is_walked_to_on_the_ground_from_a_deck_over_it() {
+    let steps: String = (1..12)
+        .map(|k| {
+            let (top, near) = (2_400 - 200 * k, 4_000 + 700 * (k - 1));
+            let far = near + 700;
+            format!(
+                r#",{{"level": 0, "y": {top},
+                    "polygon": [[-1500, {near}], [1500, {near}], [1500, {far}], [-1500, {far}]]}}"#
+            )
+        })
+        .collect();
+    let deck = format!(
+        r#"{{"id": "deck", "def": "core-platform@1", "ref": "core-platform@1", "parent": null,
+            "pose": [-16000, 0, -8000, 0], "world": [-16000, 0, -8000, 0], "scale_ppm": 1000000, "name": "deck",
+            "solids": [], "floors": [{{"level": 0, "y": 2400,
+                "polygon": [[-3000, -4000], [3000, -4000], [3000, 4000], [-3000, 4000]]}}{steps}]}}"#
+    );
+    let (mut b, live, _) = bench_on(&[deck], "deck/floor-0", [(0, 0), (1_500, -2_000)]);
+    let (walker, ground) = (live.nodes["walker"], b.town.ground);
+    let on = live.nodes["deck/floor-0"];
+    assert_eq!(
+        b.pose(walker).map(|p| p.0),
+        Some(on),
+        "it stands on the deck"
+    );
+    let asked = || Asked {
+        body: walker,
+        actor: Actor::Soul(walker),
+        ask: Ask::Walk {
+            node: ground,
+            point: Some(Vec3::new(-17 * M, 0, -9 * M)),
+            gait: None,
+        },
+        fallbacks: Vec::new(),
+    };
+    let order = |n: u64| Id::new(Scope([0xc2; 16]), n).unwrap();
+    let mut wrong = Vec::new();
+    for (n, what, want) in [
+        (1, "the world's own", ground),
+        (2, "to a described place", ground),
+        (3, "the Soul's own, by the point alone", on),
+    ] {
+        let ask = vec![(order(n), asked())];
+        let started = match n {
+            1 => b.start_own(ask),
+            _ => {
+                b.walks_on_ground((n == 2).then_some(order(n)).into_iter().collect());
+                b.start_committed_in(&live.tree, ask)
+            }
+        };
+        let to = b.runner.asks.get(&walker).map(|(t, _)| t.node);
+        println!("#11941 | {what} | {started:?} | goes to {to:?}");
+        if !started.iter().all(|(_, r)| r.is_ok()) || to != Some(want) {
+            wrong.push(what);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 /// #11675: a point at a post, with ground within a walker's goal tolerance of it, is still the walk's own goal: the
 /// spot tables grant the nearest place to it, not one beside the post on the walker's side.
 #[test]

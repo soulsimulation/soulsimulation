@@ -3415,7 +3415,11 @@ impl Sight<'_> {
                     Vec3::new(q[0], aim.y, q[1]),
                     ground,
                 )?;
-                let (node, p) = view.level_under(me, p)?;
+                // Asked for on the open ground: the ground there, not a floor over it that is nearer the body (#11941).
+                let on = (floor == ground)
+                    .then(|| view.ground_under(me, p))
+                    .flatten();
+                let (node, p) = on.or_else(|| view.level_under(me, p))?;
                 let p = view.stand_reached_at_door(
                     node,
                     p,

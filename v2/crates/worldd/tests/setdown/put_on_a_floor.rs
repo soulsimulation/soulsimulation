@@ -1570,6 +1570,70 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
     let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
 }
 
+/// #11941, served: a Soul up on a deck offers to follow one who stands on the ground under it, who accepts and walks about
+/// there. The follower goes down the steps and ends beside its leader on the ground (before, it stayed on the deck, over
+/// its leader's head).
+#[test]
+fn i11941_a_soul_on_a_deck_follows_one_on_the_ground_under_it_down_to_the_ground() {
+    let mut r = Run::of("follow-down", facts(false));
+    let (ground, loft) = (r.id("ground"), r.id("loft/floor-0"));
+    let (leader, follower) = (r.souls[0].1, r.souls[1].1);
+    // From the ground beside the deck to the ground under it: a point is taken on the walker's own storey.
+    let [x, z] = LOFT;
+    for at in [[x - 5_000, 0, z], [x - 1_000, 0, z - 1_000]] {
+        r.souls[0].0.walk(ground, at);
+    }
+    r.souls[1].0.walk(loft, [0, LOFT_Y, 0]);
+    let kinds = std::fs::read_to_string(r.dir.join("world.kinds")).expect("world.kinds");
+    let full = (kinds.lines())
+        .filter_map(|l| l.strip_prefix("# souls-boot-activity "))
+        .filter_map(|l| l.split_once(' ').map(|(_, a)| a))
+        .find(|a| a.starts_with("eden:follow@"))
+        .expect("the follow is served");
+    let (plain, hex) = full.split_once('@').unwrap();
+    let kind = vec![
+        Value::Text(Name::new(plain).unwrap()),
+        Value::Bytes(replica::encode::from_hex(hex).unwrap()),
+    ];
+    let offer = BTreeMap::from([
+        (1, Value::Array(kind)),
+        (2, Value::Text(Name::new("eden:one").unwrap())),
+        (3, Value::Array(vec![leader.to_value()])),
+    ]);
+    r.souls[1]
+        .0
+        .act("activity:offer", Some(ground), offer)
+        .expect("offers to follow");
+    let mut made = None;
+    for e in parts(&r.dir).into_iter().flat_map(|p| p.effects) {
+        if let Body::Changes(cs) = e.body {
+            for c in cs {
+                if let Change::Create { node, kind, .. } = c.change
+                    && kind.as_str().starts_with("eden:follow")
+                {
+                    made = Some(node);
+                }
+            }
+        }
+    }
+    r.souls[0]
+        .0
+        .act("activity:accept", made, BTreeMap::new())
+        .expect("accepts");
+    r.souls[0].0.walk(ground, [x + 1_000, 0, z - 2_000]);
+    std::thread::sleep(Duration::from_secs(25));
+    let (_, to) = placed(&r.dir, leader).expect("the leader is in the log");
+    let (on, at) = placed(&r.dir, follower).expect("the follower is in the log");
+    let off = [(at.x - to.x) / 1_000, (at.z - to.z) / 1_000];
+    println!(
+        "#11941 | follows on {} | {off:?} mm from its leader |",
+        r.named(on)
+    );
+    assert_eq!(r.named(on), "ground");
+    assert!((off[0].pow(2) + off[1].pow(2)).isqrt() < 2_500, "{off:?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
+}
+
 /// #11757, served: a point 0.28 m from the back wall of a cottage's living room, its flat roof over it, is walked to in
 /// the room by a standard and by a medium body, from outside and from the room. Before, the walk took the roof for its
 /// goal and was refused `spot-none-free`.
