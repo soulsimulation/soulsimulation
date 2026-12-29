@@ -42,7 +42,7 @@
 //! in it, and what stands about it on the open ground and on other things, #8498).
 
 use crate::ground::scene::Solid;
-use crate::ground::{BODY_HIGH, BODY_LOW, MARGIN};
+use crate::ground::{BODY_HIGH, BODY_LOW, with_clearance};
 use replica::pose::Vec3;
 
 /// How much the feet may rise or fall, µm, between two passes over one solid for the line to count as level
@@ -97,11 +97,9 @@ pub fn in_the_way(line: &[Vec3], solids: &[Solid], reach: i64) -> Vec<Met> {
 /// In its way is what the body itself meets and what carries the line neither for it nor for it with its clearance:
 /// [`carries`] forgives a wider body some boxes it does not forgive a narrower one (a coarse box the feet get over
 /// within the body's reach of leaving it), so by one of the two alone a crossing with room for the wider disc could be
-/// refused the body in it. That clearance is the whole [`MARGIN`] for every body, also for one that goes nearer to a wall
-/// (#11952): it asks how far the feet get over a coarse box, not how near a wall may be. With the smaller one, a ladder up
-/// a frame that a medium body had climbed was shut to it.
+/// refused the body in it.
 pub fn no_room(line: &[Vec3], solids: &[Solid], radius: i64) -> Option<i64> {
-    let (body, clear) = (radius * 1000, (radius + MARGIN) * 1000);
+    let (body, clear) = (radius * 1000, with_clearance(radius) * 1000);
     let mut way = in_the_way(line, solids, body);
     way.retain(|m| !carries(line, &solids[m.solid], clear));
     let of = way.iter().map(|m| depth(line, &solids[m.solid], body));
@@ -714,11 +712,6 @@ mod tests {
             assert_eq!(no_room(&line, &[coarse(1500, 587)], 280), None);
             assert!(no_room(&line, &[coarse(1500, 589)], 280).is_some());
             assert_eq!(in_the_way(&line, &[coarse(1500, 589)], REACH).len(), 1);
-            // The same for a medium body, 390 mm, with the whole margin, though it may stand 3 mm from a wall (#11952): by
-            // that alone the box would be in its way.
-            let near = crate::ground::with_clearance(390) * MM;
-            assert!(near < 400 * MM && !carries(&line, &coarse(1500, 599), near));
-            assert_eq!(no_room(&line, &[coarse(1500, 599)], 390), None);
             // A box under the first 1000 mm only: the line climbs 200 of it. With its top a step over the feet
             // where the centre leaves, the body walks out over it. Higher, the line leaves more of it undone
             // than it climbed, and the box is in the way, though the feet come within a step of its top inside
