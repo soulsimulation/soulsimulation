@@ -73,13 +73,17 @@ fn crossed(word: &str, walls: &[[i64; 4]], from: [i64; 2], times: i64) -> Vec<([
             continue;
         }
         let part = Part::read(&rec).unwrap();
+        let Some(Value::Uint(tick)) = part.rest.get(&answers::TICK) else {
+            continue;
+        };
+        let tick = i64::try_from(*tick).unwrap();
         if let Some(Value::Array(all)) = part.rest.get(&answers::BODIES) {
             for (_, pose, _) in all.iter().filter_map(worldd::bodies::read_row) {
                 let mm = [
                     (pose.position.x - at.x) / 1000,
                     (pose.position.z - at.z) / 1000,
                 ];
-                rows.push((i64::try_from(part.tick).unwrap(), mm));
+                rows.push((tick, mm));
             }
         }
     }
