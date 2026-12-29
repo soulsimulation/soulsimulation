@@ -2045,7 +2045,8 @@ impl Sight<'_> {
     /// Where a walk that goes out at the far end `end` of a way ends (#11970): on the ground a metre past it, straight on
     /// from the way's middle, where that end is an area. Before, it ended as every walk into an area does, on its near side:
     /// 1.6 m before the end, on the planks. The nearest such place to the line on, with nothing between it and the end that
-    /// stops a body. `None` for any other walk, and where there is no such place: it ends as before.
+    /// stops a body on a straight line; no route is searched, for this runs on the clock. `None` for any other walk, and
+    /// where there is no such place: it ends as before.
     fn past_the_end(&self, body: Id, step: usize, node: Id, end: Vec3) -> Option<Vec3> {
         // From how far out, µm, and between the places tried there; how far to either side.
         const OUT: i64 = 1_000_000;
@@ -2074,7 +2075,8 @@ impl Sight<'_> {
             Some(Vec3::new(end.x + x, end.y, end.z + z))
         };
         let me = self.bodies.get(&body)?.pose;
-        let radius = self.builds.get(&body)?.size.radius_mm() * 1000;
+        let build = *self.builds.get(&body)?;
+        let radius = build.size.radius_mm() * 1000;
         self.with_view(body, |v| {
             // Where the way's own end covers the ground there, nobody stands on the end's point: what stands beside it says
             // whether the line on is free.
@@ -2091,10 +2093,11 @@ impl Sight<'_> {
                 .filter_map(|(out, side)| spot(out, side))
                 .find_map(|p| {
                     let p = v.stand_reached(node, p, (me.frame.node, me.position))?;
-                    match stood {
-                        true => v.stand_beside(node, p, end),
-                        false => sim::links::swept::clear(&[end, p], &solids, radius).then_some(p),
-                    }
+                    let free = match stood {
+                        true => v.straight_on(node, end, p, build),
+                        false => sim::links::swept::clear(&[end, p], &solids, radius),
+                    };
+                    free.then_some(p)
                 })
         })
         .flatten()
