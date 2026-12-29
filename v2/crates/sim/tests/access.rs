@@ -100,11 +100,8 @@ const ALLOWED: &[Allowed] = &[
     allowed("Eden", "core-stair-flight", &[1], Cut::NoPlace, 5, &SIZES, &READINGS, LANDING),
     allowed("Eden", "core-mars-tool-library-stair", &[1], Cut::NoPlace, 2, &SIZES, &READINGS, LANDING),
     allowed("the Mars campus", "core-mars-tool-library-stair", &[1], Cut::NoPlace, 1, &SIZES, &READINGS, LANDING),
-    allowed("the Mars campus", "core-mars-tool-camp", &[0], Cut::Shut, 1, &[Size::Medium], &READINGS, "the workshop's low deck: all of its steps but one are narrower than 900 mm, and that one does not lead up from the ground (#9188)"),
-    allowed("the Mars campus", "core-mars-tool-camp", &[2], Cut::NoWay, 1, &[Size::Medium], &READINGS, "the tool library's loft and terrace: the open ground between the foot of its flight and the workshop deck's entrance tread is room for a standard body, 680 mm, and not for a medium one, 900 mm (#9188)"),
-    allowed("the Mars campus", "mars-fidelity-chiba", &[4, 5, 7, 8], Cut::Shut, 4, &[Size::Medium], &READINGS, "flights 680 mm wide: a medium body needs 900 mm (#9188)"),
-    allowed("the Mars campus", "mars-fidelity-chiba", &[1, 2, 3, 6], Cut::NoPlace, 4, &[Size::Medium], &READINGS, "strips a medium body with its clearance does not fit on (#9188)"),
-    allowed("the Mars campus", "mars-fidelity-showers", &[0], Cut::Shut, 1, &[Size::Medium], &READINGS, "a doorway 840 mm wide: a medium body needs 900 mm (#9188)"),
+    allowed("the Mars campus", "core-mars-tool-camp", &[2], Cut::NoWay, 1, &[Size::Medium], &READINGS, "the tool library's loft and terrace: the open ground between the foot of its flight and the workshop deck's entrance tread is room for a standard body, 680 mm, and not for a medium one, 786 mm (#9188)"),
+    allowed("the Mars campus", "mars-fidelity-chiba", &[1, 2, 3, 4, 5, 6, 7, 8], Cut::Shut, 8, &[Size::Medium], &READINGS, "flights 680 mm wide: a medium body needs 786 mm (#9188)"),
 ];
 
 #[allow(clippy::too_many_arguments)]
@@ -925,7 +922,7 @@ fn i11952_a_medium_body_walks_the_narrow_ways_of_eden() {
             }
         }
     }
-    let mut wrong = Vec::new();
+    let (mut wrong, mut walks, mut on_floors, mut brushed) = (Vec::new(), 0, 0, 0);
     for ((kind, way, wide), thing, ends) in ways {
         // From the middle of the room on one side to that on the other; on the open ground, at the way's own end.
         let spot = |t: &Town, k: usize| {
@@ -939,6 +936,14 @@ fn i11952_a_medium_body_walks_the_narrow_ways_of_eden() {
             (f, own().filter(|_| f != ground).unwrap_or(at))
         };
         let (a, z) = (spot(&t, 0), spot(&t, 1));
+        // A way nobody stands at the ends of (a lighthouse's door over its rocks) says nothing about a body's size.
+        if [a, z]
+            .iter()
+            .any(|(f, p)| stand(&t, Size::Standard, *f, *p).is_none())
+        {
+            println!("i11952 | left out, nobody stands at its ends: {kind}, {way} {wide} mm");
+            continue;
+        }
         let house = t.tree.handle(thing).unwrap();
         let solids = solids_under(&t.tree, house, house).expect("its solids");
         for (what, from, to) in [("there", a, z), ("back", z, a)] {
@@ -983,18 +988,24 @@ fn i11952_a_medium_body_walks_the_narrow_ways_of_eden() {
                     )
                 })
             };
+            let with_room = close.iter().filter(beside).count();
+            (walks, on_floors, brushed) = (walks + 1, on_floors + floor.len(), brushed + with_room);
             println!(
                 "i11952 | {} {what} | {ticks} ticks | least clear {} mm | nearer than {keeps} mm for {} of {} ticks on the floors, with room beside for {}",
                 size.name(),
                 least.map_or("none".into(), |k| k.to_string()),
                 close.len(),
                 floor.len(),
-                close.iter().filter(beside).count(),
+                with_room,
             );
             if least.is_none() {
                 wrong.push(format!("{what}: it went into something"));
             }
         }
     }
+    println!(
+        "i11952 | {} | {walks} walks | {brushed} of {on_floors} ticks on the floors near a wall with room beside",
+        size.name()
+    );
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

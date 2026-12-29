@@ -4241,6 +4241,7 @@ impl<'a> Shared<'a> {
             water: (size == Size::Standard).then_some(self.water),
             index: self.index,
             locks: self.locks,
+            short: (crate::ground::MARGIN - crate::ground::clearance(size.radius_mm())) * 1000,
         })
     }
 }
@@ -4331,6 +4332,8 @@ pub struct View<'a> {
     locks: &'a Arc<Locks>,
     /// The open ground's scene by child.
     index: &'a Index,
+    /// How much less room than [`crate::ground::MARGIN`] this view's ground leaves its body beside what stands there, µm.
+    short: i64,
 }
 
 /// A corner is reached within this, µm.
@@ -6707,6 +6710,7 @@ impl<'a> View<'a> {
         let line = |points: Vec<[i64; 2]>, whole: bool| Line::new(body, to, points, whole);
         if self.open(body, to)? {
             let mut points = vec![p, [to.x, to.z]];
+            self.keep_room(body, &mut points, None);
             let (_, led) = self.round_lying(body, &mut points, None);
             let mut l = line(points, true);
             l.led = led;
@@ -6795,6 +6799,7 @@ impl<'a> View<'a> {
             points.push([on[0] * 1000, on[1] * 1000]);
         }
         self.round(body, &mut points);
+        self.keep_room(body, &mut points, past.as_mut());
         if let Some((by, to_it)) = self.round_low(body, to, &points) {
             return Ok(line(by, whole || to_it));
         }
@@ -7084,6 +7089,29 @@ impl<'a> View<'a> {
                     break;
                 }
             }
+        }
+    }
+
+    /// Moves the line `points` off the walls it runs along, where there is room, for a body whose ground is cut nearer to
+    /// them than the margin others keep ([`super::habit`], #11952). Its straight stretch past an edge (`past`) stays.
+    fn keep_room(&self, body: &Body, points: &mut Vec<[i64; 2]>, past: Option<&mut Past>) {
+        let Some(s) = self.surface_of(body).filter(|_| self.short > 0) else {
+            return;
+        };
+        let node = node_of(body);
+        let stands = |[x, z]: [i64; 2]| {
+            let frame = Frame { node, slot: None };
+            s.place(node, frame, Vec3::new(x, 0, z), Quat::IDENTITY)
+                .is_ok()
+        };
+        let keep = past.as_ref().map(|p| p.at);
+        let walks = |a, b| self.walks(body, a, b);
+        let Some((by, at)) = super::habit::roomy(points, keep, self.short, stands, walks) else {
+            return;
+        };
+        *points = by;
+        if let (Some(past), Some(at)) = (past, at) {
+            past.at = at;
         }
     }
 
