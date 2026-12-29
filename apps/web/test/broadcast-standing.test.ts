@@ -274,8 +274,9 @@ test('a Soul who begins something late in its turn at night stays, but not on on
 });
 
 test('a Soul filmed since the day who begins something and is still on screen at dusk has the day\'s hold, not one more', () => {
+  // (somebody is near the view by then: one with nobody there is no scene while a Soul does something)
   const L: Landmark[] = [{ id: 'v', label: 'V', p: [35, 20, 35], target: [200, 1, 0] }];
   for (let seed = 1; seed <= 10; seed++) { const d = new WorldDirector(seed, { cast: true }), out: [number, string][] = [];
-    for (let t = 0; t < 60; t += .25) { const c = d.choose({ bodies: [body('a', 0, 0, t >= 10 ? 'paint' : 'idle')], speaking: new Map(), now: t, landmarks: L, daylight: t < 23 ? .8 : 0 }), k = c?.kind === 'subjects' ? c.focus : 'view'; if (out.at(-1)?.[1] !== k) out.push([t, k]); }
+    for (let t = 0; t < 60; t += .25) { const c = d.choose({ bodies: [body('a', 0, 0, t >= 10 ? 'paint' : 'idle')], speaking: new Map(), now: t, landmarks: t < 15 ? L : L.map(l => ({ ...l, target: [10, 1, 0] as const })), daylight: t < 23 ? .8 : 0 }), k = c?.kind === 'subjects' ? c.focus : 'view'; if (out.at(-1)?.[1] !== k) out.push([t, k]); }
     assert.deepEqual(out.slice(0, 2), [[0, 'a'], [24, 'view']], `seed ${seed}: ${out.join(' | ')}`); }
 });
