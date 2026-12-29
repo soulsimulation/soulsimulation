@@ -7563,7 +7563,7 @@ fn every_picnic_table_parasol_table_and_bench_walk_sit_rise_walk() {
     for (c, chunk) in groups.chunks(4).enumerate() {
         std::thread::scope(|s| {
             for (j, group) in chunk.iter().enumerate() {
-                let (failed, facts, ids) = (&failed, &facts, &im.nodes);
+                let (failed, facts, ids, all) = (&failed, &facts, &im.nodes, &all);
                 s.spawn(move || {
                     let at = format!("{:.1},{:.1}", group[0].2 + 3.0, group[0].3 + 3.0);
                     let tag = format!("sweep{}", c * 4 + j);
@@ -7588,7 +7588,11 @@ fn every_picnic_table_parasol_table_and_bench_walk_sit_rise_walk() {
                                 let ok = ok
                                     || ROUTE_GAPS.contains(&id.as_str())
                                         && line.ends_with("rise done, walk on goal-unreachable");
-                                let line = format!("{name} ({id}): {line}");
+                                let mut line = format!("{name} ({id}): {line}");
+                                if !ok {
+                                    let by = stands_by(dir, all, home);
+                                    line = format!("{line}; its last point {by}");
+                                }
                                 println!("{line}");
                                 if !ok {
                                     failed.lock().unwrap().push(line);
@@ -7613,6 +7617,43 @@ fn every_picnic_table_parasol_table_and_bench_walk_sit_rise_walk() {
 
 /// Things the sweep's walk home from is refused `goal-unreachable` (see its note).
 const ROUTE_GAPS: [&str; 2] = ["e_bc93004a", "e_c6e13060"];
+
+/// Which bodies' last logged places and which things of the facts lie within 1.5 m of `point` (its node, µm), and how far
+/// off: what a walk there that ended short had about it.
+fn stands_by(
+    dir: &Path,
+    all: &replica::rules::json::Value,
+    point: (Id, replica::pose::Vec3),
+) -> String {
+    let (x, z) = (point.1.x as f64 / 1e6, point.1.z as f64 / 1e6);
+    let mut by: Vec<(f64, String)> = last_places(dir)
+        .into_iter()
+        .map(|(who, (on, slot, bx, bz))| {
+            let place = slot.map_or(String::new(), |s| format!(" in slot {s}"));
+            ((bx - x).hypot(bz - z), format!("{who} on {on}{place}"))
+        })
+        .collect();
+    let things = all.get("things").and_then(|t| t.arr()).unwrap_or(&[]);
+    by.extend(things.iter().filter_map(|t| {
+        let at = |k: usize| match t.get("world")?.arr()?.get(k)? {
+            replica::rules::json::Value::Int(v) => Some(*v as f64 / 1000.0),
+            _ => None,
+        };
+        let name = t.get("name")?.str()?.to_owned();
+        Some(((at(0)? - x).hypot(at(2)? - z), name))
+    }));
+    by.retain(|(far, _)| *far <= 1.5);
+    by.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let by: Vec<_> = (by
+        .iter()
+        .map(|(far, what)| format!("{what} {far:.2} m off")))
+    .collect();
+    format!(
+        "on {} at ({x:.2}, {z:.2}) has by it: {}",
+        point.0,
+        by.join(", ")
+    )
+}
 
 /// One Soul's walk to `thing`, sit on it, rise and walk on at once back to `home` (the node and point, µm, where it was
 /// born): how each ended, and whether the sit, the rise and the walk on were done with the body logged in one
