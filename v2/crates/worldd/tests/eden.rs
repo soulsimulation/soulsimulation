@@ -7576,6 +7576,9 @@ fn every_picnic_table_parasol_table_and_bench_walk_sit_rise_walk() {
                             (soul, end_pose(&dir).expect("its birth logged"))
                         })
                         .collect();
+                    for ((_, name, ..), (_, home)) in group.iter().zip(&souls) {
+                        println!("{name}: its Soul was born at {home:?}");
+                    }
                     std::thread::scope(|s2| {
                         for ((id, name, ..), (soul, home)) in group.iter().zip(souls) {
                             let dir = &dir;
@@ -7618,41 +7621,58 @@ fn every_picnic_table_parasol_table_and_bench_walk_sit_rise_walk() {
 /// Things the sweep's walk home from is refused `goal-unreachable` (see its note).
 const ROUTE_GAPS: [&str; 2] = ["e_bc93004a", "e_c6e13060"];
 
-/// Which bodies' last logged places and which things of the facts lie within 1.5 m of `point` (its node, µm), and how far
-/// off: what a walk there that ended short had about it.
+/// Which bodies were last logged and which things of the facts lie within 1.5 m of `point` (its node, µm), how far off,
+/// and at which tick each body last moved: what a walk there that ended short had about it. The walker is among them.
 fn stands_by(
     dir: &Path,
     all: &replica::rules::json::Value,
     point: (Id, replica::pose::Vec3),
 ) -> String {
-    let (x, z) = (point.1.x as f64 / 1e6, point.1.z as f64 / 1e6);
-    let mut by: Vec<(f64, String)> = last_places(dir)
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut last = BTreeMap::new();
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let Ok(Value::Map(m)) = decode(&r).map(|d| d.value) else {
+            continue;
+        };
+        let Some(Value::Array(rows)) = m.get(&answers::BODIES) else {
+            continue;
+        };
+        for (who, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+            last.insert(who, (m.get(&answers::TICK).cloned(), pose));
+        }
+    }
+    let far = |x: i64, z: i64| ((x - point.1.x) as f64 / 1e6).hypot((z - point.1.z) as f64 / 1e6);
+    // On one node a body's own frame says how far off it is; a thing's place is told in the ground's.
+    let mut by: Vec<(f64, String)> = last
         .into_iter()
-        .map(|(who, (on, slot, bx, bz))| {
-            let place = slot.map_or(String::new(), |s| format!(" in slot {s}"));
-            ((bx - x).hypot(bz - z), format!("{who:?} on {on:?}{place}"))
+        .filter(|(_, (_, pose))| pose.frame.node == point.0)
+        .map(|(who, (tick, pose))| {
+            let p = pose.position;
+            let what = format!(
+                "{who:?} in slot {:?}, last moved at {tick:?}",
+                pose.frame.slot
+            );
+            (far(p.x, p.z), what)
         })
         .collect();
     let things = all.get("things").and_then(|t| t.arr()).unwrap_or(&[]);
     by.extend(things.iter().filter_map(|t| {
         let at = |k: usize| match t.get("world")?.arr()?.get(k)? {
-            replica::rules::json::Value::Int(v) => Some(*v as f64 / 1000.0),
+            replica::rules::json::Value::Int(v) => Some(*v * 1000),
             _ => None,
         };
         let name = t.get("name")?.str()?.to_owned();
-        Some(((at(0)? - x).hypot(at(2)? - z), name))
+        Some((far(at(0)?, at(2)?), format!("{name} (as from the ground)")))
     }));
     by.retain(|(far, _)| *far <= 1.5);
     by.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let by: Vec<_> = (by
-        .iter()
-        .map(|(far, what)| format!("{what} {far:.2} m off")))
-    .collect();
-    format!(
-        "on {:?} at ({x:.2}, {z:.2}) has by it: {}",
-        point.0,
-        by.join(", ")
-    )
+    let by: Vec<_> = (by.iter())
+        .map(|(far, what)| format!("{what} {far:.3} m off"))
+        .collect();
+    format!("{point:?} has by it: {}", by.join("; "))
 }
 
 /// One Soul's walk to `thing`, sit on it, rise and walk on at once back to `home` (the node and point, µm, where it was
