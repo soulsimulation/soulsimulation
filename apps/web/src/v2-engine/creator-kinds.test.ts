@@ -97,6 +97,21 @@ test('#11801: a thing that is shown as another kind of this world (field 179) is
   assert.equal(drawn(4), 0.6, 'and back');
 });
 
+test('#11801: a house of the library is drawn by its own numbers, anew when they change, and by its def when it says none', () => {
+  const k = new CreatorKinds(), entities = new Map<string, { id: string; def: string }>(), layer = { seq: 7, model: { entities, defs: new Map<string, unknown>() } }, id = 'aa11.6';
+  const wide = { openings: [{ of: [-2.665, -2.89], floor: 0, width: 1.7 }] }, shut = { openings: [{ of: [-2.665, -2.89], floor: 0, shut: true }] };
+  const drawn = (params?: object) => {
+    k.apply([root, node(id, 'eden:cottage@1220ab', [0, 0, 0], params ? { params } : {})], []);
+    const diff = k.next(layer, 1)?.diff, e = (diff?.upserts as { id: string; def: string; params?: object }[] | undefined)?.find((x) => x.id === entityId(id));
+    if (e) entities.set(e.id, e);
+    for (const d of (diff?.defs ?? []) as { ref: string; hash: string }[]) for (const key of [d.ref, d.hash]) layer.model.defs.set(key, d); // as the layer keeps them
+    return e;
+  };
+  assert.match(drawn()!.def, /cottage/); assert.equal(entities.get(entityId(id))!.hasOwnProperty('params'), false);
+  assert.deepEqual(drawn(wide)?.params, wide); assert.equal(drawn(wide), undefined, 'nothing new, nothing sent');
+  assert.deepEqual(drawn(shut)?.params, shut); assert.equal(drawn({})?.params, undefined, 'as its def has it, after an undo');
+});
+
 test('#11801: a window a creator puts into a wall is an opening its house shows, never a block of its own; one that states no sill is a thing', () => {
   const k = new CreatorKinds(), layer = { seq: 7, model: { entities: new Map<string, { id: string; def: string }>(), defs: new Map<string, unknown>() } };
   const pane = { ...KIT, kind: 'atelier:pane' }, at: [number, number, number] = [0, 0, 0];

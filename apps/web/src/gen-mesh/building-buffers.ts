@@ -78,8 +78,10 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
   // roof: its plan's own walls are dressed first, unseen, for the chances each opening had; a new one has its own.
   const wallOpts = (floor: number, chance: WallOpts['chance']): WallOpts => ({ ext: extOf(floor), trim, sillTrim, quoin: F.quoin, roomPaint, glassWalls, shutter, plant: (c) => worn(c, '#8f7f62', 1), chance, detail, mat, F, fy });
   const had = new Map<string, number[]>(), before = L.before;
-  if (before) before.walls.forEach((w, wi) => drawWall(new Builder(), { ...L, ...before }, w, before.openings.filter((o) => o.wall === wi), wallOpts(w.floor, (op) => { const mine: number[] = []; had.set(op.id, mine); return () => { const v = r(); mine.push(v); return v; }; })));
-  const chance: WallOpts['chance'] = before ? (op) => { const mine = [...(had.get(op.id) ?? [])], own = rng(hashStr(`${seed}|${op.id}`)); return () => mine.shift() ?? own(); } : () => r;
+  if (before) before.walls.forEach((w, wi) => drawWall(new Builder(), { ...L, ...before }, w, before.openings.filter((o) => o.wall === wi), wallOpts(w.floor, (op) => (what) => {
+    const key = `${op.id} ${what}`, mine = had.get(key) ?? [], v = r(); had.set(key, mine); mine.push(v); return v;
+  })));
+  const chance: WallOpts['chance'] = before ? (op) => { const own = rng(hashStr(`${seed}|${op.id}`)); return (what) => had.get(`${op.id} ${what}`)?.shift() ?? own(); } : () => r;
   L.walls.forEach((w, wi) => drawWall(b, L, w, L.openings.filter((o) => o.wall === wi), wallOpts(w.floor, chance)));
 
   // ---- facade details: plinth band, string courses, cornice, corners
@@ -147,7 +149,7 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
   return b;
 }
 
-type WallOpts = { ext: string; trim: string; sillTrim: string; quoin: string; roomPaint: (id: string | null) => string; glassWalls: boolean; shutter: string; plant: (c: string) => string; /** The chances an opening is dressed by. */ chance: (op: Opening) => () => number; detail: number; mat: string; F: (typeof FACADE)[string]; fy: (k: number) => number };
+type WallOpts = { ext: string; trim: string; sillTrim: string; quoin: string; roomPaint: (id: string | null) => string; glassWalls: boolean; shutter: string; plant: (c: string) => string; /** The chances an opening is dressed by. */ chance: (op: Opening) => (what: 'shutters' | 'flowers') => number; detail: number; mat: string; F: (typeof FACADE)[string]; fy: (k: number) => number };
 
 /** One wall run: two skins (outside / inside colours, or room paints either side), cut at its openings, then dressed. */
 function drawWall(b: Builder, L: BuildingLayout, w: Wall, ops: Opening[], o: WallOpts) {
@@ -225,7 +227,7 @@ function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: Wa
     b.box(cx, sill - 0.07, sOut * (T / 2 + 0.03), op.width + 0.2, 0.08, 0.16, o.sillTrim);
     b.box(cx, top, sOut * (T / 2 + 0.02), op.width + 0.24, 0.14, 0.08, o.mat === 'wood' ? o.trim : o.sillTrim);
     b.optional(L.params.shutters !== false, () => {
-      if (o.detail >= 1 && L.round === undefined && op.width <= 1.4 && op.height <= 1.9 && o.mat !== 'stone' && o.F.shutters.length && r() < 0.65) {
+      if (o.detail >= 1 && L.round === undefined && op.width <= 1.4 && op.height <= 1.9 && o.mat !== 'stone' && o.F.shutters.length && r('shutters') < 0.65) {
         const sw = Math.min(0.5, op.width / 2);
         for (const sd of [-1, 1]) {
           const x = cx + sd * (hw + sw / 2 + 0.04);
@@ -235,9 +237,9 @@ function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: Wa
       }
     });
     b.optional(L.params.flowerBoxes !== false, () => {
-      if (o.detail >= 2 && w.floor === 0 && op.sill > 0.4 && op.sill < 1.4 && r() < 0.5) {
+      if (o.detail >= 2 && w.floor === 0 && op.sill > 0.4 && op.sill < 1.4 && r('flowers') < 0.5) {
         b.box(cx, sill - 0.3, sOut * (T / 2 + 0.13), op.width + 0.06, 0.18, 0.2, '#6e4a30');
-        for (let k = 0; k < 4; k++) { const fx = cx - hw + 0.1 + ((op.width - 0.2) * (k + 0.5)) / 4; b.ball(fx, sill - 0.08 + r() * 0.04, sOut * (T / 2 + 0.13), 0.075, 0.06, 0.07, o.plant(k % 2 ? LEAVES[k % LEAVES.length] : FLOWERS[Math.floor(r() * FLOWERS.length)])); }
+        for (let k = 0; k < 4; k++) { const fx = cx - hw + 0.1 + ((op.width - 0.2) * (k + 0.5)) / 4; b.ball(fx, sill - 0.08 + r('flowers') * 0.04, sOut * (T / 2 + 0.13), 0.075, 0.06, 0.07, o.plant(k % 2 ? LEAVES[k % LEAVES.length] : FLOWERS[Math.floor(r('flowers') * FLOWERS.length)])); }
       }
     });
     return;

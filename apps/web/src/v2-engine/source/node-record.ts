@@ -41,12 +41,12 @@ const READ = {
   made: (rec, f) => {
     const o = f.get(1), d = f.get(2), p = f.get(19);
     if (typeof o === 'string' && bytes(d)) (rec.defines = o), (rec.entry = d); // #3697: a creator's kind
+    // W3: its def's params (import-eden's field 19, today's JSON text); #11801: a placed thing's too, which has no origin
+    if (bytes(p)) try { const v = JSON.parse(text.decode(p)); if (v && typeof v === 'object' && !Array.isArray(v)) rec.params = v; } catch { /* drawn with the def's defaults */ }
     if (!bytes(o)) return;
     rec.origin = text.decode(o);
     // W2 (0.135): the def it was imported from (import-eden's field 2), which the old page draws it by
     if (bytes(d) || typeof d === 'string') rec.def = typeof d === 'string' ? d : text.decode(d);
-    // W3: its def's params (import-eden's field 19, today's JSON text)
-    if (bytes(p)) try { const v = JSON.parse(text.decode(p)); if (v && typeof v === 'object' && !Array.isArray(v)) rec.params = v; } catch { /* drawn with the def's defaults */ }
   },
   // the defs the world defines itself, on the open ground (import-eden's field 102: [[ref, today's JSON text] …])
   defBodies: (rec, f) => { const own = f.get(102); if (Array.isArray(own)) rec.defBodies = own.flatMap((r) => (Array.isArray(r) && bytes(r[0]) && bytes(r[1]) ? [[text.decode(r[0]), text.decode(r[1])] as [string, string]] : [])); },

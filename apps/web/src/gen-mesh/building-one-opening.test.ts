@@ -31,3 +31,16 @@ test('one window wider, or closed: all the rest of the house is drawn as it was,
     assert.deepEqual(far([{ of: [...at], shut: true }]), was, `closed, seed ${seed}`);
   }
 });
+
+test('a window that had no flower box gets none when it is made wider than shutters go', () => {
+  const args = def.make.kind === 'gen' ? def.make.args as Record<string, unknown> : {}, win = buildingLayout(own, args).openings.find((o) => o.id === 'window-1')!, at = [win.at[0], win.at[1]];
+  // the flowers of one house: its triangles in the wall-side strip under this window's sill
+  const box = (openings: unknown, seed: number) => {
+    const params = { ...own, ...(openings ? { openings: openings as Value } : {}) }, L = buildingLayout(params, args); let n = 0;
+    for (const s of buildingBuffers({ L, params, presetTrim: undefined, paint: '#888888', seed }).raw) for (let i = 0; i < s.p.length; i += 9) if ([0, 3, 6].every((k) => Math.abs(s.p[i + k] - at[0]) < 1 && s.p[i + k + 2] < at[1] - 0.14 && s.p[i + k + 2] > at[1] - 0.4 && s.p[i + k + 1] > 0.4 && s.p[i + k + 1] < 1.1)) n++;
+    return n > 20;
+  };
+  const seeds = Array.from({ length: 24 }, (_, i) => i + 1), was = seeds.map((s) => box(undefined, s));
+  assert.ok(was.includes(true) && was.includes(false), 'some have one, some have none');
+  assert.deepEqual(seeds.map((s) => box([{ of: at, floor: 0, width: 1.7, height: 1.35, sill: 0.8 }], s)), was);
+});
