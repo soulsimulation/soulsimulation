@@ -65,6 +65,7 @@ import { applyWorldRealism } from './WorldEdenRealism.ts';
 import { stepSurfaceKit } from './WorldEdenSurfaceKit.ts';
 import { seaMurk, waterMaterial, waterMesh } from './gen-mesh/water.ts';
 import { assetUrl, loadAsset } from './gen-mesh/gltf-assets.ts';
+import { FAR_HALF_M, farGeometry, farMaterials } from './far-forms.ts';
 import { modelLoads, PHONE_TIGHT_LOADS } from './gen-mesh/model-loads.ts';
 import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
@@ -216,7 +217,7 @@ export class WorldEntityLayer {
     if (pts && pts.length) {
       let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
       for (const p of pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < z0) z0 = p[1]; if (p[1] > z1) z1 = p[1]; }
-      ring.set(e.id, (x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2 + 8, pinned); return;
+      ring.set(e.id, (x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2 + 8, pinned || this.whole.has(e.id)); return;
     }
     const p = (r as { p?: unknown }).p;
     if (!Array.isArray(p) || p.length < 3 || !Number.isFinite(p[0]) || !Number.isFinite(p[2])) { ring.set(e.id, 0, 0, 0, true); return; }
@@ -224,7 +225,7 @@ export class WorldEntityLayer {
     const reach = Array.isArray(box) && box.length === 3 ? Math.hypot(Number(box[0]) || 0, Number(box[2]) || 0) / 2 * sc + 4 : 8;
     const phone = this.streaming?.phone, own = phone ? (def as { size?: { box?: unknown } }).size?.box : null;   // #8120: a small thing only from near by
     const near = phone && Array.isArray(own) && own.length === 3 ? nearBuildM(phone, Math.hypot(Number(own[0]) || 0, Number(own[1]) || 0, Number(own[2]) || 0) / 2 * Math.max(1, Math.abs(Number((e as { s?: unknown }).s)) || 1), r !== e) : undefined;
-    ring.set(e.id, p[0] as number, p[2] as number, reach, pinned, near);
+    ring.set(e.id, p[0] as number, p[2] as number, reach, pinned || this.whole.has(e.id), near);
   }
   /** Take a drawn thing out of the picture now (it left the ring): its instance slot, pool instances, batch membership and
    *  scene object; its geometry when nothing else drawn shares it. Built again by draw() when it comes back. */
@@ -265,6 +266,53 @@ export class WorldEntityLayer {
   private readonly onPoolGeometryAdded = (event: { target: THREE.Object3D }) => {
     if (!this.geometryOwners.has(event.target)) this.retainGeometry(event.target);
   };
+  /** #8120: large things beyond a phone's near part, in their simple form (far-forms.ts): by thing, the record it was made of. */
+  private readonly farForms = new Map<string, { e: Entity; mesh: THREE.Mesh | null }>(); private farQueue: Entity[] | null = null; private readonly farPending = new Map<string, Promise<void>>();
+  /** Things whose picture many share: they stay as they are, wherever the camera is. */
+  private readonly whole = new Set<string>();
+  private readonly farGroup = new THREE.Group(); private farLook = 0;
+  readonly farStats = { made: 0, whole: 0, none: 0, triangles: 0, bytes: 0, left: 0, ms: 0, kinds: {} as Record<string, number> };
+  private dropForm(id: string) { const f = this.farForms.get(id); if (!f) return; this.farForms.delete(id); if (f.mesh) { f.mesh.removeFromParent(); f.mesh.geometry.dispose(); this.staticRevision++; } }
+  private farBig(e: Entity): boolean {
+    if (e.in.parent === 'world' && (e as { shape?: unknown }).shape) return true;
+    const box = e.in.parent === 'world' ? (this.model!.resolvedDef(e.def) as { size?: { box?: unknown } } | undefined)?.size?.box : null;
+    return Array.isArray(box) && box.length === 3 && Math.hypot(Number(box[0]) || 0, Number(box[1]) || 0, Number(box[2]) || 0) / 2 * Math.max(1, Math.abs(Number((e as { s?: unknown }).s)) || 1) >= FAR_HALF_M;
+  }
+  private farStep(m: WorldModel, ring: StreamRing, until: number) {
+    if (this.farGroup.parent !== this.thingsGroup.parent) this.thingsGroup.parent?.add(this.farGroup);
+    for (const [id, f] of this.farForms) if (f.mesh) f.mesh.visible = !this.drawn.has(id);
+    if (!this.farQueue?.length && performance.now() - this.farLook < 1000) return;
+    if (!this.farQueue?.length) {
+      this.farLook = performance.now();
+      for (const [id, f] of this.farForms) if (m.entities.get(id) !== f.e) this.dropForm(id);
+      const c = this.streamEye, d = (e: Entity) => { const p = (e as { p?: unknown }).p; return Array.isArray(p) ? Math.hypot(Number(p[0]) - c.x, Number(p[2]) - c.z) : 0; };
+      this.farQueue = [...m.entities.values()].filter((e) => !this.farForms.has(e.id) && !this.whole.has(e.id) && !this.drawn.has(e.id) && this.farBig(e)).sort((a, b) => d(a) - d(b));
+    }
+    const q = this.farQueue, t0 = performance.now(); let tries = 0;
+    for (const e of q.slice(0, 4)) if (!this.farPending.has(e.id) && !this.farAsked.has(e.id)) { this.farAsked.add(e.id); this.prefetchBuildings(m, [e], this.farPending); }
+    m.readPass(() => {
+      while (q.length && performance.now() < until && tries++ < 40) {
+        const e = q[0]!, def = m.resolvedDef(e.def);
+        if (this.farPending.has(e.id)) { q.push(q.shift()!); if (q.length < 5) break; continue; }
+        if (!def || m.entities.get(e.id) !== e || this.drawn.has(e.id)) { q.shift(); this.farAsked.delete(e.id); continue; }
+        if (meshFor(def)?.world) { q.shift(); this.keepWhole(e); continue; }
+        if (!this.groundReady(e, until) || !this.partsReady(e, until, 'streamParts')) break;
+        q.shift(); this.farAsked.delete(e.id);
+        let built: THREE.Object3D | null = null; try { built = this.build(e, def); } catch { /* it has no simple form: drawn when the camera comes */ } this.dropParts('streamParts');
+        if (!built) { this.farForms.set(e.id, { e, mesh: null }); this.farStats.none++; (this.farStats.kinds[def.ref ?? e.def] ??= 0); this.farStats.kinds[def.ref ?? e.def]!++; continue; }
+        if (typeof built.userData.instanceKey === 'string' && instanceable(built)) { this.retainGeometry(built); disposeObject(built); this.releaseGeometry(built); this.keepWhole(e); continue; }
+        this.retainGeometry(built); const g = farGeometry(built); disposeObject(built); this.releaseGeometry(built);
+        if (!g) { this.keepWhole(e); continue; }
+        const mesh = new THREE.Mesh(g, g.groups.length > 1 ? farMaterials() : farMaterials()[0]!), wp = m.worldPose(e); mesh.name = 'far form'; mesh.position.set(wp.x, wp.y, wp.z); mesh.rotation.set(0, wp.yaw, 0); applyTilt(mesh, e); mesh.scale.setScalar(wp.s); mesh.updateMatrix(); mesh.matrixAutoUpdate = false; mesh.raycast = () => {};
+        this.farGroup.add(mesh); mesh.updateMatrixWorld(true); this.farForms.set(e.id, { e, mesh }); this.staticRevision++;
+        this.farStats.made++; this.farStats.triangles += g.index!.count / 3; this.farStats.bytes += g.attributes.position!.count * 15 + g.index!.array.byteLength;
+      }
+    });
+    this.farStats.left = q.length; this.farStats.ms += performance.now() - t0;
+    (window as unknown as { __soulsFar?: unknown }).__soulsFar = this.farStats;   // probes
+  }
+  private readonly farAsked = new Set<string>();
+  private keepWhole(e: Entity) { this.farAsked.delete(e.id); this.whole.add(e.id); this.farStats.whole++; this.tryDraw(e, false); }
   /** Per frame under streaming: re-evaluate the ring when the camera moved, unload what left and draw what entered (nearest
    *  first), within STREAM_SLICE_MS so no frame grows a long task. */
   private streamStep() {
@@ -297,6 +345,7 @@ export class WorldEntityLayer {
       });
       if (i) this.streamQueue.splice(0, i);
     }
+    if (this.streaming?.phone && !this.filling && !this.streamQueue.length) this.farStep(m, ring, performance.now() + STREAM_SLICE_MS);
     this.streamStats.queued = this.streamQueue.length;
     const ms = performance.now() - t0; this.streamStats.stepMs = ms; if (ms > this.streamStats.maxStepMs) this.streamStats.maxStepMs = ms;
   }
@@ -2021,7 +2070,7 @@ export class WorldEntityLayer {
     for (const owner of this.geometryOwners.keys()) this.releaseGeometry(owner);
     for(const p of this.past.values())this.noPast(p);this.past.clear();
     this.drawn.clear();this.lain.clear();this.tugged.clear();this.live.clear();this.visDirty.clear();this.openings.clear();this.dependents.clear();this.interiors.clear();this.hostState.clear();this.glowSteady.clear();this.glowAnim.clear();
-    this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.dropFar(); this.landFrom(null);
+    for (const id of [...this.farForms.keys()]) this.dropForm(id); this.whole.clear(); this.farQueue = null; this.farPending.clear(); this.farAsked.clear(); this.farGroup.removeFromParent(); this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.dropFar(); this.landFrom(null);
     this.recordedItems.clear();this.missingItemAt.clear();this.lightMoves.clear();this.keptIn.clear();this.movingBoxes.clear();
     for (const m of this.materials.values()) m.dispose();
     this.materials.clear();
