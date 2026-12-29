@@ -3,9 +3,11 @@
 //! again, and over all of it, twice, for a place no walk leads to. A [`Reach`] keeps what it has gone over: the next goal
 //! goes on from there, and once it has seen all the ground it can, one more place without a way costs nothing.
 //!
-//! - **The same measure.** The least cost over the same portals, legs and links as [`Map::search`], ties broken by the same
-//!   places, then [`Map::walked_in`]'s shorter line; `None` where [`Map::route`] refuses. It names no reason: whoever needs
-//!   one asks for the route.
+//! - **The same least cost.** Over the same portals, legs and links as [`Map::search`], and `None` where [`Map::route`]
+//!   refuses. It names no reason: whoever needs one asks for the route.
+//! - **Nearly the same walk.** [`Map::walked_in`]'s shorter line along the ways it found. Where two ways cost the same, a
+//!   search aimed at one goal may have taken the other, whose line is a little longer or shorter (tests/routes.rs says by
+//!   how much). All the places one asker weighs are measured by one search, so alike.
 //! - **By abilities alone.** It reads no locked door ([`super::By`]), as the search for a place by a thing does not.
 //! - **The same ground.** What it has seen holds for one map and one tree, unchanged; a caller drops it before either
 //!   changes.
@@ -70,27 +72,27 @@ impl Reach {
 }
 
 impl Map {
-    /// How far it is from `reach`'s start to `to` as a body could walk it, mm: what [`Map::walked_in`] says of
-    /// [`Map::route_in`]'s route, or `None` where that finds none. `sc` keeps the lines it measures.
+    /// How far it is from `reach`'s start to `to`, mm: as a body could walk it ([`Map::walked_in`]) and by the coarse
+    /// search ([`super::Route::length`]), or `None` where [`Map::route_in`] finds no way. `sc` keeps the lines it measures.
     pub fn reached(
         &self,
         sc: &mut Scratch,
         reach: &mut Reach,
         tree: &Tree,
         to: Spot,
-    ) -> Option<u64> {
+    ) -> Option<(u64, u64)> {
         crate::commit::off_clock();
         let from = reach.from;
         let xz = |s: Spot| [s.at[0], s.at[2]];
         let same = from.piece == to.piece;
         let direct = same.then(|| u64::from(self.run(sc, from.piece, xz(from), xz(to))));
         if direct.is_some() && !self.leaves_and_returns(from.piece, reach.has) {
-            return direct;
+            return direct.map(|d| (d, d));
         }
         let found = self.nearest_end(sc, reach, tree, to);
         match (direct, found) {
-            (Some(d), None) => Some(d),
-            (Some(d), Some((cost, _))) if u64::from(cost) >= d => Some(d),
+            (Some(d), None) => Some((d, d)),
+            (Some(d), Some((cost, _))) if u64::from(cost) >= d => Some((d, d)),
             (_, None) => None,
             (_, Some((cost, last))) => {
                 let mut chain = vec![(self.portals.len() as u32, to.piece)];
@@ -101,10 +103,8 @@ impl Map {
                     at = prev;
                 }
                 chain.reverse();
-                Some(
-                    self.through(sc, xz(from), xz(to), &chain)
-                        .min(u64::from(cost)),
-                )
+                let cost = u64::from(cost);
+                Some((self.through(sc, xz(from), xz(to), &chain).min(cost), cost))
             }
         }
     }

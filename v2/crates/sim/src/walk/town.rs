@@ -5030,8 +5030,9 @@ impl MapRef<'_> {
         }
     }
 
+    /// How far a body walks to `to`, mm ([`Map::reached`]).
     fn reached(&mut self, reach: &mut Reach, tree: &Tree, to: Spot) -> Option<u64> {
-        match self {
+        let found = match self {
             MapRef::Own(m) => {
                 let mut sc = Scratch::default();
                 let w = m.reached(&mut sc, reach, tree, to);
@@ -5039,7 +5040,8 @@ impl MapRef<'_> {
                 w
             }
             MapRef::Shared(m, sc) => m.reached(sc, reach, tree, to),
-        }
+        };
+        found.map(|(walk, _)| walk)
     }
 }
 
