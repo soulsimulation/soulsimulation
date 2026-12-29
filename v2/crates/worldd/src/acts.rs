@@ -7119,7 +7119,7 @@ fn held_grips(
         })
         .filter_map(|t| {
             let n = tree.node(tree.handle(t)?)?;
-            let entry = entry_in(kinds, tree, &n)?;
+            let entry = entry_posed(kinds, tree, &n)?;
             let ppm = match n.fields().get(&import_eden::F_SCALE) {
                 Some(replica::encode::Value::Uint(u)) => i64::try_from(*u).unwrap_or(1_000_000),
                 _ => 1_000_000,
@@ -7134,9 +7134,23 @@ fn held_grips(
         .collect()
 }
 
-/// A node's entry: the world's entry for its kind (or the entry it names), else the record of a creator's kind the
-/// world defines, read by the one loader (`replica::kinds::defined`, #3697), so a creator's forms run as content's do.
+/// A node's entry ([`entry_posed`]) with its places and points where they are on a thing of its size (#11544): whoever
+/// walks to it, reaches for it or sits on it goes to where the thing is, not to where one as large as its kind would be.
 pub(crate) fn entry_in<'a>(
+    kinds: &'a Json,
+    tree: &Tree,
+    n: &replica::tree::NodeRef<'_>,
+) -> Option<std::borrow::Cow<'a, Json>> {
+    use replica::kinds::at_size;
+    let entry = entry_posed(kinds, tree, n)?;
+    let size = at_size::size_of(n.kind().as_str(), n.fields(), &entry);
+    Some(at_size::at_size(&entry, size).map_or(entry, std::borrow::Cow::Owned))
+}
+
+/// A node's entry, its points where its kind has them at the kind's own size ([`entry_in`] has them at the thing's):
+/// the world's entry for its kind (or the entry it names), else the record of a creator's kind the
+/// world defines, read by the one loader (`replica::kinds::defined`, #3697), so a creator's forms run as content's do.
+fn entry_posed<'a>(
     kinds: &'a Json,
     tree: &Tree,
     n: &replica::tree::NodeRef<'_>,

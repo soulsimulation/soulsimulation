@@ -105,12 +105,13 @@ pub struct Filed {
 /// The planned guard, and each thing near the edit with its kind in words (#8544).
 type Near = (Arc<sim::edit::safety::Guard>, Vec<(Id, String)>);
 
-/// The fields a thing's places are read by ([`declared`]), beside its pose: the entry it borrows, its own slots and its
-/// outline. A creator's edit that changes one has the thing's places read again, as a move of it has (#4932).
-const PLACES_BY: [u64; 3] = [
+/// The fields a thing's places are read by ([`declared`]), beside its pose: the entry it borrows, its own slots, its
+/// outline and its size. A creator's edit that changes one has the thing's places read again, as a move of it has (#4932).
+const PLACES_BY: [u64; 4] = [
     import_eden::F_ENTRY,
     import_eden::F_SLOTS,
     import_eden::F_OUTLINE,
+    import_eden::F_SCALE,
 ];
 
 fn is_floor(tree: &Tree, h: Handle) -> bool {
