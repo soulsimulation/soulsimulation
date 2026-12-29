@@ -2,8 +2,20 @@
   "format": "souls-entry/1",
   "kind": "eden:pier_stump",
   "owner": "thing",
+  "geometry": {"bounds_mm": [300, 1100, 300], "solids_mm": [[0, 0, 150, 150, 0, 0, 1100]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:pier_stump",
+    "shape": {
+      "round": 0,
+      "palette": {"post":"#4a3f36"},
+      "tags": ["structure","ruin"],
+      "shapes": [
+        {"kind":"cyl","at":[0,550,0],"r":150,"h":1100,"segments":6,"tint":"post"}
+      ]
+    }
+  },
   "text": {
     "card": "A dark old post of a pier that is gone.",
     "piling": "piling",

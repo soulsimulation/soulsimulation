@@ -16,7 +16,8 @@ import { variantOf } from './material-variants.ts';
 import { keepRealism } from '../WorldEdenRealism.ts';
 import { keepNightWindows } from './building-windows.ts';
 import { fitOutline, type OnOutline } from './on-outline.ts';
-import { declaredState, isTimed, looks as tableLooks, type LookRow, type Placement } from '../../../../packages/form-rules/src/looks.ts';
+import { declaredState, isTimed, looks as tableLooks, TIME_OF_DAY, type LookRow, type Placement } from '../../../../packages/form-rules/src/looks.ts';
+import { glowOut } from './light-on.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const declared = (ctx: MeshCtx, k: string) => Object.hasOwn(ctx.def.params ?? {}, k);
@@ -68,33 +69,98 @@ const tableOf = (ctx: MeshCtx): LookRow[] => (Array.isArray(ctx.args?.looks_tabl
 /** The table's parts placed by the plain function, in whole units. The entry's whole numbers reach the function in their stated unit; the page holds a permille field as a fraction (`looks_units` names it), so only that is scaled back. Parts are found by role; the rest pose is kept so the same state gives the same picture every time. */
 /** SA-D1b: world time on this viewer in whole microseconds (null: not known yet). A timed field is drawn at it, worked
  *  out here from its three stored numbers each frame, with nothing sent by the world; the page that knows world time sets it. */
-let looksClock: () => number | bigint | null = () => null;
-export function setLooksClock(clock: () => number | bigint | null) { looksClock = clock; }
+let looksClock: () => number | bigint | null = () => null, dayHour: () => number | null = () => null;
+/** `hour`: the world's hour of day at that moment, as the sun and the sky have it (16.5 is half past four): a clock's hands follow it. */
+export function setLooksClock(clock: () => number | bigint | null, hour: () => number | null = () => null) { looksClock = clock; dayHour = hour; }
+/** That moment, for what else is drawn by world time; null while the page has none. */
+export const looksNow = (): number | bigint | null => looksClock();
+/** Things with a part that changes by itself (a clock's hand, a lamp that comes and goes). They are placed before each picture, for the moment it is made
+ *  from: placed while they are drawn, the first picture of a still or of a jump back would show where the hand was before. */
+const looksDay = (): number | undefined => { const h = dayHour(); return h === null ? undefined : Math.floor(h * 3600 + 1e-3) % 86_400; };
+/** What a row only notes and other code draws from there (plumes, plants, the sounds): it is no change of the part itself. */
+const OTHERS: ReadonlySet<string> = new Set(['sound', 'steam', 'grow', 'wilt']), GLOW_STEP = 1000 / 32;
+/** What the layer keeps of a thing it refused rest because a part of it changes, by the thing's object: how such a thing lets itself rest
+ *  again. Not in `userData`: a copy of the object would take it along, and the record holds the object. A thing taken away is let go of. */
+export const keptAwake = new WeakMap<THREE.Object3D, { thaw?: boolean; noFreeze?: boolean }>();
+/** Such a thing wakes when it will look different within the longest of these times, and otherwise rests (a plant whose soil
+ *  turns pale once in two days, a value that has come to its end). It is asked once a second, and at once after a jump. The
+ *  shorter ones are there for what goes round: after exactly one turn it looks the same. One that is awake goes to rest only
+ *  when it will look the same for STAY_US too: going and waking at each step of a gate that slides for hours would have the
+ *  page merge what rests round it again each time. */
+const AHEAD_US = [370_000, 1_000_000, 10_000_000], STAY_US = 60_000_000, ASK_US = 1_000_000;
+type Goes = { root: THREE.Object3D; step(): void; away: number };
+const going = new Set<Goes>();
+/** Places every such thing for the moment `setLooksClock` tells; the page calls it once that moment is set. One that is in
+ *  no scene for AWAY pictures is let go of, and taken up again when it is drawn. */
+const AWAY = 300;
+export function placeGoing(): void {
+  for (const g of going) {
+    // a look that stretches the thing, or a building site, hangs it in a wrapper, and that is what leaves the scene
+    let top = g.root; while (top.parent) top = top.parent;
+    if ((top as THREE.Scene).isScene) g.away = 0; else if (++g.away > AWAY) { going.delete(g); continue; }
+    g.step();
+  }
+}
 function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   const table = tableOf(ctx); if (!table.length) return;
   const state = declaredState(look.state, (ctx.args?.looks_units ?? {}) as Record<string, string>);
   const fields = (ctx.def.state ?? {}) as Record<string, { min?: number; max?: number }>;
-  const place = () => tableLooks({ table, state, now_us: looksClock() ?? undefined, fields });
+  const span_ms = Math.max(0, ...table.map((r) => r.over_us ?? 0)) / 1000, key = JSON.stringify(state);
+  /** While a part is on its way from the state before (`over_us`, below): that state, and how long it has been going. */
+  const onItsWay = (ahead_us: number) => { const l = lastDrawn.get(ctx.entity.id), ms = l?.prev && l.since !== undefined && l.key === key ? performance.now() - l.since : span_ms; return ms < span_ms ? { prev: l!.prev, t_us: Math.round(ms * 1000) + ahead_us } : {}; };
+  const placeAt = (now: number | bigint | null, day: number | undefined, ahead_us = 0) => tableLooks({ table, state, fields, ...onItsWay(ahead_us),
+    now_us: now === null ? undefined : typeof now === 'bigint' ? now + BigInt(ahead_us) : now + ahead_us, day_s: day === undefined ? undefined : Math.floor(day + ahead_us / 1e6) % 86_400 });
+  const place = () => tableLooks({ table, state, now_us: looksClock() ?? undefined, day_s: looksDay(), fields });
+  let inSteps = (all: Record<string, Placement>) => all;
   // a timed field: placed again each frame the picture is drawn, from the one record, when its placement has changed; the
   // hook rides on a mesh no row moves or hides (a hidden mesh is not drawn, so it would never show again)
-  if (Object.values(state).some(isTimed) && !root.userData.looksTimed) {
+  const byDay = (r: LookRow) => r.field === TIME_OF_DAY; // or the world's time of day
+  if ((table.some(byDay) || Object.values(state).some(isTimed)) && !root.userData.looksTimed) {
     const moved = new Set(table.flatMap((r) => [r.part, ...Object.values(r.at ?? {})]).filter((x): x is string => typeof x === 'string'));
     const inPart = (o: THREE.Object3D | null): boolean => !!o && o !== root && (moved.has(o.userData.role as string) || inPart(o.parent));
     let mesh: THREE.Object3D | undefined; root.traverse((o) => { if ((o as THREE.Mesh).isMesh && !inPart(o)) mesh ??= o; });
+    // all of it moves (a mill's sails alone): on one that none hides
+    if (!mesh && !table.some((r) => r.do === 'show' || r.do === 'pick' || r.do === 'scale')) root.traverse((o) => { if ((o as THREE.Mesh).isMesh) mesh ??= o; });
+    // a part that changes by itself, whatever its row does to it, is kept from rest while it changes (WorldEntityLayer.freeze): its
+    // matrix stays live, as a turning wheel's does, and it is merged into no batch, which would go on showing it as it was
+    const bySelf = table.filter((r) => { const v = state[r.field]; return !OTHERS.has(r.do) && typeof r.part === 'string' && (byDay(r) || isTimed(v) && Number(v.per_s) !== 0); });
+    const goes = new Set(bySelf.map((r) => r.part as string)), pulses = new Set(bySelf.filter((r) => r.do === 'glow').map((r) => r.part as string));
+    // a glow that comes and goes does so in steps: each strength is a material of its own
+    inSteps = (all: Record<string, Placement>) => { for (const part of pulses) { const p = all[part]; if (p?.glow_permille !== undefined) p.glow_permille = Math.round(p.glow_permille / GLOW_STEP) * GLOW_STEP; } return all; };
+    const hourly = bySelf.some(byDay); let last = '', awake = false, asked: { us: number; day: number | undefined } | undefined;
+    const put = (all: Record<string, Placement>) => { const placed = inSteps(all), as = JSON.stringify(placed); if (as === last) return false; last = as; placeParts(root, placed); return true; };
+    const seen = (all: Record<string, Placement>) => JSON.stringify([...goes].map((part) => { const { steam_permille, growth_permille, wilt_permille, sounds, ...own } = all[part] ?? {}; return own; }));
+    /** Taken out of rest, or let go back to it, as hanging.ts does: the layer looks at it again. */
+    const stir = (now: boolean) => {
+      awake = now; root.traverse((o) => { if (!goes.has(o.userData.role as string)) return; if (now) o.userData.animates = true; else delete o.userData.animates; });
+      for (let o: THREE.Object3D | null = root; o; o = o.parent) { const d = (o.userData.frozenDrawn as { thaw?: boolean; noFreeze?: boolean } | undefined) ?? keptAwake.get(o); if (d) { d.noFreeze = false; d.thaw = true; break; } }
+    };
+    const step = () => {
+      if (!goes.size) { put(place()); return; }
+      const now = looksClock(), day = looksDay(), us = Number(now ?? 0), ask = !asked || Math.abs(us - asked.us) >= ASK_US || hourly && day !== asked.day;
+      if (!ask && !awake) return;
+      const all = placeAt(now, day), changed = put(all);
+      if (!ask) return;
+      const first = !asked, here = seen(all); asked = { us, day };
+      const soon = (awake ? [...AHEAD_US, STAY_US] : AHEAD_US).some((a) => seen(inSteps(placeAt(now, day, a))) !== here);
+      if (soon !== awake || changed && !awake && !first) stir(soon);
+    };
+    const self: Goes | null = goes.size ? { root, step, away: 0 } : null;
+    if (self) { going.add(self); step(); }
     if (mesh) {
-      root.userData.looksTimed = true; let last = ''; const before = mesh.onBeforeRender;
-      mesh.onBeforeRender = function (...a) { before.apply(this, a); const placed = place(), key = JSON.stringify(placed); if (key !== last) { last = key; placeParts(root, placed); } };
+      root.userData.looksTimed = true; const before = mesh.onBeforeRender;
+      mesh.onBeforeRender = function (...a) { before.apply(this, a); if (self) going.add(self); step(); };
     }
   }
   if (ctx.preview) { placeParts(root, place()); return; } // a picture of another moment under a live thing's id: nothing eases from it, nor to it
   // #8444: a row with `over_us` takes that long to go from the state before to this one, counted from when the page has
   // the world's change (the state the picture of this thing drew last); a new picture comes with each change of state
-  const span_ms = Math.max(0, ...table.map((r) => r.over_us ?? 0)) / 1000, key = JSON.stringify(state), was = lastDrawn.get(ctx.entity.id);
+  const was = lastDrawn.get(ctx.entity.id);
   if (!was) lastDrawn.set(ctx.entity.id, { key, state });
   else if (was.key !== key) lastDrawn.set(ctx.entity.id, { key, state, prev: was.state, since: performance.now() });
   const now = lastDrawn.get(ctx.entity.id)!;
   if (now.prev && now.since !== undefined && span_ms > 0 && performance.now() - now.since < span_ms) {
-    const prev = now.prev, from = now.since, eased = () => tableLooks({ table, state, prev, t_us: Math.round((performance.now() - from) * 1000), now_us: looksClock() ?? undefined, fields });
+    const prev = now.prev, from = now.since, eased = () => tableLooks({ table, state, prev, t_us: Math.round((performance.now() - from) * 1000), now_us: looksClock() ?? undefined, day_s: looksDay(), fields });
     const moved = new Set(table.map((r) => r.part).filter((x): x is string => typeof x === 'string'));
     const inPart = (o: THREE.Object3D | null): boolean => !!o && o !== root && (moved.has(o.userData.role as string) || inPart(o.parent));
     let mesh: THREE.Object3D | undefined; root.traverse((o) => { if ((o as THREE.Mesh).isMesh && !inPart(o)) mesh ??= o; });
@@ -108,7 +174,7 @@ function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
     placeParts(root, eased());
     return;
   }
-  placeParts(root, place());
+  placeParts(root, inSteps(place()));
 }
 /** #8444: each thing's state as its picture last drew it, and when that state reached the page (ms, performance.now()),
  *  so the next picture eases its moving parts from it over the row's `over_us`. */
@@ -167,7 +233,7 @@ function beatRoles(root: THREE.Object3D, ctx: MeshCtx) {
 
 /** State only changes the picture when it differs from what the plain build shows (doors closed, flames on, glow on, full). */
 function stateMatters(s: Record<string, unknown>, ctx: MeshCtx) {
-  return s.open === true || s.locked === true || s.lit === false || (s.on === false && !ctx.def.components.light) || (typeof s.level === 'number' && s.level < 1) || (typeof s.moisture === 'number' && s.moisture < 1) || typeof s.station === 'string';
+  return s.open === true || s.locked === true || s.lit === false || (glowOut(s) && !ctx.def.components.light) || (typeof s.level === 'number' && s.level < 1) || (typeof s.moisture === 'number' && s.moisture < 1) || typeof s.station === 'string';
 }
 
 /** A material changed for a look, shared by every instance with the same look (a variant of the source material,
@@ -199,7 +265,7 @@ function paintSubtree(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   if (look.condition === 'damaged') mul.multiply(new THREE.Color(0.64, 0.6, 0.56));
   if (look.condition === 'construction') mul.multiply(new THREE.Color(0.93, 0.9, 0.86));
   const dh = look.vary ? (r - 0.5) * 0.08 * look.vary : 0, dl = look.vary ? (hashSeed(String(seed) + 'l') - 0.5) * 0.24 * look.vary : 0;
-  const glowOff = look.state.on === false && !ctx.def.components.light;
+  const glowOff = glowOut(look.state) && !ctx.def.components.light;
   const key = `${mul.getHexString()}|${dh.toFixed(3)}|${dl.toFixed(3)}|${look.condition}|${glowOff}`;
   if (key === `ffffff|0.000|0.000|new|false` && !partNames.length) return;
   root.traverse((o) => {
@@ -274,7 +340,7 @@ function stateRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
       const q = Math.round(dry * 4) / 4; if (q > 0) o.traverse((c) => { const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m?.color) (c as THREE.Mesh).material = lookMaterial(m, 'dry' + q, (x) => x.color.lerp(new THREE.Color('#8a7246'), 0.7 * q)); }); }
     if (role === 'needle' && tuned !== null) { o.userData.restX ??= o.position.x; o.position.x = (o.userData.restX as number) + tuned * RADIO_NEEDLE_STEP; }
     if (role === 'knob' && tuned !== null) o.rotation.z = (tuned + 1) * RADIO_KNOB_TURN;
-    if ((role === 'light' || role === 'screen') && s.on === false) o.traverse((c) => { const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m?.emissive) (c as THREE.Mesh).material = lookMaterial(m, 'off', (x) => { x.emissiveIntensity = 0; }); });
+    if ((role === 'light' || role === 'screen') && glowOut(s)) o.traverse((c) => { const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m?.emissive) (c as THREE.Mesh).material = lookMaterial(m, 'off', (x) => { x.emissiveIntensity = 0; }); });
   });
 }
 
