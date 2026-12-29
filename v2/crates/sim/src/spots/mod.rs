@@ -1386,11 +1386,19 @@ impl Table {
         if std::mem::replace(&mut self.roomed, true) {
             return;
         }
-        if let Some(room) = g.room(t.node, t.point()) {
+        if let Some(room) = Table::own_room(g, t) {
             for p in &mut self.places {
                 p.away = Table::away(g, t, room, p.at);
             }
         }
+    }
+
+    /// The room the target `t` is in. None for a point in a doorway that a body may stand on: it is as much the one
+    /// room's as the other's, so a walk there may end on either side (A3). A thing beside a doorway is in its room.
+    fn own_room(g: &dyn Ground, t: Target) -> Option<Id> {
+        let to = t.point();
+        let doorway = g.in_passage_itself(t.node, to) && g.stand(t.node, to).is_some();
+        (!doorway).then(|| g.room(t.node, to)).flatten()
     }
 
     /// Whether the point `p` lies in another room than the target `t` in `room`: out of that room, farther off than
@@ -1442,7 +1450,7 @@ impl Table {
         if far > most || g.passage(t.node, at) || !apart(world) {
             return None;
         }
-        let away = (g.room(t.node, t.point())).is_some_and(|r| Table::away(g, t, r, at));
+        let away = Table::own_room(g, t).is_some_and(|r| Table::away(g, t, r, at));
         if away || through(&self.dividing(g, t), at, t.point()) {
             return None;
         }
@@ -2766,7 +2774,7 @@ impl Spots {
                 && tb.crowded(&mut g, a, &|g, p| kept(&self.held, g, p));
             // A thing in a room, every place by it taken: refused by name, and the walk's answer says who stands there.
             // Nobody is sent to another room or out of the house for it.
-            let full = crowded && g.room(t.node, t.point()).is_some();
+            let full = crowded && Table::own_room(&g, t).is_some();
             if crowded && !full {
                 // A burst of overflow asks (a crowd moment) is spread over passes: each choice costs route searches,
                 // and with a planner every other answer of the batch waits for them. The rest are answered next pass,
