@@ -533,6 +533,13 @@ const seated=(...ids:string[])=>(_:number)=>ids.map((id,i)=>body(id,i,0,'sit')),
 test('#10945: several who sit together in silence are left after twelve seconds for somebody who does something, and not gone back to at once',()=>{
   for(const ids of [['p','q'],['p','q','r','s']]){const s=beside(seated(...ids),pair('operate'));assert.ok(s.longest<=STILL_HOLD+1&&s.quiet<=.3&&s.busy>=.6,`${ids}: ${JSON.stringify(s)}`);}
 });
+test('#10945: one of them who begins something just after being left is not kept waiting for it',()=>{
+  const waits:number[]=[];for(let seed=1;seed<=12;seed++){const d=new WorldDirector(seed,{cast:true});let sat=false,left=-1,back=-1;
+    for(let t=0;t<200&&back<0;t+=.25){const c=d.choose({bodies:[body('p',0,0,left>=0&&t>=left+2?'operate':'sit'),body('q',1,0,'sit'),...pair('operate')(t)],speaking:new Map(),now:t,landmarks:[],daylight:.8});
+      const on=c?.kind==='subjects'&&'pq'.includes(c.focus);if(left<0){if(on)sat=true;else if(sat)left=t;}else if(on)back=t-left;}
+    waits.push(back);}
+  assert.ok(waits.every(w=>w>0&&w<=25),waits.join(' '));
+});
 test('#10945: with nobody else, or others as silent as they are, those who sit together are shown as long as before',()=>{
   const alone=beside(seated('p','q'),()=>[]),both=beside(seated('p','q'),pair('sit'));
   assert.ok(alone.longest>=20&&alone.quiet>.5,JSON.stringify(alone));assert.ok(both.longest>=20&&Math.abs(both.quiet-both.busy)<.2,JSON.stringify(both));
