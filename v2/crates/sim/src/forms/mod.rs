@@ -834,12 +834,7 @@ fn off_thing<G: Geometry, R>(
 }
 
 /// The point `off` from the origin of `node`, in the frame `body` stands in ([`off_thing`]).
-fn point_off<G: Geometry, R>(
-    w: &World<'_, G, R>,
-    body: Id,
-    node: Id,
-    off: Vec3,
-) -> Option<Vec3> {
+fn point_off<G: Geometry, R>(w: &World<'_, G, R>, body: Id, node: Id, off: Vec3) -> Option<Vec3> {
     let (parent, origin) = match w.geometry.read(node) {
         Some(s) => (s.parent?, s.position),
         None => {
@@ -847,10 +842,7 @@ fn point_off<G: Geometry, R>(
             (n.parent()?, n.place().map_or(Vec3::ZERO, |p| p.position))
         }
     };
-    let (p, frame) = (
-        add(origin, off),
-        w.controller.body(body)?.pose.frame.node,
-    );
+    let (p, frame) = (add(origin, off), w.controller.body(body)?.pose.frame.node);
     if parent == frame {
         Some(p)
     } else {

@@ -54,7 +54,13 @@ fn crossed(word: &str, walls: &[[i64; 4]], from: [i64; 2], times: i64) -> Vec<([
     let kinds = Json::Obj(vec![(WAY.into(), entry(word))]);
     let run = lockstep_kinds(built, make, Mem::with(Vec::new()), kinds);
     for k in 0..times {
-        let bytes = intent_bytes(who, k as u64 + 1, "test:cross", Some(way()), BTreeMap::new());
+        let bytes = intent_bytes(
+            who,
+            k as u64 + 1,
+            "test:cross",
+            Some(way()),
+            BTreeMap::new(),
+        );
         let rx = arrive(&run, k * EACH + 1, bytes);
         run_to(&run, (k + 1) * EACH);
         let (_, answer, words) = ended(&rx);
@@ -82,7 +88,10 @@ fn crossed(word: &str, walls: &[[i64; 4]], from: [i64; 2], times: i64) -> Vec<([
     let mut each = Vec::new();
     for k in 0..times {
         let mut past = 0;
-        for (_, mm) in rows.iter().filter(|(t, _)| (k * EACH..(k + 1) * EACH).contains(t)) {
+        for (_, mm) in rows
+            .iter()
+            .filter(|(t, _)| (k * EACH..(k + 1) * EACH).contains(t))
+        {
             past += usize::from((before[0] < 0) != (mm[0] < 0));
             before = *mm;
         }
