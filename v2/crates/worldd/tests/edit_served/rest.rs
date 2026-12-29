@@ -336,16 +336,61 @@ fn conjured_parts_rest_as_their_kind_says() {
             "a carrier walks to its end of the frame: {end:?}"
         );
     }
+    // The sheet's west edge 4 mm beyond the frame's east end, the Soul 115 mm inside it: lower than a step, it is laid at
+    // the feet of one who stands there freely (#11410). The creator takes it away again.
+    let sheet = c.placed(
+        vec![c.on_ground(
+            1,
+            PARTS[4],
+            Vec3::new(fx + 2_138_000, 0, fz),
+            Quat::IDENTITY,
+        )],
+        "a sheet at the feet of a Soul who stands",
+    )[0];
+    let got = c.edit(vec![Op::Remove {
+        node: Ref::Node(sheet),
+    }]);
+    assert_eq!(got.kind, 1, "taken away: {got:?}");
+
+    // E203.3: the crew takes the lying 2.4 m frame from beyond its ends.
+    let body = body_of(&c.w, c.w.souls[1]);
+    let got = hands[0].act(
+        "activity:offer",
+        g,
+        BTreeMap::from([
+            (1, pinned_activity(&c.w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![body.to_value()])),
+        ]),
+    );
+    assert_eq!(got.kind, 1, "offered: {got:?}");
+    let crew = created_by(&c.w, &got.entries, "mars:carry_activity@");
+    let got = hands[1].act("activity:accept", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "accepted: {got:?}");
+    let got = hands[0].act(
+        "part:take",
+        crew,
+        BTreeMap::from([(1, singles[0].to_value())]),
+    );
+    println!("the crew takes the lying frame from beyond its ends: {got:?}");
+    assert_eq!(got.kind, 1, "taken: {got:?}");
+    assert_eq!(
+        place_of(&c.w, singles[0]).0,
+        Some(crew),
+        "the frame rides its crew"
+    );
+
     let stood = body_at(&c.w, body_of(&c.w, c.w.souls[0]));
     println!("the front carrier stands at {stood:?}");
-    // The sheet's west edge 4 mm beyond the frame's east end, the Soul 115 mm inside it.
+    // One whose hands hold a load with others is not raised with what is laid there: refused, however low it is. The Soul
+    // 115 mm inside the sheet's west edge.
     let got = c.edit(vec![c.on_ground(
         1,
         PARTS[4],
-        Vec3::new(fx + 2_138_000, 0, fz),
+        Vec3::new(stood.x + 800_000, 0, stood.z),
         Quat::IDENTITY,
     )]);
-    println!("a sheet conjured where a Soul stands: {got:?}");
+    println!("a sheet conjured where a Soul stands with a load: {got:?}");
     assert_eq!(
         (got.kind, got.reason.as_str()),
         (2, "edit.would-bury"),
@@ -375,34 +420,6 @@ fn conjured_parts_rest_as_their_kind_says() {
             "{what}: {got:?}"
         );
     }
-
-    // E203.3: the crew takes the lying 2.4 m frame from beyond its ends.
-    let body = body_of(&c.w, c.w.souls[1]);
-    let got = hands[0].act(
-        "activity:offer",
-        g,
-        BTreeMap::from([
-            (1, pinned_activity(&c.w, "mars:carry_activity")),
-            (2, Value::Text(Name::new("mars:front").unwrap())),
-            (3, Value::Array(vec![body.to_value()])),
-        ]),
-    );
-    assert_eq!(got.kind, 1, "offered: {got:?}");
-    let crew = created_by(&c.w, &got.entries, "mars:carry_activity@");
-    let got = hands[1].act("activity:accept", crew, BTreeMap::new());
-    assert_eq!(got.kind, 1, "accepted: {got:?}");
-    let got = hands[0].act(
-        "part:take",
-        crew,
-        BTreeMap::from([(1, singles[0].to_value())]),
-    );
-    println!("the crew takes the lying frame from beyond its ends: {got:?}");
-    assert_eq!(got.kind, 1, "taken: {got:?}");
-    assert_eq!(
-        place_of(&c.w, singles[0]).0,
-        Some(crew),
-        "the frame rides its crew"
-    );
 
     // The creator removes every other part it conjured.
     let gone: Vec<Op> = singles[1..]

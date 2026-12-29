@@ -793,8 +793,9 @@ fn served_copy_by(
     }
     let prefix = import_eden::header(w.root, &rules).unwrap();
     // The served world writes its log first and its views (the header file) a moment later, on its own thread, so
-    // under load a copy asked for right after an answer can find a log with no view yet. Wait for what the copy
-    // needs to exist, the log's first part and the header file it names, rather than for a time.
+    // under load a copy asked for right after an answer can find a log with no view yet, and a world stopped by then
+    // never writes one. The header the log names stands in the world's own folder too: take it from either, and wait
+    // for the log's first part and that header to exist rather than for a time.
     let end = Instant::now() + Duration::from_secs(300);
     let (records, first, path, header) = loop {
         let records = sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
@@ -809,8 +810,11 @@ fn served_copy_by(
             .and_then(|first| {
                 let path = PathBuf::from(replica::stream::header_path(&prefix))
                     .with_file_name(replica::encode::to_hex(&first.header));
-                let bytes = std::fs::read(w.dir.join("views").join(&path)).ok()?;
-                let header = replica::effects::Header::read(&bytes).ok()?;
+                let header = [w.dir.join("views").join(&path), w.dir.join("header")]
+                    .iter()
+                    .filter_map(|at| std::fs::read(at).ok())
+                    .filter_map(|bytes| replica::effects::Header::read(&bytes).ok())
+                    .find(|header| header.hash().to_bytes() == first.header)?;
                 Some((first, path, header))
             });
         if let Some((first, path, header)) = found {
@@ -818,7 +822,7 @@ fn served_copy_by(
         }
         assert!(
             Instant::now() < end,
-            "the served log has a part, and its served header arrives"
+            "the served log has a part, and the header it names stands"
         );
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -4361,6 +4365,8 @@ mod creator_timed;
 mod follows;
 #[path = "edit_served/fork_start.rs"]
 mod fork_start;
+#[path = "edit_served/free_ground.rs"]
+mod free_ground;
 #[path = "edit_served/ground_palette.rs"]
 mod ground_palette;
 #[path = "edit_served/hand_up.rs"]

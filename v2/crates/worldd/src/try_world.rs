@@ -23,7 +23,7 @@ use std::time::Instant;
 use worldd::answers::{self, Config, Join};
 use worldd::bodies::Placed;
 use worldd::checkers::Rules;
-use worldd::tryout::{self, input};
+use worldd::tryout::{self, input, stopped};
 
 type R<T> = Result<T, String>;
 
@@ -36,6 +36,8 @@ const ACT_MOST: i64 = 3 * 60 * 20;
 const AFTER: i64 = 20;
 /// How long the copy goes on after the last act, for what begins by itself: ten minutes of its time.
 const ON_MOST: i64 = 10 * 60 * 20;
+/// It ends sooner where nothing is under way, nothing is due in those minutes and for this long nothing has changed.
+const STILL_FOR: i64 = 60 * 20;
 /// The most changes said of one act.
 const CHANGES_MOST: usize = 120;
 
@@ -126,8 +128,13 @@ struct Copy {
     /// The world as the log has it up to `read`, for what each act changed.
     seen: Replica,
     read: usize,
+    /// How long the log was when it was read last.
+    length: usize,
     names: BTreeMap<String, BTreeMap<u64, String>>,
     tick: i64,
+    /// Whether nothing was in hand after the last tick, and when the next of what begins by itself is due.
+    still: bool,
+    due: Option<i64>,
     body: Option<Id>,
 }
 
@@ -215,23 +222,36 @@ pub(crate) fn tried(input: &[u8]) -> R<Value> {
         }
     }
     // What begins by itself afterwards, in a row of its own: no act and no answer.
-    let from = w.tick;
-    while !short && w.tick - from < ON_MOST && !late() {
+    let (from, till) = (w.tick, w.tick + ON_MOST);
+    let (mut by_itself, mut changed) = (Rows::default(), from);
+    let why = loop {
+        if w.tick >= till {
+            break stopped::WHOLE;
+        } else if late() {
+            break stopped::TIME;
+        } else if short {
+            break stopped::NOT;
+        } else if w.tick - changed >= STILL_FOR && w.rests(till * TICK_US) {
+            break stopped::STILL;
+        }
         w.go(200, &late)?;
-    }
+        if w.read_on(&mut by_itself)? {
+            changed = w.tick;
+        }
+    };
     let last = BTreeMap::from([
         (3, tryout::int(from * TICK_US)),
         (4, tryout::int(w.tick * TICK_US)),
-        (5, Value::Bytes(w.changes()?.into_bytes())),
+        (5, Value::Bytes(by_itself.into_json().into_bytes())),
     ]);
     // How far it got in its time is the machine's; short is a look that ended with something still to come in it.
-    let till = from + ON_MOST;
     short |= w.tick < till && w.waits(till * TICK_US);
     rows.push(Value::Map(last));
     let mut told = BTreeMap::from([
         (tryout::ROWS, Value::Array(rows)),
         (tryout::RAN, tryout::int(w.tick * TICK_US)),
         (tryout::CUT_SHORT, Value::Uint(u64::from(short))),
+        (tryout::STOPPED, Value::Uint(why)),
     ]);
     told.extend(w.body.map(|b| (tryout::STAND_IN, b.to_value())));
     w.world.stop();
@@ -335,8 +355,11 @@ fn started(given: &Given) -> R<Copy> {
         store,
         seen: live,
         read: records.len(),
+        length: 0,
         names,
         tick: 0,
+        still: false,
+        due: None,
         body: None,
     })
 }
@@ -369,7 +392,8 @@ impl Copy {
             };
             let stopped = "the copy's world stopped";
             self.world.events.send(run).map_err(|_| stopped)?;
-            rx.recv().map_err(|_| stopped)?;
+            let ran = rx.recv().map_err(|_| stopped)?;
+            (self.still, self.due) = (ran.still, ran.due);
         }
         Ok(())
     }
@@ -396,33 +420,58 @@ impl Copy {
         Ok((None, self.tick))
     }
 
-    /// Whether a thing's own timer falls due before `till`, by what [`Copy::changes`] has read. The sky's, on the world's
-    /// node, and the stand-in's own say nothing of the acts.
-    fn waits(&self, till: i64) -> bool {
+    /// Whether `node` says nothing of the acts: the world's own, which has the sky's timers, and the stand-in's.
+    fn aside(&self, node: Id) -> bool {
         let tree = self.seen.tree();
         let root = tree.node(tree.root()).map(|n| n.id());
-        let own = |node: Id| Some(node) == root || Some(node) == self.body;
-        (tree.timers().values()).any(|t| t.due < till && !own(t.node))
+        Some(node) == root || Some(node) == self.body || node.scope() == STAND_IN
+    }
+
+    /// Whether a thing's own timer falls due before `till`, by what [`Copy::read_on`] has read.
+    fn waits(&self, till: i64) -> bool {
+        let mut timers = self.seen.tree().timers().values();
+        timers.any(|t| t.due < till && !self.aside(t.node))
+    }
+
+    /// Whether nothing is under way and nothing begins by itself before `till`: by the world's own word, as when it may
+    /// sleep, which knows a ride or a fall that no timer of the tree tells, and by the timers as the log has them.
+    fn rests(&self, till: i64) -> bool {
+        self.still && self.due.is_none_or(|due| due >= till) && !self.waits(till)
     }
 
     /// What the log wrote since the last call, as JSON rows: things made, gone and moved, fields and links, events.
     fn changes(&mut self) -> R<String> {
-        let log = self.store.0.lock().map_err(|_| "the copy's log")?;
-        let log = log.bytes.clone();
+        let mut rows = Rows::default();
+        self.read_on(&mut rows)?;
+        Ok(rows.into_json())
+    }
+
+    /// Reads what the log wrote since the last call into `rows`: whether anything changed but the world's own keeping and
+    /// the stand-in, told in a row or not.
+    fn read_on(&mut self, rows: &mut Rows) -> R<bool> {
+        let log = {
+            let log = self.store.0.lock().map_err(|_| "the copy's log")?;
+            if log.bytes.len() == self.length {
+                return Ok(false);
+            }
+            log.bytes.clone()
+        };
+        self.length = log.len();
         let records = sim::log::recover(&log).map_err(|e| e.to_string())?.records;
         let new = records.get(self.read..).unwrap_or(&[]).to_vec();
         self.read = records.len();
-        let mut rows = Rows::default();
+        let (told, mut changed) = (rows.said(), false);
         for rec in new.iter().filter(|r| !sim::recorder::is_input(r)) {
             let part = Part::read(rec).map_err(|e| e.to_string())?;
             for e in &part.effects {
-                self.say(e, &mut rows);
+                self.say(e, rows);
+                changed |= !self.aside(e.envelope.node);
             }
             if !part.effects.is_empty() {
                 self.seen.apply(&part).map_err(|e| e.to_string())?;
             }
         }
-        Ok(rows.into_json())
+        Ok(changed || rows.said() > told)
     }
 
     /// The rows of one entry of the log, read before it is applied.
@@ -554,6 +603,11 @@ impl Rows {
         let row = row.into_iter().map(|(k, v)| (k.to_owned(), v));
         let row = std::iter::once(at).chain(row).collect();
         self.rows.push(Json::Obj(row));
+    }
+
+    /// How many changes it has been told, those past the most it says included.
+    fn said(&self) -> usize {
+        self.rows.len() + self.more
     }
 
     fn into_json(self) -> String {

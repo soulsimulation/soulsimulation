@@ -1,5 +1,7 @@
 {
-  "clip": "Interact",
-  "mode": "loop",
-  "body": "stand"
+  "pose": "handwork",
+  "whole_body": false,
+  "loop": true,
+  "seated_ok": true,
+  "pair": false
 }

@@ -1,0 +1,53 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:easel",
+  "owner": "thing",
+  "state": {
+    "picture": { "n": 28, "type": "text", "default": null, "audience": { "rule": "everyone" } },
+    "title": { "n": 29, "type": "text", "default": null, "audience": { "rule": "everyone" } }
+  },
+  "links": {
+    "painter": { "n": 1, "from": "soul", "most": 100, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 },
+    "face": { "role": "contact", "at_mm": [0, 1200, 205] }
+  },
+  "geometry": { "bounds_mm": [844, 1731, 807] },
+  "forms": {
+    "paint": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": { "picture": { "type": "text" }, "title": { "type": "text" } },
+      "needs": [{ "need": "hand", "free": true }],
+      "steps": [
+        { "step": "walk_to", "point": "front" },
+        { "step": "move", "move": "craft", "at": "face", "for_s": 19 },
+        { "step": "wait", "us": 800000 }
+      ],
+      "effects": [
+        { "change": "set", "field": "picture", "to": { "arg": "picture" }, "event": "painted" },
+        { "change": "set", "field": "title", "to": { "arg": "title" }, "event": "titled" },
+        { "change": "link", "link": "painter", "from": "actor", "event": "credited" }
+      ]
+    }
+  },
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "looks": {
+    "model": "look:easel",
+    "shape": {"round": 15, "shapes": [{"kind": "cyl", "at": [-280, 850, 120], "r": 20, "h": 1750, "segments": 5, "pitch": 6875, "roll": -8021, "tint": "wood"}, {"kind": "cyl", "at": [280, 850, 120], "r": 20, "h": 1750, "segments": 5, "pitch": 6875, "roll": 8021, "tint": "wood"}, {"kind": "cyl", "at": [0, 800, -300], "r": 20, "h": 1650, "segments": 5, "pitch": -17189, "tint": "wood"}, {"kind": "box", "at": [0, 750, 200], "size": [700, 40, 80], "round": 0, "tint": "wood"}, {"kind": "box", "at": [0, 1150, 170], "size": [620, 780, 30], "round": 0, "tint": "canvas"}], "palette": {"wood": "#c49a63", "canvas": "#f4f2ec"}, "tags": ["art", "easel", "furniture"]}
+  },
+  "text": {
+    "card": "A painter's easel: paint a picture on its canvas, titled and credited to you.",
+    "art": "art",
+    "easel": "easel",
+    "painting": "painting",
+    "canvas": "canvas",
+    "howto_paint": "With a hand free, paint the canvas with a picture and a title; painting again replaces the picture."
+  },
+  "card": { "text": "card", "category": "art", "synonyms": ["easel", "painting", "canvas"] },
+  "howtos": {
+    "paint": { "text": "howto_paint", "steps": [{ "form": "paint" }] }
+  }
+}

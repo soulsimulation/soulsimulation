@@ -2,7 +2,7 @@
 //! for it.
 
 use super::*;
-use crate::edit_places::{Decks, on_decks_of, on_floor};
+use crate::edit_places::{Decks, on_decks_of, on_floor, on_floor_with};
 use replica::schedule::F_COURSE;
 use skills::form_runner::REACH;
 
@@ -47,8 +47,11 @@ impl W {
     fn come_to(&self, thing: Id) -> (Id, bool) {
         let tree = self.live.tree();
         let mut town = self.town();
+        let by_town = |thing| town.deck_under(thing);
+        let by_town = on_floor_with(tree, Some(self.ground), (thing, FRONT), by_town);
         let view = town.view();
         let found = view.on_floor(thing, FRONT).expect("over a floor");
+        assert_eq!(Some(found), by_town);
         assert_eq!(Some(found), on_floor(tree, Some(self.ground), thing, FRONT));
         let many = Decks::of(tree, Some(self.ground));
         assert_eq!(Some(found), many.on_floor(thing, FRONT));

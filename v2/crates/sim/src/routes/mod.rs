@@ -2054,6 +2054,26 @@ impl Map {
         })
     }
 
+    /// The nearest place on floor `node`'s dry ground within `tol` mm of `at` across its plan, at that floor's own height:
+    /// `at`'s is not read ([`Map::spot_near`] finds only what lies at it). None for the open ground.
+    pub fn floor_spot(&self, node: Id, at: Vec3, tol: i64) -> Option<Spot> {
+        let p = [mm(at.x), mm(at.z)];
+        let pieces = self.by_patch.get(&(node, None))?.iter();
+        let (_, piece, near) = pieces
+            .filter(|&&q| self.dry(q))
+            .map(|&q| {
+                let (_, d2, near) = self.gap(q, p);
+                (d2, q, near)
+            })
+            .min()
+            .filter(|&(d2, ..)| d2 <= sq(tol))?;
+        let y = self.pieces[piece as usize].piece.vertices.first()?[1];
+        Some(Spot {
+            piece,
+            at: [near[0], i64::from(y), near[1]],
+        })
+    }
+
     /// As [`Map::spot`], on ground a body with `has` may stand on: wading ground with wading, water with swimming.
     /// Of the pieces that hold the point, the nearest `at.y` in height, then the drier (a body on a shore's line is
     /// ashore), then the square first in [`squares_at`]' order (#5602): never the piece's number, which a square cut
