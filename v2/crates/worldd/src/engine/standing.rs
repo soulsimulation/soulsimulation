@@ -6,11 +6,15 @@
 //! stood already, as its boarding place lay in the box. So at a start, and only then, one that has exactly the box of its
 //! size gets the real ones. What the world was laid out with keeps its own, which its facts gave it.
 //!
+//! So does a low thing (#11397): it was given one box as high as its highest part, a mat's pillow, a road's kerb, and is
+//! given one as high as most of it is drawn since then (#11395). One that has exactly the old box gets the new ones.
+//!
 //! A ride's places go in only together with its boxes: one whose boxes were right already keeps the rows it has.
 //!
 //! No thing and no Soul moves for it. A thing keeps what it has, and the next start tries again, when a real box would
 //! come nearer to a Soul, to a place where somebody sits or lies or to another thing than its old box was; when something
-//! stands on top of its old box; and, of a ride whose places move, when a Soul is in one of them.
+//! stands on top of its old box and the real ones have no top at that very height there; and, of a ride whose places
+//! move, when a Soul is in one of them.
 use super::penetration::intersects;
 use super::*;
 use replica::kinds::defined;
@@ -37,7 +41,7 @@ type Kept = Vec<(Id, &'static str)>;
 /// The least and the most of x, then of z, µm.
 type Extent = [i64; 4];
 
-/// A thing that has the box of its size though its entry lists real ones.
+/// A thing that has the box of its size though its entry lists real ones, or the one of its highest part though it is low.
 pub(super) struct Outdated {
     id: Id,
     /// The boxes its entry lists.
@@ -188,6 +192,16 @@ fn on_top(boxes: &[Solid], p: Vec3) -> bool {
     boxes.iter().any(on)
 }
 
+/// Whether what stands on top of one of `was` at `p` has a top of `real` under it at that very height.
+fn still_on(real: &[Solid], was: &[Solid], p: Vec3) -> bool {
+    let top = |boxes: &[Solid]| {
+        let there = boxes.iter().filter(|s| within(&s.ring, [p.x, p.z], 0));
+        let near = there.filter(|s| (p.y - s.y1).abs() <= ON_TOP);
+        near.map(|s| s.y1).max()
+    };
+    top(real) == top(was)
+}
+
 /// Its boxes at `at`, `rows` in place of those it has.
 fn placed(rows: &Value, at: &Xform) -> Option<Vec<Solid>> {
     let fields = BTreeMap::from([(F_SOLIDS, rows.clone())]);
@@ -196,7 +210,8 @@ fn placed(rows: &Value, at: &Xform) -> Option<Vec<Solid>> {
 
 impl Engine {
     /// `id`, a thing of `kind` and `entry` with `fields`, where it was put down and has the box of its size though its
-    /// entry lists real boxes. `rows`: its slots field as this start leaves it.
+    /// entry lists real boxes, or where it is low and has the one of its highest part (#11397). `rows`: its slots field as
+    /// this start leaves it.
     pub(super) fn outdated(
         &self,
         (id, kind): (Id, &str),
@@ -204,10 +219,12 @@ impl Engine {
         fields: &BTreeMap<u64, Value>,
         rows: Option<&Value>,
     ) -> Option<Outdated> {
-        entry.get("geometry")?.get("solids_mm")?;
+        let listed = entry.get("geometry")?.get("solids_mm").is_some();
         let had = fields.get(&F_SOLIDS)?;
+        // What of it stands says its state (#11564), whatever size that is.
         if self.laid.seeded.contains(&id)
             || entry.get("roams").is_some()
+            || replica::kinds::follows::any(entry)
             || import_eden::entry_name(kind, fields) != plain(kind)
             || crate::buildsafe::rests_unboxed(
                 entry,
@@ -217,8 +234,17 @@ impl Engine {
         {
             return None;
         }
-        let boxes = sim::ground::scene::solids_for_entry(entry).ok()??;
-        (boxes != *had && of_its_size(entry).contains(had)).then(|| Outdated {
+        let (boxes, as_it_was) = match listed {
+            true => (
+                sim::ground::scene::solids_for_entry(entry).ok()??,
+                of_its_size(entry).contains(had),
+            ),
+            false => (
+                defined::solids_of(entry)?,
+                defined::low_box_at_its_highest(entry).as_ref() == Some(had),
+            ),
+        };
+        (boxes != *had && as_it_was).then(|| Outdated {
             id,
             open: defined::under_open(entry) && !fields.contains_key(&F_UNDER_OPEN),
             rows: riders_rows(kind, entry, fields, rows),
@@ -417,7 +443,7 @@ impl Engine {
             if theirs.is_none() && !near(a.extent, s.extent) {
                 continue;
             }
-            if (s.foot).is_some_and(|p| on_top(was, p) && !on_top(real, p)) {
+            if (s.foot).is_some_and(|p| on_top(was, p) && !still_on(real, was, p)) {
                 return Some("something stands on top of its old box");
             }
             if s.body {
@@ -452,7 +478,7 @@ pub(super) fn said(given: usize, kept: &[(Id, &'static str)]) -> Option<String> 
         return None;
     }
     let mut out = format!(
-        "worldd: {given} things that were put down before their kinds listed boxes have them now"
+        "worldd: {given} things that were put down before their kinds had their boxes of today have them now"
     );
     if !kept.is_empty() {
         let named = kept.iter().take(NAMED);
@@ -460,7 +486,7 @@ pub(super) fn said(given: usize, kept: &[(Id, &'static str)]) -> Option<String> 
             .map(|(id, why)| format!("{}: {why}", show(*id)))
             .collect();
         out += &format!(
-            "; {} keep the box of their size [{}",
+            "; {} keep the box they had [{}",
             kept.len(),
             named.join("; ")
         );

@@ -5,8 +5,8 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
-# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-slots, wasm, client, optimised, speed-bars, facts-sim-0 to -4, facts-worldd-0 to -6,
-# facts-tools, crowd-gate or walk (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, speed-bars, crowd-gate and
+# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-nightly-storeys, worldd-slots, goes-back-0 to -3, wasm, client, optimised, speed-bars, facts-sim-0 to -4, facts-worldd-0 to -6,
+# facts-tools, crowd-gate or walk (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-nightly-storeys, worldd-slots, goes-back, speed-bars, crowd-gate and
 # the facts legs only in the daily and manual full runs, walk only when a world template changes). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
@@ -15,7 +15,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules and hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | optimised | speed-bars | facts-sim-[0-4] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | eden-uses | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-nightly-storeys | worldd-slots | goes-back-[0-3] | wasm | client | optimised | speed-bars | facts-sim-[0-4] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | eden-uses | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 # V2_SKIP: steps the change cannot reach, as ci-scope.mjs says (NOT_SIM): `sim-tests` is the sim crate's tests and the hatch.
 skip=${V2_SKIP:-}
 case "$skip" in '' | sim-tests) ;; *) echo "ci.sh: unknown V2_SKIP '$skip'" >&2; exit 2 ;; esac
@@ -226,8 +226,15 @@ tests_worldd_edit() {
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
 # or a facts file CI lacks.
+# On 27 Dec they were 66 and that leg, with the stair and the older build, was cut at the limit with two still running. So
+# two legs share them, each about 28 minutes by that run's times: `worldd-nightly` (part 0) has every test outside
+# storeys_down.rs, all that write a row for the night's table among them, and every third of storeys_down's, whose tests
+# take most of the time; `worldd-nightly-storeys` (part 1) has the others. A new test needs no list.
+nightly_part() { awk -v k="$1" '{ p = ($0 ~ /^storeys_down::/ && n++ % 3 != 0) ? 1 : 0 } p == k'; }
+# Part <0 or 1> of them, by full name as the binary lists them. The step fails unless both parts together are every test
+# marked nightly, each once, and this one ran as many as it holds.
 tests_worldd_nightly() {
-  local attrs names
+  local attrs names all mine n log
   # None marked is nothing to run (#7578 removed the last one); marked tests whose names are not read is a fault.
   attrs=$(cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | grep -c '#\[ignore = "nightly' || true)
   [[ $attrs -gt 0 ]] || { echo "v2: no edit_served test is marked nightly; nothing to run"; return 0; }
@@ -235,21 +242,35 @@ tests_worldd_nightly() {
     sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
   [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
     { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
+  step build-worldd-nightly cargo test -p worldd --locked --test edit_served --no-run
+  all=$(cargo test -p worldd --locked --test edit_served -- --list --ignored --format terse | sed -n 's/: test$//p' |
+    awk -v names="$(tr '\n' ' ' <<<"$names")" 'BEGIN { split(names, a, " "); for (i in a) want[a[i]] } { f = $0; sub(/.*::/, "", f) } f in want')
+  mine=$(nightly_part "$1" <<<"$all")
+  n=$(grep -c . <<<"$mine")
+  echo "v2: nightly part $1 runs $n of the $attrs edit_served tests marked nightly"
+  [[ $(grep -c . <<<"$all") == "$attrs" && $({ nightly_part 0 <<<"$all"; nightly_part 1 <<<"$all"; } | sort) == "$(sort <<<"$all")" ]] ||
+    { echo "v2: the two parts are not the $attrs edit_served tests marked nightly, each once" >&2; return 1; }
+  log=$(mktemp "${TMPDIR:-/tmp}/nightly-log.XXXXXX")
   # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-nightly nightly_tests $names
+  step "tests-worldd-nightly-$1" nightly_tests "$1" $mine | tee "$log"
+  grep -q "^test result: ok\. $n passed; 0 failed; 0 ignored;" "$log" ||
+    { echo "v2: nightly part $1: not all of its $n tests ran and passed" >&2; return 1; }
+  rm -f "$log"
 }
-# The tests named in the arguments. One that measures writes its row to the log as it ends, passed or not
+# The tests named after the part. One that measures writes its row to the log as it ends, passed or not
 # (`nightly row: `, member_variants.rs, #6503), under the heading said first here, and nightly-report.mjs puts the rows in
 # a red run's comment, one cut off at its time limit too. The same rows go to the run's summary. It ends as cargo did.
 # A test marked `gap: #n` fails for that open issue and does not run here: its row says NOT PROVED, so that a green leg
-# is not read as every build proved.
+# is not read as every build proved. Part 0 has all of these rows, so the report reads one job; part 1 writes none.
 nightly_tests() {
+  local part=$1; shift
+  if [[ $part != 0 ]]; then cargo test -p worldd --locked --test edit_served -- --ignored --exact "$@"; return; fi
   local rc=0 head="| build | plan | places | joints | leaves | longest unexplained stop | ticks with a body over loose stock | world time | result |"
   head+=$'\n'$(sed 's/[^|][^|]*/---/g' <<< "$head")
   NIGHTLY_ROWS=$(mktemp "${TMPDIR:-/tmp}/nightly-rows.XXXXXX"); export NIGHTLY_ROWS
   sed 's/^/nightly row: /' <<< "$head"
   gap_rows | tee "$NIGHTLY_ROWS" | sed 's/^/nightly row: /'
-  cargo test -p worldd --locked --test edit_served -- --ignored "$@" || rc=$?
+  cargo test -p worldd --locked --test edit_served -- --ignored --exact "$@" || rc=$?
   { echo "$head"; sort "$NIGHTLY_ROWS"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   rm -f "$NIGHTLY_ROWS"
   return "$rc"
@@ -267,6 +288,31 @@ older_run() {
     cargo test -p worldd --locked --test edit_served -- --ignored --nocapture --exact \
       i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it \
       operator::a_world_with_an_operators_edits_goes_back_to_an_older_engine' || older_failed=1
+}
+# Whether the live release's engine starts on the worlds this build's served tests leave (#11651,
+# tests/edit_served/goes_back.rs): a rollback puts that engine back, and the worlds stay as this one wrote them. Part <0 to
+# 3> of edit_served, every fourth test, the restart scenes with 1, the shortest (28 Dec: 22, 23, 33 and 39 minutes with
+# them in 3; the job's limit is 45). Whether a test passes counts on its own leg, so a red one is only said here: its
+# world is asked all the same.
+goes_back() {
+  local at live all mine
+  at=$(mktemp -d "${TMPDIR:-/tmp}/b.XXXXXX"); mkdir "$at/w" "$at/t"
+  live=$(tools/live-worldd.sh "$at/live")
+  step build-goes-back cargo test -p worldd --locked --test edit_served --test stage_restart --no-run
+  all=$(cargo test -p worldd --locked --test edit_served -- --list --format terse | sed -n 's/: test$//p')
+  mine=$(awk -v k="$1" 'NR % 4 == k' <<<"$all")
+  # shellcheck disable=SC2086 # one filter per name
+  step "worlds-of-the-tests-$1" worlds_of "$at" --test edit_served -- --exact $mine
+  [[ $1 != 1 ]] || step worlds-of-the-rest worlds_of "$at" --test stage_restart
+  step "goes-back-$1" env LIVE_WORLDD="$live" KEPT_WORLDS="$at/w" TMPDIR="$at/t" cargo test -p worldd --locked --test edit_served -- \
+    --ignored --nocapture --exact goes_back::the_live_release_starts_on_every_world_the_tests_left
+  rm -rf "${at:?}"
+}
+# The worlds of the tests in the arguments, kept in <folder>/w; one file system holds them and the tests' own folder.
+worlds_of() {
+  local at=$1; shift
+  KEEP_WORLDS=$at/w TMPDIR=$at/t RUST_TEST_THREADS=$WORLDD_THREADS cargo test -p worldd --locked "$@" ||
+    echo "v2: a test failed here; what it says counts on its own leg"
 }
 gap_rows() {
   cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | awk '
@@ -439,10 +485,11 @@ step front-check node --test tools/ops/front-check.test.mjs
 # Every import of what it bundles resolves where it is installed, and the placement initializer runs as its own entry
 # (it did not load, then deadlocked on its archive import; 26 Nov).
 step install-apart bash -c 'bash tools/ops/install.sh check && node --test tools/ops/installed-imports.test.mjs tools/ops/place-created-world.test.mjs tools/ops/host-agent/host.test.mjs'
-# The operators' own tools (#8840): the cut-over's, a world's gift, limits and seeded state, the watch's look token.
+# The operators' own tools (#8840): the cut-over's, a world's gift, limits and seeded state, the watch's look token, how
+# old a machine's launcher is (#9982).
 step ops-tools node --test tools/ops/cutover/eden-residents.test.mjs tools/ops/cutover/reseed-world.test.mjs \
   tools/ops/cutover/souls-state.test.mjs tools/ops/cutover/state.test.mjs tools/ops/give-world.test.mjs \
-  tools/ops/health/usage-counts.test.mjs tools/ops/memory-bounds.test.mjs tools/ops/retire-souls.test.mjs \
+  tools/ops/health/usage-counts.test.mjs tools/ops/launcher-since.test.mjs tools/ops/memory-bounds.test.mjs tools/ops/retire-souls.test.mjs \
   tools/ops/seed-captured-state.test.mjs tools/ops/store-new-env.test.mjs tools/ops/test-soul.test.mjs tools/ops/watch/look-token.test.mjs \
   tools/ops/world-limits.test.mjs tools/ops/world-stop.test.mjs tools/origin/upgrade-refusal.test.mjs
 # What a world costs (O11, #2721): the scripted hour, the sum check, a stopped world, the not-metered rule, the page.
@@ -855,10 +902,12 @@ if on worldd-slow; then tests_worldd_slow; fi
 for k in 0 1; do if on "worldd-edit-$k"; then tests_worldd_edit "$k"; fi; done
 if on worldd-nightly && [[ -n $full ]]; then stair_seeds || stair_failed=1; fi
 if on worldd-nightly && [[ -n $full ]]; then older_worldd; fi
-if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
+if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly 0; fi
+if on worldd-nightly-storeys && [[ -n $full ]]; then tests_worldd_nightly 1; fi
 [[ -z ${stair_failed:-} ]] || { echo "ci.sh: the stair's hundred seeds are under their bar (#9251)" >&2; exit 1; }
 [[ -z ${older_failed:-} ]] || { echo "ci.sh: a world an older build made did not pass here, or that build could not be fetched (#10197)" >&2; exit 1; }
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
+for k in 0 1 2 3; do if on "goes-back-$k" && [[ -n $full ]]; then goes_back "$k"; fi; done
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 # Five legs for sim: in three and in four, its slowest tests shared one (34 and 32 minutes, #11154). The two steps below are
 # on the legs with the shortest tests.

@@ -70,3 +70,11 @@ test('a followed body not drawn for 2 s is filmed wide at its first known place 
   cam.frame(110, 1000 + FOLLOW_WAIT_MS, p);
   assert.equal(cam.said, 'wide:fallback:w-3'); assert.deepEqual(cam.pose, pose(7));
 });
+test('a named camera that finds nothing says so, and goes on asking', () => {
+  const w = parseShotTrack(named({ wide: { thing: 'lost-path' } }))!, cam = new NamedCamera(w, shotCamera(w)!), p = page(0);
+  cam.frame(100, 0, p); assert.deepEqual([cam.pose, cam.said], [null, null], 'it waits first');
+  cam.frame(104, FOLLOW_WAIT_MS, p); assert.deepEqual([cam.pose, cam.said], [null, 'none:lost-path']);
+  cam.frame(104, FOLLOW_WAIT_MS + 16, { ...p, wide: () => pose(9) }); assert.deepEqual([cam.pose, cam.said], [pose(9), 'wide:lost-path']);
+  const f = parseShotTrack(named({ follow: 'w-3' }))!, follow = new NamedCamera(f, shotCamera(f)!), q = { ...page(null), known: () => null };
+  follow.frame(100, 0, q); follow.frame(104, FOLLOW_WAIT_MS, q); assert.deepEqual([follow.pose, follow.said], [null, 'none:w-3']);
+});

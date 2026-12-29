@@ -1,13 +1,13 @@
 // #10938: conversation as subtitles, in a real browser: the page's own dialogue dock, camera menu, chip and bubble painter
 // over a still ground (stub world, no server). Three Souls talk in a car, two other pairs talk near. Run from the repository's root:
-// node apps/web/test/subtitles.browser.mjs   (SUBTITLES_BACK=<1280x720 picture> puts it behind, for a look; SUBTITLES_PART=build or card: only with the Build bar, or beside a Soul's card)
+// node apps/web/test/subtitles.browser.mjs   (SUBTITLES_BACK=<1280x720 picture> puts it behind, for a look; SUBTITLES_PART=build, card, sideways or apart: only with the Build bar, beside a Soul's card, a phone on its side, or words of Souls close together)
 import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync,existsSync,readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const root=process.cwd(),run=process.env.SUBTITLES_OUT??root+'/.e2e/runs/subtitles-'+new Date().toISOString().replaceAll(':','-');mkdirSync(run,{recursive:true});
 const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
 const back=process.env.SUBTITLES_BACK?`url(data:image/png;base64,${readFileSync(process.env.SUBTITLES_BACK).toString('base64')})`:'linear-gradient(#cfe4f5 45%,#f4f6f8 45%)';
-const entry=`import './styles.css';import './world-chrome.css';import './Explore.css';import './god-ui/god-panel.css';import {BuildBar} from './god-ui/BuildBar.tsx';import {setBuildNodes} from './v2-engine/creator-build.ts';import {createRoot} from 'react-dom/client';import {useRef,useState,useEffect} from 'react';
+const entry=`import './styles.css';import './world-chrome.css';import './Explore.css';import './BringAgent.css';import './god-ui/god-panel.css';import {BuildBar} from './god-ui/BuildBar.tsx';import {setBuildNodes} from './v2-engine/creator-build.ts';import {createRoot} from 'react-dom/client';import {useRef,useState,useEffect} from 'react';
 import {DialogueDock} from './DialogueDock.tsx';import {ViewerFrame} from './ViewerFrame.tsx';import {SoulChip} from './SoulChip.tsx';import {paintSpeakingDot,headPlaces} from './dialogue-speaking.ts';import {subtitlesOnAir,chooseConversation} from './subtitles.ts';import {setPlaySpeed} from './v2-engine/history.ts';import {publishSession} from './auth-session.ts';
 // the picture: 1280x720, whole on a wide screen, the car in the middle on a phone; heads where the picture has them
 const HEADS={kit:['Kit',687,292,[0,1,0],9],oona:['Oona',610,304,[1,1,0],9],bram:['Bram',581,279,[1,1,2],10],ada:['Ada',300,300,[12,1,0],20],basil:['Basil',340,300,[13,1,0],20],juno:['Juno',1100,300,[-12,1,0],22],otis:['Otis',1140,300,[-13,1,0],22]};
@@ -18,12 +18,12 @@ const KINDS='park bench,camp stove,lantern,pine tree,water tank,picnic table,ten
 let tick=20000,n=0;const HEARS={kit:['oona','bram'],oona:['kit','bram'],bram:['kit','oona'],ada:['basil'],basil:['ada'],juno:['otis'],otis:['juno']};
 const said=(who,text,more={})=>({type:'edge',kind:'speech',tick,at:Date.now(),id:'l'+ ++n,from:{soulId:who,name:names[who]},channel:{kind:'earshot',radius:5},text,heardBy:HEARS[who],...more});
 function Labels(){useEffect(()=>{const els=Object.entries(HEADS).map(([id,[name,x,y,p,distance]])=>{const bubble=document.createElement('div'),tag=document.createElement('div');
-  bubble.className='world-speech-bubble';bubble.dataset.head=id;bubble.style.cssText='position:absolute;transform:translate(-50%,-100%);z-index:1';
+  bubble.className='world-speech-bubble';bubble.dataset.head=bubble.dataset.soulId=id;bubble.style.cssText='position:absolute;transform:translate(-50%,-100%);z-index:1';
   tag.textContent=name;tag.dataset.tag=id;tag.style.cssText='position:absolute;transform:translate(-50%,-100%);font:600 11px/1.25 system-ui,sans-serif;color:#fff;background:rgba(18,20,18,.66);padding:2px 7px 3px;border-radius:5px;white-space:nowrap';
-  document.querySelector('.world-viewport').append(tag,bubble);return {id,x,y,p,distance,bubble,tag};});
- const paint=()=>{const {s,x:ox}=place();headPlaces.clear();for(const e of els){const x=e.x*s+ox,y=e.y*s,away=window.__away.has(e.id),out=away||x<0||x>innerWidth;
-   e.tag.style.display=out?'none':'';e.tag.style.left=e.bubble.style.left=x+'px';e.tag.style.top=y+'px';e.bubble.style.top=(y-18)+'px';e.bubble.style.display=out?'none':'';
-   headPlaces.set(e.id,{p:e.p,x:away?1.6:x/innerWidth*2-1,y:1-y/innerHeight*2,ahead:e.distance,distance:e.distance});paintSpeakingDot(e.bubble,e.id,true,performance.now(),e.distance,!out);}};
+  document.querySelector('.world-viewport').append(tag);return {id,x,y,p,distance,bubble,tag};});
+ const paint=()=>{const {s,x:ox}=place();headPlaces.clear();window.__heads=m=>{for(const e of els)if(m[e.id])[e.x,e.y]=m[e.id];};for(const e of els){const x=e.x*s+ox,y=e.y*s,away=window.__away.has(e.id),out=away||x<0||x>innerWidth;
+   e.tag.style.display=out?'none':'';e.tag.style.left=e.bubble.style.left=x+'px';e.tag.style.top=y+'px';e.bubble.style.top=(y-18)+'px';e.bubble.style.translate='';/* LiveWorld writes it in every picture */e.bubble.style.display=out?'none':'';
+   headPlaces.set(e.id,{p:e.p,x:away?1.6:x/innerWidth*2-1,y:1-y/innerHeight*2,ahead:e.distance,distance:e.distance});paintSpeakingDot(e.bubble,e.id,true,performance.now(),e.distance,!out);if(!e.bubble.parentNode&&e.bubble.firstChild)document.querySelector('.world-viewport').append(e.bubble);/* as in the world: with its first line, already written */}};
  paint();const t=setInterval(paint,100);return()=>clearInterval(t);},[]);return null;}
 function App(){const frame=useRef(null),[edge,setEdge]=useState([]),[at,setAt]=useState(tick),[more,setMore]=useState({cameraMode:'broadcast',broadcastSoulId:'kit'}),[camera,setCamera]=useState(null),[scope,setScope]=useState('w'),[status,setStatus]=useState(null),[card,setCard]=useState(false),[active,setActive]=useState(true),[build,setBuild]=useState(null);
  useEffect(()=>{const t=setInterval(()=>{if(window.__still)return;tick+=5;setAt(tick);},250);return()=>clearInterval(t);},[]);
@@ -42,7 +42,7 @@ const js=out.outputFiles.find(f=>f.path.endsWith('.js')).contents,css=out.output
 if(existsSync(root+'/.e2e/browsers'))process.env.PLAYWRIGHT_BROWSERS_PATH=root+'/.e2e/browsers';
 const browser=await chromium.launch({headless:true}),errors=[];
 async function open(size,context){
- const c=context??await browser.newContext({viewport:size,hasTouch:size.width<=700,deviceScaleFactor:size.width<=700?2:1}),page=await c.newPage();page.on('pageerror',e=>errors.push(String(e)));
+ const c=context??await browser.newContext({viewport:size,hasTouch:size.width<=700||size.height<=430,deviceScaleFactor:size.width<=700?2:1}),page=await c.newPage();page.on('pageerror',e=>errors.push(String(e)));
  await page.route('**/*',r=>{const u=r.request().url();if(u.endsWith('/a.js'))return r.fulfill({contentType:'text/javascript',body:Buffer.from(js)});if(u.endsWith('/a.css'))return r.fulfill({contentType:'text/css',body:css+`\nhtml,body,#app,.human-world,.world-scene{margin:0;height:100%;overflow:hidden}#back{background-image:${back};background-size:max(100vw,calc(100vh*1280/720)) auto;background-repeat:no-repeat;background-position:min(0px,calc(50vw - 645/1280*max(100vw,calc(100vh*1280/720)))) 0}`});
   if(u.endsWith('/'))return r.fulfill({contentType:'text/html',body:'<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><link rel=stylesheet href=/a.css><div id=app></div><script type=module src=/a.js></script>'});return r.fulfill({status:404,body:''});});
  await page.goto('http://world.test/');await page.waitForFunction(()=>!!window.__say&&!!document.querySelector('[data-tag]'));return {page,context:c};
@@ -64,6 +64,7 @@ const SIZES=[['desktop',{width:1280,height:720}],['phone',{width:390,height:844}
 // #11103: God Mode's Build open. The world stands still meanwhile, so nothing but the bar itself can tell the lines to move
 const overBuild=async([name,size])=>{
  const {page,context}=await open(size),phone=name==='phone',bar=()=>page.evaluate(()=>{const r=document.querySelector('[data-build-bar]')?.getBoundingClientRect();return r?{y:r.top,bottom:r.bottom}:null;});
+ if(phone)await page.waitForFunction(()=>{const c=document.querySelector('.soul-chip');return c&&!c.getAnimations().length;}); // (its chip rests before the first line stands above it)
  for(const i of [1,3]){await page.evaluate(([w,t])=>window.__say(w,t),LINES[i]);await page.waitForTimeout(500);}await page.evaluate(()=>{window.__still=true;});await page.waitForTimeout(300);
  const low=await read(page);assert.equal(low.lines.length,2);const bottom=s=>Math.max(...s.lines.map(l=>l.bottom)),heights=[];
  const clear=async what=>{await page.waitForTimeout(250);const s=await read(page),b=await bar();await page.screenshot({path:`${run}/${name}-build-${what}.png`});heights.push([what,Math.round(b.y),s.lines.map(l=>[Math.round(l.y),Math.round(l.bottom)]),s.bubbles.length]);assert.equal(s.lines.length,2,what);assert.ok(bottom(s)<=b.y,`${what}: the lines end at ${bottom(s)}, the bar begins at ${b.y}`);assert.ok(b.y-bottom(s)<60,what+': just above it');return s;};
@@ -77,7 +78,10 @@ const overBuild=async([name,size])=>{
  if(phone){await page.waitForTimeout(300);const s=await read(page);await page.screenshot({path:`${run}/${name}-build-follow.png`});assert.equal(s.lines.length,0,'no line over the plate');assert.ok(s.bubbles.length>=1,'the words are over the heads');}else await clear('follow');
  await page.evaluate(()=>window.__state({cameraMode:'broadcast',selection:{soulId:null,entityId:null}}));await clear('broadcast-again');
  // with a card open as well: beside it on a wide screen, above the higher of the two on a phone
- await page.evaluate(()=>window.__card(true));await page.evaluate(()=>window.__state({}));const both=await clear('and-card');for(const l of both.lines)assert.ok(!over(l,both.panel),'clear of the card');await page.evaluate(()=>window.__card(false));
+ await page.evaluate(()=>window.__card(true));await page.evaluate(()=>window.__state({}));const both=await clear('and-card');for(const l of both.lines)assert.ok(!over(l,both.panel),'clear of the card');
+ // the chip that comes back at a phone's foot slides in from 4 px above: held at the start of it, while the bar closes and the lines are placed anew
+ await page.addStyleTag({content:'.soul-chip{animation-play-state:paused!important}'});await page.evaluate(()=>window.__card(false));
+ if(phone){await page.waitForSelector('.soul-chip');assert.equal(await page.evaluate(()=>new DOMMatrix(getComputedStyle(document.querySelector('.soul-chip')).transform).f),-4,'the chip is held above its place');}
  await page.click('[data-build-close]');await page.waitForTimeout(250);const after=await read(page);await page.screenshot({path:`${run}/${name}-build-closed.png`});assert.deepEqual(after.lines.map(l=>l.y),low.lines.map(l=>l.y),'down again');
  summary[name+'Build']=heights;await context.close();
 };
@@ -103,8 +107,60 @@ const besideCard=async([name,size])=>{
   assert.deepEqual((await read(page)).lines.map(l=>l.text.slice(0,4)),['Ada:'],'what others say stays');}
  await context.close();
 };
-if(process.env.SUBTITLES_PART){const part={build:overBuild,card:besideCard}[process.env.SUBTITLES_PART];for(const s of SIZES)await part(s);}
-else await Promise.all([...SIZES.map(overBuild),...SIZES.map(besideCard),...SIZES.map(async([name,size])=>{
+// #11039: a phone on its side, Build open: no words half behind the bar or its tray, neither under the picture nor over a head
+const sideways=async()=>{
+ const {page,context}=await open({width:844,height:390}),seen=[];for(const i of [1,3]){await page.evaluate(([w,t])=>window.__say(w,t),LINES[i]);await page.waitForTimeout(500);}await page.evaluate(()=>{window.__still=true;window.__build('select');});
+ for(const what of ['select','place']){if(what==='place')await page.click('[data-build-mode="place"]');await page.waitForTimeout(400);await page.screenshot({path:`${run}/sideways-${what}.png`});
+  const at=await page.evaluate(()=>{const box=e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom,text:e.textContent.slice(0,30)};};return {bar:box(document.querySelector('[data-build-bar]')),lines:[...document.querySelectorAll('.subtitles p')].map(box),bubbles:[...document.querySelectorAll('[data-speech-popup]')].filter(p=>!p.hidden).map(box)};});seen.push({what,...at});}
+ summary.sideways=seen;for(const {what,bar,lines,bubbles} of seen){assert.ok(lines.length+bubbles.length>=2,what);for(const l of [...lines,...bubbles])assert.ok(!over(l,bar)&&l.y>=0,`${what}: "${l.text}" is behind the bar`);}await context.close();
+};
+// words of Souls who stand close together: none over another, two lines and four, with the Build tray and without; no line moves when the heads go apart
+const apart=async([name,size])=>{
+ const {page,context}=await open(size),lines=()=>page.evaluate(()=>[...document.querySelectorAll('.world-speech-bubble:has(>.dialogue-popup:not([hidden]))')].map(e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom,up:Math.abs(parseFloat(e.style.marginTop||0)),text:e.textContent};}));
+ const y=name==='sideways'?340:400,all=name==='sideways'?2:4;/* a phone, upright or on its side, has room for two */await page.evaluate(y=>{window.__state({cameraMode:'manual'});window.__heads({kit:[640,y],oona:[668,y-8],bram:[610,y-3],ada:[655,y-14]});},y);
+ const seen={},bad=[],ok=(yes,what)=>{if(!yes)bad.push(what);},clear=async(what,n)=>{await page.waitForTimeout(700);const at=await lines(),bar=await page.evaluate(()=>{const r=document.querySelector('[data-build-bar]')?.getBoundingClientRect();return r?{x:r.left,y:r.top,right:r.right,bottom:r.bottom}:null;});await page.screenshot({path:`${run}/apart-${name}-${what}.png`});seen[what]=at.map(l=>[l.text,Math.round(l.y),l.up]);
+  assert.equal(at.length,n,what);for(const [i,a] of at.entries()){for(const b of at.slice(0,i))ok(!over(a,b),`${name}, ${what}: "${a.text}" and "${b.text}" lie over each other`);if(bar)ok(!over(a,bar),`${name}, ${what}: "${a.text}" is behind the bar`);}return at;};
+ const say=async(w,t)=>{await page.evaluate(([w,t])=>window.__say(w,t),[w,t]);await page.waitForTimeout(150);};
+ // every picture: how many lie over another
+ await page.evaluate(()=>{window.__over=0;const look=()=>{const l=[...document.querySelectorAll('.world-speech-bubble:has(>.dialogue-popup:not([hidden]))')].map(e=>e.getBoundingClientRect());l.forEach((a,i)=>l.slice(0,i).forEach(b=>{if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>6&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>6)window.__over++;}));requestAnimationFrame(look);};look();});
+ await say('kit','All aboard, off we go!');assert.deepEqual((await clear('one',1)).map(l=>l.up),[0]);
+ await say('oona','Wait for me.');ok((await clear('two',2)).filter(l=>!l.up).length===1,'two: the lowest stays on its head');
+ await page.evaluate(()=>{window.__still=true;window.__build('place');});await clear('two-tray',2);await page.click('[data-build-close]');await clear('two-again',2);
+ await say('bram','I am in, Kit.');await say('ada','Fresh bread!');ok((await clear('four',all)).filter(l=>!l.up).length===1,'four: the lowest stays on its head');{const n=await page.evaluate(()=>window.__over);ok(!n,`${name}: a line lay over another in ${n} pictures before it was placed`);}
+ await page.evaluate(()=>window.__build('place'));await clear('four-tray',all);
+ await page.click('[data-build-close]');
+ summary.bad=[...summary.bad??[],...bad];if(process.env.SUBTITLES_PART!=='apart')assert.deepEqual(bad,[]);
+ const before=(await lines()).map(l=>l.up);await page.evaluate(()=>{window.__still=false;window.__heads({kit:[640,400],oona:[900,392],bram:[380,397],ada:[200,386]});});await page.waitForTimeout(600);{const now=await lines();assert.ok(now.length>=2);assert.deepEqual(now.map(l=>l.up),before.slice(-now.length),'the heads go apart: no line moves on its head');}
+ await page.waitForFunction(()=>!document.querySelector('.world-speech-bubble>.dialogue-popup:not([hidden])'),null,{timeout:20000});for(const [w,t] of [['kit','All aboard!'],['oona','Wait for me.'],['bram','I am in.']])await say(w,t);await page.waitForTimeout(700);assert.deepEqual((await lines()).map(l=>l.up),[0,0,0].slice(0,all),'new lines: each on its head');
+ await page.evaluate(()=>window.__heads({kit:[640,400],oona:[668,392]}));await page.evaluate(()=>window.__state({cameraMode:'broadcast'}));await page.waitForTimeout(700);assert.equal(await page.evaluate(()=>[...document.querySelectorAll('.world-speech-bubble')].filter(e=>e.style.marginTop).length),0,'nothing with subtitles');
+ (summary.apart??={})[name]=seen;await context.close();
+};
+// the same with four short lines and the buttons of two conversations: they stand beside the words that went up, with the tray and without, and go back when the words have ended
+const button=async()=>{
+ const {page,context}=await open({width:844,height:390}),button=()=>page.evaluate(()=>[...document.querySelectorAll('.conversation-marker')].map(e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom};}));
+ for(const [who,text] of [['basil','Any bread?'],['ada','Fresh bread!'],['kit','All aboard!'],['oona','Wait for me.'],['bram','I am in.']]){await page.evaluate(([w,t])=>window.__say(w,t),[who,text]);await page.waitForTimeout(400);}
+ await page.evaluate(()=>{window.__still=true;window.__state({cameraMode:'manual',speechAnchors:['kit','oona','bram','ada','basil'].map((soulId,i)=>({soulId,x:390+i%3*30,y:165,visible:true,distance:9}))});});
+ // the buttons themselves: round, their sign in the middle; on a touch screen New Soul shows its sign and no cut word
+ const drawn=await page.evaluate(()=>{const off=(a,b)=>Math.max(Math.abs(a.left+a.right-b.left-b.right),Math.abs(a.top+a.bottom-b.top-b.bottom))/2,signs=[...document.querySelectorAll('.conversation-marker')].map(e=>({off:off(e.getBoundingClientRect(),e.querySelector('svg').getBoundingClientRect()),round:getComputedStyle(e).borderRadius,wide:e.offsetWidth,high:e.offsetHeight}));
+  document.querySelector('.hud-left').insertAdjacentHTML('beforeend','<a class="bring-agent-open" href="#join"><svg viewBox="0 0 20 20"></svg><span>New Soul</span></a>');const a=document.querySelector('.bring-agent-open'),b=a.getBoundingClientRect(),t=a.querySelector('span'),w=t.getBoundingClientRect(),r={signs,newSoul:{wide:b.width,word:w.width,off:off(b,a.querySelector('svg').getBoundingClientRect())}};a.remove();return r;});
+ (summary.button??={}).drawn=drawn;assert.equal(drawn.signs.length,2);for(const s of drawn.signs){assert.ok(s.off<=1,`the button's sign is ${s.off} px off its middle`);assert.equal(s.round,'50%');assert.equal(s.wide,s.high);}assert.ok(drawn.newSoul.word<=1&&drawn.newSoul.off<=1,'New Soul: '+JSON.stringify(drawn.newSoul));
+ // a line goes with its card: how long a card stands without words to read
+ await page.evaluate(()=>{window.__bare=0;let was=performance.now();const look=()=>{const now=performance.now();if([...document.querySelectorAll('.dialogue-popup:not([hidden])')].some(p=>{const card=+getComputedStyle(p.parentElement).opacity,words=+getComputedStyle(p).opacity*card;return p.classList.contains('fading')&&card>.25&&words<.15;}))window.__bare+=now-was;was=now;requestAnimationFrame(look);};look();});
+ const beside=async what=>{await page.waitForTimeout(700);await page.screenshot({path:`${run}/sideways-button-${what}.png`});
+  const bar=await page.evaluate(()=>document.querySelector('[data-build-bar]')?.getBoundingClientRect().top??innerHeight),up=(await page.evaluate(()=>[...document.querySelectorAll('.world-speech-bubble')].filter(e=>e.style.marginTop).map(e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom,text:e.textContent};}))),both=await button();
+  (summary.button??={})[what]={both,bar,up};assert.equal(both.length,2);assert.ok(up.length>=(what==='tray'?2:1),`${what}: ${up.length} lines went up`);for(const b of both){for(const w of up)assert.ok(w.bottom<=bar&&!over(w,b),`${what}: "${w.text}" is behind the button`);assert.ok(b.x>=0&&b.bottom<=bar,what+': the button is seen');}assert.ok(!over(...both),what+': nor one button behind the other');};
+ await beside('closed');await page.evaluate(()=>window.__build('place'));await beside('tray');await page.click('[data-build-close]');await beside('closed-again');
+ await page.evaluate(()=>{window.__still=false;});await page.waitForFunction(()=>!document.querySelector('.world-speech-bubble>.dialogue-popup:not([hidden])'),null,{timeout:20000});await page.waitForTimeout(600);assert.equal(await page.evaluate(()=>[...document.querySelectorAll('.conversation-marker')].filter(e=>e.style.marginLeft).length),0,'the words have ended: the buttons are back');{const bare=Math.round(await page.evaluate(()=>window.__bare));summary.button.bare=bare;assert.ok(bare<=100,`a card stood ${bare} ms without its words`);}
+ // two lines wide apart, each on its head, one of them under the button: it goes aside as well
+ await page.evaluate(()=>{window.__heads({kit:[637,255],bram:[1100,255]});window.__say('kit','All aboard!');window.__say('bram','I am in.');});await page.waitForTimeout(900);await page.screenshot({path:`${run}/sideways-button-apart.png`});
+ const alone=await page.evaluate(()=>[...document.querySelectorAll('.world-speech-bubble:has(>.dialogue-popup:not([hidden]))')].map(e=>{const r=e.getBoundingClientRect();return {x:r.left,y:r.top,right:r.right,bottom:r.bottom,text:e.textContent,up:e.style.marginTop};})),there=await button();
+ summary.button.apart={alone,there};assert.deepEqual(alone.map(w=>w.up),['','']);assert.ok(there.length>0);for(const b of there)for(const w of alone)assert.ok(!over(w,b),`apart: "${w.text}" is behind the button`);await context.close();
+};
+const WIDE=[['desktop',{width:1280,height:720}],['sideways',{width:844,height:390}]];
+if(process.env.SUBTITLES_PART==='sideways'){await sideways();await button();}
+else if(process.env.SUBTITLES_PART==='apart'){for(const s of WIDE)await apart(s);assert.deepEqual(summary.bad,[]);}
+else if(process.env.SUBTITLES_PART){const part={build:overBuild,card:besideCard}[process.env.SUBTITLES_PART];for(const s of SIZES)await part(s);}
+else await Promise.all([sideways(),button(),...WIDE.map(apart),...SIZES.map(overBuild),...SIZES.map(besideCard),...SIZES.map(async([name,size])=>{
  const {page,context}=await open(size),phone=name==='phone';
  await page.evaluate(([w,t])=>window.__say(w,t),LINES[1]);await page.waitForTimeout(700);const one=await read(page);
  assert.equal(one.lines.length,1);await page.screenshot({path:`${run}/${name}-one-speaker.png`});

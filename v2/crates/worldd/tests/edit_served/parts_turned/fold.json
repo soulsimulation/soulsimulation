@@ -1,0 +1,78 @@
+{
+ "format": "souls-entry/1",
+ "kind": "atelier:fold",
+ "owner": "thing",
+ "geometry": {
+  "under": "open",
+  "bounds_mm": [
+   7300,
+   2000,
+   11000
+  ],
+  "solids_mm": [
+   [
+    -3550,
+    0,
+    50,
+    4525,
+    0,
+    0,
+    2000
+   ],
+   [
+    3550,
+    0,
+    50,
+    4525,
+    0,
+    0,
+    2000
+   ],
+   [
+    0,
+    4475,
+    3500,
+    50,
+    0,
+    0,
+    2000
+   ],
+   [
+    -2050,
+    -4475,
+    1550,
+    50,
+    0,
+    0,
+    2000
+   ],
+   [
+    2050,
+    -4475,
+    1550,
+    50,
+    0,
+    0,
+    2000
+   ],
+   [
+    0,
+    -5475,
+    2200,
+    50,
+    0,
+    0,
+    2000
+   ]
+  ]
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "text": {
+  "card": "Four walls 2 m high with a door, and a wall before the door: one walks in, and nothing long is carried in."
+ },
+ "card": {
+  "text": "card"
+ }
+}
