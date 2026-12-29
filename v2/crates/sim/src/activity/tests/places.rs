@@ -844,9 +844,10 @@ fn i11932_a_pair_across_a_table_is_laid_on_free_ground() {
             k.roles[1].stands = vec![(Vec3::new(275_000, 0, 0), 270_000)];
         }
         for r in &mut w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").roles {
-            (r.within, r.across) = (within, true);
+            r.within = within;
         }
-        w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").beat = beat;
+        let k = w.acts.kinds.get_mut(&n(PAIR)).expect("the pair");
+        (k.across, k.beat) = (true, beat);
         let act = w.pair(0, 1, 0);
         let (root, bodies) = (w.root, w.bodies.clone());
         let o = w.c.body(bodies[0]).expect("a body").pose.position;
@@ -970,8 +971,9 @@ fn i11932_a_circle_keeps_what_stands_in_its_middle() {
         let mut w = world(count + 1, 0x79);
         shaped(&mut w, replica::arrange::Shape::Ring, 900_000, 30);
         for r in &mut w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").roles {
-            (r.within, r.across) = (Some(5_000_000), across);
+            r.within = Some(5_000_000);
         }
+        w.acts.kinds.get_mut(&n(PAIR)).expect("the pair").across = across;
         let act = w.propose(0, 1_000);
         w.join_at(0, act, "test:first", 1_000).expect("the lead");
         for who in 1..count {

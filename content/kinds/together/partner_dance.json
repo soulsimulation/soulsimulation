@@ -29,6 +29,7 @@
  },
  "forms": {},
  "roles": {
+  "across": true,
   "one": {
    "need": "required",
    "places": {
@@ -36,8 +37,7 @@
     "within_mm": 3000
    },
    "move": "hold_hand",
-   "on_beat": true,
-   "across": true
+   "on_beat": true
   },
   "other": {
    "need": "required",
@@ -50,8 +50,7 @@
     "facing": "partner"
    },
    "move": "hold_hand",
-   "on_beat": true,
-   "across": true
+   "on_beat": true
   }
  },
  "motion": {

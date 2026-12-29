@@ -71,6 +71,7 @@
  },
  "forms": {},
  "roles": {
+  "across": true,
   "one": {
    "need": "required",
    "places": {
@@ -79,8 +80,7 @@
      "one"
     ]
    },
-   "move": "hold_hand",
-   "across": true
+   "move": "hold_hand"
   },
   "other": {
    "need": "required",
@@ -90,8 +90,7 @@
      "other"
     ]
    },
-   "move": "hold_hand",
-   "across": true
+   "move": "hold_hand"
   }
  },
  "motion": {

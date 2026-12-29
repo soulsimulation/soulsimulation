@@ -303,6 +303,13 @@ fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Resul
                 return at(p, "a name in lower_snake_case");
             }
             match role.as_str() {
+                // #11932: two of its members need the ground between them free. A role may have the name.
+                "across" if v.obj().is_none() => {
+                    if *v != Json::Bool(true) {
+                        return at(p, "true, or left out");
+                    }
+                    continue;
+                }
                 "lasts_s" => {
                     if !whole(Some(v), 1) {
                         return at(
@@ -380,7 +387,7 @@ fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Resul
                 o,
                 &[
                     "need", "least", "turns", "crew", "places", "move", "moves", "on_beat",
-                    "follows", "across", "open", "part", "turn", "leads", "handed",
+                    "follows", "open", "part", "turn", "leads", "handed",
                 ],
                 &p,
             )?;
@@ -424,7 +431,6 @@ fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Resul
                 ("turns", "false, or left out"),
                 ("follows", "true, or left out"),
                 ("on_beat", "true, or left out"),
-                ("across", "true, or left out"),
             ] {
                 let want = k != "turns";
                 if v.get(k).is_some_and(|b| *b != Json::Bool(want)) {
@@ -507,7 +513,7 @@ fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Resul
                     let ok = n.str().is_some_and(|n| {
                         n != role.as_str()
                             && !matches!(n, "now" | "lasts_s")
-                            && table.iter().any(|(k, _)| k == n)
+                            && table.iter().any(|(k, v)| k == n && v.obj().is_some())
                     });
                     if !ok || list[..i].contains(n) {
                         return at(format!("{lp}.{i}"), "names another role of this kind, once");
@@ -1336,8 +1342,8 @@ fn not_too_many(entry: &Json) -> Result<(), Why> {
         ));
     }
     let roles = entry.get("roles").and_then(Json::obj).unwrap_or(&[]).iter();
-    let named = roles.map(|(n, _)| n.as_str());
-    let roles: Vec<&str> = named.filter(|n| *n != "now" && *n != "lasts_s").collect();
+    let named = roles.filter(|(n, v)| n != "now" && n != "lasts_s" && !(n == "across" && v.obj().is_none()));
+    let roles: Vec<&str> = named.map(|(n, _)| n.as_str()).collect();
     if roles.len() > ROLES_MOST {
         return no(format!(
             "roles has {} roles; an activity has at most {ROLES_MOST}",
@@ -4058,7 +4064,7 @@ mod tests {
             )
         };
         let good = r#"{"host": {"need": "required", "places": {"in": "this", "slots": ["head"]}},
-            "guest": {"need": "optional", "places": {"in": "here", "within_mm": 3000}}, "lasts_s": 90}"#;
+            "guest": {"need": "optional", "places": {"in": "here", "within_mm": 3000}}, "lasts_s": 90, "across": true}"#;
         assert!(
             read(toast(good, "").as_bytes(), &|_| false).is_ok(),
             "{:?}",
@@ -4121,6 +4127,8 @@ mod tests {
                 "roles.guest.part.while.field",
             ),
             (r#"{"lasts_s": 0}"#, "roles.lasts_s"),
+            (r#"{"across": false}"#, "roles.across"),
+            (r#"{"across": 1}"#, "roles.across"),
             (r#"{"now": {"floor": "nobody"}}"#, "roles.now.floor"),
             // #8648: a floor that goes with a held thing names one link of most 1 from a thing, and nothing else
             (r#"{"now": {"floor": {"held": "none"}}}"#, "roles.now.floor"),

@@ -85,7 +85,6 @@ fn lecture() -> ActivityKind {
         }),
         least: 1,
         turns: true,
-        across: false,
     };
     ActivityKind {
         name: name(&full(LECTURE)),
@@ -99,6 +98,7 @@ fn lecture() -> ActivityKind {
         most: 121,
         beat: false,
         follows: None,
+        across: false,
     }
 }
 

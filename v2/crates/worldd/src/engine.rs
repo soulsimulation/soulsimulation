@@ -6137,7 +6137,7 @@ impl Engine {
                         match names.map(|n| kind.role(n)) {
                             [Some(r0), Some(r1)] => {
                                 let to_lay =
-                                    (kind.across() && e.lays_places(offer)).then_some(town);
+                                    (kind.across && e.lays_places(offer)).then_some(town);
                                 laid_ahead(c, to_lay, kind, step, [(asker, r0), (a.body, r1)])?
                             }
                             _ => Vec::new(),

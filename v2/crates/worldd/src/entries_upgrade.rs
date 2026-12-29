@@ -2726,6 +2726,61 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// #11932: that two of an activity's members need the ground between them free (`roles.across`) is no part of its
+    /// pin: the shipped entries that say it come to a world and to a fork that have them without it, and go back.
+    #[test]
+    fn a_line_beside_the_roles_comes_to_a_world_and_to_a_fork() {
+        let content =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/together");
+        let d = scratch("across");
+        let (mut had, mut has) = (Vec::new(), Vec::new());
+        let mut files: Vec<PathBuf> = std::fs::read_dir(content)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .collect();
+        files.sort();
+        for f in files {
+            let shipped = std::fs::read_to_string(&f).unwrap();
+            let without = shipped.replacen("  \"across\": true,\n", "", 1);
+            if without != shipped {
+                had.push((name_of(&f).to_owned(), without));
+                has.push((name_of(&f).to_owned(), shipped));
+            }
+        }
+        assert!(has.len() >= 7, "SETUP: {} say it", has.len());
+        let of = |at: &str, files: &[(String, String)]| {
+            let files: Vec<_> = files.iter().map(|(n, t)| (n.as_str(), t.clone())).collect();
+            library(&d.join(at), &files)
+        };
+        let (old, new) = (of("old", &had), of("release", &has));
+        let across = |at: &Path| {
+            let mut entries = Vec::new();
+            serve::entries(at, &mut entries).unwrap();
+            let kinds = crate::activity_kinds::activity_kinds(&entries).unwrap();
+            assert_eq!(kinds.len(), has.len());
+            let says = kinds.iter().filter(|k| k.across).count();
+            let pins: Vec<Name> = kinds.into_iter().map(|k| k.name).collect();
+            (says, pins)
+        };
+        let ((none, was), (all, now)) = (across(&old), across(&new));
+        assert_eq!((none, all), (0, has.len()));
+        assert_eq!(was, now, "the pins");
+        for (made, from, to) in [("there", &old, &new), ("back", &new, &old)] {
+            std::fs::create_dir_all(d.join(made)).unwrap();
+            let w = fork_with(&d.join(made), from);
+            let (at, fork) = (w.join("world.json"), ", \"fork\": true");
+            let marked = std::fs::read_to_string(&at).unwrap();
+            assert!(marked.contains(fork), "SETUP: marked as a fork");
+            for meta in [marked.replace(fork, ""), marked] {
+                std::fs::write(&at, meta).unwrap();
+                let p = plan(&w, to, By::Release).unwrap();
+                assert!(p.refused.is_empty(), "{:?}", p.refused);
+                assert_eq!((p.changes.len(), p.held), (has.len(), vec![]), "{made}");
+            }
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// #10234: a kill at any step of what a stage writes for a fork leaves its entries as they were, right by its
     /// start's check; the stage run again finishes, and the check takes what it puts in. A kill at any step of the swap
     /// leaves the old entries or the new ones, whole, and the check takes either.

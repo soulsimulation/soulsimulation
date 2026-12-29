@@ -1501,11 +1501,16 @@ function bounds(f, path, err) {
  *  sized by how many hold it). */
 function roles(entry, err) {
   const table = section(entry, 'roles', err), links = isObj(entry.links) ? entry.links : {}, slots = isObj(entry.slots) ? entry.slots : {};
-  const named = Object.keys(table).filter(n => n !== 'now' && n !== 'lasts_s');
+  const isAcross = (n) => n === 'across' && !isObj(table[n]);
+  const named = Object.keys(table).filter(n => n !== 'now' && n !== 'lasts_s' && !isAcross(n));
   if (named.length > ROLES_MOST) err('roles', `kind.too-many: ${named.length} roles; an activity has at most ${ROLES_MOST}`);
   for (const n of named) if (n.length > ROLE_NAME_MOST) err(`roles.${n.slice(0, ROLE_NAME_MOST)}…`, `a role's name is a short plain word, ${ROLE_NAME_MOST} letters at most`);
   for (const [name, r] of Object.entries(table)) {
     if (name === 'now') continue; // the activity's now line, a member of this section (below), never a role
+    if (isAcross(name)) { // #11932: two of its members need the ground between them free; a role may have the name
+      if (r !== true) err('roles.across', 'true, or left out');
+      continue;
+    }
     if (name === 'lasts_s') { // #6481: how long a proposal of this activity lasts, s (else 60; 180 with a shape), never a role
       if (!(isInt(r) && r > 0)) err('roles.lasts_s', 'how long a proposal lasts: a whole number of seconds above zero');
       continue;
@@ -1513,7 +1518,7 @@ function roles(entry, err) {
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }
-    only(r, ['need', 'least', 'turns', 'crew', 'places', 'move', 'moves', 'on_beat', 'follows', 'across', 'open', 'part', 'turn', 'leads', 'handed'], p, err);
+    only(r, ['need', 'least', 'turns', 'crew', 'places', 'move', 'moves', 'on_beat', 'follows', 'open', 'part', 'turn', 'leads', 'handed'], p, err);
     // #6373: how many members the role needs before the activity starts (absent: none when optional, else one), and
     // `turns: false` when its members are never turned to face the others (hands on a load).
     if (r.least !== undefined && !(isInt(r.least) && r.least >= 0)) err(`${p}.least`, 'a whole number, zero or more, or left out');
@@ -1533,7 +1538,7 @@ function roles(entry, err) {
     if (r.leads !== undefined) {
       if (!Array.isArray(r.leads) || !r.leads.length) err(`${p}.leads`, 'a list of this kind\'s other roles, never empty');
       else r.leads.forEach((n, i) => {
-        if (typeof n !== 'string' || n === name || n === 'now' || n === 'lasts_s' || !(n in table) || r.leads.indexOf(n) < i) err(`${p}.leads.${i}`, 'names another role of this kind, once');
+        if (typeof n !== 'string' || n === name || n === 'now' || n === 'lasts_s' || isAcross(n) || !(n in table) || r.leads.indexOf(n) < i) err(`${p}.leads.${i}`, 'names another role of this kind, once');
       });
     }
     // #10932: what an act's step may offer whoever holds this role, and whose; without it nothing is ever offered here.
@@ -1551,8 +1556,6 @@ function roles(entry, err) {
     if (r.follows !== undefined && r.follows !== true) err(`${p}.follows`, 'true, or left out');
     // 0.134 T3: the move begins on the world's beat, and again on the next after it ends, until the member leaves.
     if (r.on_beat !== undefined && r.on_beat !== true) err(`${p}.on_beat`, 'true, or left out');
-    // #11932: two of its members stand with nothing solid between them.
-    if (r.across !== undefined && r.across !== true) err(`${p}.across`, 'true, or left out');
     if (!ROLE_NEEDS.includes(r.need)) err(`${p}.need`, `one of ${ROLE_NEEDS.join(', ')}`);
     // 0.134 T1: the move (content/moves) a member of this role aims at the other member when the activity starts.
     if (r.move !== undefined && !(typeof r.move === 'string' && (/^[a-z][a-z0-9_]*$/.test(r.move) || FULL.test(r.move)))) err(`${p}.move`, 'a movement by its name, or one of another kind by its full name');

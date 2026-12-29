@@ -29,6 +29,7 @@
  },
  "forms": {},
  "roles": {
+  "across": true,
   "one": {
    "need": "required",
    "places": {
@@ -36,8 +37,7 @@
     "within_mm": 5000
    },
    "move": "dance",
-   "on_beat": true,
-   "across": true
+   "on_beat": true
   },
   "other": {
    "need": "required",
@@ -49,8 +49,7 @@
     "facing": "centre"
    },
    "move": "dance",
-   "on_beat": true,
-   "across": true
+   "on_beat": true
   }
  },
  "motion": {

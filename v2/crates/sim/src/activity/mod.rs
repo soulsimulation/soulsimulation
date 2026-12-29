@@ -256,7 +256,6 @@ fn stand_in(kind: &Name, roles: &BTreeSet<Name>) -> ActivityKind {
                 link: None,
                 least: 0,
                 turns: false,
-                across: false,
             })
             .collect(),
         proposal_lasts: 0,
@@ -264,6 +263,7 @@ fn stand_in(kind: &Name, roles: &BTreeSet<Name>) -> ActivityKind {
         most: usize::MAX,
         beat: false,
         follows: None,
+        across: false,
     }
 }
 
@@ -3265,7 +3265,7 @@ impl Activities {
                         })
                     })
                     .collect();
-                let two = kind.across() && l.node.members.len() == 2;
+                let two = kind.across && l.node.members.len() == 2;
                 let round = !two && laid.first().is_some_and(|m| !open(m.body, node, o, o));
                 let others: Vec<(Vec3, Size)> = still(*activity, node)
                     .into_iter()
@@ -3277,7 +3277,7 @@ impl Activities {
                     true => places::Lay::At((0, 0)),
                     false => {
                         // A dance has room around each member too: they move there, beat after beat.
-                        let spare = (kind.across() && kind.beat).then_some(places::SPARE);
+                        let spare = (kind.across && kind.beat).then_some(places::SPARE);
                         places::lay(&laid, o, &others, spare, search, &mut asks, |m, v, way| {
                             let p = by(m.place, v);
                             let to = match way {
