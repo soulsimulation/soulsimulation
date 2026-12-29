@@ -459,8 +459,10 @@ stack: `start`; `status` each second until it says connected, synced and in the 
 Each run appends one line to `canary.jsonl` (kept eight days in the Actions cache, `canary-state-*`): `at`, `ok`, the
 step that failed and its refusal's name, `signin_s`, `receipt_s`, the client's version, the version the world serves,
 the world's build, and `woke: true` when the look (`WATCH_TOKEN`) said the world was asleep at the start (it then
-measures the wake too). The run's public log is one line of counts; each run's job summary has the day so far (UTC),
-the same as `node v2/tools/ops/watch/canary.mjs --day <YYYY-MM-DD> --out canary.jsonl`: runs, failures, median and
+measures the wake too). The run's public log is one line of counts, with the step that failed and its refusal's name.
+A failed run is a red job in a green run, so a look at the workflow shows it and nobody is mailed every five minutes.
+Each run's job summary has the day so far (UTC), the same as
+`node v2/tools/ops/watch/canary.mjs --day <YYYY-MM-DD> --out canary.jsonl`: runs, failures, median and
 worst seconds to the receipt, and the share of runs that woke the world. The last run of a day has the whole day.
 
 ### Making the test Soul (once, the owner)
@@ -488,9 +490,9 @@ Its messages go where the watcher's go: the Discord channel when `WATCH_DISCORD_
 
 ### What its messages mean
 
-Two failed runs in a row send one message; the first good run after them sends one; nothing in between. A message
-that could not be sent is sent on the next run. A failed run is a reason to look, never to restart anything: a
-restart by hand hides the cause.
+Two failed runs in a row send one message, and while it lasts one more each day; the first good run after them sends
+one. A message that could not be sent is sent on the next run. A failed run is a reason to look, never to restart
+anything: a restart by hand hides the cause.
 
 | message | what failed | where to look |
 |---|---|---|
@@ -500,6 +502,7 @@ restart by hand hides the cause.
 | `... at status: not-connected` | the client never connected in 60 s | the gateway of `release-probe`, the front door's socket route, and whether the world woke (the watcher's messages) |
 | `... at status: not-in-world` or `syncing` | connected, but its body is not in its copy in 60 s | the world's log; a body gone from the world |
 | `... at act: <refusal>` | the world refused the wave by that name | the world's log for that refusal |
+| `... at act: intent.stale-seq` | the Soul's acts are numbered below what the world has seen: a client that starts with no notes, after the gateway started anew (#11824) | the client's release: it is the client that numbers. An owner whose Soul starts on another computer meets the same |
 | `... at act: timeout` or `still-running` | the wave's receipt did not end in 60 s | a stalled world (the watcher's `stalled` or `lag`) |
 | `... at quit: <refusal>` | the client's background process did not end | the client's release (it ended with the runner) |
 | `Souls recovered: the canary Soul acts on production again (...)` | a good run after a told failure, with its two times | nothing |

@@ -26,9 +26,13 @@
 // (`--look`, the watcher's GET /ops/watch) said the world was asleep at the start. Nothing secret is in it: the
 // client's answers are read as JSON and only those fields are taken; no answer's text is kept or printed.
 //
-// Two failed runs in a row send one message through the watcher's sink (watch.mjs `sink`); the first good run after
-// that sends one. Nothing in between. A message not delivered is tried again on the next run (the change is only
-// recorded once delivered). The state (`--state`) is two numbers. It reports; it restarts nothing.
+// Two failed runs in a row send one message through the watcher's sink (watch.mjs `sink`), and while it lasts one more
+// each day (AGAIN_MS), so a failure of weeks is never only its first message; the first good run after that sends one.
+// A message not delivered is tried again on the next run (the change is only recorded once delivered). The state
+// (`--state`): the failed runs in a row, and when it was told. It reports; it restarts nothing.
+//
+// The printed line names the step that failed and its refusal. `--last` then ends with 1 when the newest line is not
+// ok: the job asks it last, once its lines are saved, so a failed run is a red job.
 //
 // The Soul's credentials come from the environment variable CANARY_SOUL (the repository secret; `--pack` makes its
 // value) and are written into the Souls folder beside the client for the run, never printed, cached or uploaded.
@@ -36,6 +40,7 @@
 //   node canary.mjs --client <souls folder>/soul.mjs --world <world url> --state <state.json> --out <canary.jsonl>
 //                   --sink <sink> [--look <instances.json>]
 //       one run; prints one line of counts. With CANARY_SOUL unset: `canary: not configured`, exit 0.
+//   node canary.mjs --last --out <canary.jsonl>                  ends with 1, named, when the newest run failed
 //   node canary.mjs --day <YYYY-MM-DD> --out <canary.jsonl>      that day's summary (daySummary), one JSON line
 //   node canary.mjs --pack <paired Souls home (.souls)>          the secret's value on stdout, which must not be a
 //                                                                terminal: pipe it into `gh secret set CANARY_SOUL`
@@ -52,6 +57,8 @@ export const RUN_MS = 240_000;
 export const POLL_MS = 1_000;
 export const ALERT_AFTER = 2;
 export const KEEP_DAYS = 8;
+/** How often a failure that lasts is told again. */
+export const AGAIN_MS = 86_400_000;
 /** The files of a Souls home the secret carries: the world's address and the Soul's token. */
 export const HOME_FILES = ['config.json', 'credentials.json'];
 
@@ -114,21 +121,25 @@ export async function runOnce({ exec, fetchClient = null, asleep = null, now = D
 }
 
 /**
- * The two-in-a-row rule. `state` is `{ failed, told }`: failed runs in a row, and whether the owner was told so.
+ * The two-in-a-row rule. `state` is `{ failed, told, at }`: failed runs in a row, whether the owner was told so, and the
+ * time of the run that last told it (none in a state from before it was kept: such a failure is told again at once).
  * Returns the message to send, if any; `state` to keep when it is delivered (or there is none), `kept` when it is not
  * (the change is recorded only once delivered, so it is sent again on the next run).
  */
 export function decide(state, line) {
-  const failed = line.ok ? 0 : (state?.failed ?? 0) + 1, told = state?.told === true;
-  let message = null, next = told;
-  if (!line.ok && failed >= ALERT_AFTER && !told) {
-    message = `Souls alert: the canary Soul cannot act on production (${failed} runs in a row; the last failed at ${line.step}: ${line.refusal}). A reason to look, not to restart: v2/docs/runbook/alerts.md, "The canary".`;
+  const failed = line.ok ? 0 : (state?.failed ?? 0) + 1, told = state?.told === true, at = told ? state.at ?? null : null;
+  const due = told && !(Date.parse(line.at) - Date.parse(at) < AGAIN_MS);
+  let message = null, next = told, when = at;
+  if (!line.ok && failed >= ALERT_AFTER && (!told || due)) {
+    message = `Souls alert: the canary Soul ${told ? 'still ' : ''}cannot act on production (${failed} runs in a row; the last failed at ${line.step}: ${line.refusal}). A reason to look, not to restart: v2/docs/runbook/alerts.md, "The canary".`;
     next = true;
+    when = line.at;
   } else if (line.ok && told) {
     message = `Souls recovered: the canary Soul acts on production again (signed in in ${line.signin_s} s, receipt in ${line.receipt_s} s).`;
     next = false;
+    when = null;
   }
-  return { message, state: { failed, told: next }, kept: { failed, told } };
+  return { message, state: { failed, told: next, at: when }, kept: { failed, told, at } };
 }
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null; };
@@ -232,6 +243,11 @@ if (isMain(import.meta.url)) {
     console.log(JSON.stringify(daySummary(readLines(opt('out'), Date.parse(`${opt('day')}T23:59:59Z`) || Date.now()), opt('day'))));
     process.exit(0);
   }
+  if (argv.includes('--last')) {
+    const l = readLines(opt('out')).at(-1);
+    if (l && !l.ok) { console.log(`::error title=The test Soul cannot act::the last run failed at ${l.step}: ${l.refusal}. What it means: v2/docs/runbook/alerts.md, "The canary"`); process.exit(1); }
+    process.exit(0);
+  }
   const secret = process.env.CANARY_SOUL;
   delete process.env.CANARY_SOUL; // the client never sees it
   if (!secret) { console.log('canary: not configured'); process.exit(0); }
@@ -250,6 +266,6 @@ if (isMain(import.meta.url)) {
   const delivered = d.message ? await sink(opt('sink'))(d.message) : true;
   writeFileSync(`${statePath}.tmp`, JSON.stringify(delivered ? d.state : d.kept));
   renameSync(`${statePath}.tmp`, statePath);
-  // Counts only: the log is public.
-  console.log(JSON.stringify({ at: line.at, ok: line.ok, step: line.step, signin_s: line.signin_s, receipt_s: line.receipt_s, sent: d.message && delivered ? 1 : 0 }));
+  // Counts and names only: the log is public.
+  console.log(JSON.stringify({ at: line.at, ok: line.ok, step: line.step, refusal: line.refusal, signin_s: line.signin_s, receipt_s: line.receipt_s, sent: d.message && delivered ? 1 : 0 }));
 }

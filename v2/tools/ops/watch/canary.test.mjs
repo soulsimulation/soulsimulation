@@ -66,16 +66,43 @@ test('start refused twice, then good: exactly one alert, then one recovery', asy
   assert.equal(sent.length, 2, sent.join('\n'));
   assert.match(sent[0], /^Souls alert: the canary Soul cannot act on production \(2 runs in a row; the last failed at start: token\.refused\)/);
   assert.match(sent[1], /^Souls recovered: the canary Soul acts on production again \(signed in in 2\.1 s, receipt in 1\.6 s\)/);
-  assert.deepEqual(state, { failed: 0, told: false });
+  assert.deepEqual(state, { failed: 0, told: false, at: null });
   // The detail's words are never in a line or a message.
   assert.ok(!JSON.stringify(lines).includes('refused this Soul'));
 });
 
-test('a long failure sends nothing after its first message', () => {
-  let state = {}, n = 0;
-  for (let i = 0; i < 10; i++) { const d = decide(state, { ok: false, step: 'act', refusal: 'timeout' }); n += d.message ? 1 : 0; state = d.state; }
-  assert.equal(n, 1);
-  assert.deepEqual(state, { failed: 10, told: true });
+test('a long failure is told once, then once more each day it lasts, and its end once', () => {
+  const t0 = Date.parse('2026-12-07T12:00:00Z'), at = (i) => new Date(t0 + i * 300_000).toISOString();
+  let state = {};
+  const sent = [];
+  for (let i = 0; i < 3 * 288; i++) { const d = decide(state, { at: at(i), ok: false, step: 'act', refusal: 'intent.stale-seq' }); if (d.message) sent.push([i, d.message]); state = d.state; }
+  assert.deepEqual(sent.map(([i]) => i), [1, 289, 577]);
+  assert.match(sent[0][1], /the canary Soul cannot act on production \(2 runs in a row; the last failed at act: intent\.stale-seq\)/);
+  assert.match(sent[1][1], /the canary Soul still cannot act on production \(290 runs in a row; the last failed at act: intent\.stale-seq\)/);
+  assert.deepEqual(state, { failed: 864, told: true, at: at(577) });
+  const good = decide(state, { at: at(864), ok: true, signin_s: 4, receipt_s: 2 });
+  assert.match(good.message, /^Souls recovered/);
+  assert.deepEqual(good.state, { failed: 0, told: false, at: null });
+});
+
+test('a failure told before its time was kept is told again at once', () => {
+  const d = decide({ failed: 2700, told: true }, { at: '2026-12-29T12:00:00.000Z', ok: false, step: 'act', refusal: 'intent.stale-seq' });
+  assert.match(d.message, /still cannot act on production \(2701 runs in a row/);
+  assert.equal(d.state.at, '2026-12-29T12:00:00.000Z');
+  assert.equal(d.kept.at, null, 'not delivered: due again on the next run');
+});
+
+test('--last ends with 1 and names the refusal when the newest run failed, with 0 when it was good or there is none', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'canary-')), out = join(dir, 'canary.jsonl');
+  const last = () => spawnSync(process.execPath, [CANARY, '--last', '--out', out], { encoding: 'utf8' });
+  assert.equal(last().status, 0);
+  const now = new Date().toISOString(), bad = JSON.stringify({ at: now, ok: false, step: 'act', refusal: 'intent.stale-seq' }), good = JSON.stringify({ at: now, ok: true });
+  writeFileSync(out, `${good}\n${bad}\n`);
+  const r = last();
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /^::error title=[^:]+::the last run failed at act: intent\.stale-seq/);
+  writeFileSync(out, `${bad}\n${good}\n`);
+  assert.equal(last().status, 0);
 });
 
 test('one failure alone sends no message, and neither does the good run after it', async () => {
@@ -119,7 +146,7 @@ test('a sink that fails: the message goes on the next run', async () => {
   const good = sink(`file:${join(dir, 'sent.jsonl')}`);
   const failing = async () => false;
   let state = {};
-  const bad = { ok: false, step: 'start', refusal: 'http-502' };
+  const bad = { at: '2026-12-07T12:00:00.000Z', ok: false, step: 'start', refusal: 'http-502' };
   for (const [line, send] of [[bad, good], [bad, failing], [bad, good], [bad, good]]) {
     const d = decide(state, line);
     const delivered = d.message ? await send(d.message) : true;
