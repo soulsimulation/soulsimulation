@@ -96,4 +96,37 @@ fn beside_one_who(tag: &str, verb: &str, [from, till]: [i64; 2]) {
         let back = to(1, away);
         assert!(sim::spots::flat(back, away) < 100_000, "and on from there");
     }
+    // Who walks past goes round them: across them at five places along the line they take, and back.
+    let side = v3(-ahead.z, 0, ahead.x);
+    let beyond = |mm: i64, by: i64| {
+        let p = along(mm);
+        v3(p.x + side.x * by / 1000, 0, p.z + side.z * by / 1000)
+    };
+    let mut over = Vec::new();
+    for part in 0..5 {
+        let mm = from + (till - from) * part / 4;
+        for by in [2_500, -2_500] {
+            to(1, beyond(mm, -by));
+            let since = logged_all(&w).len();
+            to(1, beyond(mm, by));
+            let walker = body_of(&w, w.souls[1]);
+            let mut least = i64::MAX;
+            for p in logged_all(&w).iter().skip(since) {
+                if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                    for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                        if b == walker {
+                            let gap =
+                                sim::spots::to_segment(pose.position, along(from), along(till));
+                            least = least.min(gap / 1000);
+                        }
+                    }
+                }
+            }
+            println!("#11884 | past them at {mm} mm, to {by}: nearest {least} mm");
+            if least < 250 {
+                over.push((mm, by, least));
+            }
+        }
+    }
+    assert!(over.is_empty(), "went over them: {over:?}");
 }
