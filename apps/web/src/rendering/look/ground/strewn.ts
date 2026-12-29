@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { hash, noise, quiet, smooth, stoneGeometry, stoneMaterial } from './stones.ts';
 
 /** `rock`: pieces of one outcrop share a number, and are of one stone. `lean`: tipped by so much, going down towards `over`. */
-export type Part = { box: THREE.Box3; turn: number; middle: THREE.Vector2; rock?: number; lean?: number; over?: number };
+export type Part = { box: THREE.Box3; turn: number; middle: THREE.Vector2; rock?: number; lean?: number; over?: number; /** Which points are its own. */ of?: number[] };
 /** The separate bodies in one shape, each with the way it lies and its box in that frame. */
 export function bodiesOf(geometry: THREE.BufferGeometry): Part[] {
   const p = geometry.attributes.position, index = geometry.index, at = new Map<string, number>(), up: number[] = [], id = new Int32Array(p.count), root = (a: number): number => { while (up[a] !== a) a = up[a] = up[up[a]]; return a; };
@@ -19,7 +19,7 @@ export function bodiesOf(geometry: THREE.BufferGeometry): Part[] {
     let xx = 0, zz = 0, xz = 0; for (const i of l) { const a = p.getX(i) - x, b = p.getZ(i) - z; xx += a * a; zz += b * b; xz += a * b; }
     const turn = 0.5 * Math.atan2(2 * xz, xx - zz), c = Math.cos(turn), s = Math.sin(turn), box = new THREE.Box3();
     for (const i of l) { const a = p.getX(i) - x, b = p.getZ(i) - z; box.expandByPoint(v.set(a * c + b * s, p.getY(i), b * c - a * s)); }
-    return { box, turn, middle: new THREE.Vector2(x, z) };
+    return { box, turn, middle: new THREE.Vector2(x, z), of: l };
   });
 }
 /** About the triangles a stone takes with so many chips, with worn edges and without. */
