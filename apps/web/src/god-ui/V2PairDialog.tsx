@@ -22,7 +22,7 @@ import { userAuthHeaders } from '../auth-session.ts';
 import { worldKey, worldPath } from '../world-path.ts';
 import { requestFollowSoul, soulPresent } from '../follow-soul-request.ts';
 import { loadAlone } from '../quietly.ts';
-import { closeApproval, closedApprovals, newSoulAwaited, newSoulCame, safeLocal, WINDOW_POLL_MS } from './window-approvals.ts';
+import { closeApproval, closedApprovals, newSoulAwaited, newSoulCame, requestsHere, safeLocal, WINDOW_POLL_MS } from './window-approvals.ts';
 import { countPairing } from '../visitor-counts.ts';
 import { accountSoulsOf, v2Approved, v2WorldName } from '../v2-engine/owner-mailbox.ts';
 import { v2Creator } from './god-api.ts';
@@ -114,11 +114,11 @@ export function useV2WaitingPair(place: Directory | null, enabled: boolean, crea
       try {
         const r = await directoryPost(place, '/v1/pair/waiting', { world: v2WorldName() ?? worldKey });
         if (!live) return;
-        if (r && r.status === 404) return;   // a directory without the list: stop asking
+        if (r && r.status === 404) { requestsHere({ known: true }); return; }   // a directory without the list: stop asking
         // a poll the directory failed says nothing of the requests: what is shown stays until it answers
         if (!r || r.ok || r.status < 500) {
           const list = (r?.ok ? waitingOf(await r.json().catch(() => null)) : []).map((w) => ({ ...w, at: Date.now() - w.age * 1000 }));
-          if (r?.ok) lastWaiting = { codes: new Set(list.map((w) => w.code)), at: Date.now() };
+          if (r?.ok) { lastWaiting = { codes: new Set(list.map((w) => w.code)), at: Date.now() }; const closed = closedHere(); requestsHere({ known: true, waited: list.some((w) => !closed.has(w.code)) }); }
           const next = nextWaiting(list, closedHere(), creator), codes = (s: Shown) => [s.mine?.code, ...s.asking.map((w) => w.code)].join();
           setShown((prev) => (codes(prev) === codes(next) ? prev : next));
         }
@@ -368,6 +368,8 @@ export function V2PairApprovals({ place }: { place: Directory }) {
     const own = active.request.yours === true || isCreatorRequest(active.request), asks = lastWaiting?.codes.has(active.request.code);
     if (!own && !active.chosen && asks && (mine || lines.length > 1)) setActive(mine ? { request: mine, chosen: false } : null);
   }, [mine, asking, active]); // eslint-disable-line react-hooks/exhaustive-deps
+  const asLine = some && !active;
+  useEffect(() => { requestsHere({ line: asLine }); return () => requestsHere({ line: false }); }, [asLine]);
   if (active) return <V2PairDialog key={active.request.code} place={place} request={active.request} onHold={(h) => { held.current = h; }}
     onDone={() => { held.current = false; setActive(null); again(); }} />;
   return lines.length && Lines ? <Lines asking={lines} large={large} onOpen={(w) => setActive({ request: w, chosen: true })}

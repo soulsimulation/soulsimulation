@@ -1,7 +1,7 @@
 // Lane PUX (Gene 2026-10-20: "it would be nice if the approval request comes up in your existing window"): the signed-in
 // page asks the world, every few seconds while it is visible, which Soul requests are waiting for this account (requests
 // an agent addressed with this person's window code). GodPanel shows the newest one the person has not closed in this tab.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { local as safeLocal, session as safeSession } from '../browser-storage.ts';
 import { worldKey } from '../world-path.ts';
 import * as J from './join-api.ts';
@@ -106,3 +106,16 @@ export function useWindowApprovals(enabled: boolean, requests = false): (J.Appro
   }, [enabled, requests]);
   return waiting;
 }
+
+/** #7772, #11909: what this world's waiting list has told the page (V2PairDialog.tsx says it, GodPanel.tsx reads it before
+ *  God Mode opens by itself). `known`: it has answered. `waited`: a request waited here at some time of this visit. `line`:
+ *  one is a line on the page now, which a modal would lie over. */
+export type RequestsHere = { known: boolean; waited: boolean; line: boolean };
+let here: RequestsHere = { known: false, waited: false, line: false };
+const readers = new Set<() => void>();
+export function requestsHere(said: Partial<RequestsHere>): void {
+  const next = { known: here.known || !!said.known, waited: here.waited || !!said.waited, line: said.line ?? here.line };
+  if (next.known === here.known && next.waited === here.waited && next.line === here.line) return;
+  here = next; for (const f of [...readers]) f();
+}
+export const useRequestsHere = (): RequestsHere => useSyncExternalStore((f) => { readers.add(f); return () => { readers.delete(f); }; }, () => here, () => here);
