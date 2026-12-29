@@ -50,9 +50,10 @@ export function watchGodOpen() {
  *  that all end in one moment, long after the server gave them, waited behind these. */
 export async function besideIt(asked, host, from, to) {
   const by = new Map();
-  for (const r of asked) {
+  // `at`: when the page asked; the browser's own start time is there only once an answer has begun
+  for (const { r, at: start } of asked) {
     const at = new URL(r.url()), t = r.timing(), end = t.responseEnd >= 0 ? t.startTime + t.responseEnd : Infinity;
-    if (at.host !== host || !(t.startTime > 0) || t.startTime > to || end < from) continue;
+    if (at.host !== host || start > to || end < from) continue;
     const part = `/${at.pathname.split('/')[1]}`, sum = by.get(part) ?? { path: part, requests: 0, bytes: 0, open: 0 };
     sum.requests++;
     if (end > to) sum.open++;
@@ -71,7 +72,7 @@ export async function godOpenTakes(ctx, url, { repeats = 2, settle = 0, waitMs =
   const tab = await ctx.newPage();
   const sockets = [];
   let asks = [];
-  tab.on('request', (r) => asks.push(r));
+  tab.on('request', (r) => asks.push({ r, at: Date.now() }));
   tab.on('websocket', (ws) => sockets.push({ url: ws.url(), at: Date.now() }));
   try {
     for (let k = 0; k < repeats; k++) {

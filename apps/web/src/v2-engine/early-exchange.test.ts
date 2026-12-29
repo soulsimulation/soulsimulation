@@ -17,7 +17,7 @@ const { v2World } = await import('./owner-mailbox.ts');
 const GRANT = `creator-${'ab'.repeat(16)}-3`;
 const sign = (scope: string | null) => publishSession({ mode: 'clerk', ready: scope !== null, authed: scope !== null, scope, label: null, getToken: async () => (scope ? `token of ${scope}` : null), login() {}, logout() {} } as Session);
 /** Every exchange the page sent, by its sign-in; every other request waits for good, as behind a busy line. */
-function exchanges(answer: () => Response = () => Response.json({ token: 't', grant: GRANT, agent: { grant: GRANT, connected: false } })) {
+function exchanges(answer: () => Response | Promise<Response> = () => Response.json({ token: 't', grant: GRANT, agent: { grant: GRANT, connected: false } })) {
   const sent: string[] = [];
   globalThis.fetch = ((url: string, init?: RequestInit) => {
     if (!String(url).endsWith('/v2/creator-token')) return new Promise(() => {});
@@ -48,18 +48,23 @@ test('a returning owner\'s exchange goes out before the sign-in check answers, a
   assert.equal(sent.length, 2, 'the answer is taken once');
 });
 
-test('an early exchange that failed on the way is asked again, as before', async () => {
-  visited();
-  sign(null);
-  const sent = exchanges(() => new Response('{}', { status: 503 }));
-  await early.exchangeBesideCheck('user_god', 'provider token');
-  sign('acct_god');
-  const creator = new V2Creator(v2World()!);
-  assert.equal((await creator.who()).creator, false);
-  exchanges();
-  await new Promise((ok) => setTimeout(ok, 0));
-  assert.deepEqual(await creator.who(), { creator: true, grant: GRANT });
-  assert.equal(sent.length, 1);
+test('an early exchange that failed, or was refused, is asked again at once with the page\'s own sign-in: never the world\'s answer', async () => {
+  const good = () => Response.json({ token: 't', grant: GRANT });
+  const bad: [string, () => Response | Promise<Response>][] = [
+    ['a gateway that cannot say now', () => new Response('{}', { status: 503 })],
+    ['a token refused', () => Response.json({ refused: 'session-refused' }, { status: 401 })],
+    ['a line that dropped', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ];
+  for (const [what, first] of bad) {
+    visited();
+    sign(null);
+    let n = 0;
+    const sent = exchanges(() => (n++ ? good() : first()));
+    await early.exchangeBesideCheck('user_god', 'provider token');
+    sign('acct_god');
+    assert.deepEqual(await new V2Creator(v2World()!).who(), { creator: true, grant: GRANT }, what);
+    assert.deepEqual(sent, ['Bearer provider token', 'Bearer token of acct_god'], what);
+  }
 });
 
 test('nobody else\'s sign-in asks early, and an early answer is never another account\'s', async () => {

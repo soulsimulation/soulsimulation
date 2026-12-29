@@ -333,7 +333,7 @@ export function askEarly(subject: string, token: string, post: typeof fetch = fe
   const stream = v2World(), place = stream ? placeNow(stream) : null;
   if (!place || (early?.subject === subject && Date.now() - early.at < EARLY_MS)) return;
   early = { subject, at: Date.now(), asked: creatorToken(place, post, async () => token) };
-  early.asked.catch(() => {});   // `who` reads the refusal
+  early.asked.catch(() => {});   // `who` asks again
 }
 /** The early exchange, once: only while its sign-in is still the one the hint's account is bound to. */
 function takeEarly(): ReturnType<typeof creatorToken> | null {
@@ -390,7 +390,8 @@ export class V2Creator {
       if (hinted) void this.mailbox().ready.catch(() => {});
       if (!hinted && !(await mayCreate(place))) return { creator: false as const, refused: 'not-the-creator' };
       try {
-        const got = await ((hinted ? takeEarly() : null) ?? creatorToken(place));
+        // an early one that failed says nothing of this sign-in, whose token may be a newer one: asked again at once
+        const got = await ((hinted ? takeEarly()?.catch(() => creatorToken(place)) : null) ?? creatorToken(place));
         this.exchanged = { at: Date.now(), got };
         this.agentNow = got.agent ? { at: Date.now(), ...got.agent } : null;
         return { creator: true as const, grant: got.grant };
