@@ -458,6 +458,7 @@ fn field_words(tree: &Tree, entries: &Json, s: &Stays, field: u64) -> String {
         F_BORROWS => "use".to_owned(),
         replica::tint::F_TINT => "colour".to_owned(),
         replica::weathered::F_WORN => "how worn and overgrown it is".to_owned(),
+        defined::F_SHOWN_AS => "look".to_owned(),
         replica::mood::F_MOOD => "sky, light and haze".to_owned(),
         replica::mood::F_GROUND_COLOURS => "ground's colours".to_owned(),
         replica::road::F_ROAD => "how it is driven".to_owned(),

@@ -2188,6 +2188,12 @@ pub fn effects_checked(
 /// placed live.
 pub const F_UNDER_OPEN: u64 = 105;
 
+/// The field that names the kind a thing is shown as, by its plain name: one a creator defined in the same world (#11801).
+/// A house whose wall was opened stays the thing it is, with all that is in it, and shows the walls it has now. It is
+/// only a picture: what the thing is, does and stands on comes from its own kind and its own fields. A page that knows no
+/// kind of that name, or an unset field (`Uint(0)`), shows the thing's own kind.
+pub const F_SHOWN_AS: u64 = 179;
+
 /// Whether `entry` says the ground under its slots stays open (`geometry.under: "open"`); `"boxed"`, the default, is
 /// what an entry that says nothing gets.
 pub fn under_open(entry: &Json) -> bool {
