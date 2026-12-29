@@ -6,6 +6,7 @@ import { SpaceMap } from './space-map/space-map.ts';
 import { SpaceWorkerState } from './space-map/space-map.worker.ts';
 import type { MapNode } from './space-map/inputs.ts';
 import { Interior, INTERIOR, RoomPlans, type Vantage } from './interior.ts';
+import { before, OTHER, OtherSides } from './other-side.ts';
 import { FollowPlanner, type Pose, type View } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
 import { headInView, onScreen, soulInView, type Ask } from './broadcast-moves.ts';
@@ -573,7 +574,7 @@ test('guard: a move round a group (the group tracker) is never made under a room
 
 /** `n` who do something together in a room 8.8 by 7.8 (no hall: a hall is handed to the ordinary shots) with the middle open, all turned to (4.5, 4), filmed as one of them, for `seconds`. */
 function together(see: ReturnType<typeof drawn>, seconds: number, o: { busy?: boolean; start?: Vec3; lead?: (t: number) => number; facing?: number } = {}) {
-  const map = room(8.8, 7.8), planner = new FollowPlanner(map, see, new Interior(map)), at: Vec3[] = [[5.3, 0, 4], [4, 0, 4.7], [4, 0, 3.3]], facing = at.map((p) => o.facing ?? Math.atan2(4 - p[2], 4.5 - p[0])), frames: (Pose & { t: number })[] = [];
+  const map = room(8.8, 7.8), rooms = Object.assign(new Interior(map), { sides: new OtherSides() }), planner = new FollowPlanner(map, see, rooms), at: Vec3[] = [[5.3, 0, 4], [4, 0, 4.7], [4, 0, 3.3]], facing = at.map((p) => o.facing ?? Math.atan2(4 - p[2], 4.5 - p[0])), frames: (Pose & { t: number })[] = [];
   let view: View = { eye: o.start ?? [-12, 3, 8], look: [-6, 1, 3], fov: 45, aspect: 16 / 9 };
   for (let i = 0; i < seconds * 30; i++) {
     const t = i / 30, k = o.lead?.(t) ?? 0, order = [k, ...[0, 1, 2].filter((x) => x !== k)], future = (p: Vec3) => { const f: number[] = []; for (let s = 0.1; s <= 1 + 1e-9; s += 0.1) f.push(s, ...p); return f; };
@@ -616,7 +617,9 @@ test('of two other sides the one from which the others are not hidden is taken (
   const place = (north: boolean) => { // (a board before each of the two others, toward one of the two corners in front of them)
     const see = drawn(two.map(([x, , z]): Box => { const a = Math.atan2((north ? 7 : 0.8) - z, 8 - x), bx = x + Math.cos(a) * 0.6, bz = z + Math.sin(a) * 0.6; return [bx - 0.15, 1.2, bz - 0.15, bx + 0.15, 1.9, bz + 0.15]; }));
     const p = new RoomPlans(room(8.8, 7.8)), out: { best: Vantage | null } = { best: null }; p.look = see; p.most = Infinity;
-    for (const _ of p.bodyView(1, [lead], null, 0, [], two.flat(), out, null, null, 16 / 9, { from: [0.7, 1.55, 3.9], mid: [4.2, 3.9], faces: [lead, ...two].flatMap(([x, , z]) => [x, z, 0, 1]), much: 0, hidden: false })) { /* all in one go */ }
+    const sides = new OtherSides(), due = () => sides.due(p, p.of(1)!, { bodies: [lead], avoid: [], aspect: 16 / 9, stood: 30, faces: [lead, ...two].flatMap(([x, , z]) => [x, z, 0, 1]) }, [0.7, 1.55, 3.9], 0.32, false, true, 30);
+    assert.equal(due(), null); p.spent = 0; // (first it measures what stands before the lens now)
+    for (const _ of p.bodyView(1, [lead], null, 0, [], two.flat(), out, null, null, 16 / 9, due())) { /* all in one go */ }
     const e = out.best!.shot.anchor!; return { z: e[2], heads: two.filter(([x, , z]) => see(e[0], e[1], e[2], x, 1.5, z)).length };
   };
   const a = place(true), b = place(false); assert.deepEqual([a.heads, b.heads], [2, 2], JSON.stringify([a, b]));
@@ -624,8 +627,8 @@ test('of two other sides the one from which the others are not hidden is taken (
 test('a loudspeaker over a part of the picture: another side is taken sooner, one with less before it; where every other side has more, the camera stays (#10945)', () => {
   const free = together(drawn([]), 2).frames.at(-1)!, e = free.eye, to = Math.atan2(4 - e[2], 5.3 - e[0]), put = (r: number, turn: number): Box => { const x = e[0] + Math.cos(to + turn) * r, z = e[2] + Math.sin(to + turn) * r; return [x - 0.2, 0, z - 0.2, x + 0.2, 2.2, z + 0.2]; };
   const see = drawn([put(1.2, 0.5)]), { frames } = together(see, 40), c = cuts(frames).filter((t) => t > 1);
-  const p = new RoomPlans(room(8.8, 7.8)); p.look = see; p.most = Infinity; const plan = p.of(1)!, much = (x: Pose) => p.before(plan, x.eye, [5.3, 0, 4], x.fov, 16 / 9), first = frames[60];
-  assert.ok(much(first) > INTERIOR.direct.other.much, `${much(first)} at ${first.eye}`); assert.ok(c[0] >= 8 && c[0] <= 13, `${c}`); assert.ok(much(frames.at(-1)!) <= INTERIOR.direct.other.much, `${much(frames.at(-1)!)}`);
+  const p = new RoomPlans(room(8.8, 7.8)); p.look = see; p.most = Infinity; const plan = p.of(1)!, much = (x: Pose) => before(p, plan, x.eye, [5.3, 0, 4], x.fov, 16 / 9), first = frames[60];
+  assert.ok(much(first) > OTHER.much, `${much(first)} at ${first.eye}`); assert.ok(c[0] >= 8 && c[0] <= 13, `${c}`); assert.ok(much(frames.at(-1)!) <= OTHER.much, `${much(frames.at(-1)!)}`);
   const all = drawn(Array.from({ length: 12 }, (_, k): Box => { const x = 5.3 + Math.cos(k * Math.PI / 6) * 1.35, z = 4 + Math.sin(k * Math.PI / 6) * 1.35; return [x - 0.12, 0, z - 0.12, x + 0.12, 2.2, z + 0.12]; }));
   assert.ok(cuts(together(all, 45).frames).filter((t) => t > 1).length <= 2);
 });

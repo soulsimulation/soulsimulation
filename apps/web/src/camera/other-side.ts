@@ -1,0 +1,79 @@
+// #10945: several who are at something in a room are also shown from another side. Only Broadcast does so, so this comes with Broadcast's part of the
+// page and is handed to the rooms of its own camera (`Interior.sides`); Follow neither has it nor downloads it.
+import { INTERIOR, lensFor, spanLens, toEdge, type Direct, type RoomPlan, type RoomPlans, type Side, type Sides } from './interior.ts';
+import { DEG } from './planner/shots.ts';
+import type { Vec3 } from './planner/subject.ts';
+import { inRing } from './space-map/space-map.ts';
+
+/** Another side is looked for once the picture has stood `after` s, or `soon` s, once, when the Soul counts as covered or things near the lens
+ *  take more than `much` of it (`before`: asked along `rows` by `columns` of the picture). The other side is `apart` or more round them; of `tries`
+ *  places, `step` m from each other, that show the lead the one with the most faces (`faces`) and the least before it (`cost` for a whole picture of
+ *  it); one with more than `much` before it, and no less than now, is none, and the camera stays. A new lead in the picture already is not cut to
+ *  for a place less than `like` round them and less than `size` times as far or as near: that would be the same picture again. */
+export const OTHER = { after: 20, soon: 8, much: 0.12, apart: 60 * DEG, faces: 1.5, cost: 8, tries: 8, step: 1.5, rows: [-0.7, 0, 0.7], columns: [-0.9, -0.6, -0.3, 0, 0.3, 0.6, 0.9], like: 30 * DEG, size: 1.4 };
+const O = OTHER, D = INTERIOR.direct;
+
+/** Of `faces` (flat x, z, yaw, weight; feet at `y`) the share a camera at `e` sees from three-quarter front on, one in profile a half, one hidden not at all. */
+function facesSeen(P: RoomPlans, e: Vec3, y: number, faces: readonly number[]): number {
+  let n = 0;
+  for (let k = 0; k < faces.length; k += 4) {
+    const x = faces[k], z = faces[k + 1], u = Math.max(0.1, 1 - 0.3 / (Math.hypot(x - e[0], z - e[2]) || 1)), on = Math.max(0, Math.min(1, 0.5 + 0.8 * Math.cos(Math.atan2(e[2] - z, e[0] - x) - faces[k + 2])));
+    if (on && P.line(e, e[0] + (x - e[0]) * u, e[1] + (y + 1.5 - e[1]) * u, e[2] + (z - e[2]) * u)) n += on;
+  }
+  return (4 * n) / faces.length;
+}
+/** How much of the picture from `e` to `b` (feet) through a lens of `lens` degrees things of room `p` take that stand in the nearer half of the way. */
+export function before(P: RoomPlans, p: RoomPlan, e: Vec3, b: Vec3, lens: number, aspect: number): number {
+  const d = Math.hypot(b[0] - e[0], b[2] - e[2]), turn = Math.atan2(b[2] - e[2], b[0] - e[0]), tilt = Math.atan2(b[1] + 1.2 - e[1], d), half = Math.tan((lens * DEG) / 2);
+  let hit = 0;
+  for (const v of O.rows) for (const h of O.columns) {
+    const a = turn + Math.atan(h * half * aspect), c = Math.tan(tilt + Math.atan(v * half)), ca = Math.cos(a), sa = Math.sin(a);
+    for (let r = d / 2; r > 0.2; r -= 0.2) {
+      const x = e[0] + ca * r, y = e[1] + c * r, z = e[2] + sa * r;
+      if (y < p.y0 + 0.1 || y > p.y1 - 0.1 || !inRing(p.ring, x, z) || toEdge(p.ring, x, z).d < 0.15) continue;
+      if (!P.line(e, x, y, z)) hit++;
+      break;
+    }
+  }
+  return hit / (O.rows.length * O.columns.length);
+}
+
+export class OtherSides implements Sides {
+  /** How much of the picture things near the lens take (null: not asked yet), and when another side was last looked for. */
+  private beforeIt: number | null = null; private asked = -Infinity;
+  reset(): void { this.beforeIt = null; }
+  due(P: RoomPlans, p: RoomPlan, d: Direct, e: Vec3, fill: number, hidden: boolean, may: boolean, t: number): Side | null {
+    const { stood, faces } = d, lead = d.bodies[0], aspect = d.aspect ?? 1.78; if (stood === undefined || !faces?.length) return null;
+    if (stood < 1) this.beforeIt = null;
+    const much = this.beforeIt;
+    if (much === null) { if (stood >= O.soon && P.spent === 0) this.beforeIt = before(P, p, e, lead, Math.min(d.lens ?? D.fov, Math.max(lensFor(Math.hypot(lead[0] - e[0], lead[2] - e[2]), fill, D.fov), spanLens(e, d.bodies, aspect))), aspect); return null; }
+    if (stood < (hidden || much > O.much ? O.soon : O.after) || !may || t - this.asked < O.after) return null;
+    let x = 0, z = 0; const n = faces.length / 4; for (let k = 0; k < faces.length; k += 4) { x += faces[k] / n; z += faces[k + 1] / n; }
+    const from = Math.atan2(e[2] - z, e[0] - x);
+    return {
+      round: (ax, az) => Math.cos(Math.atan2(az - z, ax - x) - from) <= Math.cos(O.apart),
+      *pick(list, to, bodies, tall, shape) {
+        const tried: Vec3[] = []; let best: Vec3 | null = null, top = -Infinity;
+        for (const { e: at, share, score } of list) {
+          // (one a Soul fills is no other side; each place looked from is `step` from the last ones)
+          if (share || tried.length >= O.tries) break;
+          if (tried.some((f) => Math.hypot(f[0] - at[0], f[2] - at[2]) < O.step)) continue;
+          tried.push(at);
+          while (P.spent + D.lead > P.most) yield;
+          // (a covered place only in exchange for another: from a clear one it would be left again as hidden)
+          if (!P.open(p, at, to, undefined, !hidden)) continue;
+          while (P.spent + O.rows.length * O.columns.length + n > P.most) yield;
+          const m = before(P, p, at, to, Math.min(D.fov, Math.max(lensFor(Math.hypot(at[0] - to[0], at[2] - to[2]), tall, D.fov), spanLens(at, bodies, shape))), shape), worth = score + O.faces * facesSeen(P, at, to[1], faces) - O.cost * m;
+          if (m > O.much && m >= much || worth <= top) continue;
+          top = worth; best = at;
+        }
+        return best;
+      },
+    };
+  }
+  looked(t: number, found: boolean): void { this.asked = t; if (found) this.beforeIt = null; }
+  likes(P: RoomPlans, p: RoomPlan, was: Vec3, to: Vec3, c: readonly number[]): boolean {
+    const a = Math.hypot(was[0] - c[0], was[2] - c[2]), b = Math.hypot(to[0] - c[0], to[2] - c[2]), turn = Math.cos(Math.atan2(was[2] - c[2], was[0] - c[0]) - Math.atan2(to[2] - c[2], to[0] - c[0]));
+    return a > D.large.near && turn > Math.cos(O.like) && Math.max(a / b, b / a) < O.size && P.open(p, was, [c[0], c[1], c[2]]);
+  }
+}
