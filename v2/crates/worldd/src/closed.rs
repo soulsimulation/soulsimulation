@@ -31,6 +31,7 @@
 //! ([`Closed::hidden`], [`Closed::hides`]) and its entries ([`Inside`]) until it is taken out (`view_out`).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 pub mod kept;
 mod named;
@@ -897,8 +898,12 @@ pub(crate) struct Redaction {
     /// The real hashes of the rewritten records: never served to this asker.
     replaced: BTreeSet<Vec<u8>>,
     /// The rewritten records by their hash.
-    records: BTreeMap<Vec<u8>, Vec<u8>>,
+    records: BTreeMap<Vec<u8>, Arc<Vec<u8>>>,
 }
+
+/// What a redaction leaves out, all that it goes by: the things its asker is not told of, each with all it holds, and
+/// by node the fields kept from the asker.
+type Unseen = (BTreeSet<Id>, BTreeMap<Id, Vec<u64>>);
 
 /// The sync thread's side: the closed kinds, who put each thing in, and the records rewritten for askers.
 #[derive(Default)]
@@ -912,10 +917,13 @@ pub(crate) struct Withhold {
     /// The nodes whose fields name another, read from the tree when first asked for and followed from then (#9226).
     named: Option<named::Named>,
     /// Each Soul's redaction at a version, until its Soul has gone ([`Withhold::keep`]).
-    redactions: BTreeMap<Option<Id>, (u64, Redaction)>,
+    redactions: BTreeMap<Option<Id>, (u64, Arc<Redaction>)>,
+    /// The redactions made at the newest version asked for, by what they leave out: Souls from whom the same is kept
+    /// read one (#8109).
+    shared: (u64, BTreeMap<Unseen, Arc<Redaction>>),
     /// Rewritten records by their hash, as made for any asker (a record with less in it shows no one more), and the
     /// order they were made in.
-    made: BTreeMap<Vec<u8>, Vec<u8>>,
+    made: BTreeMap<Vec<u8>, Arc<Vec<u8>>>,
     made_order: VecDeque<Vec<u8>>,
     /// The records of single fields that did not read, each left out of what every Soul is told, and named once.
     left_out: BTreeSet<Vec<u8>>,
@@ -1138,7 +1146,7 @@ impl Withhold {
         if held.is_none_or(|v| fresh && v != version) {
             let r = self.redact(tree, version, asker, records)?;
             if let Some((_, old)) = self.redactions.insert(reader, (version, r)) {
-                self.keep_past(old.records);
+                self.keep_past(&old.records);
             }
         }
         Ok(())
@@ -1151,7 +1159,7 @@ impl Withhold {
             return Ok(None);
         };
         match self.redactions.get(&reader) {
-            Some((_, r)) => Ok(Some(r)),
+            Some((_, r)) => Ok(Some(r.as_ref())),
             None => Err(unread()),
         }
     }
@@ -1198,7 +1206,7 @@ impl Withhold {
         version: u64,
         asker: Option<Actor>,
         records: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
-    ) -> Result<Redaction, Refusal> {
+    ) -> Result<Arc<Redaction>, Refusal> {
         let mut out = Redaction::default();
         // Every record read here is one the tree names. A node's or a chunk's that is not held stops every sync that
         // comes to it, whoever asks, so no redaction is made then. One of a single field is left out ([`unnamed`]).
@@ -1250,6 +1258,28 @@ impl Withhold {
                 rewrites(tree, p, &mut changed);
             }
         }
+        // The nodes that hold a field their kind keeps from the asker: each one's record goes without it.
+        let mut unkept: BTreeMap<Id, Vec<u64>> = BTreeMap::new();
+        for k in keepers {
+            let Some(n) = tree.handle(k).and_then(|h| tree.node(h)) else {
+                continue;
+            };
+            let mut kept = self.closed.kept_from(tree, asker, k);
+            kept.retain(|f| n.fields().contains_key(f));
+            if !kept.is_empty() {
+                unkept.insert(k, kept);
+            }
+        }
+        // Souls from whom the same is kept read one redaction: a busy world is sealed four times a second, and each
+        // made its own, the ground's record of megabytes in it (#8109).
+        let ids = hidden.iter().filter_map(|h| Some(tree.node(*h)?.id()));
+        let unseen: Unseen = (ids.collect(), unkept);
+        if self.shared.0 != version {
+            self.shared = (version, BTreeMap::new());
+        }
+        if let Some(r) = self.shared.1.get(&unseen) {
+            return Ok(Arc::clone(r));
+        }
         let (within, untied) = untied(tree, hidden);
         for owner in untied.values() {
             rewrites(tree, *owner, &mut changed);
@@ -1265,21 +1295,8 @@ impl Withhold {
         for holder in &holders {
             rewrites(tree, *holder, &mut changed);
         }
-        // The nodes that hold a field their kind keeps from the asker: each one's record goes without it.
-        let mut unkept: BTreeMap<Id, Vec<u64>> = BTreeMap::new();
-        for k in keepers {
-            if within.contains(&k) {
-                continue;
-            }
-            let Some(n) = tree.handle(k).and_then(|h| tree.node(h)) else {
-                continue;
-            };
-            let mut kept = self.closed.kept_from(tree, asker, k);
-            kept.retain(|f| n.fields().contains_key(f));
-            if !kept.is_empty() {
-                rewrites(tree, k, &mut changed);
-                unkept.insert(k, kept);
-            }
+        for k in unseen.1.keys().filter(|k| !within.contains(k)) {
+            rewrites(tree, *k, &mut changed);
         }
         let mut order: Vec<(u32, Id)> = changed.into_iter().map(|(id, d)| (d, id)).collect();
         order.sort_by(|a, b| b.cmp(a));
@@ -1307,14 +1324,14 @@ impl Withhold {
             if holders.contains(&id) {
                 left_out.extend(unnamed(&mut m, &within, records, &mut out));
             }
-            if let Some(kept) = unkept.get(&id) {
+            if let Some(kept) = unseen.1.get(&id).filter(|_| !within.contains(&id)) {
                 without_kept(&mut m, kept, &mut out);
             }
             let Some((h, bytes)) = hashed(m) else {
                 return Err(unread());
             };
             let hb = h.to_bytes();
-            out.records.insert(hb.clone(), bytes);
+            out.records.insert(hb.clone(), Arc::new(bytes));
             new_of.insert(old.clone(), hb);
             out.replaced.insert(old);
             out.hashes.insert(id, h);
@@ -1329,14 +1346,16 @@ impl Withhold {
         if !missed.is_empty() {
             return Err(unread());
         }
+        let out = Arc::new(out);
+        self.shared.1.insert(unseen, Arc::clone(&out));
         Ok(out)
     }
 
     /// Keeps a past redaction's records, at most [`MADE_MOST`], oldest let go first.
-    fn keep_past(&mut self, records: BTreeMap<Vec<u8>, Vec<u8>>) {
+    fn keep_past(&mut self, records: &BTreeMap<Vec<u8>, Arc<Vec<u8>>>) {
         for (h, b) in records {
-            if self.made.insert(h.clone(), b).is_none() {
-                self.made_order.push_back(h);
+            if self.made.insert(h.clone(), Arc::clone(b)).is_none() {
+                self.made_order.push_back(h.clone());
             }
         }
         while self.made_order.len() > MADE_MOST {
@@ -1360,16 +1379,31 @@ impl Withhold {
         if self.withholds_record(tree, asker, past) {
             return Some(Vec::new());
         }
-        Some(past.clone())
+        Some(past.to_vec())
+    }
+
+    /// How many redactions were made at the newest version asked for (tests).
+    #[cfg(test)]
+    pub(crate) fn made_now(&self) -> usize {
+        self.shared.1.len()
+    }
+
+    /// `soul` put `thing` in `container` (tests).
+    #[cfg(test)]
+    pub(crate) fn put_in(&mut self, thing: Id, container: Id, soul: Id) {
+        self.put_by
+            .entry(thing)
+            .or_default()
+            .insert(container, soul);
     }
 
     /// Fills the store of past records with `n` records no asker needs (tests).
     #[cfg(test)]
     pub(crate) fn fill_past(&mut self, n: usize) {
         let filler = (0..n)
-            .map(|i| (format!("filler {i}").into_bytes(), vec![0u8]))
+            .map(|i| (format!("filler {i}").into_bytes(), Arc::new(vec![0u8])))
             .collect();
-        self.keep_past(filler);
+        self.keep_past(&filler);
     }
 }
 
@@ -1475,7 +1509,7 @@ fn unnamed(
             continue;
         }
         if let Some((h, bytes)) = hashed(r) {
-            out.records.insert(h.to_bytes(), bytes);
+            out.records.insert(h.to_bytes(), Arc::new(bytes));
             kept.push(Value::Array(vec![n, Value::Bytes(h.to_bytes())]));
         }
     }
@@ -1606,7 +1640,7 @@ fn rewritten(
             continue;
         };
         let hb = h.to_bytes();
-        out.records.insert(hb.clone(), bytes);
+        out.records.insert(hb.clone(), Arc::new(bytes));
         out.replaced.insert(b.clone());
         kept.push(Value::Bytes(hb));
     }

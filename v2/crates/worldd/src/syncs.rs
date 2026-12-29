@@ -920,6 +920,98 @@ mod tests {
         }
     }
 
+    /// #8109: Souls from whom the same is kept read one redaction, made once a version; one who put a thing in the
+    /// container has its own. Each reads what it would alone, and one whose copy is of the version before still gets the
+    /// records its hashes named, though another Soul reads them too.
+    #[test]
+    fn souls_from_whom_the_same_is_kept_read_one_redaction() {
+        use replica::effects::{Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
+        use replica::world_model::{Audience, End};
+        let generated = testworld::generate(1, 8).expect("the synthetic world");
+        let mut im = import_eden::load(&generated.text).expect("the imported world");
+        let building = im.nodes["building"];
+        let root = im.tree.node(im.tree.root()).unwrap().id();
+        let header = import_eden::header(root, &im.rules).unwrap();
+        let b = im.tree.handle(building).unwrap();
+        let kind = plain(im.tree.node(b).unwrap().kind().as_str()).to_owned();
+        let floor = im.tree.node(im.tree.children(b).unwrap()[0]).unwrap().id();
+        let ground = im.tree.node(b).unwrap().parent().unwrap();
+        let open = (im.tree.children(im.tree.handle(ground).unwrap()).unwrap())
+            .iter()
+            .map(|h| im.tree.node(*h).unwrap().id())
+            .find(|id| *id != building)
+            .expect("a thing in the open");
+        let mut tree = im.tree;
+        let mut kept = Records::default();
+        kept.keep(&tree.seal().expect("sealed"));
+        let entry =
+            parse(r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#).unwrap();
+        let of = || Withhold::new(Closed::of(&[(kind.clone(), entry.clone())]));
+        let soul = |n| Id::new(Scope([9; 16]), n).unwrap();
+        let asker = |n| Some(Actor::Soul(soul(n)));
+        let mut w = of();
+        w.put_in(floor, building, soul(3));
+        let hash = |tree: &Tree, kept: &Records, w: &mut Withhold, n, version| {
+            let mut src = withheld(tree, kept, w, version, asker(n), true);
+            src.hashes(&[root]).unwrap()[0].unwrap().to_bytes()
+        };
+        let first: Vec<_> = [1, 2, 3].map(|n| hash(&tree, &kept, &mut w, n, 1)).into();
+        assert_eq!(w.made_now(), 2, "one for the first two, one for the third");
+        assert_eq!(first[0], first[1]);
+        assert_ne!(first[0], first[2]);
+        for n in [1, 2, 3] {
+            let mut alone = of();
+            alone.put_in(floor, building, soul(3));
+            assert_eq!(
+                hash(&tree, &kept, &mut alone, n, 1),
+                first[n as usize - 1],
+                "what Soul {n} reads alone"
+            );
+        }
+        // The world goes on, and the first alone asks for it: the second still reads the version before.
+        let link = Change::Link {
+            link: Id::new(root.scope(), 8_109_001).unwrap(),
+            ty: Name::new("eden:tag").unwrap(),
+            ends: [open, ground],
+            owner: End::First,
+            audience: Audience::Everyone,
+        };
+        let envelope = Envelope {
+            sequence: tree.next(),
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: open,
+        };
+        let change = ChangeRec {
+            change: link,
+            rest: Rest::new(),
+        };
+        let effect = Effect {
+            envelope,
+            body: Body::Changes(vec![change]),
+            events: None,
+            rest: Rest::new(),
+        };
+        let part = Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.hash().to_bytes())),
+            (2, Value::Array(vec![effect.to_value()])),
+        ]));
+        let part = Part::read(&encode(&part).unwrap()).unwrap();
+        tree.apply(&header, &part).expect("applied");
+        kept.keep(&tree.seal().expect("sealed"));
+        let next = hash(&tree, &kept, &mut w, 1, 2);
+        assert_ne!(next, first[0], "the world changed");
+        for (n, h) in [(1, &first[0]), (2, &first[1]), (1, &next)] {
+            let mut src = withheld(&tree, &kept, &mut w, 2, asker(n), false);
+            let got = src.records(std::slice::from_ref(h)).unwrap();
+            assert!(!got[0].is_empty(), "Soul {n}'s record of the world");
+        }
+        assert_eq!(hash(&tree, &kept, &mut w, 2, 2), next);
+        assert_eq!(w.made_now(), 1, "the second reads the first's");
+    }
+
     /// #6675: past `tree::CHUNK` children a node lists its chunks' records, so a closed container among many things
     /// on the ground is named by a chunk, not by the ground's record: the chunk is rewritten for the Soul too, and its
     /// copy holds none of the container's children, nor the real chunk that names the container's real record.
