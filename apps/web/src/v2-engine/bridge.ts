@@ -33,6 +33,7 @@ import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { givenUp, holdClimbFrom, isLadderClimb, recordHoldClimb, toTopHold, type HoldClimb } from './take-holds.ts';
 import { kindEntry } from './kind-entries.ts';
+import { drinkingAt, readsAt } from '../../../../mars/viewer/app/engine-view/at-a-thing.ts';
 import { inTheWay, roomAngle, ROCKED, SWUNG, type Alongside } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
 import { holdOf, lentGrips, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
@@ -455,7 +456,9 @@ export class V2Bridge {
     for (const m of p.moves ?? []) {
       const t = this.tracks.get(m.body);
       if (!t) continue;
-      if (isConsume(m.name)) { t.consumes = recordConsume(t.consumes, m); continue; }
+      // #11938: at an outlet of a thing it does not hold the mouth goes to the water, not the hand to the mouth (at-a-thing.ts)
+      const own = this.heldBy.get(m.target ?? '') === m.body, kind = this.nodes.get(m.target ?? '')?.kind ?? '', sip = isConsume(m.name), outlet = sip && !own && m.contact ? this.touchOf(m.target!, m.contact, 'outlet') : null;
+      if (sip && !outlet) { t.consumes = recordConsume(t.consumes, m); continue; }
       // #7453: a climb along a line of holds draws each hand and foot on the hold the world names (take-holds.ts)
       let climb: HoldClimb | null = null;
       if (m.holds) { const c = holdClimbFrom(m.start, m.holds, (id) => this.world(id, 0, m.start), isLadderClimb(m.name)); if (c) climb = c; }
@@ -473,9 +476,10 @@ export class V2Bridge {
       if (climb) recordHoldClimb(t.holdClimbs ??= [], climb);
       if (seat) { recordSeatMove(t.seatMoves ??= [], seat); turnAtSeat(t.turns, seat); continue; }
       if (m.ended) { endGesture(t.gestures, m.start, m.ended.at, m.run); continue; }
-      // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end
-      const heldProp = m.target && this.heldBy.get(m.target) === m.body ? propOf(this.nodes.get(m.target)?.kind ?? '') : null;
-      const g = readingFrom(m, heldProp) ?? gestureFrom(m, m.target === m.body ? null : this.toward(m.target));
+      // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end; so is,
+      // with nothing in its hands, a look where a thing keeps its books (#11938)
+      const heldProp = own ? propOf(kind) : readsAt(m, () => this.entryOf(kind), propOf) && ![...this.heldBy.values()].includes(m.body) ? 'book' : null;
+      const toward = m.target === m.body ? null : this.toward(m.target), g = outlet ? drinkingAt(m, outlet) : readingFrom(m, heldProp, own ? null : toward) ?? gestureFrom(m, toward);
       // #10386: a juggled set is in the hand whose slot the world has it in as the move begins, whichever hand its record names
       if (g?.juggle) {
         const n = this.nodes.get(m.target!), slot = heldEntriesAt(t.heldEntries, m.start)?.entries.find((e) => e.id === m.target)?.slot ?? (n?.parent === m.body ? n.slot : null);
@@ -674,10 +678,10 @@ export class V2Bridge {
   /** #8301: contact point `contact` of thing `target` where it stands now, world mm `[x, z, y]` (the takes' units), from
    *  the point its kind's entry declares (`points`, role contact: a creator's definition in the stream, else the content
    *  kinds the page has); null when the page has no such point or cannot place the thing. */
-  private touchOf(target: string, contact: string): [number, number, number] | null {
+  private touchOf(target: string, contact: string, role = 'contact'): [number, number, number] | null {
     const n = this.nodes.get(target);
     if (!n) return null;
-    const p = this.pointsOf(n.kind).get(contact), at = p?.role === 'contact' ? p.at : null;
+    const p = this.pointsOf(n.kind).get(contact), at = p?.role === role ? p.at : null;
     const k = 1000 * timesOf(n);
     return at ? this.worldMm(target, [at[0] * k, at[1] * k, at[2] * k]) : null;
   }
@@ -688,12 +692,15 @@ export class V2Bridge {
     return size && k !== 1 ? [size[0] * k, size[1] * k, size[2] * k] : size as [number, number, number] | undefined;
   }
 
+  /** A kind's entry: a creator's definition in the stream, else the content kinds' that the page has. */
+  private entryOf(kind: string): Uint8Array | undefined { return this.kindEntryBytes.get(kind) ?? kindEntry(kind.split('@')[0]); }
+
   /** The points a kind's entry declares (a creator's definition in the stream, else the content kinds the page has), mm
    *  in its frame, by name; none from a malformed entry. */
   private pointsOf(kind: string): Map<string, { role: string; at: [number, number, number] }> {
     let points = this.kindContacts.get(kind);
     if (points === undefined) {
-      const bytes = this.kindEntryBytes.get(kind) ?? kindEntry(kind.split('@')[0]);
+      const bytes = this.entryOf(kind);
       points = new Map();
       try {
         const e = bytes ? JSON.parse(new TextDecoder().decode(bytes)) as { points?: Record<string, { role?: string; at_mm?: unknown }> } : null;
@@ -708,7 +715,7 @@ export class V2Bridge {
 
   /** #10093: what a kind's entry says of its ride (as `pointsOf`: asked again till the page has the entry). */
   private rideOf(kind: string): RideFacts | null {
-    const known = this.kindRides.get(kind), bytes = known === undefined ? this.kindEntryBytes.get(kind) ?? kindEntry(kind.split('@')[0]) : undefined;
+    const known = this.kindRides.get(kind), bytes = known === undefined ? this.entryOf(kind) : undefined;
     if (known !== undefined || !bytes) return known ?? null;
     let ride: RideFacts | null = null;
     try { ride = rideFacts(JSON.parse(new TextDecoder().decode(bytes))); } catch { /* a malformed entry has no ride */ }
@@ -718,7 +725,7 @@ export class V2Bridge {
 
   /** #10758: whether a kind's entry says that somebody drives it, from which place (as `rideOf`: asked again till the page has it). */
   private driveOf(kind: string): boolean {
-    const known = this.kindDrives.get(kind), bytes = known === undefined ? this.kindEntryBytes.get(kind) ?? kindEntry(kind.split('@')[0]) : undefined;
+    const known = this.kindDrives.get(kind), bytes = known === undefined ? this.entryOf(kind) : undefined;
     if (known !== undefined || !bytes) return known ?? false;
     let drive = false;
     try { drive = typeof JSON.parse(new TextDecoder().decode(bytes))?.vehicle?.drive === 'string'; } catch { /* a malformed entry is driven by nobody */ }

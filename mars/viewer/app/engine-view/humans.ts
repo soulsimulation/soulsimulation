@@ -1615,7 +1615,7 @@ export class HumanViews {
     const spanNow=v.gestureSpanTime??0;
     const back=(v.activity==='idle'||v.activity===v.base&&v.base.startsWith('sit'))&&span&&spanNow>=span.end?(spanNow-span.end)/1e6:-1, gestureBack=back>=0&&back<GESTURE_RETURN;
     const drawnAct=RETURNS.has(v.activity)&&v.since===undefined?'idle':v.activity;
-    const meetsOf=({start,meets:m}:GestureSpan)=>m&&{meets:{contact:(m.contact-start)/1e6,leaves:(m.leaves-start)/1e6,end:(m.end-start)/1e6,...(m.at?{at:m.at}:{})}}, meets=span&&meetsOf(span);
+    const meetsOf=({start,meets:m}:GestureSpan)=>m&&{meets:{contact:(m.contact-start)/1e6,leaves:(m.leaves-start)/1e6,end:(m.end-start)/1e6,...(m.at?{at:m.at,up:(m.at[1]-h.position.y)/(v.dims?v.dims.pivotH+v.dims.sh.up:1.34)}:{})}}, meets=span&&meetsOf(span);
     const holds=this.hugOf(v),hug=holds&&{hug:holds},aside=this.seatTurnOf(v);
     const left=v.prevSpan&&v.prevSpan.activity===v.prevAct?{since:(v.prevSpan.end-v.prevSpan.start)/1e6,...hug,...meetsOf(v.prevSpan)}:undefined;
     const point = v.pointAim, pointNow = v.pointAimTime;
@@ -1882,10 +1882,11 @@ export class HumanViews {
     const heldArmBlocked=!!(drawsHeld || armsElsewhere || v.handHold || v.rps || v.formPress?.length);
     const canonicalHeld = this.prepareHeld(v,drawsHeld);
     // An observed empty native hand set cannot be replaced by a generic activity-default plate/book/tool.
-    // Explicit instrument owners are independent; legacy worlds without a held observation keep their defaults.
+    // Explicit instrument owners are independent; legacy worlds without a held observation keep their defaults. Who reads with empty hands
+    // reads one of a thing's own books, before it (#11938, at-a-thing.ts `readsAt`): that open book is drawn.
     const propActivity=act || clipBody || lib.cur ? v.activity : '';
     const propKind = !hasHands && !gripping && proneW === 0 ? act?.flute ? 'flute'
-      : v.heldEntries?.entries.length===0&&!v.instrument ? null : propFor(propActivity,v.propWanted,v.instrument) : null;
+      : v.heldEntries?.entries.length===0&&!v.instrument&&propActivity!=='read' ? null : propFor(propActivity,v.propWanted,v.instrument) : null;
     // a thing the body carries (the engine's prop) with no activity posing the hands is in one hand at the carry point,
     // standing or walking (below); a book is carried closed and read open
     const held = !!propKind && propKind === v.propWanted;

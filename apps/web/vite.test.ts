@@ -8,18 +8,20 @@ import { movedLook } from './src/v2-engine/moved-bodies.ts';
 import { hearLeftOut, loudCopy, marked, ofDrawing, withLeft } from './src/v2-engine/left-out.ts';
 import { strikesOf } from './src/gen-mesh/struck.ts';
 import { kindDef } from './src/v2-engine/creator-kinds.ts';
+import { propOf } from './src/v2-engine/take-bodies.ts';
+import { readsAt } from '../../mars/viewer/app/engine-view/at-a-thing.ts';
 import { rideFacts, turningParts } from './src/v2-engine/seat-turns.ts';
 
 // #8653: 145 kinds declare the one point a hand holds them by; the page's copy dropped it, so a hand went to a thing's foot
 // and the thing was drawn its grip's height inside the table it was taken from or put on.
-test('#8653, #10973: a kind\'s grip and its contacts go with its looks, with where a body stands, and no other point does', async () => {
+test('#8653, #10973, #11938: a kind\'s grip, its contacts and its outlets go with its looks, with where a body stands, and no other point does', async () => {
   const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
   const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
   (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
   (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
   type Points = Record<string, { role?: string }>;
   const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { points?: Points }>;
-  const kept = (p: Points | undefined) => Object.fromEntries(Object.entries(p ?? {}).filter(([, x]) => x.role === 'grip' || x.role === 'stand' || x.role === 'contact'));
+  const kept = (p: Points | undefined) => Object.fromEntries(Object.entries(p ?? {}).filter(([, x]) => x.role === 'grip' || x.role === 'stand' || x.role === 'contact' || x.role === 'outlet'));
   let grips = 0;
   for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; points?: Points }; if (!looks[e.kind]) continue;
     assert.deepEqual(looks[e.kind].points ?? {}, kept(e.points), e.kind); grips += Object.values(e.points ?? {}).filter((x) => x.role === 'grip').length; }
@@ -169,7 +171,8 @@ test('what the page reads of an entry is the same in the build\'s copy of it', (
   };
   const readers: Record<string, (e: Entry) => unknown> = { drawn, strikes: (e) => strikesOf(e as never), front: (e) => thingFront(e as never, 0), ride: (e) => rideFacts(e as never),
     turning: (e) => { const t = turningParts(e as never); return t && { ...t, parts: [...t.parts] }; },
-    drive: (e) => typeof e.vehicle?.drive === 'string', moved: (e) => movedLook(e.kind, new TextEncoder().encode(JSON.stringify(e))).size_mm, grips: (e) => points(e, 'grip'), contacts: (e) => points(e, 'contact') };
+    drive: (e) => typeof e.vehicle?.drive === 'string', moved: (e) => movedLook(e.kind, new TextEncoder().encode(JSON.stringify(e))).size_mm, grips: (e) => points(e, 'grip'), contacts: (e) => points(e, 'contact'), outlets: (e) => points(e, 'outlet'),
+    reads: (e) => Object.keys(e.points ?? {}).map((contact) => readsAt({ name: 'souls:look@1', contact }, () => new TextEncoder().encode(JSON.stringify(e)), propOf)).filter(Boolean).length > 0 };
   const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, Entry>, lost: Record<string, string[]> = {};
   for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as Entry, copy = looks[e.kind]; if (!copy) continue;
     for (const [name, ask] of Object.entries(readers)) if (JSON.stringify(ask(e)) !== JSON.stringify(ask(copy))) (lost[name] ??= []).push(e.kind); }
@@ -191,7 +194,7 @@ test('whatever reads the build\'s copy of an entry is among the readers asked ab
   const src = new URL('./src/', import.meta.url), found: Record<string, number> = {};
   for (const f of readdirSync(src, { recursive: true }) as string[]) { if (!/(?<!\.test)\.tsx?$/.test(f)) continue;
     const n = readFileSync(new URL(f, src), 'utf8').match(/\bkindEntry\(/g)?.length; if (n) found[f] = n; }
-  assert.deepEqual(found, { 'LiveWorld.tsx': 1 /* front */, 'camera/world-facts.ts': 2 /* tune, strikes */, 'v2-engine/bridge.ts': 5 /* contacts and grips, ride, drive, moved; whether there is one (#11542) */, 'v2-engine/creator-kinds.ts': 2 /* drawn; whether there is one (#11542) */, 'v2-engine/struck-then.ts': 1 /* strikes */ },
+  assert.deepEqual(found, { 'LiveWorld.tsx': 1 /* front */, 'camera/world-facts.ts': 2 /* tune, strikes */, 'v2-engine/bridge.ts': 3 /* contacts, outlets and grips, ride, drive, reads by one line; moved; whether there is one (#11542) */, 'v2-engine/creator-kinds.ts': 2 /* drawn; whether there is one (#11542) */, 'v2-engine/struck-then.ts': 1 /* strikes */ },
     'a new one goes into `readers` of the test above, then here');
 });
 

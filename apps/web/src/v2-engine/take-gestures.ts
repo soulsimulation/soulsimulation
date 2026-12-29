@@ -229,9 +229,10 @@ export function pointAimAt(gestures: readonly Gesture[] | undefined, t: number) 
 export const READ_LONGEST = 600_000_000;
 /** A move aimed at a book the body holds (a book's `read` form looks at its spine, then waits) as the old renderer's
  *  `read` pose, the book open in both hands, until the run ends (`cut`) or the book leaves the hand (`endReading`).
- *  `heldProp`: the prop of the move's target when this body holds it, else null. Null when it is not a reading. */
-export function readingFrom(move: { start: number; run?: string }, heldProp: string | null): Gesture | null {
-  return heldProp === 'book' ? { start: move.start, end: move.start + READ_LONGEST, activity: 'read', ...(move.run ? { run: move.run } : {}) } : null;
+ *  `heldProp`: the prop of the move's target when this body holds it, else null. `toward`: where the thing stands that keeps the book, for one
+ *  who reads before it (#11938). Null when it is not a reading. */
+export function readingFrom(move: { start: number; run?: string }, heldProp: string | null, toward?: [number, number, number] | null): Gesture | null {
+  return heldProp === 'book' ? { start: move.start, end: move.start + READ_LONGEST, activity: 'read', ...(move.run ? { run: move.run } : {}), ...(toward ? { toward } : {}) } : null;
 }
 /** Ends the reading running at `at`: the book left the body's hand. */
 export function endReading(gestures: Gesture[], at: number): void {

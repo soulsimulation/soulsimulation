@@ -1,6 +1,6 @@
 {
   "format": "souls-effect-cases/1",
-  "about": "eden:sofa (SA-X24): three seats; flop down and the cushions squash; plump them again; lie on it (its area).",
+  "about": "eden:sofa (SA-X24): three seats; cushions somebody squashed are plumped again (nothing squashes them since #11938); lie on it (its area).",
   "cases": [
     {
       "name": "sofa_two_souls_sit",
@@ -48,12 +48,12 @@
       "after": { "t1": { "kind": "eden:sofa", "slots": { "seat_1": ["b1"], "seat_2": ["b2"] } } }
     },
     {
-      "name": "sofa_flop_then_plump",
+      "name": "sofa_plump_squashed_cushions",
       "state": {
         "actor": "b1",
         "nodes": {
           "room": { "loose": ["b1", "b2", "t1"] },
-          "t1": { "kind": "eden:sofa" },
+          "t1": { "kind": "eden:sofa", "fields": { "cushions": "squashed" } },
           "b1": { "hands": { "left": null, "right": null } },
           "b2": { "hands": { "left": null, "right": null }, "effector_mm": [0, 700, -200] }
         },
@@ -61,18 +61,12 @@
       },
       "do": [
         {
-          "act": { "this": "t1", "form": "flop", "args": { "seat": "seat_1" } },
+          "act": { "this": "t1", "form": "sit", "args": { "seat": "seat_1" } },
           "receipt": "rc1",
           "expect": {
             "verdict": "yes",
-            "changes": [
-              { "change": "reparent", "node": "b1", "to": { "node": "t1", "slot": "seat_1" } },
-              { "change": "set", "node": "t1", "field": "cushions", "n": 28, "to": "squashed" }
-            ],
-            "events": [
-              { "event": "eden:flopped_down", "node": "t1", "changes": [0] },
-              { "event": "eden:cushions_squashed", "node": "t1", "changes": [1] }
-            ]
+            "changes": [{ "change": "reparent", "node": "b1", "to": { "node": "t1", "slot": "seat_1" } }],
+            "events": [{ "event": "eden:sat_down", "node": "t1", "changes": [0] }]
           }
         },
         {

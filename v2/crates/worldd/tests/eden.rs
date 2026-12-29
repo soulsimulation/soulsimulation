@@ -6374,7 +6374,7 @@ fn i3802_souls_step_up_onto_the_stage_and_stand_there_over_a_restart() {
 }
 
 /// #3802: a form that selects a body's slot from the thing's free ones, sent with no slot, is given the free one nearest
-/// the body: three Souls `flop` onto the roundhouse's three-seat sofa (e_3bfd13e0, see C19's test) naming no seat, each
+/// the body: three Souls `sit` on the roundhouse's three-seat sofa (e_3bfd13e0, see C19's test) naming no seat, each
 /// in its own slot, and a fourth is refused `place.none-free` up front, staying where it stood.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
@@ -6388,9 +6388,9 @@ fn i3802_a_form_with_no_slot_takes_the_nearest_free_one() {
         souls.push(join(&dir, n, lineage));
     }
     for (i, soul) in souls.iter_mut().enumerate().take(3) {
-        let flop = soul.act("eden:flop", Some(sofa), BTreeMap::new());
-        println!("Soul {}: flop onto the sofa {flop:?}", i + 1);
-        flop.expect("flopped into a free slot");
+        let sat = soul.act("eden:sit", Some(sofa), BTreeMap::new());
+        println!("Soul {}: sit on the sofa {sat:?}", i + 1);
+        sat.expect("sat in a free slot");
     }
     let off = |dir: &Path| -> Vec<_> {
         last_stances(dir)
@@ -6399,8 +6399,8 @@ fn i3802_a_form_with_no_slot_takes_the_nearest_free_one() {
             .collect()
     };
     let before = off(&dir);
-    let fourth = souls[3].act("eden:flop", Some(sofa), BTreeMap::new());
-    println!("Soul 4: flop onto the full sofa {fourth:?}");
+    let fourth = souls[3].act("eden:sit", Some(sofa), BTreeMap::new());
+    println!("Soul 4: sit on the full sofa {fourth:?}");
     let after = off(&dir);
     let mut slots: Vec<Option<u64>> = last_stances(&dir)
         .values()
@@ -8072,7 +8072,7 @@ const INDOOR: &[Visit] = &[
                 Some("e_ac640ad0"),
                 Done,
             ),
-            ("flop on the sofa", "eden:flop", Some("e_35c2bab0"), Done),
+            ("sit on it again", "eden:sit", Some("e_35c2bab0"), Done),
             (
                 "lie on the sofa",
                 "eden:lie",
