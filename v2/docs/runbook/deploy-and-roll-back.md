@@ -33,7 +33,8 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    longer: its deadline is its route's time), within the start bound (0.147.0: Eden's window ended on a god's edit that took about
    7 s to check). There an act the copy has accepted has as long as the copy says it has left, and a tick's wait on top,
    within the start bound (a sit in a copy of Eden had not ended after 18 s); one never answered gets
-   no more time. An intent left with no end is named in the refusal: its Soul, verb, target and sequence, the copy's
+   no more time. One accepted that by the copy's word lasts past the start bound (a Soul's ten minutes of song) can end in
+   no rehearsal: once the wait is over it is named as still going, and the world is not refused for it (#11995). An intent left with no end is named in the refusal: its Soul, verb, target and sequence, the copy's
    last answer for it and the world's. Invariants, not hashes: two builds fed the same intents need not
    write the same bytes. A failed rehearsal leaves the pin where it was. When the release staged library entries for
    the world (`<world>/entries.next`, `worldd entries stage`, [release.md](../release.md)), the copy gets those

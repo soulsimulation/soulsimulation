@@ -4,8 +4,9 @@
 //! 1. **Rehearse** ([`rehearse`]): on a scratch copy of the world's folder, never the served one, the new build starts
 //!    as `worldd serve` from the log as it stood `window` records ago and is fed the intents those records took (the recorded inputs,
 //!    I4's [`ANSWERED`] rows), a tick's at a time, each once the last tick's own intents have ended or its wait has
-//!    passed. It passes when it starts, gives every fed intent a named end and answers the probe ([`Probe`]); one
-//!    left with no end is named (`rehearsal.unanswered: ...: <soul> <verb> <target> (sequence n)` with the copy's
+//!    passed. It passes when it starts, gives every fed intent a named end and answers the probe ([`Probe`]); an act the
+//!    copy accepted and says lasts past the rehearsal's longest wait has none to give and is named as still going; any
+//!    other left with no end is named (`rehearsal.unanswered: ...: <soul> <verb> <target> (sequence n)` with the copy's
 //!    last answer and the world's). Invariants, not hashes: two builds fed the same inputs need not write the same
 //!    bytes.
 //! 2. **Canary** ([`watch`]): the world's pin is set to the new build (one conditional write, W8) and the world is
@@ -1004,6 +1005,9 @@ pub struct Rehearsal {
     /// Fed intents that reached a named end, and how many were receipts.
     pub ended: usize,
     pub receipts: usize,
+    /// The others: accepted, and by the copy's own word they last past the rehearsal's longest wait (#11995), each with
+    /// how long it had left.
+    pub going: Vec<String>,
     /// The refusals among them, by name.
     pub refused: std::collections::BTreeMap<String, usize>,
     /// The served log: its length when the rehearsal began, and whether it still held every record of it after.
@@ -1015,6 +1019,16 @@ pub struct Rehearsal {
     /// The kinds with words the build doesn't know, as its start on the copy named them ([`newer_words_said`]); none:
     /// it knows every word.
     pub newer_words: Option<String>,
+}
+
+impl Rehearsal {
+    /// What the timeline adds after the named ends: the acts still going, or nothing.
+    pub fn still_going(&self) -> String {
+        if self.going.is_empty() {
+            return String::new();
+        }
+        format!(", {} still going: {}", self.going.len(), self.going.join("; "))
+    }
 }
 
 /// One recorded intent a rehearsal feeds: its bytes, who asked it and its sequence (how its answers are matched to it),
@@ -1148,6 +1162,14 @@ struct Hearing {
     by: Option<Instant>,
 }
 
+impl Hearing {
+    /// Whether it is an act the copy accepted that lasts, by the copy's own word, past `most`, the rehearsal's longest
+    /// wait: a Soul's ten minutes of song (`for: 600`) end in no rehearsal of two (#11995).
+    fn going(&self, most: Instant) -> bool {
+        !self.ended && self.by.is_some_and(|by| by > most)
+    }
+}
+
 /// How many unanswered intents a rehearsal's refusal names before it counts the rest.
 const UNANSWERED_SHOWN: usize = 10;
 
@@ -1200,6 +1222,18 @@ impl Heard {
         self.fed.iter().all(|h| h.ended)
     }
 
+    /// The acts still going, each with how long it had left (#11995).
+    fn still_going(&self, fed: &[Vec<Fed>], most: Instant) -> Vec<String> {
+        let now = Instant::now();
+        let all = fed.iter().flatten().zip(&self.fed);
+        all.filter(|(_, h)| h.going(most))
+            .map(|(f, h)| {
+                let left = h.by.map_or(0, |by| by.saturating_duration_since(now).as_secs());
+                format!("{} with {left} s left", f.what)
+            })
+            .collect()
+    }
+
     /// How long the last wait goes on: to `wait`, and while every open intent is one the copy accepted, for as long as
     /// the copy said it has and `more` on top, `most` at the latest. The first of them to be late ends it.
     fn last_wait(&self, wait: Instant, more: Duration, most: Instant) -> Instant {
@@ -1218,12 +1252,12 @@ impl Heard {
 
     /// The first [`UNANSWERED_SHOWN`] fed intents with no end, in a line: what each is, the copy's last answer and the
     /// served world's; then how many more (#7898: a build that answers nothing names a few, not the whole window).
-    fn unanswered(&self, fed: &[Vec<Fed>]) -> String {
+    fn unanswered(&self, fed: &[Vec<Fed>], most: Instant) -> String {
         let open: Vec<_> = fed
             .iter()
             .flatten()
             .zip(&self.fed)
-            .filter(|(_, h)| !h.ended)
+            .filter(|(_, h)| !h.ended && !h.going(most))
             .collect();
         let mut line = open
             .iter()
@@ -1537,6 +1571,8 @@ pub(crate) fn rehearse_after(
     let (mut receipts, mut refused) = (0, std::collections::BTreeMap::new());
     // Each fed intent's state, in feeding order: sent, its last answer (`None` until one comes), ended.
     let mut heard = Heard::default();
+    // The longest the last tick may wait; set as it begins.
+    let mut most = Instant::now() + c.start_within;
     for (n, tick) in fed.iter().enumerate() {
         for f in tick {
             if !send(&mut s, &f.bytes) {
@@ -1565,7 +1601,8 @@ pub(crate) fn rehearse_after(
         // cut short by a push-up, the put-out after it was refused on the unlit fire, and the push-up never ended).
         let last = n + 1 == fed.len();
         let begun = Instant::now();
-        let (until, most) = (begun + wait, begun + c.start_within);
+        let until = begun + wait;
+        most = begun + c.start_within;
         while !(if last {
             heard.all_ended()
         } else {
@@ -1588,11 +1625,13 @@ pub(crate) fn rehearse_after(
         }
     }
     let ended = heard.ended();
-    if ended < total {
+    let going = heard.still_going(&fed, most);
+    let answered = ended + going.len();
+    if answered < total {
         return Err(format!(
             "rehearsal.unanswered: {} of {total} recorded intents reached no named end: {}",
-            total - ended,
-            heard.unanswered(&fed)
+            total - answered,
+            heard.unanswered(&fed, most)
         ));
     }
     // Rehearsal owns a different identity from the live window, and uses the same recoverable lifecycle contract.
@@ -1626,6 +1665,7 @@ pub(crate) fn rehearse_after(
         fed: total,
         ended,
         receipts,
+        going,
         refused,
         served_len,
         served_kept: still_holds(served, &copied.found, served_len),
@@ -2324,8 +2364,11 @@ impl Deploy<'_> {
             );
         }
         note(format!(
-            "rehearsed on a scratch copy: {} records copied, {} recorded intents fed, {} named ends",
-            r.copied, r.fed, r.ended
+            "rehearsed on a scratch copy: {} records copied, {} recorded intents fed, {} named ends{}",
+            r.copied,
+            r.fed,
+            r.ended,
+            r.still_going()
         ));
         let before = match records(&state) {
             Ok(n) => n,
@@ -3488,7 +3531,7 @@ mod tests {
         let fed: Vec<Vec<Fed>> = (1..=13).map(|n| vec![fed_of(None, n)]).collect();
         let mut heard = Heard::default();
         fed.iter().flatten().for_each(|f| heard.sent(f));
-        let line = heard.unanswered(&fed);
+        let line = heard.unanswered(&fed, Instant::now());
         assert_eq!(
             line.matches("the copy's last answer none").count(),
             10,
@@ -3504,7 +3547,7 @@ mod tests {
         let few = &fed[..10];
         let mut heard = Heard::default();
         few.iter().flatten().for_each(|f| heard.sent(f));
-        assert!(!heard.unanswered(few).contains("more"));
+        assert!(!heard.unanswered(few, Instant::now()).contains("more"));
     }
 
     /// The fake build of the two rows below: this test binary, run as their child.
@@ -3648,6 +3691,25 @@ mod tests {
         assert!(took < Duration::from_secs(20), "{took:?}");
     }
 
+    /// #11995: a Soul's last act in the window was asked for ten minutes, longer than any rehearsal waits, and every build
+    /// was refused for it. Accepted, with its time past the longest wait, it is named as still going and the build
+    /// passes. The wait is as long as it was, so one that ends sooner than it said still counts as ended.
+    #[test]
+    fn an_act_that_lasts_longer_than_a_rehearsal_is_still_going() {
+        const NAME: &str = "an_act_that_lasts_longer_than_a_rehearsal_is_still_going";
+        sits(None, Duration::from_secs(600));
+        let (r, took) = rehearse_a_sit(NAME, &["wave", "sit", "wave", "sit"]);
+        let r = r.expect("both sits are still going");
+        assert_eq!((r.fed, r.ended, r.receipts), (4, 2, 2), "{r:?}");
+        assert_eq!(r.going.len(), 2, "{r:?}");
+        let said = r.still_going();
+        assert!(
+            said.starts_with(", 2 still going: soul 05:4 sit - (sequence 2) with 5"),
+            "{said}"
+        );
+        assert!(took < Duration::from_secs(30), "{took:?}");
+    }
+
     /// The last wait goes on for an accepted act that says how long it has, and never past the start bound, however
     /// often it is accepted again. One never answered, or accepted with no time said, ends it where it always did.
     #[test]
@@ -3677,8 +3739,19 @@ mod tests {
             assert_eq!(waits(&heard), s(120), "the start bound");
         }
         assert!(!heard.all_ended(), "accepted is no end");
+        let one = [vec![fed_of(Some(soul_actor(1)), 1)]];
+        let going = |most: u64| heard.still_going(&one, now + s(most)).len();
+        assert_eq!(going(120), 1, "it lasts past the longest wait");
+        assert_eq!(going(600), 0, "it had the time to end");
         heard.sent(&fed_of(Some(soul_actor(1)), 2));
         assert_eq!(waits(&heard), s(18), "one beside it was never answered");
+        let two = vec![vec![
+            fed_of(Some(soul_actor(1)), 1),
+            fed_of(Some(soul_actor(1)), 2),
+        ]];
+        let line = heard.unanswered(&two, now + s(120));
+        assert_eq!(line.matches("the copy's last answer none").count(), 1);
+        assert!(!line.contains("accepted"), "the long one is no fault: {line}");
         assert_eq!(heard.answer(&accepted(2, Some(1))), None);
         assert_eq!(waits(&heard), s(18), "a short one has the wait it had");
     }
