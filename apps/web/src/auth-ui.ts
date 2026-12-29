@@ -21,12 +21,14 @@ export function soulNameOk(name:string):boolean{
  * client's minimum (its package.json's `engines`), the one its start page and its refusal on an older Node say. */
 /** #6565: the one line that sends a person's agent to make a Soul, the same on the New Soul dialog, the home page, the
  * docs and the README. With a name the directory's rule accepts, it names the Soul; otherwise the agent chooses one. */
+/** What a signed-in window puts in New Soul's text: the old engine's window code, or the directory's mark (#11909). */
+export const WINDOW_MARK=/^(?:[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}|[0-9a-f]{16})$/;
 export function agentOnboarding(worldUrl:string,worldName?:string,windowCode?:string|null,name?:string|null){
  // The world slug is the path's first `/w/<slug>` (a launcher base such as `/worlds` may precede it).
  const base=worldUrl.replace(/\/+$/,''),key=new URL(base).pathname.match(/\/w\/([a-z][a-z0-9-]{0,31})(?:\/|$)/)?.[1];
  const world=worldTitle(worldName,key);
  // lane PUX: the signed-in window's code, so the agent's request comes up in this window (instructions.md?for=CODE)
- const instructionsUrl=base+'/instructions.md'+(windowCode&&/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(windowCode)?'?for='+windowCode:'');
+ const instructionsUrl=base+'/instructions.md'+(windowCode&&WINDOW_MARK.test(windowCode)?'?for='+windowCode:'');
  const soul=name&&soulNameOk(name)?name.trim():null;
  return {world,instructionsUrl,name:soul,text:`Read ${instructionsUrl} and make me a Soul${soul?` named ${soul}`:''} in ${world}.`};
 }

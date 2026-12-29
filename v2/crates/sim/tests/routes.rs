@@ -863,7 +863,8 @@ fn eden_lone_walks_over_a_floor_stay_within_their_measure() {
     for (start, goal) in [
         ([-153_474, 80_987], [-137_305, 81_157]),
         ([-127_057, 76_864], [-137_172, 80_872]),
-        ([34_977, 14_351], [32_444, 6_567]),
+        // This goal is 1.1 m from the postbox at (32.75, 6.95), which nobody walks through any more (#11386).
+        ([34_977, 14_351], [32_444, 5_867]),
     ] {
         let mm = |p: [i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
         let body = t.surfaces[&ground]
