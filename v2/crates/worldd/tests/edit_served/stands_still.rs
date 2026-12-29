@@ -170,15 +170,27 @@ fn a_deck_goes_up_where_two_lie() {
 /// It comes down with one who lies on the ground under it.
 #[test]
 fn a_deck_comes_down_over_one_who_lies_under_it() {
+    comes_down_over("still-lie-under", USUAL);
+}
+
+/// And with a shorter one: a sheet of it is longer than they are between the middles of head and feet, and still too
+/// short for them (#11864).
+#[test]
+fn a_deck_comes_down_over_a_shorter_one_who_lies_under_it() {
+    comes_down_over("still-lie-under-short", 1_650);
+}
+
+fn comes_down_over(tag: &str, tall: i64) {
     let crew = Crew::of(vec![USUAL]);
     let beside = Beside {
         souls: vec![(0, 0)],
         lie: true,
+        tall: Some(tall),
         down: true,
         ..Beside::default()
     };
     done(&goes_up_beside(
-        "still-lie-under",
+        tag,
         PLANS[1],
         &[],
         &crew,
