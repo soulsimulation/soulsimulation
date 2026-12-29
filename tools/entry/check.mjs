@@ -16,6 +16,7 @@ import {join, relative} from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as F from './format.mjs';
 import {crewGripFault, reachFindings, seatFindings} from './reach.mjs';
+import {shapeFindings} from './shapes.mjs';
 import {orderFindings, renumberedBefore} from './slot-order.mjs';
 import {KIT_ROLES} from '../../packages/generators/src/kit.ts';
 
@@ -25,6 +26,12 @@ export const KINDS_DIR = join(ROOT, 'content/kinds');
 /** Kinds that stood without crew grips when the rule came (#8802), by name: the list only gets shorter (its ceiling: motion.test.mjs). */
 const GRIPLESS = JSON.parse(readFileSync(new URL('./cases/no-crew-grips.json', import.meta.url), 'utf8'));
 export const NO_CREW_GRIPS = Object.freeze(Object.values(GRIPLESS).filter(Array.isArray).flat());
+
+/** Acts of the library in which a Soul stands still (`kind form`): where that is right, and where its own moves are still to be written.
+ *  The second list only gets shorter (its ceiling: stands-still.test.mjs). */
+export const STANDS_STILL = Object.freeze(JSON.parse(readFileSync(new URL('./cases/stands-still.json', import.meta.url), 'utf8')));
+const STILL_LISTED = new Set([...Object.keys(STANDS_STILL.right), ...Object.keys(STANDS_STILL.still_to_write)]);
+const STILL_US = 10_000_000;
 
 export const RULES = Object.freeze({
   exact: 'needs are plain data and exact: no float, nothing in ticks',
@@ -41,7 +48,7 @@ export const RULES = Object.freeze({
   shape: 'the entry is well formed (the format\'s own rules)',
   hatch: 'a code hatch is for what no declared form can say: it reads two or more fields, and a kind has at most four',
   refs: 'every kind it refers to is loaded, and kinds do not refer to each other in a circle',
-  drawn: 'every part its shape gives a role has a role the page\'s kit draws (KIT_ROLES)',
+  drawn: 'the page draws every shape as it is written, and every role a part has is one of its kit\'s (KIT_ROLES)',
   reach: 'a body reaches every place a hand puts at or takes from, from a stand point or seat of its kind',
   'slot-order': 'a kind\'s slots keep the order worlds have them by number: a new one goes at the end',
 });
@@ -51,6 +58,7 @@ export const WARNINGS = Object.freeze({
   'seat-holds-thing': 'an act that seats a Soul and also changes its thing keeps every other act off the whole thing from the walk to it on',
   'part-any-place': 'an act\'s "part" that lists no choices offers every place of the thing: its seats, points and areas alike',
   'place-names-larger': 'a place names a kind larger than the room it states: it takes that kind all the same',
+  'stands-still': 'an act that keeps a Soul standing for ten seconds or more with no move of its own: it is seen to do nothing',
   'slot-renumbered': 'a release gave a slot of this kind another number, so worlds made before it keep the kind\'s old entry',
 });
 
@@ -145,6 +153,7 @@ function rules(entry) {
   (entry.looks?.shape?.shapes ?? []).forEach((s, i) => {
     if (isObj(s) && s.role !== undefined && !ROLES.has(s.role)) add('drawn', `looks.shape.shapes.${i}.role`, `"${s.role}" is not a role of the page's kit, which refuses the shape`, 'use a role of KIT_ROLES (packages/generators/src/kit.ts) that fits the part, or add one there');
   });
+  for (const r of shapeFindings(entry)) add('drawn', r.path, r.reason, r.fix); // #11696
   // reach (#8405): the world's own rules for a put or a take (sim slots/hand_places.rs) and for a seat (SEATDEF), before the kind lands
   for (const r of [...reachFindings(entry), ...seatFindings(entry)]) add('reach', r.path, r.reason, r.fix);
   for (const fname of Object.keys(state)) for (const t of tokens(fname)) if (TIME_WORDS.has(t)) add('no-waiting', `state.${fname}`, `"${fname}" names a time of day ("${t}")`, 'a schedule is SA-F16\'s; name the field for what it holds');
@@ -292,6 +301,13 @@ export function warnings(entry) {
       fix: 'list the places that fit in "of"',
     });
     const steps = f.steps ?? [], effects = f.effects ?? [];
+    // standing still is meant where the Soul sits or lies, and where it looks at something first
+    const still = steps.findIndex((s, i) => s.step === 'wait' && s.us >= STILL_US && !steps.slice(0, i).some(b => b.step === 'settle' || b.step === 'sit') && !(steps[i - 1]?.step === 'move' && steps[i - 1].move === 'look'));
+    if ((f.starts ?? 'act') === 'act' && still >= 0 && !STILL_LISTED.has(`${entry.kind} ${fn}`)) out.push({
+      rule: 'stands-still', form: fn, field: 'steps', path: `forms.${fn}.steps[${still}]`,
+      reason: `a Soul stands still for ${steps[still].us / 1_000_000} s here: nothing shows that it does "${fn}"`,
+      fix: `give the time to a move: {"step": "move", "move": "craft", "at": "<a contact point>", "for_s": ${Math.floor(steps[still].us / 1_050_000)}} and a short wait after it, so that the effects still come at the end; where standing still is right, let it look first: {"step": "move", "move": "look", "at": "<a point>"}`,
+    });
     const placed = e => e.change === 'reparent' && e.what === 'actor' && (isArg(e.into) || Object.hasOwn(entry.slots ?? {}, e.into));
     if ((f.starts ?? 'act') !== 'act' || f.stages || !(steps.some(s => s.step === 'sit') || effects.some(placed))) continue;
     // moves made where the body stands, once it has walked to a standing place, are the body's own (a dancer's)

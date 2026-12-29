@@ -48,6 +48,9 @@ fn entry_of(kind: &str) -> Json {
         "eden:planter" => {
             include_str!("../../../../../content/kinds/garden/planter.json")
         }
+        "eden:watering_can" => {
+            include_str!("../../../../../content/kinds/garden/watering_can.json")
+        }
         "eden:workbench" => include_str!("../../../../../content/kinds/furniture/workbench.json"),
         "eden:pot" => include_str!("../../../../../content/kinds/kitchen/pot.json"),
         "eden:hand_spindle" => include_str!("../../../../../content/kinds/fibre/hand_spindle.json"),
@@ -62,6 +65,18 @@ fn entry_of(kind: &str) -> Json {
         }
         "eden:wardrobe" => include_str!("../../../../../content/kinds/storage/wardrobe.json"),
         "eden:soup_bowl" => include_str!("../../../../../content/kinds/food/soup_bowl.json"),
+        "eden:dumbbell_kit" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_kit.json")
+        }
+        "eden:dumbbell_2kg" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_2kg.json")
+        }
+        "eden:dumbbell_6kg" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_6kg.json")
+        }
+        "eden:dumbbell_10kg" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_10kg.json")
+        }
         _ => benches_refilled::text_of(kind),
     };
     // The planter's three days until its weeds are back are three seconds here, and a board's hour is thirty.
@@ -78,11 +93,14 @@ fn entry_of(kind: &str) -> Json {
 }
 
 /// What the acts here make.
-const MADE: [&str; 4] = [
+const MADE: [&str; 7] = [
     "eden:tomato",
     "eden:weed_bundle",
     "eden:calendar_entry",
     "eden:clay_vase",
+    "eden:dumbbell_2kg",
+    "eden:dumbbell_6kg",
+    "eden:dumbbell_10kg",
 ];
 
 /// The kinds of `things`, and those their acts make.
@@ -523,6 +541,47 @@ fn planter(stage: &str, compost: u64) -> Thing {
     (it(), "eden:planter", it_at(), fields, None)
 }
 
+/// #11954: a bed watered from a can takes what the can has, and the can has that much less.
+#[test]
+fn a_bed_is_watered_with_what_is_in_the_can_and_an_empty_can_is_refused() {
+    println!("a sown planter, a can with 250 g beside it");
+    let still = |value| {
+        replica::timed::Timed {
+            value,
+            per_s: 0,
+            set_us: 0,
+        }
+        .to_value()
+    };
+    let mut bed = planter("seed", 0);
+    bed.3.insert(28, still(398_500));
+    let can = beside();
+    let mut r = Round::new(vec![
+        bed,
+        (can, "eden:watering_can", beside_at(), count(28, 250), None),
+    ]);
+    r.act(it(), "water", &[], 20);
+    assert_eq!(r.field(can, 28), Some(Value::Uint(250)), "not in the hand");
+    r.act(can, "take", &[], 10);
+    r.act(it(), "water", &[], 20);
+    let soil = r.field(it(), 28);
+    let soil = soil.as_ref().and_then(replica::timed::Timed::from_value);
+    assert_eq!(soil.map(|t| t.value), Some(648_500), "250 g more, in mg");
+    assert_eq!(r.field(can, 28), Some(Value::Uint(0)), "out of the can");
+    r.act(it(), "water", &[], 20);
+    assert!(r.why.contains("fill it first"), "it says: {}", r.why);
+    assert_eq!(
+        r.ends(),
+        [
+            "water: thing.none-selected",
+            "take: yes",
+            "water: yes",
+            "water: field_differs"
+        ]
+    );
+    r.world.stop();
+}
+
 #[test]
 fn a_full_basket_gives_up_a_tomato_and_is_picked_into_again() {
     println!("a fruiting planter, a basket with room for two");
@@ -836,6 +895,31 @@ fn a_soup_pot_that_is_served_out_is_filled_and_cooked_again() {
     );
     assert_eq!(r.field(it(), 32), Some(Value::Uint(4)), "two of six served");
     assert_eq!(r.field(bowl, 28), Some(Value::Uint(2)));
+    r.world.stop();
+}
+
+/// #11555: each of the kit's three dumbbells is taken apart from the hand that built it, and the kit has all its parts
+/// again. Before, the act took one that lay on the ground, which the world lets nobody take away (`not-held`).
+#[test]
+fn a_dumbbell_is_built_taken_apart_and_the_next_one_built() {
+    let kit = BTreeMap::from([(28, Value::Uint(1)), (29, Value::Uint(4))]);
+    let mut r = Round::new(vec![(it(), "eden:dumbbell_kit", it_at(), kit, None)]);
+    for kg in ["2kg", "6kg", "10kg"] {
+        r.act(it(), &format!("assemble_{kg}"), &[], 20);
+        assert_eq!(r.field(it(), 28), Some(Value::Uint(0)), "{kg}: its handle");
+        assert_eq!(r.held().len(), 1, "{kg}: in the hand");
+        r.act(it(), &format!("take_apart_{kg}"), &[], 20);
+        assert_eq!(r.held(), [], "{kg}: taken apart");
+        assert_eq!(r.field(it(), 28), Some(Value::Uint(1)), "{kg}: the handle");
+        assert_eq!(r.field(it(), 29), Some(Value::Uint(4)), "{kg}: the plates");
+    }
+    assert!(r.said.iter().all(|(_, end)| end.is_ok()), "{:?}", r.ends());
+    // With none in the hand it says so.
+    r.act(it(), "take_apart_2kg", &[], 20);
+    assert_eq!(
+        r.ends().last().map(String::as_str),
+        Some("take_apart_2kg: thing.none-selected")
+    );
     r.world.stop();
 }
 

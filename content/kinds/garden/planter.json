@@ -101,14 +101,17 @@
     "water": {
       "who": "anyone",
       "starts": "act",
+      "takes": { "can": { "type": "thing", "select": { "of": "things", "kind": "eden:watering_can", "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } } },
       "needs": [
-        { "need": "hand", "holds": "eden:watering_can" }
+        { "need": "hand", "holds": "eden:watering_can" },
+        { "need": "state", "of": { "arg": "can" }, "field": "water", "at_least": 1, "says": "can_empty" },
+        { "need": "state", "field": "water", "at_most": 3999000, "says": "soil_wet" }
       ],
       "steps": [
         { "step": "move", "move": "pour", "at": "soil" }
       ],
       "effects": [
-        { "change": "set", "field": "water", "to": 4000000, "rate": -15, "event": "watered" },
+        { "change": "transfer", "field": "water", "from": { "arg": "can" }, "into": "this", "amount": "room", "event": "watered" },
         { "change": "timer", "form": "sprout", "after_us": 86400000000, "keep_pending": true, "event": "sprout_due" },
         { "change": "timer", "form": "leaf", "after_us": 86400000000, "keep_pending": true, "event": "leaf_due" },
         { "change": "timer", "form": "flower", "after_us": 86400000000, "keep_pending": true, "event": "flower_due" },
@@ -287,6 +290,8 @@
   },
   "text": {
     "card": "A planter: sow or plant, water, weed, feed; pick tomatoes, by hand: pick_one.",
+    "can_empty": "The watering can is empty: fill it first, at a tap, a sink, a rain barrel or a tank.",
+    "soil_wet": "The soil is wet through: it takes no more water now.",
     "soil_full": "The soil holds four portions of compost, all it takes, until this plant is cleared or wilts.",
     "basket_full": "The basket has no room for three more: take some out of it, or bring another.",
     "fewer_than_three": "Fewer than three tomatoes hang there: take them by hand, with pick_one, and the last one with pick_last.",

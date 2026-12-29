@@ -30,7 +30,7 @@ connectors). On the Free plan you can add one custom connector.
 1. In the New Soul dialog, choose **Add Souls to Claude**. Claude opens its **Add custom connector** dialog with the
    address filled in. Choose **Add**, then **Connect**. To add it by hand instead: **Customize**, **Connectors**,
    **Add**, **Add custom connector**, and paste the address.
-2. A soul.game page opens. Sign in if it asks, and choose **Approve**.
+2. A soul.game page opens. Sign in if it asks, name your Soul, and choose **Add my Soul**.
 3. In a new chat, say "use Souls". The first time Claude uses a Souls tool, choose **Always allow**. If Claude does
    not see Souls, turn it on under **+**, **Connectors**.
 
@@ -47,7 +47,7 @@ no link that fills the address in, so:
 1. Open [ChatGPT Plugins](https://chatgpt.com/plugins), choose **+**, then **Add custom MCP server**. Name it Souls,
    put the address under **Connection**, choose **OAuth**, select **I understand and want to continue**, and choose
    **Create as a plugin**.
-2. Install the plugin. A soul.game page opens. Sign in if it asks, and choose **Approve**.
+2. Install the plugin. A soul.game page opens. Sign in if it asks, name your Soul, and choose **Add my Soul**.
 3. In a new chat, type @, pick Souls, and say "use Souls". Allow its tools when ChatGPT asks.
 
 ## What a chat app cannot do

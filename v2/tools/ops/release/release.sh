@@ -131,6 +131,8 @@
 #   rollback <to> <from> <world>...   `deploy rollback`: refuses unless each world is pinned to <from>, and a world on
 #                                  a store generation (#4954) unless <to> reads it. Exit 3 names those that did not go
 #                                  back whole: still on <from>, on <to> and not serving, or on neither
+#   rollback check <to> <from> <world>...   the same questions, but for whether <to> can read a world, which `deploy
+#                                  rollback` alone asks; says which build each world is pinned to, changes nothing
 #   reseed <sha> check|run [<label>]   Eden fresh on this release's build (reseed/reseed-eden.sh with this release's
 #                                  world-aside and kinds); with <label>, resumes that reseed. check changes nothing
 #   reseed-undo <label> check|run  undoes that reseed, with the undo the release it moved to carried
@@ -176,9 +178,11 @@ export WORLDS_ROOT
 ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar proxy.tar)
 # The repository's templates kept as a genesis, not as facts (#9562), each `<name> <genesis> <map>`: `bundle` exports
 # their facts, so the generated 12 MB are never committed.
-EXPORTED=('eden-2026 worlds/templates/eden-2026.json content/worlds/eden/map.json')
-# Templates whose first copy, as the release before #9562 made it, `placement` keeps for good: .aside/<name>.own.
-FIRST_KEPT=(eden-2026)
+EXPORTED=('eden-2026 worlds/templates/eden-2026.json content/worlds/eden/map.json'
+  'mars-camp worlds/templates/mars-camp.json content/worlds/mars/map.json')
+# Templates whose first copy, as the release before it was exported made it (Eden: #9562, the camp: #11825),
+# `placement` keeps for good: .aside/<name>.own.
+FIRST_KEPT=(eden-2026 mars-camp)
 # Unit files a release does not lay (install.sh does); units.tar carries them so the move can say which are older here.
 UNITS_COMPARED=(worldd@.service souls-gateway@.service souls-agents.service souls-alarms.service souls-place.service souls-cost.service)
 # The front door's files (#6558): proxy.tar, unpacked to $LIB/proxy by the move; Caddy's folder, whose
@@ -1775,9 +1779,11 @@ service() {
 # name those that did not, by what their pin says. The pin moves before the restart, so a world whose old build then does
 # not start or answer is on <to> with nothing serving it: it did not stay. Nothing here removes a folder of builds/.
 rollback() {
-  local to=$1 from=$2 w i rel stayed=() down=() unknown=() bad=()
+  local look=
+  [ "${1:-}" != check ] || { look=1; shift; }
+  [ $# -gt 2 ] || die "rollback [check] <to> <from> <world>..."
+  local to=$1 from=$2 w i pin rel stayed=() down=() unknown=() bad=()
   shift 2
-  [ $# -gt 0 ] || die "rollback <to> <from> <world>..."
   [ "$to" != "$from" ] || refuse "rollback.same: to and from are one build"
   # The release that brought <from> carries the deploy tool that knows its schemas.
   rel=$(grep -l "\"name\":\"worldd\",\"hash\":\"$from\"" "$DATA"/releases/*/manifest.json 2> /dev/null | head -1 || true)
@@ -1791,12 +1797,22 @@ rollback() {
   if [ -n "$was" ] && [ -d "$(dirname "$was")/reseed/kinds" ]; then kinds=(--kinds "$(dirname "$was")/reseed/kinds"); fi
   directory_env
   for w in "$@"; do
-    echo "rollback: $w to ${to:0:16}… from ${from:0:16}…"
+    echo "rollback${look:+ check}: $w to ${to:0:16}… from ${from:0:16}…"
     # A world on a store generation (a rebuild's, #4954) runs only a build that reads it: one from before would claim
     # the old world's record, take its shipping over and stop on a restart gap at every start.
     if [ -f "$WORLDS_ROOT/worlds/$w/generation" ] && ! grep -qa 'generation-bad: ' "$WORLDS_ROOT/builds/$to/worldd"; then
       echo "refused: rollback.generation: $w is on store generation g/$(tr -d '[:space:]' < "$WORLDS_ROOT/worlds/$w/generation")/, which ${to:0:16}… cannot read (a build from before #4954)"
       stayed+=("$w")
+      continue
+    fi
+    if [ -n "$look" ]; then
+      pin=$("$rel/bin/deploy" pinned "$w" 2> /dev/null || true)
+      if [ "$pin" = "$from" ]; then
+        echo "rollback check: $w is pinned to ${from:0:16}…"
+      else
+        echo "refused: rollback.wrong-from: $w is pinned to ${pin:-a build that could not be read}, not ${from:0:16}…"
+        stayed+=("$w")
+      fi
       continue
     fi
     # a sleeper is pinned back and stays asleep (#6586)
@@ -1813,6 +1829,11 @@ rollback() {
       esac
     fi
   done
+  if [ -n "$look" ]; then
+    echo "rollback check: nothing was changed"
+    [ ${#stayed[@]} -eq 0 ] || refuse "rollback.would-stay: ${stayed[*]} would not go back (why is above, at each)"
+    return 0
+  fi
   [ ${#stayed[@]} -eq 0 ] || bad+=("rollback.stayed: ${stayed[*]} did not go back and stays on ${from:0:16}… (why is above, at each)")
   [ ${#down[@]} -eq 0 ] || bad+=("rollback.not-serving: ${down[*]} is pinned to ${to:0:16}… and was not seen to serve on it (why is above, at each): it may stand still. On the machine: world-health.sh <world> says whether it runs, deploy <world> $from takes it forward again")
   [ ${#unknown[@]} -eq 0 ] || bad+=("rollback.pin-unknown: ${unknown[*]} is pinned to neither build, or its pin could not be read: deploy pinned <world> says which")
@@ -2206,7 +2227,7 @@ placement() {
         cp -Rp "$tpl/$t" "$next/$t.own" || refuse "release.template-own: it could not be copied to keep; nothing renamed"
         keep+=("$t")
       fi
-      if [ -f "$rel/templates/$t/facts.json" ]; then echo "${sha:0:12} first placed the repository's $t (#9562)" > "$next/$t.exported"; fi
+      if [ -f "$rel/templates/$t/facts.json" ]; then echo "${sha:0:12} first placed the repository's $t" > "$next/$t.exported"; fi
     elif [ -f "$rel/templates/$t/facts.json" ] && [ ! -d "$tpl/.aside/$t.own" ]; then
       echo "warn: release.template-own: $t: the one kept is gone, and the catalogue's is the repository's by now: none is kept in its place"
     fi
@@ -2505,6 +2526,7 @@ remote() {
 # given to no other: a program that outlives the run (one that hangs, a unit it started) can never hold it.
 alone() {
   local me got how=-x
+  [ "$1 ${2:-}" != "rollback check" ] || return 0
   case "$1 ${3:-}" in "move "* | "rollback "* | "placement run" | "reseed run" | "reseed-undo run") ;; "placement check") how=-s ;; *) return 0 ;; esac
   command -v flock > /dev/null || return 0
   mkdir -p "$WORLDS_ROOT"

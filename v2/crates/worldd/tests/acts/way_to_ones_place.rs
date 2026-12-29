@@ -868,3 +868,52 @@ fn i10315_fifty_at_once_are_all_answered() {
         }
     }
 }
+
+/// Two rows of three chairs at a long table, 2.8 m from row to row, as posts that a body goes round, and the middle
+/// place of the near row.
+fn long_table() -> Together {
+    let mut walls = vec![[1_400, -1_200, 335, 25], [1_400, 1_200, 335, 25]];
+    for col in [-1_100, 0, 1_100] {
+        for (row, dir) in [(0, 1), (2_800, -1)] {
+            for side in [-1, 1] {
+                for depth in [-150, 150] {
+                    walls.push([row + depth, col + side * 160, 22, 22]);
+                }
+                walls.push([row - dir * 190, col + side * 200, 20, 20]);
+            }
+        }
+    }
+    Together {
+        places: vec![[549, 0]],
+        seats: true,
+        piste: false,
+        walls,
+    }
+}
+
+/// One who stands still between the row and the table, by its own order to stay, shuts the short way to a free place in
+/// that row. Whoever asked for it goes round the row and comes from the other end, and nobody is asked to move. With the
+/// other across the table the short way is open, and is taken.
+#[test]
+fn a_free_place_is_come_to_from_its_other_side_when_one_stands_on_the_way() {
+    let mut late = Vec::new();
+    for (by, most) in [([2_256, -1_116], 300), ([542, -1_112], 800)] {
+        let all: [Comer; 2] = [(by, None), ([315, -2_835], Some((1, 1)))];
+        let fared = played(&long_table(), &all, &[], 1_600);
+        let me = &fared[1];
+        println!(
+            "SEAT past {by:?}: {:?} {} in {:?}",
+            me.answer, me.words, me.place
+        );
+        assert_eq!(fared[0].step, 0, "the one at {by:?} stayed");
+        assert!(me.step <= STEP_MOST, "on its own feet: {}", me.step);
+        let sat = me
+            .answer
+            .as_ref()
+            .is_some_and(|(t, a)| a.is_ok() && *t <= most);
+        if !sat || me.place != (Some(reel()), Some(1)) {
+            late.push((by, me.answer.clone(), me.words.clone()));
+        }
+    }
+    assert!(late.is_empty(), "{late:?}");
+}

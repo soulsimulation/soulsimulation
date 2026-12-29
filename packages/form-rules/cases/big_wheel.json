@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:big_wheel (eden-big-wheel@1, 1 placed): sixteen gondolas, two to a gondola, so two Souls ride together; boarding only while it stands still.",
+ "about": "eden:big_wheel (eden-big-wheel@1, 1 placed): sixteen gondolas, two to a gondola, so two Souls ride together; a gondola is taken as it stops at the platform, also while others ride. The wheel goes round by itself (#11813); while a gondola is up the world says when it comes.",
  "cases": [
   {
    "name": "big_wheel_ride_standing_still_free_seat",
@@ -59,7 +59,7 @@
    }
   },
   {
-   "name": "big_wheel_ride_while_under_way_is_refused",
+   "name": "big_wheel_ride_while_others_ride",
    "act": {
     "this": "t1",
     "form": "ride",
@@ -111,17 +111,7 @@
     ]
    },
    "expect": {
-    "verdict": "no",
-    "reason": "field_differs",
-    "need": 0,
-    "detail": {
-     "field": "under_way",
-     "found": true,
-     "wanted": {
-      "is": false
-     }
-    },
-    "fix": null
+    "verdict": "yes"
    }
   },
   {
@@ -199,7 +189,7 @@
    "expect": {
     "verdict": "no",
     "reason": "slot_taken",
-    "need": 1,
+    "need": 0,
     "detail": {
      "node": "t1",
      "slot": "gondola_1"
@@ -269,7 +259,7 @@
    }
   },
   {
-   "name": "big_wheel_board_while_under_way_is_refused",
+   "name": "big_wheel_board_while_others_ride",
    "act": {
     "this": "t1",
     "form": "board",
@@ -321,17 +311,7 @@
     ]
    },
    "expect": {
-    "verdict": "no",
-    "reason": "field_differs",
-    "need": 0,
-    "detail": {
-     "field": "under_way",
-     "found": true,
-     "wanted": {
-      "is": false
-     }
-    },
-    "fix": null
+    "verdict": "yes"
    }
   },
   {
@@ -409,7 +389,7 @@
    "expect": {
     "verdict": "no",
     "reason": "slot_taken",
-    "need": 1,
+    "need": 0,
     "detail": {
      "node": "t1",
      "slot": "gondola_1"

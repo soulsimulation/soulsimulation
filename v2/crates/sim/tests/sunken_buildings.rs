@@ -3,9 +3,10 @@
 //! terrain or 0 lies nearer: in a house a metre down, the wall over the front door lay nearer 0 than its own ground,
 //! counted as 1.1 m over it instead of 2.2 m, and the door was too narrow for everybody.
 mod common;
-use common::{id, stand, walk};
+use common::{floater, id, placed, stand, walk};
 use import_eden::FLOOR;
 use replica::ids::Id;
+use replica::kinds::sizes::Build;
 use replica::pose::Vec3;
 use replica::world_model::plain;
 use sim::host::Runner;
@@ -337,4 +338,50 @@ fn i11408_a_house_on_a_pier_over_a_deep_bed_is_read_as_before() {
         ..pier
     };
     assert!(walked(0, low, &bed, [0, 20_000], To::Inside).is_err());
+}
+
+/// #11470: sand is spread before a front door over land that falls away from the house. Everybody goes out of the door,
+/// down on the land, and in again: with legs, and hovering as high over the land as over the floor.
+#[test]
+fn i11470_a_door_onto_what_is_spread_over_lower_land_is_gone_through_both_ways() {
+    let land = |_: i32, z: i32| -(400 * (z - 6)).clamp(0, 2_200);
+    let ring = "[[-20000,3000],[20000,3000],[20000,28000],[-20000,28000]]";
+    let sand = format!(
+        r#""things":[{{"id":"sand","def":"core-house@1","ref":"core-house@1","parent":null,"pose":[0,0,0,0],
+        "world":[0,0,0,0],"scale_ppm":1000000,"name":"sand","shape":{{"area":{ring}}},
+        "floors":[{{"level":0,"y":15,"polygon":{ring}}}]}},"#
+    );
+    let text = world(0, PLAIN, &land).replacen(r#""things":["#, &sand, 1);
+    for build in [Build::STANDARD, floater()] {
+        let im = import_eden::load(&text).expect("the house loads");
+        let (mut t, nodes) = common::town_of(im, b"souls/sunken-buildings/2");
+        let (ground, over) = (nodes["ground"], build.hover_mm * 1_000);
+        let floor: Id = {
+            let kids = t.tree.children(t.tree.handle(nodes["house"]).unwrap());
+            let mut kids = kids.unwrap().iter().filter_map(|&c| t.tree.node(c));
+            let floor = kids.find(|n| plain(n.kind().as_str()) == FLOOR);
+            floor.expect("a floor").id()
+        };
+        let mut r = Runner::new(50_000);
+        let hall = Vec3::new(1_000_000, 100_000, 0);
+        placed(&mut r, &mut t, floor, hall, build);
+        for (node, to, high) in [
+            (ground, Vec3::new(0, 0, 20_000_000), -2_200_000),
+            (floor, hall, 100_000),
+        ] {
+            let me = *r.controller.body(id(1)).unwrap();
+            walk(&mut r, &mut t, me, 1_400_000, node, to)
+                .unwrap_or_else(|e| panic!("no way, hovering {over}: {}: {}", e.name, e.detail));
+            for _ in 0..2_000 {
+                if r.runs.is_empty() {
+                    break;
+                }
+                r.tick(&mut t)
+                    .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            }
+            let me = r.controller.body(id(1)).unwrap().pose;
+            let got = (me.frame.node, me.position.y);
+            assert_eq!(got, (node, high + over), "hovering {over} µm");
+        }
+    }
 }

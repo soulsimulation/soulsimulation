@@ -537,6 +537,7 @@ fn role_kinds(kinds: &J) -> BTreeMap<String, ActivityKind> {
                 most: most.max(2),
                 beat: false,
                 follows: None,
+                across: false,
             },
         );
     }

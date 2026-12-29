@@ -1,6 +1,8 @@
 //! A two-place timber plan and both parts arrive by creator edits after startup (#8142).
 use super::*;
 
+#[path = "defined_assembly/joined.rs"]
+mod joined;
 #[path = "defined_assembly/revisions.rs"]
 mod revisions;
 #[path = "defined_assembly/slots.rs"]

@@ -13,7 +13,7 @@ const DECLARE = /* glsl */`
 uniform sampler2D uCeramicFine, uCeramicBroad;
 /** coat, its roughness, relief, body roughness */
 uniform vec4 uCeramicCoat;
-/** pool, edge, nothing, speckle */
+/** pool, edge, what the asset's own colour is times (1: as it is), speckle */
 uniform vec4 uCeramicWear;
 /** pits, dust, metres a pixel covers when the fine map is half gone, rust drawn down by water */
 uniform vec4 uCeramicMore;
@@ -52,6 +52,7 @@ const PLACE = /* glsl */`
 	vec3 cShare = max( pow( abs( cN ), vec3( 6.0 ) ) - 0.02, 0.0 ); cShare /= cShare.x + cShare.y + cShare.z;`;
 
 const SURFACE = /* glsl */`{${PLACE}
+	diffuseColor.rgb = min( diffuseColor.rgb * uCeramicWear.z, max( diffuseColor.rgb, vec3( 1.0 ) ) ); // paler clay, no paler than white: what sends back more light than it gets would glow
 	float cNV = saturate( dot( cN, normalize( cameraPosition - cP ) ) );
 	// specks and pinholes laid over each other from two sides would be twice as many: the near map changes from plane to plane over a short way
 	vec3 cSharp = max( pow( cShare, vec3( 4.0 ) ) - 0.01, 0.0 ); cSharp /= cSharp.x + cSharp.y + cSharp.z;

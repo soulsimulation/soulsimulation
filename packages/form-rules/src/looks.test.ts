@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { checkTable, declaredState, looks, NAME, type LookRow } from './looks.ts';
+import { checkTable, declaredState, looks, NAME, TIME_OF_DAY, type LookRow } from './looks.ts';
 
 const DIR = join(import.meta.dirname, '../cases/looks');
 type Kind = { kind: string; state: Record<string, { type: string; values?: string[]; min?: number; max?: number }>; looks: { model: string; table: LookRow[] } };
@@ -93,4 +93,53 @@ test('a world time past 2^53 microseconds is read as a big integer', () => {
 
 test('a timed field passes the page hook as its three numbers, untouched', () => {
   assert.deepEqual(declaredState({ level: { value: 0, per_s: 16, set_us: 5000000 } }, { level: 'permille' }), { level: { value: 0, per_s: 16, set_us: 5000000 } });
+});
+
+test('a row that turns a part whole times goes on turning beyond its range; any other stops at its ends', () => {
+  const turned = (to: [number, number], minute: number) => looks({ table: [{ part: 'hand', field: 'minute', do: 'rotate', axis: 'z', range: [0, 3600], to }], state: { minute } }).hand!.rotate_mdeg![2];
+  assert.deepEqual([0, 900, 3600, 4500, 36_900, -900].map((m) => turned([0, -360_000], m)), [0, -90_000, -360_000, -90_000, -90_000, -270_000]);
+  assert.deepEqual([4500, -900].map((m) => turned([0, 720_000], m)), [180_000, 540_000]);
+  assert.deepEqual([4500, -900].map((m) => turned([0, -90_000], m)), [-90_000, 0]);
+});
+
+test('a part wound whole turns in its time is wound, there and back, and stops at the ends', () => {
+  const table = [{ part: 'crank', field: 'open', do: 'rotate' as const, axis: 'x' as const, range: [0, 1] as [number, number], to: [0, 1_080_000] as [number, number], over_us: 4_000_000 }];
+  const at = (open: number, prev: number, t_us: number) => looks({ table, state: { open }, prev: { open: prev }, t_us }).crank!.rotate_mdeg![0];
+  assert.deepEqual([0, 1, 2, 3, 4, 9].map((s) => at(1, 0, s * 1_000_000)), [0, 270_000, 540_000, 810_000, 1_080_000, 1_080_000]);
+  assert.deepEqual([0, 1, 4].map((s) => at(0, 1, s * 1_000_000)), [1_080_000, 810_000, 0]);
+  const vice = (turned: number) => looks({ table: [{ part: 'vice', field: 'jaw', do: 'rotate', axis: 'x', range: [0, 100], to: [0, 14_400_000] }], state: { jaw: turned } }).vice!.rotate_mdeg![0];
+  assert.deepEqual([90, 100].map(vice), [12_960_000, 14_400_000]);
+});
+
+test('a row of the time of day turns a clock\'s hands by the world\'s hour, with no state; nothing but a turn or a slide follows it', () => {
+  const hand = (part: string, span: number): LookRow => ({ part, field: TIME_OF_DAY, do: 'rotate', axis: 'z', range: [0, span], to: [0, -360_000] });
+  const table = [hand('hour', 43_200), hand('minute', 3600)], at = (h: number, m: number) => { const p = looks({ table, state: {}, day_s: h * 3600 + m * 60 }); return [p.hour!, p.minute!].map((x) => (0 - x.rotate_mdeg![2]) / 1000); };
+  assert.deepEqual([at(3, 0), at(12, 0), at(14, 30), at(18, 0), at(23, 59)], [[90, 0], [360, 0], [75, 180], [180, 0], [359.5, 354]]);
+  assert.deepEqual(looks({ table, state: {} }), {}); // the page does not know the hour yet: as built
+  assert.deepEqual(checkTable(table, {}), []);
+  const other: LookRow[] = [{ ...hand('lamp', 86_400), do: 'glow', axis: undefined, to: [0, 1000] }, { part: 'lamp', field: TIME_OF_DAY, do: 'show', at: { 0: 0 } }];
+  assert.deepEqual(looks({ table: other, state: {}, day_s: 0 }), {});
+  for (const row of [...other, { ...table[0], over_us: 1 }]) assert.match(checkTable([row], {}).join(), /the time of day turns or slides a part/);
+  assert.match(checkTable([{ ...table[0], field: 'nope' }], {}).join(), /names a state field of the kind, or @time_of_day/);
+});
+
+test("a row touches only its own thing's parts, whatever the part is called", () => {
+  const names = ['__proto__', 'constructor', 'toString', 'hasOwnProperty'];
+  const kept = [Object.prototype, Object, Object.prototype.toString, Object.prototype.hasOwnProperty] as object[];
+  const before = kept.map((o) => Object.getOwnPropertyNames(o).sort());
+  try {
+    for (const name of names) {
+      const table = [
+        { part: name, do: 'show', field: 'on', at: { true: 1, false: 0 } }, { part: name, do: 'rotate', axis: 'y', field: 'turn', range: [0, 90000], to: [0, 90000] },
+        { do: 'pick', field: 'form', at: { a: name, b: 'leaf' } },
+      ] as LookRow[];
+      looks({ table, state: { on: false, turn: 90000, form: 'b' } });
+      assert.deepEqual(kept.map((o) => Object.getOwnPropertyNames(o).sort()), before, name);
+      assert.deepEqual(looks({ table: [{ part: 'lid', do: 'show', field: 'on', at: { true: 1, false: 0 } }] as LookRow[], state: { on: true } }), { lid: { show: true } });
+    }
+    const drawn = looks({ table: [{ part: 'constructor', do: 'show', field: 'on', at: { true: 1, false: 0 } }] as LookRow[], state: { on: false } });
+    assert.deepEqual(Object.entries(drawn), [['constructor', { show: false }]]);
+  } finally {
+    kept.forEach((o, i) => { for (const k of Object.getOwnPropertyNames(o)) if (!before[i].includes(k)) Reflect.deleteProperty(o, k); });
+  }
 });

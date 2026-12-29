@@ -120,10 +120,38 @@
     "water": {
       "who": "anyone",
       "starts": "act",
+      "takes": {
+        "can": {
+          "type": "thing",
+          "select": {
+            "of": "things",
+            "kind": "eden:watering_can",
+            "in": "held",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
+        }
+      },
       "needs": [
         {
           "need": "hand",
           "holds": "eden:watering_can"
+        },
+        {
+          "need": "state",
+          "of": {
+            "arg": "can"
+          },
+          "field": "water",
+          "at_least": 1,
+          "says": "can_empty"
+        },
+        {
+          "need": "state",
+          "field": "water",
+          "at_most": 3999000,
+          "says": "soil_wet"
         }
       ],
       "steps": [
@@ -135,10 +163,13 @@
       ],
       "effects": [
         {
-          "change": "set",
+          "change": "transfer",
           "field": "water",
-          "to": 4000000,
-          "rate": -15,
+          "from": {
+            "arg": "can"
+          },
+          "into": "this",
+          "amount": "room",
           "event": "watered"
         },
         {
@@ -722,6 +753,8 @@
   },
   "text": {
     "card": "A plant in a terracotta pot to carry in one hand; water it and it flowers.",
+    "can_empty": "The watering can is empty: fill it first, at a tap, a sink, a rain barrel or a tank.",
+    "soil_wet": "The soil is wet through: it takes no more water now.",
     "plant": "plant",
     "flower_pot": "flower pot",
     "pot_plant": "pot plant",

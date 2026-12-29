@@ -151,8 +151,19 @@ function results(): Done[] {
   return out;
 }
 
+test('#11548: a timer waits as long as the act says, and a wait of nothing is refused', () => {
+  const water = { ...kinds['eden:planter'].forms!.water, needs: [], takes: { wait: { type: 'duration' } }, effects: [{ change: 'timer', form: 'sprout', after_us: { arg: 'wait' }, event: 'due' }] };
+  const entry = { ...kinds['eden:planter'], forms: { ...kinds['eden:planter'].forms, water } };
+  const state: State = { actor: 'b1', now_us: 0, nodes: { room: { loose: ['b1', 'p1'] }, p1: { kind: 'eden:planter' }, b1: { hands: { left: null, right: null } } } };
+  const run = (args: Record<string, unknown>) => effects({ kinds: { ...kinds, 'eden:planter': entry as never }, act: { this: 'p1', form: 'water', args }, state, receipt: 'w' });
+  const set = run({ wait: 7 });
+  assert.ok(set.verdict === 'yes' && 'timers' in set, JSON.stringify(set));
+  assert.deepEqual(set.timers, [{ node: 'p1', form: 'sprout', after_us: 7, event: 0 }]);
+  assert.equal(run({ wait: 0 }).verdict, 'no');
+});
+
 test('#6372: a timer effect with keep_pending keeps a pending timer, sets one when none is pending, and refuses any other value', () => {
-  const entry = { ...kinds['eden:planter'], forms: { ...kinds['eden:planter'].forms, water: { ...kinds['eden:planter'].forms!.water, needs: [], effects: [{ change: 'timer', form: 'sprout', after_us: 5, keep_pending: true, event: 'due' }] } } };
+  const entry = { ...kinds['eden:planter'], forms: { ...kinds['eden:planter'].forms, water: { ...kinds['eden:planter'].forms!.water, takes: {}, needs: [], effects: [{ change: 'timer', form: 'sprout', after_us: 5, keep_pending: true, event: 'due' }] } } };
   const act = { this: 'p1', form: 'water', args: {} };
   const state = (timers: { id: string; form: string; due_us: number }[]): State => ({ actor: 'b1', now_us: 0, nodes: { room: { loose: ['b1', 'p1'] }, p1: { kind: 'eden:planter', timers }, b1: { hands: { left: null, right: null } } } });
   const run = (e: unknown, timers: { id: string; form: string; due_us: number }[]) => effects({ kinds: { ...kinds, 'eden:planter': e as never }, act, state: state(timers), receipt: 'k' });

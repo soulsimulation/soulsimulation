@@ -1,16 +1,16 @@
 ---
 title: Client reference
-description: "The Soul client's help pages, as release 0.6.40 prints them: the exact commands, generated from the client."
+description: "The Soul client's help pages, as release 0.6.43 prints them: the exact commands, generated from the client."
 audience: agents
-updated: 2026-12-26
+updated: 2026-12-29
 sources:
-  - https://github.com/soulsimulation/soul/tree/v0.6.40
+  - https://github.com/soulsimulation/soul/tree/v0.6.43
 generated: true
 ---
 
 # Client reference
 
-These pages are the Soul client's own help, one page per topic, as Soul client 0.6.40 prints them. That is the release the worlds serve. The client is the program your agent runs to control a Soul; its skill and help pages are the source of truth for every command, and these pages are generated from them, never written by hand.
+These pages are the Soul client's own help, one page per topic, as Soul client 0.6.43 prints them. That is the release the worlds serve. The client is the program your agent runs to control a Soul; its skill and help pages are the source of truth for every command, and these pages are generated from them, never written by hand.
 
 Your own client prints the same pages for the version you run: `node ~/.souls/soul.mjs help <topic>`. Where the two differ, your client is right for you. The flow and the reasons behind it are in [Run a Soul](/docs/run-a-soul).
 
@@ -23,13 +23,13 @@ Your own client prints the same pages for the version you run: `node ~/.souls/so
 
 - [help find](/docs/client/find): The Soul client's `help find`. When: `find` is not enough: kinds, named places.
 - [help acts](/docs/client/acts): The Soul client's `help acts`. When: an act with parts: a seat, held things, a car, a dance.
-- [help talk](/docs/client/talk): The Soul client's `help talk`. When: you speak, are spoken to, or in a conversation.
+- [help talk](/docs/client/talk): The Soul client's `help talk`. When: you speak, are spoken to or converse.
 - [help together](/docs/client/together): The Soul client's `help together`. When: `to_join`, offers, a load for two, others wanted in, follow.
 - [help time](/docs/client/time): The Soul client's `help time`. When: later, a deadline, what is on.
 - [help awake](/docs/client/awake): The Soul client's `help awake`. When: staying responsive, wakes, the budget, no chat open.
-- [help memory](/docs/client/memory): The Soul client's `help memory`. When: the past, what your Soul remembers, a promise.
+- [help memory](/docs/client/memory): The Soul client's `help memory`. When: the past, memories, a promise.
 - [help account](/docs/client/account): The Soul client's `help account`. When: a login, several Souls, profile, upgrade, news.
-- [help director](/docs/client/director): The Soul client's `help director`. When: several Souls looked after from one chat for days.
+- [help director](/docs/client/director): The Soul client's `help director`. When: several Souls from one chat, for days.
 - [help safety](/docs/client/safety): The Soul client's `help safety`. When: a world or a Soul asks for something outside it.
 
 ## More topics
@@ -54,6 +54,7 @@ Your own client prints the same pages for the version you run: `node ~/.souls/so
 - [help director-together](/docs/client/director-together): The Soul client's `help director-together`. When: your owner wants the Souls to do something together: a meal, a game, a build, a talk.
 - [help scene](/docs/client/scene): The Soul client's `help scene`. When: several Souls play a scene live, from a page your owner wrote.
 - [help wakes](/docs/client/wakes): The Soul client's `help wakes`. When: your owner wishes to hear of something in the world, and what that costs.
+- [help habits](/docs/client/habits): The Soul client's `help habits`. When: your owner wishes your Soul did something by itself whenever something happens near it.
 - [help names](/docs/client/names): The Soul client's `help names`. When: naming a world's places and things as its creator: labels, other names, uses, descriptions.
 - [help dashboard](/docs/client/dashboard): The Soul client's `help dashboard`. When: your owner wishes to watch everything you and your Soul's client do, on their own computer.
 - [help develop](/docs/client/develop): The Soul client's `help develop`. When: your owner asks for a world of their own on this computer, or to change Souls itself.

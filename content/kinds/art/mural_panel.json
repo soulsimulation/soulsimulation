@@ -22,8 +22,8 @@
       "needs": [{ "need": "hand", "free": true }],
       "steps": [
         { "step": "walk_to", "point": "front" },
-        { "step": "move", "move": "slide", "at": "face" },
-        { "step": "wait", "us": 20000000 }
+        { "step": "move", "move": "craft", "at": "face", "for_s": 19 },
+        { "step": "wait", "us": 800000 }
       ],
       "effects": [
         { "change": "set", "field": "picture", "to": { "arg": "picture" }, "event": "painted" },

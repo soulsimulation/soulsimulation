@@ -1,6 +1,7 @@
 //! The ladder's reads of the engine as it stands ([`Town`]): N8's turn states, N4's links and N6's surfaces.
 
 use super::Unstick;
+use crate::ground::scene::xform_to;
 use crate::mover::Floors;
 use crate::walk::town::Town;
 use replica::ids::Id;
@@ -31,11 +32,16 @@ impl Unstick for Town {
     }
 
     fn far_end(&self, link: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)> {
-        let l = self.buildings.iter().find_map(|b| b.link(link))?;
-        let near = (0..2)
-            .filter(|&k| l.ends[k].is_some_and(|e| e.floor == node))
-            .min_by_key(|&k| l.ends[k].map_or(i128::MAX, |e| dist2(at, e.middle())))?;
-        l.ends[1 - near].map(|e| (e.floor, e.middle()))
+        self.far_side(link, node, at)
+            .map(|(_, floor, middle)| (floor, middle))
+    }
+
+    fn seen_from(&self, from: Id, p: Vec3, to: Id) -> Option<Vec3> {
+        if from == to {
+            return Some(p);
+        }
+        let of = |n: Id| xform_to(&self.tree, self.tree.handle(n)?, self.tree.root()).ok();
+        of(to)?.back(of(from)?.point(p).ok()?).ok()
     }
 
     fn nearest(&self, node: Id, at: Vec3) -> Option<Vec3> {

@@ -153,6 +153,10 @@ if ( uEdenDetail.x > 0.0 ) {
 	float edenRough = 1.0;
 	#endif
 	float edenGlow = max( totalEmissiveRadiance.r, max( totalEmissiveRadiance.g, totalEmissiveRadiance.b ) );
+	// the bump below ends where a grain of it gets finer than a pixel: there each pixel would get one by chance, and what the sun only grazes would
+	// glitter (#11530). Asked before the branches: inside one a derivative has no value
+	float edenGrains = 2.7 * max( length( dFdx( vEdenNightWorld ) ), length( dFdy( vEdenNightWorld ) ) );
+	float edenBump = 1.0 - smoothstep( 0.5, 1.0, edenGrains );
 	float edenAmt = uEdenDetail.x * smoothstep( 0.3, 0.7, edenRough ) * step( 0.98, diffuseColor.a ) * ( 1.0 - smoothstep( 0.15, 0.6, edenGlow ) );
 	if ( edenAmt > 0.0 ) {
 		vec3 edenP = vEdenNightWorld;
@@ -165,10 +169,12 @@ if ( uEdenDetail.x > 0.0 ) {
 		// ground patches drift a touch warmer/cooler, as dry and lush ground do
 		diffuseColor.rgb *= 1.0 + edenAmt * edenUp * edenPatch * vec3( 0.06, 0.0, -0.06 );
 		// a faint bump from the fine noise's gradient (finite differences, world space, tangent to the face)
-		vec3 edenG = vec3( edenNoise( ( edenP + vec3( 0.07, 0.0, 0.0 ) ) * 2.7 ), edenNoise( ( edenP + vec3( 0.0, 0.07, 0.0 ) ) * 2.7 ), edenNoise( ( edenP + vec3( 0.0, 0.0, 0.07 ) ) * 2.7 ) ) - edenFine;
-		edenG -= dot( edenG, edenN ) * edenN;
-		vec3 edenBent = normalize( edenN - edenAmt * uEdenDetail.w * edenG );
-		normal = normalize( ( viewMatrix * vec4( edenBent, 0.0 ) ).xyz );
+		if ( edenBump > 0.0 ) {
+			vec3 edenG = vec3( edenNoise( ( edenP + vec3( 0.07, 0.0, 0.0 ) ) * 2.7 ), edenNoise( ( edenP + vec3( 0.0, 0.07, 0.0 ) ) * 2.7 ), edenNoise( ( edenP + vec3( 0.0, 0.0, 0.07 ) ) * 2.7 ) ) - edenFine;
+			edenG -= dot( edenG, edenN ) * edenN;
+			vec3 edenBent = normalize( edenN - edenAmt * edenBump * uEdenDetail.w * edenG );
+			normal = normalize( ( viewMatrix * vec4( edenBent, 0.0 ) ).xyz );
+		}
 	}
 }
 #endif
@@ -335,6 +341,14 @@ export class WorldPost {
     // occlusion at half the CSS resolution: half the drawing buffer at ratio 1, a quarter on high-density screens
     const shift = renderer.getPixelRatio() >= 1.5 ? 2 : 1, hw = Math.max(1, w >> shift), hh = Math.max(1, h >> shift), small = () => { const t = new THREE.WebGLRenderTarget(hw, hh, { depthBuffer: false, type: THREE.UnsignedByteType }); t.texture.generateMipmaps = false; t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter; return t; };
     this.target = target; this.aoTarget = small(); this.blurTarget = small();
+  }
+  /** Has the driver make the programs of the three passes now, beside the page: they need nothing of the world. Asked for in the first frame they
+   *  came behind all of the world's own, and the page stood 1.6 s in a small world and 2.5 s in a town until they were there. */
+  ask(renderer: THREE.WebGLRenderer) {
+    if (!renderer.compile) return; const was = renderer.getRenderTarget(), kept = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+    // into a target of its own or onto the canvas: three writes another program for each
+    try { for (const [pass, to] of [[this.ao, kept], [this.blur, kept], [this.composite, null]] as const) { this.quad.material = pass; renderer.setRenderTarget(to); renderer.compile(this.quadScene, this.quadCamera); } }
+    catch { /* linked when they are drawn */ } finally { renderer.setRenderTarget(was); kept.dispose(); }
   }
   /** Draw scene through the look pass; falls back to a plain draw (and stays there) if a target cannot be made. */
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {

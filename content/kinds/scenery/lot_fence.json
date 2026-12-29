@@ -2,8 +2,42 @@
   "format": "souls-entry/1",
   "kind": "eden:lot_fence",
   "owner": "thing",
+  "geometry": {"bounds_mm": [15660, 1270, 54060], "solids_mm": [[-2800, 0, 5000, 15, 0, 740, 760], [7400, 0, 400, 15, 0, 740, 760], [-7800, -13500, 15, 13500, 0, 740, 760], [7800, -13500, 15, 13500, 0, 740, 760]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:lot_fence",
+    "shape": {
+      "round": 0,
+      "palette": {"post":"#7d7266","wire":"#9a9a94"},
+      "tags": ["boundary","fence"],
+      "shapes": [
+        {"kind":"box","at":[-7800,635,0],"size":[60,1270,60],"tint":"post","collide":false},
+        {"kind":"box","at":[-2800,575,0],"size":[60,1150,60],"tint":"post","collide":false},
+        {"kind":"box","at":[2200,575,0],"size":[60,1150,60],"tint":"post","collide":false},
+        {"kind":"box","at":[-2800,750,0],"size":[10000,20,30],"tint":"wire","collide":true},
+        {"kind":"box","at":[-2800,1080,0],"size":[10000,30,30],"tint":"wire","collide":false},
+        {"kind":"box","at":[7000,635,0],"size":[60,1270,60],"tint":"post","collide":false},
+        {"kind":"box","at":[7800,575,0],"size":[60,1150,60],"tint":"post","collide":false},
+        {"kind":"box","at":[7400,750,0],"size":[800,20,30],"tint":"wire","collide":true},
+        {"kind":"box","at":[7400,1080,0],"size":[800,30,30],"tint":"wire","collide":false},
+        {"kind":"box","at":[-7800,635,-27000],"size":[60,1270,60],"tint":"post","collide":false},
+        {"kind":"box","at":[-7800,575,-21600],"size":[60,1150,60],"tint":"post","collide":false},
+        {"kind":"box","at":[-7800,575,-16200],"size":[60,1150,60],"tint":"post","collide":false},
+        {"kind":"box","at":[-7800,635,-10800],"size":[60,1270,60],"tint":"post","collide":false},
+        {"kind":"box","at":[-7800,575,-5400],"size":[60,1150,60],"tint":"post","collide":false},
+        {"kind":"box","at":[-7800,750,-13500],"size":[30,20,27000],"tint":"wire","collide":true},
+        {"kind":"box","at":[-7800,1080,-13500],"size":[30,30,27000],"tint":"wire","collide":false},
+        {"kind":"box","at":[7800,635,-27000],"size":[60,1270,60],"tint":"post","collide":false},
+        {"kind":"box","at":[7800,575,-21600],"size":[60,1150,60],"tint":"post","collide":false},
+        {"kind":"box","at":[7800,575,-16200],"size":[60,1150,60],"tint":"post","collide":false},
+        {"kind":"box","at":[7800,635,-10800],"size":[60,1270,60],"tint":"post","collide":false},
+        {"kind":"box","at":[7800,575,-5400],"size":[60,1150,60],"tint":"post","collide":false},
+        {"kind":"box","at":[7800,750,-13500],"size":[30,20,27000],"tint":"wire","collide":true},
+        {"kind":"box","at":[7800,1080,-13500],"size":[30,30,27000],"tint":"wire","collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "Thin posts with wires round a lot, with a way in at the front.",
     "fence": "fence",

@@ -2,8 +2,41 @@
   "format": "souls-entry/1",
   "kind": "eden:post_ring",
   "owner": "thing",
+  "geometry": {"bounds_mm": [6660, 2800, 6660], "solids_mm": [[0, 3200, 130, 130, 0, 0, 1200], [1600, 2771, 130, 130, 0, 0, 2300], [2771, 1600, 130, 130, 0, 0, 1860], [3200, 0, 130, 130, 0, 0, 1420], [2771, -1600, 130, 130, 0, 0, 2520], [1600, -2771, 130, 130, 0, 0, 2080], [0, -3200, 130, 130, 0, 0, 1640], [-1600, -2771, 130, 130, 0, 0, 1200], [-2771, -1600, 130, 130, 0, 0, 2300], [-3200, 0, 130, 130, 0, 0, 1860], [-2771, 1600, 130, 130, 0, 0, 1420]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:post_ring",
+    "shape": {
+      "round": 0,
+      "palette": {"post":"#5a4a3c","bottle1":"#3f8f8b","bottle2":"#d9a23a","bottle3":"#b5482f"},
+      "tags": ["landmark","art"],
+      "shapes": [
+        {"kind":"cyl","at":[0,600,3200],"r":130,"h":1200,"segments":7,"tint":"post"},
+        {"kind":"cyl","at":[0,1340,3200],"r":60,"h":280,"segments":7,"tint":"bottle1","collide":false},
+        {"kind":"cyl","at":[1600,1150,2771],"r":130,"h":2300,"segments":7,"tint":"post"},
+        {"kind":"cyl","at":[1600,2440,2771],"r":60,"h":280,"segments":7,"tint":"bottle2","collide":false},
+        {"kind":"cyl","at":[2771,930,1600],"r":130,"h":1860,"segments":7,"tint":"post"},
+        {"kind":"cyl","at":[2771,2000,1600],"r":60,"h":280,"segments":7,"tint":"bottle3","collide":false},
+        {"kind":"cyl","at":[3200,710,0],"r":130,"h":1420,"segments":7,"tint":"post"},
+        {"kind":"cyl","at":[3200,1560,0],"r":60,"h":280,"segments":7,"tint":"bottle1","collide":false},
+        {"kind":"cyl","at":[2771,1260,-1600],"r":130,"h":2520,"segments":7,"tint":"post"},
+        {"kind":"cyl","at":[2771,2660,-1600],"r":60,"h":280,"segments":7,"tint":"bottle2","collide":false},
+        {"kind":"cyl","at":[1600,1040,-2771],"r":130,"h":2080,"segments":7,"tint":"post"},
+        {"kind":"cyl","at":[1600,2220,-2771],"r":60,"h":280,"segments":7,"tint":"bottle3","collide":false},
+        {"kind":"cyl","at":[0,820,-3200],"r":130,"h":1640,"segments":7,"tint":"post"},
+        {"kind":"cyl","at":[0,1780,-3200],"r":60,"h":280,"segments":7,"tint":"bottle1","collide":false},
+        {"kind":"cyl","at":[-1600,600,-2771],"r":130,"h":1200,"segments":7,"tint":"post"},
+        {"kind":"cyl","at":[-1600,1340,-2771],"r":60,"h":280,"segments":7,"tint":"bottle2","collide":false},
+        {"kind":"cyl","at":[-2771,1150,-1600],"r":130,"h":2300,"segments":7,"tint":"post"},
+        {"kind":"cyl","at":[-2771,2440,-1600],"r":60,"h":280,"segments":7,"tint":"bottle3","collide":false},
+        {"kind":"cyl","at":[-3200,930,0],"r":130,"h":1860,"segments":7,"tint":"post"},
+        {"kind":"cyl","at":[-3200,2000,0],"r":60,"h":280,"segments":7,"tint":"bottle1","collide":false},
+        {"kind":"cyl","at":[-2771,710,1600],"r":130,"h":1420,"segments":7,"tint":"post"},
+        {"kind":"cyl","at":[-2771,1560,1600],"r":60,"h":280,"segments":7,"tint":"bottle2","collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "A ring of old pier posts with bright bottles on their tops.",
     "art": "art",

@@ -18,6 +18,7 @@ mod serve;
 mod sleep;
 mod stopped;
 mod time_zone;
+mod try_world;
 mod turning;
 mod watchdog;
 
@@ -57,6 +58,8 @@ fn main() {
         // A real world from its folder, behind the gateway (C1, #3365); `seed` makes the folder.
         Some("serve") => worldd::said::exit(serve::run(&args), Vec::new()),
         Some("seed") => std::process::exit(serve::seed(&args)),
+        // Acts tried in a throwaway copy, asked by a served world on this process's own input (#11555).
+        Some("try") => std::process::exit(try_world::run(&args)),
         // Where a world's joining Souls arrive: a place its facts name.
         Some("arrival") => std::process::exit(serve::set_arrival(&args)),
         // How fast a walk, a jog and a run go in a world (#8641).

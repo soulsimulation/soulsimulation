@@ -121,8 +121,8 @@ impl Unseen {
     }
 }
 
-/// Every id by which `op` names a node that has to be there. What a spot says it rests on has not to be.
-fn ids(op: &mut Op) -> impl Iterator<Item = &mut Id> {
+/// Every id by which `op` names a node or a link that has to be there. What a spot says it rests on has not to be.
+fn ids(op: &mut Op) -> Vec<&mut Id> {
     let refs: Vec<&mut Ref> = match op {
         Op::Place { parent, .. } => vec![parent],
         Op::Move { node, .. }
@@ -140,11 +140,13 @@ fn ids(op: &mut Op) -> impl Iterator<Item = &mut Id> {
             ..
         } => vec![door, from, to, wall],
         Op::Link { ends, door, .. } => ends.iter_mut().chain(door).collect(),
+        Op::LinkOut { link, .. } => return vec![link],
     };
-    refs.into_iter().filter_map(|r| match r {
+    let there = refs.into_iter().filter_map(|r| match r {
         Ref::Node(id) => Some(id),
         Ref::New(_) => None,
-    })
+    });
+    there.collect()
 }
 
 /// A node as an operator's edit names it.
@@ -245,8 +247,8 @@ fn asked<'a>(op: &'a Op, placed: &BTreeMap<u64, &'a str>) -> Vec<Write<'a>> {
                 false => vec![row, tie],
             }
         }
-        // Its rows and the doors' fields are judged by its effects.
-        Op::Doorway { .. } => Vec::new(),
+        // Its rows and the doors' fields are judged by its effects; so are a link that goes and its row.
+        Op::Doorway { .. } | Op::LinkOut { .. } => Vec::new(),
     }
 }
 
@@ -347,7 +349,10 @@ impl Closed {
     ) -> Result<Unseen, Refused> {
         let mut unseen = Unseen::default();
         for id in ops.iter_mut().flat_map(ids) {
-            if !self.hidden_from_all(tree, *id) {
+            // A link is kept from it with either of its ends.
+            let ends = tree.link(*id).map(|(_, ends, ..)| ends);
+            let mut of = ends.into_iter().flatten().chain([*id]);
+            if !of.any(|id| self.hidden_from_all(tree, id)) {
                 continue;
             }
             let known = unseen.0.iter().find(|(sent, _)| sent == id);
@@ -531,9 +536,30 @@ impl Closed {
         tree: &Tree,
         mut places: BTreeSet<(Id, u64)>,
     ) -> BTreeSet<(Id, u64)> {
-        if operator::acts(actor) {
-            places.retain(|(thing, _)| !self.hidden_from_all(tree, *thing));
-        }
+        places.retain(|(thing, _)| !self.kept_from_operator(actor, tree, *thing));
         places
+    }
+
+    /// Whether `actor` is an operator of the site, who is not told of `thing`.
+    pub(crate) fn kept_from_operator(&self, actor: Actor, tree: &Tree, thing: Id) -> bool {
+        operator::acts(actor) && self.hidden_from_all(tree, thing)
+    }
+
+    /// What an edit's or an undo's receipt says of what it `filed` in their places: what nobody can board
+    /// ([`crate::edit_places::nobody_boards`]) and what lies farther off than a step
+    /// ([`crate::edit_places::far_to_board`]), of what `actor` is told of.
+    pub(crate) fn filed_to_operator(
+        &self,
+        actor: Actor,
+        tree: &Tree,
+        filed: crate::edit_places::Filed,
+    ) -> [Option<(&'static str, String)>; 2] {
+        let nobody = self.told_to_operator(actor, tree, filed.nobody);
+        let mut apart = filed.apart;
+        apart.retain(|thing, _| !self.kept_from_operator(actor, tree, *thing));
+        [
+            crate::edit_places::nobody_boards(tree, &nobody),
+            crate::edit_places::far_to_board(&apart),
+        ]
     }
 }

@@ -7,6 +7,7 @@
 .explore-heading{position:static;background:transparent;border:0;padding:0;display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px}
 .explore-heading h2{margin:0;font:650 23px/1.2 system-ui,sans-serif;color:var(--fg);text-transform:none;letter-spacing:-.025em}
 .explore-heading button{width:32px;height:32px;padding:0;border:0;background:transparent;color:var(--fg);font-size:26px}
+.explore-rules{margin:12px 0 0;font-size:13px;line-height:1.4;color:var(--fg);opacity:.75;overflow-wrap:anywhere}
 .explore-search{box-sizing:border-box;width:100%;padding:12px 14px;border:1px solid color-mix(in srgb,var(--fg) 22%,transparent);border-radius:12px;background:color-mix(in srgb,var(--bg) 56%,transparent);color:var(--fg);font:15px system-ui,sans-serif}
 .explore-search::placeholder{color:color-mix(in srgb,var(--fg) 66%,transparent)}
 .explore-scroll{max-height:calc(min(720px,100dvh - 48px) - 155px);overflow:auto;overscroll-behavior:contain;padding-right:3px}
