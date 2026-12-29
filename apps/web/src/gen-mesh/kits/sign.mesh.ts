@@ -18,13 +18,14 @@ import { drawWork } from './work.ts';
 import type { Laid } from './laid.ts';
 import { laidGroup } from './laid.mesh.ts';
 import { builtOnce } from '../building-kit.ts';
+import { shrinkPainted } from '../faces.ts';
 
 type Face = { at: [number, number, number]; w: number; h: number; yaw?: number; pitch?: number; bg?: string; ink?: string; font?: string; line?: number; media?: boolean; slot?: number; fadeDays?: number;
   /** #5766: a slide face (creator-kinds.ts `textFaces`): it shows the thing's text field `shows`, lit while it has words */
   slide?: boolean; shows?: string; lit?: boolean; off?: string };
 /** Painted pictures by what they show. A phone in a very large world keeps the last few (`keepFewSignPictures`): one that is drawn stays with its board, one that is not is let go. */
 let pictureCap = Infinity;
-class Pictures extends Map<string, THREE.Texture> { override set(key: string, t: THREE.Texture) { super.set(key, t); for (const k of this.keys()) { if (this.size <= pictureCap) break; this.delete(k); } return this; } }
+class Pictures extends Map<string, THREE.Texture> { override set(key: string, t: THREE.Texture) { if (pictureCap < Infinity) shrinkPainted(t); super.set(key, t); for (const k of this.keys()) { if (this.size <= pictureCap) break; this.delete(k); } return this; } }
 const texCache = new Pictures();
 export function keepFewSignPictures(few: boolean): void { pictureCap = few ? 4 : Infinity; }
 const loader = typeof document !== 'undefined' ? new THREE.TextureLoader() : null;
