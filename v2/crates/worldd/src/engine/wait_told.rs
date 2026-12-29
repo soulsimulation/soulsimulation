@@ -193,6 +193,15 @@ pub(crate) fn told_of(
         && (member || !matches!(replica::who_may::ownership(tree, id), Some((_, true, _))))
 }
 
+/// The `words` of a place passed over, in short: until when, `cause` in the place of the whole reason, and the advice.
+fn short(words: &str, cause: &str) -> String {
+    let until = words.split_once(": ").map_or(words, |w| w.0);
+    let next = words.split_once("; next: ").map(|w| w.1);
+    let next = next.and_then(|w| w.split("; ").next());
+    let next = next.map_or_else(String::new, |w| format!("; next: {w}"));
+    format!("{until}: {cause}{next}")
+}
+
 impl Engine {
     /// Whether every member of `activity` may be told of `id` ([`told_of`]). Private to one of them it is not told
     /// either: who stands near reads the wait too, a build's is on its node, and others join later
@@ -237,16 +246,41 @@ impl Engine {
         self.load_said.entry(activity).or_default().asked = true;
     }
 
-    fn is_body(&self, tree: &Tree, id: Id) -> bool {
+    /// Whether `id` is somebody's body.
+    pub(super) fn is_body(&self, tree: &Tree, id: Id) -> bool {
         tree.handle(id)
             .and_then(|h| tree.node(h))
             .and_then(|n| self.rules.kinds.get(n.kind().as_str()))
             .is_some_and(|k| k.owner == "family")
     }
 
-    /// `why`, a wait of `activity`, as its members are told it. An id in the words that is nothing known here is not
-    /// told either.
+    /// `why`, for which build `activity` passes a place over, in short, with `cause` as its reason: until when, and what
+    /// somebody can do. It stays on the build for later readers, so it names nobody and nothing.
+    pub(super) fn in_short(
+        &self,
+        tree: &Tree,
+        activity: Id,
+        why: &Refusal,
+        cause: &str,
+    ) -> Refusal {
+        let words = self.words_as(tree, activity, why, &|_| false).detail;
+        refusal(why.name, short(&words, cause))
+    }
+
+    /// `why`, a wait of `activity`, as its members are told it.
     fn words_told(&self, tree: &Tree, activity: Id, why: &Refusal) -> Refusal {
+        self.words_as(tree, activity, why, &|id| self.told_of(tree, activity, id))
+    }
+
+    /// `why`, a wait of `activity`, naming only what is `told`. An id in the words that is nothing known here is not told
+    /// either.
+    fn words_as(
+        &self,
+        tree: &Tree,
+        activity: Id,
+        why: &Refusal,
+        told: &dyn Fn(Id) -> bool,
+    ) -> Refusal {
         let all = self.activities.everyone(activity).unwrap_or_default();
         let root = tree.node(tree.root()).map(|n| n.id());
         // The words say an id by the first byte of its scope: the scopes of this world are its members' and its own.
@@ -264,8 +298,7 @@ impl Engine {
                 .filter_map(|s| Id::new(*s, n))
                 .filter(|id| tree.handle(*id).is_some())
                 .collect();
-            let told =
-                !named.is_empty() && named.iter().all(|id| self.told_of(tree, activity, *id));
+            let told = !named.is_empty() && named.iter().all(|id| told(*id));
             match (told, named.iter().any(|id| self.is_body(tree, *id))) {
                 (true, _) => None,
                 (false, true) => Some(SOMEBODY),
@@ -294,6 +327,17 @@ impl Engine {
     /// What a wait of `activity` was tested against, as every one of its members may be told it.
     fn way_told(&self, tree: &Tree, activity: Id, tested: Option<Tested>) -> Way {
         let told = |id: Id| self.told_of(tree, activity, id);
+        // Only for a build and its crews: whoever carries on their own is told what is in the way as it is.
+        let build = steps::member_parent(tree, activity).unwrap_or(activity);
+        let node = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
+        let plan = node(build).and_then(|n| n.parent()).filter(|on| {
+            let asm = self.asm.as_ref();
+            node(*on).is_some_and(|n| asm.is_some_and(|a| a.is_assembly(n.kind().as_str())))
+        });
+        let tested = match plan {
+            Some(plan) => crate::assembly::to_move(tree, plan, tested),
+            None => tested,
+        };
         match tested {
             Some(Tested::Body(b)) if !told(b) => (None, true),
             Some(Tested::AtRest {
@@ -474,6 +518,19 @@ mod tests {
 
     fn id(n: u64) -> Id {
         Id::new(replica::ids::Scope([7; 16]), n).unwrap()
+    }
+
+    /// #9242: what stays on a build says until when a place is passed over, a minute only where that is so, and what
+    /// somebody can do about it.
+    #[test]
+    fn i9242_a_wait_in_short_says_until_when_and_the_advice() {
+        let cause = "a carrier could not reach its working place";
+        let until = "place 3 is passed over until something is moved or a member joins";
+        let whole = format!("{until}: {cause}: something is in the way; not from here");
+        assert_eq!(short(&whole, cause), format!("{until}: {cause}"));
+        let next = "next: one from the north of it may get there";
+        let whole = format!("{until}: it stopped; 2 parts were tried; {next}; straight on, a box");
+        assert_eq!(short(&whole, cause), format!("{until}: {cause}; {next}"));
     }
 
     /// Why a leave waits: refused `name`, body `n` in the way.

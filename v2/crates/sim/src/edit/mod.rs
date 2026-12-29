@@ -170,6 +170,22 @@ impl Planned {
     pub fn guard(&self) -> Arc<Guard> {
         Arc::clone(&self.guard)
     }
+
+    /// Off the clock (#11642): takes the pairs that `structure`, the world's as this edit leaves it, says are joined out of
+    /// what the edit is refused for, so that each preview before the clock judges the overlaps as the commit does.
+    #[must_use]
+    pub fn joined_by(mut self, structure: &Structure) -> Planned {
+        self.overlaps.retain(|o| !o.joined_in(structure));
+        self
+    }
+
+    /// The same edit for a preview that only asks where its things would stand: what stands through what is judged on the
+    /// edit itself, once its joints are written.
+    #[must_use]
+    pub fn only_where(mut self) -> Planned {
+        self.overlaps.clear();
+        self
+    }
 }
 
 fn refused(name: &'static str, detail: impl Into<String>) -> Refused {

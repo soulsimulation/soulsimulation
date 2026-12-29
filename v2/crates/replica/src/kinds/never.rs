@@ -1010,8 +1010,8 @@ mod tests {
         assert_eq!(until(&roles), []);
     }
 
-    /// The shipped kinds are done every day: none of their acts is one nobody can ever do, but for those of one kit. And
-    /// the moves made by hand are those.
+    /// The shipped kinds are done every day: none of their acts is one nobody can ever do. And the
+    /// moves made by hand are those.
     #[test]
     fn no_shipped_kind_has_one() {
         let content = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content");
@@ -1039,8 +1039,6 @@ mod tests {
             }
         }
         assert!(read > 400, "{read} records");
-        // Found by this test: the kit's dumbbells are taken apart where they lie, and the world refuses it (`not-held`).
-        named.retain(|(k, n)| k != "eden:dumbbell_kit" || !n.act.starts_with("take_apart_"));
         assert!(named.is_empty(), "{named:#?}");
         let mut by_hand: Vec<String> = Vec::new();
         for e in std::fs::read_dir(content.join("moves")).expect("content/moves") {

@@ -39,15 +39,18 @@
 
 pub mod act_words;
 pub mod body;
+pub mod building;
 pub mod crew;
 pub mod defined;
 pub mod entry;
+pub mod follows;
 pub mod handed;
 pub mod never;
 pub mod newer;
 pub mod own_moves;
 pub mod parts;
 pub mod place;
+pub mod reactions;
 pub mod roams;
 pub mod sizes;
 pub mod solid;

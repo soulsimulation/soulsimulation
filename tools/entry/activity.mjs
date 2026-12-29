@@ -38,7 +38,7 @@ export const CASES_DIR = join(ROOT, 'packages/form-rules/cases');
 
 const TOP = ['format', 'kind', 'owner', 'card', 'category', 'synonyms', 'state', 'links', 'points', 'slots', 'geometry', 'roles', 'forms', 'moves', 'motion', 'loose', 'looks', 'text'];
 /** A role's keys carried into the entry as written (format.mjs `roles` checks them). */
-const CARRIED = ['need', 'least', 'turns', 'crew', 'open', 'part', 'turn', 'leads', 'move', 'moves', 'on_beat', 'follows'];
+const CARRIED = ['need', 'least', 'turns', 'crew', 'open', 'part', 'turn', 'leads', 'move', 'moves', 'on_beat', 'follows', 'handed'];
 const ROLE = [...CARRIED, 'most', 'places', 'join', 'leave', 'howto'];
 const EXTRA = ['events', 'needs', 'steps', 'effects'];
 const NAME = /^[a-z][a-z0-9_]*$/;
@@ -264,7 +264,7 @@ export function expand(s, {from} = {}) {
     ...(s.moves !== undefined && {moves: s.moves}),
     ...(s.looks !== undefined && {looks: s.looks}),
     text: {card: s.card, ...Object.fromEntries(words.map((w) => [w, w.replace(/_/g, ' ')])), ...howtoText, ...s.text},
-    card: {text: 'card', category: s.category, synonyms: s.synonyms ?? []},
+    card: {text: 'card', category: s.category, ...(s.synonyms?.length && {synonyms: s.synonyms})},
     ...(Object.keys(howtos).length && {howtos}),
   };
   if (!Object.keys(entry.points).length) delete entry.points;

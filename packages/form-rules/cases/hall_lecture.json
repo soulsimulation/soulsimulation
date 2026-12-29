@@ -38,6 +38,20 @@
       "expect": { "verdict": "no", "reason": "slot_taken", "need": 0, "detail": { "node": "k1", "slot": "left" }, "fix": { "form": "attend", "args": { "seat": { "node": "k1", "slot": "right" } } } }
     },
     {
+      "name": "attend_from_the_seat_it_has",
+      "act": { "this": "h1", "form": "attend", "args": { "seat": { "node": "k1", "slot": "left" } } },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": { "kind": "eden:hall_lecture" },
+          "k1": { "kind": "eden:bench", "slots": { "left": ["b1"] } },
+          "b1": { "hands": {} }
+        }
+      },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes", "read": [["k1/slot/left", 1], ["h1/link/1", 0]] }
+    },
+    {
       "name": "attend_refused_to_the_speaker",
       "act": { "this": "h1", "form": "attend", "args": { "seat": { "node": "k1", "slot": "left" } } },
       "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:hall_lecture", "links": { "speaker": ["b1"] } }, "k1": { "kind": "eden:bench" }, "b1": { "hands": {} } } },

@@ -31,6 +31,48 @@ export const speechLook=(c:ConversationChoice,camera:{cameraMode?:string;flyingT
  *  wide one (a phone on its side): there the words go over the heads until the bar is closed or lower. So they do on a phone that `follows` a Soul: its feet and its name
  *  plate stand just above the lowest bar, right where the lines would (#11107). */
 export const noRoomOver=(up:number,wide:number,high:number,follows=false)=>up>0&&(follows&&wide<=700||high-up-(wide<=1000?130:90)<high*(wide<=700?.5:1/3));
+type Box={left:number;right:number;top:number;bottom:number};
+/** Words over a head: where they stand when they stand right on it, when they were said, and how far up they were put last, px (none: a new line). */
+export type Words=Box&{since?:number;was?:number};
+/** How far up, px, words over the heads have to go so that none is behind the Build bar (`bar`) nor behind any other: the lowest stays on
+ *  its head, the others go over it. Where not all have room below `ceiling` (the page's own buttons), or they would stand more than `tall`
+ *  high, the newest go up and the older stay where they are.
+ *  Calm: a line that stands keeps its place until it ends, unless it would cover another or hang more than `stay` px too high; a new one goes over those that stand, `slack` px
+ *  of overlap move nobody, and for want of `hold` px nobody is sent down, nor for `hold` px beside the bar. */
+export function liftOver(bar:Box|undefined,words:readonly Words[],ceiling=0,tall=Infinity,gap=3,slack=6,hold=8,stay=150):number[]{
+ type Stood=Box&{/** where the pile it stands in begins */foot:number;bar?:true};
+ const by=words.map(()=>0),at=(w:Box,d:number):Box=>({left:w.left,right:w.right,top:w.top-d,bottom:w.bottom-d});
+ /** How deep two lie in each other; below 0: how far apart they are. */
+ const deep=(a:Box,b:Box)=>Math.min(a.right-b.left,b.right-a.left,a.bottom-b.top,b.bottom-a.top);
+ const raise=(some:readonly number[],keep:boolean)=>{
+  const stood:Stood[]=bar?[{...at(bar,0),foot:bar.top,bar:true}]:[],up=new Map<number,number>(),drawn=(i:number)=>words[i]!.bottom-(words[i]!.was??0);
+  for(const i of [...some].sort((a,b)=>+(words[a]!.was===undefined)-+(words[b]!.was===undefined)||drawn(b)-drawn(a))){
+   const w=words[i]!,was=w.was??0;let d=0,foot=0;
+   for(let n=0;n<stood.length;n++){
+    const free=(o:Stood)=>o.bar?!d&&was&&w.bottom-was<=o.top?-hold:-gap:d?0:slack,o=stood.filter(o=>o.top-gap<w.bottom-d&&deep(at(w,d),o)>free(o)).sort((a,b)=>b.top-a.top)[0];if(!o)break;
+    foot=Math.max(foot,o.foot);d=Math.ceil(w.bottom-o.top+gap);
+   }
+   foot||=w.bottom;
+   // who is up already is not sent down for a few pixels; to climb on it needs the whole room
+   const fits=(d:number)=>{const more=was&&d<=was+2*hold?hold:0;return w.top-d>ceiling-1-more&&foot-(w.top-d)<=tall+2*more;};/* 1: `d` is rounded up */
+   if(keep&&was&&was<=d+stay&&fits(was)&&!stood.some(o=>deep(at(w,was),o)>(o.bar?0:slack)))d=was;
+   if(d&&!fits(d))return null;
+   up.set(i,d);stood.push({...at(w,d),foot});
+  }
+  return up;
+ };
+ let all:number[]=[];
+ for(const i of words.map((_,i)=>i).sort((a,b)=>(words[b]!.since??0)-(words[a]!.since??0))){const some=[...all,i],up=raise(some,true)??raise(some,false);/* without room to keep their heights: as low as they can */if(up){all=some;for(const [i,d] of up)by[i]=d;}}
+ return by;
+}
+/** How far to the left, px, `button` has to go to stand beside the words it covers; 0 where there is no room for it. Calm as the words
+ *  are: one that went aside last (`was`) stays there while it is clear of them and not far from where it would have to be. */
+export function besideWords(button:Box,words:readonly Box[],was=0,gap=12,hold=8,stay=150):number{
+ const wide=button.right-button.left,meets=(w:Box,left:number,more=0)=>w.top<button.bottom+more&&w.bottom>button.top-more&&w.left<left+wide+more&&w.right>left-more;let left=button.left;
+ for(const w of [...words].sort((a,b)=>b.left-a.left))if(meets(w,left,was?hold:0))left=w.left-gap-wide;
+ const by=left<3?0:button.left-left,at=button.left-was;
+ return was&&at>=3&&was<=by+stay&&!words.some(w=>meets(w,at))?was:by;
+}
 
 /* ---- one line ---- */
 /** The world's voice: letters a second, and the shortest line (v2/crates/replica/src/speech.rs RATE, SHORTEST). */

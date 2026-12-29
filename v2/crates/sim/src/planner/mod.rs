@@ -43,6 +43,7 @@
 //!   ends in the same state. The planner works while the clock commits, records and waits for its next tick.
 
 use crate::host::{Planned, Wants};
+use crate::links::locks::DOOR_LOCKED;
 use crate::walk::World;
 use crate::walk::town::{Rebuilt, Town};
 use replica::effects::{Part, Refusal};
@@ -269,6 +270,8 @@ pub struct Planner {
     behind: bool,
     /// Questions whose answers panicked, caught there (each refused [`FAILED`]).
     pub panics: u64,
+    /// What to tell the walk just refused at a locked door (#11442).
+    said: Option<String>,
     /// A test's forced panic in this body's answers.
     #[cfg(test)]
     fault: Option<Id>,
@@ -280,6 +283,7 @@ impl Planner {
             town,
             behind: false,
             panics: 0,
+            said: None,
             #[cfg(test)]
             fault: None,
         }
@@ -377,6 +381,7 @@ impl Planner {
             out.map = Some(Arc::clone(map));
         }
         self.town.body_classes.clone_from(&w.classes);
+        self.town.locks = Arc::clone(&w.locks);
         if let Some(marks) = &w.marks {
             trace.line("spots-start", String::new);
             let result = self.town.spots(marks, w.at);
@@ -403,6 +408,9 @@ impl Planner {
                     )
                 {
                     out.narrow.insert(body.id, proof);
+                }
+                if let Some(words) = self.said.take() {
+                    out.said.insert(body.id, (*order, words));
                 }
                 out.places.insert(body.id, (*order, r));
             }
@@ -467,7 +475,10 @@ impl Planner {
                     .town
                     .plan_with_metrics(body, p.node, p.at)
                     .map(|(legs, metrics)| (p, legs, metrics))
-                    .map_err(|e| e.name);
+                    .map_err(|e| {
+                        self.said = (e.name == DOOR_LOCKED).then_some(e.detail);
+                        e.name
+                    });
                 trace.line("route-end", || {
                     format!(
                         "{} result={}",

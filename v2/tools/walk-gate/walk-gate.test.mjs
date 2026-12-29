@@ -81,6 +81,16 @@ test('a seat above standing reach fails as unusable with its place named, withou
   assert.equal(worse(c, 'bank-bench', 'float'), undefined);
 });
 
+test('a bench far below the ground one sits down on it from fails as farDown with its place named (#11181)', () => {
+  const pond = join(ROOT, 'worlds/templates/pond-village/facts.json');
+  const c = planted('pond-village', pond, (things) => {
+    const bench = things.get('bank-bench');
+    bench.pose[1] -= 1500;
+    bench.world[1] -= 1500;
+  });
+  assert.ok(worse(c, 'bank-bench', 'farDown')?.added.every((i) => i.startsWith('bank-bench ') && i.includes('1.5 m down')), describe('pond-village', c));
+});
+
 test('racks first, never racks only: the gate judges an assembly that is not a rack (a shade site)', () => {
   const camp = templates().find((t) => t.name === 'mars-camp');
   const facts = factsOf(camp, dir);

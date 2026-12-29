@@ -5,10 +5,10 @@
   "state": {"under_way":{"n":28,"type":"bool","default":false,"audience":{"rule":"everyone"}}},
   "points": {"door":{"role":"stand","at_mm":[-1600,0,0],"yaw_mdeg":90000}},
   "slots": {
-    "rider_1": {"admits":"body","most":1,"at_mm":[300,100,-300],"stand":"door"},
-    "rider_2": {"admits":"body","most":1,"at_mm":[300,100,300],"stand":"door"},
-    "rider_3": {"admits":"body","most":1,"at_mm":[-200,100,-300],"stand":"door"},
-    "rider_4": {"admits":"body","most":1,"at_mm":[-200,100,300],"stand":"door"}
+    "rider_1": {"admits":"body","most":1,"at_mm":[285,100,-285],"stand":"door"},
+    "rider_2": {"admits":"body","most":1,"at_mm":[285,100,285],"stand":"door"},
+    "rider_3": {"admits":"body","most":1,"at_mm":[-285,100,-285],"stand":"door"},
+    "rider_4": {"admits":"body","most":1,"at_mm":[-285,100,285],"stand":"door"}
   },
   "geometry": {"bounds_mm":[6140,9550,6000],"solids_mm":[[0,0,670,670,0,0,1040]]},
   "forms": {
