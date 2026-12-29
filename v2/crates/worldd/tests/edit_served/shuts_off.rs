@@ -8,7 +8,7 @@ use replica::world_model::show;
 
 impl Seats {
     /// `ops` checked and then sent: both take them, in the same words, which are given with the new things' ids.
-    fn says(&self, what: &str, ops: &[Op]) -> (String, BTreeMap<u64, Id>) {
+    pub(super) fn says(&self, what: &str, ops: &[Op]) -> (String, BTreeMap<u64, Id>) {
         let send = |check: bool| {
             let mut link = connect_socket(&self.socket);
             let wait = Some(Duration::from_secs(60));

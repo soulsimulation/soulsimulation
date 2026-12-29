@@ -284,3 +284,119 @@ fn i11801_an_opening_of_a_house_goes_with_its_door() {
         println!("#11801: every doorway of this house has a door");
     }
 }
+
+/// #11801: a window put where its wall is shut opens nothing, and the answer says so, in a check's words too: the edit is
+/// taken all the same. With the wall opened in the same edit, or before it, there is nothing to say; moved from there to
+/// the shut wall, it is said again.
+#[test]
+fn i11801_a_window_at_a_shut_wall_opens_nothing_and_the_answer_says_so() {
+    const UP: i64 = 900;
+    const TOP: i64 = 2_100;
+    let (text, chair) = seat_world();
+    let s = Seats::of("i11801-window", &text, chair, clear_row(&text));
+    let _served = s.serve();
+    let tree = &s.im.tree;
+    let house = s.im.nodes["building"];
+    let h = tree.handle(house).unwrap();
+    let n = tree.node(h).unwrap();
+    let Some(Value::Array(boxes)) = n.fields().get(&import_eden::F_SOLIDS).cloned() else {
+        panic!("its walls")
+    };
+    let mm = |v: &Value| match v {
+        Value::Uint(v) => i64::try_from(*v).unwrap(),
+        Value::Nint(v) => -1 - i64::try_from(*v).unwrap(),
+        v => panic!("{v:?}"),
+    };
+    let numbers = |r: &Value| match r {
+        Value::Array(r) => r.iter().map(mm).collect::<Vec<_>>(),
+        r => panic!("{r:?}"),
+    };
+    // A wall of the ground floor along x, long enough for two windows side by side.
+    let (nth, wall) = (boxes.iter().map(numbers).enumerate())
+        .find(|(_, r)| r[2] >= 1_300 && r[4] == 0 && r[5] == 0)
+        .expect("a long wall");
+    let [cx, cz, hx, hz, _, foot, top, ..] = wall[..] else {
+        panic!("a row")
+    };
+    let room = |r: replica::tree::Handle| {
+        let n = tree.node(r).unwrap();
+        let is = replica::world_model::plain(n.kind().as_str()) == import_eden::ROOM;
+        let up = sim::ground::scene::xform_to(tree, r, h).unwrap().pos.y;
+        (is && up < 1_000_000).then(|| n.id())
+    };
+    let floors = tree.children(h).unwrap().iter();
+    let room = floors
+        .flat_map(|f| tree.children(*f).unwrap())
+        .find_map(|r| room(*r))
+        .expect("a room");
+    let mut kinds = s.im.rules.kinds.keys();
+    let window = |k: &&String| replica::world_model::plain(k) == import_eden::WINDOW;
+    let kind = Name::new(kinds.find(window).expect("a pinned window")).unwrap();
+    let x = sim::ground::scene::xform_to(tree, tree.handle(room).unwrap(), h).unwrap();
+    let (left, right) = (cx - hx + 650, cx + hx - 650);
+    let at = |along: i64| Spot {
+        slot: None,
+        position: x
+            .back(Vec3::new(along * 1_000, x.pos.y, cz * 1_000))
+            .unwrap(),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: room,
+            height: 0,
+        },
+    };
+    let window = |along: i64| Op::Place {
+        name: 1,
+        kind: kind.clone(),
+        parent: Ref::Node(room),
+        at: at(along),
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([
+            (import_eden::F_WIDTH, int(1_000)),
+            (import_eden::F_HEIGHT, int(TOP - UP)),
+            (import_eden::F_SILL, int(UP)),
+        ]),
+    };
+    let tells = |said: &str| said.contains("opens nothing: the wall there is shut");
+    let (said, _) = s.says("a window at a shut wall", &[window(left)]);
+    assert!(tells(&said), "{said}");
+    // Where it stands on the open ground, not in its room: that is where its creator looks for it.
+    let on = tree.handle(s.w.ground).unwrap();
+    let there = sim::ground::scene::xform_to(tree, h, on).unwrap();
+    let there = there
+        .point(Vec3::new(left * 1_000, x.pos.y, cz * 1_000))
+        .unwrap();
+    let numbers = said.split(" at (").nth(1).expect("a place");
+    let numbers = numbers.split(") m").next().unwrap().split(", ");
+    let numbers: Vec<f64> = numbers.map(|n| n.parse().unwrap()).collect();
+    for (told, is) in numbers.iter().zip([there.x, there.z]) {
+        assert!((told - is as f64 / 1e6).abs() < 0.011, "{said}: {there:?}");
+    }
+    assert_eq!(numbers.len(), 2, "{said}");
+    s.does("away with it", &Asked::Undo);
+    // The wall in four boxes: to either side of the opening, under its sill and over its top.
+    let y = x.pos.y / 1_000;
+    let (a, b) = (left - 500, left + 500);
+    let mut open = boxes.clone();
+    let of = |c: i64, h: i64, y0: i64, y1: i64| {
+        Value::Array([c, cz, h, hz, 0, y0, y1, 1, 0].map(int).to_vec())
+    };
+    open.splice(
+        nth..=nth,
+        [
+            of((cx - hx + a) / 2, (a - cx + hx) / 2, foot, top),
+            of((b + cx + hx) / 2, (cx + hx - b) / 2, foot, top),
+            of(left, 500, foot, y + UP),
+            of(left, 500, y + TOP, top),
+        ],
+    );
+    let opened = set(house, import_eden::F_SOLIDS, Value::Array(open));
+    let (said, names) = s.says("a window, and its wall opened", &[opened, window(left)]);
+    assert!(!tells(&said), "{said}");
+    let moved = Op::Move {
+        node: Ref::Node(names[&1]),
+        at: at(right),
+    };
+    let (said, _) = s.says("moved to where the wall is shut", &[moved]);
+    assert!(tells(&said), "{said}");
+}
