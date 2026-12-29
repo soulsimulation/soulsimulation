@@ -35,6 +35,7 @@ fn seeded(tag: &str) -> Shore {
         "body/humanoid.json",
         "vehicles/rowing_boat.json",
         "rides/balloon.json",
+        "places/pier.json",
     ] {
         let name = Path::new(f).file_name().unwrap();
         std::fs::copy(root.join(f), entries.join(name)).expect("a shipped entry");
@@ -277,6 +278,84 @@ fn a_boat_put_down_in_a_running_world_is_rowed() {
     let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
     ada.sequence = 2_000;
     y.rows(&mut ada, boat, MOORED, OUT);
+}
+
+/// #11936: a steer that names no place is told the landings the boat can go to, nearest first, and the first is reached by
+/// the act as it is told. Nothing over land is named, nor what another water has. With one landing that is the one; with
+/// none it is said.
+#[test]
+fn i11936_a_steer_that_names_no_place_is_told_where_the_boat_can_go() {
+    let y = seeded("steer-where");
+    let _server = y.serve();
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    let boat = y.place(1, "eden:rowing_boat", MOORED);
+    let got = ada.act("eden:ride", boat, BTreeMap::new());
+    assert_eq!(got.kind, 1, "into it: {got:?}");
+    let asked = |ada: &mut Hand| {
+        let got = ada.act("eden:steer", boat, BTreeMap::new());
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, "steer-needs-a-point"),
+            "{got:?}"
+        );
+        println!("steer with no place: {}", got.detail);
+        got.detail
+    };
+    let shown = replica::world_model::show;
+    let why = asked(&mut ada);
+    assert!(
+        why.contains("no landing and no shore lies open to it"),
+        "{why}"
+    );
+
+    // Its middle by the far bank; one in the other water; one behind the near bank.
+    let far = y.place(30, "eden:pier", [46_000, -90_000]);
+    let piers = |y: &Shore, before: &[Id]| {
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let on = t.children(t.handle(y.w.ground).unwrap()).unwrap();
+        let pier = |n: &replica::tree::NodeRef<'_>| {
+            replica::world_model::plain(n.kind().as_str()) == "eden:pier"
+                && !before.contains(&n.id())
+        };
+        (on.iter().filter_map(|&h| t.node(h)).find(pier))
+            .map(|n| n.id())
+            .expect("the new pier")
+    };
+    let why = asked(&mut ada);
+    let next = |to: Id| format!("; next: steer on {} with toward {}", shown(boat), shown(to));
+    assert!(why.ends_with(&next(far)), "the one landing: {why}");
+    assert_eq!(why.matches(" m away").count(), 1, "{why}");
+    y.place(60, "eden:pier", [-45_000, -100_000]);
+    let other = piers(&y, &[far]);
+    y.place(90, "eden:pier", [30_000, -84_000]);
+    let near = piers(&y, &[far, other]);
+    let why = asked(&mut ada);
+    assert!(
+        why.ends_with(&next(near)),
+        "the nearer landing first: {why}"
+    );
+    let place = |id: Id| why.find(&shown(id));
+    assert!(place(near) < place(far) && place(far).is_some(), "{why}");
+    assert!(place(other).is_none(), "nothing in the other water: {why}");
+
+    // As it is told: it goes, and comes to lie beside the pier.
+    let arg = Value::Array(vec![Value::Bytes(b"toward".to_vec()), near.to_value()]);
+    let toward = BTreeMap::from([(1, Value::Array(vec![arg]))]);
+    let got = ada.act("eden:steer", boat, toward);
+    assert_eq!(got.kind, 1, "the act as it is told: {got:?}");
+    let from = world_tick(&y.w);
+    let beside =
+        |[x, _, z]: [i64; 3]| (x - 30_000).pow(2) + (z + 84_000).pow(2) <= 13_000_i64.pow(2);
+    while !beside(y.at(boat)) {
+        let at = y.at(boat);
+        assert!(
+            world_since(&y.w, from) < Duration::from_secs(120),
+            "still at {at:?}"
+        );
+        pass(&y.w, Duration::from_millis(500));
+    }
+    println!("the boat lies at {:?} mm", y.at(boat));
 }
 
 /// The pond is taken away while Ada is out on it: the boat goes nowhere at once, brings her back the way it came, and is on

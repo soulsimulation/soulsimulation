@@ -4554,6 +4554,7 @@ struct Tie {
 }
 
 mod free_ground;
+mod leads;
 mod membership;
 mod ways;
 
@@ -9170,6 +9171,19 @@ impl Acts {
                 first.get_or_insert(e);
                 continue;
             }
+            // #11936: a steer that names no place is told where it can go, whether or not something is near.
+            if let Some((key, ..)) = &none_selected
+                && steers_to(entry, form) == Some(key.as_str())
+                && sim::forms::may(tree, &BTreeMap::new(), &|_| None, body, *node, entry, form)
+                    .is_ok()
+                && let Some(told) = self.steer_where(tree, body, (*node, entry), (form, key), now)
+            {
+                if first.is_none() {
+                    next = told.next;
+                }
+                first.get_or_insert(told.refusal);
+                continue;
+            }
             // Nothing selected is told only to one who may do the form and stands within its reach, so a far act
             // is never a way to learn what a hiding place holds; what the body itself holds hides nothing (#8185).
             // Either says what the selector looked for, where, and the next step ([`sought`]).
@@ -9743,10 +9757,19 @@ impl Acts {
             // what it needs are asked above, and the rest is the engine's steer, whose answer is this act's.
             if permitted && let Some(key) = steers_to(&entry, form) {
                 let at = match args.things.get(key) {
-                    None => Err(refusal(
-                        "steer-needs-a-point",
-                        format!("{key}: the thing to steer to; next: name it"),
-                    )),
+                    // #11936: with where it can go, for a thing steered on water.
+                    None => match self.steer_where(tree, body, (*node, &entry), (form, key), now) {
+                        Some(told) => {
+                            if first.is_none() {
+                                next = told.next;
+                            }
+                            Err(told.refusal)
+                        }
+                        None => Err(refusal(
+                            "steer-needs-a-point",
+                            format!("{key}: the thing to steer to; next: name it"),
+                        )),
+                    },
                     Some(t) => {
                         let pose = (bodies.as_deref())
                             .and_then(|b| b.runner.controller.body(*t))
