@@ -26,6 +26,7 @@ float auroraFold(vec2 q){return sin(q.x*.8+q.y*.35+uAuroraAt.x+1.4*sin(q.y*.55+u
 vec3 aurora(vec3 d){
  const float RISE=1.5;
  vec2 at=d.xz/max(d.y,.05);float away=length(at),soft=.05+.04*away,even=min(1.0,away*away*.026); // as soft to the eye far off as near, and its rays even there: else a fold low in the sky ends in an upright edge, and is full of scratches
+ float gaps=mix(smoothstep(.25,.7,textureLod(uNoise,at*.045-uAuroraAt.w*.5,0.0).g),.42,even);if(gaps<=0.0)return vec3(0.0); // here and there the curtain is open: there it costs nothing
  float h0=1.0,f0=auroraFold(at),was=auroraFold(at*(1.0-RISE/float(AURORA_PARTS)));vec3 sum=vec3(0.0);
  for(int i=1;i<=AURORA_PARTS;i++){
   float h1=1.0+RISE*float(i)/float(AURORA_PARTS),f1=auroraFold(at*h1);
@@ -39,11 +40,11 @@ vec3 aurora(vec3 d){
   if(met>.002){
    vec2 q=at*(1.0+RISE*v);
    float rays=mix(textureLod(uNoise,q*.21+uAuroraAt.w,0.0).r*.6+textureLod(uNoise,q*.63-uAuroraAt.w,0.0).a*.4,.5,even);
-   sum+=mix(uAurora.rgb,uAuroraTop,smoothstep(.12,.7,v))*met*(.25+1.5*rays*rays)*smoothstep(.25,.7,textureLod(uNoise,q*.035-uAuroraAt.w*.5,0.0).g);
+   sum+=mix(uAurora.rgb,uAuroraTop,smoothstep(.12,.7,v))*met*(.25+1.5*rays*rays);
   }
   was=f0;h0=h1;f0=f1;
  }
- return sum*uAurora.w*4.0/(float(AURORA_PARTS)*(d.y+.3))*smoothstep(.05,.36,d.y);
+ return sum*gaps*uAurora.w*4.0/(float(AURORA_PARTS)*(d.y+.3))*smoothstep(.05,.36,d.y);
 }`;
 const frag=(own:OwnSky)=>/* glsl */`
 uniform vec3 uZenith;
@@ -191,7 +192,7 @@ export class SkyDome{
  /** The program for what is asked of this sky; made anew only when that changes. A phone goes through a curtain in fewer parts. */
  wear(own:OwnSky,phone:boolean){
   if(own.moon===this.own.moon&&own.aurora===this.own.aurora)return;
-  this.own=own;const m=this.mesh.material;m.fragmentShader=frag(own);if(own.aurora)m.defines.AURORA_PARTS=phone?9:16;else delete m.defines.AURORA_PARTS;m.needsUpdate=true;
+  this.own=own;const m=this.mesh.material;m.fragmentShader=frag(own);if(own.aurora)m.defines.AURORA_PARTS=phone?6:14;else delete m.defines.AURORA_PARTS;m.needsUpdate=true;
  }
  follow(camera:THREE.Camera){camera.getWorldPosition(this.mesh.position);this.mesh.updateMatrix();}
  dispose(){this.mesh.removeFromParent();this.mesh.geometry.dispose();this.mesh.material.dispose();}
