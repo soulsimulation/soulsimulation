@@ -142,7 +142,7 @@ export const INTERIOR = {
    *  `size`: a standing person is meant to take at least `few` of the frame's height with one or two filmed, `many` with
    *  more (`fill` over that is what the lens is set for); a place where the lens that holds them all leaves the farthest
    *  smaller costs up to `cost`. `low`: what a thing on the map before the lead's feet or knees costs, each.
-   *  `other` (#10945): several who are at something are shown from another side once the picture has stood `after` s, or `soon` s when things near the
+   *  `other` (#10945): several who are at something are shown from another side once the picture has stood `after` s, or `soon` s, once, when the Soul counts as covered or things near the
    *  lens take more than `much` of it (`before`: asked along `rows` by `columns` of the picture). The other side is `apart` or more round them; of `tries` places, `step` m from each other,
    *  that show the lead the one with the most faces (`faces`) and the least before it (`cost` for a whole picture of it); one with more than `much`
    *  before it, and no less than now, is none, and the camera stays. A new lead in the picture already is not cut to for a place less than `like`
@@ -905,8 +905,8 @@ export class Interior {
       if (D && D.stood !== undefined && D.faces?.length && !s.moving && !flight) {
         const O = I.direct.other, plan = P.of(want)!;
         if (D.stood < 1) this.beforeIt = null;
-        if (D.stood >= O.soon && this.beforeIt === null && P.spent === 0) this.beforeIt = P.before(plan, e, D.bodies[0], D.lens ?? I.direct.fov, D.aspect ?? 1.78);
-        else if (this.beforeIt !== null && D.stood >= (hidden || this.beforeIt > O.much ? O.soon : O.after) && spaced && t - this.at >= I.gap && t - this.sideAt >= O.soon) {
+        if (D.stood >= O.soon && this.beforeIt === null && P.spent === 0) this.beforeIt = P.before(plan, e, D.bodies[0], Math.min(D.lens ?? I.direct.fov, Math.max(lensFor(flat, this.fill, I.direct.fov), spanLens(e, D.bodies, D.aspect ?? 1.78))), D.aspect ?? 1.78);
+        else if (this.beforeIt !== null && D.stood >= (hidden || this.beforeIt > O.much ? O.soon : O.after) && spaced && t - this.at >= I.gap && t - this.sideAt >= O.after) {
           let x = 0, z = 0; const n = D.faces.length / 4; for (let k = 0; k < D.faces.length; k += 4) { x += D.faces[k] / n; z += D.faces[k + 1] / n; }
           const other = view('side', D.bodies, null, false, null, null, { from: [e[0], e[1], e[2]], mid: [x, z], faces: D.faces, much: this.beforeIt });
           if (other === 'pending') return this.held;

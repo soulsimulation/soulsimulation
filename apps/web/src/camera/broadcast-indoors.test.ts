@@ -600,6 +600,10 @@ test('where every place has a thing near the lens beside the Soul, the side with
   const { frames } = together(see, 60), c = cuts(frames).filter((t) => t > 1), before = frames[60].eye, after = frames.at(-1)!.eye;
   assert.ok(before[2] < 4 && after[2] > 4, `${before} to ${after}`); assert.ok(c.length === 1 && c[0] >= 8 && c[0] <= 15, `cuts at ${c}`);
 });
+test('where every place counts as covered by a little thing, the camera does not go to and fro: one side after 8 s, the next ones 18 s apart or more (#10945)', () => {
+  const see = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => { const flat = Math.hypot(bx - ax, bz - az), a = Math.atan2(bz - az, bx - ax) - Math.atan2(4 - az, 5.3 - ax), d = Math.atan2(Math.sin(a), Math.cos(a)) * 180 / Math.PI; return flat < 1 || d < 8 || d > 24 || Math.atan2(by - ay, flat) * 180 / Math.PI > 2; };
+  const c = cuts(together(see, 90).frames).filter((t) => t > 1), gaps = c.slice(1).map((t, i) => t - c[i]); assert.ok(c.length >= 2 && c[0] >= 8 && gaps.every((g) => g >= 18), `cuts at ${c}`);
+});
 test('of two other sides the one from which the others are not hidden is taken (#10945)', () => {
   const two: Vec3[] = [[4, 0, 4.7], [4, 0, 3.1]], lead: Vec3 = [4.6, 0, 3.9];
   const place = (north: boolean) => { // (a board before each of the two others, toward one of the two corners in front of them)
