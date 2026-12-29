@@ -73,6 +73,12 @@ export function sunClear(view: TourView, sun: readonly number[] | null): boolean
 }
 
 export type Cluster = { cell: string; c: [number, number, number]; n: number; r: number };
+const off = (p: readonly number[], q: readonly number[]) => Math.hypot(p[0] - q[0], p[2] - q[2]);
+/** These together: their middle, its cell, how many, how far out the furthest. */
+function round(of: readonly (readonly number[])[], size = AREA_CELL): Cluster {
+  const c = [0, 1, 2].map(k => of.reduce((a, p) => a + p[k], 0) / of.length) as [number, number, number];
+  return { cell: `${Math.floor(c[0] / size)},${Math.floor(c[2] / size)}`, c, n: of.length, r: Math.max(...of.map(p => off(p, c))) };
+}
 /** Souls together: AREA_CELL cells holding anyone, neighbouring cells merged; a cluster of AREA_MIN or more. The cell
  *  named is the one holding the cluster's middle. */
 export function clusters(bodies: readonly { p: readonly number[] }[], min = AREA_MIN, size = AREA_CELL): Cluster[] {
@@ -85,11 +91,7 @@ export function clusters(bodies: readonly { p: readonly number[] }[], min = AREA
     while (todo.length) { const at = todo.pop()!, [cx, cz] = at.split(',').map(Number); group.push(...cells.get(at)!);
       for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) { const n = `${cx + dx},${cz + dz}`; if (cells.has(n) && !seen.has(n)) { seen.add(n); todo.push(n); } } }
     if (group.length < min) continue;
-    const c: [number, number, number] = [0, 0, 0];
-    for (const i of group) { c[0] += bodies[i].p[0]; c[1] += bodies[i].p[1]; c[2] += bodies[i].p[2]; }
-    c[0] /= group.length; c[1] /= group.length; c[2] /= group.length;
-    const r = Math.max(...group.map(i => Math.hypot(bodies[i].p[0] - c[0], bodies[i].p[2] - c[2])));
-    out.push({ cell: `${Math.floor(c[0] / size)},${Math.floor(c[2] / size)}`, c, n: group.length, r });
+    out.push(round(group.map(i => bodies[i].p), size));
   }
   return out;
 }
@@ -100,11 +102,9 @@ const sideLight = (vx: number, vz: number, sun: readonly number[] | null) => { i
 /** #12020: where most of a cluster stand: the tightest two thirds of its Souls, AREA_MIN at least. One who is off on their own does not
  *  send the camera up and away from the others. Its cell stays the cluster's: the view keeps its id. */
 export function most(cl: Cluster, bodies: readonly { p: readonly number[] }[]): Cluster {
-  const of = bodies.map(b => b.p).filter(p => Math.hypot(p[0] - cl.c[0], p[2] - cl.c[2]) <= cl.r + 1e-6), k = Math.max(AREA_MIN, Math.ceil(of.length * 2 / 3)); if (of.length <= k) return cl;
-  let best: (readonly number[])[] = of, reach = Infinity;
-  for (const p of of) { const far = (q: readonly number[]) => Math.hypot(q[0] - p[0], q[2] - p[2]), near = [...of].sort((x, y) => far(x) - far(y)).slice(0, k), d = far(near[k - 1]); if (d < reach) { reach = d; best = near; } }
-  const c = [0, 1, 2].map(i => best.reduce((a, p) => a + p[i], 0) / k) as [number, number, number];
-  return { ...cl, c, r: Math.max(...best.map(p => Math.hypot(p[0] - c[0], p[2] - c[2]))) };
+  const of = bodies.map(b => b.p).filter(p => off(p, cl.c) <= cl.r + 1e-6), k = Math.max(AREA_MIN, Math.ceil(of.length * 2 / 3)); if (of.length <= k) return cl;
+  const near = of.map(p => [...of].sort((x, y) => off(x, p) - off(y, p)).slice(0, k)), best = near.reduce((a, x) => off(x[k - 1], x[0]) < off(a[k - 1], a[0]) ? x : a);
+  return { ...round(best), cell: cl.cell, n: cl.n };
 }
 
 /** An aerial over a cluster: the eye AERIAL_LOW to AERIAL_HIGH up, just high enough to have all of it in the picture (#12020), about AERIAL_DOWN below
@@ -150,7 +150,7 @@ export const builtPlaces = (things: readonly { p: readonly number[]; top: number
 type BuiltSpot = { cl: Cluster; top: number };
 /** The largest built places and how high each stands, before the sun has a say (#10979: kept while nothing is built). */
 const builtSpots = (things: readonly { p: readonly number[]; top: number }[]): BuiltSpot[] => clusters(things, BUILT_MIN, BUILT_CELL)
-  .map(cl => { let top = 2, stands = 0; for (const t of things) if (Math.hypot(t.p[0] - cl.c[0], t.p[2] - cl.c[2]) <= cl.r + 1e-6) { top = Math.max(top, t.top - cl.c[1]); stands += Math.max(0, t.top - t.p[1]); } return { cl, top, stands }; })
+  .map(cl => { let top = 2, stands = 0; for (const t of things) if (off(t.p, cl.c) <= cl.r + 1e-6) { top = Math.max(top, t.top - cl.c[1]); stands += Math.max(0, t.top - t.p[1]); } return { cl, top, stands }; })
   // (#10945: the largest is the one with the most standing on it: a yard of things lying flat is many things and an empty picture)
   .sort((a, b) => b.stands - a.stands).slice(0, BUILT_MOST);
 function framed(spots: readonly BuiltSpot[], sun: readonly number[] | null): FoundView[] {
@@ -235,7 +235,7 @@ const LIT_NEAR = 12;
 export const AERIAL_SEES = 25;
 /** Whether an aerial over the middle of a cluster shows Souls together, or something built (`things`; not known: no). */
 const held = (cl: Cluster, bodies: readonly { p: readonly number[] }[], things: ViewsIn['things']) =>
-  bodies.filter(b => Math.hypot(b.p[0] - cl.c[0], b.p[2] - cl.c[2]) <= AERIAL_SEES).length >= AREA_MIN || !!things?.some(t => Math.hypot(t.p[0] - cl.c[0], t.p[2] - cl.c[2]) <= AERIAL_SEES);
+  bodies.filter(b => off(b.p, cl.c) <= AERIAL_SEES).length >= AREA_MIN || !!things?.some(t => off(t.p, cl.c) <= AERIAL_SEES);
 /** Whether some cluster's middle holds too few Souls to be a picture by themselves: what is built has to be asked. */
 export const astray = (bodies: readonly { p: readonly number[] }[]): boolean => clusters(bodies).some(c => !held(c, bodies, undefined));
 /** #10979: Souls who stand apart are one cluster of the grid, and its middle can be sand none of them stands on. Such a
@@ -243,11 +243,8 @@ export const astray = (bodies: readonly { p: readonly number[] }[]): boolean => 
 export function gathered(cl: Cluster, bodies: readonly { p: readonly number[] }[], things: ViewsIn['things']): Cluster[] {
   if (held(cl, bodies, things)) return [cl];
   let best: (readonly number[])[] = [];
-  for (const b of bodies) if (Math.hypot(b.p[0] - cl.c[0], b.p[2] - cl.c[2]) <= cl.r + 1e-6) {
-    const about = bodies.filter(o => Math.hypot(o.p[0] - b.p[0], o.p[2] - b.p[2]) <= AERIAL_SEES).map(o => o.p); if (about.length > best.length) best = about; }
-  if (best.length < AREA_MIN) return [];
-  const c = [0, 1, 2].map(k => best.reduce((a, p) => a + p[k], 0) / best.length) as [number, number, number];
-  return [{ cell: `${Math.floor(c[0] / AREA_CELL)},${Math.floor(c[2] / AREA_CELL)}`, c, n: best.length, r: Math.max(...best.map(p => Math.hypot(p[0] - c[0], p[2] - c[2]))) }];
+  for (const b of bodies) if (off(b.p, cl.c) <= cl.r + 1e-6) { const about = bodies.map(o => o.p).filter(p => off(p, b.p) <= AERIAL_SEES); if (about.length > best.length) best = about; }
+  return best.length < AREA_MIN ? [] : [round(best)];
 }
 
 /** The list Broadcast draws views from: the named ones, an aerial for each cluster of Souls, and the world orbit where
