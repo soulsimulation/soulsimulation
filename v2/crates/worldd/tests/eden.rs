@@ -5037,6 +5037,69 @@ fn i3890_the_river_stone_bridge_is_crossed_from_each_bank() {
     assert!(wrong.is_empty(), "not crossed from {wrong:?}");
 }
 
+/// #11827: somebody slides down the park's slide. Born beside it, a Soul told `slide_down` climbs the ladder's rungs,
+/// sits down at the top, comes down the chute seated, close over it all the way, and gets up at its foot. Before, it
+/// stood by the ladder for four seconds and walked round to the bottom.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i11827_a_soul_slides_down_the_parks_slide() {
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let slide = im.nodes[&facts_id(&text, "park-slide")];
+    let (served, mut soul, dir) = serve(&facts, "17.0,97.0", "i11827", im.nodes["world"].scope());
+    soul.0
+        .set_read_timeout(Some(Duration::from_secs(300)))
+        .unwrap();
+    let done = soul.act_within("eden:slide_down", Some(slide), BTreeMap::new(), 120_000_000);
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    // Each row of the body: whether in the slide's top place, its height and how far along, mm (there from that place).
+    let mut rows: Vec<(bool, [i64; 3])> = Vec::new();
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let Ok(Value::Map(m)) = decode(&r).map(|d| d.value) else {
+            continue;
+        };
+        if let Some(Value::Array(all)) = m.get(&answers::BODIES) {
+            for (_, pose, _) in all.iter().filter_map(worldd::bodies::read_row) {
+                let p = pose.position;
+                let top = pose.frame.node == slide && pose.frame.slot == Some(1);
+                rows.push((top, [p.x / 1000, p.y / 1000, p.z / 1000]));
+            }
+        }
+    }
+    let highest = rows.iter().filter(|r| !r.0).map(|r| r.1[1]).max();
+    let chute: Vec<[i64; 3]> = rows.iter().filter(|r| r.0).map(|r| r.1).collect();
+    println!(
+        "#11827: {done:?}; climbed to {highest:?} mm; on the chute {chute:?}; ends {:?}",
+        rows.last()
+    );
+    done.expect("done");
+    assert!(highest > Some(1_300), "it climbs the ladder");
+    let between: Vec<_> = (chute.iter())
+        .filter(|p| (200..1_650).contains(&p[2]))
+        .collect();
+    assert!(
+        between.len() >= 10,
+        "it comes down the chute, not at once: {between:?}"
+    );
+    // The chute falls 1310 mm over the 1850 from its top to its foot.
+    for p in &between {
+        let off = p[1] + p[2] * 1_310 / 1_850;
+        assert!(off.abs() < 60 && p[0].abs() < 60, "over the chute: {p:?}");
+    }
+    let (seated, end) = rows.last().expect("a row");
+    let (x, z) = (end[0] - 20_000, end[2] - 101_500);
+    assert!(
+        !seated && x.abs() < 1_500 && z.abs() < 1_500,
+        "by its foot: {end:?}"
+    );
+}
+
 /// #3890 A2: born round the park pond (today's e_5c6d4b00, water 26 by 17 m round (-6, 112) m, inside a stone kerb
 /// with five open gates, a jetty out from its east side), a Soul walks round it by its own entry (`walk_around`: its
 /// south, east, north, west and south shores), from four sides. Each ends `done` back at the south shore, having come
