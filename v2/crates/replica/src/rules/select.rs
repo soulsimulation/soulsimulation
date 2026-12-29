@@ -62,6 +62,19 @@ fn seats_once(form: Option<&Value>) -> Option<&str> {
     }
 }
 
+/// `seatsIn`: whether the step by which `form` takes one posture and keeps it ([`seats_once`]) takes it in `slot`, as
+/// the entry writes it (`{"arg": "seat"}`), so that a need of that slot is a need of the place it seats the actor in.
+pub(super) fn seats_in(form: Option<&Value>, slot: Option<&Value>) -> bool {
+    let Some(step) = seats_once(form) else {
+        return false;
+    };
+    slot.is_some()
+        && (form.and_then(|f| f.get("steps")).and_then(Value::arr))
+            .unwrap_or(&[])
+            .iter()
+            .any(|s| s.get("step").and_then(Value::str) == Some(step) && s.get("slot") == slot)
+}
+
 /// `heldAsAsked` (worldd `Acts` and `sim::forms`, #7193, #7272): a body in a slot defined `def` is already as the form
 /// would put it there: the form takes one posture and keeps it, and it is the posture the body holds the slot in. A
 /// `lie` step, or a sit into a slot whose posture is `lie`, lays the body, else seats it; how the body is held is its

@@ -77,11 +77,15 @@ struct Variant {
     /// A Soul that never joins waits at the first point (mm from the plan). Once a crew has lifted this part, it walks
     /// to the second, into that crew's way, stays there for a minute and goes (#9242).
     walks_in: Option<(&'static str, [(i64, i64); 2])>,
+    /// The part must not be left where the crew stands with it: they keep it in hand and the build says why (#9242).
+    kept_in_hand: bool,
     /// The one who proposes and a Soul that never joins walk to the plan before the four join, and stay (#9242).
     onlookers: bool,
-    /// The same two walk to these points (mm from the plan), inside it, before the four join, stay there for two minutes
-    /// and go (#9242).
+    /// The same two walk to these points (mm from the plan), inside it, before the four join, stay there for two minutes,
+    /// say so when they are asked aside (#11082), and go (#9242).
     within: Option<[(i64, i64); 2]>,
+    /// One of those two is in the build's way: it must be asked aside, and named in what the build waits for.
+    in_the_way: bool,
     /// A Soul that never joins stands where a carrier must. It moves off once the world has said for 15 s why it waits.
     bystander: bool,
     /// The plan, its stock and everybody's places are turned this far round the plan's point, thousandths of a degree.
@@ -116,7 +120,7 @@ type Met<'a> = (Meets, (Id, Actor), &'a Path);
 enum Meets {
     /// A Soul that never joined stands where the part would come down, and goes after 20 s.
     Soul,
-    /// A Soul that never joined stands beside the held part, between its carriers.
+    /// A Soul that never joined stands beside the held part, between its carriers, and says that it stays (#11082).
     Beside,
     /// A wall stands where the part would come down.
     Wall,
@@ -136,8 +140,10 @@ const PLAIN: Variant = Variant {
     change: false,
     stranger: None,
     walks_in: None,
+    kept_in_hand: false,
     onlookers: false,
     within: None,
+    in_the_way: false,
     bystander: false,
     turned: 0,
     no_rest: false,
@@ -267,6 +273,7 @@ fn i9356_a_carrier_carries_its_part_back_in_a_build_turned_30_degrees() {
 /// waits again and can be cancelled. Hands, feet and part never move.
 #[test]
 fn i9356_a_carrier_with_no_place_to_rest_its_part_keeps_hold_and_is_told_at_expiry() {
+    by_themselves();
     let (stock, no_rest) = (Stock::Off(200, 1), true);
     let v = Variant {
         stock,
@@ -439,13 +446,18 @@ fn i6499_three_put_up_no_bent_they_cannot_brace_and_a_fourth_sets_the_shade_goin
 }
 
 /// #9242: a Soul that never joined walks to where the front carrier of a crew must go, once the crew has lifted the first
-/// frame, and stays there for a minute. The build must say within 10 s who stands by the way, and set the part down at
-/// 30 s.
+/// frame, and stays there for a minute. The build must say within 10 s who stands by the way, and keep the part in hand
+/// where the crew stands with it, on the build's own beams, for nobody would get to its ends again there. By the world's
+/// minute or a little later the part is down.
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
     let walks_in = Some(("frame_1", [(1_300, 1_444), (0, 1_444)]));
-    let v = Variant { walks_in, ..PLAIN };
+    let v = Variant {
+        walks_in,
+        kept_in_hand: true,
+        ..PLAIN
+    };
     run("somebody walks into the way", "v11", v);
 }
 
@@ -495,15 +507,72 @@ fn variant_shade_two_come_to_see_and_stay() {
 }
 
 /// #9242: two who are in no crew stand inside the plan, at its middle, before the work begins, and stay for two minutes:
-/// they walked to a point, so nobody sent them beside it. The build never moves them, keeps nobody's hands full for them
-/// for good, and goes on to its end once they have gone. A gap in the bay: they are not moved and the build names one of
-/// them, but the first frame, set down when they go, leaves the crew of the second no ground to turn it on: it takes that
-/// frame up and puts it down again, and places nothing. The shade is finished.
+/// they walked to a point, so nobody sent them beside it. One is asked aside, and says that it stays (#11082). Whoever has
+/// said so is never moved. The build names one of them, keeps nobody's hands full for them for good, and goes on to its
+/// end once they have gone.
 #[test]
-#[ignore = "gap: #9242"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_12_two_stand_inside_the_plan_for_two_minutes() {
     let within = Some([(0, 0), (700, 0)]);
-    run("two inside", "v12in", Variant { within, ..PLAIN });
+    let v = Variant {
+        within,
+        in_the_way: true,
+        ..PLAIN
+    };
+    run("two inside", "v12in", v);
+}
+
+/// ... and wherever in it they stood: by one end of it, by the other, and at its long side.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_12_two_stand_by_one_end_of_the_plan_for_two_minutes() {
+    let within = Some([(-350, -2_000), (350, -2_000)]);
+    run("two at one end", "v12in1", Variant { within, ..PLAIN });
+}
+
+/// By the other end there is nothing but the build's own stock to lay the frame on, so high that nobody would get to its
+/// ends again: the crew keeps it in hand, says why, and lays it on bare ground farther off.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_12_two_stand_by_the_other_end_of_the_plan_for_two_minutes() {
+    let within = Some([(-350, 2_000), (350, 2_000)]);
+    run(
+        "two at the other end",
+        "v12in2",
+        Variant { within, ..PLAIN },
+    );
+}
+
+/// By the side the frame would lie over the place where the other is to stand: held there, that one's holder could not let
+/// go of it until it is braced, nor could this one be lifted from beneath them.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_12_two_stand_at_the_side_of_the_plan_for_two_minutes() {
+    let within = Some([(-900, -700), (-900, 700)]);
+    run("two at the side", "v12in3", Variant { within, ..PLAIN });
+}
+
+/// ... and with nobody there at all, the first frame lying from the start with one end where the second is to stand.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_12_one_frame_lies_where_the_other_is_to_stand() {
+    let stock = Stock::But("frame_1", 0, -3_240);
+    run(
+        "one frame on the other's place",
+        "v12on",
+        Variant { stock, ..PLAIN },
+    );
+}
+
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_two_stand_at_its_side_for_two_minutes() {
+    let v = Variant {
+        plan: SHADE,
+        within: Some([(-900, -700), (-900, 700)]),
+        ..PLAIN
+    };
+    run("two at the shade's side", "vsh4", v);
 }
 
 #[test]
@@ -584,6 +653,10 @@ fn variant_shade_its_cloth_lies_behind_it() {
     run("the shade, its cloth behind it", "vb", v);
 }
 
+/// How long after somebody came to stand in a crew's way its part is down at the latest, s: the minute after which the world
+/// does a step that gets nowhere, and a quarter of one for that step itself, judged, lowered and let go of.
+const DOWN_BY: i64 = 75;
+
 /// What came of somebody walking into a crew's way (#9242), in ticks of the world.
 #[derive(Debug)]
 struct InWay {
@@ -625,7 +698,7 @@ impl InWay {
             )),
         }
         match down.map(|d| d.0).or(*under) {
-            Some(t) if s(t - since) <= 45 => {}
+            Some(t) if s(t - since) <= DOWN_BY => {}
             other => out.push(format!(
                 "the part was set down {:?} s after somebody stood in the way",
                 other.map(|t| s(t - since))
@@ -979,6 +1052,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         [4, 5].map(|k| body_at(&w, bodies[k]))
     });
 
+    let came = stayers;
+
     // The build, read from the log as the world writes it.
     let mut log = std::fs::File::open(w.dir.join("log")).unwrap();
     let mut base = Vec::new();
@@ -1156,6 +1231,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut lifted_at: Option<(Id, Vec3, usize)> = None;
     // #6503: the first part lifted, and where it lay.
     let mut first_lifted: Option<(Id, Vec3)> = None;
+    // #9242: the ground of that kind it lay on, where one still to come is laid down to be raised.
+    let mut goes_there = Vec::new();
     // What the build last said of a place it passes over (it says so only until its next piece of work), and what was
     // taken aside for it.
     let mut passed = String::new();
@@ -1165,6 +1242,12 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     // it waits for something that was taken aside already.
     let mut held: Option<(String, [Vec3; 6])> = None;
     let mut waits_for_moved: Option<i64> = None;
+    // Those of the two inside whom the build asked aside (#11082), and those of them who said that they stay.
+    let (mut asked, mut stay): (Vec<usize>, Vec<usize>) = Default::default();
+    // Whether the build has named one of them in what it waits for.
+    let mut said_who = false;
+    // Whether the build has said why a part is kept in hand (#9242).
+    let mut kept = false;
     while placed.len() != n || busy {
         let mut tail = Vec::new();
         log.read_to_end(&mut tail).unwrap();
@@ -1274,6 +1357,12 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                                 lifted_at = Some((child, feet[k], k));
                             }
                             phases.insert(child, phase);
+                        }
+                        "souls:make-way" if stayers.is_some() && ev.fields.contains_key(&8) => {
+                            let who = ev.fields.get(&3);
+                            asked.extend([4, 5].into_iter().filter(|&k: &usize| {
+                                who == Some(&bodies[k].to_value()) && !stay.contains(&k)
+                            }));
                         }
                         "souls:activity-joined"
                         | "souls:activity-left"
@@ -1450,6 +1539,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             let load = in_slot(t, a, sim::activity::carry::SLOT).expect("the part in its hands");
             let lay = sim::activity::carry::origin(t, load).expect("where the part lay");
             first_lifted = Some((load, lay.position));
+            let from = frame_outline(lay.position, lay.orientation);
+            goes_there = (frames_go(t, site, slots, round, (x, z)).into_iter())
+                .filter(|q| sim::activity::carry::overlap(q, &from))
+                .collect();
             if v.back_taken {
                 // The middle of where it lay: at its foot a carrier would stand in that Soul's way.
                 let middle = lay.orientation.rotate(v3(0, 1_829_000, 0)).unwrap();
@@ -1514,7 +1607,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             let said = std::mem::take(&mut passed);
             if !was_down {
                 was_down = true;
-                put_down(name, t, (load, lay), (&bodies, &feet), v.back_taken);
+                let other = (v.back_taken, &goes_there[..]);
+                put_down(name, t, (load, lay), (&bodies, &feet), other);
                 if v.back_taken {
                     hands[5].walk_to(w.ground, point(-10_000, -5_500));
                 }
@@ -1620,7 +1714,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             );
             hands[5].walk_to(w.ground, point(dx, dz));
         }
-        if let Some(i) = way.as_mut().filter(|i| !i.gone) {
+        if let Some(i) = way.as_mut() {
             if i.since.is_none() && flat(feet[5], i.at) <= sim::orders::ARRIVED {
                 i.since = Some(now);
                 eprintln!("{name}: tick {} somebody stands in the way", now - row.from);
@@ -1629,15 +1723,19 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             if i.named.is_none() && reason.contains(&who) {
                 i.named = Some(now);
             }
-            if i.under.is_none() && reason.contains("edit.would-bury") && reason.contains(&who) {
+            if i.under.is_none()
+                && !i.gone
+                && reason.contains("edit.would-bury")
+                && reason.contains(&who)
+            {
                 i.under = Some(now);
             }
-            // Set down, and the crew over: its hands are free.
+            // Set down, and the crew over: its hands are free. That may be only once nobody stands there any more.
             if i.down.is_none() && t.handle(i.crew).is_none() {
                 i.down = Some((now, placed.len()));
                 eprintln!("{name}: tick {} the crew is over", now - row.from);
             }
-            if i.since.is_some_and(|t| now - t >= 60_000_000 / TICK_US) {
+            if !i.gone && i.since.is_some_and(|t| now - t >= 60_000_000 / TICK_US) {
                 i.gone = true;
                 i.filled = placed.len() - i.filled;
                 eprintln!(
@@ -1662,13 +1760,36 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             eprintln!("{name}: told {reason:?}, the bystander moves off");
             hands[5].walk_to(w.ground, point(-10_000, -2_000));
         }
+        for k in asked.drain(..) {
+            if !stay.contains(&k) {
+                super::member_wait::says_it_stays(&mut hands[k], parent, name);
+                stay.push(k);
+                if let Some(at) = &mut stayers {
+                    at[k - 4] = body_at(&w, bodies[k]);
+                }
+            }
+        }
+        said_who |= [4, 5].iter().any(|&k| reason.contains(&show(bodies[k])));
+        kept |= reason.starts_with("member.part-not-left");
         if let Some(at) = stayers.filter(|_| now - row.from >= 120_000_000 / TICK_US) {
             stayers = None;
-            if at != [4, 5].map(|k| feet[k]) {
-                row.faults.push("one who stands inside was moved".into());
+            for (at, k) in came.into_iter().flatten().zip([4, 5]) {
+                eprintln!(
+                    "{name}: Soul {k} inside: asked aside {}, {} mm from where it came to",
+                    stay.contains(&k),
+                    flat(at, feet[k]) / 1000
+                );
             }
-            let who = [4, 5].map(|k| replica::world_model::show(bodies[k]));
-            if !who.iter().any(|w| reason.contains(w)) {
+            if v.in_the_way && (stay.is_empty() || !said_who) {
+                let what = format!("asked aside: {stay:?}, one of them named: {said_who}");
+                row.faults.push(what);
+            }
+            // One whom nobody has asked steps aside for a walker as anybody does.
+            if stay.iter().any(|&k| at[k - 4] != feet[k]) {
+                row.faults
+                    .push("one who said that it stays was moved".into());
+            }
+            if !reason.is_empty() && !said_who {
                 row.faults
                     .push(format!("neither inside is named: {reason:?}"));
             }
@@ -1860,8 +1981,14 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             ));
         }
     }
-    if stayers.is_some_and(|at| at != [4, 5].map(|k| body_at(&w, bodies[k]))) {
-        row.faults.push("one who stands inside was moved".into());
+    let moved = |at: [Vec3; 2]| (stay.iter()).any(|&k| at[k - 4] != body_at(&w, bodies[k]));
+    if stayers.is_some_and(moved) {
+        row.faults
+            .push("one who said that it stays was moved".into());
+    }
+    if v.kept_in_hand && !kept {
+        row.faults
+            .push("nothing said why the part is kept in hand".into());
     }
     if v.walks_in.is_some() {
         eprintln!("{name}: {way:?}; the nearest {} mm", nearest / 1000);
@@ -1962,14 +2089,55 @@ fn back_in_line(
     }
 }
 
-/// #6503: `load`, which lay at `lay`, was put down again: it lies on the ground where it lay, or, `taken`, at another
-/// place within a crew's lead with nobody in it, and nobody has a hand on it.
+/// The ground a frame covers that lies with its foot at `at`, turned as `q`: 0.61 m to either side of its middle along
+/// its width, and its length on from its foot.
+fn frame_outline(at: Vec3, q: Quat) -> sim::activity::carry::Quad {
+    let corners = [(-610, 0), (610, 0), (610, 3_658), (-610, 3_658)];
+    corners.map(|(x, y)| {
+        let c = q.rotate(v3(x * 1000, y * 1000, 0)).unwrap();
+        [at.x + c.x, at.z + c.z]
+    })
+}
+
+/// #9242: the ground on which a frame is laid down to be raised at each place of `site` that still waits for one: its
+/// foot at the place, and its length from there to the plan's front. The plan stands at (`x`, `z`) mm, turned as `round`.
+fn frames_go(
+    t: &replica::tree::Tree,
+    site: Id,
+    slots: &[(String, J)],
+    round: Quat,
+    (x, z): (i64, i64),
+) -> Vec<sim::activity::carry::Quad> {
+    let waits = |label: &str| {
+        label.starts_with("frame") && in_slot(t, site, number(slots, label)).is_none()
+    };
+    // On its back, its top away from the plan's back.
+    let lies = Quat::new(759_250_125, -759_250_125, 0, 0).unwrap();
+    let q = round.then(lies).unwrap();
+    (slots.iter().filter(|(label, _)| waits(label)))
+        .map(|(_, place)| {
+            let Some(J::Arr(at)) = place.get("at_mm") else {
+                panic!("where it is: {place:?}")
+            };
+            let mm = |i: usize| match &at[i] {
+                J::Int(v) => *v as i64 * 1000,
+                v => panic!("{v:?}"),
+            };
+            let at = round.rotate(v3(mm(0), 0, mm(2))).unwrap();
+            frame_outline(v3(x * 1000 + at.x, 0, z * 1000 + at.z), q)
+        })
+        .collect()
+}
+
+/// #6503: `load`, which lay at `lay`, was put down again: it lies on the ground where it lay, and nobody has a hand on
+/// it. It lies at another place within a crew's lead with nobody in it where somebody has `taken` that ground, and where
+/// a part that is still to come is laid down on it to be raised, `goes` (#9242): then clear of that.
 fn put_down(
     name: &str,
     t: &replica::tree::Tree,
     (load, lay): (Id, Vec3),
     (bodies, feet): (&[Id; 6], &[Vec3; 6]),
-    taken: bool,
+    (taken, goes): (bool, &[sim::activity::carry::Quad]),
 ) {
     let n = t.node(t.handle(load).unwrap()).unwrap();
     let at = n.place().unwrap();
@@ -1979,7 +2147,12 @@ fn put_down(
         off / 1000
     );
     assert!(n.slot().is_none(), "{name}");
-    if taken {
+    let lies = frame_outline(at.position, at.orientation);
+    for ground in goes {
+        let on = sim::activity::carry::overlap(ground, &lies);
+        assert!(!on, "{name}: on the ground of a part still to come");
+    }
+    if taken || !goes.is_empty() {
         assert!((500_000..=8_000_000).contains(&off), "{name}: {off} µm");
         // Its outline, 0.61 m to either side of its middle along its width and its length on from its foot.
         let q = at.orientation;
@@ -2231,8 +2404,14 @@ fn no_rest(
         let mut worst = 0;
         let mut last = String::new();
         let mut went = false;
+        let mut stays = meets != Meets::Beside;
         while gone.len() < 4 && world_tick(w) < start + LIFE + 10_000_000 / TICK_US {
             pass(w, Duration::from_millis(500));
+            if !stays {
+                // Refused until the build has asked it to make room.
+                let got = hands[5].act("activity:decline", parent, BTreeMap::new());
+                stays = got.kind == 1;
+            }
             if meets == Meets::Soul && !went && world_tick(w) - start >= 20_000_000 / TICK_US {
                 went = true;
                 eprintln!("{name}: the Soul goes, having heard {told:?}");
@@ -2369,7 +2548,7 @@ fn no_rest(
             (4, 0, 0),
             "{name}: every leave ends and nothing shares volume"
         );
-        let carried = matches!(meets, Meets::Same | Meets::Soul);
+        let carried = matches!(meets, Meets::Same | Meets::Soul | Meets::Beside);
         for k in &holders {
             let got = &answers[k];
             if carried {
@@ -2413,15 +2592,12 @@ fn no_rest(
         } else {
             assert!(held && hands_on.len() == 2, "{name}");
             assert!(
-                !told.contains("member.leave-carried-back") || meets == Meets::Beside,
+                !told.contains("member.leave-carried-back"),
                 "{name}: {told:?}"
             );
-            let last = match meets {
-                Meets::Beside => "(member.leave-way-held)",
-                _ => "(carry.unbalanced)",
-            };
             for k in &holders {
-                assert!(answers[k].detail.contains(last), "{name}: {:?}", answers[k]);
+                let said = &answers[k].detail;
+                assert!(said.contains("(carry.unbalanced)"), "{name}: {said}");
             }
         }
         match meets {
@@ -2433,7 +2609,10 @@ fn no_rest(
                 assert!(told.contains("edit.would-bury"), "{name}: {told:?}");
                 assert!(went, "{name}: the leaves ended before the Soul went");
             }
-            Meets::Beside => assert!(told.contains("member.leave-way-held"), "{name}: {told:?}"),
+            Meets::Beside => {
+                assert!(told.contains("member.leave-way-held"), "{name}: {told:?}");
+                assert!(stays, "{name}: it was asked to make room");
+            }
             _ => {}
         }
         return;
@@ -2830,6 +3009,7 @@ fn way_back(name: &'static str, tag: &str, meets: Meets) {
 /// down there, its hands free.
 #[test]
 fn i9242_a_frame_that_would_tip_is_put_down_aside_once_nobody_waits_to_leave() {
+    by_themselves();
     let v = Variant {
         stock: Stock::Off(200, 1),
         no_rest: true,
@@ -2850,6 +3030,7 @@ fn i9428_a_frame_carried_back_to_a_place_a_like_frame_lies_on_rests_on_it() {
 /// holds with both hands on and each carrier's leave is refused at its own expiry.
 #[test]
 fn i9428_a_frame_is_not_carried_back_to_a_place_it_would_not_rest_on() {
+    by_themselves();
     way_back("a way back to a beam across", "i9428a", Meets::Across);
 }
 
@@ -2857,6 +3038,7 @@ fn i9428_a_frame_is_not_carried_back_to_a_place_it_would_not_rest_on() {
 /// out.
 #[test]
 fn i9428_a_frame_is_not_carried_back_to_where_a_wall_stands() {
+    by_themselves();
     way_back("a way back to a wall", "i9428w", Meets::Wall);
 }
 
@@ -2868,8 +3050,9 @@ fn i9428_a_soul_on_the_old_place_is_said_and_the_frame_goes_back_once_it_has_gon
     way_back("a way back to a Soul", "i9428o", Meets::Soul);
 }
 
-/// A Soul stands beside the held frame, between its carriers: the walk back is sent and does not get going. The
-/// wait then says the crew stands still on its way (`member.leave-way-held`), and the refusal at expiry quotes that.
+/// A Soul stands beside the held frame, between its carriers, and says that it stays: the walk back does not get going
+/// at first, and the wait says that the crew stands still on its way (`member.leave-way-held`). The crew goes on past
+/// that Soul (#11082), lays the frame where it lay, and every leave is accepted.
 #[test]
 fn i9428_a_way_back_that_is_held_up_is_not_said_to_carry_the_part_back() {
     way_back("a way back held up", "i9428b", Meets::Beside);

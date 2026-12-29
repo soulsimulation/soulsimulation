@@ -105,10 +105,11 @@ const expected = {
       'one leaves, a fifth joins', 'bystander', 'a stranger by the way', 'stock 0.2 m off',
       'stock 0.2 m off, a quarter round', 'stock 0.2 m off, half round', 'stock 0.2 m off, three quarters round',
       'stock 0.3 m off, half round', 'bay turned by 37 degrees', 'somebody walks into the way', 'somebody just beyond the place',
-      'onlookers', 'two inside'],
+      'onlookers', 'two inside', 'two at one end', 'two at the other end', 'two at the side',
+      "one frame on the other's place"],
     [SHADE]: ['the shade', 'the shade, its cloth behind it', 'the shade, stock from the plan',
       'shade turned by 37 degrees', 'the shade, one leaves, a fifth joins', 'the shade, somebody in the way',
-      'onlookers, the shade', 'two inside the shade'],
+      'onlookers, the shade', 'two inside the shade', "two at the shade's side"],
   },
   [CLIENT]: { [BAY]: ['1', '2', '3', '4', '5'], [SHADE]: ['1'] },
 };

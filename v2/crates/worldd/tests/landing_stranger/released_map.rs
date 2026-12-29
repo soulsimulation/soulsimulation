@@ -439,7 +439,8 @@ fn i9369_a_load_taken_up_in_the_tick_its_map_comes_back_gets_none_where_it_lay()
 #[test]
 fn i9568_a_crews_lift_and_set_down_leave_the_checkers_town_as_a_whole_build_would() {
     let mut c = Case::new("crew-map-kept");
-    restart_with(&mut c, &[("WORLDD_TEST_OWN_TOWN", "1")]);
+    let looks = [("WORLDD_TEST_OWN_TOWN", "1"), ("WORLDD_TOWN_COMPARE_S", "1")];
+    restart_with(&mut c, &looks);
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     // The thread takes a part in while it idles.
     let idle = || std::thread::sleep(Duration::from_secs(4));
@@ -450,18 +451,38 @@ fn i9568_a_crews_lift_and_set_down_leave_the_checkers_town_as_a_whole_build_woul
             assert_eq!(c.set_down(crew).kind, 1);
         }
         idle();
-        let new: Vec<String> = c.process.as_ref().unwrap().lines.try_iter().collect();
+        let process = c.process.as_ref().unwrap();
+        let mut new: Vec<String> = process.lines.try_iter().collect();
+        // On a busy machine the look waits for a copy that holds the edit, and comes later.
+        while !new.iter().any(|l| l.starts_with("worldd: test-own-town: ")) {
+            let line = process.lines.recv_timeout(Duration::from_secs(60));
+            let line = line.unwrap_or_else(|_| panic!("compared (landing {landing}): {new:?}"));
+            new.push(line);
+        }
         let own: Vec<&String> = new
             .iter()
             .filter(|l| l.starts_with("worldd: test-own-town: "))
             .collect();
-        assert!(!own.is_empty(), "compared (landing {landing}): {new:?}");
         assert!(
             own.iter().all(|l| l.ends_with(" classes that differ=0")),
             "as a whole build has it (landing {landing}): {own:?}"
         );
         lines.extend(new);
     }
+    // The look a running world takes now and then found the same, on its own thread (#10130).
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let health = std::fs::read_to_string(c.w.dir.join("health.json")).unwrap_or_default();
+        let count = health.split_once("\"compared\":{\"count\":").map(|(_, n)| n);
+        if let Some(count) = count.filter(|n| !n.starts_with("0,")) {
+            assert!(count.contains(",\"differ\":0,"), "{count:.60}");
+            break;
+        }
+        assert!(std::time::Instant::now() < end, "compared: {health}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    lines.extend(c.process.as_ref().unwrap().lines.try_iter());
+    assert!(!lines.iter().any(|l| l.contains("edit-check.town-differs")), "{lines:?}");
     lines.retain(|l| l.contains("edit-check.ground-whole"));
     assert!(
         lines.is_empty(),

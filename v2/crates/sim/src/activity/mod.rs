@@ -39,7 +39,8 @@
 //! - **A held move lasts while both stay (0.134 T2).** A role's move whose last phase holds (`hold_hand`) holds until
 //!   a member leaves: then every member's held move is released, so both hands come free, each release goes out
 //!   for viewers as its record again, ended `released`, and the others leave the hold too ([`Activities::leave`]). A walk sent by a member ends it the same
-//!   way ([`Activities::walk_leaves`] names the activity; worldd sends the leave).
+//!   way ([`Activities::walk_leaves`] names the activity; worldd sends the leave). A touch of two ends for both the same
+//!   way while its moves run (#11409).
 //! - **Walking hand in hand (0.135 R1).** In a hold, the first member to walk leads ([`Activities::lead`]): its walk
 //!   does not let go, and the other keeps its place beside it, the width of the kind's two stands apart
 //!   (`v2/docs/moving-group.md`, a walker steering to its place), by its own `souls:follow` order, as a follower
@@ -1002,15 +1003,20 @@ impl Activities {
     }
 
     /// Why `activity`, not started, is not: the refusal its accepted pair's last start met (a member held by another
-    /// activity, say), or that no one has accepted its offer yet. None once it has started, or when it is not live.
+    /// activity, say), that no one has accepted its offer yet, or that a role it needs is still free. None once it has
+    /// started, or when it is not live.
     pub fn unstarted_why(&self, activity: Id) -> Option<String> {
-        if self.started(activity) || !self.live.contains_key(&activity) {
+        let l = self.live.get(&activity)?;
+        if self.started(activity) {
             return None;
         }
         Some(match self.offers.why.get(&activity) {
             Some(r) => format!("its start was refused {}: {}", r.name, r.detail),
             None if self.offers.pairs.contains_key(&activity) => {
                 "its pair waits behind its asker's earlier one".to_owned()
+            }
+            None if l.node.members.len() > 1 => {
+                "nobody has started it yet, or a role it needs is still free".to_owned()
             }
             None => "no one has accepted its offer yet".to_owned(),
         })
@@ -1959,14 +1965,17 @@ impl Activities {
     /// #10278: refuses a second activity of `kind` at the assembly `place` while one is open there whose members the
     /// world gives their work on it: two would have the same parts to work on. `activity-open-here`, naming the open one
     /// (one with a free place first, then the one with the most members, then the oldest) and, when it has a free
-    /// place, how to join it. Anywhere else any number may be open, and one past its expiry is not open.
+    /// place, how to join it. So is one of another kind that works on the same parts (one takes out what the other puts
+    /// in), also one with nothing left to do: there it says what ends that one, which is that all in it leave it, for
+    /// to join it is to do the other thing. Anywhere else any number may be open, and one past its expiry is not open.
     fn no_second(&self, tree: &Tree, kind: &Name, place: Id, now: Micros) -> R<()> {
         if !self.works_on(kind, kind_of(tree, place).as_ref()) {
             return Ok(());
         }
         let any = name(ANY);
+        let same = |l: &Live| plain(l.kind.as_str()) == plain(kind.as_str());
         let open = self.live.iter().filter(|(a, l)| {
-            plain(l.kind.as_str()) == plain(kind.as_str())
+            (same(l) || self.works_on(&l.kind, l.under_kind.as_ref()))
                 && parent(tree, **a) == Some(place)
                 && !self.past_expiry(**a, l, now)
         });
@@ -1975,13 +1984,28 @@ impl Activities {
                 let kind = self.kinds.get(&l.kind);
                 let full =
                     kind.is_none_or(|k| Self::place_in(k, &self.apart, *a, l, &any).is_err());
-                (full, std::cmp::Reverse(l.node.members.len()), *a)
+                let members = std::cmp::Reverse(l.node.members.len());
+                (!same(l), full, members, *a)
             })
             .min();
-        let Some((full, std::cmp::Reverse(members), a)) = first else {
+        let Some((other, full, std::cmp::Reverse(members), a)) = first else {
             return Ok(());
         };
         let (a, at) = (show(a), show(place));
+        if other {
+            let over = if members == 0 {
+                "it ends by itself when nobody joins it".to_owned()
+            } else {
+                format!("it is over once all who are in it have left it (`leave {a}`)")
+            };
+            return refuse(
+                "activity-open-here",
+                format!(
+                    "{a}, of another kind, is open at {at}, with {members} in it, and works on the same parts: one \
+                     would undo the other; {over}; next: ask again then"
+                ),
+            );
+        }
         let next = if full {
             "it has no free place; next: wait until somebody leaves it".to_owned()
         } else {
@@ -3308,6 +3332,8 @@ impl Activities {
         // 0.135 G2: a follow is over for both when either leaves, as a hold is.
         // #6491: in pairs, a hold is the pair's own: the partner's is let go and the partner stays, waiting for another.
         // #10932: nobody goes on alone with movements in order that two began; before they begin, whoever stays waits.
+        // #11409: a touch of two is over for both while its moves run: the other's hand would be out to nobody.
+        let touching = self.touching(moves, activity);
         let holds = self.live.get(&activity).is_some_and(|l| {
             let kind = &self.kinds[&l.kind];
             l.node.members.iter().any(|m| m.body == body)
@@ -3315,6 +3341,7 @@ impl Activities {
                     || l.node.state == State::Started
                         && l.node.members.len() == 2
                         && kind.roles.iter().any(|r| r.listed())
+                    || touching
                     || kind.paired().is_none() && l.moves.values().any(|n| held(moves, *n)))
         });
         let at = self.leave_one(tree, c, moves, due, mint, ask, body, activity)?;
@@ -3488,7 +3515,8 @@ impl Activities {
     }
 
     /// The started activity holding `body` that a walk `body` sends leaves, as a leave does, if any: one in which a
-    /// member's move holds (0.134 T2: holding hands), or one on the beat (T3: a dance).
+    /// member's move holds (0.134 T2: holding hands), one on the beat (T3: a dance), or a touch of two whose moves are
+    /// running (#11409).
     pub fn walk_leaves(&self, moves: &Moves, body: Id) -> Option<Id> {
         let a = *self.holding.get(&body)?;
         let l = self.live.get(&a)?;
@@ -3500,7 +3528,8 @@ impl Activities {
                 .iter()
                 .any(|m| m.body == body && m.role == *f)
         });
-        (kind.beat || follower || l.moves.values().any(|n| held(moves, *n))).then_some(a)
+        let holds = l.moves.values().any(|n| held(moves, *n));
+        (kind.beat || follower || holds || self.touching(moves, a)).then_some(a)
     }
 
     /// Whether a walk `body` sends leads the hold it is in (0.135 R1, walking hand in hand): a hold of two whose
@@ -3559,8 +3588,28 @@ impl Activities {
             .collect()
     }
 
-    /// Releases every member's held move in `activity` (0.134 T2), or only those of `only` (#6491: a pair's), so both
-    /// hands come free, each written for viewers as its record again, ended `released`, caused by `ask`.
+    /// Whether two are in `activity` and nobody else, and what moves of theirs run reach for the other (not a wave, that
+    /// only aims), the activity being over once they are (#11409).
+    fn touching(&self, moves: &Moves, activity: Id) -> bool {
+        let Some(l) = self.live.get(&activity) else {
+            return false;
+        };
+        let [a, b] = &l.node.members[..] else {
+            return false;
+        };
+        let mut run = [(a.body, b.body), (b.body, a.body)]
+            .into_iter()
+            .filter_map(|(of, at)| {
+                let n = *l.moves.get(&of)?;
+                Some(moves.record(n)?.target == at && moves.reaches(n))
+            })
+            .peekable();
+        self.ending.contains(&activity) && run.peek().is_some() && run.all(|r| r)
+    }
+
+    /// Releases every member's held move in `activity` (0.134 T2), or only those of `only` (#6491: a pair's), and both
+    /// moves of a touch of two ([`Activities::touching`]), so both hands come free, each written for viewers as its record
+    /// again, ended `released`, caused by `ask`.
     #[allow(clippy::too_many_arguments)]
     fn let_go(
         &mut self,
@@ -3576,10 +3625,11 @@ impl Activities {
             return Ok(());
         };
         let audience = l.audience;
+        let touching = self.touching(moves, activity);
         let held: Vec<(Id, Instance)> = l
             .moves
             .iter()
-            .filter(|(b, n)| held(moves, **n) && only.is_none_or(|o| o.contains(b)))
+            .filter(|(b, n)| (touching || held(moves, **n)) && only.is_none_or(|o| o.contains(b)))
             .map(|(b, n)| (*b, *n))
             .collect();
         for (body, n) in held {

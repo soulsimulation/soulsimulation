@@ -79,16 +79,16 @@
       "who": "anyone",
       "starts": "act",
       "takes": {
-        "dumbbell": { "type": "thing", "select": { "of": "things", "kind": "eden:dumbbell_2kg", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } }
+        "dumbbell": { "type": "thing", "select": { "of": "things", "kind": "eden:dumbbell_2kg", "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } }
       },
       "needs": [
         { "need": "state", "field": "handles", "at_most": 0 },
-        { "need": "hand", "free": true },
-        { "need": "within_reach", "point": { "arg": "dumbbell" } }
+        { "need": "held_by_actor", "thing": { "arg": "dumbbell" } },
+        { "need": "within_reach", "point": "parts" }
       ],
       "steps": [
-        { "step": "walk_to", "point": { "arg": "dumbbell" } },
-        { "step": "move", "move": "press", "toward": { "arg": "dumbbell" } },
+        { "step": "walk_to", "point": "front" },
+        { "step": "move", "move": "press", "at": "parts" },
         { "step": "wait", "us": 3000000 }
       ],
       "effects": [
@@ -101,17 +101,17 @@
       "who": "anyone",
       "starts": "act",
       "takes": {
-        "dumbbell": { "type": "thing", "select": { "of": "things", "kind": "eden:dumbbell_6kg", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } }
+        "dumbbell": { "type": "thing", "select": { "of": "things", "kind": "eden:dumbbell_6kg", "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } }
       },
       "needs": [
         { "need": "state", "field": "handles", "at_most": 0 },
         { "need": "state", "field": "plates", "at_most": 2 },
-        { "need": "hand", "free": true },
-        { "need": "within_reach", "point": { "arg": "dumbbell" } }
+        { "need": "held_by_actor", "thing": { "arg": "dumbbell" } },
+        { "need": "within_reach", "point": "parts" }
       ],
       "steps": [
-        { "step": "walk_to", "point": { "arg": "dumbbell" } },
-        { "step": "move", "move": "press", "toward": { "arg": "dumbbell" } },
+        { "step": "walk_to", "point": "front" },
+        { "step": "move", "move": "press", "at": "parts" },
         { "step": "wait", "us": 3000000 }
       ],
       "effects": [
@@ -125,17 +125,17 @@
       "who": "anyone",
       "starts": "act",
       "takes": {
-        "dumbbell": { "type": "thing", "select": { "of": "things", "kind": "eden:dumbbell_10kg", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } }
+        "dumbbell": { "type": "thing", "select": { "of": "things", "kind": "eden:dumbbell_10kg", "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } }
       },
       "needs": [
         { "need": "state", "field": "handles", "at_most": 0 },
         { "need": "state", "field": "plates", "at_most": 0 },
-        { "need": "hand", "free": true },
-        { "need": "within_reach", "point": { "arg": "dumbbell" } }
+        { "need": "held_by_actor", "thing": { "arg": "dumbbell" } },
+        { "need": "within_reach", "point": "parts" }
       ],
       "steps": [
-        { "step": "walk_to", "point": { "arg": "dumbbell" } },
-        { "step": "move", "move": "press", "toward": { "arg": "dumbbell" } },
+        { "step": "walk_to", "point": "front" },
+        { "step": "move", "move": "press", "at": "parts" },
         { "step": "wait", "us": 3000000 }
       ],
       "effects": [

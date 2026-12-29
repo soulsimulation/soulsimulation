@@ -9,12 +9,17 @@
 //! the store's settings. No request over HTTP changes it, and no setting or argument of the running directory names an
 //! operator. An object that does not read names nobody.
 //!
+//! **An operator's connection** ([`crate::pairing`]) is approved by the person on a page that says what it grants, or by an
+//! administrator with `directoryd site-operator approve`, one request at a time and only for an account that has the
+//! role; `end` ends one. Both are the same command's, open the directory's own files, and leave a line in the same log.
+//! No path over HTTP does what they do.
+//!
 //! **What the running directory answers** ([`route`]), only to a program on its own machine or, for the first, a listed
 //! machine's gateway; anybody else is refused `operator.direct-only`:
 //!
 //! - `POST /v1/account/operator`: `{"principal", "role"}` of an operator, or `not-an-operator` (403). Asked with a
-//!   computer's operator connection ([`crate::pairing`], `login --operator`), which a page that said so approved and which
-//!   ends by itself, or, to ask again while a token lives, with `{"principal"}`. A web sign-in is none, whoever's it is.
+//!   computer's operator connection ([`crate::pairing`], `login --operator`), which was approved as one and which ends
+//!   by itself, or, to ask again while a token lives, with `{"principal"}`. A web sign-in is none, whoever's it is.
 //!   `role` is the number of the giving: a role taken and given again is another, and what was made under the first is
 //!   not revived by it.
 //! - `POST /v1/account/operator/find` `{"account"}`: `{"principal"}`, for the command alone.
@@ -24,7 +29,7 @@ use super::session::fault;
 use super::{correlate, principal_from_text, principal_text};
 use crate::directory::by_hand;
 use crate::directory::store::{R, Store, When, refuse};
-use crate::pairing::route::Answer;
+use crate::pairing::{ByHand, route::Answer};
 use replica::ids::Id;
 use serde_json::{Value, json};
 
@@ -250,7 +255,74 @@ pub const USAGE: &str =
     "directoryd site-operator give <account id> --by <who says so> --directory <address:port> \
 [--env-file <file>]...
 directoryd site-operator take <account id> --by <who says so> [--env-file <file>]...
-directoryd site-operator list [--env-file <file>]...";
+directoryd site-operator list [--env-file <file>]...
+directoryd site-operator approve <request id> --account <account id> --computer <its name> --by <who says so> \
+--pairing <the directory's pairing store> [--env-file <file>]...
+directoryd site-operator end <request id> --by <who says so> --pairing <the directory's pairing store> \
+[--env-file <file>]...";
+
+/// The refusals of [`command`] after which something was changed all the same: the line without its approval, and the
+/// end without its line.
+pub const HALF: [&str; 2] = ["recorded-not-approved", "ended-not-recorded"];
+
+/// Approves the operator's request `request` from the computer named `computer` for `account`, which must have the role.
+/// The line is written first, on condition of the version the role was read from: a stop in between leaves a line
+/// without a connection, never the other way round.
+fn approve<S: Store>(
+    store: &S,
+    pairs: &mut ByHand,
+    request: &str,
+    (account, computer): (&str, &str),
+    by: &str,
+    at: u64,
+) -> R<String> {
+    let mut kept = read(store)?;
+    let Some(o) = kept.operators.iter().find(|o| o.account == account) else {
+        return refuse(
+            NOT_ONE,
+            format!("{account}: site-operator list says who is"),
+        );
+    };
+    let role = o.role;
+    let mut said = line("connection-approved", o, at, by);
+    let what = pairs.waiting(request, computer, at)?;
+    said["request"] = json!(request);
+    kept.log.push(said);
+    write(store, kept)?;
+    match pairs.approve(request, account, role, at) {
+        Ok(true) => Ok(format!(
+            "approved for {account} (role {role}), for {} days: {what}",
+            crate::pairing::OPERATOR_DAYS
+        )),
+        Ok(false) => refuse(HALF[0], "recorded, NOT approved: it was answered meanwhile"),
+        Err(e) => refuse(
+            HALF[0],
+            format!("recorded, NOT approved ({e}): the same command may be run again"),
+        ),
+    }
+}
+
+/// Ends the operator's request `request` or the connection it became, whether its account has the role now or not. The
+/// line is written after it: a stop in between leaves an ended connection without a line, never a line that says
+/// ended of a living one.
+fn end<S: Store>(store: &S, pairs: &mut ByHand, request: &str, by: &str, at: u64) -> R<String> {
+    let (account, what) = pairs.end(request)?;
+    let said = json!({"at": at, "did": "connection-ended", "account": account, "request": request, "by": by});
+    let record = || {
+        let mut kept = read(store)?;
+        kept.log.push(said.clone());
+        write(store, kept)
+    };
+    // Written over by another command meanwhile: read again.
+    let kept = match record() {
+        Err(e) if e.name == "precondition-failed" => record(),
+        r => r,
+    };
+    match kept {
+        Ok(()) => Ok(what),
+        Err(e) => refuse(HALF[1], format!("ended, NOT recorded ({e}): {what}")),
+    }
+}
 
 /// The principal of `account`, asked of the running directory at `at` (its own machine's address): it alone reads the
 /// accounts.
@@ -292,6 +364,7 @@ fn principal_at(at: &str, account: &str) -> R<Id> {
 pub fn command(args: &[String]) -> R<String> {
     let (mut words, mut files) = (Vec::new(), Vec::new());
     let (mut by, mut directory) = (None, None);
+    let (mut account, mut computer, mut pairing) = (None, None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = || match it.next() {
@@ -301,6 +374,9 @@ pub fn command(args: &[String]) -> R<String> {
         match a.as_str() {
             "--by" => by = Some(value()?),
             "--directory" => directory = Some(value()?),
+            "--account" => account = Some(value()?),
+            "--computer" => computer = Some(value()?),
+            "--pairing" => pairing = Some(value()?),
             "--env-file" => files.push(value()?),
             s if s.starts_with('-') => return refuse("usage", USAGE),
             s => words.push(s),
@@ -309,8 +385,9 @@ pub fn command(args: &[String]) -> R<String> {
     let by = by.filter(|b| !b.trim().is_empty() && !b.chars().any(char::is_control));
     let (store, folder, called) = by_hand::store(&by_hand::settings(&files)?)?;
     let store = &*store;
-    let done = match (words.as_slice(), by, directory) {
-        (["list"], None, None) => {
+    let request = (account, computer, pairing);
+    let done = match (words.as_slice(), by, directory, request) {
+        (["list"], None, None, (None, None, None)) => {
             let kept = read(&store)?;
             let mut said = format!("{} operators in {called}", kept.operators.len());
             for o in &kept.operators {
@@ -324,7 +401,7 @@ pub fn command(args: &[String]) -> R<String> {
             }
             return Ok(said);
         }
-        (["give", account], Some(by), Some(at)) => {
+        (["give", account], Some(by), Some(at), (None, None, None)) => {
             let principal = principal_at(&at, account)?;
             give(&store, account, principal, &by, now()).map(|g| match g {
                 Some(o) => format!(
@@ -334,10 +411,26 @@ pub fn command(args: &[String]) -> R<String> {
                 None => format!("{account} is an operator already; nothing was changed"),
             })
         }
-        (["take", account], Some(by), None) => take(&store, account, &by, now()).map(|t| match t {
-            Some(_) => format!("{account} is no operator any more, in {called}"),
-            None => format!("{account} is no operator; nothing was changed"),
-        }),
+        (["take", account], Some(by), None, (None, None, None)) => {
+            take(&store, account, &by, now()).map(|t| match t {
+                Some(_) => format!("{account} is no operator any more, in {called}"),
+                None => format!("{account} is no operator; nothing was changed"),
+            })
+        }
+        (["approve", request], Some(by), None, (Some(account), Some(computer), Some(pairing))) => {
+            let mut pairs = ByHand::open(&pairing)?;
+            approve(
+                &store,
+                &mut pairs,
+                request,
+                (&account, &computer),
+                &by,
+                now(),
+            )
+        }
+        (["end", request], Some(by), None, (None, None, Some(pairing))) => {
+            end(&store, &mut ByHand::open(&pairing)?, request, &by, now())
+        }
         _ => return refuse("usage", USAGE),
     };
     if let Some(root) = folder {
@@ -438,7 +531,10 @@ mod tests {
         use std::io::{Read, Write};
         let mut head = bearer.map_or(String::new(), |b| format!("authorization: Bearer {b}\r\n"));
         if forwarded {
-            head.push_str("x-forwarded-for: 203.0.113.9\r\n");
+            // Each from an address of its own: the limit on requests counts by address, for all tests together.
+            static FROM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+            let from = FROM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            head.push_str(&format!("x-forwarded-for: 203.0.113.{from}\r\n"));
         }
         let body = body.to_string();
         let mut s = std::net::TcpStream::connect(at).unwrap();
@@ -457,10 +553,15 @@ mod tests {
         )
     }
 
-    /// The whole way of the role: only the command changes it, each question follows it at once, and a computer acts
-    /// as an operator only by a connection approved as one.
-    #[test]
-    fn only_the_command_gives_the_role_and_every_answer_follows_it() {
+    /// A directory serving on this machine, with test sign-ins, a pairing store and a folder store of its own.
+    struct Served {
+        root: std::path::PathBuf,
+        store: &'static (dyn Store + Send + Sync),
+        at: String,
+        env: String,
+    }
+
+    fn served() -> Served {
         use crate::directory::{Directory, folder::Folder};
         use crate::worlds::list::Worlds;
         use std::sync::{Arc, Mutex};
@@ -501,6 +602,24 @@ mod tests {
             format!("DIRECTORYD_WORLD_STORE={}\n", root.join("store").display()),
         )
         .unwrap();
+        Served {
+            root,
+            store,
+            at,
+            env,
+        }
+    }
+
+    /// The whole way of the role: only the command changes it, each question follows it at once, and a computer acts
+    /// as an operator only by a connection approved as one.
+    #[test]
+    fn only_the_command_gives_the_role_and_every_answer_follows_it() {
+        let Served {
+            root,
+            store,
+            at,
+            env,
+        } = served();
         let run = |words: &[&str]| {
             let mut args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
             args.extend(["--env-file".to_owned(), env.clone()]);
@@ -651,8 +770,404 @@ mod tests {
         assert_eq!(operator(None, hers).2["role"], 3);
         assert_eq!(refused(operator(Some(&conn), json!({}))), none);
         let listed = run(&["list"]).unwrap();
-        assert!(listed.starts_with("1 operators in the folder"), "{listed}");
-        assert_eq!(listed.matches("\nlog ").count(), 3, "{listed}");
+        assert!(
+            listed.starts_with("1 operators in the folder"),
+            "one operator is listed"
+        );
+        assert_eq!(
+            listed.matches("\nlog ").count(),
+            3,
+            "three lines of the log"
+        );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A made-up site for the administrator's approve and end: Ada has the role, Bea has none.
+    struct Site {
+        served: Served,
+        pairs: String,
+        ada: String,
+        bea: String,
+    }
+
+    impl Site {
+        fn new() -> Site {
+            let served = served();
+            let account = |name: &str| {
+                let path = "/v1/account/test-sign-in";
+                let (_, v) = ask(&served.at, path, None, false, json!({ "name": name }));
+                v["account"].as_str().unwrap().to_owned()
+            };
+            let (ada, bea) = (account("Ada"), account("Bea"));
+            let pairs = served.root.join("pairs").to_string_lossy().into_owned();
+            let site = Site {
+                served,
+                pairs,
+                ada,
+                bea,
+            };
+            site.give().unwrap();
+            site
+        }
+        fn run(&self, words: &[&str]) -> R<String> {
+            let mut args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+            args.extend(["--env-file".to_owned(), self.served.env.clone()]);
+            command(&args)
+        }
+        fn give(&self) -> R<String> {
+            let at = &self.served.at;
+            self.run(&["give", &self.ada, "--by", "the owner", "--directory", at])
+        }
+        fn approve(&self, request: &str, account: &str, computer: &str) -> R<String> {
+            self.run(&[
+                "approve",
+                request,
+                "--account",
+                account,
+                "--computer",
+                computer,
+                "--by",
+                "the owner",
+                "--pairing",
+                &self.pairs,
+            ])
+        }
+        fn end(&self, request: &str) -> R<String> {
+            self.run(&[
+                "end",
+                request,
+                "--by",
+                "the owner",
+                "--pairing",
+                &self.pairs,
+            ])
+        }
+        /// A computer asks to be connected; the request's id and the secret it polls with.
+        fn connect(&self, device: &str, as_operator: bool) -> (String, String) {
+            let secret = crate::accounts::b64url(&super::super::random::<32>());
+            let b = json!({"agentLabel": "an agent", "pollSecret": secret, "operator": as_operator,
+                "device": {"id": format!("dev_{device:0<32}"), "name": format!("computer {device}")},
+                "idempotencyKey": crate::accounts::b64url(&super::super::random::<16>())});
+            let (_, v) = ask(&self.served.at, "/v1/agent/account/login", None, true, b);
+            (v["request"]["id"].as_str().unwrap().to_owned(), secret)
+        }
+        fn poll(&self, (id, secret): &(String, String)) -> Value {
+            let b = json!({"requestId": id, "pollSecret": secret});
+            let path = "/v1/agent/account/requests/poll";
+            ask(&self.served.at, path, None, true, b).1
+        }
+        fn page_approves(&self, id: &str, as_operator: bool) {
+            let b = json!({"confirm": true, "test_person": "Ada", "operator": as_operator});
+            let path = format!("/v1/account/requests/{id}/approve");
+            let (status, v) = ask(&self.served.at, &path, None, true, b);
+            assert_eq!(status, 200, "{v}");
+        }
+        /// What the directory answers a program that acts as an operator with this token.
+        fn acts(&self, token: &str) -> (u16, Value) {
+            let path = "/v1/account/operator";
+            ask(&self.served.at, path, Some(token), false, json!({}))
+        }
+        fn log(&self) -> Vec<Value> {
+            read(&self.served.store).unwrap().log
+        }
+        /// Every request and connection in the pairing store, but when each was last used.
+        fn rows(&self) -> Vec<String> {
+            let db = rusqlite::Connection::open(&self.pairs).unwrap();
+            let mut out = Vec::new();
+            for q in [
+                "SELECT json_array(id,state,account,grant_id,ended) FROM agent_login_requests_v1 ORDER BY id",
+                "SELECT json_array(id,account,device_id,token_hash,ended) FROM agent_logins_v1 ORDER BY id",
+                "SELECT json_array(login,role) FROM agent_operator_logins_v1 ORDER BY login",
+            ] {
+                let mut q = db.prepare(q).unwrap();
+                let rows = q.query_map([], |r| r.get::<_, String>(0)).unwrap();
+                out.extend(rows.map(Result::unwrap));
+            }
+            out
+        }
+    }
+
+    impl Drop for Site {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.served.root);
+        }
+    }
+
+    #[test]
+    fn an_administrator_approves_one_waiting_request_and_the_connection_is_the_pages() {
+        let site = Site::new();
+        let own = site.connect("a", false);
+        site.page_approves(&own.0, false);
+        let own_token = site.poll(&own)["token"].as_str().unwrap().to_owned();
+        let asked = site.connect("a", true);
+        let other = site.connect("b", true);
+        assert_eq!(site.poll(&asked)["token"], Value::Null);
+        let said = site.approve(&asked.0, &site.ada, "computer a").unwrap();
+        assert!(
+            said.contains("computer a") && said.contains("an agent"),
+            "the answer names the computer and the agent"
+        );
+        assert!(!said.contains(&asked.1), "no secret is said");
+        let last = site.log().pop().unwrap();
+        for (k, v) in [
+            ("did", json!("connection-approved")),
+            ("account", json!(site.ada)),
+            ("role", json!(1)),
+            ("by", json!("the owner")),
+            ("request", json!(asked.0)),
+        ] {
+            assert_eq!(last[k], v, "{k}");
+        }
+        // The computer that asked, and it alone, has its token, which acts as an operator under that role.
+        let token = site.poll(&asked)["token"].as_str().unwrap().to_owned();
+        let (status, v) = site.acts(&token);
+        assert_eq!((status, &v["role"]), (200, &json!(1)), "{v}");
+        // Nobody else gained anything: the other request waits, the ordinary connection is one still and no more.
+        assert_eq!(site.poll(&other)["request"]["status"], "pending");
+        let path = "/v1/agent/account";
+        assert_eq!(
+            ask(&site.served.at, path, Some(&own_token), false, json!({})).0,
+            200
+        );
+        assert_eq!(site.acts(&own_token).1["refused"], "account.not-operator");
+        // Used up: a second time is refused, and writes nothing.
+        let (log, rows) = (site.log(), site.rows());
+        let again = site.approve(&asked.0, &site.ada, "computer a").unwrap_err();
+        assert_eq!(again.name, "request-answered");
+        assert_eq!((site.log(), site.rows()), (log, rows));
+        // The role taken, the connection is nobody's; given again it stays so.
+        site.run(&["take", &site.ada, "--by", "the owner"]).unwrap();
+        assert_eq!(site.acts(&token).1["refused"], NOT_ONE);
+        site.give().unwrap();
+        assert_eq!(site.acts(&token).1["refused"], NOT_ONE);
+    }
+
+    #[test]
+    fn whatever_an_administrator_may_not_approve_is_refused_and_leaves_everything_as_it_was() {
+        let site = Site::new();
+        let ordinary = site.connect("a", false).0;
+        let replaced = site.connect("b", true).0;
+        let waits = site.connect("b", true).0;
+        let declined = site.connect("c", true).0;
+        site.end(&declined).unwrap();
+        let on_the_page = site.connect("d", true).0;
+        site.page_approves(&on_the_page, true);
+        let old = site.connect("e", true).0;
+        rusqlite::Connection::open(&site.pairs)
+            .unwrap()
+            .execute(
+                "UPDATE agent_login_requests_v1 SET created = created - 3700 WHERE id = ?1",
+                [&old],
+            )
+            .unwrap();
+        let (log, rows) = (site.log(), site.rows());
+        let ada = site.ada.as_str();
+        for (case, (request, account, computer, name)) in [
+            ("aq_unknown", ada, "computer b", "request-unknown"),
+            ("", ada, "computer b", "request-unknown"),
+            ("%", ada, "computer b", "request-unknown"),
+            (&ordinary, ada, "computer a", "request-not-operators"),
+            (&replaced, ada, "computer b", "request-answered"),
+            (&declined, ada, "computer c", "request-answered"),
+            (&on_the_page, ada, "computer d", "request-answered"),
+            (&old, ada, "computer e", "request-old"),
+            (&waits, ada, "computer a", "another-computer"),
+            (&waits, &site.bea, "computer b", NOT_ONE),
+            (&waits, "acct_nobody", "computer b", NOT_ONE),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let e = site.approve(request, account, computer).unwrap_err();
+            assert_eq!(e.name, name, "case {case}");
+            assert_eq!(
+                (site.log(), site.rows()),
+                (log.clone(), rows.clone()),
+                "{name}"
+            );
+        }
+        // The refusal of another computer says which one it is, before anything is approved.
+        let e = site.approve(&waits, ada, "computer a").unwrap_err();
+        assert!(
+            e.detail.contains("\"computer b\"") && e.detail.contains("code "),
+            "the refusal names the other computer and its code"
+        );
+        // Without who says so, for which account or from which computer; more than one; a store that is not there.
+        let gone = site.served.root.join("no-such-store");
+        let gone = gone.to_str().unwrap();
+        let pairs = site.pairs.as_str();
+        let all = [
+            "--account",
+            ada,
+            "--computer",
+            "computer b",
+            "--by",
+            "x",
+            "--pairing",
+            pairs,
+        ];
+        for left_out in [0, 2, 4, 6] {
+            let mut words = vec!["approve", waits.as_str()];
+            words.extend(
+                all.iter()
+                    .enumerate()
+                    .filter(|(i, _)| i / 2 != left_out / 2)
+                    .map(|(_, w)| w),
+            );
+            assert_eq!(
+                site.run(&words).unwrap_err().name,
+                "usage",
+                "left out {left_out}"
+            );
+        }
+        let mut two = vec!["approve", waits.as_str(), old.as_str()];
+        two.extend(all);
+        assert_eq!(site.run(&two).unwrap_err().name, "usage");
+        let mut elsewhere = vec!["approve", waits.as_str()];
+        elsewhere.extend(&all[..7]);
+        elsewhere.push(gone);
+        assert_eq!(site.run(&elsewhere).unwrap_err().name, "pairing-store");
+        assert!(!std::path::Path::new(gone).exists(), "no store is made");
+        // No request over HTTP does it, from this machine or from outside.
+        for path in ["/approve", "/end", "/connection", "/connection/approve"] {
+            for forwarded in [false, true] {
+                let body =
+                    json!({"request": waits, "account": ada, "computer": "computer b", "by": "x"});
+                let path = format!("/v1/account/operator{path}");
+                assert_ne!(
+                    ask(&site.served.at, &path, None, forwarded, body).0,
+                    200,
+                    "{path}"
+                );
+            }
+        }
+        assert_eq!((site.log(), site.rows()), (log, rows));
+        assert!(
+            site.approve(&waits, ada, "computer b").is_ok(),
+            "the one that waits still can be"
+        );
+    }
+
+    #[test]
+    fn an_administrator_ends_an_operators_request_or_connection_and_no_other() {
+        let site = Site::new();
+        let waits = site.connect("a", true);
+        assert!(site.end(&waits.0).unwrap().contains("request is refused"));
+        assert_eq!(site.poll(&waits)["request"]["ended"], "refused");
+        let last = site.log().pop().unwrap();
+        assert_eq!(
+            (&last["did"], &last["request"]),
+            (&json!("connection-ended"), &json!(waits.0))
+        );
+
+        let conn = site.connect("a", true);
+        site.approve(&conn.0, &site.ada, "computer a").unwrap();
+        let token = site.poll(&conn)["token"].as_str().unwrap().to_owned();
+        assert_eq!(site.acts(&token).0, 200);
+        // Also once the account has no role any more.
+        site.run(&["take", &site.ada, "--by", "the owner"]).unwrap();
+        assert!(site.end(&conn.0).unwrap().contains("connection is ended"));
+        assert_eq!(site.acts(&token).1["refused"], "account.revoked");
+        assert_eq!(site.log().pop().unwrap()["account"], json!(site.ada));
+
+        // One that is over keeps its reason, and an ordinary one is not this command's to end.
+        site.give().unwrap();
+        let first = site.connect("b", true).0;
+        site.page_approves(&first, true);
+        let second = site.connect("b", true).0;
+        site.page_approves(&second, true);
+        let own = site.connect("b", false);
+        site.page_approves(&own.0, false);
+        let (log, rows) = (site.log(), site.rows());
+        for (request, name) in [
+            (waits.0.as_str(), "connection-over"),
+            (&conn.0, "connection-over"),
+            (&first, "connection-over"),
+            (&own.0, "request-not-operators"),
+            ("aq_unknown", "request-unknown"),
+        ] {
+            assert_eq!(site.end(request).unwrap_err().name, name, "{request}");
+            assert_eq!(
+                (site.log(), site.rows()),
+                (log.clone(), rows.clone()),
+                "{name}"
+            );
+        }
+        assert!(rows.iter().any(|r| r.contains("replaced")), "{rows:?}");
+    }
+
+    /// The two halves that can fail apart: a store that takes no line stops an approval and is said of an end, and an
+    /// approval lost after its line says that the line stands alone.
+    #[test]
+    fn a_line_and_its_act_that_come_apart_are_said() {
+        let site = Site::new();
+        let s = Memory::default();
+        give(&s, &site.ada, id(1), "the owner", 1).unwrap();
+        let mut pairs = ByHand::open(&site.pairs).unwrap();
+        let conn = site.connect("a", true).0;
+        let who = (site.ada.as_str(), "computer a");
+        let rows = site.rows();
+        s.set_reachable(false);
+        let e = approve(&s, &mut pairs, &conn, who, "x", now()).unwrap_err();
+        assert_eq!((e.name, site.rows()), ("store-unreachable", rows.clone()));
+        let e = end(&s, &mut pairs, &conn, "x", now()).unwrap_err();
+        assert_eq!(e.name, HALF[1], "ended, its line not written");
+        assert!(
+            e.detail.contains("ended, NOT recorded"),
+            "the refusal says which half is done"
+        );
+        assert_ne!(site.rows(), rows);
+        s.set_reachable(true);
+
+        // Approved on the page between the line and the approval: this call made nothing.
+        struct Meanwhile<'a>(&'a Memory, &'a dyn Fn());
+        impl Store for Meanwhile<'_> {
+            fn get(&self, key: &str) -> R<Option<crate::directory::store::Object>> {
+                self.0.get(key)
+            }
+            fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
+                let put = self.0.put(key, bytes, when);
+                (self.1)();
+                put
+            }
+        }
+        let conn = site.connect("a", true).0;
+        let page = || site.page_approves(&conn, true);
+        let e = approve(&Meanwhile(&s, &page), &mut pairs, &conn, who, "x", now()).unwrap_err();
+        assert_eq!(e.name, HALF[0], "its line written, nothing approved");
+        assert_eq!(read(&s).unwrap().log.len(), 2);
+        let made = site
+            .rows()
+            .iter()
+            .filter(|r| r.starts_with("[\"ag_"))
+            .count();
+        assert_eq!(made, 2, "the page's one connection and its role");
+    }
+
+    /// The directory goes on writing the same file: no approval of either is lost or refused.
+    #[test]
+    fn the_command_and_the_running_directory_write_the_same_store() {
+        let site = Site::new();
+        let ours: Vec<_> = (0..8)
+            .map(|n| site.connect(&format!("a{n}"), true).0)
+            .collect();
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                for n in 0..40 {
+                    let theirs = site.connect(&format!("b{n}"), true).0;
+                    site.page_approves(&theirs, true);
+                }
+            });
+            for (n, request) in ours.iter().enumerate() {
+                site.approve(request, &site.ada, &format!("computer a{n}"))
+                    .unwrap();
+            }
+        });
+        let made = site
+            .rows()
+            .iter()
+            .filter(|r| r.contains("\"ready\""))
+            .count();
+        assert_eq!(made, 48);
     }
 }

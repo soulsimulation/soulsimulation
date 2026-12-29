@@ -26,6 +26,11 @@ test('A1: each short file expands to its hand-written entry, apart from form nam
   assert.ok(lines.findIndex((l) => l.startsWith('  "looks"')) <= 30);
 });
 
+test('every short file says all its entry says, so writing an entry anew loses nothing', () => {
+  // A generated entry changed by hand (a quiz's solid parts, #11449) differs from its short file, and is lost when written again.
+  assert.deepEqual(check().filter((r) => r.differences.length), []);
+});
+
 test('A1: the forms written for a role', () => {
   const e = expand(party());
   assert.deepEqual(Object.keys(e.forms), ['join_host', 'leave_host', 'join_guest', 'leave_guest']);
@@ -342,4 +347,14 @@ test('#8533: a form another file names only in a refusal (the meal\'s world-time
   assert.ok(rules.includes('shared_meal/finish_every_need_met') && !rules.some((n) => n.includes('pass_bread')), rules.join(', '));
   const v = provenCases([JSON.parse(readFileSync(join(out, 'shared_meal.json'), 'utf8'))], {cases});
   assert.deepEqual(v.findings, []);
+});
+
+test('#10932: who stands at a place of the activity faces as it says there; places in the open, and one that faces as the thing does, stay as they were', () => {
+  const role = (x, yaw, where = 'this') => ({need: 'required', most: 1, places: {in: where, ...(where === 'here' && {within_mm: 3000}), slots: {[x < 0 ? 'left' : 'right']: {at_mm: [x, 0, 0], ...(yaw !== undefined && {yaw_mdeg: yaw})}}}});
+  const said = (left, right) => ({format: 'souls-activity/1', kind: 'fixture:hello', category: 'ceremony', synonyms: ['greeting'], card: 'Two greet.', geometry: {bounds_mm: [2400, 40, 900]}, roles: {left, right}});
+  const e = expand(said(role(-700, 90000), role(700, 270000)));
+  assert.equal(e.slots.left.yaw_mdeg, 90000); assert.equal(e.slots.right.yaw_mdeg, 270000); assert.equal(e.points.by_left.yaw_mdeg, 90000);
+  assert.ok(!('yaw_mdeg' in expand(said(role(-700, 90000, 'here'), role(700, 270000, 'here'))).slots.left));
+  const plain = expand(said(role(-700, 0), role(700)));
+  assert.ok(!('yaw_mdeg' in plain.slots.left) && !('yaw_mdeg' in plain.slots.right));
 });

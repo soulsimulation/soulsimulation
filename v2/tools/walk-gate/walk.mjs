@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 export const HERE = fileURLToPath(new URL('.', import.meta.url));
 export const ROOT = resolve(HERE, '../../..');
-export const METRICS = ['unreachable', 'oneWay', 'noRoom', 'goalless', 'float', 'unusable'];
+export const METRICS = ['unreachable', 'oneWay', 'noRoom', 'goalless', 'float', 'unusable', 'farDown'];
 /** A float that rose by more than this, m, is worse though the count is not. */
 export const FLOAT_RISE_M = 0.3;
 

@@ -49,18 +49,18 @@ export function plankDeck(soup: Soup, planks: Plank[], ground: (x: number, z: nu
     soup.quad([a[0], low, a[1]], [d[0], low, d[1]], [c[0], low, c[1]], [b[0], low, b[1]], scale(o.deck, 0.55));
   });
   /** A post to the rail, and under a leg's one the leg, into the ground. */
-  const post = (p: P2, y: number, leg: boolean) => {
-    const g = ground(p[0], p[1]), top = o.rails ? y + RAIL : y, foot = Math.max(g - 0.3, y - 8), under = y + OVER - DEEP;
-    if (o.rails) soup.box([p[0], (top + under) / 2, p[1]], [POST, top - under, POST], 0, o.post, 0.015);
+  const post = (p: P2, y: number, leg: boolean, rails = o.rails) => {
+    const g = ground(p[0], p[1]), top = rails ? y + RAIL : y, foot = Math.max(g - 0.3, y - 8), under = y + OVER - DEEP;
+    if (rails) soup.box([p[0], (top + under) / 2, p[1]], [POST, top - under, POST], 0, o.post, 0.015);
     if (leg && under - foot > 0.05) soup.box([p[0], (under + foot) / 2 + 0.05, p[1]], [LEG, under - foot + 0.1, LEG], 0, o.post, 0.02);
   };
   /** From one post to the next: the beam, over the boards' ends, and the rails. `to`: the way inwards from each of the two. */
-  const rail = (p: P2, to: P2, y0: number, q: P2, on: P2, y1: number) => {
+  const rail = (p: P2, to: P2, y0: number, q: P2, on: P2, y1: number, rails = o.rails) => {
     const bar = (inset: number, up: number, w: number, h: number) => { // `up`: its underside
       const [a, b] = [inwards(p, to, inset), inwards(q, on, inset)]; soup.beam([a[0], y0 + up, a[1]], [b[0], y1 + up, b[1]], w, h, o.post, 0.015);
     };
     bar(0.02, OVER - DEEP, BEAM, DEEP);
-    if (o.rails) { bar(INSET, RAIL - 0.02, 0.09, 0.07); bar(INSET, RAIL / 2, 0.05, 0.05); }
+    if (rails) { bar(INSET, RAIL - 0.02, 0.09, 0.07); bar(INSET, RAIL / 2, 0.05, 0.05); }
   };
   // Where two planks meet, and at both ends: the two corners, and the height a rail has there. Beam and rails run from one
   // such place to the next, over the higher of two planks, so the side is one line and no step shows its end in it.
@@ -77,13 +77,14 @@ export function plankDeck(soup: Soup, planks: Plank[], ground: (x: number, z: nu
   });
   const across = (p: P2, q: P2, y: number) => { const m = mix(p, q, 0.5); return y - ground(m[0], m[1]) > LANDS; };
   if (!plat) { const c = cuts[cuts.length - 1]; if (across(c.l, c.r, c.y)) rail(c.l, c.r, c.y, c.r, c.l, c.y); return; }
-  // the platform: from where the run comes onto it on either side, round its three other edges
+  // the platform: from where the run comes onto it on either side, round its three other edges. The world has no rail
+  // there, and boats are got into over its edge (#11181): only the beam.
   const [a, b, c, d] = plat.ring as [P2, P2, P2, P2], on = cuts[cuts.length - 1], heart = mix(a, c, 0.5), y = plat.y;
   for (const [from, corner, next] of [[on.l, a, d], [on.r, b, c]] as [P2, P2, P2][]) {
-    for (const p of [corner, next]) post(inwards(p, heart, INSET), y, true);
-    rail(from, heart, y, corner, heart, y); rail(corner, heart, y, next, heart, y);
+    for (const p of [corner, next]) post(inwards(p, heart, INSET), y, true, false);
+    rail(from, heart, y, corner, heart, y, false); rail(corner, heart, y, next, heart, y, false);
   }
-  if (across(c, d, y)) { post(inwards(mix(c, d, 0.5), heart, INSET), y, true); rail(c, heart, y, d, heart, y); }
+  if (across(c, d, y)) { post(inwards(mix(c, d, 0.5), heart, INSET), y, true, false); rail(c, heart, y, d, heart, y, false); }
 }
 
 /** The picture of a thing whose `planks` the world has laid (`v2-engine/laid-planks.ts`); undefined for one without. */

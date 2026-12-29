@@ -17,7 +17,8 @@ use replica::time::Micros;
 use replica::tree::{Rules, Tree};
 use replica::world_model::{Audience, End, parse_kinds, parse_world};
 
-use super::{ENDS, EXPIRED, Fired, Loose, RESERVES, expired, kept, lifetime};
+use super::{ENDS, EXPIRED, Fired, Loose, expired, kept, lifetime};
+use crate::forms::{MOVES_AT, RESERVES};
 use crate::timers::{DueList, Timer};
 
 const SECOND: Micros = 1_000_000;
@@ -309,6 +310,22 @@ fn f10_becoming_kept_cancels_and_becoming_loose_starts_one_timer() {
         Some(Fired::Waits(id(OWNED)))
     );
     assert!(w.loose.released(&w.tree, id(OWNED)));
+}
+
+/// #11327: a loose thing somebody only moves at waits for them at its end, as one reserved does.
+#[test]
+fn i11327_a_thing_somebody_only_moves_at_outlasts_them() {
+    let mut w = set_down(1);
+    w.write(entry(&w, link(9_200, MOVES_AT, LOOSE), 40 * SECOND));
+    let t = w.due.fire(Micros::MAX).expect("a timer");
+    assert_eq!(t.node, id(LOOSE));
+    let fired = w.loose.fire(&w.tree, &t, |_| false);
+    assert_eq!(fired, Some(Fired::Waits(id(LOOSE))));
+    w.write(entry(&w, Change::Unlink { link: id(9_200) }, 2 * HOUR));
+    assert!(
+        w.loose.released(&w.tree, id(LOOSE)),
+        "ends once they are done"
+    );
 }
 
 fn entry(w: &World, change: Change, at: Micros) -> Effect {

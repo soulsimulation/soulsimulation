@@ -14,7 +14,7 @@
 //!   obstacle for it). Crossing a shut door is stand, open, cross: the opening is part of the walk order the agent
 //!   wrote (a cross leg; the proof walker in `sim/tests/links.rs` writes one), and it is an effect in the stream, a set of the door's field with the event its kind
 //!   declares ([`opened_event`]: `eden:door_opened` for Eden's door). The room end owns the doorway link and the door
-//!   names it (its field 7); the door node owns its own `open` ([`F_OPEN`]) and `locked` ([`F_LOCKED`]) fields.
+//!   names it (its field 7); the door node owns its own `open` ([`F_OPEN`]) field, and those that keep it shut ([`locks`]).
 //!   Opening needs hands: a body without them is refused at a shut door as `door-needs-hands`, and
 //!   the door stays shut. No kind says "close behind" yet, so a door crossed stays open.
 //! - **What a link that cannot be crossed is.** A doorway with no width left for the centre (N3's four hall back
@@ -59,13 +59,14 @@
 //!   ground or dry ground meets swimming water, a [`Kind::Swim`] (`souls:swim`). No link of the tree (its id is
 //!   derived, [`shore_id`]): the routes find them along the edges the open ground's pieces share (`crate::routes`).
 //!
-//! Not here: routes (N5), the mover and walking (N6, N7), turns at a link (N8), who may pass (F6), boarding a moving frame (N12, [`boarding`]), a
-//! locked door (the door's `locked` field is not read yet), the durable log (K4).
+//! Not here: routes (N5), the mover and walking (N6, N7), turns at a link (N8), who may pass (F6), boarding a moving frame (N12, [`boarding`]),
+//! locked doors ([`locks`], #11442), the durable log (K4).
 
 pub mod about;
 pub mod boarding;
 pub mod climb;
 pub mod last_way;
+pub mod locks;
 pub mod swept;
 pub mod turns;
 
@@ -118,6 +119,10 @@ pub fn opens_by(door: &NodeRef<'_>) -> u64 {
     }
 }
 
+/// #11383: a door's mark, 1 while it stands open only for those walking through it, so that the world shuts it behind the
+/// last one, after a start too; 0 or none on any other. The world writes it, nobody outside the engine reads it.
+pub const F_IN_PASSING: u64 = 174;
+
 /// Whether the door `door` of `tree` is shut; one that is gone counts as shut.
 pub fn door_shut(tree: &Tree, door: Id) -> bool {
     let n = tree.handle(door).and_then(|h| tree.node(h));
@@ -132,8 +137,6 @@ pub const F_LEVEL: u64 = 5;
 /// The event an opening of Eden's door carries, and the name any door falls back to ([`opened_event`]); its field 1
 /// is the doorway link.
 pub const DOOR_OPENED: &str = "eden:door_opened";
-/// A door's field: 1 locked, 0 not (the door entry's `locked`). The door node holds it, as it holds [`F_OPEN`].
-pub const F_LOCKED: u64 = 24;
 
 /// The event an opening of a door of kind `kind` emits: the one its kind declares. Eden's door (`eden:door`) declares
 /// `door_opened`, so `eden:door_opened`. Until K3 loads kinds' entries the tree holds no kind's events (Eden's doors
@@ -1691,6 +1694,12 @@ pub struct Doors {
     /// Every effect written, in order: the stream.
     pub stream: Vec<Effect>,
     asks: BTreeMap<Id, (Id, Cause, Actor)>,
+    /// #11383: where the world's own record says when a door stands open (a served world), each that somebody may go
+    /// through now, with the time from which it is drawn open. `None` where nothing keeps such a record: a door is open as
+    /// soon as it is asked.
+    pub ready: Option<BTreeMap<Id, i64>>,
+    /// Who stands at a door that is not ready, door and body: for the world to take and answer in [`Doors::ready`].
+    pub waiting: BTreeSet<(Id, Id)>,
 }
 
 impl Doors {
@@ -1701,7 +1710,21 @@ impl Doors {
             next,
             stream: Vec::new(),
             asks: BTreeMap::new(),
+            ready: None,
+            waiting: BTreeSet::new(),
         }
+    }
+
+    /// Whether `body` may go through `door` at world time `at`; one that may not yet is noted as waiting there (#11383).
+    pub fn lets(&mut self, door: Id, body: Id, at: i64) -> bool {
+        let Some(ready) = &self.ready else {
+            return true;
+        };
+        let yes = ready.get(&door).is_some_and(|from| *from <= at);
+        if !yes {
+            self.waiting.insert((door, body));
+        }
+        yes
     }
 
     /// Asks that `door` (standing in `link`) be opened, by `actor` for the order `cause`.

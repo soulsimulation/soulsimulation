@@ -114,9 +114,10 @@ test('pointed arches and filled lancet outlines expand to ordinary kit shapes', 
   refusal({ kind: 'extrude', at: [0, 0, 0], outline: 'lancet', size: [4, 1, .1] }, 'shapes.0');
   refusal({ ...box, outline: 'lancet' }, 'outline');
 });
-test('96 authored entries and 512 expanded primitives have separate hard limits', () => {
+test('a kit has at most 512 authored entries and 512 expanded primitives', () => {
   assert.equal(expand({ ...box, repeat: { n: L.kitExpandedShapes, step: [1, 0, 0] } }).shapes.length, 512);
-  assert.throws(() => expandKitProgram({ shapes: Array.from({ length: 97 }, () => box) }));
+  assert.equal(expandKitProgram({ shapes: Array.from({ length: L.kitShapes }, () => box) }).shapes.length, 512);
+  assert.throws(() => expandKitProgram({ shapes: Array.from({ length: L.kitShapes + 1 }, () => box) }));
   refusal({ ...box, repeat: { n: 512, step: [1, 0, 0] }, mirror: true }, 'shapes.0');
   refusal({ ...box, repeat: { n: 1e9, step: [1, 0, 0] } }, 'repeat.n');
   for (const n of [0, -1, .5]) refusal({ ...box, repeat: { n, step: [1, 0, 0] } }, 'repeat.n');
@@ -132,7 +133,7 @@ test('v2 programs retain authored instructions and expanded shapes get K1 field/
   assert.throws(() => expandKitProgram({ v: 2, shapes: [{ ...box, repeat: { n: 2, step: [1, 0, 0] }, mystery: 1 }] }), e => e instanceof z.ZodError && e.issues.some(i => i.path.join('.') === 'shapes.0.mystery' && /fix:/.test(i.message)));
   const expanded = expandKitProgram({ v: 2, shapes: [{ kind: 'sphere', at: [0, 1, 0], repeat: { n: 100, step: [2, 0, 0] } }] });
   assert.equal(expanded.shapes.length, 100); assert.equal(plainKitArgs.safeParse(expanded).success, true);
-  assert.equal(kitArgs.safeParse(expanded).success, false, 'plain arrays are still authored entries at admission');
+  assert.equal(kitArgs.safeParse(expanded).success, true, 'what a program expands to may also be written out');
 });
 test('expanded v2 shapes obey the K1 triangle bound and the served viewer contract', () => {
   const input = { v: 2, shapes: [{ kind: 'rbox', at: [0, 1, 0], segments: 8, repeat: { n: 24, step: [2, 0, 0] } }] };
@@ -159,6 +160,11 @@ test('v2 holes and loft outlines resolve numeric expressions before geometric va
   const expanded = expandKitProgram({ v: 2, shapes: [{ kind: 'extrude', at: [0, 0, 0], polygon: square, holes: [inner] }, { kind: 'loft', at: [5, 0, 0], polygon: square, top: inner, h: '$height' }] }, { r: 1, height: 3 });
   assert.deepEqual(expanded.shapes[0].holes, [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]);
   assert.deepEqual(expanded.shapes[1].top, expanded.shapes[0].holes![0]); assert.equal(expanded.shapes[1].h, 3);
+});
+test('many shapes are bounded by their triangles in contract 1 too; the 96 it always took are as they were', () => {
+  const ball = { kind: 'sphere', at: [0, 0, 0], r: 1, segments: 32 }, of = (n: number) => plainKitArgs.safeParse({ v: 1, shapes: Array.from({ length: n }, () => ball) }).success;
+  assert.ok(96 * kitShapeTriangles(ball as never, 0.04, 1) > L.defTris); assert.deepEqual([of(96), of(97)], [true, false]);
+  assert.equal(plainKitArgs.safeParse({ v: 1, shapes: Array.from({ length: L.kitShapes }, () => box) }).success, true);
 });
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/kit-programs/${name}.json`, import.meta.url), 'utf8'));
 const colliderKey = (o: unknown) => JSON.stringify(o, (_k, v) => typeof v === 'number' ? Math.round(v * 1e8) / 1e8 : v);
