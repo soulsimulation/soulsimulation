@@ -157,6 +157,8 @@ export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, mo
     if (shapeOf) for (const kind of new Set([...made].map((id) => then.get(id)!.kind))) if (!defines.some((n) => plain(n.defines!) === plain(kind))) { const d = shapeOf(kind) as NodeRec | null; if (d) defines.push(d); }
     reader.apply([...defines, ...like.values(), ...[...frames, ...made].flatMap((id) => { const n = then.get(id); return n ? as(n) : []; })] as never, []);
     const d = reader.next({ seq: 0, model: { entities: new Map([...like.values()].map((n) => [n.origin!, model.entities.get(n.origin!)!])), defs: { has: () => false }, resolvedDef: (ref: string) => model.resolvedDef(ref) } } as never, 0, undefined, made);
+    { const by = new Map<string, string[]>(); for (const id of made) { const n = then.get(id)!, u = ((d?.diff.upserts ?? []) as Entity[]).find((e) => e.id === entityId(id)); (by.get(n.kind) ?? by.set(n.kind, []).get(n.kind)!).push(u ? u.def.slice(0, 40) + (((d?.diff.defs ?? []) as StoredDef[]).some((x) => x.ref === u.def) ? '+' : '-') : 'none ' + (n.origin ?? '') + ' ' + (n.parent ?? '')); }
+      for (const [k, l] of by) if (/rack|beam|joist|upright|deck|ply/.test(k)) console.warn('L7 made', k.slice(0, 40), l.length, l[0], 'defines', defines.filter((n) => plain(n.defines!) === plain(k)).map((n) => n.id.slice(0, 30) + ' ' + n.defines!.slice(-8) + ' ' + (n.entry?.length ?? 'noentry')).join(',')); }
     const defs = new Map(((d?.diff.defs ?? []) as StoredDef[]).map((x) => [x.ref, x]));
     for (const e of (d?.diff.upserts ?? []) as Entity[]) out.set(e.id, { e, defs: defs.has(e.def) ? [defs.get(e.def)!] : [] });
   }
@@ -290,6 +292,7 @@ export class ThingsPast {
       s.pictures.set(id, { e: { ...e, ...away, ...(e.shape ? {} : { p: [...t.pose!.p], r: Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)) }), state: { ...e.state, ...t.state } } as Entity, defs: [] });
       ask.splice(i, 1);
     }
+    { const c = new Map<string, number>(); for (const n of s.then.values()) if (/rack|beam|joist|upright|deck|ply/.test(n.kind)) c.set(n.kind.slice(0, 40), (c.get(n.kind.slice(0, 40)) ?? 0) + 1); const w = [...s.things.values()].filter((t) => /rack|beam|joist|upright|deck|ply/.test(s.then.get(t.node)?.kind ?? '')).length; const key = JSON.stringify([...c]) + w; if (key !== (globalThis as any).__l7) { (globalThis as any).__l7 = key; console.warn('L7 then', key); } }
     if (ask.length) for (const [id, p] of picturesOf(new Set(ask.map(([, n]) => n.id)), s.then, now, m, this.stateOf(host), (kind) => s.from.parts.shapeOf?.(kind) ?? null)) s.pictures.set(id, p);
     let all = true;
     for (const [id, n, record] of need) {
