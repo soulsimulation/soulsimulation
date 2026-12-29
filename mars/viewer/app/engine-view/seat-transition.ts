@@ -11,6 +11,10 @@ const TRAVEL = 0.8;
 /** #7742: how long a rise leans out of its seat after its contact (s), the clip's own time for its travel. A longer step
  *  off is drawn upright for the rest of it, and walked (#7746, take-gestures.ts `glideOf`). */
 export const RISE_LEAN = TRAVEL * STAND_UP;
+/** #11713: how late in a sit's glide its travel comes: 1 lowers the body evenly on the way, so beside the seat it was half seated and
+ *  then slid onto it. By this the hips are still nearly as high as they stood at a chair's front edge, and come down over it no faster
+ *  than one sits down (1.7 m/s at most; 2 let them drop). Both ends stay the world's own. */
+const ONTO = 1.7;
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 
 function seatPlan(c: PostureChange | undefined, activity: string, base: string | undefined, offset: number): ReturnType<typeof seatTransition> {
@@ -26,7 +30,7 @@ function seatPlan(c: PostureChange | undefined, activity: string, base: string |
   }
   const entering = to === 'seat', duration = entering ? SIT_DOWN : STAND_UP;
   if (c.timing) {
-    // P5d D1b: played over the world's record, not from the contact. A sit travels 0 .. 0.8 over [S, C] and settles
+    // P5d D1b: played over the world's record, not from the contact. A sit travels 0 .. 0.8 over [S, C], late (`ONTO`), and settles
     // 0.8 .. 1 over [C, E]; a rise leans 1 .. 0.8 in the seat over [S, C] and travels 0.8 .. 0 over [C, L]. A record
     // with no time in the seat (a sit cut before contact, gliding back) travels from where the clip had got to.
     // #7742: a rise's travel out of the seat (0.8 .. 0) takes at most the clip's own time for it: a longer step off (a
@@ -36,7 +40,7 @@ function seatPlan(c: PostureChange | undefined, activity: string, base: string |
     let q: number;
     if (entering) {
       const at = Math.max(start, TRAVEL);
-      q = age < k && k > s ? start + (at - start) * clamp01((age - s) / (k - s)) : at + (1 - at) * (l > k ? clamp01((age - k) / (l - k)) : 1);
+      q = age < k && k > s ? start + (at - start) * clamp01((age - s) / (k - s)) ** ONTO : at + (1 - at) * (l > k ? clamp01((age - k) / (l - k)) : 1);
     } else {
       const at = k > s ? Math.min(start, TRAVEL) : start;
       q = age < k && k > s ? start + (at - start) * clamp01((age - s) / (k - s)) : at * (1 - (l > k ? clamp01((age - k) / (l - k)) : 1));
