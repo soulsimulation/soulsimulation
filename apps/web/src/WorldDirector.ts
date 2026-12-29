@@ -84,8 +84,9 @@ export class Memory {
   add(r: ShotRecord) { this.list.push(r); while (this.list.length && this.list[0].t1 < r.t1 - MEMORY) this.list.shift(); }
   clear() { this.list.length = 0; }
 }
-/** `bridge` (#6511): a view cut to while a story is live, the one nearest the next story; held BRIDGE_HOLD. */
-export type LandmarkChoice = { kind: 'landmark'; key: string; label: string; score: number; landmark: Landmark; since: number; bridge?: true };
+/** `bridge` (#6511): a view cut to while a story is live, the one nearest the next story; held BRIDGE_HOLD. `near` (#10945): cut to while
+ *  somebody does something, for somebody awake is near it: the page films this one, not another that its tour would draw. */
+export type LandmarkChoice = { kind: 'landmark'; key: string; label: string; score: number; landmark: Landmark; since: number; bridge?: true; near?: true };
 export type DirectorChoice = SubjectChoice | LandmarkChoice;
 
 /** DIRECTOR2: never two cuts within MIN_CUT seconds; an event is "fresh" (worth a visit) for FRESH seconds; arrivals score for ARRIVAL. */
@@ -563,6 +564,7 @@ export class WorldDirector {
     // (#11098: several of the rules keep the choice on screen; a Soul or scene the page has refused is none. A view's refusal only means: leave it now)
     const found = this.carrying(input, all) ?? this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), choice = found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always(input, raw);
     if (choice) this.soulFirst = false;
+    if (aside && choice?.kind === 'landmark' && choice.key !== this.current?.key) choice.near = true;
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
     if (choice && choice.key !== this.current?.key) {
