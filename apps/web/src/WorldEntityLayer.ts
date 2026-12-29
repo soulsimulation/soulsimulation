@@ -69,7 +69,7 @@ import { applyWorldRealism } from './WorldEdenRealism.ts';
 import { stepSurfaceKit } from './WorldEdenSurfaceKit.ts';
 import { seaMurk, waterMaterial, waterMesh } from './gen-mesh/water.ts';
 import { assetUrl, loadAsset } from './gen-mesh/gltf-assets.ts';
-import { FAR_HALF_M, corners, farGeometry, farMaterials, FAR_PICTURE_BYTES, LIGHT_CORNERS, pictureBytes, together, type Stands } from './far-forms.ts';
+import type { Stands } from './far-forms.ts';
 import { modelLoads, PHONE_TIGHT_LOADS } from './gen-mesh/model-loads.ts';
 import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
@@ -287,14 +287,17 @@ export class WorldEntityLayer {
       const wp = m.worldPose(e), box = (def as unknown as { size: { box: number[] } }).size.box, c = Math.abs(Math.cos(wp.yaw)), s = Math.abs(Math.sin(wp.yaw)), hx = box[0]! / 2 * wp.s, hz = box[2]! / 2 * wp.s;
       all.push({ id: e.id, x: wp.x, z: wp.z, hx: hx * c + hz * s, hz: hx * s + hz * c });
     }
-    this.houses = together(all);
+    this.houses = this.farCode?.together(all) ?? new Map();
   }
   private farBig(e: Entity): boolean {
     if (e.in.parent === 'world' && (e as { shape?: unknown }).shape) return true;
     const box = e.in.parent === 'world' ? (this.model!.resolvedDef(e.def) as { size?: { box?: unknown } } | undefined)?.size?.box : null;
-    return Array.isArray(box) && box.length === 3 && Math.hypot(Number(box[0]) || 0, Number(box[1]) || 0, Number(box[2]) || 0) / 2 * Math.max(1, Math.abs(Number((e as { s?: unknown }).s)) || 1) >= FAR_HALF_M;
+    return Array.isArray(box) && box.length === 3 && Math.hypot(Number(box[0]) || 0, Number(box[1]) || 0, Number(box[2]) || 0) / 2 * Math.max(1, Math.abs(Number((e as { s?: unknown }).s)) || 1) >= (this.farCode?.FAR_HALF_M ?? Infinity);
   }
+  /** Loaded only where it is used: on a phone, in a world with very many things. */
+  private farCode: typeof import('./far-forms.ts') | null = null;
   private farStep(m: WorldModel, ring: StreamRing, until: number) {
+    const far = this.farCode; if (!far) return;
     if (this.farGroup.parent !== this.thingsGroup.parent) this.thingsGroup.parent?.add(this.farGroup);
     for (const [id, f] of this.farForms) if (f.mesh) f.mesh.visible = !this.drawn.has(id);
     if (!this.farQueue?.length && performance.now() - this.farLook < 1000) return;
@@ -317,9 +320,9 @@ export class WorldEntityLayer {
         let built: THREE.Object3D | null = null; try { built = buildOnce(() => this.build(e, def)); } catch { /* it has no simple form: drawn when the camera comes */ } this.dropParts('streamParts');
         if (!built) { this.farForms.set(e.id, { e, mesh: null }); this.farStats.none++; (this.farStats.kinds[def.ref ?? e.def] ??= 0); this.farStats.kinds[def.ref ?? e.def]!++; continue; }
         if (typeof built.userData.instanceKey === 'string' && instanceable(built)) { this.retainGeometry(built); disposeObject(built); this.releaseGeometry(built); this.keepWhole(e); continue; }
-        const n = corners(built); if (n > 0 && n < LIGHT_CORNERS && (this.farPictures += pictureBytes(built, new Set())) <= FAR_PICTURE_BYTES) { this.retainGeometry(built); disposeObject(built); this.releaseGeometry(built); this.keepWhole(e, 'light'); continue; }
-        made = true; const wp = m.worldPose(e), mesh = new THREE.Mesh(NO_SHAPE, farMaterials()); mesh.name = 'far form'; mesh.position.set(wp.x, wp.y, wp.z); mesh.rotation.set(0, wp.yaw, 0); applyTilt(mesh, e); mesh.scale.setScalar(wp.s); mesh.updateMatrix(); mesh.matrixAutoUpdate = false; mesh.raycast = () => {};
-        this.retainGeometry(built); const g = farGeometry(built, mesh.matrix); disposeObject(built); this.releaseGeometry(built); letGoShapes(built);
+        const n = far.corners(built); if (n > 0 && n < far.LIGHT_CORNERS && (this.farPictures += far.pictureBytes(built, new Set())) <= far.FAR_PICTURE_BYTES) { this.retainGeometry(built); disposeObject(built); this.releaseGeometry(built); this.keepWhole(e, 'light'); continue; }
+        made = true; const wp = m.worldPose(e), mesh = new THREE.Mesh(NO_SHAPE, far.farMaterials()); mesh.name = 'far form'; mesh.position.set(wp.x, wp.y, wp.z); mesh.rotation.set(0, wp.yaw, 0); applyTilt(mesh, e); mesh.scale.setScalar(wp.s); mesh.updateMatrix(); mesh.matrixAutoUpdate = false; mesh.raycast = () => {};
+        this.retainGeometry(built); const g = far.farGeometry(built, mesh.matrix); disposeObject(built); this.releaseGeometry(built); letGoShapes(built);
         if (!g) { this.keepWhole(e, 'empty'); continue; }
         mesh.geometry = g; mesh.castShadow = mesh.receiveShadow = true;
         this.farGroup.add(mesh); mesh.updateMatrixWorld(true); this.farForms.set(e.id, { e, mesh }); this.staticRevision++;
@@ -937,6 +940,7 @@ export class WorldEntityLayer {
     this.building = true;
     try {
     await nextTask(); if (signal.aborted) return;
+    if (this.streaming?.phone && !this.farCode) { this.farCode = await import('./far-forms.ts').catch(() => null); if (signal.aborted) return; }   // #8120: without it, what is far is left out
     // the loading bar's total: VOCAB-MECH lazy GLBs (gen-mesh/lazy-assets.ts) — only the eager set, nearest the arrival
     // lane PERF: nearest the arrival target (entity-arrival.ts frames the centre of what was built; ?at= for shots), not the origin
     const m0 = this.model, q = new URLSearchParams(location.search), at = q.get('at')?.split(',').map(Number), eyeQ = q.get('eye')?.split(',').map(Number);
