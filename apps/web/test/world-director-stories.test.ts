@@ -94,7 +94,8 @@ test('#6506 A4: no stories and nobody talking, or the switch off, gives exactly 
   // (#10945: none of the views has near it one of those who read, wave, clap and dance, so after the opening none is a scene while they do)
   const main=["landmark:commons@|0","soul:g1@g1|7","soul:r@r|31","soul:s2@s2|50","soul:g1@g1|66.25","soul:r@r|90.25","soul:d@d|114.25","group:w2@w2|138.25","soul:g1@g1|144.25","soul:s1@s1|168.25","soul:g2@g2|176.25","soul:r@r|200.25","soul:g1@g1|224.25","soul:s2@s2|248.25","soul:g2@g2|256.25","soul:r@r|280.25"];
   // (#10945: in Broadcast's own mode the two who sit in silence, on from 50 s, are left after twelve seconds for the one who claps, and not gone back to within half a minute)
-  const broadcast=["landmark:commons@|0","soul:g1@g1|7","soul:r@r|31","soul:s2@s2|50","soul:g2@g2|62","group:g3@g3|86","soul:r@r|94","soul:d@d|118","soul:s1@s1|142","soul:g2@g2|150","soul:g1@g1|174","soul:r@r|198","soul:s2@s2|222","soul:g1@g1|230","soul:g2@g2|254","soul:r@r|278"];
+  // (and from the two who wave and clap side by side, on since 150 s, a short look at the one who reads, and back)
+  const broadcast=["landmark:commons@|0","soul:g1@g1|7","soul:r@r|31","soul:s2@s2|50","soul:g2@g2|62","group:g3@g3|86","soul:r@r|94","soul:d@d|118","soul:s1@s1|142","soul:g2@g2|150","soul:g1@g1|174","soul:r@r|190.25","soul:g2@g2|196.25","soul:s2@s2|220.25","soul:r@r|228.25","soul:g1@g1|234.25","group:w2@w2|258.25","soul:g2@g2|264.25","soul:r@r|288.25"];
   const L3=L;
   const scene=(t:number):DirectorInput=>({bodies:[
     body('w1',10+Math.sin(t/20)*15,t%40,'walk'),body('w2',-20+t%30,5,'walk'),body('r',70,-5,t%90<50?'read':'idle'),
