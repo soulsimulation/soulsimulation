@@ -1,9 +1,12 @@
 // #8120: the camera's map on a phone in a world with very many things (client.ts loads this file there and nowhere else).
 
 import type { SpaceMap } from './space-map.ts';
-import { bodyKind, type MapNode } from './inputs.ts';
+import type { MapNode } from './inputs.ts';
 import type { SpaceIn, SpaceOut } from './space-map.worker.ts';
-import { forMap, type SpaceMapClient } from './client.ts';
+import type { SpaceMapClient } from './client.ts';
+
+/** It is handed what the map reads of the stream (client.ts forMap), and nothing else of that file: so it drags none of it along. */
+export type MapOnce = { feed(msg: SpaceIn): void; stop(): void };
 
 type Change = { nodes: MapNode[]; removed: string[] };
 /** The fields of a record the map reads (inputs.ts MapNode, every one of it: the type sees to that). The rest of a record (names, looks,
@@ -18,7 +21,7 @@ export const ONCE = Object.freeze({ afterMs: 25_000, slice: 512, restMs: 2000 })
  *  holds (#8120: with a copy of every record it was some 275 MB of the page in Eden, measured in Apple's engine; a phone's Safari has not that
  *  to spare). Until then the camera has no map, as before any world's first tiles; afterwards it has the world as the page found it, without
  *  later edits. A new snapshot draws it again. */
-export function startMapOnce(once: number, make: () => Worker, map: SpaceMap, stats: SpaceMapClient['stats']): SpaceMapClient {
+export function mapOnce(once: number, make: () => Worker, map: SpaceMap, stats: SpaceMapClient['stats']): MapOnce {
   let worker: Worker | null = null, timer: ReturnType<typeof setTimeout> | undefined;
   /** Drawn once: the records the worker has not had yet, as the stream last told them; null: nothing is drawn so, or it is done. */
   let left: Map<string, MapNode> | null = null, single = false;
@@ -43,11 +46,10 @@ export function startMapOnce(once: number, make: () => Worker, map: SpaceMap, st
   const change = ({ nodes, removed }: Change) => {
     if (!left) return;   // drawn, and its worker gone
     for (const id of removed) left.delete(id);
-    const had = nodes.filter((n) => { if (worker && !left!.has(n.id)) return true; if (!bodyKind(n)) left!.set(n.id, n); return false; });
-    const m = worker && forMap({ t: 'part', p: { nodes: had, removed } }); if (m) worker!.postMessage(m);
+    const had = nodes.filter((n) => { if (worker && !left!.has(n.id)) return true; left!.set(n.id, n); return false; });
+    if (worker && (had.length || removed.length)) worker.postMessage({ t: 'part', p: { nodes: had, removed } } satisfies SpaceIn);
   };
   return {
-    map, stats,
     feed(msg) {
       const whole = msg.t === 'snapshot' ? msg.s as Change | null | undefined : null;
       if (whole) {
@@ -55,14 +57,13 @@ export function startMapOnce(once: number, make: () => Worker, map: SpaceMap, st
         if (single) {
           letGo();
           const ground = (n: MapNode) => !!n.farBox || !!n.tiles?.length, first = whole.nodes.filter(ground);   // the world's own ground before what stands on it
-          left = new Map([...first, ...whole.nodes].filter((n) => !bodyKind(n)).map((n) => [n.id, n]));
+          left = new Map([...first, ...whole.nodes].map((n) => [n.id, n]));
           timer = setTimeout(() => { timer = undefined; start(); hand(); }, ONCE.afterMs);
           return;
         }
       } else if (single && msg.t === 'part') { change(msg.p as Change); return; }
-      const m = forMap(msg); if (!m) return;
       if (!worker) start();
-      worker!.postMessage(m);
+      worker!.postMessage(msg);
     },
     stop() { letGo(); },
   };

@@ -1,8 +1,8 @@
 // #8120: the camera's map on a phone in a very large world (once.ts): drawn once, later and in slices, and then its worker goes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startSpaceMap, type SpaceMapClient } from './client.ts';
-import { ONCE, startMapOnce } from './once.ts';
+import { forMap, startSpaceMap, type SpaceMapClient } from './client.ts';
+import { ONCE, mapOnce } from './once.ts';
 import { SpaceMap } from './space-map.ts';
 import { SpaceWorkerState, type SpaceIn } from './space-map.worker.ts';
 import type { MapNode } from './inputs.ts';
@@ -42,7 +42,9 @@ function client(once: number | null) {
     made.push(w);
     return { addEventListener: (_: string, f: (e: unknown) => void) => { hear = f; }, postMessage: (m: SpaceIn) => { w.posted.push(m); }, terminate() { w.ended = true; } } as unknown as Worker;
   };
-  const space: SpaceMapClient = once === null ? startSpaceMap(make) : startMapOnce(once, make, new SpaceMap(), { lastMs: 0, updates: 0, changes: 0 });
+  if (once === null) return { made, space: startSpaceMap(make) };
+  const map = new SpaceMap(), stats = { lastMs: 0, updates: 0, changes: 0 }, on = mapOnce(once, make, map, stats);
+  const space: SpaceMapClient = { map, stats, stop: () => on.stop(), feed: (e) => { const m = forMap(e); if (m) on.feed(m); } };
   return { made, space };
 }
 const town = (n: number) => ({ t: 'snapshot', s: { nodes: [body('ann', 1), ...Array.from({ length: n }, (_, i) => node(`crate-${i}`, 'eden:crate', [(i % 60) * 3, 0, Math.floor(i / 60) * 3], { ...box, ...({ name: 'x' } as object), ...(i % 7 === 6 ? { parent: `crate-${n - 1}` } : {}) }))], removed: [] } });
