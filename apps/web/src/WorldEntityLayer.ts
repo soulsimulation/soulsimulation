@@ -1172,6 +1172,7 @@ export class WorldEntityLayer {
     const c=def.components,runs=hasMotion(def)&&(hasFlames(def)||!hasMotion({...def,components:{...c,light:undefined,lights:undefined,spin:undefined}} as StoredDef));
     // of one that moves otherwise (a car) its lamps alone: lit as they were then (#11079)
     const step=runs?(t:number)=>animate(object,e,def,t,{y:0,yaw:0}):c.light||c.lights?(t:number)=>syncLightGlow(object,e,def,m,t):undefined;step?.(this.now/1000);
+    weather(object,e,e.s??1);
     this.retainGeometry(object);
     // what it gave off then, in puffs of its own time; only while the picture stands in the scene
     const gave=(def as GivesOffDef).gives_off?`then ${this.picturesThen++}`:null;if(gave)this.givesOff().put(gave,def as GivesOffDef,e.state,()=>{for(let o:THREE.Object3D|null=object;o;o=o.parent)if(o===this.thingsGroup)return object;return null;},object,e.id);
@@ -2471,6 +2472,7 @@ export class WorldEntityLayer {
     const entity = { id: entry.id, def: resolved.def.ref, in: { parent: 'world' }, state: resolved.state,
       ...(entry.params ? { params: entry.params } : {}) } as Entity;
     const object = this.build(entity, resolved.def); if (!object) return null;
+    weather(object, entity, 1);   // #11553: worn in the hand as where it stood
     this.retainGeometry(object);
     const box = modelBox(resolved.def) ?? heldMeshBounds(object);
     if (box.isEmpty()) { disposeObject(object); this.releaseGeometry(object); return null; }

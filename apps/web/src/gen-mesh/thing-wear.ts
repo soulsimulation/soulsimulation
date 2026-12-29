@@ -5,7 +5,7 @@
  *  kind share a pool as the others do, the rest merge with each other (StaticBatchOwner.ts), and a thing without wear keeps its material,
  *  its pool and its program. */
 import * as THREE from 'three';
-import { keyValue } from '../rendering/look/first-load.ts';
+import { compileUnderLook, keyUnderLook, keyValue } from '../rendering/look/first-load.ts';
 import { isShadowProxyMaterial } from './shadow-proxy.ts';
 import { NO_EDGE, WORN, wornAmount } from './worn.ts';
 
@@ -35,7 +35,8 @@ function wornVariant(from: THREE.Material): THREE.Material {
   const m = from as THREE.MeshStandardMaterial;
   if (!m.isMeshStandardMaterial || m.transparent || isShadowProxyMaterial(m) || (m.emissiveIntensity > 0 && m.emissive.getHex() !== 0)) return from;
   const known = variants.get(m); if (known) return known;
-  const before = m.onBeforeCompile, key = m.customProgramCacheKey, plain = before === THREE.Material.prototype.onBeforeCompile;
+  // beneath the look, which on an open page has already written over the lines this one is put beside; it dresses the variant itself
+  const before = compileUnderLook(m), key = keyUnderLook(m), plain = before === THREE.Material.prototype.onBeforeCompile;
   const hook = function (this: THREE.Material, shader: Parameters<typeof before>[0], renderer: THREE.WebGLRenderer) {
     before.call(this, shader, renderer);
     shader.vertexShader = VERTEX + shader.vertexShader.replace('#include <color_vertex>', PLACE);

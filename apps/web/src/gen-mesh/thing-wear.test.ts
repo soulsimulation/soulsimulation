@@ -3,6 +3,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { StaticBatchOwner } from '../rendering/StaticBatchOwner.ts';
 import { EntityInstancer } from '../EntityInstancer.ts';
+import { setMaterialPatches } from '../rendering/look/material-hooks.ts';
 import { weather } from './thing-wear.ts';
 
 /** A post 2 m high, as a kind's builder gives it: shared geometry, one painted material, a pane of glass on top. */
@@ -38,6 +39,14 @@ test('a worn thing alone carries its numbers on its own vertices, and its glass 
   assert.equal((g.children[1] as THREE.Mesh).material, glass); assert.equal(g.userData.instanceKey, undefined);
   const { fragmentShader, vertexShader } = compiled(material), at = fragmentShader.indexOf('=worn(');
   assert.match(vertexShader, /vWornBy=/); assert.ok(at > fragmentShader.indexOf('<color_fragment>') && at < fragmentShader.indexOf('<lights_physical_fragment>'));
+});
+
+test('a thing that is made worn on an open page is drawn so, though the look has long rewritten its kind\'s material', () => {
+  const own = new THREE.MeshStandardMaterial({ name: 'seen' }), g = new THREE.Group(); g.add(new THREE.Mesh(shaft, own));
+  const line = '#include <normal_fragment_begin>', look = { id: 'same-text', patch: (s: { fragmentShader: string }) => { s.fragmentShader = s.fragmentShader.replace(line, '/* the look\'s own */'); } };
+  setMaterialPatches(own, [look as never], { record: {} } as never); assert.doesNotMatch(compiled(own).fragmentShader, /#include <normal_fragment_begin>/, 'the look has written over it');
+  weather(g, wears('100 100'), 1); const worn = bodyOf(g).material; assert.match(compiled(worn).fragmentShader, /=worn\(/);
+  setMaterialPatches(worn, [look as never], { record: {} } as never); assert.match(compiled(worn).fragmentShader, /the look's own[^]*=worn\(/, 'and the look comes over it as over any other');
 });
 
 test('worn things of one kind share a pool apart from the plain ones, each with its own numbers, also once it has grown', () => {
