@@ -13,7 +13,7 @@
 import type { Water } from '@souls/ground';
 import type { Entity, StoredDef } from '@souls/world-compiler';
 import { buildNodes } from './creator-build.ts';
-import { CreatorKinds, liveKinds } from './creator-kinds.ts';
+import { CreatorKinds, liveKinds, entityId as ID } from './creator-kinds.ts';
 import { layerId } from './entity-id.ts';
 import type { Made, PastThings } from './history-feed.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
@@ -157,7 +157,7 @@ export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, mo
     if (shapeOf) for (const kind of new Set([...made].map((id) => then.get(id)!.kind))) if (!defines.some((n) => plain(n.defines!) === plain(kind))) { const d = shapeOf(kind) as NodeRec | null; if (d) defines.push(d); }
     reader.apply([...defines, ...like.values(), ...[...frames, ...made].flatMap((id) => { const n = then.get(id); return n ? as(n) : []; })] as never, []);
     const d = reader.next({ seq: 0, model: { entities: new Map([...like.values()].map((n) => [n.origin!, model.entities.get(n.origin!)!])), defs: { has: () => false }, resolvedDef: (ref: string) => model.resolvedDef(ref) } } as never, 0, undefined, made);
-    { const by = new Map<string, string[]>(); for (const id of made) { const n = then.get(id)!, u = ((d?.diff.upserts ?? []) as Entity[]).find((e) => e.id === entityId(id)); (by.get(n.kind) ?? by.set(n.kind, []).get(n.kind)!).push(u ? u.def.slice(0, 40) + (((d?.diff.defs ?? []) as StoredDef[]).some((x) => x.ref === u.def) ? '+' : '-') : 'none ' + (n.origin ?? '') + ' ' + (n.parent ?? '')); }
+    { const by = new Map<string, string[]>(); for (const id of made) { const n = then.get(id)!, u = ((d?.diff.upserts ?? []) as Entity[]).find((e) => e.id === id || (e as unknown as { name?: string }).name === id || e.id.endsWith(id) || e.id === ID(id)); (by.get(n.kind) ?? by.set(n.kind, []).get(n.kind)!).push(u ? u.def.slice(0, 40) + (((d?.diff.defs ?? []) as StoredDef[]).some((x) => x.ref === u.def) ? '+' : '-') : 'none ' + (n.origin ?? '') + ' ' + (n.parent ?? '')); }
       for (const [k, l] of by) if (/rack|beam|joist|upright|deck|ply/.test(k)) console.warn('L7 made', k.slice(0, 40), l.length, l[0], 'defines', defines.filter((n) => plain(n.defines!) === plain(k)).map((n) => n.id.slice(0, 30) + ' ' + n.defines!.slice(-8) + ' ' + (n.entry?.length ?? 'noentry')).join(',')); }
     const defs = new Map(((d?.diff.defs ?? []) as StoredDef[]).map((x) => [x.ref, x]));
     for (const e of (d?.diff.upserts ?? []) as Entity[]) out.set(e.id, { e, defs: defs.has(e.def) ? [defs.get(e.def)!] : [] });
