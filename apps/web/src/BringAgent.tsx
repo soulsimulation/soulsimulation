@@ -7,6 +7,7 @@ import './BringAgent.css';
 import {copyText,manualCopyHint} from './clipboard.ts';
 import {countEvent} from './visitor-counts.ts';
 import {CHAT_APP_DOOR,ChatAppDoor} from './ChatAppDoor.tsx';
+import {soulExpected} from './soul-expected.ts';
 import {onFollowSoulRequest,requestFollowSoul} from './follow-soul-request.ts';
 const NEW_SOUL_ICON=<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.75" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg>;
 /** VF3: the "New Soul" button (top right of the Eden viewer) and its "Bring a new Soul to Eden" dialog. Opens on #join, so the link itself can be shared. */
@@ -19,6 +20,7 @@ export function BringAgent({auth,requireAuth=false,showButton=true,worldName,ren
  useEffect(()=>{const h=()=>{if(location.hash==='#join'){setPending(true);if(!requireAuth||auth.authed)setOpen(true);}};addEventListener('hashchange',h);return()=>removeEventListener('hashchange',h);},[auth.authed,requireAuth]);
  useEffect(()=>{if(resumeNewSoul(pending,requireAuth,auth.authed,worldUrl,port.storage)){setOpen(true);setPending(false);}},[pending,auth.authed,requireAuth]);
  useEffect(()=>{if(!open||!auth.authed||code)return;let live=true;void windowCode().then(c=>{if(live&&c)setCode(c);});return()=>{live=false;};},[open,auth.authed,code]);
+ useEffect(()=>{if(open&&auth.authed)soulExpected();},[open,auth.authed]);
  const close=()=>{setPending(false);setOpen(false);dismissNewSoul(worldUrl,port);};
  // QA2 F8: signed out, New Soul says why before the sign-in sheet (which only says "Welcome back"); a shared #join link too
  const [explain,setExplain]=useState(false),explained=useRef(false);

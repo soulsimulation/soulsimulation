@@ -3,6 +3,7 @@ import type {SampledEntity} from '../../../mars/viewer/engine/take/replay.ts';
 import type {Template} from '../../../mars/viewer/app/engine-view/people.ts';
 import {recordedBody,admittedBodyUrl} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
 import {worldPath} from './world-path.ts';
+import {loadAlone} from './quietly.ts';
 import {validateBodyRig} from '../../../mars/viewer/app/engine-view/body-rig.ts';
 import {LOOK_MODEL} from './humanoid/look.ts';
 import {firstRigs,type RigViewer} from '../../../mars/viewer/app/engine-view/rig-order.ts';
@@ -30,6 +31,9 @@ export class WorldBodyModels{
  private problem:(message:string)=>void;
  private retry:RetryOptions;
  constructor(loader:GLTFLoader,problem:(message:string)=>void,retry:RetryOptions={}){this.loader=loader;this.problem=problem;this.retry=retry;}
+ /** A Soul is expected: what every look needs comes now, not when its body stands there as a simple figure. In a world
+  *  without a Soul nothing has asked for it yet. A failure is the first look's to say: it asks again. */
+ expect(){if(!this.disposed)void loadAlone(()=>Promise.all([people(),compose().then(m=>m.humanoidKit(this.loader).warm())])).catch(()=>{});}
  sync(records:Readonly<Record<string,{kind:string;body?:unknown}>>,entities:Readonly<Record<string,SampledEntity>>){
   this.unresolved.clear();const looks:{id:string;p:readonly number[];start:()=>void;key:string}[]=[];const holds=(key:string)=>performance.now()-(this.composing.get(key)??-Infinity)<LOOK_HOLDS_MS;let alone=false;
   for(const [id,e] of Object.entries(entities)){const record=records[id];if(record?.kind!=='human')continue;const b=recordedBody(record.body,e.state);if(b?.family!=='humanoid')continue;
