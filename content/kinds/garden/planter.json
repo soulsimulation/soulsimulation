@@ -290,7 +290,7 @@
   },
   "text": {
     "card": "A planter: sow or plant, water, weed, feed; pick tomatoes, by hand: pick_one.",
-    "can_empty": "The watering can is empty: fill it first, at a tap, a sink or a rain barrel.",
+    "can_empty": "The watering can is empty: fill it first, at a tap, a sink, a rain barrel or a tank.",
     "soil_wet": "The soil is wet through: it takes no more water now.",
     "soil_full": "The soil holds four portions of compost, all it takes, until this plant is cleared or wilts.",
     "basket_full": "The basket has no room for three more: take some out of it, or bring another.",

@@ -753,7 +753,7 @@
   },
   "text": {
     "card": "A plant in a terracotta pot to carry in one hand; water it and it flowers.",
-    "can_empty": "The watering can is empty: fill it first, at a tap, a sink or a rain barrel.",
+    "can_empty": "The watering can is empty: fill it first, at a tap, a sink, a rain barrel or a tank.",
     "soil_wet": "The soil is wet through: it takes no more water now.",
     "plant": "plant",
     "flower_pot": "flower pot",

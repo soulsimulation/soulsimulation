@@ -299,7 +299,7 @@
  },
  "text": {
   "card": "A stone birdbath on a pedestal: top it up from a watering can, tip it out.",
-  "can_empty": "The watering can is empty: fill it first, at a tap, a sink or a rain barrel.",
+  "can_empty": "The watering can is empty: fill it first, at a tap, a sink, a rain barrel or a tank.",
   "already_full": "The birdbath is already full.",
   "already_empty": "The birdbath is already empty.",
   "garden": "garden",

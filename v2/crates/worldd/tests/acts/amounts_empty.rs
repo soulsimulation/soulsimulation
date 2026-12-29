@@ -560,14 +560,25 @@ fn a_bed_is_watered_with_what_is_in_the_can_and_an_empty_can_is_refused() {
         bed,
         (can, "eden:watering_can", beside_at(), count(28, 250), None),
     ]);
-    r.act(can, "take", &[], 10).act(it(), "water", &[], 20);
+    r.act(it(), "water", &[], 20);
+    assert_eq!(r.field(can, 28), Some(Value::Uint(250)), "not in the hand");
+    r.act(can, "take", &[], 10);
+    r.act(it(), "water", &[], 20);
     let soil = r.field(it(), 28);
     let soil = soil.as_ref().and_then(replica::timed::Timed::from_value);
     assert_eq!(soil.map(|t| t.value), Some(648_500), "250 g more, in mg");
     assert_eq!(r.field(can, 28), Some(Value::Uint(0)), "out of the can");
     r.act(it(), "water", &[], 20);
     assert!(r.why.contains("fill it first"), "it says: {}", r.why);
-    assert_eq!(r.ends(), ["take: yes", "water: yes", "water: field_differs"]);
+    assert_eq!(
+        r.ends(),
+        [
+            "water: thing.none-selected",
+            "take: yes",
+            "water: yes",
+            "water: field_differs"
+        ]
+    );
     r.world.stop();
 }
 
