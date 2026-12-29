@@ -1,12 +1,13 @@
 // The piano overlay observes the recorded seat/root and shared audible score.
-// It fits the hand to the immutable core/piano@1 keys with the existing arm IK.
+// It fits the hand to the keys before the body, where and as large as the world has them (#12026), with the existing arm IK.
 import * as THREE from 'three';
+import type {PlayedAt} from './activity-poses.ts';
 import {BODY_MODEL,ik,palm,setWorldQuat,swing,turn,type Arm} from './rig.ts';
 const V=()=>new THREE.Vector3();
 const P=(o:THREE.Object3D)=>o.getWorldPosition(V());
 /** Palm down and fingers gently curled toward the keys. Solve the wrist once,
  * preserving that orientation; no body/root, seat, bone length or score changes. */
-export function posePianoHand(arm:Arm,origin:THREE.Vector3,goal:THREE.Vector3,fwd:THREE.Vector3,right:THREE.Vector3,keyY:number,lift:number,weight:number,sampleSkin:(visit:(p:THREE.Vector3)=>void)=>void){
+export function posePianoHand(arm:Arm,origin:THREE.Vector3,goal:THREE.Vector3,fwd:THREE.Vector3,right:THREE.Vector3,keyY:number,[ahead,,aside,size]:PlayedAt,lift:number,weight:number,sampleSkin:(visit:(p:THREE.Vector3)=>void)=>void){
  if(arm.fingers.length!==16||weight<=0)return;
  const before=weight<1?[arm.upper,arm.lower,arm.hand,...arm.fingers,...arm.thumb].map(o=>({o,q:o.quaternion.clone(),p:o.position.clone()})):[];
  const f=palm(arm,V()).sub(P(arm.hand)).normalize(),across=P(arm.fingers[1]).sub(P(arm.fingers[13]));
@@ -25,10 +26,11 @@ export function posePianoHand(arm:Arm,origin:THREE.Vector3,goal:THREE.Vector3,fw
  const currentPalm=palm(arm,V()),wrist=P(arm.hand);
  if(arm.thumb.length===3){const tip=P(arm.thumb[2]),target=tip.clone().setY(currentPalm.y-.01);swing(arm.thumb[0],tip,target,1);}
  // Fit the actual skinned hand where it overlaps the keyboard, including the
- // thumb and palm. White keys are 12.5 mm below the highest black key surface.
+ // thumb and palm. The keys are 16 cm deep about their middle, the
+ // black ones 7 cm of that, and the white 12.5 mm lower than those; larger and smaller with the thing.
  const shift=goal.clone().sub(currentPalm),projected=V();shift.y=0;let dy=-Infinity;
  sampleSkin(p=>{projected.copy(p).add(shift).sub(origin);const depth=projected.dot(fwd),along=projected.dot(right);
-  if(depth>=.47&&depth<=.63&&Math.abs(along)<=.65){const top=keyY-(depth>=.555&&depth<=.625?0:.0125);dy=Math.max(dy,top-p.y);}
+  const on=(depth-ahead)/size;if(on>=-.08&&on<=.08&&Math.abs(along-aside)<=.65*size){const top=keyY-(on>=.005&&on<=.075?0:.0125*size);dy=Math.max(dy,top-p.y);}
  });
  if(!Number.isFinite(dy)){const low=Math.min(...[3,7,11,15].map(i=>P(arm.fingers[i]).y),...(arm.thumb.length?[P(arm.thumb.at(-1)!).y]:[]),currentPalm.y-.02);dy=keyY-low;}
  goal.y=currentPalm.y+dy+.002+lift;
