@@ -1276,7 +1276,7 @@ fn i11941_a_place_known_to_be_on_the_ground_is_walked_to_on_the_ground_from_a_de
         })
         .collect();
     let deck = format!(
-        r#"{{"id": "deck", "def": "core-platform@1", "ref": "core-platform@1", "parent": null,
+        r#"{{"id": "deck", "def": "core-table@1", "ref": "core-table@1", "parent": null,
             "pose": [-16000, 0, -8000, 0], "world": [-16000, 0, -8000, 0], "scale_ppm": 1000000, "name": "deck",
             "solids": [], "floors": [{{"level": 0, "y": 2400,
                 "polygon": [[-3000, -4000], [3000, -4000], [3000, 4000], [-3000, 4000]]}}{steps}]}}"#
