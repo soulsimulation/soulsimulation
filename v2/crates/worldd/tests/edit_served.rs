@@ -3838,6 +3838,13 @@ async fn g1f_a1_committed_seat_is_usable_and_occupied_removal_is_refused() {
     )
     .await;
     assert_eq!((blocked.kind, blocked.reason.as_str()), (2, "edit.in-use"));
+    // #11555: it names the Soul, the chair and what to do instead.
+    println!("#11555: {}", blocked.detail);
+    let show = replica::world_model::show;
+    let sitter = format!("Soul {} ", show(body_of(&w, w.souls[0])));
+    for said in [&sitter, &show(chair), "; fix: "] {
+        assert!(blocked.detail.contains(said), "{}", blocked.detail);
+    }
     let rose = send_ended(&mut soul, ask(2, "eden:rise", None)).await;
     assert_eq!(rose.kind, 1, "the Soul rises: {rose:?}");
     // P4d: the rise's move ends 0.3 s before its step off lands (`sim::slots::STEP_OFF`, 0.6 s from contact), and a
@@ -4525,6 +4532,8 @@ mod storeys_down;
 mod take_apart;
 #[path = "edit_served/take_entry.rs"]
 mod take_entry;
+#[path = "edit_served/tryout.rs"]
+mod tryout;
 #[path = "edit_served/turned.rs"]
 mod turned;
 #[path = "edit_served/two_bays.rs"]

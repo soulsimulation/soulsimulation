@@ -2460,6 +2460,76 @@ impl Slots {
         self.boardable_seat_unless(thing, now, None, &|_| false)
     }
 
+    /// When the cabin of `thing` that slot `slot` moves with next stands at its own stop from `from` on, with a crossing's
+    /// time of it left, if it does within [`PLATFORM_WAIT`]: who is there by then waits for it (#11813). Only on a ride
+    /// whose cabins come to the platform one after another (a big wheel): one that stands with all its seats at once and
+    /// then goes with all of them is asked for again when it stands.
+    pub fn cabin_comes(&self, thing: Id, slot: u64, from: Micros) -> Option<Micros> {
+        let from = self.judged(from);
+        let of = |r: &Run| next_own(r, from, crate::links::boarding::CROSSING);
+        let comes = of(self.runs.get(&(thing, slot))?)?;
+        let one_by_one =
+            (self.runs.range((thing, 0)..=(thing, u64::MAX))).any(|(_, r)| of(r) != Some(comes));
+        (one_by_one && comes.saturating_sub(from) <= PLATFORM_WAIT).then_some(comes)
+    }
+
+    /// When `body`, walking at `pace` µm a second from where it is now, is by the stand point of the seat `at`: the
+    /// straight way there and a quarter more, for the way round what is between.
+    fn by_its_stand(
+        &self,
+        c: &Controller,
+        body: Id,
+        at: Key,
+        pace: i64,
+        now: Micros,
+    ) -> Option<Micros> {
+        let from = c.body(body)?.pose.position;
+        let stand = self.places.get(&at)?.stand().ok()?;
+        let d = [stand.x - from.x, stand.z - from.z].map(i128::from);
+        let far = (d[0] * d[0] + d[1] * d[1]).isqrt();
+        let takes = far * 1_250_000 / i128::from(pace.max(1));
+        Some(now.saturating_add(i64::try_from(takes).ok()?))
+    }
+
+    /// Whether the cabin of `slot` of `thing` comes to the platform soon enough for `body`, asked now to sit in it, once
+    /// it has walked there at `pace` µm a second ([`Slots::cabin_comes`]).
+    pub fn cabin_in_time(
+        &self,
+        c: &Controller,
+        body: Id,
+        (thing, slot): (Id, u64),
+        pace: i64,
+        now: Micros,
+    ) -> bool {
+        (self.by_its_stand(c, body, (thing, slot), pace, now))
+            .is_some_and(|there| self.cabin_comes(thing, slot, there).is_some())
+    }
+
+    /// Of the places of `thing` that come to the platform one after another, the free one `body` waits for least once it
+    /// has walked there at `pace` µm a second, and of two such the one that stays longer (#11813): the one at the platform
+    /// now has left by the time a walk ends. None for a thing with no such places. `taken` as [`Slots::free_unless`] has
+    /// it.
+    pub fn free_soonest(
+        &self,
+        c: &Controller,
+        body: Id,
+        thing: Id,
+        pace: i64,
+        now: Micros,
+        taken: &dyn Fn(u64) -> bool,
+    ) -> Option<u64> {
+        (self.runs.range((thing, 0)..=(thing, u64::MAX)))
+            .filter(|(key, _)| self.free_spot(**key).is_some() && !taken(key.1))
+            .filter(|(key, _)| !self.by_name.contains_key(*key))
+            .filter_map(|(key, r)| {
+                let there = self.by_its_stand(c, body, *key, pace, now)?;
+                let comes = self.cabin_comes(thing, key.1, there)?;
+                Some((comes, std::cmp::Reverse(boards_until(r, comes)), key.1))
+            })
+            .min()
+            .map(|(.., slot)| slot)
+    }
+
     /// [`Slots::boardable_seat`] asked by `body`, whose own place is free to it, with no place free in each slot `taken`
     /// says is taken ([`Slots::free_unless`]).
     pub fn boardable_seat_unless(
@@ -6101,6 +6171,11 @@ struct Run {
 
 /// When run `r` next stands at one of its own stops with `left` of it to spare: `now` when it does now.
 fn next_own(r: &Run, now: Micros, left: Micros) -> Option<Micros> {
+    next_stand(r, now, left).map(|(from, _)| from)
+}
+
+/// [`next_own`], and until when it stands there.
+fn next_stand(r: &Run, now: Micros, left: Micros) -> Option<(Micros, Micros)> {
     r.own
         .iter()
         .filter_map(|station| {
@@ -6109,10 +6184,26 @@ fn next_own(r: &Run, now: Micros, left: Micros) -> Option<Micros> {
                 .into_iter()
                 .map(|stop| (stop.arrives.max(now), stop.leaves))
                 .find(|(from, leaves)| leaves.saturating_sub(*from) >= left)
-                .map(|(from, _)| from)
         })
         .min()
 }
+
+/// Until when run `r`, at one of its own stops at `now`, can be boarded: over the next of them too, where it goes from one
+/// straight to another (the two gondolas a big wheel has at its platform).
+fn boards_until(r: &Run, now: Micros) -> Micros {
+    use crate::links::boarding::CROSSING;
+    let mut until = now;
+    for _ in &r.own {
+        match next_stand(r, until, CROSSING) {
+            Some((from, leaves)) if from.saturating_sub(until) <= 5 * CROSSING => until = leaves,
+            _ => break,
+        }
+    }
+    until
+}
+
+/// How long at most one stands at a ride's platform for its cabin (#11813), µs: four minutes, a big wheel's whole round.
+pub const PLATFORM_WAIT: Micros = 240_000_000;
 
 /// When the moving thing on `t` next stands at `home` (µm) with `left` of its stop to spare, world µs (now while it
 /// does): at any station of its course that is its home (its own loop's first; a steered course's last, where it
