@@ -542,7 +542,7 @@ export class WorldBroadcast {
     }
     this.search = null;
     const rank = new Map(all.map(v => [v.id, v.rank]));
-    const landmarks: Landmark[] = [...(named?.landmarks ?? []).map(l => ({ ...l, rank: rank.get(l.id) ?? m.nightRank(l) })), ...s.ok.map(v => ({ id: v.id, label: v.label, p: v.p, target: v.target, rank: v.rank }))];
+    const landmarks: Landmark[] = [...(named?.landmarks ?? []).map(l => ({ ...l, rank: rank.get(l.id) ?? m.nightRank(l) })), ...s.ok.map(v => ({ id: v.id, label: v.label, p: v.p, target: v.target, rank: v.rank, ...(v.dull && { dull: v.dull }) }))];
     const views = [...(named?.views ?? []), ...s.ok];
     const tour = named?.tour ?? (s.ok.length ? this.foundTour ??= new WorldTour(views) : null);
     tour?.setViews(views);
