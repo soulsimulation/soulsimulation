@@ -583,7 +583,7 @@ fn i4932_a_crew_sets_its_load_down_beside_a_line_at_its_stop() {
 #[test]
 fn i10182_one_that_not_everybody_may_be_told_of_is_not_hauled() {
     let l = seeded("line-own");
-    // Served once, until what it wrote can be read: its log's first part, and the header its views' thread writes later.
+    // Served once, until what it wrote can be read: its log's first part.
     let (first, _) = l.serve(&[]);
     l.until("it is laid", |c| !c.calls.is_empty());
     drop(first);

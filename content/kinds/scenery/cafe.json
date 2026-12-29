@@ -2,6 +2,21 @@
   "format": "souls-entry/1",
   "kind": "eden:cafe",
   "owner": "thing",
+  "areas": {
+    "cafe": { "at_mm": [0, 100, 1320], "radius_mm": 1960 },
+    "kitchen": { "at_mm": [-1420, 100, -2020], "radius_mm": 1260 },
+    "washroom": { "at_mm": [2420, 100, -2020], "radius_mm": 1260 }
+  },
+  "forms": {
+    "go_to_room": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": { "room": { "type": "part" } },
+      "needs": [],
+      "steps": [{ "step": "walk_to", "point": { "arg": "room" } }],
+      "effects": []
+    }
+  },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "geometry": {"bounds_mm": [8000, 5220, 10000]},

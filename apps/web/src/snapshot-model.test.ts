@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldModel, coreLibrary, type Entity } from '@souls/world-compiler';
 import { snapshotModel } from './snapshot-model.ts';
+import { stateOf } from './v2-engine/source/stream-scene.ts';
+import type { NodeRec } from './v2-engine/source/source.ts';
 
 function snapshot() {
   const original = new WorldModel({ constants: { ground: 'land', extent: 100 }, seed: 'model' });
@@ -31,4 +33,20 @@ test('an abort between insertion slices rejects instead of publishing a partial 
   const controller = new AbortController(); let yields = 0;
   await assert.rejects(snapshotModel(snapshot(), controller.signal, async () => { yields++; controller.abort(); }), { name: 'AbortError' });
   assert.equal(yields, 1);
+});
+
+test('#11569: a world whose ground and sky have colours of their own opens, and has them from the first picture', async () => {
+  const world = (palette?: string) => ({ parent: null, sky: { 89: 'souls:eden-summer', ...(palette === 'snow' ? {} : { 176: [['mood:light', 16765144]] }) } }) as unknown as NodeRec;
+  const load = (ground: string) => {
+    const state = stateOf(world(ground), { groundPalette: `souls:${ground}` } as NodeRec);
+    return snapshotModel({ ...snapshot(), state } as never, new AbortController().signal, async () => {});
+  };
+  for (const ground of ['sand~863722~a8452a~b5614a~', 'snow']) {
+    const state = (await load(ground)).state as { ground: { palette: string }; sky: { palette: string; mood?: unknown } };
+    assert.equal(state.ground.palette, ground);
+    assert.equal(state.sky.palette, 'eden-summer');
+    assert.deepEqual(state.sky.mood, ground === 'snow' ? undefined : [['mood:light', 16765144]]);
+  }
+  const none = (await load('nothing-known')).state as { ground: { palette: string } };
+  assert.equal(none.ground.palette, 'grass', 'a palette no page knows is the default, as before');
 });

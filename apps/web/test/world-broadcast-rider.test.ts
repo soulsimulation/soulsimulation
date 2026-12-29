@@ -71,3 +71,13 @@ for (const aspect of [16 / 9, 9 / 16, 1]) test(`Broadcast never puts a rider's e
     assert.ok(r.pose.position[1] <= y + RIDER_EYE_MAX + 1e-9, `frame ${i}: eye ${(r.pose.position[1] - y).toFixed(1)} m over the floor`);
     assert.ok(clearsEnvelope(r.pose.position, [frame.a.p[0], y + 1.65, frame.a.p[2]], c), `frame ${i}: envelope between eye and rider`); }
 });
+test('#11457: something comes before the side a ride is filmed from: the picture jumps to a clear one, and that is a cut, there and nowhere else', () => {
+  const frame = ride(20), cam = new WorldBroadcast(); cam.hints = () => ({ soulEntity: () => null, eden: false, carriers: [{ p: [10, 20, 5], yaw: 0 }] });
+  const inner = cam as unknown as { framing: { path: string; cut: boolean } | null; rendered: { clear(p: readonly number[]): boolean; reach(a: readonly number[], b: readonly number[]): number; prepare(): void } };
+  let shut: readonly number[] | null = null; inner.rendered.prepare = () => {}; inner.rendered.reach = () => Infinity; inner.rendered.clear = (p) => !shut || Math.hypot(p[0]! - shut[0]!, p[2]! - shut[2]!) > 6;
+  let last: readonly number[] | null = null; const jumps: number[] = [], cuts: number[] = [];
+  for (let i = 0; i < 360; i++) { const r = cam.sample(frame, records, scene, 100 + i / 3, .05, 16 / 9, i / 30, 1 / 30), p = r!.pose!.position;
+    if (i >= 60) { if (Math.hypot(...p.map((x, k) => x - last![k]!)) > 1) jumps.push(i); if (inner.framing!.cut) cuts.push(i); }
+    if (i === 200) shut = [...p]; last = [...p]; }
+  assert.equal(jumps.length, 1); assert.deepEqual(cuts, jumps);
+});

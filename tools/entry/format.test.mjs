@@ -177,6 +177,7 @@ const ENGINE_V2_WORDS = {
   stairs: 'E12 (#2783) and SA-F14 (#2884): a spot a rider may not step onto is stairs, a door or a ladder',
   roles: 'B5 (#2724) and SA-G1a (#2872): an activity\'s roles, each a link type its members hold',
   name: 'SA-F13 (#2852): each outcome of a draw has a name, carried on its event',
+  when: 'SA-F15 (#2853): what begins a reaction', light: 'E6 (#2755): the world announces its light, which a reaction may begin at (SA-F15)',
   floor: 'SA-G1b (#2873) and B5 (#2724): an activity\'s now line names the role whose members have the floor',
 };
 
@@ -222,6 +223,13 @@ test('E107: a kind says whether the ground under its slots is blocked, "boxed" (
   assert.deepEqual(F.validateEntry(stand), []);
   const bad = copy(stand); bad.geometry.under = 'never';
   refused(bad, 'geometry.under', 'open');
+});
+
+test('#11864: a kind says how far round its middle nobody goes down on the ground, 1 to 2500 whole mm', () => {
+  const fire = load('content/kinds/camp/campfire.json');
+  assert.equal(fire.geometry.clear_mm, 900);
+  assert.deepEqual(F.validateEntry(fire), []);
+  for (const clear_mm of [0, -1, 2501, 900.5, '900', null]) { const bad = copy(fire); bad.geometry.clear_mm = clear_mm; refused(bad, 'geometry.clear_mm', '2500'); }
 });
 
 const row0 = kinds => kinds.get('mars:deck_row_2');
@@ -536,6 +544,17 @@ test('#11141: a gate is a doorway by itself, and names the state that says wheth
   assert.deepEqual(gate(), []);
   for (const more of [{doorway: 'shut'}, {doorway: true}, {bounds_mm: [799, 1320, 160]}, {deck: {width_mm: 3000}}]) assert.ok(gate(more).includes('geometry.doorway'), JSON.stringify(more));
   assert.ok(gate({}, {default: true}).includes('geometry.doorway'));
+});
+
+test('#11564: boxes and floors that stand while a state has a value name that state and its values', () => {
+  const box = [[0, 0, 100, 100, 0, 0, 500]], up = {field: 'open', is: ['false'], solids_mm: box}, down = {field: 'open', is: ['true'], floors: [{top_mm: 40, size_mm: [900, 900]}]};
+  const lid = (rows, more = {}) => { const e = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/kinds/containers/garden_gate.json', import.meta.url)), 'utf8')); delete e.geometry.doorway; Object.assign(e.geometry, {solids_mm: [], while: rows}, more); return F.validateEntry(e).map(f => f.path); };
+  assert.deepEqual(lid([up, down]), []);
+  assert.deepEqual(lid([up], {solids_mm: undefined}), ['geometry.solids_mm']);
+  assert.deepEqual(lid([up], {doorway: 'open'}), ['geometry.while']);
+  for (const [row, path] of [[{...up, field: 'shut'}, 'field'], [{...up, is: [false]}, 'is'], [{...up, is: ['maybe']}, 'is'], [{...up, solids_mm: []}, 'solids_mm'], [{...down, floors: [{top_mm: 40}]}, 'floors'], [{...up, tops: []}, 'tops']]) assert.deepEqual(lid([row]), [`geometry.while.0.${path}`]);
+  assert.ok(lid([{field: 'open', is: ['true']}]).includes('geometry.while.0'));
+  assert.ok(lid([{...up, solids_mm: Array(65).fill(box[0])}]).includes('geometry.solids_mm'));
 });
 
 test('#10434: every number of a kind lies within the range the world takes', () => {

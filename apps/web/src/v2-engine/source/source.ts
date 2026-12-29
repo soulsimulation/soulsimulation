@@ -24,6 +24,8 @@ export type NodeRec = {
   pos: [number, number, number];
   /** Orientation `[w, x, y, z]`, each scaled by 2^30. */
   rot: [number, number, number, number];
+  /** #11471: what it stands on (1) or floats in (3), its id, and how high over it, µm. */
+  support?: [number, string, number | null];
   /** The world time of its newest motion sample, when it has moved (a body). */
   at: number | null;
   /** Today's id of an imported thing (import-eden's field 1), the key of V17's model table (V8). */
@@ -56,10 +58,12 @@ export type NodeRec = {
   defBodies?: [string, string][];
   /** The open ground's palette (import-eden's field 103, `souls:<palette>`: desert, playa, grass …), when it names one. */
   groundPalette?: string;
+  /** A place's own ground colours (field 177, #11569), rows `[name, rgb]`. */
+  ownColours?: unknown;
   /** R4 (0.134): a creator's tint (replica `tint::F_TINT`, field 145): `[part, rgb]` rows, `tint:whole` for the whole
    *  thing and `part:<name>` for a part; empty once undone. Absent when the thing was never recoloured. */
   tint?: [string, number][];
-  /** #11553: how worn and how overgrown it looks (replica `weathered::F_WEATHERED`, field 175): `[worn, overgrown]`, per
+  /** #11553: how worn and how overgrown it looks (replica `weathered::F_WORN`, field 175): `[worn, overgrown]`, per
    *  cent; empty once undone. */
   weathered?: number[];
   /** A path thing's or a river's line `[x, z]` mm, world (field 16), and its width mm (field 17). */

@@ -1188,6 +1188,8 @@ pub struct Found {
     pub held: Held,
     /// What the things it moves, removes or reshapes stand through before it.
     pub stood: Stood,
+    /// What then stands of the things whose state or size it gives back, written after the rest (#11564).
+    pub follows: Vec<Effect>,
 }
 
 /// Where a thing that an undo or a redo brings back or moves back stands instead: at `at` and not at `from`, both in the
@@ -1864,9 +1866,22 @@ impl History {
             _ => None,
         });
         let stopped = stopped.collect();
-        let list = b.effects(&writes, live, at, actor, event);
+        let mut list = b.effects(&writes, live, at, actor, event);
+        let mut read = reads(tree, &writes);
+        for e in &found.follows {
+            let mut e = e.clone();
+            (e.envelope.at, e.envelope.actor) = (at, actor);
+            e.envelope.sequence = live.version() + list.len() as u64;
+            if let Body::Changes(changes) = &e.body {
+                read.extend(changes.iter().filter_map(|c| match &c.change {
+                    Change::Set { node, .. } => Some(*node),
+                    _ => None,
+                }));
+            }
+            list.push(e);
+        }
         rule(live, &list)?;
-        let before = Before::of(tree, reads(tree, &writes));
+        let before = Before::of(tree, read);
         let before = before.through(found.stood.clone());
         let part = write(live, &list).map_err(|r| Refused {
             op: None,

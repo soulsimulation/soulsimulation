@@ -1,7 +1,7 @@
 import {HELD_ARM_EASE,bothHandsFree,heldArmBinding,type HeldArmOrigin} from './held-arm-origin.ts';
 import { clipsAnew } from './clips-anew.ts';
 import { firstRigs } from './rig-order.ts';
-import { heldProjections, soleHeldHand, asHeld, heldBackExtent, heldBeside, heldGripBounds, heldHandle, inHand, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
+import { heldProjections, soleHeldHand, asHeld, heldBackExtent, HELD_HANDLE, heldBeside, heldGripBounds, heldHandle, inHand, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
 import {wavePose,WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 import {actuatorHand,handActuatorFrame,posterLocal,strokeWork,twoHanded,HAND_REACH_SECONDS,HAND_RELEASE_SECONDS,type HandActuatorMotion} from '../../engine/social/hand-actuator.ts';
 import {insidePoint,itemPoseOf,ITEM_RECOVERY_SECONDS,type ItemPoseView} from '../../engine/items/presentation.ts';
@@ -35,8 +35,9 @@ import {BODY_MODEL as ENGINE_BODY} from '../../engine/body/model.ts';
 // All of it is a pure function of (world history, entity id): no randomness.
 import * as THREE from 'three';
 import { hashId, humanGroundAt, humanGroundSampler, setHumanGround, templateNameFor } from './people-light.ts';
-import { seatedFootWeight, seatedSupportY } from './seated-ground.ts';
-import { seatTransition } from './seat-transition.ts';
+import { NEARBY, seatedFootWeight, seatedSupportY } from './seated-ground.ts';
+import { lowestOver } from './lowest-point.ts';
+import { overAnEdge, seatTransition } from './seat-transition.ts';
 import type { Entity, Pose, WorldState } from '../../engine/world/types.ts';
 import type { Vec3 } from '../../engine/core/math.ts';
 import type { Link } from '../../engine/spatial/types.ts';
@@ -49,19 +50,23 @@ import { createRig, libAction, type Rig, type Template } from './people.ts';
 import { MIRRORED } from './mirror-clip.ts';
 import type { OwnPlace } from './own-drawings.ts';
 import { OWN_HAND, layHand, type Way } from './own-hand.ts';
-import { BOTH_ARMS, CLIP_BODY, CLIP_FADE, IDLE_VARIANTS, SPRINT_SPEED, WORLD_BEAT, clipTime, libraryPick, pickClip, type LibraryPick } from './clip-library.ts';
+import { ASLEEP_DOWN, ASLEEP_UP, BOTH_ARMS, CLIP_BODY, CLIP_FADE, IDLE_VARIANTS, SPRINT_SPEED, WORLD_BEAT, clipTime, libraryPick, pickClip, type LibraryPick } from './clip-library.ts';
 import {HumanActorAppearance} from './human-appearance.ts';
 import {applyHumanFinish} from './content/details/human-presets/finish.ts';
 import {BODY_DRAW,mergeRigBody,setBodyMerged} from './body-merge.ts';
+import { PACK_BONE, packOf, packOff, placePack, packBeside, packTop, besideThem, type PackOff } from './pack.ts';
 import { disposeSkeletons } from '../../lib/three-resources.ts';
 import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
 import { closeRound, layRound } from './hand-round.ts';
 import type { Round } from './round-thing.ts';
-import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, legTo, legsOf, palm, palmToward, palmWay, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
-import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, loadPosture, reachBend, reachDown, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
+import { handUnder, layUnder, turnBack } from './hands-under.ts';
+import type { Unders } from './plate-thing.ts';
+import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armWay, armsOf, byTheFront, clamp01, contact, curlHand, ik, legTo, legsOf, palm, palmToward, palmWay, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
+import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, loadPosture, farIn, reachBend, reachDown, reachFar, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
+import { handsOnLap } from './hands-on-lap.ts';
 import { lowestOf } from './lowest-point.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
 import {measureStairRigContact,stairContactEnvelope,stairBearingRotation,type StairRigContact} from './stair-rig-contact.ts';
@@ -77,13 +82,15 @@ import type {WaterTransition} from './water-transition.ts';
 import type {ShoreContactV1} from '../../../../packages/engine-contract/src/shore.ts';
 import type { DepictionBeat } from './station-depiction.ts';
 import { sleepGoal, sleepHands, sleepHeadPitch, sleepRestWeight, sleepHeadRestLift } from './sleep.ts';
+import { handAtWork } from './at-work.ts';
 import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, LOOPED, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, consumePress, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
 import type { HeldSet, ConsumeMove } from './held-entry.ts';
 import { seatTurn, type SeatTurn } from './seat-turn.ts';
 import { accompanistOf } from './piano-score.ts';
-import { ASLEEP, GETS_UP, asleepPose, asleepWeight, groundedWeight, type AsleepPart } from './asleep-pose.ts';
+import { ASLEEP, GETS_DOWN, GETS_UP, LIES, LIES_DOWN, LIES_UP, LAYS, ONCE_DOWN, asleepPose, asleepWeight, groundedWeight, settle, solesWeight, tipped, type AsleepPart } from './asleep-pose.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import {posePianoHand} from './piano-hands.ts';
+import { alongside } from './hanging.ts';
 import type { Hug, Hugger, Trunk } from './hug-pose.ts';
 import { closeFist, handGameActive, handGameGestureClock, handGameSuppress, poseHandGames, type HandGameDiag } from './hand-games.ts';
 import type { HandHoldState } from '../../engine/social/hand-hold.ts';
@@ -131,6 +138,10 @@ export function pointAimOf(value: unknown): PointAim | undefined {
 }
 type Snap = { p: [number, number, number]; yaw: number; walkW: number; walkT: number; idleT: number; sitW: number; warmW: number; expressionT: number; pose: Posture; hands: Hands; pr: ProneState | null };
 const POSTURE_ORIGINS = new Set(['idle','pushups','situps','stargaze','lie','nap','jumping-jacks','stretch','yoga']);
+/** Whether it goes from one way of lying to another, one of them a clip that lays the bones down, the other the whole body tipped over: faded
+ *  into each other the body turned twice and stood on its head. It goes from the pose as drawn to the next instead (`blendPostureOrigin`). */
+const liesOver = (v: View): boolean => v.prevAct !== undefined && v.prevAct !== v.activity && POSTURE_ORIGINS.has(v.prevAct) && POSTURE_ORIGINS.has(v.activity)
+  && CLIP_BODY.has(v.prevAct) !== CLIP_BODY.has(v.activity) && postureKind(v.prevAct, v.prevBase) === 'back' && postureKind(v.activity, v.base) === 'back';
 export type ClipOrigin = {
   age: number; sample: SampledHuman;
   /** Earlier contributing boundaries, newest first; no recursive sampled-human tree. */
@@ -175,9 +186,9 @@ type Spot = { p: [number, number, number]; yaw: number };
  *  towards the point `by`; `lies`: the heading it lies in; `stand`: where it was as it began. `back`: lying down given up on the way, which `age` now goes back through; how much of that is done, 0–1. `hold`: (#11367) it stands on the top hold of what it climbed, then. `high`: what is beside the place is such a hold, with nothing but air under it. */
 export type LayGlide = { kind: 'lie' | 'rise'; key: string; age: number; up: number; by: [number, number, number]; lies: number; stand: Spot; place: Spot; back?: number; hold?: { line: HoldLineTake; at: number }; high?: true };
 /** Over its edge: how long sitting down there (or standing up from it) takes, and the swing of the legs up (or down), s: getting up is quicker, as a walk may follow it; how far in front of
- *  the hips the feet stand, m; how much the hips lift as the legs swing, m; when in the swing the hips begin to straighten; how much faster than it sits the body turns; how much less than half round that turn is, radians; LAY_END, how long a change of posture without a height is drawn, s.
+ *  the hips the feet stand, m; how much the hips lift as the legs swing, m, into a place at the height of a bed or a bench, and into one lower down, where a rim may stand above it (a bathtub), or 0.8 m up and more, where short legs hang from its edge; when in the swing the hips begin to straighten; how much faster than it sits the body turns; how much less than half round that turn is, radians; LAY_END, how long a change of posture without a height is drawn, s.
  *  The world has no record of the edge or of the way over it: a listed stand-in. */
-const LAY_SIT = { lie: 0.6, rise: 0.5 }, LAY_SWING = { lie: 1.1, rise: 0.8 }, LAY_FEET = 0.3, LAY_LIFT = 0.08, LAY_HIP = 0.5, LAY_TURN = 1.6, LAY_SIDE = 0.02;
+const LAY_SIT = { lie: 0.6, rise: 0.5 }, LAY_SWING = { lie: 1.1, rise: 0.8 }, LAY_FEET = 0.3, LAY_LIFT = [0.03, 0.08], LAY_HIP = 0.5, LAY_TURN = 1.6, LAY_SIDE = 0.02;
 export const LAY_END = 2;
 type Laid = { bones: DrawnOrigin['bones']; p: THREE.Vector3; q: THREE.Quaternion; hip: THREE.Vector3 };
 /** Root-sibling feet retain the authored shin-end offset during a seated pose blend. */
@@ -221,6 +232,10 @@ type View = {
   seatGlide?: SeatGlide;
   /** #11264: the lying down on a raised place, or the getting up from it, being drawn. */
   layGlide?: LayGlide;
+  /** #11303: the point they get into, or out of, a lying place from, world m, for as long as that is drawn. */
+  layBy?: [number, number, number];
+  /** #11303: of who lies in a place: where one stands beside it, m from them: towards their feet, and to their one side. */
+  layBeside?: [number, number];
   seatFeet?: Map<string, THREE.Vector3[][]>;
   seatOrigins?: Map<string, DrawnOrigin>;
   ownerArmBase?: NonNullable<DrawnOrigin['arms']>;
@@ -290,6 +305,7 @@ type View = {
   carryWeight?: number;
   pedals?: SampledHuman['pedals'];
   rounds?: Rounds;
+  under?: Unders;
   /** Per leg: where its foot is trodden on (treadOf). */
   treads?: Tread[];
   stoop?: Stoop;
@@ -309,8 +325,16 @@ type View = {
   footLat: number[];
   /** Skinned vertices of each foot / hand (by the side the leg / arm has: +1 left): the prone layer keeps them on the deck. */
   surf: { leg?: Map<number, VertexRefs>; foot: Map<number, VertexRefs>; hand: Map<number, VertexRefs>; body?: VertexRefs };
+  /** #11213: the outermost samples where a hand lies on this body (`skinAt`). */
+  skinCache?: RestCache;
   /** PERF-PASSES: restNeed's lowest samples from its last full pass (see restNeed). */
   restCache?: RestCache;
+  /** #11395: the share of the seat's clips in the body drawn last, their way in and out in it: without a step, as `sitW` is not. */
+  seatShare?: number;
+  /** #11395: how far who lies on a mat was tipped onto it last, rad, how far they rose for it, m, and where (`limbsOnMat`). */
+  onMat?: { key: string; tip: number; up: number };
+  /** How this body sat when that was last worked out (`seatedAlready`). */
+  seated?: Seated;
   /** How far the head of who lies settled on a bed was tipped last, and where (`headOnBed`). */
   headTip?: { key: string; tip: number };
   /** #11075: the same for a sleeper on the ground, once it is settled. */
@@ -321,6 +345,8 @@ type View = {
   stairResiduals?:{along:number;lift:number}[][];
   /** Sitting-surface height of the occupied seat (m). */
   seat: number;
+  /** #11303: how far their backpack is off. */
+  packOff?: PackOff;
   /** Lying on a bench (bench press, sit-ups on a bench): the bench top height from the spot's seatHeight; 0 = the ground. */
   bench?: number;
   /** Nearest campfire (centre x, z and ring radius) for `warm`. */
@@ -333,7 +359,7 @@ type View = {
   saved: { o: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion }[];
   /** Diagnostics: per arm, shoulder→grip point distance / arm length at the last frame (null = no point). */
   reachRatio: (number | null)[];
-  diag?: Diag;
+  diag?: Diag; /** Works out `diag` of the last pose, once somebody asks (bones()). */ told?: () => Diag; posedJoints?: { of: THREE.Object3D[]; at: Float64Array };
   layered: boolean;
   gaze?: { prev: number; cur: number };
   /** Body activity layer (activity-poses.ts): the engine's prop, sitting on the ground, running, and the prop mesh. */
@@ -372,6 +398,8 @@ type View = {
   into?: number;
   /** #9684: how long the activity before was drawn, s, where what came right before that one is drawn by no clip (absent: not known, or by one). */
   prevDrawn?: number;
+  /** What it did before `prevAct`, where the record says it (a change broken off halfway). */
+  prevFrom?: string;
   formPress?: readonly FormPress[];
   pointAim?: PointAim;
   pointAimTime?: number;
@@ -382,17 +410,19 @@ type View = {
   /** #10451: the hand the world recorded for the move that is drawn; absent: it names two, or none. */
   moveHand?: 'left' | 'right';
   /** #8301: where the world says the moving hand touches (a diner's bowl), world metres [x, y, z]. */
-  handAt?: [number, number, number];
+  handAt?: Place;
   /** #8653: while one hand reaches for a thing, where the body's other move under way touches, world metres. */
-  otherAt?: [number, number, number];
+  otherAt?: Place;
   /** #8653: by hand, where the thing it last took had rested, world metres, and how long ago (s). */
-  takenAt?: { left?: { at: [number, number, number]; age: number }; right?: { at: [number, number, number]; age: number } };
+  takenAt?: { left?: { at: Place; age: number }; right?: { at: Place; age: number } };
   /** #11242: by hand, how long ago (s; less than 0: how soon) the moment is of the give, hand to hand, that it reaches for. */
   given?: { left?: number; right?: number };
   /** #9685: by hand, where to and for how long (s) it has reached, where one reach begins before another is over; absent: one reach (`handAt`). */
   reaches?: SampledHuman['reaches'];
   lows?: SampledHuman['lows'];
   lowDepths?: Map<string, number>;
+  /** #11415: by hand, in the frame that is drawn: where the grip of what it holds is from its palm, in the body's axes, m, by how much, and by which lean of the arm it is turned. */
+  grips?: { [hand in 'left' | 'right']?: { w: number; rest: number; /** of one with no handle only the way it points there (`rest`) */ lean?: number; at?: THREE.Vector3 } };
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
   onBeat?: string;
   prevAct?: string;
@@ -510,6 +540,8 @@ export type SampledHuman = {
   hands?: Hands;
   /** #11076: the round thing each hand is on (world m), if it is on one. */
   rounds?: Rounds;
+  /** The underside of the flat piece each hand is on in a carry (world m), for a hand that holds it up from below. */
+  under?: Unders;
   /** #10414: the tops of the pedals under its feet (world m), and how far the feet have come to them, 0–1. */
   pedals?: { left: readonly number[]; right: readonly number[]; weight: number };
   /** Activity an eat / serve overlay is layered on (take field `baseActivity`; 'sit' = seated). */
@@ -580,6 +612,8 @@ export type SampledHuman = {
   seatGlide?: SeatGlide;
   /** #11264: the lying down on a raised place, or the getting up from it, being drawn. */
   layGlide?: LayGlide;
+  layBy?: [number, number, number];
+  layBeside?: [number, number];
   heldArmOrigin?:HeldArmOrigin;
   heldArmKnown?:boolean;
   /** Existing v2 press record, including its native hand and phase clock. */
@@ -592,17 +626,17 @@ export type SampledHuman = {
   loopHand?: 'left' | 'right';
   moveHand?: 'left' | 'right';
   /** #8301: where the world says the moving hand touches (a diner's bowl), world metres [x, y, z]. */
-  handAt?: [number, number, number];
+  handAt?: Place;
   /** #8653: while one hand reaches for a thing, where the body's other move under way touches, world metres. */
-  otherAt?: [number, number, number];
+  otherAt?: Place;
   /** #8653: by hand, where the thing it last took had rested, world metres, and how long ago (s). */
-  takenAt?: { left?: { at: [number, number, number]; age: number }; right?: { at: [number, number, number]; age: number } };
+  takenAt?: { left?: { at: Place; age: number }; right?: { at: Place; age: number } };
   /** #11242: by hand, how long ago (s; less than 0: how soon) the moment is of the give, hand to hand, that it reaches for. */
   given?: { left?: number; right?: number };
   /** #9685: by hand, where to and for how long (s) it has reached, where one reach begins before another is over; absent: one reach (`handAt`).
    *  `begun`: how long ago the first of that hand's reaches in a row began, where it is on a later one. `gave`: how long ago the other
    *  hand set out after it, if it did. */
-  reaches?: { [hand in 'left' | 'right']?: { at: [number, number, number]; age: number; begun?: number; gave?: number } };
+  reaches?: { [hand in 'left' | 'right']?: { at: Place; age: number; begun?: number; gave?: number } };
   /** #9788: what this body goes down for: the hand, where its thing is from the body at the world's moment (m ahead, to its right, up),
    *  how long ago that was, how long it has to go down, how much of that it stands, and how long after the moment it leaves, once it does (s). */
   lows?: readonly { hand: 'left' | 'right'; f: number; lat: number; up: number; t: number; has: number; stood: number; off?: number }[];
@@ -713,9 +747,15 @@ function nearest(list: [number, number, number][], x: number, z: number) {
 }
 
 /** Base activity: what the body does under an eat / serve overlay. */
-const baseOf = (act: string, base?: string) => { if (act === 'cycle') return 'sit'; const b = OVERLAYS.has(act) ? (base ?? 'idle') : act; return b === 'sit-ground' ? 'sit' : b; };
-/** Sitting on the ground (sit-ground, or an overlay layered on it): the seat is the grass. */
-const onGround = (act: string, base?: string) => act === 'sit-ground' || (base === 'sit-ground' && OVERLAYS.has(act));
+const baseOf = (act: string, base?: string) => act === 'cycle' ? 'sit' : OVERLAYS.has(act) ? (base ?? 'idle') : act;
+/** #11275: how a body comes up that walks off from the ground, and in how many seconds; one that was still sitting down goes back up the same way, twice as fast. */
+const UP_AND_OFF: LibraryPick = { clip: 'GroundSit_Exit', mode: 'once', fit: 1.1, body: 'stand' }, LAY_AND_OFF: LibraryPick = { ...UP_AND_OFF, clip: 'LayToIdle', fit: 1.4 }, BACK_UP = 2;
+/** #11290: how far a body lies by the clip that lays it down on the open ground. */
+const laidBy = (lib: LibPlan, cur: number, prev: number) => { let k = 0; for (const [x, w] of [[lib.cur, cur], [lib.prev, prev]] as const) if (x?.clip === 'LayToIdle' && x.pick.body === 'stand') k += w * (1 - smooth(x.time / (.3 * x.act.getClip().duration))); return k; };
+/** #11290: seconds from sitting on the ground to lying there, and back. */
+const SITS_TO_LIES = .9;
+/** Sitting on the ground (sit-ground, or an overlay layered on it), or lying there: the seat is the grass. */
+const onGround = (act: string, base?: string) => act === 'sit-ground' || act === LIES || (base === 'sit-ground' && OVERLAYS.has(act));
 /** Idle variety: now and then (about 6 s in every 25, per person) the Idle_Neutral clip blends in. */
 export const IDLE_VARIETY_ONSET = 1.2;
 /** An idle gesture playing when a reach or a walk starts fades out over this long (s) instead of being cut. */
@@ -730,7 +770,19 @@ const REACH_LEAN = 0.12, REACH_LEAN_MAX = 50 * Math.PI / 180;
 export const REACH_LEAN_OUT = 0.5;
 /** #8856: a reach a standing body has left: where to, with which hand, where (x, z) and which way the body stood then, how long
  *  ago, and how long it had run (s; absent: not known). `moved`: that hand's reach goes on, to another place. */
-export type ReachLeft = { at: readonly [number, number, number]; hand: 'left' | 'right'; from: readonly [number, number]; yaw: number; age: number; ran?: number; moved?: true; sits?: true };
+/** #11415: a place in the world, m, and of a thing taken by its handle its shape too: its middle x and z, how far its side is from that, its top.
+ *  With 0 for its side it has no handle there: then its middle says only which way it stands. */
+export type Place = [x: number, y: number, z: number, midX?: number, midZ?: number, side?: number, top?: number];
+export type ReachLeft = { at: Readonly<Place>; hand: 'left' | 'right'; from: readonly [number, number]; yaw: number; age: number; ran?: number; moved?: true; sits?: true };
+/** #11415: what a body reaches for, turned and moved along with it from where it stood (`from`) to where it is drawn (`to`): a pose it goes over
+ *  from is then the one it had, and does not reach behind itself as the body turns. */
+type Stand=Pick<SampledHuman,'p'|'yaw'>;
+export const reachAlong=(s:Pick<SampledHuman,'handAt'|'otherAt'|'takenAt'|'reaches'>,from:Stand,to:Stand)=>{
+  const c=Math.cos(to.yaw-from.yaw),n=Math.sin(to.yaw-from.yaw),go=(x:number,z:number)=>{const dx=x-from.p[0],dz=z-from.p[2];return [to.p[0]+dx*c-dz*n,to.p[2]+dx*n+dz*c] as const;};
+  const at=(p:Readonly<Place>):Place=>{const [x,z]=go(p[0],p[2]),y=p[1]+to.p[1]-from.p[1];if(p.length<7)return [x,y,z];const [mx,mz]=go(p[3]!,p[4]!);return [x,y,z,mx,mz,p[5]!,p[6]!+to.p[1]-from.p[1]];};
+  const each=<T extends {at:Place}>(by:{left?:T;right?:T}|undefined)=>by&&{...(by.left?{left:{...by.left,at:at(by.left.at)}}:{}),...(by.right?{right:{...by.right,at:at(by.right.at)}}:{})};
+  return {...(s.handAt?{handAt:at(s.handAt)}:{}),...(s.otherAt?{otherAt:at(s.otherAt)}:{}),...(s.takenAt?{takenAt:each(s.takenAt)}:{}),...(s.reaches?{reaches:each(s.reaches)}:{})};
+};
 /** #6871: through a seat glide, the share of it the right foot's step waits after the left's begins, a stepping foot's
  *  lift at mid-step (m), and the share of its step it rises (and lands) before (after) it moves along. */
 const SEAT_STEP_LAG = 0.25, SEAT_STEP_LIFT = 0.08, SEAT_STEP_RISE = 0.12;
@@ -1367,7 +1419,7 @@ export class HumanViews {
       v.base = base;
       v.grip = f.grip;
       v.gripSlot = f.gripSlot;
-      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals; v.rounds = f.rounds;
+      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals; v.rounds = f.rounds; v.under = f.under;
       v.on = f.on;
       v.frame = frameCtx(f.on, act, (id) => parts[id], this.climbs);
       v.holdLine = f.holdLine; v.holdTime = f.holdTime;
@@ -1394,7 +1446,7 @@ export class HumanViews {
       v.into = spanAge !== undefined && f.prevActivity === 'reach' && f.activityAge !== undefined && f.activityAge < spanAge ? f.activityAge : undefined;
       v.clipOrigin = f.clipOrigin;
       v.seatSample = seatPlan || SEATED.has(base) || f.clipOrigin && SEATED.has(baseOf(f.clipOrigin.sample.activity ?? 'idle', f.clipOrigin.sample.baseActivity)) ? f : undefined;
-      v.seatPlan = seatPlan; v.seatGlide = f.seatGlide; v.layGlide = f.layGlide && !f.on && !f.grip && !f.handHold && !f.sleepPose ? f.layGlide : undefined;
+      v.seatPlan = seatPlan; v.seatGlide = f.seatGlide; v.layGlide = f.layGlide && !f.on && !f.grip && !f.handHold && !f.sleepPose ? f.layGlide : undefined; v.layBy = f.layBy; v.layBeside = f.layBeside;
       v.heldArmOrigin=f.heldArmOrigin;v.heldArmKnown=f.heldArmKnown;
       v.postureChange = f.postureChange;
       v.restFrom = f.restAge === undefined ? undefined : t - f.restAge;
@@ -1404,6 +1456,7 @@ export class HumanViews {
       v.restAgeAtReach = f.restAgeAtReach; v.prevReach = f.prevReach;
       v.prevAct = f.prevActivity ?? (spanBack ? span!.activity : undefined);v.prevInstrument=f.prevInstrument;v.prevMoveHand=f.prevMoveHand;v.prevSpan=f.prevSpan;
       v.prevDuration = spanOn && spanNow! >= span!.end && v.prevAct === span!.activity ? (span!.end - span!.start) / 1e6 : f.prevActivityDuration;
+      v.prevFrom = f.prevActivityFrom;
       v.prevDrawn = f.prevActivityFrom !== undefined && !CLIP_BODY.has(f.prevActivityFrom) ? f.prevActivityDuration : undefined;
       v.prevWaveDuration=f.prevWaveDuration;v.waveRestAge=f.waveRestAge;v.waveSamples=spanOn?gestureWaves(f.waveSamples,span!,spanNow!):f.waveSamples;v.waveClock=f.waveClock;
       v.prevBase = v.prevAct === undefined ? undefined : baseOf(v.prevAct, f.prevBaseActivity ?? (f.postureChange ? undefined : f.baseActivity)); // #8653: no base recorded in the windows kept and no change of posture: the same one
@@ -1479,7 +1532,7 @@ export class HumanViews {
     for (const v of this.views.values()) {
       const due = now.has(v);
       // A resumed pose needs fresh matrices throughout reconstruction, including ground fitting.
-      if (due) { v.held = false; this.pose(v, alpha, reach); v.placed = placeOf(v, alpha); v.posedOnce = true; st.posed++; } else { v.diag = undefined; st.skipped++; } // (what was read of its last pose is not this draw's)
+      if (due) { v.held = false; this.pose(v, alpha, reach); v.placed = placeOf(v, alpha); v.posedOnce = true; st.posed++; } else { v.diag = v.told = undefined; st.skipped++; } // (what was read of its last pose is not this draw's)
       v.held = !due && v.out! > BODY_R; if (v.held) st.held++; else if (!due) this.takeAlong(v, alpha);
       for (const item of this.heldPictures.get(v.rig.holder.name)?.values() ?? []) item.picture.object.visible = v.rig.holder.visible;
     }
@@ -1520,7 +1573,7 @@ export class HumanViews {
     const fw = fp?.weight ?? 0;
     if (fp?.facing != null && fw > 0) yaw = lerpAngle(yaw, fp.facing, fw);
     h.rotation.y = -yaw;
-    const w = (a.walkW + (b.walkW - a.walkW) * alpha) * (fp?.kind === 'beam' ? BEAM_WALK_W : 1) * (lib.still ? 0 : 1);
+    const w = (a.walkW + (b.walkW - a.walkW) * alpha) * (fp?.kind === 'beam' ? BEAM_WALK_W : 1) * (lib.still || v.groundSeat ? 0 : lib.up ?? (!ONCE_DOWN.has(v.activity) ? 1 : GAIT_ACTS.has(v.prevAct ?? '') ? 1 - smooth((v.since ?? CLIP_FADE) / CLIP_FADE) : 0));
     const { walk, idle, mixer, extra } = v.rig;
     const wt = b.walkT >= a.walkT ? a.walkT + (b.walkT - a.walkT) * alpha : b.walkT;
     const opening=v.handActuator?.opening;
@@ -1612,7 +1665,7 @@ export class HumanViews {
     const own = floorTransition || freeBody && !engineHands && armsFree && !waveClip && !interactClip && !lib.sleep && lib.rise === undefined && !letGo && !fluteRelease && !gestureBack && !pianoRelease && !waveActive;
     // #9684: what a clip drew fades with the clip, and the arms of a body that holds something from the record (below): never from the frame that clip stood in for
     const clipLeft = v.heldArmOrigin?.sample.activity === v.prevAct && CLIP_BODY.has(v.prevAct ?? 'idle') && !!lib.prev;
-    const into = v.into ?? v.since, blendFrom = own && !pn && !clipLeft && into !== undefined && into < ACT_BLEND && v.prevAct !== undefined && v.prevAct !== v.activity && !OWN_FADE.has(v.prevAct) && !OWN_FADE.has(v.activity) && !(recordedPress && (v.activity === 'operate' || v.prevAct === 'operate'))
+    const into = v.into ?? v.since, blendFrom = own && !pn && !clipLeft && !liesOver(v) && into !== undefined && into < ACT_BLEND && v.prevAct !== undefined && v.prevAct !== v.activity && !OWN_FADE.has(v.prevAct) && !OWN_FADE.has(v.activity) && !(recordedPress && (v.activity === 'operate' || v.prevAct === 'operate'))
       && postureKind(v.prevAct, v.prevBase) === postureKind(v.activity, v.base) ? v.prevAct : null;
     let act: ActivityFrame | null = !own ? act0
       : pn?.tilt ? pn.frame ?? activityFrame(pn.tilt.act, v.base, tSec, phaseOf(pn.tilt.act), { actorId: h.name })
@@ -1682,7 +1735,7 @@ export class HumanViews {
     const singFade = v.activity === 'sing' && v.singOnset !== undefined && (v.since ?? 9) < GESTURE_FADE ? 1 - smooth((v.since ?? 9) / GESTURE_FADE) : 0;
     // entry 35: a hand game holds idle gestures off, fading them out from its start and back in after it (no pop at a
     // join, a count's start or a release); rps keeps the variety layer for that fade
-    const reachOpen = v.activity === 'reach' && v.restAgeAtReach !== undefined && v.since !== undefined ? 1 - smooth(v.since / GESTURE_REACH) : 0;
+    const reachOpen = (v.activity === 'reach' || v.activity === 'operate') && v.restAgeAtReach !== undefined && v.since !== undefined ? 1 - smooth(v.since / GESTURE_REACH) : 0;
     const hgOff = handGameSuppress(v), gT = handGameGestureClock(v, tSec);
     // Entry 4: carry reach/release converges to the same idle clip underneath the IK.
     // Otherwise an idle variation (e.g. hands on hips) appears in one frame at release end.
@@ -1690,7 +1743,7 @@ export class HumanViews {
     // Entry 7 (frisbee clear-v1): the arms lower out of the game on its own recorded clock; idle variety fades in under them
     const gameBlend = v.game?.flightPolicy === 'clear-v1' ? gameArmBlend(v.game, v.gameTick ?? 0, v.gameDt ?? .05) : 1;
     const gameShare = v.activity === 'idle' || v.game?.flightPolicy !== 'clear-v1' ? 1 : 1 - gameBlend;
-    const idleFree = (recordedPress || waveActive || v.activity === 'idle' || gameBlend < 1 || carryIdle || itemReach || reachOpen > 0 || GAIT_ACTS.has(v.activity) || ((v.activity === 'operate' || v.activity === 'reach') && reachFade > 0) || singFade > 0 || (v.activity === 'rps' && hgOff < 1)) && b.sitW === 0 && (!engineHands || carryIdle || reachFade > 0 || (v.itemPose?.idleBlend ?? 0) > 0) && (freeBody || carryIdle) && !lib.cur && !lib.posture;
+    const idleFree = (recordedPress || waveActive || v.activity === 'idle' || gameBlend < 1 || carryIdle || itemReach || reachOpen > 0 || GAIT_ACTS.has(v.activity) || ((v.activity === 'operate' || v.activity === 'reach') && reachFade > 0) || singFade > 0 || (v.activity === 'rps' && hgOff < 1)) && b.sitW === 0 && (!engineHands || carryIdle || reachFade > 0 || (v.itemPose?.idleBlend ?? 0) > 0) && (freeBody || carryIdle) && !lib.cur && !lib.posture && !lib.fromGround;
     // Entry 43 (entry 41's M04 finding): a let-go before a reach fades the gesture out on its own clock; the reach after
     // it then fades none of its own (its gesture is already gone), and the act's own return of the idle (after the arm is
     // down) still applies. A reach with no let-go keeps the fade over the reach. A put of a handle-held item starts
@@ -1736,7 +1789,7 @@ export class HumanViews {
     // normalises, so A is chosen to make that share the gesture level at the walk start × the fade.
     let armsN = 0, armsV = 0;
     const gv = idleVariant(h.name, tSec, both);
-    if ((v.activity === 'idle' || GAIT_ACTS.has(v.activity)) && v.walkAge !== undefined && v.walkAge < GESTURE_FADE && b.sitW === 0 && !engineHands && freeBody && !lib.cur) {
+    if ((v.activity === 'idle' || GAIT_ACTS.has(v.activity)) && v.walkAge !== undefined && v.walkAge < GESTURE_FADE && b.sitW === 0 && !engineHands && freeBody && !lib.cur && !lib.fromGround) {
       const g = 1 - smooth(v.walkAge / GESTURE_FADE), on = v.restAgeAtWalk === undefined ? 1 : smooth(Math.min(1, v.restAgeAtWalk / IDLE_VARIETY_ONSET));
       const n0 = extra.idleNeutral ? neutralWeight(h.name, tSec) * on : 0, v0 = gv && libAction(v.rig, gv.clip) ? (1 - n0) * gv.w * on : 0;
       // entry 44: the gesture level at the walk start is what was shown then: a gesture let go before setting off (let-go,
@@ -1802,7 +1855,7 @@ export class HumanViews {
     for (const [x, { time, weight }] of mixWant) { x.time = time; x.setEffectiveWeight(weight); }
     walk.setEffectiveWeight(w - runW);
     idle.setEffectiveWeight(Math.max(0, 1 - w - waveW - interactW - neutralW - variantW - curW - prevW - talkW));
-    v.diag = undefined;
+    v.diag = v.told = undefined;
     v.stairGoals=undefined;
     v.stairResiduals=undefined;
     mixer.update(0);
@@ -1839,6 +1892,7 @@ export class HumanViews {
     const canonicalArmFree = !act?.hands && !clipBody && !waveClip && !interactClip && !armsElsewhere;
     // #8653: a hand this frame leaves free: no goal of its own, one where it only rests, or the one that reaches
     // (by hand, how far out it is, where to, and for how long it has reached)
+    v.grips = undefined;
     const reaching: { left?: Reaching; right?: Reaching } = act?.reach === undefined ? {} : v.reaches
       ? Object.fromEntries(Object.entries(v.reaches).map(([hand, r]) => [hand, { ...r, k: reachOut(tSec, h.name, r.age) }])) : { [v.gestureHand ?? 'right']: { at: v.handAt, age: v.since ?? 0, k: act.reach } };
     const handFree = (hand: 'left' | 'right') => { const k = hand === 'left' ? 0 : 1; return !act?.rootHands?.[k] && (!act?.hands?.[k] || !!act.rest?.[k] || !!reaching[hand]); };
@@ -1884,8 +1938,9 @@ export class HumanViews {
     const leansFree = freeBody && !posed && !gait && !fp && !gripping && !hasHands && proneW === 0 && v.dims && v.spine && !act?.lying;
     const leans = !leansFree ? [] : [
       ...(sitW === 0 && !SEATED.has(v.base) && act0?.reach ? SIDES.flatMap((hand) => { const r = reaching[hand]; return r?.at ? [{ at: r.at, hand, from: [h.position.x, h.position.z] as const, yaw, k: r.k * gone(hand) }] : []; }) : []),
+      ...(v.formPress ?? []).flatMap((p) => { const at = p.along && alongside(p.along, PALM_THICK, this.skinAt), k = at ? pressWeight(p, tSec) : 0; return at && k > 0 ? [{ at: near(v, at, yaw), hand: p.hand, from: [h.position.x, h.position.z] as const, yaw, k }] : []; }),
       ...(v.prevReach ?? []).filter((l) => l.age < REACH_LEAN_OUT && !l.sits).map((l) => ({ ...l, k: l.moved ? (reaching[l.hand]?.k ?? 0) * (1 - gone(l.hand)) : reachOut(tSec, h.name, l.ran ?? 9) * (1 - smooth(l.age / REACH_LEAN_OUT)) })),
-    ].filter((l) => l.k > 0).map((l, _, all) => { const turns = 1 - Math.min(1, all.reduce((k, o) => o.hand === l.hand ? k : k + o.k, 0)); return { ...l, turns, bend: reachLean(v, l, turns, 1 - sitW) * l.k }; });
+    ].filter((l) => l.k > 0).map((l, _, all) => { const turns = 1 - Math.min(1, all.reduce((k, o) => o.hand === l.hand ? k : k + o.k, 0)); const { bend, far } = reachLean(v, l, turns, 1 - sitW); return { ...l, turns, bend: bend * l.k, far: far * l.k, full: far }; });
     const down = leansFree ? hipsDown(v) * (1 - sitW) : 0;
     const lean = Math.min(Math.max(REACH_LEAN_MAX, ...leans.map((l) => l.bend)), Math.max(...SIDES.map((hand) => bendOf(leans, hand)))), leanTurn = leans.reduce((sum, l) => sum + (l.hand === 'left' ? 1 : -1) * l.turns * reachTurn(l.bend), 0);
     // (a walk draws no activity's frame: the reach's own small lean straightens here too)
@@ -1895,9 +1950,10 @@ export class HumanViews {
     v.layered = true;
     const faces = () => { _fwd.set(Math.cos(yaw), 0, Math.sin(yaw)); _right.set(-Math.sin(yaw), 0, Math.cos(yaw)); }; // engine yaw 0 faces +x; holder.rotation.y = -yaw
     faces(); // #9684: and again after each pose worked out apart (below), which is of a body that may have faced elsewhere
-    const seatClip = this.libraryBody(v, lib, curW, prevW, talkW, yaw);
+    const seatClip = this.libraryBody(v, lib, curW, prevW, talkW, yaw, libShare > 0 && lib.fade < 1 && lib.cur?.pick.body === 'seat');
     const seatHands = seatClip || !!v.seatSample && (lib.cur?.pick.body === 'seat' || lib.prev?.pick.body === 'seat');
     h.updateMatrixWorld(true);
+    if (seatClip) handsOnLap(v.arms, v.legs, v.surf.leg, v.seatShare ?? 0, h);
     let waterStart:{p:THREE.Vector3;q:THREE.Quaternion}[]|null=null;
     if(waterFrom){
       let total=0;const poses=new Map<string,{p:THREE.Vector3;q:THREE.Quaternion}[]>();
@@ -1938,7 +1994,7 @@ export class HumanViews {
       if (footFit && !seatClip) fitGroundFeet(v, h);
       else if (freeFootFit && !seatClip) { const support = uprightLegs(v, h) * (fitHeld ? 1 : fitOut); if (support > 0) fitGroundFeet(v, h, support); }
       if (sitW <= 0 && pz.bend > 1e-4 && v.spine) bendTorso(v.spine, pz.bend);
-      if (lean > 0 || down > 0) leanOver(v, lean, leanTurn, down, leans, sitW > 0);
+      if (lean > 0 || down > 0) leanOver(v, lean, leanTurn, down, leans, sitW > 0, Math.max(0, ...SIDES.map((hand) => leans.reduce((sum, l) => l.hand === hand ? sum + l.far : sum, 0))));
       if (leanLeft > 0) bendTorso(v.spine!, leanLeft);
     }
     if (keep) {
@@ -1982,9 +2038,20 @@ export class HumanViews {
       const t = carryPoint(i,current,entry);
       if (!(biteK > 0 && armSide(v,i) === bite!.hand && v.spine?.head)) return t;
       const at = v.heldEntries!.entries.find((e) => e.id === entry.id)!.pos; // #11345: the thing goes to the mouth, the hand beside it
+      const own = lipsPalm(current,entry); if (own) return t.lerp(own,biteK);
       return t.lerp(mouthPalm(i).addScaledVector(_fwd,(at[0]-entry.pos[0])*1e-6).addScaledVector(_right,(at[2]-entry.pos[2])*1e-6),biteK);
     };
     const mouthPalm = (i: number) => v.spine!.head!.getWorldPosition(V()).addScaledVector(_fwd,EAT_PALM.fwd).addScaledVector(UP,EAT_PALM.up).addScaledVector(_right,armSide(v,i)==='left'?-EAT_PALM.side:EAT_PALM.side);
+    // The palm that has the thing's own point at the lips: the one the record of the bite or sip names (a cup's `rim`, a loaf's `bite`),
+    // where the thing's kind publishes it. Its height is that point's; the side of the thing nearest the face is at the lips, and the
+    // thing stands before them. None: the fixed palm above, as for a thing without such a point.
+    const lipsPalm = ({picture}: {picture: HeldPicture}, entry: Parameters<typeof heldGripBounds>[1]) => {
+      const point = v.consumeMove?.contact ? picture.contacts?.[v.consumeMove.contact] : undefined, box = point && heldGripBounds(picture,entry);
+      if (!point || !box) return undefined;
+      const turn = new THREE.Quaternion(entry.rot[1],entry.rot[2],entry.rot[3],entry.rot[0]).normalize();
+      const from = (x: number, y: number, z: number) => V().set(x-picture.grip[0],y-picture.grip[1],z-picture.grip[2]).applyQuaternion(turn).addScaledVector(V().fromArray(entry.pos),1e-6);
+      return v.spine!.head!.getWorldPosition(V()).addScaledVector(_fwd,CUP_LIPS.fwd-box.min.x).addScaledVector(UP,CUP_LIPS.up-from(...point).y).addScaledVector(_right,-from(0,point[1],0).z);
+    };
     // #11059: a way in the body's frame from `on`, along with the lean and the look of the frame (the head is bowed after the arms are drawn)
     const ownFrom = (on: string) => on === 'chest' ? v.arms.reduce((sum,a)=>sum.add(a.upper.getWorldPosition(V())),V()).divideScalar(v.arms.length) : v.spine![on==='hips'?'hips':'head']!.getWorldPosition(V());
     const ownWay = (i: number, on: string, [fwd,up,side]: Way, f: ActivityFrame) => {
@@ -2012,7 +2079,7 @@ export class HumanViews {
       target.y += Math.max(0,Math.min(top,shoulder.y)-target.y)*seated;
       return target;
     };
-    const heldIn = (side: 'left' | 'right') => { for (const [id,current] of this.heldPictures.get(h.name) ?? []) if (current.hand === side) { const entry = heldAs(v,id,current); if (entry) return {current,entry}; } };
+    const heldIn = (side: 'left' | 'right') => { for (const [id,current] of this.heldPictures.get(h.name) ?? []) if (current.hand === side) { const entry = heldAs(v,id,current); if (entry) return {id,current,entry}; } };
     v.ownerArmBase = sourcePose ? hasHands || v.formPress?.length ? armBases(v) : v.heldArmKnown!==false&&heldOwnerHands?.size ? armBases(v,heldOwnerHands) : undefined : undefined;
     if (aside && v.spine && !hasHands && !gripping) { // (#11350: and leans a little away from one whose hand they take there: so near beside them the arm has no room)
       for (const o of [v.spine.abdomen, v.spine.torso]) { turn(o, UP, aside.trunk / 2); turn(o, turnedBy(aside.hands)[1], aside.k * aside.wide * .075); } h.updateMatrixWorld(true); }
@@ -2022,7 +2089,7 @@ export class HumanViews {
         if (act.lying.face === 'back') restOnGround(v, h, lieFloor, v.bench ?? 0);
         // On the back the standing clip's stride (one foot forward, one back) would lift one leg and sink the other
         // foot through the ground (a shoe seemed to float apart): lay both legs out long, heels resting on the ground.
-        if (act.lying.face === 'back' && v.legs.length >= 2) lyingLegs(v, lieFloor, v.bench ?? 0);
+        if (act.lying.face === 'back' && v.legs.length >= 2) lyingLegs(v, lieFloor, v.bench ?? 0, act.lying.planted);
         if (act.lying.face === 'front' && v.legs.length >= 2) frontLegs(v, h, lieFloor, tilt);
       }
       else {
@@ -2135,6 +2202,7 @@ export class HumanViews {
       const armW=(i:number)=>cf&&cm?(armSide(v,i)===cm.hand?1:cm.stage==='wash'?cf.left:weight):wf?(armSide(v,i)==='left'?wf.left:1):transferOwns&&armSide(v,i)===v.transfer!.hand?tw!:actSide&&armSide(v,i)===actSide?actW!:weight;
       h.userData.wateringTilt=wf?.tilt??0;h.userData.wateringFlow=wf?.flow??0;h.userData.wateringYaw=wf?.yaw??0;
       const armBase=v.arms.some((_,i)=>armW(i)<1)?v.arms.flatMap((arm,i)=>[...(arm.shoulder?[arm.shoulder]:[]),arm.upper,arm.lower,arm.hand].map(o=>({o,w:armW(i)}))).map(({o,w})=>({o,w,q:o.quaternion.clone(),p:o.position.clone()})):[];
+      const restWays=armBase.length&&proneW===0?v.arms.map(armWay):null;
       if (sitW > 0 && v.rounds) leanToHold(v, targets, sitW * (v.carryWeight ?? 1));
       const k = reachTo(v, targets, pz.rise > 0, BODY_MODEL.maxExtension, undefined, pa, v.carryWeight===undefined?1:HELD_REACH);
       v.arms.forEach((arm, i) => {
@@ -2153,14 +2221,26 @@ export class HumanViews {
         if (k[i] < 1) { bones.forEach((o, j) => o.quaternion.slerp(was[j], 1 - k[i])); arm.upper.updateMatrixWorld(true); }
       });
       v.arms.forEach((arm, i) => flat[i] > 0 && k[i] > 0 && flatHand(v, arm, targets[i]!, h.position.y, flat[i] * k[i], pa!.pole(arm, targets[i]!)));
-      for(const b of armBase){b.o.quaternion.slerp(b.q,1-b.w);b.o.position.lerp(b.p,1-b.w);}if(armBase.length)h.updateMatrixWorld(true);
+      // a hand that holds a flat thing up from below lies flat on its underside, open (hands-under.ts): a listed stand-in
+      const turns: number[] = [], unders = v.arms.map((arm, i) => {
+        const on = targets[i] && k[i] > 0 && v.carryWeight !== undefined ? v.under?.[armSide(v, i)] : null, u = on && handUnder(on, arm.upper.getWorldPosition(V()), _fwd);
+        if (!u) return 0;
+        const bones = [arm.upper, arm.lower, arm.hand], was = bones.map((o) => o.quaternion.clone());
+        const { w, turn } = layUnder(arm, targets[i]!, u, BODY_MODEL.maxExtension, h, (N) => highestAlong(v.surf.hand.get(arm.side), N), armW(i) * k[i]);
+        turns[i] = turn * k[i];
+        if (k[i] < 1) { bones.forEach((o, j) => { if (o !== arm.hand) o.quaternion.slerp(was[j], 1 - k[i]); else if (w > 0) turnBack(arm, was[j], k[i], turn); }); arm.upper.updateMatrixWorld(true); }
+        return w;
+      });
+      const heldWays=restWays&&v.arms.map(armWay);
+      for(const b of armBase){const i=v.arms.findIndex((arm)=>arm.hand===b.o);if(i>=0&&unders[i]>0)turnBack(v.arms[i],b.q,b.w,turns[i]);else b.o.quaternion.slerp(b.q,1-b.w);b.o.position.lerp(b.p,1-b.w);}if(armBase.length)h.updateMatrixWorld(true);
+      if(restWays)v.arms.forEach((arm,i)=>targets[i]&&byTheFront(arm,restWays[i],heldWays![i],_fwd,armW(i)));
       // the drawn mug sits in the drawn hand: the planned pose moved by where the palm actually got to (an arm short of its
       // target carries the mug short with it, never leaves the hand off the mug)
       if(cupPlan&&cf&&cm){const pm=palm(v.arms[cupPlan.arm],V()),p=cupPlan.pose,dx=pm.x-p.palm[0],dy=pm.y-p.palm[1],dz=pm.z-p.palm[2];
         const base=new THREE.Vector3(p.base[0]+dx,p.base[1]+dy,p.base[2]+dz),axis=new THREE.Vector3(...p.axis);
         const q=new THREE.Quaternion().setFromUnitVectors(UP,axis).multiply(new THREE.Quaternion().setFromAxisAngle(UP,-cupYawAt(cm,cs)));
         h.userData.cupPose={item:cm.item,base,q,water:cf.water,outflow:cf.outflow,tilt:cf.tilt,atLips:cf.atLips,lips:cupPlan.marks.lips,rimNear:[p.rimNear[0]+dx,p.rimNear[1]+dy,p.rimNear[2]+dz],palm:[pm.x,pm.y,pm.z],target:p.palm,grip:cf.grip};}
-      closeHands(v, k.map((c, i) => rounds[i] ? 0 : armW(i)*(expression?.kind === 'planted-dance' ? 0 : c * (1 - flat[i]))));
+      closeHands(v, k.map((c, i) => rounds[i] ? 0 : armW(i)*(expression?.kind === 'planted-dance' ? 0 : c * (1 - flat[i]) * (1 - unders[i]))));
       v.arms.forEach((arm, i) => rounds[i] && closeRound(arm, rounds[i]!, armW(i) * k[i]));
     } else if (v.sleepPose && pr && v.dims && proneW > 0) {
       // Free contact expression is private to the current rig, never authoritative hands/grips.
@@ -2239,6 +2319,7 @@ export class HumanViews {
         // #10373: the eating hand is the one the record names
         const eats=armSide(v,i)===(v.loopHand??'right');
         if(act.mouth!==undefined&&eats&&mouthAt)t.set(mouthAt[0],mouthAt[1]+EAT_PALM_OVER,mouthAt[2]);
+        if(act.work&&mouthAt&&q)handAtWork(t,act.work,left?0:1,mouthAt,_s,armLen(arm),toF,toR);
         // #8364: a take's or a put's reach puts the palm on the thing's grip where the world has it rest
         // #8439: a hand that holds the thing (a put's before its moment, a take's after) reaches from, and comes back to,
         // the carry point it is drawn at holding (CARRY_HAND), not from hanging: no drop of the arm and the thing between
@@ -2270,7 +2351,9 @@ export class HumanViews {
         if (t.y < floor) t.y = floor;
         if (wgt <= 0) return;
         targets[i] = t;
-        const pole=V().copy(beside).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, elbow).addScaledVector(ahead, -0.2);
+        // (#11275: on the ground the knees are up at its sides, so its elbows stay by its ribs, not out through its legs)
+        const ribs=v.groundSeat&&!at;
+        const pole=V().copy(beside).multiplyScalar(ribs ? 0 : left ? -0.6 : 0.6).addScaledVector(UP, ribs ? -.3 : elbow).addScaledVector(ahead, ribs ? -.8 : -0.2);
         // (#11302, #11350: an arm that goes aside has its elbow below, and behind it; across the chest, before it)
         pole.lerp(V().addScaledVector(ahead,.6*over).addScaledVector(UP,-.5),Math.abs(over));
         if(m?.elbow)pole.normalize().lerp(V().addScaledVector(_fwd,m.elbow[0]).addScaledVector(_right,(left?-1:1)*m.elbow[1]).addScaledVector(UP,m.elbow[2]).normalize(),m.k*(1-Math.abs(over)));
@@ -2355,6 +2438,12 @@ export class HumanViews {
         curlHand(arm,smooth((.6*weight-.3)/.5)); h.updateMatrixWorld(true); beside[i]=weight*besideAs(v,id,current); round[i]=beside[i]*heldHandle(current.picture);
       }
     }
+    // #11275: on the ground the sitting clip has the arms: a bite or a sip takes the hand that holds the thing from there to the mouth and back
+    else if (canonicalHeld && biteK > 0 && v.groundSeat && clipBody && !armsElsewhere && !act?.hands && v.spine?.head && heldIn(bite!.hand)) {
+      const i = v.arms.findIndex((_,k)=>armSide(v,k)===bite!.hand);
+      const held = heldIn(bite!.hand)!, own = lipsPalm(held.current,held.entry);
+      if (i >= 0) { targets[i]=own ?? mouthPalm(i); source='carry'; armTo(v.arms[i],targets[i]!,biteK,.98,h,V().copy(_right).multiplyScalar(bite!.hand === 'left' ? -.6 : .6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2)); h.updateMatrixWorld(true); }
+    }
     // A thing held on both sides: the body's other hand goes to its own side of it while nothing else has that hand, once the
     // thing is in, and leaves it as the thing is laid down. The thing itself stays with the hand the world names.
     if (canonicalHeld && !clipBody && !waveClip && !interactClip && !armsElsewhere && !act?.lying && !v.handHold && !v.rps && !v.partner) for (const [id,current] of this.heldPictures.get(h.name) ?? []) {
@@ -2384,13 +2473,13 @@ export class HumanViews {
         offset.clampLength(0,armLen(arm)*.98);
         // #8300: where the world says the hand touches (a door's handle on its leaf), the hand goes; the stand-in
         // above only where the world names no point.
-        const target = press.at ? V().set(press.at[0],press.at[1],press.at[2]) : shoulder.clone().add(offset);
+        const goes = press.along && alongside(press.along, PALM_THICK, this.skinAt), target0 = goes ? V().set(goes[0],goes[1],goes[2]) : from, target = goes ? V().set(goes[0],goes[1],goes[2]) : press.at ? V().set(press.at[0],press.at[1],press.at[2]) : shoulder.clone().add(offset);
         // #10973: a point its kind declares: a hand that cannot get there is held out towards it, as far as the arm goes, and a
         // slide or a tug goes on from there as it does with no point named (SECOND). One at the feet is pointed at DOWN_OUT before
         // the body (a listed stand-in, while nobody bends for a press): an arm that hung by the side would show nothing.
         if (press.at && press.declared) {
           target.sub(shoulder);
-          const reach = armLen(arm)*.98, down = -target.y, flat = Math.hypot(target.x,target.z);
+          const reach = armLen(arm)*.98, along = goes ? 0 : pressAlong(press,tSec), down = -target.y, flat = Math.hypot(target.x,target.z);
           if (target.length() > reach && down > 0 && flat < down*DOWN_OUT) { target.y = 0; target.addScaledVector(_fwd,.05).normalize().multiplyScalar(down*DOWN_OUT); target.y = -down; }
           target.clampLength(0,reach).add(shoulder).addScaledVector(_fwd,SECOND[0]*along).addScaledVector(_right,(left?-1:1)*SECOND[1]*along).addScaledVector(UP,SECOND[2]*along);
         }
@@ -2402,7 +2491,11 @@ export class HumanViews {
           const round = 4*k*(1-k)*Math.max(0,-a.dot(b));
           from.copy(a).multiplyScalar(1-k).addScaledVector(b,k).addScaledVector(_fwd,round).normalize().multiplyScalar(far).add(shoulder);
         } else from.lerp(target,k);
+        if (goes) from.addScaledVector(_fwd,-Math.max(0,V().copy(from).sub(target0).dot(_fwd)+.16*4*k*(1-k))); // #11213: nor further than the back is on its way there and back, with room for the fingers, which point at it halfway
         armTo(arm,from,k,.98,h,pole);
+        // #11213: on a back the palm lies flat, the fingers up along it
+        if (goes) for (const f of [...arm.fingers, ...arm.thumb]) { const made = v.made?.get(f); if (made) f.quaternion.slerp(made.q,k); }
+        if (goes) { const c = Math.cos(goes[3]), s = Math.sin(goes[3]); flatHand(v,arm,from,-Infinity,k,pole,{ F: V().copy(UP).multiplyScalar(c).addScaledVector(_fwd,s), N: V().copy(_fwd).multiplyScalar(c).addScaledVector(UP,-s) }); }
         h.updateMatrixWorld(true); targets[i] = target; source = 'expression';
       }
     }
@@ -2491,10 +2584,17 @@ export class HumanViews {
     const floorToMove=!!pc&&['back','front'].includes(postureKind(pc.from,pc.fromBase))&&GAIT_ACTS.has(v.activity);
     const freeFloor=['back','front'].includes(postureKind(v.activity,v.base))&&POSTURE_ORIGINS.has(v.activity);
     const phase = pc ? posturePhaseEnds(pc,v.base,v.activity).filter(end=>end<=pc.age&&pc.age-end<ACT_BLEND).at(-1) : undefined;
+    // (#11429: whoever has got up goes over to what they do from there to its end, also as the few steps they came away by run out)
+    const offFloor=phase!==undefined&&['back','front'].includes(postureKind(pc!.from,pc!.fromBase))&&postureKind(v.activity,v.base)==='stand';
     const walkingOrigin=!!pc&&GAIT_ACTS.has(pc.from)&&!!pc.fromWalk&&freeFloor&&pc.age<ACT_BLEND;
     // A known floor-phase endpoint is safe to sample even when its original entry came from locomotion.
-    const noOwner = (floorTransition || (POSTURE_ORIGINS.has(pc?.from ?? v.activity)||walkingOrigin||phase!==undefined&&freeFloor) && (POSTURE_ORIGINS.has(v.activity)||floorToMove)) && freeBody && !engineHands && !gripping && !v.handHold && !v.rps && !v.partner && !v.propWanted && !v.prop?.obj.visible && !v.shore && !waterFrom && sitW === 0 && (w < .01 || floorToMove || freeFloor);
+    const noOwner = (floorTransition || (POSTURE_ORIGINS.has(pc?.from ?? v.activity)||walkingOrigin||phase!==undefined&&freeFloor) && (POSTURE_ORIGINS.has(v.activity)||floorToMove)) && freeBody && !engineHands && !gripping && !v.handHold && !v.rps && !v.partner && !v.propWanted && !v.prop?.obj.visible && !v.shore && !waterFrom && sitW === 0 && (w < .01 || floorToMove || offFloor || freeFloor);
+    const lain = v.into ?? v.since, over = lain !== undefined && lain < ACT_BLEND && freeBody && !engineHands && !gripping && sitW === 0 && liesOver(v);
+    if (over) { this.blendPostureOrigin(v, { from: v.prevAct!, ...(v.prevBase ? { fromBase: v.prevBase } : {}), to: v.activity, age: lain, ...(v.prevDuration !== undefined ? { fromAge: v.prevDuration } : {}),
+      // broken off halfway: from as far as the change before it had come
+      ...(v.prevFrom !== undefined && v.prevDuration !== undefined && v.prevDuration < ACT_BLEND ? { before: { from: v.prevFrom, to: v.prevAct!, age: lain + v.prevDuration } } : {}) }, tSec, alpha, reach, sourcePose, 0); faces(); }
     if (v.layGlide) { this.overTheEdge(v, v.layGlide, tSec, sourcePose); faces(); }
+    else if (over) { /* drawn already */ }
     else if (pc && pc.age >= 0 && (pc.age < ACT_BLEND || phase !== undefined) && noOwner && ['stand','back','front'].includes(postureKind(pc.from,pc.fromBase)) && ['stand','back','front'].includes(postureKind(v.activity,v.base))) {
       this.blendPostureOrigin(v, pc, tSec, alpha, reach, sourcePose, phase ?? 0); faces();
     } else if (!noOwner) v.postureOrigins?.clear();
@@ -2502,8 +2602,8 @@ export class HumanViews {
     // their full immutable drawn origin, not merely the last named clip or the last rendered frame.
     const origin = v.clipOrigin;
     const originFrame = origin ? activityFrame(origin.sample.activity ?? 'idle', origin.sample.baseActivity ?? 'idle', tSec - origin.age, h.name, { since: origin.sample.activityAge }) : null;
-    // #11203: a hand that is up, in a wave or while one stands about, goes over into any standing act, also one with a partner or a hop; two hands meet with nothing of it left
-    const outOfFree = !!origin && origin.sample.activity !== v.activity && !originFrame?.pairedContact && ['wave', 'idle'].includes(origin.sample.activity ?? 'idle'), originFade = act?.pairedContact ? Math.min(CLIP_FADE, meets?.meets?.contact ?? CLIP_FADE) : CLIP_FADE;
+    // #11203: a hand that is up, in a wave or while one stands about, goes over into any standing act, also one with a partner or a hop; two hands meet with nothing of it left (#11275: not on the way to the ground: by way of hanging it goes 13 cm in one picture there)
+    const outOfFree = !!origin && origin.sample.activity !== v.activity && !originFrame?.pairedContact && ['wave', 'idle'].includes(origin.sample.activity ?? 'idle') && !ONCE_DOWN.has(v.activity), originFade = act?.pairedContact ? Math.min(CLIP_FADE, meets?.meets?.contact ?? CLIP_FADE) : CLIP_FADE;
     const clipBoundary = !!origin && origin.age >= 0 && origin.age < originFade && freeBody && !nativeHandOwner && !engineHands && !gripping && !v.transfer && !v.watering && !v.cup && !v.letGo && !v.lastHandActuator && !v.handHold && !v.rps && !v.propWanted && !v.prop?.obj.visible && !v.instrument && !talkedAt(v, tSec - origin.age) && !v.formPress?.length && !v.shore && !waterFrom && sitW === 0 && w < .01
       && (outOfFree || !act?.pairedContact && (!act?.hop || ACTIVITY_OVERLAYS.has(v.activity))) && !originFrame?.pairedContact && (!originFrame?.hop || ACTIVITY_OVERLAYS.has(origin.sample.activity ?? 'idle')) && !act?.ride && !originFrame?.ride && !lib.posture && !lib.still
       && postureKind(v.activity, v.base) === 'stand' && postureKind(origin.sample.activity ?? 'idle', origin.sample.baseActivity) === 'stand'
@@ -2519,32 +2619,59 @@ export class HumanViews {
     if (freeContacts && !v.layGlide && (act?.lying || pc && (pc.age < ACT_BLEND || phase !== undefined || lib.posture))) fitFreeGround(v, h, v.cur.p[1]);
     // #11075: asleep on the ground, over its sitting down there; or just woken (never in the source of a change: it would be laid on twice)
     const asleep = v.activity === ASLEEP, woken = !asleep && v.prevAct === ASLEEP;
-    if ((asleep || woken || v.activity === GETS_UP) && freeBody && v.spine && v.dims && !sourcePose) {
+    if ((asleep || woken || ONCE_DOWN.has(v.activity) || v.groundSeat || lib.up !== undefined || ONCE_DOWN.has(v.prevAct ?? '') && (v.since ?? 9) < 1) && freeBody && v.spine && v.dims && !sourcePose) {
       const age = v.since ?? Infinity, deep = asleep ? asleepWeight(age) : woken ? asleepWeight(age, true) * asleepWeight(v.prevDuration ?? Infinity) : 0, floor = v.cur.p[1];
-      asleepPose({ spine: v.spine, legs: v.legs, arms: v.arms, holder: h, facing: new THREE.Quaternion().setFromAxisAngle(UP, -yaw), flat: v.footRest, ankle: v.dims.ankleH, ground: (x, z) => groundUnder(x, z, floor), made: v.made!, tall: v.rig.template.bodyScale ?? 1 }, h.name, tSec, deep, groundedWeight(v.activity, age), (part) => groundNeed(v, floor, part, deep >= 1));
+      asleepPose({ spine: v.spine, legs: v.legs, arms: v.arms, holder: h, facing: new THREE.Quaternion().setFromAxisAngle(UP, -yaw), flat: v.footRest, ankle: v.dims.ankleH, shins: v.ankle, ground: (x, z) => groundUnder(x, z, floor), made: v.made!, tall: v.rig.template.bodyScale ?? 1 }, h.name, tSec, deep, v.groundSeat || asleep && onGround(v.prevAct ?? '', v.prevBase) ? 1 : lib.up !== undefined ? 1 - lib.up : groundedWeight(v.activity, age), (part) => groundNeed(v, floor, part, deep >= 1 || !!v.groundSeat && age > 1, LAYS.has(v.activity) || LAYS.has(v.prevAct ?? '')), solesWeight(v.activity, age), laidBy(lib, curW, prevW));
     }
     // #8856: after a reach at the world's place both arms go from it to what comes next, whatever that draws them with
     const afterReach=!!v.heldArmOrigin&&!act?.lying&&[v.heldArmOrigin,...v.heldArmOrigin.history??[]].some(o=>o.sample.activity==='reach'&&o.sample.stood);
     // (what the hands take or give while a wave or a grasp is drawn by its clip changes nothing: the clip has the arms. #9684: they do go over into it as it begins)
     const inClip=(waveClip||interactClip)&&!v.heldArmOrigin?.hands.every(hand=>!works(hand))&&!(v.since!==undefined&&v.heldArmOrigin!==undefined&&v.heldArmOrigin.age>=v.since-.01);
-    if(!heldArmBlocked&&(canonicalArmFree||afterReach||!act?.lying&&!inClip&&(!clipBody||lib.cur!.pick.body==='stand')&&v.heldArmOrigin?.hands.every(hand=>handFree(hand)||!works(hand)))&&v.heldArmOrigin){const come=this.blendHeldArmOrigin(v,v.heldArmOrigin,tSec,sourcePose);beside.forEach((k,i)=>beside[i]=k*(come[armSide(v,i)]??1));faces();}
+    if(!heldArmBlocked&&(canonicalArmFree||afterReach||!act?.lying&&!inClip&&(!clipBody||lib.cur!.pick.body==='stand'||ONCE_DOWN.has(v.activity)||v.groundSeat)&&v.heldArmOrigin?.hands.every(hand=>handFree(hand)||!works(hand)))&&v.heldArmOrigin){const come=this.blendHeldArmOrigin(v,v.heldArmOrigin,tSec,sourcePose);beside.forEach((k,i)=>beside[i]=k*(come[armSide(v,i)]??1));faces();}
     // No recorded pickup predecessor: preserve the actual initial owner, not an invented open-arm base.
     if(sourcePose&&v.heldArmKnown===false&&heldOwnerHands?.size)v.ownerArmBase=armBases(v,heldOwnerHands);
-    if(!act?.lying)v.arms.forEach((arm,i)=>{const side=armSide(v,i),r=reaching[side];if(r?.k&&r.at)reachOver(v,arm,r.at,r.k*gone(side),r.age>REACH_TURN,canonicalHeld?heldIn(side):undefined,r.age,v.given?.[side]!==undefined);});
+    if(!act?.lying)v.arms.forEach((arm,i)=>{const side=armSide(v,i),r=reaching[side];if(r?.k&&r.at&&handled(r.at)&&arm.curlAxis&&v.dims)reachHandle(v,arm,r.at,r.k*gone(side),r.age,canonicalHeld?heldIn(side):undefined);else if(r?.k&&r.at){turnsTo(v,side,r.at,r.k*gone(side));reachOver(v,arm,r.at,r.k*gone(side),r.age>REACH_TURN,canonicalHeld?heldIn(side):undefined,r.age,v.given?.[side]!==undefined);}});
     // #11345: the palm to the thing that stands beside it, also while the hand reaches; from hand to hand both so, whatever the thing is.
     // Round a handle the fingers are closed, from the moment it is in the hand until it leaves it
     if(!act?.lying)v.arms.forEach((arm,i)=>{
       const side=armSide(v,i),r=reaching[side],given=r&&v.given?.[side]!==undefined,has=r&&canonicalHeld?heldIn(side):undefined,by=has?besideAs(v,has.entry.id,has.current):0;
-      rollBeside(v,arm,Math.max(given?smooth(r.k)*gone(side):0,beside[i]??by));
-      gripHandle(arm,(round[i]??(has?by*heldHandle(has.current.picture):0))*(given?smooth(Math.abs(r.age-REACH_AT)/GRASP):1));
+      const near=v.grips?.[side]?.at?v.grips[side]!.w:0; // (#11415: at the place itself the hand is as the handle asks)
+      rollBeside(v,arm,Math.max(given?smooth(r.k)*gone(side):0,beside[i]??by)*(1-near));
+      gripHandle(arm,(round[i]??(has?Math.max(by,near)*heldHandle(has.current.picture):r&&handled(r.at)?1-smooth(Math.abs(r.age-REACH_AT)/GRASP):0))*(given?smooth(Math.abs(r.age-REACH_AT)/GRASP):1));
     });
+    // #11275: the arm that holds a thing is bent at the side: on the ground its elbow went into it, and the other hand on their way over from the pose before
+    // #11415: a hand that reaches, empty or not, keeps to that however its body is: it came off a cup at their feet through the ground
+    if(freeBody&&!sourcePose){
+      const low=canonicalHeld&&(v.groundSeat||ONCE_DOWN.has(v.activity)||(ONCE_DOWN.has(v.prevAct??'')||v.prevAct===LIES)&&(v.since??9)<1);
+      v.arms.forEach((arm,i)=>{const side=armSide(v,i),r=reaching[side];
+        // (but round a thing at its place: lifted there, the thing would hop)
+        if(low||r)armOnGround(v,h,arm,low||!r?1:canonicalHeld&&heldIn(side)?1-smooth((r.k-.6)/.4):smooth(Math.abs(r.age-REACH_AT)/GRASP));
+      });
+    }
     // #8876: those two moved the arms: what is drawn in place of a thing the page has no picture of goes with the hand, as the thing itself does
     if(v.heldArmOrigin||act?.reach!==undefined)putProp?.();
+    const pack = packOf(v.rig.model); // #11303: off while they lie on their back
+    if (pack) {
+      const g = v.layGlide, p = g?.place.p ?? v.cur.p, feet = g?.lies ?? v.cur.yaw; // on the way in: where they will lie
+      const at = v.layBy ? besideThem(p, feet, v.layBy, g ? g.high && 'high' : 'low') : undefined, up = v.bench ?? 0, seen = v.layBeside && packBeside(...v.layBeside, overAnEdge(up, 0) ? undefined : up < 1 ? 'low' : 'high');
+      const lies = postureKind(v.activity, v.base) === 'back' ? { x: p[0], y: v.cur.p[1], z: p[2], feet, raised: !!v.bench, at, seen } : null;
+      h.updateMatrixWorld(true); v.packOff = sourcePose ? { k: 0, t: tSec, lies: false } : packOff(v.packOff, tSec, lies, v.since ?? Infinity, !!v.holdLine && v.holdTime !== undefined, lies ? undefined : at); placePack(pack, v.packOff, groundUnder);
+      // the near hand sets it down and takes it up, if it has nothing else to do: the same one from when it goes there until it has let go
+      if (!v.packOff.hand) pack.userData.arm = pack.userData.had = undefined;
+      else if (freeBody && !canonicalHeld && !engineHands && !gripping && !v.handHold && !v.rps && !v.propWanted) {
+        // let go of on the way up, the hand comes down from where it let go, at their side: the pack goes on behind their back
+        const top = packTop(pack, V()), had = pack.userData.had as { by: number; at: THREE.Vector3 } | undefined;
+        if (!lies && had && v.packOff.hand < 1 && v.packOff.hand <= had.by) { h.localToWorld(top.copy(had.at)); had.by = v.packOff.hand; } else pack.userData.had = { by: v.packOff.hand, at: h.worldToLocal(top.clone()) };
+        const far = v.arms.map((arm) => arm.upper.getWorldPosition(V()).distanceTo(top)), arm = v.arms[pack.userData.arm ??= far[0] <= far[1] ? 0 : 1];
+        armTo(arm, top, smooth(v.packOff.hand), BODY_MODEL.maxExtension, h); h.updateMatrixWorld(true);
+      }
+    }
     this.drawHeld(v);
-    v.diag = diagOf(v, gait?.g ?? null, gait?.f.id ?? '', pz, targets, source, fp, proneW > 0 ? pr : null);
-    if(expression)v.diag.expression=expression;
-    if(water)v.diag.water=water;
-    if(hgDiag)v.diag.handGame=hgDiag;
+    // The readout is for tests, the lab and the proof tools: worked out when one asks. What the page moves after this (a rider with the boat, its legs)
+    // and what the next frame sets anew on the body is kept here, so it is this pose's all the same.
+    const { carryWeight, proneEng } = v, joints = v.posedJoints ??= jointsRead(v); placesOf(joints.of, joints.at);
+    v.told = () => ({ ...asPosed(v, () => diagOf(v, gait?.g ?? null, gait?.f.id ?? '', pz, targets, source, fp, proneW > 0 ? pr : null, { carryWeight, proneEng })),
+      ...(expression ? { expression } : {}), ...(water ? { water } : {}), ...(hgDiag ? { handGame: hgDiag } : {}) });
   }
 
   /** #8249: where a paired gesture's hands meet, for this body: half the partner's standing shoulder height less its
@@ -2753,7 +2880,9 @@ export class HumanViews {
     const boundary = time - delta, h = v.rig.holder;
     const shifted = (c: PostureChange): PostureChange => ({...c,age:c.age-delta,...(c.before?{before:shifted(c.before)}:{})});
     const before = phase ? shifted(pc) : pc.before ? shifted(pc.before) : undefined;
-    const from = phase ? v.activity : pc.from, fromBase=phase?v.base:pc.fromBase;
+    // #11429: at the end of a phase the body did what it does now, or what it did before that if this began later: getting up and a few steps away, then standing
+    const earlier=phase>0&&v.since!==undefined&&v.since<delta&&v.prevAct!==undefined, own=phase>0&&!earlier&&v.since!==undefined&&v.since<pc.age-1e-3;
+    const from = earlier ? v.prevAct! : phase ? v.activity : pc.from, fromBase=earlier?v.prevBase:phase?v.base:pc.fromBase;
     const nativeQ = new THREE.Quaternion().setFromAxisAngle(UP, -v.cur.yaw);
     const key = JSON.stringify([Math.round(boundary*1e6),pc.from,pc.fromBase,pc.fromAge,before,v.cur.p,v.cur.yaw,pc.fromWalk??null,phase],(_k,value)=>typeof value==='number'?Math.round(value*1e6)/1e6:value);
     const cache = v.postureOrigins ??= new Map();
@@ -2762,13 +2891,13 @@ export class HumanViews {
     const target = {tops:topsOf(h,joints,new THREE.Vector3(...v.cur.p),nativeQ),bones:joints.map(o=>({p:o.position.clone(),q:o.quaternion.clone()})),p:h.position.clone(),q:h.quaternion.clone()};
     const root = new THREE.Vector3(...v.cur.p);
     if (!origin) {
-      const age = phase ? v.since===undefined?undefined:v.since-delta : pc.fromAge===undefined?undefined:Math.max(0,pc.fromAge-1e-6);
+      const age = earlier ? v.prevDuration===undefined?undefined:Math.max(0,v.prevDuration+v.since!-delta) : phase ? v.since===undefined?undefined:v.since-delta : pc.fromAge===undefined?undefined:Math.max(0,pc.fromAge-1e-6);
       const snap = {...v.cur,...(!phase?GAIT_ACTS.has(from)&&pc.fromWalk?{walkW:pc.fromWalk.weight,walkT:((pc.fromWalk.distance/v.rig.template.walkSpeed)%v.rig.walk.getClip().duration+v.rig.walk.getClip().duration)%v.rig.walk.getClip().duration}:{walkW:0,walkT:0}:{}),expressionT:boundary,idleT:(boundary+(h.name.length*.37)%1)%v.rig.idle.getClip().duration};
       // A separate skeleton AND mixer keep source evaluation out of the displayed rig's property-binding cache.
       // This private evaluator is never attached to the world and never loads appearances, props or network assets.
       const evaluator = new HumanViews(false); evaluator.around = this.around;evaluator.templates=[v.rig.template];
       const old=evaluator.make(h.name,snap,from,undefined,undefined,true);
-      Object.assign(old,{prev:snap,cur:snap,activity:from,onBeat:v.onBeat,base:fromBase??from,since:age,prevAct:before?.from,prevBase:before?.fromBase,prevDuration:before?.fromAge,postureChange:before,bench:v.bench,moveHand:from===v.prevAct?v.prevMoveHand:undefined,gestureHand:from===v.prevAct?v.prevMoveHand:undefined,
+      Object.assign(old,{prev:snap,cur:snap,activity:from,onBeat:v.onBeat,base:fromBase??from,since:age,prevAct:own?v.prevAct:before?.from,prevBase:own?v.prevBase:before?.fromBase,prevDuration:own?v.prevDuration:before?.fromAge,postureChange:before,bench:v.bench,moveHand:from===v.prevAct?v.prevMoveHand:undefined,gestureHand:from===v.prevAct?v.prevMoveHand:undefined,
         restAge:REST_ACTS.has(from)?age:undefined,restFrom:REST_ACTS.has(from)&&age!==undefined?boundary-age:undefined});
       try {
         evaluator.pose(old,1,undefined,true);
@@ -2813,7 +2942,7 @@ export class HumanViews {
     const pace = new Map<THREE.Object3D, number>(v.legs.flatMap((leg) => [[leg.lower, knee], [leg.upper, hip]]));
     joints.forEach((o, i) => { const k = pace.get(o) ?? u; o.position.lerpVectors(a.bones[i].p, b.bones[i].p, k); o.quaternion.slerpQuaternions(a.bones[i].q, b.bones[i].q, k); });
     h.quaternion.slerpQuaternions(a.q, b.q, swings ? u : smooth(Math.min(1, q * LAY_TURN))); h.position.lerpVectors(a.p, b.p, u); h.updateMatrixWorld(true);
-    h.position.add(a.hip.clone().lerp(b.hip, u).sub(hipOf(v))); if (swings) h.position.y += LAY_LIFT * Math.sin(Math.PI * q); h.updateMatrixWorld(true);
+    h.position.add(a.hip.clone().lerp(b.hip, u).sub(hipOf(v))); if (swings) h.position.y += (LAY_LIFT[0] + (LAY_LIFT[1] - LAY_LIFT[0]) * Math.max(0, Math.min(1, Math.max((0.45 - g.up) / 0.1, (g.up - 0.5) / 0.3)))) * Math.sin(Math.PI * q); h.updateMatrixWorld(true);
     v.legs.forEach((leg, i) => place(leg.foot, leg.lower.localToWorld(v.ankle[i].clone()))); h.updateMatrixWorld(true);
     // hips and feet each go straight, so the bent legs between would reach into the ground: the body goes over it instead
     const low = g.stand.p[1] - Math.min(...v.legs.map((leg) => lowestY(v.surf.foot.get(leg.side))));
@@ -2957,9 +3086,17 @@ export class HumanViews {
     if (rise !== undefined && (out.cur = one({ clip: 'LayToIdle', mode: 'phase', body: 'lie' }, undefined, rise))) { out.rise = rise; out.still = true; return out; }
     const ctx = (activity: string, base: string, ground: boolean, speaking: boolean) => ({ activity, base, ground, seated: SEATED.has(base) && !ground, speaking, speed: v.speed, partner: !!v.partner });
     const now = (speaking: boolean) => libraryPick({ ...ctx(v.activity, v.base, !!v.groundSeat, speaking), ...(v.sleepPose ? { sleep: v.sleepPose.standingFraction } : {}), ...(water ? { water } : {}) });
-    const into = v.into ?? v.since, changing = into !== undefined && into < CLIP_FADE && v.prevAct !== undefined && v.prevAct !== v.activity;
-    const before = (speaking: boolean) => changing ? libraryPick(ctx(v.prevAct!, v.prevBase ?? 'idle', v.prevAct === 'sit-ground', speaking)) : null;
-    if (changing) out.fade = smooth(into! / CLIP_FADE);
+    // #11275: who walks off from the ground gets up first (its walk goes on under it meanwhile), and its legs go over to the walk at the end of that; one who
+    // sits there already has sitting down behind it as it falls asleep
+    const was = v.prevAct ?? '', ran = v.prevDuration, sat = onGround(was, v.prevBase), halfDown = (was === GETS_DOWN || was === LIES_DOWN || was === ASLEEP) && ran !== undefined && ran < ASLEEP_DOWN;
+    const offGround = GAIT_ACTS.has(v.activity) && (sat || ONCE_DOWN.has(was)), upFirst = offGround && !halfDown && was !== GETS_UP && was !== LIES_UP, rises = was === LIES ? LAY_AND_OFF : UP_AND_OFF, turns = sat && onGround(v.activity, v.base) && (was === LIES) !== (v.activity === LIES);
+    const fades = turns ? SITS_TO_LIES : !offGround ? CLIP_FADE : upFirst ? rises.fit! : CLIP_FADE + (halfDown ? ran / BACK_UP : Math.max(0, ASLEEP_UP - (ran ?? ASLEEP_UP)));
+    // #11290: lying down, lying there and getting up are one clip, which goes on from where it was: nothing fades
+    const goesOn = LAYS.has(was) && LAYS.has(v.activity), gone = !goesOn || was === LIES || ran === undefined ? 0 : v.activity === LIES_UP ? ASLEEP_UP * Math.max(0, 1 - ran / ASLEEP_DOWN) : v.activity === LIES_DOWN ? ASLEEP_DOWN * Math.max(0, 1 - ran / ASLEEP_UP) : 0;
+    const into = v.into ?? v.since, changing = !goesOn && !liesOver(v) && into !== undefined && into < fades && v.prevAct !== undefined && v.prevAct !== v.activity;
+    const before = (speaking: boolean) => changing ? libraryPick(ctx(v.prevAct!, v.prevBase ?? 'idle', onGround(v.prevAct!, v.prevBase), speaking)) : null;
+    if (changing) out.fade = turns ? smooth(into! / fades) : smooth((into! - fades) / CLIP_FADE + 1);
+    if (offGround) { out.fromGround = true; if (changing) out.up = out.fade; }
     // #9659: speech comes and goes over CLIP_FADE, as an activity does: the talking clip has its own share, and what the body
     // does in silence has the rest. With speech all on, or none, the plan is the clip's own or the silent one.
     const level = talkingAt(v, t), talks = (pick: (speaking: boolean) => LibraryPick | null) => { const a = pick(true), b = pick(false); return a && a.clip !== b?.clip ? a : null; };
@@ -2967,8 +3104,8 @@ export class HumanViews {
     // #9684: what the body did before this may itself have begun in this fade, after something without the talking clip: that had come so far
     const back = v.prevDuration !== undefined && v.prevDuration < CLIP_FADE ? smooth(v.prevDuration / CLIP_FADE) : 1;
     const share = level * ((talkNow ? f : 0) + (talkBefore ? (1 - f) * back : 0)), all = share >= 1 - 1e-6;
-    out.cur = one(now(all), v.since, undefined, undefined, v.moveHand);
-    if (changing) out.prev = one(before(all), v.prevDuration === undefined ? undefined : v.prevDuration + into!, undefined, phaseOf(v.prevAct!), v.prevMoveHand); // (#9684: a move left half way fades from there, not from its last picture)
+    out.cur = one(now(all), v.activity === ASLEEP && sat ? Infinity : v.since === undefined ? undefined : v.since + gone, undefined, undefined, v.moveHand);
+    if (changing) out.prev = one(upFirst ? rises : before(all), upFirst ? into : ran === undefined ? undefined : offGround && halfDown ? Math.max(0, ran - into! * BACK_UP) : ran + into!, undefined, phaseOf(v.prevAct!), v.prevMoveHand); // (#9684: a move left half way fades from there, not from its last picture)
     if (out.prev?.pick.body === 'stand' && CLIP_BODY.has(v.prevAct!) && v.prevDrawn !== undefined && v.prevDrawn < CLIP_FADE) out.came = smooth(v.prevDrawn / CLIP_FADE);
     out.prevTalks = all && !!out.prev && !!talkBefore && !talkNow;
     const talk = share > 1e-6 && !all ? one(talkNow ?? talkBefore, undefined) : null;
@@ -2985,19 +3122,19 @@ export class HumanViews {
    * Place the library clip's body (after the mixer): a sitting clip lowered / raised so the pelvis rests on this seat (its
    * feet stay on the floor by leg IK, or dangle from a high seat); LayToIdle laid along the heading with the hips over
    * the body point and the back resting on the ground; swimming / treading with the body at the water surface.
-   * Returns whether a sitting clip owns the legs.
+   * Returns whether a sitting clip owns the legs: from the `first` picture it fades in from, where it has no weight yet (#11662: the half-sit under it
+   * showed in that one).
    */
-  private libraryBody(v: View, lib: LibPlan, curW: number, prevW: number, talkW: number, yaw: number): boolean {
+  private libraryBody(v: View, lib: LibPlan, curW: number, prevW: number, talkW: number, yaw: number, first: boolean): boolean {
     const h = v.rig.holder, t = v.rig.template;
     if (!v.spine || v.legs.length < 2) return false;
     let seatW = 0, seatShift = 0, seatX = 0, seatZ = 0, supportW = 0;
     for (const [one, wgt] of [[lib.cur, curW], [lib.prev, prevW], [lib.talk ?? null, talkW]] as [LibOne | null, number][]) {
-      if (!one || wgt <= 1e-4) continue;
+      if (!one || wgt <= 1e-4 && !(first && one === lib.cur)) continue;
       const body = one.pick.body;
-      if (body === 'seat' || body === 'ground-seat') {
+      if (body === 'seat') {
         const d = one.act.getClip().duration, k = one.clip === 'Sitting_Enter' ? smooth(one.time / d) : one.clip === 'Sitting_Exit' ? 1 - smooth(one.time / d) : 1;
-        const rest = clipProbe(t, body === 'seat' ? 'Sitting_Idle_Loop' : 'GroundSit_Idle_Loop', 0);
-        const seat = body === 'ground-seat' ? GROUND_SEAT : v.seat;
+        const rest = clipProbe(t, 'Sitting_Idle_Loop', 0), seat = v.seat;
         if (rest) {
           seatShift += wgt * k * (seat + PELVIS * (v.rig.template.bodyScale ?? 1) - rest.hip.y); seatW += wgt;
           // The clip sits its pelvis behind its standing origin. The native seat
@@ -3037,7 +3174,7 @@ export class HumanViews {
         // the back / head rest on the ground under each part of them
         let need = -Infinity;
         need = restNeed(v, sleeper ? 'sleep' : 'lie', bench, floor);
-        if (Number.isFinite(need) && rest > 0) { h.position.y += need * rest; h.updateMatrixWorld(true); if (bench) headOnBed(v, floor, rest); }
+        if (Number.isFinite(need) && rest > 0) { h.position.y += need * rest; h.updateMatrixWorld(true); if (bench && bench < LOW_PLACE && v.spine) limbsOnMat(v, v.spine, floor, rest); if (bench) headOnBed(v, floor, rest); }
       } else if ((body === 'swim' || body === 'tread') && one === lib.cur && v.shore) {
         const p0 = clipProbe(t, one.clip, 0), root = v.rig.model.getObjectByName('Root');
         if (!p0 || !root) continue;
@@ -3047,11 +3184,15 @@ export class HumanViews {
         place(root, root.getWorldPosition(V()).addScaledVector(UP, dy));
       }
     }
-    if (seatW <= 1e-4) return false;
+    if (seatW <= 1e-4 && !first) return false;
+    // #6871: a seat clip owns the legs from its first weight, its layout eased in by that weight (seatShift, seatX/Z):
+    // handing them over at half weight popped the hips 67 mm in one frame, the procedural half-sit (sitPose) under it
+    v.seatShare = supportW;
+    const seatOffset = V().set(seatX, seatShift, seatZ);
+    if (seatedAlready(v, seatOffset, supportW)) return true;
     h.updateMatrixWorld(true);
     // feet first (Root children: they stay where the clip put them), then the pelvis onto the seat, then the legs to the feet
     const feet = v.legs.map((l) => ({ p: l.foot.getWorldPosition(V()), q: l.foot.getWorldQuaternion(new THREE.Quaternion()) }));
-    const seatOffset = V().set(seatX, seatShift, seatZ);
     place(v.spine.body, v.spine.body.getWorldPosition(V()).add(seatOffset));
     h.updateMatrixWorld(true);
     const floorY = h.position.y + (v.dims?.ankleH ?? 0.08);
@@ -3061,9 +3202,8 @@ export class HumanViews {
       legTo(l, v.ankle[i], goal, V().copy(_fwd).addScaledVector(UP, 0.35), 0.995, feet[i].q);
       fitSeatedFoot(v, i, supportW);
     });
-    // #6871: a seat clip owns the legs from its first weight, its layout eased in by that weight (seatShift, seatX/Z):
-    // handing them over at half weight popped the hips 67 mm in one frame, the procedural half-sit (sitPose) under it
-    return seatW > 1e-4;
+    seatedSo(v);
+    return true;
   }
 
   private gaitOf(p: THREE.Vector3,v:View): { g: Gait; f: Flight } | null {
@@ -3109,7 +3249,8 @@ export class HumanViews {
     const out: Record<string, Diag & { activity: string; base: string; ankleH: number; armLen: number; walkW: number; variety: number; template: string; body: Record<string, number>; armFit: { k: number; before: number }[]; on: string | null; goal: Posture; dims: Dims | null }> = {};
     for (const [k, v] of this.views) {
       if (id && k !== id) continue;
-      if (!v.diag) this.tell(k, v);
+      if (!v.diag && !v.told) this.tell(k, v);
+      v.diag ??= v.told?.();
       if (!v.diag) { // (nothing drawn yet)
         v.rig.holder.updateMatrixWorld(true);
         v.diag = diagOf(v, null, '', NEUTRAL, v.arms.map(() => null), null, null);
@@ -3122,23 +3263,21 @@ export class HumanViews {
     return out;
   }
 
-  /** Local camera composition of the visible surface swimmer, never canonical
-   * body/contact/capsule data. Other activities retain existing camera framing. */
-  cameraSubjects(){
-    const out:Record<string,{p:Vec3;yaw:number;height:number;points:Vec3[]}>={};
-    for(const [id,v]of this.views){
-      if(v.diag?.water?.kind!=='surface-swim'||!v.spine?.head)continue;
-      const bones=[v.spine.body,v.spine.head,...v.legs.map(l=>l.foot),...v.arms.map(a=>a.hand)];
-      const points=bones.map(b=>b.getWorldPosition(V()).toArray() as Vec3);
-      const min=points.reduce((a,p)=>a.map((n,i)=>Math.min(n,p[i])) as Vec3,[Infinity,Infinity,Infinity]);
-      const max=points.reduce((a,p)=>a.map((n,i)=>Math.max(n,p[i])) as Vec3,[-Infinity,-Infinity,-Infinity]);
-      if(![...min,...max].every(Number.isFinite))continue;
-      // Include hair/skin around bone centres without changing physical bounds.
-      points.push([min[0]-.12,min[1]-.12,min[2]-.12],[max[0]+.12,max[1]+.18,max[2]+.12]);
-      out[id]={p:[(min[0]+max[0])/2,min[1]-.12,(min[2]+max[2])/2],yaw:v.cur.yaw,height:max[1]-min[1]+.30,points};
-    }
-    return out;
-  }
+  /** #11213: how far behind (`way` -1) or before (1) its own middle the drawn body `id` reaches at `height`, world m, where a palm lies on it: from the
+   *  skin as it was last drawn, in the body's own frame, so whatever carries the body does not matter. And how far
+   *  it leans away from there with the height, rad. Null for one that is not drawn. */
+  private skinAt = (id: string, height: number, way: number): [number, number] | null => {
+    const v = this.views.get(id); if (!v || !v.surf.body) return null;
+    const h = v.rig.holder, from = h.getWorldPosition(V()), back = h.getWorldQuaternion(new THREE.Quaternion()).invert(), up = height - v.cur.p[1], key = `${way}|${Math.round(up * 50)}`, c = v.skinCache, full = !c || c.key !== key || ++c.n >= REST_FULL_EVERY;
+    // the outermost skin just under the palm's middle, and of what is over it as far as the fingers go the one that lets the hand lean least: the
+    // palm lies on the line through both, so the back is behind all of it
+    type Skin = { mesh: THREE.SkinnedMesh; i: number; x: number; y: number }; const under: Skin[] = [], over: Skin[] = [];
+    for (const r of full ? headAndTrunk(v).trunk : c.refs) { let k = 0; eachSkinnedWorld([r], _vp, (p) => { const i = r.idx[k++]; p.sub(from).applyQuaternion(back); if (Math.abs(p.z) <= .07 && p.y >= up - .12 && p.y <= up + .16) (p.y < up ? under : over).push({ mesh: r.mesh, i, x: p.x * way, y: p.y }); }); }
+    const lo = under.sort((a, b) => b.x - a.x)[0], out = (q: Skin) => lo ? (q.x - lo.x) / Math.max(q.y - lo.y, .03) : q.x, hi = over.sort((a, b) => out(b) - out(a))[0];
+    if (full) { const refs: GatheredRefs = []; for (const s of [...under.slice(0, REST_KEEP), ...over.slice(0, REST_KEEP)]) { let q = refs.find((o) => o.mesh === s.mesh); if (!q) refs.push((q = { mesh: s.mesh, idx: [] })); q.idx.push(s.i); } v.skinCache = { key, n: 0, refs }; }
+    if (!lo || !hi) return lo || hi ? [(lo ?? hi).x, 0] : null;
+    const slope = THREE.MathUtils.clamp((lo.x - hi.x) / Math.max(hi.y - lo.y, .03), -SKIN_SLOPE, SKIN_SLOPE); return [lo.x - slope * (up - lo.y), Math.atan(slope)];
+  };
 
   /** Rendered body surface after the last render: every `stride`-th skinned vertex (world) with its body part (e2e). */
   meshPoints(id: string, stride = 3) {
@@ -3187,6 +3326,10 @@ const talkedAt = (v: View, t: number) => !!v.talking && (v.talking.on || v.talki
 type LibPlan = { cur: LibOne | null; prev: LibOne | null; fade: number;
   /** #9684: how far `prev` had come in, after what no clip draws, when the body left it again (absent: all the way). */
   came?: number;
+  /** #11275: how far it is up from the ground it walks off from (absent: all the way): its walk's share. */
+  up?: number;
+  /** #11275: the walk began on the ground: no idle turn fades out into it. */
+  fromGround?: boolean;
   /** #9659: the talking clip while speech, or what the body does, comes or goes: its share, and what it leaves `cur` and `prev`. */
   talk?: LibOne & { share: number; cur: number; prev: number };
   /** #9659: speech is all on and what the body just left is the talking clip: `prev` is that clip, with all of its share. */
@@ -3386,13 +3529,14 @@ function measure(v: View) {
 }
 
 /** Body part of a skinned vertex, by the bone that weighs most on it (rig bone names, rig.ts). */
-export type BodyPart = 'torso' | 'head' | 'arm' | 'hand' | 'leg' | 'foot';
+export type BodyPart = 'torso' | 'head' | 'arm' | 'hand' | 'leg' | 'foot' | 'pack';
 function partOf(bone: string): BodyPart {
   if (/^(Wrist|Thumb|Index|Middle|Ring|Pinky)/.test(bone)) return 'hand';
   if (/^(Shoulder|UpperArm|LowerArm)/.test(bone)) return 'arm';
   if (/^(Neck|Head)/.test(bone)) return 'head';
   if (/^(UpperLeg|LowerLeg)/.test(bone)) return 'leg';
   if (/^(Foot|Toe)/.test(bone)) return 'foot';
+  if (bone === PACK_BONE) return 'pack';
   return 'torso';
 }
 
@@ -3526,6 +3670,16 @@ function headAndTrunk(v: View): { head: VertexRefs; trunk: VertexRefs } {
     return { mesh: r.mesh, idx: r.idx.filter((i) => { let k = 0; for (let j = 1; j < 4; j++) if (skinWeight.getComponent(i, j) > skinWeight.getComponent(i, k)) k = j; return on.has(bones[skinIndex.getComponent(i, k)]) === head; }) }; }).filter((r) => r.idx.length);
   parted.set(all, out = { head: split(true), trunk: split(false) }); return out;
 }
+/** #11395: a place to lie in that is lower than this is a mat or a carpet, m: flat, and walked on like the ground (the engine's `place::FLAT`). */
+const LOW_PLACE = 0.22;
+/** #11395: whoever lies on a mat lies on it with their legs too, as on the bare ground (`settle`): the clip holds them in the air, stiff from the head on. By share `k`;
+ *  once they lie still, as far as it was then. */
+function limbsOnMat(v: View, spine: Spine, floor: number, k: number): void {
+  if (k <= 1e-4 || v.legs.length < 2 || !spine.head) return;
+  const b = { spine, legs: v.legs, holder: v.rig.holder }, key = v.restCache!.key, y = b.holder.position.y, rise = (by: number) => { if (Number.isFinite(by)) b.holder.position.y += by; };
+  if (k >= 1 && (v.since ?? Infinity) > HEAD_SETTLED && v.onMat?.key === key) { tipped(b, v.onMat.tip); rise(v.onMat.up); b.holder.updateMatrixWorld(true); return; }
+  const tip = settle(b, k, (part) => groundNeed(v, floor, part, false, true, true), rise); v.onMat = { key, tip, up: b.holder.position.y - y };
+}
 /** #11264: whoever lies with their back on a bed lies on it with their head too: it is behind the back's line, so it comes up at the neck as far as
  *  that takes (by share `k`), HEAD_UP at most. */
 const HEAD_UP = .95, /** lying still from then on, s */ HEAD_SETTLED = 3;
@@ -3545,17 +3699,30 @@ function headOnBed(v: View, floor: number, k: number): void {
 }
 /** #11075: the same for a part of one asleep on the ground. Settled, it only breathes. Its seat is what is near its hip joints, of its trunk and its thighs. */
 const SEAT_ROUND = .22, _vq = V();
-function groundNeed(v: View, floor: number, part: AsleepPart, settled: boolean): number {
+function groundNeed(v: View, floor: number, part: AsleepPart, settled: boolean, lies = false, flat = false): number {
   const h = v.rig.holder.position, { leg, foot, hand, body } = v.surf, seat = part === 'seat', hip = v.legs[0].upper.getWorldPosition(V()).add(v.legs[1].upper.getWorldPosition(_vq)).multiplyScalar(.5), round = (SEAT_ROUND * (v.rig.template.bodyScale ?? 1)) ** 2;
-  const all = typeof part === 'number' ? [...leg?.get(part) ?? [], ...foot.get(part) ?? []] : [...leg?.values() ?? [], ...(seat ? [body ?? []] : [...foot.values(), ...hand.values()])].flat();
-  const r = restOn(settled ? v.asleepCache?.[part] : undefined, `${v.activity}|${Math.round(h.x * 20)}|${Math.round(h.z * 20)}|${Math.round(v.rig.holder.rotation.y * 100)}|${floor}`, 90 + Math.floor(v.vary * 60), all, (x, z, y) => ((x - hip.x) ** 2 + (y - hip.y) ** 2 + (z - hip.z) ** 2 < round) === seat ? groundUnder(x, z, floor) + .008 : -Infinity);
+  const all = typeof part === 'number' ? [...leg?.get(part) ?? [], ...foot.get(part) ?? []] : [...leg?.values() ?? [], ...(seat ? [flat ? headAndTrunk(v).trunk : body ?? []] : [...foot.values(), ...hand.values()])].flat();
+  const r = restOn(settled ? v.asleepCache?.[part] : undefined, `${v.activity}|${Math.round(h.x * 20)}|${Math.round(h.z * 20)}|${Math.round(v.rig.holder.rotation.y * 100)}|${floor}`, 90 + Math.floor(v.vary * 60), all, (x, z, y) => ((x - hip.x) ** 2 + (y - hip.y) ** 2 + (z - hip.z) ** 2 < round || lies && seat) === seat ? (flat ? floor : groundUnder(x, z, floor)) + .008 : -Infinity);
   if (settled) (v.asleepCache ??= {})[part] = r.cache; else v.asleepCache = undefined;
   return r.need;
+}
+/** How far the drawn skin reaches the way `N` points (world m, its dot product). */
+function highestAlong(refs: VertexRefs | undefined, N: THREE.Vector3) {
+  let high = -Infinity;
+  eachSkinnedWorld(refs ?? [], _vp, (p) => { high = Math.max(high, p.dot(N)); });
+  return high;
 }
 /** Lowest point (world y) of these vertices as rendered now (bone world matrices up to date): lowest-point.ts. */
 export function lowestY(refs: VertexRefs | undefined) {
   let low = Infinity;
   for (const r of refs ?? []) low = Math.min(low, bonesOnly(r.mesh) ? lowestOf(r.mesh, r.idx) : lowestEach(r));
+  return low;
+}
+/** How far the lowest of these vertices is over what a seated foot can rest on (`seatedSupportY`). */
+function overSupport(refs: VertexRefs | undefined, rootY: number, ground: ((x: number, z: number) => number | null) | null) {
+  const bears = (x: number, z: number) => seatedSupportY(rootY, ground?.(x, z)); let low = Infinity;
+  for (const r of refs ?? []) if (!bonesOnly(r.mesh)) eachSkinnedWorld([r], _vp, (p) => { low = Math.min(low, p.y - bears(p.x, p.z)); });
+    else low = Math.min(low, ground ? lowestOver(r.mesh, r.idx, rootY, NEARBY, bears) : lowestOf(r.mesh, r.idx) - rootY);
   return low;
 }
 /** The same, each vertex worked out whole: for a mesh with morphs, and what the test holds the other against. */
@@ -3773,7 +3940,9 @@ function restOnGround(v: View, h: THREE.Object3D, floor: number, bench = 0) {
   h.position.y += need; h.updateMatrixWorld(true);
 }
 
-function lyingLegs(v: View, floor: number, bench = 0) {
+function lyingLegs(v: View, floor: number, up = 0, planted = false) {
+  // on a raised thing the feet stand on the ground beside it (sit-ups), or the legs lie on the thing (the sky watched from a hammock)
+  const bench = planted ? up : 0, under = (x: number, z: number) => (up > 0 ? floor : groundUnder(x, z, floor));
   const hips = v.legs.map((l) => l.upper.getWorldPosition(V()));
   const mid = hips[0].clone().add(hips[1]).multiplyScalar(0.5);
   // along the body, from the head end to the hips (the clip's feet lie that way)
@@ -3789,12 +3958,12 @@ function lyingLegs(v: View, floor: number, bench = 0) {
     // on a bench: knees bent over its end, feet planted on the ground either side; on the ground: legs out long
     const goal = bench > 0 ? hips[i].clone().addScaledVector(down, len * 0.55).addScaledVector(across, side * 0.24).setY(floor - bench + 0.1)
       : hips[i].clone().addScaledVector(down, len * 0.96).addScaledVector(across, side * 0.06);
-    if (!bench) goal.setY(groundUnder(goal.x, goal.z, floor) + 0.1);
+    if (!bench) goal.setY(under(goal.x, goal.z) + 0.1);
     legTo(l, v.ankle[i], goal, V().copy(UP).addScaledVector(across, side * 0.25), 0.999, q);
     l.foot.updateMatrixWorld(true);
     // rest the heel on the ground: lift (or lower) by the shoe's lowest point
     const low = lowestY(v.surf.foot.get(l.side));
-    const sole = bench > 0 ? floor - bench : groundUnder(goal.x, goal.z, floor);
+    const sole = bench > 0 ? floor - bench : under(goal.x, goal.z);
     if (Number.isFinite(low) && Math.abs(low - (sole + 0.01)) > 0.005) legTo(l, v.ankle[i], goal.setY(goal.y + sole + 0.01 - low), V().copy(UP).addScaledVector(across, side * 0.25), 0.999, q);
   });
 }
@@ -3821,6 +3990,21 @@ function frontLegs(v: View, h: THREE.Object3D, floor: number, weight: number) {
       goal.y += delta > 0 ? delta : delta * weight;
     }
   });
+}
+
+/** #11275: how thick an arm is round its elbow, m, at 1.75 m. */
+const ELBOW = .05;
+/** #11275: a hand in the ground comes up onto it; then an elbow in it turns up about the line from shoulder to palm, on its own side, until it lies on it. */
+function armOnGround(v: View, h: THREE.Object3D, arm: Arm, share = 1) {
+  h.updateMatrixWorld(true);
+  const at = palm(arm, V()), dip = share * (groundUnder(at.x, at.z, v.cur.p[1]) + .002 - lowestY(v.surf.hand.get(arm.side)));
+  if (dip > 0) { const q = arm.hand.getWorldQuaternion(new THREE.Quaternion()), bends = arm.lower.getWorldPosition(V()).sub(arm.upper.getWorldPosition(V())); armTo(arm, at.setY(at.y + dip), 1, BODY_MODEL.maxExtension, h, bends); setWorldQuat(arm.hand, q); h.updateMatrixWorld(true); }
+  const from = arm.upper.getWorldPosition(V()), to = palm(arm, V()), n = to.clone().sub(from).normalize(), out = arm.lower.getWorldPosition(V()).sub(from), along = out.dot(n), round = out.addScaledVector(n, -along).length();
+  const up = UP.clone().addScaledVector(n, -n.y).normalize(), side = V().crossVectors(n, up), foot = from.addScaledVector(n, along), steep = round * up.y, ground = groundUnder(foot.x + out.x, foot.z + out.z, v.cur.p[1]);
+  const need = ground + ELBOW * (v.rig.template.bodyScale ?? 1) - foot.y; if (steep < .01 || out.y >= need) return;
+  const c = Math.min(1, need / steep), q = arm.hand.getWorldQuaternion(new THREE.Quaternion());
+  armTo(arm, to, 1, BODY_MODEL.maxExtension, h, up.multiplyScalar(c).addScaledVector(side, Math.sign(out.dot(side)) * Math.sqrt(1 - c * c)));
+  setWorldQuat(arm.hand, q); h.updateMatrixWorld(true);
 }
 
 /** Pose interpolation can dip an otherwise clear free limb. Correct only actual penetration after blending;
@@ -3880,13 +4064,14 @@ function expressionLegs(v:View,expression:Expression) {
  * foot planted out to its side (KNEEL_SIDE) with that knee up — so a person kneeling on a beam keeps
  * both on the beam line. Which knee goes down is fixed per person (id hash).
  */
-function postureLegs(v: View, pz: Posture, knees?: readonly (THREE.Vector3 | null)[]) {
+function postureLegs(v: View, pz: Posture, knees?: readonly (THREE.Vector3 | null)[], fwd = 0, steps: readonly { side: number; by: number; k: number }[] = []) {
   const d = v.dims;
   if (!d || !v.spine || v.legs.length < 2) return;
   const feet = v.legs.map((l, i) => l.foot.getWorldPosition(_goals[i]).clone());
   const floor = v.rig.holder.position.y;
   // heel raise: ankles up by `rise` (toes stay down)
-  const back = shoulderAt(d, pz).back;
+  const back = shoulderAt(d, pz).back - fwd;
+  for (const { side, by, k } of steps) v.legs.forEach((l, i) => { if (Math.sign(l.side) === side) feet[i].addScaledVector(_fwd, REACH_STEP * by * smooth(k)).addScaledVector(UP, REACH_STEP_LIFT * by * Math.sin(Math.PI * smooth(k))); });
   v.spine.body.getWorldPosition(_c);
   _c.addScaledVector(_fwd, -back);
   _c.y += pz.rise - pz.drop;
@@ -3947,25 +4132,41 @@ function hipsDown(v: View): number {
   return down;
 }
 
+/** #11213: how far before its feet a body leans after what swings away from its hand, m. */
+const LEAN_AFTER = .82, LEAN_BACK = .27;
+/** and how far a palm's middle is from its skin, how much nearer a body leans than the arm needs, m. */
+const PALM_THICK = .04, SKIN_SLOPE = .6, LEAN_SURE = .05;
+/** `at` ([3]: how far the back leans away there) for the lean to it, which counts on a hand stretched out: this one is bent up on the back, so its
+ *  wrist is under it, and the lean goes to where the hand would end stretched out from there. No further than LEAN_AFTER before the body; from what is far they come upright again. */
+function near(v: View, at: readonly number[], yaw: number): [number, number, number] {
+  const o = v.rig.holder.position, c = Math.cos(yaw), s = Math.sin(yaw), sh = shoulderAt(v.dims!, NEUTRAL), long = v.arms[0].palmLocal.length(), f = (at[0] - o.x) * c + (at[2] - o.z) * s;
+  const wf = f - long * Math.sin(at[3]), wy = at[1] - long * Math.cos(at[3]), df = wf - sh.f, dy = wy - o.y - sh.up, k = long / Math.max(Math.hypot(df, dy), .01);
+  const to = Math.min(wf + df * k + LEAN_SURE, LEAN_AFTER) - LEAN_BACK * smooth((f - LEAN_AFTER) / .6); return [at[0] + (to - f) * c, wy + dy * k, at[2] + (to - f) * s];
+}
+
 /** #8856: how much farther than the reach's own small lean this body, where it stands in a reach, bends for it, rad: with its hips as far
  *  down as they go for it (#9788), as much of that as it stands (`stands`). */
-function reachLean(v: View, { at, hand, from, yaw }: Pick<ReachLeft, 'at' | 'hand' | 'from' | 'yaw'>, turns: number, stands: number): number {
-  const c = Math.cos(yaw), s = Math.sin(yaw), x = at[0] - from[0], z = at[2] - from[1], up = at[1] - v.rig.holder.position.y, f = x * c + z * s, lat = z * c - x * s;
+function reachLean(v: View, { at: place, hand, from, yaw }: Pick<ReachLeft, 'at' | 'hand' | 'from' | 'yaw'>, turns: number, stands: number): { bend: number; far: number } {
+  const c = Math.cos(yaw), s = Math.sin(yaw), body = v.dims!, by = atHandle(v, hand, place, from, yaw), at = by ? by.wrist : place, d = by ? { ...body, armLen: body.armLen - by.hand } : body;
+  const seen = (p: readonly [number, number, number, ...unknown[]]) => { const x = p[0] - from[0], z = p[2] - from[1]; return { f: x * c + z * s, lat: z * c - x * s, up: p[1] - v.rig.holder.position.y }; }, { f, lat, up } = seen(at), own = seen(place);
   // (of two low places of one hand, one soon after the other, the one it goes to)
-  const off = (l: { f: number; lat: number }) => Math.hypot(l.f - f, l.lat - lat), low = v.lows?.filter((l) => l.hand === hand && Math.abs(l.up - up) < 0.02).sort((a, b) => off(a) - off(b))[0], drop = low ? depthFor(v, low) * stands : 0;
-  const t = lowTarget({ hand, f, lat, up });
-  return reachBend(v.dims!, t, REACH_LEAN, REACH_LEAN_MAX, turns, drop) - REACH_LEAN;
+  const off = (l: { f: number; lat: number }) => Math.hypot(l.f - own.f, l.lat - own.lat), low = v.lows?.filter((l) => l.hand === hand && Math.abs(l.up - own.up) < 0.02).sort((a, b) => off(a) - off(b))[0], drop = low ? depthFor(v, low) * stands : 0;
+  const t: Target = by ? { f, lat, up, side: hand === 'left' ? -1 : 1 } : lowTarget({ hand, f, lat, up }); // (to a handle a hand goes across the body, too)
+  // #11415: beyond that it goes farther in, as much as it stands
+  const bend = reachBend(d, t, REACH_LEAN, REACH_LEAN_MAX, turns, drop), farther = stands <= 0 || !handled(place) ? null : reachFar(d, t, REACH_LEAN, REACH_LEAN_MAX, turns, drop);
+  return { bend: bend + ((farther?.bend ?? bend) - bend) * stands - REACH_LEAN, far: (farther?.far ?? 0) * stands };
 }
 
 /** #8856: the body bent at the hips by `bend`: the hips go back to balance it and down only as far as the legs need to
  *  stay on the feet, which stay where they are, or (#9788) by `down`; the chest turns the reaching
- *  shoulder forward by `aside` (to the right); the arm that does not reach hangs. `sits`: the seat has the hips' height. */
-function leanOver(v: View, bend: number, aside: number, down: number, leans: readonly { hand: 'left' | 'right'; bend: number }[], sits: boolean) {
-  const d = v.dims!, back = shoulderAt(d, { ...NEUTRAL, bend }).back;
+ *  shoulder forward by `aside` (to the right); the arm that does not reach hangs. `sits`: the seat has the hips' height.
+ *  #11415: `far` (posture.ts `reachFar`): the hips come forward again, and from 1 on it steps in with the foot of the side it reaches by. */
+function leanOver(v: View, bend: number, aside: number, down: number, leans: readonly { hand: 'left' | 'right'; bend: number; full: number; k: number }[], sits: boolean, far = 0) {
+  const d = v.dims!, own = shoulderAt(d, { ...NEUTRAL, bend }).back, fwd = farIn(own, far), back = own - fwd;
   // each knee keeps the way it points (from the middle of hip and ankle): turned to a way of its own it snapped 8 cm aside
   // in the first and the last frame of every lean
   const knees = v.legs.map((l) => { const way = l.lower.getWorldPosition(V()).addScaledVector(l.upper.getWorldPosition(_hip), -0.5).addScaledVector(l.foot.getWorldPosition(_tmp), -0.5); return way.lengthSq() > 1e-8 ? way : null; });
-  postureLegs(v, { ...NEUTRAL, bend, drop: sits ? 0 : Math.max(down, (d.hipH - d.ankleH - Math.sqrt(Math.max(0, (0.998 * d.legLen) ** 2 - back * back))) * smooth(bend / 0.2)) }, knees);
+  postureLegs(v, { ...NEUTRAL, bend, drop: sits ? 0 : Math.max(down, (d.hipH - d.ankleH - Math.sqrt(Math.max(0, (0.998 * d.legLen) ** 2 - back * back))) * smooth(bend / 0.2)) }, knees, fwd, leans.flatMap((l) => l.full > 1 ? [{ side: l.hand === 'left' ? 1 : -1, by: l.full - 1, k: l.k }] : []));
   bendTorso(v.spine!, bend);
   turn(v.spine!.torso, V().copy(UP).multiplyScalar(Math.cos(bend)).addScaledVector(_fwd, Math.sin(bend)), -aside);
   v.rig.holder.updateMatrixWorld(true);
@@ -4000,7 +4201,7 @@ function leanToHold(v: View, targets: readonly (THREE.Vector3 | null)[], k: numb
 const HOLD_REACH = .93;
 
 /** #8856: a head that a lean has pitched by `pitch` and turned to the right by `turned` looks at the thing reached for, as far as a neck turns, by share `k`. */
-function lookAtReach(v: View, at: readonly [number, number, number], pitch: number, turned: number, k: number) {
+function lookAtReach(v: View, at: Readonly<Place>, pitch: number, turned: number, k: number) {
   const head = v.spine?.head; if (!head) return;
   const to = V().set(at[0], at[1], at[2]).sub(head.getWorldPosition(V())), f = to.dot(_fwd), side = to.dot(_right), parentQ = head.parent!.getWorldQuaternion(new THREE.Quaternion()).invert();
   const down = Math.max(-0.7, Math.min(0.5, Math.atan2(-to.y, Math.max(0.05, Math.hypot(f, side))) - pitch)), aside = Math.max(-0.6, Math.min(0.6, Math.atan2(side, Math.max(0.05, f)) - turned));
@@ -4069,14 +4270,20 @@ function proneBody(v: View, pr: ProneState) {
 /**
  * A hand lying flat on the deck (by `w`): the wrist turned palm down, fingers forward and a little out (the rig's own
  * palm and finger-curl axes), the palm centre back on the point (the arm IK again after the wrist turns), then lifted
- * by whatever of the hand as rendered still dips below the deck.
+ * by whatever of the hand as rendered still dips below the deck. `way`: the fingers along F and the palm to N instead.
  */
-function flatHand(v: View, arm: Arm, t: THREE.Vector3, floor: number, w: number, pole: THREE.Vector3) {
+function flatHand(v: View, arm: Arm, t: THREE.Vector3, floor: number, w: number, pole: THREE.Vector3, way?: { F: THREE.Vector3; N: THREE.Vector3 }) {
   if (!arm.curlAxis) return;
   const fl = V().copy(arm.palmLocal).normalize(), nl = V().crossVectors(arm.curlAxis, fl).normalize(), bl = V().crossVectors(fl, nl);
-  const F = V().copy(_fwd).addScaledVector(_right, -arm.side * 0.35).normalize(), N = V().set(0, -1, 0), B = V().crossVectors(F, N);
-  const flatQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(F, N, B).multiply(new THREE.Matrix4().makeBasis(fl, nl, bl).transpose()));
-  const lay = () => setWorldQuat(arm.hand, arm.hand.getWorldQuaternion(new THREE.Quaternion()).slerp(flatQ, w));
+  const F = way?.F ?? V().copy(_fwd).addScaledVector(_right, -arm.side * 0.35).normalize(), N = way?.N ?? V().set(0, -1, 0);
+  const laid = (F: THREE.Vector3, N: THREE.Vector3) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(F, N, V().crossVectors(F, N)).multiply(new THREE.Matrix4().makeBasis(fl, nl, bl).transpose())), flatQ = laid(F, N);
+  // (from hanging down to upright it turns by the front, the palm down: half round, the shorter way changes sides from one picture to the next)
+  const front = way && laid(V().copy(_fwd), V().set(0, -1, 0));
+  const lay = () => { const q = arm.hand.getWorldQuaternion(new THREE.Quaternion()); setWorldQuat(arm.hand, front ? q.slerp(front, w).slerp(front.clone().slerp(flatQ, w), w) : q.slerp(flatQ, w)); };
+  if (way) { // (the arm brings the wrist to where the palm, turned so, is on the point)
+    lay(); const wrist = arm.hand.getWorldPosition(V()), to = V().copy(t).add(wrist).sub(palm(arm, V()));
+    ik(arm.upper, arm.lower, wrist, to, pole, 1, BODY_MODEL.maxExtension); lay(); return;
+  }
   for (let it = 0; it < 2; it++) {
     lay();
     armTo(arm, t, 1, BODY_MODEL.maxExtension, v.rig.holder, pole);
@@ -4090,14 +4297,30 @@ function flatHand(v: View, arm: Arm, t: THREE.Vector3, floor: number, w: number,
 }
 
 /** #9685: a hand on its way: where to (absent in an old recording), for how long (s), and how far out it is, 0 to 1. */
-type Reaching = { at?: readonly [number, number, number]; age: number; k: number };
+type Reaching = { at?: Readonly<Place>; age: number; k: number };
 const SIDES = ['left', 'right'] as const;
 const bendOf = (leans: readonly { hand: 'left' | 'right'; bend: number }[], hand: 'left' | 'right') => leans.reduce((sum, l) => l.hand === hand ? sum + l.bend : sum, 0);
 /** #9658: the thing a hand holds, turned as it is held: not yet where it was taken, over the hand's way back from there (0.3 s after it
  *  the hand leaves, as in activity-poses.ts `reach`), and no more by the time it is laid down (0.4 s into that reach). */
 function heldAs(v: View, id: string, { picture, hand }: { picture: HeldPicture; hand: 'left' | 'right' }, lean = 0) {
   const entry = v.heldEntries?.entries.find((e) => e.id === id);
-  return entry && asHeld(picture, entry, hand, heldShare(v, hand), lean * (1 - sipped(v, hand)));
+  if (!entry) return entry;
+  const by = v.grips?.[hand], share = heldShare(v, hand), as = asHeld(picture, entry, hand, share, (lean + ((by?.lean ?? lean) - lean) * (by?.w ?? 0)) * (1 - sipped(v, hand)));
+  if (!by || !by.at && !heldBeside(picture, entry)) return as;
+  // #11415: at the place it is taken from or goes to, its handle is in the fingers of the hand as that is there, and points as it does
+  // there: from that way to the one it is held by it turns by the same share
+  const turn = turnOf(as.rot).premultiply(new THREE.Quaternion().setFromAxisAngle(UP, roundTo(by.rest - headingOf(V().set(1, 0, 0).applyQuaternion(turnOf(entry.rot))), hand) * (1 - share) * by.w));
+  return { ...as, rot: [turn.w, turn.x, turn.y, turn.z] as typeof as.rot, pos: as.pos.map((um, i) => um + ((by.at?.getComponent(i) ?? um / 1e6) * 1e6 - um) * by.w) as unknown as typeof as.pos };
+}
+/** A world turn (w first, whole numbers of any length) as one that turns, and which way about the vertical a direction points. */
+const turnOf = ([w, x, y, z]: readonly [number, number, number, number]) => new THREE.Quaternion(x, y, z, w).normalize();
+const headingOf = (d: THREE.Vector3) => Math.atan2(-d.z, d.x);
+/** #11415: a turn the way round that a thing in `hand` takes: over the front and the hand's own side. The two ways part behind the other
+ *  shoulder (a listed stand-in), not at a quarter turn, where things do stand. */
+const WAY_ROUND = Math.PI / 2 + 0.5;
+function roundTo(turn: number, hand: 'left' | 'right'): number {
+  const side = hand === 'left' ? 1 : -1, whole = 2 * Math.PI, a = side * turn + WAY_ROUND;
+  return side * (a - Math.floor(a / whole) * whole - WAY_ROUND);
 }
 /** #10373: how much of the way to the mouth `hand` is, 0 to 1. #11345: there the forearm points up at the face: by it a cup was drawn in the
  *  throat, so a thing beside the hand goes over to the way the body faces. */
@@ -4135,6 +4358,92 @@ function gripHandle(arm: Arm, w: number) {
   own.forEach(({ o }, k) => o.quaternion.copy(was[k].slerp(o.quaternion, w)));
   arm.hand.updateMatrixWorld(true);
 }
+/** #11415: whether a hand goes to this place by a handle. */
+const handled = (place?: Readonly<Place>) => !!place && place[5]! > 0;
+/** #11415: a thing with no handle, held off its middle (a bowl by its rim), points at its place (`rest`) as the world has it there, taken
+ *  or put down, by the reach's share `k`: `heldAs` turns it from that way to the one it is held, or back. */
+function turnsTo(v: View, hand: 'left' | 'right', place: Readonly<Place>, k: number) {
+  if (place.length < 7) return;
+  const to = V().set(place[0] - place[3]!, 0, place[2] - place[4]!).applyQuaternion(v.rig.holder.getWorldQuaternion(new THREE.Quaternion()).invert());
+  (v.grips ??= {})[hand] = { w: smooth(k / 0.12), rest: headingOf(to) };
+}
+/** #11415: how far a foot goes for a reach a body steps in for, at most, and how high on its way, m (listed stand-ins). */
+const REACH_STEP = 0.5, REACH_STEP_LIFT = 0.07;
+/** #11415: how a hand is at a thing with a handle (`place` with its shape), for a body at `from` turned `yaw`: beside it on the handle's
+ *  side, the palm to it and the handle in the closed fingers, as it is held afterwards (HELD_HANDLE), the fingers along its side, down
+ *  or as the arm comes. With the handle in the open palm the wrist was over the thing or in it. `handle`: which way the handle points,
+ *  if the thing is turned. World axes: `palm` where it is, `wrist` where that is, as the fingers open if that is farther off; `hand`: how much of the arm that takes, m. */
+function atHandle(v: View, hand: 'left' | 'right', place: Readonly<Place>, from: readonly [number, number], yaw: number, handle?: THREE.Vector3) {
+  if (!handled(place)) return null;
+  const arm = v.arms.find((a) => (a.side > 0 ? 'left' : 'right') === hand); if (!arm?.curlAxis) return null;
+  const at = V().set(place[0], place[1], place[2]), u = handle ?? V().set(at.x - place[3]!, 0, at.z - place[4]!).normalize(), half = v.dims!.shHalf * arm.side;
+  const way = V().set(at.x - from[0] - Math.sin(yaw) * half, 0, at.z - from[1] + Math.cos(yaw) * half).normalize(); // (its shoulder is `half` to the left)
+  const off = Math.max(0, way.dot(u)), along = way.addScaledVector(UP, -1).addScaledVector(u, -way.dot(u)).normalize(), long = palm(arm, V()).distanceTo(arm.hand.getWorldPosition(V()));
+  const at0 = at.clone().addScaledVector(u, HELD_HANDLE[0] / 1000).addScaledVector(along, HELD_HANDLE[1] / 1000), w = at0.clone().addScaledVector(along, -long).addScaledVector(u, off * HAND_OPENS);
+  return { u, along, palm: at0, wrist: [w.x, w.y, w.z] as Place, hand: long + (1 - off) * LEAN_SHORT };
+}
+/** #11415: the hand on its way to a handle or from it (`atHandle`), by the reach's share `k`, over what the reach has drawn. An empty hand
+ *  comes down on it from over the thing, and goes up from it and over it, where the thing is in its way. */
+function reachHandle(v: View, arm: Arm, place: Readonly<Place>, k: number, age: number, has: { id: string; current: { picture: HeldPicture; hand: 'left' | 'right' } } | undefined) {
+  const hand = arm.side > 0 ? 'left' : 'right', h = v.rig.holder, body = h.getWorldQuaternion(new THREE.Quaternion()), yaw = Math.atan2(_fwd.z, _fwd.x), from = [h.position.x, h.position.z] as const, rest = k > 0 && atHandle(v, hand, place, from, yaw);
+  if (!rest) return;
+  // (which way its handle points there, by the body: the thing in the hand, and so the hand, goes over from that way or into it)
+  const all = smooth(k / 0.12), by = (v.grips ??= {})[hand] = { w: all, lean: armLean(arm, body), rest: headingOf(rest.u.clone().applyQuaternion(body.clone().invert())), at: V() };
+  const held = has && heldAs(v, has.id, has.current, by.lean), to = held ? atHandle(v, hand, place, from, yaw, V().set(1, 0, 0).applyQuaternion(turnOf(held.rot)).applyQuaternion(body))! : rest;
+  const t = palm(arm, V()), up = place[1] - t.y, round = held ? 1 : 1 - smooth(Math.abs(age - REACH_AT) / GRASP), w = smooth(k / 0.6);
+  let level = 0, ahead = to.along;
+  const bones = [arm.upper, arm.lower, arm.hand, ...arm.fingers], saved = bones.map((o) => o.quaternion.clone());
+  // no lower than the place, as in reachOver, and by the place's own share to the side of it where the palm is
+  if (up > 0) t.y += Math.min(up, REACH_LIFT) * smooth(k / (age > REACH_TURN ? REACH_DOWN : REACH_UP));
+  // (what the arms still come from has them beside the place: none of that is left where the hand is on it. Sitting on the ground they are
+  // so far beside it that all of that in the last fifth was a snatch, up to 0.19 m in a frame)
+  const nears = v.groundSeat ? 0.2 : 0.8;
+  t.lerp(V().set(place[0], place[1], place[2]), smooth((k - nears) / (1 - nears)));
+  t.addScaledVector(V().set(to.palm.x - place[0], to.palm.y - place[1], to.palm.z - place[2]), k);
+  if (!held) {
+    const home = V().set(from[0], 0, from[1]).addScaledVector(_right, -arm.side * v.dims!.shHalf).sub(to.palm).setY(0), whole = home.length(), far = (1 - k) * Math.max(1, (whole - 0.2) / 0.5); home.normalize(); // (by how far it has gone, not by its share of a longer way)
+    const mid = V().set(place[3]! - to.palm.x, 0, place[4]! - to.palm.z), on = mid.dot(home), beside = Math.sqrt(Math.max(0, mid.lengthSq() - on * on));
+    const inWay = smooth((place[5]! + HAND_WIDE + HAND_OPENS - beside) / 0.04) * smooth(on / 0.02);
+    // (from the handle's own side it stays on that side of it: straight at the thing's middle first, its fingers went through the thing)
+    const short = V().copy(to.palm).sub(t).setY(0).dot(to.u);
+    if (short > 0) t.addScaledVector(to.u, short * (1 - inWay) * smooth((to.u.dot(home) + 0.2) / 0.2) * smooth(k / 0.4));
+    if (inWay > 0) {
+      // straight up first, then along
+      const go = 1 - inWay * (1 - smooth((far - 0.04) / 0.3)), over = Math.max(0, place[6]! - to.palm.y) + 0.06 + HAND_LONG * Math.max(0, -to.along.y);
+      t.x = to.palm.x + (t.x - to.palm.x) * go; t.z = to.palm.z + (t.z - to.palm.z) * go;
+      const past = smooth((V().copy(t).sub(to.palm).dot(home) - on - place[5]! - HAND_LONG) / Math.max(0.2, 0.6 * (whole - on - place[5]! - HAND_LONG))); // (level, its fingers go before it; from far off it rises on the way)
+      t.y = Math.max(t.y, to.palm.y + over * inWay * smooth(far / 0.1) * (1 - past));
+      level = inWay * smooth((far - 0.04) / 0.12); ahead = home.clone().negate(); // over it the hand goes level, the fingers ahead
+    }
+    t.addScaledVector(to.u, 4 * round * (1 - round) * HAND_OPENS);
+  }
+  const fl = V().copy(arm.palmLocal).normalize(), nl = V().crossVectors(arm.curlAxis!, fl).normalize(), own = new THREE.Matrix4().makeBasis(fl, nl, V().crossVectors(fl, nl)).transpose();
+  const turn = (fingers: THREE.Vector3, face: THREE.Vector3) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(fingers, face, V().crossVectors(fingers, face)).multiply(own));
+  const N = V().copy(to.u).negate(), q = turn(to.along, N); if (level > 0) q.slerp(turn(ahead, V().copy(UP).negate()), level);
+  const pole = V().copy(_right).multiplyScalar(-arm.side * .6).addScaledVector(UP, -.5).addScaledVector(_fwd, -.2), was = (held && palmToward(arm, N, 1), h.updateMatrixWorld(true), arm.hand.getWorldQuaternion(new THREE.Quaternion()));
+  // the fingers go straight from the one way to the other, and the palm turns about them as a forearm turns it, past the body's middle:
+  // the shortest turn went now one way round, now the other, half a turn in one frame
+  const across = V().copy(_right).multiplyScalar(arm.side), inward = (f: THREE.Vector3) => across.clone().addScaledVector(f, -across.dot(f)).normalize();
+  const way = (o: THREE.Quaternion) => { const f = fl.clone().applyQuaternion(o), n = inward(f), a = -arm.side * Math.atan2(n.clone().cross(nl.clone().applyQuaternion(o)).dot(f), nl.clone().applyQuaternion(o).dot(n)); return { f, a: a > PALM_ROUND ? a - 2 * Math.PI : a }; };
+  const came = way(was), goes = way(q), f = came.f.lerp(goes.f, w).normalize(), n = inward(f), a = came.a + (goes.a - came.a) * w;
+  const now = turn(f, n.clone().multiplyScalar(Math.cos(a)).addScaledVector(V().crossVectors(f, n), -arm.side * Math.sin(a)));
+  for (let i = 0; i < 4; i++) { setWorldQuat(arm.hand, now); armTo(arm, t, 1, .995, h, pole); }
+  setWorldQuat(arm.hand, now);
+  openFingers(arm, 1);
+  bones.forEach((o, i) => o.quaternion.slerpQuaternions(saved[i], o.quaternion.clone(), all));
+  h.updateMatrixWorld(true);
+  // the thing with its handle in those fingers
+  const along = palm(arm, V()).sub(arm.hand.getWorldPosition(V())).normalize();
+  by.at.copy(to.u).multiplyScalar(-HELD_HANDLE[0] / 1000).addScaledVector(along, -HELD_HANDLE[1] / 1000).applyQuaternion(body.invert());
+}
+/** #11415: half a hand's width, how far open fingers reach beyond the palm, and how far it backs off for them to close round a handle or
+ *  to open, m (listed stand-ins). */
+const HAND_WIDE = 0.07, HAND_LONG = 0.1, HAND_OPENS = 0.045;
+/** #11415: how far round, from facing the body's middle over the front, a palm turns at most to a handle, rad: farther round it goes the
+ *  other way (a listed stand-in; between two of the ways a handle points when a body stands square before the thing). */
+const PALM_ROUND = 2.75;
+/** #11415: by how much a far lean, as it is drawn, falls short of the one that is worked out, m, where the open hand's way leaves no room for it. */
+const LEAN_SHORT = 0.035;
 /** How far (0 to 1) what `hand` took is in, by the same times. #11242: all of it through a give: there it neither comes from a surface nor
  *  goes onto one, and turned back a thing with a handle lay against the forearm. */
 function heldShare(v: View, hand: 'left' | 'right'): number {
@@ -4184,7 +4493,7 @@ const REACH_UP = 0.2, REACH_RISE = 0.17, REACH_DOWN = 0.5, REACH_LIFT = 0.25;
  * Drawn last, over the attained pose, in by the reach's own share, so nothing jumps; at the place itself the palm is where
  * the world says.
  */
-function reachOver(v: View, arm: Arm, at: readonly [number, number, number], reach: number, back: boolean, held?: { current: { picture: HeldPicture }; entry: Parameters<typeof heldGripBounds>[1] }, age = 0, given = false) {
+function reachOver(v: View, arm: Arm, at: Readonly<Place>, reach: number, back: boolean, held?: { current: { picture: HeldPicture }; entry: Parameters<typeof heldGripBounds>[1] }, age = 0, given = false) {
   const t = palm(arm, V());
   const hangs = held && heldGripBounds(held.current.picture, held.entry)?.min.y, rests = held && heldGripBounds(held.current.picture, { ...held.entry, rot: [1, 0, 0, 0] })?.min.y;
   const goal = V().set(at[0], at[1] + (hangs !== undefined && rests !== undefined ? Math.max(0, rests - hangs) : 0), at[2]), up = goal.y - t.y;
@@ -4286,6 +4595,52 @@ function fitGroundFeet(v: View, holder: THREE.Object3D, fullSkinWeight?: number)
   }
 }
 
+/** The joints that sitting sets: the pelvis and both legs. */
+const jointsOf = (v: View) => [v.spine!.body, ...v.legs.flatMap((l) => [l.upper, l.lower, l.foot])];
+/** How a body sat when that was last worked out: from what (`from`, `skin`), its joints then (`is`), its feet (`feet`, in its own frame) with the
+ *  ground round them over its root (`under`), where in the world that was (`at`), and how many pictures ago. */
+type Seated = { from: number[]; skin: unknown; is: number[]; feet: THREE.Vector3[]; under: number[]; at: number[]; n: number };
+/** So many pictures a seated body is taken to sit as before; then it is looked at again, for ground that changed between the places asked. */
+const SEATED_ANEW = 60, /** and what counts as the same, m: a clip that stands still differs in its last digits */ STILL = 1e-7;
+const same = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) <= STILL);
+/** The ground round each foot, over the body's root: at the ankle and a foot's length round it; far below where there is none. */
+function groundRound(h: THREE.Object3D, feet: readonly THREE.Vector3[]): number[] {
+  const ground = humanGroundSampler(); if (!ground) return [];
+  return feet.flatMap((f) => { const at = _tmp.copy(f).applyQuaternion(h.quaternion).add(h.position); return UNDER.map(([x, z]) => (ground(at.x + x, at.z + z) ?? -Infinity) - h.position.y); });
+}
+/** Whether ground like this bears the feet of `h` as it did. A body that is elsewhere now has other ground between the places asked too: so there
+ *  it is level, or none of it comes near. */
+function bornAlike(under: readonly number[], was: Seated, at: readonly number[]): boolean {
+  const bears = (list: readonly number[]) => list.map((x) => seatedSupportY(0, x));
+  if (!same(bears(under), bears(was.under))) return false;
+  return same(at, was.at) || under.every((x) => Math.abs(x - under[0]) <= STILL) || under.every((x) => x < -.05 || x > NEARBY + .05);
+}
+const whereOf = ({ position: p, quaternion: q }: THREE.Object3D) => [p.x, p.y, p.z, q.x, q.y, q.z, q.w];
+const UNDER = [[0, 0], [.15, 0], [-.15, 0], [0, .15], [0, -.15]];
+/** Whoever sits still has the pelvis and the legs set once: while the clip's joints, the seat, the body's tilt and the ground under its feet are what
+ *  they were then (not in the picture before, so nothing creeps), all as the body itself sees them, they are put where they were; the caller works
+ *  out where that is in the world. So one in a boat or a bus sits still too. Says whether it was so; else the caller works it out and `seatedSo`. */
+function seatedAlready(v: View, offset: THREE.Vector3, weight: number): boolean {
+  if (v.grip || v.on || v.frame) { v.seated = undefined; return false; } // (`fitSeatedFoot` leaves these alone)
+  const joints = jointsOf(v), h = v.rig.holder, from: number[] = [weight, h.scale.x], back = h.quaternion.clone().invert(), at = whereOf(h);
+  const add = ({ position: p, quaternion: q }: THREE.Object3D) => { from.push(p.x, p.y, p.z, q.x, q.y, q.z, q.w); };
+  for (const way of [offset, UP, _fwd]) { _tmp.copy(way).applyQuaternion(back); from.push(_tmp.x, _tmp.y, _tmp.z); }
+  for (let o = v.spine!.body.parent; o && o !== h; o = o.parent) add(o);
+  for (const o of joints) add(o);
+  const was = v.seated;
+  if (was && was.skin === v.surf && ++was.n < SEATED_ANEW && same(from, was.from) && bornAlike(groundRound(h, was.feet), was, at)) {
+    joints.forEach((o, i) => { o.position.fromArray(was.is, i * 7); o.quaternion.fromArray(was.is, i * 7 + 3); });
+    return true;
+  }
+  v.seated = { from, skin: v.surf, is: [], feet: [], under: [], at, n: Math.floor(v.vary * SEATED_ANEW / 2) }; return false;
+}
+/** Keeps how a body sits now for the pictures after this one. */
+function seatedSo(v: View) {
+  const { seated } = v, h = v.rig.holder; if (!seated) return;
+  const back = h.quaternion.clone().invert();
+  seated.is = jointsOf(v).flatMap(({ position: p, quaternion: q }) => [p.x, p.y, p.z, q.x, q.y, q.z, q.w]);
+  seated.feet = v.legs.map((l) => l.foot.getWorldPosition(V()).sub(h.position).applyQuaternion(back)); seated.under = groundRound(h, seated.feet);
+}
 /** Seat-owned leg correction, after its pelvis fit. No root/pelvis/bearing or hand-contact target changes. */
 function fitSeatedFoot(v: View, i: number, phase: number, liftOnly = false) {
   if (phase <= 0 || v.grip || v.on || v.frame) return;
@@ -4296,11 +4651,8 @@ function fitSeatedFoot(v: View, i: number, phase: number, liftOnly = false) {
   const end = leg.lower.localToWorld(v.ankle[i].clone()), length = hip.distanceTo(knee) + knee.distanceTo(end);
   const ground = humanGroundSampler(), legRefs = v.surf.leg?.get(leg.side);
   const clearance = () => {
-    let low = Infinity;
-    eachSkinnedWorld(refs, _vp, p => { low = Math.min(low, p.y - seatedSupportY(holder.position.y, ground?.(p.x, p.z)) - (liftOnly ? 0 : .003)); });
     // Trouser cuffs blend across the ankle; they must also clear the support.
-    if (legRefs) eachSkinnedWorld(legRefs, _vp, p => { low = Math.min(low, p.y - seatedSupportY(holder.position.y, ground?.(p.x, p.z))); });
-    return low;
+    return Math.min(overSupport(refs, holder.position.y, ground) - (liftOnly ? 0 : .003), overSupport(legRefs, holder.position.y, ground));
   };
   const before = clearance();
   if (!Number.isFinite(before) || liftOnly && before >= 0) return;
@@ -4584,7 +4936,28 @@ function warmHands(v: View, w: number, at: THREE.Vector3) {
   });
 }
 
-function diagOf(v: View, g: Gait | null, flight: string, pz: Posture, targets: (THREE.Vector3 | null)[], source: Source, fp: FramePose | null, pr: ProneState | null = null): Diag {
+/** The joints diagOf reads and all they hang on, up to the body's holder, with room for the place of each. */
+function jointsRead(v: View): NonNullable<View['posedJoints']> {
+  const of = new Set<THREE.Object3D>();
+  for (const joint of [...v.legs.flatMap((l) => [l.upper, l.foot]), ...v.arms.flatMap((a) => [a.upper, a.lower, a.hand]), v.spine?.head])
+    for (let o: THREE.Object3D | null | undefined = joint; o; o = o === v.rig.holder ? null : o.parent) of.add(o);
+  return { of: [...of], at: new Float64Array(of.size * 10) };
+}
+function placesOf(of: readonly THREE.Object3D[], at: Float64Array): Float64Array {
+  let i = 0;
+  for (const { position: p, quaternion: q, scale: s } of of) { at[i++] = p.x; at[i++] = p.y; at[i++] = p.z; at[i++] = q.x; at[i++] = q.y; at[i++] = q.z; at[i++] = q.w; at[i++] = s.x; at[i++] = s.y; at[i++] = s.z; }
+  return at;
+}
+const putAt = (of: readonly THREE.Object3D[], at: Float64Array) => of.forEach((o, i) => { const k = i * 10; o.position.fromArray(at, k); o.quaternion.fromArray(at, k + 3); o.scale.fromArray(at, k + 7); });
+/** Reads the body as its last pose left it; whoever has moved it since finds it where they had put it. */
+function asPosed<T>(v: View, read: () => T): T {
+  const { of, at } = v.posedJoints!, now = placesOf(of, new Float64Array(at.length));
+  if (now.every((x, i) => x === at[i])) return read();
+  putAt(of, at);
+  try { return read(); } finally { putAt(of, now); v.rig.holder.updateMatrixWorld(true); }
+}
+
+function diagOf(v: View, g: Gait | null, flight: string, pz: Posture, targets: (THREE.Vector3 | null)[], source: Source, fp: FramePose | null, pr: ProneState | null = null, { carryWeight, proneEng }: Pick<View, 'carryWeight' | 'proneEng'> = v): Diag {
   const r4 = (x: number) => +x.toFixed(4);
   const a3 = (q: THREE.Vector3) => [r4(q.x), r4(q.y), r4(q.z)] as [number, number, number];
   const ankleH = v.dims?.ankleH ?? 0;
@@ -4599,11 +4972,11 @@ function diagOf(v: View, g: Gait | null, flight: string, pz: Posture, targets: (
     hipY: r4(v.legs.length ? v.legs.reduce((s, l) => s + l.upper.getWorldPosition(V()).y, 0) / v.legs.length : 0),
     head: v.spine?.head ? a3(v.spine.head.getWorldPosition(V())) : null,
     pose: { drop: r4(pz.drop), bend: r4(pz.bend), rise: r4(pz.rise), kneel: r4(pz.kneel) },
-    prone: pr ? { r: r4(pr.r), bend: r4(pr.bend), turn: r4(pr.turn), yaw: r4(pr.yaw), w: r4(pr.w), slide: r4(pr.slide), engTurn: v.proneEng?.turn !== undefined ? r4(v.proneEng.turn) : null, phaseK: v.proneEng?.k !== undefined ? r4(v.proneEng.k) : null } : null,
+    prone: pr ? { r: r4(pr.r), bend: r4(pr.bend), turn: r4(pr.turn), yaw: r4(pr.yaw), w: r4(pr.w), slide: r4(pr.slide), engTurn: proneEng?.turn !== undefined ? r4(proneEng.turn) : null, phaseK: proneEng?.k !== undefined ? r4(proneEng.k) : null } : null,
     frame: fp ? { kind: fp.kind, u: r4(fp.u), exit: r4(fp.exit), weight: r4(fp.weight), feet: fp.feet?.map((f) => ({ p: f.p.map(r4), planted: f.planted })) ?? null } : null,
     arms: v.arms.map((arm, i) => {
       const sh = arm.upper.getWorldPosition(V()), pm = palm(arm, V()), len = armLen(arm), t = targets[i];
-      return { side: armSide(v, i), shoulder: a3(sh), palm: a3(pm), len: r4(len), target: t ? a3(t) : null, source: t ? source : null, contact: t ? r4(contact(sh.distanceTo(t) / (v.carryWeight === undefined ? 1 : HELD_REACH), len)) : 0, err: t ? r4(pm.distanceTo(t)) : null, ratio: t ? r4(sh.distanceTo(t) / len) : null };
+      return { side: armSide(v, i), shoulder: a3(sh), palm: a3(pm), len: r4(len), target: t ? a3(t) : null, source: t ? source : null, contact: t ? r4(contact(sh.distanceTo(t) / (carryWeight === undefined ? 1 : HELD_REACH), len)) : 0, err: t ? r4(pm.distanceTo(t)) : null, ratio: t ? r4(sh.distanceTo(t) / len) : null };
     }),
   };
 }

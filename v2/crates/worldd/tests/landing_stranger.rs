@@ -340,6 +340,7 @@ include!("landing_stranger/elsewhere.rs");
 include!("landing_stranger/not_worked_out.rs");
 include!("landing_stranger/told_in_the_way.rs");
 include!("landing_stranger/on_a_slope.rs");
+include!("landing_stranger/held_lift.rs");
 
 fn distance(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
@@ -438,10 +439,8 @@ fn restarts_after_a_set_down_move_nobody() {
     );
     let middle = c.aim(2, at);
     println!("sent on to the load's middle: {middle:?}");
-    assert!(
-        middle.kind == 2 && middle.why.starts_with("walk.no-ground-there"),
-        "the load's middle is not ground to stand on: {middle:?}"
-    );
+    // The load's middle is not ground to stand on: the walk ends beside the load (#11675), outside it (below).
+    assert_eq!(middle.kind, 1, "{middle:?}");
     let before: Vec<_> = (0..3).map(|i| c.at(i)).collect();
     let saved: BTreeMap<_, _> =
         c.w.souls

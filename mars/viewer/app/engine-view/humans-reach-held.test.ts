@@ -100,6 +100,7 @@ test('#10373: a bite or a sip takes the thing to the mouth in the hand its recor
         // (each body sways about 1 cm of its own) both palms over 4 s, a thing in `hand`; the move begins at 1 s (0.8 s up, 1.2 s at the mouth, 0.6 s down)
         const run=(id:string,hand:'left'|'right',extra:Partial<SampledHuman>,move:object|null)=>{
           const slot=hand==='left'?1:2, held={nativeHands,heldEntries:{observedAt:1,entries:[{...cup.heldEntries.entries[0],slot}]}};
+          views.setFrame([],0);views.render(1); // (the same figure each time, from new: how it sways goes by its name)
           return Array.from({length:80},(_,n)=>{const s=40+n*.05;
             views.setFrame([{id,p:[1,0,-1],yaw:.4,walk:0,walkDist:0,baseActivity:'idle',restAge:10,activity:'idle',heldArmKnown:true,...held,...extra,
               ...(move?{consumeMove:{name:'souls:consume@1',body:'native-body',target:'cup',start:41e6,ends:[41.8e6,43e6,43.6e6],limbs:[`souls:hand-${hand}`,'souls:voice'],...move}}:{})}],s);views.render(1);
@@ -108,8 +109,8 @@ test('#10373: a bite or a sip takes the thing to the mouth in the hand its recor
         };
         const at=(frames:ReturnType<typeof run>,s:number)=>frames.find(f=>f.s>s-1e-6)!;
         try {
-          for(const hand of ['left','right'] as const)for(const [pose,extra] of [['standing',{}],['seated',{activity:'sit',baseActivity:'sit',seatHeight:.46}]] as const){
-            const say=`${name}, ${pose}, ${hand}`, rest=run(`rest-${pose}-${hand}`,hand,extra,null), bite=run(`bite-${pose}-${hand}`,hand,extra,{}), cut=run(`cut-${pose}-${hand}`,hand,extra,{ended:{at:41.4e6,how:'cancelled'}});
+          for(const hand of ['left','right'] as const)for(const [pose,extra] of [['standing',{}],['seated',{activity:'sit',baseActivity:'sit',seatHeight:.46}],['on the ground',{activity:'sit-ground',baseActivity:'sit-ground'}]] as const){
+            const say=`${name}, ${pose}, ${hand}`, rest=run(`${pose}-${hand}`,hand,extra,null), bite=run(`${pose}-${hand}`,hand,extra,{}), cut=run(`${pose}-${hand}`,hand,extra,{ended:{at:41.4e6,how:'cancelled'}});
             for(const s of [0,.9,3.8])assert(at(bite,s).hand.distanceTo(at(rest,s).hand)<.02,`${say}: before and after the move it holds the thing as it did (${s} s)`);
             for(const s of [1.9,2.4,2.95])assert(at(bite,s).hand.y-at(rest,s).hand.y>.15,`${say}: at the mouth at ${s} s: ${at(bite,s).hand.y.toFixed(2)} m, held at ${at(rest,s).hand.y.toFixed(2)} m`);
             assert(Math.max(...bite.map((f,i)=>f.other.distanceTo(rest[i].other)))<.02,`${say}: the other hand does nothing of it`);
@@ -150,6 +151,45 @@ test('#11345: a sip takes a cup held by its handle to the face, not into it, wit
             assert(off>.1,`${say}: the palm is ${(off*100).toFixed(1)} cm from the middle of the cup`);
             assert(step<.1,`${say}: there and back without a jump (${step.toFixed(3)} m in a picture)`);
           } finally {views.clear();}
+        }
+      });
+    }
+  } finally {setHumanGround(null);}
+});
+
+test('a bite or a sip has the point its record names at the lips: a mug its rim, a loaf its bite; a thing without that point is held as before', async t => {
+  setHumanGround(()=>0);
+  type P=[number,number,number];
+  const things:Record<string,{grip:P;bounds:{min:P;max:P};contacts:Record<string,P>}>={
+    mug:{grip:[.062,.048,0],bounds:{min:[-.042,0,-.042],max:[.072,.09,.042]},contacts:{rim:[-.04,.09,0]}},
+    tall:{grip:[.05,.09,0],bounds:{min:[-.035,0,-.035],max:[.055,.16,.035]},contacts:{rim:[-.033,.16,0]}},
+    loaf:{grip:[0,.07,0],bounds:{min:[-.17,0,-.1],max:[.17,.14,.1]},contacts:{bite:[.17,.07,0]}}};
+  try {
+    for(const name of Object.keys(CHARACTER_WIRE)){
+      const source=await template(name);
+      await t.test(name,()=>{
+        const yaw=.4,ahead=new THREE.Vector3(Math.cos(yaw),0,Math.sin(yaw)),right=new THREE.Vector3(-Math.sin(yaw),0,Math.cos(yaw));
+        // each picture: where the thing is, and its named point and near side as the lips see them ([ahead, up, right] m)
+        const run=(thing:(typeof things)[string],contacts:Record<string,P>|undefined,contact:string|undefined,hand:'left'|'right',extra:object)=>{
+          const views=new HumanViews();views.setTemplates([source]);const object=new THREE.Object3D(),{grip,bounds}=thing,point=Object.values(thing.contacts)[0];
+          views.setHeldPictureFactory(()=>({object,grip,bounds,...(contacts?{contacts}:{}),dispose(){}}));
+          try {
+            return Array.from({length:80},(_,n)=>{const s=40+n*.05;
+              views.setFrame([{id:'eats',p:[1,0,-1],yaw,walk:0,walkDist:0,baseActivity:'idle',restAge:10,activity:'idle',heldArmKnown:true,nativeHands,heldEntries:{observedAt:1,entries:[{...cup.heldEntries.entries[0],slot:hand==='left'?1:2}]},...extra,
+                consumeMove:{name:'souls:consume@1',body:'native-body',target:'cup',start:41e6,ends:[41.8e6,43e6,43.6e6],limbs:[`souls:hand-${hand}`,'souls:voice'],...(contact?{contact}:{})}}],s);views.render(1);object.updateMatrixWorld(true);
+              const lips=(views as unknown as {views:Map<string,{spine:{head:THREE.Object3D}}>}).views.get('eats')!.spine.head.getWorldPosition(new THREE.Vector3()).addScaledVector(ahead,.1);lips.y+=.02;
+              const seen=(...p:P)=>{const d=object.localToWorld(new THREE.Vector3(...p)).sub(lips);return [d.dot(ahead),d.y,d.dot(right)];};
+              const near=Math.min(...[bounds.min[0],bounds.max[0]].flatMap(x=>[bounds.min[2],bounds.max[2]].map(z=>seen(x,point[1],z)[0])));
+              return {s:s-40,at:object.getWorldPosition(new THREE.Vector3()),up:seen(...point)[1],near,across:seen(0,point[1],0)[2]};});
+          } finally {views.clear();}
+        };
+        for(const [what,thing] of Object.entries(things))for(const hand of ['left','right'] as const)for(const [pose,extra] of [['standing',{}],['seated',{activity:'sit',baseActivity:'sit',seatHeight:.46}],['on the ground',{activity:'sit-ground',baseActivity:'sit-ground'}]] as const){
+          const say=`${name}, ${what}, ${pose}, ${hand}`,point=Object.keys(thing.contacts)[0],own=run(thing,thing.contacts,point,hand,extra),before=run(thing,undefined,point,hand,extra);
+          for(const f of own.filter(f=>f.s>1.85&&f.s<2.95))for(const [axis,off] of Object.entries({up:f.up,near:f.near,across:f.across}))assert(Math.abs(off)<.008,`${say}: at ${f.s.toFixed(2)} s its ${point} is ${(off*1000).toFixed(0)} mm off the lips (${axis})`);
+          const step=Math.max(...own.slice(1).map((f,i)=>f.at.distanceTo(own[i].at)));assert(step<.12,`${say}: there and back without a jump (${step.toFixed(3)} m in a picture)`);
+          own.forEach((f,i)=>{if(f.s<.95||f.s>3.65)assert(f.at.distanceTo(before[i].at)<1e-9,`${say}: before and after the move it is held as it was (${f.s.toFixed(2)} s)`);});
+          // a record that names no point, or one its kind has not: the palm's own place at the mouth, as before
+          for(const [contacts,contact] of [[thing.contacts,undefined],[{other:[0,0,0] as P},point]] as const)run(thing,contacts,contact,hand,extra).forEach((f,i)=>assert(f.at.distanceTo(before[i].at)<1e-9,`${say}: no such point, nothing changes (${f.s.toFixed(2)} s)`));
         }
       });
     }

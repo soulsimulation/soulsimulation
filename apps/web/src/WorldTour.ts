@@ -33,12 +33,17 @@ const dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b
 /** Small deterministic PRNG (mulberry32), so a sequence is reproducible in tests and varied in use. */
 export function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
+/** #11457: every move has this lens (degrees tall), so that one goes over into the next with none to change. A flyover's picture was made
+ *  for one of 50 and a detail's for one of 40: they stand so much farther from, and nearer to, what they look at. */
+export const TOUR_FOV = 45;
+const asBy = (fov: number) => Math.tan(fov * Math.PI / 360) / Math.tan(TOUR_FOV * Math.PI / 360);
+
 /** One move of `type` on `view`, as a pose for k in 0..1 (eased inside). */
 export function makeMove(view: TourView, type: MoveType, seconds: number, side: 1 | -1): TourMove {
   const t = view.target, p = view.p, d = [p[0] - t[0], p[1] - t[1], p[2] - t[2]];
   const flat = Math.hypot(d[0], d[2]) || 1, r = Math.hypot(d[0], d[1], d[2]) || 1;
   const right = [d[2] / flat, 0, -d[0] / flat]; // horizontal, perpendicular to the sightline
-  const fov = 45;
+  const fov = TOUR_FOV;
   const at = (k: number): TourPose => {
     const e = ease(k);
     switch (type) {
@@ -57,15 +62,16 @@ export function makeMove(view: TourView, type: MoveType, seconds: number, side: 
       }
       case 'flyover': { // high and wide: a long lateral sweep with a slight climb
         const A = r * .45 * side, o = (e - .5) * 2 * A;
-        return { position: [p[0] + right[0] * o, p[1] * (1 + .12 * e), p[2] + right[2] * o], target: [t[0] + right[0] * o * .5, t[1], t[2] + right[2] * o * .5], fov: 50 };
+        const target: [number, number, number] = [t[0] + right[0] * o * .5, t[1], t[2] + right[2] * o * .5];
+        return { position: lerp3(target, [p[0] + right[0] * o, p[1] * (1 + .12 * e), p[2] + right[2] * o], asBy(50)), target, fov };
       }
       case 'push': case 'glide': { // along the authored sightline toward the target (clear by construction)
         const amount = type === 'glide' ? .45 : .3;
         return { position: lerp3(p, t, amount * e), target: [...t], fov };
       }
       case 'detail': { // close: start nearer than the authored view, push in gently
-        const near = Math.min(16, r * .5), k0 = 1 - near / r, k1 = 1 - near * .7 / r;
-        return { position: lerp3(p, t, k0 + (k1 - k0) * e), target: [...t], fov: 40 };
+        const near = Math.min(16, r * .5) * asBy(40), k0 = 1 - near / r, k1 = 1 - near * .7 / r;
+        return { position: lerp3(p, t, k0 + (k1 - k0) * e), target: [...t], fov };
       }
     }
   };
@@ -83,7 +89,7 @@ const SKYLINE = /panorama|lookout|hillside|cliff|seaside|harbour|vineyard|observ
  *  move beginning at least `AGAIN_APART` round from where it began before; the turns tried, in order (0: its own eye). */
 const AGAIN_S = 180, AGAIN_APART = Math.PI / 3, TURNS = [0, 1, -1, 2, .5, -.5, 1.5, -1.5].map((q) => q * Math.PI / 2);
 /** A move glides in from where the camera is only if it begins within this many metres of it, and (#11193) within this share of
- *  the new move's own distance to what it looks at: in a small world the other side of a view is a few metres away, and a glide
+ *  the new move's own distance to what it looks at (#11457: its view's, where that is less): in a small world the other side of a view is a few metres away, and a glide
  *  there in 3 s swung past the middle at 10 to 20 m/s. */
 const NEAR = 40, NEAR_SHARE = .65;
 /** #11193: a tour that was not on screen for over a second and comes back with less than this left of its move begins the next
@@ -200,14 +206,14 @@ export class WorldTour {
       this.recentTypes = [...this.recentTypes, this.move.type].slice(-4);
       // Continuous when the next move begins near the camera; a deliberate cut otherwise.
       const begin = this.move.at(0);
-      this.from = previous && dist(previous.position, begin.position) < Math.min(NEAR, dist(begin.position, begin.target) * NEAR_SHARE) && dist(previous.target, begin.target) < 60 ? previous : null;
+      this.from = previous && dist(previous.position, begin.position) < Math.min(NEAR, Math.min(dist(begin.position, begin.target), dist(this.move.view.p, this.move.view.target)) * NEAR_SHARE) && dist(previous.target, begin.target) < 60 ? previous : null;
       cut = !this.from; this.run = cut ? 0 : this.run + 1;
     }
     const k = (now - this.start) / this.move.seconds;
     let pose = this.move.at(k);
     if (this.from) { // glide in from where the previous move ended over the first 3 s
       const b = ease((now - this.start) / 3);
-      if (b < 1) pose = { position: lerp3(this.from.position, pose.position, b), target: lerp3(this.from.target, pose.target, b), fov: this.from.fov + (pose.fov - this.from.fov) * b };
+      if (b < 1) pose = { position: lerp3(this.from.position, pose.position, b), target: lerp3(this.from.target, pose.target, b), fov: pose.fov };
       else this.from = null;
     }
     this.last = pose;

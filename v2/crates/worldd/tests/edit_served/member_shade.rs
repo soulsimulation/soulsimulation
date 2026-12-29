@@ -12,6 +12,7 @@ fn a2_v1_timber_shade_with_normal_plan_after_four_joins() {
 /// #10038: the same shade is built to its end when the first waits in it five minutes for the others.
 #[test]
 fn i10038_a_shade_is_built_to_its_end_by_others_who_join_five_minutes_later() {
+    crate::by_themselves();
     super::member_bay::run_build_joined(
         "k10038-end",
         "carpentry/shade_site",
@@ -49,6 +50,7 @@ fn i9197_an_idle_member_under_a_cloth_the_build_sets_down_is_walked_off() {
 /// ([`super::member_wait::turned_back`]).
 #[test]
 fn a_rail_turned_back_each_time_is_set_down_and_its_place_tried_again_a_minute_later() {
+    crate::by_themselves();
     super::member_wait::turned_back(
         "shade-turned-back",
         (
@@ -66,6 +68,7 @@ fn a_rail_turned_back_each_time_is_set_down_and_its_place_tried_again_a_minute_l
 /// the rails rest on both bents and the cloth on both rails. Once it leaves, the shade is finished.
 #[test]
 fn a_shade_waits_for_a_bystander_among_its_loose_parts_and_finishes_when_it_leaves() {
+    crate::by_themselves();
     let shade = (
         "carpentry/shade_site.json",
         "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",

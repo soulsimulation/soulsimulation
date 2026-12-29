@@ -20,7 +20,7 @@ import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts
 import { once } from './history-keep.ts';
 import { keepHistory, v2History } from './history-now.ts';
 import { groundTime } from './ground-time.ts';
-import { pinnedHourAt } from './pinned-hour.ts';
+import { pinnedHourAt, skyPaletteAt } from './pinned-hour.ts';
 import type { GroundPast, GroundSpan } from './ground-versions.ts';
 import type { Struck } from '../gen-mesh/struck.ts';
 import { loadAlone } from '../quietly.ts';
@@ -56,6 +56,8 @@ export class V2History {
   weather(at: number) { return this.carry(at)?.weather.filter((w) => w[0] <= at).at(-1)?.[1] ?? null; }
   /** #11306: the hour its creator had pinned the sky at at world µs `at` (minutes after midnight); null: none, or not held. */
   pinnedHour(at: number) { return this.hour ? null : pinnedHourAt(this.carry(at)?.parts.recorded, at); }
+  /** #11482: the palette its sky had then; null: not held. */
+  skyPalette(at: number) { return skyPaletteAt(this.carry(at)?.parts.recorded, at); }
   /** #11033: what struck a sound in the past window that holds world µs `at`, oldest first; null when none that is held does.
    *  #11231: and in those before it, up to five seconds earlier: what was struck there still swings in this one. */
   struck(at: number): readonly Struck[] | null {
@@ -197,18 +199,20 @@ export class V2History {
   async chunks(from: number, to: number, limit: number, signal?: AbortSignal, nowTick?: number | null): Promise<RecordedChunk[]> {
     // one-second chunks, as the old /v1/takes gives a past window (B3-4: the live page plays half-second ones)
     // the bundle feed (native carry playback, history-feed.ts) is loaded on the first past window, not with the page
-    const [{ feedBundle, thingsHeld, underWay, weatherIn }, { activitiesOf }, { GroundPast }, { ThingsPast, changesIn }, { strucksIn }] = await this.code(), changes: number[] = [], places = new Map<string, number[]>();
+    const [{ feedBundle, pastCarries, thingsHeld, underWay, weatherIn }, { activitiesOf }, { GroundPast }, { ThingsPast, changesIn }, { strucksIn }] = await this.code(), changes: number[] = [], places = new Map<string, number[]>();
     groundTime.past = this.ground ??= new GroundPast();
     // #4932: where a thing on a course was, for one the takes have no picture of today to move
     const way: PastWindow['way'] = (node, us) => { const p = placeAt(places.get(node), us); return p && { p, yaw: facingAt(places.get(facingKey(node)), us) }; };
     this.things ??= new ThingsPast();
-    const bridge = new V2Bridge(this.frame, this.hour, TICKS), got = new Map<number, RecordedChunk>(), endUs = to * TICK_US;
+    const parts=this.parts?.fork(),bodies=new Map<string,string>();
+    // its carriers are turned as its own record of the holds says, which is ahead of the bridge (`feedBundle`)
+    const bridge: V2Bridge = new V2Bridge(parts ? { ...this.frame, carries: pastCarries(parts, () => bridge.nativeBodies) } : this.frame, this.hour, TICKS), got = new Map<number, RecordedChunk>(), endUs = to * TICK_US;
     await this.coming;
     if (this.catalogue) bridge.looks(this.catalogue);
     bridge.listsSouls = false;
     bridge.movers = new MovedBodies(Infinity); // #10179
     await seededLooksReady().catch(() => {}); // the looks of Souls with none of their own: a past chunk is made once and kept
-    const parts=this.parts?.fork(),bodies=new Map<string,string>(),weather:ReturnType<typeof weatherIn>=[],spans:{at:number;span:GroundSpan}[]=[],played:Seeked[]=[];
+    const weather:ReturnType<typeof weatherIn>=[],spans:{at:number;span:GroundSpan}[]=[],played:Seeked[]=[];
     const now = (nowTick ?? to) * TICK_US;
     let at = await this.start(from * TICK_US, endUs), first = true, next: number | null = null, read: Seeked | null = null, before: Seeked | null = null;
     const last = Math.min(endUs + STEP_US, at + limit * TICKS * TICK_US + BEHIND_US); // no bundle from here on is needed

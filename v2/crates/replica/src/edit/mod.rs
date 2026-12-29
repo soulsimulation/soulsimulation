@@ -6,7 +6,8 @@
 //! - **Who:** the world's one creator, and nobody else (`edit.not-the-creator`).
 //! - **Marks:** an owner or access mark (`who_may::F_OWNER`, `F_ACCESS`, #3700) reads as one (`edit.owner-malformed`),
 //!   and a tint (`tint::F_TINT`, 0.134 R4) as rows of a part and a colour (`edit.tint-malformed`).
-//!   How weathered a thing is (`weathered::F_WEATHERED`, #11553) is two whole numbers (`edit.weathered-malformed`).
+//!   How weathered a thing is (`weathered::F_WORN`, #11553) is two whole numbers (`edit.weathered-malformed`).
+//! - **Mood:** the world's own colours, light, haze and fog (`mood`) read as those (`edit.mood-malformed`).
 //! - **Roads:** how a way is driven (`road::F_ROAD`, #4932) reads as that (`edit.road-malformed`).
 //! - **Shape:** each length of the boxes and surfaces it writes on a thing is at most 1 km, as in a kind's own shape
 //!   (`edit.shape-too-large`, [`reach`], #10471). Those of what is drawn along a line or round an outline on the open
@@ -40,7 +41,7 @@ use crate::apply::Replica;
 use crate::effects::{Actor, Cause, Effect};
 use crate::encode::{Name, Value, encoded_len};
 use crate::ids::{Id, sha256};
-use crate::kinds::{defined, own_moves};
+use crate::kinds::{defined, own_moves, reactions};
 use crate::pose::{Frame, Pose, Quat, Support, Vec3};
 use crate::read::Read;
 use crate::world_model::{Audience, End, Kind, plain, show, takes};
@@ -853,6 +854,49 @@ struct New {
     parent: Ref,
 }
 
+/// Refused `kind.too-many`: with what `ops` place, more things of the world would look at what is near them than it runs
+/// ([`reactions::NEAR_MOST`]). `new`: the kinds this batch defines.
+fn not_too_many_look<'a>(
+    tree: &crate::tree::Tree,
+    new: impl Iterator<Item = (&'a str, &'a crate::rules::json::Value)>,
+    ops: &[Op],
+) -> Result<(), Refused> {
+    if !ops.iter().any(|op| matches!(op, Op::Place { .. })) {
+        return Ok(());
+    }
+    let mut look: BTreeSet<String> = new
+        .filter(|(_, e)| reactions::looks_near(e))
+        .map(|(full, _)| full.to_owned())
+        .collect();
+    for (_, full, bytes) in defined::nodes(tree) {
+        if defined::stored(&full, &bytes).is_some_and(|d| reactions::looks_near(&d.entry)) {
+            look.insert(full);
+        }
+    }
+    let looks = |op: &Op| matches!(op, Op::Place { kind, .. } if look.contains(kind.as_str()));
+    let Some(first) = ops.iter().position(looks) else {
+        return Ok(());
+    };
+    let mut there = ops.iter().filter(|op| looks(op)).count();
+    let mut open = vec![tree.root()];
+    while let Some(h) = open.pop() {
+        let of_it = |n: &crate::tree::NodeRef<'_>| look.contains(n.kind().as_str());
+        there += usize::from(tree.node(h).as_ref().is_some_and(of_it));
+        open.extend(tree.children(h).unwrap_or(&[]));
+    }
+    if there <= reactions::NEAR_MOST {
+        return Ok(());
+    }
+    refuse(
+        Some(first),
+        "kind.too-many",
+        format!(
+            "{there} things that look at who is near them; a world has {} at most",
+            reactions::NEAR_MOST
+        ),
+    )
+}
+
 /// Checks `edit` on `copy` (see the module's notes). Runs off the clock thread.
 pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, Refused> {
     if !claims::admits(&edit, copy, world.creator) {
@@ -913,6 +957,32 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             detail,
         })?;
     }
+    // Nor do its reactions and those of the kinds there set each other off without end (#2853).
+    if made
+        .values()
+        .any(|(_, _, _, e)| e.get(reactions::SECTION).is_some())
+    {
+        let there = defined::nodes(tree);
+        let there = there.iter().filter_map(|(_, full, bytes)| {
+            let d = defined::stored(full, bytes)?;
+            d.entry.get(reactions::SECTION)?;
+            Some((full.clone(), d.entry.clone()))
+        });
+        let new = made
+            .values()
+            .map(|(full, _, _, e)| (full.clone(), e.clone()));
+        let all: Vec<(String, crate::rules::json::Value)> = there.chain(new).collect();
+        let all: Vec<_> = all.iter().map(|(full, e)| (full.as_str(), e)).collect();
+        for (i, (full, ..)) in &made {
+            reactions::no_ring(&all, full).map_err(|(name, detail)| Refused {
+                op: Some(*i),
+                name,
+                detail,
+            })?;
+        }
+    }
+    let new = made.values().map(|(full, _, _, e)| (full.as_str(), e));
+    not_too_many_look(tree, new, &edit.ops)?;
     for op in &mut edit.ops {
         if let Op::Place { kind, fields, .. } = op
             && !reach::DRAWN.iter().any(|f| fields.contains_key(f))
@@ -1135,6 +1205,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     if let Err(why) = crate::ground_palette::check(*f, k, v) {
                         return refuse(here, crate::ground_palette::UNKNOWN, why);
                     }
+                    let outlined = || {
+                        crate::arrival::is_ground(&pk)
+                            && initial_fields.contains_key(&crate::arrival::OUTLINE)
+                    };
+                    if let Err(why) = crate::mood::check(*f, k, false, outlined, v) {
+                        return refuse(here, crate::mood::MALFORMED, why);
+                    }
                 }
                 if let Ref::Node(p) = parent {
                     parents.push((i, *p));
@@ -1187,6 +1264,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 // #8148: the ground's palette, on the open ground alone and a palette of the list
                 if let Err(why) = crate::ground_palette::check(*field, &k, to) {
                     return refuse(here, crate::ground_palette::UNKNOWN, why);
+                }
+                let on_ground = |p: Ref| named(p).is_ok_and(|(k, _)| crate::arrival::is_ground(&k));
+                let outlined = || {
+                    parent.is_some_and(on_ground) && value(*node, crate::arrival::OUTLINE).is_some()
+                };
+                if let Err(why) = crate::mood::check(*field, &k, parent.is_none(), outlined, to) {
+                    return refuse(here, crate::mood::MALFORMED, why);
                 }
                 if defined::is_definition(&k) {
                     return refuse(
@@ -1274,6 +1358,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 if let Some((code, words)) = crate::fields::world_only(*field) {
                     return refuse(here, code, words);
+                }
+                if crate::mood::whole(*field) {
+                    return refuse(here, crate::mood::MALFORMED, crate::mood::SET_WHOLE);
                 }
                 if *field == crate::ground_palette::F_GROUND_PALETTE {
                     return refuse(
@@ -1392,7 +1479,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "a tint's rows are [part, rgb], never a link's",
                     );
                 }
-                if *field == crate::weathered::F_WEATHERED {
+                if *field == crate::weathered::F_WORN {
                     return refuse(here, "edit.weathered-malformed", crate::weathered::MEANT);
                 }
                 if *field == crate::road::F_ROAD {
@@ -1408,6 +1495,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         crate::arrival::UNKNOWN,
                         "the arrival is a place's id or none, never a link's row",
                     );
+                }
+                if crate::mood::whole(*field) {
+                    return refuse(here, crate::mood::MALFORMED, crate::mood::SET_WHOLE);
                 }
                 if *field == crate::ground_palette::F_GROUND_PALETTE {
                     return refuse(

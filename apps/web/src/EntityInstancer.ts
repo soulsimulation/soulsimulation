@@ -84,6 +84,8 @@ export class EntityInstancer {
     const i = pool.slots.get(id); if (i === undefined) return;
     pool.meshes.forEach((m, k) => { m.setMatrixAt(at(pool, k, i), ZERO); m.instanceMatrix.needsUpdate = true; });
     pool.slots.delete(id); pool.own?.delete(id); pool.free.push(i); pool.dirty = true; this.revision++;
+    // #10998: nobody is drawn by it any more: no mesh of it is drawn. It stays, for the next to come or to come back.
+    if (!pool.slots.size) { pool.count = 0; pool.free.length = 0; for (const m of pool.meshes) m.count = 0; }
   }
   /** PERF-BATCH: each pool's meshes get one bounding sphere around its placed instances, so a pool whose things are all
    *  off screen costs no draws (they were drawn always: Eden 2026 spent ~220 draws a frame on pools out of view). Call
@@ -126,7 +128,9 @@ export class EntityInstancer {
    *  or null. */
   copyAt(mesh: THREE.Object3D, place: number): { id: string; box: THREE.Box3 } | null {
     for (const pool of this.pools.values()) {
-      const k = pool.meshes.indexOf(mesh as THREE.InstancedMesh); if (k < 0) continue;
+      let k = pool.meshes.indexOf(mesh as THREE.InstancedMesh);
+      if (k < 0) { k = pool.orders?.findIndex((o) => o?.round === mesh) ?? -1; if (k >= 0) place += pool.meshes[k].count; } // the nearest, in the rounder shape: the order's last
+      if (k < 0) continue;
       for (const [id, slot] of pool.slots) if (at(pool, k, slot) === place) {
         const box = new THREE.Box3(), part = new THREE.Box3();
         pool.meshes.forEach((m, i) => {
