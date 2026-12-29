@@ -284,14 +284,19 @@ fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
     );
 }
 
-/// Six build the first bay. Its last beam goes in on the west side, and the first one they bring for it lies to the east:
-/// there is no way to the place with that. The like one to the west goes in. Before, the build went on to the next frame,
-/// whose holder then stood in the beam's way for good.
+/// Six build the first bay. One who holds the middle frame stands where the crew with the bay's last beam has to pass: it
+/// steps to another place beside the frame, both hands on it, and that beam goes in. Before, the crew laid the beam down
+/// after a minute and the place got a like one 145 s later.
 #[test]
-fn i9142_a_part_like_the_one_without_a_way_goes_in_from_the_other_side() {
-    let row = row("like", &[], (6, -9), &BOTH_SIDES, &[]);
-    let got = row.fills(5, Duration::from_secs(360));
-    assert_eq!(got, row.beams[2], "the one that lies to the west");
+fn i11474_a_holder_makes_room_for_the_part_its_build_already_carries() {
+    let row = row("room", &[], (6, -9), &BOTH_SIDES, &[]);
+    let got = row.fills(5, Duration::from_secs(200));
+    let lifts = row.lifts();
+    let named: Vec<_> = lifts.iter().map(|id| show(*id)).collect();
+    println!("lifted {named:?}; said {:?}", row.said());
+    let each: std::collections::BTreeSet<&Id> = lifts.iter().collect();
+    assert_eq!(each.len(), lifts.len(), "none is taken up twice: {named:?}");
+    assert_eq!(lifts.last(), Some(&got), "the one they brought: {named:?}");
 }
 
 /// A tall frame is longer than two bays. The last frame of the row lies with its head away from it, and its crew raises
@@ -306,6 +311,7 @@ fn i9142_the_last_frame_of_a_row_is_raised_from_outside_it() {
 /// gone, it goes up first.
 #[test]
 fn i9142_the_ends_of_a_row_wait_for_the_middle_while_its_ground_is_barred() {
+    by_themselves();
     let row = row("middle", &[], (4, -9), &EAST, &[(0, 900), (0, -900)]);
     let ends = || {
         let (copy, _) = served_copy(&row.w);

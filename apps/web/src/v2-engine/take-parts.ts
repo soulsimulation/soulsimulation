@@ -6,6 +6,7 @@ import type {NodeRec,PartRec,SnapshotRec} from './source/source.ts';
 import { earlyIn } from './source/early-rows.ts';
 import { layerDraws, OLD_ENTITY } from './layer-draws.ts';
 import { HandLine, quickTransfers } from './hand-line.ts';
+import { plateAt, type Plate } from '../../../../mars/viewer/app/engine-view/plate-thing.ts';
 
 /** A node record, the fields read here (the reader's NodeRec). */
 export type PartNode = { id: string; kind: string; parent: string | null; slot?: number | null; pos?: [number, number, number];
@@ -79,6 +80,11 @@ export class CarriedParts {
   isLoadKind(kind:string){const at=kind.indexOf('@');return this.partKinds.has(at<0?kind:kind.slice(0,at));}
   /** A part kind's height (its entry's `geometry.bounds_mm` y), µm; null when its entry does not say. */
   heightUm(kind:string):number|null{const e=this.partKinds.get(plain(kind)),b=e&&(read(e)?.geometry as {bounds_mm?:unknown}|undefined)?.bounds_mm;return Array.isArray(b)&&typeof b[1]==='number'&&b[1]>0?b[1]*1000:null;}
+  /** The flat piece a hand at `um` (µm, a load's own frame) is on, by the shape the entry of its kind draws (plate-thing.ts); null for none.
+   *  Kept, since it is asked at every picture and a hold's points stay the same. */
+  plateAt(kind:string,um:readonly number[]):Plate|null{const k=plain(kind),e=this.partKinds.get(k)??this.looks.get(k);if(!e)return null;let kept=this.plates.get(e);if(!kept)this.plates.set(e,kept={shapes:(read(e)?.looks as {shape?:{shapes?:unknown}}|undefined)?.shape?.shapes,at:new Map()});
+    const key=um.join();let p=kept.at.get(key);if(p===undefined){if(kept.at.size>=256)kept.at.clear();kept.at.set(key,p=plateAt(kept.shapes,um.map(v=>v/1000)));}return p;}
+  private readonly plates=new WeakMap<Uint8Array,{shapes:unknown;at:Map<string,Plate|null>}>();
   private readonly nodes = new Map<string, PartNode>();
   private readonly defined = new Set<string>();
   /** Parts with an origin the layer has no entity for (an import's own ids), by id. */

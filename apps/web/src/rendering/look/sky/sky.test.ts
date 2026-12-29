@@ -82,6 +82,19 @@ void test('the sky stays as light as the day does when the sun is already down, 
   }
 });
 
+void test('#11569: a creator who asks for the light alone gets that light under the look\'s own sky; one who gives the sky a colour gets that sky', () => {
+  const seen = (rows: [string, number][] | null) => {
+    const p = page('2026-12-23T12:00:00'), world = new THREE.Group(); Object.assign(world.userData, { edenSkyPalette: 'eden-summer', edenSkyMood: rows }); p.scene.add(world);
+    p.look.set(true); p.look.values({ sky: { kind: 'mars-held' } }); p.frame(60);
+    const c = (x: THREE.Color) => x.clone(), out = { zenith: c(p.dome.uZenith.value), horizon: c(p.dome.uHorizon.value), sun: c(p.light.sun.color), sky: c(p.light.hemi.color) }; p.done(); return out;
+  };
+  const far = (a: THREE.Color, b: THREE.Color) => Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b), blueness = (c: THREE.Color) => c.b / (c.r + c.g + c.b);
+  const plain = seen(null), blue = seen([['mood:sun', 0x3050ff]]), both = seen([['mood:sun', 0x3050ff], ['mood:light', 0x3050ff]]), green = seen([['mood:zenith', 0x20c040], ['mood:horizon', 0x20c040]]);
+  for (const s of [blue, both]) { assert.ok(far(s.zenith, plain.zenith) < 0.01 && far(s.horizon, plain.horizon) < 0.01, 'its own sky stays'); assert.ok(blueness(s.sun) > blueness(plain.sun) + 0.1, 'the sun as asked'); }
+  assert.ok(far(blue.sky, plain.sky) < 0.01, 'the sky\'s light, not asked for, stays'); assert.ok(blueness(both.sky) > blueness(plain.sky) + 0.1, 'and as asked');
+  assert.ok(green.zenith.g > green.zenith.r * 1.5 && green.horizon.g > green.horizon.r * 1.5, 'a sky of the creator\'s own');
+});
+
 void test('a creator\'s weather is read back from the page and wins', () => {
   const read = (clock: string, w: Partial<Weather>) => { const p = page(clock, { ...CLEAR, ...w }), out = p.weather(); p.done(); return out; };
   for (const clock of ['2026-12-23T12:00:00', '2026-12-23T22:30:00']) {

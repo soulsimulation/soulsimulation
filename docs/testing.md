@@ -80,7 +80,7 @@ world's entry, the seats and beds it places, the body classes that can take each
 reaches. Height admission uses the standard build's standing reach and the same `sim::slots::check_place_reach`
 predicate as a real slot take; a possible line of holds is judged by its lowest hold, so success does not assert
 that the whole climb is usable. Moving slots are judged at their engine-defined boarding stops. Per place (a root
-thing: a building, a bench on the lawn) it counts things sealed off from the entry, forms with no place to stand, things no walk can end at, floating root things, and seats and beds no body can use; one-way
+thing: a building, a bench on the lawn) it counts things sealed off from the entry, forms with no place to stand, things no walk can end at, floating root things, seats and beds no body can use, and ones more than 1 m below the ground they are taken from (a boat under a high deck); one-way
 places are counted too, and are 0 by construction (the walk map crosses every link both ways). The gate fails when any
 place is worse than `v2/tools/walk-gate/baseline/`, naming the place and what is new.
 
@@ -123,6 +123,18 @@ depend on the machine, and nothing judges it.
 - A walking or crowd pull request quotes the gate's table before and after the change.
 - A walking issue is filed only for a gate FAIL, or for a Soul stuck on a real or served world.
 
+## Going back to the live release
+
+A release that goes wrong is taken back by putting the engine before it back; the worlds stay as the new one wrote them.
+So every night `v2-goes-back-0` to `-3` (`v2/tools/ci.sh goes-back-<k>`, #11651) run the served tests and keep each world
+they leave, and start every one of them on the live release's engine, from its world kit (`v2/tools/live-worldd.sh`: the
+repository's latest release, no version in the code). A world has to start, run on for two seconds and let somebody walk
+0.4 m, or get up where everybody sits or lies. One that engine refuses and this build goes on with is red, by the name of
+the test that made it, with the engine's last words (`v2/crates/worldd/tests/edit_served/goes_back.rs`); so is a run in
+which nobody walks anywhere. A change that writes something new into a world needs nothing here but the served test it
+has anyway. What no served test does is not seen, and a value the live engine reads as something else is seen only where
+the world then stops or nobody can walk.
+
 ## The stair under load
 
 Every night (on `v2-worldd-nightly`) `i9251_a_hundred_seeds_of_the_stair` (`v2/crates/sim/tests/turns.rs`) has a hundred
@@ -143,6 +155,15 @@ node tools/test-harness/bundle-budget/budget.mjs --build --write     # accept a 
 ```
 
 The gate never writes the baseline; only a reviewed commit does.
+
+When the baseline follows a change:
+
+- A pull request that changes the size of a file noticeably updates that file's line itself, and says why in one line.
+- The total moves together with the lines. A total left behind says nothing about the page.
+- A saving lowers the baseline at once, so that nobody uses up the room unseen.
+- A line or the total goes up only to what the joined page measures, with a maintainer's yes. It is never raised as room
+  to fill.
+- When two branches clash in the baseline, build the joined page and measure again. Adding up the two is wrong.
 
 The comparison runs in two places: the CI job `types-web`, on the build it already makes, so growth fails `ci-ok` on the
 PR that causes it; and V3-bundle in the release gate. A PR that changes only the baseline or the budget tool also selects
@@ -390,7 +411,8 @@ log. The tests that fill a disk are
 runs them by that reason, each on a 64 MiB file system `ci.yml` mounts for it, and fails if one is missing or any of
 them did not run (#8759). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
-on a leg of its own, `v2-worldd-nightly`, which only those runs have): the joined build of a bay
+on two legs of their own, `v2-worldd-nightly` and `v2-worldd-nightly-storeys`, which only those runs have and which
+share them, each test on one): on the first, among others, the joined build of a bay
 in seven variants and the shade (`edit_served/member_variants.rs`, #6503), each of which writes a row (places, joints,
 leaves, longest stop with no reason published, ticks with a body over loose stock) to the run's summary and, on a red
 run, to the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and

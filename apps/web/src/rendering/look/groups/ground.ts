@@ -8,7 +8,7 @@ import { compileUnderLook, dressing, keyUnderLook } from '../first-load.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { lookProbe, registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
 import { GroundDetail } from '../ground/detail.ts';
-import { GroundMap, regionFor, type MapThing } from '../ground/map.ts';
+import { GroundMap, leapt, regionFor, type MapThing } from '../ground/map.ts';
 import { Drift } from '../ground/drift.ts';
 import { landColours, ofEarth } from '../ground/earth.ts';
 import { meets, Still, type Square } from '../ground/still.ts';
@@ -17,9 +17,10 @@ import { arrivalOver } from '../../../arrival-marks.ts';
 import { BEHIND_MS, behindCard } from '../behind-card.ts';
 import { farBy } from '../ground/far-desk.ts';
 import { farAir, farGround, farUniforms, rangesOf, readFarSky, rockPatch, rockUniforms, Skyline } from '../ground/skyline.ts';
+import { Boulders } from '../ground/boulders.ts';
 import { Strewn } from '../ground/strewn.ts';
 import { luma } from '../sky/air.ts';
-import { GROUND_LIT, GROUND_MAIN, GROUND_OWN, GROUND_PARS, groundUniforms } from '../ground/surface.ts';
+import { GROUND_LIT, GROUND_MAIN, GROUND_OWN, GROUND_PARS, groundBase, groundUniforms } from '../ground/surface.ts';
 import { lookMatches } from './subjects.ts';
 
 export const ground = {
@@ -34,6 +35,8 @@ export const ground = {
   /** Rocks the world has strewn about, to be drawn as real stone where they lie; and drawings of ripples and the like on the
    *  ground, which makes its own. */
   rocks: [] as string[], instead: [] as string[],
+  /** Rocks the world has placed singly, that people walk round: worn clay, with sand at their foot (../ground/boulders.ts). */
+  boulders: [] as string[],
   /** Relief of the wind's ripples, of the broken crust, of trodden lumps and of single grains; 1: as in nature. */
   ripples: 0, crust: 0, lumps: 0, grains: 0,
   /** Grains that flash against the sun. */
@@ -85,11 +88,14 @@ registerLookPatch({ id: 'far-air-rock', order: 965, uniforms: farUniforms, appli
 /** Between two looks at what stands there; how long a frame works on sand and stones, on the land, and on what they must
  *  know of the ground, before the first picture of it too. The land far off is wanted soon: what the workers have ready is put up
  *  in the frame before the page's cover goes, and what is ready later comes in softly. */
-const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, COVERED_MS = 24, SEEN_MS = 4, SOFT_MS = 1000, NOTES_MS = 2, FIRST_MS = 6, LAYS_MS = 3000;
+const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, COVERED_MS = 24, SEEN_MS = 4, SOFT_MS = 1000, NOTES_MS = 2, FIRST_MS = 6, LAYS_MS = 3000, ROCK_MS = 2.5, FIRST_ROCK_MS = 14;
 let skyline: Skyline | null = null, plain: THREE.MeshStandardMaterial | null = null, refused: THREE.BufferGeometry | null = null;
 type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material; /** A thing of earth, which stands on the ground all the same. */ thing: boolean };
 let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
-let strewn: Strewn | null = null, breaking = false, still = new Still(), changes: Square[] = [], shown = -1, afresh = true;
+let strewn: Strewn | null = null, boulders: Boulders | null = null, breaking = false, still = new Still(), changes: Square[] = [], shown = -1, afresh = true;
+/** Where the camera was in the last frame, and whether it was put elsewhere since the pictures were last begun. */
+/** `leaps`: frames in a row that each came so far. Three are a flight and no cut. */
+const stoodAt = new THREE.Vector3(); let cut = false, leaps = 0;
 /** For the probe: script time of the last frame, and why the last picture from above was begun. */
 /** How far the land far off has come in (-1: it isn't there), when it began to, and when the look did. */
 let stood = -1, drawn = 0, began = 0, since = 0, came = '';
@@ -202,11 +208,14 @@ export function undress(things = false) {
 function nearerOnly(scene: THREE.Scene, tended: readonly string[]) {
   if (tended.length) dress(named(scene, tended), tended, []); else if (worn.length) undress();
 }
+/** What the page merged, and its sun's map, still show the old shapes: said once, when all that is there has been exchanged. */
+let told = 0;
+function tellExchanged() { if (boulders && boulders.exchanged !== told) { told = boulders.exchanged; dressing.count++; } }
 function forget(scene?: THREE.Scene) {
-  strewn?.dispose(scene); strewn = null; showBeyond(null);
+  strewn?.dispose(scene); strewn = null; if (boulders) { boulders.dispose(scene); tellExchanged(); boulders = null; told = 0; } showBeyond(null);
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
   undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
-  detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; laidAt = 0; lookedAt = -Infinity; stood = -1; since = 0; came = '';
+  detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; cut = false; leaps = 0; shown = -1; laidAt = 0; lookedAt = -Infinity; stood = -1; since = 0; came = '';
   const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = u.uGroundLand.value = u.uGroundFar.value = u.uGroundBend.value = null; u.uGroundRegion.value.w = 0;
 }
 /** The first pictures of the ground come seconds after the page shows the world: laid on over this time, not from one frame to the next. */
@@ -248,32 +257,38 @@ registerLookFrame({
     let anew = false;
     if (now - lookedAt >= LOOK_AGAIN_MS || breaking) {
       breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); anew = true;
+      if (v.boulders.length || boulders) { const left = (boulders ??= new Boulders()).dress(named(scene, v.boulders), v.stoneColors, shot ? Infinity : now + (map.version ? ROCK_MS : FIRST_ROCK_MS)); if (!boulders.group.parent) scene.add(boulders.group); if (!left) tellExchanged(); breaking ||= left; }
       if (now - lookedAt >= LOOK_AGAIN_MS) {
         lookedAt = now; const found = findGround(scene, v.of, v.plants); const lands = v.earth ? landColours(found.ground.filter((m) => !Array.isArray(m.material) && !lookMatches(v.tended, m.material, m)), u.uGroundEarth.value) : [];
         dress(found.ground, v.tended, lands.length ? found.standing.map((t) => t.object as THREE.Mesh).filter((m) => !laidByHand(m) && ofEarth(m, lands)) : []); paintSkyline(scene, v.skyline > 0);
         still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
       }
     }
-    strewn?.nearest(camera.position, anew);
-    // the pictures from above, a piece a frame: when the camera has gone on, and when something was built, moved or taken away
-    if (worn.length && !map.busy && !breaking && grained) {
+    strewn?.nearest(camera.position, anew); boulders?.nearest(camera.position, anew);
+    const flown = leaps; leaps = map.region && leapt(stoodAt, camera.position, v.square) ? leaps + 1 : 0; stoodAt.copy(camera.position);
+    if (leaps ? leaps < 3 : flown > 2) cut = true; // of a flight its first frames and where it ends, not each one between: all pieces at once in every frame would hold it up
+    // the pictures from above, a piece a frame: when the camera has gone on, and when something was built, moved or taken away;
+    // after a cut to a place that they don't show, all pieces at once, or its ground would be bare and too bright until they are there
+    if (worn.length && (!map.busy || cut) && !breaking && grained) {
       const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2;
       if (region !== last || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h }))) {
-        why = afresh ? 'first' : region !== last ? 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
-        map.start(renderer, region, worn.filter((w) => !w.thing).map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind }, detail.texture, changes, camera.position);
+        why = afresh ? 'first' : region !== last ? cut ? 'cut' : 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
+        map.start(renderer, region, worn.filter((w) => !w.thing).map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind }, detail.texture, changes, camera.position, cut && region !== last);
         if (!wear) { wear = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); wear.name = 'look ground drift'; grounds.add(wear); }
         if (!drift) { drift = new Drift(wear); scene.add(drift.group); }
-        drift.touch(changes); still.drew(); changes = [];
+        drift.touch(changes); still.drew(); changes = []; cut = false;
       }
+      if (!map.drawing) cut = false; // one back to where they are shown, while others are made: those are done first
     }
     const first = !laidAt || now - laidAt < LAYS_MS; // the first stones wait for the notes as well
     map.step(shot ? Infinity : now + (first ? FIRST_MS : NOTES_MS), whole);
     if (map.version !== shown) {
       shown = map.version; const r = map.region;
-      if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, u.uGroundRegion.value.w); laidAt ||= now; }
+      if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, u.uGroundRegion.value.w); groundBase.value = r.base; laidAt ||= now; }
     }
     if (laidAt && u.uGroundRegion.value.w < 1) u.uGroundRegion.value.w = laidOn(now - laidAt, shot);
     if (map.region) { u.uGroundFar.value = map.far.texture; u.uGroundFarAt.value.copy(map.farAt); }
+    boulders?.sandAt(map, wind, wear, performance.now() + WORK_MS);
     const until = Math.max(performance.now() + WORK_MS, first ? now + FIRST_MS : 0); drift?.update(map, v.drift, camera.position, until);
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
     if (skyline) {
