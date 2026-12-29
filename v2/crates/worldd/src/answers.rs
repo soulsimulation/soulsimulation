@@ -19420,6 +19420,8 @@ mod tests {
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.tick = Duration::from_micros(PERIOD as u64);
         cfg.rate = Some((1, 1));
+        // Every tick states, so none of the parts counted below is a stop's own (#11928).
+        cfg.state_every = 0;
         cfg.clock = Some(Box::new(OverrunPace {
             startup: true,
             entered: Some(entered),
@@ -23125,6 +23127,8 @@ mod tests {
             let mut cfg = Config::new(LINEAGE, 1);
             cfg.measures = true;
             cfg.rate = Some((1, 1));
+            // Every tick states, so none of the parts counted below is a stop's own (#11928).
+            cfg.state_every = 0;
             cfg.clock = Some(Box::new(MappedPace {
                 real: real + restart * 1_000_000,
                 zero: std::sync::OnceLock::new(),
