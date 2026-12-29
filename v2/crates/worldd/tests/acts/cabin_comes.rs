@@ -173,9 +173,19 @@ fn i11813_a_gondola_asked_for_by_name_is_waited_for() {
     let rx = asks(&run, 0, "eden:ride", Some("gondola_9"), 1);
     run_to(&run, 10 * S);
     let told: Vec<String> = (rx.try_iter())
-        .filter_map(|f| answers::progress_of(&f).map(|p| format!("{p:?}")))
+        .filter_map(|f| match decode(&f).unwrap().value {
+            Value::Map(m) => match m.get(&2) {
+                Some(Value::Map(a)) => match a.get(&8) {
+                    Some(Value::Bytes(b)) => Some(String::from_utf8(b.clone()).unwrap()),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        })
         .collect();
     println!("#11813 told: {told:?}");
+    assert!(told.iter().any(|t| t.contains("is at the platform in")), "{told:?}");
     assert_eq!(sits(&run, 0), None, "it stands at the platform");
     let got = answered(&run, &rx, 10 * S, 240 * S);
     println!("#11813 by name: {got:?}, in {:?}", sits(&run, 0));
