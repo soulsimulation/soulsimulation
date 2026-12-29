@@ -1534,7 +1534,10 @@ fn i11118_a_world_saved_mid_turn_opens_on_the_rings_new_ways() {
         assert!(answers::now() - from < 60 * S, "{:?}", stops());
         std::thread::sleep(Duration::from_millis(100));
     }
-    println!("#11813 the saved wheel stands at each stop for {:?} µs", stops());
+    println!(
+        "#11813 the saved wheel stands at each stop for {:?} µs",
+        stops()
+    );
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
 }
