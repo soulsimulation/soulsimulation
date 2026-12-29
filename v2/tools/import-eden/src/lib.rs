@@ -3100,6 +3100,19 @@ fn slots_on(
         bounds.and_then(|b| OnOutline::of(fields, b))
     };
     let borrowed = entry != plain(kind) && !bare_ride && laid.is_none();
+    // #11544: one of a size of its own has them where it has grown or shrunk to, in height too.
+    let size = replica::kinds::at_size::size_of(kind, fields, written);
+    let sized = |v: Vec3| {
+        let of = |v| replica::kinds::at_size::length(v, size);
+        Vec3::new(of(v.x), of(v.y), of(v.z))
+    };
+    // Where one stands to take it stays as far from its edge, as a body is no larger beside a larger thing.
+    let [wide, deep] = bounds.unwrap_or([0, 0]);
+    let beside = |v: Vec3| {
+        let of = replica::kinds::at_size::beside;
+        Vec3::new(of(v.x, wide, size), sized(v).y, of(v.z, deep, size))
+    };
+    let all_sized = |v: &[Vec3]| v.iter().map(|p| sized(*p)).collect::<Vec<_>>();
     out.extend(
         found
             .iter()
@@ -3115,7 +3128,7 @@ fn slots_on(
                 } else if let Some(l) = &laid {
                     (l.lay(at)?, l.lay(stand)?)
                 } else {
-                    (at, stand)
+                    (sized(at), beside(stand))
                 };
                 // #6480: the places of a slot of several on an outline, laid out in its stretched box. A borrowed
                 // entry's places were fitted to the entry's shape, not this thing's: one body.
@@ -3131,13 +3144,16 @@ fn slots_on(
                 } = if borrowed {
                     Laid::default()
                 } else {
-                    refit.unwrap_or_else(|| places.clone())
+                    refit.unwrap_or_else(|| Laid {
+                        more: all_sized(&places.more),
+                        ..places.clone()
+                    })
                 };
                 // A borrowed entry's holds were placed on the entry's shape, not this thing's: none.
                 let (holds, grips) = if borrowed {
                     (Vec::new(), Vec::new())
                 } else {
-                    (places.holds.clone(), places.grips.clone())
+                    (all_sized(&places.holds), all_sized(&places.grips))
                 };
                 Some(BodySlot {
                     thing: id,

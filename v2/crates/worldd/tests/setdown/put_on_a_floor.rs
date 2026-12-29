@@ -62,12 +62,8 @@ fn int(v: i64) -> Value {
 }
 
 impl Client {
-    pub(crate) fn act(
-        &mut self,
-        verb: &str,
-        target: Option<Id>,
-        parameters: BTreeMap<u64, Value>,
-    ) -> Result<BTreeMap<u64, Value>, String> {
+    /// Asks for an act and does not wait for its answer: a follow has none until it ends.
+    fn send(&mut self, verb: &str, target: Option<Id>, parameters: BTreeMap<u64, Value>) {
         self.2 += 1;
         let i = Intent {
             actor: self.1,
@@ -94,6 +90,15 @@ impl Client {
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
         self.0.write_all(&bytes).unwrap();
+    }
+
+    pub(crate) fn act(
+        &mut self,
+        verb: &str,
+        target: Option<Id>,
+        parameters: BTreeMap<u64, Value>,
+    ) -> Result<BTreeMap<u64, Value>, String> {
+        self.send(verb, target, parameters);
         let a = loop {
             let mut len = [0u8; 4];
             self.0.read_exact(&mut len).expect("an answer");
@@ -1453,6 +1458,9 @@ fn with_ledge() -> String {
 ///   floor's, and the roof's, at the point.
 /// - **A wall beside a drop**, and an open edge, of a deck over open ground: the deck (before, the ground under it).
 /// - **The outside of the building's wall**: the ground, never the room behind it.
+/// - **The ground under a deck's edge** (#11386): the ground, at the point, for whoever is not on that deck: from the
+///   ground, and from a roof and an upper floor of a building (before, the deck's edge). The medium body has no way down
+///   from those two: it is refused, there and to the open ground alike, and stays.
 #[test]
 fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
     let mut r = Run::sized("wall", with_ledge(), "-30,14", Some("medium"));
@@ -1500,6 +1508,41 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
                 loft,
                 true,
             ),
+            (
+                "under that edge, from the ground",
+                outside,
+                [LOFT[0] - 2_800, LOFT[1]],
+                "ground",
+                false,
+            ),
+            (
+                "under that edge, from a roof",
+                (roof, [0, 2 * STOREY, 4_700]),
+                [LOFT[0] - 2_800, LOFT[1]],
+                "ground",
+                false,
+            ),
+            (
+                "under that edge, from an upper floor",
+                (high, [5_000, STOREY, 4_700]),
+                [LOFT[0] - 2_800, LOFT[1]],
+                "ground",
+                false,
+            ),
+            (
+                "the open ground, from the roof",
+                (roof, [0, 2 * STOREY, 4_700]),
+                [x, z],
+                "ground",
+                false,
+            ),
+            (
+                "the open ground, from the upper floor",
+                (high, [5_000, STOREY, 4_700]),
+                [x, z],
+                "ground",
+                false,
+            ),
         ] {
             if class == "medium" {
                 // Up the stairs and the ladder as a standard body (they are too narrow for the larger one), and
@@ -1514,6 +1557,14 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
                 "#11757 | {class}, {what} | on {}, {off} mm from it | refused: {why:?} | end {end:?} |",
                 r.named(on)
             );
+            // The larger body has no way down, not even to the open ground: it is told so, and stays where it is.
+            if class == "medium" && want == "ground" && [high, roof].contains(&from.0) {
+                let told = why.is_some_and(|w| w.starts_with("spot-none-free: "));
+                if !told || on != r.id(from.0) {
+                    wrong.push(format!("{class}, {what}"));
+                }
+                continue;
+            }
             let most = if moved { 550 } else { 200 };
             if why.is_some() || on != r.id(want) || off > most || moved != says_off(&end, off) {
                 wrong.push(format!("{class}, {what}"));
@@ -1521,6 +1572,36 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
+}
+
+/// #11941, served: a Soul up on a deck follows one who stands on the ground under it and walks about there. The follower
+/// goes down the steps and ends beside its leader on the ground (before, it stayed on the deck, over its leader's head).
+#[test]
+fn i11941_a_soul_on_a_deck_follows_one_on_the_ground_under_it_down_to_the_ground() {
+    let mut r = Run::of("follow-down", facts(false));
+    let (ground, loft) = (r.id("ground"), r.id("loft/floor-0"));
+    let (leader, follower) = (r.souls[0].1, r.souls[1].1);
+    // From the ground beside the deck to the ground under it: a point is taken on the walker's own storey.
+    let [x, z] = LOFT;
+    for at in [[x - 5_000, 0, z], [x - 1_000, 0, z - 1_000]] {
+        r.souls[0].0.walk(ground, at);
+    }
+    r.souls[1].0.walk(loft, [0, LOFT_Y, 0]);
+    r.souls[1]
+        .0
+        .send("souls:follow", Some(leader), BTreeMap::new());
+    r.souls[0].0.walk(ground, [x + 1_000, 0, z - 2_000]);
+    std::thread::sleep(Duration::from_secs(25));
+    let (_, to) = placed(&r.dir, leader).expect("the leader is in the log");
+    let (on, at) = placed(&r.dir, follower).expect("the follower is in the log");
+    let off = [(at.x - to.x) / 1_000, (at.z - to.z) / 1_000];
+    println!(
+        "#11941 | follows on {} | {off:?} mm from its leader |",
+        r.named(on)
+    );
+    assert_eq!(r.named(on), "ground");
+    assert!((off[0].pow(2) + off[1].pow(2)).isqrt() < 2_500, "{off:?}");
     let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
 }
 

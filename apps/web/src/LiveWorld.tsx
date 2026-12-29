@@ -30,6 +30,7 @@ import {constrainOfficeGuardCamera,officeGuardsFromPublication} from './WorldOff
 import {recordedBody,admittedBodyUrl,groundPoses} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
 import type {PhonePrograms} from './rendering/look/phone-programs.ts';
 import {WorldBodyModels} from './WorldBodyModels.ts';
+import {onSoulExpected} from './soul-expected.ts';
 import {conversationFrame} from './WorldConversationFrame.ts';
 import {WorldEyes,type EyesWhere} from './WorldEyes.ts';
 import {WorldHover,type HoverTarget} from './WorldHover.ts';
@@ -803,7 +804,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // frame); read by tools/speed/profile-arrival.mjs.
     void whenMarked('card-done').then(()=>{if(abort.signal.aborted)return;const out={atCard:renderer.info.programs?.length??0,later:null as number|null,checkShaderErrors:renderer.debug.checkShaderErrors};(window as unknown as {__arrivalPrograms?:typeof out}).__arrivalPrograms=out;setTimeout(()=>{if(!abort.signal.aborted)out.later=renderer.info.programs?.length??0;},10_000);});
     const floaters = new FloaterView(scene, { baseUrl: '/world-assets/littlemartians/characters/', loader, prepareModel: fitTextures, change: () => shotMode || reducedMotionQuery?.matches ? 0 : 0.4 });
-    const bodyModels=new WorldBodyModels(loader,problem);bodyModels.held=peopleLater;
+    const bodyModels=new WorldBodyModels(loader,problem);bodyModels.held=peopleLater;onSoulExpected(()=>bodyModels.expect(),abort.signal);
     let capturedPlatforms:readonly PlatformFloor[]|null=null;
     let currentPlatforms:{worldId:string;platforms:PlatformFloor[]}|null=null;
     if(oldViews())void fetch(apiPath('/v1/edge/platforms'),{signal:abort.signal}).then(r=>r.ok?r.json():null).then(meta=>{

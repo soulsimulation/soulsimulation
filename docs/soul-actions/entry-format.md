@@ -908,7 +908,8 @@ from -width/2 to width/2, y from 0 to height, z from -depth/2 to depth/2. A thin
 that has no walk box is kept clear of others by this size when things are set down, unless it is 50 mm high or less or
 is there to sit or lie on (#9948): state it as large as the thing is drawn. A point is a name, a `role` (`grip`, `contact`
 for a button or switch, `outlet` for a spout, `stand` for where a body stands, `joint` for a connector), a position and
-an optional `yaw_mdeg`. A `joint` point is where a part joins another (Engine v2 B17,
+an optional `yaw_mdeg`: at a `stand` point the way a body faces there, 0 too; at one that says none it faces the thing
+(#11930). A `joint` point is where a part joins another (Engine v2 B17,
 [#3338](https://github.com/soulsimulation/soulsimulation/issues/3338)): it names its `connector` kind and the kind it `mates`
 with (a rack beam's `beam_end` mates with an upright's `beam_seat`); no other point names either. The joint itself is a
 link (section 4), never a parent: a beam seated between two uprights is a child of its bay
@@ -1226,6 +1227,9 @@ entries.slot-narrowed`), and gets the release's other entries.
   `souls:activity-ended {1: the thing, 2: <namespace>:<key>, 3: souls:leave}`, the reason and the one command each
   sends next, its `leave` of the thing. It releases no one: each member leaves by its own leave, as ever. Only an
   entry whose roles are its links may say it.
+- **either_way** (#11808, optional): `true` on an act of two walks, to one end of the thing and to the other (a bridge's
+  `cross`): it is walked from the end the walker comes to and ends at the other, so asked again it goes back. Without it
+  the two walks keep their written order, as a round or a procession wants.
 - **takes**: named arguments, typed `slot`, `part`, `thing`, `text`, `duration`, `count` or `placement` (one of the
   placement words below, chosen when the form is done; a `put` step's `place.at` may be such an argument). A `slot` or `thing` may
   be described with `select`: a candidate set (`of`: `things` or `free_slots`, optional `kind`, one kind or a list of

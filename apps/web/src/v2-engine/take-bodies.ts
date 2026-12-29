@@ -117,6 +117,15 @@ const UNDER_PIVOT = 300;
  *  beside it, mm in the thing's own frame; `climbed` (#11367): it is reached by a line of holds. */
 export type BodyPlace = BodySlot & { line?: true; by?: number[]; climbed?: true };
 
+/** #11544: a body's place of a thing `k` times as large as its kind. */
+export function placeTimes(p: BodyPlace, k: number): BodyPlace {
+  const at = (v: number[]) => v.map((x) => x * k), round = (r: Round | null): Round | null => r && { ...r, at: [r.at[0] * k, r.at[1] * k, r.at[2] * k], r: r.r * k };
+  const lever = ([a, b]: [number[], number[]]): [number[], number[]] => [at(a), at(b)], [slot, x, y, z, ...rest] = p.row;
+  return { ...p, row: [slot, x * k, y * k, z * k, ...rest], ...(p.by ? { by: at(p.by) } : {}), ...(p.holds ? { holds: at(p.holds) } : {}), ...(p.rounds ? { rounds: [round(p.rounds[0]), round(p.rounds[1])] } : {}),
+    ...(p.thick !== undefined ? { thick: p.thick * k } : {}), ...(p.pedals ? { pedals: lever(p.pedals) } : {}), ...(p.levers ? { levers: [lever(p.levers[0]), lever(p.levers[1])] } : {}),
+    ...(p.hang ? { hang: { ...p.hang, pivot: at(p.hang.pivot), under: p.hang.under * k } } : {}), ...(p.feet !== undefined ? { feet: p.feet * k } : {}) };
+}
+
 /** Body places declared by an entry. Their numbers follow the native entry order, including non-body slots. */
 export function bodySlotsOf(entry: unknown): BodyPlace[] {
   const e = entry as { owner?: unknown; slots?: Record<string, { admits?: unknown; at_mm?: unknown; posture?: unknown; yaw_mdeg?: unknown; most?: unknown; stand?: unknown; holds_mm?: unknown }>; points?: Record<string, { at_mm?: unknown }> } | null;
