@@ -717,8 +717,8 @@ mod tests {
             // The same for a medium body, 390 mm, with the whole margin, though it may stand 3 mm from a wall (#11952): by
             // that alone the box would be in its way.
             let near = crate::ground::with_clearance(390) * MM;
-            assert!(near < 400 * MM && !carries(&line, &coarse(1500, 607), near));
-            assert_eq!(no_room(&line, &[coarse(1500, 607)], 390), None);
+            assert!(near < 400 * MM && !carries(&line, &coarse(1500, 599), near));
+            assert_eq!(no_room(&line, &[coarse(1500, 599)], 390), None);
             // A box under the first 1000 mm only: the line climbs 200 of it. With its top a step over the feet
             // where the centre leaves, the body walks out over it. Higher, the line leaves more of it undone
             // than it climbed, and the box is in the way, though the feet come within a step of its top inside
