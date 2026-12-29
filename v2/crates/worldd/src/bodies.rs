@@ -563,6 +563,8 @@ pub struct Bodies {
     stood_by: BTreeSet<(Id, Id)>,
     /// Each body the rule put to sleep on the ground: the driver holding it lying.
     sleeping: BTreeMap<Id, Driver>,
+    /// Those the world walks out of a way in their sleep, each with where to ([`Bodies::sleepers_aside`], #11528).
+    asides: BTreeMap<Id, Vec3>,
     /// The things with a seat in each room, by kind (#3178): under the floor each seat is on and each node above its
     /// thing, and under its plain kind and the entry it goes by. A sit by kind looks its room and kind up here
     /// ([`Bodies::seat_by_kind`]), never scans the tree.
@@ -910,6 +912,7 @@ impl Bodies {
             stand_by: BTreeSet::new(),
             stood_by: BTreeSet::new(),
             sleeping: BTreeMap::new(),
+            asides: BTreeMap::new(),
             rooms: Rooms::default(),
         })
     }
@@ -4006,6 +4009,7 @@ impl Bodies {
             // A skill that panics is ended by K11's wrapper in the runner (`unit-panicked`); the tick goes on.
             let order_lines = crate::orders::step(self, at, world.map(|w| w.tree));
             self.wind_step(at);
+            self.sleepers_aside(at);
             self.step_back_now();
             let mut planned = std::mem::take(&mut self.planned);
             planned.batches = Some(Batches {
@@ -4171,7 +4175,7 @@ impl Bodies {
                 if matches!(&how, Err(n) if n == "goal-unreachable")
                     && let Some(w) = world
                     && let Some((by, placed)) = on_line.remove(&id)
-                    && let Some(by) = crate::acts::way_closed(w.closed, w.tree, body, by, placed)
+                    && let Some(by) = self.closed_said(w.closed, w.tree, body, by, placed)
                 {
                     let detail = format!("its walk came no nearer: {by}");
                     self.no_spot.insert(
@@ -4544,7 +4548,22 @@ impl Bodies {
         let ladder = &self.unstuck.ladder;
         let by = ladder.closers(&self.runner, &self.town, body)?;
         let placed = ladder.placed_closers(&self.runner, &self.town, body)?;
-        crate::acts::way_closed(&self.closed, tree, body, by, placed)
+        self.closed_said(&self.closed, tree, body, by, placed)
+    }
+
+    /// [`crate::acts::way_closed`], or, when all who close the way sleep, that they do (#11528).
+    fn closed_said(
+        &self,
+        closed: &crate::closed::Closed,
+        tree: &Tree,
+        body: Id,
+        by: sim::walk::stall::OnLine,
+        placed: sim::walk::stall::OnLine,
+    ) -> Option<String> {
+        if !by.is_empty() && by.iter().all(|b| self.sleeping.contains_key(&b.0)) {
+            return Some(crate::acts::way_slept(closed, tree, body, &by));
+        }
+        crate::acts::way_closed(closed, tree, body, by, placed)
     }
 
     /// Intent `id`'s deadline passed (`act.timed-out`): as [`Bodies::cancel`], and a walk it stops is then stepped
@@ -4659,6 +4678,7 @@ impl Bodies {
         self.wind_moves.remove(&r.body);
         self.led_off.remove(&r.body);
         self.sleeping.remove(&r.body);
+        self.aside_over(r.body);
         self.place_moves.retain(|(_, b), _| *b != r.body);
         self.places_off.retain(|(_, b), _| *b != r.body);
         Ok((r, open))
@@ -4913,7 +4933,7 @@ impl Bodies {
                         },
                     );
                 }
-                Do::Lie => self.lie_ground(body),
+                Do::Lie => self.lay(body),
             }
         }
         if let Some(s) = self.wind.state(body) {
@@ -5465,6 +5485,134 @@ impl Bodies {
         }
     }
 
+    /// Whoever sleeps on a floor before the only way of somebody's walk goes out of it in their sleep (#11528): they rise,
+    /// walk to the nearest place from which they shut no way ([`sim::unstick::lying::off_the_ways`]) and lie down again, as the
+    /// wind-down's own moves, asleep since when they were and with what they hold. Once for each such walk, and once for all
+    /// who wait meanwhile. Never one awake, in a place of a thing, held by an act or an order of theirs, or who takes part in
+    /// anything or holds anybody; with one of those in the way, or no such place, the walk ends and says who is there. The
+    /// step is written on whoever makes way, as any other's: for whom, from where to where, and (7) before which way they slept.
+    fn sleepers_aside(&mut self, at: Micros) {
+        let ground = WindGround { b: &*self };
+        let there: Vec<Id> = (self.asides.keys().copied())
+            .filter(|&b| !ground.walking(b))
+            .collect();
+        for body in there {
+            self.wind_moves.remove(&body);
+            self.lie_ground(body);
+            let spot = WindGround { b: &*self }.at(body);
+            if let Some(spot) = spot {
+                self.wind.moved(body, spot);
+            }
+            self.aside_over(body);
+        }
+        for (walker, order, way, lie) in self.unstuck.ladder.lie_before() {
+            let Some(going) = self.who_goes(walker, &lie) else {
+                self.unstuck.ladder.stay(walker);
+                continue;
+            };
+            let mut gone = BTreeSet::new();
+            for (body, to) in going {
+                gone.insert(body);
+                if self.asides.contains_key(&body) {
+                    continue;
+                }
+                let Some((node, from)) = self.pose(body) else {
+                    continue;
+                };
+                self.wake_ground(body);
+                self.walk_aside(body, node, to);
+                let rung = sim::unstick::Rung::StepAside {
+                    body,
+                    node,
+                    from,
+                    to,
+                };
+                let who = walker;
+                let mut e = crate::unstick::entry(&sim::unstick::Record {
+                    at,
+                    who,
+                    order,
+                    rung,
+                });
+                for event in e.events.iter_mut().flatten() {
+                    event.fields.insert(7, way.to_value());
+                }
+                self.wind_log.push(e);
+            }
+            self.unstuck.ladder.goes(walker, gone, at);
+        }
+    }
+
+    /// Whom of those who `lie` before `walker`'s way, the nearest first, the world walks out of it so that it is free, and
+    /// where to; `None` when it stays shut by one who is not to be moved, or for want of a place.
+    fn who_goes(&self, walker: Id, lie: &[Id]) -> Option<Vec<(Id, Vec3)>> {
+        let ground = WindGround { b: self };
+        let sleeps = |b: Id| {
+            self.wind.state(b).is_some_and(|s| s.slept)
+                && !ground.held(b)
+                && !self.runner.takes_part(b)
+        };
+        let mut kept: Vec<Vec3> = self.asides.values().copied().collect();
+        let (mut going, mut gone) = (Vec::new(), BTreeSet::new());
+        for &body in lie.iter().filter(|&&b| sleeps(b)) {
+            let to = match self.asides.get(&body) {
+                Some(&to) => to,
+                None => {
+                    let Some((_, to)) = self.off_the_ways(body, &kept) else {
+                        continue;
+                    };
+                    kept.push(to);
+                    to
+                }
+            };
+            going.push((body, to));
+            gone.insert(body);
+            if !(self.unstuck.ladder).shut_without(&self.runner, &self.town, walker, &gone) {
+                return Some(going);
+            }
+        }
+        None
+    }
+
+    /// The nearest place on its floor where `body` may lie and shuts no way, nor lies on ground others build on (#11441).
+    fn off_the_ways(&self, body: Id, kept: &[Vec3]) -> Option<(Id, Vec3)> {
+        let built_on = |node: Id, p: Vec3| self.slots.worked_at((node, [p.x, p.z]), KEPT_OFF);
+        sim::unstick::lying::off_the_ways(&self.runner, &self.town, body, kept, built_on)
+    }
+
+    /// The rule lays `body` down: where it stands, or, before a way (#11528), a few steps off where it shuts none.
+    fn lay(&mut self, body: Id) {
+        let stands = !self.sleeping.contains_key(&body) && self.slots.held_by(body).is_none();
+        if stands && sim::unstick::lying::before_a_way(&self.runner, &self.town, body) {
+            let kept: Vec<Vec3> = self.asides.values().copied().collect();
+            if let Some((node, to)) = self.off_the_ways(body, &kept) {
+                self.walk_aside(body, node, to);
+                return;
+            }
+        }
+        self.lie_ground(body);
+    }
+
+    /// `body`, asleep, walks to `to` on its floor `node`, and lies down there ([`Bodies::sleepers_aside`]).
+    fn walk_aside(&mut self, body: Id, node: Id, to: Vec3) {
+        let y = if node == self.town.ground { 0 } else { to.y };
+        let walk = Ask::Walk {
+            node,
+            point: Some(Vec3::new(to.x, y, to.z)),
+            gait: None,
+        };
+        // One whose walk does not start lies down where it is, next tick.
+        self.wind_move(body, walk);
+        self.asides.insert(body, to);
+    }
+
+    /// `body` is not walked out of a way any more.
+    fn aside_over(&mut self, body: Id) {
+        if self.asides.remove(&body).is_some() {
+            self.unstuck.ladder.gone(body);
+        }
+    }
+
     /// #11082: `body` walks to `to` on `node` for others' work, as on an order of its own, by the path every walk
     /// takes: planned from where it stands, its turn taken at a ladder. Whatever its own agent does but speak ends it
     /// ([`Bodies::ends_lead`]). Whether it starts: never for one who holds something, as for every step aside, but for a
@@ -5617,6 +5765,7 @@ impl Bodies {
             self.cancel(id);
         }
         self.wake_ground(body);
+        self.aside_over(body);
         if let Some(s) = self.wind.state(body) {
             let o = Order {
                 body,
