@@ -8,7 +8,7 @@
  * night prefers lit town streets and close views, dawn/dusk the skylines and panoramas, day everything.
  * A move is checked once against the drawn scenery before it runs (its path stays clear of walls and the view keeps
  * its target in sight); otherwise a safer move on the same view is used. No per-frame cost beyond a pose. */
-export type TourView = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number] };
+export type TourView = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; /** #11980: next to the world's other views there is little in it. */ dull?: true };
 export type TourPose = { position: [number, number, number]; target: [number, number, number]; fov: number };
 export type MoveType = 'flyover' | 'crane-up' | 'crane-down' | 'dolly' | 'orbit' | 'push' | 'glide' | 'detail';
 export type TourMove = { view: TourView; type: MoveType; seconds: number; at: (k: number) => TourPose };
@@ -95,6 +95,8 @@ const NEAR = 40, NEAR_SHARE = .65;
 /** #11193: a tour that was not on screen for over a second and comes back with less than this left of its move begins the next
  *  one at once: its cut is then the one that brought the tour back, never a second one right after it (WorldDirector MIN_CUT). */
 const COMES_BACK = 6;
+/** #11980: a dull view is drawn this much less often than another, and stays this long (s), on one of the moves that go least far. */
+const DULL_SHARE = .3, DULL_S = 8, DULL_TYPES: readonly MoveType[] = ['push', 'detail'];
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** The bearing from a move's target to its camera where it begins. */
 const startBearing = (m: TourMove) => { const p = m.at(0); return Math.atan2(p.position[2] - p.target[2], p.position[0] - p.target[0]); };
@@ -127,7 +129,7 @@ export class WorldTour {
 
   private weight(v: TourView, daylight: number | null) {
     const night = daylight !== null && daylight < .3, golden = daylight !== null && daylight >= .3 && daylight < .65;
-    let w = 1;
+    let w = v.dull ? DULL_SHARE : 1;
     if (night) w *= NIGHT.test(v.label + v.id) ? 3 : PANORAMA.test(v.label) ? .5 : .08; // dark hills and woods read as black at night
     else if (golden) w *= SKYLINE.test(v.label) || PANORAMA.test(v.label) ? 2.5 : 1;
     if (/night/i.test(v.label) && !night) w *= .2;
@@ -139,6 +141,7 @@ export class WorldTour {
     return w;
   }
   private types(v: TourView, daylight: number | null): MoveType[] {
+    if (v.dull) return [...DULL_TYPES];
     const h = v.p[1] - v.target[1], r = dist(v.p, v.target), night = daylight !== null && daylight < .3;
     const out: MoveType[] = [];
     if (PANORAMA.test(v.label) || h > 30) out.push('flyover', 'flyover', 'crane-down', 'orbit');
@@ -176,20 +179,20 @@ export class WorldTour {
     return null;
   }
   private choose(ctx: TourContext, now: number): TourMove {
-    const prefer = ctx.prefer && (this.count === 0 || this.count % 3 === 2) && this.recentViews.at(-1) !== ctx.prefer.id ? ctx.prefer : null;
+    const prefer = ctx.prefer && !ctx.prefer.dull && (this.count === 0 || this.count % 3 === 2) && this.recentViews.at(-1) !== ctx.prefer.id ? ctx.prefer : null;
     if (ctx.quick) return openingMove(prefer ?? this.pick(this.views, v => this.weight(v, ctx.daylight)));
     for (let attempt = 0; attempt < 6; attempt++) {
       const view = prefer && attempt === 0 ? prefer : this.pick(this.views, v => this.weight(v, ctx.daylight));
       const options = this.types(view, ctx.daylight);
       for (let tries = 0; tries < 3 && options.length; tries++) {
-        const type = this.pick(options, () => 1), seconds = type === 'detail' ? 11 + this.next() * 4 : type === 'flyover' ? 20 + this.next() * 5 : 14 + this.next() * 8;
+        const type = this.pick(options, () => 1), seconds = view.dull ? DULL_S : type === 'detail' ? 11 + this.next() * 4 : type === 'flyover' ? 20 + this.next() * 5 : 14 + this.next() * 8;
         const side = this.next() < .5 ? 1 : -1;
         const m = this.aside(view, now, v => makeMove(v, type, seconds, side), m => this.safe(m, ctx));
         if (m) return m;
         options.splice(options.indexOf(type), 1);
       }
       // The authored view itself is clear: a gentle push along its sightline is always safe.
-      const fallback = makeMove(view, 'push', 14, 1);
+      const fallback = makeMove(view, 'push', view.dull ? DULL_S : 14, 1);
       if (this.safe(fallback, ctx) || attempt === 5) return fallback;
     }
     return makeMove(this.views[0], 'push', 14, 1);

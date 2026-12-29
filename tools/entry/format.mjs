@@ -2005,7 +2005,9 @@ function form(f, path, ctx, err) {
     }
     else if (e.change === 'transfer') {
       only(e, ['change', 'field', 'from', 'into', 'into_field', 'amount', 'event'], p, err);
-      if (ctx.state[e.field]?.type !== 'int') err(`${p}.field`, 'names an int state field of this kind; both ends move that field');
+      // The rules' own ends (#7264, #11954): the source is an int; what lands may land in a timed value, soil that dries.
+      const dries = ctx.state[e.field]?.type === 'timed' && e.into === 'this' && isArg(e.from) && !('into_field' in e);
+      if (ctx.state[e.field]?.type !== 'int' && !dries) err(`${p}.field`, 'names an int state field of this kind; both ends move that field (a timed one only takes: from a thing argument, into "this")');
       // #8854: `{"held": <kind>}`, out of what the actor holds of a kind, into this thing. A leave (a form that takes the
       // actor out of one role) holding none moves nothing; any other form says it needs one held, so that holding none
       // is refused in words before anything is done.
@@ -2030,7 +2032,7 @@ function form(f, path, ctx, err) {
         else if (ctx.state[e.field]?.type === 'int' && ctx.state[e.field].unit !== ctx.state[e.into_field].unit) err(`${p}.into_field`, `"${e.field}" and "${e.into_field}" are of different units`);
       } else if (e.from === 'this' && e.into === 'this') err(`${p}.into`, 'the same thing as from: name the field it lands in with into_field');
       if (isArg(e.amount)) arg(e.amount, `${p}.amount`, ['count']);
-      else if (e.amount === 'room') { if (e.into === 'this' && ctx.state[lands]?.type === 'int' && !isInt(ctx.state[lands].max)) err(`${p}.amount`, `"room" fills to the field's max; "${lands}" has none`); }
+      else if (e.amount === 'room') { if (e.into === 'this' && (dries || ctx.state[lands]?.type === 'int') && !isInt(ctx.state[lands].max)) err(`${p}.amount`, `"room" fills to the field's max; "${lands}" has none`); }
       else if (!(isInt(e.amount) && e.amount > 0)) err(`${p}.amount`, 'a whole number above zero, a count argument, or "room"');
     } else if (e.change === 'add') {
       only(e, ['change', 'field', 'by', 'event'], p, err);

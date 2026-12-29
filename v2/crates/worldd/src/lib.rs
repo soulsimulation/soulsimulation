@@ -48,6 +48,7 @@ mod memory_room;
 pub mod moves;
 pub mod needs;
 pub mod no_reach;
+pub mod opens_nothing;
 pub mod orders;
 pub mod paces;
 pub mod parts;

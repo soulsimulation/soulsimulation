@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { viewsFor, clusters, aerial, worldOrbit, sunInLens, sunClear, nightRank, AERIAL_LOW, AERIAL_HIGH, SUN_CLEAR, type FoundView } from '../src/camera/broadcast-views.ts';
 import { makeMove, type MoveType } from '../src/WorldTour.ts';
-import { WorldDirector, drawLandmark, MEMORY, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
+import { WorldDirector, drawLandmark, MEMORY, DULL_HOLD, LANDMARK_HOLD, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
 import { stories, type Story, type StoryActivity } from '../src/camera/broadcast-interest.ts';
 
 // #6511 (live director 6): vistas and aerials in every world (camera/broadcast-views.ts) and the director's use of them.
@@ -122,6 +122,13 @@ test('#6513: while Souls act, no view at all after the opening, wides of the pla
     const c = d.choose({ ...input, stories: before }); if (c?.kind === 'landmark' && t >= 30 && !views.includes(c.since)) views.push(c.since);
   }
   assert.deepEqual(views, [], 'views at ' + views.join());
+});
+
+test('#11980: a dull view is left after DULL_HOLD s and does not run on', () => {
+  const views = L3.slice(0, 2).map((l, k) => k ? l : { ...l, dull: true as const }), scene: Scene = t => ({ input: { bodies: [body('i', -900, -900, 'idle')], speaking: new Map(), now: t, landmarks: views }, activities: [] });
+  const all = film(new WorldDirector(3, { cast: true, stories: true }), scene, 0, 300), longest = (id: string) => { let on = 0, most = 0; for (const x of all) { on = x.c?.key === 'landmark:' + id ? on + .25 : 0; most = Math.max(most, on); } return most; };
+  const dull = longest(views[0].id), other = longest(views[1].id);
+  assert.ok(dull > 0 && dull <= DULL_HOLD + 1, `dull ${dull} s`); assert.ok(other >= LANDMARK_HOLD - 1, `the other ${other} s`);
 });
 
 test('#6511 the quiet world with every view shown and nobody walking: a view again, never a Soul standing idle', () => {

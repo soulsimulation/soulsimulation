@@ -100,6 +100,8 @@ const UP = new THREE.Vector3(0, 1, 0);
 const SEAT_ON_PART_M = 0.15;
 /** #11201: and how far (m) it is over that part's underside at the least: what hangs above a seat (a furled sail) or lies over a sleeper (a cover) carries nobody. */
 const SEAT_OVER_UNDERSIDE_M = 0.02;
+/** #11612: how far (m) it is beside that part at the most, each corner of the part taken as built (an armchair's back is 0.29 m behind its seat; a car's door 0.44 m beside the driver's, and the box above, of a door that stands open, reaches over it). */
+const SEAT_BESIDE_PART_M = 0.3;
 
 export type EntitySnapshot = { contract: string; worldId: string; seq: number; counter?: number; seed?: string; constants: WorldModel['constants']; state: WorldModel['state']; ground: Ground; defs: StoredDef[]; entities: Entity[]; tiles: Record<string, string>; assetBytes?: Record<string, number>; builds?: PublicSite[]; buildsRev?: number; now?: number };
 /** #8364 `handed`: the things this diff takes into a hand or sets down from one, drawn there and gone at once (no drop or
@@ -1287,7 +1289,11 @@ export class WorldEntityLayer {
       o.traverse((m) => { const at = (m as THREE.Mesh).geometry?.getAttribute('position'); if (!at) return; this.partMove.multiplyMatrices(this.thingInv, m.matrixWorld); for (let i = 0; i < at.count; i++) this.partBox.expandByPoint(this.restPos.fromBufferAttribute(at, i).applyMatrix4(this.partMove)); });
       if (this.partBox.isEmpty()) return;
       this.partBox.applyMatrix4(this.invMove.multiplyMatrices(this.thingInv, o.matrixWorld).invert()).applyMatrix4(this.partMove.multiplyMatrices(this.thingInv, this.partRest)).expandByScalar(SEAT_ON_PART_M); this.partBox.min.y += SEAT_ON_PART_M + SEAT_OVER_UNDERSIDE_M;
-      if (this.partBox.containsPoint(p)) part = o;
+      if (!this.partBox.containsPoint(p)) return;
+      this.partBox.makeEmpty(); this.invMove.copy(o.matrixWorld).invert().premultiply(this.partRest).premultiply(this.thingInv);
+      o.traverse((m) => { const at = (m as THREE.Mesh).geometry?.getAttribute('position'); if (!at) return; this.partMove.multiplyMatrices(this.invMove, m.matrixWorld); for (let i = 0; i < at.count; i++) this.partBox.expandByPoint(this.restPos.fromBufferAttribute(at, i).applyMatrix4(this.partMove)); });
+      const { min, max } = this.partBox;
+      if (Math.max(min.x - p.x, p.x - max.x, min.z - p.z, p.z - max.z) <= SEAT_BESIDE_PART_M) part = o;
     });
     if (!part) return whole;
     const move = drawnMove(this.partRest, (part as THREE.Object3D).matrixWorld, this.partMove);
