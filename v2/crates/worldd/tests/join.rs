@@ -2493,6 +2493,7 @@ fn i10989_a_body_not_everybody_sees_keeps_its_record() {
     let gone = id(78);
     let s = State {
         last: 0,
+        part: None,
         wander: Some(5),
         zombie: None,
         slept: false,
