@@ -2,6 +2,7 @@
 // page asks the world, every few seconds while it is visible, which Soul requests are waiting for this account (requests
 // an agent addressed with this person's window code). GodPanel shows the newest one the person has not closed in this tab.
 import { useEffect, useState } from 'react';
+import { local as safeLocal, session as safeSession } from '../browser-storage.ts';
 import { worldKey } from '../world-path.ts';
 import * as J from './join-api.ts';
 
@@ -39,9 +40,8 @@ export function newSoulCame(storage: Pick<Storage, 'removeItem'> | null = safeSe
 export function newSoulAwaited(storage: Pick<Storage, 'getItem'> | null = safeSession(), now = Date.now(), world: string = worldKey): number | null {
   try { const at = Number(storage?.getItem(askedKey(world)) || NaN); return now - at >= 0 && now - at < ASKED_MS ? at : null; } catch { return null; }
 }
-/** #11909: a request closed here as not this person's stays closed in every tab of this browser. */
-export const safeLocal = (): Storage | null => { try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; } };
-export function safeSession(): Storage | null { try { return typeof sessionStorage === 'undefined' ? null : sessionStorage; } catch { return null; } }
+/** #11909: a request closed here as not this person's stays closed in every tab of this browser (`safeLocal`). */
+export { safeLocal, safeSession };
 
 /** The Soul's picture only from this site or https (the server builds it; never a script URL). */
 export const safePhoto = (url: string | null | undefined) => typeof url === 'string' && (/^https:\/\//.test(url) || /^\/(?!\/)/.test(url)) ? url : null;
