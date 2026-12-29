@@ -1343,7 +1343,7 @@ pub(super) fn admit(
                 Change::Create { kind, fields, .. } => {
                     defined::is_definition(kind.as_str())
                         && !held.contains_key(&l.with)
-                        && named(fields).is_some_and(|full| plain(full) == name)
+                        && defined::named(fields).is_some_and(|full| plain(full) == name)
                 }
                 _ => false,
             });
