@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { encode } from 'cborg';
+import { decode } from './profile.ts';
 import { PERIOD_US } from './clock.ts';
 import type { GroundMsg } from './far-ground.ts';
 import type { NodeRec, PartRec } from './source.ts';
@@ -72,8 +73,13 @@ const nodeAt = (v: number) => new Map<number, unknown>([[1, id], [2, 'eden:groun
 const place = (n: number, from: string) => new Map<number, unknown>([[1, [new Uint8Array(16).fill(3), n]], [2, 'eden:place@1'], [6, new Map<number, unknown>([[20, from]])]]);
 Object.assign(globalThis, {
   farSnapshot: (v: number) => encode([nodeAt(v), place(8, 'eden:extent'), place(9, 'eden:garden')]),
-  // query 5: what a part changed; 1 and 7: a node, or several, as they are
-  farQuery: (q: Uint8Array, v: number) => encode(q[2] === 5 ? [[id, v]] : q[2] === 7 ? [nodeAt(v)] : nodeAt(v)),
+  // query 5: what changed above a version (above 0: every node, as the baseline gave each one its version); 1 and 7: a node, or several, as they are
+  farQuery: (q: Uint8Array, v: number) => {
+    const m = decode(q) as Map<number, unknown>, arg = m.get(2);
+    if (m.get(1) === 5) return encode(arg === 0 ? [[id, v], [[id[0], 8], 1], [[id[0], 9], 1]] : [[id, v]]);
+    if (m.get(1) === 7) return encode((arg as [Uint8Array, number][]).map(([, n]) => (n === 8 ? place(8, 'eden:extent') : n === 9 ? place(9, 'eden:garden') : nodeAt(v))));
+    return encode(nodeAt(v));
+  },
 });
 
 type Gen = { id: string; first: number; count: number };
