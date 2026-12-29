@@ -10,7 +10,7 @@ import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { overAnEdge } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, newestAt, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
-import { heldEntriesAt, bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REACH, type BodyPlace, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { heldEntriesAt, bodySlotsOf, placeTimes, propOf, seatOf, seededLooksReady, SEAT_REACH, type BodyPlace, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
@@ -66,6 +66,8 @@ type NodeRec = { id: string; kind: string; parent: string | null; slot: number |
   links?: [string, string][];
   /** A moving node's course (field 80, #3603), its canonical bytes, for the replica's `courseAt`. */
   course?: Uint8Array;
+  /** #11544: field 23, how large it is, parts per million of its kind's own size (source/shape-fields.ts). */
+  scale?: number;
   /** #4932: its course says its headings (a thing driven over the ground): it turns as it goes, its riders stay seated. */
   turns?: true;
   /** #10179: the walk of a thing the world itself moves; the page draws such a thing by its rows (moved-bodies.ts). */
@@ -89,6 +91,8 @@ type PartRec = Passed & { number: number; from: number; to: number; nodes: NodeR
   leaves?: Record<string, number>;
   /** The world's dated changes of frame (its transfer records), with carry's: #8364 dates a take and a put by them. */
   carryChanges?: CarryChange[] };
+/** #11544: how large a thing is, times its kind's own size. */
+const timesOf = (n: { scale?: number }): number => (n.scale || 1_000_000) / 1_000_000;
 /** #8364: a thing into (`take`) or out of a body's hand at the world's time `at`, on hand slot `slot`: where the hand meets
  *  it (a take's, read before the part's records are in), or its pose in the hand (a put's, met where it then rests). */
 type HandChange = { node: string; at: number; body: string; slot: number | null; take: boolean; touch: [number, number, number] | null; inHand?: [number, number, number]; /** #11242: from hand to hand */ given?: boolean; /** #11415 */ shape?: Shape | null };
@@ -612,7 +616,7 @@ export class V2Bridge {
       // thingState's display projection uses numbers. Omit unsafe display integers; raw fields remain lossless.
       const state = translated && Object.fromEntries(Object.entries(translated).filter(([, v]) => typeof v !== 'number' || Number.isSafeInteger(v)));
       return heldValue({ id: n.id, kind: n.kind, parent: n.parent, slot: n.slot, pos: n.pos, rot: n.rot,
-        ...(n.fields ? { fields: n.fields } : {}), ...(state && Object.keys(state).length ? { state } : {}),
+        ...(n.scale && n.scale !== 1_000_000 ? { scale: n.scale } : {}), ...(n.fields ? { fields: n.fields } : {}), ...(state && Object.keys(state).length ? { state } : {}),
         ...(n.tint ? { tint: n.tint } : {}), ...(n.origin !== undefined ? { origin: n.origin } : {}),
         ...(n.def !== undefined ? { def: n.def } : {}), ...(n.params !== undefined ? { params: n.params } : {}) }) as unknown as HeldEntry;
     };
@@ -667,7 +671,14 @@ export class V2Bridge {
     const n = this.nodes.get(target);
     if (!n) return null;
     const p = this.pointsOf(n.kind).get(contact), at = p?.role === 'contact' ? p.at : null;
-    return at ? this.worldMm(target, [at[0] * 1000, at[1] * 1000, at[2] * 1000]) : null;
+    const k = 1000 * timesOf(n);
+    return at ? this.worldMm(target, [at[0] * k, at[1] * k, at[2] * k]) : null;
+  }
+
+  /** How large thing `n` is, mm: its kind's own measures (`kind`: of the one it borrows) at its own size. */
+  private measured(n: { kind: string; scale?: number }, kind = n.kind): [number, number, number] | undefined {
+    const size = this.kindBounds.get(kind) ?? this.kindBounds.get(kind.split('@')[0]), k = timesOf(n);
+    return size && k !== 1 ? [size[0] * k, size[1] * k, size[2] * k] : size as [number, number, number] | undefined;
   }
 
   /** The points a kind's entry declares (a creator's definition in the stream, else the content kinds the page has), mm
@@ -717,8 +728,8 @@ export class V2Bridge {
     if (!n || !b) return null;
     // #11542: a kind with no entry of its own is held as the one it borrows (field 27: a Mars cup's `eden:cup`), as it is drawn (creator-kinds.ts)
     const lent = n.fields?.[27], kind = typeof lent === 'string' && !this.kindEntryBytes.has(n.kind) && !kindEntry(n.kind.split('@')[0]) ? lent : n.kind;
-    const grips = [...this.pointsOf(kind).values()].filter((p) => p.role === 'grip').map((p): HoldPoint => [p.at[0] / 1000, p.at[1] / 1000, p.at[2] / 1000]);
-    const size = this.kindBounds.get(kind) ?? this.kindBounds.get(kind.split('@')[0]), [w, h, d] = (size ?? []).map((v) => v / 1000);
+    const m = 1000 / timesOf(n), grips = [...this.pointsOf(kind).values()].filter((p) => p.role === 'grip').map((p): HoldPoint => [p.at[0] / m, p.at[1] / m, p.at[2] / m]);
+    const size = this.measured(n, kind), [w, h, d] = (size ?? []).map((v) => v / 1000);
     const box = size && { min: [-w / 2, 0, -d / 2] as const, max: [w / 2, h, d / 2] as const }, hold = holdOf(kind === n.kind ? grips : lentGrips(grips, box), box), hand = handIn(this.tracks.get(holder)?.drawn?.drawn.look, slot);
     const g = (hold.pair && hand ? hold.pair[hand === 'left' ? 0 : 1] : hold.grip).map((v) => v * 1000);
     const at = this.worldMm(id, [g[0] * 1000, g[1] * 1000, g[2] * 1000], t), off = rotate(b.q, inHand);
@@ -789,13 +800,13 @@ export class V2Bridge {
    *  that goes there (take-gestures.ts `Shape`). A flat or a long thing is taken from above, as it was: of a narrow one held off its
    *  middle (a bowl by its rim) only the middle, its side 0, which says the way it stands; null for any other. */
   private handleOf(id: string, touch: [number, number, number], t: number): Shape | null {
-    const n = this.nodes.get(id), size = n && (this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])), at = size && this.worldMm(id, [0, 0, 0], t), top = size && this.worldMm(id, [0, size[1] * 1000, 0], t);
+    const n = this.nodes.get(id), size = n && this.measured(n), at = size && this.worldMm(id, [0, 0, 0], t), top = size && this.worldMm(id, [0, size[1] * 1000, 0], t);
     if (!size || !at || !top) return null;
     const [w, h, d] = size, half = Math.min(w, d) / 2, up = top[2] - at[2], out = Math.hypot(touch[0] - at[0], touch[1] - at[1]);
     const stands: Shape | null = w < 300 && out >= 10 && up > 0.98 * h ? [at[0], at[1], 0, top[2]] : null;
     if (half >= 150 || h <= half || Math.max(w, d) >= 4 * half || up <= 0.98 * h || top[2] - touch[2] >= 120) return stands;
     // a size that has the handle in it (Eden's cup of coffee) does not say where the side is: a point its kind names on the rim does
-    const side = out >= half + 10 ? half : Math.min(...[...this.pointsOf(n.kind).values()].filter((p) => p.role === 'contact' && p.at[1] > 0.95 * h).map((p) => Math.hypot(p.at[0], p.at[2])).filter((r) => r > 20));
+    const k = timesOf(n), side = out >= half + 10 ? half : Math.min(...[...this.pointsOf(n.kind).values()].filter((p) => p.role === 'contact' && p.at[1] * k > 0.95 * h).map((p) => Math.hypot(p.at[0], p.at[2]) * k).filter((r) => r > 20));
     return out >= side + 10 ? [at[0], at[1], side, top[2]] : stands;
   }
 
@@ -1023,7 +1034,16 @@ export class V2Bridge {
   private placesOf(n: NodeRec): [BodyPlace[] | undefined, number[] | undefined] {
     const lent = n.slots?.length ? undefined : n.fields?.[27], of = <T>(m: Map<string, T>, kind: string) => m.get(kind) ?? m.get(kind.split('@')[0]);
     const kind = typeof lent === 'string' && of(this.kindSlots, lent) ? lent : n.kind;
-    return [of(this.kindSlots, kind), of(this.kindBounds, kind)];
+    return [this.kindPlaces(n, kind), this.measured(n, kind)];
+  }
+
+  private readonly sizedPlaces = new WeakMap<BodyPlace[], Map<number, BodyPlace[]>>();
+  /** The places kind `kind` declares, on thing `n`: at its own size where the thing has rows of its own, which are; in one without
+   *  (a balloon on its course) the world takes the entry's places as they are. */
+  private kindPlaces(n: NodeRec, kind = n.kind): BodyPlace[] | undefined {
+    const own = this.kindSlots.get(kind) ?? this.kindSlots.get(kind.split('@')[0]), k = n.slots?.length ? timesOf(n) : 1; if (!own || k === 1) return own;
+    const by = this.sizedPlaces.get(own) ?? this.sizedPlaces.set(own, new Map()).get(own)!;
+    return by.get(k) ?? by.set(k, own.map((p) => placeTimes(p, k))).get(k);
   }
 
   private declaredSlot(n: NodeRec | undefined, slot: number | null): BodyPlace | undefined {
@@ -1189,7 +1209,7 @@ export class V2Bridge {
   /** #11662: how high the feet rest of whoever sits in `thing`, world mm; undefined where its seats differ. */
   private floorIn(id: string, thing: string, m: SeatMove): number | undefined {
     const n = this.nodes.get(thing), own = { ...m }; let floor: number | undefined; if (!n || !this.world(thing, 0, m.start)) return undefined;
-    for (const s of this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]) ?? []) {
+    for (const s of this.kindPlaces(n) ?? []) {
       if (s.posture !== 'sit') continue;
       delete own.goes; this.sample(id, thing, s.row[0], m.contact, [0, 0, 0], own); const at = (own as SeatMove).goes?.p[1]; if (at === undefined || floor !== undefined && Math.abs(at - floor) > 60) return undefined;
       floor ??= at;
@@ -1212,7 +1232,7 @@ export class V2Bridge {
     const point = (w: Mat, p: readonly number[]) => { const v = rotate(w.q, [p[0], p[1], p[2]]); return [0, 1, 2].map((i) => (w.p[i] + v[i]) / 1e6) as [number, number, number]; };
     const down = land && this.world(land.on, 0, land.at), lands = land && down ? point(down, land.position) : null;
     let best = Infinity, goes: SeatMove['goes'], faces: number | undefined;
-    for (const s of this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]) ?? []) {
+    for (const s of this.kindPlaces(n) ?? []) {
       // the world hands them the free one whose stand is nearest to them; who climbs, the one their line of holds ends at, wherever they came past
       if (s.posture !== 'lie' || m.kind === 'lie' && [...this.nodes.childrenOf(thing)].some((o) => o.id !== id && o.slot === s.row[0] && isBody(o))) continue;
       delete m.goes; this.sample(id, thing, s.row[0], m.contact, [0, 0, 0], m); if (!m.goes) continue;
@@ -1239,8 +1259,8 @@ export class V2Bridge {
   /** #11213: a contact point behind or before a place that hangs goes with whoever is in it (hanging.ts `alongside`): the place whose way it lies on. */
   private alongOf(target: string, contact: string): Alongside | null {
     const n = this.nodes.get(target), w = n && this.world(target, 0), p = n && this.pointsOf(n.kind).get(contact); if (!w || !p) return null;
-    const m = p.at.map((x) => x / 1000) as [number, number, number], beside = (h: { axis: 'x' | 'z'; pivot: readonly number[] }) => Math.abs(h.axis === 'x' ? h.pivot[0] / 1000 - m[0] : h.pivot[2] / 1000 - m[2]);
-    const slot = (this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]))?.filter((s) => s.hang).sort((a, b) => beside(a.hang!) - beside(b.hang!))[0], h = slot?.hang;
+    const k = timesOf(n), m = p.at.map((x) => x * k / 1000) as [number, number, number], beside = (h: { axis: 'x' | 'z'; pivot: readonly number[] }) => Math.abs(h.axis === 'x' ? h.pivot[0] / 1000 - m[0] : h.pivot[2] / 1000 - m[2]);
+    const slot = this.kindPlaces(n)?.filter((s) => s.hang).sort((a, b) => beside(a.hang!) - beside(b.hang!))[0], h = slot?.hang;
     return h && beside(h) < .3 ? { in: n.origin ?? entityOf(target), at: m, pivot: [h.pivot[0] / 1000, h.pivot[1] / 1000, h.pivot[2] / 1000], axis: h.axis, way: h.held ? SWUNG : ROCKED, seat: [slot.row[1] / 1000, slot.row[2] / 1000, slot.row[3] / 1000], faces: Math.round((h.axis === 'x' ? Math.cos : Math.sin)(slot.row[4] / 180_000 * Math.PI)), p: [w.p[0] / 1e6, w.p[1] / 1e6, w.p[2] / 1e6], yaw: 2 * Math.atan2(w.q[2], w.q[0]) } : null;
   }
 
@@ -1250,7 +1270,7 @@ export class V2Bridge {
     const n = this.nodes.get(thing), t = this.tracks.get(id), at = t && positionAt(t.samples, m.start); if (!n || !at) return;
     const taken = new Set([...this.nodes.childrenOf(thing)].flatMap((o) => o.id !== id && o.slot !== null && isBody(o) ? [o.slot] : [])), faces = t.turns?.filter((x) => x.at >= (m.from ?? m.start) && x.at <= m.contact).at(-1)?.to;
     let best = Infinity, goes: SeatMove['goes'];
-    for (const s of this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]) ?? []) {
+    for (const s of this.kindPlaces(n) ?? []) {
       if (s.posture !== 'sit' || taken.has(s.row[0])) continue;
       delete m.goes; this.sample(id, thing, s.row[0], m.contact, [0, 0, 0], m); const to = m.goes as WorldSample | undefined; if (!to?.seat || to.seat.ride) continue;
       const heading = to.seat.heading, away = faces !== undefined && heading !== undefined && Math.cos(heading - faces) < .95;
@@ -1265,7 +1285,7 @@ export class V2Bridge {
   private roomToSwing(thing: NodeRec, h: NonNullable<BodySlot['hang']>, aside: boolean): number {
     let most = Infinity; const back = [thing.rot[0] / Q, -thing.rot[1] / Q, -thing.rot[2] / Q, -thing.rot[3] / Q] as Mat['q'], along: 0 | 2 = h.axis === 'x' ? 2 : 0, over: 0 | 2 = h.axis === 'x' ? 0 : 2;
     for (const n of this.nodes.childrenOf(thing.parent)) {
-      const size = n === thing || isBody(n) || n.slot !== null ? undefined : this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0]); if (!size || Math.abs(n.pos[0] - thing.pos[0]) > FAR_UM || Math.abs(n.pos[2] - thing.pos[2]) > FAR_UM) continue;
+      const size = n === thing || isBody(n) || n.slot !== null ? undefined : this.measured(n); if (!size || Math.abs(n.pos[0] - thing.pos[0]) > FAR_UM || Math.abs(n.pos[2] - thing.pos[2]) > FAR_UM) continue;
       const at: number[] = rotate(back, [n.pos[0] - thing.pos[0], n.pos[1] - thing.pos[1], n.pos[2] - thing.pos[2]]).map((v) => v / 1000), base = at[1], top = base + size[1];
       if (top < LOW_MM || base > h.pivot[1]) continue;
       const q = mul(back, [n.rot[0] / Q, n.rot[1] / Q, n.rot[2] / Q, n.rot[3] / Q]), x = rotate(q, [1, 0, 0]), z = rotate(q, [0, 0, 1]), half = (i: 0 | 2) => Math.abs(x[i]) * size[0] / 2 + Math.abs(z[i]) * size[2] / 2;
@@ -1341,7 +1361,7 @@ export class V2Bridge {
         rest = { ...s, sits: sat };
         if (!sat && !x.seat && !x.atSlot && !b.empty && !this.aboard(b.node)) { // (who fell asleep aboard rides on)
           const p: [number, number] = [x.p[0] / 1000, x.p[2] / 1000], inHand = (n: NearNode) => { for (let up = this.nodes.get(n.id), d = 0; up && d <= 32; up = this.nodes.get(up.parent ?? ''), d++) if (isBody(up)) return true; return false; };
-          const around = aroundOf([p[0], foot(b, x) / 1000, p[1]], things ??= thingsOf(this.nodes.values(), (n) => this.world(n.id, 0, undefined, frame), (n) => this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])), (id) => this.nodes.get(id ?? ''), inHand);
+          const around = aroundOf([p[0], foot(b, x) / 1000, p[1]], things ??= thingsOf(this.nodes.values(), (n) => this.world(n.id, 0, undefined, frame), (n) => this.measured(n)), (id) => this.nodes.get(id ?? ''), inHand);
           // (who came since has kept nobody standing: only where a body is known to have stood then)
           for (const o of bodies) { if (o.node === b.node) continue; const l = asleep.find((y) => y.b === o && y.s.from <= s.from && s.from < y.s.to), had = l && this.rests.get(l.key), at = stands(o, s.from) ?? (l && o.samples[0]);
             if (!at || Math.abs(foot(o, at) - foot(b, x)) > 1000 || Math.hypot(at.p[0] - x.p[0], at.p[2] - x.p[2]) > 3000) continue;

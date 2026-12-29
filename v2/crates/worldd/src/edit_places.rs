@@ -1289,7 +1289,7 @@ impl Projection {
                     }
                 }
                 // These change neither a thing's places nor a pose above them.
-                Op::Doorway { .. } | Op::Link { .. } => {}
+                Op::Doorway { .. } | Op::Link { .. } | Op::LinkOut { .. } => {}
             }
         }
         let guard = Some(plan.guard());
