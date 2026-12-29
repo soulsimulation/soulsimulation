@@ -2156,6 +2156,16 @@ mod i9097_held_at_tests {
                     .unwrap(),
                 ),
                 ("things", J::Arr(a)) => {
+                    // Things all over the ground, which nobody asks of.
+                    for k in 0..200 {
+                        let (x, z) = (5_000 * (k % 20), 20_000 + 5_000 * (k / 20));
+                        a.push(
+                            parse(&format!(
+                                r#"{{"id":"far-{k}","def":"core-stage@1","ref":"core-stage@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"far-{k}"}}"#
+                            ))
+                            .unwrap(),
+                        );
+                    }
                     for (id, x, course) in [("stage", -5_000, ""), ("raft", 5_000, r#","course":{"stations":[[300000000,0,0,10000000],[400000000,0,0,10000000]],"shape":2,"speed":1000000,"t0":0,"within":1000000000}"#)] {
                         a.push(
                             parse(&format!(
@@ -2166,24 +2176,6 @@ mod i9097_held_at_tests {
                     }
                 }
                 _ => {}
-            }
-        }
-        // Things all over the ground, which nobody asks of.
-        if let J::Obj(top) = &mut f
-            && let Some(J::Arr(a)) = top.get_mut("things")
-        {
-            for k in 0..200 {
-                let (id, x, z) = (
-                    format!("far-{k}"),
-                    5_000 * (k % 20),
-                    20_000 + 5_000 * (k / 20),
-                );
-                a.push(
-                    parse(&format!(
-                        r#"{{"id":"{id}","def":"core-stage@1","ref":"core-stage@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"{id}"}}"#
-                    ))
-                    .unwrap(),
-                );
             }
         }
         let im = import_eden::load(&f.to_json()).expect("the world loads");
