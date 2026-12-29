@@ -573,9 +573,13 @@ fn i11928_a_world_stopped_mid_walk_has_its_state_in_the_last_part() {
         .filter(|r| !sim::recorder::is_input(r))
         .map(|r| Part::read(r).unwrap().rest.contains_key(&STATE))
         .collect();
-    let with = stated.iter().filter(|s| **s).count();
-    println!("{} parts, {with} with the state", stated.len());
-    assert!(stated.len() > 20 && with * 3 < stated.len());
+    // The walk's two seconds and more; what follows the stop's word has it in every part.
+    let with = stated[..40].iter().filter(|s| **s).count();
+    println!(
+        "{with} of the first 40 of {} parts with the state",
+        stated.len()
+    );
+    assert!(with < 5);
     assert_eq!(stated.last(), Some(&true));
     let before = last_state(&dir.join("log"));
     let w = serve_env(&dir, &socket, &[], &once_a_second);
