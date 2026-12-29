@@ -499,11 +499,26 @@ test('#10945: after four pictures in a row from inside a small room one is taken
   assert.equal(less(), false);
 });
 
-test('#10945: no place is taken where somebody stands or walks to: they would walk through the lens', () => {
-  const lead: Vec3 = [3, 0, 2.5], score = (e: Vec3, activity: string, c: Vec3 = [9, 0, 9]) => { const s: Spotted = { e, score: 0, share: 0 }, places = new UsedPlaces(); places.at(1, { a: { p: lead, yaw: 0, activity }, c: { p: c, yaw: 0, activity: 'idle' } }, lead, () => true); places.rate(s, lead, 58, 16 / 9, []); return s.score; };
-  const ahead: Vec3 = [5.2, 1.55, 2.9], beside: Vec3 = [3.4, 1.55, 0.6];
-  assert.ok(score(ahead, 'walk') < score(beside, 'walk') - 2 * 50, 'ahead of who walks'); assert.equal(score(beside, 'walk'), 0, 'else who walks is filmed as before');
-  assert.ok(score(ahead, 'idle', [5.3, 0, 2.8]) < score(ahead, 'idle') - 2 * 50, 'where another stands');
+test('#10945: no place is taken where somebody stands', () => {
+  const lead: Vec3 = [3, 0, 2.5], e: Vec3 = [5.2, 1.55, 2.9], score = (c: Vec3) => { const s: Spotted = { e, score: 0, share: 0 }, places = new UsedPlaces(); places.at(1, { a: { p: lead, yaw: 0, activity: 'idle' }, c: { p: c, yaw: 0, activity: 'idle' } }, lead, () => true); places.rate(s, lead, 58, 16 / 9, []); return s.score; };
+  assert.ok(score([5.3, 0, 2.8]) < score([9, 0, 9]) - 2 * 50);
+});
+
+test('#10945: in a room somebody walks about in, they do not pass through the lens', async () => {
+  let n = 3, least = 9; const rnd = () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  for (let k = 0; k < 20; k++) {
+    const w = 4 + rnd() * 3, d = 4 + rnd() * 3, { stage, roots } = await stageIn(room(w, d), [], false), rest = Array.from({ length: 3 }, () => ({ p: [0.9 + rnd() * (w - 1.8), 0, 0.9 + rnd() * (d - 1.8)], yaw: rnd() * 6 }));
+    let eye: Vec3 = [-4, 3, 9], look: Vec3 = [3, 1, 2.5], cutAt = -Infinity;
+    for (let i = 0; i < 90 * 30; i++) {
+      const t = i / 30, lead = 'abcd'[Math.floor(t / 9) % 4], pair = Math.floor(t / 9) % 3 === 2, turn = t * 0.3;
+      const entities = { a: { ...rest[0], activity: 'talk' }, b: { ...rest[1], activity: 'idle' }, c: { ...rest[2], activity: 'wave' }, d: { p: [w / 2 + (w / 2 - 1) * Math.cos(turn), 0, d / 2 + (d / 2 - 1) * Math.sin(turn)], yaw: turn + Math.PI / 2, activity: 'walk' } };
+      const out = stage.shot({ key: `${pair ? 'scene' : 'soul'}:${lead}`, focus: lead, members: pair ? [lead, lead === 'a' ? 'b' : 'a'] : [lead] }, { id: lead, entities, nearby: entities, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, aspect: 16 / 9, roots }, eye, look, t, cutAt, () => true);
+      if (!out || out === 'reject' || 'round' in out) continue;
+      eye = out.pose.eye; look = out.pose.look; if (out.pose.cut) cutAt = t;
+      least = Math.min(least, Math.hypot(entities.d.p[0] - eye[0], entities.d.p[2] - eye[2]));
+    }
+  }
+  assert.ok(least > 0.4, `${least.toFixed(2)} m from the lens`);
 });
 
 test('#10945: a place tried in vain is not tried again before the others, until the one filmed is somewhere else', () => {
