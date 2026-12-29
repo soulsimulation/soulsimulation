@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-When somebody hands a load over, Broadcast goes along with whoever holds it now, and does not stay on the one who only stands by. (#11994)
+Broadcast goes along with whoever takes a load up or is handed one, and does not stay on somebody who only stands by. (#11994)

@@ -683,6 +683,20 @@ test('#11994: a load handed on takes the camera along: who only stands by one wh
   assert.equal(of('c').score, 6); assert.ok(of('a').score <= ACTING, `${of('a').key} ${of('a').score}`); assert.ok(of('a').score > 2.5, 'still a scene when the two who lift cannot be shown');
 });
 
+test('#11994: who takes a load up is filmed, also when they were on screen a moment ago and somebody who does nothing is now', () => {
+  // two carry one part after another, resting twelve seconds between two; two others, twenty metres off, climb while they rest, and then stand about
+  const at = (t: number): DirectorInput => { const u = t % 30, on = u < 18;
+    return { bodies: [{ ...body('a', 0, 0, 'idle'), carries: on }, { ...body('b', 2, 0, 'idle'), carries: on }, body('c', 20, 0, u >= 23 && u < 26 ? 'climb-up' : 'idle'), body('d', 21, 0, u >= 25 && u < 27 ? 'climb-up' : 'idle')],
+      speaking: new Map(), now: t, landmarks: [], daylight: 1 }; };
+  for (let seed = 1; seed <= 20; seed++) {
+    const d = new WorldDirector(seed, { cast: true }), late: string[] = []; let shot = { key: '', souls: [] as string[], t0: 0 };
+    // (the page tells it each shot once it is over)
+    const told = (c: ReturnType<typeof d.choose>, t: number) => { const key = c?.key ?? ''; if (key === shot.key) return; if (shot.key) d.remember({ key: shot.key, souls: shot.souls, t0: shot.t0, t1: t, scale: 'M', move: 'still', view: null, place: null, tier: null }); shot = { key, souls: c?.kind === 'subjects' ? [c.focus] : [], t0: t }; };
+    for (let t = 0; t < 180; t += .25) { const c = d.choose(at(t)), on = c?.kind === 'subjects' ? c.focus : 'view', u = t % 30; told(c, t); if (t > 30 && u > MIN_HOLD + HANDS_LINGER && u < 18 && !'ab'.includes(on)) late.push(`${t} s: ${on}`); }
+    assert.deepEqual(late, [], `seed ${seed}: they carry, and it films who does nothing`);
+  }
+});
+
 test('#10945, #11098: one reads where no shot of it is good and both views are far off: a view is shown, never nothing', () => {
   const far: Landmark[] = [{ id: 'v', label: 'V', p: [130, 20, 130], target: [120, 1, 120] }, { id: 'w', label: 'W', p: [-130, 20, 90], target: [-120, 1, 80] }];
   for (const daylight of [.8, 0]) for (let seed = 1; seed <= 8; seed++) {
