@@ -56,6 +56,18 @@ test('every kind a body can take is drawn as itself in the hand, and held by its
   assert.deepEqual(held, []);
 });
 
+test('a thing whose kind has no entry is held by the grip of the one it borrows (field 27), and its long name spoils nothing', () => {
+  const grip = (thing: ReturnType<typeof inHand>) => { const { release } = page(thing); try { return Object.values(heldKindOf(thing as never)?.points ?? {}).filter((p) => p.role === 'grip').map((p) => p.at); } finally { release(); } };
+  const first = (def: string) => ({ origin: 'e_thing001', def }), lent = (entry: string, def: string) => ({ ...first(def), fields: { 27: entry } });
+  const kettle = [[-0.135, 0.15, 0]], cup = [[0.062, 0.048, 0]];
+  assert.deepEqual(grip(inHand('eden:core_mars_fridge_top_electric_kettle', lent('eden:kettle', 'core-mars-fridge-top-electric-kettle@2'))), kettle);
+  assert.deepEqual(grip(inHand('eden:kettle', first('core/kettle@1'))), kettle);
+  assert.deepEqual(grip(inHand('eden:core_mars_table_cup', lent('eden:cup', 'core-mars-table-cup@2'))), cup);
+  assert.deepEqual(grip(inHand('eden:cup', lent('eden:kettle', 'core/cup@2'))), cup, 'its own entry goes first');
+  assert.deepEqual(grip(inHand('eden:core_mars_table_cup', first('core-mars-table-cup@2'))), [], 'it borrows none');
+  assert.deepEqual(grip(inHand('eden:core_mars_folding_chair', lent('eden:chair', 'core-mars-folding-chair@2'))), [], 'one hand at its back does not carry a broad thing: by its two sides');
+});
+
 test('a thing whose look has not come is held as its box, and drawn anew once the look is here', async () => {
   (globalThis as { location?: unknown }).location ??= new URL('https://world.example/w/test/');
   const index = new URL('../gen-mesh/index.ts', import.meta.url).href;

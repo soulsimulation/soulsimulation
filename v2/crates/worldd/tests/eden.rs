@@ -931,8 +931,16 @@ fn c17_a3_a_soul_walks_into_the_library_and_uses_a_thing_there_by_its_own_entry(
     let seeded = text.replacen(r#""default":false"#, r#""default":true"#, 1);
     assert_ne!(text, seeded, "the rugs seeded unrolled");
     std::fs::write(&file, seeded).unwrap();
+    // The facts write a rug's state where its def names it, and what is written goes before a kind's default.
+    let rolled_facts = rolled.with_extension("facts.json");
+    let text = std::fs::read_to_string(&facts).unwrap();
+    std::fs::write(
+        &rolled_facts,
+        text.replace(r#""rolled":false"#, r#""rolled":true"#),
+    )
+    .unwrap();
     let (served, mut soul, dir, _) = serve_entries(
-        &facts,
+        rolled_facts.to_str().unwrap(),
         rolled.to_str().unwrap(),
         "74.0,-1.0",
         "c17a3",
@@ -944,6 +952,7 @@ fn c17_a3_a_soul_walks_into_the_library_and_uses_a_thing_there_by_its_own_entry(
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&rolled);
+    let _ = std::fs::remove_file(&rolled_facts);
     unrolled.expect("walked indoors and used the rug through its own entry");
 }
 
@@ -2645,13 +2654,37 @@ fn boards_from_the_bank_and_rises_onto_it(
     tag: &str,
     bank: RangeInclusive<f64>,
 ) {
+    boards_and_rises(at, today, tag, bank, false);
+}
+
+/// [`boards_from_the_bank_and_rises_onto_it`]; with `walks` it walks up to the boat first and boards it from where that
+/// walk ends, a few centimetres before the place one boards it from (#11181).
+fn boards_and_rises(at: &str, today: &str, tag: &str, bank: RangeInclusive<f64>, walks: bool) {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let (served, mut soul, dir) = serve(&facts, at, tag, im.nodes["world"].scope());
     let today = facts_id_or(&facts, today);
+    if walks {
+        let walked = soul.act("eden:walk", Some(im.nodes[today.as_str()]), BTreeMap::new());
+        let at = track(&dir).last().map(|b| (b.2, b.3));
+        println!("walk to {today}: {walked:?}, at {at:?} m");
+    }
     let rode = soul.act("eden:ride", Some(im.nodes[today.as_str()]), BTreeMap::new());
     println!("ride {today}: {rode:?}");
-    let seated = track(&dir).last().map(|b| (b.2, b.3));
+    let way = track(&dir);
+    let seated = way.last().map(|b| (b.2, b.3));
+    // The last place it was seen at on the floor, and how far that is from the nearest of the boat's seats.
+    let (_, places, _) = registered();
+    let boat = im.nodes[today.as_str()];
+    let last = |p: &sim::slots::PlaceAt| way.iter().rfind(|b| b.1 == p.floor).copied();
+    let left = (places.iter().filter(|p| p.thing == boat))
+        .filter_map(|p| {
+            let (_, _, x, z) = last(p)?;
+            let (px, pz) = (p.point.x as f64 / 1e6, p.point.z as f64 / 1e6);
+            Some(((x - px).hypot(z - pz), (x, z)))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    println!("from its seat, and where it was last seen on the floor, m: {left:?}");
     let rose = soul.act("eden:rise", None, BTreeMap::new());
     println!("rise: {rose:?}");
     let answered = track(&dir).last().map(|b| (b.2, b.3));
@@ -2670,6 +2703,12 @@ fn boards_from_the_bank_and_rises_onto_it(
     let _ = std::fs::remove_dir_all(&dir);
     rode.expect("boarded from the bank, done");
     rose.expect("rose");
+    // It steps in and goes to its seat: it never stands where it was until it sits in the boat (#11181).
+    let (far, at) = left.expect("the boat has a place on the floor it was boarded from");
+    assert!(
+        far < 0.3,
+        "handed into the boat from {at:?} m, {far:.2} m from its seat"
+    );
     let (x, _) = off.expect("the body's track");
     assert!(
         bank.contains(&x),
@@ -2685,7 +2724,7 @@ fn facts_id_or(facts: &str, today: &str) -> String {
     }
 }
 
-/// The canal's canoe (today's e_21e423f2, at (136.5, 42.0) m): its bank is 3.5 m west of its back seat.
+/// The canal's canoe (today's e_21e423f2, at (134.5, 42.0) m), beside the canal's west bank.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_boards_the_canoe_from_the_bank_and_gets_off_onto_it() {
@@ -2697,15 +2736,193 @@ fn a_soul_boards_the_canoe_from_the_bank_and_gets_off_onto_it() {
     );
 }
 
-/// The harbour's first rowing boat (today's e_4b754b5c, at (16.0, 166.0) m): its quay is 3.6 m west of its oars.
+/// #11181: the canal's two rowing boats, one at each bank, and the park pond's at its west bank.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn a_soul_boards_the_boats_at_the_canals_and_the_ponds_banks() {
+    for (at, boat, tag, bank) in [
+        (
+            "132.5,12.0",
+            "land-canal-boat-south",
+            "seatsouth",
+            132.0..=133.6,
+        ),
+        ("140.5,42.0", "canal-rowing-boat", "seateast", 139.4..=141.0),
+        (
+            "-18.7,112.0",
+            "park-pond-rowing-boat",
+            "seatpond",
+            -20.0..=-17.4,
+        ),
+    ] {
+        boards_from_the_bank_and_rises_onto_it(at, boat, tag, bank);
+    }
+}
+
+/// The harbour's first rowing boat (today's e_4b754b5c, at (13.75, 169.5) m), beside the west pier's platform.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn a_soul_boards_the_rowing_boat_from_the_quay_and_gets_off_onto_it() {
     boards_from_the_bank_and_rises_onto_it("11.5,167.0", "e_4b754b5c", "seatrow", f64::MIN..=12.7);
 }
 
-/// #7260: the harbour's motorboat (at (4.0, 168.0) m) lies off the west pier's end platform, its seats 3.1 to 3.9 m
-/// west of the platform's edge (x 7.5 m), and its stand point on the water west of the hull: its seats' `board_mm`
+/// #11181: the same boat after a walk to it along the pier, as a Soul's agent asks for it. A film showed it: from where that
+/// walk ended the Soul stood still for four seconds and sat in the boat at once.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn a_soul_walks_up_to_the_rowing_boat_and_boards_it_from_there() {
+    boards_and_rises(
+        "10.0,150.0",
+        "e_4b754b5c",
+        "seatrowwalk",
+        f64::MIN..=12.7,
+        true,
+    );
+}
+
+/// #11181: the harbour's second rowing boat (at (58.25, 177.5) m), beside the east pier's platform. It lay 4.5 m off the
+/// pier, farther than its seats are boarded from, so nobody got into it.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn a_soul_boards_the_second_rowing_boat_from_its_pier_and_gets_off_onto_it() {
+    boards_from_the_bank_and_rises_onto_it(
+        "62.0,170.0",
+        "harbour-rowing-boat-2",
+        "seatrow2",
+        59.4..=64.6,
+    );
+}
+
+/// #11181: the lake's rowing boat (at (-130.4, 36.6) m) lies along the bank at the corner of the punt's steps (#10448),
+/// clear of the punt's loop: the jetty's platform is 2.15 m above the lake, too far to step down from.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn a_soul_boards_the_lakes_rowing_boat_from_the_steps_and_gets_off_onto_them() {
+    boards_from_the_bank_and_rises_onto_it(
+        "-131.1,42.7",
+        "land-west-lake-rowboat",
+        "seatlake",
+        -134.1..=-130.3,
+    );
+}
+
+/// Eden's town, its places as a start files them ([`worldd::places::register`]), and its things' names by their ids.
+fn registered() -> (
+    sim::walk::town::Town,
+    Vec<sim::slots::PlaceAt>,
+    BTreeMap<Id, String>,
+) {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(facts_path()).expect("the Eden facts file");
+    let im = import_eden::load(&text).expect("Eden loads");
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let _ = import_eden::clear_stand_points(&im, &mut found);
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let names: BTreeMap<Id, String> = im.nodes.iter().map(|(n, i)| (*i, n.clone())).collect();
+    let mut town = sim::walk::town::Town::new(
+        im.tree,
+        im.nodes["ground"],
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .expect("the town");
+    town.set_entry(replica::pose::Vec3::ZERO);
+    let (places, ..) = worldd::places::register(&mut town, &found);
+    (town, places, names)
+}
+
+/// #11181: which of Eden's things that are boarded over water lie farther from the floor one boards them from than a body
+/// steps, by the rule a creator's edit is told by ([`sim::slots::apart`]): none of the
+/// eight at a pier, at the steps or at a bank. A place is judged only by its thing's sides, so none of them may lack them.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
+fn i11181_edens_moored_boats_lie_within_a_step() {
+    use replica::rules::json::Value as Json;
+    let (mut town, places, names) = registered();
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let said: BTreeMap<&str, &Json> = found.iter().map(|(k, e)| (k.as_str(), e)).collect();
+    // A start gives a thing without boxes those of its entry; the facts read here are from before one.
+    let started = |p: &sim::slots::PlaceAt, entry: &Json| {
+        use replica::kinds::solid::{F_SOLIDS, now};
+        let (h, f) = town.tree.handle(p.thing).zip(town.tree.handle(p.floor))?;
+        let at = sim::ground::scene::xform_to(&town.tree, h, f).ok()?;
+        let boxes = [(F_SOLIDS, sim::ground::scene::solids_for_entry(entry).ok()??)].into();
+        let boxes = now(&boxes, at.pos, at.rot).ok()?;
+        Some(boxes.into_iter().map(|b| b.ring).collect::<Vec<_>>())
+    };
+    let (mut own, mut boards) = (Vec::new(), BTreeMap::new());
+    for p in &places {
+        let node = town.tree.node(town.tree.handle(p.thing).unwrap()).unwrap();
+        let entry = import_eden::entry_name(node.kind().as_str(), node.fields());
+        let boxes = worldd::places::footprint(&town.tree, p.thing, p.floor);
+        let given = said.get(entry).filter(|_| boxes.is_empty());
+        own.push(given.and_then(|e| started(p, e)).unwrap_or(boxes.clone()));
+        let slots = said.get(entry).and_then(|e| e.get("slots")?.obj());
+        if slots.is_some_and(|s| s.iter().any(|(_, s)| s.get("board_mm").is_some())) {
+            boards.insert(
+                p.thing,
+                (entry.to_owned(), boxes.len(), own.last().unwrap().len()),
+            );
+        }
+    }
+    // What is boarded, by its entry: how many, how many of them have no boxes of their own, how many no sides at all.
+    let mut count: BTreeMap<&str, [usize; 3]> = BTreeMap::new();
+    for (entry, boxes, sides) in boards.values() {
+        let n = count.entry(entry).or_default();
+        n[0] += 1;
+        n[1] += usize::from(*boxes == 0);
+        n[2] += usize::from(*sides == 0);
+    }
+    println!("boarded: all, without boxes, without sides: {count:?}");
+    let view = town.view();
+    // The nearest place of each thing: its gap where that is wider than a step.
+    let mut gaps: BTreeMap<Id, Option<sim::slots::Apart>> = BTreeMap::new();
+    for (p, own) in places.iter().zip(&own) {
+        let gap = sim::slots::apart(&view, p, own);
+        let nearest = gaps.entry(p.thing).or_insert(gap);
+        if nearest.is_some_and(|n| gap.is_none_or(|g| g.gap < n.gap)) {
+            *nearest = gap;
+        }
+    }
+    for (thing, gap) in &gaps {
+        let node = town.tree.node(town.tree.handle(*thing).unwrap()).unwrap();
+        let entry = import_eden::entry_name(node.kind().as_str(), node.fields());
+        let at = node.place().unwrap().position;
+        if let Some(g) = gap {
+            println!(
+                "far to board: {} {entry} at ({:.2}, {:.2}) m: {:.2} m; beside it ({:.2}, {:.2}) m",
+                names[thing],
+                at.x as f64 / 1e6,
+                at.z as f64 / 1e6,
+                g.gap as f64 / 1e6,
+                (at.x + g.by[0]) as f64 / 1e6,
+                (at.z + g.by[1]) as f64 / 1e6
+            );
+        }
+    }
+    for boat in [
+        "land-west-lake-rowboat",
+        "harbour-motorboat",
+        "harbour-rowing-boat-1",
+        "harbour-rowing-boat-2",
+        "land-canal-boat-south",
+        "land-canal-canoe-north",
+        "canal-rowing-boat",
+        "park-pond-rowing-boat",
+    ] {
+        let today = facts_id_or(&facts_path(), boat);
+        let (thing, _) = names.iter().find(|(_, n)| **n == today).expect(boat);
+        let (_, _, sides) = boards.get(thing).expect(boat);
+        assert!(*sides > 0, "{boat} has no sides to judge it by");
+        assert_eq!(gaps.get(thing), Some(&None), "{boat} lies within a step");
+    }
+}
+
+/// #7260: the harbour's motorboat (at (6.1, 169.5) m) lies beside the west pier's end platform (its edge at x 7.5 m),
+/// and its stand point is on the water beyond the hull: its seats' `board_mm`
 /// lets the world find the platform to board from. Born on the pier, a Soul takes the helm (`ride`), rises, and is set
 /// down on the platform, not on the water.
 #[test]
@@ -2781,13 +2998,13 @@ fn a_soul_rows_the_harbour_rowing_boat_out_and_gets_off_at_its_landing() {
     rode.expect("took the oars from the quay");
     out.expect("rowed out: a boat on the water is a carrier");
     let (_, az) = away.expect("the boat's course");
-    assert!(az > 170.0, "out over the harbour, at z {az} m");
+    assert!(az > 173.0, "out over the harbour, at z {az} m");
     assert_eq!(offshore, Err("boarding-frame-away".to_owned()));
     landed.expect("landed");
     off.expect("got off at its landing");
     let (hx, hz) = home.expect("the boat's course");
     assert!(
-        (hx - 16.0).abs() < 0.01 && (hz - 166.0).abs() < 0.01,
+        (hx - 13.75).abs() < 0.01 && (hz - 169.5).abs() < 0.01,
         "back at its mooring: ({hx}, {hz}) m"
     );
     let ground = im.nodes["ground"];
@@ -2938,11 +3155,16 @@ fn walks_to_the_mountains_and_the_sea_end_at_their_edges_facing_them() {
     let text = std::fs::read_to_string(&facts).unwrap();
     let im = import_eden::load(&text).expect("Eden loads");
     let lineage = im.nodes["world"].scope();
-    let ground = im.nodes["ground"];
     let mut failed = Vec::new();
     // Walked onto: an area of the open ground a body can stand on (the park's sand) ends on it, at its edge. (The
     // harbour boardwalk's region lies over the boardwalk's own deck, not the open ground: a walk ends facing it.)
-    let onto = ["park-playground-sand"];
+    // So does one whose nearest corner lies under a house (the commons' lawn, its corner under a bedroom), and one that a
+    // deck covers whole, up on it.
+    let onto = [
+        "park-playground-sand",
+        "commons-mown-lawn",
+        "place-commons-deck",
+    ];
     // The north from (7.4, -296.9) m: walks north from the channel's start (-14.0, -296.0) and from the town (45.0,
     // -78.0) stop on the way, `goal-unreachable`, at (7.4, -296.9) and (27.7, -74.6) m whatever their goal (the walk
     // is held there, not the goal).
@@ -2961,6 +3183,11 @@ fn walks_to_the_mountains_and_the_sea_end_at_their_edges_facing_them() {
                 "place-region-southern-sea",
             ][..],
             "lfsea",
+        ),
+        (
+            "119.4,105.5",
+            &["commons-mown-lawn", "place-commons-deck"][..],
+            "lflawn",
         ),
     ] {
         let (served, mut soul, dir) = serve(&facts, at, tag, lineage);
@@ -2990,14 +3217,14 @@ fn walks_to_the_mountains_and_the_sea_end_at_their_edges_facing_them() {
                 }
             }
             let pose = last.expect("the body's pose");
-            let p = pose.position;
-            let gap = replica::select::gap(&im.tree, place, ground, p).unwrap();
+            let (on, p) = (pose.frame.node, pose.position);
+            let gap = replica::select::gap(&im.tree, place, on, p).unwrap();
             let ahead = pose
                 .orientation
                 .rotate(replica::pose::Vec3::new(3_000_000, 0, 0))
                 .unwrap();
             let step = replica::pose::Vec3::new(p.x + ahead.x, 0, p.z + ahead.z);
-            let gap_ahead = replica::select::gap(&im.tree, place, ground, step).unwrap();
+            let gap_ahead = replica::select::gap(&im.tree, place, on, step).unwrap();
             println!(
                 "walk to {name}: {walked:?}, ends at ({:.1}, {:.1}) m, {:.1} m from it, {:.1} m a step ahead",
                 p.x as f64 / 1e6,
@@ -3386,7 +3613,7 @@ fn sweep() -> (BTreeMap<String, Vec<String>>, Vec<String>) {
                         acts.tick(&tree, Some(&mut bodies), tick, now, |_| false);
                         let _ = acts.out();
                         how = acts
-                            .ended(&tree)
+                            .ended(&tree, now)
                             .into_iter()
                             .find(|(i, _, _)| *i == id)
                             .map(|e| e.1);
@@ -3674,6 +3901,86 @@ fn c25_a2_a3_a_slot_walked_to_rise_settle_and_use_held_on_eden() {
     assert!(out[0].is_ok(), "rises_3 done: {:?}", out[0]);
     assert!(out[1].is_ok(), "meditate done: {:?}", out[1]);
     assert_eq!(out[2], Err("not_held".to_owned()), "juggle: not held");
+}
+
+/// The movements the log of `dir` says were made, in order: each one's name and its start, µs. One made over and over for
+/// a while is recorded at its first and then every 15 s.
+fn moves_made(dir: &Path) -> Vec<(String, u64)> {
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut made = Vec::new();
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        for v in Part::read(&r)
+            .unwrap()
+            .effects
+            .iter()
+            .flat_map(|e| e.events.iter().flatten())
+        {
+            if v.name.as_str() == "souls:form-move"
+                && let Some(Value::Map(m)) = v.fields.get(&3)
+            {
+                let name = match m.get(&2) {
+                    Some(Value::Text(t)) => t.as_str().to_owned(),
+                    Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                    other => format!("{other:?}"),
+                };
+                let Some(Value::Uint(start)) = m.get(&7) else {
+                    panic!("{name}: no start, {:?}", m.get(&7));
+                };
+                made.push((name, *start));
+            }
+        }
+    }
+    made
+}
+
+/// A move made lying on a thing (`lying` in `content/moves`), whatever the thing: a Soul lies down on the gym's bench,
+/// does sit-ups there for its half minute and gets up again; another lies down in the street's hammock and watches the
+/// sky for a minute, lying in it still.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn sit_ups_are_done_on_the_bench_and_the_sky_is_watched_from_the_hammock() {
+    let facts = facts_path();
+    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
+    for (born, today, verbs, name, least) in [
+        (
+            "-9.6,87.0",
+            "e_43227ac9",
+            &["eden:sit_ups"][..],
+            "sit_ups",
+            30,
+        ),
+        (
+            "52.6,70.5",
+            "e_ed70c839",
+            &["eden:lie", "eden:watch_sky", "eden:get_up"][..],
+            "stargaze",
+            60,
+        ),
+    ] {
+        let (served, mut soul, dir) = serve(&facts, born, name, im.nodes["world"].scope());
+        soul.0
+            .set_read_timeout(Some(Duration::from_secs(300)))
+            .unwrap();
+        let done: Vec<_> = verbs
+            .iter()
+            .map(|verb| soul.act(verb, Some(im.nodes[today]), BTreeMap::new()))
+            .collect();
+        drop(served);
+        let (made, sunk) = (moves_made(&dir), sunk(&dir));
+        println!("{verbs:?}: {done:?}, moves {made:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(done.iter().all(Result::is_ok), "{verbs:?}: {done:?}");
+        assert_eq!(sunk, 0, "{name}: a body below what it stands on");
+        let first = made.iter().position(|(m, _)| m.ends_with(name));
+        let first = first.unwrap_or_else(|| panic!("{name}: never made, {made:?}"));
+        let up = made[first..].iter().find(|(m, _)| m.ends_with("rise"));
+        let up = up.unwrap_or_else(|| panic!("{name}: never up again, {made:?}"));
+        let took = up.1.saturating_sub(made[first].1) / 1_000_000;
+        assert!(took >= least, "{name}: made for {took} s, {made:?}");
+    }
 }
 
 /// C28 (#3541) A2: from C21's original house court, the same-ground form walk keeps its door crossings and reaches
@@ -7424,8 +7731,7 @@ const SEATS: &[(&str, &str, &str, &str, &str)] = &[
 
 /// Beds, swings and seats on Eden: every seat-like thing on [`SEATS`] is taken from outside its building (or beside
 /// it) and left again, each answer printed; the lie, sit or ride ends `done`, and so does the way off. A swing's
-/// `get_off` sent 12 s into its 30 s swing ends the swinging and gets off. `SEATS_ONLY=<words>` runs the rows whose
-/// name holds them.
+/// `get_off` is sent 12 s on, when it swings, and gets off. `SEATS_ONLY=<words>` runs the rows whose name holds them.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn every_eden_seat_is_taken_and_left_from_outside() {

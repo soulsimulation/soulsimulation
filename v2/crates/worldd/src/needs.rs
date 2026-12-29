@@ -405,6 +405,8 @@ impl State<'_> {
                 {
                     self.hidden.borrow_mut().insert((key(id), name.clone()));
                 }
+                let all =
+                    replica::who_may::owner_by_mark(self.tree, id, &entry, &ty).unwrap_or(all);
                 let ends =
                     |ends: Vec<Id>| Value::Arr(ends.into_iter().map(|e| self.end(e)).collect());
                 let made = Name::new(&ty)
@@ -661,6 +663,33 @@ pub fn landing(
     let asked = |slot| world.4.is_some_and(|others| others.contains_key(&slot));
     let e = of_the_thing(entry, form, node, args, asked);
     decide(world, body, node, &e, form, args, now).map_err(|r| changed(r, "before you were done"))
+}
+
+/// Whether `body` would meet what form `form` of `entry` needs once `out` is written (#11564), as [`check`], on the fields
+/// and links that `out` leaves. What a body comes to by itself is not asked: to walk there, and to put down what it holds.
+pub fn once_written(
+    (tree, bodies, entries, out): (&Tree, Option<&Bodies>, Entries<'_>, &[Effect]),
+    body: Id,
+    node: Id,
+    (entry, form): (&Value, &str),
+    now: Micros,
+) -> Result<(), Told> {
+    let mut e = entry.clone();
+    if let Value::Obj(o) = &mut e
+        && let Some((_, Value::Obj(fs))) = o.iter_mut().find(|(k, _)| k == "forms")
+        && let Some((_, Value::Obj(f))) = fs.iter_mut().find(|(k, _)| k == form)
+        && let Some((_, Value::Arr(needs))) = f.iter_mut().find(|(k, _)| k == "needs")
+    {
+        needs.retain(|n| match n.get("need").and_then(Value::str) {
+            Some("within_reach") => false,
+            Some("hand") => n.get("holds").is_some(),
+            _ => true,
+        });
+    }
+    let (args, others) = (Args::new(), BTreeMap::new());
+    let world = (tree, bodies, entries, out, Some(&others));
+    source_shown(world, body, (&e, form, &args))?;
+    decide(world, body, node, &e, form, &args, now)
 }
 
 /// Why form `form` may not move the thing's count `field` by `by` now (#9940), as an unmet need of it: the room for the

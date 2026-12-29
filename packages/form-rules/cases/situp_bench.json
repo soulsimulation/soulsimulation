@@ -1,6 +1,6 @@
 {
   "format": "souls-form-cases/1",
-  "about": "eden:situp_bench. Anyone lies on the pad and does sit-ups; it needs nothing and changes nothing on the bench.",
+  "about": "eden:situp_bench. Anyone with empty hands lies on the free pad, does sit-ups and gets up; it changes nothing on the bench.",
   "cases": [
     {
       "name": "sit_ups",
@@ -12,7 +12,10 @@
         "actor": "b1",
         "nodes": {
           "t1": {
-            "kind": "eden:situp_bench"
+            "kind": "eden:situp_bench",
+            "slots": {
+              "pad": []
+            }
           },
           "b1": {
             "hands": {
@@ -41,7 +44,10 @@
         "actor": "b1",
         "nodes": {
           "t1": {
-            "kind": "eden:situp_bench"
+            "kind": "eden:situp_bench",
+            "slots": {
+              "pad": []
+            }
           },
           "b1": {
             "hands": {
@@ -63,7 +69,49 @@
         ]
       },
       "expect": {
-        "verdict": "yes"
+        "verdict": "no",
+        "reason": "hand_not_empty",
+        "need": 1,
+        "fix": {
+          "step": "put"
+        }
+      }
+    },
+    {
+      "name": "sit_ups_pad_taken",
+      "act": {
+        "this": "t1",
+        "form": "sit_ups"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:situp_bench",
+            "slots": {
+              "pad": [
+                "o0"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "slot_taken",
+        "need": 0,
+        "fix": null
       }
     }
   ]

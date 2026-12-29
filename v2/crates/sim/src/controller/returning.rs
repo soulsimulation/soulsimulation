@@ -121,6 +121,16 @@ impl Slot {
 }
 
 impl Controller {
+    /// #11082: `body`, part way across a link with its walk over, goes back to the end it set out from when that is the
+    /// nearer one; else it goes on to the other. Whether it goes back.
+    pub fn back_if_nearer(&mut self, body: Id) -> bool {
+        let nearer = (self.crossing(body)).is_some_and(|(_, along)| along < 500_000);
+        if nearer && let Some(s) = self.bodies.get_mut(&body) {
+            s.return_along_link();
+        }
+        nearer
+    }
+
     pub(crate) fn returning(&self, body: Id) -> bool {
         self.get(body).is_some_and(Slot::returning)
     }
