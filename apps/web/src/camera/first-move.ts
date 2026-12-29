@@ -264,14 +264,15 @@ export class FirstMove {
 }
 
 /** What the opening does with the overview and the scene: how long the overview stands at least (seconds since somebody sees
- *  it), how long at most when no move can be made, and while figures are still to come, and before a cut for who asked for less motion; how long the scene has been
+ *  it), and at least before a cut, where whoever is awake can't be travelled to; how long at most when no move can be made, and while figures are still to come, and before a cut for who asked for less motion; how long the scene has been
  *  filmed before a way to it is looked for; how many scenes are tried; what a page's pictures may take (s) for a move to set off, and to go on;
  *  how long the overview stands where nobody is awake, and a scene whose picture must change after the arrival; ms of rays a picture. */
-export const OPENS = { stands: 2.5, most: 10, figure: 20, still: 4, settle: .4, tries: 3, sets: 1 / 15, goes: 1 / 8, alone: 15, waits: 6, rays: 2.5 } as const;
+export const OPENS = { stands: 2.5, far: 3, most: 10, figure: 20, still: 4, settle: .4, tries: 3, sets: 1 / 15, goes: 1 / 8, alone: 15, waits: 6, rays: 2.5 } as const;
 export type OpenerIn = {
   now: number; /** The overview's picture now, and since when somebody sees it. */ over: Look; since: number | null;
   /** The scene of Souls that is filmed behind it; null: none (yet). */
   scene: { key: string; pose: Look } | null; /** Nobody is awake: there is nobody to go to. */ alone?: boolean;
+  /** Somebody is awake, and none of them can be travelled to: in a room, aboard, afloat. */ none?: boolean;
   /** Less motion is asked for, or there is no way out of where the overview stands. */
   still: boolean; /** Somebody's figure is still to come. */ awaits?: boolean; bodies: readonly (readonly number[])[];
   /** Rays in the drawn scene; `anew`: as it is now, not as it was listed. */
@@ -299,10 +300,10 @@ export class Opener {
     if (i.still) return seen >= OPENS.still ? this.cut(i, 'less motion') : { on: 'over', pose: i.over };
     if (waited >= (i.awaits && !i.scene ? OPENS.figure : OPENS.most)) return this.cut(i, this.why || 'nothing to go to');
     const s = this.last = i.scene, wait = { on: 'over' as const, pose: i.over };
-    if (!s) { this.key = null; return wait; }
+    if (!s) { this.key = null; return i.none && !i.awaits && seen >= OPENS.far ? this.cut(i, 'nobody it can travel to') : wait; }
     if (s.key !== this.key) { this.key = s.key; this.at = i.now; this.search = null; }
     if (i.now - this.at < OPENS.settle) return wait;
-    if (tooFar(i.over, s.pose)) { this.why = 'too far'; this.search = null; return seen < OPENS.stands ? wait : this.cut(i, this.why, true); }
+    if (tooFar(i.over, s.pose)) { this.why = 'too far'; this.search = null; return seen < OPENS.far ? wait : this.cut(i, this.why, true); }
     const anew = !this.search; this.search ??= new Search(i.over, s.pose, i.bodies);
     if (!this.search.done) { i.rays(anew, d => this.search!.go(d, over)); if (!this.search.done) return wait; }
     if (!this.search.found) { this.why = 'no clear way'; this.search = null; this.key = null; return ++this.tried >= OPENS.tries && seen >= OPENS.stands ? this.cut(i, this.why) : { ...wait, refuse: s.key }; }

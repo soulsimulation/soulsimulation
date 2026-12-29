@@ -101,6 +101,11 @@ test('the heart is in the settlement with the most built, not at the densest spo
   assert.ok(at(heartOf([...two, ...lamps]), 613, 13, 20)); assert.ok(at(heartOf([...two, ...lamps.map(l => ({ ...l, x: l.x - 600 }))]), 13, 13, 20));
 });
 
+test('#11868: of two settlements the heart is in the one where Souls are, also the smaller; in the larger if one is there too, or none anywhere', () => {
+  const big = village(1500, 1300, 9), small = village(0, 0, 4), all = [...big, ...small], at = (souls: [number, number][], arrival: [number, number] | null = null) => { const h = heartOf(all, arrival, souls)!; return Math.hypot(h.x, h.z) < 100 ? 'small' : Math.hypot(h.x - 1500, h.z - 1300) < 200 ? 'big' : 'neither'; };
+  assert.deepEqual([at([]), at([[20, 10], [-50, 40]]), at([[20, 10], [1500, 1310]]), at([[700, 600]]), at([[1500, 1300]], [0, 0])], ['big', 'small', 'big', 'big', 'small']);
+  const v = heartView({ stands: all, souls: [[20, 10]], ground: flat, aspect: 16 / 9 })!; assert.ok(Math.hypot(v.target[0], v.target[2]) < 100);
+});
 test('where the world itself has people arrive, there is its heart: the smaller settlement, a few houses; not a bare spot', () => {
   const all = [...loose(-1700, 900, 6), ...dense(0, 0, 9), house(500, 500, 4, 4), house(515, 500, 4, 4)];
   assert.ok(at(heartOf(all), -1605, 995, 140)); assert.ok(at(heartOf(all, [-20, 10]), 13, 13, 8), 'beside the camp'); assert.ok(at(heartOf(all, [505, 520]), 507, 500, 8), 'two houses');

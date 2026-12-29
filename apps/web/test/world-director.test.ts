@@ -388,6 +388,16 @@ test('#7048: by day, Souls awake and none near the opening view: the first choic
   assert.deepEqual(run(by,near,0,7),['landmark:commons'],'an awake Soul near the opening view: the opening as before');
 });
 
+// #11377: a page that has stood on its world's heart with nobody awake goes on to other views before a sleeper has a turn.
+test('#11377: after the opening on the heart, everybody asleep: two views first, then a sleeper now and then; somebody awake far off: them at once', () => {
+  for(const daylight of [.8,.05])for(let seed=1;seed<=10;seed++){
+    const all=[body('a',-120,90,'sleep'),body('b',-140,60,'sleep')],by=(bodies:DirectorInput['bodies'])=>(t:number):DirectorInput=>({bodies,speaking:new Map(),now:t,landmarks:L3,daylight,asleep:new Set(['a','b'])});
+    const d=new WorldDirector(seed,{cast:true});d.openingShown=true;let slept=Infinity;for(let t=0;t<120;t+=.25)if(d.choose(by(all)(t))?.key.startsWith('soul:')){slept=t;break;}
+    assert.ok(slept>=28&&slept<56,`seed ${seed}, daylight ${daylight}: a sleeper after ${slept} s`);
+    const up=new WorldDirector(seed,{cast:true});up.openingShown=true;assert.equal(up.choose(by([...all,body('up',-60,130,'dance')])(0))?.key,'soul:up');
+  }
+});
+
 // #11099: the page took most sleepers for awake; told the truth, Broadcast showed nobody by day in a world asleep.
 test('#11099: by day, everybody asleep: a sleeper first and again now and then, never one in the water; somebody awake: as before', () => {
   const far=[body('a',-120,90,'sleep'),body('b',-140,60,'sleep'),body('c',-90,120,'lie')],floater={...body('f',-70,-70,'idle',-2),inWater:true},all=['a','b','c','f'];
