@@ -101,7 +101,7 @@ impl Acts {
                 None => {
                     let own = super::entry_of(n);
                     let own = own.split_once('@').map_or(own, |(k, _)| k);
-                    decks.contains(plain(n.kind())) || decks.contains(own)
+                    decks.contains(plain(n.kind().as_str())) || decks.contains(own)
                 }
             })
             .filter_map(|n| {
