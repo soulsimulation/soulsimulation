@@ -576,7 +576,10 @@ export class WorldDirector {
     this.together = this.togetherOn(now, all);
     const offered = [...all];
     if (this.cast) this.share(input, all);
+    this.quietThere = this.cast && offered.some(c => this.silent(input, c));
     for (const [id, until] of this.hushed) if (until <= now) this.hushed.delete(id);
+    // (one of the silent refused is all of them left: the next at the same table is no other scene)
+    { const on = this.current; if (on?.kind === 'subjects' && this.refusedUntil(on) > now && this.silent(input, on)) for (const m of on.members) this.hushed.set(m, now + COOLDOWN); }
     if (this.hushed.size && all.some(c => this.atItAt.has(c.focus) && this.refusedUntil(c) <= now))
       all.splice(0, all.length, ...all.filter(c => c.key === this.current?.key || !c.members.some(id => this.hushed.has(id)) || !this.silent(input, c)));
     // (nor, with no view left, one who only stands about somewhere, in place of whoever is at it: the camera stays, from another side. Asked
@@ -655,7 +658,7 @@ export class WorldDirector {
   private atItAt = new Map<string, number>();
   /** Who was on screen in silence with others, and until when they are not gone back to while somebody who is at something can be shown, though
    *  that one pauses between two moves. One of them who begins something is not kept waiting. */
-  private hushed = new Map<string, number>();
+  private hushed = new Map<string, number>(); private quietThere = false;
   /** #10945: whoever carries is not left for another in the middle of it (CARRY_HOLD). */
   private carrying(input: DirectorInput, all: readonly SubjectChoice[]): SubjectChoice | null {
     const cur = this.current; if (cur?.kind !== 'subjects' || !(input.now - (this.loadedAt.get(cur.focus) ?? -Infinity) < CARRY_HOLD)) return null;
@@ -1041,7 +1044,7 @@ export class WorldDirector {
   private goesOver(input: DirectorInput, offered: readonly SubjectChoice[], from: SubjectChoice): SubjectChoice | null {
     const now = input.now, at = (id: string) => input.bodies.find((b) => b.id === id)?.p ?? [Infinity, 0, Infinity], here = at(from.focus);
     const silent = this.silent(input, from);
-    const to = offered.filter((c) => c.score >= LANDMARK_SCORE && !c.members.includes(from.focus) && !(silent && (this.silent(input, c) || c.members.some((m) => from.members.includes(m)))) && this.refusedUntil(c) <= now && !(this.away && c.tier === 1)) // (#7704: not back to those the floor has just turned away from)
+    const to = offered.filter((c) => (c.score >= LANDMARK_SCORE || silent && this.atItAt.has(c.focus)) && !c.members.includes(from.focus) && !(silent && (this.silent(input, c) || c.members.some((m) => from.members.includes(m)))) && this.refusedUntil(c) <= now && !(this.away && c.tier === 1)) // (#7704: not back to those the floor has just turned away from)
       .map((c) => ({ c, shown: this.shown.focus.get(c.focus) ?? -Infinity, far: flat(at(c.focus), here) }))
       .sort((a, b) => (a.shown === b.shown ? 0 : a.shown - b.shown) || a.far - b.far || a.c.key.localeCompare(b.c.key))[0]?.c;
     if (!to) return null;
@@ -1052,6 +1055,13 @@ export class WorldDirector {
   /** Whether this is one Soul who only stands (or sits) there, and nothing more (STILL_HOLD). */
   private stands(input: DirectorInput, c: SubjectChoice): boolean {
     return this.cast && c.members.length === 1 && c.tier == null && c.score < LANDMARK_SCORE && !this.walker(input, c.focus);
+  }
+  /** The page has nothing new to show of the Soul on screen. One still at work, when several who are silent together are all there is
+   *  besides, is shown from another side (`turns`) and not barred; asked again within MIN_HOLD s it is another matter: something is in the way. */
+  goesOn(c: DirectorChoice, now: number): boolean {
+    if (!this.cast || c.kind !== 'subjects' || c.key !== this.current?.key || c.tier != null || !this.atItAt.has(c.focus) || !this.quietThere || now - Math.max(this.turnedAt, this.since) < MIN_HOLD
+      || this.offered?.some(o => o.focus !== c.focus && this.atItAt.has(o.focus) && this.refusedUntil(o) <= now)) return false;
+    this.turns++; this.turnedAt = now; return true;
   }
   /** #10945: whether these are several who only sit or stand together: none of them, nor anybody beside them, has done, said or carried anything for
    *  SOMEBODY_AT_IT s, or walks. A slow game, a meal and music are being at it (`atIt`); so is who comes or goes. */

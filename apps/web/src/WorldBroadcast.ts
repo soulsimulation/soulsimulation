@@ -817,6 +817,8 @@ export class WorldBroadcast {
         out = film();
       }
       if (out === 'reject' && on()) { broadcastLog('reject', choice.key); scenes!.elsewhere(wallSeconds); }
+      // (#10945: still at work, and only silence besides: from another side, as `picker.turns` says in the next frame)
+      else if (out === 'reject' && this.picker.goesOn(choice, wallSeconds)) broadcastLog('goes-on', choice.key);
       else if (out === 'reject') { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.refused = choice.key; }
       else if (out && !('round' in out)) {
         { const s = on(); if (s && wallSeconds < s.plain) { s.plain = -Infinity; s.settled = true; } }
