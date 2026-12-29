@@ -624,7 +624,7 @@
           },
           "t1": {
             "kind": "eden:tennis_court",
-            "state": {
+            "fields": {
               "strokes": 7,
               "turn": "side_b"
             }
