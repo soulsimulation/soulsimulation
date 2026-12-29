@@ -12,7 +12,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
-use super::{BODY, COVERS, Ground, Make, len, off_ring};
+use super::{BODY, COVERS, Ground, Make, Size, cut_round, len, off_ring};
 use crate::ground::SQUARE;
 use crate::ground::scene::Xz;
 
@@ -32,6 +32,11 @@ pub(super) const LEAST: i64 = SIDE >> DEEPEST;
 /// that place, µm ([`Blocks::round`]).
 const INSIDE: i64 = COVERS * 20 / 9;
 
+/// The small squares by which it is kept whether a body could stand there ([`Blocks::open`]), µm a side, and how many of
+/// them lie along a wide one, which are kept together.
+const SMALL: i64 = 250_000;
+const ALONG: i64 = 16;
+
 /// How often [`SIDE`] was halved for it, and which it is of its size.
 pub(super) type Block = (u8, i64, i64);
 /// Where the ground ends: the ground on the left, from the first end to the second.
@@ -48,7 +53,22 @@ pub(super) enum Is {
     Split,
 }
 
-/// The blocks read so far, for one thing on one ground.
+/// What is known of a small square of the ground.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Floor {
+    Unasked,
+    /// A body could stand at each point of it, or at none.
+    All,
+    None,
+    /// The ground may end in it, or what the thing's own boxes cut out of it does: each point is asked.
+    Each,
+}
+
+/// The small squares of a wide one.
+type Floors = [Floor; (ALONG * ALONG) as usize];
+
+/// The blocks read so far, for one thing on one ground: as long as the search they are read for, which has a ground of its
+/// own, and thrown away with it.
 pub(super) struct Blocks {
     /// How far about the thing's middle a body could stand wherever the thing has room, µm; under 0 for a thing so
     /// narrow that nothing is known.
@@ -61,8 +81,15 @@ pub(super) struct Blocks {
     judged: BTreeMap<Block, (Is, Arc<Vec<Edge>>)>,
     /// Places taken out: the thing was tried there and did not come through.
     plugs: Vec<(Xz, i64)>,
+    /// Where a body could stand, by wide squares: which place in the list each has, and the one asked last.
+    floors: Vec<Floors>,
+    wides: BTreeMap<Xz, usize>,
+    last: Option<(Xz, usize)>,
     /// How many blocks were judged.
     pub read: usize,
+    /// Nothing is kept: each point is asked, and all blocks are judged anew once a place is taken out.
+    #[cfg(test)]
+    pub forgets: bool,
 }
 
 pub(super) fn side(b: Block) -> i64 {
@@ -82,6 +109,11 @@ pub(super) fn middle(b: Block) -> Xz {
 
 fn off(a: Xz, b: Xz) -> i64 {
     len([a[0] - b[0], a[1] - b[1]])
+}
+
+/// How far the corners of `b` are from its middle.
+fn corner(b: Block) -> i64 {
+    side(b) * 70_711 / 100_000 + 1
 }
 
 /// The point of `b` nearest to `p`, and how far off that is.
@@ -113,14 +145,102 @@ impl Blocks {
             squares: BTreeMap::new(),
             judged: BTreeMap::new(),
             plugs: Vec::new(),
+            floors: Vec::new(),
+            wides: BTreeMap::new(),
+            last: None,
             read: 0,
+            #[cfg(test)]
+            forgets: false,
         }
+    }
+
+    #[cfg(test)]
+    fn forgets(&self) -> bool {
+        self.forgets
+    }
+    #[cfg(not(test))]
+    fn forgets(&self) -> bool {
+        false
     }
 
     /// Takes the ground within `r` of `p` out.
     pub fn plug(&mut self, p: Xz, r: i64) {
+        self.lets_go((p, r));
         self.plugs.push((p, r));
-        self.judged.clear();
+    }
+
+    /// The same blocks with none of the ground taken out, for another search.
+    pub fn untouched(mut self) -> Blocks {
+        for plug in std::mem::take(&mut self.plugs) {
+            self.lets_go(plug);
+        }
+        self.read = 0;
+        self
+    }
+
+    /// The blocks a place taken out comes near are to be judged anew, by whole widest ones: a smaller one is no nearer to
+    /// it, as [`Blocks::judge`] asks that. All others are what they are, with it and without it.
+    fn lets_go(&mut self, (p, r): (Xz, i64)) {
+        let forgets = self.forgets();
+        self.judged.retain(|b, _| {
+            let widest = (0, b.1 >> b.0, b.2 >> b.0);
+            !forgets && off(middle(widest), p) - corner(widest) > r + 10
+        });
+    }
+
+    /// [`Ground::open`], asked once for all of a small square in which it is the same.
+    pub fn open(&mut self, ground: &Ground, p: Xz) -> bool {
+        let at = p.map(|v| v.div_euclid(SMALL));
+        let wide = at.map(|v| v.div_euclid(ALONG));
+        let of = match self.last.filter(|(at, _)| *at == wide) {
+            Some((_, of)) => of,
+            None => {
+                let next = self.floors.len();
+                let of = *self.wides.entry(wide).or_insert(next);
+                if of == next {
+                    let all = [Floor::Unasked; (ALONG * ALONG) as usize];
+                    self.floors.push(all);
+                }
+                self.last = Some((wide, of));
+                of
+            }
+        };
+        let k = (at[0].rem_euclid(ALONG) * ALONG + at[1].rem_euclid(ALONG)) as usize;
+        if self.floors[of][k] == Floor::Unasked {
+            self.floors[of][k] = self.floor(ground, at);
+        }
+        match self.floors[of][k] {
+            Floor::All => true,
+            Floor::None => false,
+            _ => ground.open(p),
+        }
+    }
+
+    /// What the small square `at` is.
+    fn floor(&mut self, ground: &Ground, at: Xz) -> Floor {
+        let (lo, hi) = (at.map(|v| v * SMALL), at.map(|v| (v + 1) * SMALL));
+        let mid = lo.map(|v| v + SMALL / 2);
+        if self.forgets() || !self.edges(ground, lo, hi, 0).is_empty() {
+            return Floor::Each;
+        }
+        if ground.surface.holds(mid) {
+            return Floor::All;
+        }
+        let half = SMALL * 70_711 / 100_000 + 1;
+        if !ground.own_near(mid, half) {
+            return Floor::None;
+        }
+        // Off the ground, in what the thing's own boxes cut out of it: what is cut round a box has no dents, so all of the
+        // square is in it where its corners are.
+        let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+        let body = Size::Standard.radius_mm();
+        let cut = |r| corners.iter().all(|p| cut_round(r, *p, body));
+        let mut near = ground.near.iter();
+        let free = near.all(|s| off_ring(&s.ring, mid) >= BODY + half);
+        match free && ground.own.iter().any(cut) {
+            true => Floor::All,
+            false => Floor::Each,
+        }
     }
 
     pub fn plugged(&self) -> bool {
@@ -185,7 +305,7 @@ impl Blocks {
     fn judge(&self, ground: &Ground, b: Block, edges: &[Edge]) -> (Is, Vec<Edge>) {
         let c = middle(b);
         // How far its corners are from its middle.
-        let half = side(b) * 70_711 / 100_000 + 1;
+        let half = corner(b);
         // Whoever stands on it: the thing's middle keeps half its width off besides.
         let about = || {
             let near = ground.about_near(c, self.wide + half);
