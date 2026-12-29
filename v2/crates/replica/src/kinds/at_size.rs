@@ -2,8 +2,9 @@
 //! for a thing as large as its kind. One made larger or smaller has them as far apart and as high as it is itself, so a
 //! bench four times as large has its seat four times as high, and a hand reaches for a table's top where the top is.
 //!
-//! What a body is stays as it is: how far it reaches, how far apart people sit, from how far a place is boarded, and how
-//! much room it stands in beside a thing. So a stand point keeps its distance from the thing's edge ([`beside`]): with a
+//! What a body is stays as it is: how far it reaches, from how far a place is boarded, and how much room it stands in
+//! beside a thing. Several people in one place sit where the thing has them, so closer together on a smaller one. A stand
+//! point keeps its distance from the thing's edge ([`beside`]): with a
 //! larger table its hands would not reach the top else. Pure: an entry and a thing's fields in, places out.
 
 use std::collections::BTreeMap;
