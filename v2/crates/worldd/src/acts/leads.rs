@@ -223,6 +223,7 @@ mod tests {
     /// facts file, as the rows of [`crate::acts::tests`] on all of Eden.
     #[test]
     #[ignore = "needs the Eden 2026 facts file"]
+    #[allow(clippy::disallowed_methods)] // It times an answer; no world reads it (K7).
     fn i11936_every_boat_of_eden_is_told_where_to_in_time() {
         let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
         let path = std::env::var("EDEN_FACTS")
