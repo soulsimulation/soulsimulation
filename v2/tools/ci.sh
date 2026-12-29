@@ -452,7 +452,7 @@ stair_seeds() {
 crowd_gate() {
   step export-eden-facts bash -c 'cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json'
   step crowd-gate bash -c 'tools/bench/crowd-gate/run.sh || echo "v2: run.sh ended with $?"'
-  node tools/bench/crowd-gate/check.mjs ../.local/crowd-gate/{,part-1/,part-2/}crowd-gate.json --commit "$(git rev-parse HEAD)" \
+  node tools/bench/crowd-gate/check.mjs ../.local/crowd-gate/{,part-{1,2,3,4}/}crowd-gate.json --commit "$(git rev-parse HEAD)" \
     ${GITHUB_STEP_SUMMARY:+--summary "$GITHUB_STEP_SUMMARY"}
 }
 

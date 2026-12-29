@@ -28,6 +28,9 @@ test('a limit is what the worst seeds of all give together, as many as a night r
   assert.deepEqual([bars[2], bars[6]], [{ main: [3], limit: [4] }, { main: [3, 4], limit: [4, 7] }], 'a longest stall and a way are the worst seed\'s');
   assert.equal(bars[8].limit[0], 10, 'the word of bar 8 is no figure');
   assert.throws(() => record([report(3), report(3)], 'a'), /a seed is in two reports/);
+  // The night's reports hold different scenes: the same limits, whichever report a scene is in.
+  const only = (r, f) => ({ ...r, scenes: r.scenes.filter((s) => f(s.scene === 'event-60')) });
+  assert.deepEqual(record([only(report(3), (e) => !e), only(report(3), (e) => e), report(5, 3, 2)], limits.commit).scenes, limits.scenes);
 });
 
 test('a figure over main\'s worst but within its bar is no fault: the limit is never under the bar', () => {
@@ -77,6 +80,9 @@ test('a bar counted over more seeds than a night\'s three takes them from the pa
   // Three seeds of 1 to 3 each: 6 a report.
   assert.deepEqual(check(report(3), own, [part(3, 1), part(6, 1)]).faults, ['event-60 bar 4 (what 4): 18, over the limit 17 (main was 9 at aaaaaaaaa)']);
   const quiet = [part(3, 0), part(6, 0)];
+  // The scene may be in the parts alone: its other bars are read in the first of them.
+  const three = part(0, 1), others = report(0); others.scenes = others.scenes.filter((x) => x.scene !== 'event-60');
+  assert.deepEqual(check(others, own, [three, ...quiet]), check(report(0, 0, 1), own, quiet));
   assert.deepEqual(check(report(3), own, quiet).faults, []);
   assert.match(check(report(3), own, quiet).missed.join(), /event-60 bar 4 \(what 4\): 12 over 9 seeds, the bar is 0/);
   for (const parts of [[], [part(3, 1)], [part(3, 1), part(3, 1)], [part(3, 1), null]])
@@ -114,10 +120,13 @@ test('the committed limits hold every scene the gate runs and every bar', () => 
   const src = readFileSync(here('../../../crates/worldd/tests/acts/crowd_gate.rs'), 'utf8');
   const scenes = [.../const SCENES: \[&str; \d+\] = \[([^\]]*)\]/.exec(src)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   const kept = JSON.parse(readFileSync(here('limits.json'), 'utf8'));
-  assert.deepEqual(Object.keys(kept.scenes), scenes);
+  assert.deepEqual(Object.keys(kept.scenes).sort(), scenes.sort());
   for (const s of Object.values(kept.scenes)) assert.deepEqual(Object.keys(s.bars).map(Number), BARS);
-  // The seeds run.sh's parts add are those the one bar is counted over.
-  const parts = [...readFileSync(here('run.sh'), 'utf8').matchAll(/part \d (\d+) (\d+) &/g)].map((m) => [Number(m[1]), Number(m[2])]);
-  const seeds = [0, 1, 2, ...parts.flatMap(([from, n]) => Array.from({ length: n }, (_, i) => from + i))];
-  assert.deepEqual(seeds, Array.from({ length: kept.scenes['event-60'].bars[4].seeds }, (_, i) => i));
+  // run.sh's parts run the seeds the one bar is counted over, the first part those its other bars are for, and what the
+  // parts leave are the other scenes.
+  const sh = readFileSync(here('run.sh'), 'utf8'), { seeds, bars } = kept.scenes['event-60'];
+  const parts = [...sh.matchAll(/gate part-\d (\d+) (\d+) \$event/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  assert.deepEqual(parts[0], [0, seeds]);
+  assert.deepEqual(parts.flatMap(([from, n]) => Array.from({ length: n }, (_, i) => from + i)), Array.from({ length: bars[4].seeds }, (_, i) => i));
+  assert.deepEqual([...sh.match(/gate \. 0 3 CROWD_GATE_SCENES=(\S+)/)[1].split(','), 'event-60'].sort(), Object.keys(kept.scenes).sort());
 });

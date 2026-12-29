@@ -14,7 +14,8 @@
 // A bar whose limit names its own `seeds` is a count over that many: the report's and its parts' together. Few seeds of a
 // rare thing are a coin toss, however sound the engine.
 //
-// `--record`: such a bar's limit is set by hand, with its `why`, and kept. The reports are of one commit over different seeds, the nightly's own seeds first. The run is
+// `--record`: such a bar's limit is set by hand, with its `why`, and kept. The reports are of one commit over different
+// seeds, and of those with a scene the first is the one that holds the nightly's own seeds of it. The run is
 // deterministic, so the same commit gives the same figures to the last digit and needs no margin; but a change to the
 // engine that does no harm still sends every body another way, which is what another seed does. So a figure's limit is
 // what the worst seeds of all those recorded give together, as many as a night runs: a night over it is worse than
@@ -34,11 +35,12 @@ const OVER_SEEDS = { 1: 'sum', 2: 'worst', 3: 'mean', 4: 'sum', 5: 'sum', 6: 'wo
 const round = (n) => Math.round(n * 100) / 100;
 const figures = (bar) => bar.figures.map(round);
 
-/** The limits from reports of one commit, the nightly's seeds first. */
+/** The limits from reports of one commit, a scene's nightly seeds in the first that holds it. */
 export function record(reports, commit) {
   const scenes = {};
-  for (const s of reports[0].scenes) {
-    const each = reports.flatMap((r) => r.scenes.find((x) => x.scene === s.scene).by_seed);
+  for (const s of reports.flatMap((r) => r.scenes)) {
+    if (scenes[s.scene]) continue;
+    const each = reports.flatMap((r) => r.scenes.find((x) => x.scene === s.scene)?.by_seed ?? []);
     if (new Set(each.map((e) => e.seed)).size !== each.length) throw new Error(`${s.scene}: a seed is in two reports`);
     const bars = {};
     for (const b of s.bars) {
@@ -74,11 +76,11 @@ export function stood(reports) {
 }
 
 /** What a report says against the limits: `faults` (each fails the leg), `missed` (bars not met, over a limit or not)
- * and `rows` (one cell a bar for each scene of the limits). */
+ * and `rows` (one cell a bar for each scene of the limits). A scene's bars are read in the first report that holds it. */
 export function check(report, limits, parts = []) {
   const faults = [], missed = [], rows = [];
   for (const [scene, want] of Object.entries(limits.scenes)) {
-    const got = report?.scenes?.find((s) => s.scene === scene);
+    const got = [report, ...parts].map((r) => r?.scenes?.find((s) => s.scene === scene)).find(Boolean);
     if (!got) { faults.push(`${scene}: the scene is missing from the report`); rows.push([scene, ...BARS.map(() => 'missing')]); continue; }
     if (got.seeds !== want.seeds) faults.push(`${scene}: ${got.seeds} seeds run, the limits are for ${want.seeds}`);
     for (const [i, r] of [report, ...parts].entries()) {
