@@ -112,6 +112,7 @@
 pub mod ahead;
 pub mod amounts;
 mod chance;
+pub mod free_ground;
 mod links;
 mod posture;
 mod recount;
@@ -453,6 +454,10 @@ struct FormRun {
     rounding: bool,
     /// The thing its round holds (the move's target: its step's `on`, or the run's thing), never what blocks it.
     round_held: Option<Id>,
+    /// The way its last walk turned its body as it ended.
+    turned: Option<replica::pose::Quat>,
+    /// The ground its body takes for the step it goes down in (#11864).
+    goes: Option<free_ground::Goes>,
     /// The kinds of its thing and of the things its effects name, as it started ([`amounts::kinds_named`], #8632). One
     /// the world did not hold then is left out: a thing in here and not in the tree is gone since (#9680).
     kinds: BTreeMap<Id, Name>,
@@ -1105,11 +1110,51 @@ pub const CABIN_WAITS: &str = "cabin-waits";
 /// planned in that time.
 const WALK_ON_AFTER: Micros = 1_000_000;
 
+/// The still body that held a walk to a place short of it: who and where, the point the walk goes to, and how far from
+/// it the walker was left, µm.
+#[derive(Clone, Copy)]
+struct HeldWay {
+    by: Id,
+    at: Vec3,
+    to: Vec3,
+    left: i64,
+}
+
+impl Crowded {
+    fn new(until: Micros, from: Micros, told: bool) -> Self {
+        Self {
+            until,
+            from,
+            told,
+            last: None,
+            around: false,
+            tried: false,
+        }
+    }
+
+    /// Its walk was held once more, by `held`.
+    fn note(&mut self, held: Option<HeldWay>) {
+        self.around = !self.tried
+            && self.last.zip(held).is_some_and(|(a, b)| {
+                a.by == b.by
+                    && a.at == b.at
+                    && a.to == b.to
+                    && a.left - b.left < crate::walk::stall::GAIN
+            });
+        self.tried |= self.around;
+        self.last = held;
+    }
+}
+
 /// A run the crowd keeps from the place it walks to (#10315): it is not sent on again after `until`, and its next way
 /// is planned no sooner than `from`.
 struct Crowded {
     until: Micros,
     from: Micros,
+    /// What held its last walk; whether the next goes round that, and whether one did: once a run.
+    last: Option<HeldWay>,
+    around: bool,
+    tried: bool,
     /// Its Soul has heard that it is kept from its place.
     told: bool,
 }
@@ -1801,6 +1846,15 @@ impl Forms {
     fn kept(&self, body: Id) -> Option<Micros> {
         let run = self.by_body.get(&body)?;
         self.crowded.get(run).map(|c| c.until)
+    }
+
+    /// The still body that held `body` off its place twice in a row with nothing gained between, and where it stands:
+    /// its next walk, being planned, goes round it where there is a way.
+    pub fn walk_around(&self, body: Id) -> Option<(Id, Vec3)> {
+        let run = self.by_body.get(&body)?;
+        let c = self.crowded.get(run)?;
+        let last = c.last?;
+        (c.around && self.planning.contains(run)).then_some((last.by, last.at))
     }
 
     /// The bodies on their way to a place of `thing` their runs hold (#10182): the walk or the sitting down is ahead.
@@ -3471,6 +3525,8 @@ impl Forms {
                 round: None,
                 rounding: false,
                 round_held: None,
+                turned: None,
+                goes: None,
             },
         );
         self.by_body.insert(body, run);
@@ -4342,6 +4398,24 @@ impl Forms {
             held.wakes.push(why);
             return;
         }
+        // #11864: an act that ends with its body down on the ground ends on ground that is free.
+        if why == Woke::Walked(Progress::Done)
+            && let Some(fr) = self.runs.get(&run)
+            && fr.runner.next_step().is_none()
+            && let Some(down) = self.ends_down(w, fr)
+        {
+            let step = fr.runner.begun().len();
+            match self.before_down(w, run, (step, down)) {
+                free_ground::Before::Down => {}
+                free_ground::Before::Refused(r) => return self.end_refused(w, run, r, now),
+                free_ground::Before::Walk(walk) => {
+                    if let Some(fr) = self.runs.get_mut(&run) {
+                        fr.runner.walk_next(walk);
+                    }
+                    self.due_again(run, now);
+                }
+            }
+        }
         let emitted = self.out.len();
         let Some(fr) = self.runs.get_mut(&run) else {
             return;
@@ -4471,6 +4545,39 @@ impl Forms {
         self.handle(w, run, next, now);
     }
 
+    /// Whether run `run`'s body goes down as `down` where it stands, for the step it is at (#11864); else it was sent to
+    /// free ground close by first, or its act is refused.
+    fn goes_down<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        run: RunId,
+        down: free_ground::Down,
+        now: Micros,
+    ) -> bool {
+        let at = self.runs.get(&run).and_then(|fr| fr.runner.at());
+        let Some(step) = at.filter(|step| !self.is_down_for(run, *step)) else {
+            return true;
+        };
+        match self.before_down(w, run, (step, down)) {
+            free_ground::Before::Down => return true,
+            free_ground::Before::Refused(r) => self.refused(w, run, r, now),
+            free_ground::Before::Walk(walk) => {
+                self.wake(w, run, Woke::First(walk), now);
+                self.due_again(run, now);
+            }
+        }
+        false
+    }
+
+    /// Run `run` was given a walk it had not when its act was due: due again by all it has ahead.
+    fn due_again(&mut self, run: RunId, now: Micros) {
+        if let Some(fr) = self.runs.get_mut(&run) {
+            let ahead = span(fr.runner.ahead(), fr.runner.limits());
+            fr.due = now.saturating_add(ahead).min(fr.intent.expiry);
+            self.late.push(run);
+        }
+    }
+
     /// Why run `run`'s effects may not land now (#9214): what its act needs of its thing was decided when it was asked, or
     /// as its walk ended, and somebody has changed it since so that it no longer holds. Asked only when what the needs
     /// read differs from then, the entries written this tick counted, or when another is in a place of the thing the act
@@ -4512,7 +4619,7 @@ impl Forms {
     /// reason to be left out. For [`WAY_WAIT`] in all from the first time, and its act is due after it; what keeps it
     /// from its place then ends it as before. Kept from it a second time, its Soul is told so, once: it may go on
     /// waiting, or stop and take another place.
-    fn walks_on(&mut self, run: RunId, now: Micros) -> bool {
+    fn walks_on(&mut self, run: RunId, now: Micros, held: Option<HeldWay>) -> bool {
         let Some(fr) = self.runs.get_mut(&run) else {
             return false;
         };
@@ -4537,10 +4644,13 @@ impl Forms {
         }
         let Some(c) = self.crowded.get_mut(&run) else {
             let told = false;
-            self.crowded.insert(run, Crowded { until, from, told });
+            let mut wait = Crowded::new(until, from, told);
+            wait.last = held;
+            self.crowded.insert(run, wait);
             return true;
         };
         c.from = from;
+        c.note(held);
         if !std::mem::replace(&mut c.told, true) {
             let words = format!(
                 "{}: others stand in the way to your place; you walk on to it by yourself, and no new way is begun after \
@@ -4965,14 +5075,30 @@ impl Forms {
                     Some(Err(r)) => {
                         let by = (r.name == "out-of-reach")
                             .then(|| places.slots.way_body(w.controller, body, node, slot))
-                            .flatten()
-                            .map(|(by, _)| by);
+                            .flatten();
                         // #10315: out of reach only because the crowd ended its walk short: it walks on.
                         let short = self.ended_short.remove(&run);
-                        if short && r.name == "out-of-reach" && self.walks_on(run, now) {
-                            return self.wake(w, run, Woke::Crowded, now);
+                        if short && r.name == "out-of-reach" {
+                            let held = by.and_then(|(by, moving)| {
+                                if moving {
+                                    return None;
+                                }
+                                let (_, to) = places.slots.way_to(node, slot)?;
+                                Some(HeldWay {
+                                    by,
+                                    at: w.controller.body(by)?.pose.position,
+                                    to,
+                                    left: crate::spots::flat(
+                                        w.controller.body(body)?.pose.position,
+                                        to,
+                                    ),
+                                })
+                            });
+                            if self.walks_on(run, now, held) {
+                                return self.wake(w, run, Woke::Crowded, now);
+                            }
                         }
-                        if let Some(by) = by {
+                        if let Some((by, _)) = by {
                             self.way_named.insert(run, by);
                         }
                         self.refused(w, run, r, now);
@@ -4982,6 +5108,10 @@ impl Forms {
             }
             // A ground posture where the body stands (C25, SA-G3): its legs held in that stance until a rise or a walk.
             Next::Settle { lie } => {
+                // #11864: a body lies down on free ground, as for a move on it.
+                if lie && !self.goes_down(w, run, free_ground::Down::Lies, now) {
+                    return;
+                }
                 let stance = if lie {
                     crate::controller::Stance::Lie
                 } else {
@@ -5218,6 +5348,19 @@ impl Forms {
                     };
                     return self.refused(w, run, r, now);
                 }
+                // #11864: nor is it made where another body or a thing takes the ground its body needs: the body walks to
+                // free ground close by first.
+                if node == body {
+                    fr.goes = fr.goes.filter(|_| found.ground);
+                    if let Some(down) = free_ground::Down::of(&found).filter(|_| !in_slot)
+                        && !self.goes_down(w, run, down, now)
+                    {
+                        return;
+                    }
+                }
+                let Some(fr) = self.runs.get_mut(&run) else {
+                    return;
+                };
                 // A move that is made lying on a thing too (`Move::lying`: sit-ups on a bench, the sky from a hammock)
                 // by a body lying in a slot, whatever thing that is: the same, its legs stay the slot's. One who sits
                 // there gets nothing by it.
@@ -5739,12 +5882,13 @@ impl Forms {
         for run in settled {
             self.settling.remove(&run);
             // It turns to its thing again from where it stands now (#9248).
-            if let Some(fr) = self.runs.get(&run)
+            if let Some(fr) = self.runs.get_mut(&run)
                 && let Some(q) = arrival(w, fr)
                 && let Ok(d) = w
                     .controller
                     .claim(fr.body, &skills::route::Route::sent(0, 0).shape())
             {
+                fr.turned = Some(q);
                 let _ = w.controller.set(fr.body, d, Part::Facing(q));
                 let _ = w.controller.release(fr.body, d);
             }
@@ -5865,6 +6009,7 @@ impl Forms {
                 if p == Progress::Done
                     && let Some(q) = arrival(w, fr)
                 {
+                    fr.turned = Some(q);
                     let _ = w.controller.set(body, d, Part::Facing(q));
                 }
                 let _ = w.controller.release(body, d);

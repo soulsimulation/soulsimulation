@@ -168,7 +168,15 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    the walk to the place, as the engine measures it, plus 3 times the place's straight distance to the point. So a
    Soul sent to a point no body can stand on (inside a bench's clearance, in water) ends on clear ground beside it:
    the nearest such ground, unless reaching it means walking round an obstacle (a pond, a bench, a wall) for 3 m or
-   more for each metre nearer; then it stops on its own side. A place is never chosen through a wall. Crowds are
+   more for each metre nearer; then it stops on its own side. Never on the other side of a wall, though: the place is
+   on the point's side of every box 0.8 m high or higher (a wall, a fence, a counter), however long the way round, and
+   whether the walk is to a point or to a thing among furniture. Where the rings, 0.7 m apart, have no place within
+   1.4 m of the point on that side, the floor there is looked over every 0.1 m before a place farther out is given, so
+   a walk to a thing in a small full room ends beside it when a body fits there. When those are
+   all taken, the overflow round the point comes next (A2-5, below); a place of it with a wall between is no arrival
+   either (out of doors, for a thing in a room). Only when neither gives a place does it stop
+   behind a wall, and then the walk is no arrival: it ends `walk.stopped-short` with how far off it stands. A new order
+   to the same target looks for the way again, and sees a wall put up since. Crowds are
    served in id order, each body taking the least-cost free place. There is no second step that sends a body farther
    round for a smaller gain. A body that holds another place for that point
    keeps it while the same order is sent again (the world's own resends of a walk); a new order to the point is
@@ -192,7 +200,8 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    (refused, stopped, replaced, timed out) carries none. **A goal in a doorway or on a stair (#5254).** A point within
    0.7 m of a doorway's or a stair's end, or of its width along its line, is no place a walker stops; a walk sent to
    one is granted the nearest point 0.7 m clear of the passage, so no Soul stands where it narrows a doorway or a stair
-   for others (others sent there take the next nearest, a body's room apart), and ends `walk.goal-moved`: field 7 how far, mm, field 9 the thing the passage
+   for others (others sent there take the next nearest, a body's room apart), and ends `walk.goal-moved` within 2.8 m of
+   the point (farther off, `walk.stopped-short`): field 7 how far, mm, field 9 the thing the passage
    belongs to, field 10 its kind (`doorway`, `stairs`, `ramp`, `ladder` or `step`). A walk to a point off the ground
    ends `walk.goal-moved` when it stands within 0.4 m of it, else `walk.stopped-short` (on the open ground, a point
    with no ground within 0.4 m is refused at the start, below). **A point on the open ground
@@ -207,7 +216,10 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    the walker's own height (a table indoors is the room's, not the roof's over it; a bed upstairs is the upper
    floor's for one who is upstairs), at the nearest place to the point the walk may reach, at most 1.5 m from it and
    with no wall (nor a window's sill) and nothing else over 1 m high between. It ends `walk.goal-moved`: field 7 how far from the point,
-   mm, field 9 the thing, field 10 `thing`. Any other point with no such
+   mm, field 9 the thing, field 10 `thing`. **A point too close to a wall or to a floor's edge for the walker's size
+   (#11757)** is walked to in the same way on the storey the point is on, never on a roof or a floor over it, through
+   the wall or over the edge; its end says how far from the point (field 7) and names no thing. A walk that names its
+   floor goes to that floor. Any other point with no such
    ground under it and none within 0.4 m is refused `walk.no-ground-there`, naming the nearest point the walker may
    stand on and reach on the spot tables' rings out to 7 m, or that there is none; a point in a doorway's or a
    stair's clearance is moved out of it as above.
@@ -426,7 +438,10 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   thing, 5 until (world time, µs), 6 the place the line runs to (#8941: `{1: floor, 2: [x, y, z] µm in its frame}`,
   a place to stand's value without `again`; left out when that floor or the thing is a closed container or in
   one, `Closed::holds`, and field 4 too when the thing is), so its Soul steps off
-  that line. The world moves nobody. At the bound the request is refused `place-way-taken`,
+  that line. The world moves nobody. One held off its place farther out, out of the sit's reach, walks on to it by
+  itself for as long (#10315); held twice by the same still body with less than 0.25 m gained between, its next walk
+  goes round that body and comes to the same place from another side, once, where the dry floor has such a way at most
+  14.4 m long (#11717: only while that body is the only one near it; in a thicker crowd it waits as before). At the bound the request is refused `place-way-taken`,
   naming the body then in the way. A queue's head keeps its own wait (`souls:order-waits`), and the still body is
   told by the same `souls:make-way`, 5 being its order's expiry, the head's longest wait (#8995). With either body
   kept from the other by a closed kind's rule (read in the world's tree as it is now) no `souls:make-way` is
@@ -510,7 +525,10 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   done on the ground (`ground` in `content/moves`: push-ups, sit-ups, stargazing, yoga) is refused it
   `move-needs-ground`, the move and the slot's thing in its words (#5729): the slot keeps it on its feet. One marked `lying` as well (sit-ups, stargazing) is made by a body lying in a slot, on a
   bench or in a hammock, its legs the slot's; a body that sits is refused it `resource-held`. On open ground
-  or a floor, not in a slot, it makes them as any move. A form
+  or a floor, not in a slot, it makes them as any move, on ground that is free: as long as the body is tall and as wide
+  as it is, with nobody else and no thing in it (#11864, `sim::forms::free_ground`). Where that is not free the body turns,
+  or walks at most 3 m by a walk of its own act; with no such place it is refused `no-free-ground`. An act of its own that
+  ends in a posture on the ground (`sit`, `kneel`, `lie`) does the same before it ends. A form
   whose last walk is to the standing slot it hands the actor into, followed only by moves with no point and pauses,
   is handed in right after that walk, before its moves; its effect lands at that hand-off, and its run holds only that
   slot, not the whole thing (#5873: each dancer's turn holds its own spot, so several dance at once). A standing slot

@@ -392,7 +392,8 @@ impl Run {
         Run::sized(tag, text, "0,14", None)
     }
 
-    /// [`Run::of`], its Souls born at `at` (`x,z`, m), with a catalogue of one body of the size class `class` to wear.
+    /// [`Run::of`], its Souls born at `at` (`x,z`, m), with a catalogue of a body of the size class `class` and a
+    /// standard one to wear.
     fn sized(tag: &str, text: String, at: &str, class: Option<&str>) -> Run {
         let im = import_eden::load(&text).expect("the facts load");
         let lineage = im.nodes["world"].scope();
@@ -416,11 +417,14 @@ impl Run {
         let said = String::from_utf8_lossy(&seeded.stderr);
         assert!(seeded.status.success(), "seed: {said}");
         if let Some(class) = class {
-            let body = format!(
-                r#"{{"preset":"{class}","hash":"{}","size":"{class}","height":1750,"hover":0}}"#,
-                "66".repeat(32)
-            );
-            let all = format!(r#"{{"format":"souls/bodies/1","bodies":[{body}]}}"#);
+            let body = |class: &str, hash: &str| {
+                format!(
+                    r#"{{"preset":"{class}","hash":"{}","size":"{class}","height":1750,"hover":0}}"#,
+                    hash.repeat(32)
+                )
+            };
+            let both = [body(class, "66"), body("standard", "67")].join(",");
+            let all = format!(r#"{{"format":"souls/bodies/1","bodies":[{both}]}}"#);
             std::fs::write(dir.join("bodies.json"), all).unwrap();
         }
         let served = serve(&dir);
@@ -1267,6 +1271,14 @@ impl Run {
         worn.unwrap_or_else(|e| panic!("wear {class}: {e}"));
     }
 
+    /// The same, once it has walked to `at` of the open ground, mm: where a smaller body ended close to a wall or an edge
+    /// a larger one may have no room.
+    fn wear_in_the_open(&mut self, class: &str, at: [i64; 3]) {
+        let ground = self.id("ground");
+        self.souls[1].0.walk(ground, at);
+        self.wear(class);
+    }
+
     /// The facts' name of a node.
     fn named(&self, id: Id) -> String {
         let found = self.im.nodes.iter().find(|(_, n)| **n == id);
@@ -1397,6 +1409,147 @@ fn i11675_a_medium_body_walks_through_a_cottage_door_to_a_point_beside_a_table()
     );
     if why.is_some() || on != r.id("ground") || off > 200 {
         wrong.push("out again");
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
+}
+
+/// Whether a walk's end says how far from the point it was sent to it ended, `off` mm, and names no thing (#11757).
+fn says_off(end: &BTreeMap<u64, Value>, off: i64) -> bool {
+    end.get(&2) == Some(&Value::Bytes(answers::GOAL_MOVED.into()))
+        && !end.contains_key(&9)
+        && !end.contains_key(&10)
+        && matches!(end.get(&7), Some(Value::Uint(mm)) if (*mm as i64 - off).abs() <= 2)
+}
+
+/// Where the ledge stands, mm: a deck 2.4 m up over open ground, with a wall 1.1 m high along its west edge.
+const LEDGE: [i64; 2] = [-26_000, -8_000];
+
+/// #11757: the test world with the ledge.
+fn with_ledge() -> String {
+    let mut f = json::parse(&facts(false)).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let Some((_, Json::Arr(things))) = top.iter_mut().find(|(k, _)| k == "things") else {
+        panic!("things")
+    };
+    let wall = format!(
+        r#""solids":[[-2950,0,50,4000,0,{LOFT_Y},{},0,0]]"#,
+        LOFT_Y + 1_100
+    );
+    let ledge = deck("ledge", LEDGE, LOFT_Y).to_json();
+    let ledge = ledge.replacen(r#""solids":[]"#, &wall, 1);
+    assert!(ledge.contains(&wall), "the ledge has its wall");
+    things.push(json::parse(&ledge).unwrap());
+    f.to_json()
+}
+
+/// #11757, served, for a standard and a medium body: a point a little too close to a wall or a floor's edge is walked to
+/// on the storey nearest the walker's own height, and the end says how far from the point it is.
+///
+/// - **A room under an upper floor**, 0.1 m from a wall that floor does not have: from outside, the room's nearest place
+///   (before, the floor above). The same point asked from the upper floor, and from the roof, where nothing stands: that
+///   floor's, and the roof's, at the point.
+/// - **A wall beside a drop**, and an open edge, of a deck over open ground: the deck (before, the ground under it).
+/// - **The outside of the building's wall**: the ground, never the room behind it.
+#[test]
+fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
+    let mut r = Run::sized("wall", with_ledge(), "-30,14", Some("medium"));
+    let in_building = |r: &Run, p: [i64; 3]| {
+        let at = Vec3::new(p[0] * 1_000, p[1] * 1_000, p[2] * 1_000);
+        let w = in_world(&r.im.tree, r.id("building"), at).expect("the building is placed");
+        [w.x / 1_000, w.z / 1_000]
+    };
+    let wall = in_building(&r, [2_800, 0, 4_700]);
+    let outer = in_building(&r, [0, 0, -BUILDING_WIDTH / 2 - 300]);
+    let (low, high, roof) = ("building/floor-0", "building/floor-1", "building/floor-2");
+    let (ledge, loft) = ("ledge/floor-0", "loft/floor-0");
+    let [x, z] = in_building(&r, [0, 0, -9_000]);
+    let outside = ("ground", [x, 0, z]);
+    let mut wrong = Vec::new();
+    for class in ["standard", "medium"] {
+        for (what, from, point, want, moved) in [
+            ("outside the building", outside, outer, "ground", true),
+            ("in a room, from outside", outside, wall, low, true),
+            (
+                "the same, from the upper floor",
+                (high, [5_000, STOREY, 4_700]),
+                wall,
+                high,
+                false,
+            ),
+            (
+                "the same, from the roof",
+                (roof, [0, 2 * STOREY, 4_700]),
+                wall,
+                roof,
+                false,
+            ),
+            (
+                "by a wall beside a drop",
+                (ledge, [0, LOFT_Y, 0]),
+                [LEDGE[0] - 2_700, LEDGE[1]],
+                ledge,
+                true,
+            ),
+            (
+                "by an open edge",
+                (loft, [0, LOFT_Y, 0]),
+                [LOFT[0] - 2_800, LOFT[1]],
+                loft,
+                true,
+            ),
+        ] {
+            if class == "medium" {
+                // Up the stairs and the ladder as a standard body (they are too narrow for the larger one), and
+                // changed there, in the middle of the floor.
+                r.wear("standard");
+                let on = r.id(from.0);
+                r.souls[1].0.walk(on, from.1);
+                r.wear(class);
+            }
+            let (on, off, end, why) = r.walk_to_point(from, point);
+            println!(
+                "#11757 | {class}, {what} | on {}, {off} mm from it | refused: {why:?} | end {end:?} |",
+                r.named(on)
+            );
+            let most = if moved { 550 } else { 200 };
+            if why.is_some() || on != r.id(want) || off > most || moved != says_off(&end, off) {
+                wrong.push(format!("{class}, {what}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
+}
+
+/// #11757, served: a point 0.28 m from the back wall of a cottage's living room, its flat roof over it, is walked to in
+/// the room by a standard and by a medium body, from outside and from the room. Before, the walk took the roof for its
+/// goal and was refused `spot-none-free`.
+#[test]
+fn i11757_a_point_close_to_a_cottage_wall_is_walked_to_in_its_room() {
+    let (text, room, _) = village();
+    let mut r = Run::sized("cottage-wall", text, "35,24", Some("medium"));
+    let point = [35_175, 12_500];
+    let mut wrong = Vec::new();
+    for class in ["standard", "medium"] {
+        if class == "medium" {
+            r.wear_in_the_open(class, [35_175, 0, 22_000]);
+        }
+        for (what, from) in [
+            ("from outside", ("ground", [35_175, 0, 22_000])),
+            ("from the room", (room.as_str(), [1_175, 100, 1_500])),
+        ] {
+            let (on, off, end, why) = r.walk_to_point(from, point);
+            println!(
+                "#11757 | {class}, a cottage wall, {what} | on {}, {off} mm from it | refused: {why:?} | end {end:?} |",
+                r.named(on)
+            );
+            if why.is_some() || on != r.id(&room) || off > 400 || !says_off(&end, off) {
+                wrong.push(format!("{class}, {what}"));
+            }
+        }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
     let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());

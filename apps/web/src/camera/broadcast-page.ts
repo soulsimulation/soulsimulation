@@ -15,6 +15,7 @@ import { freshOpening, inView, Programme, Trajectories, type Beat, type Programm
 import type { Beat as Step, Lens, Scale, Sequences } from './broadcast-sequences.ts';
 import { bustInView, Moves, onScreen, want, type MoveIn, type MoveKind, SHARES } from './broadcast-moves.ts';
 import { INTERIOR, sizeFor, spanLens } from './interior.ts';
+import { OtherSides } from './other-side.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
 import { loadAlone } from '../quietly.ts';
@@ -68,7 +69,7 @@ export class BroadcastStage {
 
   /** `sequences` (#6509, unless `?shots=timetable`): a choice is covered by sequences of scales and moves
    *  (broadcast-sequences.ts), not the programme's timetable. */
-  constructor(seed: number, sequences?: Sequences) { this.traj = new Trajectories(seed); this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); }
+  constructor(seed: number, sequences?: Sequences) { this.traj = new Trajectories(seed); this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); this.follow.interior.sides = new OtherSides(); }
   /** #6507: the choice the last beat filmed. */
   private shownKey: string | null = null;
   /** #6510: the choice whose close beat was filmed (a close, or the closing wide), while it stays on screen. */
