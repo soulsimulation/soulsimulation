@@ -45,9 +45,10 @@ export type DistanceDetailOptions = {
 /** #8120: what a phone builds of a world with very many things. Safari ends a page that holds too much memory: Eden's eleven
  *  thousand things ended it within half a minute on an iPhone 12. A thing is built once the camera is near enough for it to show
  *  `px` CSS pixels of radius (half of that for what is inside another: seen through a window), at the least from `minM` and at the most
- *  from `maxM` metres, and let go again beyond that; and all that is within `soulM` of a Soul, so that a cut to one finds it there. `things`: worlds with fewer are built whole, as before. */
+ *  from `maxM` metres, and let go again beyond that; and all that is within `soulM` of a Soul, so that a cut to one finds it there. `things`: worlds with fewer are built whole, as before.
+ *  Measured on that phone (29 Dec): with everything to 80 m it still ended in half of the openings, with 50 m and nothing merged it stayed. */
 export type NearBuild = { things: number; px: number; minM: number; maxM: number; soulM: number };
-export const PHONE_NEAR_BUILD: NearBuild = Object.freeze({ things: 5000, px: 8, minM: 40, maxM: 2000, soulM: 25 });
+export const PHONE_NEAR_BUILD: NearBuild = Object.freeze({ things: 5000, px: 8, minM: 40, maxM: 50, soulM: 25 });
 /** CSS pixels a metre fills at a metre's distance on a phone held upright (45 degrees over some 660 px). */
 const PHONE_PX_PER_M = 800;
 export const nearBuildM = (b: NearBuild, halfSizeM: number, inside: boolean): number => Math.min(b.maxM, Math.max(b.minM, halfSizeM * PHONE_PX_PER_M / b.px * (inside ? 0.5 : 1)));

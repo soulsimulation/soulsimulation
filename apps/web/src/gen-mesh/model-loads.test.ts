@@ -23,3 +23,13 @@ test('#8120: a computer takes them all at once and leaves pictures as they are; 
   assert.deepEqual([modelLoadsOf('', true).most, modelLoadsOf('', true).cap], [3, 1024]);
   const asked = modelLoadsOf('?modelLoads=0,0', true); assert.deepEqual([asked.most, asked.cap], [0, 0]);
 });
+test('#8120: in a world with very many things a phone takes one at a time from then on, unless the address asked otherwise; a computer never', async () => {
+  const phone = modelLoadsOf('', true), end: (() => void)[] = [], began: number[] = [];
+  const all = [0, 1, 2, 3, 4].map((n) => phone.take(() => { began.push(n); return new Promise<void>((y) => { end[n] = y; }); }));
+  await tick(); assert.deepEqual(began, [0, 1, 2]);
+  phone.tighten({ most: 1, cap: 256 }); assert.equal(phone.cap, 256);
+  end[0]!(); end[1]!(); await tick(); assert.deepEqual(began, [0, 1, 2], 'one is still under way');
+  end[2]!(); await tick(); assert.deepEqual(began, [0, 1, 2, 3]);
+  end[3]!(); await tick(); end[4]!(); await Promise.all(all); assert.deepEqual(began, [0, 1, 2, 3, 4]);
+  for (const other of [modelLoadsOf('', false), modelLoadsOf('?modelLoads=3,1024', true)]) { const was = [other.most, other.cap]; other.tighten({ most: 1, cap: 256 }); assert.deepEqual([other.most, other.cap], was); }
+});
