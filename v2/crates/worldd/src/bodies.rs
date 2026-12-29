@@ -6287,8 +6287,9 @@ fn off_side(
     None
 }
 
-/// How far from the standing point of a taken place a walk to it looks for a point beside whoever is in it, µm (#11914).
-const OFF_SITTER: i64 = 1_500_000;
+/// How far from the standing point of a taken place a walk to it looks for a point beside whoever is in it, µm (#11914):
+/// as far as a move's walk looks past somebody who rests on its stand point.
+const OFF_SITTER: i64 = sim::spots::TAKEN_MOST;
 /// Of how many of those points it measures the short walk to the standing point, at most.
 const OFF_SITTER_TRIES: usize = 24;
 
