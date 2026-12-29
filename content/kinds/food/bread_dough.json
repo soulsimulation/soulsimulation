@@ -33,7 +33,8 @@
     "card": "Kneaded bread dough. Hold it and bake a whole loaf at a lit stove.",
     "food": "food",
     "dough": "dough",
-    "bread_dough": "bread dough"
+    "bread_dough": "bread dough",
+    "kneaded_dough": "kneaded dough"
   },
-  "card": { "text": "card", "category": "food", "synonyms": ["dough", "bread_dough"] }
+  "card": { "text": "card", "category": "food", "synonyms": ["dough", "bread_dough", "kneaded_dough"] }
 }
