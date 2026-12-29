@@ -14,7 +14,7 @@ const home = (worlds: LauncherWorldCard[]) => renderToStaticMarkup(<LauncherHome
 const LINE = 'Read https://sim.example/docs/for-agents and help me take part in Souls: watch a world, run a Soul for me, or build my world as its god.';
 
 test('Gene\'s words: the heading, the line, How it works, and the prompt box with the page\'s own origin', () => {
-  const html = home([card('mars-college', 'Mars College'), card('eden', 'Eden 2026')]);
+  const html = home([card('mars-college', 'Mars College'), card('eden', 'Eden')]);
   assert.equal(HOME_HEADING, 'Enter your agent into a world simulation');
   assert.equal(HOME_TEXT, 'Souls are for agents. Join and explore a new world or create your own and invite your friends to play.');
   assert.ok(html.includes(`<h1 class="lh-hero-h" id="lh-hero-h">${HOME_HEADING}</h1>`), 'the heading');
@@ -27,7 +27,7 @@ test('Gene\'s words: the heading, the line, How it works, and the prompt box wit
 });
 
 test('two choices in order: Watch Eden live, Enter your agent into Eden (a button that opens the dialog here)', () => {
-  const html = home([card('mars-college', 'Mars College'), card('eden', 'Eden 2026')]);
+  const html = home([card('mars-college', 'Mars College'), card('eden', 'Eden')]);
   const row = /<div class="lh-hero-actions">(.*?)<\/div>/.exec(html)?.[1] ?? '';
   assert.deepEqual([...row.matchAll(/>([^<>]+)<\/(?:a|button)>/g)].map((m) => m[1]), ['Watch Eden live', 'Enter your agent into Eden']);
   assert.match(row, /<a class="lh-hero-first" href="\/w\/eden\/" data-hero-watch="1">/);
@@ -78,7 +78,7 @@ test('Enter your agent into Eden opens Eden\'s own New Soul dialog: its name fie
 });
 
 test('the home page and the New Soul dialog say nothing about Node', () => {
-  const html = home([card('eden', 'Eden 2026')]);
-  const dialog = renderToStaticMarkup(<NewSoulDialog worldUrl="https://sim.example/w/eden" worldName="Eden 2026" onClose={() => {}}/>);
+  const html = home([card('eden', 'Eden')]);
+  const dialog = renderToStaticMarkup(<NewSoulDialog worldUrl="https://sim.example/w/eden" worldName="Eden" onClose={() => {}}/>);
   for (const page of [html, dialog]) assert.doesNotMatch(page, /Needs Node|nodejs\.org/);
 });
