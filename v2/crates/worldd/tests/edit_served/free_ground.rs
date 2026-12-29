@@ -1,5 +1,6 @@
 //! #11864 in a served world, with the shipped body: two sit down on the lawn where they stand, and who lies down beside
-//! them then lies clear of both.
+//! them then lies clear of both. Three who walked to one fire and warmed themselves there watch the stars beside it, and
+//! nobody lies in the fire or through another.
 //! `cargo test -p worldd --test edit_served i11864 -- --nocapture`.
 
 use super::*;
@@ -77,4 +78,112 @@ fn i11864_two_sit_on_the_lawn_and_a_third_lies_clear_of_them() {
         assert!(gap >= 550_000, "{gap} µm from the one who sits: {p:?}");
     }
     println!("#11864 | served | two sit where they stood, the third lies at {p:?} |");
+}
+
+/// Three are sent to one burning fire, warm themselves there and watch the stars from where they then stand, each asked
+/// a moment after the other.
+#[test]
+fn i11864_three_who_warmed_at_one_fire_watch_the_stars_beside_it() {
+    /// Where the fire is, µm, and how far out its ring of stones goes.
+    const FIRE: [i64; 2] = [-36 * M, 30 * M];
+    const STONES: i64 = 510_000;
+    const RADIUS: i64 = 280_000;
+    let d = scratch("firestars");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    for file in ["body/humanoid.json", "camp/campfire.json"] {
+        let name = file.rsplit('/').next().unwrap();
+        std::fs::copy(kinds.join(file), entries.join(name)).unwrap();
+    }
+    let text = testworld::generate(1, 0).unwrap().text;
+    let w = seed_entries(&d, &text, 3, (-40, 30), Some(&entries));
+    let author = creator(0xc9);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    let s = serve_clocked(&w, &socket);
+    s.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let full = |k: &&String| replica::world_model::plain(k) == "eden:campfire";
+    let op = Op::Place {
+        name: 1,
+        kind: Name::new(rules.kinds.keys().find(full).expect("pinned")).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: v3(FIRE[0], 0, FIRE[1]),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let fire = member_bay::edit_from(&w, &socket, author, 1, &[op], true)[&1];
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let got = hands[0].act("eden:light", fire, BTreeMap::new());
+    assert_eq!(got.kind, 1, "lit: {got:?}");
+    // Each is asked before anybody's answer is read, so all three are at it at once.
+    let mut all = |verb: &str, on: &dyn Fn(usize) -> Id, p: BTreeMap<u64, Value>| {
+        for (k, hand) in hands.iter_mut().enumerate() {
+            hand.send(verb, on(k), p.clone());
+        }
+        for (k, hand) in hands.iter_mut().enumerate() {
+            let got = socket_end(&mut hand.s);
+            println!("#11864 | {verb} | Soul {k}: {} {}", got.kind, got.reason);
+            assert_eq!(got.kind, 1, "{verb}, Soul {k}: {got:?}");
+        }
+    };
+    all("eden:walk", &|_| fire, BTreeMap::new());
+    // Each has its body from its first intent on.
+    let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
+    all("eden:warm", &|_| fire, BTreeMap::new());
+    for b in &bodies {
+        println!("#11864 | warmed | at {:?}", body_at(&w, *b));
+    }
+    // A minute of it: they get up where they lay.
+    let minute = BTreeMap::from([(1, Value::Uint(60))]);
+    all("eden:stargaze", &|k| bodies[k], minute);
+    let lines: Vec<Vec<Vec3>> = bodies
+        .iter()
+        .map(|b| lies_along(&pose_now(&w, *b)))
+        .collect();
+    for (k, line) in lines.iter().enumerate() {
+        println!(
+            "#11864 | stars | Soul {k} from {:?} to {:?}",
+            line[0], line[12]
+        );
+        let off = |p: &Vec3| sim::spots::flat(*p, v3(FIRE[0], 0, FIRE[1]));
+        let least = line.iter().map(off).min().unwrap();
+        assert!(
+            least >= STONES + RADIUS - 10_000,
+            "Soul {k} lies {least} µm from the fire's middle"
+        );
+        for (n, other) in lines.iter().enumerate().skip(k + 1) {
+            let gaps = line
+                .iter()
+                .flat_map(|p| other.iter().map(|q| sim::spots::flat(*p, *q)));
+            let least = gaps.min().unwrap();
+            assert!(
+                least >= 2 * RADIUS - 10_000,
+                "Souls {k} and {n}: {least} µm"
+            );
+        }
+    }
+}
+
+/// Thirteen points along the line a body lies on, from its feet's end to its head's, each at least its radius within it.
+fn lies_along(p: &replica::pose::Pose) -> Vec<Vec3> {
+    let ahead = p.orientation.rotate(v3(M, 0, 0)).unwrap();
+    let by = |n: i64| n * 595_000 / 6 / 1000;
+    let at = |by: i64| {
+        v3(
+            p.position.x + ahead.x * by / 1000,
+            0,
+            p.position.z + ahead.z * by / 1000,
+        )
+    };
+    (-6..=6).map(|n| at(by(n))).collect()
 }

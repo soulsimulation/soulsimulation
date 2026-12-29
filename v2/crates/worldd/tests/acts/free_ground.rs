@@ -152,10 +152,10 @@ fn i11864_three_who_stand_close_lie_beside_each_other() {
 /// One whose legs or head would lie in what stands before it doesn't lie in it.
 #[test]
 fn i11864_nobody_lies_down_in_what_stands_there() {
-    // 0.6 m square, its near side 0.7 m before the body; and 0.3 m, nearer than a walk ends.
+    // 0.6 m square, its near side 0.7 m before the body; and 0.35 m, as near as a body may stand.
     for (form, ends, middle) in FORMS
         .into_iter()
-        .flat_map(|(form, ends)| [1_000, 600].map(|middle| (form, ends, middle)))
+        .flat_map(|(form, ends)| [1_000, 650].map(|middle| (form, ends, middle)))
     {
         let fire = [middle, 0, 300, 300];
         let got = did(form, &[fire], &[at(0, 0)]);
