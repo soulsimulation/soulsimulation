@@ -11622,7 +11622,10 @@ impl Clock {
                 None => self.start_listed(id, act, args, intent, tick, now),
             };
             // #11276: a vehicle's own steer is the engine's to drive and to answer, with the steers of this tick below.
-            if let Some((vehicle, params)) = self.forms.steers(id) {
+            if let Some((vehicle, params, nowhere)) = self.forms.steers(id) {
+                if let Some((e, asked)) = self.engine.as_mut().zip(nowhere) {
+                    e.steers_nowhere(id, asked);
+                }
                 self.engine_acts.push(engine::Act {
                     id,
                     soul: match actor {
@@ -11847,7 +11850,13 @@ impl Clock {
                     }
                 }
                 // #8833: with the place to stand its refusal names, when it names one.
-                Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
+                Err(mut t) => {
+                    // #11936: and the act a steer that named no place is told to send.
+                    if let Some(next) = self.engine.as_mut().and_then(|e| e.where_next(a.id)) {
+                        t.next = Some(next);
+                    }
+                    self.end(a.id, |c| c.told(actor, sequence, a.body, &t));
+                }
             }
         }
         // A kept leave outlasts the action deadline (#9559: any crew's, not only a joined build's). Report the wait

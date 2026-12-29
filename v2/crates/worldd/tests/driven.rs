@@ -295,6 +295,19 @@ const HUT_BICYCLE: Thing = Thing {
     ..BICYCLE
 };
 
+/// #11936: four sheds of the library in a world with a [`SHED_BICYCLE`], nearest to it first; the third stands in the pen
+/// that has no gate.
+const SHEDS: [(&str, [i64; 2]); 4] = [
+    ("shed-near", [40_000, -20_000]),
+    ("shed-far", [70_000, -50_000]),
+    ("shed-in-the-pen", [-20_000, -64_000]),
+    ("shed-farthest", [25_000, -80_000]),
+];
+const SHED_BICYCLE: Thing = Thing {
+    name: "shed-bicycle",
+    ..BICYCLE
+};
+
 /// Two cars, one before each end of [`STREET`], their fronts to it, each far enough off for the other to drive past it.
 const STREET_CARS: [Thing; 2] = [
     Thing {
@@ -367,6 +380,7 @@ fn world(driven: &[Thing]) -> String {
     let Json::Obj(top) = &mut f else {
         panic!("facts")
     };
+    let by_sheds = driven[0].name == SHED_BICYCLE.name;
     let on_ground = |id: &str, kind: &str, ([x, z], yaw): ([i64; 2], i64), solids: &str| {
         json::parse(&format!(
             r#"{{"id": "{id}", "def": "{kind}@1", "ref": "{kind}@1", "parent": null,
@@ -378,7 +392,8 @@ fn world(driven: &[Thing]) -> String {
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
             ("kinds", Json::Arr(a)) => {
-                let kinds: BTreeSet<&str> = driven.iter().map(|d| d.kind).collect();
+                let mut kinds: BTreeSet<&str> = driven.iter().map(|d| d.kind).collect();
+                kinds.extend(by_sheds.then_some("core-shed"));
                 for kind in kinds {
                     let hash = replica::ids::sha256(format!("souls/testworld/{kind}@1").as_bytes());
                     let hash = replica::encode::to_hex(&hash);
@@ -394,6 +409,10 @@ fn world(driven: &[Thing]) -> String {
                     a.push(on_ground(d.name, d.kind, (d.at, d.yaw), d.solid));
                 }
                 a.push(on_ground(LOAD.0, "testworld-rack-upright", (LOAD.1, 0), ""));
+                for (id, at) in SHEDS.into_iter().filter(|_| by_sheds) {
+                    let solid = "[0, 0, 1500, 1300, 0, 0, 2500, 5, 0]";
+                    a.push(on_ground(id, "core-shed", (at, 0), solid));
+                }
                 let alone = driven.iter().map(|d| d.name).eq([CAR.name]);
                 let roads = driven.iter().any(|d| d.name == ROAD_CAR.name);
                 let far = FAR_OUT.into_iter().filter(|_| alone || roads);
@@ -898,6 +917,59 @@ fn i11276_the_steer_a_car_s_entry_names_drives_it_to_the_thing_named() {
     // Named nothing with something near: it is not driven to whatever is nearest.
     let nearest = a.act("eden:steer", Some(place.thing), BTreeMap::new());
     assert!(nearest.is_err_and(|e| e.starts_with("steer-needs-a-point: toward")));
+    drop(served);
+    place.end();
+}
+
+/// #11936: a steer that names no place is told the places the bicycle can come to, nearest first, three at most: the one in
+/// the pen, which is nearer than the last named, is left out, for the drive's own search finds no way to it. Asking moves
+/// nothing. The first is reached by the act as it is told, and the one left out is refused.
+#[test]
+fn i11936_a_steer_that_names_no_place_is_told_where_the_bicycle_can_go() {
+    let place = Place::with("where-to", &[SHED_BICYCLE]);
+    let served = serve(&place.dir);
+    let (mut a, _) = place.join(1);
+    a.form("ride", place.thing);
+    let show = replica::world_model::show;
+    let shed = |k: usize| place.im.nodes[SHEDS[k].0];
+    let asked = Instant::now();
+    let why = a
+        .act("eden:steer", Some(place.thing), BTreeMap::new())
+        .expect_err("no place named");
+    println!("answered after {:?}: {why}", asked.elapsed());
+    assert!(
+        why.starts_with(
+            "steer-needs-a-point: toward: the thing to steer to; from here it can go to "
+        ),
+        "{why}"
+    );
+    let at = |k: usize| why.find(&show(shed(k)));
+    assert!(at(0).is_some() && at(0) < at(1) && at(1) < at(3), "{why}");
+    assert!(at(2).is_none(), "the pen has no gate: {why}");
+    let (it, first) = (show(place.thing), show(shed(0)));
+    assert!(
+        why.ends_with(&format!("; next: steer on {it} with toward {first}")),
+        "{why}"
+    );
+    assert!(place.ride().legs.iter().all(|l| l.3.is_none()), "unmoved");
+    let toward = |thing: Id| {
+        let arg = Value::Array(vec![Value::Bytes(b"toward".to_vec()), thing.to_value()]);
+        BTreeMap::from([(1, Value::Array(vec![arg]))])
+    };
+    let pen = a.act("eden:steer", Some(place.thing), toward(shed(2)));
+    println!("into the pen: {pen:?}");
+    assert!(pen.is_err(), "no way into the pen");
+    a.done("eden:steer", place.thing, toward(shed(0)));
+    let ride = place.stands(Duration::from_secs(120));
+    let end = ride.now().at;
+    println!(
+        "steered to the shed at {:?} mm it stands at {end:?}",
+        SHEDS[0].1
+    );
+    assert!(
+        beside(end, SHEDS[0].1.map(|v| v * 1_000), 11_000),
+        "{end:?}"
+    );
     drop(served);
     place.end();
 }
