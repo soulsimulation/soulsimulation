@@ -742,7 +742,10 @@ mod tests {
             placed_near(&t, Some((id(0), beside)), id(4), id(thing), 3_000_000)
         };
         assert!(near(by, 21), "beside it");
-        assert!(!near(room.position, 21), "by the room's middle, 9 m from it");
+        assert!(
+            !near(room.position, 21),
+            "by the room's middle, 9 m from it"
+        );
         assert!(near(room.position, 20), "the room itself is there");
         let under = Vec3::new(20_000_000, 0, 0);
         assert!(!near(under, 23), "a storey under it");
