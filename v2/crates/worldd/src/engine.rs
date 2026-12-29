@@ -4280,10 +4280,18 @@ fn laid_ahead(
     let laid = [of(0, *a0, p0), of(1, *a1, p1)];
     let by = |p: Vec3, (dx, dz): (i64, i64)| Vec3::new(p.x + dx, p.y, p.z + dz);
     let (mut search, mut asks) = (Search::default(), AT_ONCE);
-    let v = lay(&laid, middle, &[], None, &mut search, &mut asks, |m, v, _| {
-        c.body(m.body)
-            .is_some_and(|b| town.leads_from(b, by(m.place, v), by(middle, v)))
-    });
+    let v = lay(
+        &laid,
+        middle,
+        &[],
+        None,
+        &mut search,
+        &mut asks,
+        |m, v, _| {
+            c.body(m.body)
+                .is_some_and(|b| town.leads_from(b, by(m.place, v), by(middle, v)))
+        },
+    );
     match v {
         Lay::At(v) => {
             for p in places.iter_mut().flatten() {
@@ -6136,8 +6144,7 @@ impl Engine {
                         let step = step_of(&self.library, kind);
                         match names.map(|n| kind.role(n)) {
                             [Some(r0), Some(r1)] => {
-                                let to_lay =
-                                    (kind.across && e.lays_places(offer)).then_some(town);
+                                let to_lay = (kind.across && e.lays_places(offer)).then_some(town);
                                 laid_ahead(c, to_lay, kind, step, [(asker, r0), (a.body, r1)])?
                             }
                             _ => Vec::new(),

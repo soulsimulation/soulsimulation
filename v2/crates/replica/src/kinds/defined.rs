@@ -1342,7 +1342,12 @@ fn not_too_many(entry: &Json) -> Result<(), Why> {
         ));
     }
     let roles = entry.get("roles").and_then(Json::obj).unwrap_or(&[]).iter();
-    let named = roles.filter(|(n, v)| n != "now" && n != "lasts_s" && !(n == "across" && v.obj().is_none()));
+    let line = |n: &str, v: &Json| match n {
+        "now" | "lasts_s" => true,
+        "across" => v.obj().is_none(),
+        _ => false,
+    };
+    let named = roles.filter(|(n, v)| !line(n, v));
     let roles: Vec<&str> = named.map(|(n, _)| n.as_str()).collect();
     if roles.len() > ROLES_MOST {
         return no(format!(

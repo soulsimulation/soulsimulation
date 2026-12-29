@@ -2730,8 +2730,7 @@ mod tests {
     /// pin: the shipped entries that say it come to a world and to a fork that have them without it, and go back.
     #[test]
     fn a_line_beside_the_roles_comes_to_a_world_and_to_a_fork() {
-        let content =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/together");
+        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/together");
         let d = scratch("across");
         let (mut had, mut has) = (Vec::new(), Vec::new());
         let mut files: Vec<PathBuf> = std::fs::read_dir(content)
