@@ -91,6 +91,8 @@ fn beside_one_who(tag: &str, verb: &str, [from, till]: [i64; 2]) {
             sim::spots::flat(ends, along(mm)) < M,
             "beside them: {ends:?}"
         );
+        let said = walk_end(&w, body_of(&w, w.souls[1]));
+        assert_eq!(said.as_deref(), Some(answers::DONE_SHORT), "it says so");
         let back = to(1, away);
         assert!(sim::spots::flat(back, away) < 100_000, "and on from there");
     }

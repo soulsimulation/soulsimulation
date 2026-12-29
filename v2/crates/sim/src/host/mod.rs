@@ -1662,7 +1662,7 @@ pub(crate) fn near_points(
 
 /// The line `b` takes where it is down on a floor, sitting or lying ([`crate::walk::Mark::down`], #11884); none for one
 /// that stands, moves or is held in a place.
-fn down_at(controller: &Controller, b: &Moved) -> Option<[Vec3; 2]> {
+pub fn down_at(controller: &Controller, b: &Moved) -> Option<[Vec3; 2]> {
     if b.pose.frame.slot.is_some() {
         return None;
     }

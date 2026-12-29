@@ -2828,7 +2828,9 @@ impl Bodies {
     /// its way there; or another body at rest (no skill runs on it) standing that near the point. The room is the one
     /// the spot tables keep between a place and a holder (`sim::spots`): both bodies' radii, and 140 mm more unless
     /// both are standard. A body only walking past, or holding or standing on a place farther off (a ring out), has not
-    /// taken it. The nearest such body; the smaller id of two as near.
+    /// taken it. Nor may anybody stand in one that is down on the floor (`sim::spots::IN_ONE_DOWN`, #11884): it has taken
+    /// every point that near the line it takes, whatever it does there. The nearest such body; the smaller id of two as
+    /// near.
     fn taken_by(&self, body: Id, node: Id, p: Vec3) -> Option<Id> {
         let size = |b: Id| {
             self.runner
@@ -2880,12 +2882,22 @@ impl Bodies {
                     && !self.runner.controller.carried(m.id)
             })
             .map(|m| (m.id, m.pose.position));
+        let controller = &self.runner.controller;
+        let down = controller
+            .bodies()
+            .filter(|m| m.id != body && m.pose.frame.node == node && !controller.carried(m.id))
+            .filter_map(|m| {
+                let [a, b] = sim::host::down_at(controller, m)?;
+                let d = sim::spots::to_segment(p, a, b);
+                (d < sim::spots::IN_ONE_DOWN).then_some((i128::from(d), m.id))
+            });
         holders
             .chain(still)
             .filter_map(|(b, q)| {
                 let d = gap(q);
                 (d < room(size(b))).then_some((d, b))
             })
+            .chain(down)
             .min()
             .map(|(_, b)| b)
     }
