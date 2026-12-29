@@ -4,6 +4,7 @@
 
 use super::member_bay::place;
 use super::*;
+use replica::world_model::show;
 
 /// Where the table stands (m), and half of what it and its two chairs take up, with a body's radius (µm).
 const TABLE: (i64, i64) = (-37, 30);
