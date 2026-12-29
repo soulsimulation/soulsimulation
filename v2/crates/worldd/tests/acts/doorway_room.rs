@@ -65,8 +65,8 @@ enum Who {
 }
 
 /// One walks through the door (or up the stairs), or with `back` the other way, with `at` at its two ends: how the walk
-/// ended, and after how long.
-fn through(stairs: bool, back: bool, at: [Who; 2]) -> (Result<(), String>, i64) {
+/// ended, after how long, and who closed its way at last, if anybody did.
+fn through(stairs: bool, back: bool, at: [Who; 2]) -> (Result<(), String>, i64, Vec<Id>) {
     let (town, nodes) = town_named();
     let [ground, below, above] =
         ["ground", "building/floor-0", "building/floor-1"].map(|n| nodes[n]);
@@ -120,12 +120,16 @@ fn through(stairs: bool, back: bool, at: [Who; 2]) -> (Result<(), String>, i64) 
     )]);
     assert!(begun.iter().all(|(_, r)| r.is_ok()), "{begun:?}");
     let from = b.runner.now;
+    let mut by = Vec::new();
     loop {
+        if let Some(on) = b.unstuck.ladder.closers(&b.runner, &b.town, id(100)) {
+            by = on.into_iter().map(|(who, ..)| who).collect();
+        }
         let ended = b.step(b.runner.now + TICK);
         b.start(Vec::new());
         let took = b.runner.now - from;
         if let Some((_, how)) = ended.into_iter().find(|(i, _)| *i == id(1)) {
-            return (how, took);
+            return (how, took, by);
         }
         assert!(took < LONG, "the walk ends");
     }
@@ -142,7 +146,7 @@ fn i11875_who_stands_idle_at_a_way_through_makes_room() {
                 [Nobody, Idle],
                 [Idle, Idle],
             ] {
-                let (how, took) = through(stairs, back, at);
+                let (how, took, _) = through(stairs, back, at);
                 println!(
                     "#11875 stairs {stairs}, back {back}, {at:?}: {how:?} after {} ms",
                     took / 1000
@@ -153,16 +157,19 @@ fn i11875_who_stands_idle_at_a_way_through_makes_room() {
     }
 }
 
-/// One who is to stay in the doorway stays there: whoever wants through is told that there is no way, as before.
+/// One who is to stay in the doorway stays there: whoever wants through is told that there is no way, and who is in it.
 #[test]
 fn i11875_who_is_to_stay_in_a_doorway_stays() {
     use Who::{Nobody, Stays};
     for (back, at) in [(true, [Stays, Nobody]), (false, [Nobody, Stays])] {
-        let (how, took) = through(false, back, at);
+        let (how, took, by) = through(false, back, at);
         println!(
-            "#11875 back {back}, {at:?}: {how:?} after {} ms",
+            "#11875 back {back}, {at:?}: {how:?} after {} ms by {by:?}",
             took / 1000
         );
         assert_eq!(how, Err("goal-unreachable".to_owned()), "back {back}");
+        // Beyond the door, on the other floor, as it is seen from where the walk ended.
+        let stays = if back { id(101) } else { id(102) };
+        assert_eq!(by, [stays], "back {back}: who is named");
     }
 }
