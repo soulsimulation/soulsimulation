@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { coreLibrary } from '@souls/world-compiler';
 import { GENERATORS, type Value } from '@souls/generators';
 import { buildingLayout } from '../../../../packages/generators/src/building.ts';
+import { doorPostsEnd } from '../../../../packages/generators/src/door-posts.ts';
 import { buildingBuffers } from './building-buffers.ts';
 
 const defaults = (fields: Record<string, { default?: unknown }>) => Object.fromEntries(Object.entries(fields).filter(([, f]) => f.default !== undefined).map(([k, f]) => [k, f.default as Value]));
@@ -62,4 +63,24 @@ test('shutters keep to the wall: none past the corner of the house or over the w
   assert.ok(reach([slid(mid)]).some((xs) => xs.length > 0), 'a window with room has them, in some houses');
   for (const xs of reach([slid(x0 + 0.82)])) assert.ok(!xs.length, 'none past the corner');
   assert.ok(reach([slid(mid - 0.6), more(mid + 0.6)]).every((xs) => !xs.length), 'none between two that stand close');
+});
+
+test('over the door thing in a bare doorway the wall is closed down to its posts, and no plinth stands in a wide door', () => {
+  const args = def.make.kind === 'gen' ? def.make.args as Record<string, unknown> : {}, front = buildingLayout(own, args).openings.find((o) => o.id === 'front-door')!, posts = doorPostsEnd(front.height, 0.1);
+  assert.ok(Math.abs(2.23 * 0.9 - 0.1 - posts) < 1e-9 && posts < front.height - 0.1, `the posts end ${posts} m over the floor`);
+  for (const width of [1.2, 1.6, 2]) {
+    const L = buildingLayout({ ...own, openings: [{ of: [...front.at], floor: 0, width }] as unknown as Value }, args), doors = L.openings.filter((o) => o.kind === 'door'); assert.equal(doors.find((o) => o.id === 'front-door')!.width, width);
+    const tri = buildingBuffers({ L, params: own, presetTrim: undefined, paint: '#888888', seed: 1 }).raw.flatMap((s) => Array.from({ length: s.p.length / 9 }, (_, i) => Array.from(s.p.slice(i * 9, i * 9 + 9))));
+    for (const o of doors) {
+      const across = L.walls[o.wall].a[0] === L.walls[o.wall].b[0] ? 2 : 0, through = 2 - across, mid = [o.at[0], 0, o.at[1]];
+      // what is drawn across the doorway's middle line, seen straight on: is a point `y` over the floor covered?
+      const covered = (along: number, y: number) => tri.some((t) => { if ([0, 3, 6].some((k) => Math.abs(t[k + through] - mid[through]) > 0.2)) return false;
+        const p = [0, 3, 6].map((k) => [t[k + across] - mid[across] - along, t[k + 1] - 0.1 - y]), side = p.map((a, i) => { const b = p[(i + 1) % 3]; return a[0] * b[1] - a[1] * b[0]; });
+        return Math.abs(side[0] + side[1] + side[2]) > 1e-6 && (side.every((v) => v > 0) || side.every((v) => v < 0)); });
+      for (const along of [-0.41, 0.013, 0.42].map((k) => k * o.width)) {
+        for (const y of [posts + 0.01, posts + 0.06, o.height - 0.03]) assert.ok(covered(along, y), `${o.id}, ${width} m: open ${y} m over the floor`);
+        for (const y of [0.15, 0.31, 1.03, posts - 0.03]) assert.ok(!covered(along, y), `${o.id}, ${width} m: something stands in it ${y} m over the floor, ${along} m from its middle`);
+      }
+    }
+  }
 });

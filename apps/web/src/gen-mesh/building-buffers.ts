@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import type { Value } from '@souls/generators';
 import type { BuildingLayout } from '../../../../packages/generators/src/building.ts';
+import { doorPostsEnd } from '../../../../packages/generators/src/door-posts.ts';
 import { Builder, hashStr, mix, rng, type Col, type RawSoup } from './building-kit.ts';
 
 type V2 = [number, number];
@@ -261,6 +262,9 @@ function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: Wa
   const jc = w.exterior ? o.trim : '#d8cbb1', into = 0.004;
   for (const sd of [-1, 1]) b.box(cx + sd * (hw + 0.035 - into), o.base, 0, 0.07, op.height + 0.07, T + 0.04, jc);
   b.box(cx, o.base + op.height - into, 0, op.width + 0.14, 0.08, T + 0.04, jc);
+  // #11801: over the frame of the door thing that stands in a bare doorway the lintel comes down to its posts, else there is a gap one sees through
+  const posts = op.leaf === false ? doorPostsEnd(op.height, FLOOR0) - 0.005 : op.height;
+  if (op.height - posts > 0.01) b.box(cx, o.base + posts, 0, op.width, op.height - posts, T + 0.03, jc);
   // the leaf, standing open into the room (hinged on the left jamb); a bare doorway (op.leaf false) has none: a door
   // thing set in it is the door (#2282)
   if (op.leaf !== false) {
@@ -288,16 +292,16 @@ function facade(b: Builder, L: BuildingLayout, o: { trim: string; quoin: string;
   }
   const hx = L.W / 2, hz = L.D / 2, top = L.wallTop;
   const sides: { a: V2; b: V2; out: V2 }[] = [{ a: [-hx, hz], b: [hx, hz], out: [0, 1] }, { a: [hx, -hz], b: [-hx, -hz], out: [0, -1] }, { a: [hx, hz], b: [hx, -hz], out: [1, 0] }, { a: [-hx, -hz], b: [-hx, hz], out: [-1, 0] }];
-  const doorsOn = (out: V2, floor: number) => L.openings.filter((op) => op.exterior && op.kind === 'door' && op.floor === floor && L.walls[op.wall]?.out?.[0] === out[0] && L.walls[op.wall]?.out?.[1] === out[1]).map((op) => op.at);
+  const doorsOn = (out: V2, floor: number) => L.openings.filter((op) => op.exterior && op.kind === 'door' && op.floor === floor && L.walls[op.wall]?.out?.[0] === out[0] && L.walls[op.wall]?.out?.[1] === out[1]);
   for (const s of sides) {
     const len = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]), ux = (s.b[0] - s.a[0]) / len, uz = (s.b[1] - s.a[1]) / len;
     const P = (t: number, d: number): V2 => [s.a[0] + ux * t + s.out[0] * d, s.a[1] + uz * t + s.out[1] * d];
     const yaw = Math.atan2(-uz, ux);
     // plinth band, broken at doors
     b.group = 'level-0';
-    const cuts = doorsOn(s.out, 0).map((d) => (d[0] - s.a[0]) * ux + (d[1] - s.a[1]) * uz).sort((a, c) => a - c);
+    const cuts = doorsOn(s.out, 0).map((d) => { const c = (d.at[0] - s.a[0]) * ux + (d.at[1] - s.a[1]) * uz, half = Math.max(0.62, d.width / 2 + 0.02); return [c - half, c + half]; }).sort((a, c) => a[0] - c[0]); // #11801: a wide door's too
     let t0 = -0.05;
-    for (const c of [...cuts.map((c) => [c - 0.62, c + 0.62]), [len + 0.05, len + 0.05]]) { if (c[0] - t0 > 0.05) { const m = P((t0 + c[0]) / 2, 0.035), w = c[0] - t0; b.foot(() => b.box(m[0], 0, m[1], w, 0.42, 0.07, o.base, 'wall', yaw)); } t0 = c[1]; }
+    for (const c of [...cuts, [len + 0.05, len + 0.05]]) { if (c[0] - t0 > 0.05) { const m = P((t0 + c[0]) / 2, 0.035), w = c[0] - t0; b.foot(() => b.box(m[0], 0, m[1], w, 0.42, 0.07, o.base, 'wall', yaw)); } t0 = c[1]; }
     // string courses and the cornice
     for (let k = 1; k < L.floors; k++) { b.group = `level-${k}`; const m = P(len / 2, 0.03); b.box(m[0], k * L.fh - 0.06, m[1], len + 0.08, 0.12, 0.06, o.trim, 'trim', yaw); }
     b.group = `level-${L.floors - 1}`;
