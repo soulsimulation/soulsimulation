@@ -5178,6 +5178,43 @@ fn i3890_a_soul_walks_round_the_park_pond() {
     assert!(wrong.is_empty(), "not walked round from {wrong:?}");
 }
 
+/// #11807: a Soul in Eden's classroom opens the lockers there, fetches a book, puts it in, stands by them for some
+/// seconds and takes it out again. The lockers stand in a room 10 m from that room's own middle: before, whoever opened
+/// them was held to be out of reach at once, saw inside no more, and `take_out` was refused.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i11807_the_classrooms_lockers_give_back_what_was_put_in() {
+    let facts = facts_path();
+    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
+    let (lockers, shelf) = (im.nodes["e_2a871461"], im.nodes["e_61af968e"]);
+    let (served, mut soul, dir) = serve(&facts, "42.0,3.0", "i11807", im.nodes["world"].scope());
+    soul.0
+        .set_read_timeout(Some(Duration::from_secs(300)))
+        .unwrap();
+    let mut said = Vec::new();
+    for (verb, on, still) in [
+        ("eden:open", lockers, 0),
+        ("eden:take", shelf, 0),
+        ("eden:look_in", lockers, 0),
+        ("eden:put_in", lockers, 3),
+        ("eden:take_out", lockers, 0),
+        ("eden:close", lockers, 0),
+    ] {
+        let done = soul.act_within(verb, Some(on), BTreeMap::new(), 120_000_000);
+        println!("#11807: {verb}: {done:?}");
+        said.push((verb, done.map(|_| ())));
+        std::thread::sleep(Duration::from_secs(still));
+    }
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    for (verb, done) in said {
+        // Refused to one who sees inside already: only where it fetched the book from beside the lockers.
+        if verb != "eden:look_in" {
+            done.unwrap_or_else(|e| panic!("{verb}: {e:?}"));
+        }
+    }
+}
+
 /// A Soul walks to a bed and lies in it through the gateway, then gets up, as today's soul.game lets it (parity ledger,
 /// "lying in bed", #2835): the beds of the houses west of the library, from eden-house-2's living room. A bed's side
 /// stand point beside its room's door is one the spot tables never stop a walker on; it is moved out of the doorway at
