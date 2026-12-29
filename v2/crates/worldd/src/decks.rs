@@ -741,7 +741,10 @@ fn given_boxes(
         return Ok(([given, first], left));
     }
     // Those at home are asked for as a body of the usual size: whether they are shut in, not what fills their place.
-    let homes = homes(tree, entries);
+    // A bed that has its boxes for the first time is not asked: the ground beside it is another by its own boxes.
+    let mut homes = homes(tree, entries);
+    let new: BTreeSet<Id> = first.iter().map(|f| f.0).collect();
+    homes.retain(|w| !new.contains(&w.soul));
     let home: BTreeSet<Id> = homes.iter().map(|w| w.soul).collect();
     let mut by_size: BTreeMap<Size, Vec<Who>> = BTreeMap::from([(Size::Standard, homes)]);
     for w in bodies {
