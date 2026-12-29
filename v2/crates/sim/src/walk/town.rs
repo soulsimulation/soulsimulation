@@ -1591,6 +1591,17 @@ impl Town {
         self.basis.index.boxes_near(bb, skip)
     }
 
+    /// As [`View::deck_under`], in the town's own tree: for whoever asks of many things in one tick and has no view.
+    pub fn deck_under(&self, thing: Id) -> Option<crate::ground::stands::Deck> {
+        deck_in(
+            &self.tree,
+            self.ground,
+            &self.basis.index,
+            &self.surfaces,
+            thing,
+        )
+    }
+
     pub fn surfaces_for(&self, size: Size) -> Option<&BTreeMap<Id, Surface>> {
         if size == Size::Standard {
             Some(&self.surfaces)
@@ -4123,6 +4134,22 @@ impl crate::mover::Floors for Town {
     }
 }
 
+/// The deck `thing`, a child of the open ground `ground` in `tree`, stands on, of those in `surfaces`: the land, read
+/// already, is asked first, and nearly everything stands on it.
+fn deck_in(
+    tree: &Tree,
+    ground: Id,
+    index: &Index,
+    surfaces: &BTreeMap<Id, Surface>,
+    thing: Id,
+) -> Option<crate::ground::stands::Deck> {
+    let land = |x, z| index.land_at(x, z);
+    if crate::ground::stands::on_land(tree, ground, thing, land) {
+        return None;
+    }
+    crate::ground::stands::deck_among(tree, ground, thing, surfaces.keys().copied())
+}
+
 /// Whether `at` on `node` lies on dry ground of `map` (one body size's) that no walk from the world's `entry` reaches
 /// ([`Map::may_reach`]): ground sealed off from the main ground. False with no entry, with no dry ground at the entry
 /// or at `at` on this map: never sealed when unknown.
@@ -6612,12 +6639,7 @@ impl<'a> View<'a> {
     /// The deck `thing`, a child of the open ground in `tree`, stands on ([`crate::ground::stands::deck_under`]), when
     /// this view has it as ground to walk.
     pub fn deck_under(&self, tree: &Tree, thing: Id) -> Option<crate::ground::stands::Deck> {
-        let land = |x, z| self.index.land_at(x, z);
-        if crate::ground::stands::on_land(tree, self.ground, thing, land) {
-            return None;
-        }
-        let floors = self.surfaces.keys().copied();
-        crate::ground::stands::deck_among(tree, self.ground, thing, floors)
+        deck_in(tree, self.ground, self.index, self.surfaces, thing)
     }
 
     /// The planning call (#3167): the line from where `body` stands toward `to` on its node, `[here, to]` when a
