@@ -1375,10 +1375,10 @@ fn village() -> (String, String, String) {
 }
 
 /// #11675, served: a body of the medium class walks from outside through a cottage's front door (1.2 m wide; it needs
-/// 0.9 m) to a point beside the table, and out again.
+/// 0.79 m) to a point beside the table, and out again.
 ///
 /// - **Where it fits**, 1 m from the table: it ends there.
-/// - **A little too close for it**, 0.41 m from the table's leg, where a standard body fits: it ends beside the table in
+/// - **A little too close for it**, 0.37 m from the table's leg, where a standard body fits: it ends beside the table in
 ///   the same room and says so. Before, the only floor found at that point for its size was the flat roof, and the walk
 ///   was refused `spot-none-free`.
 #[test]
@@ -1390,7 +1390,7 @@ fn i11675_a_medium_body_walks_through_a_cottage_door_to_a_point_beside_a_table()
     let mut wrong = Vec::new();
     for (what, point, moved) in [
         ("where it fits", [35_175, 16_500], false),
-        ("too close to its leg", [35_175, 15_000], true),
+        ("too close to its leg", [35_175, 14_960], true),
     ] {
         let (on, off, end, why) = r.walk_to_point(outside, point);
         println!(
@@ -1455,7 +1455,8 @@ fn with_ledge() -> String {
 /// - **The outside of the building's wall**: the ground, never the room behind it.
 /// - **The ground under a deck's edge** (#11386): the ground, at the point, for whoever is not on that deck: from the
 ///   ground, and from a roof and an upper floor of a building (before, the deck's edge). The medium body walks up to
-///   those two and down again as the standard one does (#11952).
+///   those two and down again as the standard one does (#11952). The steps of the two decks are 0.7 m deep, too shallow
+///   for it to stand on: it is changed there, and changed back to come down.
 #[test]
 fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
     let mut r = Run::sized("wall", with_ledge(), "-30,14", Some("medium"));
@@ -1475,6 +1476,7 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
         if class == "medium" {
             r.wear_in_the_open(class, outside.1);
         }
+        let mut aloft = false;
         for (what, from, point, want, moved) in [
             ("outside the building", outside, outer, "ground", true),
             ("in a room, from outside", outside, wall, low, true),
@@ -1542,6 +1544,13 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
                 false,
             ),
         ] {
+            let was = std::mem::replace(&mut aloft, [ledge, loft].contains(&from.0));
+            if class == "medium" && (was || aloft) {
+                r.wear("standard");
+                let on = r.id(from.0);
+                r.souls[1].0.walk(on, from.1);
+                r.wear(class);
+            }
             let (on, off, end, why) = r.walk_to_point(from, point);
             println!(
                 "#11757 | {class}, {what} | on {}, {off} mm from it | refused: {why:?} | end {end:?} |",

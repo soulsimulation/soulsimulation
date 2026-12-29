@@ -3412,8 +3412,9 @@ mod served_makes {
         apart(&halves, [85_000, 100_000], at);
         // A medium body's radius, 390 mm: no half's outline comes within it of the body's middle.
         for (_, h) in &halves {
-            let (dx, dz) = ((h.x - at.x).abs() - 85_000, (h.z - at.z).abs() - 100_000);
-            let gap = dx.max(dz);
+            let out = |d: i64, half: i64| (d.abs() - half).max(0);
+            let (dx, dz) = (out(h.x - at.x, 85_000), out(h.z - at.z, 100_000));
+            let gap = (dx * dx + dz * dz).isqrt();
             println!("#6520 A5 a half's outline is {gap} um from the body's middle");
             assert!(gap >= 390_000, "clear of the medium body: {gap} um");
         }
