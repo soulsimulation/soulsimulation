@@ -1857,7 +1857,8 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
     // The owner of a link that goes, and of a doorway whose door goes, is known by the copy alone (#11801).
     let out = |op: &Op| matches!(op, Op::LinkOut { .. });
     let mut owners: BTreeMap<Id, (Id, Rc<Owned>)> = BTreeMap::new();
-    let rows_of_links = ops.iter().any(out) || targets.iter().any(|(_, f)| *f == openings::F_DOORWAYS);
+    let rows_of_links =
+        ops.iter().any(out) || targets.iter().any(|(_, f)| *f == openings::F_DOORWAYS);
     if rows_of_links {
         let nodes = match held(&copy.copy, &mut copy.held.borrow_mut(), &wanted) {
             Ok(n) => n,
@@ -1871,7 +1872,9 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 Op::LinkOut { link, field } => {
                     wanted.extend(owners.get(link).map(|(at, _)| (*at, *field)));
                 }
-                Op::Remove { node: Ref::Node(id) } => {
+                Op::Remove {
+                    node: Ref::Node(id),
+                } => {
                     let link = nodes.get(id).and_then(|h| h.link);
                     let at = link.and_then(|l| owners.get(&l));
                     wanted.extend(at.map(|(at, _)| (*at, openings::F_DOORWAYS)));

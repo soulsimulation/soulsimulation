@@ -142,11 +142,11 @@ fn ids(op: &mut Op) -> Vec<&mut Id> {
         Op::Link { ends, door, .. } => ends.iter_mut().chain(door).collect(),
         Op::LinkOut { link, .. } => return vec![link],
     };
-    let there = |r| match r {
+    let there = refs.into_iter().filter_map(|r| match r {
         Ref::Node(id) => Some(id),
         Ref::New(_) => None,
-    };
-    refs.into_iter().filter_map(there).collect()
+    });
+    there.collect()
 }
 
 /// A node as an operator's edit names it.

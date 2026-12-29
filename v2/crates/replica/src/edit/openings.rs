@@ -58,7 +58,9 @@ fn row_of<'a>(field: Option<&'a Value>, link: &Value) -> Option<&'a [Value]> {
 /// What a door's hanging in an opening is told, the opening's `owner` being the door itself or not.
 fn hangs(door: &str, itself: bool, wish: &str) -> Why {
     let words = match itself {
-        true => format!("this opening is a gate by itself ({door}): {wish} the gate, and its opening goes with it"),
+        true => format!(
+            "this opening is a gate by itself ({door}): {wish} the gate, and its opening goes with it"
+        ),
         false => format!("a door hangs in this opening ({door}): {wish} the door with it"),
     };
     (DOOR, words)
@@ -137,7 +139,8 @@ pub fn go_together(
         if let Some((at, itself, moves)) = door(*link) {
             let wider = from.is_some_and(|from| from[3] != to[3]);
             if wider && !itself {
-                let words = format!("a door hangs in this opening ({at}) and fills it: its width stays");
+                let words =
+                    format!("a door hangs in this opening ({at}) and fills it: its width stays");
                 return Err((DOOR, words));
             }
             if itself || !moves {
@@ -159,7 +162,8 @@ pub fn go_together(
         };
         if of_none {
             let which = link.map_or("a row".to_owned(), |l| format!("the row of {}", show(l)));
-            let words = format!("{which} names no opening of this thing; a new one is made with its link");
+            let words =
+                format!("{which} names no opening of this thing; a new one is made with its link");
             return Err((ROW, words));
         }
     }
@@ -194,12 +198,18 @@ mod tests {
         let left = taken_out((id(2), DOORWAY), Some(&now), None).unwrap();
         assert_eq!(left, field(&[row(1, 0, 900), row(3, 9, 900)]));
         // Without a row, the engine's own, and one a door hangs in.
-        assert_eq!(name(taken_out((id(4), DOORWAY), Some(&now), None)), Some(ROW));
+        assert_eq!(
+            name(taken_out((id(4), DOORWAY), Some(&now), None)),
+            Some(ROW)
+        );
         assert_eq!(name(taken_out((id(4), DOORWAY), None, None)), Some(ROW));
         let own = taken_out((id(2), "souls:member"), Some(&now), None);
         assert_eq!(name(own), Some("edit.link"));
         let door = Some(("a door".to_owned(), false));
-        assert_eq!(name(taken_out((id(2), DOORWAY), Some(&now), door)), Some(DOOR));
+        assert_eq!(
+            name(taken_out((id(2), DOORWAY), Some(&now), door)),
+            Some(DOOR)
+        );
     }
 
     #[test]
@@ -210,14 +220,20 @@ mod tests {
         let ask = |now: &Value| go_together(Some(&was), Some(now), &both, &none, &free);
         // Moved and wider, with nothing in it; not for a width of 0, a row lost, a row of no link.
         assert_eq!(ask(&field(&[row(1, 3, 1200), row(2, 5, 900)])), Ok(()));
-        assert_eq!(name(ask(&field(&[row(1, 3, 0), row(2, 5, 900)]))), Some(ROW));
+        assert_eq!(
+            name(ask(&field(&[row(1, 3, 0), row(2, 5, 900)]))),
+            Some(ROW)
+        );
         assert_eq!(name(ask(&field(&[row(1, 0, 900)]))), Some(ROW));
         assert_eq!(name(ask(&field(&[]))), Some(ROW));
         let more = field(&[row(1, 0, 900), row(2, 5, 900), row(3, 9, 900)]);
         assert_eq!(name(ask(&more)), Some(ROW));
         // A row that named no link before the batch is not this batch's.
         let one = [id(1)];
-        assert_eq!(go_together(Some(&was), Some(&was), &one, &none, &free), Ok(()));
+        assert_eq!(
+            go_together(Some(&was), Some(&was), &one, &none, &free),
+            Ok(())
+        );
         let gone = BTreeSet::from([id(2)]);
         let back = go_together(Some(&was), Some(&was), &one, &gone, &free);
         assert_eq!(name(back), Some(ROW));

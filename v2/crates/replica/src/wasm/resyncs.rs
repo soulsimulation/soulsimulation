@@ -439,9 +439,8 @@ pub fn edit_check_openings() -> String {
         let (scope, n) = (crate::encode::to_hex(&id(n).scope().0), id(n).counter());
         format!(r#"[{{"hex":"{scope}"}},{n}]"#)
     };
-    let row = |l: u64, x: i64, width: i64| {
-        format!(r#"[{},"t:gate",{x},0,0,{width},2000]"#, link(l))
-    };
+    let row =
+        |l: u64, x: i64, width: i64| format!(r#"[{},"t:gate",{x},0,0,{width},2000]"#, link(l));
     let rows = |r: &str| format!(r#"{{"op":"rows","node":"{one}","field":22,"rows":[{r}]}}"#);
     let set = |r: &str| format!(r#"{{"op":"set","node":"{one}","field":22,"value":[{r}]}}"#);
     let out = |n: u64| {
@@ -467,11 +466,23 @@ pub fn edit_check_openings() -> String {
         ("set-to-what-it-was", vec![set(&both)], name),
         ("set-after-a-new-one", vec![add, set(&both)], bad),
         ("a-row-of-no-link", vec![rows(&row(13, 700, 900))], bad),
-        ("a-row-of-one-that-went", vec![out(11), rows(&row(11, 0, 900))], bad),
+        (
+            "a-row-of-one-that-went",
+            vec![out(11), rows(&row(11, 0, 900))],
+            bad,
+        ),
         ("away-from-its-door", vec![out(12)], door),
         ("moved-from-its-door", vec![rows(&row(12, 6000, 900))], door),
-        ("moved-with-its-door", vec![moved, rows(&row(12, 6000, 900))], name),
-        ("gone-with-its-door", vec![gone.clone(), rows(&row(11, 700, 900))], name),
+        (
+            "moved-with-its-door",
+            vec![moved, rows(&row(12, 6000, 900))],
+            name,
+        ),
+        (
+            "gone-with-its-door",
+            vec![gone.clone(), rows(&row(11, 700, 900))],
+            name,
+        ),
         ("gone-with-its-door-and-again", vec![gone, out(12)], lost),
     ];
     let code = |v: &str| {

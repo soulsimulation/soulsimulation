@@ -910,7 +910,10 @@ fn hung_in(tree: &crate::tree::Tree) -> BTreeMap<Id, Vec<Id>> {
     let mut open = vec![tree.root()];
     while let Some(h) = open.pop() {
         if let Some(n) = tree.node(h)
-            && let Some(Ok(link)) = n.fields().get(&openings::F_HANGS).map(crate::effects::read_id)
+            && let Some(Ok(link)) = n
+                .fields()
+                .get(&openings::F_HANGS)
+                .map(crate::effects::read_id)
         {
             hung.entry(link).or_default().push(n.id());
         }
@@ -928,9 +931,15 @@ pub(crate) fn hanging(
     link: Id,
 ) -> Option<Ref> {
     let names = |v: &Value| crate::effects::read_id(v).is_ok_and(|l| l == link);
-    let did = hung.get(&link).into_iter().flatten().map(|id| Ref::Node(*id));
+    let did = hung
+        .get(&link)
+        .into_iter()
+        .flatten()
+        .map(|id| Ref::Node(*id));
     let still = did.filter(|r| fields.get(&(*r, openings::F_HANGS)).is_none_or(names));
-    let new = fields.iter().filter(|((_, f), v)| *f == openings::F_HANGS && names(v));
+    let new = fields
+        .iter()
+        .filter(|((_, f), v)| *f == openings::F_HANGS && names(v));
     let mut all = still.chain(new.map(|((r, _), _)| *r));
     all.find(|r| !gone.contains(r))
 }
@@ -1504,7 +1513,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     return refuse(here, code, words);
                 }
                 let there = tree.link(*link).filter(|_| !links_gone.contains(link));
-                let there = there.filter(|(_, ends, ..)| !ends.iter().any(|e| gone.contains(&Ref::Node(*e))));
+                let there = there
+                    .filter(|(_, ends, ..)| !ends.iter().any(|e| gone.contains(&Ref::Node(*e))));
                 let Some((ty, ends, owner, _)) = there else {
                     return refuse(here, openings::MISSING, openings::not_here(*link));
                 };
@@ -1892,10 +1902,16 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             .collect();
         let door = |link: Id| {
             let d = hanging(hung.get_or_init(|| hung_in(tree)), &fields, &gone, link)?;
-            Some((ref_text(d), d == at, moves.contains(&d) || matches!(d, Ref::New(_))))
+            Some((
+                ref_text(d),
+                d == at,
+                moves.contains(&d) || matches!(d, Ref::New(_)),
+            ))
         };
         let was = h.and_then(|h| tree.node(h));
-        let was = was.as_ref().and_then(|n| n.fields().get(&openings::F_DOORWAYS));
+        let was = was
+            .as_ref()
+            .and_then(|n| n.fields().get(&openings::F_DOORWAYS));
         let now = fields.get(&(at, openings::F_DOORWAYS));
         if let Err((name, why)) = openings::go_together(was, now, &links, &links_gone, &door) {
             return refuse(Some(*i), name, why);

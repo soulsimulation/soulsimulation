@@ -53,7 +53,11 @@ impl Seats {
             let (ty, ends, ..) = tree.link(e.link).unwrap();
             (e.link, ty.as_str().to_owned(), ends)
         });
-        (field(import_eden::F_SOLIDS), field(F_DOORWAYS), links.collect())
+        (
+            field(import_eden::F_SOLIDS),
+            field(F_DOORWAYS),
+            links.collect(),
+        )
     }
 
     /// `ops` taken by the check, which writes nothing, and then sent and done; the new things by their names.
@@ -197,9 +201,21 @@ fn i11801_an_opening_of_a_fence_is_moved_added_and_taken_away() {
     // What does not go together is refused by the check as by the world.
     let empty = Value::Array(Vec::new());
     let cases = [
-        ("its rows alone", vec![set(pen, F_DOORWAYS, empty)], "edit.doorway-row"),
-        ("a row of no link", vec![rows(pen, row(second, 0))], "edit.doorway-row"),
-        ("a link that is not there", vec![out(second)], "edit.link-missing"),
+        (
+            "its rows alone",
+            vec![set(pen, F_DOORWAYS, empty)],
+            "edit.doorway-row",
+        ),
+        (
+            "a row of no link",
+            vec![rows(pen, row(second, 0))],
+            "edit.doorway-row",
+        ),
+        (
+            "a link that is not there",
+            vec![out(second)],
+            "edit.link-missing",
+        ),
         ("twice", vec![out(first), out(first)], "edit.link-missing"),
     ];
     for (what, ops, name) in cases {
@@ -232,7 +248,10 @@ fn i11801_an_opening_of_a_house_goes_with_its_door() {
     moved[2] = int(12_345);
     for (what, ops) in [
         ("away without its door", vec![out(hung.id)]),
-        ("moved without its door", vec![rows(owner, Value::Array(moved))]),
+        (
+            "moved without its door",
+            vec![rows(owner, Value::Array(moved))],
+        ),
     ] {
         let (why, words) = s.refuses(what, &ops);
         assert_eq!(why, "edit.door-in-it", "{what}");
