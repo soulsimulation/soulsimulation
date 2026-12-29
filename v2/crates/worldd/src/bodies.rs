@@ -434,8 +434,6 @@ pub struct Bodies {
     aimed: BTreeMap<Id, (Id, Vec3)>,
     /// #9242: the walks of the next [`Bodies::start_committed_in`] that end beside the thing they name: it, and where.
     beside: BTreeMap<Id, (Id, Target)>,
-    /// #11941: the walks of the next [`Bodies::start_committed_in`] whose point is on the open ground itself.
-    on_ground: BTreeSet<Id>,
     /// #9242: the walks that were sent to end beside the thing they name, until they end.
     beside_it: BTreeSet<Id>,
     /// #8513: the closed kinds of the world's entries ([`crate::closed::Closed`]): a thing in a closed container is out
@@ -870,7 +868,6 @@ impl Bodies {
             walked_again: BTreeMap::new(),
             aimed: BTreeMap::new(),
             beside: BTreeMap::new(),
-            on_ground: BTreeSet::new(),
             beside_it: BTreeSet::new(),
             closed: Arc::default(),
             thing_moved: BTreeMap::new(),
@@ -3337,12 +3334,6 @@ impl Bodies {
             .collect();
     }
 
-    /// The walks about to start, by their intents, whose point is on the open ground itself and on no floor over it
-    /// (#11941): beside a thing that stands there. Read by the next [`Bodies::start_committed_in`] alone.
-    pub fn walks_on_ground(&mut self, walks: BTreeSet<Id>) {
-        self.on_ground = walks;
-    }
-
     /// [`Bodies::start_committed`] beside the world (#8513): a walk that names a thing is sent to where `world` has it.
     pub fn start_committed_in(&mut self, world: &Tree, asks: Vec<(Id, Asked)>) -> Vec<(Id, R<()>)> {
         let closed = Arc::clone(&self.closed);
@@ -3374,7 +3365,6 @@ impl Bodies {
         let mut asked = Vec::new();
         let mut walked = Vec::new();
         let mut beside = std::mem::take(&mut self.beside);
-        let on_ground = std::mem::take(&mut self.on_ground);
         for (id, a) in asks {
             if self.runner.controller.body(a.body).is_none() {
                 out.push((id, Err(refusal("body-unknown", a.body))));
@@ -3441,8 +3431,7 @@ impl Bodies {
                     let (mut goal, by) = match point {
                         Some(p) if node == self.town.ground => {
                             // One the world itself sends (`commit` is a tick's own orders) knows its target's floor.
-                            let meant = !commit || on_ground.contains(&id);
-                            match self.ground_point(a.body, p, world.is_some(), meant) {
+                            match self.ground_point(a.body, p, world.is_some(), !commit) {
                                 Ok((to, by)) => (Ok(to), by),
                                 Err(why) => (Err(why), None),
                             }

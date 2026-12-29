@@ -2263,8 +2263,6 @@ struct Clock {
     bodies: Option<Bodies>,
     /// Move intents taken since the last tick, committed at the next (I4b).
     moving: Vec<(Id, Asked)>,
-    /// Those of [`Clock::moving`] that end at a described place: on the very floor it was found on (#11941).
-    to_a_spot: BTreeSet<Id>,
     /// Gateway walks with route deadlines and the shared C21 stall watch (C29).
     walks: BTreeMap<Id, acts::Walk>,
     /// Each follow activity running (0.135 G2): its follower and the `souls:follow` order kept for it, by intent.
@@ -13657,7 +13655,6 @@ impl Clock {
         let early: BTreeSet<Id> = (asks.iter().filter(|(_, a)| rises(a)))
             .map(|(id, _)| *id)
             .collect();
-        b.walks_on_ground(std::mem::take(&mut self.to_a_spot));
         // #8513: beside the world, so a walk to a thing is sent to where the thing is now.
         let mut started = b.start_committed_in(self.replica.tree(), asks);
         for (_, r) in started.iter_mut().filter(|(id, _)| early.contains(id)) {
@@ -14208,10 +14205,7 @@ impl Clock {
             // A described spot is bound here, once; the move then starts with this tick's moves.
             if let Some(s) = act.spot.take() {
                 match bind_spot(s, act.body, actor) {
-                    Ok(asked) => {
-                        self.to_a_spot.insert(id);
-                        self.moving.push((id, asked));
-                    }
+                    Ok(asked) => self.moving.push((id, asked)),
                     Err(reason) => self.end(id, |c| c.refusal(actor, sequence, &reason)),
                 }
                 continue;
@@ -16415,7 +16409,6 @@ pub fn start<S: Storage + 'static>(
         ground_asked: BTreeSet::new(),
         bodies: None,
         moving: Vec::new(),
-        to_a_spot: BTreeSet::new(),
         walks: BTreeMap::new(),
         follows: BTreeMap::new(),
         carry_follows: BTreeMap::new(),

@@ -1261,8 +1261,8 @@ fn only_a_walk_a_soul_is_sent_on_goes_beside_what_stands_at_the_point() {
 }
 
 /// #11941: from a deck 2.4 m up, a walk the world itself sends to a point of the ground under that deck (a follower's to
-/// where its leader stands), and one to a described place found there, end on the ground. The same point asked for by
-/// the Soul's own `walk x,z`, which names no floor, is the one on its own storey, as before.
+/// where its leader stands) ends on the ground. The same point asked for by the Soul's own `walk x,z`, which names no
+/// floor, is the one on its own storey, as before.
 #[test]
 fn i11941_a_place_known_to_be_on_the_ground_is_walked_to_on_the_ground_from_a_deck_over_it() {
     let steps: String = (1..12)
@@ -1303,16 +1303,12 @@ fn i11941_a_place_known_to_be_on_the_ground_is_walked_to_on_the_ground_from_a_de
     let mut wrong = Vec::new();
     for (n, what, want) in [
         (1, "the world's own", ground),
-        (2, "to a described place", ground),
-        (3, "the Soul's own, by the point alone", on),
+        (2, "the Soul's own, by the point alone", on),
     ] {
         let ask = vec![(order(n), asked())];
         let started = match n {
             1 => b.start_own(ask),
-            _ => {
-                b.walks_on_ground((n == 2).then_some(order(n)).into_iter().collect());
-                b.start_committed_in(&live.tree, ask)
-            }
+            _ => b.start_committed_in(&live.tree, ask),
         };
         let to = b.runner.asks.get(&walker).map(|(t, _)| t.node);
         println!("#11941 | {what} | {started:?} | goes to {to:?}");

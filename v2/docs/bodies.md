@@ -220,8 +220,7 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    (#11757)** is walked to in the same way on the storey the point is on, never on a roof or a floor over it, through
    the wall or over the edge; its end says how far from the point (field 7) and names no thing. A walk that names its
    floor goes to that floor. **A walk whose goal is known to be on the open ground (#11941)** ends on the ground, however
-   high the walker stands: after one it follows, to a described place beside a thing there, to its place in an activity or
-   at a seat. Any other point with no such
+   high the walker stands: after one it follows, to its place in an activity or at a seat. Any other point with no such
    ground under it and none within 0.4 m is refused `walk.no-ground-there`, naming the nearest point the walker may
    stand on and reach on the spot tables' rings out to 7 m, or that there is none; a point in a doorway's or a
    stair's clearance is moved out of it as above.
