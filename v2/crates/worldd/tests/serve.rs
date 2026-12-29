@@ -574,12 +574,10 @@ fn i11928_a_world_stopped_mid_walk_has_its_state_in_the_last_part() {
         .map(|r| Part::read(r).unwrap().rest.contains_key(&STATE))
         .collect();
     // The walk's two seconds and more; what follows the stop's word has it in every part.
-    let with = stated[..40].iter().filter(|s| **s).count();
-    println!(
-        "{with} of the first 40 of {} parts with the state",
-        stated.len()
-    );
-    assert!(with < 5);
+    let walked = &stated[..stated.len().min(40)];
+    let with = walked.iter().filter(|s| **s).count();
+    println!("{with} of the first {} parts with the state", walked.len());
+    assert!(with < 5 && with < walked.len());
     assert_eq!(stated.last(), Some(&true));
     let before = last_state(&dir.join("log"));
     let w = serve_env(&dir, &socket, &[], &once_a_second);
