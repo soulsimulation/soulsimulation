@@ -1346,7 +1346,10 @@ pub(super) fn admit(
                 }
                 _ => false,
             });
-            let stands = back || defined::nodes(tree).iter().any(|(_, f, _)| plain(f) == name);
+            let stands = back
+                || defined::nodes(tree)
+                    .iter()
+                    .any(|(_, f, _)| plain(f) == name);
             (!stands).then_some((i, *node))
         });
         if let Some((i, node)) = nowhere {
