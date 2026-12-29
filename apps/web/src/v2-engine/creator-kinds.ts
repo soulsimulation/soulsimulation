@@ -73,6 +73,9 @@ const isBody = (n: NodeLike) => !!n.soul || /:(humanoid|body)$/.test(plain(n.kin
 const plain = (k: string) => k.split('@')[0];
 /** #11801: the kind of this world a thing is shown as (`replica::kinds::defined::F_SHOWN_AS`). */
 const F_SHOWN_AS = 179;
+/** #11801: how high the sill of an opening is (import-eden's `F_SILL`): what states it is an opening in the wall of the
+ *  thing it is in, whose own picture shows it, and no thing to draw. */
+const F_SILL = 10;
 /** The namespaces of the library's own kinds (content/kinds): they keep the look they were made with. */
 const LIBRARY: ReadonlySet<string> = new Set(['eden', 'mars']);
 
@@ -796,6 +799,7 @@ export class CreatorKinds {
     const look = (id: string, n: NodeLike): void => {
       if (n.gone) return; // #8850: out of the world for now (take-parts.ts)
       if (n.roam) return; // #10179: the world itself moves it, and the page draws it where it goes (WorldMovedBodies.ts)
+      if (n.fields?.[F_SILL] !== undefined && !layerDraws(n)) return; // #11801: a window a creator put in
       const by = this.drawnAs(n);
       let self = this.selfDrawn(by);
       if (layerDraws(n)) { // the world's own scene: the layer has it, and world-state.ts moves it
