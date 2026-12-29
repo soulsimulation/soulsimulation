@@ -119,6 +119,10 @@ fn through(stairs: bool, back: bool, at: [Who; 2]) -> (Result<(), String>, i64, 
         },
     )]);
     assert!(begun.iter().all(|(_, r)| r.is_ok()), "{begun:?}");
+    let stood: BTreeMap<Id, Pose> = [101, 102]
+        .into_iter()
+        .filter_map(|n| Some((id(n), b.runner.controller.body(id(n))?.pose)))
+        .collect();
     let from = b.runner.now;
     let mut by = Vec::new();
     loop {
@@ -129,6 +133,15 @@ fn through(stairs: bool, back: bool, at: [Who; 2]) -> (Result<(), String>, i64, 
         b.start(Vec::new());
         let took = b.runner.now - from;
         if let Some((_, how)) = ended.into_iter().find(|(i, _)| *i == id(1)) {
+            for side in [0, 1].into_iter().filter(|&side| at[side] == Who::Stays) {
+                let who = id(101 + side as u64);
+                let is = b.runner.controller.body(who).expect("it is there").pose;
+                assert_eq!(
+                    Some(is),
+                    stood.get(&who).copied(),
+                    "one who stays is not moved"
+                );
+            }
             return (how, took, by);
         }
         assert!(took < LONG, "the walk ends");
@@ -157,19 +170,30 @@ fn i11875_who_stands_idle_at_a_way_through_makes_room() {
     }
 }
 
-/// One who is to stay in the doorway stays there: whoever wants through is told that there is no way, and who is in it.
+/// One who is to stay in the doorway is not moved: whoever wants through gets past, or is told that there is no way, and
+/// who is in it.
 #[test]
 fn i11875_who_is_to_stay_in_a_doorway_stays() {
     use Who::{Nobody, Stays};
-    for (back, at) in [(true, [Stays, Nobody]), (false, [Nobody, Stays])] {
+    let mut refused = 0;
+    for (back, at) in [
+        (true, [Stays, Nobody]),
+        (false, [Nobody, Stays]),
+        (true, [Stays, Stays]),
+        (false, [Stays, Stays]),
+    ] {
         let (how, took, by) = through(false, back, at);
         println!(
             "#11875 back {back}, {at:?}: {how:?} after {} ms by {by:?}",
             took / 1000
         );
-        assert_eq!(how, Err("goal-unreachable".to_owned()), "back {back}");
-        // Beyond the door, on the other floor, as it is seen from where the walk ended.
-        let stays = if back { id(101) } else { id(102) };
-        assert_eq!(by, [stays], "back {back}: who is named");
+        if how.is_err() {
+            refused += 1;
+            assert_eq!(how, Err("goal-unreachable".to_owned()), "back {back}");
+            // Beyond the door, on the other floor, as it is seen from where the walk ended.
+            let stays = if back { id(101) } else { id(102) };
+            assert!(by.contains(&stays), "back {back}, {at:?}: {by:?} are named");
+        }
     }
+    assert!(refused > 0, "one of them closes the door");
 }

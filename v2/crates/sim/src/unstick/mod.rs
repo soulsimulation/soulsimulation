@@ -72,7 +72,7 @@
 
 pub mod town;
 
-use crate::controller::{Controller, Track};
+use crate::controller::Track;
 use crate::gaits::Ground;
 use crate::ground::Piece;
 use crate::ground::exits::{self, Finding};
@@ -2110,6 +2110,7 @@ impl Ladder {
                 self.step_back(runner, town, who, order, speed, leg.to, thing);
                 continue;
             }
+            let was = c.rung;
             if idle >= SHOULDER && c.rung < 3 {
                 c.rung = 3;
                 // E16: the bodies it may squeeze past, named once as the turn begins: those within NEAR of it standing
@@ -2141,10 +2142,19 @@ impl Ladder {
                     .or_default()
                     .insert(F_SHOULDER, Value::Array(past));
                 self.record(now, who, order, Rung::Shoulder);
-            } else if idle >= MAKE_WAY && c.rung < 2 {
-                c.rung = 2;
+            }
+            // At a link it asks again at the shoulder turn: who stands beyond it was not in its way yet when it asked on
+            // this side (#11875), and nobody squeezes past one there.
+            let turns = idle >= SHOULDER && was < 3;
+            let asks = (MAKE_WAY..SHOULDER).contains(&idle) && was < 2;
+            let far = (asks || turns)
+                .then(|| self.beyond(runner, town, who, (node_of(&body), p)))
+                .flatten();
+            if asks || turns && far.is_some() {
+                if asks && let Some(c) = self.clocks.get_mut(&who) {
+                    c.rung = 2;
+                }
                 let node = node_of(&body);
-                let far = self.beyond(runner, town, who, (node, p));
                 let way = Way {
                     walker: (who, order, speed),
                     at: (node, p),
@@ -2167,8 +2177,10 @@ impl Ladder {
                         );
                     }
                 }
-            } else if idle >= REROUTE && c.rung < 1 && !held {
-                c.rung = 1;
+            } else if (REROUTE..MAKE_WAY).contains(&idle) && was < 1 && !held {
+                if let Some(c) = self.clocks.get_mut(&who) {
+                    c.rung = 1;
+                }
                 self.record(now, who, order, Rung::Reroute);
                 let _ = self.reroute(runner, town, who);
                 // A new route to the same leg's end keeps the least way left to it: measured again from where the
