@@ -103,6 +103,38 @@ test('--last ends with 1 and names the refusal when the newest run failed, with 
   assert.match(r.stdout, /^::error title=[^:]+::the last run failed at act: intent\.stale-seq/);
   writeFileSync(out, `${bad}\n${good}\n`);
   assert.equal(last().status, 0);
+  // Taken only at the second try: the Soul acts, and the job is red under its own words.
+  writeFileSync(out, `${good}\n${JSON.stringify({ at: now, ok: true, first: 'intent.stale-seq' })}\n`);
+  const second = last();
+  assert.equal(second.status, 1);
+  assert.match(second.stdout, /^::error title=[^:]+::first act refused \(intent\.stale-seq\), second taken/);
+});
+
+const TOO_LOW = { ok: false, phase: 'refused', reason: 'intent.stale-seq', code: 'intent.stale-seq' };
+const acts = (c) => c.calls.filter((x) => x.startsWith('act '));
+
+test('the first act refused as numbered too low, the second taken: the Soul acts, and the line keeps the first refusal', async () => {
+  let n = 0;
+  const c = client({ act: () => (++n === 1 ? TOO_LOW : { ok: true, phase: 'done' }) });
+  const line = await once(c);
+  assert.deepEqual([line.ok, line.step, line.refusal, line.first, line.receipt_s], [true, null, null, 'intent.stale-seq', 1.6]);
+  assert.equal(acts(c).length, 2);
+  assert.equal(c.calls.at(-1), 'quit');
+  const at = '2026-12-07T11:00:00.000Z';
+  assert.match(decide({ failed: 9, told: true, at }, line).message, /^Souls recovered: .*, but only at the second try: its first act was refused \(intent\.stale-seq\)\.$/);
+  assert.equal(decide({}, line).message, null);
+});
+
+test('refused as numbered too low twice: failed, and never a third act', async () => {
+  const c = client({ act: TOO_LOW }), line = await once(c);
+  assert.deepEqual([line.ok, line.step, line.refusal, line.first, acts(c).length], [false, 'act', 'intent.stale-seq', 'intent.stale-seq', 2]);
+});
+
+test('any other refusal, and an act with no end, are never sent again', async () => {
+  for (const act of [{ ok: false, phase: 'refused', code: 'intent.expired' }, { ok: false, phase: 'refused', code: 'agent.replaced' }, { ok: true, phase: 'running', stillRunning: true }, 'hang']) {
+    const c = client({ act }), line = await once(c);
+    assert.deepEqual([line.ok, line.first, acts(c).length], [false, undefined, 1], JSON.stringify(act));
+  }
 });
 
 test('one failure alone sends no message, and neither does the good run after it', async () => {

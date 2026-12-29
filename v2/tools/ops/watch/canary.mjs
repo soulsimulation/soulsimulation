@@ -13,7 +13,8 @@
 //   status   `node soul.mjs status`, asked again each second until it says connected, synced and in the world: the
 //            seconds from start to here are `signin_s`; the client's version and the world's build are read here
 //   act      `node soul.mjs act wave --wait`: a gesture that changes nothing lasting; the seconds from the command to
-//            its receipt's end are `receipt_s`
+//            its receipt's end are `receipt_s`. Refused as `intent.stale-seq` (AGAIN_FOR) and nothing else, it is sent
+//            once more, as the client tells a person to; the line keeps the first one's refusal (`first`)
 //   quit     `node soul.mjs quit` (the client's name for ending its background process; `stop` only ends an act),
 //            always, so every run measures a fresh connection
 //
@@ -21,7 +22,8 @@
 // own limit ends leaves no line.
 //
 // One JSON line a run is appended to `--out` (canary.jsonl; lines older than KEEP_DAYS are dropped): `at`, `ok`, `step`
-// (the step that failed) and `refusal` (its refusal's name), `signin_s`, `receipt_s`, `client` and `served` (the
+// (the step that failed) and `refusal` (its refusal's name), `first` (the refusal of a first act whose number was too
+// low, #11824), `signin_s`, `receipt_s`, `client` and `served` (the
 // client's version, and the one the world serves), `world` (the world's build), and `woke: true` when the look
 // (`--look`, the watcher's GET /ops/watch) said the world was asleep at the start. Nothing secret is in it: the
 // client's answers are read as JSON and only those fields are taken; no answer's text is kept or printed.
@@ -59,6 +61,9 @@ export const ALERT_AFTER = 2;
 export const KEEP_DAYS = 8;
 /** How often a failure that lasts is told again. */
 export const AGAIN_MS = 86_400_000;
+/** The one refusal after which the act is sent again, once: the client numbered it below what the world has seen, says so
+ *  and has put it right (#11824). Any other refusal ends the run. */
+export const AGAIN_FOR = 'intent.stale-seq';
 /** The files of a Souls home the secret carries: the world's address and the Soul's token. */
 export const HOME_FILES = ['config.json', 'credentials.json'];
 
@@ -109,8 +114,19 @@ export async function runOnce({ exec, fetchClient = null, asleep = null, now = D
     line.client = version(st.daemonClient?.version ?? st.client?.local);
     line.served = version(st.client?.served);
     line.world = /^[0-9a-f]{8,128}$/.test(st.build ?? '') ? st.build : null;
-    const acted = now(), a = await exec(['act', 'wave', '--wait'], limit()), aa = answerOf(a.stdout);
-    if (a.timedOut || aa?.ok !== true || aa.stillRunning === true || !['done', 'resolved'].includes(aa.phase)) return fail('act', refusalOf(a, aa));
+    // The refusal of one wave, or null when it is done.
+    let acted = now();
+    const wave = async () => {
+      acted = now();
+      const a = await exec(['act', 'wave', '--wait'], limit()), aa = answerOf(a.stdout);
+      return a.timedOut || aa?.ok !== true || aa.stillRunning === true || !['done', 'resolved'].includes(aa.phase) ? refusalOf(a, aa) : null;
+    };
+    let refused = await wave();
+    if (refused === AGAIN_FOR) {
+      line.first = refused;
+      refused = await wave();
+    }
+    if (refused) return fail('act', refused);
     line.receipt_s = secs(now() - acted);
     line.ok = true;
     return line;
@@ -135,7 +151,7 @@ export function decide(state, line) {
     next = true;
     when = line.at;
   } else if (line.ok && told) {
-    message = `Souls recovered: the canary Soul acts on production again (signed in in ${line.signin_s} s, receipt in ${line.receipt_s} s).`;
+    message = `Souls recovered: the canary Soul acts on production again (signed in in ${line.signin_s} s, receipt in ${line.receipt_s} s)${line.first ? `, but only at the second try: its first act was refused (${line.first})` : ''}.`;
     next = false;
     when = null;
   }
@@ -246,6 +262,7 @@ if (isMain(import.meta.url)) {
   if (argv.includes('--last')) {
     const l = readLines(opt('out')).at(-1);
     if (l && !l.ok) { console.log(`::error title=The test Soul cannot act::the last run failed at ${l.step}: ${l.refusal}. What it means: v2/docs/runbook/alerts.md, "The canary"`); process.exit(1); }
+    if (l?.first) { console.log(`::error title=The test Soul's first act was refused::first act refused (${l.first}), second taken: a person is told to send it again. What it means: v2/docs/runbook/alerts.md, "The canary"`); process.exit(1); }
     process.exit(0);
   }
   const secret = process.env.CANARY_SOUL;
@@ -267,5 +284,5 @@ if (isMain(import.meta.url)) {
   writeFileSync(`${statePath}.tmp`, JSON.stringify(delivered ? d.state : d.kept));
   renameSync(`${statePath}.tmp`, statePath);
   // Counts and names only: the log is public.
-  console.log(JSON.stringify({ at: line.at, ok: line.ok, step: line.step, refusal: line.refusal, signin_s: line.signin_s, receipt_s: line.receipt_s, sent: d.message && delivered ? 1 : 0 }));
+  console.log(JSON.stringify({ at: line.at, ok: line.ok, step: line.step, refusal: line.refusal, ...(line.first ? { first: line.first } : {}), signin_s: line.signin_s, receipt_s: line.receipt_s, sent: d.message && delivered ? 1 : 0 }));
 }
