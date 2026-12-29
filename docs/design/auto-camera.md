@@ -50,6 +50,10 @@ This is the default. What `?director=stories` adds stands below it.
   move of the hands or a step up a ladder 4 (up to `HANDS_LINGER` 5 s between two counted in), resting in company 4, walking
   1.5, idle 0.5, asleep 0.3 (`activityScore`, `candidates`). Something new gets 4 more. Under `LANDMARK_SCORE` (2.5)
   nothing is going on, and views and turns begin.
+- **A load in hand.** Who carries, lifts or places a load, by the world's record of the holds (`holding`), does something,
+  on foot too, and is not left in the middle of it (`CARRY_HOLD` 45 s of one carry).
+- **Nobody there.** While somebody awake does something or speaks, and up to `SOMEBODY_AT_IT` (40 s) after, a Soul asleep
+  alone and a view with nobody awake near it (`VIEW_NEAR`) are no scenes. With everybody asleep or idle they are, as before.
 - **Draw.** A seeded draw among those within `BAND` (20 %) of the best; who, where and how was shown in the last `NOVELTY`
   (90 s) weighs less.
 - **Holds.** `MIN_HOLD` 8 s to `MAX_HOLD` 24 s, one Soul who only stands there `STILL_HOLD` 12 s

@@ -494,3 +494,23 @@ test('the camera goes to whoever pours or pushes, stays between two pushes, and 
     assert.ok(!after.includes('soul:hands'),`${does}: ${[...new Set(after)].join()}`);
   }
 });
+
+test('#10945: who has a load in hand counts as at work, on foot too, and is not left in the middle of it; while somebody does something neither a Soul asleep alone nor a view with nobody there is shown', () => {
+  // the rack in Mars College: two carry a part every 35 s, four wait by it, three sleep far out, and the only view is of an empty house
+  const far: Landmark[] = [{ id: 'house', label: 'House', p: [130, 20, 130], target: [120, 1, 120] }];
+  const crew = (t: number, works: boolean): DirectorInput => { const on = works && t % 35 < 18, x = on ? (t % 35) * .8 : 0;
+    return { bodies: [{ ...body('a', x, 0, on ? 'walk' : 'idle'), carries: on }, { ...body('b', x + 2, 0, on ? 'walk' : 'idle'), carries: on }, body('c', 5, 4, 'idle'), body('d', 6, 4, 'idle'), body('e', 7, 4, 'idle'), body('f', -3, 3, 'idle'),
+      body('x', -110, 15, 'sleep'), body('y', -30, 87, 'sleep'), body('z', 60, 130, 'sleep')], speaking: new Map(), now: t, landmarks: far, daylight: .1 }; };
+  const film = (seed: number, works: (t: number) => boolean, to: number) => { const d = new WorldDirector(seed, { cast: true }), out: { t: number; k: string; carried: boolean }[] = [];
+    for (let t = 0; t < to; t += .25) { const i = crew(t, works(t)), c = d.choose(i); out.push({ t, k: c?.kind === 'subjects' ? c.focus : 'view', carried: c?.kind === 'subjects' && !!i.bodies.find(b => b.id === c.focus)?.carries }); } return out; };
+  for (let seed = 1; seed <= 10; seed++) {
+    const shot = film(seed, () => true, 200), air = (f: (k: string) => boolean) => shot.filter(s => f(s.k)).length / shot.length;
+    assert.equal(air(k => 'xyz'.includes(k) || k === 'view'), 0, `seed ${seed}: sleepers and the empty house`);
+    assert.ok(air(k => k === 'a' || k === 'b') > .5, `seed ${seed}: the two who carry have ${air(k => k === 'a' || k === 'b')} of it`);
+    shot.forEach((s, i) => { if (i && shot[i - 1].carried && shot[i - 1].k !== s.k) assert.ok(s.t % 35 >= 18 || s.t % 35 === 0, `seed ${seed}: left at ${s.t} s, while it carries`); });
+    // when the work is long over, all is as it was: the sleepers and the view have their turns again
+    assert.ok(film(seed, t => t < 30, 400).some(s => s.t > 100 && s.k === 'view'), `seed ${seed}: the view comes back`);
+  }
+  const c = candidates(crew(5, true)).find(x => x.focus === 'a')!;
+  assert.equal(c.score, 6); assert.equal(c.phase, 'walking', 'the camera goes along with one who walks with a load');
+});
