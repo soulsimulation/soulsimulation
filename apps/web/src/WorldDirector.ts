@@ -297,7 +297,8 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
     // worth a shot of its own.
     if (label === 'swimming' || b.inWater) { score = .8; label = 'swimming'; }
     if (label !== 'swimming' && label !== 'sleeping' && crowd.length >= 3 && active >= 2 && score < 4 + .5 * (crowd.length - 3)) {
-      score = Math.min(6, 4 + .5 * (crowd.length - 3)); label = 'group';
+      // (#11994: who only stands by one who holds something: the work is theirs, and they are the scene)
+      score = !b.carries && crowd.some(o => o.carries && !o.inWater) ? ACTING : Math.min(6, 4 + .5 * (crowd.length - 3)); label = 'group';
     }
     const members = [b.id, ...near.map(o => o.id).sort()].slice(0, label === 'group' ? 6 : 3);
     if (label === 'group') for (const o of crowd) if (!members.includes(o.id) && members.length < 6) members.push(o.id);
