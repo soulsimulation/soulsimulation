@@ -6376,6 +6376,83 @@ fn i10423_a_walk_stopped_by_no_walker_says_what_to_do_next() {
     }
 }
 
+/// #11452: over every kind and form of the library, each place of the asked thing by its full id binds the same steps
+/// and effects as by its name, and a form takes another thing's place only when it selects its places elsewhere.
+#[test]
+fn i11452_every_place_of_every_kind_is_the_same_by_its_full_id() {
+    use skills::form_runner::{Arg, Args, args_in, bind_effects_args, bind_with};
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let (node, thing) = (id(5), id(6));
+    let content = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let mut files = Vec::new();
+    for family in std::fs::read_dir(content).unwrap() {
+        let family = family.unwrap().path();
+        if family.is_dir() {
+            files.extend(
+                (std::fs::read_dir(family).unwrap())
+                    .map(|f| f.unwrap().path())
+                    .filter(|f| f.extension().is_some_and(|e| e == "json")),
+            );
+        }
+    }
+    files.sort();
+    let (mut own, mut elsewhere) = (0, Vec::new());
+    for file in &files {
+        let entry = replica::rules::json::parse(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let kind = entry.get("kind").and_then(Json::str).unwrap_or_default();
+        let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+        for (form, f) in entry.get("forms").and_then(Json::obj).unwrap_or(&[]) {
+            let takes = f.get("takes").and_then(Json::obj).unwrap_or(&[]);
+            for (key, take) in takes {
+                if take.get("type").and_then(Json::str) != Some("slot") {
+                    continue;
+                }
+                if !takes_its_own(take) {
+                    let place = take.get("select").and_then(|s| s.get("in"));
+                    let place = place.and_then(Json::str).unwrap_or("nowhere");
+                    elsewhere.push(format!("{kind} {form} {key} in {place}"));
+                    continue;
+                }
+                own += 1;
+                for (n, (name, _)) in (1..).zip(slots) {
+                    let mut things: BTreeMap<String, Id> = takes
+                        .iter()
+                        .filter(|(_, t)| t.get("type").and_then(Json::str) == Some("thing"))
+                        .map(|(k, _)| (k.clone(), thing))
+                        .collect();
+                    let number = BTreeMap::from([(key.clone(), n)]);
+                    let short: Args = args_in(&entry, &things, &number).unwrap();
+                    things.insert(key.clone(), node);
+                    let given = args_in(&entry, &things, &number).unwrap();
+                    assert_eq!(given[key], Arg::Slot(node, n));
+                    let mut full = given.clone();
+                    by_own_name(&entry, form, node, &mut full);
+                    let case = format!("{kind} {form} {key}={name}");
+                    assert_eq!(full, short, "{case}");
+                    assert_eq!(
+                        bind_with(&entry, form, &full),
+                        bind_with(&entry, form, &short),
+                        "{case}: its steps"
+                    );
+                    assert_eq!(
+                        bind_effects_args(&entry, form, &full),
+                        bind_effects_args(&entry, form, &short),
+                        "{case}: its effects"
+                    );
+                    // Another thing's place stays another thing's.
+                    let mut other = given.clone();
+                    by_own_name(&entry, form, thing, &mut other);
+                    assert_eq!(other, given, "{case}: asked of another thing");
+                }
+            }
+        }
+    }
+    println!("{own} arguments take the thing's own places; elsewhere: {elsewhere:#?}");
+    assert!(own > 80, "{own}");
+    let looks = |e: &String| e.ends_with(" in parent") || e.ends_with(" in here");
+    assert!(elsewhere.iter().all(looks), "{elsewhere:#?}");
+}
+
 /// #11715: how far a Soul is from what stands on another floor is measured with both in the zone's one frame, however
 /// far from the origin its building stands and however it is turned. The synthetic world's building (60 m west, turned
 /// 33°), its hall, the yard's beam on the open ground, and the ring read as content's motorboat on a course of its own:
