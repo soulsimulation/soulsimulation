@@ -258,7 +258,7 @@ fn a_folder_for_paces_that_is_not_right_is_told_why() {
         ),
         (
             &right,
-            "[{\"weather\": \"snow\", \"pace\": 150}]",
+            "[{\"weather\": \"hail\", \"pace\": 150}]",
             "\"weather\" is one of clear, cloudy, rain",
         ),
         (
