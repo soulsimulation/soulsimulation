@@ -1,7 +1,7 @@
 // #8120: the camera's map on a phone in a very large world (once.ts): drawn once, later and in slices, and then its worker goes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startSpaceMap, startSpaceMapLater, type SpaceMapClient } from './client.ts';
+import { startSpaceMap, type SpaceMapClient } from './client.ts';
 import { ONCE, startMapOnce } from './once.ts';
 import { SpaceMap } from './space-map.ts';
 import { SpaceWorkerState, type SpaceIn } from './space-map.worker.ts';
@@ -75,12 +75,12 @@ test('#8120: a small world keeps its map and its worker', (t) => {
 
 test('#8120: a very large world leaves the first worker for the later map, and nothing is lost while its file loads; a smaller one never does', async (t) => {
   const made: { sent: SpaceIn[]; ended: boolean }[] = [], make = () => { const w = { sent: [] as SpaceIn[], ended: false }; made.push(w); return { addEventListener() {}, terminate() { w.ended = true; }, postMessage: (m: SpaceIn) => { w.sent.push(m); } } as unknown as Worker; };
-  const small = startSpaceMapLater(99, make); for (const m of STREAM) small.feed(m);
+  const small = startSpaceMap(make, 99); for (const m of STREAM) small.feed(m);
   assert.equal(made.length, 1); assert.equal(made[0]!.sent.length, STREAM.length - 2); assert.equal(made[0]!.ended, false); small.stop(); assert.equal(made[0]!.ended, true);
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const big = startSpaceMapLater(50, make); big.feed(town(100)); big.feed(part([node('new', 'eden:post', [300, 0, 3], box)]));
+  const big = startSpaceMap(make, 50); big.feed(town(100)); big.feed(part([node('new', 'eden:post', [300, 0, 3], box)]));
   assert.equal(made[1]!.ended, true); assert.equal(made[1]!.sent.length, 0);
-  await import('./once.ts'); for (let i = 0; i < 9; i++) await Promise.resolve();
+  await import('./once.ts'); for (let i = 0; i < 9; i++) await new Promise((y) => setImmediate(y));
   t.mock.timers.tick(ONCE.afterMs); assert.equal(made.length, 3);
-  assert.ok((made[2]!.sent[0] as Extract<SpaceIn, { t: 'part' }>).p.nodes.some((n) => n.id === 'new')); big.stop(); assert.equal(made[2]!.ended, true);
+  assert.ok((made[2]!.sent[0] as Extract<SpaceIn, { t: 'part' }>).p.nodes.some((n) => n.id === 'new')); big.stop(); await new Promise((y) => setImmediate(y)); assert.equal(made[2]!.ended, true);
 });

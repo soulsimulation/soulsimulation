@@ -33,8 +33,11 @@ export function forMap(msg: { t: string; s?: unknown; p?: unknown; scene?: unkno
 }
 
 const mapWorker = () => new Worker(new URL('./space-map.worker.ts', import.meta.url), { type: 'module' });
-export function startSpaceMap(make: () => Worker = mapWorker): SpaceMapClient {
+/** `once` (#8120, a phone): when a snapshot of at least so many records comes, this worker is let go, and the map of such a world is drawn
+ *  once, later and in slices (once.ts, loaded only then). Without that file the camera has no map, as before any world's first tiles. */
+export function startSpaceMap(make: () => Worker = mapWorker, once = Infinity): SpaceMapClient {
   const map = new SpaceMap(), worker = make(), stats = { lastMs: 0, updates: 0, changes: 0 };
+  let later: Promise<SpaceMapClient | void> | null = null;
   worker.addEventListener('message', (e: MessageEvent<SpaceOut>) => {
     if (e.data?.t !== 'tiles') return;
     const u = e.data.u; if (u.tiles.length || u.gone.length || u.water?.length || u.terrain) stats.changes++;
@@ -42,27 +45,11 @@ export function startSpaceMap(make: () => Worker = mapWorker): SpaceMapClient {
   });
   return {
     map, stats,
-    feed(msg) { const m = forMap(msg); if (m) worker.postMessage(m); },
-    stop() { worker.terminate(); },
-  };
-}
-
-/** #8120: on a phone. The map is kept as above, by the same worker from the same moment, until a snapshot of at least `once` records comes:
- *  that worker is let go, and the map of such a world is drawn once, later and in slices (once.ts, loaded only then). */
-export function startSpaceMapLater(once: number, make: () => Worker = mapWorker): SpaceMapClient {
-  const kept = startSpaceMap(make), early: Parameters<SpaceMapClient['feed']>[0][] = [];
-  let big = false, on: SpaceMapClient | null = null, stopped = false;
-  const turn = () => {
-    big = true; kept.stop();
-    void loadAlone(() => import('./once.ts')).then((m) => { if (stopped) return; on = m.startMapOnce(once, make, kept.map, kept.stats); for (const e of early.splice(0)) on.feed(e); }, () => { stopped = true; early.length = 0; });   // without it the camera has no map, as before any world's first tiles
-  };
-  return {
-    map: kept.map, stats: kept.stats,
-    feed(e) {
-      if (stopped) return;
-      if (!big && e.t === 'snapshot' && ((e.s as { nodes?: unknown[] } | null | undefined)?.nodes?.length ?? 0) >= once) turn();
-      if (!big) kept.feed(e); else if (on) on.feed(e); else early.push(e);
+    feed(msg) {
+      if (!later && msg.t === 'snapshot' && (msg.s as Change).nodes.length >= once) { worker.terminate(); later = loadAlone(() => import('./once.ts')).then((m) => m.startMapOnce(once, make, map, stats), () => {}); }
+      if (later) return void later.then((c) => c?.feed(msg));
+      const m = forMap(msg); if (m) worker.postMessage(m);
     },
-    stop() { stopped = true; early.length = 0; if (!big) kept.stop(); on?.stop(); },
+    stop() { worker.terminate(); void later?.then((c) => c?.stop()); },
   };
 }
