@@ -18,7 +18,7 @@ mod common;
 
 use common::yard::{
     POST_A, POST_UP, Thing, Way, anew, change, crossings, edit, house_and_roof, loft, moved,
-    part_of, reached, read, read_in, right, standing, told, ways, yard,
+    part_of, reached, read, read_in, right, seated, standing, told, ways, yard,
 };
 use import_eden::F_SOLIDS;
 use replica::effects::Change;
@@ -27,6 +27,7 @@ use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::{Value as Json, parse};
 use sim::ground::scene::{solids_for_entry, solids_under};
+use sim::host::Runner;
 use sim::links::last_way::{UNHELD, kept_ways, own_ways};
 use sim::links::{Building, Kind, Link, swept};
 use sim::walk::town::Town;
@@ -501,4 +502,52 @@ fn a_ladder_300_mm_from_a_wall_up_to_a_19_mm_loft_floor_is_offered() {
     assert_eq!(kept.iter().map(|w| w.reaches).collect::<Vec<_>>(), [90_000]);
     t.ways.push(right());
     assert_eq!(ways(&[t], Size::Medium)["ladder"], "link-no-room");
+}
+
+/// #11082: two sheets that lie beside one another for a part of their length only, to either side, and one who stays in
+/// the middle of the step between them: it is crossed beside them, over the floor of both, never onto them.
+#[test]
+fn i11082_a_step_between_sheets_that_lie_apart_is_crossed_beside_one_who_stays() {
+    let (walker, stays) = (common::id(1), common::id(2));
+    for aside in [-700_000, 700_000] {
+        let mut site = Site::built(BAY.1);
+        let second = site.places.iter().position(|p| p.name == "sheet_1_2");
+        let mut along = seated(site.nodes["site"], second.expect("a sheet") as u64 + 1);
+        along.position.x += aside;
+        site.put("sheet_1_2", along);
+        let ways = site.ways(Size::Standard);
+        let (_, step, _) = (ways.iter())
+            .find(|(of, l, _)| of == "sheet_1_1" && l.kind == Kind::Step)
+            .expect("a step from the one sheet to the other");
+        let [Some(here), Some(there)] = step.ends else {
+            panic!("both its ends: {step:?}")
+        };
+        let (from, over) = (here.middle(), there.middle());
+        for off in [-200_000, 0, 200_000] {
+            let mut t = anew(&site.town);
+            let mut c = Runner::new(50_000);
+            let at = Vec3::new(over.x, over.y, over.z + 5_000);
+            let body = common::stand(&t, stays, there.floor, at);
+            c.add_body(common::humanoid(), body).expect("a body");
+            c.stay(stays);
+            let at = Vec3::new(from.x + off, from.y, from.z - 300_000);
+            let body = common::stand(&t, walker, here.floor, at);
+            let to = Vec3::new(over.x, over.y, over.z + 400_000);
+            common::walk(&mut c, &mut t, body, 1_400_000, there.floor, to).expect("a plan");
+            let mut lands = None;
+            for _ in 0..200 {
+                c.tick(&mut t).expect("a tick");
+                if c.controller.carrying(walker) == Some(step.id) {
+                    lands = c.controller.lands_at(walker);
+                    break;
+                }
+            }
+            let (_, p) = lands.expect("it crosses");
+            let beside = (p.x - over.x).abs();
+            assert!(
+                beside >= sim::controller::LANDING_ROOM,
+                "{aside}, {off}: {beside} um"
+            );
+        }
+    }
 }
