@@ -4,6 +4,7 @@
 // (a fixture, a helper, a golden) and that is missing from the list fails here, so a new script cannot go unrun unseen.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -48,4 +49,19 @@ test('a new check script added without a line in the list fails; a fixture anoth
   writeFileSync(join(dir, 'x.cpu.mjs'), '');
   assert.deepEqual(unlisted(dir, list), { missing: ['x.cpu.mjs'], gone: [] });
   assert.deepEqual(unlisted(dir, { ...list, unrun: { 'x.cpu.mjs': '#1', 'y.browser.mjs': '#2' } }), { missing: [], gone: ['y.browser.mjs'] });
+});
+
+test('a long timer that no test waits for does not hold a test file open, and a test registered late still counts', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idle-timers-')), file = join(dir, 'late.test.mjs');
+  writeFileSync(file, `import test from 'node:test';
+    setTimeout(() => {}, 60_000);
+    test('first', () => {});
+    await new Promise((done) => setTimeout(done, 200));
+    test('late', () => { throw Error('seen'); });`);
+  const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+  const ran = spawnSync(process.execPath, ['--import=' + new URL('./idle-timers.mjs', import.meta.url), '--test', '--test-reporter=tap', file], { encoding: 'utf8', env, timeout: 30_000 });
+  assert.equal(ran.signal, null, 'it ended by itself');
+  assert.match(ran.stdout, /^ok 1 - first$/m);
+  assert.match(ran.stdout, /^not ok 2 - late$/m);
+  assert.equal(ran.status, 1);
 });
