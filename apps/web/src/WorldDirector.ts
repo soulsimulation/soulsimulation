@@ -1125,7 +1125,7 @@ export class WorldDirector {
     this.sceneOf = on!.key;
   }
   private sceneOf: string | null = null; private viewOn = -Infinity;
-  private lookDue(now: number): boolean { return !!this.scene && now - Math.max(this.breathAt, this.scene.since) >= BREATH_EVERY; }
+  private lookDue(now: number): boolean { return !this.stories && !!this.scene && now - Math.max(this.breathAt, this.scene.since) >= BREATH_EVERY; }
   /** What a short look from those `of` the shot at `here` goes to: who does something, or walks, elsewhere and was not on screen for BREATH_EVERY s; else those who
    *  sit or stand together or the nearest view, whichever was shown longer ago. */
   private elsewhere(input: DirectorInput, offered: readonly SubjectChoice[], here: readonly number[], of: readonly string[]): DirectorChoice | null {
