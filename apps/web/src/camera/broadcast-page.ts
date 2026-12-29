@@ -15,7 +15,6 @@ import { freshOpening, inView, Programme, Trajectories, type Beat, type Programm
 import type { Beat as Step, Lens, Scale, Sequences } from './broadcast-sequences.ts';
 import { bustInView, Moves, onScreen, want, type MoveIn, type MoveKind, SHARES } from './broadcast-moves.ts';
 import { INTERIOR, sizeFor, spanLens } from './interior.ts';
-import { OtherSides } from './other-side.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
 import { loadAlone } from '../quietly.ts';
@@ -34,8 +33,6 @@ const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
 const ASLEEP = 'sleep', HUDDLED = .6;
 /** #11216: acts of the whole body: a picture wider than a close shows the feet too. */
 const WHOLE = /^(mars:|clip:)*(dance|jump|stretch|yoga|pushups|situps|pull-ups|dips|lift-weights|play-)/;
-/** At rest on a seat: there, but doing nothing; and how near one is who may be in the picture (m). */
-const SEATED = /^(sit|lie|lean)$/, BY = 5;
 /** Told or listened to: a talk goes on. */
 const TALKS = /^(talk|tell|listen)/;
 /** #6510: what a walking body is drawn doing. */
@@ -71,7 +68,7 @@ export class BroadcastStage {
 
   /** `sequences` (#6509, unless `?shots=timetable`): a choice is covered by sequences of scales and moves
    *  (broadcast-sequences.ts), not the programme's timetable. */
-  constructor(seed: number, sequences?: Sequences) { this.traj = new Trajectories(seed); this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); this.follow.interior.sides = new OtherSides(); }
+  constructor(seed: number, sequences?: Sequences) { this.traj = new Trajectories(seed); this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); this.follow.interior.sides = sequences?.sides ?? null; this.follow.interior.plans.lately = sequences?.places ?? null; }
   /** #6507: the choice the last beat filmed. */
   private shownKey: string | null = null;
   /** #6510: the choice whose close beat was filmed (a close, or the closing wide), while it stays on screen. */
@@ -139,15 +136,6 @@ export class BroadcastStage {
    *  subject is chosen the planner films it from another place, or rejects it and the director takes another. */
   private screens: { subject: string; eye: Vec3; until: number }[] = [];
   screen(subject: string, eye: Vec3, until: number): void { this.screens.push({ subject, eye: [eye[0], eye[1], eye[2]], until }); if (this.screens.length > 32) this.screens.shift(); }
-
-  /** #10945: the places pictures were taken from in the last minutes, the last one last, each with when it was left. They outlive a leave. */
-  private used: { eye: Vec3; dx: number; dz: number; far: number; at: number }[] = [];
-  private stoodAt(pose: Pose, lead: readonly number[] | null, now: number): void {
-    const { eye, look } = pose, x = look[0] - eye[0], z = look[2] - eye[2], l = Math.hypot(x, z) || 1, on = this.used.at(-1);
-    if (on && now - on.at < 1 && Math.hypot(on.eye[0] - eye[0], on.eye[2] - eye[2]) < 0.5 && (on.dx * x + on.dz * z) / l > 0.94) { on.at = now; return; }
-    if (on && now < on.at) this.used = [];
-    this.used = this.used.filter((u) => now - u.at < 300).slice(-40); this.used.push({ eye: [eye[0], eye[1], eye[2]], dx: x / l, dz: z / l, far: lead ? Math.hypot(lead[0] - eye[0], lead[2] - eye[2]) : l, at: now });
-  }
 
   /** Whether the planner filmed the last frame (false after `leave`). */
   get filming(): boolean { return !this.away; }
@@ -230,13 +218,7 @@ export class BroadcastStage {
     const lost = !!on && ((b.kind === 'scene' && input.members.some((m) => !bustInView(on.eye, on.look, on.fov, f.aspect, m.p)))
       || (!!first && asked?.scale !== 'C' && typeof does === 'string' && WHOLE.test(does) && !onScreen(on.eye, on.look, on.fov, f.aspect, [first[0], first[1] + 0.05, first[2]], 1)));
     // (what goes on is stayed on: the planner cuts a still scene sooner; one Soul's beat is part of its scene's talk)
-    // (#10945: who is awake near the lead, whoever does something in full, and the places filmed from lately)
-    if (first) {
-      const near: number[] = [];
-      for (const id in f.entities) { const e = f.entities[id]!, a = e.activity; if (!e.p || typeof e.yaw !== 'number' || typeof a !== 'string' || a === ASLEEP || Math.hypot(e.p[0] - first[0], e.p[2] - first[2]) > BY || Math.abs(e.p[1] - first[1]) > 1.5) continue;
-        near.push(e.p[0], e.p[2], e.yaw, id === choice.focus || id === b.lead || speaking.has(id) || !PLAIN.test(a) && !SEATED.test(a) ? 1 : 0.5); }
-      input.shows = { faces: near, used: this.used.map((u) => ({ ...u, ago: now - u.at })) };
-    }
+    if (first) seq?.places?.at(now, f.entities, first, (id) => id === choice.focus || id === b.lead || speaking.has(id));
     const busy = (scene?.members ?? input.members).some((m) => { const a = f.entities[m.id]?.activity; return speaking.has(m.id) || (typeof a === 'string' && (WHOLE.test(a) || TALKS.test(a))); });
     // (a wide of several, or of one who does something, is about people; one of a place, or of a Soul at rest, keeps its size)
     const going = asked?.scale === 'W' && asked.why !== 'place' && (busy || input.members.length > 1);
@@ -299,7 +281,7 @@ export class BroadcastStage {
     // planner's own lens, and no close measured C)
     this.moved = m.move || asked ? { ...out, eye: m.eye, look: m.look, fov: m.fov, ...(m.cut ? { cut: true } : {}) } : out;
     if (!asked && this.moved.fov > most) this.moved = { ...this.moved, fov: most };
-    this.stoodAt(this.moved, first ?? null, now);
+    seq?.places?.stood(this.moved.eye, this.moved.look);
     // #6883: the Souls the shot films (a scene: its group's members, the choice's focus first), for the rundown
     const shows = b.kind === 'scene' ? ids.filter((id) => !!f.entities[id]).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
     return { pose: this.moved, beat: b, lead: b.kind === 'scene' ? choice.focus : b.lead, move: m.move ?? this.traj.took, souls: shows, ...(asked ? { scale: asked.scale } : {}), ...(going ? { wide: true as const } : {}) };
@@ -309,4 +291,6 @@ export class BroadcastStage {
 const same = (a: readonly number[], b: readonly number[]) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
 /** #6509: the sequences' programme (unless `?shots=timetable`), loaded apart: the camera chunk stays as it was. */
-export const sequences = async (seed: number): Promise<Sequences> => new (await loadAlone(() => import('./broadcast-sequences.ts'))).Sequences(seed);
+export const sequences = async (seed: number): Promise<Sequences> => {
+  const [s, u] = await Promise.all([loadAlone(() => import('./broadcast-sequences.ts')), loadAlone(() => import('./used-places.ts'))]), made = new s.Sequences(seed); made.places = new u.UsedPlaces(); made.sides = new u.OtherSides(); return made;
+};

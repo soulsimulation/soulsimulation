@@ -1,0 +1,57 @@
+// #10945: where in a room Broadcast films from. A place from which a face shows (turned to the lens within `turn`, in the picture, nobody before it) comes
+// before any other, one a picture was taken from within `again` s (`near` m from it or less, looking the same way within `like`) after all others; each time
+// it was in the last `long` s costs `cost`, and as much again a place about as far off (`size` times) as the last. Interior asks it (`Interior.direct`);
+// only Broadcast's sequences hold one, so Follow never downloads it.
+import { OLD, type RoomPlan, type RoomPlans, type Shows, type Spotted } from './interior.ts';
+import { DEG } from './planner/shots.ts';
+import type { Vec3 } from './planner/subject.ts';
+import { inRing } from './space-map/space-map.ts';
+
+export { OtherSides } from './other-side.ts';
+
+export const PLACES = { turn: 75 * DEG, again: 60, long: 300, most: 40, near: 0.8, like: 30 * DEG, cost: 0.8, size: 1.4, in: 0.85, wide: 0.3, some: 0.5, by: 5, floor: 1.5 };
+const P = PLACES;
+/** Drawn doing nothing, or at rest on a seat. */
+const NOTHING = /^((idle|stand|walk|jog|run|turn).*|sit|lie|lean)$/;
+type Use = { eye: Vec3; dx: number; dz: number; far: number; at: number };
+type Drawn = Readonly<Record<string, { p?: readonly number[]; yaw?: unknown; activity?: unknown } | undefined>>;
+
+export class UsedPlaces implements Shows {
+  private uses: Use[] = []; private now = 0; private lead: readonly number[] = [0, 0, 0]; private drawn: Drawn = {}; private about: (id: string) => boolean = () => false;
+  /** This frame: who is drawn, where the shot's first Soul stands, and whom the shot is about. */
+  at(now: number, drawn: Drawn, lead: readonly number[], about: (id: string) => boolean): this {
+    if (now < this.now) this.uses = [];
+    this.now = now; this.drawn = drawn; this.lead = lead; this.about = about; return this;
+  }
+  /** The picture shown this frame, from `eye` toward `look`. It outlives a leave of the stage. */
+  stood(eye: Vec3, look: Vec3): void {
+    const x = look[0] - eye[0], z = look[2] - eye[2], l = Math.hypot(x, z) || 1, on = this.uses.at(-1), t = this.now;
+    if (on && t - on.at < 1 && Math.hypot(on.eye[0] - eye[0], on.eye[2] - eye[2]) < 0.5 && (on.dx * x + on.dz * z) / l > 0.94) { on.at = t; return; }
+    this.uses = this.uses.filter((u) => t - u.at < P.long).slice(1 - P.most);
+    this.uses.push({ eye: [eye[0], eye[1], eye[2]], dx: x / l, dz: z / l, far: Math.hypot(this.lead[0] - eye[0], this.lead[2] - eye[2]), at: t });
+  }
+  doors(p: RoomPlan): [number, number, number][] {
+    return this.uses.some((u) => this.now - u.at < P.again && inRing(p.ring, u.eye[0], u.eye[2])) ? p.spots.filter((s) => s.kind === 'door').map((s) => [s.x, s.z, 0]) : [];
+  }
+  sees(R: RoomPlans, { e, faces }: Spotted, y: number): boolean {
+    return !faces?.length || faces.some(([x, z]) => R.line(e, e[0] + (x - e[0]) * 0.85, e[1] + (y + 1.5 - e[1]) * 0.85, e[2] + (z - e[2]) * 0.85));
+  }
+  rate(s: Spotted, lead: Vec3, lens: number, aspect: number, all: readonly number[]): void {
+    const e = s.e, d = Math.hypot(e[0] - lead[0], e[2] - lead[2]) || 1, was = this.uses.at(-1)?.far, faces = this.faces(e, lead, lens, aspect, all);
+    const uses = this.uses.filter((u) => Math.hypot(u.eye[0] - e[0], u.eye[2] - e[2]) <= P.near && ((lead[0] - e[0]) * u.dx + (lead[2] - e[2]) * u.dz) / d > Math.cos(P.like));
+    s.score -= (uses.some((u) => this.now - u.at < P.again) ? 2 * OLD : 0) + (faces.length ? 0 : OLD / 5) + P.cost * (uses.length + (was && Math.max(was / d, d / was) < P.size ? 1 : 0)) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
+  }
+  /** The faces (x, z) a camera at `e` that looks at `lead` through `lens` degrees shows, of whoever does something near the shot's first Soul, or is what it is about. */
+  private faces(e: Vec3, lead: Vec3, lens: number, aspect: number, all: readonly number[]): [number, number][] {
+    const to = Math.atan2(lead[2] - e[2], lead[0] - e[0]), half = Math.atan(Math.tan((lens * DEG) / 2) * aspect * P.in), out: [number, number][] = [], [x, y, z] = this.lead;
+    for (const id in this.drawn) {
+      const b = this.drawn[id], p = b?.p, a = b?.activity; if (!p || typeof b.yaw !== 'number' || typeof a !== 'string' || a === 'sleep' || Math.hypot(p[0] - x, p[2] - z) > P.by || Math.abs(p[1] - y) > P.floor || (NOTHING.test(a) && !this.about(id))) continue;
+      const dx = p[0] - e[0], dz = p[2] - e[2], d = Math.hypot(dx, dz) || 1, way = Math.atan2(dz, dx);
+      if (Math.cos(way - to) < Math.cos(half) || Math.cos(way + Math.PI - b.yaw) < Math.cos(P.turn)) continue;
+      let free = true;
+      for (let i = 0; i < all.length && free; i += 3) { const u = ((all[i] - e[0]) * dx + (all[i + 2] - e[2]) * dz) / (d * d); if (u > 0.05 && u < 1 - 0.25 / d && Math.hypot(e[0] + dx * u - all[i], e[2] + dz * u - all[i + 2]) < P.wide) free = false; }
+      if (free) out.push([p[0], p[2]]);
+    }
+    return out;
+  }
+}

@@ -33,6 +33,8 @@ import { WholeLine } from './whole-line.ts';
 import { D, ease, CROWN, headInView, Moves, MOVES, onScreen, soulInView, turned, type Ask, type MoveIn, type MoveKind, type MoveOut, type Running, SHARES } from './broadcast-moves.ts';
 import type { Vec3 } from './planner/subject.ts';
 import { overWide } from './broadcast-wides.ts';
+import type { Sides } from './interior.ts';
+import type { UsedPlaces } from './used-places.ts';
 
 /** `returning` (#6507): these Souls were on screen in the director's memory and are back. */
 export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true;
@@ -293,6 +295,8 @@ export class Sequences {
     return this.shown(want, t);
   }
 
+  /** #10945: where pictures were taken lately; it outlives a leave of the stage. */
+  places: UsedPlaces | null = null; sides: Sides | null = null;
   private readonly line = new WholeLine();
   /** Whom a beat films. */
   private whom(b: Beat): readonly string[] { return b.kind === 'scene' && b.scene ? this.sceneMembers.get(b.scene) ?? [b.lead] : [b.lead]; }
