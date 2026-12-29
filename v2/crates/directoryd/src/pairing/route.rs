@@ -217,17 +217,22 @@ pub fn route(
                         // superseded: its card says "Replaced", never a silent overwrite
                         let replaced = text(&b, "replaces")
                             .and_then(|old| p.supersede(&old, now()).ok().flatten());
+                        // #11909: brought from the text of a signed-in person's page: offered to that person alone. Kept
+                        // before the address, by which pages on the same network are offered an unmarked one.
+                        let marked = match (text(&b, "for"), text(&b, "world")) {
+                            (Some(mark), Some(w)) => match p.ask_marked(&a.code, &mark, &w, now()) {
+                                Ok(took) => Some(took),
+                                Err(e) => return Some(refuse(500, e)),
+                            },
+                            _ => None,
+                        };
                         if let Some(ip) = from {
                             p.ask_from(&a.code, ip, now());
                         }
                         let mut answer = json!({"code": a.code, "link": format!("{}/pair?code={}", p.public_url, a.code),
                                "interval": a.interval, "replaced": replaced});
-                        // #11909: brought from the text of a signed-in person's page: offered to that person alone
-                        if let (Some(mark), Some(w)) = (text(&b, "for"), text(&b, "world")) {
-                            match p.ask_marked(&a.code, &mark, &w, now()) {
-                                Ok(took) => answer["marked"] = json!(took),
-                                Err(e) => return Some(refuse(500, e)),
-                            }
+                        if let Some(took) = marked {
+                            answer["marked"] = json!(took);
                         }
                         // #7561: a new Soul's look, kept for its birth; one refused is named here, and the request
                         // stands (the Soul is born with its seeded look)

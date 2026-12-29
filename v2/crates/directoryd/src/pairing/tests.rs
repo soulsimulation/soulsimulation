@@ -3463,10 +3463,7 @@ fn a_new_souls_card_is_only_the_persons_whose_page_asked_for_it() {
     let p = app.pairing.as_ref().unwrap();
 
     // Signed out there is no mark.
-    assert_eq!(
-        post(here, "/v1/pair/mark", json!({"world": "eden"})).0,
-        401
-    );
+    assert_eq!(post(here, "/v1/pair/mark", json!({"world": "eden"})).0, 401);
     let (adas, bens) = (mark("Ada"), mark("Ben"));
     assert_ne!(adas, bens);
     let (secret_a, fern, took) = ask(here, "Fern", "eden", Some(&adas));
@@ -3533,6 +3530,8 @@ fn a_pages_mark_ends_and_a_named_souls_request_is_its_holders() {
     }
     assert_eq!(p.ask_marked(&code, &first, "eden", T0 + 2), Ok(false));
     assert_eq!(p.mark("acct_owner", "Not A World", T0), Err("world"));
+    // answered, so that the list below holds the named Soul's alone (its mark was brought a day after T0)
+    assert_eq!(p.decline("acct_owner", &code, T0 + 3), Ok(Declined::Done));
 
     let soul = "soul-0123456789abcdef0123456789abcdef-1";
     p.register(soul, "acct_owner").expect("registered");
