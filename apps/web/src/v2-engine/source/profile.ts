@@ -68,3 +68,35 @@ export function decode(bytes: Uint8Array): unknown {
   if (at !== bytes.length) refuse('bytes after the value');
   return value;
 }
+
+/** One value out of `bytes` without building the rest: `keys` are the maps' keys on the way to it; undefined where one is not
+ *  there. For bytes already checked (a world's baseline is 9 MB, and some 60 MB as Maps). */
+export function valueAt(bytes: Uint8Array, ...keys: number[]): unknown {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let at = 0;
+  const head = (): [number, number] => {
+    if (at >= bytes.length) refuse('cut short');
+    const first = bytes[at++], info = first & 31;
+    if (info < 24) return [first >> 5, info];
+    if (info > 27) refuse('an indefinite length or a reserved head');
+    const size = 1 << (info - 24), from = at;
+    if ((at += size) > bytes.length) refuse('cut short');
+    return [first >> 5, size === 1 ? bytes[from] : size === 2 ? view.getUint16(from) : size === 4 ? view.getUint32(from) : Number(view.getBigUint64(from))];
+  };
+  const skip = () => { // no recursion: how many values are still to be passed
+    for (let left = 1; left > 0; left--) {
+      const [major, n] = head();
+      if (major === 2 || major === 3) at += n; else if (major === 4) left += n; else if (major === 5) left += 2 * n; else if (major > 5) refuse('a tag, a float or a simple value');
+    }
+  };
+  for (const key of keys) {
+    const [major, n] = head();
+    if (major !== 5) return undefined;
+    let k = 0;
+    for (; k < n; k++) { const [m, v] = head(); if (m === 0 && v === key) break; if (m === 2 || m === 3) at += v; else if (m > 1) refuse('a map key that is not a whole number'); skip(); }
+    if (k === n) return undefined;
+  }
+  const from = at;
+  skip();
+  return decode(bytes.subarray(from, at));
+}
