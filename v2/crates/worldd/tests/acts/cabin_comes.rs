@@ -68,18 +68,28 @@ fn rider(k: usize) -> Id {
     id(300 + k as u64)
 }
 
-/// The wheel, and Souls `from` its middle (mm).
-fn world(from: &[[i64; 2]]) -> Run {
+/// Souls `from` the wheel's middle (mm).
+fn riders(from: &[[i64; 2]]) -> Vec<(Id, Vec3)> {
+    let at = ride_at();
+    let near = |p: &[i64; 2]| Vec3::new(at.x + p[0] * 1000, 0, at.z + p[1] * 1000);
+    (0..).zip(from).map(|(k, p)| (rider(k), near(p))).collect()
+}
+
+/// The wheel and those Souls, as built.
+fn built(from: &[[i64; 2]]) -> Replica {
     let (g, at) = (ground(), ride_at());
-    let who: Vec<(Id, Vec3)> = (0..)
-        .zip(from)
-        .map(|(k, p)| (rider(k), Vec3::new(at.x + p[0] * 1000, 0, at.z + p[1] * 1000)))
-        .collect();
     let mut built = vec![
         create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
         borrowing(create(ride(), "test:borrower", g, at), WHEEL, &[]),
     ];
+    let who = riders(from);
     built.extend(who.iter().map(|(b, p)| create(*b, WALKER, g, *p)));
+    world_of(zone_place(), built)
+}
+
+/// They, served.
+fn world(from: &[[i64; 2]]) -> Run {
+    let (at, who) = (ride_at(), riders(from));
     let make = move || {
         let (town, ground) = super::blocked_by_whom::town_walled(at, &[]);
         let mut b = super::blocked_by_whom::standing((town, ground), &who, &[])?;
@@ -91,7 +101,7 @@ fn world(from: &[[i64; 2]]) -> Run {
         Ok(b)
     };
     let kinds = Json::Obj(vec![(WHEEL.into(), shipped())]);
-    lockstep_kinds(world_of(zone_place(), built), make, Mem::with(Vec::new()), kinds)
+    lockstep_kinds(built(from), make, Mem::with(Vec::new()), kinds)
 }
 
 fn asks(run: &Run, k: usize, form: &str, seat: Option<&str>, tick: i64) -> super::listed::Frames {
@@ -120,8 +130,8 @@ fn answered(run: &Run, rx: &super::listed::Frames, from: i64, until: i64) -> Opt
     None
 }
 
-fn sits(run: &Run, k: usize) -> Option<u64> {
-    let (on, slot) = parent(&run.replay(), rider(k));
+fn sits(run: &Run, from: &[[i64; 2]], k: usize) -> Option<u64> {
+    let (on, slot) = parent(&run.replay_on(built(from)), rider(k));
     (on == Some(ride())).then_some(slot).flatten()
 }
 
@@ -132,14 +142,15 @@ fn i11813_whoever_asks_gets_into_the_gondola_that_is_there_when_they_are() {
     for from in [[-2_600, 3_000], [-4_000, 32_000]] {
         // (over one step, 14.7 s, of the wheel)
         for asked in (1..16).step_by(3).map(|s| s * S) {
-            let run = world(&[from]);
+            let only = [from];
+            let run = world(&only);
             run_to(&run, asked - 1);
             let rx = asks(&run, 0, "eden:ride", None, asked);
             let got = answered(&run, &rx, asked, asked + 120 * S);
-            println!("#11813 from {from:?}, asked at {} s: {got:?}, in {:?}", asked / S, sits(&run, 0));
+            println!("#11813 from {from:?}, asked at {} s: {got:?}, in {:?}", asked / S, sits(&run, &only, 0));
             let (at, how, words) = got.expect("answered");
             assert_eq!(how, Ok(()), "{words}");
-            assert!(sits(&run, 0).is_some());
+            assert!(sits(&run, &only, 0).is_some());
             let walk = (from[1] - 2_400) / 1_000;
             assert!(at - asked / S <= walk + 35, "{} s, of a walk of {walk} m", at - asked / S);
             run.stop();
@@ -150,17 +161,18 @@ fn i11813_whoever_asks_gets_into_the_gondola_that_is_there_when_they_are() {
 /// Others get on while one rides, and two asked at once are given places one after the other.
 #[test]
 fn i11813_others_get_on_while_one_rides() {
-    let run = world(&[[-2_600, 3_000], [-4_000, 12_000], [-3_000, 12_000]]);
+    let from = [[-2_600, 3_000], [-4_000, 12_000], [-3_000, 12_000]];
+    let run = world(&from);
     let first = asks(&run, 0, "eden:ride", None, 1);
     let (_, how, words) = answered(&run, &first, 1, 60 * S).expect("answered");
     assert_eq!(how, Ok(()), "{words}");
     let more = [1, 2].map(|k| asks(&run, k, "eden:ride", None, 60 * S + 1));
     for (k, rx) in (1..).zip(&more) {
         let got = answered(&run, rx, 60 * S, 200 * S);
-        println!("#11813 rider {k}: {got:?}, in {:?}", sits(&run, k));
+        println!("#11813 rider {k}: {got:?}, in {:?}", sits(&run, &from, k));
         assert_eq!(got.expect("answered").1, Ok(()));
     }
-    assert!((0..3).all(|k| sits(&run, k).is_some()));
+    assert!((0..3).all(|k| sits(&run, &from, k).is_some()));
     run.stop();
 }
 
@@ -168,7 +180,8 @@ fn i11813_others_get_on_while_one_rides() {
 /// comes, and is in that one.
 #[test]
 fn i11813_a_gondola_asked_for_by_name_is_waited_for() {
-    let run = world(&[[-2_600, 3_000]]);
+    let from = [[-2_600, 3_000]];
+    let run = world(&from);
     // Gondola 9 is at the top as the world begins.
     let rx = asks(&run, 0, "eden:ride", Some("gondola_9"), 1);
     run_to(&run, 10 * S);
@@ -186,12 +199,12 @@ fn i11813_a_gondola_asked_for_by_name_is_waited_for() {
         .collect();
     println!("#11813 told: {told:?}");
     assert!(told.iter().any(|t| t.contains("is at the platform in")), "{told:?}");
-    assert_eq!(sits(&run, 0), None, "it stands at the platform");
+    assert_eq!(sits(&run, &from, 0), None, "it stands at the platform");
     let got = answered(&run, &rx, 10 * S, 240 * S);
-    println!("#11813 by name: {got:?}, in {:?}", sits(&run, 0));
+    println!("#11813 by name: {got:?}, in {:?}", sits(&run, &from, 0));
     let (at, how, words) = got.expect("answered");
     assert_eq!(how, Ok(()), "{words}");
-    assert_eq!(sits(&run, 0), Some(9));
+    assert_eq!(sits(&run, &from, 0), Some(9));
     assert!((60..180).contains(&at), "half a round: {at} s");
     run.stop();
 }
