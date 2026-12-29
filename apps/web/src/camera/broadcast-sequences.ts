@@ -97,6 +97,8 @@ export const SEQUENCES = {
     { why: 'angle', scale: 'M', move: 'still', on: 'same', len: [8, 14], fresh: true },
   ] as readonly Step[],
   loop: 2,
+  /** #10945: a scene opened again while one of it is at something: these in turn, half near, then one of them near, each longer than a still scene's. */
+  goesOn: [{ why: 'establish-again', scale: 'M', move: 'still', on: 'group', len: [11, 15] }, { why: 'establish-again', scale: 'C', move: 'still', on: 'same', len: [9, 12] }] as readonly Step[],
   /** #6509: the story ended while it is filmed: a pull-out wide, then the choice is spent. */
   closing: { why: 'closing', scale: 'W', move: 'pull-out', on: 'group', len: [6, 10] } as Step,
   /** #6577: the establish beat is a move round the story (the group tracker's orbit, dolly, crane or push, `moves`) for
@@ -319,7 +321,16 @@ export class Sequences {
     return this.shown(this.cur, t);
   }
 
+  /** #10945: how often a scene was opened again since it was last away for long, and its next picture then while one of it is at something. */
+  private readonly agains = new Map<string, number>();
+  private goingOn(t: number, choice: ProgrammeChoice, group: ProgrammeGroup, order: readonly string[], drawn: (id: string) => boolean): Held | null {
+    const at = order.filter((id) => this.talk.acting?.has(id) && drawn(id)); if (!at.length) return null;
+    const n = this.agains.get(group.id) ?? 0, steps = SEQUENCES.goesOn, step = steps[(n + (this.threes(steps[n % 2].scale) ? 1 : 0)) % 2];
+    return step.on === 'group' ? this.held(t, choice, step, 1, n, 'scene', group.id, group.id, order, 'scene') : this.held(t, choice, step, 1, n, 'member', at[(n >> 1) % at.length], group.id, order, 'scene');
+  }
+
   private shown(b: Held, t: number): Held {
+    if (b.why === 'establish-again' && b.at === t && b.scene) this.agains.set(b.scene, (this.agains.get(b.scene) ?? 0) + 1);
     if (b.move === 'round') this.roundKey = b.key;
     if (b.scene) this.shownAt.set(b.scene, t);
     if (b.kind === 'scene' && b.scene) this.wholeAt.set(b.scene, t);
@@ -353,7 +364,7 @@ export class Sequences {
   private lastShown(group: ProgrammeGroup, t: number): number {
     let last = -Infinity;
     for (const [id, at] of this.shownAt) {
-      if (t - at > SEQUENCES.rewide) { this.shownAt.delete(id); this.sceneMembers.delete(id); this.wholeAt.delete(id); continue; }
+      if (t - at > SEQUENCES.rewide) { this.shownAt.delete(id); this.agains.delete(id); this.sceneMembers.delete(id); this.wholeAt.delete(id); continue; }
       const was = this.sceneMembers.get(id) ?? [];
       if (at > last && (id === group.id || was.filter((m) => group.members.includes(m)).length >= 2)) last = at;
     }
@@ -408,7 +419,7 @@ export class Sequences {
       if (wide) return opening;
       // (#7010: and where no face may be filmed, every member just on screen, it opens again on its medium across the
       // group: it has had its wide, and each return from one Soul's shot was one more wide while Souls act)
-      return this.after(t, { ...opening, step: 1 }, choice, group, drawn)
+      return this.after(t, { ...opening, step: 1 }, choice, group, drawn) ?? this.goingOn(t, choice, group, order, drawn)
         // (the bands: unless that medium would be the third in a row, #6507 bound 3: then its wide)
         ?? (step.move === 'round' || this.threes('M') ? opening : { ...this.held(t, choice, SEQUENCES.sequence[1], 1, 0, 'scene', group.id, group.id, order, 'scene'), why: 'establish-again' });
     }
