@@ -5047,7 +5047,7 @@ fn i11827_a_soul_slides_down_the_parks_slide() {
     let text = std::fs::read_to_string(&facts).unwrap();
     let im = import_eden::load(&text).expect("Eden loads");
     let slide = im.nodes[&facts_id(&text, "park-slide")];
-    let (served, mut soul, dir) = serve(&facts, "17.0,97.0", "i11827", im.nodes["world"].scope());
+    let (served, mut soul, dir) = serve(&facts, "21.0,97.0", "i11827", im.nodes["world"].scope());
     soul.0
         .set_read_timeout(Some(Duration::from_secs(300)))
         .unwrap();
@@ -5093,7 +5093,8 @@ fn i11827_a_soul_slides_down_the_parks_slide() {
         assert!(off.abs() < 60 && p[0].abs() < 60, "over the chute: {p:?}");
     }
     let (seated, end) = rows.last().expect("a row");
-    let (x, z) = (end[0] - 20_000, end[2] - 101_500);
+    // The slide stands at (24.0, 99.5): the playground went 4 m east (#11386).
+    let (x, z) = (end[0] - 24_000, end[2] - 101_500);
     assert!(
         !seated && x.abs() < 1_500 && z.abs() < 1_500,
         "by its foot: {end:?}"
