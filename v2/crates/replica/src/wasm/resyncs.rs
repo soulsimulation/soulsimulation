@@ -308,7 +308,13 @@ pub fn edit_check_resyncs() -> String {
     let six = w.nodes.get_mut(&6).expect("put");
     six.fields.insert(defined::F_SHOWN_AS, Value::Uint(0));
     w.seal();
-    checks("shown-no-more", &w, &mut live, all, &[gone[0], gone[2], gone[3]]);
+    checks(
+        "shown-no-more",
+        &w,
+        &mut live,
+        all,
+        &[gone[0], gone[2], gone[3]],
+    );
     out
 }
 

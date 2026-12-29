@@ -402,6 +402,9 @@ fn words(tree: &Tree, entries: &Json, hidden: Hidden<'_>, s: &Stays) -> String {
         Why::InUse => "things are still of it".to_owned(),
         Why::Gone => "it is gone".to_owned(),
         Why::Nowhere if s.fact == Fact::Join => "its other end is gone".to_owned(),
+        Why::Nowhere if s.fact == Fact::Field(defined::F_SHOWN_AS) => {
+            "the kind it was shown as is gone".to_owned()
+        }
         Why::Nowhere => "what it was in is gone".to_owned(),
         Why::With(other) if other == s.thing => "it goes with what stays of it".to_owned(),
         Why::With(other) if hidden(tree, other) => "it goes with something that stays".to_owned(),

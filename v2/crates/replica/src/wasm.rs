@@ -2241,10 +2241,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     Ref::New(*name),
                     text_of(placed.get(&crate::tree::F_BORROWS)),
                 );
-                shown_now.insert(
-                    Ref::New(*name),
-                    text_of(placed.get(&defined::F_SHOWN_AS)),
-                );
+                shown_now.insert(Ref::New(*name), text_of(placed.get(&defined::F_SHOWN_AS)));
                 if placed.get(&7).is_some_and(|v| read_id(v).is_ok()) {
                     doorways.insert(Ref::New(*name));
                 }
@@ -2320,8 +2317,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         };
         // #11801: a thing that is only shown as it uses it too, while no other revision of that name stays.
         let left_out = |f: &String| definitions_gone.iter().any(|(_, g)| g == f);
-        let last = !(defines.keys())
-            .any(|f| f != full && plain(f) == plain(full) && !left_out(f));
+        let last = !(defines.keys()).any(|f| f != full && plain(f) == plain(full) && !left_out(f));
         let shown = |r: Ref| {
             let now = match (shown_now.get(&r), r) {
                 (Some(now), _) => now.as_deref(),

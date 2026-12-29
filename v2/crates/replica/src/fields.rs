@@ -297,14 +297,11 @@ mod tests {
             assert!(sets_words(&thing, field), "{field} on a thing");
         }
         assert!(!sets_words(&thing, 13), "a thing's slots are not words");
-        for field in WORDS
-            .into_iter()
-            .chain([
-                crate::tint::F_TINT,
-                crate::weathered::F_WORN,
-                crate::kinds::defined::F_SHOWN_AS,
-            ])
-        {
+        for field in WORDS.into_iter().chain([
+            crate::tint::F_TINT,
+            crate::weathered::F_WORN,
+            crate::kinds::defined::F_SHOWN_AS,
+        ]) {
             assert!(
                 sets_appearance(&thing, field),
                 "{field} is how a thing looks or is named"

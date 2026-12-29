@@ -744,7 +744,8 @@ fn refuse<T>(
 }
 
 /// An edit that passed its checks on a copy, with what the clock thread confirms at commit: for each operation, the
-/// nodes whose stamps must be no later than the planned version, and the place parents that must still be there.
+/// nodes whose stamps must be no later than the planned version, and what must still be there: a place's parent, the
+/// definition of the kind a thing is shown as.
 #[derive(Clone, Debug)]
 pub struct Checked {
     pub edit: Edit,
@@ -1004,6 +1005,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             || *v == Value::Uint(0)
             || defined::shown_as(Some(v)).is_some_and(named)
     };
+    // The definitions that kind has in this world: one of them must still be there at the commit.
+    let shown_by = |field: u64, v: &Value| -> Option<Id> {
+        let name = defined::shown_as(Some(v)).filter(|_| field == defined::F_SHOWN_AS)?;
+        let mut all = defined::nodes(tree).into_iter();
+        all.rfind(|(_, full, _)| plain(full) == name)
+            .map(|(id, _, _)| id)
+    };
     let mut definitions_gone: Vec<(usize, String)> = Vec::new();
     let mut new: BTreeMap<u64, New> = BTreeMap::new();
     let mut links = BTreeSet::new();
@@ -1204,6 +1212,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     if !shows(*f, v) {
                         return refuse(here, "edit.shown-as", defined::SHOWN_AS_MEANT);
                     }
+                    parents.extend(shown_by(*f, v).map(|id| (i, id)));
                     if let Err(why) = crate::road::check(*f, v) {
                         return refuse(here, "edit.road-malformed", why);
                     }
@@ -1303,6 +1312,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if !shows(*field, to) {
                     return refuse(here, "edit.shown-as", defined::SHOWN_AS_MEANT);
                 }
+                parents.extend(shown_by(*field, to).map(|id| (i, id)));
                 if let Err(why) = crate::road::check(*field, to) {
                     return refuse(here, "edit.road-malformed", why);
                 }
@@ -1824,8 +1834,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
         };
         // #11801: a thing that is only shown as it uses it too, while no other revision of that name stays.
         let left_out = |f: &String| definitions_gone.iter().any(|(_, g)| g == f);
-        let last = !(defined_names.iter())
-            .any(|f| f != full && plain(f) == plain(full) && !left_out(f));
+        let last =
+            !(defined_names.iter()).any(|f| f != full && plain(f) == plain(full) && !left_out(f));
         let shown = |r: Ref| {
             let held = |id| tree.handle(id).and_then(|h| tree.node(h));
             let now = match (fields.get(&(r, defined::F_SHOWN_AS)), r) {
@@ -2078,7 +2088,7 @@ pub(crate) fn known_new<'k, 'a>(
 }
 
 /// Whether the nodes a checked edit read are unchanged since it was planned, on `live`: the first that is not, as the
-/// refusal. Each place's parent must still be there.
+/// refusal. Each place's parent must still be there, and the definition of each kind a thing is shown as.
 pub fn confirm(live: &Replica, c: &Checked) -> Result<(), Refused> {
     for (i, id) in &c.reads {
         if live.stamp(*id) > c.edit.planned {

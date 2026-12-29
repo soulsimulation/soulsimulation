@@ -644,6 +644,7 @@ fn an_undo_or_redo_leaves_a_kind_a_thing_still_has() {
 /// gives back the thing's own picture and boxes, and one redo the others.
 #[test]
 fn i11801_what_a_thing_is_shown_as_is_a_kind_in_use_and_is_undone_with_its_boxes() {
+    use crate::edit::undo::{Fact, Found, Why};
     use defined::F_SHOWN_AS;
     const F_SOLIDS: u64 = 12;
     let mut w = W::new();
@@ -699,16 +700,53 @@ fn i11801_what_a_thing_is_shown_as_is_a_kind_in_use_and_is_undone_with_its_boxes
         assert_eq!(has(&w), open);
     }
     // Shown as itself again and the definition taken away in one edit, or shown so and defined in one: both go.
-    w.edit(vec![set(F_SHOWN_AS, Value::Uint(0)), remove()])
-        .expect("nothing is shown as it now");
+    let shut = own[1].clone().expect("its own boxes");
+    w.edit(vec![
+        set(F_SHOWN_AS, Value::Uint(0)),
+        set(F_SOLIDS, shut.clone()),
+        remove(),
+    ])
+    .expect("nothing is shown as it now");
     let root = w.root;
     w.edit(vec![define_op(1, root, &wide), as_wide()])
         .expect("defined and shown in one edit");
     assert_eq!(turn(&mut w, false), 0, "and undone in one");
     let t = w.live.tree();
-    let left = defined::nodes(t).into_iter().any(|(_, f, _)| f == wide_full);
+    let left = defined::nodes(t)
+        .into_iter()
+        .any(|(_, f, _)| f == wide_full);
     assert!(!left, "its definition is gone");
     assert_eq!(has(&w)[0], Some(Value::Uint(0)));
+    // An older edit undone by its number, out of its turn, shows nothing as a kind that is gone since: the look stays,
+    // and the boxes with it. Once the definition is back, it is undone whole.
+    let (def, _) = w.define(1, &wide).expect("defined again");
+    assert_eq!(has(&w), own);
+    w.edit(vec![as_wide(), set(F_SOLIDS, open[1].clone().expect("boxes"))])
+        .expect("shown as the wide one");
+    w.edit(vec![set(F_SHOWN_AS, Value::Uint(0)), set(F_SOLIDS, shut)])
+        .expect("shown as itself");
+    let (number, _) = *w.history.steps().last().expect("that edit");
+    w.edit(vec![Op::Remove {
+        node: Ref::Node(def),
+    }])
+    .expect("nothing is shown as it");
+    let by_number = |w: &mut W| {
+        w.at += 1_000;
+        let (live, world, rule) = (&mut w.live, &w.world, &mut |_: &_, _: &_| Ok(()));
+        let (of, found) = ((false, Some(number)), Found::default());
+        let r = w
+            .history
+            .turn(of, live, world, creator, w.at, &found, rule)
+            .expect("answered");
+        r.stays.iter().map(|s| (s.fact, s.why)).collect::<Vec<_>>()
+    };
+    let (look, boxes) = (Fact::Field(F_SHOWN_AS), Fact::Field(F_SOLIDS));
+    let stay = [(look, Why::Nowhere), (boxes, Why::With(bath))];
+    assert_eq!(by_number(&mut w), stay);
+    assert_eq!(has(&w), own);
+    assert_eq!(turn(&mut w, false), 0, "the definition is back");
+    assert_eq!(by_number(&mut w), []);
+    assert_eq!(has(&w), open);
 }
 
 /// #9876: the first value of a state of a creator's kind is undone to the default of the revision the thing was placed
