@@ -1537,6 +1537,66 @@ fn a_walk_to_a_low_thing_a_body_stands_on_ends_on_it() {
     assert!(mat < 1_000, "on the mat: {mat} µm from its middle");
 }
 
+/// #11708: a room so full that one body has room at its table, with a wide open doorway to the next room. The first who
+/// comes is at the table. With another there already, the next is told by its walk who stands there and what to do: it
+/// is neither sent to a place in the next room, 3 m off and in plain sight of the table, nor told that it has come.
+#[test]
+fn i11708_a_walk_to_a_table_in_a_full_room_is_told_who_stands_there() {
+    let filled = |id: &str, at: (i64, i64), half: (i64, i64), high: i64| {
+        solid(id, at, half, high)
+            .replace(
+                r#""parent": null"#,
+                r#""parent": "building", "slot": {"room": "r0c"}"#,
+            )
+            .replace(&format!(r#""world": [{}, 0, {}, 0], "#, at.0, at.1), "")
+    };
+    // About the north room's middle, (500, 3000): what is free is 1.2 m wide, from the table to the doorway in the
+    // room's east wall.
+    let full = [
+        filled("desk", (400, 0), (300, 300), 735),
+        filled("west", (-1_150, 0), (1_250, 600), 2_000),
+        filled("north", (-25, 1_750), (2_375, 1_150), 2_000),
+        filled("south", (-25, -1_750), (2_375, 1_150), 2_000),
+    ];
+    for taken in [false, true] {
+        let holder = if taken {
+            (1_550, 3_000)
+        } else {
+            (7_000, -4_700)
+        };
+        let (mut b, live, closed) = bench_on(&full, "building/floor-0", [(6_000, 3_000), holder]);
+        b.closed = Arc::new(closed);
+        let n = |name: &str| live.nodes[name];
+        let id = Id::new(Scope([0x88; 16]), 43).unwrap();
+        let asked = Asked {
+            body: n("walker"),
+            actor: Actor::Soul(n("walker")),
+            ask: Ask::Walk {
+                node: n("desk"),
+                point: None,
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        let ended = until_ended(&mut b, &live.tree, 4_000);
+        let (_, at) = b.pose(n("walker")).expect("standing");
+        let said = b.no_spot.get(&id).map(|r| r.detail.clone());
+        println!("#11708 taken {taken}: {ended:?} at {at:?}, {said:?}");
+        if !taken {
+            assert_eq!(ended, Some((id, Ok(()))));
+            assert!(at.x < 2_600_000, "in the table's room: {at:?}");
+            continue;
+        }
+        assert_eq!(ended, Some((id, Err("spot-none-free".to_owned()))));
+        let said = said.expect("why");
+        let who = replica::world_model::show(n("holder"));
+        assert!(said.contains(&format!("{who} is there; next: ")), "{said}");
+        assert!(said.len() <= 240, "{said}");
+    }
+}
+
 /// #8812 point 3, by hand: why a walk to a thing on the Mars hall's projector table ended 1.42 m from the table. Prints
 /// each place the spot table tries round the table's middle (the fine ones out to 400 mm, then rings 700 mm apart),
 /// and the nearest clear ground on a 50 mm grid. With the table at the foot of the tiers' stair (before #8413) no place
@@ -2020,4 +2080,110 @@ fn the_search_for_a_free_place_on_a_full_lawn_is_measured() {
             took[10], took[19]
         );
     }
+}
+
+/// #11708: a walk to a room by its id, and to the table on its middle, from the next room, by the wall between them:
+/// 3.5 m through the wall and some 11 m by the doors. It goes round, as it does to the bare room. Before, the place it
+/// stood on was the cheapest, and the walk was done there, in the wrong room.
+#[test]
+fn i11708_a_walk_to_a_furnished_room_or_a_thing_in_it_ends_in_that_room() {
+    let table = solid("desk", (0, 0), (585, 385), 735)
+        .replace(
+            r#""parent": null"#,
+            r#""parent": "building", "slot": {"room": "r0c"}"#,
+        )
+        .replace(r#""world": [0, 0, 0, 0], "#, "");
+    let bare: &[String] = &[];
+    let furnished = std::slice::from_ref(&table);
+    for (what, more, target) in [
+        ("the bare room", bare, "building/r0c"),
+        ("the room", furnished, "building/r0c"),
+        ("its table", furnished, "desk"),
+    ] {
+        let floor = "building/floor-0";
+        // The north room's middle is (500, 3000); the other body is out of the way in the east room.
+        let (mut b, live, closed) = bench_on(more, floor, [(500, -500), (7_000, -4_700)]);
+        b.closed = Arc::new(closed);
+        let walker = live.nodes["walker"];
+        let id = Id::new(Scope([0x88; 16]), 41).unwrap();
+        let asked = Asked {
+            body: walker,
+            actor: Actor::Soul(walker),
+            ask: Ask::Walk {
+                node: live.nodes[target],
+                point: None,
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        let ended = until_ended(&mut b, &live.tree, 4_000);
+        let (on, at) = b.pose(walker).expect("standing");
+        println!("#11708 {what}: {ended:?} at {at:?}");
+        assert_eq!(ended, Some((id, Ok(()))), "{what}");
+        assert_eq!(on, live.nodes[floor], "{what}");
+        // The room is 4.8 m by 5.8 m clear, from z 100 mm.
+        let inside = at.z > 100_000 && (at.x - 500_000).abs() < 2_400_000;
+        assert!(inside, "{what}, in the north room: {at:?}");
+    }
+}
+
+/// A deck whose record stands 8 m beside it, as a floor of an imported place has its record at the world's origin. One
+/// who stands on it is no way off it and is not turned toward the record; from the ground the distance is to the
+/// deck's edge, and that is where one turns.
+#[test]
+fn a_floor_is_as_far_as_its_nearest_point_never_as_its_record() {
+    let deck = r#"{"id": "deck", "def": "core-small@1", "ref": "core-small@1", "parent": null,
+        "pose": [-36000, 0, 27000, 0], "world": [-36000, 0, 27000, 0], "scale_ppm": 1000000, "name": "deck",
+        "floors": [{"level": 0, "y": 2000,
+            "polygon": [[8000, -3000], [14000, -3000], [14000, 3000], [8000, 3000]]}]}"#;
+    let more = [deck.to_owned()];
+    let ahead = |b: &mut Bodies, live: &import_eden::Import| {
+        assert_eq!(until_ended(b, &live.tree, 3), None);
+        let pose = b.runner.controller.body(live.nodes["walker"]).unwrap().pose;
+        pose.orientation.rotate(Vec3::new(M, 0, 0)).unwrap()
+    };
+
+    // On the deck, facing +x, away from its record.
+    let (mut b, live, closed) = bench_on(&more, "deck/floor-0", [(9_000, 0), (13_000, 2_000)]);
+    let closed = Arc::new(closed);
+    b.closed = Arc::clone(&closed);
+    let world = World {
+        tree: &live.tree,
+        closed: &closed,
+    };
+    let (walker, floor) = (live.nodes["walker"], live.nodes["deck/floor-0"]);
+    assert_eq!(b.gap_of(Some(&world), floor, walker), Some(0));
+    b.face(Some(&world), walker, floor);
+    let kept = ahead(&mut b, &live);
+    assert!(kept.x > 999_000, "as it stood: {kept:?}");
+    let id = Id::new(Scope([0x88; 16]), 42).unwrap();
+    let asked = Asked {
+        body: walker,
+        actor: Actor::Soul(walker),
+        ask: Ask::Walk {
+            node: floor,
+            point: None,
+            gait: None,
+        },
+        fallbacks: Vec::new(),
+    };
+    let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+    let ended = until_ended(&mut b, &live.tree, 1_000);
+    assert_eq!(ended, Some((id, Ok(()))));
+    assert_eq!(b.away_of.get(&id), Some(&(floor, 0)), "on it");
+
+    // On the ground 22 m east of the deck's edge and 36 m from its record, facing +x.
+    let (mut b, live, closed) = bench_with(&more);
+    let world = World {
+        tree: &live.tree,
+        closed: &closed,
+    };
+    let (walker, floor) = (live.nodes["walker"], live.nodes["deck/floor-0"]);
+    assert_eq!(b.gap_of(Some(&world), floor, walker), Some(22_000));
+    b.face(Some(&world), walker, floor);
+    let turned = ahead(&mut b, &live);
+    assert!(turned.x < -999_900, "to the deck's edge, west: {turned:?}");
 }

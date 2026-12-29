@@ -240,6 +240,14 @@ impl Body {
         &self.running
     }
 
+    /// Whether a running skill holds a resource of `class`.
+    pub fn holds_any(&self, class: Class) -> bool {
+        self.family
+            .resources
+            .iter()
+            .any(|r| r.class == class && self.holder(&r.name).is_some())
+    }
+
     /// Who holds `resource`, if anyone.
     pub fn holder(&self, resource: &Name) -> Option<u64> {
         self.running

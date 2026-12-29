@@ -1049,6 +1049,7 @@ fn a_wader_has_a_place_past_a_taken_stand_point_on_the_shore() {
     t.water.grounds.insert(who, Ground::Wading);
     let stand = um([1.5, 8.0]);
     let taken = sim::spots::Taken {
+        rested: true,
         by: None,
         contact: [800_000, 8_000_000],
         outline: None,

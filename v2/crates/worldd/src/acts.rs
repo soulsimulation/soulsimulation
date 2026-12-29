@@ -146,7 +146,7 @@ fn trodden(
 }
 
 /// `ids` as a refusal says them: "a", "a and b", "a, b and 3 more"; one kept from the reader is "somebody".
-fn named(ids: &[Option<Id>]) -> String {
+pub(crate) fn named(ids: &[Option<Id>]) -> String {
     let say =
         |id: &Option<Id>| id.map_or_else(|| "somebody".to_owned(), replica::world_model::show);
     match ids {
@@ -1290,6 +1290,18 @@ fn same_asker(query: &FormQuery, asked: &Moved, now: &Moved) -> bool {
     }
 }
 
+/// The still body `now` for the question that follows `previous` ([`FormQuery::Walk`]'s `around`): the question changes
+/// for it at most once. When it has gone, or another stands there, the ordinary way is asked and stays asked until its
+/// answer is taken, however people come and go.
+fn keep_around(previous: Option<&FormQuery>, now: (Vec3, i64)) -> Option<Box<(Vec3, i64)>> {
+    if let Some(FormQuery::Walk { around, .. }) = previous
+        && around.as_deref() != Some(&now)
+    {
+        return None;
+    }
+    Some(Box::new(now))
+}
+
 /// Whether `now` asks what `asked` asked. Where the others about a taken stand point rest may have changed since: the
 /// walk is planned past them as they were when it was asked, and looked at once more where it ends
 /// ([`Sight::kept_off`]).
@@ -1416,6 +1428,10 @@ struct MoveNext {
     walking: Arc<BTreeSet<Id>>,
 }
 
+/// A walk before a sit: its step, the seat's floor and stand point, and the still body that held it off twice, with
+/// where that stood ([`Forms::walk_around`]).
+type SeatApproach = (usize, Id, Vec3, Option<(Id, Vec3)>);
+
 /// What the runner sees: the bodies as the controller had them at the call, the town's corners and the tree.
 struct Sight<'a> {
     bodies: Arc<BTreeMap<Id, Moved>>,
@@ -1444,7 +1460,7 @@ struct Sight<'a> {
     swing_sets: BTreeMap<Id, (Id, Vec<(u64, replica::encode::Value)>)>,
     /// Each run's walk in progress right before a sit into a slot the places hold: its step, the seat's floor and its
     /// stand point on that floor (moved clear at registration when the entry's point is blocked).
-    sit_walks: BTreeMap<Id, (usize, Id, Vec3)>,
+    sit_walks: BTreeMap<Id, SeatApproach>,
     /// The bodies whose walk in progress is to be there, not to act from there ([`Forms::goal_walks`]).
     goals: BTreeSet<Id>,
     /// The move each walk in progress comes right before ([`Forms::walk_moves`]).
@@ -2002,10 +2018,12 @@ impl Sight<'_> {
         }
     }
 
-    /// Who rests on the stand point `at` of `node`, where a form's own walk of `body` at step `step` goes for the move
-    /// right after it, so that the walk cannot end there: the floor the point is on, the point there, and what the walk is
-    /// planned with instead ([`sim::spots::Taken`]). None with nobody on it, for an approach, for a move at no point its
-    /// thing's entry declares, and for a thing drawn over its own shape.
+    /// What a form's own walk of `body` at step `step` to the stand point `at` of `node` is planned with for the move
+    /// right after it: the floor the point is on, the point there, whether another body rests on it, so that the walk
+    /// cannot end there, and what the move reaches ([`sim::spots::Taken`]). None for a move at no point its thing's entry
+    /// declares, and for a thing drawn over its own shape. An approach has no stand point: it goes to the move's own
+    /// point, and who rests about that is not asked. It has none for a thing above or below the body's reach from that
+    /// floor, which no other side brings nearer.
     fn taken(
         &self,
         body: Id,
@@ -2014,9 +2032,10 @@ impl Sight<'_> {
         at: Vec3,
     ) -> Option<(Id, Vec3, sim::spots::Taken)> {
         let next = self.walk_moves.get(&body)?;
-        if self.approaches.contains(&body) || self.walks.get(&body)?.0 != step {
+        if self.walks.get(&body)?.0 != step {
             return None;
         }
+        let approach = self.approaches.contains(&body);
         let n = self.tree.node(self.tree.handle(next.thing)?)?;
         let entry = entry_in(self.kinds, self.tree, &n)?;
         let points = entry.get("points")?;
@@ -2028,12 +2047,23 @@ impl Sight<'_> {
         self.with_view(body, |view| {
             let (floor, stand) = self.on_floor(view, node, at)?;
             let flat = |p: Vec3| [p.x, p.z];
+            if approach {
+                let point = next.point.as_ref()?;
+                let feet = (floor == view.ground())
+                    .then(|| on_surface(view, floor, body, stand))
+                    .flatten()
+                    .unwrap_or(stand);
+                if self.to_thing_in(view, body, floor, feet, (&n, &entry), point)? > 0 {
+                    return None;
+                }
+            }
             // Near enough to keep a place this walk may end on from it.
             let about =
                 sim::spots::TAKEN_MOST + 2 * replica::kinds::sizes::Size::Giant.radius_mm() * 1000;
             let mut rests: Vec<(i64, Id, i64)> = (self.bodies.iter())
                 .filter(|(id, b)| {
-                    **id != body
+                    !approach
+                        && **id != body
                         && !next.walking.contains(id)
                         && b.pose.support != replica::pose::Support::Slot
                         && sim::walk::node_of(b) == floor
@@ -2047,8 +2077,8 @@ impl Sight<'_> {
             rests.sort_unstable();
             // A walk passes a body at rest this far off, so none ends nearer.
             let on_it = sim::unstick::APART + skills::route::AT_SPOT;
-            let by = rests.first().filter(|r| r.0 < on_it)?.1;
-            let by = (self.closed.tells_of(self.tree, by, Some(body))).then_some(by);
+            let on_it = rests.first().filter(|r| r.0 < on_it).map(|r| r.1);
+            let by = on_it.filter(|by| self.closed.tells_of(self.tree, *by, Some(body)));
             let on = |p: Vec3| {
                 self.carry_now(view, next.thing, p, &|f| self.same_frame(f, floor))
                     .filter(|(f, _)| *f == floor)
@@ -2057,6 +2087,7 @@ impl Sight<'_> {
             let outline = sim::spots::footprint(&entry)
                 .and_then(|([a, b, c, d], _)| Some([on(a)?, on(b)?, on(c)?, on(d)?]));
             let taken = sim::spots::Taken {
+                rested: on_it.is_some(),
                 by,
                 contact: on(contact)?,
                 outline,
@@ -2531,7 +2562,8 @@ impl Geometry for Sight<'_> {
             self.distance(body, &Effector::Held, None, next.thing, p)
                 .is_some_and(|d| d > next.reach)
         };
-        next.point.as_ref().is_some_and(far) && self.taken(body, step, node, at).is_some()
+        next.point.as_ref().is_some_and(far)
+            && (self.taken(body, step, node, at)).is_some_and(|(_, _, t)| t.rested)
     }
 
     fn plan_walk(&self, body: Id, step: usize, node: Id, at: Vec3, reach: i64) -> WalkPlan {
@@ -2561,9 +2593,9 @@ impl Geometry for Sight<'_> {
         let reach = reach.saturating_add(self.area_radius(body, step).unwrap_or(0));
         // A walk before a sit goes to the seat's own stand point, the one its sit is measured from.
         let sat = matches!(self.sit_walks.get(&body), Some(&(at_step, ..)) if at_step == step);
-        let (node, at) = match self.sit_walks.get(&body) {
-            Some(&(at_step, floor, stand)) if at_step == step => (floor, stand),
-            _ => (node, at),
+        let (node, at, held) = match self.sit_walks.get(&body) {
+            Some(&(at_step, floor, stand, held)) if at_step == step => (floor, stand, held),
+            _ => (node, at, None),
         };
         let (node, at) = self
             .area_floor(body, step, node, at, reach, shape.is_some())
@@ -2575,12 +2607,12 @@ impl Geometry for Sight<'_> {
             .then(|| self.through_host(body, step, node, at))
             .flatten()
             .unwrap_or((node, at));
-        let taken = (shape.is_none() && ring.is_none() && !sat)
+        let taken = (shape.is_none() && ring.is_none() && !sat && !self.approaches.contains(&body))
             .then(|| self.taken(body, step, node, at))
             .flatten();
         let (node, at, taken) = match taken {
-            Some((floor, p, t)) => (floor, p, Some(t)),
-            None => (node, at, None),
+            Some((floor, p, t)) if t.rested => (floor, p, Some(t)),
+            t => (node, at, t.map(|t| t.2)),
         };
         // An approach to a move's point (#3688): a point of a thing on a building with floors (an inner door) is on
         // the building's floor nearest its height, so the walk goes in to it, and once in through a link the runner
@@ -2629,7 +2661,56 @@ impl Geometry for Sight<'_> {
             }
             None => (node, at, None),
         };
+        // With no place by the point or short of it in the move's reach (a wide planter by a wall, its soil in the
+        // middle), the approach ends on another side its move reaches from. Not where a part would swing: only the aim
+        // is kept clear of that.
+        let taken = taken.or_else(|| {
+            let swings = (self.swing_sets.get(&body))
+                .is_some_and(|(thing, sets)| self.sweeps_of(*thing, sets).is_some());
+            (self.approaches.contains(&body) && shape.is_none() && !swings)
+                .then(|| self.taken(body, step, node, at))
+                .flatten()
+                .filter(|(floor, ..)| *floor == node)
+                .map(|(.., t)| t)
+        });
         let mut planning = self.planning.borrow_mut();
+        // Whether it still stands there, alone in the way and on the same dry floor, is read at every ask, the one that
+        // takes the answer too.
+        let around = held.and_then(|(by, was)| {
+            let [other] = self.near.get(&body)?.as_slice() else {
+                return None;
+            };
+            let b = self.bodies.get(&by)?;
+            if other.id != by
+                || other.end
+                || other.position != was
+                || other.velocity != Vec3::ZERO
+                || b.pose.position != was
+                || b.linear != Vec3::ZERO
+                || b.pose.frame != me.pose.frame
+                || b.pose.frame.node != node
+                || !matches!(
+                    b.pose.support,
+                    replica::pose::Support::Surface { height: 0, .. }
+                )
+                || !matches!(
+                    me.pose.support,
+                    replica::pose::Support::Surface { height: 0, .. }
+                )
+                || self.carrying.contains(&by)
+                || self.carrying.contains(&body)
+            {
+                return None;
+            }
+            let room = self
+                .builds
+                .get(&body)?
+                .size
+                .apart_mm(self.builds.get(&by)?.size)
+                * 1_000;
+            let previous = planning.current.get(&key).map(|(q, _)| &q.query);
+            keep_around(previous, (was, room))
+        });
         let query = FormQuery::Walk {
             node,
             at,
@@ -2638,6 +2719,7 @@ impl Geometry for Sight<'_> {
             ring: (ring.filter(|_| !self.approaches.contains(&body) && !sat)).map(Box::new),
             aim,
             taken: taken.map(Box::new),
+            around,
         };
         match planning.ask(key, *me, query, &self.map) {
             Some(FormResult::Walk(walk)) => {
@@ -8194,7 +8276,8 @@ impl Acts {
                     if standing && p.most() > 1 {
                         shared.entry((node, slot)).or_default().push((body, step));
                     } else if let Ok(end) = p.walk_end() {
-                        sit_walks.insert(body, (step, p.floor, end));
+                        let held = self.forms.walk_around(body);
+                        sit_walks.insert(body, (step, p.floor, end, held));
                     }
                 }
                 let walking: BTreeSet<(Id, usize)> = shared.values().flatten().copied().collect();
@@ -8239,7 +8322,7 @@ impl Acts {
                     let aimed = aim_places(&mut self.aims, (node, slot), &walkers, &free, &skip);
                     for ((body, step), k) in aimed {
                         if let Ok(end) = p.walk_end_of(k, sim::controller::Stance::Stand) {
-                            sit_walks.insert(body, (step, p.floor, end));
+                            sit_walks.insert(body, (step, p.floor, end, None));
                         }
                     }
                 }

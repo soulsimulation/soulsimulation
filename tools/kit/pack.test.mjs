@@ -50,8 +50,8 @@ test('the pack names the library, the programs and the shared files in kit.json,
   assert.equal(kit.version, version);
   assert.equal(kit.commit, commit);
   assert.deepEqual(kit.platforms, [hostPlatform()]);
-  const key = execFileSync(process.execPath, [new URL('../../v2/tools/dev/engine-build.mjs', import.meta.url).pathname, '--key'], { encoding: 'utf8' }).trim();
-  assert.equal(`${kit.sources.v2}-${kit.sources.content.slice(0, 12)}`, key, 'the engine version it was built from (#8641)');
+  const trees = JSON.parse(execFileSync(process.execPath, [new URL('../../v2/tools/dev/engine-build.mjs', import.meta.url).pathname, '--trees'], { encoding: 'utf8' }));
+  assert.deepEqual(kit.sources, trees, 'the engine sources it was built from, whole (#8641)');
   assert.match(kit.sources.content, /^[0-9a-f]{40}$/);
   assert.deepEqual(kit.library.exports, ['WasmReplica', 'initSync', 'wire_hello']);
   const names = kit.files.map(f => f.name);
