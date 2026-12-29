@@ -337,7 +337,7 @@ tests_worldd_slots() {
 # under the 45-minute limit on a hosted runner (8 Dec: worldd's 84 tests took 24 to 31 minutes a leg in six, about 13 of
 # them the cache and the release build). A measure or a timing over the same files starts its reason "a measure:" and is left out;
 # a test that fails on its first run is set aside as `fails: #<issue>, <why>` until that issue is fixed.
-# The three files the tests read by default, made by the repository's own export from the committed templates
+# The four files the tests read by default, made by the repository's own export from the committed templates
 # (v2/tools/import-eden/README.md); it imports the workspace's packages, so these legs run the pnpm install.
 # Arguments go to Eden's export: worldd's tests/eden.rs refuses Eden's facts unless exported with Eden's map, so each
 # thing names its entry (#6818); sim's Eden tests have not been checked on that export yet and keep the plain one.
@@ -347,7 +347,9 @@ export_facts() {
     node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-camp.json \
       --map content/worlds/mars/map.json --out .local/import-eden/mars-camp.facts.json &&
     node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-two.json \
-      --map content/worlds/mars/map.json --out .local/import-eden/mars-two.facts.json)
+      --map content/worlds/mars/map.json --out .local/import-eden/mars-two.facts.json &&
+    node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-bombay-beach.json \
+      --map content/worlds/mars/map.json --out .local/import-eden/mars-bombay-beach.facts.json)
 }
 # A crate's folder: crates/<crate>, or tools/<crate> for the tools' crates.
 crate_dir() { if [[ -d crates/$1 ]]; then echo "crates/$1"; else echo "tools/$1"; fi; }
