@@ -56,6 +56,8 @@ pub struct Mark {
     /// carry ends it may stand on no floor's ground (part way off a bench), so a standing spot it asks waits for that.
     pub carried: bool,
     pub staying: bool,
+    /// It lies on a floor (#11528): a crossing lands beside it where the end is wide enough.
+    pub lies: bool,
     pub spot: Option<(Target, Id)>,
     /// It stands on a floor's ground with no skill running on it: at rest, neither seated nor on its way somewhere.
     /// Such a body keeps both radii from the spot tables' places though it asks for no place (#5617).
