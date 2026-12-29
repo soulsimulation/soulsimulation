@@ -15,6 +15,8 @@ import { local } from '../browser-storage.ts';
 import { keepMakersHint } from './god-early.ts';
 import { askForWorld, wishFor, type WorldWish } from './make-world.ts';
 import { NewSoulDialog } from '../BringAgent.tsx';
+import { newSoulAsked, safeSession } from './window-approvals.ts';
+import { worldKeyFrom } from '../snapshot-prefetch.ts';
 
 export type LauncherTemplate = { id: string; name: string; description: string; batches: number; ops?: number };
 export type LauncherWorldCard = { thumbnail?: string | null; thumbnailSource?: 'owner' | 'drawn' | 'template' | 'place' | null; slug: string; name: string; basePath: string; url: string; template: string; templateName: string; createdAt: number; god: boolean; godName?: string | null; nameTag?: string | null; claimable?: boolean; souls?: number | null; entities: number | null; seq: number | null; status: string; restarts: number };
@@ -90,7 +92,7 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
         </div>
       </header>
       {/* #6422, #7073: what Souls is, the line for an agent, two choices and a short film of Eden come first, above the worlds */}
-      <HomeHero worlds={worlds} onJoin={() => setJoining(true)}/>
+      <HomeHero worlds={worlds} onJoin={() => { const w = heroWorld(worlds); if (w) newSoulAsked(safeSession(), Date.now(), worldKeyFrom(w.basePath, BASE)); setJoining(true); }}/>
       {worlds.length === 0 && (
         <div className="lh-empty">
           <p>No worlds yet. Be the first.</p>

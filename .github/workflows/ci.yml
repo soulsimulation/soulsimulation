@@ -644,6 +644,7 @@ jobs:
           path: |
             .local/crowd-gate/crowd-gate.json
             .local/crowd-gate/crowd-gate.log
+            .local/crowd-gate/part-*
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 90

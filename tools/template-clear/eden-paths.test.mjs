@@ -53,6 +53,17 @@ test('each arm of the promenade still joins it, including the harbour turn', () 
   }
 });
 
+test('the hill lane, and both ways up to it from the railway bed, climb no edge on their full width, and meet', () => {
+  const ways = ['land-hill-village-lane', 'walk-join-railway-bed', 'walk-old-10to11-n2'], y = (x, z) => height(x / 1000, z / 1000);
+  for (const name of ways) {
+    const floor = strips(named.get(name)), all = floor.flat();
+    const steps = floor.flatMap(([a, b, c, d]) => [[a, b], [d, c]]).map(([p, q]) => Math.abs(y(...p) - y(...q)) / Math.max(1, Math.hypot(p[0] - q[0], p[1] - q[1]) / 1000));
+    assert.ok(all.length && Math.max(...steps) < 0.6, `${name}: ${Math.max(...steps).toFixed(2)} m on one metre`);
+  }
+  const bed = strips(named.get('railway-bed')), lane = strips(named.get(ways[0]));
+  for (const name of ways.slice(1)) for (const end of [bed, lane]) assert.ok(strips(named.get(name)).some((p) => end.some((q) => overlap(p, q))), name);
+});
+
 test('street furniture and other freestanding solids leave the courts and beds clear', () => {
   const hits = [];
   for (const t of things) {

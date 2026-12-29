@@ -46,6 +46,12 @@ test('emitted bytes → verified world loader → SAME registry → real soup2/1
   assert(bounds[0]>0&&bounds[1]>0&&bounds[2]===0,'actual baked soup geometry changes, empty bowl has no soup triangles');
   const stale=structuredClone(f.stored);stale.hash='a'.repeat(64);kinds.apply([{id:'ground',kind:'souls:ground',parent:null,defBodies:[[f.stored.ref,JSON.stringify(stale)]]}],[]);assert.equal(kinds.held(entry),null,'mismatched live source StoredDef cannot project');
   const stands=layer.heldPicture(entry)!;assert(stands,'the bowl is still drawn as it stands on the ground, never as another thing');assert.deepEqual(stands.grip,[.12,.06,0]);stands.dispose();
+  // #11544: one made half as big again is so in the hand too, held by its own rim; as it is drawn and as a take is reckoned ahead
+  const near=(a:readonly number[],b:readonly number[],what:string)=>a.forEach((v,i)=>assert(Math.abs(v-b[i])<1e-6,`${what}: ${a} for ${b}`));
+  const plain=layer.heldPicture(entry)!,box=new THREE.Box3().setFromObject(plain.object),size=plain.bounds!;
+  for(const mode of [undefined,'probe'] as const){const big=layer.heldPicture({...entry,scale:1_500_000},mode)!;near(big.grip,[.18,.09,0],'grip');near(big.bounds!.max,size.max.map(v=>v*1.5),'bounds');
+   if(!mode)near(new THREE.Box3().setFromObject(big.object).getSize(new THREE.Vector3()).toArray(),box.getSize(new THREE.Vector3()).multiplyScalar(1.5).toArray(),'drawn');big.dispose();}
+  plain.dispose();
  }finally{drawn.delete(entry.origin);release();layer.dispose();}
 });
 test('#10416: a bowl made since is drawn in the hand from the entry of its own revision; the ties of the template\'s things stay, and another revision has no picture of it',async()=>{
