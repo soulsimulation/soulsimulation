@@ -32,7 +32,7 @@ pub(super) fn beyond(c: &Controller, body: &Body) -> Option<i64> {
     Some(match (body.pose.frame.slot.is_some(), lies) {
         (true, true) => height,
         (true, false) => height / 2,
-        (false, true) => c.lies_along(body).map_or(height, |_| half.max(0)),
+        (false, true) => c.lies(body).map_or(height, |_| half.max(0)),
         (false, false) => 0,
     })
 }

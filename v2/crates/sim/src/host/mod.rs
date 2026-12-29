@@ -72,7 +72,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::End;
 
-use crate::controller::{Controller, Driver, EndSpot, Line, Part, Stance, Track};
+use crate::controller::{Controller, Driver, EndSpot, Line, Part, Track};
 use crate::mover::Body as Moved;
 use crate::spots::Target;
 use crate::unit::{Ran, Units};
