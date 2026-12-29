@@ -190,10 +190,10 @@ export function followKind(entry: Json): FollowKind {
 /** What a look's tags (`looks.shape.tags`) say the thing is; an entry drawn by an uploaded model or by parts may have them too. */
 const tagsOf = (entry: Json): string[] => { const tags = obj(obj(entry.looks)?.shape)?.tags; return Array.isArray(tags) ? tags.filter((t): t is string => typeof t === 'string') : []; };
 /** #11169: the pieces of an uploaded model its entry says move, in metres (gen-mesh/model-parts.ts): the rows of `looks.shape.shapes`
- *  that name one (`piece`), with a role that turns about a point of its own, and that point. */
-function piecesOf(entry: Json): { parts?: { name: string; role: string; pivot: number[] }[] } {
+ *  that name one (`piece`), with a role that turns about a point of its own, and that point. `turns`: the one its seats go round with. */
+function piecesOf(entry: Json, turns?: string): { parts?: { name: string; role: string; pivot: number[] }[] } {
   const shapes = obj(obj(entry.looks)?.shape)?.shapes, rows = (Array.isArray(shapes) ? shapes : []).map(obj);
-  const parts = rows.flatMap((p) => p && typeof p.piece === 'string' && p.piece && p.piece.length <= 200 && KIT_OWN_PIVOT.has(String(p.role)) && point(p.pivot) ? [{ name: p.piece, role: String(p.role), pivot: p.pivot.map(mm) }] : []);
+  const parts = rows.flatMap((p) => p && typeof p.piece === 'string' && p.piece && p.piece.length <= 200 && (KIT_OWN_PIVOT.has(String(p.role)) || p.role === turns) && point(p.pivot) ? [{ name: p.piece, role: String(p.role), pivot: p.pivot.map(mm) }] : []);
   return parts.length ? { parts: parts.slice(0, 32) } : {};
 }
 /** The def's make, palette and state from the entry's `looks.shape`, with its looks table; null when it has none. */
@@ -223,8 +223,10 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
   if (faces.length) args = { ...args, faces };
   if (laid) args = { ...args, laid: laid.laid };
   if ((faces.length || laid) && !tags.includes('sign-text')) tags.push('sign-text');
-  return { make: { kind: 'gen', gen: 'kit/2', args }, palette, state, tags, ...(ring ? { components: { spin: { axis: ring.axis, role: ring.role, rpm: 0 } } } : {}) };
+  return { make: { kind: 'gen', gen: 'kit/2', args }, palette, state, tags, ...(ring ? { components: spinOf(ring) } : {}) };
 }
+/** #11025: the part of a ride that goes round with its seats, turned by those alone. */
+const spinOf = (r: { axis: string; role: string }) => ({ spin: { axis: r.axis, role: r.role, rpm: 0 } });
 
 /** A creator's kind's record (its bytes) as the old page's def, with the model's hash when it names one; null when it is
  *  not a `souls-entry/1` record. The def's name is the kind's, with its revision's hash, so a changed definition is a
@@ -253,7 +255,8 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   const shapes = (Array.isArray(g.parts) ? g.parts : []).map((p) => (obj(p) ? kitShape(p as Json) : null)).filter((s): s is Json => !!s);
   const upload = UPLOAD.exec(String(obj(entry.looks)?.model ?? ''));
   const own = upload || shapes.length ? null : shapeLook(entry), boxed = !upload && !shapes.length && !own;
-  const make = upload ? { kind: 'mesh' as const, asset: upload[2], ...piecesOf(entry) } : own ? own.make
+  const ring = upload ? turningParts(entry as Parameters<typeof turningParts>[0]) : null;
+  const make = upload ? { kind: 'mesh' as const, asset: upload[2], ...piecesOf(entry, ring?.role) } : own ? own.make
     : { kind: 'gen' as const, gen: 'kit/2', args: { shapes: shapes.length ? shapes : [{ kind: 'box', at: [0, box[1] / 2, 0], size: box, color: '#b8a58a' }] } };
   const colours = own ? { ...palette, ...own.palette } : palette;
   // a creator's own shapes with all the kit can do, and the light their glow throws (full-kit.ts says for which)
@@ -274,7 +277,7 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   try {
     def = defSchema.parse({ schema: 'def/1', name: named, version: 1, description: typeof card === 'string' ? card.slice(0, 4000) : '', form: 'point', make,
       size: { box }, ...(Object.keys(colours).length ? { palette: colours } : {}), ...(own && Object.keys(own.state).length ? { state: own.state } : {}),
-      ...(tags.length ? { tags } : {}), ...(boat ? { anchor: 'float' } : {}), ...(own?.components || lights.length ? { components: { ...own?.components, ...(lights.length ? { lights } : {}) } } : {}) });
+      ...(tags.length ? { tags } : {}), ...(boat ? { anchor: 'float' } : {}), ...(own?.components || ring || lights.length ? { components: { ...own?.components, ...(ring ? spinOf(ring) : {}), ...(lights.length ? { lights } : {}) } } : {}) });
   } catch (e) { if (boxed) return null; throw e; }
   const { budget: _b, ...hashable } = def;
   const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;

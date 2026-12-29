@@ -823,10 +823,41 @@ fn body_half() -> i64 {
     replica::kinds::sizes::Size::Standard.radius_mm() * 1000 / 2
 }
 
+/// The entries of things at a start: the one each names in `kinds`, or the record of the kind a creator defined in the
+/// world, read once, however many of it there are (#11169).
+struct Entries<'a> {
+    tree: &'a replica::tree::Tree,
+    kinds: &'a [(String, Json)],
+    made: std::collections::BTreeMap<String, Option<Json>>,
+}
+
+impl<'a> Entries<'a> {
+    fn new(tree: &'a replica::tree::Tree, kinds: &'a [(String, Json)]) -> Self {
+        Self {
+            tree,
+            kinds,
+            made: Default::default(),
+        }
+    }
+
+    fn of(&mut self, node: &replica::tree::NodeRef<'_>) -> Option<&Json> {
+        let name = import_eden::entry_name(node.kind().as_str(), node.fields());
+        if let Some((_, entry)) = self.kinds.iter().find(|(k, _)| k == name) {
+            return Some(entry);
+        }
+        let kind = node.kind().as_str();
+        if !self.made.contains_key(kind) {
+            let own = replica::kinds::defined::entry_named(self.tree, kind);
+            self.made.insert(kind.to_owned(), own);
+        }
+        self.made.get(kind)?.as_ref()
+    }
+}
+
 /// The runs of the registered seats `places` that move with their cabins (N14, `sim::courses::rides::seat_runs`): each
-/// ride's seats, from its entry in `kinds` (the one the thing names), carried onto the floor its seats are on, over that
-/// floor's height (its surface for the standard body), on the ride's own clock from world time 0. Each is the thing's id and its seat's run; a thing whose
-/// entry has no ride of two stops has none.
+/// ride's seats, from its entry in `kinds` (the one the thing names) or its creator's record of it, carried onto the
+/// floor its seats are on, over that floor's height (its surface for the standard body), on the ride's own clock from
+/// world time 0. Each is the thing's id and its seat's run; a thing whose entry has no ride of two stops has none.
 pub fn runs(
     town: &Town,
     kinds: &[(String, Json)],
@@ -841,13 +872,13 @@ pub fn runs(
             .or_default()
             .insert(p.place.slot, p.clone());
     }
+    let mut entries = Entries::new(&town.tree, kinds);
     let mut out = Vec::new();
     for (thing, registered) in by_thing {
         let Some(node) = town.tree.handle(thing).and_then(|h| town.tree.node(h)) else {
             continue;
         };
-        let name = import_eden::entry_name(node.kind().as_str(), node.fields());
-        let Some((_, entry)) = kinds.iter().find(|(k, _)| k == name) else {
+        let Some(entry) = entries.of(&node) else {
             continue;
         };
         if entry.get("ride").is_none() {
@@ -898,7 +929,7 @@ pub fn rides_given(
     let Some(ground) = tree.handle(town.ground) else {
         return Vec::new();
     };
-    let (mut waters, mut made) = (None, std::collections::BTreeMap::new());
+    let (mut waters, mut entries) = (None, Entries::new(tree, kinds));
     tree.children(ground)
         .unwrap_or(&[])
         .iter()
@@ -912,14 +943,7 @@ pub fn rides_given(
             if stays && !out {
                 return None;
             }
-            let name = import_eden::entry_name(n.kind().as_str(), n.fields());
-            let entry = match kinds.iter().find(|(k, _)| k == name) {
-                Some((_, entry)) => entry,
-                // A kind defined in the world: its record is read once, however many of it there are.
-                None => (made.entry(n.kind().as_str().to_owned()))
-                    .or_insert_with_key(|kind| replica::kinds::defined::entry_named(tree, kind))
-                    .as_ref()?,
-            };
+            let entry = entries.of(&n)?;
             crate::courses::has_own(entry).then_some(())?;
             let read = || sim::courses::punts::waters_of(tree, town.ground).unwrap_or_default();
             let c = crate::courses::own_at(entry, at, waters.get_or_insert_with(read));
@@ -943,6 +967,7 @@ pub fn ride_trips(
     given: &[(Id, Option<sim::courses::Course>)],
 ) -> Vec<(Id, Vec<(u64, replica::encode::Value)>)> {
     let things: std::collections::BTreeSet<Id> = places.iter().map(|p| p.thing).collect();
+    let mut entries = Entries::new(&town.tree, kinds);
     things
         .into_iter()
         .filter_map(|thing| {
@@ -950,8 +975,7 @@ pub fn ride_trips(
             let on = node.fields().contains_key(&replica::schedule::F_COURSE)
                 || given.iter().any(|(id, c)| *id == thing && c.is_some());
             on.then_some(())?;
-            let name = import_eden::entry_name(node.kind().as_str(), node.fields());
-            let (_, entry) = kinds.iter().find(|(k, _)| k == name)?;
+            let entry = entries.of(&node)?;
             sim::courses::rides::Ride::of(entry)?
                 .loops_aloft()
                 .then_some(())?;

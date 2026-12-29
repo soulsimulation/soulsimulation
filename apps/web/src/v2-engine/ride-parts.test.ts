@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { buildKit, parseKitArgs } from '../gen-mesh/kit.mesh.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
+import { setOnPivots, type ModelPart } from '../gen-mesh/model-parts.ts';
 import { animate, hasMotion } from '../gen-mesh/motion.ts';
 import { kindDef } from './creator-kinds.ts';
 import { coursePlaces, placeAt, seatKey, type CourseAt } from './course-samples.ts';
@@ -78,4 +79,19 @@ test('#11025: a seat that stands is posted by where it stands, not ten times a s
   for (let s = 0; s <= 60; s += 0.05) assert.ok(Math.abs(placeAt(seat, T + s * S)![0] / S - x(s)) < 0.12, `at ${s.toFixed(2)} s`);
   assert.ok(seat.length / 4 < 120 && asked < 260, `${seat.length / 4} places from ${asked} asks, not 601`);
   assert.equal(coursePlaces(at, [{ id: 'r', course: new Uint8Array([1]) }], T, T + 60 * S).r!.length / 4, 601, 'a thing on its own way as before');
+});
+
+test('#11169: a merry-go-round of a creator\'s own, drawn by one uploaded file, turns the piece its entry names with its riders; without the row the file stands as it is', () => {
+  const e = entry('carousel') as Entry & { looks: { model?: string; shape: unknown } }, rests = seats(e), hub = [0, 1, 2].map((i) => rests.reduce((n, p) => n + p[i], 0) / rests.length * 1000);
+  e.kind = 'yard:whirl'; e.looks.model = `upload:1220${'a'.repeat(64)}`; e.looks.shape = { shapes: [{ piece: 'Platform', role: 'wheel', pivot: hub }] };
+  const read = (x: Entry) => kindDef(`${x.kind}@1220abcdef`, new TextEncoder().encode(JSON.stringify(x)))!.def, def = read(e);
+  assert.equal(def.make.kind, 'mesh'); assert.ok(hasMotion(def));
+  const file = new THREE.Group(), deck = new THREE.Object3D(), roof = new THREE.Object3D(), obj = new THREE.Group(); deck.name = 'Platform'; file.add(deck, roof); obj.add(file);
+  const mark = new THREE.Object3D(); mark.position.set(...rests[0]); deck.add(mark);
+  setOnPivots(obj, file, (def.make as unknown as { parts: ModelPart[] }).parts);
+  for (let k = 0; k <= 24; k++) {
+    const now = round(rests, 'y', k / 24 * Math.PI * 2); step({ def, obj: obj as never }, rests, now);
+    assert.ok(mark.getWorldPosition(new THREE.Vector3()).distanceTo(new THREE.Vector3(...now[0])) < 0.01, `step ${k}`); assert.equal(roof.getWorldQuaternion(new THREE.Quaternion()).y, 0);
+  }
+  const { shape: _s, ...plain } = e.looks; assert.equal(hasMotion(read({ ...e, looks: plain } as never)), false);
 });

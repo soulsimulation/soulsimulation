@@ -12,6 +12,8 @@ use replica::schedule::{F_COURSE, F_STEER};
 mod gives_way;
 #[path = "own_driven.rs"]
 mod own;
+#[path = "own_rides.rs"]
+mod own_rides;
 
 /// The edges of two waters, least and most x and z, mm.
 const POND: [i64; 4] = [8_000, 48_000, -125_000, -80_000];
