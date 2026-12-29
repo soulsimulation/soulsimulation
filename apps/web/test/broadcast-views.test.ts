@@ -184,6 +184,8 @@ test('#12020: a view of where Souls are stands as near as most of them allow, an
     const z = d.reduce((a, x, i) => a + x * f[i], 0) / l, across = (-f[2] * d[0] + f[0] * d[2]) / flat, k = Math.tan(22.5 * DEG); return z > 0 && Math.abs(across) < z * k * 16 / 9 && Math.sqrt(Math.max(0, d.reduce((a, x) => a + x * x, 0) - z * z - across * across)) < z * k; };
   // six at work within a few metres, a seventh twenty-eight metres off
   const six = [0, 1, 2, 3, 4, 5].map(i => body('w' + i, 100 + 3 * (i % 3), 100 + 4 * Math.floor(i / 3))), seventh = body('off', 128, 100), [v, ...more] = area([...six, seventh]);
+  // (how near they are to it goes by the middle of all seven, as before: it does not come more often for standing nearer)
+  assert.deepEqual(v.of, clusters([...six, seventh])[0].c); assert.notDeepEqual([...v.target], [v.of![0], v.of![1] + 1, v.of![2]]);
   assert.equal(more.length, 0); assert.equal(v.id, 'area:3,3'); assert.equal(v.label, 'Where 7 Souls are');
   for (const b of six) { assert.ok(tall(v, b) > .05, `${b.id} can be told: ${(100 * tall(v, b)).toFixed(1)} % of the picture`); assert.ok(inPicture(v, b), b.id + ' is in the picture'); }
   // the wider they stand, the higher; and all it is about are in the picture
