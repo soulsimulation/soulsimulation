@@ -18,7 +18,7 @@ export const hintAccount = (s: HintSession): string | null => s.scope ?? s.label
 
 /** The account this browser last saw as this world's god, or null. */
 export function godHint(): string | null { try { return local()?.getItem(KEY) ?? null; } catch { return null; } }
-export function keepGodHint(account: string) { try { const s = local(); if (s && s.getItem(KEY) !== account) s.setItem(KEY, account); } catch { /* storage disabled */ } }
+export function keepGodHint(account: string) { try { const s = local(); if (s && s.getItem(KEY) !== account) s.setItem(KEY, account); } catch { /* storage disabled */ } keepSubject(); }
 /** #6461: the browser that makes a world keeps its maker's hint for it, so the new world's page draws God from its first
  *  paint as for a returning owner. `account` is what `hintAccount` will give on that world's page. */
 export function keepGodHintFor(world: string, account: string) { try { local()?.setItem(PREFIX + world, account); } catch { /* storage full */ } }
@@ -38,7 +38,29 @@ export async function keepMakersHint(url: string, made: { mode: string; creator?
     if (r.ok && typeof account === 'string' && account.startsWith('acct_')) keepGodHintFor(world, account);
   } catch { /* not known in time: nothing kept */ }
 }
-export function dropGodHint() { try { local()?.removeItem(KEY); local()?.removeItem(GRANT); } catch { /* storage disabled */ } }
+export function dropGodHint() { try { local()?.removeItem(KEY); local()?.removeItem(GRANT); local()?.removeItem(SUBJECT); } catch { /* storage disabled */ } }
+
+/** The hint's account as the sign-in provider names it (its subject), kept once the world's sign-in check has bound the
+ *  two. On the next visit the provider's sign-in alone then says that this is the hint's own account, a round trip before
+ *  the check answers (`ownsHint`). */
+const SUBJECT = 'sim.godSubject:' + worldKey;
+let bound: { account: string; subject: string } | null = null;
+/** ClerkBridge: the world's sign-in check says that `subject` is `account`. */
+export function boundSignIn(account: string, subject: string) { bound = { account, subject }; keepSubject(); }
+function keepSubject() {
+  if (!bound || godHint() !== bound.account) return;
+  try { const s = local(), v = JSON.stringify(bound); if (s && s.getItem(SUBJECT) !== v) s.setItem(SUBJECT, v); } catch { /* storage disabled */ }
+}
+/** Whether the provider's `subject` is the account this browser's hint is for, as an earlier visit's check bound them. */
+export function ownsHint(subject: string): boolean {
+  try { const k = JSON.parse(local()?.getItem(SUBJECT) ?? 'null') as { account?: unknown; subject?: unknown } | null; return !!k && k.subject === subject && typeof k.account === 'string' && k.account === godHint(); } catch { return false; }
+}
+/** The world's exchange, which God Mode's panel waits for, asked with the provider's `token` beside the world's sign-in
+ *  check instead of after it: for the hint's own sign-in only, and once, since the creator's `who` takes that answer. */
+export async function exchangeBesideCheck(subject: string, token: string, load = () => import('../v2-engine/creator-socket.ts')): Promise<void> {
+  if (!ownsHint(subject)) return;
+  try { (await load()).askEarly(subject, token); } catch { /* the panel asks, as before */ }
+}
 
 /** #7516: the creator grant the world last gave this browser's owner (its agent's line), kept with the hint's account,
  *  so God Mode opened before the world answers again shows the line at once. Pairing with it still asks the owner. */
