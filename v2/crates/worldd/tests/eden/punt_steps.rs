@@ -17,7 +17,11 @@ use std::collections::BTreeSet;
 /// The kind's record, as its creator defines it.
 const RECORD: &str = include_str!("punt_steps.json");
 /// Where the thing is placed, µm: the middle of the template's twelve boards, its foot 2.2 m under the path.
-const AT: Vec3 = Vec3::new(-32_400_000, -2_200_000, 0);
+const AT: Vec3 = Vec3 {
+    x: -32_400_000,
+    y: -2_200_000,
+    z: 0,
+};
 /// The template's place of the steps.
 const PLACE: &str = "commons-steps-down-to-the-punt";
 const CLASSES: [&str; 5] = ["small", "standard", "medium", "large", "giant"];
