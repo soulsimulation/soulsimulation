@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BARS, check, page, record } from './check.mjs';
+import { BARS, check, page, record, stood } from './check.mjs';
 
 const here = (f) => fileURLToPath(new URL(f, import.meta.url));
 const SCENES = ['mingle-24', 'event-60', 'indoors-12', 'gather-50'];
@@ -70,6 +70,21 @@ test('a missing scene, a missing bar, a figure that is no number, other seeds, a
   assert.match(check(panic, limits).faults[0], /indoors-12: 0 faults and 1 panics/);
 });
 
+test('a bar counted over more seeds than a night\'s three takes them from the parts, and is a fault when one is missing', () => {
+  const own = structuredClone(limits);
+  own.scenes['event-60'].bars[4] = { main: [9], limit: [17], seeds: 9, why: 'by hand' };
+  const part = (from, each) => ({ scenes: [report(0, from, each).scenes[1]] });
+  // Three seeds of 1 to 3 each: 6 a report.
+  assert.deepEqual(check(report(3), own, [part(3, 1), part(6, 1)]).faults, ['event-60 bar 4 (what 4): 18, over the limit 17 (main was 9 at aaaaaaaaa)']);
+  const quiet = [part(3, 0), part(6, 0)];
+  assert.deepEqual(check(report(3), own, quiet).faults, []);
+  assert.match(check(report(3), own, quiet).missed.join(), /event-60 bar 4 \(what 4\): 12 over 9 seeds, the bar is 0/);
+  for (const parts of [[], [part(3, 1)], [part(3, 1), part(3, 1)], [part(3, 1), null]])
+    assert.match(check(report(3), own, parts).faults[0], /event-60 bar 4: its limit is for 9 seeds/);
+  const rested = part(3, 1); rested.scenes[0].by_seed.forEach((e) => { e.rest_s = 1.25; });
+  assert.ok(stood([report(3), rested]).includes('event-60: 12 pairs at rest too near over 6 seeds, 3.75 s in all'));
+});
+
 test('the command: exit 0 and no `not ok` within the limits; exit 1 and a `not ok` line when worse or with no report', () => {
   const dir = mkdtempSync(join(tmpdir(), 'crowd-gate-check-'));
   try {
@@ -97,4 +112,8 @@ test('the committed limits hold every scene the gate runs and every bar', () => 
   const kept = JSON.parse(readFileSync(here('limits.json'), 'utf8'));
   assert.deepEqual(Object.keys(kept.scenes), scenes);
   for (const s of Object.values(kept.scenes)) assert.deepEqual(Object.keys(s.bars).map(Number), BARS);
+  // The seeds run.sh's parts add are those the one bar is counted over.
+  const parts = [...readFileSync(here('run.sh'), 'utf8').matchAll(/part \d (\d+) (\d+) &/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  const seeds = [0, 1, 2, ...parts.flatMap(([from, n]) => Array.from({ length: n }, (_, i) => from + i))];
+  assert.deepEqual(seeds, Array.from({ length: kept.scenes['event-60'].bars[4].seeds }, (_, i) => i));
 });

@@ -104,11 +104,13 @@
     },
     "4": {
      "main": [
-      1
+      10
      ],
      "limit": [
-      3
-     ]
+      17
+     ],
+     "seeds": 20,
+     "why": "6b4ed164a gave 10 and 0.203 gave 8 over seeds 0 to 19: 0.45 a seed, spread 0.75, so 20 seeds give 9, spread 3.3; one draw of 20 in a hundred is over 17"
     },
     "5": {
      "main": [

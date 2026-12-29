@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The crowd gate (#6523): one command, one verdict, absolute bars. Eden 2026 served in lockstep in one process
 # (`v2/crates/worldd/tests/acts/crowd_gate.rs`), four scenes of ten world-minutes, three seeds each, the first seed of
-# each run twice. Prints a table per scene and `crowd-gate: PASS` or `crowd-gate: FAIL` (exit 0 or 1), and writes
+# each run twice. Beside them two parts more of `event-60`, seeds 3 to 11 and 12 to 19: its bar 4 is read over 20 seeds
+# (limits.json). Prints a table per scene and `crowd-gate: PASS` or `crowd-gate: FAIL` (exit 0 or 1), and writes
 # `.local/crowd-gate/crowd-gate.json` and the full log beside it.
 #
 #   v2/tools/bench/crowd-gate/run.sh [--fast]     # --fast: one seed a scene
@@ -27,12 +28,21 @@ fi
 facts=$(cd "$(dirname "$facts")" && pwd)/$(basename "$facts")
 out=$root/.local/crowd-gate
 mkdir -p "$out"
-rm -f "$out/crowd-gate.json" # an older run's report is never read as this one's
+rm -f "$out"/crowd-gate.json "$out"/part-*/crowd-gate.json # an older run's report is never read as this one's
 cd "$root/v2"
 cargo build -p worldd --release --tests --quiet
+part() { # <name> <first seed> <seeds>
+  mkdir -p "$out/part-$1"
+  EDEN_FACTS=$facts CROWD_GATE_SCENES=event-60 CROWD_GATE_ONCE=1 CROWD_GATE_SEED_FROM=$2 CROWD_GATE_SEEDS=$3 \
+    CROWD_GATE_OUT=$out/part-$1 \
+    cargo test -p worldd --release --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact \
+    >"$out/part-$1/crowd-gate.log" 2>&1 || true
+}
+if [[ $seeds == 3 ]]; then part 1 3 9 & part 2 12 8 & fi
 EDEN_FACTS=$facts CROWD_GATE_SEEDS=$seeds CROWD_GATE_OUT=$out \
   cargo test -p worldd --release --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact \
   >"$out/crowd-gate.log" 2>&1 || true
+wait
 grep -E '^(crowd-gate|  )' "$out/crowd-gate.log" || true
 grep -q '^crowd-gate: PASS' "$out/crowd-gate.log" && exit 0
 grep -q '^crowd-gate: FAIL' "$out/crowd-gate.log" && exit 1
