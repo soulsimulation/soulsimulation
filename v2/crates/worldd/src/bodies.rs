@@ -4311,8 +4311,9 @@ impl Bodies {
                         None => gap,
                     };
                     if let (Some(by), Some(mm)) = (by, gap) {
-                        let told =
-                            |thing: &Id| world.is_none_or(|w| w.closed.tells_of(w.tree, *thing, None));
+                        let told = |thing: &Id| {
+                            world.is_none_or(|w| w.closed.tells_of(w.tree, *thing, None))
+                        };
                         let thing = by.thing.filter(told).map(|thing| (thing, None));
                         self.goal_moved.insert(id, (mm, thing));
                     }

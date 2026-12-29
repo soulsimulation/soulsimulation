@@ -1267,6 +1267,14 @@ impl Run {
         worn.unwrap_or_else(|e| panic!("wear {class}: {e}"));
     }
 
+    /// The same, once it has walked to `at` of the open ground, mm: where a smaller body ended close to a wall or an edge
+    /// a larger one may have no room.
+    fn wear_in_the_open(&mut self, class: &str, at: [i64; 3]) {
+        let ground = self.id("ground");
+        self.souls[1].0.walk(ground, at);
+        self.wear(class);
+    }
+
     /// The facts' name of a node.
     fn named(&self, id: Id) -> String {
         let found = self.im.nodes.iter().find(|(_, n)| **n == id);
@@ -1458,7 +1466,7 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
     let mut wrong = Vec::new();
     for class in ["standard", "medium"] {
         if class == "medium" {
-            r.wear(class);
+            r.wear_in_the_open(class, outside.1);
         }
         for (what, from, point, want, moved) in [
             ("outside the building", outside, outer, "ground", true),
@@ -1518,7 +1526,7 @@ fn i11757_a_point_close_to_a_cottage_wall_is_walked_to_in_its_room() {
     let mut wrong = Vec::new();
     for class in ["standard", "medium"] {
         if class == "medium" {
-            r.wear(class);
+            r.wear_in_the_open(class, [35_175, 0, 22_000]);
         }
         for (what, from) in [
             ("from outside", ("ground", [35_175, 0, 22_000])),
