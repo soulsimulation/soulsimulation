@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { Builder, buildOnce, letGoShapes, sharedGeometryCount } from './gen-mesh/building-kit.ts';
 import { farGeometry, together } from './far-forms.ts';
 
 const lit = (hex: number) => new THREE.MeshStandardMaterial({ color: hex });
@@ -23,4 +24,13 @@ test('#8120: wings and storeys that touch are one house, a street of joined hous
   assert.deepEqual(['hall', 'storey', 'wing'].map((id) => Math.round(g.get(id)!.x * 1000)), [3025, 3025, 3025]); assert.equal(g.has('alone'), false);
   const street = together(Array.from({ length: 20 }, (_, i) => box('h' + i, i * 8, 0))), radii = [...street.values()].map((s) => s.r);
   assert.ok(Math.max(...radii) <= 25 && new Set([...street.values()].map((s) => s.x)).size > 3);
+});
+
+test('#8120: what is built once stays in no store, and its arrays are given back', () => {
+  const made = () => { const b = new Builder(); b.group = 'g'; b.box(0, 0, 0, 1, 1, 1, '#ffffff'); const root = new THREE.Group(); for (const g of b.emit(materials).groups.values()) root.add(g); return root; };
+  const materials = { get: () => new THREE.MeshBasicMaterial() } as unknown as Parameters<Builder['emit']>[0], first = (r: THREE.Object3D) => { let g: THREE.BufferGeometry | null = null; r.traverse((o) => { g ??= (o as THREE.Mesh).geometry ?? null; }); return g! as THREE.BufferGeometry; };
+  const before = sharedGeometryCount(), once = buildOnce(made); assert.equal(sharedGeometryCount(), before);
+  letGoShapes(once); assert.equal(first(once).attributes.position!.array.length, 0);
+  const kept = made(); assert.equal(sharedGeometryCount(), before + 1);
+  const again = buildOnce(made); assert.equal(first(again), first(kept)); letGoShapes(again); assert.ok(first(kept).attributes.position!.array.length > 0, 'a shape that is drawn stays');
 });
