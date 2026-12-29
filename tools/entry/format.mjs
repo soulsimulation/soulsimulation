@@ -527,7 +527,7 @@ export function validateEntry(entry) {
   if (entry.geometry !== undefined) {
     if (!isObj(entry.geometry)) err('geometry', 'an object');
     else {
-      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'deck', 'border', 'doorway', 'while', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
+      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'deck', 'border', 'doorway', 'while', 'under', 'clear_mm', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
       // The thing's own walk boxes, [cx, cz, hx, hz, yaw_mdeg, y0, y1] in whole mm, as the engine reads them (solids_of).
       const sol = entry.geometry.solids_mm;
       const boxed = v => Array.isArray(v) && v.length > 0 && v.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]);
@@ -593,6 +593,9 @@ export function validateEntry(entry) {
       if (entry.geometry.front !== undefined && !FRONTS.includes(entry.geometry.front)) err('geometry.front', `one of ${FRONTS.join(', ')}: "z" is the front the frame names, "none" a thing with no front (a round table)`);
       // The ground under its slots (E107): "boxed", the default, blocks the span of its legs up to a seat or a top; "open" never does (a rack's parts).
       if (entry.geometry.under !== undefined && !['boxed', 'open'].includes(entry.geometry.under)) err('geometry.under', '"boxed" (the default) or "open": whether the ground under its slots is blocked');
+      // How far round its middle nobody sits, kneels or lies down on the ground, as worldd's acts/free_ground.rs reads it (#11864).
+      const clear = entry.geometry.clear_mm;
+      if (clear !== undefined && !(isInt(clear) && clear >= 1 && clear <= 2500)) err('geometry.clear_mm', 'a whole number of mm, 1 to 2500: how far round its middle nobody sits or lies down on the ground');
     }
   }
 

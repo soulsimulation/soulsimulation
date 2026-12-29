@@ -1,12 +1,14 @@
 //! Where a body may go down on the ground (#11864, [`sim::forms::free_ground`]): the stretch it takes there, on the walkers'
 //! map of its own size, which leaves out what stands on the ground, and clear of every other body.
+use replica::encode::Value;
 use replica::ids::Id;
 use replica::pose::{Support, Vec3};
+use replica::rules::json::Value as Json;
 use sim::forms::free_ground::{Down, Free, Lain};
 use sim::spots::{flat, to_segment};
 use sim::walk::town::View;
 
-use super::Sight;
+use super::{Sight, entry_as_written};
 
 /// How far apart the points of a stretch are that are looked up on the map, µm: under a body's radius.
 const SAMPLE: i64 = 200_000;
@@ -85,8 +87,18 @@ fn apart([a, b]: Line, [c, d]: Line) -> i64 {
 /// Another body near: who, the line it takes and its radius, µm.
 type Other = (Id, Line, i64);
 
-/// Whether what stands on the ground of `node` leaves all of `line` free.
-fn clear(view: &View<'_>, node: Id, [a, b]: Line) -> bool {
+/// A round of ground that is no place to go down on: its middle and how far out it goes, µm (`geometry.clear_mm`).
+type Round = (Vec3, i64);
+
+/// Whether what stands on the ground of `node` leaves all of `line` free, for a body of radius `radius` that keeps out of
+/// `rounds`.
+fn clear(view: &View<'_>, node: Id, [a, b]: Line, (rounds, radius): (&[Round], i64)) -> bool {
+    if rounds
+        .iter()
+        .any(|(p, far)| to_segment(*p, a, b) < far + radius)
+    {
+        return false;
+    }
     let n = flat(a, b) / SAMPLE + 1;
     (0..=n).all(|k| {
         let part = |a: i64, b: i64| a + (b - a) * k / n;
@@ -108,6 +120,30 @@ impl Sight<'_> {
         let tall = self.tall_of(body);
         let ends = down.along(tall, self.radius_of(body));
         ends.map(|by| along(p, ahead, by))
+    }
+
+    /// The rounds about the things on `node` near `at` that are no place to go down on, as their entries say.
+    fn kept_clear(&self, node: Id, at: Vec3) -> Vec<Round> {
+        let on = (self.tree.handle(node)).and_then(|h| self.tree.children(h));
+        let things = on.unwrap_or_default().iter();
+        let near = things.filter_map(|h| {
+            let n = self.tree.node(*h)?;
+            let p = n.place().filter(|_| n.slot().is_none())?.position;
+            if flat(p, at) > NEAR {
+                return None;
+            }
+            let entry = entry_as_written(self.kinds, self.tree, &n)?;
+            let far = match entry.get("geometry")?.get("clear_mm")? {
+                Json::Int(far) => i64::try_from(*far).ok()?,
+                _ => return None,
+            };
+            let size = match n.fields().get(&import_eden::F_SCALE) {
+                Some(Value::Uint(u)) => i64::try_from(*u).ok()?,
+                _ => 1_000_000,
+            };
+            Some((p, far.checked_mul(size)? / 1000))
+        });
+        near.collect()
     }
 
     /// [`sim::moves::Reach::free_ground`].
@@ -193,6 +229,8 @@ impl Sight<'_> {
             };
             return Some(way.map_or_else(|| overlapped(here), turned));
         }
+        let rounds = self.kept_clear(node, at);
+        let keeps = (rounds.as_slice(), radius);
         self.with_view(mine.body, |view| {
             // The map ends a hand's width from what stands on the ground: one who stands nearer to it than that is judged
             // from the ground beside it. With none so near, the world does not know the ground there.
@@ -205,17 +243,19 @@ impl Sight<'_> {
                 .filter(|p| view.on_map(node, *p))
                 .or_else(near_by)?;
             let here = line(at, ahead);
-            if free(here, 0) && (again || clear(view, node, here)) {
-                return Some(Free::Here);
-            }
             let fits = |p: Vec3, faces: Vec3| {
                 let l = line(p, faces);
-                free(l, SPARE) && clear(view, node, l)
+                free(l, SPARE) && clear(view, node, l, keeps)
             };
             let there = |p: Vec3, faces: Vec3| Free::There {
                 by: Vec3::new(p.x - stands.x, 0, p.z - stands.z),
                 faces,
             };
+            if free(here, 0) && (again || clear(view, node, here, keeps)) {
+                // One who stands off the map steps onto it: that is the place that was judged.
+                let moves = !again && at != stands;
+                return Some(if moves { there(at, ahead) } else { Free::Here });
+            }
             let ways = |turns: &'static [usize]| turns.iter().map(move |&k| turned(ahead, k));
             if let Some(faces) = ways(&TURNS).find(|f| fits(at, *f)) {
                 return Some(there(at, faces));
@@ -224,7 +264,7 @@ impl Sight<'_> {
                 for way in ways(&TURNS) {
                     let p = along(at, way, ring * RING);
                     // A few steps over free ground, never round a wall.
-                    if !clear(view, node, [at, p])
+                    if !clear(view, node, [at, p], (&[], 0))
                         || view.stand_reached(node, p, (node, at)).is_none()
                     {
                         continue;

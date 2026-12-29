@@ -84,9 +84,9 @@ fn i11864_two_sit_on_the_lawn_and_a_third_lies_clear_of_them() {
 /// a moment after the other.
 #[test]
 fn i11864_three_who_warmed_at_one_fire_watch_the_stars_beside_it() {
-    /// Where the fire is, µm, and how far out its ring of stones goes.
+    /// Where the fire is, µm, and how far out its ring of stones goes, as its entry says.
     const FIRE: [i64; 2] = [-36 * M, 30 * M];
-    const STONES: i64 = 510_000;
+    const STONES: i64 = 900_000;
     const RADIUS: i64 = 280_000;
     let d = scratch("firestars");
     let entries = d.join("entries");
