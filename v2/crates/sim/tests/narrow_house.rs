@@ -7,7 +7,7 @@ mod common;
 use common::{id, town_of, walked};
 use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Quat, Vec3};
-use sim::ground::scene::solids_under;
+use sim::ground::scene::{solids_under, xform_to};
 use sim::ground::with_clearance;
 use sim::links::swept::met;
 use testworld::{CORRIDOR_WIDTH, DOOR_NARROW, STOREY};
@@ -53,32 +53,38 @@ fn i11952_a_medium_body_goes_through_a_doorway_of_900_mm() {
             let (ticks, line) = walked(&mut t, body, size, nodes[to.0], to.1)
                 .unwrap_or_else(|why| panic!("{what}: {why}"));
             let floor = nodes["building/floor-1"];
-            let line: Vec<Vec3> = (line.into_iter())
-                .filter(|(f, p)| *f == floor && p.y == STOREY * 1_000)
-                .map(|(_, p)| p)
-                .collect();
             let h = t.tree.handle(floor).unwrap();
             let n = t.tree.node(h).unwrap();
-            assert_eq!(
-                n.place().map_or(Vec3::ZERO, |p| p.position),
-                Vec3::ZERO,
-                "its floor is measured as the house is"
-            );
             let house = t.tree.handle(n.parent().unwrap()).unwrap();
+            // Every place it was at, as the house has it, whatever it stood on then: also in the doorway itself.
+            let line: Vec<Vec3> = (line.into_iter())
+                .filter_map(|(f, p)| {
+                    let on = xform_to(&t.tree, t.tree.handle(f)?, house).ok()?;
+                    on.point(p).ok()
+                })
+                .collect();
             let solids = solids_under(&t.tree, house, house).expect("the house's solids");
-            // Its clearance, less the ground's rounding: a medium body may go nearer to a wall than its ways there make it.
+            // From one place to the next on the upper floor: how near it came to what stands in the house, less the
+            // ground's rounding.
             let radius = size.radius_mm();
-            let keeps = (with_clearance(radius) - 5).max(radius) * 1_000;
-            let near = met(&line, &solids, keeps);
-            assert!(
-                near.is_empty(),
-                "{what}: it keeps clear of {:?}",
-                near.first()
-                    .map(|m| (line[m.stretch], solids[m.solid].ring))
-            );
+            let keeps = (with_clearance(radius) - 5).max(radius);
+            let upstairs = |w: &&[Vec3]| w.iter().all(|p| p.y == STOREY * 1_000);
+            let least = (line.windows(2).filter(upstairs))
+                .map(|w| {
+                    let gap = (0..=keeps)
+                        .rev()
+                        .find(|k| met(w, &solids, k * 1_000).is_empty());
+                    (gap.unwrap_or(-1), w[0], w[1])
+                })
+                .min_by_key(|(gap, ..)| *gap)
+                .expect("it walks on the upper floor");
             println!(
-                "i11952 | {what} | done in {ticks} ticks, clear of everything by {} mm",
-                keeps / 1_000 - size.radius_mm()
+                "i11952 | {what} | done in {ticks} ticks, {} mm clear at the least: {least:?}",
+                least.0 - radius
+            );
+            assert_eq!(
+                least.0, keeps,
+                "{what}: nearer to a wall than it keeps: {least:?}"
             );
         }
     }

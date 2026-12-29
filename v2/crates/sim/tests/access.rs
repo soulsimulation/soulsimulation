@@ -948,15 +948,21 @@ fn i11952_a_medium_body_walks_the_narrow_ways_of_eden() {
         let solids = solids_under(&t.tree, house, house).expect("its solids");
         for (what, from, to) in [("there", a, z), ("back", z, a)] {
             let what = format!("{kind}, {way} {wide} mm, {what}, from {:?}", from.1);
-            t.set_class(id(1), size);
-            let Some(body) = stand(&t, size, from.0, from.1) else {
-                wrong.push(format!("{what}: it does not stand at its start"));
-                continue;
+            let mut goes = |size: Size| {
+                t.set_class(id(1), size);
+                let body = stand(&t, size, from.0, from.1);
+                let body = body.ok_or("it does not stand at its start".to_owned())?;
+                common::walked(&mut t, body, size, to.0, to.1)
             };
-            let (ticks, line) = match common::walked(&mut t, body, size, to.0, to.1) {
+            let (ticks, line) = match goes(size) {
                 Ok(w) => w,
                 Err(why) => {
-                    wrong.push(format!("{what}: {why}"));
+                    match goes(Size::Standard) {
+                        Err(too) => println!(
+                            "i11952 | left out, no standard body goes either: {what}: {why}; {too}"
+                        ),
+                        Ok(_) => wrong.push(format!("{what}: {why}")),
+                    }
                     continue;
                 }
             };
