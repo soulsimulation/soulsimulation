@@ -11,7 +11,7 @@ import { rmSync } from 'node:fs';
 import { until, askPair, approveAt, pressApprove, standing, actFollowing, retireSoul } from '../release/test-soul.mjs';
 import { stopAgentProcesses } from './agent.mjs';
 import { mine } from './checks.mjs';
-import { pageState } from './page.mjs';
+import { openLine, pageState } from './page.mjs';
 
 /** The company's name: one word, never the person's Soul's (SOUL_NAME) nor the look's (Lookout). */
 export const COMPANY_NAME = 'Companion';
@@ -40,7 +40,7 @@ export function company({ page, site, folder, install, owner, name = COMPANY_NAM
     const asked = await askPair(home, site, name);
     code = asked.code; going();
     if (asked.why) return { near: false, why: asked.why };
-    const at = await until(() => { going(); return page.evaluate(approveAt, code); }, limits.approve * 1000, everyMs); going();
+    const at = await until(async () => { going(); await openLine(page, code); return page.evaluate(approveAt, code); }, limits.approve * 1000, everyMs); going();
     if (!at) return { near: false, why: `no approval card on the page in ${limits.approve} s` };
     const err = await pressApprove(page, code, at); going();
     if (err) return { near: false, why: err };

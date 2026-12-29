@@ -71,6 +71,7 @@ use crate::links::{
     ground_doors, steps_from,
 };
 use crate::mover::{Body, PieceCut, Surface};
+use crate::routes::reach::Reach;
 use crate::routes::{
     By, CLIMB, HANDS, Hop, Map, Mask, Ready, Route, Scratch, Spot, nearest_dry, on_pieces,
 };
@@ -1451,6 +1452,7 @@ impl Town {
         } = self;
         let tree: &Tree = tree;
         let mut g = Grounds {
+            walks: Walks::default(),
             tree,
             map: MapRef::Own(map),
             surfaces,
@@ -1487,6 +1489,7 @@ impl Town {
         } = self;
         let tree: &Tree = tree;
         let mut g = Grounds {
+            walks: Walks::default(),
             tree,
             map: MapRef::Own(map),
             surfaces,
@@ -1502,6 +1505,7 @@ impl Town {
             .get_mut(&size)
             .filter(|_| size != Size::Standard)
             .map(|c| Grounds {
+                walks: Walks::default(),
                 tree,
                 map: MapRef::Own(&mut c.map),
                 surfaces: &c.surfaces,
@@ -4967,8 +4971,9 @@ impl Levels<'_> {
     }
 
     /// Whether a walk to point `p` of the open ground's plan goes to a floor by it, though the body may stand on the ground
-    /// there (`gap` µm off its own height): at the edge of a floor nearer its own height it stays up there
-    /// ([`View::beside_thing`], #11757). By where the map has that floor's places, so a little past its edge counts too.
+    /// there (`gap` µm off its own height): at the edge of a floor of its own storey, in the building it is in, it stays up
+    /// there ([`View::beside_thing`], #11757). By where the map has that floor's places, so a little past its edge counts
+    /// too.
     fn over_edge(&self, from: (Id, Vec3), gap: i64, p: Vec3) -> bool {
         if gap < beside::APART / 2 {
             return false;
@@ -4976,10 +4981,12 @@ impl Levels<'_> {
         let Some(own) = self.stood(from).map(|s| s.own) else {
             return false;
         };
+        let near = gap.min(beside::APART);
         self.floors_near(p, beside::BY_EDGE).into_iter().any(|n| {
-            plan_in(self.tree, self.ground, n, p)
-                .and_then(|at| self.map.floor_spot(n, at, beside::BY_EDGE / 1_000))
-                .is_some_and(|s| (self.map.world(s.piece, s.at)[1] * 1_000 - own).abs() < gap)
+            beside::one_building(self.tree, self.ground, from.0, n)
+                && plan_in(self.tree, self.ground, n, p)
+                    .and_then(|at| self.map.floor_spot(n, at, beside::BY_EDGE / 1_000))
+                    .is_some_and(|s| (self.map.world(s.piece, s.at)[1] * 1_000 - own).abs() < near)
         })
     }
 
@@ -5045,6 +5052,7 @@ struct Grounds<'a> {
     /// Whether a place at a doorway's mouth may be told ([`Ground::mouth`]); off, a form's walk tries only places clear
     /// of every passage (the planner's first passes, [`View::stand_near_shape`]).
     mouths: bool,
+    walks: Walks,
 }
 
 /// N5's map as the spot tables search it: the town's own (its searches keep their caches), or a view's shared map
@@ -5080,6 +5088,43 @@ impl MapRef<'_> {
             MapRef::Own(m) => m.walked(r, from, to),
             MapRef::Shared(m, sc) => m.walked_in(sc, r, from, to),
         }
+    }
+
+    /// How far a body walks to `to`, mm ([`Map::reached`]).
+    fn reached(&mut self, reach: &mut Reach, tree: &Tree, to: Spot) -> Option<u64> {
+        let found = match self {
+            MapRef::Own(m) => {
+                let mut sc = Scratch::default();
+                let w = m.reached(&mut sc, reach, tree, to);
+                m.keep(&mut sc);
+                w
+            }
+            MapRef::Shared(m, sc) => m.reached(sc, reach, tree, to),
+        };
+        found.map(|(walk, _)| walk)
+    }
+}
+
+/// The walks a [`Grounds`] was asked for (#11751). Many places are weighed by the walk from one asker, so the second walk
+/// from a place begins one search from there, and every later one goes on with it; a place asked from once has a route of its
+/// own, straight to its goal.
+#[derive(Default)]
+struct Walks {
+    once: Vec<Spot>,
+    reach: Option<Reach>,
+}
+
+impl Walks {
+    /// The search from `from`, when a walk from there was asked for before.
+    fn again(&mut self, from: Spot) -> Option<&mut Reach> {
+        if self.reach.as_ref().is_none_or(|r| r.from() != from) {
+            if !self.once.contains(&from) {
+                self.once.push(from);
+                return None;
+            }
+            self.reach = Some(Reach::new(from, HANDS | CLIMB));
+        }
+        self.reach.as_mut()
     }
 }
 
@@ -5332,6 +5377,9 @@ impl Ground for Grounds<'_> {
         }
         // A place up a ladder is a place (racks T6: a frame's standing place): the walk there is the body's, which
         // still needs the climb.
+        if let Some(reach) = self.walks.again(from) {
+            return Some(self.map.reached(reach, self.tree, to)? as i64 * 1000);
+        }
         let r = self.map.route(self.tree, from, to, HANDS | CLIMB).ok()?;
         // As a body could walk it, not by the coarse search's middles of the squares' edges (#5012's short walk).
         Some(self.map.walked(&r, from, to) as i64 * 1000)
@@ -5429,6 +5477,7 @@ impl World for Town {
         gs.insert(
             Size::Standard,
             Grounds {
+                walks: Walks::default(),
                 tree,
                 map: MapRef::Own(map),
                 surfaces,
@@ -5445,6 +5494,7 @@ impl World for Town {
             gs.insert(
                 size,
                 Grounds {
+                    walks: Walks::default(),
                     tree,
                     map: MapRef::Own(&mut g.map),
                     surfaces: &g.surfaces,
@@ -6325,6 +6375,7 @@ impl<'a> View<'a> {
     pub fn stand_beside(&self, node: Id, p: Vec3, to: Vec3) -> Option<Vec3> {
         let mut scratch = self.scratch.borrow_mut();
         let mut g = Grounds {
+            walks: Walks::default(),
             tree: self.tree,
             map: MapRef::Shared(self.map, &mut scratch),
             surfaces: self.surfaces,
@@ -6359,6 +6410,7 @@ impl<'a> View<'a> {
         let (tree, surfaces, buildings, ground) =
             (self.tree, self.surfaces, self.buildings, self.ground);
         let mut g = Grounds {
+            walks: Walks::default(),
             tree,
             map: MapRef::Shared(self.map, &mut scratch),
             surfaces,
@@ -6468,6 +6520,7 @@ impl<'a> View<'a> {
     ) -> Option<Vec3> {
         let mut scratch = self.scratch.borrow_mut();
         let mut g = Grounds {
+            walks: Walks::default(),
             tree: self.tree,
             map: MapRef::Shared(self.map, &mut scratch),
             surfaces: self.surfaces,
@@ -6508,6 +6561,7 @@ impl<'a> View<'a> {
         };
         let mut scratch = self.scratch.borrow_mut();
         let mut g = Grounds {
+            walks: Walks::default(),
             tree: self.tree,
             map: MapRef::Shared(self.map, &mut scratch),
             surfaces: self.surfaces,
@@ -6532,6 +6586,7 @@ impl<'a> View<'a> {
     fn stand_near_any(&self, node: Id, at: Vec3, reach: i64, door: Option<Id>) -> Option<Vec3> {
         let mut scratch = self.scratch.borrow_mut();
         let mut g = Grounds {
+            walks: Walks::default(),
             tree: self.tree,
             map: MapRef::Shared(self.map, &mut scratch),
             surfaces: self.surfaces,

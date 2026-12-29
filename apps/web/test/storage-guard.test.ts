@@ -16,7 +16,6 @@ const GUARDED: Record<string, number> = {
   'god-ui/god-api.ts': 14,
   'god-ui/governance-api.ts': 2,
   'god-ui/HomeSouls.tsx': 3,
-  'god-ui/window-approvals.ts': 2,
   'GodPanel.tsx': 3,            // the intro and paired marks, each in a `try`
   'MySouls.tsx': 3,
   'soul-recency.ts': 3,
