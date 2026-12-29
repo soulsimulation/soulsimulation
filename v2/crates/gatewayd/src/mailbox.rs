@@ -539,10 +539,14 @@ pub fn id_like(id: &str) -> bool {
 /// undo (#8862): it is sent under the edits' verb and changes nothing (#8881).
 pub const ASKS_KEPT: &str = "a question (which edits can be undone or redone)";
 
+/// The same of an agent that only asks what comes of acts tried in a copy (#11555).
+pub const ASKS_TRY: &str = "a question (what comes of some acts, tried in a copy)";
+
 /// What the owner is told an intent of their agent's is ([`doing`]'s `verb`): its verb, or that it only asks.
 pub fn told_as(intent: &Intent) -> &str {
     match intent.verb.as_str() {
         edits::VERB if edits::kept_asked(&intent.parameters).is_some() => ASKS_KEPT,
+        edits::VERB if edits::try_asked(&intent.parameters).is_some() => ASKS_TRY,
         verb => verb,
     }
 }
