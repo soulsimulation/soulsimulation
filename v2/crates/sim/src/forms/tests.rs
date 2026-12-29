@@ -27,6 +27,8 @@ use crate::mover::Surface;
 use crate::moves::{Moves, Reach, load};
 use crate::timers::DueList;
 
+/// A move made again and again, left in the middle of a round.
+mod left_in_a_round;
 /// F11's stages (#2774), on this bench.
 mod stages;
 
@@ -1928,12 +1930,14 @@ fn a_body_held_standing_in_a_slot_makes_a_move_that_claims_the_legs_where_it_sta
 /// holds standing (a place on a dance floor, a spot on a stage, a lectern) is refused `move-needs-ground`, the move
 /// and the slot's thing in its words: the slot keeps the body on its feet, so it would lie down where it is held
 /// standing. Its other moves (a wave, a dance, a jump) are still made there (#5430). A body standing on open ground
-/// makes the ground moves; a seated or lying body is answered as before (refused `resource-held` by the seat's hold:
-/// a ground move is not made from a seat).
+/// makes the ground moves; a seated body is refused them `resource-held` by the seat's hold: a ground move is not made
+/// from a seat. A body lying in a slot makes those that are made lying on a thing (`lying` in `content/moves`: sit-ups,
+/// stargazing) and is held there as before; push-ups and yoga stay refused there.
 #[test]
 fn a_body_held_standing_in_a_slot_is_refused_a_ground_move() {
     use skills::form_runner::Step;
     const GROUND: [&str; 4] = ["push_ups", "sit_ups", "stargaze", "yoga"];
+    const LYING: [&str; 2] = ["sit_ups", "stargaze"];
     const OTHER: [&str; 3] = ["wave", "dance", "jump"];
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/moves");
     let (content, _) = crate::moves::library(&dir).expect("content/moves");
@@ -1954,6 +1958,7 @@ fn a_body_held_standing_in_a_slot_is_refused_a_ground_move() {
     for m in &moves {
         let bare = m.name.as_str().trim_start_matches("souls:");
         assert_eq!(m.ground, GROUND.contains(&bare), "{bare}: ground");
+        assert_eq!(m.lying, LYING.contains(&bare), "{bare}: lying");
     }
     // Each move asked once by the body; its run's end (how, and its words).
     let ask = |b: &mut Bench, body: Id, n: &str, k: u64| {
@@ -2005,6 +2010,7 @@ fn a_body_held_standing_in_a_slot_is_refused_a_ground_move() {
                 Some((_, true)) => "done",
                 // As on main: the seat's hold keeps the legs a move claims and is not made from a seat.
                 Some(_) if n == &"wave" => "done",
+                Some((true, _)) if LYING.contains(n) => "done",
                 Some(_) => "resource-held",
             };
             assert_eq!(how, want, "{stance:?}: {n}");
@@ -6942,11 +6948,7 @@ fn i10423_pushed_off_while_its_sit_waits_it_has_time_for_the_way_back() {
     }
     let (end, _) = b.forms.still_way[&run];
     let until = b.now + 30_000_000;
-    let kept = super::Crowded {
-        until,
-        from: b.now,
-        told: true,
-    };
+    let kept = super::Crowded::new(until, b.now, true);
     b.forms.crowded.insert(run, kept);
     b.forms.ended_short.insert(run);
     b.forms.late.clear();
@@ -6976,7 +6978,7 @@ fn i10423_of_several_kept_the_one_whose_end_frees_what_is_asked_is_told() {
         b.start(body, node, &entry, &form, Limits::default());
         let run = b.forms.by_body[&body];
         let (from, told) = (0, true);
-        let kept = super::Crowded { until, from, told };
+        let kept = super::Crowded::new(until, from, told);
         b.forms.crowded.insert(run, kept);
         runs.push((run, body));
     }
@@ -7075,4 +7077,38 @@ fn i10933_a_movement_of_a_creators_kind_is_made_to_its_end_however_long() {
         let words = format!("its move was not over within {most} s; next: ask again");
         assert_eq!(why.as_deref(), Some(&*words));
     }
+}
+
+#[test]
+fn a_wider_way_is_tried_once_for_the_same_still_body_with_no_gain() {
+    use super::{Crowded, HeldWay};
+    let by = Id::new(Scope([1; 16]), 1).unwrap();
+    let first = HeldWay {
+        by,
+        at: Vec3::ZERO,
+        to: Vec3::new(1_000_000, 0, 0),
+        left: 2_000_000,
+    };
+    let mut c = Crowded::new(60_000_000, 1_000_000, false);
+    c.note(Some(first));
+    assert!(!c.around, "the first approach");
+    c.note(Some(HeldWay {
+        left: 1_700_000,
+        ..first
+    }));
+    assert!(!c.around, "making progress");
+    c.note(None);
+    c.note(Some(first));
+    assert!(!c.around, "interrupted by another approach");
+    c.note(Some(HeldWay {
+        at: Vec3::new(100_000, 0, 0),
+        ..first
+    }));
+    c.note(Some(first));
+    assert!(!c.around, "the other moved");
+    c.note(Some(first));
+    assert!(c.around);
+    c.note(Some(first));
+    assert!(!c.around, "once per wait");
+    assert_eq!((c.until, c.from), (60_000_000, 1_000_000));
 }

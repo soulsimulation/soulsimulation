@@ -43,6 +43,7 @@
 //!   ends in the same state. The planner works while the clock commits, records and waits for its next tick.
 
 use crate::host::{Planned, Wants};
+use crate::links::locks::DOOR_LOCKED;
 use crate::walk::World;
 use crate::walk::town::{Rebuilt, Town};
 use replica::effects::{Part, Refusal};
@@ -171,9 +172,15 @@ pub enum FormQuery {
         /// body may stand there, else near `at`. Chosen here, not on the clock: finding a place to stand is a route
         /// search.
         aim: Option<Vec3>,
-        /// Another body rests on `at`, on floor `node`, and a move follows the walk: it ends on another place that move
-        /// reaches from ([`crate::spots::past_taken`]), or is refused [`crate::commit::bind::NONE_FREE`].
+        /// A move follows the walk to `at`, its stand point. Where another body rests on that, the walk
+        /// ends on another place the move reaches from ([`crate::spots::past_taken`]), or is refused
+        /// [`crate::commit::bind::NONE_FREE`]; where something else covers it and the place beside it is out of the
+        /// move's reach, on one it reaches from, on whichever side ([`crate::spots::reached_from`]). So does an approach,
+        /// `at` then being the move's own point.
         taken: Option<Box<crate::spots::Taken>>,
+        /// A still body that held two walks to the same place off it, and how far apart the two keep at rest, µm: the
+        /// walk goes round it where there is a way. Part of the question, so an answer out is dropped once it leaves.
+        around: Option<Box<(Vec3, i64)>>,
     },
     Line {
         to: Vec3,
@@ -269,6 +276,8 @@ pub struct Planner {
     behind: bool,
     /// Questions whose answers panicked, caught there (each refused [`FAILED`]).
     pub panics: u64,
+    /// What to tell the walk just refused at a locked door (#11442).
+    said: Option<String>,
     /// A test's forced panic in this body's answers.
     #[cfg(test)]
     fault: Option<Id>,
@@ -280,6 +289,7 @@ impl Planner {
             town,
             behind: false,
             panics: 0,
+            said: None,
             #[cfg(test)]
             fault: None,
         }
@@ -377,6 +387,7 @@ impl Planner {
             out.map = Some(Arc::clone(map));
         }
         self.town.body_classes.clone_from(&w.classes);
+        self.town.locks = Arc::clone(&w.locks);
         if let Some(marks) = &w.marks {
             trace.line("spots-start", String::new);
             let result = self.town.spots(marks, w.at);
@@ -403,6 +414,9 @@ impl Planner {
                     )
                 {
                     out.narrow.insert(body.id, proof);
+                }
+                if let Some(words) = self.said.take() {
+                    out.said.insert(body.id, (*order, words));
                 }
                 out.places.insert(body.id, (*order, r));
             }
@@ -467,7 +481,10 @@ impl Planner {
                     .town
                     .plan_with_metrics(body, p.node, p.at)
                     .map(|(legs, metrics)| (p, legs, metrics))
-                    .map_err(|e| e.name);
+                    .map_err(|e| {
+                        self.said = (e.name == DOOR_LOCKED).then_some(e.detail);
+                        e.name
+                    });
                 trace.line("route-end", || {
                     format!(
                         "{} result={}",
@@ -559,6 +576,7 @@ impl Planner {
                 ref ring,
                 aim,
                 ref taken,
+                ref around,
             } => {
                 let view = match self.town.view_for(body.id) {
                     Ok(v) => v,
@@ -569,7 +587,8 @@ impl Planner {
                 // within reach of it (the one rule for a walk's end, `View::walk_end`, #7671), or no route there. A
                 // form's approach still tries its move from where it stands.
                 let ring = ring.as_ref().map(|r| (&r.0[..], r.1));
-                let past = (taken.as_ref()).map(|t| (t.by, view.stand_past(node, at, t, &body)));
+                let past = (taken.as_ref().filter(|t| t.rested))
+                    .map(|t| (t.by, view.stand_past(node, at, t, &body)));
                 let end = match past {
                     Some((_, Some(to))) => Ok((node, to)),
                     // The point itself is on a way: it is who stands there that keeps this body off, not the ground.
@@ -578,6 +597,16 @@ impl Planner {
                     }
                     _ => view.walk_end(node, at, reach, ring, door, aim, Some(&body)),
                 };
+                // Something covers the stand point, and the place beside it is out of the move's reach.
+                let other = (taken.as_ref().filter(|t| !t.rested)).and_then(|t| {
+                    let (floor, stand, _) = view.on_floor(node, at)?;
+                    let there = |p: Vec3| crate::spots::flat(p, stand) <= 1_000;
+                    if (end.as_ref()).is_ok_and(|&(_, p)| there(p) || t.reached_at(p)) {
+                        return None;
+                    }
+                    Some((floor, view.stand_beyond(floor, stand, t, &body)?))
+                });
+                let end = other.map_or(end, Ok);
                 let (floor, to) = match end {
                     Ok(end) => end,
                     Err(why) => {
@@ -594,7 +623,18 @@ impl Planner {
                 };
                 let on = replica::world_model::show(floor);
                 match view.plan(&body, floor, to) {
-                    Ok(legs) if !legs.is_empty() => FormResult::Walk(Ok(legs)),
+                    Ok(mut legs) if !legs.is_empty() => {
+                        // An alternative to the last approach alone. The endpoint and every crossing stay authoritative.
+                        if let Some(&(by, room)) = around.as_deref()
+                            && floor == node
+                            && legs.len() == 1
+                            && legs[0].link.is_none()
+                            && let Some(via) = view.past_still(&body, floor, legs[0].to, by, room)
+                        {
+                            legs.splice(..0, via);
+                        }
+                        FormResult::Walk(Ok(legs))
+                    }
                     Ok(_) => {
                         FormResult::Walk(Err(no_way(format!("no route to {} in {on}", mm(to)))))
                     }
@@ -1024,6 +1064,7 @@ mod tests {
                         ring: None,
                         aim: None,
                         taken: None,
+                        around: None,
                     },
                 },
                 FormQuestion {

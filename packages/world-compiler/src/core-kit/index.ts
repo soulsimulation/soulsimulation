@@ -12,12 +12,13 @@ import family5 from './families/spiral-landings.family.ts';
 import family6 from './families/stair-clear.family.ts';
 import family7 from './families/stair-foot.family.ts';
 import family8 from './families/stair-turn.family.ts';
-import family9 from './families/switchable-lamp-buildings.family.ts';
-import family10 from './families/television.family.ts';
-import family11 from './families/tennis-court-gate.family.ts';
-import family12 from './families/wall-doorways-all.family.ts';
-import family13 from './families/wall-doorways.family.ts';
-const additions: DefInput[] = [...family0, ...family1, ...family2, ...family3, ...family4, ...family5, ...family6, ...family7, ...family8, ...family9, ...family10, ...family11, ...family12, ...family13].map(def => {
+import family9 from './families/street-fixtures.family.ts';
+import family10 from './families/switchable-lamp-buildings.family.ts';
+import family11 from './families/television.family.ts';
+import family12 from './families/tennis-court-gate.family.ts';
+import family13 from './families/wall-doorways-all.family.ts';
+import family14 from './families/wall-doorways.family.ts';
+const additions: DefInput[] = [...family0, ...family1, ...family2, ...family3, ...family4, ...family5, ...family6, ...family7, ...family8, ...family9, ...family10, ...family11, ...family12, ...family13, ...family14].map(def => {
   const lod = def.make.kind === 'mesh' ? (meshLods as Record<string, { lod1: string }>)[def.make.asset] : undefined;
   return lod ? { ...def, make: { ...def.make, ...lod } } as DefInput : def;
 });

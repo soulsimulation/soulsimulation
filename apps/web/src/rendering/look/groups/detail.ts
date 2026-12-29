@@ -2,6 +2,7 @@
 import { registerLookFrame } from '../registry.ts';
 import { tiered } from '../tiered.ts';
 import { detailLevels, type AssetLevels } from '../detail-levels.ts';
+import { inView } from '../in-view.ts';
 import { manyFiles, type ManyFiles } from '../many-files.ts';
 
 export const detail = {
@@ -21,3 +22,4 @@ export const detail = {
 };
 registerLookFrame(manyFiles());
 registerLookFrame(detailLevels());
+registerLookFrame(inView());

@@ -106,6 +106,18 @@ test('a changed file is built, said without asking for kits; a committed change 
   assert.equal(elsewhere.engine.build, `no published programs were built from these sources (the newest, kit ${VERSION}, are for ${hostPlatform()}, none for this machine (${OTHER}))`, 'no advice that would not help there');
 });
 
+test('an add-on of one\'s own in the sources of a release builds nothing, loose or committed; a shipped one that was changed does', async () => {
+  const co = checkout('addon'), rule = (name, text) => put(join(co, 'v2/addons', name, 'rule.rs'), text), at = () => look({ checkout: co, env: env('addon'), from });
+  rule('evening-rain', '// rain\n'); git(co, 'add', '-A'); git(co, 'commit', '-qm', 'shipped'); git(co, 'tag', 'v0.202');
+  await publishKit(co);
+  rule('sunday-storm', '// storm\n');
+  assert.equal((await at()).engine.kit?.version, VERSION, 'loose');
+  git(co, 'switch', '-qc', 'mine'); git(co, 'add', '-A'); git(co, 'commit', '-qm', 'mine');
+  assert.equal((await at()).engine.kit?.version, VERSION, 'committed on a branch');
+  rule('evening-rain', '// more rain\n');
+  assert.match((await at()).engine.build, /^1 file in v2\/ or content\/ changed since the last commit$/, 'and only the shipped one is counted');
+});
+
 test('a clone that does not hold the kit\'s commit goes by the sources its kit.json names', async () => {
   const co = checkout('shallow'), trees = engineTrees(co), other = '2'.repeat(40);
   await publishKit(co, { commit: other });

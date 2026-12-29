@@ -2,8 +2,26 @@
   "format": "souls-entry/1",
   "kind": "eden:pipe_ribs",
   "owner": "thing",
+  "geometry": {"bounds_mm": [3200, 3100, 6720], "solids_mm": [[-1540, -3300, 60, 60, 0, 0, 1500], [1540, -3300, 60, 60, 0, 0, 1500], [-1430, -2200, 60, 60, 0, 0, 1500], [1430, -2200, 60, 60, 0, 0, 1500], [-1320, -1100, 60, 60, 0, 0, 1500], [1320, -1100, 60, 60, 0, 0, 1500], [-1210, 0, 60, 60, 0, 0, 1500], [1210, 0, 60, 60, 0, 0, 1500], [-1100, 1100, 60, 60, 0, 0, 1500], [1100, 1100, 60, 60, 0, 0, 1500], [-990, 2200, 60, 60, 0, 0, 1500], [990, 2200, 60, 60, 0, 0, 1500], [-880, 3300, 60, 60, 0, 0, 1500], [880, 3300, 60, 60, 0, 0, 1500]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:pipe_ribs",
+    "shape": {
+      "round": 0,
+      "palette": {"rust":"#8a4f32"},
+      "tags": ["landmark","art"],
+      "shapes": [
+        {"kind":"arch","at":[0,1550,-3300],"size":[3200,3100,120],"segments":7,"tint":"rust","collide":false},
+        {"kind":"arch","at":[0,1460,-2200],"size":[2980,2920,120],"segments":7,"tint":"rust","collide":false},
+        {"kind":"arch","at":[0,1370,-1100],"size":[2760,2740,120],"segments":7,"tint":"rust","collide":false},
+        {"kind":"arch","at":[0,1280,0],"size":[2540,2560,120],"segments":7,"tint":"rust","collide":false},
+        {"kind":"arch","at":[0,1190,1100],"size":[2320,2380,120],"segments":7,"tint":"rust","collide":false},
+        {"kind":"arch","at":[0,1100,2200],"size":[2100,2200,120],"segments":7,"tint":"rust","collide":false},
+        {"kind":"arch","at":[0,1010,3300],"size":[1880,2020,120],"segments":7,"tint":"rust","collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "Seven bent ribs of rusty pipe in a row, high enough to walk through.",
     "art": "art",

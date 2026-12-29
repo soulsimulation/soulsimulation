@@ -63,7 +63,7 @@ test('all 40 library buildings retain exact pre-XP3 positions, normals, colours 
     assert.deepEqual(rest, expected, name);
     if (EXACT) assert.equal(actual, hash, `${name}: exact bytes on the authoring platform`);
   }
-  // Retired revisions a world may have pinned draw exactly as before. core/apartment-block's revision fc05f52b2fcf (before
+  // Retired revisions a world may have pinned draw as they did (since then every house has closed corners, and door frames that stand clear of the wall: building-corner.test.ts, building-openings.test.ts). core/apartment-block's revision fc05f52b2fcf (before
   // plan.landing, lane BSGEN 2026-10-21) keeps its full-width stair flights: its plan without `landing`, same facade look.
   for (const { name, strip, ...expected } of RETIRED) {
     const def = w.def(`core/${name.replace(/^core-/, '')}@1`)!, plan = { ...(def.params.plan as { default: Record<string, unknown> }).default };
@@ -74,7 +74,7 @@ test('all 40 library buildings retain exact pre-XP3 positions, normals, colours 
     if (EXACT) assert.equal(actual, hash, `${name} (retired revision): exact bytes on the authoring platform`);
   }
 });
-const RETIRED = [{ name: 'core-apartment-block', strip: ['landing'], hash: '1f87b26ffb48961b558f927ce7af0f5d4f8da809c2f6c49507d54706db6e7a32', grid: '3b572cdf448732c983240c673336a8f35d5b59ce14496f93842e4eeaf51345d8', tris: 6214, draws: 19 }];
+const RETIRED = [{ name: 'core-apartment-block', strip: ['landing'], hash: '18fa99fc153c73b2b4cd6a448d7d982ae5ea1cb371e9bcccb994d26684926037', grid: '3f127709d4107eaf39c2fead29c8675d861c4277306e1ba7be637447a8498abf', tris: 6214, draws: 19 }];
 
 test('every facade-seed alias (building-looks.json) names a current library building revision', () => {
   const current = new Set(CORE_KIT.map((d) => w.resolvedDef(`${d.name}@${d.version ?? 1}`)!).filter((d) => d.make.kind === 'gen' && d.make.gen === 'building/1').map((d) => d.hash));

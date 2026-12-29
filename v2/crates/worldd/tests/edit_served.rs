@@ -310,7 +310,7 @@ struct Seeded {
     root: Id,
     zone: Id,
     ground: Id,
-    /// A kind the open ground admits, with solids: the walls' kind.
+    /// A kind the open ground admits, with solids: the walls' kind, where the world has one.
     wall: Name,
 }
 
@@ -356,8 +356,11 @@ fn seed_by(
         .iter()
         .filter_map(|&c| t.node(c))
         .find(|n| n.fields().contains_key(&import_eden::F_SOLIDS))
-        .map(|n| n.kind().clone())
-        .expect("a thing with solids on the open ground");
+        // A world that begins with nothing in it has none: its ground's own then.
+        .map_or_else(
+            || t.node(gh).expect("the ground").kind().clone(),
+            |n| n.kind().clone(),
+        );
     let dir = d.join("w");
     let mut command = Command::new(worldd);
     command
@@ -497,6 +500,17 @@ fn serve_args(
     serve_by(this_build(), w, socket, store, args, envs)
 }
 
+thread_local! {
+    /// Whether the worlds of this row leave a build that stands still to its members.
+    static NO_MINUTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// This row shows what those who build do by themselves, for longer than the minute after which the world does their
+/// step (#9242): its worlds don't.
+fn by_themselves() {
+    NO_MINUTE.set(true);
+}
+
 /// [`serve_args`], by the build `worldd`.
 fn serve_by(
     worldd: &Path,
@@ -507,6 +521,9 @@ fn serve_by(
     envs: &[(&str, &str)],
 ) -> Served {
     let mut command = Command::new(worldd);
+    if NO_MINUTE.get() {
+        command.env("WORLDD_TEST_NO_MINUTE", "1");
+    }
     command.envs(envs.iter().copied());
     command
         .args(["serve", "--dir"])
@@ -776,8 +793,9 @@ fn served_copy_by(
     }
     let prefix = import_eden::header(w.root, &rules).unwrap();
     // The served world writes its log first and its views (the header file) a moment later, on its own thread, so
-    // under load a copy asked for right after an answer can find a log with no view yet. Wait for what the copy
-    // needs to exist, the log's first part and the header file it names, rather than for a time.
+    // under load a copy asked for right after an answer can find a log with no view yet, and a world stopped by then
+    // never writes one. The header the log names stands in the world's own folder too: take it from either, and wait
+    // for the log's first part and that header to exist rather than for a time.
     let end = Instant::now() + Duration::from_secs(300);
     let (records, first, path, header) = loop {
         let records = sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
@@ -792,8 +810,11 @@ fn served_copy_by(
             .and_then(|first| {
                 let path = PathBuf::from(replica::stream::header_path(&prefix))
                     .with_file_name(replica::encode::to_hex(&first.header));
-                let bytes = std::fs::read(w.dir.join("views").join(&path)).ok()?;
-                let header = replica::effects::Header::read(&bytes).ok()?;
+                let header = [w.dir.join("views").join(&path), w.dir.join("header")]
+                    .iter()
+                    .filter_map(|at| std::fs::read(at).ok())
+                    .filter_map(|bytes| replica::effects::Header::read(&bytes).ok())
+                    .find(|header| header.hash().to_bytes() == first.header)?;
                 Some((first, path, header))
             });
         if let Some((first, path, header)) = found {
@@ -801,7 +822,7 @@ fn served_copy_by(
         }
         assert!(
             Instant::now() < end,
-            "the served log has a part, and its served header arrives"
+            "the served log has a part, and the header it names stands"
         );
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -3821,6 +3842,13 @@ async fn g1f_a1_committed_seat_is_usable_and_occupied_removal_is_refused() {
     )
     .await;
     assert_eq!((blocked.kind, blocked.reason.as_str()), (2, "edit.in-use"));
+    // #11555: it names the Soul, the chair and what to do instead.
+    println!("#11555: {}", blocked.detail);
+    let show = replica::world_model::show;
+    let sitter = format!("Soul {} ", show(body_of(&w, w.souls[0])));
+    for said in [&sitter, &show(chair), "; fix: "] {
+        assert!(blocked.detail.contains(said), "{}", blocked.detail);
+    }
     let rose = send_ended(&mut soul, ask(2, "eden:rise", None)).await;
     assert_eq!(rose.kind, 1, "the Soul rises: {rose:?}");
     // P4d: the rise's move ends 0.3 s before its step off lands (`sim::slots::STEP_OFF`, 0.6 s from contact), and a
@@ -4333,6 +4361,8 @@ mod closed_named;
 mod closed_public;
 #[path = "edit_served/creator_timed.rs"]
 mod creator_timed;
+#[path = "edit_served/follows.rs"]
+mod follows;
 #[path = "edit_served/fork_start.rs"]
 mod fork_start;
 #[path = "edit_served/ground_palette.rs"]
@@ -4341,12 +4371,16 @@ mod ground_palette;
 mod hand_up;
 #[path = "edit_served/heard.rs"]
 mod heard;
+#[path = "edit_served/held_by_use.rs"]
+mod held_by_use;
 #[path = "edit_served/held_entries.rs"]
 mod held_entries;
 #[path = "edit_served/held_words.rs"]
 mod held_words;
 #[path = "edit_served/named_things.rs"]
 mod named_things;
+#[path = "edit_served/offered_build.rs"]
+mod offered_build;
 #[path = "edit_served/one_place.rs"]
 mod one_place;
 #[path = "edit_served/operator.rs"]
@@ -4393,9 +4427,13 @@ mod teardown;
 #[path = "edit_served/rest.rs"]
 mod rest;
 
+#[path = "edit_served/own_tower.rs"]
+mod own_tower;
 #[path = "edit_served/put_holders.rs"]
 mod put_holders;
 
+#[path = "edit_served/backs_out.rs"]
+mod backs_out;
 #[path = "edit_served/build_kept.rs"]
 mod build_kept;
 #[path = "edit_served/busy_edits.rs"]
@@ -4420,10 +4458,14 @@ mod entries_back;
 mod far_ground;
 #[path = "edit_served/field_audience.rs"]
 mod field_audience;
+#[path = "edit_served/goes_back.rs"]
+mod goes_back;
 #[path = "edit_served/helper_area.rs"]
 mod helper_area;
 #[path = "edit_served/kinds_shown.rs"]
 mod kinds_shown;
+#[path = "edit_served/library_use.rs"]
+mod library_use;
 #[path = "edit_served/lines.rs"]
 mod lines;
 #[path = "edit_served/live_cut_off.rs"]
@@ -4460,6 +4502,10 @@ mod member_wait;
 mod mended_fork;
 #[path = "edit_served/panel_stage.rs"]
 mod panel_stage;
+#[path = "edit_served/parts_anywhere.rs"]
+mod parts_anywhere;
+#[path = "edit_served/parts_turned.rs"]
+mod parts_turned;
 #[path = "edit_served/passing.rs"]
 mod passing;
 #[path = "edit_served/past_uploads.rs"]
@@ -4472,14 +4518,26 @@ mod reopened;
 mod restart_overlap;
 #[path = "edit_served/roams.rs"]
 mod roams;
+#[path = "edit_served/set_clear.rs"]
+mod set_clear;
+#[path = "edit_served/sleepers.rs"]
+mod sleepers;
+#[path = "edit_served/stands_back.rs"]
+mod stands_back;
+#[path = "edit_served/stands_still.rs"]
+mod stands_still;
 #[path = "edit_served/state_values.rs"]
 mod state_values;
 #[path = "edit_served/step_out.rs"]
 mod step_out;
+#[path = "edit_served/storeys_down.rs"]
+mod storeys_down;
 #[path = "edit_served/take_apart.rs"]
 mod take_apart;
 #[path = "edit_served/take_entry.rs"]
 mod take_entry;
+#[path = "edit_served/tryout.rs"]
+mod tryout;
 #[path = "edit_served/turned.rs"]
 mod turned;
 #[path = "edit_served/two_bays.rs"]
@@ -7402,7 +7460,18 @@ impl Hand {
         self.send_to(verb, Some(target), parameters);
     }
 
-    fn send_to(&mut self, verb: &str, target: Option<Id>, mut parameters: BTreeMap<u64, Value>) {
+    fn send_to(&mut self, verb: &str, target: Option<Id>, parameters: BTreeMap<u64, Value>) {
+        self.send_for(verb, target, parameters, 120_000_000);
+    }
+
+    /// [`Hand::send_to`], the act lasting for `most` µs at most.
+    fn send_for(
+        &mut self,
+        verb: &str,
+        target: Option<Id>,
+        mut parameters: BTreeMap<u64, Value>,
+        most: i64,
+    ) {
         crew_mark(&mut self.crew, verb, target, &mut parameters);
         self.sequence += 1;
         let i = Intent {
@@ -7412,7 +7481,7 @@ impl Hand {
             parameters,
             sequence: self.sequence,
             basis: basis(self.lineage, 0),
-            expiry: answers::now() + 120_000_000,
+            expiry: answers::now() + most,
             resources: Vec::new(),
             fallbacks: Vec::new(),
             replaces: None,

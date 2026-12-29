@@ -1535,6 +1535,67 @@ fn reflex_a1_the_log_keeps_a_reflex_marked_and_an_agents_act_unmarked() {
     assert_eq!(marks, [(1, false, true), (2, true, false)]);
 }
 
+/// #11637: a cancel that names its own number asks what became of the act sent under it. One under way says so and goes
+/// on; one answered is answered again; one that never came is `order-not-open`, and is never done after that. In the same
+/// tick, in either order, it is done and told so, or never done. Another Soul's number is only one it never sent, and
+/// one from too long ago is not known any more.
+#[test]
+fn what_asks_after_an_own_act_is_told_and_does_nothing() {
+    let p = pairs();
+    let (walker, switcher, lamp) = (p[0].0, p[1].0, p[1].1);
+    let asks = |body: Id, sequence: u64| {
+        // A cancel without what it ends is not read, so it is made of an order that is.
+        let mut i = Intent::read(&intent(body, sequence, "souls:hold", None, None)).unwrap();
+        (i.verb, i.replaces) = (name("souls:cancel"), Some(sequence));
+        encode(&i.to_value()).unwrap()
+    };
+    let lamp_goes = |sequence: u64, on: bool| {
+        let verb = if on { "r2:switch_on" } else { "r2:switch_off" };
+        intent(switcher, sequence, verb, Some(lamp), None)
+    };
+    let w = start(Mem::with(Vec::new()), false);
+    let walk = at(&w, 2, intent(walker, 1, "eden:walk", Some(chair()), None));
+    let under_way = at(&w, 20, asks(walker, 1));
+    // Done, and asked after when it is over; one that never came, and comes after all.
+    let on = at(&w, 2, lamp_goes(1, true));
+    let on_again = at(&w, 60, asks(switcher, 1));
+    let never = at(&w, 62, asks(switcher, 2));
+    let late = at(&w, 64, lamp_goes(2, false));
+    // In one tick, the act first, then the question first.
+    let off = at(&w, 100, lamp_goes(3, false));
+    let off_asked = at(&w, 100, asks(switcher, 3));
+    let closed = at(&w, 160, asks(switcher, 4));
+    let on_closed = at(&w, 160, lamp_goes(4, true));
+    let others = at(&w, 200, asks(p[2].0, 1));
+    run_to(&w, 1_200);
+
+    let told = under_way.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert!(answers::is_progress(&told), "a walk still going says so");
+    assert!(answer(&walk).is_ok(), "and goes on to its end");
+    assert!(answer(&under_way).is_ok(), "which the question hears too");
+    let done = answer(&on).expect("the lamp goes on");
+    assert_eq!(answer(&on_again), Ok(done), "its own answer again");
+    let not_open = || Err("order-not-open".to_owned());
+    assert_eq!(answer(&never), not_open());
+    assert_eq!(answer(&late), not_open(), "closed: it is never done");
+    let done = answer(&off).expect("still on, so it goes off");
+    assert_eq!(answer(&off_asked), Ok(done), "once, and told so");
+    assert_eq!(answer(&closed), not_open());
+    assert_eq!(answer(&on_closed), not_open(), "never done");
+    assert_eq!(answer(&others), not_open(), "a number it never sent");
+    // The lamp is off, so the one that was closed did not put it on. After sixteen more, the first are forgotten.
+    let more: Vec<_> = (0..18)
+        .map(|n| at(&w, 1_210 + 60 * n as i64, lamp_goes(5 + n, n % 2 == 0)))
+        .collect();
+    let old = at(&w, 2_400, asks(switcher, 3));
+    run_to(&w, 2_500);
+    for (n, a) in more.iter().enumerate() {
+        assert!(answer(a).is_ok(), "the lamp goes as asked: {n}");
+    }
+    assert_eq!(answer(&old), Err("intent.stale-seq".into()));
+    w.stop();
+}
+
 /// #3765: an intent with `params` (its field 4) set.
 fn intent_params(
     body: Id,

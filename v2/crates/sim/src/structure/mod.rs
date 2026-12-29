@@ -809,9 +809,20 @@ impl Structure {
         Ok(())
     }
 
-    /// The first thing on part `part` that is not in `leaving`: a child that is no crew holding it, or a child of a
-    /// floor it holds that is not the floor's own room, window or place.
+    /// The first thing on part `part` that is not in `leaving` ([`Structure::lie_on`]).
     fn on_it(tree: &Tree, part: Id, leaving: &BTreeSet<Id>) -> Option<Id> {
+        Self::all_on(tree, part)
+            .into_iter()
+            .find(|id| !leaving.contains(id))
+    }
+
+    /// What hangs on part `part`, as the rule that takes no part from under anything reads it: a child that is no crew
+    /// holding it, or a child of a floor it holds that is not the floor's own room, window or place.
+    pub fn lie_on(&self, tree: &Tree, part: Id) -> Vec<Id> {
+        Self::all_on(tree, part)
+    }
+
+    fn all_on(tree: &Tree, part: Id) -> Vec<Id> {
         use crate::ground::scene::{DOORWAY, FLOOR, PLACE, ROOM, WINDOW};
         let kids = |id: Id| -> Vec<(Id, String)> {
             tree.handle(id)
@@ -820,23 +831,20 @@ impl Structure {
                 .iter()
                 .filter_map(|c| tree.node(*c))
                 .map(|n| (n.id(), plain(n.kind().as_str()).to_owned()))
-                .filter(|(id, _)| !leaving.contains(id))
                 .collect()
         };
+        let mut on = Vec::new();
         for (child, kind) in kids(part) {
             if kind == FLOOR {
                 let own = [ROOM, WINDOW, PLACE, DOORWAY];
-                if let Some((on, _)) = kids(child)
-                    .into_iter()
-                    .find(|(_, k)| !own.contains(&k.as_str()))
-                {
-                    return Some(on);
-                }
+                let things = kids(child).into_iter();
+                let things = things.filter(|(_, k)| !own.contains(&k.as_str()));
+                on.extend(things.map(|(id, _)| id));
             } else if Self::act(tree, child).is_none() {
-                return Some(child);
+                on.push(child);
             }
         }
-        None
+        on
     }
 
     /// An assembly as the tree holds it now (empty when it is not there yet).
@@ -1107,6 +1115,43 @@ impl Structure {
                 .map(|(k, v)| (k, v.into_iter().collect()))
                 .collect(),
         )
+    }
+
+    /// Of the filled places `above` of assembly `at`, the first whose part could no longer come out by itself once the
+    /// one in `place` is out (#11082): with it in, they come out one after another, each holding nothing up by then.
+    pub fn leaves_to(&self, tree: &Tree, at: Id, place: u64, above: &[u64]) -> Option<u64> {
+        let node = tree.node(tree.handle(at)?)?;
+        let plan = self.plans.get(plain(node.kind().as_str()))?;
+        let with = self.read(tree, at);
+        let places: BTreeMap<u64, Id> = (with.parts.iter())
+            .filter_map(|(id, (_, p))| Some(((*p)?, *id)))
+            .collect();
+        let left_in = |mut a: Assembly| {
+            let mut left = above.to_vec();
+            let (mut up, _) = a.held_up(self, plan);
+            loop {
+                let next = left.iter().enumerate().find_map(|(n, k)| {
+                    let mut b = a.clone();
+                    b.drop_part(*places.get(k)?);
+                    let (after, _) = b.held_up(self, plan);
+                    let falls = |id: &Id| up.contains(id) && !after.contains(id);
+                    (!b.parts.keys().any(falls)).then_some((n, b, after))
+                });
+                let Some((n, b, after)) = next else {
+                    return left;
+                };
+                left.remove(n);
+                (a, up) = (b, after);
+            }
+        };
+        let mut without = with.clone();
+        without.drop_part(*places.get(&place)?);
+        let left = left_in(without);
+        if left.is_empty() {
+            return None;
+        }
+        let anyway = left_in(with);
+        left.into_iter().find(|k| !anyway.contains(k))
     }
 
     /// [`F_KEEPS`] as a field's value: each filled place's number to the list of numbers.
