@@ -19,6 +19,12 @@ export const hasTextFaces = (def: SignDef | null | undefined): boolean => {
   return Array.isArray(faces) && faces.some((f) => obj(f)?.slide === true && obj(f)?.shows !== 'board');
 };
 
+/** Whether a def has words printed on one of its shapes (a town's welcome board): its drawing, not the thing's words, holds them. */
+export const hasPrintedWords = (def: SignDef | null | undefined): boolean => {
+  const shapes = obj(obj(def?.make)?.args)?.shapes;
+  return Array.isArray(shapes) && shapes.some((s) => { const faces = obj(s)?.faces; return Array.isArray(faces) && faces.some((f) => !!obj(f)?.text); });
+};
+
 const OWN_PATH = /^\/[^/\\]/;
 const lines = (w: string) => { const s = slideOf(w); return s ? [s.title, ...s.lines].filter(Boolean) : []; };
 /** `rows` broken at their words into the at most six rows a sign draws, as long as makes the letters largest on the

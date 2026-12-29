@@ -2,8 +2,26 @@
   "format": "souls-entry/1",
   "kind": "eden:white_screen",
   "owner": "thing",
+  "geometry": {"bounds_mm": [18000, 7000, 900], "solids_mm": [[0, 0, 9000, 150, 0, 500, 7000], [-8000, -300, 125, 150, 0, 0, 7000], [-4000, -300, 125, 150, 0, 0, 7000], [0, -300, 125, 150, 0, 0, 7000], [4000, -300, 125, 150, 0, 0, 7000], [8000, -300, 125, 150, 0, 0, 7000], [0, 0, 9000, 120, 0, 0, 500]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:white_screen",
+    "shape": {
+      "round": 0,
+      "palette": {"wall":"#f6f4ee","post":"#8d8a82"},
+      "tags": ["structure","wall","screen"],
+      "shapes": [
+        {"kind":"box","at":[0,3750,0],"size":[18000,6500,300],"tint":"wall"},
+        {"kind":"box","at":[-8000,3500,-300],"size":[250,7000,300],"tint":"post"},
+        {"kind":"box","at":[-4000,3500,-300],"size":[250,7000,300],"tint":"post"},
+        {"kind":"box","at":[0,3500,-300],"size":[250,7000,300],"tint":"post"},
+        {"kind":"box","at":[4000,3500,-300],"size":[250,7000,300],"tint":"post"},
+        {"kind":"box","at":[8000,3500,-300],"size":[250,7000,300],"tint":"post"},
+        {"kind":"box","at":[0,250,0],"size":[18000,500,240],"tint":"post"}
+      ]
+    }
+  },
   "text": {
     "card": "A plain white wall that films are thrown on, held by posts behind it.",
     "cinema": "cinema",
