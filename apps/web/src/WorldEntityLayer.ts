@@ -295,14 +295,14 @@ export class WorldEntityLayer {
         const e = q[0]!, def = m.resolvedDef(e.def);
         if (this.farPending.has(e.id)) { q.push(q.shift()!); if (q.length < 5) break; continue; }
         if (!def || m.entities.get(e.id) !== e || this.drawn.has(e.id)) { q.shift(); this.farAsked.delete(e.id); continue; }
-        if (meshFor(def)?.world) { q.shift(); this.keepWhole(e); continue; }
+        if (meshFor(def)?.world) { q.shift(); this.keepWhole(e, 'laid'); continue; }
         if (!this.groundReady(e, until) || !this.partsReady(e, until, 'streamParts')) break;
         q.shift(); this.farAsked.delete(e.id);
         let built: THREE.Object3D | null = null; try { built = this.build(e, def); } catch { /* it has no simple form: drawn when the camera comes */ } this.dropParts('streamParts');
         if (!built) { this.farForms.set(e.id, { e, mesh: null }); this.farStats.none++; (this.farStats.kinds[def.ref ?? e.def] ??= 0); this.farStats.kinds[def.ref ?? e.def]!++; continue; }
         if (typeof built.userData.instanceKey === 'string' && instanceable(built)) { this.retainGeometry(built); disposeObject(built); this.releaseGeometry(built); this.keepWhole(e); continue; }
         this.retainGeometry(built); const g = farGeometry(built); disposeObject(built); this.releaseGeometry(built);
-        if (!g) { this.keepWhole(e); continue; }
+        if (!g) { this.keepWhole(e, 'empty'); continue; }
         const mesh = new THREE.Mesh(g, g.groups.length > 1 ? farMaterials() : farMaterials()[0]!), wp = m.worldPose(e); mesh.name = 'far form'; mesh.position.set(wp.x, wp.y, wp.z); mesh.rotation.set(0, wp.yaw, 0); applyTilt(mesh, e); mesh.scale.setScalar(wp.s); mesh.updateMatrix(); mesh.matrixAutoUpdate = false; mesh.raycast = () => {};
         this.farGroup.add(mesh); mesh.updateMatrixWorld(true); this.farForms.set(e.id, { e, mesh }); this.staticRevision++;
         this.farStats.made++; this.farStats.triangles += g.index!.count / 3; this.farStats.bytes += g.attributes.position!.count * 15 + g.index!.array.byteLength;
@@ -312,7 +312,7 @@ export class WorldEntityLayer {
     (window as unknown as { __soulsFar?: unknown }).__soulsFar = this.farStats;   // probes
   }
   private readonly farAsked = new Set<string>();
-  private keepWhole(e: Entity) { this.farAsked.delete(e.id); this.whole.add(e.id); this.farStats.whole++; this.tryDraw(e, false); }
+  private keepWhole(e: Entity, why = 'shared') { const k = why + ' ' + e.def; this.farStats.kinds[k] = (this.farStats.kinds[k] ?? 0) + 1; this.farAsked.delete(e.id); this.whole.add(e.id); this.farStats.whole++; this.tryDraw(e, false); }
   /** Per frame under streaming: re-evaluate the ring when the camera moved, unload what left and draw what entered (nearest
    *  first), within STREAM_SLICE_MS so no frame grows a long task. */
   private streamStep() {
