@@ -17,6 +17,7 @@ import { pictureUrl } from './slide-pictures.ts';
 import { drawWork } from './work.ts';
 import type { Laid } from './laid.ts';
 import { laidGroup } from './laid.mesh.ts';
+import { builtOnce } from '../building-kit.ts';
 
 type Face = { at: [number, number, number]; w: number; h: number; yaw?: number; pitch?: number; bg?: string; ink?: string; font?: string; line?: number; media?: boolean; slot?: number; fadeDays?: number;
   /** #5766: a slide face (creator-kinds.ts `textFaces`): it shows the thing's text field `shows`, lit while it has words */
@@ -232,7 +233,7 @@ export function checkersTexture(text: string, f: Face): THREE.Texture {
  *  older posters, a little grime toward the foot. The posters themselves are separate meshes (poster-sheet.ts). */
 export function posterWallTexture(f: Face): THREE.Texture {
   const key = JSON.stringify(['poster-wall', f.w, f.h, f.bg]); const hit = texCache.get(key); if (hit) return hit;
-  const { c, g, cw, ch, px } = canvasOf(f, 2048); let seed = 23; const rnd = () => ((seed = Math.imul(seed ^ (seed >>> 13), 1103515245) + 12345 | 0) >>> 0) / 4294967296;
+  const { c, g, cw, ch, px } = canvasOf(f, pictureCap < Infinity ? 1024 : 2048); let seed = 23; const rnd = () => ((seed = Math.imul(seed ^ (seed >>> 13), 1103515245) + 12345 | 0) >>> 0) / 4294967296;
   g.fillStyle = f.bg ?? '#4c6a58'; g.fillRect(0, 0, cw, ch);
   const plank = 0.16 * px;
   for (let x = 0, i = 0; x < cw; x += plank, i++) {
@@ -380,7 +381,7 @@ registerMesh({
     const text = typeof st.text === 'string' && st.text.trim() ? st.text.split('\n') : st.blank === true ? [] : (ctx.def.components.sign?.lines ?? []); // #9330 `blank`: wiped, or never written (sign-words.ts)
     const same = (a: Face, b: Face) => a.shows === b.shows && a.w === b.w && a.h === b.h && a.bg === b.bg && a.ink === b.ink && a.off === b.off && !!a.lit === !!b.lit;
     const made: [Face, THREE.Mesh][] = [];
-    faces.forEach((f, i) => { if (f.slide && f.shows) { const plane = slidePlane(ctx.entity.id, f, i, !ctx.canonicalContext && !ctx.preview, made.find(([g]) => same(g, f))?.[1]); made.push([f, plane]); root.add(plane); } });
+    faces.forEach((f, i) => { if (f.slide && f.shows) { const plane = slidePlane(ctx.entity.id, f, i, !ctx.canonicalContext && !ctx.preview && !builtOnce(), made.find(([g]) => same(g, f))?.[1]); made.push([f, plane]); root.add(plane); } });
     for (const [i, f] of faces.entries()) {
       if (f.slide) continue;
       let map: THREE.Texture;
@@ -418,9 +419,9 @@ registerMesh({
       else map = textTexture((f.line !== undefined ? [text[f.line] ?? ''] : text).slice(0, 6), f);
       // a work's canvas is its own: it goes when the thing is built again with another, or leaves the world; a preview's
       // or a capture's goes with its geometry and never takes the live one's place (as `slidePlane`)
-      if (work && (ctx.canonicalContext || ctx.preview)) plane.geometry.addEventListener('dispose', () => map.dispose());
+      if (work && (ctx.canonicalContext || ctx.preview || builtOnce())) plane.geometry.addEventListener('dispose', () => map.dispose());
       else if (work) faceShows(ctx.entity.id, WORK, i, { redraw() {}, dispose: () => map.dispose() });
-      else if (f.media && !ctx.canonicalContext && !ctx.preview) faceGone(ctx.entity.id, WORK, i);
+      else if (f.media && !ctx.canonicalContext && !ctx.preview && !builtOnce()) faceGone(ctx.entity.id, WORK, i);
       // video and images glow a little so art reads in dim rooms; text keeps the matte board look
       plane.material = faceMaterialFor(map, !!art);
       // #430: fainter by a share of its fade per world day (its own material: the shared one may serve a fresher copy)
