@@ -2694,7 +2694,7 @@ impl Bodies {
     /// and `at` ([`sim::walk::town::View::stand_beside`], asked of [`OFF_SITTER_TRIES`] at most; of the nearest ground,
     /// where nobody can stand on `at`). `None` when `at` is clear of them, and when there is no such point: the walk goes
     /// to `at`, and its end says that others held it off ([`Self::in_sitters`]).
-    fn off_sitters(&self, body: Id, floor: Id, at: Vec3) -> Option<Target> {
+    fn off_sitters(&mut self, body: Id, floor: Id, at: Vec3) -> Option<Target> {
         let near = OFF_SITTER + Size::Giant.apart_mm(Size::Giant) * 1000;
         let sitters: Vec<_> = (self.sitters(body, floor).into_iter())
             .filter(|(q, _)| flat2([at.x, at.z], *q) <= i128::from(near).pow(2))
@@ -2721,6 +2721,10 @@ impl Bodies {
             .filter(|&(ring, _, p)| ring <= n && clear(p, skills::route::AT_SPOT))
             .collect();
         points.sort_unstable();
+        let takers = self.takers(body, floor);
+        let free = |p: Vec3| {
+            (takers.iter()).all(|(_, q, room)| flat2([p.x, p.z], [q.x, q.z]) >= room.pow(2))
+        };
         let view = self.town.view_for(body).ok()?;
         let by = match view.on_map(floor, at) {
             true => at,
@@ -2728,7 +2732,7 @@ impl Bodies {
         };
         (points.into_iter())
             .map(|(_, _, [x, z])| Vec3::new(x, at.y, z))
-            .filter(|p| view.on_map(floor, *p) && self.taken_by(body, floor, *p).is_none())
+            .filter(|p| free(*p) && view.on_map(floor, *p))
             .take(OFF_SITTER_TRIES)
             .find_map(|p| view.stand_beside(floor, p, by))
             .map(|p| Target::new(floor, p))
@@ -2926,6 +2930,19 @@ impl Bodies {
     /// both are standard. A body only walking past, or holding or standing on a place farther off (a ring out), has not
     /// taken it. The nearest such body; the smaller id of two as near.
     fn taken_by(&self, body: Id, node: Id, p: Vec3) -> Option<Id> {
+        let gap = |q: Vec3| (i128::from(q.x - p.x).pow(2) + i128::from(q.z - p.z).pow(2)).isqrt();
+        (self.takers(body, node).into_iter())
+            .filter_map(|(b, q, room)| {
+                let d = gap(q);
+                (d < room).then_some((d, b))
+            })
+            .min()
+            .map(|(_, b)| b)
+    }
+
+    /// Everybody but `body` that takes ground of node `node` from it ([`Self::taken_by`]'s rule): who, where its granted
+    /// place is or it stands at rest, and the room `body` keeps from there, µm.
+    fn takers(&self, body: Id, node: Id) -> Vec<(Id, Vec3, i128)> {
         let size = |b: Id| {
             self.runner
                 .controller
@@ -2942,7 +2959,6 @@ impl Bodies {
             };
             i128::from(both + extra) * 1000
         };
-        let gap = |q: Vec3| (i128::from(q.x - p.x).pow(2) + i128::from(q.z - p.z).pow(2)).isqrt();
         let moving = self.runner.running_bodies();
         let holders = self
             .runner
@@ -2978,12 +2994,8 @@ impl Bodies {
             .map(|m| (m.id, m.pose.position));
         holders
             .chain(still)
-            .filter_map(|(b, q)| {
-                let d = gap(q);
-                (d < room(size(b))).then_some((d, b))
-            })
-            .min()
-            .map(|(_, b)| b)
+            .map(|(b, q)| (b, q, room(size(b))))
+            .collect()
     }
 
     /// Whether `body` stands beside the one that has taken point `p` of node `node` (µm, [`Self::taken_by`]: at rest there,
