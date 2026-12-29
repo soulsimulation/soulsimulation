@@ -639,6 +639,32 @@ other body slot is a passenger seat), `steer` (a form of this kind, `who` is `ho
 the drive seat steers), `speed_mm_s` (whole millimetres per second above zero, 30000 at most), `ground` (`level`: ground without doors,
 stairs or ladders; `deep_water`: water deep enough to swim in), and on level ground, optional, `turn_mm` (the radius of its
 tightest bend, whole millimetres, 1000000 at most; its own length when it says none). Its size is `geometry.bounds_mm`, which is required.
+A creator's own kind may hold the section too, for `level` ground and `deep_water`, and is driven by the same rules
+([#11169](https://github.com/soulsimulation/soulsimulation/issues/11169)); it is checked when it is defined, and each fault is
+refused `kind.invalid` by its path, with what to write there. Not together with a `building` section, whose thing stands where
+it is placed. Without the section a thing is sat in and stays where it is put, a chair on wheels too: its steer is refused
+`not-a-carrier`, saying so.
+**Rowed or sailed over deep water** (`v2/crates/worldd/src/carrier.rs`, `hulls.rs`). Its mooring is where it was put down on
+water at least 120 mm deep. Whoever sits in the drive seat steers it to a point (`carrier:steer`): straight there, all of its
+width and length clear of the shore, of a pier, of what stands in the water or begins less than 1 m over it, and of other
+boats where they lie. It goes round what lies in that line, up to eight things and 20 m to the side, or among those that lie close
+to each other, as in a harbour, and ends short of the shore.
+How much room there is under a bridge is not looked at. With no room to go by, or less than 2 m to go, the steer is refused
+`no-water-route`, naming what is in its way and how far it comes that way. It holds there for two minutes, or is sent back at
+once (`carrier:land`), and returns to its mooring the way it came. A restart changes none of this.
+An edit or an undo that leaves such a thing where no water floats it is done, and its receipt says so (`souls:no-water`, a check of
+the edit too), with the nearest spot within 300 m that floats all of it, has nothing else in it and is boarded from its bank;
+of one that floats too far out for anybody to board it (`souls:no-ground`) it names that spot too
+(`v2/crates/worldd/src/berths.rs`). The same for a ride whose `ground` is `deep_water`.
+**Under way it keeps off the other boats** ([#11552](https://github.com/soulsimulation/soulsimulation/issues/11552),
+`v2/crates/worldd/src/hulls/gives_way.rs`), on its own round too: it goes round one that lies in its way, seen 12 s ahead, and
+stands and waits for one that comes across. The oars of both are clear of each other (`bounds_mm`) where they have the room, their
+hulls (`solids_mm`) always. Where two wait for each other with no room to pass, the one on its way out goes home as it came after
+20 s; where both are on their way home, the one with less far to go back does so after 40 s, however far it is to the first
+place where the other can come by, and goes on home from there. Where neither has such a place, whoever sits in them is told
+so. Before one that lies there for good, a steered one waits two minutes. The entry says nothing for this.
+Whoever sits in it is told what it waits for as it stands there, and what it does as it goes on (`souls:way-waiting`,
+[#11671](https://github.com/soulsimulation/soulsimulation/issues/11671)).
 **Driven over level ground** ([#4932](https://github.com/soulsimulation/soulsimulation/issues/4932),
 `v2/crates/worldd/src/engine/driven.rs`). Whoever sits in the drive seat steers it to a point on the open ground
 (`carrier:steer`, `x` and `z`), and it goes there with everybody in it, by one rule for every such thing: only where there
@@ -1024,7 +1050,9 @@ and `roll` (millidegrees), `scale`, `tint` (a key of `palette`, `{"<key>": "#rrg
 `"role": "lid"`, and a row moves the `lid`). In a creator's kind any name will do (letters, digits, `_-.:/@`, 64 at
 most) that a row names; one that no row names is fixed, unless it is of the closed list (`KIT_ROLES`). `round` beside `shapes` rounds every box's edges; `tags` say what the
 thing is to the gallery (a tag it skips draws nothing, and the gate says so). `content/kinds/kitchen/kettle.json` is a short
-example. A part's lengths are at most 1 km and its `scale` ten times (10000), else the world refuses a new or changed
+example. In a creator's kind drawn by one uploaded file (`looks.model` is `upload:…`) a row of `shapes` names a piece of that file
+that moves (#11169): `piece` (its name in the file), `role` (`lever`, an oar its driver pulls; `wheel`; `hang`), `at` (where a
+hand holds a lever) and `pivot` (the point it turns about), `[x, y, z]` in the thing's frame. The model draws the rest. A part's lengths are at most 1 km and its `scale` ten times (10000), else the world refuses a new or changed
 definition `kind.invalid`, naming where the number stands (#10471). One exception (#5766): `faces`, a list
 beside `shapes`, each a flat face that shows one text field as a slide (the first line its title, up to five short lines
 below, a line ending at a line break or a `|`, plain text only, capped on the page): `{"shows": "<text field>", "at": [x, y, z], "width", "height"}` in mm, its

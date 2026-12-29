@@ -8,6 +8,11 @@ use super::*;
 use replica::schedule::course::Course;
 use replica::schedule::{F_COURSE, F_STEER};
 
+#[path = "gives_way.rs"]
+mod gives_way;
+#[path = "own_driven.rs"]
+mod own;
+
 /// The edges of two waters, least and most x and z, mm.
 const POND: [i64; 4] = [8_000, 48_000, -125_000, -80_000];
 const OTHER: [i64; 4] = [-60_000, -30_000, -125_000, -80_000];
@@ -27,6 +32,11 @@ struct Shore {
 
 /// The test world with the two waters, and one Soul between them.
 fn seeded(tag: &str) -> Shore {
+    seeded_with(tag, &[("pond", POND), ("other", OTHER)])
+}
+
+/// The test world with these waters, each by its name and edges ([`POND`]).
+fn seeded_with(tag: &str, waters: &[(&str, [i64; 4])]) -> Shore {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -44,7 +54,7 @@ fn seeded(tag: &str) -> Shore {
         panic!("facts")
     };
     let mut rows: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for (id, [a, b, c, d]) in [("pond", POND), ("other", OTHER)] {
+    for (id, [a, b, c, d]) in waters {
         rows.entry("places").or_default().push(format!(
             r#"{{"id":"{id}.water","of":"water","kind":"pond","name":"{id}","level":150,
                 "polygon":[[{a},{c}],[{b},{c}],[{b},{d}],[{a},{d}]]}}"#
@@ -67,7 +77,7 @@ fn seeded(tag: &str) -> Shore {
         }
     }
     assert!(rows.is_empty(), "the facts have no {:?}", rows.keys());
-    let w = seed_entries(&d, &f.to_json(), 1, (0, -100), Some(&entries));
+    let w = seed_entries(&d, &f.to_json(), 2, (0, -100), Some(&entries));
     let author = creator(0xc9);
     static_creator(&w, author.0);
     Shore {

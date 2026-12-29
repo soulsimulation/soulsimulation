@@ -394,6 +394,62 @@ pub(crate) fn find_rise(
     Ok(search(&|q| free(q) && beside.way_out(q))?.map(|(p, _)| Risen::Beside(p)))
 }
 
+/// Where the body of `r` steps off to beside a body that stands on its exit (#11169), asked only once its rise is refused
+/// with every room it may keep ([`Slots::stand_spaced`]). A rise looks no farther round the exit's point than the body's
+/// own radius, which is less than the least room a landing keeps from a body: so one standing on that very point kept
+/// everybody else in their seats, on a pier with room for twenty. A boat's seats have one stand point between them, and
+/// a deck higher than a step is not climbed onto.
+///
+/// It is the point nearest the exit's on the grid of [`CLIMB_STEP`], no farther from it than a step that leaves its place
+/// clear goes ([`rise_clear`]) and within [`CLIMB_BOUND`] of the seat, level with it, that the floor reaches from it with
+/// no cut between. The way there leads over what the way to the exit may lead over, and on the floor past nobody. One
+/// outside the ways into other places comes first. At most [`RISE_LINES`] ways are looked at, counted into `lines`.
+/// `None` for a body that stood, or one that climbs down holds: neither is put on its exit whatever lies between.
+fn step_aside(
+    g: &dyn Footing,
+    r: &Rise,
+    taken: &dyn Fn(Vec3) -> bool,
+    in_way: &dyn Fn(Vec3) -> bool,
+    lines: &std::cell::Cell<usize>,
+) -> R<Option<Risen>> {
+    if r.holds || r.stood {
+        return Ok(None);
+    }
+    let bound = rise_bound(r.build);
+    let exit = rise_search(&r.from, bound, &|q| g.holds(q))?.filter(|&(_, on_exit)| on_exit);
+    let Some(e) = exit.and_then(|(e, _)| g.stand(e)) else {
+        return Ok(None);
+    };
+    let clear = Climb::of(g, &r.here, &r.around.own, &|_| false, r.build);
+    let beside = Climb {
+        from: Vec3::new(e.x, 0, e.z),
+        ..clear
+    };
+    let level = |q: Vec3| {
+        g.stand(q)
+            .is_some_and(|q| (q.y - e.y).abs() <= crate::ground::STEP * 1000)
+    };
+    let most = r.build.size.room_mm(Size::Standard) * 1000 + bound;
+    let mut second = None;
+    for &(_, dx, dz) in climb_grid().iter().take_while(|p| p.0 <= most * most) {
+        let q = Vec3::new(e.x + dx, 0, e.z + dz);
+        if taken(q) || !clear.near(q) || !level(q) {
+            continue;
+        }
+        if lines.get() >= RISE_LINES {
+            break;
+        }
+        lines.set(lines.get() + 1);
+        if beside.way_out(q) && clear.way_in(q) && clear.past(q, taken) {
+            if !in_way(q) {
+                return Ok(Some(Risen::Steps { to: q, way: true }));
+            }
+            second = second.or(Some(q));
+        }
+    }
+    Ok(second.map(|to| Risen::Steps { to, way: true }))
+}
+
 /// A point for the body of `r` to step off to that leaves its place free for the next body (#8853): a body standing
 /// still within [`crate::controller::LANDING_ROOM`] of the line from a place's stand point to the place refuses the
 /// next sit there ([`way_taken`]), and one risen onto the stand point keeps the next one from standing on it. So, of
@@ -887,6 +943,22 @@ impl<'a> Climb<'a> {
             on |= here;
         }
         on
+    }
+
+    /// Whether the straight line from `from` to `to`, sampled as [`Climb::way_out`] samples it, passes nobody on the floor:
+    /// no sample there is `taken` (#11169).
+    fn past(&self, to: Vec3, taken: &dyn Fn(Vec3) -> bool) -> bool {
+        let from = self.from;
+        let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
+        let n = (dx * dx + dz * dz).isqrt() as i64 / CLIMB_SAMPLE + 1;
+        (0..=n).all(|k| {
+            let p = Vec3::new(
+                from.x + (dx * i128::from(k) / i128::from(n)) as i64,
+                0,
+                from.z + (dz * i128::from(k) / i128::from(n)) as i64,
+            );
+            !self.ground.holds(p) || !taken(p)
+        })
     }
 
     /// Whether a way may lead over `p`, a point off the floor: over water or wading ground, or on the boxes of the thing
@@ -3529,6 +3601,12 @@ impl Slots {
                 .is_some()
     }
 
+    /// The things on a course that nobody drives over the ground (#11552), each with whether it goes from stop to stop.
+    pub fn on_a_course(&self) -> impl Iterator<Item = (Id, bool)> + '_ {
+        let own = self.moving.keys().filter(|t| !self.driven.contains(t));
+        own.map(|t| (*t, self.calling.contains_key(t)))
+    }
+
     /// The seat `body` holds, if any.
     pub fn held_place(&self, body: Id) -> Option<&PlaceAt> {
         self.places.get(&seat_of(*self.by_body.get(&body)?))
@@ -5728,18 +5806,37 @@ impl Slots {
         ask: bool,
     ) -> R<Option<HandOff>> {
         let standard = Size::Standard.apart_mm(Size::Standard) * 1000;
-        let mut r = self.stand_keeping(c, at, floors, body, driver, now, step_off, ask, None);
+        let mut r =
+            self.stand_keeping(c, at, floors, body, driver, now, step_off, ask, None, false);
         for most in [standard, crate::controller::LANDING_ROOM] {
             if !matches!(&r, Err(e) if e.name == "off-surface") {
                 break;
             }
-            r = self.stand_keeping(c, at, floors, body, driver, now, step_off, ask, Some(most));
+            r = self.stand_keeping(
+                c,
+                at,
+                floors,
+                body,
+                driver,
+                now,
+                step_off,
+                ask,
+                Some(most),
+                false,
+            );
+        }
+        // Refused with every room: beside whoever stands on its exit, a full room from them ([`step_aside`], #11169).
+        // Refused there too, the answer is the last try's, which names them.
+        if matches!(&r, Err(e) if e.name == "off-surface") {
+            let aside =
+                self.stand_keeping(c, at, floors, body, driver, now, step_off, ask, None, true);
+            return aside.or(r);
         }
         r
     }
 
     /// [`Slots::stand`], keeping the classes' distance apart from the bodies near, at most `most` µm when given
-    /// (#7469); with `ask`, only whether it would (#7472).
+    /// (#7469); with `ask`, only whether it would (#7472); with `aside`, only by a step beside its exit ([`step_aside`]).
     #[allow(clippy::too_many_arguments)]
     fn stand_keeping(
         &mut self,
@@ -5752,6 +5849,7 @@ impl Slots {
         step_off: bool,
         ask: bool,
         most: Option<i64>,
+        aside: bool,
     ) -> R<Option<HandOff>> {
         // A dry run (`ask`) moves and forgets nothing.
         if !ask {
@@ -5909,7 +6007,10 @@ impl Slots {
         let kept = |q: Vec3| near_way(&held_ways, q);
         let leave = (step_off && !ask && !self.rise_near.contains(&body))
             .then_some((&lines, &kept as &dyn Fn(Vec3) -> bool));
-        let risen = find_rise(&ground, &rise, &taken, Some(&in_way), leave)?;
+        let risen = match aside {
+            true => step_aside(&ground, &rise, &taken, &in_way, &lines)?,
+            false => find_rise(&ground, &rise, &taken, Some(&in_way), leave)?,
+        };
         if !ask {
             self.rise_lines = lines.get();
         }

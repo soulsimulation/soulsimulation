@@ -3,7 +3,7 @@
 //! boarded as before.
 
 use super::*;
-use crate::slots::{CLIMB_SAMPLE, Climb, Footing, STEP_ACROSS};
+use crate::slots::{CLIMB_SAMPLE, Climb, Footing, STEP_ACROSS, rise_bound};
 
 /// How far below the deck the boat's bottom lies, and how high its bench is over that, µm.
 const BELOW: i64 = 700_000;
@@ -183,6 +183,89 @@ fn i11181_a_body_walks_out_over_a_steep_bank_as_it_walked_in() {
     let p = w.c.body(b).expect("a body").pose;
     assert!(matches!(p.support, Support::Surface { .. }), "on the bank");
     assert_eq!(p.position.y, 0);
+}
+
+/// Body 0 gets into a boat moored 400 mm off, and somebody then stands `off` µm along the deck from the one stand point
+/// its seats lead to; then it gets out. That stand point, where the other stands, and the way it took.
+fn out_past(off: i64) -> (World, Vec3, Vec3, Vec<Vec3>) {
+    let mut w = moored(400_000);
+    let n = ask(&mut w).expect("getting in");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    let mut t = 0;
+    feet(&mut w, &mut t, contact + 1_000_000);
+    let b = w.bodies[0];
+    let stand = w.slots.place(w.chair).expect("a place").stand();
+    let stand = stand.expect("a stand point");
+    let stand = Vec3::new(stand.x, 0, stand.z);
+    let first = w.mint.mint().expect("id");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let at = Vec3::new(stand.x + off, 0, stand.z);
+    let placed = w.floors[&fixture(1)].place(first, frame, at, Quat::IDENTITY);
+    w.c.add(family(), placed.expect("on the deck"))
+        .expect("added");
+    let up = mv("souls:rise");
+    let up = w.slots.rise(
+        &mut w.c,
+        &mut w.due,
+        &mut w.mint,
+        &mut w.moves,
+        &Near,
+        b,
+        &up,
+        t,
+    );
+    let up = w.moves.record(up.expect("rising")).expect("in progress");
+    let until = up.contact_at() + 12_000_000;
+    let path = feet(&mut w, &mut t, until);
+    let p = w.c.body(b).expect("a body").pose;
+    assert!(matches!(p.support, Support::Surface { .. }), "on the deck");
+    assert_eq!(p.position.y, 0);
+    assert_eq!(w.slots.holder(w.chair), None, "let go");
+    (w, stand, at, path)
+}
+
+fn far(p: Vec3, q: Vec3) -> i64 {
+    let (dx, dz) = (i128::from(p.x - q.x), i128::from(p.z - q.z));
+    (dx * dx + dz * dz).isqrt() as i64
+}
+
+/// #11169: two out of one boat. Its seats have one stand point between them, and the first to get out stands on it; the
+/// deck is higher than a step, so nobody climbs onto it elsewhere. The other steps off beside the first, as it would
+/// have onto the stand point, and passes nobody over the deck. Before: refused `off-surface` while the first stood
+/// there, on a deck 10 m long.
+#[test]
+fn i11169_whoever_gets_out_second_steps_off_beside_the_first() {
+    let (w, stand, at, path) = out_past(0);
+    within_a_walk("out", &path);
+    assert!(path[0].z < SIDE, "it sets off in the boat: {:?}", path[0]);
+    for q in path.iter().filter(|q| q.z >= SIDE + 400_000) {
+        let near = far(*q, at);
+        assert!(
+            near >= crate::controller::LANDING_ROOM,
+            "{near} um by {q:?}"
+        );
+    }
+    let end = w.c.body(w.bodies[0]).expect("a body").pose.position;
+    let apart = Size::Standard.apart_mm(Size::Standard) * 1000;
+    let most = Size::Standard.room_mm(Size::Standard) * 1000 + rise_bound(STANDARD_BUILD);
+    let to = far(end, stand);
+    println!("#11169 the second one ends {to} um from the first, at {end:?}");
+    assert!((apart..=most).contains(&to), "{to} um from the first");
+}
+
+/// With somebody near the stand point and not on it, a rise ends where it always did: by the stand point, as far from
+/// them as a landing keeps at the least. The step beside is for one that is else refused.
+#[test]
+fn i11169_with_somebody_near_the_stand_point_it_ends_where_it_did() {
+    let (w, stand, at, _) = out_past(200_000);
+    let end = w.c.body(w.bodies[0]).expect("a body").pose.position;
+    let (by, near) = (far(end, stand), far(end, at));
+    println!("#11169 it ends {by} um from the stand point, {near} um from them");
+    assert!(by <= rise_bound(STANDARD_BUILD), "{by} um from it");
+    assert!(near >= crate::controller::LANDING_ROOM, "{near} um off");
 }
 
 /// A boat moored farther off than a step is got into as before, never refused: down in one line from the rim.

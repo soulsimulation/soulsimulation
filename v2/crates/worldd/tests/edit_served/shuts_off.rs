@@ -8,7 +8,7 @@ use replica::world_model::show;
 
 impl Seats {
     /// `ops` checked and then sent: both take them, in the same words, which are given with the new things' ids.
-    fn says(&self, what: &str, ops: &[Op]) -> (String, BTreeMap<u64, Id>) {
+    pub(super) fn says(&self, what: &str, ops: &[Op]) -> (String, BTreeMap<u64, Id>) {
         let send = |check: bool| {
             let mut link = connect_socket(&self.socket);
             let wait = Some(Duration::from_secs(60));
@@ -185,5 +185,15 @@ fn i11342_a_boat_on_the_landing_says_which_one_nobody_boards() {
     });
     let (said, _) = s.says("the shore is free again", &free.collect::<Vec<_>>());
     assert_eq!(said, "", "nothing is shut");
+    // What nobody gets to is judged again off the clock, some ticks after the edit: until then a ride is refused as before.
+    let judged = (1..=20).find(|_| {
+        let got = ada.act("eden:ride", boat, BTreeMap::new());
+        pass(&s.w, Duration::from_millis(500));
+        got.kind == 1
+    });
+    println!("#11342 the shore is free again: boarded at the look {judged:?}");
+    assert!(judged.is_some(), "it is boarded again");
+    ada.act("eden:rise", boat, BTreeMap::new());
+    pass(&s.w, Duration::from_secs(4));
     s.boards("off the shore again", (&mut ada, a), boat);
 }

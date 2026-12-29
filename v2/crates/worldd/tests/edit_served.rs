@@ -4489,6 +4489,8 @@ mod member_variants;
 mod member_wait;
 #[path = "edit_served/mended_fork.rs"]
 mod mended_fork;
+#[path = "edit_served/needs_water.rs"]
+mod needs_water;
 #[path = "edit_served/panel_stage.rs"]
 mod panel_stage;
 #[path = "edit_served/parts_anywhere.rs"]

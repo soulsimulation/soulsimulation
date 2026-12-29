@@ -509,7 +509,8 @@ fn the_walks_of_every_shipped_kind_put_down_in_the_open_are_reached() {
     );
 }
 
-/// #11169: a boat has its course while there is water under it: a water taken away takes it, one laid gives it.
+/// #11169: a boat has its course while there is water under it: a water taken away takes it, one laid gives it. Of one that
+/// had it until then it is told that it lies dry.
 #[test]
 fn a_water_taken_away_or_laid_changes_the_course_of_the_boat_on_it() {
     let mut kinds = with_places();
@@ -517,6 +518,11 @@ fn a_water_taken_away_or_laid_changes_the_course_of_the_boat_on_it() {
     let mut f = Field::of(&flat(&kinds, &[]), kinds);
     let ground = f.w.town.ground;
     let boat = Id::new(Scope([0x7c; 16]), 1).unwrap();
+    // On a course already, as the world writes it once a boat is there.
+    let home = Vec3::new(BY_THE_SHORE[0] * 1_000, 0, BY_THE_SHORE[1] * 1_000);
+    let course = sim::courses::punts::once_through(home, &[], 0, 1_500_000).unwrap();
+    let fields = &mut f.things.get_mut("eden:canoe").unwrap().1;
+    fields.insert(replica::schedule::F_COURSE, course.to_value());
     let put_down = f.create(boat, "eden:canoe", ground, BY_THE_SHORE);
     let filed = f.writes(boat, put_down);
     assert!(!filed.3.is_empty(), "it lies on the pond");
@@ -539,7 +545,12 @@ fn a_water_taken_away_or_laid_changes_the_course_of_the_boat_on_it() {
         ((ground, back), true),
     ] {
         let (part, cut) = f.part(vec![change]);
-        let read = Projection::of_undo(&f.copy, &part, &f.w.entries).unwrap();
+        let mut read = Projection::of_undo(&f.copy, &part, &f.w.entries).unwrap();
+        let entry = f.w.town.entry();
+        read.stands_after(&f.w.town, &part, Some(&cut), entry, None, &|| true)
+            .unwrap();
+        let said = read.no_water(&|_| false);
+        assert_eq!(said.is_none(), lies, "{said:?}");
         f.commits(cut, &part);
         let w = &mut f.w;
         read.install(&mut w.slots, &BTreeMap::new(), Some(&mut w.town))
@@ -565,9 +576,9 @@ fn a_boat_taken_off_the_ground_leaves_its_course_behind() {
     let (part, cut) = f.part(vec![put_down]);
     f.commits(cut, &part);
     let given = |on: Id| super::super::courses(&f.w.town.tree, on, &f.w.entries, [boat]);
-    assert!(matches!(&given(ground)[..], [(b, Some(_))] if *b == boat));
+    assert!(matches!(&given(ground).0[..], [(b, Some(_))] if *b == boat));
     // It stands on none but that one.
-    assert!(matches!(&given(boat)[..], [(b, None)] if *b == boat));
+    assert!(matches!(&given(boat).0[..], [(b, None)] if *b == boat));
 }
 
 /// The points on the ground where a body stands to get on or off a thing of `entry` that are nearer to one of its own
