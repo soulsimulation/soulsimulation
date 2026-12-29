@@ -40,6 +40,7 @@ use crate::edit::terrain::lies_otherwise;
 use crate::ground::scene::{F_TILES, PLACE, Terrain};
 use replica::activity;
 use replica::edit::{IN_USE, Refused, in_use_on, rows_cut, rows_written};
+use replica::kinds::defined::F_SHOWN_AS;
 use replica::effects::{Actor, Body, Change, Part, TransferRec};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Purpose};
@@ -1329,7 +1330,16 @@ pub(super) fn admit(
             _ => None,
         });
         let goes: Vec<(Option<usize>, Id)> = goes.collect();
-        match in_use_on(tree, &goes) {
+        // #11801: what its other writes leave things shown as.
+        let shown = writes.iter().zip(left);
+        let shown = shown.filter(|(_, l)| !held.contains_key(&l.with));
+        let shown = shown.filter_map(|(w, _)| match &w.change {
+            Change::Set {
+                node, field, to, ..
+            } if *field == F_SHOWN_AS => Some((*node, to.clone())),
+            _ => None,
+        });
+        match in_use_on(tree, &goes, &shown.collect()) {
             Ok(()) => break,
             Err(Refused { op: Some(i), .. }) => {
                 let node = node_of(&writes[i].change).expect("a removal");

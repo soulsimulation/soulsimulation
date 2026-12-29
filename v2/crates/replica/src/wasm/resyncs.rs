@@ -299,6 +299,16 @@ pub fn edit_check_resyncs() -> String {
         ("set-on-1", "edit.node-missing"),
     ];
     checks("node-removed", &w, &mut live, all, &gone);
+    // #11801: nothing is an `own` any more, and 6 is shown as one: the definition stays, until 6 is itself again.
+    w.nodes.remove(&5);
+    let six = w.nodes.get_mut(&6).expect("put");
+    six.fields.insert(defined::F_SHOWN_AS, text("t:own"));
+    w.seal();
+    checks("only-shown", &w, &mut live, all, &gone);
+    let six = w.nodes.get_mut(&6).expect("put");
+    six.fields.insert(defined::F_SHOWN_AS, Value::Uint(0));
+    w.seal();
+    checks("shown-no-more", &w, &mut live, all, &[gone[0], gone[2], gone[3]]);
     out
 }
 

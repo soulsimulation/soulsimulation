@@ -1453,6 +1453,8 @@ struct Held {
     doorway: bool,
     /// #9050: the entry it borrows (field 27), whose places it has too.
     borrows: Option<Rc<str>>,
+    /// #11801: the kind it is shown as (`defined::F_SHOWN_AS`).
+    shown: Option<Rc<str>>,
     /// The fields asked for by number, as the copy holds them (the fields a rows operation merges into).
     fields: BTreeMap<u64, Value>,
     /// A `souls:kind` node's full name and record (#3697).
@@ -1479,6 +1481,8 @@ struct SeenNode {
     link: Option<Id>,
     /// #9050: the entry it borrows (field 27).
     borrows: Option<Rc<str>>,
+    /// #11801: the kind it is shown as.
+    shown: Option<Rc<str>>,
     definition: Option<(String, Vec<u8>)>,
     /// The record the definition's entry was read from, when it is a big field: the definition counts while that
     /// record is held, as [`Copy::field`] reads it.
@@ -1533,13 +1537,16 @@ fn seen_of(copy: &Copy, m: &BTreeMap<u64, Value>) -> Result<(Seen, bool), String
         Some(Value::Map(fields)) => fields.get(&7).and_then(|v| read_id(v).ok()),
         _ => None,
     };
-    let borrows = match m.get(&6) {
-        Some(Value::Map(fields)) => match fields.get(&crate::tree::F_BORROWS) {
-            Some(Value::Text(e)) => Some(Rc::from(e.as_str())),
+    let text = |field: u64| -> Option<Rc<str>> {
+        match m.get(&6) {
+            Some(Value::Map(fields)) => match fields.get(&field) {
+                Some(Value::Text(e)) => Some(Rc::from(e.as_str())),
+                _ => None,
+            },
             _ => None,
-        },
-        _ => None,
+        }
     };
+    let (borrows, shown) = (text(crate::tree::F_BORROWS), text(defined::F_SHOWN_AS));
     let (mut definition, mut entry_record, mut keep) = (None, None, true);
     if let Some(Value::Map(fields)) = m.get(&6)
         && defined::is_definition(&kind)
@@ -1563,6 +1570,7 @@ fn seen_of(copy: &Copy, m: &BTreeMap<u64, Value>) -> Result<(Seen, bool), String
         owned,
         link,
         borrows,
+        shown,
         definition,
         entry_record,
     };
@@ -1635,6 +1643,7 @@ fn held(
                     parent: n.parent,
                     doorway: false,
                     borrows: n.borrows.clone(),
+                    shown: n.shown.clone(),
                     fields,
                     definition,
                 };
@@ -1834,6 +1843,8 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
     // #9050: field 27 (the entry a thing borrows) as the batch has left it so far, where a place or a set wrote it; a
     // held node the batch has not written borrows what `nodes` holds. `edit::check` reads it so.
     let mut borrows_now: BTreeMap<Ref, Option<String>> = BTreeMap::new();
+    // #11801: so for what a thing is shown as.
+    let mut shown_now: BTreeMap<Ref, Option<String>> = BTreeMap::new();
     let mut links = BTreeSet::new();
     let mut doorways: BTreeSet<Ref> = nodes
         .iter()
@@ -2230,6 +2241,10 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     Ref::New(*name),
                     text_of(placed.get(&crate::tree::F_BORROWS)),
                 );
+                shown_now.insert(
+                    Ref::New(*name),
+                    text_of(placed.get(&defined::F_SHOWN_AS)),
+                );
                 if placed.get(&7).is_some_and(|v| read_id(v).is_ok()) {
                     doorways.insert(Ref::New(*name));
                 }
@@ -2245,6 +2260,13 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 to,
             } => {
                 borrows_now.insert(*node, text_of(Some(to)));
+            }
+            Op::Set {
+                node,
+                field: defined::F_SHOWN_AS,
+                to,
+            } => {
+                shown_now.insert(*node, text_of(Some(to)));
             }
             Op::Set { node, field: 7, to } => {
                 if read_id(to).is_ok() {
@@ -2296,13 +2318,25 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
             }
             true
         };
+        // #11801: a thing that is only shown as it uses it too, while no other revision of that name stays.
+        let left_out = |f: &String| definitions_gone.iter().any(|(_, g)| g == f);
+        let last = !(defines.keys())
+            .any(|f| f != full && plain(f) == plain(full) && !left_out(f));
+        let shown = |r: Ref| {
+            let now = match (shown_now.get(&r), r) {
+                (Some(now), _) => now.as_deref(),
+                (None, Ref::Node(id)) => nodes.get(&id).and_then(|h| h.shown.as_deref()),
+                (None, Ref::New(_)) => None,
+            };
+            last && now == Some(plain(full))
+        };
         let users = nodes
             .iter()
-            .filter(|(_, h)| *h.kind == **full)
+            .filter(|(id, h)| *h.kind == **full || shown(Ref::Node(**id)))
             .map(|(id, _)| Ref::Node(*id))
             .chain(
                 new.iter()
-                    .filter(|(_, (k, _))| k == full)
+                    .filter(|(n, (k, _))| k == full || shown(Ref::New(**n)))
                     .map(|(n, _)| Ref::New(*n)),
             );
         if let Some(u) = users.into_iter().find(|r| left(*r)) {

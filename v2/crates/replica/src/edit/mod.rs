@@ -7,6 +7,7 @@
 //! - **Marks:** an owner or access mark (`who_may::F_OWNER`, `F_ACCESS`, #3700) reads as one (`edit.owner-malformed`),
 //!   and a tint (`tint::F_TINT`, 0.134 R4) as rows of a part and a colour (`edit.tint-malformed`).
 //!   How weathered a thing is (`weathered::F_WORN`, #11553) is two whole numbers (`edit.weathered-malformed`).
+//!   What a thing is shown as (`kinds::defined::F_SHOWN_AS`, #11801) is a kind this world defines (`edit.shown-as`).
 //! - **Mood:** the world's own colours, light, haze and fog (`mood`) read as those (`edit.mood-malformed`).
 //! - **Roads:** how a way is driven (`road::F_ROAD`, #4932) reads as that (`edit.road-malformed`).
 //! - **Shape:** each length of the boxes and surfaces it writes on a thing is at most 1 km, as in a kind's own shape
@@ -996,6 +997,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             || defined::is_definition(k.as_str())
             || defined_names.contains(k.as_str())
     };
+    // #11801: what a thing may be shown as: a kind this world defines, one this batch makes included.
+    let shows = |field: u64, v: &Value| {
+        let named = |n: &str| defined_names.iter().any(|f| f != n && plain(f) == n);
+        field != defined::F_SHOWN_AS
+            || *v == Value::Uint(0)
+            || defined::shown_as(Some(v)).is_some_and(named)
+    };
     let mut definitions_gone: Vec<(usize, String)> = Vec::new();
     let mut new: BTreeMap<u64, New> = BTreeMap::new();
     let mut links = BTreeSet::new();
@@ -1193,6 +1201,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     if let Err(why) = crate::weathered::check(*f, v) {
                         return refuse(here, "edit.weathered-malformed", why);
                     }
+                    if !shows(*f, v) {
+                        return refuse(here, "edit.shown-as", defined::SHOWN_AS_MEANT);
+                    }
                     if let Err(why) = crate::road::check(*f, v) {
                         return refuse(here, "edit.road-malformed", why);
                     }
@@ -1288,6 +1299,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 if let Err(why) = crate::weathered::check(*field, to) {
                     return refuse(here, "edit.weathered-malformed", why);
+                }
+                if !shows(*field, to) {
+                    return refuse(here, "edit.shown-as", defined::SHOWN_AS_MEANT);
                 }
                 if let Err(why) = crate::road::check(*field, to) {
                     return refuse(here, "edit.road-malformed", why);
@@ -1420,6 +1434,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Err(why) = crate::weathered::check(*field, &to) {
                     return refuse(here, "edit.weathered-malformed", why);
                 }
+                if !shows(*field, &to) {
+                    return refuse(here, "edit.shown-as", defined::SHOWN_AS_MEANT);
+                }
                 if let Err(why) = crate::road::check(*field, &to) {
                     return refuse(here, "edit.road-malformed", why);
                 }
@@ -1481,6 +1498,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 if *field == crate::weathered::F_WORN {
                     return refuse(here, "edit.weathered-malformed", crate::weathered::MEANT);
+                }
+                if *field == defined::F_SHOWN_AS {
+                    return refuse(here, "edit.shown-as", defined::SHOWN_AS_MEANT);
                 }
                 if *field == crate::road::F_ROAD {
                     return refuse(
@@ -1802,15 +1822,30 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             }
             true
         };
+        // #11801: a thing that is only shown as it uses it too, while no other revision of that name stays.
+        let left_out = |f: &String| definitions_gone.iter().any(|(_, g)| g == f);
+        let last = !(defined_names.iter())
+            .any(|f| f != full && plain(f) == plain(full) && !left_out(f));
+        let shown = |r: Ref| {
+            let held = |id| tree.handle(id).and_then(|h| tree.node(h));
+            let now = match (fields.get(&(r, defined::F_SHOWN_AS)), r) {
+                (Some(v), _) => Some(v.clone()),
+                (None, Ref::Node(id)) => {
+                    held(id).and_then(|n| n.fields().get(&defined::F_SHOWN_AS).cloned())
+                }
+                (None, Ref::New(_)) => None,
+            };
+            last && defined::shown_as(now.as_ref()) == Some(plain(full))
+        };
         let placed = new
             .iter()
-            .filter(|(_, x)| x.kind == *full)
+            .filter(|(n, x)| x.kind == *full || shown(Ref::New(**n)))
             .map(|(n, _)| Ref::New(*n));
         let mut stack = vec![tree.root()];
         let mut users = Vec::new();
         while let Some(h) = stack.pop() {
             if let Some(n) = tree.node(h)
-                && n.kind().as_str() == full
+                && (n.kind().as_str() == full || shown(Ref::Node(n.id())))
             {
                 users.push(Ref::Node(n.id()));
             }
@@ -2081,14 +2116,30 @@ fn in_use_live(live: &Replica, c: &Checked) -> Result<(), Refused> {
             _ => None,
         })
         .collect();
-    in_use_on(live.tree(), &removed)
+    let shown = (c.edit.ops.iter())
+        .filter_map(|op| match op {
+            Op::Set {
+                node: Ref::Node(id),
+                field: defined::F_SHOWN_AS,
+                to,
+            } => Some((*id, to.clone())),
+            _ => None,
+        })
+        .collect();
+    in_use_on(live.tree(), &removed, &shown)
 }
 
 /// `kind.in-use` for removing `removed` (each with the operation that removes it, if any) from `tree`: a removed
 /// definition whose kind is still the kind of a thing left. An edit's commit and an undo or redo (`sim::edit::undo`,
 /// on the checker's copy and at the tick) both ask it, so no reversal removes a kind a thing still has (#3697
-/// re-review). Only removing a definition pays for the walk.
-pub fn in_use_on(tree: &crate::tree::Tree, removed: &[(Option<usize>, Id)]) -> Result<(), Refused> {
+/// re-review). `shown`: what the same edit leaves things shown as ([`defined::F_SHOWN_AS`], #11801), where it writes
+/// that; a definition that a thing left is only shown as is in use too, while no other revision of its name stays. Only
+/// removing a definition pays for the walk.
+pub fn in_use_on(
+    tree: &crate::tree::Tree,
+    removed: &[(Option<usize>, Id)],
+    shown: &BTreeMap<Id, Value>,
+) -> Result<(), Refused> {
     let gone: Vec<(Option<usize>, String)> = removed
         .iter()
         .filter_map(|(i, id)| {
@@ -2103,13 +2154,20 @@ pub fn in_use_on(tree: &crate::tree::Tree, removed: &[(Option<usize>, Id)]) -> R
         return Ok(());
     }
     let removed: BTreeSet<Id> = removed.iter().map(|(_, id)| *id).collect();
+    let stays: BTreeSet<String> = (defined::nodes(tree).into_iter())
+        .filter(|(id, _, _)| !removed.contains(id))
+        .map(|(_, full, _)| plain(&full).to_owned())
+        .collect();
     let mut stack = vec![tree.root()];
     while let Some(h) = stack.pop() {
         let Some(n) = tree.node(h) else { continue };
         if removed.contains(&n.id()) {
             continue;
         }
-        if let Some((i, full)) = gone.iter().find(|(_, f)| f == n.kind().as_str()) {
+        let shown = (shown.get(&n.id())).or_else(|| n.fields().get(&defined::F_SHOWN_AS));
+        let shown = defined::shown_as(shown).filter(|name| !stays.contains(*name));
+        let of = |f: &String| f == n.kind().as_str() || shown == Some(plain(f));
+        if let Some((i, full)) = gone.iter().find(|(_, f)| of(f)) {
             return refuse(
                 *i,
                 "kind.in-use",

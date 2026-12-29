@@ -2190,9 +2190,22 @@ pub const F_UNDER_OPEN: u64 = 105;
 
 /// The field that names the kind a thing is shown as, by its plain name: one a creator defined in the same world (#11801).
 /// A house whose wall was opened stays the thing it is, with all that is in it, and shows the walls it has now. It is
-/// only a picture: what the thing is, does and stands on comes from its own kind and its own fields. A page that knows no
-/// kind of that name, or an unset field (`Uint(0)`), shows the thing's own kind.
+/// only a picture: what the thing is, does and stands on comes from its own kind and its own fields. Unset it is
+/// `Uint(0)`: the thing's own kind. An edit that names a kind this world does not define is refused `edit.shown-as`, and
+/// a definition that a thing is shown as is in use as one that a thing is of (`kind.in-use`), while no other revision of
+/// its name stays.
 pub const F_SHOWN_AS: u64 = 179;
+
+/// What a value of [`F_SHOWN_AS`] that is none is answered.
+pub const SHOWN_AS_MEANT: &str = "a thing is shown as a kind defined in this world, by its plain name with no @revision; 0 is its own kind";
+
+/// The kind that `fields` say a thing is shown as, by its plain name.
+pub fn shown_as(v: Option<&Value>) -> Option<&str> {
+    match v {
+        Some(Value::Text(n)) => Some(n.as_str()),
+        _ => None,
+    }
+}
 
 /// Whether `entry` says the ground under its slots stays open (`geometry.under: "open"`); `"boxed"`, the default, is
 /// what an entry that says nothing gets.

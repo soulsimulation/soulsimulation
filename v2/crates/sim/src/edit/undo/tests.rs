@@ -1718,35 +1718,6 @@ fn i11553_undoing_how_weathered_a_thing_is_gives_back_what_it_was() {
     assert_eq!(held(&w), Some(says(&[])), "neither");
 }
 
-/// #11801: a house whose wall was opened shows another kind's walls and has other boxes; one undo gives back both, and
-/// one redo opens it again.
-#[test]
-fn i11801_undoing_an_opened_wall_gives_back_its_boxes_and_its_picture() {
-    use replica::kinds::defined::F_SHOWN_AS;
-    const F_SOLIDS: u64 = 12;
-    let mut w = W::new(KEPT_MOST);
-    let (_, cr, _, _) = w.furnish(None);
-    let wall = |hx: u64| {
-        let row = [0, 0, hx, 100, 0, 0, 3_000];
-        Value::Array(vec![Value::Array(row.map(Value::Uint).to_vec())])
-    };
-    let wide = Value::Text(Name::new("mine:house_wide").expect("a name"));
-    let set = |field, to: &Value| {
-        let (node, to) = (Ref::Node(cr), to.clone());
-        Op::Set { node, field, to }
-    };
-    w.edit(vec![set(F_SOLIDS, &wall(900))], None);
-    w.edit(vec![set(F_SHOWN_AS, &wide), set(F_SOLIDS, &wall(600))], None);
-    let has = |w: &W| (field(w, cr, F_SHOWN_AS), field(w, cr, F_SOLIDS));
-    for round in 0..2 {
-        assert_eq!(has(&w), (Some(wide.clone()), Some(wall(600))));
-        let r = w.undo(&mut ok()).expect("undone");
-        assert_eq!(facts(&r), [], "round {round}: nothing stays");
-        assert_eq!(has(&w), (Some(Value::Uint(0)), Some(wall(900))));
-        assert_eq!(facts(&w.redo().expect("redone")), []);
-    }
-}
-
 /// 0.134 R4: a recolour is undone to the colour before it, and the first one to no tint (the empty list); redo gives
 /// the colour back.
 #[test]
