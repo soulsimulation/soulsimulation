@@ -1488,7 +1488,7 @@ fn a_search_for_ground_in_a_whole_world_reads_the_floors_near_it() {
 fn a_wall_near_a_square_edge_equals_the_whole_in_each_class() {
     let w = testworld::generate(1, 0).expect("the test world");
     let edge = crate::ground::SQUARE * 1000;
-    let clearance = |s: Size| (s.radius_mm() + crate::ground::MARGIN + 1) * 1000;
+    let clearance = |s: Size| (crate::ground::with_clearance(s.radius_mm()) + 1) * 1000;
     let gaps = std::iter::once(1_200_000).chain(
         [Size::Standard, Size::Large, Size::Giant]
             .into_iter()

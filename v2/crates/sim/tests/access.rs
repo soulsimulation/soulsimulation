@@ -35,8 +35,9 @@ use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Quat, Vec3};
 use replica::tree::Handle;
 use replica::world_model::plain;
+use sim::ground::Piece;
 use sim::ground::scene::Scene;
-use sim::ground::{MARGIN, Piece};
+use sim::ground::sizes::needs;
 use sim::links::last_way::{KEPT, kept_ways};
 use sim::links::{Building, Kind};
 use sim::routes::ALL;
@@ -355,14 +356,12 @@ fn ways(t: &Town, thing: Id, floor: Id, size: Size, reading: Reading) -> String 
     let Ok(b) = Building::read_checked(&t.tree, thing, None, size.radius_mm(), room) else {
         return "its thing cannot be read".into();
     };
-    // What the routes ask of a way that is walked: the body and its clearance.
-    let needs = 2 * (size.radius_mm() + MARGIN);
     let ways: BTreeSet<String> = (b.links.iter())
         .filter(|l| l.nodes.contains(&floor) || l.ends.iter().flatten().any(|e| e.floor == floor))
         .map(|l| {
             let wide = l.width / 1_000;
             let why = match l.blocked {
-                _ if l.kind != Kind::Ladder && wide < needs => "link-too-narrow",
+                _ if wide < needs(l.kind, size.radius_mm()) => "link-too-narrow",
                 why => why.unwrap_or("open"),
             };
             format!("{:?} {wide} mm {why}", l.kind)

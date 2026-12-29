@@ -100,7 +100,7 @@ impl Recording {
     pub(super) fn obstacle(&self, why: &Unfed, feed: &Feed<Tree>) {
         self.note(|areas| match *why {
             Unfed::Walk(body, a, b) => {
-                let r = ((feed.radius)(body) + sim::ground::CUT_ROOM) * 1000 + BOX_STEP / 2 + 1;
+                let r = sim::ground::cut_reach((feed.radius)(body)) * 1000 + BOX_STEP / 2 + 1;
                 for p in [a, b] {
                     for d in [-r, r] {
                         areas

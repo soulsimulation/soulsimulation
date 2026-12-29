@@ -3,7 +3,7 @@
 //! body stops and why: the refusal, and for a refused flight each end's distance, along the flight, to the first point a
 //! body of that size may stand on, with the solids that cut its ground there (mm, the cottage's frame).
 //!
-//! Small, standard and medium have a way up and down every flight; a large body, 1,120 mm across with its clearance, is
+//! Small, standard and medium have a way up and down every flight; a large body, 1,000 mm across, is
 //! told each 950 mm flight is too narrow. On `core/cottage@4` no medium body had a way up (#8883).
 //! `cargo test -p sim --release --test cottage_stairs -- --ignored --nocapture`, with Eden's exported facts file;
 //! `PLAN_AT=<x>,<z>` (a cottage's place, mm) prints where the size stands round that cottage's stair head.
@@ -20,10 +20,11 @@ use replica::pose::{Frame, Quat, Vec3};
 use replica::tree::Handle;
 use replica::world_model::plain;
 use sim::ground::scene::solids_under;
-use sim::ground::{BODY_HIGH, BODY_LOW, MARGIN};
+use sim::ground::sizes::needs;
+use sim::ground::{BODY_HIGH, BODY_LOW, with_clearance};
 use sim::host::Runner;
 use sim::links::swept::in_the_way;
-use sim::links::{Building, F_STAIRS};
+use sim::links::{Building, F_STAIRS, Kind};
 use sim::routes::Map;
 use sim::unstick::Ladder;
 use sim::walk::town::Town;
@@ -185,7 +186,7 @@ fn end_of(t: &Town, size: Size, fl: &Flight, top: bool) -> String {
     let tree = &t.tree;
     let h = tree.handle(fl.cottage).unwrap();
     let own = own_solids(t, fl.cottage);
-    let reach = size.radius_mm() + MARGIN;
+    let reach = with_clearance(size.radius_mm());
     let mut near: Vec<(i64, String)> = Vec::new();
     for s in solids_under(tree, h, h).unwrap() {
         let (y0, y1) = (s.y0 / 1000, s.y1 / 1000);
@@ -484,7 +485,7 @@ fn i8883_each_size_up_and_down_every_eden_cottage_flight() {
                 Err(e) => println!("  STOPPED {what}: {e}"),
             }
             // Every size up to medium has a way up and down every flight it fits.
-            let fits = 2 * (size.radius_mm() + MARGIN) <= fl.width;
+            let fits = needs(Kind::Stairs, size.radius_mm()) <= fl.width;
             if *size <= Size::Medium && fits && res.is_err() {
                 wrong.push(format!("{size:?} room={room} {what}"));
             }

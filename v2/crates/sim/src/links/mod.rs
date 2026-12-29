@@ -83,7 +83,9 @@ use crate::ground::scene::{
     About, DOORWAY, F_DOORWAYS, F_OPEN_DOOR_LINK, FLOOR, Solid, Terrain, Xform,
 };
 use crate::ground::sizes::too_narrow;
-use crate::ground::{HUMAN_RADIUS, MARGIN, Meet, Patch, Piece, SQUARE, Scene, Turn, cut_floor};
+use crate::ground::{
+    HUMAN_RADIUS, Meet, Patch, Piece, SQUARE, Scene, Turn, cut_floor, with_clearance,
+};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Header, Part, Refusal, Rest,
     read_id,
@@ -420,7 +422,7 @@ pub fn steps_from(bs: &[&Building], i: usize) -> Vec<Link> {
                 out.extend(stair_join(bs, i, s, st));
                 continue;
             }
-            let d = 2 * (s.radius + MARGIN + 1) * 1000;
+            let d = 2 * (with_clearance(s.radius) + 1) * 1000;
             let over = |p: Vec3| {
                 Vec3::new(
                     p.x + s.across[0] * d / 1_000_000,
@@ -1338,7 +1340,7 @@ impl Building {
                             .flatten()
                     })
                 });
-                let half = (width / 2 - (radius + MARGIN) * 1000).max(0);
+                let half = (width / 2 - with_clearance(radius) * 1000).max(0);
                 // A ladder's rungs where its entry says; else worked out once its line is known ([`climb::rungs`]).
                 let given = r
                     .get(7)
@@ -1502,7 +1504,7 @@ impl Building {
                 Some(a) => about::around(a, th, &place, &links, &loose, radius * 1000, &mut near)?,
                 None => BTreeMap::new(),
             };
-            let wide = |kind: Kind, width: i64| kind == Kind::Ladder || !too_narrow(width, radius);
+            let wide = |kind: Kind, width: i64| !too_narrow(kind, width, radius);
             // A flight that lands on another thing's floor, as far as its own top: with no room it is joined to that
             // floor all the same, which may have no other way. Not kept (read strictly, or too narrow for the body),
             // it stays the link with no upper end it is read as alone.

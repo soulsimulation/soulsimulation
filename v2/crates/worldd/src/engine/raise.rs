@@ -3698,7 +3698,7 @@ pub(super) mod contact_tests {
                                     let distance = feet[j].x.abs() - spec.half_width;
                                     assert!(
                                         distance
-                                            > (size.radius_mm() + sim::ground::CUT_ROOM + 1) * 1000
+                                            > (sim::ground::cut_reach(size.radius_mm()) + 1) * 1000
                                     );
                                     assert_eq!(
                                         feet[j].x.signum(),

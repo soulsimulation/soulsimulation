@@ -974,7 +974,7 @@ fn a_wider_holder_sets_a_weight_down_clear_of_its_own_class() {
     // Only as it is now: since a thing set down `here` lands in front (#9535), the old order's place no longer shows the
     // fault on this lawn; the small world's test below shows it.
     for size in [Size::Medium, Size::Large, Size::Giant] {
-        let clear = (size.radius_mm() + crate::ground::MARGIN + least_half) * 1000;
+        let clear = (crate::ground::with_clearance(size.radius_mm()) + least_half) * 1000;
         let mut e = eden();
         e.town.prepare_classes([size]).unwrap();
         assert!(
@@ -1121,8 +1121,8 @@ fn i11261_a_moved_hedge_is_met_where_its_boxes_stand() {
 /// is on the class's cut ground, and the old clearance kept some that are not.
 #[test]
 fn the_planner_keeps_clear_exactly_what_the_cut_leaves() {
-    use crate::ground::MARGIN;
     use crate::ground::scene::{Solid, Surface as Floor};
+    use crate::ground::with_clearance;
     let (lo, hi) = ([-190_000, -120_000], [190_000, 120_000]);
     let ring = [
         [lo[0], lo[1]],
@@ -1151,7 +1151,7 @@ fn the_planner_keeps_clear_exactly_what_the_cut_leaves() {
         let r = size.radius_mm();
         let patch = cut_floor(&s, r, Turn::NONE).unwrap();
         let floor = crate::mover::Surface::new(node, patch.pieces);
-        let old_clear = (r + MARGIN) * 1000;
+        let old_clear = with_clearance(r) * 1000;
         let (mut off, mut old_missed) = (0, 0);
         for (corner, (dx, dz)) in [(false, (1_000, 0)), (true, (707, 707))] {
             for k in (r - 20) * 4..=(r + 80) * 4 {

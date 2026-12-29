@@ -14,7 +14,7 @@
 //!   board is not stepped over between samples, and the line reversed meets the same solids.
 //!
 //! - **A crossing is held against the body itself** ([`no_room`]), its class's radius without the clearance the floors
-//!   are cut with (`ground::MARGIN`): a line that is fixed asks no room to stand or turn beside it (#9127). What
+//!   are cut with (`ground::clearance`): a line that is fixed asks no room to stand or turn beside it (#9127). What
 //!   carries the crossing is told with that clearance too, so a crossing the wider disc has room on, the body has.
 //! - **What carries the crossing is no obstacle on it.** A flight's own body is a box as coarse as any other (a whole
 //!   flight is one box from the floor to the ceiling, its treads inside it), and a body on the flight's line is inside
@@ -42,7 +42,7 @@
 //! in it, and what stands about it on the open ground and on other things, #8498).
 
 use crate::ground::scene::Solid;
-use crate::ground::{BODY_HIGH, BODY_LOW, MARGIN};
+use crate::ground::{BODY_HIGH, BODY_LOW, with_clearance};
 use replica::pose::Vec3;
 
 /// How much the feet may rise or fall, µm, between two passes over one solid for the line to count as level
@@ -99,7 +99,7 @@ pub fn in_the_way(line: &[Vec3], solids: &[Solid], reach: i64) -> Vec<Met> {
 /// within the body's reach of leaving it), so by one of the two alone a crossing with room for the wider disc could be
 /// refused the body in it.
 pub fn no_room(line: &[Vec3], solids: &[Solid], radius: i64) -> Option<i64> {
-    let (body, clear) = (radius * 1000, (radius + MARGIN) * 1000);
+    let (body, clear) = (radius * 1000, with_clearance(radius) * 1000);
     let mut way = in_the_way(line, solids, body);
     way.retain(|m| !carries(line, &solids[m.solid], clear));
     let of = way.iter().map(|m| depth(line, &solids[m.solid], body));

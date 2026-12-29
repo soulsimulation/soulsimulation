@@ -11187,7 +11187,7 @@ fn i8809_edens_rack_is_found_by_its_plain_name_and_refuses_another_kind() {
 }
 
 /// #9074: a large Soul outside the vineyard villa (a two-storey cottage) asks to walk to its upper floor. The cottage's
-/// stair is 950 mm wide and a large body needs 1,120 mm with its clearance, so its walk is refused `spot-none-free`,
+/// stair is 950 mm wide and a large body needs 1,010 mm, so its walk is refused `spot-none-free`,
 /// and the next step names the world's own presets that fit the stair, from its catalogue (`--bodies`): its medium
 /// preset, then its standard one, never its other large one or an earlier revision (`<preset>@<k>`). The Soul follows
 /// that step (`life:wear` of the first name) and asks again: it walks up, and ends on the upper floor. The answer's

@@ -41,8 +41,6 @@ use sim::walk::town::Town;
 use std::collections::BTreeMap;
 
 const CLASSES: [Size; 4] = [Size::Standard, Size::Medium, Size::Large, Size::Giant];
-/// How far beyond a body's radius the ground is cut round a box, mm (`sim::ground::CUT_ROOM`).
-const CUT_ROOM: i64 = sim::ground::CUT_ROOM;
 /// The crates' half size, mm.
 const HALF: i64 = 500;
 /// The offsets from the line, µm.
@@ -232,7 +230,7 @@ fn edit_check_and_mover_agree_at_an_edge() {
             let mut souls: Vec<(usize, Option<i64>, Body)> = Vec::new();
             let mut ctl = Controller::new();
             for (k, &size) in CLASSES.iter().enumerate() {
-                let d = size.radius_mm() + CUT_ROOM;
+                let d = sim::ground::cut_reach(size.radius_mm());
                 let middle = (at - d - HALF) * 1000;
                 let across = ACROSS[k] * 1000;
                 let (x, z) = point(axis, middle, across);

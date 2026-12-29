@@ -2546,7 +2546,7 @@ pub(crate) fn guard_wide_passes(
             asm.paused_for(activity, in_way);
         } else {
             // #8717: what stops the pass is stated as the put states it: what is at rest, else the body in the way.
-            let room = body_class(c, walk.body).radius_mm() + sim::ground::CUT_ROOM;
+            let room = sim::ground::cut_reach(body_class(c, walk.body).radius_mm());
             let met = from.filter(|_| !level).and_then(|from| {
                 let meets = |fx: &sim::activity::carry::Fixed| {
                     !crate::assembly::walk_clear(fx, from, walk.to, room)
@@ -11414,7 +11414,7 @@ impl Engine {
                     // #8717: judged against the walkers' ground alone, never a body; nothing is stated of a carrier
                     // who is no longer on it.
                     let tested = at.map(|at| {
-                        let room = class_radius(c, w.body) + sim::ground::CUT_ROOM;
+                        let room = sim::ground::cut_reach(class_radius(c, w.body));
                         let meets = |fx: &sim::activity::carry::Fixed| {
                             !crate::assembly::walk_clear(fx, at, w.to, room)
                         };

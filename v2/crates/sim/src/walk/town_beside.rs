@@ -28,7 +28,7 @@ use crate::ground::scene::{
     F_LINE, F_OUTLINE, PLACE, ROOM, Room as Height, Solid, WINDOW, carried, kind_of, solids_of,
     surfaces_held, within,
 };
-use crate::ground::{BODY_HIGH, MARGIN, STEP, cut_round};
+use crate::ground::{BODY_HIGH, STEP, cut_round, with_clearance};
 use crate::walk::under::meets;
 use replica::tree::Handle;
 
@@ -136,7 +136,7 @@ impl View<'_> {
         let stood = xform_to(self.tree, self.tree.handle(from.0)?, ground)
             .and_then(|x| x.point(from.1))
             .ok()?;
-        let reach = (radius + MARGIN + 2) * 1_000;
+        let reach = (with_clearance(radius) + 2) * 1_000;
         let bb = [p.x - reach, p.z - reach, p.x + reach, p.z + reach];
         let mut about = About::default();
         for top in self.index.near(bb) {

@@ -796,7 +796,7 @@ impl Engine {
         // On another floor of the build, right beside this one: the world does not take a part from there either
         // (`edit.would-bury`).
         let beside = |id: Id, on: Id, at: Vec3| {
-            let room = (class_radius(c, id) + sim::ground::MARGIN) * 1000;
+            let room = sim::ground::with_clearance(class_radius(c, id)) * 1000;
             let to = xform_to(tree, tree.handle(on)?, tree.handle(ground)?).ok()?;
             Some(stood_on(&floors, to.point(at).ok()?, room))
         };

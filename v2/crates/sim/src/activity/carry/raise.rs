@@ -500,7 +500,9 @@ impl Raise {
     /// one walking step outside the ground margin. A crew must be able to
     /// reach from this far out before it can be sent to either place.
     pub fn side_for(size: Size) -> i64 {
-        SIDE.max((size.radius_mm() + crate::ground::MARGIN) * 1000 + PACE * super::HOIST_TICK / M)
+        SIDE.max(
+            crate::ground::with_clearance(size.radius_mm()) * 1000 + PACE * super::HOIST_TICK / M,
+        )
     }
 
     /// The line of the walk beside the post for this body class.

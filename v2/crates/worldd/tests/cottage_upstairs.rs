@@ -1,5 +1,5 @@
 //! #8950: a large Soul in an Eden cottage asks to walk upstairs. Each flight of a cottage's stair is 950 mm wide and a
-//! large body needs 1,120 mm with its clearance (#8883), so no way there fits it. Its own walk's answer, as the world
+//! large body needs 1,010 mm (#8883), so no way there fits it. Its own walk's answer, as the world
 //! gives it, says so plainly: the flight's width and the body's, and a next step. Before, it was refused
 //! `spot-none-free` with "no place to stand within 7 m of it can be reached on foot", which never named the stair.
 //! A standard body asked the same walk
@@ -212,7 +212,7 @@ fn i8950_a_large_soul_asking_to_go_upstairs_in_a_cottage_is_told_why_and_what_ne
         "spot-none-free: link ",
         "link-too-narrow",
         "the flight of stairs is 950 mm wide",
-        "a large body needs 1120 mm with its clearance",
+        "a large body needs 1010 mm with its clearance",
         "next: walk somewhere else, or wear a smaller body",
     ] {
         assert!(e.contains(words), "the answer says \"{words}\": {e}");

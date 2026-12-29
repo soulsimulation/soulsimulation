@@ -50,7 +50,7 @@ const AFFECT_SLACK: i64 =
 /// the body's clearance (the radius, its margin and 1 mm, which a box is grown by) with the same slack when that
 /// reaches further, as a giant's does.
 pub fn affect(radius: i64) -> i64 {
-    AFFECT.max((radius + super::MARGIN + 1) * 1000 + AFFECT_SLACK)
+    AFFECT.max((super::with_clearance(radius) + 1) * 1000 + AFFECT_SLACK)
 }
 /// How far past the squares cut again their scene reaches, besides twice the widest doorway, µm: a doorway's depth is
 /// set by the boxes either side of it, and its passage reaches past the wall.

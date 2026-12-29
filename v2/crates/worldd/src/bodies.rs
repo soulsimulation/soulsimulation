@@ -2643,7 +2643,7 @@ impl Bodies {
         node: Id,
         t: Target,
     ) -> Option<Target> {
-        use sim::ground::{MARGIN, STEP, scene};
+        use sim::ground::{STEP, scene, with_clearance};
         let at = t.point();
         let tree = world.map_or(&self.town.tree, |w| w.tree);
         let (h, floor) = (tree.handle(node)?, tree.handle(t.node)?);
@@ -2653,7 +2653,7 @@ impl Bodies {
         if boxes.iter().any(|b| high(b) || scene::wide(b)) {
             return None;
         }
-        let room = (self.town.size_of(body).radius_mm() + MARGIN) * 1000;
+        let room = with_clearance(self.town.size_of(body).radius_mm()) * 1000;
         let from = self
             .pose(body)
             .filter(|(f, _)| *f == t.node)
@@ -6356,7 +6356,7 @@ fn ring_within(tree: &Tree, on: &GroundOf, here: Vec3, k: i64) -> R<Vec<Vec3>> {
 /// What stands on the open ground within `out` (µm) of `at`, with the room `body` keeps from it, for
 /// `View::built_over`.
 fn built_near(town: &mut Town, body: Id, at: Vec3, out: i64) -> R<sim::ground::open::Built> {
-    let room = (town.size_of(body).radius_mm() + sim::ground::MARGIN) * 1000;
+    let room = sim::ground::with_clearance(town.size_of(body).radius_mm()) * 1000;
     let bb = [at.x - out, at.z - out, at.x + out, at.z + out];
     Ok(town.view_for(body)?.built_near(bb, room))
 }

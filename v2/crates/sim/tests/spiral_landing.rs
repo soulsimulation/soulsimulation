@@ -24,7 +24,7 @@ use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Quat, Vec3};
 use replica::world_model::plain;
 use sim::ground::scene::{Scene, Solid, Surface, solids_under};
-use sim::ground::{MARGIN, Turn, cut_floor};
+use sim::ground::{Turn, cut_floor, with_clearance};
 use sim::host::Runner;
 use sim::links::Kind;
 use sim::unstick::{Ladder, Rung};
@@ -212,7 +212,7 @@ fn faults_of(
     let (a, b) = (&flights(true).line, &flights(false).line);
     let (a, b) = (a[a.len() - 2], b[1]);
     let opening = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
-    let room = (size.radius_mm() + MARGIN) as f64 * 1000.0;
+    let room = with_clearance(size.radius_mm()) as f64 * 1000.0;
     // The ground each upper floor gives a body of this size, from edge to edge: whole inside the floor.
     let mut least = f64::MAX;
     for (l, f) in floors.iter().filter(|(l, _)| **l > 0) {
@@ -330,7 +330,8 @@ fn faults_of(
                 } else if f != f0 {
                     match held(&outlines[&f], p) {
                         Some(off) => {
-                            closest = closest.min(off - (size.radius_mm() + MARGIN) as f64 * 1000.0)
+                            closest =
+                                closest.min(off - with_clearance(size.radius_mm()) as f64 * 1000.0)
                         }
                         None => {
                             out.insert(format!("{what}, {size:?}: a body stands off the floor"));

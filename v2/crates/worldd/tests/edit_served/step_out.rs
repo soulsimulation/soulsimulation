@@ -1514,7 +1514,7 @@ const FRAME_HALF: i64 = 610_000;
 fn crew_puts_a_frame(tag: &str, worn: [Option<&str>; 2]) {
     let classes = worn.map(class_worn);
     let mut c = crew_in_the_yard(tag, &|_| {}, &mut |_, _| None, worn);
-    let halves = classes.map(|s| FRAME_HALF + (s.radius_mm() + sim::ground::CUT_ROOM + 10) * 1000);
+    let halves = classes.map(|s| FRAME_HALF + (sim::ground::cut_reach(s.radius_mm()) + 10) * 1000);
     let span = taken_again(tag, &mut c, halves);
     let goes = Goes::point(c.g);
     // Led so the frame's middle is over the point: the front as far east of it as it stood from the frame.

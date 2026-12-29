@@ -686,7 +686,7 @@ fn a_crossing_with_room_for_a_body_and_its_clearance_has_room_for_the_body() {
         let (line, solid, _) = case(&mut rng, k % 2 == 1);
         let radius = [200, 280, 390, 500][rng.range(0, 3) as usize];
         let one = [solid];
-        let (body, wide) = (radius * 1000, (radius + sim::ground::MARGIN) * 1000);
+        let (body, wide) = (radius * 1000, sim::ground::with_clearance(radius) * 1000);
         let way = |reach| !in_the_way(&line, &one, reach).is_empty();
         let no = no_room(&line, &one, radius).is_some();
         assert!(

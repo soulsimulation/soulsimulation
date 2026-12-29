@@ -154,8 +154,11 @@ pub use scene::{Doorway, Scene, Solid, Surface, Terrain, Water};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// The clearance kept beyond the body's radius, mm.
+/// The clearance kept beyond the body's radius, mm, where a doorway leaves it ([`clearance`]).
 pub const MARGIN: i64 = 60;
+/// An ordinary doorway, mm, and the strip of ground left in one for a body's middle to walk on (#11952).
+const DOORWAY: i64 = 900;
+const STRIP: i64 = 18;
 /// The body's height span above the floor, mm: a box that meets it blocks.
 pub const BODY_LOW: i64 = 220;
 pub const BODY_HIGH: i64 = 1_800;
@@ -567,6 +570,8 @@ fn inside_convex(r: &[P], p: P) -> bool {
 type GrownBox = (Vec<P>, i64, i64, [i32; 4], bool, bool, i64);
 
 struct Grown {
+    /// The body's radius, mm.
+    radius: i64,
     headroom: Headroom,
     /// By surface height: the surfaces at that height (a floor) and what is taken from them.
     levels: Vec<(i64, Vec<Vec<P>>)>,
@@ -604,12 +609,34 @@ pub fn blocks(y0: i64, y1: i64, round: bool, floor: i64) -> bool {
 /// How far beyond a body's radius the walkers' ground is cut round a box, mm: [`MARGIN`] and 1 ([`prepare`]).
 pub const CUT_ROOM: i64 = MARGIN + 1;
 
+/// The clearance a body of `radius` mm keeps, mm (#11952): [`MARGIN`], or what an ordinary [`DOORWAY`] leaves it when that
+/// is less, so whoever fits through one walks through it. Before, a body 780 mm wide asked for 902 mm and stood before
+/// every doorway of 900. One too wide for such a doorway keeps the whole margin.
+pub const fn clearance(radius: i64) -> i64 {
+    let left = (DOORWAY - STRIP) / 2 - 1 - radius;
+    if 0 < left && left < MARGIN {
+        left
+    } else {
+        MARGIN
+    }
+}
+
+/// How far from its middle a body of `radius` mm keeps what stands beside it, mm: the radius and its [`clearance`].
+pub const fn with_clearance(radius: i64) -> i64 {
+    radius + clearance(radius)
+}
+
+/// How far round a box the ground of a body of `radius` mm is cut, mm: [`with_clearance`], and 1 for the grid ([`prepare`]).
+pub const fn cut_reach(radius: i64) -> i64 {
+    with_clearance(radius) + 1
+}
+
 /// Whether the walkers' ground, cut round the box `ring` (µm) for a body of `radius` mm, leaves a body whose feet are
-/// at `p` (µm) off it (#5547): `p` within the box grown as [`prepare`] grows it (by the radius and [`CUT_ROOM`], an
+/// at `p` (µm) off it (#5547): `p` within the box grown as [`prepare`] grows it (by [`cut_reach`], an
 /// octagon), its edge and a millimetre of the grid's rounding counted in. Before, a put judged its crew against a circle
 /// of the radius and the margin, and a back 341 mm from a post stood clear of it but off the ground cut round it.
 pub fn cut_round(ring: &[[i64; 2]; 4], p: [i64; 2], radius: i64) -> bool {
-    let d = radius + CUT_ROOM + 1;
+    let d = cut_reach(radius) + 1;
     let Some(oct) = grow_box(ring, d) else {
         return scene::within(ring, p, d * 1000);
     };
@@ -715,7 +742,7 @@ fn door_on<'a>(
 /// them all round, for the doorways' sake: most of its boxes are none of these.
 fn read_by(s: &mut Scene, near: &dyn Fn(&[i64; 4]) -> bool, radius: i64) -> Result<(), String> {
     let g = |p: [i64; 2]| on_grid(&Quat::IDENTITY, &Turn::NONE, p);
-    let (d, terrain) = (radius + CUT_ROOM, s.terrain.as_ref());
+    let (d, terrain) = (cut_reach(radius), s.terrain.as_ref());
     let past = past(d);
     let mut on = Vec::with_capacity(s.solids.len());
     for b in &s.solids {
@@ -778,7 +805,7 @@ fn jambs<'a>(
     radius: i64,
 ) -> Result<Jambs, String> {
     let g = |p: [i64; 2]| on_grid(&Quat::IDENTITY, &Turn::NONE, p);
-    let d = radius + CUT_ROOM;
+    let d = cut_reach(radius);
     let ground = under_door(dw, terrain);
     // Only a box about the opening's two sides can set its depth, and only one whose bounds, grown, meet the passage
     // can stand in it: no more of the others is read than their corners.
@@ -834,7 +861,7 @@ fn prepare_on(
 ) -> Result<Grown, String> {
     let only = part.map(|(only, _)| only);
     let q = quat(t.yaw_mdeg)?;
-    let d = radius + CUT_ROOM;
+    let d = cut_reach(radius);
     let g = |p: [i64; 2]| on_grid(&q, &t, p);
     let mut levels: Vec<(i64, Vec<Vec<P>>)> = Vec::new();
     for sf in &s.surfaces {
@@ -976,6 +1003,7 @@ fn prepare_on(
         ));
     }
     Ok(Grown {
+        radius,
         headroom: Headroom::prepare(s, &boxes, only)?,
         levels,
         boxes,
@@ -1451,7 +1479,7 @@ impl OpenGround {
         meets(&self.0, &shapes, 0, 0, Some(w), &mut meets_out);
         let pieces = shapes.iter().map(|sh| piece(sh, 0, Ground::Dry)).collect();
         Patch {
-            radius: self.0.d - MARGIN - 1,
+            radius: self.0.radius,
             pieces,
             meets: meets_out,
         }

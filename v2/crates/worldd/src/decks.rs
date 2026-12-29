@@ -739,7 +739,7 @@ fn leave_open(
     }
     let out = |[x, z]: [i64; 2]| guard.out_after(ground, Vec3::new(x * 1000, 0, z * 1000), WALKER);
     let parts = |(id, boxes): &&(Id, Value)| {
-        let off = sim::borders::half_thick(boxes) + size.radius_mm() + sim::ground::CUT_ROOM;
+        let off = sim::borders::half_thick(boxes) + sim::ground::cut_reach(size.radius_mm());
         let differ = |two: [[i64; 2]; 2]| {
             let [a, b] = two.map(out);
             a.zip(b).is_some_and(|(a, b)| a != b)

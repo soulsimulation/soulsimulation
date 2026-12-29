@@ -2835,7 +2835,7 @@ impl Town {
         // A step carried across an edge reaches further than `JOIN_REACH` for a wide body, and lands within
         // `MEET_ON` of the far floor: the boxes are grown by the rest, so a building whose floor such a step may land
         // on is within reach.
-        let carried = 2 * (basis.size.radius_mm() + crate::ground::MARGIN + 1) * 1000
+        let carried = 2 * (crate::ground::with_clearance(basis.size.radius_mm()) + 1) * 1000
             + 2 * (crate::links::MEET_ON + 1) * 1000;
         let grow = (carried - 2 * JOIN_REACH).max(0);
         let boxes = |m: Id, b: Option<&Building>| -> Vec<[i64; 4]> {

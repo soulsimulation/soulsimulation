@@ -853,14 +853,14 @@ impl<'a> Climb<'a> {
     /// steep to stand on, which it steps over (#11181). A cut is never that narrow, since each takes the clearance from
     /// floor and water on both its sides.
     fn way_in(&self, to: Vec3) -> bool {
-        let clearance = (self.build.size.radius_mm() + crate::ground::MARGIN) * 1000;
+        let clearance = crate::ground::with_clearance(self.build.size.radius_mm()) * 1000;
         self.way(to, clearance / CLIMB_SAMPLE)
     }
 
     /// [`Climb::way_out`], with at most `steep` samples between the water and the floor that are neither.
     fn way(&self, to: Vec3, steep: i64) -> bool {
         let from = self.from;
-        let grow = (self.build.size.radius_mm() + crate::ground::MARGIN + 10) * 1000;
+        let grow = (crate::ground::with_clearance(self.build.size.radius_mm()) + 10) * 1000;
         let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
         let len = (dx * dx + dz * dz).isqrt() as i64;
         let n = len / CLIMB_SAMPLE + 1;
@@ -906,7 +906,7 @@ impl<'a> Climb<'a> {
     /// it; and no sample is `near` a body. Never over water, so every such line is a way out too.
     fn way_clear(&self, to: Vec3, own: &OwnCut, near: &dyn Fn(Vec3) -> bool) -> bool {
         let from = self.from;
-        let grow = (self.build.size.radius_mm() + crate::ground::MARGIN + 10) * 1000;
+        let grow = (crate::ground::with_clearance(self.build.size.radius_mm()) + 10) * 1000;
         let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
         let n = (dx * dx + dz * dz).isqrt() as i64 / CLIMB_SAMPLE + 1;
         let most2 = i128::from(own.most) * i128::from(own.most);
@@ -942,7 +942,7 @@ impl<'a> Climb<'a> {
     /// another cut (a wall, a box, another hull). A move over between two places of one thing (#7265) takes it.
     fn way_over(&self, to: Vec3) -> bool {
         let from = self.from;
-        let grow = (self.build.size.radius_mm() + crate::ground::MARGIN + 10) * 1000;
+        let grow = (crate::ground::with_clearance(self.build.size.radius_mm()) + 10) * 1000;
         let (dx, dz) = (i128::from(to.x - from.x), i128::from(to.z - from.z));
         let n = (dx * dx + dz * dz).isqrt() as i64 / CLIMB_SAMPLE + 1;
         (0..=n).all(|k| {
@@ -976,7 +976,7 @@ impl<'a> Climb<'a> {
 
     /// How far a floor or a box reaches past the last point the body stands at, µm.
     fn clearance(&self) -> i64 {
-        (self.build.size.radius_mm() + crate::ground::MARGIN) * 1000
+        crate::ground::with_clearance(self.build.size.radius_mm()) * 1000
     }
 
     /// How far from `from` toward `to` the thing's own boxes reach, µm (x and z, sampled as [`Climb::way_out`] samples
@@ -2770,7 +2770,7 @@ impl Slots {
     /// The things with seats on `floor` whose own boxes (grown by `build`'s clearance) hold `at`, by id: what a body
     /// standing off the floor there is over (E11d).
     pub fn over(&self, floor: Id, at: Vec3, build: Build) -> Vec<Id> {
-        let grow = (build.size.radius_mm() + crate::ground::MARGIN + 10) * 1000;
+        let grow = (crate::ground::with_clearance(build.size.radius_mm()) + 10) * 1000;
         self.footprints
             .iter()
             .filter(|(thing, rings)| {

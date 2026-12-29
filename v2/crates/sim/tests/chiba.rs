@@ -19,7 +19,7 @@ use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Quat, Vec3};
 use replica::world_model::plain;
 use sim::ground::scene::{Solid, solids_under, within, xform_to};
-use sim::ground::{BODY_HIGH, BODY_LOW, MARGIN};
+use sim::ground::{BODY_HIGH, BODY_LOW, with_clearance};
 use sim::host::Runner;
 use sim::links::{Building, Kind, Link};
 use sim::mover::Body;
@@ -303,7 +303,7 @@ fn clear_flights(t: &Town, thing: Id, floors: &BTreeMap<i64, Id>, size: Size) ->
             if (level(a.floor), level(b.floor)) != (Some(from), Some(from + 1)) {
                 continue;
             }
-            let met = overlapped_along(&solids, &l.line, size.radius_mm() + MARGIN);
+            let met = overlapped_along(&solids, &l.line, with_clearance(size.radius_mm()));
             if l.blocked.is_none() && met.is_empty() {
                 clear = clear.or(Some(l.clone()));
             } else {

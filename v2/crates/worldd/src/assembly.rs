@@ -6088,7 +6088,7 @@ impl Assembly {
                         // Read once, however many places are asked for.
                         let meets = |why: &Unfed, fixed: &Fixed| match *why {
                             Unfed::Walk(body, a, b) => {
-                                let room = (feed.radius)(body) + sim::ground::CUT_ROOM;
+                                let room = sim::ground::cut_reach((feed.radius)(body));
                                 !walk_clear(fixed, a, b, room)
                             }
                             Unfed::Load([a, b]) => (feed.meets)(fixed, a, b),

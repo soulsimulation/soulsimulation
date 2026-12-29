@@ -8453,12 +8453,12 @@ pub(super) fn end_contacts(load: &Load) -> Option<[i64; 2]> {
 
 /// Where a carrier of class `size` may stand beside a lying part, along it and off its line, µm, the first choice
 /// first (#8145). The usual body where the entry says (`said`). A wider one as far off as it needs to be clear of the
-/// part where that goes in ([`CUT_ROOM`] beside its class's radius), and a walk's end more ([`ARRIVED`]) or half of
+/// part where that goes in ([`cut_reach`]), and a walk's end more ([`ARRIVED`]) or half of
 /// what its hands' reach leaves it when that is less: at `said` along the part, or nearer to its `hold` by as many
 /// steps as leave it that much both ways. One who walks beside the part is some centimetres ahead of it on the way.
 /// Empty where no such place reaches the hold.
 ///
-/// [`CUT_ROOM`]: sim::ground::CUT_ROOM
+/// [`cut_reach`]: sim::ground::cut_reach
 /// [`ARRIVED`]: sim::orders::ARRIVED
 fn stand_offs(
     load: &Load,
@@ -8473,7 +8473,7 @@ fn stand_offs(
     if said[0].abs_diff(hold) >= reach as u64 {
         return Vec::new();
     }
-    let (way, side) = (hold - said[0], sim::ground::CUT_ROOM + size.radius_mm());
+    let (way, side) = (hold - said[0], sim::ground::cut_reach(size.radius_mm()));
     let clear = (side * 1000).saturating_add(load.half_width);
     let mut places: Vec<_> = (0..=way.abs() / step)
         .filter_map(|k| {
@@ -9856,7 +9856,7 @@ mod station_tests {
         };
         let (reach, hold) = (sim::activity::carry::GRIP_REACH, 1_197_000);
         let clear = |size: replica::kinds::sizes::Size| {
-            (size.radius_mm() + sim::ground::CUT_ROOM) * 1000 + load.half_width
+            sim::ground::cut_reach(size.radius_mm()) * 1000 + load.half_width
         };
         let at = |size, along| stand_offs(&load, size, [along, 450_000], hold);
         for along in [hold, 850_000, 760_000] {
