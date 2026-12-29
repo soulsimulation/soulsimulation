@@ -1827,9 +1827,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     // Its opening goes with it, link and row.
                     if ty.as_str() == openings::DOORWAY {
                         links_gone.insert(link);
-                        let at = (Ref::Node(at), openings::F_DOORWAYS);
-                        if let Some(now) = value(at.0, at.1) {
-                            fields.insert(at, openings::without(&now, link));
+                        let rows = (Ref::Node(at), openings::F_DOORWAYS);
+                        let now = fields.get(&rows).cloned().or_else(|| {
+                            let n = tree.handle(at).and_then(|h| tree.node(h))?;
+                            n.fields().get(&openings::F_DOORWAYS).cloned()
+                        });
+                        if let Some(now) = now {
+                            fields.insert(rows, openings::without(&now, link));
                         }
                     }
                 }
