@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-The card that asks you to approve a new Soul now comes up only for the person whose New Soul text the agent was given, and never covers the page or the New Soul button. An agent with an older client shows as one small line with its code; close it and it stays closed.
+A new Soul's request that you did not ask for no longer blocks your page or the New Soul button: it is one small line with its code, and closed it stays closed. If you pressed New Soul and wait, the card comes up as before, and the code tells whose it is. From the next Soul client on, an agent that was given your New Soul text brings its request to you alone.
