@@ -10,7 +10,7 @@ import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { overAnEdge } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, newestAt, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
-import { heldEntriesAt, bodySlotsOf, placeTimes, propOf, seatOf, seededLooksReady, SEAT_REACH, sounds, type BodyPlace, type CatalogueBody, type Held, type Plays, type Seat } from './take-bodies.ts';
+import { heldEntriesAt, bodySlotsOf, placeTimes, propOf, seatOf, seededLooksReady, SEAT_REACH, Players, type BodyPlace, type CatalogueBody, type Held, type Plays, type Seat } from './take-bodies.ts';
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
@@ -28,7 +28,7 @@ import { roomOf } from './sleeper-room.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
-import { isPlayer, type MoveRec } from './source/source.ts';
+import type { MoveRec } from './source/source.ts';
 import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { givenUp, holdClimbFrom, isLadderClimb, recordHoldClimb, toTopHold, type HoldClimb } from './take-holds.ts';
@@ -530,7 +530,7 @@ export class V2Bridge {
     // the chunks run ahead of the parts, so `until` would fall in a chunk already made and no later one would carry its
     // `leaving` mark (takes.ts chunkOf). Any body that leaves the public stream is beamed; today that is a retire
     // (the world's life:leave).
-    for (const id of removed) { this.nodes.delete(id); this.instruments.delete(id); const t = this.tracks.get(id); if (t) t.gone ??= Math.max(at, (this.view.takes.serverTick + this.chunk) * TICK_US); this.letGo(id, observedAt); }
+    for (const id of removed) { this.nodes.delete(id); this.players.gone(id); const t = this.tracks.get(id); if (t) t.gone ??= Math.max(at, (this.view.takes.serverTick + this.chunk) * TICK_US); this.letGo(id, observedAt); }
     // V5 (0.133): every record first, so a body listed before the seat or room it is in is placed in it (a history
     // bundle's state lists a seated body before its bench: it was drawn nowhere for the whole bundle)
     for (const n of nodes) {
@@ -551,7 +551,7 @@ export class V2Bridge {
       if (n.turns) { if (!this.driven.has(n.id)) this.driven.set(n.id, { n, at }); } else if (this.driven.has(n.id)) this.putDown(n, observedAt);
       if (n.parent === null) this.view.world = n.id;
       if (!isBody(n)) {
-        const by = n.players ?? n.links?.flatMap(([type, end]) => (isPlayer(type) ? [end] : [])); if (by?.length) this.instruments.set(n.id, by); else this.instruments.delete(n.id);
+        this.players.see(n);
         // A thing whose frame is a body is in its hand (souls:hold); put down, it is not. #8364: from the world's own time
         // of the take, and to that of the put (the layer draws it where it rests from that tick: picture-hands.ts). #8850: by
         // the last of its changes in the part; those before it are in already (handChanges)
@@ -598,18 +598,12 @@ export class V2Bridge {
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
     if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, hands.filter((h) => !removed.includes(h.node)));
-    this.observePlays(observedAt);
+    this.players.observe(observedAt, this.nodes, this.tracks, thingState);
     return moved;
   }
 
-  /** #11931: the things with a player by their kind's own link, and who: a Soul (a kind's link is `from` a Soul), or a body. */
-  private readonly instruments = new Map<string, string[]>();
-  /** #11931: what each body plays from `at` on: the kind of the thing that has it for its player, while its music sounds. */
-  private observePlays(at: number): void {
-    const plays = new Map<string, string>();
-    for (const [id, bodies] of this.instruments) { const n = this.nodes.get(id); if (n && sounds(thingState(n))) for (const b of bodies) plays.set(b, n.kind); }
-    for (const [id, t] of this.tracks) { const kind = plays.get(id) ?? plays.get(t.node?.soul?.replace(/^soul-(\w+)-(\d+)$/, '$1.$2') ?? '') ?? null; if ((t.plays?.at(-1)?.kind ?? null) !== kind) (t.plays ??= []).push({ at, kind }); }
-  }
+  /** #11931: who plays what, by the things' own links. */
+  private readonly players = new Players();
 
   /** #4932: thing `n`, driven until now, stands where it was put down at `at`. With no places of its way (`driven`) it stood where the
    *  ride began until then: said as a way that ends here, so whoever is in it goes with it, and neither is there before the other. */
@@ -1502,7 +1496,7 @@ export class V2Bridge {
       let hi = 0;
       while (t.heldEntries && hi + 1 < t.heldEntries.length && t.heldEntries[hi + 1].observedAt < cut) hi++;
       if (hi) t.heldEntries!.splice(0, hi);
-      while (t.plays && t.plays.length > 1 && t.plays[1].at < cut) t.plays.shift();
+      this.players.forget(t.plays, cut);
       // Retain the last begun consume before the window, including its recorded endings.
       let ci = 0;
       while (t.consumes && ci + 1 < t.consumes.length && t.consumes[ci + 1].start < cut) ci++;

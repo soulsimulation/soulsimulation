@@ -9,6 +9,7 @@ import type { Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
 import type { HeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-record.ts';
+import { isPlayer } from './source/source.ts';
 import { floorUnder } from './take-floor.ts';
 
 /** #10414: the tops of the two pedals of the thing a body drives, as built, and the thing's own middle, m from the body's
@@ -189,7 +190,27 @@ export function instrumentOf(kind: string | undefined): string | null {
 
 /** #11931: whoever a thing is played by: the ends of its kind's own `player` link, while its `music` is not `silent`. */
 export type Plays = { at: number; kind: string | null };
-export const sounds = (state: Record<string, unknown> | null) => typeof state?.music === 'string' && state.music !== 'silent';
+const sounds = (state: Record<string, unknown> | null) => typeof state?.music === 'string' && state.music !== 'silent';
+type Thing = { id: string; kind: string; links?: [string, string][]; players?: string[] };
+/** #11931: who plays what as the stream says it, kept for the page (bridge.ts). */
+export class Players {
+  /** The things with a player by their kind's own link, and who: a Soul (a kind's link is `from` a Soul), or a body. */
+  private readonly of = new Map<string, string[]>();
+  /** A thing's record came. */
+  see(n: Thing): void {
+    const by = n.players ?? n.links?.flatMap(([type, end]) => (isPlayer(type) ? [end] : []));
+    if (by?.length) this.of.set(n.id, by); else this.of.delete(n.id);
+  }
+  gone(id: string): void { this.of.delete(id); }
+  /** What each body plays from `at` on: the kind of the thing that has it for its player, while its music sounds. */
+  observe<N extends Thing>(at: number, nodes: ReadonlyMap<string, N>, tracks: ReadonlyMap<string, { node: { soul?: string | null } | null; plays?: Plays[] }>, state: (n: N) => Record<string, unknown> | null): void {
+    const plays = new Map<string, string>();
+    for (const [id, bodies] of this.of) { const n = nodes.get(id); if (n && sounds(state(n))) for (const b of bodies) plays.set(b, n.kind); }
+    for (const [id, t] of tracks) { const kind = plays.get(id) ?? plays.get(t.node?.soul?.replace(/^soul-(\w+)-(\d+)$/, '$1.$2') ?? '') ?? null; if ((t.plays?.at(-1)?.kind ?? null) !== kind) (t.plays ??= []).push({ at, kind }); }
+  }
+  /** Keeps the last word before `cut` and what came after it. */
+  forget(plays: Plays[] | undefined, cut: number): void { while (plays && plays.length > 1 && plays[1].at < cut) plays.shift(); }
+}
 /** The instrument the body plays by the world's record at `t`, or null. A guitar or a bass is held, and drawn in the hand that holds it (#11483). */
 export function soloAt(plays: readonly Plays[] | undefined, t: number): string | null {
   let kind: string | null = null;
