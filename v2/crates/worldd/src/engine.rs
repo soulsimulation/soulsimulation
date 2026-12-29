@@ -3712,6 +3712,43 @@ pub(crate) fn join_place(c: &Controller, slots: &Slots, body: Id) -> Option<(Id,
     })
 }
 
+/// How `body` rests in a place it has to get up from before it plays `role` of `kind` (#11933), "sitting" or "lying down";
+/// None for one on its feet, and where the role is played from there. A move of the role takes the legs that place holds
+/// (it would be refused when it begins, `sim::moves::legs_left`), or the kind pairs its members, who reach each other
+/// only from the places they walk to.
+fn gets_up_for(
+    (c, slots): (&Controller, &Slots),
+    (library, tree): (&[Move], &Tree),
+    (kind, role): (&ActivityKind, &replica::activity::Role),
+    body: Id,
+) -> Option<&'static str> {
+    use sim::controller::Stance;
+    let rests = c.body(body)?.pose.support == replica::pose::Support::Slot;
+    let stance = slots.stance(body).filter(|_| rests);
+    let how = match stance? {
+        Stance::Sit => "sitting",
+        Stance::Lie => "lying down",
+        Stance::Stand => return None,
+    };
+    let held = |mv: &Name| {
+        sim::moves::named(library, tree, mv).is_some_and(|m| {
+            sim::moves::takes_legs(&m) && !sim::moves::legs_left(&m, rests, stance)
+        })
+    };
+    (kind.paired().is_some() || role.moves().any(held)).then_some(how)
+}
+
+/// The refusal of who has to get up first ([`gets_up_for`]): said to the one who rests, or (`other`) of the one who does.
+fn not_standing(how: &str, other: bool) -> Refusal {
+    refusal(
+        "together.not-standing",
+        match other {
+            true => format!("they are {how}; ask them to stand up first"),
+            false => format!("you are {how}; stand up first; next: stand"),
+        },
+    )
+}
+
 /// How far apart two points of one floor are on the plan (x, z µm).
 fn plan_gap(a: [i64; 2], b: [i64; 2]) -> i128 {
     let (dx, dz) = (
@@ -5967,6 +6004,13 @@ impl Engine {
                         return Err(t.refusal);
                     }
                 }
+                // #11933: one who rests where the activity's moves need its legs gets up first, as for an accept below.
+                if let Some(part) = e.join_role(activity, &role, now).filter(|_| !resent)
+                    && let Some(how) =
+                        gets_up_for((&*c, &*slots), (&self.library, &tree), part, a.body)
+                {
+                    return Err(not_standing(how, false));
+                }
                 let joined = e.join(
                     &mut tree,
                     &mut self.mint,
@@ -6021,20 +6065,18 @@ impl Engine {
                 // A dance (T3) touches nobody: its moves are at each member's own body. But its members take their
                 // places together, within their role's `within` of the places' middle (0.135 G3), and one farther off
                 // is left where it is: one who accepts from farther than twice that from the asker, or from another
-                // floor (a seat), would be counted dancing while it stood 80 m off at a piano (trial of 25 Nov). It is
-                // refused here, before anyone moves; it walks over and accepts again.
+                // floor, would be counted dancing while it stood 80 m off at a piano (trial of 25 Nov). It is
+                // refused here, before anyone moves; it walks over and accepts again. One in a seat is on the floor its
+                // seat stands on, as for a join (#11933).
                 if let Some((kind, asker)) = e.offered(offer).filter(|(k, _)| k.beat)
                     && let Some(within) = e
                         .offered_roles(offer)
                         .and_then(|[_, other]| kind.role(other))
                         .and_then(|r| r.within)
                 {
-                    let at = |b: Id| c.body(b).map(sim::index::place_of);
+                    let at = |b: Id| join_place(&*c, &*slots, b);
                     let apart = match (at(asker), at(a.body)) {
-                        (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => {
-                            let (dx, dz) = (i128::from(p1[0] - p0[0]), i128::from(p1[1] - p0[1]));
-                            Some((dx * dx + dz * dz).isqrt())
-                        }
+                        (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => Some(plan_gap(p0, p1)),
                         _ => None,
                     };
                     let most = i128::from(within) * 2;
@@ -6117,6 +6159,20 @@ impl Engine {
                                     ),
                                 ));
                             }
+                        }
+                    }
+                }
+                // #11933: near enough, but one of the two rests where the activity's moves need its legs: said as it is,
+                // to the one who answers first.
+                if let (Some((kind, asker)), Some(names)) =
+                    (e.offered(offer), e.offered_roles(offer))
+                {
+                    for (b, role) in [(a.body, names[1]), (asker, names[0])] {
+                        if let Some(role) = kind.role(role)
+                            && let Some(how) =
+                                gets_up_for((&*c, &*slots), (&self.library, &tree), (kind, role), b)
+                        {
+                            return Err(not_standing(how, b != a.body));
                         }
                     }
                 }

@@ -219,7 +219,8 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    mm, field 9 the thing, field 10 `thing`. **A point too close to a wall or to a floor's edge for the walker's size
    (#11757)** is walked to in the same way on the storey the point is on, never on a roof or a floor over it, through
    the wall or over the edge; its end says how far from the point (field 7) and names no thing. A walk that names its
-   floor goes to that floor. Any other point with no such
+   floor goes to that floor. **A walk whose goal is known to be on the open ground (#11941)** ends on the ground, however
+   high the walker stands: after one it follows, to its place in an activity or at a seat. Any other point with no such
    ground under it and none within 0.4 m is refused `walk.no-ground-there`, naming the nearest point the walker may
    stand on and reach on the spot tables' rings out to 7 m, or that there is none; a point in a doorway's or a
    stair's clearance is moved out of it as above.
@@ -583,7 +584,7 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
 walk reaches within a sit's reach of a place's stand point (`places::ground_at`: that point already stepped clear,
 moved to its own side of a doorway or to ground it is boarded from), the place is not offered, not counted free and not
 chosen (`Slots::set_ground`); its thing's other places stay as they are. Named, it is refused at once
-`place-no-ground`, with the next step: move the thing away from what stands next to it (a wall, a door, other
+`place-no-ground`, with the next step: move the thing away from what is next to it (water, a wall, a door, other
 furniture). Ground counts only where the step from it onto the place crosses nothing solid but the thing itself (#8852): a
 seat against a thin wall is not taken from the wall's far side, and one whose own step a wall built since stands across
 is taken from other clear ground. Ground with room for half a body beside the whole step goes first; where there is none

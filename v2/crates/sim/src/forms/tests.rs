@@ -4348,6 +4348,124 @@ fn i11930_the_helter_skelter_ends_looking_away_from_the_tower() {
     assert!(away > 0.9, "looks away from the tower: {away:.2}");
 }
 
+/// #11930: a form's walk to a stand point that says no yaw ends facing its thing, from whichever side it came in. The
+/// walk is done up to [`skills::route::AT_GOAL`] short of the point; before, the body then turned to the point, so
+/// whoever came past the microphone, or over the sandpit, stood with its back to it.
+#[test]
+fn i11930_a_walk_to_a_stand_point_with_no_yaw_ends_facing_the_thing() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let mut wrong = Vec::new();
+    for (file, form) in [
+        ("floors/sandpit.json", "build_sandcastle"),
+        ("fibre/table_loom.json", "weave_stripes"),
+        ("music/microphone.json", "sing"),
+    ] {
+        let entry = parse(&std::fs::read_to_string(root.join(file)).expect("read")).expect("JSON");
+        for start in [
+            Vec3::new(0, 0, -4_000_000),
+            Vec3::new(600_000, 0, -4_000_000),
+            Vec3::new(4_000_000, 0, 0),
+            Vec3::new(-4_000_000, 0, 1_000_000),
+            Vec3::new(0, 0, 5_000_000),
+        ] {
+            let mut b = Bench::new();
+            let (body, node) = b.add(&entry, start, Vec3::ZERO);
+            let steps = bind(&entry, form).expect("binds");
+            b.look();
+            let now = b.now;
+            {
+                let (mut w, forms) = b.world();
+                forms
+                    .start(
+                        &mut w,
+                        body,
+                        node,
+                        intent(body, 0),
+                        steps,
+                        Vec::new(),
+                        Limits::default(),
+                        now,
+                    )
+                    .expect("started");
+            }
+            while b.now < 9_000_000 {
+                b.tick();
+            }
+            let m = b.c.bodies().find(|x| x.id == body).expect("the body");
+            let f = m
+                .pose
+                .orientation
+                .rotate(Vec3::new(1_000_000, 0, 0))
+                .expect("turns");
+            let at = m.pose.position;
+            // How far its facing is off the way to the thing's middle, degrees.
+            let off = ((f.z as f64).atan2(f.x as f64) - (-at.z as f64).atan2(-at.x as f64))
+                .to_degrees()
+                .rem_euclid(360.0);
+            let off = off.min(360.0 - off);
+            let line = format!(
+                "{form} from ({}, {}) mm: stands at ({}, {}) mm, {off:.0} degrees off the thing",
+                start.x / 1000,
+                start.z / 1000,
+                at.x / 1000,
+                at.z / 1000
+            );
+            println!("#11930 {line}");
+            if off > 10.0 {
+                wrong.push(line);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// #11930: a written yaw of 0 is kept: at a point on the thing's front it looks away from the thing (a way out).
+#[test]
+fn i11930_a_written_yaw_of_0_is_kept() {
+    let entry = parse(
+        r#"{"format":"souls-entry/1","kind":"t:gate","owner":"thing",
+        "points":{"out":{"role":"stand","at_mm":[0,0,1000],"yaw_mdeg":0}},
+        "forms":{"leave_by":{"steps":[{"step":"walk_to","point":"out"},{"step":"wait","us":20000000}]}}}"#,
+    )
+    .expect("JSON");
+    for start in [
+        Vec3::new(0, 0, -4_000_000),
+        Vec3::new(4_000_000, 0, 1_000_000),
+    ] {
+        let mut b = Bench::new();
+        let (body, node) = b.add(&entry, start, Vec3::ZERO);
+        let steps = bind(&entry, "leave_by").expect("binds");
+        b.look();
+        let now = b.now;
+        {
+            let (mut w, forms) = b.world();
+            forms
+                .start(
+                    &mut w,
+                    body,
+                    node,
+                    intent(body, 0),
+                    steps,
+                    Vec::new(),
+                    Limits::default(),
+                    now,
+                )
+                .expect("started");
+        }
+        while b.now < 9_000_000 {
+            b.tick();
+        }
+        let m = b.c.bodies().find(|x| x.id == body).expect("the body");
+        let f = m
+            .pose
+            .orientation
+            .rotate(Vec3::new(1_000_000, 0, 0))
+            .expect("turns");
+        println!("#11930 a written 0: faces ({}, {})", f.x, f.z);
+        assert!(f.x.abs() < 20_000 && f.z > 990_000, "({}, {})", f.x, f.z);
+    }
+}
+
 /// A form that only goes to its thing and waits there ([`super::only_there`]: Eden's campfire `warm`, a bridge's
 /// `cross`) holds nothing. Seen on a served Eden: while one Soul warmed at the campfire, three asked to sit on its logs
 /// were refused `thing-reserved`. Here, while Ada's wait at the bench runs, the bench is held by nobody; Bea's wait
@@ -4630,7 +4748,7 @@ fn a_walk_to_a_sit_ends_with_its_back_to_the_seat() {
             at: stand,
             on: None,
             approach: false,
-            face: Some(face),
+            face: Some(skills::form_runner::Facing::Way(face)),
         };
         let next = match then {
             "wait" => Step::Wait(500_000),

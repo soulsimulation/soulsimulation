@@ -37,7 +37,7 @@ use replica::moves::{Effector, Ended, Library, Move, MoveRecord};
 use replica::time::Micros;
 use replica::tree::Tree;
 
-use crate::controller::{Controller, Driver, Part};
+use crate::controller::{Controller, Driver, Part, Stance};
 use crate::timers::{DueList, Key, Timer};
 use replica::world_model::show;
 
@@ -538,6 +538,26 @@ pub fn at_other(mv: &Move, listed: bool) -> bool {
 /// Whether a role's move touches the other member: made at it ([`at_other`]), and more than turned to it (a wave).
 pub fn touches(mv: &Move, listed: bool) -> bool {
     mv.effector != Effector::Aim && at_other(mv, listed)
+}
+
+/// Whether a body a slot holds in `stance` makes `mv` with its legs left to the slot (#4143): one held standing makes
+/// any, one that sits a move made from a seat ([`Move::seated`]), one that lies that or a move made lying
+/// ([`Move::lying`]); `rests` once it is in the slot, not on its way there. Any other move that takes the legs waits until
+/// it stands on the floor.
+pub fn legs_left(mv: &Move, rests: bool, stance: Option<Stance>) -> bool {
+    let held = |s: Stance| rests && stance == Some(s);
+    mv.seated || held(Stance::Stand) || (mv.lying && held(Stance::Lie))
+}
+
+/// Whether `mv` takes the legs, by its claims or by what it blocks.
+pub fn takes_legs(mv: &Move) -> bool {
+    let legs = |w: &Want| {
+        matches!(
+            w,
+            Want::All(Class::Locomotion) | Want::One(Class::Locomotion)
+        )
+    };
+    mv.claims.iter().any(legs) || mv.blocks.contains(&Class::Locomotion)
 }
 
 /// The body a role's move is made at, `other` being the member it is aimed at ([`at_other`]).

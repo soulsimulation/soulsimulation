@@ -17,8 +17,10 @@
 //!   are named ([`Why::GoneOn`]), and what to do about it. One that goes behind that very one again keeps the place it
 //!   has there ([`Why::Behind`]).
 //! - **What only makes sense together goes together** ([`together`]), or stays together: which entry a thing borrows and
-//!   everything it has by it, its owner and who may use it, the ends of a link and what the edit wrote on them, and the
-//!   things that take turns in one slot.
+//!   everything it has by it, what it is shown as and its boxes, its owner and who may use it, the ends of a link and
+//!   what the edit wrote on them, and the things that take turns in one slot.
+//! - **Nothing is shown again as a kind whose definition is gone since** ([`Why::Nowhere`], #11801): it keeps its look,
+//!   and its boxes with it.
 //! - **What stayed is asked again** ([`Kept`]) by the undo after a redo, and by the redo after that: it is taken back if it
 //!   can be by then, else named again. So no answer says less than what stayed.
 //! - **What has something else in its place by now, and no other spot, stays too** ([`Held`], [`Why::Taken`]).
@@ -43,6 +45,8 @@ use replica::edit::{IN_USE, Refused, in_use_on, rows_cut, rows_written};
 use replica::effects::{Actor, Body, Change, Part, TransferRec};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Purpose};
+use replica::kinds::defined::{self, F_SHOWN_AS};
+use replica::kinds::solid::F_SOLIDS;
 use replica::pose::{Frame, Pose, Support, Vec3};
 use replica::schedule::calls::{Calls, F_CALLS, on_its_way};
 use replica::schedule::{F_COURSE, F_STEER};
@@ -78,7 +82,7 @@ pub enum Why {
     InUse,
     /// It is gone itself.
     Gone,
-    /// What it was in, or was joined to, is gone.
+    /// What it was in, was joined to or was shown as is gone.
     Nowhere,
     /// It only makes sense with this, which stays; the thing itself where that is another fact of it.
     With(Id),
@@ -544,6 +548,8 @@ fn together(tree: &Tree, writes: &[Write], part: &Part, left: &mut [Left]) {
             all.filter(|i| sets(*i).is_some_and(which)).collect()
         };
         join(&some(&|k| [F_OWNER, F_ACCESS].contains(&k)));
+        // #11801: a house's picture and its walls' boxes, else one shows an opening that the other has not.
+        join(&some(&|k| [F_SHOWN_AS, F_SOLIDS].contains(&k)));
         // A field that is cut and laid on again (`Tree::rows_to`).
         for pair in fields.windows(2).filter(|p| sets(p[0]) == sets(p[1])) {
             join(pair);
@@ -1320,8 +1326,38 @@ pub(super) fn admit(
             break (alone, exact);
         }
     };
-    // A definition is not taken from under the things that are of its kind (#3697).
+    // A definition is not taken from under the things that are of its kind (#3697), and nothing is shown again as a kind
+    // whose definition is gone since (#11801).
     loop {
+        let nowhere = writes.iter().zip(left).enumerate().find_map(|(i, (w, l))| {
+            let Change::Set {
+                node, field, to, ..
+            } = &w.change
+            else {
+                return None;
+            };
+            let goes = *field == F_SHOWN_AS && !done.contains(&i) && !held.contains_key(&l.with);
+            let name = defined::shown_as(Some(to)).filter(|_| goes)?;
+            let back = writes.iter().zip(left).any(|(w, l)| match &w.change {
+                Change::Create { kind, fields, .. } => {
+                    defined::is_definition(kind.as_str())
+                        && !held.contains_key(&l.with)
+                        && defined::named(fields).is_some_and(|full| plain(full) == name)
+                }
+                _ => false,
+            });
+            let stands = back
+                || defined::nodes(tree)
+                    .iter()
+                    .any(|(_, f, _)| plain(f) == name);
+            (!stands).then_some((i, *node))
+        });
+        if let Some((i, node)) = nowhere {
+            stay(i, node, Fact::Field(F_SHOWN_AS), Why::Nowhere);
+            own.insert(i);
+            held.insert(left[i].with, node);
+            continue;
+        }
         let goes = writes.iter().zip(left).enumerate();
         let goes = goes.filter(|(i, (_, l))| !done.contains(i) && !held.contains_key(&l.with));
         let goes = goes.filter_map(|(i, (w, _))| match w.change {
@@ -1329,7 +1365,16 @@ pub(super) fn admit(
             _ => None,
         });
         let goes: Vec<(Option<usize>, Id)> = goes.collect();
-        match in_use_on(tree, &goes) {
+        // #11801: what its other writes leave things shown as.
+        let shown = writes.iter().zip(left);
+        let shown = shown.filter(|(_, l)| !held.contains_key(&l.with));
+        let shown = shown.filter_map(|(w, _)| match &w.change {
+            Change::Set {
+                node, field, to, ..
+            } if *field == F_SHOWN_AS => Some((*node, to.clone())),
+            _ => None,
+        });
+        match in_use_on(tree, &goes, &shown.collect()) {
             Ok(()) => break,
             Err(Refused { op: Some(i), .. }) => {
                 let node = node_of(&writes[i].change).expect("a removal");

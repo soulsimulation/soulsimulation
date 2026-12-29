@@ -98,3 +98,10 @@ test('settle (SA-G3): a ground posture where the body stands, with no slot, is a
   accepted(body(form('lie')));
   refused(body(form('stand')), 'forms.sit_on_ground.steps.0.posture', 'ground posture');
 });
+
+test('#11954: a timed field takes a transfer from a thing argument into this thing, and never gives one', () => {
+  const pot = (effect) => { const k = timedKettle(); k.forms.warm = {who: 'anyone', starts: 'act', takes: {from: {type: 'thing', select: {of: 'things', kind: 'eden:tap', in: 'held', anchor: 'me', order: 'nearest', rank: 1}}}, needs: [], steps: [], effects: [{change: 'transfer', field: 'heat', amount: 'room', event: 'warmed', ...effect}]}; return k; };
+  accepted(pot({from: {arg: 'from'}, into: 'this'}));
+  refused(pot({from: 'this', into: {arg: 'from'}}), 'forms.warm.effects.0.field', 'a timed one only takes');
+  refused(pot({from: 'this', into: 'this', into_field: 'heat'}), 'forms.warm.effects.0.field', 'a timed one only takes');
+});
