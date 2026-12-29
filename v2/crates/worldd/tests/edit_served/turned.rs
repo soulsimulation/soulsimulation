@@ -241,13 +241,14 @@ fn ended(w: &Seeded) -> Step {
 /// A world stopped before it wrote its first views is read from its log all the same.
 #[test]
 fn i10197_a_world_stopped_before_its_first_views_is_read_from_its_log() {
-    let (_, w, _) = world("unseen");
+    let (d, w, _) = world("unseen");
     let was = state(&w);
     let views = w.dir.join("views");
     if views.exists() {
         std::fs::remove_dir_all(&views).unwrap();
     }
     same(&w, "without its views", &was, &state(&w));
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -335,7 +336,6 @@ fn i10197_a_world_made_before_is_turned_at_the_start_it_was_asked_for() {
         assert!(copied.unwrap().success());
     }
     std::fs::remove_file(back.dir.join(tiles::STEP)).unwrap();
-    // It makes its views anew, a moment after it serves.
     let run = up(&back, &d.join("b"), &[]);
     let is = state(&back);
     drop(run);
