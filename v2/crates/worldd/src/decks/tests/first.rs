@@ -20,28 +20,36 @@ impl W {
     /// One of `kind` on the open ground at `at`, mm, as it was put down before its kind had a box: an edit today would give
     /// it that.
     fn old_one(&mut self, kind: &str, at: [i64; 2]) -> Id {
-        let (node, ground) = (self.ids.mint().unwrap(), self.ground);
-        let pose = Pose {
-            frame: Frame {
-                node: ground,
-                slot: None,
-            },
-            position: Vec3::new(at[0] * 1000, 0, at[1] * 1000),
-            orientation: Quat::IDENTITY,
-            support: Support::Surface {
-                surface: ground,
-                height: 0,
-            },
-        };
+        let node = self.ids.mint().unwrap();
+        self.create(node, kind, on(self.ground, at), BTreeMap::new());
+        node
+    }
+
+    fn create(&mut self, node: Id, kind: &str, pose: Pose, fields: BTreeMap<u64, Value>) {
         let change = Change::Create {
             node,
             kind: Name::new(kind).unwrap(),
             pose,
             audience: Audience::Everyone,
-            fields: BTreeMap::new(),
+            fields,
         };
-        self.write(vec![by_world(ground, change)]);
-        node
+        let effect = Effect {
+            envelope: Envelope {
+                sequence: 0,
+                at: 7,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: pose.frame.node,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change,
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        self.write(vec![effect]);
     }
 
     fn write(&mut self, mut effects: Vec<Effect>) -> usize {
@@ -178,6 +186,26 @@ fn a_start_puts_no_first_box_into_somebody() {
     assert_eq!(w.looked(&[at, other], &[sits]).0, [at, other]);
 }
 
+/// A bed close to a wall that has its boxes for the first time gets them: it does not shut in itself.
+#[test]
+fn a_start_gives_a_bed_its_own_boxes() {
+    let mut w = W::new();
+    let bed = br#"{"format":"souls-entry/1","kind":"way:bed","owner":"thing","points":{"foot":{"role":"stand","at_mm":[0,0,1350]}},"slots":{"rest":{"admits":"body","posture":"lie","most":1,"at_mm":[0,500,0],"stand":"foot"}},"geometry":{"bounds_mm":[2000,500,900],"solids_mm":[[0,0,1000,450,0,0,500]]}}"#;
+    let bed = w.define_as(bed.to_vec());
+    // Behind it a corner where one body just stands, before it a hedge as close as that: whoever got up from it once it
+    // has its box would do so into the corner.
+    let [x, z] = [-90_000, 60_000];
+    let at = |p: &[[i64; 2]]| -> Vec<_> { p.iter().map(|[a, b]| [x + a, z + b]).collect() };
+    let corner = at(&[[-960, 450], [-960, 1_970], [960, 1_970], [960, 450]]);
+    let before = at(&[[-1_000, -950], [1_000, -950]]);
+    for hedge in [corner, before] {
+        w.edit(vec![w.lay(&w.hedged, &hedge)]).unwrap();
+    }
+    let id = w.old_one(&bed, [x, z]);
+    w.begin();
+    assert!(w.boxes(id).is_some() && w.mark(id).is_none());
+}
+
 /// Before a house's door, close to its front: the house keeps its way out. One with room before the door gets its box.
 #[test]
 fn a_start_gives_no_first_box_close_before_a_houses_door() {
@@ -212,77 +240,43 @@ fn a_start_gives_no_first_box_close_before_a_houses_door() {
 }
 
 /// One that was left without its box is taken up: in the hands it gets it and is marked no more, so it stands in the way
-/// where it is set down.
+/// where it is set down. On the ground it is passed over.
 #[test]
 fn one_that_was_left_without_gets_its_box_once_it_is_taken() {
-    let (mut w, clipped, _) = garden();
-    let across = w.old_one(&clipped, GAP);
-    w.begin();
-    assert_eq!(w.mark(across), Some(int(5)));
+    let mut w = W::new();
+    let clipped = w.define_as(CLIPPED.to_vec());
     let text = br#"{"format":"souls-entry/1","kind":"way:walker","owner":"family"}"#;
     let family = defined::read(text, &|_| false).unwrap();
-    let named = Name::new(&family.full).unwrap();
-    w.rules.kinds.insert(family.full, family.kind);
-    let there = stands_at(&w, OUTSIDE).pose;
-    let mut at_root = there;
-    at_root.frame.node = w.root;
-    at_root.position = Vec3::ZERO;
-    at_root.support = Support::Surface {
-        surface: w.root,
-        height: 0,
-    };
-    let kind = Name::new(&defined::kind().0).unwrap();
+    w.rules.kinds.insert(family.full.clone(), family.kind);
     let says = BTreeMap::from([
-        (defined::NAME, Value::Text(named.clone())),
+        (defined::NAME, Value::Text(Name::new(&family.full).unwrap())),
         (defined::ENTRY, Value::Bytes(family.bytes)),
     ]);
-    let definition = Id::new(Scope([0x5e; 16]), 4).unwrap();
-    for (node, kind, pose, fields) in [
-        (definition, kind, at_root, says),
-        (soul(), named, there, BTreeMap::new()),
-    ] {
-        let change = Change::Create {
-            node,
-            kind,
-            pose,
-            audience: Audience::Everyone,
-            fields,
-        };
-        w.write(vec![by_world(pose.frame.node, change)]);
-    }
-    let frame = |node| Frame { node, slot: None };
-    let change = Change::Reparent {
-        node: across,
-        from: frame(w.ground),
-        pose: Pose {
-            frame: frame(soul()),
-            position: Vec3::ZERO,
-            orientation: Quat::IDENTITY,
-            support: Support::None,
-        },
-    };
-    w.write(vec![by_world(across, change)]);
+    let definition = w.ids.mint().unwrap();
+    w.create(definition, &defined::kind().0, on(w.root, [0, 0]), says);
+    w.create(soul(), &family.full, on(w.ground, OUTSIDE), BTreeMap::new());
+    let marked = BTreeMap::from([(F_LAID, int(5))]);
+    let [lies, held] = [on(w.ground, GAP), on(soul(), [0, 0])].map(|pose| {
+        let node = w.ids.mint().unwrap();
+        w.create(node, &clipped, pose, marked.clone());
+        node
+    });
     let gives = w.running();
     assert_eq!(w.write(gives), 1);
-    assert_eq!(w.boxes(across).unwrap().len(), 1);
-    assert_eq!(w.mark(across), Some(int(0)));
+    assert_eq!((w.boxes(lies), w.mark(lies)), (None, Some(int(5))));
+    assert_eq!(w.boxes(held).unwrap().len(), 1);
+    assert_eq!(w.mark(held), Some(int(0)));
 }
 
-fn by_world(node: Id, change: Change) -> Effect {
-    Effect {
-        envelope: Envelope {
-            sequence: 0,
-            at: 7,
-            cause: Cause::World,
-            actor: Actor::World,
-            audience: Audience::Everyone,
-            node,
+/// On `node`, at `at`, mm.
+fn on(node: Id, at: [i64; 2]) -> Pose {
+    Pose {
+        frame: Frame { node, slot: None },
+        position: Vec3::new(at[0] * 1000, 0, at[1] * 1000),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: node,
+            height: 0,
         },
-        body: Body::Changes(vec![ChangeRec {
-            change,
-            rest: Rest::new(),
-        }]),
-        events: None,
-        rest: Rest::new(),
     }
 }
