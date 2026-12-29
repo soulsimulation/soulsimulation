@@ -6,6 +6,7 @@ import { CreatorKinds, entityId } from './creator-kinds.ts';
 import { groundTime } from './ground-time.ts';
 import { nodeRec } from './history-nodes.ts';
 import type { NodeRec } from './source/source.ts';
+import { CarriedParts } from './take-parts.ts';
 import { setKindFields } from './world-state.ts';
 import { changesIn, picturesOf, ThingsPast, thingsThen, type PastWindow, type Picture, type ThenHost } from './things-then.ts';
 
@@ -72,6 +73,24 @@ test('a thing that is gone today is drawn by its kind, a thing of the world\'s o
   const made = p.get(entityId('a.1'))!, own = p.get('e_abcd1234')!;
   assert.deepEqual([made.e.p, made.defs.length, made.defs[0].ref === made.e.def], [[2, 0, -1], 1, true]);
   assert.deepEqual([own.e.p, own.defs[0].ref === own.e.def], [[3, 0, 0], true]);
+});
+
+test('#11865: a thing that is gone is drawn also when no thing of its kind is left today: a part by its own entry, another by the build\'s look of it', () => {
+  const entry = (kind: string, part: boolean) => bytes({ format: 'souls-entry/1', kind, owner: 'thing', geometry: { bounds_mm: [100, 2000, 100] }, ...(part ? { points: { grip: { role: 'grip', at_mm: [0, 300, 0] } }, loose: { mass_g: 9000 } } : {}), looks: { shape: { shapes: [{ kind: 'box', at: [0, 1000, 0], size: [100, 2000, 100], tint: 'wood' }], palette: { wood: '#9a6044' } } } });
+  const then = world(node('p.1', 'x:upstand@aa', [2, 0, -1]), node('p.2', 'x:wigwag@bb', [3, 0, 0])), now = world(node('a.9', 'x:house', [5, 0, 5]));
+  const parts = new CarriedParts({ apply: () => assert.fail('today\'s page is told nothing') }, new Map([['x:upstand', entry('x:upstand', true)], ['x:wigwag', entry('x:wigwag', false)]])).fork();
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), of = (shape?: (kind: string) => unknown) => picturesOf(new Set(['p.1', 'p.2']), then, now, model as never, undefined, shape);
+  assert.deepEqual([...of().values()].filter((p) => p.defs.length).length, 0, 'nobody says what they looked like');
+  const drawn = of((kind) => parts.shapeOf(kind)), post = drawn.get(entityId('p.1'))!, stool = drawn.get(entityId('p.2'))!;
+  assert.deepEqual([post.e.p, post.defs[0]?.ref === post.e.def, stool.e.p, stool.defs[0]?.ref === stool.e.def], [[2, 0, -1], true, [3, 0, 0], true]);
+  // the world's own record of a kind of the build is its name alone, with nothing in it
+  const named = [then, now].map((w) => new Map([...w, ...['x:upstand@aa', 'x:wigwag@bb'].map((k, i) => [`k.${i}`, { ...node(`k.${i}`, 'souls:kind', [0, 0, 0]), parent: null, defines: k, entry: new Uint8Array(0) }] as const)])), again = picturesOf(new Set(['p.1', 'p.2']), named[0] as never, named[1] as never, model as never, undefined, (kind) => parts.shapeOf(kind));
+  assert.deepEqual([again.get(entityId('p.1'))?.defs.length, again.get(entityId('p.2'))?.defs.length], [1, 1], 'a name alone says nothing of its looks');
+  // and so on the page: both stand where they stood
+  const from = { changes: [], parts: { recorded: { *nodesAt() { yield* then.values(); }, hasSamples: () => false }, shapeOf: (kind: string) => parts.shapeOf(kind) } } as unknown as PastWindow, asked: Picture[] = [];
+  const host: ThenHost = { worldNow: () => model as never, draws: () => false, near: () => true, pictureThen: (p) => { asked.push(p); return { object: { userData: {} } as never, dispose: () => {} }; } };
+  const out = new ThingsPast(() => now).at(1e6, host, from, {}, {}, () => 0);
+  assert.deepEqual([out[`${entityId('p.1')}@then`]?.pose!.p, out[`${entityId('p.2')}@then`]?.pose!.p, asked.length], [[2, 0, -1], [3, 0, 0], 2]);
 });
 
 /** A window with the bath there until 5 s, when it was moved; today it is gone and a house stands. */
