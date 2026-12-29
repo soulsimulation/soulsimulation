@@ -166,15 +166,13 @@ replacing the folder needs no restart. Three steps:
 2. **Switch (K43).** `client-ship.yml`, started by the release owner, reads the pin from main, fetches and verifies
    the release, stages it by hash and replaces the folder, keeping the one before. It then reads `/v1/config` on a
    production world and expects the new version and hash; otherwise it puts the earlier folder back. A wrong hash is
-   refused before anything is touched. Worlds, gateways, the page and the directory are not touched.
+   refused before anything is touched. Worlds, gateways, the page and the directory are not touched. How it is run
+   and when it stops: [v2/docs/release.md](../../v2/docs/release.md#the-served-client-without-a-release).
 3. **A Souls release** bundles whatever the pin names, in place of building the client, so both paths agree and a
    release that finds the same hash already served skips the step.
 
 Expected time from tag to production serving it: about 20 minutes (release under 10, pin check and merge about 10,
-switch about 2), none of it a Rust build. A rollback is the pin put back and the switch run again.
-
-**Until K43 lands** (the interim, and its cost): step 3 alone. A client release then waits for the next Souls
-release, which by the owner's cadence can be days, and the tranche's measure 11 is not met.
+switch about 2), none of it a Rust build. A rollback is one step back with the same job, then the pin put back.
 
 ## 5. A change that needs both repositories
 
