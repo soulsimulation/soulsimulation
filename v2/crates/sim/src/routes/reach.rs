@@ -7,7 +7,7 @@
 //!   refuses. It names no reason: whoever needs one asks for the route.
 //! - **Nearly the same walk.** [`Map::walked_in`]'s shorter line along the ways it found. Where two ways cost the same, a
 //!   search aimed at one goal may have taken the other, whose line is a little longer or shorter (tests/routes.rs says by
-//!   how much). All the places one asker weighs are measured by one search, so alike.
+//!   how much). Of the places one asker weighs, the first has a route of its own and one search measures all the others.
 //! - **By abilities alone.** It reads no locked door ([`super::By`]), as the search for a place by a thing does not.
 //! - **The same ground.** What it has seen holds for one map and one tree, unchanged; a caller drops it before either
 //!   changes.
