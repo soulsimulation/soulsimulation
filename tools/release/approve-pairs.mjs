@@ -14,7 +14,7 @@ import { parseArgs } from 'node:util';
 import { isMain } from '../lib/is-main.mjs';
 import { chromium, launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 import { signInByTicket } from './test-person.mjs';
-import { publicShot } from '../first-day/page.mjs';
+import { openLine, publicShot } from '../first-day/page.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -26,6 +26,12 @@ export function pendingCards(doc = document) {
   return [...doc.querySelectorAll('[data-pair-request][data-pair-state="pending"]')]
     .filter((c) => c.getClientRects().length && c.dataset.pairScope === 'soul')
     .map((c) => ({ code: c.dataset.pairRequest, name: c.querySelector('.ap-name')?.textContent?.trim() ?? null }));
+}
+
+/** Run in the page: the lines of requests that did not come of this page's New Soul (#11909), as [{code, name}]. */
+export function pendingLines(doc = document) {
+  return [...doc.querySelectorAll('[data-pair-line]')].filter((l) => l.getClientRects().length)
+    .map((l) => ({ code: l.dataset.pairLine, name: l.querySelector('.ap-lines-who')?.textContent?.trim() ?? null }));
 }
 
 /** Which of `cards` to press: those whose name is wanted and not yet approved. */
@@ -49,6 +55,8 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     await shot('approve-start');
     console.log(`signed in as the test person; waiting for ${wanted.join(', ')}`);
     for (const end = Date.now() + Number(values.minutes) * 60_000; approved.size < wanted.length && Date.now() < end; await sleep(1500)) {
+      const line = toApprove(await page.evaluate(pendingLines).catch(() => []), wanted, approved)[0];
+      if (line && await openLine(page, line.code)) await sleep(300);
       const cards = await page.evaluate(pendingCards).catch(() => []);
       for (const card of toApprove(cards, wanted, approved)) {
         const err = await page.locator(`[data-pair-approve="${card.code}"]`).first().click({ timeout: 5000 }).then(() => null, (e) => String(e?.message ?? e).split('\n')[0].slice(0, 100));
