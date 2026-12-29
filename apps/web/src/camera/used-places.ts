@@ -21,7 +21,7 @@ export class UsedPlaces implements Shows {
   private uses: Use[] = []; private now = 0; private lead: readonly number[] = [0, 0, 0]; private drawn: Drawn = {}; private about: (id: string) => boolean = () => false;
   /** This frame: who is drawn, where the shot's first Soul stands, and whom the shot is about. */
   at(now: number, drawn: Drawn, lead: readonly number[], about: (id: string) => boolean): this {
-    if (now < this.now) this.uses = [];
+    if (now < this.now) this.uses = this.vain = [];
     this.now = now; this.drawn = drawn; this.lead = lead; this.about = about; return this;
   }
   /** The picture shown this frame, from `eye` toward `look`. It outlives a leave of the stage. */
@@ -37,6 +37,10 @@ export class UsedPlaces implements Shows {
     const last = this.uses.slice(-P.within); this.out = last.length === P.within && last.every((u) => inRing(p.ring, u.eye[0], u.eye[2])) ? p.ring : null;
     return this.uses.some((u) => this.now - u.at < P.again && inRing(p.ring, u.eye[0], u.eye[2])) ? p.spots.filter((s) => s.kind === 'door').map((s) => [s.x, s.z, 0]) : [];
   }
+  /** Places tried in vain (behind a partition the map doesn't know, a face hidden) come last for `long` s, while the first Soul stays about there. */
+  private vain: { x: number; z: number; at: number; lead: readonly number[] }[] = [];
+  missed(e: Vec3): void { this.vain = [...this.vain.filter((v) => this.now - v.at < P.long).slice(1 - P.most), { x: e[0], z: e[2], at: this.now, lead: this.lead }]; }
+  private inVain(e: Vec3): boolean { return this.vain.some((v) => this.now - v.at < P.long && Math.hypot(v.x - e[0], v.z - e[2]) < 0.3 && Math.hypot(v.lead[0] - this.lead[0], v.lead[2] - this.lead[2]) < 0.5); }
   sees(R: RoomPlans, { e, faces }: Spotted, y: number): boolean {
     return !faces?.length || faces.some(([x, z]) => R.line(e, e[0] + (x - e[0]) * 0.85, e[1] + (y + 1.5 - e[1]) * 0.85, e[2] + (z - e[2]) * 0.85));
   }
@@ -44,7 +48,7 @@ export class UsedPlaces implements Shows {
     const e = s.e, d = Math.hypot(e[0] - lead[0], e[2] - lead[2]) || 1, was = this.uses.at(-1)?.far, faces = this.faces(e, lead, lens, aspect, all);
     const uses = this.uses.filter((u) => Math.hypot(u.eye[0] - e[0], u.eye[2] - e[2]) <= P.near && ((lead[0] - e[0]) * u.dx + (lead[2] - e[2]) * u.dz) / d > Math.cos(P.like));
     const ago = this.now - Math.max(-Infinity, ...uses.map((u) => u.at));
-    s.score -= (ago < P.just ? 2 * OLD : ago < P.again ? OLD * 0.4 : 0) + (this.out && !inRing(this.out, e[0], e[2]) ? -OLD * 0.2 : faces.length ? 0 : OLD * 0.8) + P.cost * (uses.length + (was && Math.max(was / d, d / was) < P.size ? 1 : 0)) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
+    s.score -= (this.inVain(e) ? 3 * OLD : 0) + (ago < P.just ? 2 * OLD : ago < P.again ? OLD * 0.4 : 0) + (this.out && !inRing(this.out, e[0], e[2]) ? -OLD * 0.2 : faces.length ? 0 : OLD * 0.8) + P.cost * (uses.length + (was && Math.max(was / d, d / was) < P.size ? 1 : 0)) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
   }
   /** The faces (x, z) a camera at `e` that looks at `lead` through `lens` degrees shows, of whoever does something near the shot's first Soul, or is what it is about. */
   private faces(e: Vec3, lead: Vec3, lens: number, aspect: number, all: readonly number[]): [number, number][] {

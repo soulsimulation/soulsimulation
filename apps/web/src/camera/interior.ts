@@ -149,9 +149,9 @@ export const INTERIOR = {
 export type Direct = { bodies: readonly Vec3[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number; /** #11216: the picture from this place has gone bad (planner.ts `KEEP`). */ stray?: boolean;
   /** #10945: how long the picture has stood, where several are at something; and which way they face (flat x, z, yaw, weight). */ stood?: number; faces?: readonly number[] };
 /** #10945: Broadcast's word on places in a room (used-places.ts): how much worse one is (over `OLD`: a picture was taken there a short while ago) and the
- *  faces it shows (x, z); the places outside a room's doors, once one in it was used; and whether nothing stands before one of its faces, if it has any. */
+ *  faces it shows (x, z); the places outside a room's doors, once one in it was used; whether nothing stands before one of its faces, if it has any; and hears which place showed nobody. */
 export type Spotted = { e: Vec3; score: number; share: number; faces?: [number, number][] };
-export type Shows = { rate(s: Spotted, lead: Vec3, lens: number, aspect: number, all: readonly number[]): void; doors(p: RoomPlan): [number, number, number][]; sees(P: RoomPlans, s: Spotted, y: number): boolean };
+export type Shows = { rate(s: Spotted, lead: Vec3, lens: number, aspect: number, all: readonly number[]): void; doors(p: RoomPlan): [number, number, number][]; sees(P: RoomPlans, s: Spotted, y: number): boolean; missed(e: Vec3): void };
 export const OLD = 50;
 
 /** The room table, its lookup and its cells (space-map.ts SpaceMap has them all). */
@@ -368,7 +368,7 @@ export class RoomPlans {
     for (let x = x0 + step / 2; x < x1; x += step) for (let z = z0 + step / 2; z < z1; z += step) spots.push([x, z, 0]);
     const held = (e: Vec3) => p.size === 'tiny' ? hold(e, lead, I.fill, 'near', I.nearFov) : hold(e, lead, fill, 'corner');
     // (#10945: and through its doors, once a place in it was used a short while ago)
-    if (this.lately) spots.push(...this.lately.doors(p));
+    spots.push(...this.lately?.doors(p) ?? []);
     for (const [eye, any] of [...D.eyes.map((h) => [h, false] as const), ...(from ? D.eyes.map((h) => [h, true] as const) : [])]) {
       const y = Math.min(p.y0 + eye, p.y1 - I.under), nearest = any ? I.nearMin : least;
       if (any) {
@@ -427,8 +427,8 @@ export class RoomPlans {
           if (n > most) { most = n; out.best = held(e); }
         }
         // (a face the map or the drawn scene hides is none: the next place, and the first of these only when none shows any)
-        if (n === bodies.length && (!this.lately || this.lately.sees(this, s, p.y0))) { out.best = held(e); return; }
-        failed.push(e);
+        if (n === bodies.length && this.lately?.sees(this, s, p.y0) !== false) { out.best = held(e); return; }
+        failed.push(e); this.lately?.missed(e);
       }
       if (most) return;
     }

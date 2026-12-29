@@ -496,6 +496,13 @@ test('#10945: after four pictures in a row from inside a small room one is taken
   assert.deepEqual(seen.slice(2), [false, true, false]);
 });
 
+test('#10945: a place tried in vain is not tried again before the others, until the one filmed is somewhere else', () => {
+  const lead: Vec3 = [3, 0, 2.5], places = new UsedPlaces(), e: Vec3 = [5.4, 1.55, 4.4];
+  const score = (now: number, at: Vec3) => { places.at(now, {}, at, () => false); const s: Spotted = { e, score: 0, share: 0 }; places.rate(s, at, 58, 16 / 9, []); return s.score; };
+  const before = score(1, lead); places.missed(e);
+  assert.ok(score(2, lead) < before - 2 * 50); assert.equal(score(3, [2, 0, 2.5]), before); assert.equal(score(2 + PLACES.long, lead), before);
+});
+
 test('the one who sat down by the camera is in the next picture too (#11164): both whole while both fit, the lead alone when the other has gone, and no jump then', async () => {
   // (the lead stays; the other walks in, sits down 1.45 m from the lens, and 11 s after the camera has left goes out along the wall)
   let both = 0, frames = 0, left = 0; const bad: string[] = [];
