@@ -160,7 +160,7 @@ fn a1_a_move_reads_as_b2s_fixture_gives_it() {
     );
     assert_eq!(get("souls:look").claims, vec![Want::One(Class::Gaze)]);
     assert!(get("souls:cheer").claims.contains(&Want::One(Class::Voice)));
-    assert_eq!(get("souls:craft").reach, 500_000);
+    assert_eq!(get("souls:craft").reach, 600_000);
 }
 
 #[test]

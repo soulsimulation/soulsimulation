@@ -1,0 +1,8 @@
+[
+  {"weather": "clear", "pace": null},
+  {"weather": "rain", "pace": 130},
+  {"weather": "rain", "gait": "run", "time": "23:59", "x": -40, "z": 12, "pace": 130},
+  {"weather": "rain", "hands": 1, "pace": null},
+  {"weather": "storm", "day": "2028-02-29", "pace": 160},
+  {"weather": "fog", "pace": null}
+]

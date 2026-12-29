@@ -4,7 +4,7 @@
   "owner": "thing",
   "points": {
     "door": { "role": "stand", "at_mm": [0, 0, 2950] },
-    "bottom": { "role": "stand", "at_mm": [-2950, 0, -1000] }
+    "bottom": { "role": "stand", "at_mm": [-2950, 0, -1000], "yaw_mdeg": -109000 }
   },
   "forms": {
     "slide_down": {

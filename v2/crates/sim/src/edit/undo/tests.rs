@@ -752,8 +752,12 @@ fn a4_a_batch_that_added_a_claim_list_is_undone_to_the_empty_list() {
 fn i9804_every_field_of_the_world_is_undone_after_it_is_set_for_the_first_time() {
     use replica::edit::claims::{F_CLAIMS, F_DISTRICTS, F_KIND_WORDS, F_ZONES};
     use replica::fields::{On, WORDS, reserved, world_only};
+    use replica::mood::{F_FOG, F_GROUND_COLOURS, F_MOOD};
     use replica::who_may::{F_ACCESS, F_OWNER};
     let others = [
+        F_MOOD,
+        F_GROUND_COLOURS,
+        F_FOG,
         F_DISTRICTS,
         F_CLAIMS,
         F_ZONES,
@@ -1513,6 +1517,37 @@ fn i9771_undo_twice_across_weathers_that_ended() {
     }
 }
 
+/// #11569: a weather that stays takes the place of another that stays, and says that it has no fog: undone, the weather
+/// before it is back with its fog, and that one undone the fog is gone too.
+#[test]
+fn i11569_a_fog_comes_back_with_its_weather_and_goes_with_it() {
+    use replica::mood::F_FOG;
+    let mut w = W::new(KEPT_MOST);
+    w.furnish(None);
+    w.fires(weather_facts(1, 900_000));
+    let (root, until) = (w.root, 9_000_000);
+    let fog = Value::Array(vec![Value::Uint(70), Value::Uint(until)]);
+    let none = Value::Array(Vec::new());
+    let set = |w: &mut W, kind: u64, fog: &Value| {
+        let mut ops = weather(root, kind, until);
+        ops.push(Op::Set {
+            node: Ref::Node(root),
+            field: F_FOG,
+            to: fog.clone(),
+        });
+        w.edit(ops, None);
+    };
+    set(&mut w, 2, &fog);
+    set(&mut w, 3, &none);
+    assert_eq!(w.on_root(F_FOG), Some(none.clone()));
+    w.undo(&mut ok()).expect("the weather with none");
+    assert!(w.holds(weather_facts(2, until)));
+    assert_eq!(w.on_root(F_FOG), Some(fog));
+    w.undo(&mut ok()).expect("the weather with a fog");
+    assert!(w.holds(weather_facts(1, 900_000)));
+    assert_eq!(w.on_root(F_FOG), Some(none));
+}
+
 /// #9771: a creator's weather that comes back comes back whole, also the facts it shares with the weather it replaced,
 /// which the timer has written since: a fog redone after the weather has turned to rain has no rain; an hour's storm is
 /// back after a short one over it has ended, and is undone in turn; and a weather held by its end alone (Lightning).
@@ -1651,6 +1686,73 @@ fn lightning(root: Id) -> Vec<Op> {
             to: Value::Array(vec![Value::Uint(1), Value::Uint(2), Value::Uint(0)]),
         },
     ]
+}
+
+/// #11553: how weathered a thing is is undone to what it was before, and the first time to neither.
+#[test]
+fn i11553_undoing_how_weathered_a_thing_is_gives_back_what_it_was() {
+    use replica::weathered::F_WORN;
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, _, _) = w.furnish(None);
+    let says = |v: &[u64]| Value::Array(v.iter().map(|n| Value::Uint(*n)).collect());
+    let held = |w: &W| {
+        let tree = w.live.tree();
+        let node = tree.node(tree.handle(cr).expect("the crate"));
+        node.expect("the crate").fields().get(&F_WORN).cloned()
+    };
+    for to in [[30, 0], [90, 60]] {
+        let (node, to) = (Ref::Node(cr), says(&to));
+        w.edit(
+            vec![Op::Set {
+                node,
+                field: F_WORN,
+                to,
+            }],
+            None,
+        );
+    }
+    assert_eq!(held(&w), Some(says(&[90, 60])));
+    w.undo(&mut ok()).expect("the second is undone");
+    assert_eq!(held(&w), Some(says(&[30, 0])));
+    w.undo(&mut ok()).expect("and the first");
+    assert_eq!(held(&w), Some(says(&[])), "neither");
+}
+
+/// #11801: the numbers a thing is drawn by, given it for the first time with other boxes, as a library house whose
+/// window was made wider: one undo gives back both, one redo the others.
+#[test]
+fn i11801_the_numbers_a_thing_is_drawn_by_are_undone_with_its_boxes() {
+    use replica::edit::claims::F_PARAMS;
+    const F_SOLIDS: u64 = 12;
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, _, _) = w.furnish(None);
+    let held = |w: &W| {
+        let tree = w.live.tree();
+        let node = tree.node(tree.handle(cr).expect("the crate"));
+        let fields = node.expect("the crate").fields();
+        [F_PARAMS, F_SOLIDS].map(|k| fields.get(&k).cloned())
+    };
+    let set = |field, to| {
+        let node = Ref::Node(cr);
+        Op::Set { node, field, to }
+    };
+    let boxes = |wide: u64| {
+        let row = [0, 0, wide, 100, 0, 0, 300].map(Value::Uint).to_vec();
+        Value::Array(vec![Value::Array(row)])
+    };
+    w.edit(vec![set(F_SOLIDS, boxes(100))], None);
+    assert_eq!(held(&w), [None, Some(boxes(100))]);
+    let says = Value::Bytes(br#"{"openings":[{"id":"window-1","width":1.7}]}"#.to_vec());
+    w.edit(
+        vec![set(F_PARAMS, says.clone()), set(F_SOLIDS, boxes(200))],
+        None,
+    );
+    let (none, wide) = (Value::Bytes(b"{}".to_vec()), [says, boxes(200)].map(Some));
+    let r = w.undo(&mut ok()).expect("undone");
+    assert!(r.stays.is_empty(), "nothing stays");
+    assert_eq!(held(&w), [Some(none), Some(boxes(100))]);
+    w.redo().expect("redone");
+    assert_eq!(held(&w), wide);
 }
 
 /// 0.134 R4: a recolour is undone to the colour before it, and the first one to no tint (the empty list); redo gives

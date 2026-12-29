@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { chooseContext, createHome, findHome, openHome, selectSoul, slugOf, splitSecrets } from './soul/home.mjs';
 import { MODULES, withBlocks } from './soul/inline.mjs';
 import { guideHomeHead } from './soul/eden.mjs';
+import { OWN_CHILDREN } from './soul-own-children.mjs';
 
 const cli = fileURLToPath(new URL('./soul/eden.mjs', import.meta.url));
 const tmp = (t, name = 'souls-home-') => { const d = realpathSync(mkdtempSync(join(tmpdir(), name))); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
@@ -51,9 +52,9 @@ async function worlds(t, { account = [] } = {}) {
   return { base, w, seen, approve, revoked, moves };
 }
 const cliIn = (cwd, env = {}) => (...args) => new Promise((resolve) => {
-  const child = spawn(process.execPath, [cli, ...args], { cwd, env: { ...process.env, HOME: cwd, SOULS_HOME: '', SOULS_PRINCIPAL: '', EDEN_TIME_SCALE: '0.01', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [cli, ...args], { cwd, env: { ...process.env, ...OWN_CHILDREN, HOME: cwd, SOULS_HOME: '', SOULS_PRINCIPAL: '', EDEN_TIME_SCALE: '0.01', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = ''; child.stdout.on('data', (c) => { out += c; }); child.stderr.on('data', (c) => { err += c; });
-  child.on('exit', (code) => { let d = null; try { d = JSON.parse(out); } catch { /* not JSON */ } resolve({ code, d, out, err }); });
+  child.on('close', (code) => { let d = null; try { d = JSON.parse(out); } catch { /* not JSON */ } resolve({ code, d, out, err }); });
 });
 // Until a process that is not our child has gone; bounded, because an exited one nobody reaps still answers signal 0.
 const exited = async (pid) => { for (let i = 0; i < 500; i++) { try { process.kill(pid, 0); } catch { return; } await new Promise((r) => setTimeout(r, 10)); } };

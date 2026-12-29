@@ -10,6 +10,8 @@ export type HeldEntry = {
   /** Native parent-local micrometres and quaternion [w,x,y,z] scaled by 2^30, without reinterpretation. */
   readonly pos: readonly [number, number, number];
   readonly rot: readonly [number, number, number, number];
+  /** #11544: how large it is, parts per million of its kind's own size; absent for one as large as its kind. */
+  readonly scale?: number;
   readonly fields?: Readonly<Record<string, HeldValue>>;
   /** Existing public state translation; raw fields above remain authoritative. */
   readonly state?: Readonly<Record<string, boolean | number | string>>;

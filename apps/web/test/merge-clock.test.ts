@@ -10,6 +10,10 @@ void test('a state is merged once it has rested for a moment, or after three sec
   const clock = new MergeClock(); assert.equal(when(clock, () => 1, 0, 1000), 310); clock.start(1)(true, 900); assert.equal(when(clock, () => 1, 910, 60_000), null);
   const busy = when(clock, (now) => 2 + Math.floor(now / 100), 60_000, 70_000)!; assert.ok(busy > 63_000 && busy < 63_100, `${busy}`);
 });
+void test('#11010: behind the cover a state that keeps changing is merged after half a second, one that rests as soon as ever', () => {
+  const clock = new MergeClock(); let at = 0; for (let now = 0; !at; now += 10) if (clock.due(Math.floor(now / 100), now, true)) at = now;
+  assert.ok(at > 500 && at < 600, `${at}`); const calm = new MergeClock(); let rest = 0; for (let now = 0; !rest; now += 10) if (calm.due(1, now, true)) rest = now; assert.equal(rest, 310);
+});
 void test('a state whose merge failed is not counted as merged: tried again after five seconds, then after twice as long each time', () => {
   const clock = new MergeClock(), waits: number[] = []; let now = when(clock, () => 1, 0, 1000)!;
   for (let k = 0; k < 6; k++) { const ended = clock.start(1); assert.equal(when(clock, () => 1, now, now + 5000), null, 'one at a time'); ended(false, now); const next = when(clock, () => 1, now, now + 200_000)!; waits.push(next - now); now = next; }

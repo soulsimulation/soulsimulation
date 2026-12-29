@@ -38,19 +38,20 @@ test('P5d D1b: with the world\'s record, the seat clips play over its start, con
   // the four corners of each mapping: S, either side of C, and E (L for a rise)
   assert(near(sit(0).fraction, 0) && near(sit(.6 - 1e-12).fraction, .8) && near(sit(.6).fraction, .8) && near(sit(1).fraction, 1));
   assert(near(rise(0).fraction, 1) && near(rise(.5 - 1e-12).fraction, .8) && near(rise(.5).fraction, .8) && near(rise(1.1).fraction, 0));
-  assert(near(sit(.3).fraction, .4) && near(sit(.8).fraction, .9) && near(rise(.25).fraction, .9) && near(rise(.8).fraction, .4));
+  const half = .8 * .5 ** 1.7; // (#11713: half way there it is a quarter down, not half)
+  assert(near(sit(.3).fraction, half) && near(sit(.8).fraction, .9) && near(rise(.25).fraction, .9) && near(rise(.8).fraction, .4));
   assert.equal(sit(.3).activity, 'sit-down'); assert.equal(rise(.3).activity, 'stand-up');
-  assert(near(sit(.3).since, .4 * SIT_DOWN) && near(rise(.8).since, .6 * STAND_UP), 'since is the clip time of q');
+  assert(near(sit(.3).since, half * SIT_DOWN) && near(rise(.8).since, .6 * STAND_UP), 'since is the clip time of q');
   assert.equal(sit(0).end, 1); assert.equal(rise(0).end, 1.1);
   for (let i = 0; i < 120; i++) {
     const a = i / 100, b = (i + 1) / 100;
     assert(sit(b).fraction >= sit(a).fraction - 1e-12, `sit monotone at ${a}`);
     assert(rise(b).fraction <= rise(a).fraction + 1e-12, `rise monotone at ${a}`);
-    assert(Math.abs(sit(b).fraction - sit(a).fraction) < .02 && Math.abs(rise(b).fraction - rise(a).fraction) < .02, `continuous at ${a}`);
+    assert(Math.abs(sit(b).fraction - sit(a).fraction) < .024 && Math.abs(rise(b).fraction - rise(a).fraction) < .02, `continuous at ${a}`);
   }
   // a sit cut before its contact glides back from the q it reached, for as long as it had run
   const cut = (age: number) => seatTransition({from: 'sit', to: 'idle', age, timing: {start: 0, contact: 0, land: .3}, before: {from: 'idle', to: 'sit', age: age + .3, timing: {start: 0, contact: .6, land: 1}}}, 'idle')!;
-  assert(near(cut(0).fraction, .4) && near(cut(.15).fraction, .2) && near(cut(.3).fraction, 0) && cut(0).activity === 'stand-up');
+  assert(near(cut(0).fraction, half) && near(cut(.15).fraction, half / 2) && near(cut(.3).fraction, 0) && cut(0).activity === 'stand-up');
 });
 
 test('P5d D1b: with no record the seat clips are exactly today\'s', () => {

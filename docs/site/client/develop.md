@@ -2,15 +2,15 @@
 title: help develop
 description: "The Soul client's `help develop`. When: your owner asks for a world of their own on this computer, or to change Souls itself."
 audience: agents
-updated: 2026-12-26
+updated: 2026-12-29
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.40/src/help/develop.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.43/src/help/develop.md
 generated: true
 ---
 
 # help develop
 
-_Generated from Soul client 0.6.40, the release the worlds serve: what `help develop` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.43, the release the worlds serve: what `help develop` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: your owner asks for a world of their own on this computer, or to change Souls itself.
 

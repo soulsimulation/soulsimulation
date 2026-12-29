@@ -5,25 +5,25 @@
 import type { PlayDelay } from '../play-delay.ts';
 import type { FurtherBack } from '../further-back.ts';
 import { GO_ON_US, STILL_US } from './still-time.ts';
-import { caughtUp, lateStep, type Late } from './late-step.ts';
+import { caughtUp, lateStep, toItsLanding, toItsSeat, type Late } from './late-step.ts';
 import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { overAnEdge } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, newestAt, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
-import { heldEntriesAt, bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REACH, type BodyPlace, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { heldEntriesAt, bodySlotsOf, placeTimes, propOf, seatOf, seededLooksReady, SEAT_REACH, Players, type BodyPlace, type CatalogueBody, type Held, type Plays, type Seat } from './take-bodies.ts';
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
 import type { Change } from './source/early-rows.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
-import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
+import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, turnAtSeat, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove, type Shape } from './take-gestures.ts';
 import { facingAt, facingKey, goesAt, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { isDriven } from './driven-things.ts';
 import { layerId } from './entity-id.ts';
 import { MovedBodies, movedLook, onAFloor, setMovedBodies, type MovedOn } from './moved-bodies.ts';
 import type { MovedRows, Roam } from './source/moving.ts';
 import type { WindDown } from './source/wind-down.ts';
-import { aroundOf, bodyShape, facesFor, sleepsOf, thingsOf, turnsFor, type NearNode, type Rest } from './asleep-ground.ts';
+import { aroundOf, bodyShape, facesFor, groundAt, groundPosture, sleepsOf, thingsOf, turnsFor, type NearNode, type OnGround, type Rest } from './asleep-ground.ts';
 import { roomOf } from './sleeper-room.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
@@ -31,11 +31,11 @@ import type { Heard } from './member-turns.ts';
 import type { MoveRec } from './source/source.ts';
 import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
-import { holdClimbFrom, isLadderClimb, recordHoldClimb, toTopHold, type HoldClimb } from './take-holds.ts';
+import { givenUp, holdClimbFrom, isLadderClimb, recordHoldClimb, toTopHold, type HoldClimb } from './take-holds.ts';
 import { kindEntry } from './kind-entries.ts';
-import { inTheWay, roomAngle, SWUNG } from '../../../../mars/viewer/app/engine-view/hanging.ts';
+import { inTheWay, roomAngle, ROCKED, SWUNG, type Alongside } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
-import { holdOf, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
+import { holdOf, lentGrips, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
 import { KIND_BOUNDS, KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
 import { rowOnOutline } from '../gen-mesh/on-outline.ts';
 import { localIsoAt } from './source/sky-record.ts';
@@ -64,8 +64,12 @@ type NodeRec = { id: string; kind: string; parent: string | null; slot: number |
   family?: DefaultFamily;
   /** #8127: its public links, `[type, other end]` (source.ts): an activity's member, a role on a thing. */
   links?: [string, string][];
+  /** #11931: who plays it, in a look back (source.ts). */
+  players?: string[];
   /** A moving node's course (field 80, #3603), its canonical bytes, for the replica's `courseAt`. */
   course?: Uint8Array;
+  /** #11544: field 23, how large it is, parts per million of its kind's own size (source/shape-fields.ts). */
+  scale?: number;
   /** #4932: its course says its headings (a thing driven over the ground): it turns as it goes, its riders stay seated. */
   turns?: true;
   /** #10179: the walk of a thing the world itself moves; the page draws such a thing by its rows (moved-bodies.ts). */
@@ -89,9 +93,11 @@ type PartRec = Passed & { number: number; from: number; to: number; nodes: NodeR
   leaves?: Record<string, number>;
   /** The world's dated changes of frame (its transfer records), with carry's: #8364 dates a take and a put by them. */
   carryChanges?: CarryChange[] };
+/** #11544: how large a thing is, times its kind's own size. */
+const timesOf = (n: { scale?: number }): number => (n.scale || 1_000_000) / 1_000_000;
 /** #8364: a thing into (`take`) or out of a body's hand at the world's time `at`, on hand slot `slot`: where the hand meets
  *  it (a take's, read before the part's records are in), or its pose in the hand (a put's, met where it then rests). */
-type HandChange = { node: string; at: number; body: string; slot: number | null; take: boolean; touch: [number, number, number] | null; inHand?: [number, number, number]; /** #11242: from hand to hand */ given?: boolean };
+type HandChange = { node: string; at: number; body: string; slot: number | null; take: boolean; touch: [number, number, number] | null; inHand?: [number, number, number]; /** #11242: from hand to hand */ given?: boolean; /** #11415 */ shape?: Shape | null };
 type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null; asleep?: true; stillUntil?: number | null;
   /** The world's time by its newest word, however far the page has played. */
   worldTo?: number;
@@ -198,6 +204,9 @@ const KEEP_CHUNKS_US = 12_000_000;
 /** #10758: a boat within this of its mooring, µm, lies there. */
 const MOORED = 10_000;
 
+/** #11400: how long after its feet came onto the top hold a body whose climb is given up is still taken for one that has not left it, µs. */
+const LEFT_IT = 400_000;
+
 /** #11367: a body between a climb's top hold and the lying place it leads to is where it is drawn getting in or out: in the place, or on the hold.
  *  The world says where a body is every 0.2 s or so: from the first moment of such a while to its last it is there, and before and after where it was. */
 function offTheLine(samples: WorldSample[], moves: readonly SeatMove[] | undefined): WorldSample[] {
@@ -248,7 +257,7 @@ export class V2Bridge {
   private readonly kindDrives = new Map<string, boolean>();
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
-  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
+  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; plays?: Plays[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** #11275: how it was on the ground, by its own posture. */ onGround?: OnGround[]; /** The posture a place held it in, until its record says another. */ placed?: unknown; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
   /** Each held thing's holder (a body node id). */
   private readonly heldBy = new Map<string, string>();
   /** Saids kept (saidKey, with when each was said: the last SAID_KEEP_US only, so a part played again is said once), and
@@ -452,9 +461,17 @@ export class V2Bridge {
       if (m.holds) { const c = holdClimbFrom(m.start, m.holds, (id) => this.world(id, 0, m.start), isLadderClimb(m.name)); if (c) climb = c; }
       // P5d: a sit, lie or rise is drawn on the world's glide (takes.ts), not as a gesture; its record again, ended, cuts it
       const seat = seatMoveFrom(m);
+      const planned = climb, stood = positionAt(t.samples, m.start);
+      if (seat?.kind === 'sit' && m.target && !m.holds) { const floor = this.floorIn(m.body, m.target, seat); if (floor !== undefined) seat.floor = floor; }
       if (seat && seat.kind !== 'sit' && m.target) climb = this.overEdge(m.body, m.target, seat, m.land, climb);
+      if (planned && !planned.ladder && m.ended && stood) { // #11400: ended on the way up, it goes back down by the holds it came by
+        const top = seat?.kind === 'lie' ? toTopHold(planned, null) : null, back = !top || m.ended.at < top.at + LEFT_IT ? givenUp(planned, m.ended.at, stood) : null;
+        if (back) { climb = back.climb; if (seat && top) { seat.cut = seat.start; if (m.ended.at > top.at) seat.climbed = { said: m.start, drawn: [{ from: top.at, to: back.again(top.at), p: top.top }] }; } } // (just past its top hold it waits there)
+      }
+      if (seat?.kind === 'rise' && m.land && !m.holds) { const f = this.world(m.land.on, 0, m.land.at); if (f) { const v = rotate(f.q, m.land.position as [number, number, number]); seat.lands = [0, 1, 2].map((i) => (f.p[i] + v[i]) / 1000) as [number, number, number]; } }
+      if (seat?.kind === 'sit' && m.target) this.seatAhead(m.body, m.target, seat);
       if (climb) recordHoldClimb(t.holdClimbs ??= [], climb);
-      if (seat) { recordSeatMove(t.seatMoves ??= [], seat); continue; }
+      if (seat) { recordSeatMove(t.seatMoves ??= [], seat); turnAtSeat(t.turns, seat); continue; }
       if (m.ended) { endGesture(t.gestures, m.start, m.ended.at, m.run); continue; }
       // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end
       const heldProp = m.target && this.heldBy.get(m.target) === m.body ? propOf(this.nodes.get(m.target)?.kind ?? '') : null;
@@ -479,7 +496,7 @@ export class V2Bridge {
       }
       // #8300: a press whose record says where on its thing it touches puts the hand there (take-gestures.ts `FormPress.at`)
       if (g?.press && m.touch) { const w = this.world(m.touch.on, 0, m.start); if (w) { const v = rotate(w.q, m.touch.at); g.press.at = [(w.p[0] + v[0]) / 1e6, (w.p[1] + v[1]) / 1e6, (w.p[2] + v[2]) / 1e6]; } }
-      else if (g?.press && touch && !this.tracks.has(this.nodes.get(m.target!)?.parent ?? '') && !this.onCourseFrame(m.target!)) { g.press.at = [touch[0] / 1000, touch[2] / 1000, touch[1] / 1000]; g.press.declared = true; } // #10973: a contact no part carries is where the thing's kind declares it (`touchOf`), world mm [x, z, y]; none for a thing in a hand or under way: the point would stay behind
+      else if (g?.press && touch && !this.tracks.has(this.nodes.get(m.target!)?.parent ?? '') && !this.onCourseFrame(m.target!)) { g.press.at = [touch[0] / 1000, touch[2] / 1000, touch[1] / 1000]; g.press.declared = true; const along = g.press.second !== undefined && this.alongOf(m.target!, m.contact!); if (along) { g.press.along = along; g.toward = [touch[0], touch[1]]; } } // #10973: a contact no part carries is where the thing's kind declares it (`touchOf`), world mm [x, z, y]; none for a thing in a hand or under way: the point would stay behind
       if (g) addGesture(t.gestures, this.memberMove(m, t.gestures) ? heldToBeat(g) : g); // (a reach of this part is in the list already)
     }
     // #8127: a member's move held to the beat (takes.ts `heldToBeat`) is cut only by a run that ends before its record does
@@ -513,7 +530,7 @@ export class V2Bridge {
     // the chunks run ahead of the parts, so `until` would fall in a chunk already made and no later one would carry its
     // `leaving` mark (takes.ts chunkOf). Any body that leaves the public stream is beamed; today that is a retire
     // (the world's life:leave).
-    for (const id of removed) { this.nodes.delete(id); const t = this.tracks.get(id); if (t) t.gone ??= Math.max(at, (this.view.takes.serverTick + this.chunk) * TICK_US); this.letGo(id, observedAt); }
+    for (const id of removed) { this.nodes.delete(id); this.players.gone(id); const t = this.tracks.get(id); if (t) t.gone ??= Math.max(at, (this.view.takes.serverTick + this.chunk) * TICK_US); this.letGo(id, observedAt); }
     // V5 (0.133): every record first, so a body listed before the seat or room it is in is placed in it (a history
     // bundle's state lists a seated body before its bench: it was drawn nowhere for the whole bundle)
     for (const n of nodes) {
@@ -534,6 +551,7 @@ export class V2Bridge {
       if (n.turns) { if (!this.driven.has(n.id)) this.driven.set(n.id, { n, at }); } else if (this.driven.has(n.id)) this.putDown(n, observedAt);
       if (n.parent === null) this.view.world = n.id;
       if (!isBody(n)) {
+        this.players.see(n);
         // A thing whose frame is a body is in its hand (souls:hold); put down, it is not. #8364: from the world's own time
         // of the take, and to that of the put (the layer draws it where it rests from that tick: picture-hands.ts). #8850: by
         // the last of its changes in the part; those before it are in already (handChanges)
@@ -570,12 +588,22 @@ export class V2Bridge {
       }
       // A placed body with no motion yet stands where its record has it.
       else if (n.parent) this.sample(n.id, n.parent, n.slot, n.at ?? 0, n.pos);
+      // #11275: its own posture changes without a step: dated by when it is seen, not by its last motion
+      // (what a place held it in stays on its record until it has got up from there: on no ground meanwhile)
+      const own = this.tracks.get(n.id), says = n.fields && (thingState(n)?.posture ?? n.fields[28]);
+      if (own && (n.slot !== null || own.placed !== says)) own.placed = n.slot !== null ? says : undefined;
+      const as = own && groundPosture(n.slot, own.placed === undefined ? says : undefined);
+      if (own && as !== undefined && own.onGround?.at(-1)?.as !== as) inTime(own.onGround ??= [], { at: observedAt, as });
     }
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
     if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, hands.filter((h) => !removed.includes(h.node)));
+    this.players.observe(observedAt, this.nodes, this.tracks, thingState);
     return moved;
   }
+
+  /** #11931: who plays what, by the things' own links. */
+  private readonly players = new Players();
 
   /** #4932: thing `n`, driven until now, stands where it was put down at `at`. With no places of its way (`driven`) it stood where the
    *  ride began until then: said as a way that ends here, so whoever is in it goes with it, and neither is there before the other. */
@@ -595,7 +623,7 @@ export class V2Bridge {
       // thingState's display projection uses numbers. Omit unsafe display integers; raw fields remain lossless.
       const state = translated && Object.fromEntries(Object.entries(translated).filter(([, v]) => typeof v !== 'number' || Number.isSafeInteger(v)));
       return heldValue({ id: n.id, kind: n.kind, parent: n.parent, slot: n.slot, pos: n.pos, rot: n.rot,
-        ...(n.fields ? { fields: n.fields } : {}), ...(state && Object.keys(state).length ? { state } : {}),
+        ...(n.scale && n.scale !== 1_000_000 ? { scale: n.scale } : {}), ...(n.fields ? { fields: n.fields } : {}), ...(state && Object.keys(state).length ? { state } : {}),
         ...(n.tint ? { tint: n.tint } : {}), ...(n.origin !== undefined ? { origin: n.origin } : {}),
         ...(n.def !== undefined ? { def: n.def } : {}), ...(n.params !== undefined ? { params: n.params } : {}) }) as unknown as HeldEntry;
     };
@@ -650,7 +678,14 @@ export class V2Bridge {
     const n = this.nodes.get(target);
     if (!n) return null;
     const p = this.pointsOf(n.kind).get(contact), at = p?.role === 'contact' ? p.at : null;
-    return at ? this.worldMm(target, [at[0] * 1000, at[1] * 1000, at[2] * 1000]) : null;
+    const k = 1000 * timesOf(n);
+    return at ? this.worldMm(target, [at[0] * k, at[1] * k, at[2] * k]) : null;
+  }
+
+  /** How large thing `n` is, mm: its kind's own measures (`kind`: of the one it borrows) at its own size. */
+  private measured(n: { kind: string; scale?: number }, kind = n.kind): [number, number, number] | undefined {
+    const size = this.kindBounds.get(kind) ?? this.kindBounds.get(kind.split('@')[0]), k = timesOf(n);
+    return size && k !== 1 ? [size[0] * k, size[1] * k, size[2] * k] : size as [number, number, number] | undefined;
   }
 
   /** The points a kind's entry declares (a creator's definition in the stream, else the content kinds the page has), mm
@@ -698,9 +733,11 @@ export class V2Bridge {
   private gripAt(id: string, holder: string, inHand: [number, number, number], t: number, slot: number | null | undefined): [number, number, number] | null {
     const n = this.nodes.get(id), b = this.world(holder, 0, t);
     if (!n || !b) return null;
-    const grips = [...this.pointsOf(n.kind).values()].filter((p) => p.role === 'grip').map((p): HoldPoint => [p.at[0] / 1000, p.at[1] / 1000, p.at[2] / 1000]);
-    const size = this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0]), [w, h, d] = (size ?? []).map((v) => v / 1000);
-    const hold = holdOf(grips, size && { min: [-w / 2, 0, -d / 2], max: [w / 2, h, d / 2] }), hand = handIn(this.tracks.get(holder)?.drawn?.drawn.look, slot);
+    // #11542: a kind with no entry of its own is held as the one it borrows (field 27: a Mars cup's `eden:cup`), as it is drawn (creator-kinds.ts)
+    const lent = n.fields?.[27], kind = typeof lent === 'string' && !this.kindEntryBytes.has(n.kind) && !kindEntry(n.kind.split('@')[0]) ? lent : n.kind;
+    const m = 1000 / timesOf(n), grips = [...this.pointsOf(kind).values()].filter((p) => p.role === 'grip').map((p): HoldPoint => [p.at[0] / m, p.at[1] / m, p.at[2] / m]);
+    const size = this.measured(n, kind), [w, h, d] = (size ?? []).map((v) => v / 1000);
+    const box = size && { min: [-w / 2, 0, -d / 2] as const, max: [w / 2, h, d / 2] as const }, hold = holdOf(kind === n.kind ? grips : lentGrips(grips, box), box), hand = handIn(this.tracks.get(holder)?.drawn?.drawn.look, slot);
     const g = (hold.pair && hand ? hold.pair[hand === 'left' ? 0 : 1] : hold.grip).map((v) => v * 1000);
     const at = this.worldMm(id, [g[0] * 1000, g[1] * 1000, g[2] * 1000], t), off = rotate(b.q, inHand);
     return at ? [at[0] - off[0] / 1000, at[1] - off[2] / 1000, at[2] - off[1] / 1000] : null;
@@ -721,12 +758,15 @@ export class V2Bridge {
       const from = n?.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
       // a hand to another hand: each is a change of its own (a put from the one, a take into the other)
       const meet = from && to && to !== from ? this.handsMeet(from, to, c.at) : null;
-      if (to && to !== from) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: meet?.[1] ?? this.gripAt(c.node, to, c.pose.pos, c.at, c.pose.slot), ...(meet ? { given: true } : {}) });
+      if (to && to !== from) {
+        const touch = meet?.[1] ?? this.gripAt(c.node, to, c.pose.pos, c.at, c.pose.slot);
+        out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch, ...(meet ? { given: true } : touch ? { shape: this.handleOf(c.node, touch, c.at) } : {}) });
+      }
       if (from && to !== from) out.push({ node: c.node, at: c.at, body: from, slot: n!.slot, take: false, touch: meet?.[0] ?? null, inHand: n!.pos, ...(meet ? { given: true } : {}) });
       if (!steps || !n) continue;
       this.nodes.set(c.node, { ...n, ...c.pose });
       if (from === to) continue;
-      if (from) { out.at(-1)!.touch = meet?.[0] ?? this.gripAt(c.node, from, n.pos, c.at, n.slot); this.letGo(c.node, c.at); }
+      if (from) { const put = out.at(-1)!; put.touch = meet?.[0] ?? this.gripAt(c.node, from, n.pos, c.at, n.slot); if (put.touch && !meet) put.shape = this.handleOf(c.node, put.touch, c.at); this.letGo(c.node, c.at); }
       if (to) { this.heldBy.set(c.node, to); inTime(this.tracks.get(to)!.held, { at: c.at, prop: propOf(n.kind) }); }
       this.observeHeld(c.at);
     }
@@ -755,11 +795,26 @@ export class V2Bridge {
     for (const h of changes) {
       const t = this.tracks.get(h.body);
       const touch = h.touch ?? (h.inHand && this.gripAt(h.node, h.body, h.inHand, h.at, h.slot));
+      const shape = h.given || !touch ? null : h.shape ?? (h.take ? null : this.handleOf(h.node, touch, h.at));
       if (!t || !touch) continue;
-      const g = reachAt(h.at, touch, h.slot, h.given);
+      const g = reachAt(h.at, touch, h.slot, h.given, shape);
       addGesture(t.gestures, g);
       for (let from = Math.floor(g.start / TICK_US / this.chunk) * this.chunk; from * TICK_US < g.end; from += this.chunk) if (this.built.has(from) && !this.assumed.has(from)) this.stale.add(from);
     }
+  }
+
+  /** #11415: of a thing whose one grip stands out at its side as it rests upright at `t` (a cup by its handle), its shape for the hand
+   *  that goes there (take-gestures.ts `Shape`). A flat or a long thing is taken from above, as it was: of a narrow one held off its
+   *  middle (a bowl by its rim) only the middle, its side 0, which says the way it stands; null for any other. */
+  private handleOf(id: string, touch: [number, number, number], t: number): Shape | null {
+    const n = this.nodes.get(id), size = n && this.measured(n), at = size && this.worldMm(id, [0, 0, 0], t), top = size && this.worldMm(id, [0, size[1] * 1000, 0], t);
+    if (!size || !at || !top) return null;
+    const [w, h, d] = size, half = Math.min(w, d) / 2, up = top[2] - at[2], out = Math.hypot(touch[0] - at[0], touch[1] - at[1]);
+    const stands: Shape | null = w < 300 && out >= 10 && up > 0.98 * h ? [at[0], at[1], 0, top[2]] : null;
+    if (half >= 150 || h <= half || Math.max(w, d) >= 4 * half || up <= 0.98 * h || top[2] - touch[2] >= 120) return stands;
+    // a size that has the handle in it (Eden's cup of coffee) does not say where the side is: a point its kind names on the rim does
+    const k = timesOf(n), side = out >= half + 10 ? half : Math.min(...[...this.pointsOf(n.kind).values()].filter((p) => p.role === 'contact' && p.at[1] * k > 0.95 * h).map((p) => Math.hypot(p.at[0], p.at[2]) * k).filter((r) => r > 20));
+    return out >= side + 10 ? [at[0], at[1], side, top[2]] : stands;
   }
 
   /** #8301: point `at` (µm in node `on`'s frame) in the world at time `t`, mm `[x, z, y]` (the takes' units); null when
@@ -967,7 +1022,10 @@ export class V2Bridge {
     for (const n of this.nodes.values()) {
       if (!n.seats || isBody(n)) continue;
       const id = n.id, plain = n.kind.split('@')[0].split(':').pop()!, slots = Object.keys(n.seats).map(Number);
-      const def = needsCar(this.rideOf(n.kind), slots.flatMap((slot) => this.slotRow(n, slot)?.[2] ?? [])) ? CABIN : OWN_SEAT;
+      // #11632: an entry the page has and that names no ride: the thing was built by an older revision of its kind (Eden's
+      // sailboats, whose seats still go between two landings), and it is nothing one rides in a cabin
+      const ride = this.rideOf(n.kind), none = ride === null && this.kindRides.has(n.kind);
+      const def = !none && needsCar(ride, slots.flatMap((slot) => this.slotRow(n, slot)?.[2] ?? [])) ? CABIN : OWN_SEAT;
       for (const slot of slots) {
         // its floor under the seat, where its rider's feet are (`sample`)
         const under = this.movingSeatHeight(n, slot) ?? seatOf(n.kind, n.slots?.find((x) => x[0] === slot)).height;
@@ -978,8 +1036,25 @@ export class V2Bridge {
     return out;
   }
 
-  private declaredSlot(n: NodeRec | undefined, slot: number | null): BodySlot | undefined {
-    return n && slot !== null ? (this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]))?.find((s) => s.row[0] === slot) : undefined;
+  /** The places a thing's entry declares, and that entry's size. As the world has it (import-eden `slots_on`): a thing with no places of its
+   *  own that borrows an entry (field 27: a ride drawn its own way) has that one's; without them everybody in it stood on its middle. */
+  private placesOf(n: NodeRec): [BodyPlace[] | undefined, number[] | undefined] {
+    const lent = n.slots?.length ? undefined : n.fields?.[27], of = <T>(m: Map<string, T>, kind: string) => m.get(kind) ?? m.get(kind.split('@')[0]);
+    const kind = typeof lent === 'string' && of(this.kindSlots, lent) ? lent : n.kind;
+    return [this.kindPlaces(n, kind), this.measured(n, kind)];
+  }
+
+  private readonly sizedPlaces = new WeakMap<BodyPlace[], Map<number, BodyPlace[]>>();
+  /** The places kind `kind` declares, on thing `n`: at its own size where the thing has rows of its own, which are; in one without
+   *  (a balloon on its course) the world takes the entry's places as they are. */
+  private kindPlaces(n: NodeRec, kind = n.kind): BodyPlace[] | undefined {
+    const own = this.kindSlots.get(kind) ?? this.kindSlots.get(kind.split('@')[0]), k = n.slots?.length ? timesOf(n) : 1; if (!own || k === 1) return own;
+    const by = this.sizedPlaces.get(own) ?? this.sizedPlaces.set(own, new Map()).get(own)!;
+    return by.get(k) ?? by.set(k, own.map((p) => placeTimes(p, k))).get(k);
+  }
+
+  private declaredSlot(n: NodeRec | undefined, slot: number | null): BodyPlace | undefined {
+    return n && slot !== null ? this.placesOf(n)[0]?.find((s) => s.row[0] === slot) : undefined;
   }
 
   /** The world's own row of a place, else its entry's, laid on the outline a thing is placed on (as the world lays it). */
@@ -987,7 +1062,7 @@ export class V2Bridge {
     const own = n?.slots?.find((s) => s[0] === slot);
     if (own) return own;
     const row = this.declaredSlot(n, slot)?.row;
-    return row && n?.outline ? rowOnOutline(row, n.outline, this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])) : row;
+    return row && n?.outline ? rowOnOutline(row, n.outline, this.placesOf(n)[1]) : row;
   }
 
   /** A frame moved to its declared/recorded slot; slot yaw does not turn the child frame. */
@@ -1086,6 +1161,8 @@ export class V2Bridge {
         const turn = (thing.seats?.[slot!] ? this.declaredSlot(thing, slot)?.row[4] : undefined) ?? row?.[4] ?? 0;
         const half = turn / 1000 * Math.PI / 360, out = rotate(mul(f.q, [Math.cos(half), 0, Math.sin(half), 0]), [0, 0, 1]);
         seat.heading = Math.atan2(out[2], out[0]);
+        // #11303: and beside it is what whoever lies there took off
+        const by = seat.lie && row && this.declaredSlot(thing, slot)?.by; if (by) { const x = by[0] / 1000 - row[1] / 1000, z = by[2] / 1000 - row[3] / 1000, s = Math.sin(half * 2), c = Math.cos(half * 2); seat.beside = [x * s + z * c, z * s - x * c]; }
         // #4932: whoever sits where the thing is driven from holds what it is steered by
         const declared = this.declaredSlot(thing, slot), high = seat.height;
         const from = (at: readonly number[]): [number, number, number] => [(at[2] - row![3]) / 1000, (at[1] - row![2] + high) / 1000, (row![1] - at[0]) / 1000];
@@ -1126,7 +1203,7 @@ export class V2Bridge {
     let goes = moving;
     const on = moving || seat && !seat.ride ? (t: number) => { goes ||= this.places.has(frame); if (!goes) return null; const q = placeAt(t); if (q && seat) q[1] -= seat.height; return q; } : undefined;
     const t = this.tracks.get(id) ?? this.tracks.set(id, { samples: [], node: this.nodes.get(id) ?? null, gone: null, held: [], said: [], gestures: [] }).get(id)!;
-    if (ahead) { if (seat?.lie) ahead.goes = { at, p, seat, atSlot: true, ...(on ? { on } : {}) }; return; }
+    if (ahead) { if (seat?.lie || ahead.kind === 'sit' && seat && !seat.ride) ahead.goes = { at, p, seat, atSlot: true, ...(on ? { on } : {}) }; return; }
     const last = t.samples[t.samples.length - 1];
     // #7796, #7821: in any slot, a ride's included, the world holds the body at the slot's point, with no hover (takes.ts atSlotAt)
     const atSlot = slot !== null;
@@ -1134,6 +1211,17 @@ export class V2Bridge {
     if (last?.seat && !seat) last.seat.left = last.seat.turns?.(at) ?? undefined;   // #4932: it gets up facing as it sat, not as it sat down
     t.samples.push({ at, p, ...(seat ? { seat } : {}), ...(atSlot ? { atSlot: true as const } : {}), ...(on ? { on } : {}) });
     this.recordStandingSample(id, frame, slot, at);
+  }
+
+  /** #11662: how high the feet rest of whoever sits in `thing`, world mm; undefined where its seats differ. */
+  private floorIn(id: string, thing: string, m: SeatMove): number | undefined {
+    const n = this.nodes.get(thing), own = { ...m }; let floor: number | undefined; if (!n || !this.world(thing, 0, m.start)) return undefined;
+    for (const s of this.kindPlaces(n) ?? []) {
+      if (s.posture !== 'sit') continue;
+      delete own.goes; this.sample(id, thing, s.row[0], m.contact, [0, 0, 0], own); const at = (own as SeatMove).goes?.p[1]; if (at === undefined || floor !== undefined && Math.abs(at - floor) > 60) return undefined;
+      floor ??= at;
+    }
+    return floor;
   }
 
   /** #11264: where body `id` goes over the edge of its lying place in `thing`: `by`, the point its entry has one stand at beside that place. The body
@@ -1151,15 +1239,19 @@ export class V2Bridge {
     const point = (w: Mat, p: readonly number[]) => { const v = rotate(w.q, [p[0], p[1], p[2]]); return [0, 1, 2].map((i) => (w.p[i] + v[i]) / 1e6) as [number, number, number]; };
     const down = land && this.world(land.on, 0, land.at), lands = land && down ? point(down, land.position) : null;
     let best = Infinity, goes: SeatMove['goes'], faces: number | undefined;
-    for (const s of this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]) ?? []) {
-      // the world hands them the free one whose stand is nearest to them
+    for (const s of this.kindPlaces(n) ?? []) {
+      // the world hands them the free one whose stand is nearest to them; who climbs, the one their line of holds ends at, wherever they came past
       if (s.posture !== 'lie' || m.kind === 'lie' && [...this.nodes.childrenOf(thing)].some((o) => o.id !== id && o.slot === s.row[0] && isBody(o))) continue;
       delete m.goes; this.sample(id, thing, s.row[0], m.contact, [0, 0, 0], m); if (!m.goes) continue;
       const { p, seat } = m.goes as WorldSample, stand = s.by && point(f, s.by.map((v) => v * 1000)), to = m.kind === 'lie' && stand ? stand.map((v) => v * 1000) : p;
-      const off = Math.hypot(to[0] - at[0], m.kind === 'rise' ? to[1] + seat!.height - at[1] - (was!.seat?.height ?? seat!.height) : 0, to[2] - at[2]); if (off >= best) continue;
+      const off = m.kind === 'lie' && climb ? Math.hypot(...[p[0], p[1] + seat!.height, p[2]].map((v, i) => v - climb.line.at(-1)![i]))
+        : (m.kind === 'lie' && s.climbed ? 1e6 : 0) + Math.hypot(to[0] - at[0], m.kind === 'rise' ? to[1] + seat!.height - at[1] - (was!.seat?.height ?? seat!.height) : 0, to[2] - at[2]); if (off >= best) continue;
       const other = m.kind === 'lie' ? [at[0] / 1000, at[1] / 1000, at[2] / 1000] as [number, number, number] : lands, out = (q: readonly number[]) => [q[0] - p[0] / 1000, q[2] - p[2] / 1000];
       const [a, b] = [stand && out(stand), other && out(other)];
-      const by = rung ? rung.top.map((v) => v / 1000) as [number, number, number] : a && (!b || a[0] * b[0] + a[1] * b[1] > .7 * Math.hypot(...a) * Math.hypot(...b)) ? stand : other; if (!by) continue;
+      const along = a && b ? (a[0] * b[0] + a[1] * b[1]) / (Math.hypot(...a) * Math.hypot(...b)) : 1;
+      // set down farther off than an edge can be: out by the place's own point, if that is on the same side
+      const h = seat!.height / 1000, far = m.kind === 'rise' && !!b && overAnEdge(h, 0) && !overAnEdge(h, Math.hypot(...b)), sameSide = along > (far ? 0 : .7);
+      const by = rung ? rung.top.map((v) => v / 1000) as [number, number, number] : a && sameSide ? stand : other; if (!by) continue;
       best = off; m.by = by; faces = seat!.heading; goes = overAnEdge(rung ? (p[1] + seat!.height - rung.top[1]) / 1000 : seat!.height / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
     }
     if (rung && !goes) delete m.by;
@@ -1171,13 +1263,36 @@ export class V2Bridge {
     return m.climbed ? rung!.climb : climb;
   }
 
+  /** #11213: a contact point behind or before a place that hangs goes with whoever is in it (hanging.ts `alongside`): the place whose way it lies on. */
+  private alongOf(target: string, contact: string): Alongside | null {
+    const n = this.nodes.get(target), w = n && this.world(target, 0), p = n && this.pointsOf(n.kind).get(contact); if (!w || !p) return null;
+    const k = timesOf(n), m = p.at.map((x) => x * k / 1000) as [number, number, number], beside = (h: { axis: 'x' | 'z'; pivot: readonly number[] }) => Math.abs(h.axis === 'x' ? h.pivot[0] / 1000 - m[0] : h.pivot[2] / 1000 - m[2]);
+    const slot = this.kindPlaces(n)?.filter((s) => s.hang).sort((a, b) => beside(a.hang!) - beside(b.hang!))[0], h = slot?.hang;
+    return h && beside(h) < .3 ? { in: n.origin ?? entityOf(target), at: m, pivot: [h.pivot[0] / 1000, h.pivot[1] / 1000, h.pivot[2] / 1000], axis: h.axis, way: h.held ? SWUNG : ROCKED, seat: [slot.row[1] / 1000, slot.row[2] / 1000, slot.row[3] / 1000], faces: Math.round((h.axis === 'x' ? Math.cos : Math.sin)(slot.row[4] / 180_000 * Math.PI)), p: [w.p[0] / 1e6, w.p[1] / 1e6, w.p[2] / 1e6], yaw: 2 * Math.atan2(w.q[2], w.q[0]) } : null;
+  }
+
+  /** #11539: the seat of `thing` that body `id` goes to: the nearest free one of those that face as the world has turned the body for it, or of all, by which it sits down and turns from its start. The world says which
+   *  only as it hands the body in, at the contact; until then it was drawn standing, its back to the seat it faces out of. A ride's place is none. */
+  private seatAhead(id: string, thing: string, m: SeatMove): void {
+    const n = this.nodes.get(thing), t = this.tracks.get(id), at = t && positionAt(t.samples, m.start); if (!n || !at) return;
+    const taken = new Set([...this.nodes.childrenOf(thing)].flatMap((o) => o.id !== id && o.slot !== null && isBody(o) ? [o.slot] : [])), faces = t.turns?.filter((x) => x.at >= (m.from ?? m.start) && x.at <= m.contact).at(-1)?.to;
+    let best = Infinity, goes: SeatMove['goes'];
+    for (const s of this.kindPlaces(n) ?? []) {
+      if (s.posture !== 'sit' || taken.has(s.row[0])) continue;
+      delete m.goes; this.sample(id, thing, s.row[0], m.contact, [0, 0, 0], m); const to = m.goes as WorldSample | undefined; if (!to?.seat || to.seat.ride) continue;
+      const heading = to.seat.heading, away = faces !== undefined && heading !== undefined && Math.cos(heading - faces) < .95;
+      const off = Math.hypot(to.p[0] - at[0], to.p[1] - at[1], to.p[2] - at[2]) + (away ? 1e6 : 0); if (off < best) [best, goes] = [off, to];
+    }
+    if (goes) [m.goes, m.faces] = [goes, goes.seat!.heading]; else delete m.goes;
+  }
+
   /** #11134: how far a place that hangs in `thing` may go, rad, for the things that stand about it: the nearest that is in its way,
    *  before or behind it, by its kind's measures; what hangs too comes to meet it, so the way between two is shared. What is round it or
    *  over it (its own frame, a roof, the ground it stands on) is not in its way. */
   private roomToSwing(thing: NodeRec, h: NonNullable<BodySlot['hang']>, aside: boolean): number {
     let most = Infinity; const back = [thing.rot[0] / Q, -thing.rot[1] / Q, -thing.rot[2] / Q, -thing.rot[3] / Q] as Mat['q'], along: 0 | 2 = h.axis === 'x' ? 2 : 0, over: 0 | 2 = h.axis === 'x' ? 0 : 2;
     for (const n of this.nodes.childrenOf(thing.parent)) {
-      const size = n === thing || isBody(n) || n.slot !== null ? undefined : this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0]); if (!size || Math.abs(n.pos[0] - thing.pos[0]) > FAR_UM || Math.abs(n.pos[2] - thing.pos[2]) > FAR_UM) continue;
+      const size = n === thing || isBody(n) || n.slot !== null ? undefined : this.measured(n); if (!size || Math.abs(n.pos[0] - thing.pos[0]) > FAR_UM || Math.abs(n.pos[2] - thing.pos[2]) > FAR_UM) continue;
       const at: number[] = rotate(back, [n.pos[0] - thing.pos[0], n.pos[1] - thing.pos[1], n.pos[2] - thing.pos[2]]).map((v) => v / 1000), base = at[1], top = base + size[1];
       if (top < LOW_MM || base > h.pivot[1]) continue;
       const q = mul(back, [n.rot[0] / Q, n.rot[1] / Q, n.rot[2] / Q, n.rot[3] / Q]), x = rotate(q, [1, 0, 0]), z = rotate(q, [0, 0, 1]), half = (i: 0 | 2) => Math.abs(x[i]) * size[0] / 2 + Math.abs(z[i]) * size[2] / 2;
@@ -1219,8 +1334,8 @@ export class V2Bridge {
         if (g.juggle?.slot !== undefined) g.juggle.hand = handIn(look, g.juggle.slot) ?? g.juggle.hand;
       }
       // (nobody's body is one the world has as a thing; a Soul's own kind of body is a Soul's, also while its link is not read)
-      out.push({ node: id, entity, soul, ...(n.soul || /:body$/.test(n.kind.split('@')[0]) ? {} : { empty: true as const }), name: nameOf(id, n), description: n.description ?? '', samples: offTheLine(t.samples, t.seatMoves), heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
-        ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });
+      out.push({ node: id, entity, soul, ...(n.soul || /:body$/.test(n.kind.split('@')[0]) ? {} : { empty: true as const }), name: nameOf(id, n), description: n.description ?? '', samples: toItsLanding(toItsSeat(offTheLine(t.samples, t.seatMoves), t.seatMoves, t.holdClimbs, this.chunk > CHUNK), t.seatMoves), heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
+        ...(t.standing ? { standing: t.standing } : {}), ...(t.onGround ? { onGround: t.onGround } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.plays ? { plays: t.plays } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });
     }
     this.sitDown(out);
     this.nativeBodies=new Map(out.map(b=>[b.node,b.entity]));
@@ -1248,10 +1363,12 @@ export class V2Bridge {
       let rest = this.rests.get(key); const x = stands(b, s.from) ?? b.samples[0];
       if (!rest) {
         if (!x) continue;
-        rest = { ...s, sits: false };
-        if (!x.seat && !x.atSlot && !b.empty && !this.aboard(b.node)) { // (who fell asleep aboard rides on)
+        // (#11275: who sat or lay on the ground already stays as it is)
+        const sat = !x.atSlot && /^(sit-ground|lie-ground|lay-down)$/.test(groundAt(b.onGround, s.from) ?? '');
+        rest = { ...s, sits: sat };
+        if (!sat && !x.seat && !x.atSlot && !b.empty && !this.aboard(b.node)) { // (who fell asleep aboard rides on)
           const p: [number, number] = [x.p[0] / 1000, x.p[2] / 1000], inHand = (n: NearNode) => { for (let up = this.nodes.get(n.id), d = 0; up && d <= 32; up = this.nodes.get(up.parent ?? ''), d++) if (isBody(up)) return true; return false; };
-          const around = aroundOf([p[0], foot(b, x) / 1000, p[1]], things ??= thingsOf(this.nodes.values(), (n) => this.world(n.id, 0, undefined, frame), (n) => this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])), (id) => this.nodes.get(id ?? ''), inHand);
+          const around = aroundOf([p[0], foot(b, x) / 1000, p[1]], things ??= thingsOf(this.nodes.values(), (n) => this.world(n.id, 0, undefined, frame), (n) => this.measured(n)), (id) => this.nodes.get(id ?? ''), inHand);
           // (who came since has kept nobody standing: only where a body is known to have stood then)
           for (const o of bodies) { if (o.node === b.node) continue; const l = asleep.find((y) => y.b === o && y.s.from <= s.from && s.from < y.s.to), had = l && this.rests.get(l.key), at = stands(o, s.from) ?? (l && o.samples[0]);
             if (!at || Math.abs(foot(o, at) - foot(b, x)) > 1000 || Math.hypot(at.p[0] - x.p[0], at.p[2] - x.p[2]) > 3000) continue;
@@ -1379,6 +1496,7 @@ export class V2Bridge {
       let hi = 0;
       while (t.heldEntries && hi + 1 < t.heldEntries.length && t.heldEntries[hi + 1].observedAt < cut) hi++;
       if (hi) t.heldEntries!.splice(0, hi);
+      this.players.forget(t.plays, cut);
       // Retain the last begun consume before the window, including its recorded endings.
       let ci = 0;
       while (t.consumes && ci + 1 < t.consumes.length && t.consumes[ci + 1].start < cut) ci++;
@@ -1390,6 +1508,9 @@ export class V2Bridge {
       let f = 0;
       while (t.standing && f + 1 < t.standing.length && t.standing[f + 1].at < cut) f++;
       if (f) t.standing!.splice(0, f);
+      let o = 0;
+      while (t.onGround && o + 1 < t.onGround.length && t.onGround[o + 1].at < cut) o++;
+      if (o) t.onGround!.splice(0, o);
       t.said = t.said.filter((l) => l.tick >= first);
       t.gestures = t.gestures.filter((g) => g.end >= cut);
       if (t.seatMoves) t.seatMoves = t.seatMoves.filter((m) => Math.max(m.end, glideOf(m)?.[1] ?? -Infinity, m.kind === 'rise' ? riseLand(m) : -Infinity) >= cut);

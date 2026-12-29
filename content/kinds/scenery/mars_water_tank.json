@@ -2,14 +2,61 @@
   "format": "souls-entry/1",
   "kind": "eden:mars_water_tank",
   "owner": "thing",
+  "state": {
+    "water": { "n": 28, "type": "int", "unit": "g", "default": 900000, "min": 0, "max": 1500000, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "outlet": { "role": "outlet", "at_mm": [900, 1100, 0], "yaw_mdeg": 90000 },
+    "stand": { "role": "stand", "at_mm": [1400, 0, 0] }
+  },
+  "geometry": {"bounds_mm": [2080, 4645, 2387], "solids_mm": [[-800, -800, 50, 50, 0, 0, 2500], [-800, 800, 50, 50, 0, 0, 2500], [800, -800, 50, 50, 0, 0, 2500], [800, 800, 50, 50, 0, 0, 2500], [0, 0, 1000, 1000, 0, 2550, 4645]]},
+  "forms": {},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:mars_water_tank",
+    "table": [
+      { "part": "fill", "field": "water", "do": "scale", "axis": "y", "range": [0, 1500000], "to": [0, 1000] }
+    ],
+    "shape": {
+      "round": 0,
+      "palette": {"steel":"#8a8f94","paint":"#2f5a6b","rib":"#24485a","gauge":"#6fc8e8"},
+      "tags": ["utility","water","tank","mars"],
+      "shapes": [
+        {"kind":"box","at":[-800,1250,-800],"size":[100,2500,100],"round":0,"tint":"steel"},
+        {"kind":"box","at":[800,1250,-800],"size":[100,2500,100],"round":0,"tint":"steel"},
+        {"kind":"box","at":[-800,1250,800],"size":[100,2500,100],"round":0,"tint":"steel"},
+        {"kind":"box","at":[800,1250,800],"size":[100,2500,100],"round":0,"tint":"steel"},
+        {"kind":"box","at":[0,800,800],"size":[1700,80,80],"round":0,"tint":"steel"},
+        {"kind":"box","at":[0,800,-800],"size":[1700,80,80],"round":0,"tint":"steel"},
+        {"kind":"box","at":[800,800,0],"size":[80,80,1700],"round":0,"tint":"steel"},
+        {"kind":"box","at":[-800,800,0],"size":[80,80,1700],"round":0,"tint":"steel"},
+        {"kind":"box","at":[0,2500,800],"size":[1700,80,80],"round":0,"tint":"steel"},
+        {"kind":"box","at":[0,2500,-800],"size":[1700,80,80],"round":0,"tint":"steel"},
+        {"kind":"box","at":[800,2500,0],"size":[80,80,1700],"round":0,"tint":"steel"},
+        {"kind":"box","at":[-800,2500,0],"size":[80,80,1700],"round":0,"tint":"steel"},
+        {"kind":"cyl","at":[0,3450,0],"r":1000,"h":1800,"segments":12,"tint":"paint"},
+        {"kind":"torus","at":[0,3000,0],"r":1010,"r2":30,"segments":12,"tint":"rib","pitch":90000},
+        {"kind":"torus","at":[0,3900,0],"r":1010,"r2":30,"segments":12,"tint":"rib","pitch":90000},
+        {"kind":"lathe","at":[0,4350,0],"profile":[[1000,0],[400,250],[0,280]],"segments":12,"tint":"paint"},
+        {"kind":"cyl","at":[500,1275,900],"r":50,"h":2673,"segments":5,"tint":"steel","pitch":162605},
+        {"kind":"box","at":[500,200,1237],"size":[350,30,30],"round":0,"tint":"steel"},
+        {"kind":"box","at":[500,700,1080],"size":[350,30,30],"round":0,"tint":"steel"},
+        {"kind":"box","at":[500,1200,924],"size":[350,30,30],"round":0,"tint":"steel"},
+        {"kind":"box","at":[500,1700,767],"size":[350,30,30],"round":0,"tint":"steel"},
+        {"kind":"box","at":[500,2200,610],"size":[350,30,30],"round":0,"tint":"steel"},
+        {"kind":"box","at":[1005,3400,0],"size":[10,1600,120],"round":0,"tint":"gauge","role":"fill","pivot":[1005,2600,0]}
+      ]
+    }
+  },
   "text": {
-    "card": "The camp's water tank on its steel stand, with a gauge of what is left.",
+    "card": "A water tank on a steel stand: fill a watering can at its outlet.",
     "water": "water",
     "water_tank": "water tank",
     "water_supply": "water supply",
-    "cistern": "cistern"
+    "cistern": "cistern",
+    "outlet": "outlet",
+    "tap": "tap"
   },
-  "card": { "text": "card", "category": "water", "synonyms": ["water_tank", "water_supply", "cistern"] }
+  "card": { "text": "card", "category": "water", "synonyms": ["water_tank", "water_supply", "cistern"], "parts": [{ "name": "outlet", "aka": ["tap"], "at": "outlet" }] }
 }
