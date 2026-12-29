@@ -388,6 +388,16 @@ test('#7048: by day, Souls awake and none near the opening view: the first choic
   assert.deepEqual(run(by,near,0,7),['landmark:commons'],'an awake Soul near the opening view: the opening as before');
 });
 
+// #11377: a page that has stood on its world's heart with nobody awake goes on to other views before a sleeper has a turn.
+test('#11377: after the opening on the heart, everybody asleep: two views first, then a sleeper now and then; somebody awake far off: them at once', () => {
+  for(const daylight of [.8,.05])for(let seed=1;seed<=10;seed++){
+    const all=[body('a',-120,90,'sleep'),body('b',-140,60,'sleep')],by=(bodies:DirectorInput['bodies'])=>(t:number):DirectorInput=>({bodies,speaking:new Map(),now:t,landmarks:L3,daylight,asleep:new Set(['a','b'])});
+    const d=new WorldDirector(seed,{cast:true});d.openingShown=true;let slept=Infinity;for(let t=0;t<120;t+=.25)if(d.choose(by(all)(t))?.key.startsWith('soul:')){slept=t;break;}
+    assert.ok(slept>=28&&slept<56,`seed ${seed}, daylight ${daylight}: a sleeper after ${slept} s`);
+    const up=new WorldDirector(seed,{cast:true});up.openingShown=true;assert.equal(up.choose(by([...all,body('up',-60,130,'dance')])(0))?.key,'soul:up');
+  }
+});
+
 // #11099: the page took most sleepers for awake; told the truth, Broadcast showed nobody by day in a world asleep.
 test('#11099: by day, everybody asleep: a sleeper first and again now and then, never one in the water; somebody awake: as before', () => {
   const far=[body('a',-120,90,'sleep'),body('b',-140,60,'sleep'),body('c',-90,120,'lie')],floater={...body('f',-70,-70,'idle',-2),inWater:true},all=['a','b','c','f'];
@@ -530,4 +540,13 @@ test('#10945: who has a load in hand counts as at work, on foot too, and is not 
   }
   const c = candidates(crew(5, true)).find(x => x.focus === 'a')!;
   assert.equal(c.score, 6); assert.equal(c.phase, 'walking', 'the camera goes along with one who walks with a load');
+});
+
+test('#10945, #11098: one reads where no shot of it is good and both views are far off: a view is shown, never nothing', () => {
+  const far: Landmark[] = [{ id: 'v', label: 'V', p: [130, 20, 130], target: [120, 1, 120] }, { id: 'w', label: 'W', p: [-130, 20, 90], target: [-120, 1, 80] }];
+  for (const daylight of [.8, 0]) for (let seed = 1; seed <= 8; seed++) {
+    const d = new WorldDirector(seed, { cast: true }); let none = 0, view = 0, n = 0;
+    for (let t = 0; t < 240; t += .25) { const c = d.choose({ bodies: [body('reader', 0, 0, 'read'), body('idles', 118, 118)], speaking: new Map(), now: t, landmarks: far, daylight }); n++; if (!c) none++; else if (c.kind === 'landmark') view++; else d.reject(c.key, t); }
+    assert.equal(none, 0, `seed ${seed}: nothing for ${none / 4} s`); assert.ok(view / n > .9, `seed ${seed}: a view for ${view / 4} s`);
+  }
 });

@@ -91,8 +91,8 @@ test('#6506 A3: one story live for 4 minutes among other candidates: tier-1 shot
 });
 
 test('#6506 A4: no stories and nobody talking, or the switch off, gives exactly main\'s choices for a fixed seed', () => {
-  // (#10945: the market, where nobody is, is no scene while Souls read, wave and dance; the list is main's from then on)
-  const main=["landmark:commons@|0","soul:g1@g1|7","landmark:farm@|31","soul:r@r|37","group:w2@w2|50","soul:g2@g2|56","landmark:commons@|80","soul:g1@g1|86","landmark:commons@|110","soul:d@d|116","landmark:commons@|140","soul:g1@g1|146","landmark:commons@|170","soul:r@r|180","landmark:farm@|204","soul:g1@g1|210","landmark:commons@|234","soul:s2@s2|248","soul:g2@g2|256","landmark:farm@|280","soul:r@r|286"];
+  // (#10945: none of the views has near it one of those who read, wave, clap and dance, so after the opening none is a scene while they do)
+  const main=["landmark:commons@|0","soul:g1@g1|7","soul:r@r|31","soul:s2@s2|50","soul:g1@g1|66.25","soul:r@r|90.25","soul:d@d|114.25","group:w2@w2|138.25","soul:g1@g1|144.25","soul:s1@s1|168.25","soul:g2@g2|176.25","soul:r@r|200.25","soul:g1@g1|224.25","soul:s2@s2|248.25","soul:g2@g2|256.25","soul:r@r|280.25"];
   const L3=L;
   const scene=(t:number):DirectorInput=>({bodies:[
     body('w1',10+Math.sin(t/20)*15,t%40,'walk'),body('w2',-20+t%30,5,'walk'),body('r',70,-5,t%90<50?'read':'idle'),
