@@ -38,19 +38,32 @@ nothing goes back. Its seed is the time the page loads (a take may give one), so
 | A move round a group, where it has room | `broadcast-tracking.ts`, asked by the first beat (`SEQUENCES.round`) |
 | The views: named places, an aerial over each cluster of Souls, the world itself | `camera/broadcast-views.ts`, settlements in `camera/places.ts` |
 | The moves over a view | `WorldTour.ts`, `broadcast-horizon.ts` |
-| The ride shot | `WorldBroadcast.ts` (`riderPose`, `RIDER_DISTANCE` 14 m) |
+| The ride shot: of a balloon and what is as big | `WorldBroadcast.ts` (`riderPose`, `RIDER_DISTANCE` 14 m) |
+| The ride shot of a smaller thing (a bicycle, a boat): nearer by its drawn size, from where the face is seen, tried on the way ahead, never in a building or through its windows (the map's rooms); one that has stood for 3 s is filmed as anybody who sits | `camera/ride-near.ts` (`NEAR`) |
 
 ## Whom the director chooses
 
 This is the default. What `?director=stories` adds stands below it.
 
 - **Worth.** A paired gesture 10.5, a conversation 10 (12 within 10 s of a line), a talk circle or a presentation 9, a
-  game, a dance together, a ride or an arrival 8.5, speaking alone 7, doing something 6, resting in company 4, walking
+  game, a dance together, a ride or an arrival 8.5, speaking alone 7, doing something 6, a short
+  move of the hands or a step up a ladder 4 (up to `HANDS_LINGER` 5 s between two counted in), resting in company 4, walking
   1.5, idle 0.5, asleep 0.3 (`activityScore`, `candidates`). Something new gets 4 more. Under `LANDMARK_SCORE` (2.5)
   nothing is going on, and views and turns begin.
+- **A load in hand.** Who carries, lifts or places a load, by the world's record of the holds (`holding`), does something,
+  on foot too, and is not left in the middle of it (`CARRY_HOLD` 45 s of one carry).
+- **Nobody there.** While somebody awake does something or speaks, and up to `SOMEBODY_AT_IT` (40 s) after, a Soul asleep
+  alone and a view with none of those near it (`VIEW_NEAR`) are no scenes. With everybody asleep or idle they are, as before,
+  and so is any view where nothing else can be filmed (#11098). Nobody holds the camera by it: a ride whose share is used up
+  makes room, after `HOLD_LIMIT` (28 s) without a cut whoever stands beside them counts again, and after `CARRY_HOLD` (45 s) any view.
+- **Next to nothing there.** A view found in the world is measured by what stands in it: every built block as an upright board
+  from the ground to its top, as the lens sees it (`fills`). One filled less than a quarter (`EMPTY_BESIDE`) of its settlement's
+  fullest is not offered; what lies flat fills next to nothing. Each settlement's overview and views somebody named stay.
 - **Draw.** A seeded draw among those within `BAND` (20 %) of the best; who, where and how was shown in the last `NOVELTY`
   (90 s) weighs less.
-- **Holds.** `MIN_HOLD` 8 s to `MAX_HOLD` 24 s, a conversation 12 to 36 s, a view `LANDMARK_HOLD` 14 s; a first framing at
+- **Holds.** `MIN_HOLD` 8 s to `MAX_HOLD` 24 s, one Soul who only stands there `STILL_HOLD` 12 s
+  from one side, then whoever does something (a ride too whose quarter is used up, for `OVER_HOLD` 15 s), or, where nobody
+  does, the same one from another side, a conversation 12 to 36 s, a view `LANDMARK_HOLD` 14 s; a first framing at
   most `HOLD_LIMIT` 28 s. No cut within `MIN_CUT` (6 s) of the last, whatever made it.
 - **No repeats.** No return to the same Souls within `RETURN` (120 s; the viewer's own 60 s) unless something new
   happened, no third shot in one 20 m place (`PLACE_RUN`). A bound gives way only when nothing else is left (`allowed`).
@@ -107,6 +120,7 @@ or behind it, as there is room), and a Soul that stands may get one slow arc rou
 | Left as empty: nobody to be seen (4 s); something near fills the frame, the Soul is hidden, or a blank wall (2 s); a cover before the Soul (3 s). But for the first, not filmed from that place again for 60 s | `EMPTY` in `broadcast-empty.ts` |
 | That look costs rays, so it runs only while the page keeps time (95 % of its pictures within 33 ms) | `PACE` in `broadcast-empty.ts` |
 | A view's next move glides only where it begins under 40 m away and under 65 % of the way to its target; else a cut | `NEAR`, `NEAR_SHARE` in `WorldTour.ts` |
+| Nobody on screen is cut away from in the middle of a spoken line, but for something worth twice as much; a line begun after the cut was first wanted does not hold it | `camera/whole-line.ts` |
 | One cut clock for every path | `cutClock` in `WorldBroadcast.ts` |
 
 ## Channels, subtitles and the viewer's own camera

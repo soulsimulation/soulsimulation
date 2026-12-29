@@ -10,11 +10,12 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {templateFromGltf} from './people.ts';
 import {CHARACTER_WIRE} from './character-wire.ts';
 import {HumanViews, setHumanGround, type SampledHuman} from './humans.ts';
-import {TakePeople} from './take-replay.ts';
+import {TakePeople, strumReady} from './take-replay.ts';
 import {DRAWS} from '../../../../apps/web/src/v2-engine/draws.generated.ts';
 import {gestureFrom} from '../../../../apps/web/src/v2-engine/take-gestures.ts';
 import {chunkOf} from '../../../../apps/web/src/v2-engine/takes.ts';
 
+await strumReady();
 const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
 async function template(name: string) {
   const loader = new GLTFLoader();

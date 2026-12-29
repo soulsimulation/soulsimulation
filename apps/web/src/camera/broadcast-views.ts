@@ -139,8 +139,10 @@ export function worldOrbit(bounds: readonly [number, number, number, number] | n
 export const builtPlaces = (things: readonly { p: readonly number[]; top: number }[], sun: readonly number[] | null): FoundView[] => framed(builtSpots(things), sun);
 type BuiltSpot = { cl: Cluster; top: number };
 /** The largest built places and how high each stands, before the sun has a say (#10979: kept while nothing is built). */
-const builtSpots = (things: readonly { p: readonly number[]; top: number }[]): BuiltSpot[] => clusters(things, BUILT_MIN, BUILT_CELL).sort((a, b) => b.n - a.n).slice(0, BUILT_MOST)
-  .map(cl => ({ cl, top: things.reduce((m, t) => Math.hypot(t.p[0] - cl.c[0], t.p[2] - cl.c[2]) <= cl.r + 1e-6 ? Math.max(m, t.top - cl.c[1]) : m, 2) }));
+const builtSpots = (things: readonly { p: readonly number[]; top: number }[]): BuiltSpot[] => clusters(things, BUILT_MIN, BUILT_CELL)
+  .map(cl => { let top = 2, stands = 0; for (const t of things) if (Math.hypot(t.p[0] - cl.c[0], t.p[2] - cl.c[2]) <= cl.r + 1e-6) { top = Math.max(top, t.top - cl.c[1]); stands += Math.max(0, t.top - t.p[1]); } return { cl, top, stands }; })
+  // (#10945: the largest is the one with the most standing on it: a yard of things lying flat is many things and an empty picture)
+  .sort((a, b) => b.stands - a.stands).slice(0, BUILT_MOST);
 function framed(spots: readonly BuiltSpot[], sun: readonly number[] | null): FoundView[] {
   const out: FoundView[] = [];
   for (const { cl, top } of spots) {
@@ -154,19 +156,45 @@ function framed(spots: readonly BuiltSpot[], sun: readonly number[] | null): Fou
   return out;
 }
 
+/** #10945: how much of a view's picture what stands there fills, 0 to 1: each built block (BLOCK m wide) as an upright board from the ground
+ *  under it to its top, as the lens sees it (45 degrees, 16:9), counted once where they overlap. What lies flat fills next to nothing. */
+export function fills(v: TourView, things: readonly { p: readonly number[]; top: number }[]): number {
+  const f = [v.target[0] - v.p[0], v.target[1] - v.p[1], v.target[2] - v.p[2]], l = Math.hypot(f[0], f[1], f[2]), flat = Math.hypot(f[0], f[2]); if (flat < 1e-6) return 0;
+  for (let i = 0; i < 3; i++) f[i] /= l;
+  const rx = -f[2] * l / flat, rz = f[0] * l / flat, ux = -rz * f[1], uy = rz * f[0] - rx * f[2], uz = rx * f[1], k = Math.tan(22.5 * DEG), wide = k * 16 / 9;
+  const seen = new Uint8Array(COLS * ROWS); let n = 0;
+  for (const t of things) {
+    const x = t.p[0] - v.p[0], z = t.p[2] - v.p[2], lo = t.p[1] - v.p[1], hi = t.top - v.p[1], zl = x * f[0] + lo * f[1] + z * f[2], zh = x * f[0] + hi * f[1] + z * f[2];
+    if (zl < 1 || zh < 1) continue;
+    const across = (x * rx + z * rz) / zl / wide, half = BLOCK / 2 / zl / wide, y0 = (x * ux + lo * uy + z * uz) / zl / k, y1 = (x * ux + hi * uy + z * uz) / zh / k;
+    const c1 = Math.min(COLS - 1, Math.floor((across + half + 1) / 2 * COLS - .5)), r1 = Math.min(ROWS - 1, Math.floor((y1 + 1) / 2 * ROWS - .5));
+    for (let c = Math.max(0, Math.ceil((across - half + 1) / 2 * COLS - .5)); c <= c1; c++) for (let r = Math.max(0, Math.ceil((y0 + 1) / 2 * ROWS - .5)); r <= r1; r++) if (!seen[r * COLS + c]) { seen[r * COLS + c] = 1; n++; }
+  }
+  return n / seen.length;
+}
+const COLS = 96, ROWS = 54;
+/** A view of a settlement that is filled less than this much of its fullest one is none. */
+export const EMPTY_BESIDE = .25;
+/** A settlement's views without those with next to nothing in them; the first, its overview, stays. */
+function filled(views: FoundView[], things: NonNullable<ViewsIn['things']>, known: Map<string, number>): FoundView[] {
+  if (!things.length) return views;
+  const f = views.map(v => { const k = `${v.p} ${v.target}`; let n = known.get(k); if (n === undefined) { if (known.size > 64) known.clear(); known.set(k, n = fills(v, things)); } return n; }), most = Math.max(...f);
+  return views.filter((_, i) => !i || f[i] >= most * EMPTY_BESIDE);
+}
+
 /** #10979: the world itself and what is built in it: one overview and its largest built places, as `worldOrbit` and
  *  `builtPlaces` give them, or, in a world with several settlements, for each of the first PLACES_MOST an overview of its
  *  heart and its largest built places, the settlement with more Souls or more light first. */
 export const PLACES_MOST = 3;
 function worldViews(i: ViewsIn): FoundView[] {
   const ground = i.ground ?? (() => null), at = (p: readonly number[]) => ({ x: p[0], z: p[2] }), w = settled(i.things ?? [], i.lights ?? [], i.bounds);
-  if (w.places.length < 2) return [worldOrbit(w.box, i.built, ground, i.sun), ...framed(w.built[0], i.sun)];
+  if (w.places.length < 2) return filled([worldOrbit(w.box, i.built, ground, i.sun), ...framed(w.built[0], i.sun)], i.things ?? [], w.fills);
   return peopled(w.places, i.bodies.map(b => at(b.p))).slice(0, PLACES_MOST).flatMap(pl => {
     const box = [pl.box[0] - 10, pl.box[1] - 10, pl.box[2] + 10, pl.box[3] + 10] as const;
-    return [{ ...worldOrbit(box, pl.things.length, ground, i.sun), id: `world:overview:${pl.cell}`, rank: pl.lit ? 0 : 2 }, ...framed(w.built[w.places.findIndex(p => p.cell === pl.cell)].slice(0, 2), i.sun)];
+    return filled([{ ...worldOrbit(box, pl.things.length, ground, i.sun), id: `world:overview:${pl.cell}`, rank: pl.lit ? 0 : 2 }, ...framed(w.built[w.places.findIndex(p => p.cell === pl.cell)].slice(0, 2), i.sun)], i.things ?? [], w.fills); // (each by itself: a village is not held against a town)
   });
 }
-type Settled = { key: string; places: Settlement[]; built: BuiltSpot[][]; box: ViewsIn['bounds'] };
+type Settled = { key: string; places: Settlement[]; built: BuiltSpot[][]; box: ViewsIn['bounds']; /** (how much each view of it is filled) */ fills: Map<string, number> };
 let last: Settled | null = null;
 /** The settlements of what is built, each with its built places (one settlement or none: the world's), and the box of the
  *  world's own overview. The views are looked for once a second, so this is worked out once for each state of the built
@@ -182,7 +210,7 @@ function settled(things: NonNullable<ViewsIn['things']>, lights: NonNullable<Vie
   const cell = (x: number, z: number) => cellOf(x, z, LIT_NEAR), lit = new Set<number>();
   for (const l of lights) if ((l as readonly unknown[])[3] !== 'portable') for (const x of [-.5, .5]) for (const z of [-.5, .5]) lit.add(cell(l[0] + x * LIT_NEAR, l[2] + z * LIT_NEAR));
   const spots = things.map(t => ({ x: t.p[0], z: t.p[2], lit: lit.size > 0 && lit.has(cell(t.p[0], t.p[2])) })), places = settle(spots);
-  return last = { key, places, built: places.length < 2 ? [builtSpots(things)] : places.map(p => builtSpots(p.things.map(k => things[k]))), box: bounds && (places.length < 2 ? placeBox([...bounds] as Box, spots, 10, places) : bounds) };
+  return last = { key, places, fills: new Map(), built: places.length < 2 ? [builtSpots(things)] : places.map(p => builtSpots(p.things.map(k => things[k]))), box: bounds && (places.length < 2 ? placeBox([...bounds] as Box, spots, 10, places) : bounds) };
 }
 /** A thing with a light about this near (m) is lit by it. */
 const LIT_NEAR = 12;

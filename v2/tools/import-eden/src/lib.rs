@@ -1324,20 +1324,11 @@ pub fn way_rows(
     // A row's top level: the floor at its height nearest its top (a ladder's own face's), else one of its own past
     // the floors.
     let mut next = w.floors.len() as i64 + 1;
-    let mut level_at = |y: i64, p: [i64; 2]| {
-        let far = |f: &replica::kinds::ways::Floor| {
-            let d = |a: i64, c: i64, h: i64| a.saturating_sub(c).saturating_abs().saturating_sub(h);
-            d(p[0], f.at[0], f.size[0] / 2).max(d(p[1], f.at[1], f.size[1] / 2))
-        };
-        match (0..w.floors.len())
-            .filter(|k| w.floors[*k].top == y)
-            .min_by_key(|k| far(&w.floors[*k]))
-        {
-            Some(k) => k as i64 + 1,
-            None => {
-                next += 1;
-                next - 1
-            }
+    let mut level_at = |y: i64, p: [i64; 2]| match w.floor_at(y, p) {
+        Some(k) => k as i64 + 1,
+        None => {
+            next += 1;
+            next - 1
         }
     };
     let mut stairs = Vec::new();

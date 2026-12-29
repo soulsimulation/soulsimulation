@@ -451,12 +451,18 @@ fn i9568_a_crews_lift_and_set_down_leave_the_checkers_town_as_a_whole_build_woul
             assert_eq!(c.set_down(crew).kind, 1);
         }
         idle();
-        let new: Vec<String> = c.process.as_ref().unwrap().lines.try_iter().collect();
+        let process = c.process.as_ref().unwrap();
+        let mut new: Vec<String> = process.lines.try_iter().collect();
+        // On a busy machine the look waits for a copy that holds the edit, and comes later.
+        while !new.iter().any(|l| l.starts_with("worldd: test-own-town: ")) {
+            let line = process.lines.recv_timeout(Duration::from_secs(60));
+            let line = line.unwrap_or_else(|_| panic!("compared (landing {landing}): {new:?}"));
+            new.push(line);
+        }
         let own: Vec<&String> = new
             .iter()
             .filter(|l| l.starts_with("worldd: test-own-town: "))
             .collect();
-        assert!(!own.is_empty(), "compared (landing {landing}): {new:?}");
         assert!(
             own.iter().all(|l| l.ends_with(" classes that differ=0")),
             "as a whole build has it (landing {landing}): {own:?}"

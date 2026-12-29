@@ -89,12 +89,13 @@
       "steps": [
         {
           "step": "move",
-          "move": "slide",
-          "at": "line"
+          "move": "craft",
+          "at": "line",
+          "for_s": 9
         },
         {
           "step": "wait",
-          "us": 10000000
+          "us": 400000
         }
       ],
       "effects": [

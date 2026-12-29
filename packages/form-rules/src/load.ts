@@ -10,6 +10,20 @@ export const CASES = join(PACKAGE, 'cases');
 /** Where kinds come from: the published entries, then the test kinds only cases use. */
 export const KIND_DIRS = [join(ROOT, 'content/kinds'), join(CASES, 'kinds')];
 
+/** The closed lists of things reacting, the one file shared with the engine (reactions.ts). */
+export type ReactionLists = {
+  triggers: Record<string, { takes: string[]; may?: string[]; carries_value: boolean; fields?: string[] }>;
+  effects: Record<string, { takes: string[]; may?: string[]; types: string[] }>;
+  refused: Record<string, string[]>;
+  filters: string[];
+  needs: string[];
+  within_mm: number[];
+  at_least: number[];
+  trigger_value: unknown;
+};
+
+export const loadReactionLists = (): ReactionLists => JSON.parse(readFileSync(join(ROOT, 'content/reactions.json'), 'utf8'));
+
 export type Case = Omit<Input, 'kinds'> & { name: string; expect: Partial<Verdict | WhoVerdict> & Record<string, unknown> };
 
 function jsonFiles(dir: string, deep: boolean): string[] {

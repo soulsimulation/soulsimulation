@@ -88,6 +88,13 @@ pub trait Reach {
         point: &Name,
     ) -> Option<i64>;
 
+    /// #11715: how far `target` truly is when it is near enough to touch, but on another floor that no doorway or stair
+    /// joins to the body's there: a hand or a foot does not reach it ([`Reach::distance`] is beyond every touch for
+    /// them), an aim may. `None` otherwise.
+    fn cut_off(&self, _body: Id, _target: Id, _point: &Name) -> Option<i64> {
+        None
+    }
+
     /// The named tip of the tool `body` holds in `limb`, if it holds one (B4, #2739). A move that reaches with the
     /// hand ([`Effector::Held`]) then reaches from that tip: a held tool lengthens the hand. The N lane answers it.
     fn tip(&self, _body: Id, _limb: &Name) -> Option<Name> {
@@ -98,6 +105,19 @@ pub trait Reach {
     /// worldd binds it). The record viewers read names it, not the form's own node, so the page turns the body
     /// toward it (#4330).
     fn aimed(&self, _body: Id, _point: &Name) -> Option<Id> {
+        None
+    }
+
+    /// #11864: where the body of `mine` may go down as it says, clear of what stands there, of every other body and of
+    /// the ground those of `others` take: where it stands, or the nearest place a few steps off. With `again` it walked
+    /// there for this and stands within a walk's end of the place: only other bodies are asked about. `None`: the world
+    /// knows nothing of the ground it stands on, and it goes down where it is.
+    fn free_ground(
+        &self,
+        _mine: &crate::forms::free_ground::Lain,
+        _others: &[crate::forms::free_ground::Lain],
+        _again: bool,
+    ) -> Option<crate::forms::free_ground::Free> {
         None
     }
 
@@ -121,6 +141,22 @@ pub trait Reach {
         _sets: &[(u64, replica::encode::Value)],
     ) -> Vec<(Id, [i64; 2])> {
         Vec::new()
+    }
+
+    /// What stands of the things that the entries `out` from the `from`th on change, once those are written (#11564), where
+    /// their kinds say that it follows their state: the entries that say so; or that something lies on what would go. The
+    /// world's entries answer it; nothing follows where there are none.
+    fn follows(
+        &self,
+        _out: &[replica::effects::Effect],
+        _from: usize,
+    ) -> Result<Vec<replica::effects::Effect>, Refusal> {
+        Ok(Vec::new())
+    }
+
+    /// Whether what stands of `node` follows its field `field`, so that a set of it waits for the walkers' map.
+    fn followed(&self, _node: Id, _field: u64) -> bool {
+        false
     }
 
     /// Why an act of `body` may not go on (#3915): the first of `named`, what its asker named, that the asker may not
@@ -270,7 +306,11 @@ fn measure(
         return Ok(None);
     }
     let (name, reach) = (mv.name.as_str(), mv.reach / 1000);
-    let mm = d.saturating_add(999) / 1000;
+    let cut_off = match mv.effector {
+        Effector::Aim => None,
+        _ => geo.cut_off(body, target, &mv.contact),
+    };
+    let mm = cut_off.unwrap_or(d).saturating_add(999) / 1000;
     let aimed = geo.aimed(body, &mv.contact);
     let at_arg = mv.contact.as_str() == crate::reach::AT_ARG;
     // #5063: the thing an aimed move looks at, unless the world does not name it (in a closed container).
@@ -326,7 +366,12 @@ fn measure(
             refuse(code, words)
         }
         None => {
-            let words = format!("{name}: {about}{}", next());
+            // Near enough, but for the wall or the storey between.
+            let between = match thing.and(cut_off) {
+                Some(_) => ", but on another floor with no doorway or stair between",
+                None => "",
+            };
+            let words = format!("{name}: {about}{between}{}", next());
             refuse(code, words)
         }
     }

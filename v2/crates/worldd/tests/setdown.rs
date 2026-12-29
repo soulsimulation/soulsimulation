@@ -2529,7 +2529,7 @@ mod makes {
         }
     }
 
-    /// #8827: the shipped big wheel stands 3 minutes at each of its 16 stops, 14 of them with the gondola out of reach of
+    /// #8827: the shipped big wheel stands at each of its 16 stops, 14 of them with the gondola out of reach of
     /// the platform. From the two where riders get off, and no other, a rider puts a thing down; up the wheel, the
     /// refusal says where one gets off. Refused too while it turns.
     #[test]
@@ -2616,7 +2616,8 @@ mod makes {
             }
         }
         // Between two stops, the second of them by the platform too.
-        let turning = stops[0].1 - 1_000_000 + sim::courses::rides::SEAT_STOP + 1_000_000;
+        let ride = sim::courses::rides::Ride::of(entries.get("test:rack").unwrap()).unwrap();
+        let turning = stops[0].1 - 1_000_000 + ride.stands.expect("the wheel says") + 1_000_000;
         assert_ne!(table.at(turning).unwrap().1, Vec3::ZERO);
         let t = put(turning).map(|_| ()).expect_err("it turns");
         // #8833: under way too, the fact is the same place on the wheel.

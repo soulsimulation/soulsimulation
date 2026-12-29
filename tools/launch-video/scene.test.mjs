@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { bind, cameraShot, checkScene, historyCovering, momentOf, namedCamera, namedShot, rangeShot } from './scene.mjs';
+import { bind, cameraMissed, cameraShot, checkScene, historyCovering, momentOf, namedCamera, namedShot, rangeShot } from './scene.mjs';
 import { parseShotTrack } from '../../apps/web/src/WorldShotTrack.ts';
 import { shotCameraMeta } from '../recording-meta/meta.mjs';
 import { capture, captureFields, takeSeconds, takeUrl } from './capture.mjs';
@@ -118,4 +118,9 @@ test('#6992: a stepped take is a range of history; a live track or no shot is re
   const url = 'http://127.0.0.1:1/w/x/';
   await assert.rejects(capture({ url, out: '/nonexistent/x.mp4', step: true }), /--step: a range of history/);
   await assert.rejects(capture({ url, out: '/nonexistent/x.mp4', step: true, shot: { schema: 'souls-shot/1', live: true, seconds: 5 } }), /--step: a range of history/);
+});
+
+test('#11582: a take whose named camera found nothing is refused, not passed on as a view of it', () => {
+  assert.throws(() => cameraMissed('none:lost-path', 'a.mp4'), /cannot tell where lost-path is, so a\.mp4 is no view of it/);
+  for (const shown of ['wide:lost-path', 'wide:fallback:w-3', 'follow:v2_w_3', null]) cameraMissed(shown, 'a.mp4');
 });

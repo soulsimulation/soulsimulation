@@ -25,7 +25,7 @@ import { agentPaired } from './god-ui/god-agent-state.ts';
 import { ConstitutionBody } from './god-ui/Constitution.tsx';
 import { ForsakeWorld } from './god-ui/WorldOwnerOps.tsx';
 import { PrayersWaiting, soulIdOf, type PrayerSource } from './god-ui/Prayers.tsx';
-import { godFeature } from './god-ui/features.ts';
+import { godFeature, groundTool } from './god-ui/features.ts';
 import { refusedPlainly } from './god-ui/refused-plainly.ts';
 import { approvalFromHash, landingHash } from './god-ui/join-api.ts';
 import { closeApproval, closedApprovals, pickWindowApproval, useWindowApprovals } from './god-ui/window-approvals.ts';
@@ -51,7 +51,7 @@ const PHONE = () => typeof matchMedia === 'function' && matchMedia(SMALL_SCREEN)
 const openKey = () => 'sim.godPanel.open' + (PHONE() ? '.phone' : '');
 const INTRO_KEY = `sim.godIntro:${worldKey}`;
 /** A modal dialog other than God's own open on the page (a pairing card, Explore). */
-const OTHER_MODAL = 'dialog[open]:not([data-god-modal]), [role="dialog"][aria-modal="true"]:not([data-god-modal])';
+const OTHER_MODAL = 'dialog[open]:not([data-god-modal]), [role="dialog"][aria-modal="true"]:not([data-god-modal]), [data-pair-dialog]';
 /** Lane HF: the approval link's dialog was closed on this page (the panel can remount; it must not come back). */
 let approvalClosed = false;   // G4: God opens by itself once, for a new owner whose agent is not connected
 type Souls = { controls?: { target: { x: number; z: number } } };
@@ -82,7 +82,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [ghost, setGhost] = useState<GhostSummary | null>(null);
-  const [build, setBuild] = useState<'place' | 'select' | null>(null);
+  const [build, setBuild] = useState<'place' | 'select' | 'ground' | null>(null);
   const endBuild = useCallback(() => setBuild(null), []);
   const owner = status?.you === 'owner' || status?.you === 'god';
   const seq = status?.seq;
@@ -331,6 +331,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     {v2 && <div className="gm-tool-group" role="group" aria-label="Build" data-build="1" title="Place, move and remove things yourself: each change is one edit">
       <button type="button" className="gm-tool" data-build-open="place" onClick={() => { setBuild('place'); closeGod(); }}>Place</button>
       <button type="button" className="gm-tool" data-build-open="select" onClick={() => { setBuild('select'); closeGod(); }}>Move or remove</button>
+      {groundTool() && <button type="button" className="gm-tool" data-build-open="ground" onClick={() => { setBuild('ground'); closeGod(); }}>Ground</button>}
     </div>}
   </>;
   // switched off by default (god-ui/features.ts); shown under the log when turned back on

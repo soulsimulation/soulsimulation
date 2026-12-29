@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom';
 import {pendingNewSoul,requestNewSoul,resumeNewSoul,dismissNewSoul} from './new-soul-entry.ts';
 import {agentOnboarding,soulNameOk,SOUL_NAME_MAX} from './auth-ui.ts';
 import {windowCode} from './god-ui/join-api.ts';
+import {newSoulAsked} from './god-ui/window-approvals.ts';
 import './BringAgent.css';
 import {copyText,manualCopyHint} from './clipboard.ts';
 import {countEvent} from './visitor-counts.ts';
@@ -19,6 +20,8 @@ export function BringAgent({auth,requireAuth=false,showButton=true,worldName,ren
  useEffect(()=>{const h=()=>{if(location.hash==='#join'){setPending(true);if(!requireAuth||auth.authed)setOpen(true);}};addEventListener('hashchange',h);return()=>removeEventListener('hashchange',h);},[auth.authed,requireAuth]);
  useEffect(()=>{if(resumeNewSoul(pending,requireAuth,auth.authed,worldUrl,port.storage)){setOpen(true);setPending(false);}},[pending,auth.authed,requireAuth]);
  useEffect(()=>{if(!open||!auth.authed||code)return;let live=true;void windowCode().then(c=>{if(live&&c)setCode(c);});return()=>{live=false;};},[open,auth.authed,code]);
+ // #11909: each opening has its own mark (one ends with the Soul it brought), and this page now waits for the person's agent
+ useEffect(()=>{if(open&&auth.authed)newSoulAsked();if(!open)setCode(null);},[open,auth.authed]);
  const close=()=>{setPending(false);setOpen(false);dismissNewSoul(worldUrl,port);};
  // QA2 F8: signed out, New Soul says why before the sign-in sheet (which only says "Welcome back"); a shared #join link too
  const [explain,setExplain]=useState(false),explained=useRef(false);

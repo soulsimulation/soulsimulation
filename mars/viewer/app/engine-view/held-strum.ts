@@ -1,9 +1,10 @@
-import { Matrix4, Quaternion, Vector3 } from 'three';
+import { Matrix4, Quaternion, Vector3, type Object3D } from 'three';
 import { activityFrame } from './activity-poses.ts';
 import { HELD_ARM_EASE } from './held-arm-origin.ts';
 import type { HeldEntry, HeldSet } from './held-entry.ts';
 import { heldProjections, type HeldPicture, type NativeHands } from './held-projection.ts';
-import { smooth } from './rig.ts';
+import { layHand } from './own-hand.ts';
+import { UP, armTo, palm, smooth, type Arm } from './rig.ts';
 
 export type Strum = { id: string; hand: 'left' | 'right'; weight: number; seconds: number };
 const active = (entry: HeldEntry) => ['calm', 'happy', 'sad'].includes(String(entry.state?.music));
@@ -66,4 +67,26 @@ export function strumPose(play: Strum, picture: HeldPicture, actor: string, ches
   return { rotation: [q.w, q.x, q.y, q.z] as const, neck: body.clone().addScaledVector(neck, length),
     palm: body.clone().addScaledVector(neck, TO_NECK + past).addScaledVector(face, bounds.max[2] - grip[2] + OVER_FACE).addScaledVector(down, -stroke),
     fingers: down.clone().addScaledVector(neck, .6 + stroke * 5), faces: face.negate(), elbow: new Vector3(0, -.8, right) };
+}
+
+/** Bring both arms of body `h` to the pose by the playing's weight; says where each hand goes. `fwd`, `right`: the player's own. */
+export function strumArms(play: Strum, pose: NonNullable<ReturnType<typeof strumPose>>, arms: Arm[], side: (i: number) => 'left' | 'right', h: Object3D,
+  fwd: Vector3, right: Vector3, openFingers: (arm: Arm, w: number) => void): Vector3[] {
+  const V = () => new Vector3(), middle = arms.reduce((p, arm) => p.add(arm.upper.getWorldPosition(V())), V()).multiplyScalar(.5);
+  const way = (d: Vector3) => V().addScaledVector(fwd, d.x).addScaledVector(UP, d.y).addScaledVector(right, d.z);
+  const targets = arms.map((arm, i) => {
+    const grips = side(i) === play.hand, target = way(grips ? pose.neck : pose.palm).add(middle);
+    if (grips) { armTo(arm, target, play.weight, .98, h); return target; }
+    // the palm on the strings, the fingers down and across them, not through the wood; each joint comes there from where it
+    // was by the weight, so the elbow does not flip as the playing begins or ends
+    const pole = way(pose.elbow), joints = [arm.upper, arm.lower, arm.hand], was = joints.map((joint) => joint.quaternion.clone());
+    armTo(arm, target, 1, .98, h, pole);
+    layHand(arm, palm(arm, V()), way(pose.fingers), way(pose.faces), 1, h, pole);
+    joints.forEach((joint, k) => joint.quaternion.copy(was[k].slerp(joint.quaternion, play.weight)));
+    arm.upper.updateMatrixWorld(true);
+    openFingers(arm, play.weight * .8);
+    return target;
+  });
+  h.updateMatrixWorld(true);
+  return targets;
 }
