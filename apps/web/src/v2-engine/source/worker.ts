@@ -8,12 +8,12 @@
 // place's name (import-eden's field 4, a SHA-256 of its words) is a `[hash, words]` row of the same files (#3574).
 import init, { StreamPlayer, readPointer } from 'replica';
 import * as replica from 'replica';
-import { decode, encode } from './profile.ts';
+import { decode, encode, valueAt } from './profile.ts';
 import { sha256Hex } from '@souls/world-compiler';
 import { publicLinks, publicSoul, type MoveRec, type RunEndRec, type NodeRec, type PartRec, type Pointer, type SaidRec, type SnapshotRec } from './source.ts';
 import { happenedInPart } from './sound-record.ts';
 import { nameKey, nodeRecord, refOf } from './node-record.ts';
-import { readChanged } from './changed.ts';
+import { everyNode, readChanged } from './changed.ts';
 import { same } from './same-record.ts';
 import { BEHIND_US, CUT_US } from './clock.ts';
 import { LateWords, readWords } from './late-words.ts';
@@ -169,6 +169,11 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (links) rec.links = links;
   return ifRead(rec, replica.roamAt); // #10179: what the world itself moves, if the replica can say where it is or it has a look to stand in
 }
+
+/** #8120: the page is a phone's (reader.ts): a whole world is read a few hundred records at a time, and nothing of its baseline twice. */
+let few = false;
+const everyIn = (copy: StreamPlayer): NodeRec[] => few ? everyNode((which, arg) => decode(copy.query(encode(new Map<number, unknown>([[1, which], [2, arg]])))), () => decode(copy.snapshot()) as Map<number, unknown>[], nodeRec)
+  : (decode(copy.snapshot()) as Map<number, unknown>[]).map(nodeRec);
 
 type StreamPointer = Pointer & { header: string; baseline?: string; generation?: string; legacyVersion?: number; legacyNext?: number; legacyHash?: string; handoffFrom?: string };
 
@@ -549,12 +554,11 @@ async function run(stream: URL) {
     const nextPlayer = StreamPlayer.fromBaseline(header, baseline);
     let nodes: NodeRec[], nextVersion: number;
     try {
-      const baselineRecord = decode(baseline) as Map<number, unknown>;
-      nextVersion = num((baselineRecord.get(3) as Map<number, unknown>).get(1));
+      nextVersion = num(few ? valueAt(baseline, 3, 1) : ((decode(baseline) as Map<number, unknown>).get(3) as Map<number, unknown>).get(1));
       if (p.legacyHash && nextPlayer.publicHash() !== p.legacyHash) throw new Error('stream-handoff-baseline');
       late.clear(); // this baseline's words hold all its state names
       if (said) addWords(await wordsFile(path(p, 'baseline.text'), said, WORDS_TRIES));
-      nodes = (decode(nextPlayer.snapshot()) as Map<number, unknown>[]).map(nodeRec);
+      nodes = everyIn(nextPlayer);
     } catch (error) { nextPlayer.free(); throw error; }
     if (active === p.generation) passed.drop(); else passed.next();
     copyTo = null;
@@ -594,7 +598,7 @@ async function run(stream: URL) {
     showAll(to < 0 ? unshown : whole(), to);
     shownTo = Math.max(shownTo, to);
   };
-  const whole = (): NodeRec[] => { const nodes = (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec); resolveWords(nodes); return nodes; };
+  const whole = (): NodeRec[] => { const nodes = everyIn(player); resolveWords(nodes); return nodes; };
   /** What the parts played but not posted told beside their nodes: it goes with the copy they make (passed-parts.ts). */
   const passed = new PassedParts();
   /** Up to when the copy is played, and whether the page has a time of the world: from a part, or a still world's word. */
@@ -992,7 +996,7 @@ async function run(stream: URL) {
       // #7986: a world that writes no part (none for STILL_MS) has none to say late words with: the page shows the whole
       // picture again with them, as a baseline does. While parts come a part says them, so nothing in motion is cut.
       if (came && performance.now() - playedAt >= STILL_MS && Number(player.next()) > (ptr.newest ?? -1)) {
-        const nodes = filled(new Set()).length ? (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec) : [];
+        const nodes = filled(new Set()).length ? everyIn(player) : [];
         if (nodes.length) { resolveWords(nodes); showAll(nodes); }
       }
     } catch (e) {
@@ -1018,7 +1022,8 @@ async function run(stream: URL) {
   setInterval(tick, POLL_MS);
 }
 
-scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean } | { want: [number, number][] } | { edited: number }>) => {
+scope.onmessage = (e: MessageEvent<{ few: true } | { stream: string } | { hidden: boolean } | { want: [number, number][] } | { edited: number }>) => {
+  if ('few' in e.data) { few = true; return; }
   if ('edited' in e.data) { edited?.(e.data.edited); return; }
   if ('want' in e.data) { land?.want(e.data.want); return; }
   if ('hidden' in e.data) { hidden = e.data.hidden; if (!hidden) wake?.(); return; }

@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { decode as cborgDecode, encode as cborg } from 'cborg';
-import { decode, encode } from './profile.ts';
+import { valueAt, decode, encode } from './profile.ts';
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
 const unhex = (s: string) => Uint8Array.from(Buffer.from(s, 'hex'));
@@ -73,4 +73,17 @@ test('a value the profile does not have is refused, written or read', () => {
     ['0000', 'bytes after the value'], ['5b0020000000000000', 'a length beyond 2^53'], ['62c328', 'text that is not UTF-8'],
   ];
   for (const [bytes, what] of read) assert.throws(() => decode(unhex(bytes)), Error, `${what} (${bytes})`);
+});
+
+test('#8120: one value of a big record is read without the rest: found, not there, and what comes before it passed whatever it is', () => {
+  const inner = new Map<number, unknown>([[1, 762817], [2, [[[new Uint8Array(16), 5], new Map([[1, 'x']])], []]], [30, -7], [400, 2 ** 40]]);
+  const bytes = encode(new Map<number, unknown>([[1, 7], [2, new Uint8Array(300)], [3, inner], [4, 'end']]));
+  assert.equal(valueAt(bytes, 3, 1), 762817);
+  assert.equal(valueAt(bytes, 3, 30), -7);
+  assert.equal(valueAt(bytes, 3, 400), 2 ** 40);
+  assert.equal(valueAt(bytes, 4), 'end');
+  assert.deepEqual(valueAt(bytes, 3, 2), inner.get(2));
+  assert.equal(valueAt(bytes, 3, 9), undefined);
+  assert.equal(valueAt(bytes, 1, 1), undefined);
+  assert.throws(() => valueAt(bytes.subarray(0, 40), 3, 1), /cut short/);
 });
