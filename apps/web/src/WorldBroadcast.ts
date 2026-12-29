@@ -517,6 +517,7 @@ export class WorldBroadcast {
         sun: d.roots.length ? m.sunOf(d.roots as unknown as Parameters<ViewsModule['sunOf']>[0]) : null, backdrop: space?.backdrop ? space.backdrop.bind(space) : null,
         lights: d.roots.length ? m.lightsOf(d.roots as unknown as Parameters<ViewsModule['lightsOf']>[0]) : [],
         ground: (x, z) => { const s = d.scene.surfaces.find(f => f.level === 0 && Math.abs(f.obb.c[0] - x) <= f.obb.half[0] + 1e-6 && Math.abs(f.obb.c[1] - z) <= f.obb.half[1] + 1e-6); return s ? s.y : null; } });
+      (globalThis as unknown as { __soulsViews?: unknown }).__soulsViews = { things: built.things, bounds: built.bounds, all: s.all };
       if (over()) return;
     }
     const all = s.all, found = all.filter(v => v.kind !== 'named'), r = this.rendered;
