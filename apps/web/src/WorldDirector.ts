@@ -105,6 +105,8 @@ export const CAST_HOLD = 18, CAST_SPEED = .6;
 /** One Soul who only stands (or sits) there is shown this long from one side (s); while the choice stays with them, the shot then
  *  begins again from another. Whom the camera shows, and for how long in all, doesn't change by it. */
 export const STILL_HOLD = 12;
+/** With nothing new to show of whoever is at work, a short town view is due when the last is this long ago (s). */
+export const BREATH_EVERY = 40;
 /** Then the camera rather goes over to somebody who does something, if anybody does: one kept away until now by a ride's share
  *  (RIDE_SHARE) or because they were shown a moment ago (COOLDOWN) too. A ride gone over to has this long (s), its share used up or not. */
 export const OVER_HOLD = 15;
@@ -454,7 +456,7 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.offered = null; this.over = null; this.work.clear(); this.loadedAt.clear(); this.atItAt.clear(); this.hushed.clear(); this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
+  reset() { this.offered = null; this.over = null; this.work.clear(); this.loadedAt.clear(); this.atItAt.clear(); this.hushed.clear(); this.breath = null; this.breathAt = -Infinity; this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. `atOnce` (#7924): the shot
    *  on screen has had nothing to see for a while: it is left at once, not held to MIN_CUT after its cut. */
   reject(key: string, now: number, atOnce = false) {
@@ -588,6 +590,8 @@ export class WorldDirector {
       const who = input.bodies.filter(b => this.atItAt.has(b.id)), beside = (id: string) => { const p = input.bodies.find(b => b.id === id)?.p; return !!p && who.some(w => flat(w.p, p) <= VIEW_NEAR); };
       all.splice(0, all.length, ...all.filter(c => c.score >= LANDMARK_SCORE || stood >= HOLD_LIMIT && (this.stories || beside(c.focus)))); // (#6513: with stories no view comes while Souls act)
     }
+    // (nor is there another town view soon after a short one, while somebody is at work and the rest sit in silence)
+    if (this.quietThere && this.atItAt.size && now - this.breathAt < BREATH_EVERY) input = { ...input, landmarks: [] };
     // (and with nobody but such a ride there, the views are back)
     if (aside && !all.length) input = { ...input, landmarks: views };
     this.count(input);
@@ -601,8 +605,10 @@ export class WorldDirector {
     this.act(input, all);
     // (#11098: several of the rules keep the choice on screen; a Soul or scene the page has refused is none. A view's refusal only means: leave it now)
     const found = this.carrying(input, all) ?? this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), settled = found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always({ ...input, landmarks: views }, raw);
-    const over = this.stoodLong(input, settled) ? this.goesOver(input, offered, settled as SubjectChoice) : null, choice = over ?? settled;
+    const over = this.stoodLong(input, settled) ? this.goesOver(input, offered, settled as SubjectChoice) : null, choice = over ?? this.breathe({ ...input, landmarks: input.landmarks.length ? input.landmarks : views }, offered) ?? settled;
     if (choice) this.soulFirst = false;
+    // (#10945: any town view whoever is at work is left for, with only silence besides, is a short one)
+    if (this.quietThere && !this.breath && choice?.kind === 'landmark' && this.current?.kind === 'subjects' && this.atItAt.has(this.current.focus)) this.breath = { from: this.current.key, view: choice.key };
     if (!over && this.stoodLong(input, choice) && !this.silent(input, choice as SubjectChoice)) { this.turns++; this.turnedAt = now; }
     if (aside && choice?.kind === 'landmark' && choice !== this.current) choice.near = true;
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
@@ -658,7 +664,7 @@ export class WorldDirector {
   private atItAt = new Map<string, number>();
   /** Who was on screen in silence with others, and until when they are not gone back to while somebody who is at something can be shown, though
    *  that one pauses between two moves. One of them who begins something is not kept waiting. */
-  private hushed = new Map<string, number>(); private quietThere = false;
+  private hushed = new Map<string, number>(); private quietThere = false; private breathAt = -Infinity; private breath: { from: string; view: string | null } | null = null;
   /** #10945: whoever carries is not left for another in the middle of it (CARRY_HOLD). */
   private carrying(input: DirectorInput, all: readonly SubjectChoice[]): SubjectChoice | null {
     const cur = this.current; if (cur?.kind !== 'subjects' || !(input.now - (this.loadedAt.get(cur.focus) ?? -Infinity) < CARRY_HOLD)) return null;
@@ -1056,12 +1062,31 @@ export class WorldDirector {
   private stands(input: DirectorInput, c: SubjectChoice): boolean {
     return this.cast && c.members.length === 1 && c.tier == null && c.score < LANDMARK_SCORE && !this.walker(input, c.focus);
   }
+  /** One short town view after a while with whoever is at work, the one nearest them, in place of another side (`goesOn`), and back to them. None while
+   *  somebody speaks or something has just begun: another side then. */
+  private breathe(input: DirectorInput, offered: readonly SubjectChoice[]): DirectorChoice | null {
+    const b = this.breath, now = input.now, on = this.current; if (!b) return null;
+    if (b.view === null) {
+      this.breath = null; if (on?.kind !== 'subjects' || on.key !== b.from) return null;
+      const p = input.bodies.find(x => x.id === on.focus)?.p, busy = input.speaking.size > 0 || offered.some(c => this.fresh(c, now));
+      const v = busy || !p || now - this.lastCut < MIN_CUT ? null : this.landmark(input, now, false, [p[0], p[2]]);
+      if (v?.kind === 'landmark') { this.breath = { from: b.from, view: v.key }; return v; }
+      this.turns++; this.turnedAt = now; return null;
+    }
+    if (on?.key === b.view && this.since > -Infinity && now - Math.max(this.lastCut, this.since) < MIN_CUT) return on;
+    this.breath = null; if (on?.kind === 'landmark') this.breathAt = now;
+    const to = offered.filter(c => this.atItAt.has(c.focus) && this.refusedUntil(c) <= now);
+    return to.find(c => c.key !== b.from) ?? to[0] ?? null;
+  }
   /** The page has nothing new to show of the Soul on screen. One still at work, when several who are silent together are all there is
    *  besides, is shown from another side (`turns`) and not barred; asked again within MIN_HOLD s it is another matter: something is in the way. */
   goesOn(c: DirectorChoice, now: number): boolean {
-    if (!this.cast || c.kind !== 'subjects' || c.key !== this.current?.key || c.tier != null || !this.atItAt.has(c.focus) || !this.quietThere || now - Math.max(this.turnedAt, this.since) < MIN_HOLD
-      || this.offered?.some(o => o.focus !== c.focus && this.atItAt.has(o.focus) && this.refusedUntil(o) <= now)) return false;
-    this.turns++; this.turnedAt = now; return true;
+    if (!this.cast || c.kind !== 'subjects' || c.key !== this.current?.key || c.tier != null || !this.atItAt.has(c.focus) || !this.quietThere) return false;
+    // (somebody else at work, though they pause: over to them, not to the town)
+    if (this.offered?.some(o => o.focus !== c.focus && this.atItAt.has(o.focus) && this.refusedUntil(o) <= now)) { this.breath = { from: c.key, view: c.key }; return false; }
+    if (now - Math.max(this.turnedAt, this.since) < MIN_HOLD) return false;
+    if (now - Math.max(this.lastView, this.breathAt) >= BREATH_EVERY) this.breath = { from: c.key, view: null }; else { this.turns++; this.turnedAt = now; }
+    return true;
   }
   /** #10945: whether these are several who only sit or stand together: none of them, nor anybody beside them, has done, said or carried anything for
    *  SOMEBODY_AT_IT s, or walks. A slow game, a meal and music are being at it (`atIt`); so is who comes or goes. */

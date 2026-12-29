@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldDirector,activityScore,candidates,landmarkPose,ACTING,OVER_HOLD,STILL_HOLD,HANDS_LINGER,MIN_HOLD,MIN_CUT,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
+import {WorldDirector,activityScore,candidates,landmarkPose,ACTING,OVER_HOLD,STILL_HOLD,HANDS_LINGER,MIN_HOLD,MAX_HOLD,MIN_CUT,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
 import {WorldBroadcast,subjectFraction} from '../src/WorldBroadcast.ts';
 import {fakeStage,loaded} from './broadcast-stage-fake.ts';
 import {DRAWS} from '../src/v2-engine/draws.generated.ts';
@@ -570,6 +570,14 @@ test('#10945: on a recorded scene whoever is still at work is shown from another
     const shots=birdbath(seed,Infinity,views,told),of=(who:string)=>shots.filter(s=>s.who===who),air=(l:typeof shots)=>l.reduce((a,s)=>a+s.to-s.from,0),say=`told ${told}, ${views.length} views, seed ${seed}: ${shots.map(s=>`${s.from.toFixed(0)} ${s.who}`).join(', ')}`;
     assert.ok(of('silent').every(s=>s.to-s.from<=STILL_HOLD+1)&&air(of('silent'))<=.3*120,say);
     assert.ok(air(of('ana'))+air(of('ben'))>=.55*120,say);
+  }
+});
+test('#10945: on a recorded scene a town view between those at work is short and no second one follows soon; the silent two keep a turn, nobody the camera for long',()=>{
+  for(const told of [8.5,10,11,12])for(let seed=1;seed<=4;seed++){
+    const shots=birdbath(seed,Infinity,L,told),of=(who:string)=>shots.filter(s=>s.who===who),air=(who:string)=>of(who).reduce((a,s)=>a+s.to-s.from,0),say=`told ${told}, seed ${seed}: ${shots.map(s=>`${s.from.toFixed(0)} ${s.who}`).join(', ')}`,views=of('view');
+    assert.ok(views.length>=2&&views.every((s,k)=>s.to-s.from<=MIN_CUT+.5&&(!k||s.from-views[k-1].to>=30)),say);
+    assert.ok(air('silent')>=.1*120&&air('silent')<=.25*120&&air('ana')+air('ben')>=.6*120,say);
+    assert.ok(shots.every(s=>s.to-s.from<=MAX_HOLD+1),say);
   }
 });
 test('#10945: with nobody else, or others as silent as they are, those who sit together are shown as long as before',()=>{
