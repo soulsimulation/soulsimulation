@@ -2386,7 +2386,9 @@ fn i11932_what_laying_places_on_free_ground_takes_measured() {
         facing: Facing::Centre,
     };
     let around = |n: u64| around_sized(&ring, n, &vec![Size::Standard; n as usize]);
-    let touch = [-275_000, 275_000].map(|x| (Vec3::new(x, 0, 0), 0)).to_vec();
+    let touch = [-275_000, 275_000]
+        .map(|x| (Vec3::new(x, 0, 0), 0))
+        .to_vec();
     let cases = [
         ("a dance of two", around(2), Some(5_600_000), None),
         ("a touch of two", touch, None, Some(700_000)),

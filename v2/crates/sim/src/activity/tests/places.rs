@@ -979,7 +979,11 @@ fn i11932_a_circle_keeps_what_stands_in_its_middle() {
             .map(|k| {
                 let id = Id::new(root.scope(), 5_000 + k as u64).unwrap();
                 let (x, z) = (k as i64 % 10 - 5, k as i64 / 10 - 5);
-                (id, Vec3::new(x * 1_000_000, 0, z * 1_000_000), Size::Standard)
+                (
+                    id,
+                    Vec3::new(x * 1_000_000, 0, z * 1_000_000),
+                    Size::Standard,
+                )
             })
             .collect();
         let give = |w: &mut World, at: &At, count: usize| {
@@ -1011,8 +1015,7 @@ fn i11932_a_circle_keeps_what_stands_in_its_middle() {
         }
         if count < 30 {
             at.insert(bodies[count], Vec3::new(0, 0, 2_000_000));
-            w.join_at(count, act, "souls:any", 3_000)
-                .expect("one more");
+            w.join_at(count, act, "souls:any", 3_000).expect("one more");
             let (_, now, _) = give(&mut w, &at, count + 1);
             assert!(apart(now, middle) <= 5_000, "the middle stays: {now:?}");
         }
