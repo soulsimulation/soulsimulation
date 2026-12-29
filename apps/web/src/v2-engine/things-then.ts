@@ -41,7 +41,7 @@ export type ThenHost = {
 };
 
 /** A thing's state as it is drawn, by its record of a moment (creator-kinds.ts `stateOf`). */
-type State = Record<string, boolean | number | string | undefined>;
+type State = Record<string, boolean | number | string | { value: number; per_s: number; set_us: number } | undefined>;
 type StateOf = (n: NodeRec, e: Entity) => State | null;
 
 const plain = (kind: string) => kind.split('@')[0];

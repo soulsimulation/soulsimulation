@@ -16,6 +16,7 @@ import {join, relative} from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as F from './format.mjs';
 import {crewGripFault, reachFindings, seatFindings} from './reach.mjs';
+import {shapeFindings} from './shapes.mjs';
 import {orderFindings, renumberedBefore} from './slot-order.mjs';
 import {KIT_ROLES} from '../../packages/generators/src/kit.ts';
 
@@ -41,7 +42,7 @@ export const RULES = Object.freeze({
   shape: 'the entry is well formed (the format\'s own rules)',
   hatch: 'a code hatch is for what no declared form can say: it reads two or more fields, and a kind has at most four',
   refs: 'every kind it refers to is loaded, and kinds do not refer to each other in a circle',
-  drawn: 'every part its shape gives a role has a role the page\'s kit draws (KIT_ROLES)',
+  drawn: 'the page draws every shape as it is written, and every role a part has is one of its kit\'s (KIT_ROLES)',
   reach: 'a body reaches every place a hand puts at or takes from, from a stand point or seat of its kind',
   'slot-order': 'a kind\'s slots keep the order worlds have them by number: a new one goes at the end',
 });
@@ -145,6 +146,7 @@ function rules(entry) {
   (entry.looks?.shape?.shapes ?? []).forEach((s, i) => {
     if (isObj(s) && s.role !== undefined && !ROLES.has(s.role)) add('drawn', `looks.shape.shapes.${i}.role`, `"${s.role}" is not a role of the page's kit, which refuses the shape`, 'use a role of KIT_ROLES (packages/generators/src/kit.ts) that fits the part, or add one there');
   });
+  for (const r of shapeFindings(entry)) add('drawn', r.path, r.reason, r.fix); // #11696
   // reach (#8405): the world's own rules for a put or a take (sim slots/hand_places.rs) and for a seat (SEATDEF), before the kind lands
   for (const r of [...reachFindings(entry), ...seatFindings(entry)]) add('reach', r.path, r.reason, r.fix);
   for (const fname of Object.keys(state)) for (const t of tokens(fname)) if (TIME_WORDS.has(t)) add('no-waiting', `state.${fname}`, `"${fname}" names a time of day ("${t}")`, 'a schedule is SA-F16\'s; name the field for what it holds');

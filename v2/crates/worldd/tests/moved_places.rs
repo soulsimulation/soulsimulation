@@ -841,6 +841,55 @@ fn a_thing_held_and_a_body_seated_are_the_same_when_the_world_is_opened_again() 
     );
 }
 
+/// #11636: a release changes an entry's measure and says that nothing carries it any more, while a Soul has one in its
+/// hands. The world opens with it still there; it is set down as before, stands on the ground, and is not picked up
+/// again. Every step stays under [`STEP`].
+#[test]
+fn a_thing_in_the_hands_is_set_down_after_its_entry_says_nobody_carries_it() {
+    reopened(
+        "no-longer-carried",
+        |a, _, me, _, im, dir| {
+            let chair = im.nodes["chair"];
+            a.walk(chair);
+            a.done("eden:pick_up", me, thing_arg(chair));
+            assert_eq!(placed(dir, chair).0, me, "in the first Soul's hands");
+            // The world reads its entries when it starts.
+            let file = std::fs::read_dir(dir.join("entries"))
+                .unwrap()
+                .map(|f| f.unwrap().path())
+                .find(|f| {
+                    let e = json::parse(&std::fs::read_to_string(f).unwrap()).unwrap();
+                    e.get("kind").and_then(Json::str) == Some("eden:chair")
+                })
+                .expect("the world's own copy of the entry");
+            let mut entry = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+            let Json::Obj(sections) = &mut entry else {
+                panic!("an entry")
+            };
+            for (name, to) in [
+                ("geometry", r#"{"bounds_mm": [1000, 1740, 400]}"#),
+                ("motion", r#"{"how": "fixed"}"#),
+            ] {
+                let (_, was) = sections.iter_mut().find(|(n, _)| n == name).expect(name);
+                *was = json::parse(to).unwrap();
+            }
+            std::fs::write(&file, entry.to_json()).unwrap();
+        },
+        Some(
+            |a: &mut Client, _: &mut Client, me, _, im: &import_eden::Import, dir: &Path| {
+                let (chair, ground) = (im.nodes["chair"], im.nodes["ground"]);
+                assert_eq!(placed(dir, chair).0, me, "still in its hands");
+                a.done("eden:walk", ground, ground_point(4_000, 22_000));
+                a.done("hands:set-down", chair, word("here"));
+                assert_ne!(placed(dir, chair).0, me, "out of its hands");
+                let again = a.act("eden:pick_up", Some(me), thing_arg(chair));
+                let why = again.as_ref().expect_err("nothing carries it now");
+                println!("picked up again: {why}");
+            },
+        ),
+    );
+}
+
 /// [`world`] with a second card table on the far side of the square, pushed into an alcove of a thick block: 150 mm from
 /// its back and 350 mm from each side, so nobody fits behind it, and open ground before it.
 fn against_a_wall() -> String {
