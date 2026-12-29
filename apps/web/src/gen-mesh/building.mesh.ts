@@ -140,6 +140,7 @@ const templateKey = (ctx: Pick<MeshCtx, 'def' | 'params' | 'args'>, paint: strin
 const TEMPLATE_CAP = 512;
 let templateCap = TEMPLATE_CAP;
 /** #8120: keep only a few houses' shapes beside those that stand in the picture (a phone in a world with very many things). */
+export const keptBuildings = () => templates.size;
 export function keepFewBuildings(few: boolean): void { templateCap = few ? 4 : TEMPLATE_CAP; capSharedGeometries(few ? 96 : undefined); }
 function disposeOwnGeometry(g: THREE.Object3D) { g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.geometry.userData.sharedKey) m.geometry.dispose(); }); }
 

@@ -17,7 +17,8 @@ import defaults from './building-defaults.fixture.json' with { type: 'json' };
 import looks from './building-looks.json' with { type: 'json' };
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
-import './building.mesh.ts';
+import { keepFewBuildings, keptBuildings } from './building.mesh.ts';
+import { sharedGeometryCount } from './building-kit.ts';
 
 const flags = { chimney: false, shutters: false, flowerBoxes: false, quoins: false, hood: false, doorLamp: false };
 const world = () => {
@@ -158,4 +159,20 @@ test('church and tea-house fixtures remove the unwanted ornaments and mount faca
     }
     console.log(`${fixture.name}: ${anchors.length} facade kits accepted from --on solver; no raw coordinate acts`);
   }
+});
+
+test('#8120: a phone in a very large world keeps few houses beside those it draws; the same house again is the same shape, one long gone is made anew, and it looks the same', () => {
+  const shapes = (g: THREE.Object3D) => { const out: THREE.BufferGeometry[] = []; g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.shadowProxy) out.push(m.geometry); }); return out; };
+  const house = (wall: string) => draw('cottage', { ...flags, wall }), walls = ['#d0c0a0', '#a0c0d0', '#c0a0a0', '#a0a0c0', '#b0c0a0', '#c0b0d0', '#908070'];
+  const before = stats(house(walls[0]!));
+  keepFewBuildings(true);
+  try {
+    const first = house(walls[0]!), made = shapes(first); assert.deepEqual(shapes(house(walls[0]!)), made, 'one shape for both');
+    const kept = keptBuildings(); house(walls[0]!); assert.equal(keptBuildings(), kept); assert.ok(kept > 0);
+    assert.deepEqual(stats(first), before, 'the same picture as on a computer');
+    for (const x of walls.slice(1)) house(x);
+    assert.deepEqual(stats(first), before, 'one that still stands keeps its shape');
+    const again = house(walls[0]!); assert.notEqual(again.children[0], first.children[0]); assert.deepEqual(stats(again), before, 'made anew: the same picture');
+    assert.equal(keptBuildings(), 4); assert.ok(sharedGeometryCount() <= 96, String(sharedGeometryCount()));
+  } finally { keepFewBuildings(false); }
 });
