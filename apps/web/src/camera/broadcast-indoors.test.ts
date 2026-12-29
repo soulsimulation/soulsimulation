@@ -614,6 +614,10 @@ test('a big thing past the middle of the way, beside them, counts too: that side
   const e = together(drawn([]), 2).frames.at(-1)!.eye, to = Math.atan2(4 - e[2], 5.3 - e[0]), d = Math.hypot(5.3 - e[0], 4 - e[2]), x = e[0] + Math.cos(to + 0.3) * d * 0.68, z = e[2] + Math.sin(to + 0.3) * d * 0.68;
   const c = cuts(together(drawn([[x - 0.3, 0, z - 0.3, x + 0.3, 1.9, z + 0.3]]), 30).frames).filter((t) => t > 1); assert.ok(c[0] >= 8 && c[0] <= 13, `cuts at ${c}`);
 });
+test('in a room full of things farther off, where every side has some, the group is shown from other sides all the same (#10945)', () => {
+  const [x, z] = [4.4, 4], full = drawn(Array.from({ length: 10 }, (_, k): Box => { const a = (k + 0.5) * Math.PI / 5, px = x + Math.cos(a) * 1.75, pz = z + Math.sin(a) * 1.75; return [px - 0.14, 0, pz - 0.14, px + 0.14, 2, pz + 0.14]; }));
+  const c = cuts(together(full, 90).frames).filter((t) => t > 1); assert.ok(c.length >= 4 && [...c, 90].every((x, i) => x - (c[i - 1] ?? 0) <= 26), `cuts at ${c}`);
+});
 test('a place in clear sight is not left for one that counts as covered (#10945)', () => {
   // (only from the corner the camera starts in is nothing in the way)
   let free: Vec3 = [0, 0, 0];
@@ -627,7 +631,7 @@ test('of two other sides the one from which the others are not hidden is taken (
     const see = drawn(two.map(([x, , z]): Box => { const a = Math.atan2((north ? 7 : 0.8) - z, 8 - x), bx = x + Math.cos(a) * 0.6, bz = z + Math.sin(a) * 0.6; return [bx - 0.15, 1.2, bz - 0.15, bx + 0.15, 1.9, bz + 0.15]; }));
     const p = new RoomPlans(room(8.8, 7.8)), out: { best: Vantage | null } = { best: null }; p.look = see; p.most = Infinity;
     const sides = new OtherSides(), due = () => sides.due(p, p.of(1)!, { bodies: [lead], avoid: [], aspect: 16 / 9, stood: 30, faces: [lead, ...two].flatMap(([x, , z]) => [x, z, 0, 1]) }, [0.7, 1.55, 3.9], 0.32, false, true, 30);
-    assert.equal(due(), null); p.spent = 0; // (first it measures what stands before the lens now)
+    for (let k = 0; k < 2; k++) { assert.equal(due(), null); p.spent = 0; } // (first it measures what stands before the lens now, and how much of it near)
     for (const _ of p.bodyView(1, [lead], null, 0, [], two.flat(), out, null, null, 16 / 9, due())) { /* all in one go */ }
     const e = out.best!.shot.anchor!; return { z: e[2], heads: two.filter(([x, , z]) => see(e[0], e[1], e[2], x, 1.5, z)).length };
   };
