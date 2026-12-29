@@ -24,7 +24,8 @@ export type FoundView = TourView & { kind: ViewKind; rank: number };
 export type Backdrop = (x: number, z: number, bearing: number, out: number[]) => boolean;
 export type ViewsIn = {
   named: readonly TourView[];
-  bodies: readonly { p: readonly number[] }[];
+  /** `tall`: how high the body itself is, m, where it is no person's height. */
+  bodies: readonly { p: readonly number[]; tall?: number }[];
   /** [x0, z0, x1, z1] of what is built, and how many things; null: nothing known. */
   bounds: readonly [number, number, number, number] | null;
   built: number;
@@ -41,7 +42,7 @@ export type ViewsIn = {
 };
 
 export const BUILT_MIN = 2, BUILT_MOST = 3, BUILT_CELL = 12;
-export const AREA_CELL = 30, AREA_MIN = 3, AERIAL_LOW = 20, AERIAL_HIGH = 60, AERIAL_DOWN = 40, SUN_CLEAR = 25;
+export const AREA_CELL = 30, AREA_MIN = 3, AERIAL_LOW = 20, AERIAL_HIGH = 60, AERIAL_DOWN = 40, SUN_CLEAR = 25, PERSON = 1.75;
 /** Between these daylights the light is low: a view with the sun to its side is chosen (golden skylines). */
 export const LOW_LIGHT: readonly [number, number] = [.2, .5];
 const DEG = Math.PI / 180, DIRS = 16;
@@ -111,8 +112,8 @@ export function most(cl: Cluster, bodies: readonly { p: readonly number[] }[]): 
 /** An aerial over a cluster: the eye AERIAL_LOW to AERIAL_HIGH up, just high enough to have all of it in the picture (#12020), about AERIAL_DOWN below
  *  level, from the side with the lowest skyline and deepest background (the rose) whose moves keep the sun out of the
  *  lens; with the light low, the side with the sun across the view. Null when no side keeps the sun out. */
-export function aerial(cl: Cluster, daylight: number | null, sun: readonly number[] | null, backdrop?: Backdrop | null): FoundView | null {
-  const h = Math.min(AERIAL_HIGH, Math.max(AERIAL_LOW, 1.5 * (cl.r + 3))), flat = h / Math.tan(AERIAL_DOWN * DEG);
+export function aerial(cl: Cluster, daylight: number | null, sun: readonly number[] | null, backdrop?: Backdrop | null, least = AERIAL_LOW): FoundView | null {
+  const h = Math.min(AERIAL_HIGH, Math.max(least, 1.5 * (cl.r + 3))), flat = h / Math.tan(AERIAL_DOWN * DEG);
   const target: [number, number, number] = [cl.c[0], cl.c[1] + 1, cl.c[2]];
   const low = daylight !== null && daylight >= LOW_LIGHT[0] && daylight < LOW_LIGHT[1], rose = [0, 0, 0];
   let best: FoundView | null = null, bestScore = -Infinity;
@@ -255,7 +256,11 @@ export function viewsFor(i: ViewsIn): FoundView[] {
   const out: FoundView[] = i.named.map(v => ({ ...v, kind: 'named' as const, rank: nightRank(v) }));
   if (!i.named.length) out.push(...worldViews(i));
   // (#10979: `cl` itself where its middle holds something; else the Souls of it who are together)
-  for (const cl of clusters(i.bodies).flatMap(c => gathered(c, i.bodies, i.things))) { const a = aerial(most(cl, i.bodies), i.daylight, i.sun, i.backdrop); if (a) out.push(a); }
+  for (const cl of clusters(i.bodies).flatMap(c => gathered(c, i.bodies, i.things))) {
+    // (small ones are looked at from lower down)
+    const near = most(cl, i.bodies), tall = Math.max(...i.bodies.filter(b => off(b.p, near.c) <= near.r + 1e-6).map(b => b.tall ?? PERSON), 0) || PERSON;
+    const a = aerial(near, i.daylight, i.sun, i.backdrop, AERIAL_LOW * Math.min(1, tall / PERSON)); if (a) out.push(a);
+  }
   return out;
 }
 

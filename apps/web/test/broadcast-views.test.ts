@@ -199,3 +199,13 @@ test('#12020: a view of where Souls are stands as near as most of them allow, an
   // (nobody left out of so few)
   const c = clusters(three)[0]; assert.deepEqual(most(c, three), c);
 });
+
+test('#12020: small bodies close together are looked at from lower down, people as before', () => {
+  const up = (bodies: { p: number[]; tall?: number }[]) => { const v = viewsFor({ ...hamlet, bodies }).find(v => v.kind === 'area')!; return v.p[1] - v.target[1]; };
+  const heads = three.map(b => ({ ...b, tall: .7 })), wide = [[100, 100], [128, 100], [114, 128]].map(([x, z]) => ({ p: [x, 0, z], tall: .7 }));
+  assert.equal(up(three), AERIAL_LOW); assert.ok(up(heads) < 12 && up(heads) >= 8, `${up(heads)} m`);
+  assert.equal(up([...heads.slice(1), three[0]]), AERIAL_LOW, 'a person among them: as for people');
+  assert.equal(up(wide), up(wide.map(b => ({ p: b.p }))), 'far apart: as high as their places ask');
+  // (a head of .7 m is made out from there, .04 of the picture)
+  assert.ok(.7 / (2 * Math.tan(22.5 * DEG) * Math.hypot(up(heads), up(heads) / Math.tan(40 * DEG))) > .04);
+});
