@@ -44,22 +44,43 @@ function times(e: ArrayLike<number>) {
   row[0] = a * e[0] + b * e[1] + c * e[2] + d * e[3]; row[1] = a * e[4] + b * e[5] + c * e[6] + d * e[7];
   row[2] = a * e[8] + b * e[9] + c * e[10] + d * e[11]; row[3] = a * e[12] + b * e[13] + c * e[14] + d * e[15];
 }
+/** The rows of the world matrix of each bone of `p`, for one axis (x 0, y 1, z 2), into `into`; gives what is added to each point once. */
+function rowsOf(m: SkinnedMesh, p: Points, axis: number, into: Float64Array): number {
+  const W = m.matrixWorld.elements;
+  row[0] = W[axis]; row[1] = W[4 + axis]; row[2] = W[8 + axis]; row[3] = W[12 + axis]; times(m.bindMatrixInverse.elements);
+  const x = row[0], y = row[1], z = row[2], up = row[3]; // three weighs the bones' part only: `up` is added once
+  for (let s = 0; s < p.bones.length; s++) {
+    row[0] = x; row[1] = y; row[2] = z; row[3] = 0;
+    times(m.skeleton.bones[p.bones[s]].matrixWorld.elements); times(m.skeleton.boneInverses[p.bones[s]].elements); times(m.bindMatrix.elements);
+    into.set(row, s * 4);
+  }
+  return up;
+}
+/** Point `i` of `p` along the axis these rows are for. */
+function along({ ends, slots, at }: Points, i: number, rows: Float64Array): number {
+  let h = 0;
+  for (let o = i ? ends[i - 1] : 0, end = ends[i]; o < end; o++) { const r = slots[o] * 4, q = o * 4; h += rows[r] * at[q] + rows[r + 1] * at[q + 1] + rows[r + 2] * at[q + 2] + rows[r + 3] * at[q + 3]; }
+  return h;
+}
 /** The smallest world y over the points `idx` of a skinned mesh (no morphs); its bones' world matrices are up to date. */
 export function lowestOf(m: SkinnedMesh, idx: readonly number[]): number {
-  const { bones, ends, slots, at } = pointsOf(m.geometry, idx), W = m.matrixWorld.elements;
-  if (rows.length < bones.length * 4) rows = new Float64Array(bones.length * 8);
-  row[0] = W[1]; row[1] = W[5]; row[2] = W[9]; row[3] = W[13]; times(m.bindMatrixInverse.elements);
-  const x = row[0], y = row[1], z = row[2], up = row[3]; // three weighs the bones' part only: `up` is added once
-  for (let s = 0; s < bones.length; s++) {
-    row[0] = x; row[1] = y; row[2] = z; row[3] = 0;
-    times(m.skeleton.bones[bones[s]].matrixWorld.elements); times(m.skeleton.boneInverses[bones[s]].elements); times(m.bindMatrix.elements);
-    rows.set(row, s * 4);
-  }
-  let low = Infinity;
-  for (let i = 0, o = 0; i < ends.length; i++) {
-    let h = 0;
-    for (const end = ends[i]; o < end; o++) { const r = slots[o] * 4, q = o * 4; h += rows[r] * at[q] + rows[r + 1] * at[q + 1] + rows[r + 2] * at[q + 2] + rows[r + 3] * at[q + 3]; }
-    if (h < low) low = h;
-  }
+  const p = pointsOf(m.geometry, idx); if (rows.length < p.bones.length * 4) rows = new Float64Array(p.bones.length * 8);
+  const up = rowsOf(m, p, 1, rows); let low = Infinity;
+  for (let i = 0; i < p.ends.length; i++) { const h = along(p, i, rows); if (h < low) low = h; }
   return low + up;
+}
+let rowsX = new Float64Array(64 * 4), rowsZ = new Float64Array(64 * 4), heights = new Float64Array(512);
+/** The least height of these points over what bears them: `floor`, or up to `most` higher where `bears` says so at a point's x and z. It is
+ *  asked only under the points that can be the least. */
+export function lowestOver(m: SkinnedMesh, idx: readonly number[], floor: number, most: number, bears: (x: number, z: number) => number): number {
+  const p = pointsOf(m.geometry, idx), n = p.ends.length, size = p.bones.length * 4; if (!n) return Infinity;
+  if (rows.length < size) rows = new Float64Array(size * 2);
+  if (rowsX.length < size) { rowsX = new Float64Array(size * 2); rowsZ = new Float64Array(size * 2); }
+  if (heights.length < n) heights = new Float64Array(n * 2);
+  const up = rowsOf(m, p, 1, rows); let first = 0;
+  for (let i = 0; i < n; i++) if ((heights[i] = along(p, i, rows) + up) < heights[first]) first = i;
+  const x = rowsOf(m, p, 0, rowsX), z = rowsOf(m, p, 2, rowsZ), over = (i: number) => heights[i] - bears(along(p, i, rowsX) + x, along(p, i, rowsZ) + z);
+  let low = over(first);
+  for (let i = 0; i < n; i++) if (i !== first && heights[i] - floor - most < low) low = Math.min(low, over(i));
+  return low;
 }
