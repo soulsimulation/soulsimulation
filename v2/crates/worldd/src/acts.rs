@@ -5777,7 +5777,7 @@ fn under_way_refusal(
     let rest = slots.and_then(|s| s.next_rest(carrier, now));
     let back = rest.map_or_else(
         || "; it never rests at a stop long enough to board; next: choose a place or thing not on it".to_owned(),
-        |(t, s)| format!("; at rest at a stop at {t} us, in {s} s"),
+        |(_, s)| format!("; at rest at a stop in {s} s"),
     );
     let on = replica::world_model::show(carrier);
     let words = format!("{on} is under way{back}");
