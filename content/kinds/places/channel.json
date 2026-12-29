@@ -31,7 +31,6 @@
     "walk_along": {
       "who": "anyone",
       "starts": "act",
-      "either_way": true,
       "needs": [],
       "steps": [
         {

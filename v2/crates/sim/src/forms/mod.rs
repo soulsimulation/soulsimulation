@@ -112,7 +112,6 @@
 pub mod ahead;
 pub mod amounts;
 mod chance;
-mod either_way;
 pub mod free_ground;
 mod links;
 mod posture;
@@ -754,8 +753,6 @@ struct Noted {
     leave: bool,
     /// It lets go of its own thing ([`lets_go`]), which is not asked again for whose it is.
     lets_go: bool,
-    /// Its two walks go to the ends of a way, whichever comes first ([`either_way`], #11808).
-    either_way: bool,
 }
 
 /// A body whose walk brought it to the place its act takes (#9214): the host decides whether what the act needs of the
@@ -835,11 +832,7 @@ fn off_thing<G: Geometry, R>(
     on: Option<Id>,
     off: Vec3,
 ) -> Option<Vec3> {
-    point_off(w, fr.body, on.unwrap_or(fr.node), off)
-}
-
-/// The point `off` from the origin of `node`, in the frame `body` stands in ([`off_thing`]).
-fn point_off<G: Geometry, R>(w: &World<'_, G, R>, body: Id, node: Id, off: Vec3) -> Option<Vec3> {
+    let node = on.unwrap_or(fr.node);
     let (parent, origin) = match w.geometry.read(node) {
         Some(s) => (s.parent?, s.position),
         None => {
@@ -847,7 +840,10 @@ fn point_off<G: Geometry, R>(w: &World<'_, G, R>, body: Id, node: Id, off: Vec3)
             (n.parent()?, n.place().map_or(Vec3::ZERO, |p| p.position))
         }
     };
-    let (p, frame) = (add(origin, off), w.controller.body(body)?.pose.frame.node);
+    let (p, frame) = (
+        add(origin, off),
+        w.controller.body(fr.body)?.pose.frame.node,
+    );
     if parent == frame {
         Some(p)
     } else {
@@ -2745,9 +2741,6 @@ impl Forms {
         {
             form_runner::turn(&mut steps, p.orientation)?;
         }
-        if noted.either_way {
-            either_way::nearer_first(w, body, node, &mut steps);
-        }
         // A move on the body itself (a wave, a stretch) is made where it stands: no approach walk to its own point,
         // which a seated body's legs would refuse (`resource-held`, #4143). So is a move on the thing whose seat or
         // standing slot the body is in (a motorboat's key from its helm, a phone box's door from inside it): its legs
@@ -3737,11 +3730,6 @@ impl Forms {
                 named: BTreeSet::new(),
                 leave,
                 lets_go,
-                either_way: act
-                    .entry
-                    .get("forms")
-                    .and_then(|f| f.get(act.form)?.get("either_way"))
-                    == Some(&replica::rules::json::Value::Bool(true)),
             },
         );
     }
@@ -5885,11 +5873,6 @@ impl Forms {
         }
         if self.walks.is_empty() {
             return;
-        }
-        for fr in self.runs.values_mut().filter(|fr| fr.walk.is_some()) {
-            if either_way::in_by_the_other(w, fr) {
-                fr.runner.last_is_this();
-            }
         }
         let staged = step(w.tree, w.geometry, now, w.seed, w.mint, &mut self.walks);
         // #7273: each walk's own entries (its marks) and its end go to its body as a body's own walk's do.

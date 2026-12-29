@@ -7,18 +7,8 @@
 use crate::rules::json::Value as Json;
 
 /// Every word of an act (`forms.<name>`): who may do it and how it begins, what it takes and needs, what it does.
-pub const ACT_WORDS: [&str; 11] = [
-    "who",
-    "starts",
-    "takes",
-    "needs",
-    "steps",
-    "effects",
-    "stage",
-    "stages",
-    "hatch",
-    "ends",
-    "either_way",
+pub const ACT_WORDS: [&str; 10] = [
+    "who", "starts", "takes", "needs", "steps", "effects", "stage", "stages", "hatch", "ends",
 ];
 /// Every word of one of an act's `stages`.
 pub const STAGE_WORDS: [&str; 2] = ["steps", "effects"];
@@ -32,12 +22,6 @@ pub fn acts_worded(entry: &Json) -> Result<(), (&'static str, String)> {
     for (form, f) in entry.get("forms").and_then(Json::obj).unwrap_or(&[]) {
         let at = format!("forms.{form}");
         words_of(f, &ACT_WORDS, &at, "an act")?;
-        if f.get("either_way").is_some() && !two_ends(f) {
-            return no(
-                &format!("{at}.either_way"),
-                "true, for an act of two walks: to one end of the thing (\"walk_to\" a point) and to the other",
-            );
-        }
         let Some(stages) = f.get("stages") else {
             let does = some(f, "steps") || some(f, "effects");
             if !does && f.get("hatch").is_none() && f.get("ends").is_none() {
@@ -101,19 +85,6 @@ pub fn acts_worded(entry: &Json) -> Result<(), (&'static str, String)> {
         }
     }
     Ok(())
-}
-
-/// Whether act `f` says it is walked either way and is two walks, to two named points (#11808).
-fn two_ends(f: &Json) -> bool {
-    let to = |s: &Json| match s.get("step").and_then(Json::str) {
-        Some("walk_to") => s.get("point").and_then(Json::str).map(str::to_owned),
-        _ => None,
-    };
-    let ends: Vec<_> = (f.get("steps").and_then(Json::arr).unwrap_or(&[]).iter())
-        .map(to)
-        .collect();
-    f.get("either_way") == Some(&Json::Bool(true))
-        && matches!(&ends[..], [Some(a), Some(b)] if a != b)
 }
 
 /// Whether a timer starts act `f`, named `form`: it says so, or an act of the entry sets a timer for it.
@@ -257,11 +228,6 @@ mod tests {
                 "sets a field",
             ),
             (r#"{"stage": "done", "effects": SET}"#, "stage:", "has no"),
-            (
-                r#"{"either_way": true, "steps": WAIT}"#,
-                "either_way:",
-                "an act of two walks",
-            ),
             (
                 r#"{"who": "world", "starts": "timer", "stage": "done", "stages": [{"effects": SET}]}"#,
                 "stages:",
