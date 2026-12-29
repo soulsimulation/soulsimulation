@@ -307,6 +307,11 @@ function faceMaterialFor(map: THREE.Texture, art: boolean): THREE.Material {
   return (e.std ??= new THREE.MeshStandardMaterial({ map, roughness: 0.85, metalness: 0 }));
 }
 const isFaceMaterial = (m: THREE.Material | undefined) => { const map = (m as THREE.MeshBasicMaterial | undefined)?.map, e = map ? faceMaterials.get(map) : undefined; return !!e && (e.std === m || e.art === m); };
+/** #8120: a thing left the picture on a phone in a very large world: the graphics card's copies of its boards' pictures go now, not when the engine next
+ *  collects. Another board with the same picture sends it up again as it is next drawn. */
+export function letGoPictures(root: THREE.Object3D | undefined): void {
+  if (pictureCap < Infinity) root?.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined; if (o.name === 'sign-face' && isFaceMaterial(m)) m!.map!.dispose(); });
+}
 
 /** #9129: a library picture, loaded once and shared by every face that shows it; null until it has loaded (`ready` is
  *  then called once, when it has), and for good when it does not load. */

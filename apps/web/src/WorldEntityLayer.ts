@@ -34,7 +34,7 @@ import {isSprayShape} from './fx/water.ts';
 import { meshFor, type MeshBuilder, type MeshCtx } from './gen-mesh/index.ts';
 import { makeRoom } from './gen-mesh/ecology.mesh.ts';
 import { letGoFaces } from './gen-mesh/kits/slide.ts';
-import { keepFewSignPictures } from './gen-mesh/kits/sign.mesh.ts';
+import { keepFewSignPictures, letGoPictures } from './gen-mesh/kits/sign.mesh.ts';
 import { keepFewFacePictures } from './gen-mesh/faces.ts';
 import { clearBuildingPrefetch, keepFewBuildings, prefetchBuilding, releaseBuildingWorkersWhenIdle } from './gen-mesh/building.mesh.ts';
 import { buildSliceMs, nextTask } from './next-task.ts';
@@ -241,7 +241,7 @@ export class WorldEntityLayer {
     this.forget(id);
     if (d.inst) this.instancer.remove(d.inst, id);
     else this.takeDown(d);
-    this.drawn.delete(id); this.left(id); this.staticRevision++; this.streamStats.unloaded++; if (this.streaming?.phone) letGoFaces(id);
+    this.drawn.delete(id); this.left(id); this.staticRevision++; this.streamStats.unloaded++; if (this.streaming?.phone) { letGoFaces(id); letGoPictures(d.obj); }
   }
   /** Distinct picture/pool owners of geometry, including children attached after a lazy asset arrives. Pool prototypes
    * remain owners even when their last instance unloads. A replacement is retained before the previous owner leaves. */
