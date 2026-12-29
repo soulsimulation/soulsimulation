@@ -251,6 +251,182 @@
      }
     }
    }
+  },
+  {
+   "name": "a_can_filled_at_the_water_tank_leaves_the_tank_that_much_less",
+   "state": {
+    "actor": "b1",
+    "now_us": 20000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "c1": {
+      "kind": "eden:watering_can"
+     },
+     "t1": {
+      "kind": "eden:mars_water_tank"
+     },
+     "b1": {
+      "hands": {
+       "left": "c1",
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "c1",
+      "form": "fill",
+      "args": {
+       "from": "t1"
+      }
+     },
+     "receipt": "w1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "water",
+        "n": 28,
+        "to": 897500,
+        "by": -2500
+       },
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 5000,
+        "by": 2500
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:filled",
+        "node": "c1",
+        "changes": [
+         0,
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "eden:watering_can",
+     "fields": {
+      "water": 5000
+     }
+    },
+    "t1": {
+     "kind": "eden:mars_water_tank",
+     "fields": {
+      "water": 897500
+     }
+    }
+   }
+  },
+  {
+   "name": "a_nearly_empty_tank_gives_the_can_what_is_left",
+   "state": {
+    "actor": "b1",
+    "now_us": 20000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "c1": {
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 0
+      }
+     },
+     "t1": {
+      "kind": "eden:mars_water_tank",
+      "fields": {
+       "water": 300
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "c1",
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "c1",
+      "form": "fill",
+      "args": {
+       "from": "t1"
+      }
+     },
+     "receipt": "w1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "water",
+        "n": 28,
+        "to": 0,
+        "by": -300
+       },
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 300,
+        "by": 300
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:filled",
+        "node": "c1",
+        "changes": [
+         0,
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "eden:watering_can",
+     "fields": {
+      "water": 300
+     }
+    },
+    "t1": {
+     "kind": "eden:mars_water_tank",
+     "fields": {
+      "water": 0
+     }
+    }
+   }
   }
  ]
 }

@@ -61,7 +61,7 @@ test('A2: the kettle fills from a sink, a tap, a washbasin, a rain barrel or a d
 });
 
 test('what a kettle and a watering can are filled at: each kind on their lists ships, holds water in their unit, and has a place to stand at it', () => {
-  const files = ['kitchen/sink', 'kitchen/tap', 'washing/washbasin', 'washing/drinking_fountain', 'washing/trough', 'water/rain_collector'];
+  const files = ['kitchen/sink', 'kitchen/tap', 'washing/washbasin', 'washing/drinking_fountain', 'washing/trough', 'water/rain_collector', 'scenery/mars_water_tank'];
   const sources = new Map(files.map(f => [load(`content/kinds/${f}.json`)].map(e => [e.kind, e])[0]));
   for (const file of ['kitchen/kettle', 'garden/watering_can']) {
     const held = load(`content/kinds/${file}.json`);
