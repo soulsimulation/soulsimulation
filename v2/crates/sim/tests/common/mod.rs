@@ -183,10 +183,10 @@ pub fn walked(
             return Err("it does not come to an end".into());
         }
         ladder.step(&mut c, t).map_err(said)?;
-        let p = c.controller.body(me).map_err(said)?.pose;
+        let p = c.controller.body(me).ok_or("it is gone")?.pose;
         line.push((p.frame.node, p.position));
     }
-    let end = c.controller.body(me).map_err(said)?.pose;
+    let end = c.controller.body(me).ok_or("it is gone")?.pose;
     let off = dist(
         Vec3::new(goal.x, 0, goal.z),
         Vec3::new(end.position.x, 0, end.position.z),
