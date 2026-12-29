@@ -25,13 +25,10 @@
 //!   anything that stands a body still walks over loose things, on purpose.
 //! - **Round what hangs too low** (#8145, `under`). The ground is cut for a usual body; a taller one's line goes round
 //!   what its head would meet.
-//! - **Room beside walls** (#11952, `habit`). A body the narrowest ways leave less room than others keep walks with that
-//!   room only where they do; elsewhere its line is moved off the walls.
 //! - **Through water** (#3225, [`water`]): a body that may wade or swim walks a route across shore links, its ground
 //!   and gait changing at each shore.
 //! - **Integers.** Positions in µm, time in µs.
 
-mod habit;
 mod lying;
 pub mod stall;
 pub mod town;
