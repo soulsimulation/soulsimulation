@@ -7,8 +7,10 @@ const V=()=>new THREE.Vector3();
 const P=(o:THREE.Object3D)=>o.getWorldPosition(V());
 /** Palm down and fingers gently curled toward the keys. Solve the wrist once,
  * preserving that orientation; no body/root, seat, bone length or score changes. */
-export function posePianoHand(arm:Arm,origin:THREE.Vector3,goal:THREE.Vector3,fwd:THREE.Vector3,right:THREE.Vector3,keyY:number,[ahead,,aside,size]:PlayedAt,lift:number,weight:number,sampleSkin:(visit:(p:THREE.Vector3)=>void)=>void){
+export function posePianoHand(arm:Arm,origin:THREE.Vector3,goal:THREE.Vector3,ahead_:THREE.Vector3,right_:THREE.Vector3,keyY:number,[ahead,,aside,size,askew]:PlayedAt,lift:number,weight:number,sampleSkin:(visit:(p:THREE.Vector3)=>void)=>void){
  if(arm.fingers.length!==16||weight<=0)return;
+ // square to the keys, however the body stands to them
+ const c=Math.cos(askew),s=Math.sin(askew),fwd=V().addScaledVector(ahead_,c).addScaledVector(right_,s),right=V().addScaledVector(ahead_,-s).addScaledVector(right_,c);
  const before=weight<1?[arm.upper,arm.lower,arm.hand,...arm.fingers,...arm.thumb].map(o=>({o,q:o.quaternion.clone(),p:o.position.clone()})):[];
  const f=palm(arm,V()).sub(P(arm.hand)).normalize(),across=P(arm.fingers[1]).sub(P(arm.fingers[13]));
  across.addScaledVector(f,-across.dot(f)).normalize();

@@ -606,8 +606,8 @@ export class V2Bridge {
   /** #12026: where thing `id` is touched, at `t`: the places its entry names for that, at its own size. */
   private playedAt(id: string, t: number): PlayedAt[] {
     const n = this.nodes.get(id); if (!n) return [];
-    const size = timesOf(n), k = 1000 * size;
-    return [...this.pointsOf(n.kind).values()].flatMap((p) => { const at = p.role === 'contact' ? this.worldMm(id, [p.at[0] * k, p.at[1] * k, p.at[2] * k], t) : null; return at ? [{ at: [at[0], at[2], at[1]] as const, size }] : []; });
+    const size = timesOf(n), k = 1000 * size, w = this.world(id, 0, t), x = w && rotate(w.q, [1, 0, 0]), along = x ? Math.atan2(x[2], x[0]) : 0;
+    return [...this.pointsOf(n.kind).values()].flatMap((p) => { const at = p.role === 'contact' ? this.worldMm(id, [p.at[0] * k, p.at[1] * k, p.at[2] * k], t) : null; return at ? [{ at: [at[0], at[2], at[1]] as const, size, along }] : []; });
   }
 
   /** #11931: who plays what, by the things' own links. */

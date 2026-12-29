@@ -32,10 +32,10 @@ const raw = (n: number, kind: string, parent: number | null, at: number[], rot =
   [6, new Map<number, unknown>(music ? [[MUSIC, music]] : [])], [7, new Map<number, unknown>([[2, at], [3, rot]])], [8, new Map([[1, T0]])]]);
 
 /** Where the page has the hands of who stands `out` m before a thing of `kind`, `size` times its kind's, and plays it; and once it has stopped. */
-function playedAt(kind: string, size: number, out: number): [unknown, unknown] {
+function playedAt(kind: string, size: number, out: number, askew = 0): [unknown, unknown] {
   const bridge = new V2Bridge({ rulesVersion: 'test/1' }), give = (m: object) => bridge.receive(m as never);
   const thing = (playing: boolean): NodeRec => ({ ...nodeRec(raw(THING, kind, PLACE, [3 * S, 0, 2 * S], [Q, 0, 0, 0], playing ? 'calm' : 'silent')), scale: Math.round(size * S), ...(playing ? { links: [['eden:player', name(BODY)]] } : {}) }) as NodeRec;
-  const body = nodeRec(raw(BODY, 'souls:body@1', PLACE, [3 * S, 0, (2 + out) * S], turned(-90)));
+  const body = nodeRec(raw(BODY, 'souls:body@1', PLACE, [3 * S, 0, (2 + out) * S], turned(-90 + askew)));
   give({ t: 'snapshot', s: { nodes: [nodeRec(raw(PLACE, 'souls:place@1', null, [0, 0, 0])), body, thing(false)], removed: [] } });
   for (let s = 0; s < 10; s += 0.5) give({ t: 'part', p: { number: s * 2, from: T0 + s * S, to: T0 + (s + 0.5) * S, nodes: s === 2 ? [thing(true)] : s === 6 ? [thing(false)] : [], removed: [], samples: [] } });
   const at = (s: number) => { const tick = (T0 + s * S) / TICK_US, c = [...bridge.view.takes.chunks as unknown as { take: unknown; fromTick: number; toTick: number }[]].reverse().find((x) => x.fromTick <= tick && tick < x.toTick)!;
@@ -44,8 +44,8 @@ function playedAt(kind: string, size: number, out: number): [unknown, unknown] {
 }
 
 test('where the hands go is the place the thing names for it, at its own size, from where the body is', () => {
-  for (const size of [0.8, 1, 1.25]) {
-    const [plays, after] = playedAt('eden:keyboard_stand@1', size, 0.45), want = [0.45 - 0.06 * size, 0.858 * size, 0, size];
+  for (const size of [0.8, 1, 1.25]) for (const askew of [0, 20, -20]) {
+    const [plays, after] = playedAt('eden:keyboard_stand@1', size, 0.45, askew), want = [0.45 - 0.06 * size, 0.858 * size, 0, size, -askew * Math.PI / 180];
     assert.ok(Array.isArray(plays) && want.every((x, i) => Math.abs((plays as number[])[i] - x) < 0.002), `${size}: ${JSON.stringify(plays)}, not ${JSON.stringify(want)}`);
     assert.equal(after ?? null, null, 'and none long after');
   }
@@ -53,9 +53,10 @@ test('where the hands go is the place the thing names for it, at its own size, f
 });
 
 test('of several places the nearest before the body, and none behind it or out of reach', () => {
-  const at = (x: number, y: number, z: number, size = 1) => ({ at: [x, y, z] as const, size });
-  assert.deepEqual(handsAt([at(900, 800, 0), at(500, 900, 100, 2)], [0, 0, 0], 0), [0.5, 0.9, 0.1, 2]);
-  assert.deepEqual(handsAt([at(0, 800, 500)], [0, 0, 100], Math.PI / 2), [0.4, 0.8, 0, 1]);
+  const at = (x: number, y: number, z: number, size = 1, along = Math.PI / 2) => ({ at: [x, y, z] as const, size, along });
+  assert.deepEqual(handsAt([at(900, 800, 0), at(500, 900, 100, 2)], [0, 0, 0], 0), [0.5, 0.9, 0.1, 2, 0]);
+  assert.deepEqual(handsAt([at(0, 800, 500, 1, 0)], [0, 0, 100], Math.PI / 2), [0.4, 0.8, 0, 1, 0]);
+  assert.deepEqual(handsAt([at(500, 800, 0, 1, 0)], [0, 0, 0], 0), [0.5, 0.8, 0, 1, 0], 'at its short side: as it faces');
   assert.equal(handsAt([at(-300, 800, 0), at(2000, 800, 0), at(300, 800, 1000)], [0, 0, 0], 0), null);
 });
 
@@ -66,7 +67,7 @@ test('the hands strike the keys at every size, sitting and standing, and lie ove
     for (const wire of Object.keys(CHARACTER_WIRE)) {
       const tpl = await template(wire);
       // where the keys are from the body: a keyboard one stands at, a piano one sits at (its bench and its keys at its own size), a side of its bench
-      const plays = [0.8, 1, 1.25].flatMap((k) => [[`standing, ${k}`, k, [0.45 - 0.06 * k, 0.858 * k, 0, k]], [`sitting, ${k}`, k, [0.55 * k, 0.78 * k, 0, k], 0.475 * k], [`on a side of the bench, ${k}`, k, [0.55 * k, 0.78 * k, 0.25 * k, k], 0.475 * k]] as [string, number, [number, number, number, number], number?][]);
+      const plays = [0.8, 1, 1.25].flatMap((k) => [[`standing, ${k}`, k, [0.45 - 0.06 * k, 0.858 * k, 0, k, 0]], [`standing askew, ${k}`, k, [0.45 - 0.06 * k, 0.858 * k, 0, k, 0.35]], [`standing askew the other way, ${k}`, k, [0.45 - 0.06 * k, 0.858 * k, 0, k, -0.35]], [`sitting, ${k}`, k, [0.55 * k, 0.78 * k, 0, k, 0], 0.475 * k], [`on a side of the bench, ${k}`, k, [0.55 * k, 0.78 * k, 0.25 * k, k, 0], 0.475 * k]] as [string, number, [number, number, number, number, number], number?][]);
       for (const [how, k, at, seat] of plays) await t.test(`${wire}: ${how}`, () => {
         const views = new HumanViews(), m = most[how] ??= [Infinity, -Infinity, Infinity, -Infinity];
         views.setTemplates([tpl]);
@@ -80,7 +81,7 @@ test('the hands strike the keys at every size, sitting and standing, and lie ove
             for (const arm of v.arms) {
               const hand = press[arm.side > 0 ? 0 : 1], p = new THREE.Vector3(); let over = Infinity, depth = 0;
               for (const { mesh, points } of skins.get(arm) ?? skins.set(arm, skinOf(root, arm)).get(arm)!) for (const n of points) {
-                mesh.getVertexPosition(n, p).applyMatrix4(mesh.matrixWorld); const on = (p.x - at[0]) / k; if (Math.abs(on) > 0.08) continue;
+                mesh.getVertexPosition(n, p).applyMatrix4(mesh.matrixWorld); const on = (p.x * Math.cos(at[4]) + p.z * Math.sin(at[4]) - at[0]) / k; if (Math.abs(on) > 0.08) continue;
                 const d = p.y - at[1] - (on >= 0.005 && on <= 0.075 ? 0.025 : 0.0125) * k; if (d < over) { over = d; depth = on; }
               }
               m[0] = Math.min(m[0], over); m[1] = Math.max(m[1], over); m[2] = Math.min(m[2], depth); m[3] = Math.max(m[3], depth);
