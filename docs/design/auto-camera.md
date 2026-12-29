@@ -46,7 +46,8 @@ nothing goes back. Its seed is the time the page loads (a take may give one), so
 This is the default. What `?director=stories` adds stands below it.
 
 - **Worth.** A paired gesture 10.5, a conversation 10 (12 within 10 s of a line), a talk circle or a presentation 9, a
-  game, a dance together, a ride or an arrival 8.5, speaking alone 7, doing something 6, resting in company 4, walking
+  game, a dance together, a ride or an arrival 8.5, speaking alone 7, doing something 6, a short
+  move of the hands or a step up a ladder 4 (up to `HANDS_LINGER` 5 s between two counted in), resting in company 4, walking
   1.5, idle 0.5, asleep 0.3 (`activityScore`, `candidates`). Something new gets 4 more. Under `LANDMARK_SCORE` (2.5)
   nothing is going on, and views and turns begin.
 - **Draw.** A seeded draw among those within `BAND` (20 %) of the best; who, where and how was shown in the last `NOVELTY`

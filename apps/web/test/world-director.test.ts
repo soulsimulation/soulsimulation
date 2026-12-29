@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldDirector,candidates,landmarkPose,MIN_HOLD,MIN_CUT,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
+import {WorldDirector,activityScore,candidates,landmarkPose,ACTING,HANDS_LINGER,MIN_HOLD,MIN_CUT,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
 import {WorldBroadcast,subjectFraction} from '../src/WorldBroadcast.ts';
 import {fakeStage,loaded} from './broadcast-stage-fake.ts';
+import {DRAWS} from '../src/v2-engine/draws.generated.ts';
 
 const L:Landmark[]=[{id:'commons',label:'Commons',p:[35,20,35],target:[8,1,0]},{id:'market',label:'Market',p:[83,12,42],target:[70,1,29]}];
 const body=(id:string,x:number,z:number,activity='idle',y=0)=>({id,p:[x,y,z],activity});
@@ -468,5 +469,28 @@ test('#11098: two Souls whose places both stay covered, and no view: no change t
     const d=new WorldDirector(seed,{cast:true,stories:true}),heads:number[]=[];let key:string|undefined,since=0;
     for(let t=0;t<120;t+=.25){const c=d.choose({bodies:[body('a',0,0,'idle'),body('b',40,0,'idle')],speaking:new Map(),now:t,landmarks:[],daylight:.8,stories:[]});if(c&&c.key!==key){key=c.key;since=t;heads.push(t);}if(key&&t-since>=3)d.reject(key,t,true);}
     const gaps=heads.slice(2).map((x,i)=>x-heads[i+1]);assert.ok(heads.length>5&&gaps.every(g=>g>=6),`seed ${seed}: ${heads}`);
+  }
+});
+
+// #10945: what Souls do counts. (greetings of two are their pair's: a hug without its other half is nothing to film)
+test('every move the world can make counts as doing something, but for looking about and a greeting of two',()=>{
+  const quiet=new Set(['look','look-around','shrug','slump','stargaze','hug','high-five','fist-bump','handshake']);
+  const doing=new Set(Object.values(DRAWS).filter(d=>!d.hold&&d.activity).map(d=>d.activity!));
+  assert.ok(doing.size>30);
+  for(const a of doing)assert.equal(activityScore(a).score>=ACTING,!quiet.has(a),`${a}: ${activityScore(a).score}`);
+  for(const a of ['climb-up','climb-down','reach','own-loop:3','own-once:0'])assert.ok(activityScore(a).score>=ACTING,a);
+  for(const a of ['idle','walk','get-up','sleep','sit',''])assert.ok(activityScore(a).score<ACTING,a);
+});
+
+test('the camera goes to whoever pours or pushes, stays between two pushes, and leaves when they are done',()=>{
+  for(const does of ['clip:pour','operate','row']){
+    const d=new WorldDirector(2,{cast:true}),end=60;
+    // three moves of 3 s with 3 s between them, over and over, until 60 s; the two others only stand there
+    const input=(t:number):DirectorInput=>({bodies:[body('hands',30,0,t<end&&t%6<3?does:'idle'),body('b',0,0),body('c',-30,4)],speaking:new Map(),now:t,landmarks:L});
+    const on:string[]=[];for(let t=0;t<end;t+=.25)on.push(d.choose(input(t))?.key??'none');
+    const theirs=on.filter(k=>k==='soul:hands').length/on.length,runs=on.filter((k,i)=>k==='soul:hands'&&on[i-1]!==k).length;
+    assert.ok(theirs>=.35,`${does}: ${theirs} of the time`);assert.ok(runs<=3,`${does}: ${runs} times, not once a push`);
+    const after:string[]=[];for(let t=end+HANDS_LINGER+MIN_HOLD;t<end+60;t+=.25)after.push(d.choose(input(t))?.key??'none');
+    assert.ok(!after.includes('soul:hands'),`${does}: ${[...new Set(after)].join()}`);
   }
 });

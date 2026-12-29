@@ -167,6 +167,12 @@ const TIER2: Record<string, { label: string; why: string; phase: string }> = {
   arrival: { label: 'arriving', why: 'arrived', phase: 'walking' },
   going: { label: 'going', why: 'going to a thing', phase: 'walking' },
 };
+/** #10945: what Souls do with things and on ladders, by the activity it is drawn with. AT_LENGTH goes on for a while (pouring,
+ *  filling, rowing, lifting weights, a world's own movement that repeats); HANDS is one short move (a push, a pull, a touch,
+ *  taking and putting down, a step up a ladder, a world's own movement played once), HANDS_LINGER s of rest between two of
+ *  them counted in. */
+const AT_LENGTH = /^(clip:.+|own-loop:\d+|row|lift-weights)$/, HANDS = /^(operate|touch|reach|climb-up|climb-down|keys:.+|own-once:\d+)$/;
+export const HANDS_LINGER = 5;
 const RESTING = /^(sit|warm|sit-ground|rest)$/;
 /** #6506: what is no gesture: standing, walking, sitting, lying. */
 const PLAIN = /^(idle|stand|walk|jog|run|turn|stroll|sit|lie|sleep|rest)/;
@@ -174,7 +180,8 @@ export function activityScore(activity = ''): { score: number; label: string } {
   const a = activity.replace(/^mars:/, '');
   if (/present|talk-floor/.test(a)) return { score: 9, label: 'presenting' };
   if (/ride|balloon/.test(a)) return { score: 8, label: 'riding' };
-  if (WORKING.test(a)) return { score: 6, label: 'busy' };
+  if (WORKING.test(a) || AT_LENGTH.test(a)) return { score: 6, label: 'busy' };
+  if (HANDS.test(a)) return { score: ACTING, label: 'busy' };
   if (/convers|talk|listen/.test(a)) return { score: 5, label: 'talking' };
   if (RESTING.test(a)) return { score: 2.5, label: 'resting' }; // with company it becomes 4; alone, see candidates()
   if (/swim|tread/.test(a)) return { score: .8, label: 'swimming' };
@@ -420,7 +427,7 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.offered = null; this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
+  reset() { this.offered = null; this.work.clear(); this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. `atOnce` (#7924): the shot
    *  on screen has had nothing to see for a while: it is left at once, not held to MIN_CUT after its cut. */
   reject(key: string, now: number, atOnce = false) {
@@ -497,6 +504,7 @@ export class WorldDirector {
 
   choose(input: DirectorInput): DirectorChoice | null {
     if (!this.stories && input.stories) input = { ...input, stories: undefined };
+    input = { ...input, bodies: this.stillAt(input) };
     const now = input.now;
     // The opening starts when the town views are available (the Eden scenery may arrive a moment after people).
     // A placeholder framing before the scenery loads does not count against cut discipline: the opening is the real first cut.
@@ -553,6 +561,19 @@ export class WorldDirector {
     this.rememberTalk();
     return choice;
   }
+  /** #10945: the bodies, with whoever stands or sits for a moment between two moves at a thing (HANDS_LINGER) still at it. */
+  private stillAt(input: DirectorInput): readonly DirectorBody[] {
+    const now = input.now;
+    for (const [id, w] of this.work) if (w.until <= now || w.until > now + HANDS_LINGER) this.work.delete(id);
+    return input.bodies.map((b) => {
+      const a = b.activity ?? '';
+      if (HANDS.test(a) || AT_LENGTH.test(a)) { this.work.set(b.id, { activity: a, until: now + HANDS_LINGER }); return b; }
+      const was = this.work.get(b.id); if (!was) return b;
+      if (a === '' || a === 'idle' || RESTING.test(a)) return { ...b, activity: was.activity };
+      this.work.delete(b.id); return b;
+    });
+  }
+  private work = new Map<string, { activity: string; until: number }>();
   /** #10946: the scene the viewer stays on is on screen, at once (a press is no cut of the director's). It goes on seeing
    *  and counting what is shown, so that it knows afterwards what has been on. */
   private staying(stay: SubjectChoice, input: DirectorInput): SubjectChoice {
