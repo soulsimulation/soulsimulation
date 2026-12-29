@@ -4948,7 +4948,8 @@ fn walk_by_form(facts: &str, at: &str, today: &str, verb: &str, tag: &str) -> Wa
 }
 
 /// The rows of `track` (as [`Walked`]'s) where the body stood on the open ground on wading ground or water, by Eden's
-/// own walk map (`facts`): a walker (hands, no wading or swimming) may never be there.
+/// own walk map (`facts`): a walker (hands, no wading or swimming) may never be there. The map answers for whole
+/// millimetres, and a walk may keep to the water's very edge: a row counts only with no dry ground a millimetre from it.
 fn wet_rows(facts: &str, track: &[(u64, Id, f64, f64)]) -> Vec<(u64, f64, f64)> {
     let im = import_eden::load(&std::fs::read_to_string(facts).unwrap()).expect("Eden loads");
     let ground = im.nodes["ground"];
@@ -4961,14 +4962,20 @@ fn wet_rows(facts: &str, track: &[(u64, Id, f64, f64)]) -> Vec<(u64, f64, f64)> 
     )
     .expect("the town");
     let all = sim::routes::WADE | sim::routes::SWIM;
+    let beside = [(-1_000, 0), (1_000, 0), (0, -1_000), (0, 1_000)];
     track
         .iter()
         .filter(|t| t.1 == ground)
         .filter(|t| {
             let at = replica::pose::Vec3::new((t.2 * 1e6) as i64, 0, (t.3 * 1e6) as i64);
-            town.map
+            let wet = town
+                .map
                 .spot_for(ground, at, all)
-                .is_some_and(|s| town.map.piece(s.piece).ground != sim::gaits::Ground::Dry)
+                .is_some_and(|s| town.map.piece(s.piece).ground != sim::gaits::Ground::Dry);
+            wet && !beside.iter().any(|(x, z)| {
+                let by = replica::pose::Vec3::new(at.x + x, 0, at.z + z);
+                town.map.spot_for(ground, by, 0).is_some()
+            })
         })
         .map(|t| (t.0, t.2, t.3))
         .collect()
@@ -5144,6 +5151,18 @@ fn i3890_a_soul_walks_round_the_park_pond() {
             .map(|r| r.join().unwrap())
             .collect::<Vec<_>>()
     });
+    // The measure itself: a row on the line that is the water's edge in the west is not wet, one 5 mm past it and one 1 m
+    // past it are.
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let ground = import_eden::load(&text).expect("Eden loads").nodes["ground"];
+    let rows = [
+        (-18.445_112, 112.728_4),
+        (-18.440_21, 112.727_41),
+        (-17.465, 112.531),
+    ]
+    .map(|(x, z)| (0, ground, x, z));
+    let wet: Vec<_> = rows[1..].iter().map(|r| (r.0, r.2, r.3)).collect();
+    assert_eq!(wet_rows(&facts, &rows), wet);
     let mut wrong = Vec::new();
     for (at, w) in &walks {
         // The shores in their order (south, east, north, west, south): each the next one the track comes within 3 m of.
