@@ -27,6 +27,12 @@ export const KINDS_DIR = join(ROOT, 'content/kinds');
 const GRIPLESS = JSON.parse(readFileSync(new URL('./cases/no-crew-grips.json', import.meta.url), 'utf8'));
 export const NO_CREW_GRIPS = Object.freeze(Object.values(GRIPLESS).filter(Array.isArray).flat());
 
+/** Acts of the library in which a Soul stands still (`kind form`): where that is right, and where its own moves are still to be written.
+ *  The second list only gets shorter (its ceiling: stands-still.test.mjs). */
+export const STANDS_STILL = Object.freeze(JSON.parse(readFileSync(new URL('./cases/stands-still.json', import.meta.url), 'utf8')));
+const STILL_LISTED = new Set([...Object.keys(STANDS_STILL.right), ...Object.keys(STANDS_STILL.still_to_write)]);
+const STILL_US = 10_000_000;
+
 export const RULES = Object.freeze({
   exact: 'needs are plain data and exact: no float, nothing in ticks',
   targets: 'the act names every thing: a named argument, a ranked fallback or a described target from the closed list',
@@ -52,6 +58,7 @@ export const WARNINGS = Object.freeze({
   'seat-holds-thing': 'an act that seats a Soul and also changes its thing keeps every other act off the whole thing from the walk to it on',
   'part-any-place': 'an act\'s "part" that lists no choices offers every place of the thing: its seats, points and areas alike',
   'place-names-larger': 'a place names a kind larger than the room it states: it takes that kind all the same',
+  'stands-still': 'an act that keeps a Soul standing for ten seconds or more with no move of its own: it is seen to do nothing',
   'slot-renumbered': 'a release gave a slot of this kind another number, so worlds made before it keep the kind\'s old entry',
 });
 
@@ -294,6 +301,13 @@ export function warnings(entry) {
       fix: 'list the places that fit in "of"',
     });
     const steps = f.steps ?? [], effects = f.effects ?? [];
+    // standing still is meant where the Soul sits or lies, and where it looks at something first
+    const still = steps.findIndex((s, i) => s.step === 'wait' && s.us >= STILL_US && !steps.slice(0, i).some(b => b.step === 'settle' || b.step === 'sit') && !(steps[i - 1]?.step === 'move' && steps[i - 1].move === 'look'));
+    if ((f.starts ?? 'act') === 'act' && still >= 0 && !STILL_LISTED.has(`${entry.kind} ${fn}`)) out.push({
+      rule: 'stands-still', form: fn, field: 'steps', path: `forms.${fn}.steps[${still}]`,
+      reason: `a Soul stands still for ${steps[still].us / 1_000_000} s here: nothing shows that it does "${fn}"`,
+      fix: `give the time to a move: {"step": "move", "move": "craft", "at": "<a contact point>", "for_s": ${Math.floor(steps[still].us / 1_050_000)}} and a short wait after it, so that the effects still come at the end; where standing still is right, let it look first: {"step": "move", "move": "look", "at": "<a point>"}`,
+    });
     const placed = e => e.change === 'reparent' && e.what === 'actor' && (isArg(e.into) || Object.hasOwn(entry.slots ?? {}, e.into));
     if ((f.starts ?? 'act') !== 'act' || f.stages || !(steps.some(s => s.step === 'sit') || effects.some(placed))) continue;
     // moves made where the body stands, once it has walked to a standing place, are the body's own (a dancer's)
