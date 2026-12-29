@@ -704,6 +704,8 @@ export class CreatorKinds {
     }
     return this.selfs.get(key) ?? undefined;
   }
+  /** Whose copy that is: the thing's own, or for one put there since that of the scene's things of its kind. */
+  private copyOf(n: NodeLike): string | undefined { return layerDraws(n) ? n.def : this.oldDefs.get(plain(n.kind)); }
   private selfDrawn(kind: string): Drawn | undefined {
     const d = this.defined(kind);
     if (d) return d.follow?.laid || hasTextFaces(d.def as SignDef) || hangs(d.def) ? d : undefined;
@@ -716,7 +718,7 @@ export class CreatorKinds {
   /** #10372: the state a thing of this record, today's or another moment's, is drawn by as the layer's `e` (`look` gives a
    *  thing its state so); its words are not in it. */
   stateOf(n: NodeLike, e: { def?: string }, resolvedDef: (ref: string) => unknown): Record<string, Shown> {
-    const by = this.drawnAs(n), d = [this.defs.get(by), this.selfDrawn(by), this.selfs.get(`${by} as ${n.def}`), this.shapes.get(by)].find((x) => x?.def.ref === e.def);
+    const by = this.drawnAs(n), d = [this.defs.get(by), this.selfDrawn(by), this.selfs.get(`${by} as ${this.copyOf(n)}`), this.shapes.get(by)].find((x) => x?.def.ref === e.def);
     // without its origin: `thingState` hands on the words of a thing that has one
     const state = d ? (d.fields ? Object.fromEntries(Object.entries(shownState(n.fields as Fields | undefined, d)).filter(([k]) => reads(d, k))) : {}) : drawnState(thingState({ ...n, origin: undefined }) ?? {}, (e.def ? resolvedDef(e.def) : null) as Parameters<typeof drawnState>[1]);
     return { ...state, tint: '', ...paintState(n) };
@@ -819,7 +821,8 @@ export class CreatorKinds {
       if (n.roam) return; // #10179: the world itself moves it, and the page draws it where it goes (WorldMovedBodies.ts)
       if (n.fields?.[F_SILL] !== undefined && !layerDraws(n)) return; // #11801: a window a creator put in
       const by = this.drawnAs(n);
-      let self = this.selfDrawn(by) ?? (layerDraws(n) && n.def && !this.defs.has(by) ? this.changing(by, n.def, m) : undefined);
+      const copy = this.copyOf(n);
+      let self = this.selfDrawn(by) ?? (copy && !this.defs.has(by) ? this.changing(by, copy, m) : undefined);
       // #11612: a model that has a part that hangs itself is kept, unless the thing is shown as another kind
       if (self && by === n.kind && !self.follow?.laid && !hasTextFaces(self.def as SignDef)) {
         const eid = layerDraws(n) ? n.origin : undefined, ref = eid ? this.replaced.get(eid)?.original ?? m.entities.get(eid)?.def : this.oldDefs.get(plain(n.kind));

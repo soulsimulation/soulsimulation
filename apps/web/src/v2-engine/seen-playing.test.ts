@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { kitWhen } from '../../../../packages/generators/src/kit.ts';
 import { CreatorKinds, kindDef } from './creator-kinds.ts';
+import { entityId } from './entity-id.ts';
 import { setKindEntries } from './kind-entries.ts';
 import type { LayerLike } from './world-state.ts';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
@@ -86,14 +87,17 @@ test('and in a scene of before, whose copy of the thing knows no such change; a 
       const k = new CreatorKinds(), models = new Map<string, unknown>([[ref, copy]]), entities = new Map<string, { id: string; def: string; state?: Record<string, unknown> }>([['e_0001', { id: 'e_0001', def: ref }]]);
       const layer = { seq: 1, model: { entities, defs: models, resolvedDef: (r: string) => models.get(r) } };
       const seen = (music: string) => {
-        k.apply([nodeRec(raw(PLACE, 'souls:place@1', null, [0, 0, 0])), { ...nodeRec(thing('eden:guitar_stool@1', music)), origin: 'e_0001', def: ref }] as never, []);
+        // (the scene's own stool, and one a creator put there since, which has no copy of its own and borrows the scene's)
+        const own = { ...nodeRec(thing('eden:guitar_stool@1', music)), origin: 'e_0001', def: ref }, put = nodeRec(raw(4, 'eden:guitar_stool@1', PLACE, [3_000_000, 0, 0], music));
+        k.apply([nodeRec(raw(PLACE, 'souls:place@1', null, [0, 0, 0])), own, put] as never, []);
         const d = k.next(layer as unknown as LayerLike, 0);
         for (const m of (d?.diff.defs ?? []) as Kit[]) models.set(m.ref, m);
         for (const e of (d?.diff.upserts ?? []) as { id: string; def: string }[]) entities.set(e.id, e);
         if (d) layer.seq = d.seq;
-        const e = entities.get('e_0001')!; return there(models.get(e.def), e.state ?? {});
+        return [own, put].flatMap((n, i) => { const e = entities.get(i ? entityId(n.id) : 'e_0001')!; return [there(models.get(e.def), e.state ?? {}), there(models.get(e.def), k.stateOf(n as never, e, (x) => models.get(x)))]; });
       };
-      assert.deepEqual([seen('silent'), seen('calm'), seen('silent')], [10, playing, 10]);
+      // (each as it is drawn now, and as a look back draws it)
+      assert.deepEqual([seen('silent'), seen('calm'), seen('silent')], [10, playing, 10].map((n) => [n, n, n, n]));
     }
   } finally { setKindEntries(new Map()); }
 });
