@@ -300,10 +300,10 @@ export class WorldEntityLayer {
       const c = this.streamEye, d = (e: Entity) => { const p = (e as { p?: unknown }).p; return Array.isArray(p) ? Math.hypot(Number(p[0]) - c.x, Number(p[2]) - c.z) : 0; };
       this.farQueue = [...m.entities.values()].filter((e) => !this.farForms.has(e.id) && !this.whole.has(e.id) && !this.drawn.has(e.id) && this.farBig(e)).sort((a, b) => d(a) - d(b));
     }
-    const q = this.farQueue, t0 = performance.now(); let tries = 0;
+    const q = this.farQueue, t0 = performance.now(); let tries = 0, made = false;
     for (const e of q.slice(0, 4)) if (!this.farPending.has(e.id) && !this.farAsked.has(e.id)) { this.farAsked.add(e.id); this.prefetchBuildings(m, [e], this.farPending); }
     m.readPass(() => {
-      while (q.length && performance.now() < until && tries++ < 40) {
+      while (q.length && !made && performance.now() < until && tries++ < 40) {   // one whole shape a frame: it is let go before the next is made
         const e = q[0]!, def = m.resolvedDef(e.def);
         if (this.farPending.has(e.id)) { q.push(q.shift()!); if (q.length < 5) break; continue; }
         if (!def || m.entities.get(e.id) !== e || this.drawn.has(e.id)) { q.shift(); this.farAsked.delete(e.id); continue; }
@@ -314,7 +314,7 @@ export class WorldEntityLayer {
         if (!built) { this.farForms.set(e.id, { e, mesh: null }); this.farStats.none++; (this.farStats.kinds[def.ref ?? e.def] ??= 0); this.farStats.kinds[def.ref ?? e.def]!++; continue; }
         if (typeof built.userData.instanceKey === 'string' && instanceable(built)) { this.retainGeometry(built); disposeObject(built); this.releaseGeometry(built); this.keepWhole(e); continue; }
         const n = corners(built); if (n > 0 && n < LIGHT_CORNERS) { this.retainGeometry(built); disposeObject(built); this.releaseGeometry(built); this.keepWhole(e, 'light'); continue; }
-        const wp = m.worldPose(e), mesh = new THREE.Mesh(NO_SHAPE, farMaterials()); mesh.name = 'far form'; mesh.position.set(wp.x, wp.y, wp.z); mesh.rotation.set(0, wp.yaw, 0); applyTilt(mesh, e); mesh.scale.setScalar(wp.s); mesh.updateMatrix(); mesh.matrixAutoUpdate = false; mesh.raycast = () => {};
+        made = true; const wp = m.worldPose(e), mesh = new THREE.Mesh(NO_SHAPE, farMaterials()); mesh.name = 'far form'; mesh.position.set(wp.x, wp.y, wp.z); mesh.rotation.set(0, wp.yaw, 0); applyTilt(mesh, e); mesh.scale.setScalar(wp.s); mesh.updateMatrix(); mesh.matrixAutoUpdate = false; mesh.raycast = () => {};
         this.retainGeometry(built); const g = farGeometry(built, mesh.matrix); disposeObject(built); this.releaseGeometry(built);
         if (!g) { this.keepWhole(e, 'empty'); continue; }
         mesh.geometry = g; mesh.castShadow = mesh.receiveShadow = true;
