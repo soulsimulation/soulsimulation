@@ -108,6 +108,26 @@ pub trait Reach {
         None
     }
 
+    /// #11808: where point `at` of `node`'s own frame, µm, lies when the thing is drawn in its parent's frame along a line
+    /// or an outline of its own (a bridge laid from bank to bank), in that parent's frame: where a walk to it goes.
+    /// `None` for any other thing: its point is off its own place.
+    fn laid(&self, _node: Id, _at: replica::pose::Vec3) -> Option<replica::pose::Vec3> {
+        None
+    }
+
+    /// #11864: where the body of `mine` may go down as it says, clear of what stands there, of every other body and of
+    /// the ground those of `others` take: where it stands, or the nearest place a few steps off. With `again` it walked
+    /// there for this and stands within a walk's end of the place: only other bodies are asked about. `None`: the world
+    /// knows nothing of the ground it stands on, and it goes down where it is.
+    fn free_ground(
+        &self,
+        _mine: &crate::forms::free_ground::Lain,
+        _others: &[crate::forms::free_ground::Lain],
+        _again: bool,
+    ) -> Option<crate::forms::free_ground::Free> {
+        None
+    }
+
     /// #8300: where on `target` its point `point` is, in its frame, µm, now and once its fields `sets` (by number) take
     /// those values: None unless the point rides a moving part of it.
     fn touch(

@@ -291,6 +291,11 @@ fn op(o: &Op) -> Value {
             (3, Value::Uint(*field)),
             (4, Value::Array(rows.clone())),
         ]),
+        Op::LinkOut { link, field } => map(vec![
+            (1, Value::Uint(9)),
+            (2, link.to_value()),
+            (3, Value::Uint(*field)),
+        ]),
     }
 }
 
@@ -428,9 +433,17 @@ fn read_op(v: &Value) -> R<Op> {
                 _ => Op::RowsOut { node, field, rows },
             })
         }
+        9 => {
+            only(&[1, 2, 3], "a link out")?;
+            let link = m.get(&2).ok_or("the link to take out")?;
+            Ok(Op::LinkOut {
+                link: read_id(link).map_err(|r| r.to_string())?,
+                field: uint(m.get(&3), "the field of its row")?,
+            })
+        }
         n => Err(format!(
             "operation kind {n}: 1 place, 2 move, 3 set, 4 remove, 5 doorway, 6 link, 7 rows, \
-             8 rows out"
+             8 rows out, 9 link out"
         )),
     }
 }
@@ -778,7 +791,10 @@ mod tests {
             rows: rows.clone(),
         };
         let out = Op::RowsOut { node, field, rows };
-        let batch = Asked::Batch(vec![put, out], None);
+        // #11801: and a link with its row.
+        let link = Id::new(crate::ids::Scope([7; 16]), 4).unwrap();
+        let link_out = Op::LinkOut { link, field: 22 };
+        let batch = Asked::Batch(vec![put, out, link_out], None);
         assert_eq!(asked(&parameters_of(&batch)), Ok(batch));
     }
 

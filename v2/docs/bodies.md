@@ -525,7 +525,10 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   done on the ground (`ground` in `content/moves`: push-ups, sit-ups, stargazing, yoga) is refused it
   `move-needs-ground`, the move and the slot's thing in its words (#5729): the slot keeps it on its feet. One marked `lying` as well (sit-ups, stargazing) is made by a body lying in a slot, on a
   bench or in a hammock, its legs the slot's; a body that sits is refused it `resource-held`. On open ground
-  or a floor, not in a slot, it makes them as any move. A form
+  or a floor, not in a slot, it makes them as any move, on ground that is free: as long as the body is tall and as wide
+  as it is, with nobody else and no thing in it (#11864, `sim::forms::free_ground`). Where that is not free the body turns,
+  or walks at most 3 m by a walk of its own act; with no such place it is refused `no-free-ground`. An act of its own that
+  ends in a posture on the ground (`sit`, `kneel`, `lie`) does the same before it ends. A form
   whose last walk is to the standing slot it hands the actor into, followed only by moves with no point and pauses,
   is handed in right after that walk, before its moves; its effect lands at that hand-off, and its run holds only that
   slot, not the whole thing (#5873: each dancer's turn holds its own spot, so several dance at once). A standing slot
@@ -699,6 +702,20 @@ start sets it, in a record without an event, on each body that does not say what
 before the field; an hour that ran out while the world was down); one already asleep then says since when it went to
 lie down. The world alone writes it: an edit that sets it is refused `edit.wind-down`. A restart rebuilds it from the records after its checkpoint; a body the checkpoint has lying on the ground
 sleeps on, and one wandering or walking out starts its hour again.
+
+**Out of the way in one's sleep (#11528).** Whoever sleeps on a floor before the only way of somebody's walk (a doorway, a
+step or stairs, at its near end or its far one, with no room beside) is walked aside by the world. Once that walk has come
+no nearer for 3 s it is planned again round the shut way (`Town::plan_off`), so a second way out is taken first; with none,
+the ladder names who lies there (`sim::unstick::lying`), and `Bodies::sleepers_aside` has the sleeper rise, walk a few steps
+in a straight line and lie down again. The place is the nearest on that floor whose middle, head and feet are clear of every
+way's end near it, and never ground others build on (#11441), so whoever is moved is moved once; nobody goes twice for one walk, and a second walk that waits meanwhile
+waits for the same sleeper. The walk's clock stands while it waits, 20 s at most, and its act is timed anew from there. The
+sleeper stays `asleep` since when it was and keeps what it holds; its agent's next act has the body at once, and a restart
+on the way leaves it lying where it is. Written on the sleeper as `souls:step-aside`: 1 the walker, 2 its order, 3 the
+sleeper, 4 from, 5 to, and 7 the way it slept before. Never moved: one awake, in a place of a thing, held by an act, an order
+or a carry, or who takes part in an activity or holds somebody. With one of those in the way, or nowhere to lie, the walk ends
+`goal-unreachable` and says who is there. The wind-down lays nobody down before a way either: one whose time runs out there
+walks those few steps first.
 
 ## The code hatch, shape only
 

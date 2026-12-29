@@ -92,9 +92,13 @@ deletes; the slug stays reserved, and a restore brings the world back at the sam
 
 A new-engine world's page shows a Soul's pairing request on the page the owner already has open (first day, 25 Nov):
 signed in, it asks the directory `POST /v1/pair/waiting` `{world}` every 2 s, with `world` the engine's name for it (the
-inline config's `v2World`, else the page's slug; never the stream's folder, which on soul.game is the world's id). The directory answers `{waiting: [{code, device, label, soul, age, former}]}`: that
-world's Soul requests still pending, asked in the last ten minutes from the same address as the page (the address is kept
-in memory only, never stored). The card shows the code for the owner to match against the agent's before Approve; the
+inline config's `v2World`, else the page's slug; never the stream's folder, which on soul.game is the world's id). The directory answers `{waiting: [{code, device, label, soul, age, former, yours, near}]}`: that
+world's Soul requests still pending, asked in the last ten minutes. New Soul's text carries a mark of the page it was copied
+from (`POST /v1/pair/mark` `{world}` → `{mark}`, in the text as `instructions.md?for=<mark>`), and the agent's request brings
+it as `for`: such a request is `yours: true` on that person's pages, from any network, and nobody else sees or answers it
+(403 `not-offered`). One with no mark (client 0.6.43 and older, or an agent that began by itself) is `yours: false` and listed
+to pages at the same address as the agent (`near`; the address is kept in memory only, never stored): a small line with its
+code, or, on a page whose person pressed New Soul and still waits, a card that asks to compare the code (#11909). The card shows the code for the owner to match against the agent's before Approve; the
 agent's own link (`/pair?code=…`) still works from anywhere. A request answered there leaves the waiting list; the open
 card then reads `POST /v1/account/souls` again, and the one Soul of the person's on that world that was not theirs when
 the card opened is the approved one: the card says it is arriving, closes when its body is in the picture and the camera
