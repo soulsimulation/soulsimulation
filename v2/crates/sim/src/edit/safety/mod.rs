@@ -54,7 +54,8 @@
 //!   point, from the slot up to [`SEATED`] above it. A body shut in by the change is named cut off first (#3280).
 //! - **Partway across a link** (#3280): a body crossing a doorway, stair, ramp or ladder ([`Who::crossing`]) runs the
 //!   crossing to an end. A change that removes the link or newly blocks it (its passage filled, an end covered)
-//!   buries the body in it; one that leaves neither end's piece with a way out cuts it off.
+//!   buries the body in it, and so does one that sets the link elsewhere, by more than half its width (#11801: a
+//!   doorway moved along its wall); one that leaves neither end's piece with a way out cuts it off.
 //!   A last way that is as it was and counts as shut only because a better one went (above) buries nobody on it.
 //! - **A zone with no open ground** (`ground` none): no ground is cut, so only what a body uses is judged.
 //!
@@ -319,6 +320,24 @@ impl Sides {
                     let spot = self.before.map.spot_near(at.0, p, AT_EDGE);
                     spot.is_some_and(|b| there(&b.piece))
                 })
+        })
+    }
+}
+
+impl Sides {
+    /// Whether the change leaves `link` open but elsewhere, so that who is partway across it stands in what is there now:
+    /// one of its ends more than half its width from where it was, on the same floor.
+    fn goes_from_under(&self, link: Id) -> bool {
+        let of = |side: &Side| side.map.link_ends(link);
+        let (Some((wide, was)), Some((_, now))) = (of(&self.before), of(&self.after)) else {
+            return false;
+        };
+        was.into_iter().zip(now).any(|ends| match ends {
+            (Some((floor, a)), Some((on, b))) if floor == on => {
+                let d = [a[0] - b[0], a[1] - b[1]];
+                wide > 0 && 4 * (d[0] * d[0] + d[1] * d[1]) > wide * wide
+            }
+            _ => false,
         })
     }
 }
@@ -1312,6 +1331,9 @@ impl Guard {
             };
             // One counted as shut though nothing was put on it (#9127) is no way out, and buries nobody on it.
             if was.is_none() && now.is_some_and(|n| n != LAST_NOW) {
+                return fail(BURIES, None);
+            }
+            if s.goes_from_under(link) {
                 return fail(BURIES, None);
             }
             let out = |side: &Side, ends: &[u32]| ends.iter().any(|&q| side.out_piece(q, w.has));
