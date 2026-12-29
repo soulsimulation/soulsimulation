@@ -1,0 +1,98 @@
+// #11931: whoever plays an instrument alone is drawn playing it: the world says so by the thing's `player` link and its `music`, live and
+// in a look back, whose links are read from the bundle.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { V2Bridge, entityOf } from './bridge.ts';
+import { nodeRec, playersIn, withPlayers } from './history-nodes.ts';
+import { publicLinks, type NodeRec } from './source/source.ts';
+import { nativeId } from './source/carry-fields.ts';
+import { V2History } from './history.ts';
+import type { Seeked } from './history-worker.ts';
+import { TICK_US } from './takes.ts';
+import { contentKinds } from './step-stretch.ts';
+import { setKindFields } from './world-state.ts';
+
+
+setKindFields(contentKinds().state as never);
+const Q = 2 ** 30, S = 1_000_000, T0 = 1_000_000_000_000, MUSIC = 28;
+const id = (n: number) => [new Uint8Array(16), n], name = (n: number) => nativeId(id(n)), everyone = new Map([[1, 1]]);
+const raw = (n: number, kind: string, parent: number | null, at: number[], music?: string) => new Map<number, unknown>([[1, id(n)], [2, kind], ...(parent === null ? [] : [[3, id(parent)]] as [number, unknown][]),
+  [6, new Map<number, unknown>(music ? [[MUSIC, music]] : [])], [7, new Map<number, unknown>([[2, at], [3, [Q, 0, 0, 0]]])], [8, new Map([[1, T0]])]]);
+const PLACE = 0, BODY = 1, THING = 2;
+const thing = (kind: string, music: string) => raw(THING, kind, PLACE, [0, 0, 0], music), body = () => raw(BODY, 'souls:body@1', PLACE, [0, 0, 900_000]);
+const link = (type = 'eden:player@1', audience: unknown = everyone) => new Map<number, unknown>([[1, type], [2, [id(BODY), id(THING)]], [3, 0], [4, audience]]);
+const entity = entityOf(name(BODY));
+type Drawn = { activity?: string; state?: { instrument?: string } };
+const shown = (chunks: readonly { take: unknown; fromTick: number; toTick: number }[], at: number) => {
+  const tick = at / TICK_US, c = [...chunks].reverse().find((x) => x.fromTick <= tick && tick < x.toTick)!; assert.ok(c, `a take holds ${(at - T0) / S} s`);
+  const e = sampleTake(c.take as Take, (at - c.fromTick * TICK_US) / S).entities, [drawn] = Object.entries(e).flatMap(([k, x]) => (k.startsWith(entity) ? [x as unknown as Drawn] : [])); assert.ok(drawn);
+  return [drawn.activity, drawn.state?.instrument ?? null];
+};
+
+/** The live page: the thing plays and has its player from `on` to `off`. */
+function live(kind: string, on = 2, off = 6, more: (s: number) => object = () => ({}), type = 'eden:player') {
+  const bridge = new V2Bridge({ rulesVersion: 'test/1' }), give = (m: object) => bridge.receive(m as never);
+  const rec = (playing: boolean): NodeRec => ({ ...nodeRec(thing(kind, playing ? 'calm' : 'silent')), ...(playing ? { links: [[type, name(BODY)]] } : {}) });
+  give({ t: 'snapshot', s: { nodes: [nodeRec(raw(PLACE, 'souls:place@1', null, [0, 0, 0])), nodeRec(body()), rec(false)], removed: [] } });
+  for (let s = 0; s < 10; s += 0.5) give({ t: 'part', p: { number: s * 2, from: T0 + s * S, to: T0 + (s + 0.5) * S, nodes: s === on ? [rec(true)] : s === off ? [rec(false)] : [], removed: [], samples: [], ...more(s) } });
+  return (s: number) => shown(bridge.view.takes.chunks as never, T0 + s * S);
+}
+
+test('a player is drawn playing while the music sounds, and rests when it stops', () => {
+  for (const [kind, instrument] of [['eden:drum_kit@1', 'drums'], ['eden:piano@1', 'piano'], ['eden:keyboard_stand@1', 'piano'], ['eden:music_stand_violin@1', 'violin'], ['eden:music_stand_cello@1', 'cello'], ['eden:music_stand_viola@1', 'viola']]) {
+    const at = live(kind);
+    assert.deepEqual([at(1), at(4), at(8)], [['idle', null], ['play-music', instrument], ['idle', null]], kind);
+  }
+});
+
+test('a guitar is drawn in the hand that holds it, and another link is no player', () => {
+  assert.deepEqual(live('eden:guitar_stool@1')(4), ['idle', null]);
+  assert.deepEqual(live('eden:piano@1', 2, 6, undefined, 'eden:listener')(4), ['idle', null]);
+});
+
+test('a step, a move of its own and a thing in its hand come first, and it plays on after them', () => {
+  const walks = live('eden:piano@1', 1, 9, (s) => (s >= 4 && s < 6 ? { samples: [0, 0.25].map((d) => [name(BODY), name(PLACE), null, T0 + (s + d) * S, 0, 0, 900_000 + (s + d - 4) * 1_000_000]) } : {}));
+  assert.deepEqual([walks(3)[0], walks(5)[0], walks(8)[0]], ['play-music', 'walk', 'play-music']);
+  const waves = live('eden:piano@1', 1, 9, (s) => (s === 4 ? { moves: [{ body: name(BODY), name: 'souls:wave@1', start: T0 + 4 * S, ends: [T0 + 6 * S] }] } : {}));
+  assert.deepEqual([waves(3)[0], waves(5)[0], waves(8)[0]], ['play-music', 'wave', 'play-music']);
+  const cup = nodeRec(raw(3, 'eden:cup@1', BODY, [0, 0, 0])), holds = live('eden:piano@1', 1, 9, (s) => (s === 4 ? { nodes: [cup] } : s === 6 ? { removed: [cup.id] } : {}));
+  assert.deepEqual([holds(3)[0], holds(5)[0], holds(8)[0]], ['play-music', 'idle', 'play-music']);
+});
+
+/** A bundle's links: made at 2 s and unmade at 6 s, or written in the state it begins with. */
+const bundle = (written: boolean, off = 6, l = link()) => new Map<number, unknown>([[5, new Map([[2, written ? [[id(9), l]] : []]])], [6, new Map([[8, [
+  ...(written ? [] : [new Map<number, unknown>([[2, T0 + 2 * S], [7, [new Map<number, unknown>([[1, 5], [2, id(9)], [3, l.get(1)], [4, l.get(2)], [5, 0], [6, l.get(4)]])]]])]),
+  new Map<number, unknown>([[2, T0 + off * S], [7, [new Map<number, unknown>([[1, 6], [2, id(9)]])]]])]]])]]);
+
+test('who plays is read from a bundle\'s public links, as the live page reads a record\'s', () => {
+  assert.deepEqual(playersIn(bundle(false)), [[T0 + 2 * S, name(THING), [name(BODY)]], [T0 + 6 * S, name(THING), []]]);
+  assert.deepEqual(playersIn(bundle(true)), [[0, name(THING), [name(BODY)]], [T0 + 6 * S, name(THING), []]]);
+  for (const l of [link('eden:listener@1'), link('souls:player@1'), link('eden:player@1', new Map([[1, 2]]))]) assert.deepEqual(playersIn(bundle(true, 6, l)), []);
+  assert.deepEqual(publicLinks([[null, 'eden:player@1', id(BODY), everyone]], nativeId), [['eden:player', name(BODY)]]);
+  assert.deepEqual([playersIn(null), playersIn(new Map())], [[], []]);
+});
+
+/** A look back over the ten seconds of a bundle in which the music begins at 2 s and never says that it stops. */
+async function past(written: boolean) {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/history/' };
+  const nodes = [raw(PLACE, 'souls:place@1', null, [0, 0, 0]), body(), thing('eden:drum_kit@1', written ? 'calm' : 'silent')].map(nodeRec);
+  const told = written ? [] : [{ at: T0 + 2 * S, nodes: [nodeRec(thing('eden:drum_kit@1', 'calm'))], removed: [], samples: [] }];
+  const with_ = withPlayers(playersIn(bundle(written)), T0, nodes, told, (at, list) => ({ at, nodes: list, removed: [], samples: [] }));
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: 10 * S, next: null, nodes: with_.nodes, samples: [], timeline: { from: T0, transitions: with_.transitions } };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const back = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' });
+  return async (from: number) => { const chunks = await back.chunks((T0 + from * S) / TICK_US, (T0 + 9 * S) / TICK_US, 40); return (s: number) => shown(chunks as never, T0 + s * S); };
+}
+
+test('a look back shows it too, from wherever it begins, and until the player leaves, also when the thing says nothing of it', async () => {
+  const seek = await past(false), all = await seek(0);
+  assert.deepEqual([all(1), all(4), all(8)], [['idle', null], ['play-music', 'drums'], ['idle', null]]);
+  const later = await seek(4), back = await seek(0);
+  assert.deepEqual([later(5), later(8), back(1), back(5)], [['play-music', 'drums'], ['idle', null], ['idle', null], ['play-music', 'drums']]);
+  const begun = await (await past(true))(0);
+  assert.deepEqual([begun(1), begun(8)], [['play-music', 'drums'], ['idle', null]], 'playing already as the bundle begins');
+});

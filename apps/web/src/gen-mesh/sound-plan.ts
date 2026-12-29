@@ -127,11 +127,13 @@ export function tuneEnds(things: Iterable<string>, table: (thing: string) => rea
   return out;
 }
 /** #8134: the bodies (by the page's entity id) whose music the world publishes: each at an end of a tune row's link of
- *  a thing that sounds (a band's player). Their sound is that row's, from the entry; the page's own scores, found by
+ *  a thing that sounds (a band's player), and (#11931) each `player` of a thing that sounds by itself (a drum kit's).
+ *  Their sound is that row's, from the entry; the page's own scores, found by
  *  an old activity's name (a piano's, a drum kit's, a flute's), are not played for them. */
 export function entryPlayers(E: LinkEnds | null): Set<string> {
   if (!E?.sounders || !E.looks) return new Set();
   const looks = E.looks.bind(E), ends = tuneEnds(E.sounders(), (id) => looks(id)?.table ?? [], E);
+  for (const id of E.sounders()) for (const b of E.ends(id, 'player') ?? []) ends.add(b);
   return new Set([...ends].map((b) => E.entity?.(b) ?? b));
 }
 /** A thing held by a body at the end of a tune row's link gives way: its own tune rows are silent, and it is heard

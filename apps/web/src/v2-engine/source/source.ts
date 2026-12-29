@@ -38,6 +38,8 @@ export type NodeRec = {
    *  to its activity's node and `souls:reserves` or `souls:moves-at` to the thing it is using; and (#6484) its kinds'
    *  own links (a band's `eden:player`), which the soundscape reads. Absent when it has none. */
   links?: [string, string][];
+  /** #11931: who plays it, in a look back, whose records come without their links (history-nodes.ts `withPlayers`). */
+  players?: string[];
   /** Solids `[cx, cz, hx, hz, yaw mdeg, y0, y1, tag, abs]` mm in its own frame (import-eden's field 12). */
   solids?: number[][];
   /** Slots `[n, x, y, z, yaw mdeg, capacity]` mm (field 13). */
@@ -264,6 +266,9 @@ export function publicSoul(links: unknown): string | null {
 export const USES = new Set(['souls:reserves', 'souls:moves-at']);
 /** C05 (#5345): the link types a node's record keeps for the page (`camera/world-facts.ts`). */
 export const WORLD_LINKS = new Set(['souls:member', ...USES]);
+
+/** #11931: whether a link type is a kind's own `player`: whoever plays the thing. */
+export const isPlayer = (link: string) => /^(?!souls:)[^:]+:player$/.test(link.split('@')[0]);
 
 /** C05: the public links of `WORLD_LINKS` types and (#6484) of kinds' own (`<namespace>:<link>`, a band's `player`) in a
  *  query node's key 9, `[type, other end]` (the other end as `key` names a node); undefined when there are none. A row not

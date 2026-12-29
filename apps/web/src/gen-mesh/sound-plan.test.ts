@@ -293,7 +293,8 @@ test('#8134: a band\'s players are heard by its entry\'s row: the page\'s scores
   const looks = (t: string) => ({ table: t === stand ? [linkRow] : [ownRow], state: {}, values: () => undefined, at: null });
   const E: LinkEnds = { ...ensemble(['p1', 'p2']), sounders: () => [stand, 'piano', 'harp'], looks, entity: (b) => `v2_${b}` };
   assert.deepEqual([...entryPlayers(E)].sort(), ['v2_p1', 'v2_p2']);
-  assert.deepEqual([...entryPlayers({ ...E, sounders: () => ['piano', 'harp'] })], [], 'an instrument played alone keeps the page\'s score');
+  assert.deepEqual([...entryPlayers({ ...E, sounders: () => ['piano', 'harp'] })], [], 'who plays is not known: the page\'s score');
+  assert.deepEqual([...entryPlayers({ ...E, sounders: () => ['drums'], ends: (t, l) => (t === 'drums' && l === 'player' ? ['p2'] : null) })], ['v2_p2'], '#11931: played alone, the kit is heard once, by its own row');
   assert.deepEqual([...entryPlayers(null)], [], 'no published world: every score plays');
 });
 

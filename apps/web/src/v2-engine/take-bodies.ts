@@ -178,6 +178,17 @@ export function instrumentOf(kind: string | undefined): string | null {
   return null;
 }
 
+/** #11931: whoever a thing is played by: the ends of its kind's own `player` link, while its `music` is not `silent`. */
+export type Plays = { at: number; kind: string | null };
+export const sounds = (state: Record<string, unknown> | null) => typeof state?.music === 'string' && state.music !== 'silent';
+/** The instrument the body plays by the world's record at `t`, or null. A guitar or a bass is held, and drawn in the hand that holds it (#11483). */
+export function soloAt(plays: readonly Plays[] | undefined, t: number): string | null {
+  let kind: string | null = null;
+  for (const p of plays ?? []) { if (p.at > t) break; kind = p.kind; }
+  const instrument = kind && instrumentOf(kind);
+  return instrument === 'guitar' || instrument === 'bass' ? null : instrument;
+}
+
 /** A change of what a body holds: world time (µs) and the prop, null when its hands are empty again. */
 export type Held = { at: number; prop: string | null };
 
