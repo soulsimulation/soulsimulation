@@ -786,9 +786,9 @@ fn given_boxes(
             for (id, at) in out {
                 let [x, z] = [at.x, at.z].map(|v| v as f64 / 1e6);
                 open.push(format!(
-                    "{} would have boxes for the first time, and would shut off the ground at ({x:.1}, {z:.1}) m: it \
-                     stays as it was, walked through, until a Soul has taken it away from there or a start finds \
-                     another way to that ground",
+                    "{} would have its kind's boxes for the first time, and would shut off the ground at ({x:.1}, \
+                     {z:.1}) m: it stays as it was, walked through, until a Soul has taken it away from there or a \
+                     start finds another way to that ground",
                     called(tree, id)
                 ));
                 left.insert(id, sim::borders::SHUTS);
@@ -822,7 +822,7 @@ fn given_boxes(
                     "an opening made in it",
                 ),
                 false => (
-                    "would have boxes for the first time",
+                    "would have its kind's boxes for the first time",
                     sim::borders::SHUTS,
                     "another way there",
                 ),

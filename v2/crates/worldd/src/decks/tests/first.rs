@@ -17,13 +17,31 @@ impl W {
         Engine::new(header, self.rules.clone(), vec![], scope).with_loads(&self.entries)
     }
 
-    /// One of `kind` on the open ground at `at`, mm, put down before its kind had a box.
+    /// One of `kind` on the open ground at `at`, mm, as it was put down before its kind had a box: an edit today would give
+    /// it that.
     fn old_one(&mut self, kind: &str, at: [i64; 2]) -> Id {
-        let mut op = self.place((1, self.ground), kind, BTreeMap::new());
-        if let Op::Place { at: spot, .. } = &mut op {
-            spot.position = Vec3::new(at[0] * 1000, 0, at[1] * 1000);
-        }
-        self.edit_with(vec![op], false).expect("put down")[&1]
+        let (node, ground) = (self.ids.mint().unwrap(), self.ground);
+        let pose = Pose {
+            frame: Frame {
+                node: ground,
+                slot: None,
+            },
+            position: Vec3::new(at[0] * 1000, 0, at[1] * 1000),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: ground,
+                height: 0,
+            },
+        };
+        let change = Change::Create {
+            node,
+            kind: Name::new(kind).unwrap(),
+            pose,
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        self.write(vec![by_world(ground, change)]);
+        node
     }
 
     fn write(&mut self, mut effects: Vec<Effect>) -> usize {
@@ -160,23 +178,23 @@ fn a_start_puts_no_first_box_into_somebody() {
     assert_eq!(w.looked(&[at, other], &[sits]).0, [at, other]);
 }
 
-/// Before a house's only door, close to its front: the house keeps its way out. One with room before the door gets its box.
+/// Before a house's door, close to its front: the house keeps its way out. One with room before the door gets its box.
 #[test]
-fn a_start_gives_no_first_box_before_a_houses_only_door() {
+fn a_start_gives_no_first_box_close_before_a_houses_door() {
     let w = W::new();
     let town = w.town();
     let house = town.buildings.iter().find_map(|b| {
-        let out = |l: &&sim::links::Link| l.nodes.contains(&w.ground) && l.blocked.is_none();
-        let ways: Vec<_> = b.links.iter().filter(out).collect();
-        let [l] = &ways[..] else { return None };
-        l.door?;
+        let out = |l: &&sim::links::Link| {
+            l.door.is_some() && l.blocked.is_none() && l.nodes.contains(&w.ground)
+        };
+        let l = b.links.iter().find(out)?;
         let [p, q] = [0, 1].map(|k| b.place.point(l.line[k]).unwrap());
         Some(match l.ends[1]?.floor == w.ground {
             true => (p, q),
             false => (q, p),
         })
     });
-    let (within, before) = house.expect("a house with one door");
+    let (within, before) = house.expect("a house with a door");
     let [dx, dz] = [before.x - within.x, before.z - within.z].map(|v| v / 1000);
     let long = (dx * dx + dz * dz).isqrt();
     let clear = Size::Standard.radius_mm() + sim::ground::MARGIN;
