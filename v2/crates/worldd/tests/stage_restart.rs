@@ -519,6 +519,27 @@ fn born(dir: &Path, n: u64, lineage: Scope) -> (Client, Id) {
     born_on(dir, n, lineage, None)
 }
 
+/// `soul` gets on `ride`. Told that its seats are away, it waits as long as it is told and asks again: a merry-go-round
+/// stands for half a minute and then goes round for as long (#11280). Any other refusal fails.
+fn gets_on(soul: &mut Client, ride: Id, clock: &Mutex<Clock>) {
+    let from = clock.lock().unwrap().at();
+    while let Err((r, said)) = soul.act_said("eden:board", Some(ride), BTreeMap::new()) {
+        let now = clock.lock().unwrap().at();
+        println!("#11280 not aboard yet at {now}: {r}: {said}");
+        assert_eq!(r, "boarding-frame-away", "aboard {ride:?}: {said}");
+        assert!(now - from < 180_000_000, "aboard {ride:?}: {said}");
+        let s = away_for(&said).unwrap_or_else(|| panic!("no seconds in: {said}"));
+        clock.lock().unwrap().run_to(now + s * 1_000_000);
+    }
+}
+
+/// In how many seconds a ride that is away is back, from the refusal's words: "in 30 s".
+fn away_for(said: &str) -> Option<i64> {
+    let words: Vec<&str> = said.split_whitespace().collect();
+    let at = |w: &[&str]| w[0] == "in" && w[2].trim_end_matches(';') == "s";
+    words.windows(3).find(|w| at(w))?[1].parse().ok()
+}
+
 /// [`born`], in a world on `clock` when there is one.
 fn born_on(dir: &Path, n: u64, lineage: Scope, clock: Option<&Arc<Mutex<Clock>>>) -> (Client, Id) {
     let had: Vec<Id> = last_rows(dir).into_keys().collect();
@@ -722,7 +743,7 @@ fn i10108_seats_a_new_entry_no_longer_moves_lose_their_courses() {
 
 /// #8827: a Soul is never taken to be where what it rides was placed. Aloft in a balloon, and while a carousel turns,
 /// a set-down is refused and the thing stays in the hand. While the balloon waits at its stop, where it was placed, and
-/// when the carousel stands at its next stop, 4 m from where the rider got on, a thing is put down by the rider.
+/// when the carousel stands again, a thing is put down by the rider.
 ///
 /// It does not cover a world that runs behind its clock: the test moves the clock, so the tick an act is judged at is
 /// never late (#9548).
@@ -747,20 +768,19 @@ fn i8827_a_rider_under_way_sets_nothing_down_where_the_ride_was_placed() {
         let stop = t.stopped(at).ok().flatten();
         stop.map_or(0, |s| s.left / S)
     };
-    // Just after the balloon has come to its stop, and longer before the carousel next turns, so that all board; and a
-    // minute on from here, for each to take its bowl first.
-    let from = now() + 60 * S;
+    // Just after the balloon has come to its stop, so that both board; and four minutes on from here, for each to take
+    // its bowl first and for one to get on the carousel.
+    const FIRST: i64 = 240 * S;
+    let from = now() + FIRST;
     let at = (0..400_000)
         .map(|s| from + s * S)
-        .find(|at| {
-            (53..59).contains(&left(&flight, *at)) && (75..115).contains(&left(&seats[&1], *at))
-        })
-        .expect("a moment when both wait");
+        .find(|at| (53..59).contains(&left(&flight, *at)))
+        .expect("a moment when the balloon waits");
     let tell = |what: &str| {
         let (b, c) = (left(&flight, now()), left(&seats[&1], now()));
         println!("#8827 {what}: the balloon stays {b} s, the carousel {c} s");
     };
-    clock.lock().unwrap().run_to(at - 60 * S);
+    clock.lock().unwrap().run_to(at - FIRST);
     let [mut aloft, mut moored, mut turning] = [
         (1, balloon, "bowl"),
         (2, balloon, "bowl_3"),
@@ -772,10 +792,11 @@ fn i8827_a_rider_under_way_sets_nothing_down_where_the_ride_was_placed() {
             .expect("a bowl in hand");
         (soul, body, ride, things[bowl])
     });
-    assert!(now() <= at, "each has its bowl before the balloon comes");
-    clock.lock().unwrap().run_to(at);
     tell("bowls in hand");
-    for (soul, _, ride, _) in [&mut aloft, &mut moored, &mut turning] {
+    gets_on(&mut turning.0, turning.2, &clock);
+    assert!(now() <= at, "all that before the balloon comes");
+    clock.lock().unwrap().run_to(at);
+    for (soul, _, ride, _) in [&mut aloft, &mut moored] {
         soul.act("eden:board", Some(*ride), BTreeMap::new())
             .unwrap_or_else(|r| panic!("aboard {ride:?}: {r}"));
     }
@@ -816,10 +837,7 @@ fn i8827_a_rider_under_way_sets_nothing_down_where_the_ride_was_placed() {
     let down = put(&mut turning).expect("put down when it stands");
     let at = turn.at(now()).expect("at its stop").0;
     let by = [0, 1].map(|k| things_at("carousel")[k] + [at.x, at.z][k] / 1000);
-    println!(
-        "#8827 at its next stop: {} mm from the rider",
-        off(down, by)
-    );
+    println!("#8827 when it stands: {} mm from the rider", off(down, by));
     assert!(off(down, by) < 1_600, "by the rider: {down:?}, {by:?}");
 
     until(&|at| flight.at(at).expect("on its course").0.y > 10_000_000);
@@ -874,7 +892,7 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     const RIDES: [&str; 2] = ["carousel", "cable_car"];
     let d = scratch("i8849");
     let (dir, lineage, things) = seeded(&d);
-    // The test moves the world's clock (#6999): the carousel turns for 2.4 s, and a world on the machine's clock can
+    // The test moves the world's clock (#6999): the carousel turns for half a minute, and a world on the machine's clock can
     // judge an act as of a tick from before the turn, or answer it after (#9548).
     let (served, clock) = serve_clocked(&dir);
     let now = || clock.lock().unwrap().at();
@@ -888,32 +906,27 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
             .map(|s| (s.station, s.left / S))
     };
     let speed = |t: &Table, at: i64| t.at(at).expect("on its run").1;
-    // A moment when every ride stands for a minute and more (the cable car at its valley station, and longer than the
-    // carousel), so that all board.
+    // A moment when the cable car has two to three minutes left at its valley station, so that its rider boards, and the
+    // carousel's, and the carousel turns before the cable car runs.
     let from = now();
     let at = (0..400_000)
         .map(|s| from + s * S)
         .find(|at| {
-            let Some((_, c)) = left(first("carousel"), *at) else {
-                return false;
-            };
-            (70..100).contains(&c)
-                && left(first("cable_car"), *at)
-                    .is_some_and(|(k, w)| k == 0 && (c + 20..c + 60).contains(&w))
+            left(first("cable_car"), *at).is_some_and(|(k, w)| k == 0 && (165..175).contains(&w))
         })
-        .expect("a moment when both stand");
-    println!("#8849 both rides stand {} s from the start", at / S);
+        .expect("a moment when the cable car stands");
+    println!("#8849 the cable car stands {} s from the start", at / S);
     clock.lock().unwrap().run_to(at);
-    let [mut carousel, mut cable] =
-        [(1, "carousel", "bowl"), (2, "cable_car", "bowl_2")].map(|(n, name, held)| {
+    let [mut cable, mut carousel] =
+        [(2, "cable_car", "bowl_2"), (1, "carousel", "bowl")].map(|(n, name, held)| {
             let (mut soul, body) = born_on(&dir, n, lineage, Some(&clock));
             let (ride, bowl) = (things[name], things[held]);
             soul.act("eden:pick_up", Some(body), item(bowl))
                 .expect("a bowl in hand");
-            soul.act("eden:board", Some(ride), BTreeMap::new())
-                .unwrap_or_else(|r| panic!("aboard the {name}: {r}"));
+            gets_on(&mut soul, ride, &clock);
             (soul, body, name, ride, bowl)
         });
+    let (mut third, waits) = born_on(&dir, 3, lineage, Some(&clock));
     // Runs the world tick by tick until `when` holds of its time.
     let until = |what: &str, when: &dyn Fn(i64) -> bool| {
         let from = now();
@@ -1021,14 +1034,30 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     // The carousel, as it turns: its rider gets off next at its seat's own gate.
     let slot = seat(&carousel);
     let turns = &runs["carousel"][&slot];
-    // Asked at the first tick of its 2.4 s turn; that it was still turning when both were answered is checked.
+    // Asked at the first tick of its turn; that it was still turning when all were answered is checked.
     until("the carousel's turn", &|at| speed(turns, at) != Vec3::ZERO);
     let gate = stand_of("carousel", slot);
+    // #11280: nobody gets on while it turns: refused with when it stands again, and the asker is where it was.
+    let had = last_rows(&dir)[&waits];
+    let no = third.act_said("eden:board", Some(things["carousel"]), BTreeMap::new());
+    println!("#11280 asked while it turns: {no:?}");
+    let away = |no: &Result<Vec<u64>, (String, String)>| match no {
+        Err((r, said)) if r == "boarding-frame-away" => away_for(said),
+        _ => None,
+    };
+    if away(&no).is_none() {
+        faults.push(format!(
+            "boarding while it turns: {no:?}, not when it stands"
+        ));
+    }
+    if last_rows(&dir)[&waits] != had {
+        faults.push("the asker was moved by a ring that turns".to_owned());
+    }
     faults.extend(check(&mut carousel, gate, CAROUSEL));
     assert_ne!(
         speed(turns, now()),
         Vec3::ZERO,
-        "both answered while it turned"
+        "all answered while it turned"
     );
     let stop = turns.next(now(), None, 1)[0].station;
     faults.extend(landed(
@@ -1064,12 +1093,13 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
         [CABLE[0] + mountain[0], CABLE[1] + mountain[2]],
     ));
 
-    // A third Soul boards the carousel while it stands, past what was left at its gate; a fourth picks that bowl up
-    // there (a Soul in a seat is held by it and takes nothing).
-    let (mut third, _) = born_on(&dir, 3, lineage, Some(&clock));
-    until("the carousel's stop", &|at| {
-        speed(turns, at) == Vec3::ZERO && left(turns, at).is_some_and(|(_, l)| l >= 60)
-    });
+    // A third Soul asks for the carousel as it turns, waits for as long as it is told, and boards it then (#11280), past
+    // what was left at its gate; a fourth picks that bowl up there (a Soul in a seat is held by it and takes nothing).
+    until("the carousel's turn", &|at| speed(turns, at) != Vec3::ZERO);
+    let no = third.act_said("eden:board", Some(things["carousel"]), BTreeMap::new());
+    let s = away(&no).unwrap_or_else(|| panic!("not told when it stands: {no:?}"));
+    let then = now() + s * S;
+    clock.lock().unwrap().run_to(then);
     let aboard = third.act("eden:board", Some(things["carousel"]), BTreeMap::new());
     println!("#8849 a third Soul boards past the bowl: {aboard:?}");
     if let Err(r) = aboard {
@@ -1098,20 +1128,10 @@ fn i8926_two_things_left_on_one_seat_are_put_down_apart() {
     const S: i64 = 1_000_000;
     let d = scratch("i8926-two");
     let (dir, lineage, things) = seeded(&d);
-    // The test moves the world's clock, as in the test above: she leaves within the 2.4 s of a turn (#9548).
+    // The test moves the world's clock, as in the test above: the rider leaves while it turns (#9548).
     let (served, clock) = serve_clocked(&dir);
     let now = || clock.lock().unwrap().at();
     let runs = seat_runs(&dir, &clock, things["carousel"]);
-    // A moment when the carousel stands for a minute and more, so that its rider boards.
-    let from = now();
-    let at = (0..400_000)
-        .map(|s| from + s * S)
-        .find(|at| {
-            let stop = runs[&1].stopped(*at).ok().flatten();
-            stop.is_some_and(|st| (70..100).contains(&(st.left / S)))
-        })
-        .expect("a moment when it stands");
-    clock.lock().unwrap().run_to(at);
     let (mut soul, body) = born_on(&dir, 1, lineage, Some(&clock));
     let ride = things["carousel"];
     let bowls = [things["bowl"], things["bowl_2"]];
@@ -1119,8 +1139,7 @@ fn i8926_two_things_left_on_one_seat_are_put_down_apart() {
         soul.act("eden:pick_up", Some(body), item(b))
             .expect("a bowl in hand");
     }
-    soul.act("eden:board", Some(ride), BTreeMap::new())
-        .expect("aboard the carousel");
+    gets_on(&mut soul, ride, &clock);
     let (on, slot, ..) = last_rows(&dir)[&body];
     assert_eq!(on, ride, "aboard the carousel");
     let turns = &runs[&slot.expect("in a seat")];
@@ -1393,7 +1412,7 @@ fn i11118_a_world_saved_mid_turn_opens_on_the_rings_new_ways() {
         let text = facts_without(&d.join("entries"), &[]);
         let at = d.join("entries/big_wheel.json");
         let entry = std::fs::read_to_string(&at).unwrap();
-        let out = entry.replace("[0,27500,0]", "[0,27510,0]");
+        let out = entry.replace("[0,27190,-200]", "[0,27200,-200]");
         assert_ne!(out, entry, "the top gondola's point");
         std::fs::write(&at, out).unwrap();
         seeded_from(d, text, &[])

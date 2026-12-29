@@ -106,6 +106,14 @@
           "event": "vent_closed"
         }
       ]
+    },
+    "go_to_room": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": { "room": { "type": "part" } },
+      "needs": [],
+      "steps": [{ "step": "walk_to", "point": { "arg": "room" } }],
+      "effects": []
     }
   },
   "areas": {

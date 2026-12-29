@@ -103,7 +103,6 @@ impl NoReach {
                 walks.push((n.id(), form, point, at));
             }
         }
-        let reach = skills::form_runner::REACH;
         let mut seen = std::collections::BTreeSet::new();
         walks.retain(|(thing, form, ..)| seen.insert((*thing, form.clone())));
         // Each walk is judged on its own (the town is only read), so a start judges them on its threads, each with its
@@ -111,19 +110,7 @@ impl NoReach {
         // thread Eden's 11,700 took 2.7 s of every start).
         let judge = |view: &sim::walk::town::View<'_>,
                      (thing, form, point, at): &(Id, String, String, Vec3)| {
-            let why = match view.on_floor(*thing, *at) {
-                None => Some(NO_PLACE),
-                Some((floor, p, _)) => match view.stand_near(floor, p, reach, None) {
-                    None => Some(NO_PLACE),
-                    Some(first)
-                        if crate::places::clear_near_from(view, floor, p, first).is_none() =>
-                    {
-                        Some(NOT_REACHED)
-                    }
-                    Some(_) => None,
-                },
-            };
-            why.map(|why| (*thing, form.clone(), point.clone(), why))
+            why(view, *thing, *at).map(|why| (*thing, form.clone(), point.clone(), why))
         };
         let threads = sim::ground::fan_out(threads, walks.len());
         let run = walks.len().div_ceil(threads).max(1);
@@ -135,7 +122,7 @@ impl NoReach {
                 .zip(split.scratches.iter_mut())
                 .map(|(part, scratch)| {
                     let judge = &judge;
-                    s.spawn(move || {
+                    sim::threads::part(s, move || {
                         let (mut lines, spent) = (Vec::new(), std::cell::Cell::default());
                         let view =
                             shared.view(scratch, sim::walk::town::Lines::All(&mut lines), &spent);
@@ -146,7 +133,7 @@ impl NoReach {
                 })
                 .collect();
             jobs.into_iter()
-                .flat_map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .flat_map(sim::threads::Part::join)
                 .collect()
         });
         let mut out = NoReach::default();
@@ -301,6 +288,19 @@ impl NoReach {
     }
 }
 
+/// Why no standard body reaches the point `at` of `thing` (µm, its own axes), on the ground of `view`: see the module doc.
+/// None: one does.
+pub(crate) fn why(view: &sim::walk::town::View<'_>, thing: Id, at: Vec3) -> Option<&'static str> {
+    let Some((floor, p, _)) = view.on_floor(thing, at) else {
+        return Some(NO_PLACE);
+    };
+    let Some(first) = view.stand_near(floor, p, skills::form_runner::REACH, None) else {
+        return Some(NO_PLACE);
+    };
+    let clear = crate::places::clear_near_from(view, floor, p, first);
+    clear.is_none().then_some(NOT_REACHED)
+}
+
 /// An id as a client names it: its scope in hex and its counter.
 pub(crate) fn id_text(id: Id) -> String {
     format!(
@@ -340,7 +340,7 @@ fn seat_walks(entry: &Json) -> Vec<(String, String)> {
 
 /// Each walk of `entry`'s forms to one of its own points (see the module doc): the form, the point and where it is in
 /// the kind's axes, µm.
-fn walk_points(entry: &Json) -> Vec<(String, String, Vec3)> {
+pub(crate) fn walk_points(entry: &Json) -> Vec<(String, String, Vec3)> {
     let points = entry.get("points");
     let mut out = Vec::new();
     for (form, f) in entry.get("forms").and_then(Json::obj).unwrap_or(&[]) {

@@ -16,6 +16,10 @@ node packages/form-rules/bin/check-reactions.mjs     # the check gate's rule che
 node packages/form-rules/bin/browser-check.mjs       # the same verdicts, timed values and crossings in Node and in a browser build
 ```
 
+`shapes.json` is what a page draws of a kind's shapes: primitives, fields, materials, roles and limits, for the Soul
+client's check of a creator's kind. It is written from the page's kit rules by `node packages/generators/src/shapes-list.ts`,
+never by hand; `packages/generators/src/shapes-list.test.ts` holds the two together (#11032).
+
 `ci` also checks every case in `cases/` and `cases/who/` on the Rust rules the worlds run (`v2/crates/replica/tests/rules.rs`
 and the who-may tests). A case in `cases/` the Rust rules do not answer yet is listed in
 `v2/crates/replica/cases/known-disagreements.json` as `{"file", "name", "issue"}`, naming the open issue that ports it.
@@ -84,7 +88,7 @@ and the who-may tests). A case in `cases/` the Rust rules do not answer yet is l
 `NEEDS` is one closed list, shared with R2: `state` (a field `is` or is `not` a value, or lies within `at_least` and
 `at_most`, whole numbers), `slot_free` (the place the actor itself sits or lies in counts as free to a form whose one posture step is a sit or
 a lie, when that is the posture the body holds it in, its `fields.posture` or else the slot's: it is where it is,
-#7193, #7272), `within_reach` (of a point, by the reach of the move the form's step makes
+#7193, #7272; its place on another thing too, when the form's sit or lie takes that very slot, #11308), `within_reach` (of a point, by the reach of the move the form's step makes
 there, compared as squares in big integers; reach to another thing is read in this order: of a `thing` argument the
 form walks to, met when the thing is in the actor's place, since the walk is taken as done; else `"of": {"arg": "tap"}`
 names the point of another thing given as a form argument, placed by that node's `at_mm` in the input, with no
@@ -218,14 +222,14 @@ change that cannot apply or a value outside the profile, refuses the batch with 
 
 An effect `{"change": "draw", "outcomes": [{"name", "weight", "event", "set": [{"field", "to"}]}]}` has one of its rows
 happen, by weight. A weight is a whole number or `{"field": <an int field of the thing>}` (a practice count), and nothing
-else (Engine v2 E14 runs the draw by the same rule). The draw is the world's: `effects` takes `draw`, one whole number
+else (the engine runs the draw by the same rule, `v2/crates/sim/src/forms/chance.rs`). The draw is the world's: `effects` takes `draw`, one whole number
 below the table's total per draw effect, in order, as data, so a case is fixed and nothing here is random. The row
 drawn is the first whose running total passes it. The result's event is the row's `event` and carries `outcome`, the
 row's name, so the record says which was drawn. With no `draw` the answer is `{verdict: "unknown", reason: "draw",
 effect, total, could_be: [{outcome, weight, event}]}`, the whole table with its weights now, and no changes. A draw
 outside `0..total-1`, an empty table, or a weight that is not whole is refused as `bad_input`. A reaction rule never
-draws (SA-F15). Only `set` changes are in a row for now; the entry format does not have `draw` yet, so cases use the
-test kinds `test:dartboard` and `test:die`.
+draws (SA-F15); it may start, by a timer, a form that does. Only `set` changes are in a row for now. Cases use the test
+kinds `test:dartboard` and `test:die`.
 
 ## An effect case
 
@@ -291,19 +295,24 @@ case. Its three examples, a private workbench, a chess move and a lecture speech
 
 A kind may carry `reactions`: named rules, each `{"when": <trigger>, "do": [<effect>, ...]}`, that answer what
 happens to a thing, or to a thing linked to it, with no Soul acting. The trigger and the effects come from two closed
-lists in [`src/reactions.json`](src/reactions.json), the one file shared with Engine v2 E18
-([#2788](https://github.com/soulsimulation/soulsimulation/issues/2788)), which runs them.
+lists in [`content/reactions.json`](../../content/reactions.json), the one file shared with the engine, which runs those
+of `world_runs` ([#11548](https://github.com/soulsimulation/soulsimulation/issues/11548); [the entry
+format](../../docs/soul-actions/entry-format.md), "Things that begin something by themselves", says what a creator writes).
 
 - **Triggers** (`when.on`): `changed` (a `field` of this thing), `linked_changed` (a `field` of a thing at the other
   end of a `link`), `support_changed` (a `field` of the thing it rests on, or it comes to rest on a thing where that
   field differs), `rested` and `left` (something comes to rest on it or leaves), `body_entered` and `body_left` (a
-  body enters or leaves the place it is in), `due` (a `timer` one of its forms set comes due) and `world` (the world
-  announces a change of `light` or `weather`, Engine v2 E6). A trigger that carries a new value may filter on it
+  body enters or leaves the place it is in; with `within_mm`, somebody comes that near it, `at_least` so many, or the last
+  has gone), `near_changed` (a `field` of a thing of a `kind` within `within_mm`), `gestured` (somebody that near makes a
+  `gesture`), `due` (a `timer` one of its forms set comes due) and `world` (the world
+  announces a change of `light` or `weather`, or an `hour` of its day begins). A trigger that carries a new value may filter on it
   with `is` or `not`.
 - **Effects** (`do[].change`): `set` a field to a constant or to the trigger's new value (`{"trigger": "value"}`),
   `add` a whole amount to an int field (held within its `min` and `max`), or set the `rate` (`per_s`) of a timed field,
-  which settles its value at `now_us` first. Each acts on this thing, or with `"target": {"link": <type>}` on every
+  which settles its value at `now_us` first, or a `timer` that starts one of its forms later. Each acts on this thing, or with `"target": {"link": <type>}` on every
   thing at the far end of that link, and may name its `event`.
+- **Needs** (`needs`): those of a form that ask of the thing alone (`needs` in the lists). Where one does not hold, the
+  rule does not begin.
 - A rule never chooses, never draws, never moves a body and acts on no offer or activity. Only `set`, never "flip":
   setting a field to its own value is no change, and starts nothing.
 
@@ -314,16 +323,17 @@ change or `{"due": <timer>, "node"}`, and returns what the rules do, in the shap
 spread over ticks are E18's.
 
 `checkReactions(kinds)` is the check gate's: it refuses a rule outside the lists, one that names a body, an offer or
-a draw (`acts_on_body`, `acts_on_offer`, `draws`), and any set of rules that could feed itself. It builds the graph
-whose nodes are (kind, field), with an edge from what a rule watches to what it writes, across a link type to every
-kind that declares it, and refuses each cycle with its fields and rules, as the kind loaded last among them. The
-graph is drawn wide (every kind with the field may be a support), so it can refuse a safe set but never accepts a
-loop.
+a draw (`acts_on_body`, `acts_on_offer`, `draws`), and any set of rules that could feed itself. It builds the graph of
+what each rule writes and which rules begin at it, across a link type to every kind that declares it and through a
+timer sooner than 50 ms to what its form writes, and refuses each round in which a value may change again, with its
+fields and rules, as the kind loaded last among them: lamps that light from each other end once all are lit, a lamp that
+is put out as it is lit and lit as it goes out does not. The graph is drawn wide (every kind with the field may be a
+support), so it can refuse a safe set but never accepts a loop.
 
 A file in `cases/react/` is `{"format": "souls-react-cases/1", "about": ..., "cases": [...]}`: a state, a `cause`, a
 `receipt`, what `react` should return (`expect`, compared like a rule case's) and the nodes `after` the cause and the
 changes are applied. A file in `cases/react/check/` (`souls-react-check-cases/1`) is a list of kinds, loaded in that
-order, and every error expected. The `reactions` section is not in the entry format yet; the five examples (a wall
+order, and every error expected. The five examples (a wall
 switch and its lamps, a street lamp, a kettle on a stove, a shop, a chiming door) use test kinds in
 `cases/kinds/test/`.
 

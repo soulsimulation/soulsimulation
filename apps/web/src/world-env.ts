@@ -3,10 +3,11 @@
 import * as THREE from 'three';
 import type { SetWeather } from './WorldAtmosphere.ts';
 import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
-import { nightOf, setClockNight, worldSeconds } from './gen-mesh/motion.ts';
+import { nightOf, setClockNight, setSkyPalette, worldSeconds } from './gen-mesh/motion.ts';
 import { bulbSpacing, defLights, flickers, isStrand, lightPhase, nightLightStrength, PatternNightMap, poolBase, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, setUnderRoofs, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
 import type { HaloSource } from './atmosphere/halos.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
+import { isWorldNode, pinnedHour } from './v2-engine/pinned-hour.ts';
 
 type WorldStateLike = { weather?: { kind?: string; clouds?: number; rain?: number; wind?: number; fog?: number; intensity?: number; until?: number | null } | null } | null | undefined;
 
@@ -43,18 +44,14 @@ export function shotClockAt(clock: string | null, hour: number | null): string |
 }
 
 /** The hour a creator stages the sky at (`god time HH:MM`, field 91 on the world's own node: µs after local midnight), in whole
- *  minutes, or null for the world's own time (`live`, or none). It is for the light and the sky alone, and for the world as it is
- *  now: the world's clock, and a moment looked back to, are drawn as they are. Remembers which node is the world's. */
+ *  minutes, or null for the world's own time (`live`, or none). It is for the light and the sky alone: the world's clock goes on.
+ *  Of now; a moment looked back to has the hour of its own time (v2-engine/pinned-hour.ts). Remembers which node is the world's. */
 export function stagedHours(): (nodes: ReadonlyMap<string, object> | null) => number | null {
-  type Root = { parent?: string | null; sky?: Partial<Record<number, unknown>> };
   let root = '';
   return (nodes) => {
-    // a kind's definition is in nothing either: the world's own node is the one that holds the sky
-    const isWorld = (n: Root | undefined) => n?.parent === null && !!n.sky;
-    let world = nodes?.get(root) as Root | undefined;
-    if (nodes && !isWorld(world)) { world = undefined; for (const [id, n] of nodes) if (isWorld(n)) { root = id; world = n; break; } }
-    const us = Number(world?.sky?.[91] ?? NaN);
-    return Number.isInteger(us) && us >= 0 && us < 86_400_000_000 ? Math.floor(us / 60_000_000) : null;
+    let world = nodes?.get(root);
+    if (nodes && !isWorldNode(world)) { world = undefined; for (const [id, n] of nodes) if (isWorldNode(n)) { root = id; world = n; break; } }
+    return pinnedHour(world);
   };
 }
 
@@ -146,6 +143,7 @@ type ModelLike = {
     make?: { args?: { shapes?: readonly { kind?: string; at?: readonly number[]; glow?: number }[] } } } | undefined;
   worldPose(e: unknown): { x: number; y: number; z: number; yaw?: number; s?: number };
   readPass?<T>(fn: () => T): T;
+  slotsOf?(e: unknown): readonly { id: string; kind?: string; p: readonly number[]; polygon?: readonly (readonly number[])[]; floor?: number }[];
   constants?: { extent?: number };
   ground?(): { extent?: readonly number[] };
   editSeq?: number;
@@ -153,6 +151,38 @@ type ModelLike = {
 type LayerLike = { active: boolean; groundAt(x: number, z: number): number | null; groundPeek?(x: number, z: number): number | null; lightCandidates?(): Iterable<{ id: string }> | null; group: THREE.Object3D; movingLights?():Iterable<string>; lightObject?(id:string):THREE.Object3D|undefined; coverCandidates?(x: number, z: number): THREE.Object3D[];
   stirred?: { n: number; at: [number, number, number][] } };
 
+type House = { id: string; x: number; y: number; z: number; s: number; yaw: number; reach: number; storeys: { y: number; x: number; z: number; hx: number; hz: number }[] };
+/** #11630: the houses of a world and, for each floor with rooms, its height and the box round those rooms in the house's own
+ *  directions. A lamp is not told by the world which house it stands in: a house is found by its place. `read` keeps what was
+ *  read of a thing for as long as it stays the same. */
+export function housesOf(m: Pick<ModelLike, 'entities' | 'resolvedDef' | 'worldPose' | 'slotsOf'>, read: WeakMap<object, House | null>, near: readonly { x: number; z: number }[]): House[] {
+  const out: House[] = []; if (!m.slotsOf || !near.length) return out;
+  for (const e of m.entities.values()) {
+    let house = read.get(e);
+    if (house === undefined) {
+      const box = m.resolvedDef(e.def)?.size?.box; if (!box || box[1] < 2 || Math.max(box[0], box[2]) < 2) { read.set(e, null); continue; }
+      const p = m.worldPose(e); if (!near.some((l) => Math.hypot(l.x - p.x, l.z - p.z) < HOUSE_REACH)) continue;
+      const floors = new Map<number, House['storeys'][number] & { x1: number; z1: number }>(), s = p.s ?? 1; let slots: ReturnType<NonNullable<ModelLike['slotsOf']>> = []; try { slots = m.slotsOf(e); } catch { /* a thing that cannot be made has no rooms */ }
+      for (const r of slots) if (r.kind === 'room' && r.polygon && r.floor !== undefined) for (const [px, pz] of r.polygon) {
+        const a = r.p[0] + px, b = r.p[r.p.length - 1] + pz, f = floors.get(r.floor); if (!f) floors.set(r.floor, { y: r.p[1], x: a, x1: a, z: b, z1: b, hx: 0, hz: 0 }); else { f.x = Math.min(f.x, a); f.x1 = Math.max(f.x1, a); f.z = Math.min(f.z, b); f.z1 = Math.max(f.z1, b); }
+      }
+      const storeys = [...floors.values()].map((f) => ({ y: f.y * s, x: (f.x + f.x1) / 2 * s, z: (f.z + f.z1) / 2 * s, hx: (f.x1 - f.x) / 2 * s, hz: (f.z1 - f.z) / 2 * s }));
+      read.set(e, house = storeys.length ? { id: e.id, x: p.x, y: p.y, z: p.z, s, yaw: p.yaw ?? 0, reach: Math.max(...storeys.map((f) => Math.hypot(f.x, f.z) + Math.hypot(f.hx, f.hz))), storeys } : null);
+    }
+    if (house) out.push(house);
+  }
+  return out;
+}
+const HOUSE_REACH = 60;
+/** The outline of the storey a place stands on, its floor at `y`: null out of doors and beyond the outline (a balcony). */
+export function storeyRoom(houses: readonly House[], x: number, y: number, z: number): NonNullable<NightSource['room']> | null {
+  for (const h of houses) {
+    const dx = x - h.x, dz = z - h.z; if (Math.hypot(dx, dz) > h.reach) continue;
+    const c = Math.cos(h.yaw), d = Math.sin(h.yaw), lx = dx * c - dz * d, lz = dx * d + dz * c;
+    for (const f of h.storeys) if (Math.abs(h.y + f.y - y) < 0.6 && Math.abs(lx - f.x) < f.hx && Math.abs(lz - f.z) < f.hz) return { x: h.x + f.x * c + f.z * d, z: h.z - f.x * d + f.z * c, hx: f.hx, hz: f.hz, yaw: h.yaw };
+  }
+  return null;
+}
 /** God worlds get Eden's living presentation: lamps that light at dusk with warm pools and halos, the sky, weather
  *  (scheduled, or the god's), and rain that stays out of god-built rooms. One per live view. */
 /** W2 darker night: a pool's radius and its soft outer halo, per metre of light range (were 0.42 / 1.25: Eden 2026's 800
@@ -242,6 +272,7 @@ export class GodWorldLiving {
   private patterned = false;
   private portable = new Map<string,{index:number;halo:number;at:readonly number[]}[]>();
   private sourcePools:NightSource[]=[];
+  private readonly houses=new WeakMap<object,House|null>();
   private sourceHalos:HaloSource[]=[];
   /** #9600: the published light each pool belongs to (its place in sourceHalos), or -1: a light nobody publishes. */
   private poolLights:number[]=[];
@@ -359,9 +390,12 @@ export class GodWorldLiving {
     }
     if (!this.floorQueue.size && this.floorMoved) { this.floorMoved = false; this.scanned = null; this.checkedAt = -Infinity; }
   }
+  /** #11482: the palette the sky had at the moment looked back to (V2History `skyPalette`); null: the one of today, in the layer's state. */
+  private palette: string | null = null;
   /** Every frame: lamps follow the world clock; the night map is repainted when the god's lights change (checked 2×/s). */
-  update(nowMs: number, daylight: number | null, reducedMotion = false) {
-    if (!this.layer.active) { setClockNight(null); return; }
+  update(nowMs: number, daylight: number | null, reducedMotion = false, palette: string | null = null) {
+    if (!this.layer.active) { setClockNight(null); setSkyPalette(this.palette = null); return; }
+    if (palette !== this.palette) { this.palette = palette; setSkyPalette(palette); this.checkedAt = -Infinity; }
     setClockNight(daylight === null ? null : 1 - Math.max(0, Math.min(1, daylight)));
     setNightLightStrength(daylight, this.pools.gain);
     const moved=this.movePortable();
@@ -383,7 +417,8 @@ export class GodWorldLiving {
     if (nowMs - this.checkedAt < 500 && !changed) return;
     this.checkedSource=source; this.checkedAt = nowMs;
     // MARSLAND-FAR: the sky palette, for the atmosphere's scene scan (atmosphere/palettes.ts)
-    this.group.userData.edenSkyPalette = (entityWorldState(this.layer) as { sky?: { palette?: string } } | null)?.sky?.palette ?? null;
+    this.group.userData.edenSkyPalette = palette ?? (entityWorldState(this.layer) as { sky?: { palette?: string } } | null)?.sky?.palette ?? null;
+    this.group.userData.edenSkyMood = (entityWorldState(this.layer) as { sky?: { mood?: unknown } } | null)?.sky?.mood ?? null;   // #11569: its own colours, atmosphere/mood.ts
     const m = this.model; if (!m) return;
     this.skyThings(m);
     // P7b: before the first clock a world whose sky palette is not night shows no lamp pools, so the scan of every entity
@@ -471,7 +506,10 @@ export class GodWorldLiving {
       if (holder && m.worldPose(holder).y - ground > UPPER_STOREY) { this.storeys = true; return; }
       if (p.y - ground > UPPER_STOREY) waiting!.add(e.id);
     } };
-    const read = () => { scan(); if (waiting && !upperPools.length) listRest(); };
+    const read = () => {
+      scan(); if (waiting && !upperPools.length) listRest();
+      const houses = housesOf(m, this.houses, upperPools); for (const pool of upperPools) { const room = storeyRoom(houses, pool.x, pool.base ?? 0, pool.z); if (room) pool.room = room; }
+    };
     if (m.readPass) m.readPass(read); else read();
     if (waiting) this.waiting = waiting;
     for (const key of this.floors.keys()) if (!usedFloors.has(key)) { this.floors.delete(key); this.floorSpots.delete(key); this.floorQueue.delete(key); }
@@ -524,7 +562,7 @@ export class GodWorldLiving {
     const probe = sharedCoverProbe(this.layer.group); if (!probe.candidates && this.layer.coverCandidates) probe.candidates = this.layer.coverCandidates;
     return { weather: setWeatherOf(then === undefined ? entityWorldState(this.layer) : then, tick), indoors: (x, y, z) => this.layer.active && probe.test(x, y, z) };
   }
-  dispose() { setClockNight(null); setUnderRoofs(false); this.patterns?.dispose(); this.patterns = null; this.group.removeFromParent(); }
+  dispose() { setClockNight(null); setSkyPalette(null); setUnderRoofs(false); this.patterns?.dispose(); this.patterns = null; this.group.removeFromParent(); }
 }
 
 // ---------------------------------------------------------------- broadcast: a god world's establishing views

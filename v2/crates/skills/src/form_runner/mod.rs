@@ -113,6 +113,8 @@ use replica::encode::{self, Name};
 use replica::hatch::Loaded;
 use replica::host::{Answers, Hatch, Host, Progress, Read, Skill};
 use replica::ids::Id;
+use replica::kinds::defined::TIME_MOST_US;
+use replica::kinds::newer;
 use replica::pose::{Quat, Vec3};
 use replica::rules::json::Value;
 use replica::time::Micros;
@@ -258,7 +260,7 @@ fn a_name(t: &str) -> Result<Name, Refusal> {
 /// A place the kind declares by name, as µm in its frame (F14): a point (`points.<name>.at_mm`); a slot, at its stand
 /// point when it names one, else at its own `at_mm`; or a placed area (`areas.<name>.at_mm`). Points, slots and areas
 /// share one namespace. Anything else is `point-unknown`.
-fn point(entry: &Value, p: &str) -> Result<Vec3, Refusal> {
+pub fn point(entry: &Value, p: &str) -> Result<Vec3, Refusal> {
     let at = |section: &str, name: &str| {
         entry
             .get(section)
@@ -918,6 +920,20 @@ pub fn turn(steps: &mut [Step], q: Quat) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// What an outcome of a draw weighs: a whole number, or what a whole-number field of the thing holds then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weight {
+    Is(u64),
+    Held(u64),
+}
+
+/// One outcome of a draw: its weight and the fields of the node it sets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub weight: Weight,
+    pub sets: Vec<(u64, encode::Value)>,
+}
+
 /// One effect of a form, bound. The world works each out at the effect's instant, against the tree (`sim::forms`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -925,6 +941,11 @@ pub enum Effect {
     Set { field: u64, to: encode::Value },
     /// Field `field` of the node moved by `by` (`set ... by`, C22): refused when that leaves the kind's bounds.
     Add { field: u64, by: i64 },
+    /// Field `field` of the node moved by `by`, as far as the kind's bounds let it (`add`, #2853's word): one that is at
+    /// its end stays as it is.
+    AddWithin { field: u64, by: i64 },
+    /// One of `outcomes`, drawn by the world by their weights at the effect's instant (`draw`, #2785).
+    Draw { outcomes: Vec<Outcome> },
     /// An amount of field `field` moved from `from` to `into` (F4): the least of what is asked and what the source has
     /// above its least (more than the room the target has left is refused, never moved in part), written as the
     /// source's and the target's sets in one part.
@@ -1030,6 +1051,10 @@ pub enum Effect {
     /// and the one command each sends next, its `leave`. Bound last, after the form's own effects. It changes nothing
     /// and releases no one: each member leaves by its own leave.
     End { why: Name, roles: Vec<Name> },
+    /// What the actor holds of kind `kind` offered to the holders of the node's role `to` by its role `by` (their link
+    /// types, #10932): the world makes the actor's own give of it, as if it had asked itself. It changes nothing: each
+    /// of them takes it by its own yes, or leaves it.
+    Offer { kind: Name, to: Name, by: Name },
 }
 
 /// A thing an effect names: the node the form is done at, or a thing argument, bound to its id.
@@ -1153,6 +1178,39 @@ fn namespace(entry: &Value) -> &str {
         .and_then(Value::str)
         .and_then(|k| k.split_once(':'))
         .map_or("souls", |(ns, _)| ns)
+}
+
+/// The list `key` of `v`; empty when it has none.
+fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    v.get(key).and_then(Value::arr).unwrap_or(&[])
+}
+
+/// One outcome of a `draw` (#2785): `weight`, a whole number from 0 or `{"field": <a whole-number field>}`, and `set`,
+/// each a field and its value as a `set` has them.
+fn outcome(entry: &Value, o: &Value, args: &Args) -> Result<Outcome, Refusal> {
+    let weight = match o.get("weight") {
+        Some(Value::Int(n)) => u64::try_from(*n).ok().map(Weight::Is),
+        Some(w) => match w.get("field").and_then(Value::str) {
+            Some(f) => Some(Weight::Held(field_n(entry, f)?)),
+            None => None,
+        },
+        None => None,
+    };
+    let Some(weight) = weight else {
+        return refuse(
+            "effect-malformed",
+            "draw.outcomes: a weight is a whole number from 0 or {\"field\": name}",
+        );
+    };
+    let sets = list(o, "set").iter().map(|s| -> Result<_, Refusal> {
+        let name = set_field(s, args)?;
+        let to = s.get("to").unwrap_or(&Value::Null);
+        Ok((field_n(entry, name)?, set_to(entry, name, to, args)?))
+    });
+    Ok(Outcome {
+        weight,
+        sets: sets.collect::<Result<_, _>>()?,
+    })
 }
 
 /// The value a `set` writes to field `field` (F14), as the entry format allows it: a whole number (refused
@@ -1348,14 +1406,17 @@ pub fn args_in(
 }
 
 /// The arguments `form` of `entry` states a value for that `args` does not give, each at that value (#10154): so an act
-/// that leaves one out runs as if it had given it ([`replica::rules::stated_value`]). One given is kept as it is.
-pub fn fill_stated(entry: &Value, form: &str, args: &mut Args) {
+/// that leaves one out runs as if it had given it ([`replica::rules::stated_value`]). One given is kept as it is. A
+/// thing that states to be who acts is `body` (#11272).
+pub fn fill_stated(entry: &Value, form: &str, body: Id, args: &mut Args) {
     let takes = entry
         .get("forms")
         .and_then(|f| f.get(form)?.get("takes")?.obj())
         .unwrap_or(&[]);
     for (k, take) in takes {
+        let thing = take.get("type").and_then(Value::str) == Some("thing");
         let stated = match replica::rules::stated_value(take) {
+            Some(_) if thing => Some(Arg::Node(body)),
             Some(Value::Int(n)) => i64::try_from(*n).ok().map(Arg::Int),
             Some(Value::Str(t)) => Some(Arg::Name(t.clone())),
             _ => None,
@@ -1396,7 +1457,8 @@ pub fn bind_effects_in(
 /// `remove`, and `link` and `unlink` (`from`: `"actor"`, `{"next": <role>}` to link, or `"all"` to unlink; an
 /// unlink of the actor's may pass its link on, `"to": {"next": <role>}`) of a
 /// link the kind declares (F15), a `timer` (a form of the node the world starts later, C24), a `set` with a `rate`
-/// ([`Effect::Timed`], C24) and a `reparent` no step carries (C24). Refused: `effect-not-built` for any other change
+/// ([`Effect::Timed`], C24), a `reparent` no step carries (C24), an `offer` ([`Effect::Offer`], #10932), an `add` ([`Effect::AddWithin`]) and a
+/// `draw` ([`Effect::Draw`]). Refused: `effect-not-built` for any other change
 /// (a link not seen by everyone T8's), `field-unknown`, `slot-unknown`, `link-unknown`,
 /// `form-unknown`, `arg-missing`, `out-of-range` and `not-allowed` for a value the field does not take,
 /// `effect-malformed` for a value that is no value at all, an amount that is not a whole number (zero or more) or
@@ -1411,6 +1473,10 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
     let Some(f) = entry.get("forms").and_then(|fs| fs.get(form)) else {
         return refuse("form-unknown", form);
     };
+    // #11180: whoever starts it, a timer or a role's part too.
+    if let Some(word) = newer::of_act(entry, form) {
+        return refuse(newer::REFUSED, newer::says(form, word));
+    }
     let effects = f.get("effects").and_then(Value::arr).unwrap_or(&[]);
     // The form's `reparent` into `into`, if it has one: its index.
     let reparent = |into: &Value| {
@@ -1504,6 +1570,22 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                     detail: "set.by: a whole number".into(),
                 })?,
             },
+            ("draw", _) => Effect::Draw {
+                outcomes: (list(e, "outcomes").iter())
+                    .map(|o| outcome(entry, o, args))
+                    .collect::<Result<_, _>>()?,
+            },
+            ("add", _) => Effect::AddWithin {
+                field: field_n(entry, text(e.get("field"), "add.field")?)?,
+                by: match e.get("by") {
+                    Some(Value::Int(n)) => i64::try_from(*n).ok(),
+                    _ => None,
+                }
+                .ok_or_else(|| Refusal {
+                    name: "effect-malformed",
+                    detail: "add.by: a whole number".into(),
+                })?,
+            },
             ("transfer", _) if e.get("from").and_then(|f| f.get("held")).is_some() => {
                 if e.get("into").and_then(Value::str) != Some("this") || e.get("into_field").is_some() {
                     return refuse(
@@ -1567,8 +1649,22 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
             ("link" | "unlink", _) => link(entry, change, e)?,
             ("timer", _) => {
                 let form = text(e.get("form"), "timer.form")?;
-                let after = match e.get("after_us") {
-                    Some(Value::Int(n)) if *n > 0 => i64::try_from(*n).ok(),
+                let given = (e.get("after_us").and_then(|v| v.get("arg"))).and_then(Value::str);
+                let after = match (given, e.get("after_us")) {
+                    // The length the act is given, within what a written one may be.
+                    (Some(a), _) => match args.get(a) {
+                        Some(Arg::Int(n)) if (1..=TIME_MOST_US).contains(&i128::from(*n)) => {
+                            Some(*n)
+                        }
+                        None => return refuse("arg-missing", a),
+                        _ => {
+                            return refuse(
+                                "arg-malformed",
+                                format!("{a}: a wait, 1 to {TIME_MOST_US} µs"),
+                            );
+                        }
+                    },
+                    (None, Some(Value::Int(n))) if *n > 0 => i64::try_from(*n).ok(),
                     _ => None,
                 }
                 .ok_or_else(|| Refusal {
@@ -1595,6 +1691,7 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                 }
             }
             ("reparent", _) => reparent_alone(entry, e, args)?,
+            ("offer", _) => offer(entry, f, e)?,
             (other, _) => return refuse("effect-not-built", other),
         });
         // A stock's take (#6369): a make into the actor's hand by the form a stock of this entry names as its `take`,
@@ -1617,6 +1714,23 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
         out.push(end);
     }
     Ok(out)
+}
+
+/// An `offer` of what the actor holds of a kind to a role of the node (#10932), bound as the entry says it
+/// ([`replica::kinds::handed::offered`]): `effect-malformed` where it does not, so a role that does not say it is handed
+/// that kind by the actor's role is never asked.
+fn offer(entry: &Value, form: &Value, e: &Value) -> Result<Effect, Refusal> {
+    let [held, to, by] =
+        replica::kinds::handed::offered(entry, form, e).map_err(|(at, why)| Refusal {
+            name: "effect-malformed",
+            detail: format!("offer.{at}: {why}"),
+        })?;
+    let kind = text(entry.get("kind"), "kind")?;
+    Ok(Effect::Offer {
+        kind: a_name(held)?,
+        to: a_name(&replica::audience::link_type(kind, to))?,
+        by: a_name(&replica::audience::link_type(kind, by))?,
+    })
 }
 
 /// A form's `ends` (#6929): the text key of why its activity is over once its effects are written, bound to

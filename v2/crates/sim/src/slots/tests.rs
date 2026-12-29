@@ -1912,9 +1912,9 @@ fn a_looks_height_sets_the_standing_reach_a_place_is_judged_by() {
 
 /// #7427 review: a preset's own build is the reach its seats are judged by. A short preset that walks (hover 0, the
 /// shape of a small animal's from bodies.json) is refused a place above its own reach and seated at it; the reach a
-/// crew shares is the least of its members', and a retired body's build is forgotten.
+/// crew shares is anybody's (#9242), and a retired body's build is forgotten.
 #[test]
-fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_the_least() {
+fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_anybodys() {
     let sit = mv("souls:sit");
     let short = replica::kinds::sizes::Build {
         size: replica::kinds::sizes::Size::Small,
@@ -1939,11 +1939,11 @@ fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_the_least() {
     let (a, b) = (w.bodies[0], w.bodies[1]);
     w.slots.admit(b, short);
     assert_eq!(w.slots.shared_reach(&[a]), STANDARD_REACH);
-    assert_eq!(w.slots.shared_reach(&[a, b]), reach);
-    assert_eq!(w.slots.shared_reach(&[b, a]), reach);
+    assert_eq!(w.slots.own_reach(b), reach);
+    assert_eq!(w.slots.shared_reach(&[a, b]), STANDARD_REACH);
     assert_eq!(w.slots.shared_reach(&[]), STANDARD_REACH);
     w.slots.forget_build(b);
-    assert_eq!(w.slots.reach_of(b), STANDARD_REACH);
+    assert_eq!(w.slots.own_reach(b), STANDARD_REACH);
 }
 
 /// A floor of one piece from (x0, z0) to (x1, z1), mm: what is left of the chair's floor once it has changed under a
@@ -3057,13 +3057,20 @@ fn n14_trip_ends_at_says_when_the_world_then_ends_the_trip() {
     }
 }
 
-/// The shipped big wheel in `w`, its 16 gondolas of one place each registered and running: the wheel, and one gondola's
-/// table.
+/// The shipped big wheel in `w`, its 16 gondolas: the wheel, and one gondola's table.
 fn big_wheel(w: &mut World) -> (Id, crate::courses::Table) {
+    let (wheel, runs) = ring_of(w, "big_wheel.json");
+    assert_eq!(runs.len(), 16);
+    (wheel, runs[&1].clone())
+}
+
+/// The shipped ride of the entry `file` in `w`, its seats of one place each registered and running: the ride, and each
+/// seat's table.
+fn ring_of(w: &mut World, file: &str) -> (Id, BTreeMap<u64, crate::courses::Table>) {
     use replica::rules::json::{Value as Json, parse};
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/rides");
-    let entry = parse(&std::fs::read_to_string(dir.join("big_wheel.json")).unwrap()).unwrap();
-    let wheel = w.mint.mint().expect("id");
+    let entry = parse(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap();
+    let ride = w.mint.mint().expect("id");
     let floor = fixture(1);
     let mm = |v: &Json| {
         let a = v.arr().unwrap();
@@ -3085,7 +3092,7 @@ fn big_wheel(w: &mut World) -> (Id, crate::courses::Table) {
             .get("at_mm")
             .unwrap());
         let p = PlaceAt {
-            thing: wheel,
+            thing: ride,
             place: Place {
                 slot: n,
                 height: at.y,
@@ -3103,13 +3110,84 @@ fn big_wheel(w: &mut World) -> (Id, crate::courses::Table) {
     }
     let runs =
         crate::courses::rides::seat_runs(&entry, &registered, &|p| Some(p), &|_, _| Some(0), 0);
-    assert_eq!(runs.len(), 16);
     for r in &runs {
         w.slots
-            .run(wheel, r.slot, &r.course, r.stops.clone(), &r.own)
+            .run(ride, r.slot, &r.course, r.stops.clone(), &r.own)
             .expect("a run");
     }
-    (wheel, runs[0].course.load().unwrap())
+    let tables = runs.iter().map(|r| (r.slot, r.course.load().unwrap()));
+    (ride, tables.collect())
+}
+
+/// #11280: whoever gets on a merry-go-round sits down on a horse that still stands. From its gate the far horse is a way
+/// of 6 s. With 4 s of the stop left, a Soul that asks stays where it is and is told when the ring stands again, long
+/// enough; it gets on then. With 8 s left it is on the horse where the ring has it. Before, it was handed in up to 5 m
+/// farther round.
+#[test]
+fn i11280_nobody_is_still_on_the_way_to_a_horse_as_it_goes() {
+    const S: i64 = 1_000_000;
+    for (left, at_once) in [(4 * S, false), (8 * S, true)] {
+        let point = Vec3::new(0, chair().height, 0);
+        // Body 0 stands at the gate.
+        let mut w = world_with(chair(), point, -5_000, 4_700_000);
+        let (ring, tables) = ring_of(&mut w, "carousel.json");
+        let (b, horse) = (w.bodies[0], &tables[&1]);
+        let ask = |w: &mut World, now: i64| {
+            let sit = mv("souls:sit");
+            let req = [Request {
+                body: b,
+                thing: ring,
+                slot: Some(1),
+                mv: &sit,
+                stance: Stance::Sit,
+            }];
+            let out = w.slots.commit(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &mut w.moves,
+                &Near,
+                &w.floors,
+                &req,
+                now,
+            );
+            out.into_iter().next().expect("its answer").1
+        };
+        let stop = horse.next(0, None, 1)[0].leaves;
+        let mut t = stop - left;
+        if !at_once {
+            let stood = w.c.body(b).expect("a body").pose;
+            let no = ask(&mut w, t).expect_err("the ring is about to go");
+            let back = horse.next(stop + 1, None, 1)[0].arrives;
+            let s = (back - t + S - 1) / S;
+            println!("#11280 asked {left} us before it goes: {no}");
+            assert_eq!(no.name, "boarding-frame-away");
+            let said = format!("stop at {back} us, in {s} s; next: wait {s} s, then ask again");
+            assert!(no.detail.ends_with(&said), "{no}");
+            assert_eq!(w.c.body(b).expect("a body").pose, stood, "not moved");
+            assert_eq!(w.slots.held_by(b), None);
+            t += s * S;
+        }
+        let n = ask(&mut w, t).expect("gets on");
+        let contact = w.moves.record(n).expect("in progress").contact_at();
+        let way = contact - t;
+        assert!(way > 5 * S, "a long way: {way} us");
+        while t < contact {
+            run_near_until(&mut w, t + 1);
+            let gave = w.c.step(&w.floors, 50_000, t + 50_000);
+            assert!(gave.refused.is_empty());
+            t += 50_000;
+        }
+        let feet = w.c.body(b).expect("a body").pose.position;
+        run_near_until(&mut w, contact + 1);
+        assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
+        assert_eq!(w.slots.held_by(b), Some(ring));
+        assert!(matches!(horse.stopped(contact), Ok(Some(_))), "it stands");
+        let on = horse.at(contact).expect("on its run").0;
+        let off = [feet.x - on.x, feet.z - on.z].map(i64::abs);
+        println!("#11280 in after {way} us, {off:?} um from its horse");
+        assert!(off.iter().all(|d| *d <= 30_000), "{off:?}");
+    }
 }
 
 /// N14 review: a big wheel's gondolas share one stand point, so the free-slot choice was always gondola 1, aloft 14
@@ -3169,6 +3247,7 @@ fn n14_a_big_wheel_is_boarded_at_whichever_gondola_waits_at_the_platform() {
 /// is there, and a second sooner none is. With every gondola taken it is told so, and to wait for no cabin.
 #[test]
 fn i9480_the_wait_for_a_cabin_is_for_the_next_with_a_free_place() {
+    use crate::links::boarding::CROSSING;
     const S: i64 = 1_000_000;
     let mut w = world(chair());
     let (wheel, table) = big_wheel(&mut w);
@@ -3201,7 +3280,7 @@ fn i9480_the_wait_for_a_cabin_is_for_the_next_with_a_free_place() {
     }
     let slots = &w.slots;
     let back = |slot: u64, now| {
-        next_own(&slots.runs[&(wheel, slot)], now).expect("every gondola comes round")
+        next_own(&slots.runs[&(wheel, slot)], now, CROSSING).expect("every gondola comes round")
     };
     // When the next gondola not in `but` is back, and which are back then.
     let next = |now: i64, but: &[u64]| {
@@ -6402,6 +6481,9 @@ mod holds;
 
 /// #11089: the height on the way onto a seat and off it.
 mod seat_height;
+
+/// #11181: the way into a boat and out of it.
+mod over_water;
 
 /// #8000: a body held in a place gives BUILDSAFE the rise its seat would give it ([`Slots::rise_of`]): the seat, its
 /// body's own place in it, its thing's boxes and other seats, and whether it stood. A body held in no place has none.

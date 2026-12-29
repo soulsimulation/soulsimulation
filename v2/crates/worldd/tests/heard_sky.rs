@@ -24,6 +24,8 @@ use worldd::answers::{self, Config, Event, Ran, World};
 use worldd::bodies::{Bodies, Placed};
 use worldd::checkers::toggles;
 
+#[path = "heard_sky/handed_in.rs"]
+mod handed_in;
 #[path = "heard_sky/own_rule.rs"]
 mod own_rule;
 #[path = "heard_sky/rule_module.rs"]
@@ -252,9 +254,14 @@ const TWO_DAYS: i64 = 172_800;
 
 /// Today's sky on a real-time calendar whose world time 0 is local midnight of 18 Nov 2026, five hours behind UTC.
 fn sky() -> daylight::Config {
+    sky_from(days_from_civil(2026, 11, 18))
+}
+
+/// [`sky`] of a world whose time begins with the local day `day`.
+fn sky_from(day: i64) -> daylight::Config {
     let cal = Calendar {
         day_s: 86_400,
-        origin: days_from_civil(2026, 11, 18) * DAY_US + 5 * HOUR,
+        origin: day * DAY_US + 5 * HOUR,
         offsets: vec![(0, -5 * HOUR)],
     };
     daylight::Config::today(cal, 3369)

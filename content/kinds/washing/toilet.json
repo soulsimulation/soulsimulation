@@ -127,7 +127,7 @@
   },
   "looks": {
     "model": "look:toilet",
-    "shape": {"round":0,"shapes":[{"kind":"cyl","at":[0,200,50],"r":150,"h":400,"segments":10,"r2":190,"tint":"porcelain"},{"kind":"cyl","at":[0,420,60],"r":200,"h":40,"segments":10,"tint":"seat"},{"kind":"extrude","at":[0,450,-250],"polygon":[[-180,-60],[180,-60],[180,60],[-180,60]],"h":340,"tint":"porcelain"},{"kind":"box","at":[0,830,-250],"size":[440,40,200],"round":0,"tint":"porcelain"},{"kind":"cyl","at":[140,860,-250],"r":20,"h":30,"segments":5,"tint":"chrome","role":"knob"},{"kind":"box","at":[0,430,-165],"size":[220,60,110],"round":0,"tint":"porcelain"}],"palette":{"porcelain":"#eef0ee","seat":"#e8e6e0","chrome":"#c9ccd0"},"tags":["bath","toilet","object"]}
+    "shape": {"round":0,"shapes":[{"kind":"cyl","at":[0,200,50],"r":150,"h":400,"segments":10,"r2":190,"tint":"porcelain"},{"kind":"cyl","at":[0,420,60],"r":200,"h":40,"segments":10,"tint":"seat"},{"kind":"extrude","at":[0,450,-250],"polygon":[[-180,-60],[180,-60],[180,60],[-180,60]],"h":360,"tint":"porcelain"},{"kind":"box","at":[0,830,-250],"size":[440,40,200],"round":0,"tint":"porcelain"},{"kind":"cyl","at":[140,860,-250],"r":20,"h":30,"segments":5,"tint":"chrome","role":"knob"},{"kind":"box","at":[0,315,-180],"size":[220,290,160],"round":0,"tint":"porcelain"}],"palette":{"porcelain":"#eef0ee","seat":"#e8e6e0","chrome":"#c9ccd0"},"tags":["bath","toilet","object"]}
   },
   "text": {
     "card": "A porcelain toilet: sit on it, and flush it once its cistern has filled.",

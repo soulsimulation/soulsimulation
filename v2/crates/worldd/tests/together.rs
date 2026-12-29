@@ -372,6 +372,7 @@ fn touch(plain: &str, lasts: Micros, mv: &str) -> ActivityKind {
         place: name("souls:here"),
         claims: vec![Want::One(Class::Manipulator)],
         mv: Some(name(mv)),
+        then: Vec::new(),
         stands: Vec::new(),
         shape: None,
         within: None,
@@ -428,6 +429,7 @@ fn greeting(plain: &str, text: &str) -> ActivityKind {
                     "souls:{}",
                     v.get("move").and_then(Json::str).unwrap()
                 ))),
+                then: Vec::new(),
                 stands: vec![(Vec3::new(mm(a.first()), mm(a.get(1)), mm(a.get(2))), yaw)],
                 shape: None,
                 within: Some(mm(places.get("within_mm"))),
@@ -1017,6 +1019,38 @@ fn config(indoor: bool, gone_after: Micros) -> (Config, Rules) {
     (cfg, rules)
 }
 
+/// Every entry `store` holds, in order, also once its world has stopped.
+fn entries_in(store: &Mem) -> Vec<Effect> {
+    let log = store.0.lock().unwrap().bytes.clone();
+    recover(&log)
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .flat_map(|r| Part::read(&r).unwrap().effects)
+        .collect()
+}
+
+/// Who moves in `activity` and from when, for every move `store` holds.
+fn starts_in(store: &Mem, activity: Id) -> Vec<(Id, Micros)> {
+    entries_in(store)
+        .into_iter()
+        .flat_map(|e| e.events.into_iter().flatten())
+        .filter(|ev| {
+            ev.name.as_str() == "souls:form-move" && read_id(&ev.fields[&1]).ok() == Some(activity)
+        })
+        .map(|ev| {
+            let Value::Map(r) = &ev.fields[&3] else {
+                panic!("a move record")
+            };
+            let Some(Value::Uint(start)) = r.get(&7) else {
+                panic!("a start after the world began")
+            };
+            (read_id(&ev.fields[&2]).unwrap(), *start as Micros)
+        })
+        .collect()
+}
+
 impl Run {
     fn client(&self, n: u64) -> Client {
         let s = UnixStream::connect(&self.path).unwrap();
@@ -1026,14 +1060,7 @@ impl Run {
 
     /// Every logged entry, in order.
     fn entries(&self) -> Vec<Effect> {
-        let log = self.store.0.lock().unwrap().bytes.clone();
-        recover(&log)
-            .unwrap()
-            .records
-            .into_iter()
-            .filter(|r| !sim::recorder::is_input(r))
-            .flat_map(|r| Part::read(&r).unwrap().effects)
-            .collect()
+        entries_in(&self.store)
     }
 
     /// The activity node the entries numbered `seq` created.
@@ -1141,23 +1168,7 @@ impl Run {
 
     /// Each dance move written for viewers in `activity`, in order: its body and the start in its record.
     fn starts(&self, activity: Id) -> Vec<(Id, Micros)> {
-        self.entries()
-            .into_iter()
-            .flat_map(|e| e.events.into_iter().flatten())
-            .filter(|ev| {
-                ev.name.as_str() == "souls:form-move"
-                    && read_id(&ev.fields[&1]).ok() == Some(activity)
-            })
-            .map(|ev| {
-                let Value::Map(r) = &ev.fields[&3] else {
-                    panic!("a move record")
-                };
-                let Some(Value::Uint(start)) = r.get(&7) else {
-                    panic!("a start after the world began")
-                };
-                (read_id(&ev.fields[&2]).unwrap(), *start as Micros)
-            })
-            .collect()
+        starts_in(&self.store, activity)
     }
 
     /// The world time of the effect numbered `seq`.
@@ -3849,5 +3860,124 @@ fn twenty_in_rows(plain: &str, spacing: i64, accept_at: impl Fn(u64) -> i64) {
         *near >= spacing - 50_000 && *far <= spacing + 50_000,
         "{spacing} µm apart: nearest neighbour {near} to {far} µm"
     );
+    run.stop();
+}
+
+/// #11347: a member with no place to go to is left where it stands, and the moves begin in that tick, not at the next
+/// order for an activity. Souls 1 and 2 stand 8 m apart, farther from the middle than a wave's 3 m, and wave from there.
+#[test]
+fn i11347_two_left_where_they_stand_wave_at_once() {
+    let run = serve("greet-afar");
+    let (mut a, mut b) = (run.client(1), run.client(2));
+    let to = walk_to(at(1).x, at(1).z + 8_000_000);
+    b.act("eden:walk", Some(ground()), &[(1, to)])
+        .expect("Soul 2 walks off");
+    let stood = [run.last(1).0, run.last(2).0];
+    assert!(
+        apart(stood[0], stood[1]) > 7_000_000,
+        "far apart: {stood:?}"
+    );
+    let offered = a
+        .act(
+            "activity:offer",
+            Some(ground()),
+            &[
+                (1, Value::Text(name(&full(WAVE)))),
+                (2, Value::Text(name("eden:one"))),
+                (3, Value::Array(vec![soul(2).to_value()])),
+            ],
+        )
+        .expect("offered");
+    let greeting = run.created(&offered);
+    let yes = b
+        .act("activity:accept", Some(greeting), &[])
+        .expect("accepted from where it stands");
+    let at = run.at_seq(yes[0]);
+    // No further order is given: both wave within a second of the yes.
+    std::thread::sleep(Duration::from_millis(1_500));
+    let begun: Vec<(Id, Micros)> = (run.starts(greeting).into_iter())
+        .map(|(body, start)| (body, start - at))
+        .collect();
+    println!("i11347: the waves begin after {begun:?} µs");
+    let who: BTreeSet<Id> = begun.iter().map(|b| b.0).collect();
+    assert_eq!(who, BTreeSet::from([soul(1), soul(2)]), "both wave");
+    assert!(begun.iter().all(|b| b.1 <= 1_000_000), "at once: {begun:?}");
+    assert_eq!([run.last(1).0, run.last(2).0], stood, "nobody walks");
+    run.stop();
+}
+
+/// A dance goes on over a restart by itself: Souls 1 and 2 dance on the beat, the world starts again and nobody gives an
+/// order; both dance again within 2 s.
+#[test]
+fn two_dance_on_after_a_restart_without_an_order() {
+    let run = serve("dance-restart");
+    let (mut a, mut b) = (run.client(1), run.client(2));
+    let dance = run.created(&a.offer(DANCE, 2).expect("offered"));
+    b.act("activity:accept", Some(dance), &[])
+        .expect("accepted");
+    std::thread::sleep(Duration::from_millis(3_000));
+    let Run { world, store, path } = run;
+    world.stop();
+    let _ = std::fs::remove_file(&path);
+    // Counted once the world has stopped: every move after these is the new world's.
+    let before = starts_in(&store, dance);
+    assert!(before.len() >= 2, "both dance: {before:?}");
+    let run = serve_on("dance-restart-2", store);
+    let mut after = Vec::new();
+    for tenth in 1..=100 {
+        std::thread::sleep(Duration::from_millis(100));
+        after = run.starts(dance).split_off(before.len());
+        if after.len() >= 2 {
+            println!("dance: both dance again {tenth}00 ms after the restart");
+            break;
+        }
+    }
+    let who: BTreeSet<Id> = after.iter().map(|s| s.0).collect();
+    println!(
+        "dance: {} starts before, {} after; {} left",
+        before.len(),
+        after.len(),
+        run.lefts()
+    );
+    assert_eq!(who, BTreeSet::from([soul(1), soul(2)]), "both dance on");
+    run.stop();
+}
+
+/// #11409: Souls 1 and 2 shake hands, and Soul 2 breaks it off: it leaves, and the next time it walks off. Soul 1's hand is
+/// not out for the rest of it: its move is written as ended with the other's, and the next handshake begins at once.
+#[test]
+fn i11409_a_handshake_broken_off_ends_for_both() {
+    let run = serve("broken-off");
+    let (mut a, mut b) = (run.client(1), run.client(2));
+    let both = BTreeSet::from([soul(1), soul(2)]);
+    let stood = at(2);
+    for walks in [false, true] {
+        let (ended, lefts, touches) = (run.ended().len(), run.lefts(), run.touches().len());
+        let greeting = run.created(&a.offer(HANDSHAKE, 2).expect("offered"));
+        b.act("activity:accept", Some(greeting), &[])
+            .expect("accepted");
+        assert_eq!(run.touches().len(), touches + 2, "both hands go out");
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(run.ended().len(), ended, "it goes on");
+        let to = walk_to(stood.x, stood.z + 200_000);
+        let off = match walks {
+            false => b.act("activity:leave", Some(greeting), &[]),
+            true => b.act("eden:walk", Some(ground()), &[(1, to)]),
+        };
+        off.expect("Soul 2 breaks it off");
+        let over = run.ended().split_off(ended);
+        println!("i11409: broken off, walking {walks}: {over:?}");
+        let who: BTreeSet<Id> = over.iter().map(|e| e.0).collect();
+        assert_eq!(who, both, "both moves end");
+        assert!(over.iter().all(|(_, how)| how == "released"));
+        assert_eq!(run.lefts(), lefts + 2, "it is over for both");
+    }
+    let (ended, touches) = (run.ended().len(), run.touches().len());
+    let again = run.created(&a.offer(HANDSHAKE, 2).expect("offered again"));
+    b.act("activity:accept", Some(again), &[])
+        .expect("accepted again");
+    assert_eq!(run.touches().len(), touches + 2, "both hands go out again");
+    std::thread::sleep(Duration::from_millis(2_600));
+    assert_eq!(run.ended().len(), ended, "a whole one is not cut short");
     run.stop();
 }

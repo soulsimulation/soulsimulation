@@ -681,6 +681,7 @@ fn rail_stations_leave_both_authored_hands_in_reach() {
     let station = |i, x, z| Stood {
         body: Id::new(Scope([8; 16]), i).unwrap(),
         feet: Vec3::new(x, 0, z),
+        more: 0,
         reach: 2_060_000,
     };
     let crew = Crew {
@@ -772,6 +773,7 @@ fn member_shade_rail_after_joins() {
 /// rail. Leave it there through the set-down and pass-over, then walk it off.
 #[test]
 fn i9278_a_rail_set_down_for_a_bystander_goes_onto_both_bents_after_it_leaves() {
+    by_themselves();
     use super::member_part::{passed_over, recover_after};
 
     let (mut y, site, stock, slot) = supported("ms-rail-wait", true);

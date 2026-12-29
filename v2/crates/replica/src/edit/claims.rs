@@ -21,17 +21,22 @@
 //! (`edit.outside-claim`); an edit sent under no claim does not touch anything inside a live claim (`edit.claimed`);
 //! an edit naming a claim that is not live is refused `edit.claim-unknown`. Where a thing is: the points of its
 //! outline (field 11) and line (16) when it has a shape, a road or a lawn standing at its parent's origin (#3962),
-//! else its origin, in the root's frame; a removal tests the whole subtree, a move each node before and after; a place
-//! tests its spot in its parent (a slot's offset aside); a set of an outline or line tests the old and the new shape;
-//! a removal also tests the owning end of the doorway its field 7 names, whose rows the unlink rewrites.
+//! else its origin, in the root's frame; a removal tests the thing, and a helper's the whole subtree; a move tests each
+//! node before and after; a place its spot in its parent (a slot's offset aside); a set of an outline or line the old
+//! and the new shape; a removal also the owning end of the doorway its field 7 names, whose rows the unlink rewrites.
 //!
 //! A helper's edit (#3727) keeps what it builds inside the area too, up to [`EDGE_MM`] past its edge (half a wall drawn
 //! along it): the boxes, floors, stairs, doorways, outline and line, as wide as it is, of each thing it places, moves
 //! or reshapes, in the frame the ground is read in ([`Left`]). It is judged once, as the whole edit leaves things. What
 //! stood just there before the edit is let be, so a thing that reaches over from before may be painted, moved back
-//! inside or removed. A door it places or changes is of a doorway inside the area. Of the open ground a helper changes
-//! the land alone, cell by cell inside its area ([`on_the_ground`]), and only where the area holds the ground's own
-//! origin, where any edit of the ground is asked. The world's creator is not bound by this, under a claim or none.
+//! inside or removed. A thing that goes on a course is judged all the way, with what is on it ([`Left::under_way`]);
+//! what the world writes of one under way (who drives it, where its seats run, the stops it makes) is not a helper's to
+//! write. A door it places or changes is of a doorway inside the area. Of the open ground a helper changes the land
+//! alone, cell by cell inside its area ([`on_the_ground`]), and only where the area holds the ground's own origin,
+//! where any edit of the ground is asked. It puts nothing into a thing that is not all inside its area
+//! ([`Left::in_another`]). The world's creator is not bound by this, under a claim or none; and it can always take a
+//! thing away with all that is in it: under no claim one that is in none itself, else under the claim that it stands in
+//! or reaches into. Only a door of a doorway that another claim holds waits for that one.
 
 use super::{Edit, Op, Ref, Refused, reach, refuse};
 use crate::apply::Replica;
@@ -40,6 +45,9 @@ use crate::ids::{Id, Scope};
 use crate::kinds::solid;
 use crate::kinds::ways::FLOOR;
 use crate::pose::{Quat, Vec3};
+use crate::schedule::calls::F_CALLS;
+use crate::schedule::course::Course;
+use crate::schedule::{F_COURSE, F_SEAT_COURSES, F_STEER};
 use crate::select::{F_LINE, F_OUTLINE, F_SLOTS, F_SOLIDS, F_SURFACES};
 use crate::tree::Tree;
 use crate::world_model::{End, plain};
@@ -370,20 +378,23 @@ pub fn read_zones(v: &Value) -> Result<(), String> {
 /// none.
 pub const F_KIND_WORDS: u64 = 110;
 
-/// The value a field of this module reads as unset (an empty list; 0 for an owner or access mark; no rows for a tint; no
-/// place for the world's arrival, #5006; no palette for the open ground, #8148, and no rows for the definitions of its
-/// own that it keeps, 102, #10541; and 0 for a title, other names, a description or uses, as `about --clear` writes, and
-/// for the world's words for its kinds, as `kind-words --clear` does, #9804; and 0 for a thing's or a place's hours,
-/// since an empty list is a place always closed, and for a named place's building, 107, as the creator's client writes
-/// for a place that leaves its building, #9876), so an undo can take back a batch that added the field: T6 has no unset,
-/// and a set to this value reads the same as none.
+/// The value a field of this module reads as unset (an empty list; 0 for an owner or access mark; no rows for a tint;
+/// nothing of how weathered a thing is, #11553; no place for the world's arrival, #5006; no palette for the open ground,
+/// #8148, and no colours of its own, #11569; no rows for the definitions of its own that it keeps, 102, #10541, and no
+/// openings for a hedge, 172, #11141; and 0 for a title, other names, a
+/// description or uses, as `about --clear` writes, and for the world's words for its kinds, as `kind-words --clear` does,
+/// #9804; and 0 for a thing's or a place's hours, since an empty list is a place always closed, and for a named place's
+/// building, 107, as the creator's client writes for a place that leaves its building, #9876), so an undo can take back a
+/// batch that added the field: T6 has no unset, and a set to this value reads the same as none.
 pub fn neutral(field: u64) -> Option<Value> {
     match field {
         crate::ground_palette::F_GROUND_PALETTE => Some(crate::ground_palette::unset()),
-        F_DISTRICTS | F_CLAIMS | F_ZONES | 102 => Some(Value::Array(Vec::new())),
-        crate::tint::F_TINT | crate::road::F_ROAD | crate::arrival::F_ARRIVAL => {
-            Some(Value::Array(Vec::new()))
-        }
+        crate::mood::F_GROUND_COLOURS => Some(Value::Array(Vec::new())),
+        F_DISTRICTS | F_CLAIMS | F_ZONES | 102 | 172 => Some(Value::Array(Vec::new())),
+        crate::tint::F_TINT
+        | crate::weathered::F_WORN
+        | crate::road::F_ROAD
+        | crate::arrival::F_ARRIVAL => Some(Value::Array(Vec::new())),
         crate::who_may::F_OWNER | crate::who_may::F_ACCESS | F_KIND_WORDS => Some(Value::Uint(0)),
         crate::schedule::F_HOURS | 107 => Some(Value::Uint(0)),
         // Not a labelled part's box (108): it is set as the label is placed.
@@ -647,6 +658,18 @@ type Frame = (Vec3, Quat);
 /// A piece of a thing on the ground: what it is, its row, and its corners (x, z, µm) in the root's frame.
 type Piece = (&'static str, usize, Vec<[i64; 2]>);
 
+/// How a thing goes on its course ([`F_COURSE`]), in the root's frame, µm: how far it gets from where it was placed, the
+/// least along x and z and the most; and, on a course that turns it, the middle it turns about.
+#[derive(Clone, Copy)]
+struct Going {
+    by: [i64; 4],
+    about: Option<[i64; 2]>,
+}
+
+/// How each thing asked so far goes: `Some(None)` for one with no course, `None` where that cannot be read
+/// ([`Left::going`]).
+type Goings = BTreeMap<Ref, Option<Option<Going>>>;
+
 /// Where things are as an edit leaves them, for a helper's area.
 struct Left<'a> {
     tree: &'a Tree,
@@ -819,6 +842,85 @@ impl Left<'_> {
         Some(out)
     }
 
+    /// How `r` itself goes on its course; `None` when that cannot be read. An empty map is no course: the world writes it
+    /// on one it has put down.
+    fn going(&self, r: Ref) -> Option<Option<Going>> {
+        let course = match self.field(r, F_COURSE) {
+            None => return Some(None),
+            Some(v) if is_empty(v) => return Some(None),
+            Some(v) => Course::read(v)?,
+        };
+        let (_, stood, _) = self.stand(r)?;
+        let (at, turn) = self.frame(r)?;
+        let on = match self.parent(r)? {
+            Some(parent) => self.frame(parent)?.1,
+            None => Quat::IDENTITY,
+        };
+        let mut by = [0; 4];
+        for s in &course.stations {
+            let d = on.rotate(s.at.minus(stood).ok()?).ok()?;
+            by = [
+                by[0].min(d.x),
+                by[1].min(d.z),
+                by[2].max(d.x),
+                by[3].max(d.z),
+            ];
+        }
+        // It turns about the up of what it is in, and stands upright then: read only where both are upright now.
+        let turns = !course.going.ways.is_empty();
+        let up = Vec3::new(0, 1_000_000, 0);
+        if turns && [on, turn].iter().any(|q| q.rotate(up) != Ok(up)) {
+            return None;
+        }
+        let about = turns.then_some([at.x, at.z]);
+        Some(Some(Going { by, about }))
+    }
+
+    /// `pieces`, those of `r`, and, where it or anything it is in goes on a course, one more: the ground they are over
+    /// on the way. Between two stations a thing goes straight, so a box about them at each holds them all the way; where
+    /// it turns, a box all round its middle does. `None` when a course cannot be read. `known` keeps what was asked.
+    fn under_way(&self, r: Ref, mut pieces: Vec<Piece>, known: &mut Goings) -> Option<Vec<Piece>> {
+        let mut over: Option<Vec<[i64; 2]>> = None;
+        let mut up = Some(r);
+        while let Some(on) = up {
+            let going = *known.entry(on).or_insert_with(|| self.going(on));
+            if let Some(Going { by, about }) = going? {
+                let mut at = over.unwrap_or_else(|| {
+                    let corners = pieces.iter().flat_map(|(.., corners)| corners);
+                    corners.copied().collect()
+                });
+                if let Some([x, z]) = about {
+                    let far = |p: &[i64; 2]| {
+                        let [dx, dz] = [
+                            i128::from(p[0]) - i128::from(x),
+                            i128::from(p[1]) - i128::from(z),
+                        ];
+                        dx.checked_mul(dx)?.checked_add(dz.checked_mul(dz)?)
+                    };
+                    let far = at.iter().map(far).collect::<Option<Vec<_>>>()?;
+                    let far = i64::try_from(far.into_iter().max()?.isqrt() + 1).ok()?;
+                    at = vec![
+                        [x.checked_sub(far)?, z.checked_sub(far)?],
+                        [x.checked_add(far)?, z.checked_add(far)?],
+                    ];
+                }
+                let of = |axis: usize| at.iter().map(move |p| p[axis]);
+                let [x0, z0] = [
+                    of(0).min()?.checked_add(by[0])?,
+                    of(1).min()?.checked_add(by[1])?,
+                ];
+                let [x1, z1] = [
+                    of(0).max()?.checked_add(by[2])?,
+                    of(1).max()?.checked_add(by[3])?,
+                ];
+                over = Some(vec![[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
+            }
+            up = self.parent(on)?;
+        }
+        pieces.extend(over.map(|corners| ("course", 0, corners)));
+        Some(pieces)
+    }
+
     /// The middle of the doorway `link`, whose row `owner` has, in the root's frame.
     fn doorway(&self, owner: Ref, link: Id) -> Option<Vec3> {
         let link = Some(link.to_value());
@@ -841,10 +943,49 @@ impl Left<'_> {
         Value::Array(rows)
     }
 
+    /// The first thing of the world's that `r`, one this edit places, is in and that `c` does not hold all of, up to
+    /// [`EDGE_MM`] past its edge: another's house, whose inside is not a helper's to furnish. The open ground and the
+    /// world itself are everybody's to build on, and in a world with no open ground what stands right in the world: its
+    /// rooms are its floor. `known` keeps the answer for each thing asked before.
+    fn in_another(&self, c: &Claim, r: Ref, known: &mut BTreeMap<Ref, bool>) -> Option<Ref> {
+        let mut at = r;
+        while let Some(up) = self.parent(at)? {
+            let above = self.parent(up)??;
+            if self.is_ground(up) || self.parent(above)?.is_none() && !self.has_ground() {
+                return None;
+            }
+            let held = matches!(up, Ref::New(_))
+                || *known.entry(up).or_insert_with(|| {
+                    self.pieces(up).is_some_and(|own| {
+                        let mut corners = own.iter().flat_map(|(_, _, at)| at);
+                        corners.all(|&p| c.past(p) <= EDGE_MM)
+                    })
+                });
+            if !held {
+                return Some(up);
+            }
+            at = up;
+        }
+        None
+    }
+
+    /// Whether the world has an open ground: a thing of that kind right in it.
+    fn has_ground(&self) -> bool {
+        let tree = self.tree;
+        let in_it = tree.children(tree.root()).into_iter().flatten();
+        in_it
+            .filter_map(|&h| tree.node(h))
+            .any(|n| self.is_ground(Ref::Node(n.id())))
+    }
+
     fn is_ground(&self, r: Ref) -> bool {
         self.kind(r)
             .is_some_and(|k| crate::arrival::is_ground(k.as_str()))
     }
+}
+
+fn is_empty(v: &Value) -> bool {
+    matches!(v, Value::Map(m) if m.is_empty())
 }
 
 /// The rows of a field that holds rows, none for a field that is not there; `None` for another value.
@@ -910,7 +1051,8 @@ fn wide(frame: Frame, line: &[Vec3], width: i64, round: bool) -> Option<Vec<Vec<
 }
 
 /// Refuses a piece of `things` (each with the operation that last wrote it) that reaches over the edge of `c` as `left`
-/// has it, unless it stood just there in the world before the edit.
+/// has it, on its way too, unless it stood just there in the world before the edit; and what the world alone writes of a
+/// thing under way, unless it says so already or that it is not.
 fn inside(c: &Claim, left: &Left<'_>, things: &BTreeMap<Ref, usize>) -> Result<(), Refused> {
     let (none, still, same) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     let before = Left {
@@ -919,8 +1061,34 @@ fn inside(c: &Claim, left: &Left<'_>, things: &BTreeMap<Ref, usize>) -> Result<(
         moved: &still,
         shapes: &same,
     };
+    let (mut goes, mut went) = (Goings::new(), Goings::new());
+    let mut covered = BTreeMap::new();
     for (&r, &op) in things {
-        let Some(pieces) = left.pieces(r) else {
+        if matches!(r, Ref::New(_))
+            && let Some(house) = left.in_another(c, r, &mut covered)
+        {
+            let why = format!(
+                "{} would be in {}, which is not all inside {}; next: put it into something that is, or on the ground",
+                super::ref_text(r),
+                super::ref_text(house),
+                c.show()
+            );
+            return refuse(Some(op), "edit.outside-claim", why);
+        }
+        for field in [F_STEER, F_SEAT_COURSES, F_CALLS] {
+            let says = left.field(r, field).filter(|v| !is_empty(v));
+            if says.is_some() && says != before.field(r, field) {
+                let what = super::ref_text(r);
+                let why = format!(
+                    "{what}: how a thing under way goes (field {field}) is the world's own to write, not {}'s; next: \
+                     leave it out",
+                    c.show()
+                );
+                return refuse(Some(op), "edit.outside-claim", why);
+            }
+        }
+        let pieces = left.pieces(r);
+        let Some(pieces) = pieces.and_then(|own| left.under_way(r, own, &mut goes)) else {
             let why = "where its pieces are cannot be read, so they are not inside";
             let why = format!("{}: {why} {}", super::ref_text(r), c.show());
             return refuse(Some(op), "edit.outside-claim", why);
@@ -934,7 +1102,10 @@ fn inside(c: &Claim, left: &Left<'_>, things: &BTreeMap<Ref, usize>) -> Result<(
             }
             let stood: &BTreeSet<(&str, Vec<[i64; 2]>)> = stood.get_or_insert_with(|| {
                 let was = match r {
-                    Ref::Node(_) => before.pieces(r).unwrap_or_default(),
+                    Ref::Node(_) => before
+                        .pieces(r)
+                        .and_then(|own| before.under_way(r, own, &mut went))
+                        .unwrap_or_default(),
                     Ref::New(_) => Vec::new(),
                 };
                 was.into_iter().map(|(what, _, at)| (what, at)).collect()
@@ -1131,20 +1302,29 @@ fn with_all_in(tree: &Tree, placed: &BTreeMap<u64, Placed>, node: Ref) -> Vec<Re
     all
 }
 
-/// Whether `field` says where a thing's pieces are ([`Left::pieces`]), or, with its slots, where what is in it is.
+/// Whether `field` says where a thing's pieces are ([`Left::pieces`]) and where they go ([`Left::under_way`]), or, with
+/// its slots, where what is in it is.
 fn lays_out(field: u64) -> bool {
     reshapes(field)
         || reach::has_shape(field)
         || matches!(
             field,
-            F_SLOTS | F_LINE_WIDTH | F_PLACE_OF | F_STAIRS | F_DOORWAYS
+            F_SLOTS
+                | F_LINE_WIDTH
+                | F_PLACE_OF
+                | F_STAIRS
+                | F_DOORWAYS
+                | F_COURSE
+                | F_STEER
+                | F_SEAT_COURSES
+                | F_CALLS
         )
 }
 
-/// The things whose pieces are elsewhere once `field` of `node` is written: the thing itself, or, with its slots, what
-/// is in it.
+/// The things whose pieces are elsewhere once `field` of `node` is written: the thing itself, or, with its slots or its
+/// course, what is in it too.
 fn laid_by(tree: &Tree, placed: &BTreeMap<u64, Placed>, node: Ref, field: u64) -> Vec<Ref> {
-    match field == F_SLOTS {
+    match matches!(field, F_SLOTS | F_COURSE) {
         true => with_all_in(tree, placed, node),
         false => vec![node],
     }
@@ -1195,6 +1375,8 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
     let is_root = |r: Ref| matches!(r, Ref::Node(id) if Some(id) == root);
     // The root's own fields first: a plan or claim list that would not read is refused whatever else.
     let own = |field: &u64| [F_CLAIMS, F_DISTRICTS, F_ZONES].contains(field);
+    // As this edit has made them so far: its rows go into the list that it leaves, not into the one before it.
+    let mut made: BTreeMap<u64, Value> = BTreeMap::new();
     for (i, op) in edit.ops.iter().enumerate() {
         // A link's row is no claim, plan or zone.
         if let Op::Link {
@@ -1235,32 +1417,28 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
             }
             _ => continue,
         };
-        let merged;
         let to = match op {
-            Op::Set { to, .. } => to,
+            Op::Set { to, .. } => to.clone(),
             Op::Rows { rows, .. } | Op::RowsOut { rows, .. } => {
-                let now = tree
-                    .handle(id)
-                    .and_then(|h| tree.node(h))
-                    .and_then(|n| n.fields().get(&field).cloned());
+                let now = made.get(&field).or_else(|| fields_of(tree, id).get(&field));
                 // Not a field of rows: the structure check has refused it already.
-                let Some(m) = rows_made(op, now.as_ref(), rows) else {
+                let Some(to) = rows_made(op, now, rows) else {
                     continue;
                 };
-                merged = m;
-                &merged
+                to
             }
             _ => continue,
         };
         let (bad, why) = match field {
-            F_CLAIMS => ("edit.claim-malformed", read_claims(to).err()),
-            F_DISTRICTS => ("edit.district-malformed", read_districts(to).err()),
-            F_ZONES => ("edit.zone-malformed", read_zones(to).err()),
+            F_CLAIMS => ("edit.claim-malformed", read_claims(&to).err()),
+            F_DISTRICTS => ("edit.district-malformed", read_districts(&to).err()),
+            F_ZONES => ("edit.zone-malformed", read_zones(&to).err()),
             _ => continue,
         };
         if let Some(why) = why {
             return refuse(Some(i), bad, why);
         }
+        made.insert(field, to);
     }
     let claims = live(copy);
     let mine = match &edit.claim {
@@ -1533,9 +1711,17 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                         things.insert(wall, i);
                     }
                 }
+                // The lead takes a thing away with all that is in it, a helper's things too, and under a claim also one
+                // that only reaches into it: under none that is inside a claim. A helper takes what is all in its area.
+                let reaches = mine.filter(|_| helped.is_none()).is_some_and(|c| {
+                    let mut own = points_of(tree, &placed, *node).into_iter().flatten();
+                    own.any(|p| c.holds(p))
+                });
                 let mut stack = vec![*node];
                 while let Some(r) = stack.pop() {
-                    add(&mut t, points_of(tree, &placed, r));
+                    if helped.is_some() || r == *node && !reaches {
+                        add(&mut t, points_of(tree, &placed, r));
+                    }
                     things.remove(&r);
                     if let Ref::Node(id) = r
                         && let Some(cs) = tree.handle(id).and_then(|h| tree.children(h))

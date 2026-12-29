@@ -61,7 +61,7 @@ pub fn register_on(
                 .chunks(run)
                 .zip(split.scratches.iter_mut())
                 .map(|(part, scratch)| {
-                    sc.spawn(move || {
+                    sim::threads::part(sc, move || {
                         let (mut lines, spent) = (Vec::new(), std::cell::Cell::default());
                         let view =
                             shared.view(scratch, sim::walk::town::Lines::All(&mut lines), &spent);
@@ -73,7 +73,7 @@ pub fn register_on(
                 })
                 .collect();
             jobs.into_iter()
-                .flat_map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .flat_map(sim::threads::Part::join)
                 .collect::<Vec<_>>()
         })
     };
@@ -883,55 +883,66 @@ pub fn runs(
     out
 }
 
-/// The rides on `town`'s ground that fly a loop from their stop (their entry in `kinds`, the one the thing names, has a
-/// ride that [`sim::courses::rides::Ride::loops_aloft`]) and have no course in the tree: a world seeded before its
-/// rides flew (soul.game's Eden, whose launch balloon then had neither seats nor a course). Each with the course
-/// `worldd seed` would give it from where it stands, over the terrain beneath it, its lap starting at world time 0;
-/// the world starts it at its first tick ([`sim::slots::Slots::give_course`]).
-pub fn rides_given(town: &Town, kinds: &[(String, Json)]) -> Vec<(Id, sim::courses::Course)> {
+/// The things on `town`'s ground whose kind has a course of its own ([`crate::courses::own_at`]; their entry in `kinds`,
+/// the one the thing names) and that go on none from where they stand: a world seeded before its rides flew (soul.game's
+/// Eden, whose launch balloon then had neither seats nor a course), a boat that was put down or moved before an edit gave
+/// one (#11169). Each with the course `worldd seed` would give it from there, its lap starting at world time 0; the world
+/// starts it at its first tick ([`sim::slots::Slots::give_course`]). `None` for a boat that had one and lies on dry ground
+/// since: moved there, or out with somebody when its water was taken away.
+pub fn rides_given(
+    town: &Town,
+    kinds: &[(String, Json)],
+) -> Vec<(Id, Option<sim::courses::Course>)> {
     let tree = &town.tree;
     let Some(ground) = tree.handle(town.ground) else {
         return Vec::new();
     };
-    let terrain = sim::ground::Terrain::of(tree, town.ground).ok().flatten();
+    let mut waters = None;
     tree.children(ground)
         .unwrap_or(&[])
         .iter()
         .filter_map(|&h| {
             let n = tree.node(h)?;
-            if n.fields().contains_key(&replica::schedule::F_COURSE) {
+            let at = n.place()?.position;
+            let had = crate::carrier::home_of(n.fields());
+            let steer = n.fields().get(&replica::schedule::F_STEER);
+            let out = steer.and_then(sim::courses::punts::Steer::read).is_some();
+            let stays = had.is_some_and(|home| crate::carrier::one_place(home, at));
+            if stays && !out {
                 return None;
             }
             let name = import_eden::entry_name(n.kind().as_str(), n.fields());
             let (_, entry) = kinds.iter().find(|(k, _)| k == name)?;
-            let ride = sim::courses::rides::Ride::of(entry)?;
-            let home = n.place()?.position;
-            let c = sim::courses::rides::course(
-                &ride,
-                home,
-                |x, z| terrain.as_ref().and_then(|g| g.height_at(x, z)),
-                0,
-            )?;
-            Some((n.id(), c))
+            crate::courses::has_own(entry).then_some(())?;
+            let read = || sim::courses::punts::waters_of(tree, town.ground).unwrap_or_default();
+            let c = crate::courses::own_at(entry, at, waters.get_or_insert_with(read));
+            let anew = match stays {
+                true => c.is_none(),
+                false => c.is_some() || had.is_some(),
+            };
+            anew.then_some((n.id(), c))
         })
         .collect()
 }
 
 /// What the trips of the rides that fly a loop from their stop set back when they end (a balloon's `under_way`,
-/// `sim::courses::rides::trip_ends`): each thing of `places` on a course whose entry in `kinds` has a ride that
-/// [`sim::courses::rides::Ride::loops_aloft`], with its ends. Its trip ends when it next stands at its home, so a balloon
-/// set off once is boarded again.
+/// `sim::courses::rides::trip_ends`): each thing of `places` that is on a course or is `given` one ([`rides_given`]) and
+/// whose entry in `kinds` has a ride that [`sim::courses::rides::Ride::loops_aloft`], with its ends. Its trip ends when it
+/// next stands at its home, so a balloon set off once is boarded again.
 pub fn ride_trips(
     town: &Town,
     kinds: &[(String, Json)],
     places: &[PlaceAt],
+    given: &[(Id, Option<sim::courses::Course>)],
 ) -> Vec<(Id, Vec<(u64, replica::encode::Value)>)> {
     let things: std::collections::BTreeSet<Id> = places.iter().map(|p| p.thing).collect();
     things
         .into_iter()
         .filter_map(|thing| {
             let node = town.tree.handle(thing).and_then(|h| town.tree.node(h))?;
-            node.fields().get(&replica::schedule::F_COURSE)?;
+            let on = node.fields().contains_key(&replica::schedule::F_COURSE)
+                || given.iter().any(|(id, c)| *id == thing && c.is_some());
+            on.then_some(())?;
             let name = import_eden::entry_name(node.kind().as_str(), node.fields());
             let (_, entry) = kinds.iter().find(|(k, _)| k == name)?;
             sim::courses::rides::Ride::of(entry)?

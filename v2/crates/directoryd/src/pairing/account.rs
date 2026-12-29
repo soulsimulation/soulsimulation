@@ -2,15 +2,18 @@
 //!
 //! An operator's connection (`login --operator`) is one of its own kind: it acts for its account as an operator of the
 //! site ([`crate::accounts::operators`]) and does nothing else, and an ordinary one, which the agents of an account's
-//! Souls hold, never does. The approval says so and is taken only from a page that showed it (`"operator": true`) and
-//! from an account with the role; it is bound to that giving of the role, so it ends with it, and after [`OPERATOR_DAYS`]
-//! days by itself: the next is approved on the page as the first was. A computer may hold one of each kind.
+//! Souls hold, never does. Over HTTP the approval is taken only from a page that showed what it grants
+//! (`"operator": true`) and from an account with the role; an administrator approves or ends one by hand, with the
+//! directory's own file ([`ByHand`], `directoryd site-operator`). Either way it is bound to that giving of the role, so it
+//! ends with it, and after [`OPERATOR_DAYS`] days by itself: the next is approved as the first was. A computer may hold
+//! one of each kind.
 use super::{Pairing, is_name, is_soul_grant};
 use crate::accounts::serve::{App, now};
 use crate::accounts::{b64url, random, view::follow_of};
-use replica::{encode::to_hex, ids::sha256};
+use crate::directory::store::{R, refuse};
+use replica::{effects::Refusal, encode::to_hex, ids::sha256};
 use ring::hmac;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 
 pub(super) const SCHEMA: &str = "
@@ -111,11 +114,151 @@ pub(super) fn sweep_logins(db: &rusqlite::Connection, before: i64) -> rusqlite::
     Ok(deleted)
 }
 
-impl Pairing {
-    fn login_request(&self, id: &str) -> Result<Request> {
-        sql(self.db.lock().expect("the store").query_row(
+fn request_in(db: &Connection, id: &str) -> Result<Request> {
+    sql(db.query_row(
             "SELECT id,device_id,device_name,label,secret_hash,input_hash,nonce,created,state,account,grant_id,ended,EXISTS(SELECT 1 FROM agent_operator_requests_v1 WHERE request=id) FROM agent_login_requests_v1 WHERE id=?1",
             params![id], |r| Ok(Request { id:r.get(0)?,device:r.get(1)?,name:r.get(2)?,label:r.get(3)?,secret:r.get(4)?,input:r.get(5)?,nonce:r.get(6)?,created:r.get::<_,i64>(7)? as u64,state:r.get(8)?,account:r.get(9)?,grant:r.get(10)?,ended:r.get(11)?,operator:r.get(12)? })).optional())?.ok_or("not-found")
+}
+
+/// Makes the connection `r` asks for, if it still waits; whether this call made it. The writer lock is taken first, against
+/// another program too ([`ByHand`]), so only one approver can claim a request.
+fn approve_in(
+    db: &mut Connection,
+    r: &Request,
+    account: &str,
+    role: Option<u64>,
+    at: u64,
+) -> Result<bool> {
+    let tx = sql(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
+    if request_in(&tx, &r.id)?.state != "pending" {
+        return Ok(false);
+    }
+    let grant = id("ag_");
+    sql(tx.execute("UPDATE agent_logins_v1 SET ended='replaced' WHERE account=?1 AND device_id=?2 AND ended IS NULL AND (id IN (SELECT login FROM agent_operator_logins_v1))=?3",params![account,r.device,r.operator]))?;
+    sql(tx.execute("INSERT INTO agent_logins_v1(id,account,device_id,device_name,label,created) VALUES(?1,?2,?3,?4,?5,?6)",params![grant,account,r.device,r.name,r.label,at as i64]))?;
+    if let Some(role) = role {
+        sql(tx.execute(
+            "INSERT INTO agent_operator_logins_v1(login,role) VALUES(?1,?2)",
+            params![grant, role as i64],
+        ))?;
+    }
+    sql(tx.execute("UPDATE agent_login_requests_v1 SET state='ready',account=?2,grant_id=?3 WHERE id=?1 AND state='pending'",params![r.id,account,grant]))?;
+    sql(tx.commit())?;
+    Ok(true)
+}
+
+/// How long after it was asked an administrator may still approve a request by hand: they have just started it.
+const BY_HAND_WITHIN: u64 = 60 * 60;
+
+/// The pairing store, opened beside the running directory by the program an administrator runs on its machine
+/// (`directoryd site-operator approve | end`): whoever may write the file may do this, and nobody else. Only operators'
+/// requests are answered here, one by its id at a time; no token is made here, and no secret is said.
+pub(crate) struct ByHand(Connection);
+
+impl ByHand {
+    /// Opens the store at `path`, which must be there and writable: nothing is made.
+    pub(crate) fn open(path: &str) -> R<ByHand> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let db = Connection::open_with_flags(path, flags)
+            .or_else(|e| refuse("pairing-store", format!("{path}: {e}")))?;
+        match db.is_readonly(rusqlite::MAIN_DB) {
+            Ok(false) => Ok(ByHand(db)),
+            Ok(true) => refuse(
+                "pairing-store",
+                format!("{path}: may not be written: run this as the user that runs the directory"),
+            ),
+            Err(e) => refuse("pairing-store", format!("{path}: {e}")),
+        }
+    }
+
+    fn request(&self, request: &str) -> R<Request> {
+        let r = request_in(&self.0, request).or_else(|e| match e {
+            "not-found" => refuse("request-unknown", request),
+            e => refuse(
+                e,
+                "the pairing store did not answer: is --pairing the directory's own?",
+            ),
+        })?;
+        if !r.operator {
+            return refuse(
+                "request-not-operators",
+                "it asks for an account's own connection: its owner approves that on the site",
+            );
+        }
+        Ok(r)
+    }
+
+    /// The operator's request `request`, if it still waits, was asked within the hour and is from the computer named
+    /// `computer`; what it says of itself.
+    pub(crate) fn waiting(&self, request: &str, computer: &str, at: u64) -> R<String> {
+        let r = self.request(request)?;
+        let minutes = at.saturating_sub(r.created) / 60;
+        let said = format!(
+            "computer {:?}, agent {:?}, code {}, asked {minutes} min ago",
+            r.name,
+            r.label,
+            confirm(&r.id)
+        );
+        if r.state != "pending" {
+            let how = r.ended.as_deref().unwrap_or("approved");
+            return refuse("request-answered", format!("{how} already: {said}"));
+        }
+        if at.saturating_sub(r.created) > BY_HAND_WITHIN {
+            return refuse(
+                "request-old",
+                format!("{said}: ask again with login --operator --again"),
+            );
+        }
+        if r.name != computer {
+            return refuse(
+                "another-computer",
+                format!("the request is from another computer: {said}"),
+            );
+        }
+        Ok(said)
+    }
+
+    /// Approves it for `account` under `role`; whether this call did.
+    pub(crate) fn approve(
+        &mut self,
+        request: &str,
+        account: &str,
+        role: u64,
+        at: u64,
+    ) -> Result<bool> {
+        let r = request_in(&self.0, request)?;
+        if !r.operator {
+            return Err("not-found");
+        }
+        approve_in(&mut self.0, &r, account, Some(role), at)
+    }
+
+    /// Ends the operator's request `request`, or the connection it became; the account of that connection and what is
+    /// said of it. A request or connection that is over is refused, and its reason stays.
+    pub(crate) fn end(&mut self, request: &str) -> R<(Option<String>, String)> {
+        let r = self.request(request)?;
+        let said = format!("computer {:?}, agent {:?}", r.name, r.label);
+        let store = |_| Refusal {
+            name: "store",
+            detail: "nothing was changed".to_owned(),
+        };
+        // Each is one statement: what was answered or ended meanwhile, by whichever program, is left as it is.
+        let refused = self.0.execute("UPDATE agent_login_requests_v1 SET state='cancelled',ended='refused' WHERE id=?1 AND state='pending'",params![request]).map_err(store)?;
+        if refused == 1 {
+            return Ok((None, format!("the request is refused: {said}")));
+        }
+        let r = self.request(request)?;
+        let ended = self.0.execute("UPDATE agent_logins_v1 SET ended='revoked' WHERE id=?1 AND ended IS NULL AND id IN (SELECT login FROM agent_operator_logins_v1)",params![r.grant]).map_err(store)?;
+        if ended == 1 {
+            return Ok((r.account, format!("the connection is ended: {said}")));
+        }
+        refuse("connection-over", format!("it was over already: {said}"))
+    }
+}
+
+impl Pairing {
+    fn login_request(&self, id: &str) -> Result<Request> {
+        request_in(&self.db.lock().expect("the store"), id)
     }
     fn start_login(&self, b: &Value, at: u64) -> Result<Request> {
         let device = text(&b["device"], "id")?;
@@ -200,29 +343,14 @@ impl Pairing {
         if r.state != "pending" {
             return Ok(r);
         }
-        {
-            let mut db = self.db.lock().expect("the store");
-            let tx = sql(db.transaction())?;
-            // Re-read under the writer lock: only one approver can claim a request.
-            let state: String = sql(tx.query_row(
-                "SELECT state FROM agent_login_requests_v1 WHERE id=?1",
-                params![request],
-                |r| r.get(0),
-            ))?;
-            if state == "pending" {
-                let grant = id("ag_");
-                sql(tx.execute("UPDATE agent_logins_v1 SET ended='replaced' WHERE account=?1 AND device_id=?2 AND ended IS NULL AND (id IN (SELECT login FROM agent_operator_logins_v1))=?3",params![account,r.device,r.operator]))?;
-                sql(tx.execute("INSERT INTO agent_logins_v1(id,account,device_id,device_name,label,created) VALUES(?1,?2,?3,?4,?5,?6)",params![grant,account,r.device,r.name,r.label,at as i64]))?;
-                if let Some(role) = role {
-                    sql(tx.execute(
-                        "INSERT INTO agent_operator_logins_v1(login,role) VALUES(?1,?2)",
-                        params![grant, role as i64],
-                    ))?;
-                }
-                sql(tx.execute("UPDATE agent_login_requests_v1 SET state='ready',account=?2,grant_id=?3 WHERE id=?1 AND state='pending'",params![request,account,grant]))?;
-            }
-            sql(tx.commit())?;
-        }
+        // The database lock is released at the end of this statement.
+        approve_in(
+            &mut self.db.lock().expect("the store"),
+            &r,
+            account,
+            role,
+            at,
+        )?;
         self.addressed(request, account)
     }
     fn cancel_login(&self, r: &Request, ended: &str) -> Result<Value> {

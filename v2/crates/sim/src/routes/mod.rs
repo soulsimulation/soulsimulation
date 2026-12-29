@@ -72,6 +72,8 @@
 // iterated, so their order reaches no route.
 #![allow(clippy::disallowed_types)]
 
+pub mod locked;
+pub mod shut;
 pub mod way;
 
 use crate::gaits::Ground;
@@ -79,11 +81,13 @@ use crate::ground::scene::Xform;
 use crate::ground::scene::{About, FLOOR, xform_to};
 use crate::ground::sizes::too_narrow;
 use crate::ground::{MARGIN, OpenGround, Piece, SQUARE, Wet};
+use crate::links::locks::DOOR_LOCKED;
 use crate::links::{
-    Building, END_ON_EDGE, End, F_OPEN, Kind, Link, Open, floor_joins_on, ground_doors, shore_id,
+    Building, END_ON_EDGE, End, Kind, Link, Open, door_shut, floor_joins_on, ground_doors, shore_id,
 };
+pub use locked::By;
+pub(crate) use locked::Past;
 use replica::effects::Refusal;
-use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::Vec3;
@@ -431,6 +435,14 @@ impl Route {
     }
 }
 
+impl LinkRec {
+    /// Whether a body with `has` may use it, a door counted as needing hands, as it may be shut.
+    fn lets(&self, has: Mask) -> bool {
+        let door = if self.door.is_some() { HANDS } else { 0 };
+        self.blocked.is_none() && (needs(self.kind) | door) & !has == 0
+    }
+}
+
 /// The map of a world's walkable ground and links for one size class.
 #[derive(Clone)]
 pub struct Map {
@@ -455,6 +467,8 @@ pub struct Map {
     /// Each piece's part for a body with hands ([`Map::parts`]), found on first need and dropped when the map changes
     /// ([`Map::replace`], [`Map::replace_squares`]): [`Map::may_reach`] (#4072).
     hands_parts: std::sync::OnceLock<Vec<u32>>,
+    /// Which way its locked doors keep out ([`locked`], #11442), kept and dropped as `hands_parts`.
+    locked: locked::Kept,
     /// Where each held body's rise asked of ends on this map (#8000, `crate::edit::safety`), found on first need. Shared by
     /// the maps cloned from this one, and a map that changes takes a new one, as it drops `hands_parts`.
     pub(crate) rises: Arc<crate::edit::safety::Rises>,
@@ -934,6 +948,7 @@ impl Map {
             meets_elsewhere: 0,
             scratch: Scratch::default(),
             hands_parts: std::sync::OnceLock::new(),
+            locked: locked::Kept::default(),
             rises: Arc::default(),
         };
         let mut ground_meets = Vec::new();
@@ -1001,6 +1016,7 @@ impl Map {
         let reads = {
             let m = &m;
             let read = |&(id, place): &(Id, Xform)| {
+                crate::pieces::next();
                 let on = |sq: (i32, i32), p: [i64; 2]| m.on_square(ground, sq, p);
                 let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
                 let open = Open {
@@ -1019,10 +1035,12 @@ impl Map {
             // them) spread over the threads, not all on one (#7618); the reads are put back in the buildings' order.
             let threads = crate::ground::fan_out(threads, placed.len());
             let placed = &placed;
+            let rest = crate::pieces::rest();
             let mut reads: Vec<_> = std::thread::scope(|s| {
                 let parts: Vec<_> = (0..threads)
                     .map(|t| {
-                        s.spawn(move || {
+                        crate::threads::part(s, move || {
+                            crate::pieces::take(rest);
                             (t..placed.len())
                                 .step_by(threads)
                                 .map(|k| (k, read(&placed[k])))
@@ -1032,7 +1050,7 @@ impl Map {
                     .collect();
                 parts
                     .into_iter()
-                    .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                    .flat_map(crate::threads::Part::join)
                     .collect()
             });
             reads.sort_by_key(|(k, _)| *k);
@@ -1108,6 +1126,7 @@ impl Map {
         version: &dyn Fn(Id) -> u64,
     ) {
         self.hands_parts = std::sync::OnceLock::new();
+        self.locked = locked::Kept::default();
         self.rises = Arc::default();
         let bs: Vec<&Building> = bs.into_iter().collect();
         for b in &bs {
@@ -1208,6 +1227,7 @@ impl Map {
         link_of: &dyn Fn(Id) -> Option<Link>,
     ) -> Result<(), String> {
         self.hands_parts = std::sync::OnceLock::new();
+        self.locked = locked::Kept::default();
         self.rises = Arc::default();
         let set: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, ..)| *sq).collect();
         let keys: Vec<(i32, i32)> = set.iter().copied().collect();
@@ -1736,10 +1756,7 @@ impl Map {
     /// Each piece's part of the map for a body with `has`: pieces joined by a shared portal or by a link the body may
     /// use (a door counted as needing hands, as it may be shut), each part named by its smallest piece.
     pub fn parts(&self, has: Mask) -> Vec<u32> {
-        self.parts_by(&|l| {
-            let door = if l.door.is_some() { HANDS } else { 0 };
-            l.blocked.is_none() && (needs(l.kind) | door) & !has == 0
-        })
+        self.parts_by(&|l| l.lets(has))
     }
 
     /// Each piece's part of the map, pieces joined by a shared portal or by a link `by` takes.
@@ -1845,6 +1862,7 @@ impl Map {
             {
                 self.links[k].blocked = Some(if no_worse { LAST_NOW } else { "link-no-room" });
                 self.hands_parts = std::sync::OnceLock::new();
+                self.locked = locked::Kept::default();
             }
         }
     }
@@ -2852,8 +2870,9 @@ impl Map {
         )
     }
 
-    /// Why a body with `has` cannot cross link `l` now, if it cannot.
-    fn refuse(&self, tree: &Tree, l: u32, has: Mask) -> Option<&'static str> {
+    /// Why a body that may use `by` cannot cross link `l` from its end `side` now, if it cannot.
+    fn refuse(&self, tree: &Tree, l: u32, side: usize, by: By<'_>) -> Option<&'static str> {
+        let has = by.has;
         let link = &self.links[l as usize];
         if let Some(b) = link.blocked {
             return Some(b);
@@ -2867,17 +2886,13 @@ impl Map {
         }
         if let Some(d) = link.door
             && has & HANDS == 0
+            && door_shut(tree, d)
         {
-            let shut = tree
-                .handle(d)
-                .and_then(|h| tree.node(h))
-                .and_then(|n| n.fields().get(&F_OPEN).cloned())
-                != Some(Value::Uint(1));
-            if shut {
-                return Some("door-needs-hands");
-            }
+            return Some("door-needs-hands");
         }
-        None
+        by.who
+            .is_some_and(|who| self.keeps_out(who, l, side))
+            .then_some(DOOR_LOCKED)
     }
 
     /// A* over portals from `from` to `to` for a body with `has`: whether the goal was reached (the way back is left in
@@ -2893,7 +2908,7 @@ impl Map {
         tree: &Tree,
         from: Spot,
         to: Spot,
-        has: Mask,
+        by: By<'_>,
         cross: bool,
     ) -> (bool, u32, Vec<Failed>) {
         sc.stamp = sc.stamp.wrapping_add(1);
@@ -2940,7 +2955,7 @@ impl Map {
         let h_of = |m: &Map, p: u32| (len3(m.portals[p as usize].world, goal_w)) as u32;
         for k in 0..self.pieces[from.piece as usize].portals.len() {
             let p = self.pieces[from.piece as usize].portals[k];
-            if self.shore_shut(p, has) {
+            if self.shore_shut(p, by.has) {
                 continue;
             }
             let mid = self.portals[p as usize].mid();
@@ -2985,7 +3000,7 @@ impl Map {
                 }
                 for k in 0..self.pieces[q as usize].portals.len() {
                     let r = self.pieces[q as usize].portals[k];
-                    if r == u || self.shore_shut(r, has) {
+                    if r == u || self.shore_shut(r, by.has) {
                         continue;
                     }
                     let d = self.between(sc, q, u, r);
@@ -3007,7 +3022,10 @@ impl Map {
             // went in by, a doorway used as a bridge between two squares' pieces of the open ground, which no walk
             // follows (#3187). Ground there is reached across the pieces.
             if cross && l != NONE && sc.seen[u as usize].3 != LINK | l {
-                if let Some(why) = self.refuse(tree, l, has).filter(|_| !self.ashore(l, side)) {
+                if let Some(why) = self
+                    .refuse(tree, l, side as usize, by)
+                    .filter(|_| !self.ashore(l, side))
+                {
                     let far = self.links[l as usize].ends[1 - side as usize]
                         .iter()
                         .map(|&r| len3(self.portals[r as usize].world, goal_w))
@@ -3051,60 +3069,60 @@ impl Map {
 
     /// The route for a body with abilities `has` from `from` to `to`, door states read from `tree`. A search never
     /// runs on the clock thread ([`crate::commit::off_clock`], K18b #3175): the world's planner runs it.
-    pub fn route(
+    pub fn route<'b>(
         &mut self,
         tree: &Tree,
         from: Spot,
         to: Spot,
-        has: Mask,
+        by: impl Into<By<'b>>,
     ) -> Result<Route, Refusal> {
         let mut scratch = std::mem::take(&mut self.scratch);
-        let r = self.route_in(&mut scratch, tree, from, to, has);
+        let r = self.route_in(&mut scratch, tree, from, to, by);
         self.keep(&mut scratch);
         self.scratch = scratch;
         r
     }
 
     /// [`Map::route`] on a map shared by several threads, each with its own `sc` (N17b, #3255): the same route.
-    pub fn route_in(
+    pub fn route_in<'b>(
         &self,
         sc: &mut Scratch,
         tree: &Tree,
         from: Spot,
         to: Spot,
-        has: Mask,
+        by: impl Into<By<'b>>,
     ) -> Result<Route, Refusal> {
-        self.route_from(sc, tree, from, None, to, has)
+        self.route_from(sc, tree, from, None, to, by)
     }
 
     /// [`Map::route_in`] for a body at `side` (µm, the start piece's frame): its first line leaves a start on a
     /// point where two parts of the piece's edge touch into the body's side only ([`Map::line_from`], #5595).
-    pub fn route_from(
+    pub fn route_from<'b>(
         &self,
         sc: &mut Scratch,
         tree: &Tree,
         from: Spot,
         side: Option<[i64; 2]>,
         to: Spot,
-        has: Mask,
+        by: impl Into<By<'b>>,
     ) -> Result<Route, Refusal> {
-        self.route_by(sc, tree, from, side, to, has, true)
+        self.route_by(sc, tree, from, side, to, by.into(), true)
     }
 
     /// [`Map::route_from`] that crosses no link: the way over the ground of the node the body stands on, round a
     /// building and never through it. What a leg of a planned walk is (#8275): the walk crosses a link only as a leg's
     /// end, so a leg's line that led through a doorway led its walker to a place it could not go on from.
     /// `no-route` where the two ends are joined by links alone, or not at all.
-    pub fn route_on_node(
+    pub fn route_on_node<'b>(
         &self,
         sc: &mut Scratch,
         tree: &Tree,
         from: Spot,
         side: Option<[i64; 2]>,
         to: Spot,
-        has: Mask,
+        by: impl Into<By<'b>>,
     ) -> Result<Route, Refusal> {
-        self.route_by(sc, tree, from, side, to, has, false)
+        self.route_by(sc, tree, from, side, to, by.into(), false)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3115,7 +3133,7 @@ impl Map {
         from: Spot,
         side: Option<[i64; 2]>,
         to: Spot,
-        has: Mask,
+        by: By<'_>,
         cross: bool,
     ) -> Result<Route, Refusal> {
         crate::commit::off_clock();
@@ -3138,19 +3156,22 @@ impl Map {
                 searched: 0,
             }
         });
-        // On one piece, the line inside it, unless a shore this body may cross leaves it: across a pond may be shorter
-        // than round it.
+        // On one piece, the line inside it, unless a shore this body may cross leaves it, or a doorway of the open ground
+        // leads from one side of something to its other side (a gate, #11141): across a pond may be shorter than round it,
+        // and through a fence than round its end.
         let shore = cross
-            && has & (WADE | SWIM) != 0
             && self.pieces[from.piece as usize].portals.iter().any(|&p| {
                 let l = self.portals[p as usize].link;
-                l != NONE && matches!(self.links[l as usize].kind, Kind::Wade | Kind::Swim)
+                l != NONE
+                    && (by.has & (WADE | SWIM) != 0
+                        && matches!(self.links[l as usize].kind, Kind::Wade | Kind::Swim)
+                        || self.leads_back(l))
             });
         let direct = match direct {
             Some(d) if !shore => return Ok(d),
             d => d,
         };
-        let (found, searched, failed) = self.search(sc, tree, from, to, has, cross);
+        let (found, searched, failed) = self.search(sc, tree, from, to, by, cross);
         if let Some(d) = direct
             && (!found || u64::from(sc.seen[self.portals.len()].1) >= d.length)
         {
@@ -3166,22 +3187,24 @@ impl Map {
             // The link that failed: the first this body cannot use on the route a body with every ability takes;
             // when there is none, of the links it came to, the one whose far end is nearest the goal, then the least
             // id (#5602: a link's number depends on how the map was built).
-            let (relaxed, ..) = self.search(sc, tree, from, to, ALL, true);
-            let first = if relaxed {
-                self.chain(sc).iter().find_map(|&(_, via)| {
-                    (via != NONE && via & LINK != 0)
-                        .then_some(via & !LINK)
-                        .and_then(|l| self.refuse(tree, l, has).map(|w| (l, w)))
-                })
-            } else {
-                None
-            };
+            let (relaxed, ..) = self.search(sc, tree, from, to, ALL.into(), true);
+            let first = relaxed
+                .then(|| self.first_shut(tree, &self.chain(sc), by))
+                .flatten();
             let pick = first.or_else(|| {
                 failed
                     .iter()
                     .min_by_key(|f| (f.2, self.links[f.0 as usize].id))
                     .map(|f| (f.0, f.1))
             });
+            if let (Some((l, DOOR_LOCKED)), Some((_, locks))) = (pick, by.who)
+                && let Some(door) = self.links[l as usize].door
+            {
+                return Err(Refusal {
+                    name: DOOR_LOCKED,
+                    detail: locks.words(door),
+                });
+            }
             let detail = match pick {
                 Some((l, why)) => format!(
                     "link {}: {why}{}",
@@ -3339,6 +3362,24 @@ impl Map {
         } else {
             middles()
         }
+    }
+
+    /// Whether link `l`'s two ends both lie on the open ground, the one ground cut into squares: a gate's (#11141).
+    fn leads_back(&self, l: u32) -> bool {
+        self.links[l as usize].ends.iter().all(|end| {
+            end.first().is_some_and(|&p| {
+                let q = self.portals[p as usize].pieces[0];
+                self.pieces[q as usize].at.square.is_some()
+            })
+        })
+    }
+
+    /// Which of its two ends `r` goes into each link by, in the order of its hops.
+    pub fn entered(&self, r: &Route) -> Vec<usize> {
+        let links = r.crossed.windows(2).filter(|w| w[1].1 & LINK != 0);
+        links
+            .map(|w| usize::from(self.portals[w[0].0 as usize].side))
+            .collect()
     }
 
     /// [`Map::walked_in`] with the map's own scratch.

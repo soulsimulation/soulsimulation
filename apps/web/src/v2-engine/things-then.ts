@@ -49,7 +49,7 @@ const NEAR_M = 0.01, NEAR_RAD = 0.01, MAKE_MS = 6, AGAIN_MS = 500, KEPT = 300, S
 const list = (a: readonly number[] | undefined, b: readonly number[] | undefined) => a === b || (!!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]));
 /** What says where a record stands in its frame, and what says its shape. */
 const stands = (a: NodeRec, b: NodeRec) => a.parent === b.parent && (a.slot ?? null) === (b.slot ?? null) && list(a.pos, b.pos) && list(a.rot, b.rot);
-const SHAPE = ['outline', 'line', 'lineWidth', 'waterLevel', 'scale', 'def'] as const;
+const SHAPE = ['outline', 'line', 'lineWidth', 'openings', 'waterLevel', 'scale', 'def'] as const;
 const shaped = (a: NodeRec, b: NodeRec) => plain(a.kind) === plain(b.kind) && SHAPE.every((k) => a[k] === b[k] || JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null));
 /** A record that is somewhere in the world (`gone`: out of it for now, take-parts.ts). */
 const there = (n: NodeRec | undefined) => (n && !(n as { gone?: true }).gone ? n : undefined);
@@ -66,7 +66,7 @@ const told = (a: NodeRec, b: NodeRec | undefined): NodeRec => (a.fields && b
 
 /** The state a thing was drawn in then, or null where it is drawn as it is now. */
 function stateThen(a: NodeRec, b: NodeRec, e: Entity | undefined, stateOf: StateOf): State | null {
-  if (!e || (same(a.fields, b.fields) && same(a.tint, b.tint))) return null;
+  if (!e || (same(a.fields, b.fields) && same(a.tint, b.tint) && same(a.weathered, b.weathered))) return null;
   const was = stateOf(told(a, b), e), is = was && stateOf(b, e);
   // what is said today and was not then is unsaid, not left as it is
   return was && !same(was, is) ? { ...Object.fromEntries(Object.keys(is!).map((k) => [k, undefined])), ...was } : null;
@@ -274,7 +274,7 @@ export class ThingsPast {
     for (const [id, t] of s.things) {
       const n = t.pose && s.then.get(t.node);
       if (!n || s.made.has(id) || (t.same && host.draws(id))) continue;
-      const record = looks(id, n, t.state ?? [n.fields ?? null, n.tint ?? null]), key = this.known.get(record), k = key && this.kept.get(key);
+      const record = looks(id, n, t.state ?? [n.fields ?? null, n.tint ?? null, n.weathered ?? null]), key = this.known.get(record), k = key && this.kept.get(key);
       if (k) { use(id, key!, k); continue; }
       const point = (n.line ?? n.outline)?.[0];
       if ((point && host.near(point[0] / 1000, point[1] / 1000)) || host.near(t.pose!.p[0], t.pose!.p[2])) need.push([id, n, record]);

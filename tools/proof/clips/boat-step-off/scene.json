@@ -3,4 +3,4 @@
   "souls": [{ "id": "ana", "at": [11, 166] }],
   "setup": [{ "souls": ["ana"], "do": ["act", "ride:?harbour-rowing-boat-1", "--wait"] }],
   "beats": [{ "at": 6, "souls": ["ana"], "do": ["act", "rise"] }],
-  "camera": { "fixed": { "position": [14, 2.2, 160.5], "target": [14.5, 0.6, 166], "fov": 40 } } }
+  "camera": { "fixed": { "position": [13.25, 2.2, 164], "target": [13.75, 0.6, 169.5], "fov": 40 } } }

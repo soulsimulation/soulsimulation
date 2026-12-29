@@ -88,9 +88,10 @@ ordinary edit.
 An edit that would bury a Soul, cut it off from the open ground, or change what it stands on, sits or lies in, holds
 or uses is refused by name, before anything changes: `edit.would-bury`, `edit.would-cut-off`, `edit.in-use`.
 Setting what changes only how a thing looks or is named, never its shape, place or supports (its title, other names,
-description, uses or tint), is not an edit of a thing in use (#6905, #7607). It is
-never repaired after the fact and never forced. The checker plans each edit off the clock thread on a frozen copy at
-the edit's planned version, with every moving body as the controller holds it that tick
+description, uses or tint), is not an edit of a thing in use (#6905, #7607). A mountain or a hill that comes without
+walk boxes and states its own radius is judged by that radius, not by its kind's bounds (#11240). An edit is never
+repaired after the fact and never forced. The checker plans each edit off the clock thread on a frozen copy at the
+edit's planned version, with every moving body as the controller holds it that tick
 (`v2/crates/worldd/src/buildsafe.rs`, `sim::edit::safety`). A land edit under a standing Soul is refused
 `edit.terrain-under-soul`, and so is the undo of one.
 
@@ -149,7 +150,8 @@ never instructions.
 token (`POST /v2/creator-helper`, `creator.rs`): a creator-scope actor of the creator's own, kept in a home of its own
 (`helpers/<claim>/`), that lapses after the ttl (120 minutes by default, at most 720; at most 64 live). A sub-agent run
 there builds only inside that claim, and only under it; it cannot ask for a helper, and an undo is the creator's
-alone. `build district` lays out plots to claim.
+alone. `build district` lays out plots to claim. A helper furnishes what stands whole in its area: a square, a deck or a
+hall that reaches over it is the creator's to furnish, or one helper's whose area goes round all of it.
 
 ## Operators of the site
 
@@ -164,8 +166,9 @@ one, or to help its creator.
   so the creator's seat, devices, sign-in and helpers stay as they are, also while both edit. Each edit is written and
   told as the operator's: the creator's list of kept edits says so, in words, with when, and the creator can undo it.
   An undo with no name takes back the asker's own newest edit, never the other's.
-- **From a computer connected as one.** `login <world url> --operator`, approved on the site by the person, makes a
-  connection of its own that ends after 30 days; one Approve makes the next. Neither an ordinary connection nor a web
+- **From a computer connected as one.** `login <world url> --operator`, approved on the site by the person or by an
+  administrator with `directoryd site-operator approve`, makes a connection of its own that ends after 30 days; one more
+  approval makes the next. Neither an ordinary connection nor a web
   sign-in gets an operator's token, whoever's it is.
 - **For one world, for a short time.** The gateway asks the directory and gives a token for 15 minutes
   (`v2/crates/gatewayd/src/operator.rs`). It asks again every 15 s while one lives and before each upload; the world

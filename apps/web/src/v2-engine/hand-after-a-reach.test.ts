@@ -4,6 +4,7 @@
 // No kind is named in the code under test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { globSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
@@ -41,6 +42,10 @@ type Reach = { mode: 'take' | 'put'; hand: 1 | 2; ahead?: number; aside?: number
   seated?: true; faces?: true; sitsDown?: number; then?: { after: number; ahead: number; aside: number; mode?: 'put'; /** with the same hand */ own?: true };
   /** #9685: and this long after the first moment the hand that took the first thing (the second, where the first is laid down) lays it down, so far ahead and aside. */
   lays?: { after: number; ahead: number; aside: number };
+  /** #11415: it sits on the ground all along. */
+  onGround?: true;
+  /** #11242: another who stands before it gives it the first thing, and is given it back where it `lays` it: no table. */
+  given?: true;
   /** #9788: and this long after the first moment it takes hold of a load at its feet with both hands (known 0.7 s before). */
   loads?: number;
   /** #9685: and this long after it laid the first thing down that hand takes it up again. */
@@ -51,13 +56,14 @@ type Reach = { mode: 'take' | 'put'; hand: 1 | 2; ahead?: number; aside?: number
   /** After that: this long after the moment the world turns it to face this way (degrees); a second thing taken (`then`) turns it too.
    *  The body's size class. All of it is on a thing that moves along its course, this far a second (mm). */
   turns?: { after: number; to: number }; size?: string; rides?: number; /** The take falls this long after the start of a part of the world's record, µs. */ into?: number;
-  /** What the first thing is, and where its grip is on it (mm); a cup held at 40 mm if not said. */ thing?: { kind: string; grip: [number, number, number]; /** what it takes up, m */ box?: { min: [number, number, number]; max: [number, number, number] } } };
+  /** What the first thing is, and where its grip is on it (mm); a cup held at 40 mm if not said. */ thing?: { kind: string; grip: [number, number, number]; /** its kind's size, mm */ size?: [number, number, number]; /** a point its kind names on its rim, mm */ rim?: [number, number, number]; /** what it takes up, m */ box?: { min: [number, number, number]; max: [number, number, number] };
+    /** #11415: how it stands turned on the table, degrees (its handle ahead of the body at 0) */ turned?: number } };
 const alongAt = (r: Reach, t: number) => (t - T0) / 1e6 * (r.rides ?? 0) / 1000;
 const DEG = Math.PI / 180;
 function takesOf(r: Reach) {
   const b = new V2Bridge({ rulesVersion: 'hand-after-a-reach/1' }), rot = [Q, 0, 0, 0] as const;
-  const worn = r.size ? { body: 'ab'.repeat(32) } : {}, node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos, slot: null as number | null, rot, at: null, ...extra });
-  const onTable = { parent: 't.1', slot: 2, pos: [0, 0, 0], rot }, inHand = { parent: 'b.7', slot: r.hand, pos: [0, 0, 0], rot }, cup = node('c.1', 't.1', r.thing?.kind ?? CUP, [0, 0, 0], { slot: 2 });
+  const worn = { ...(r.size ? { body: 'ab'.repeat(32) } : {}), ...(r.onGround ? { fields: { 28: 'souls:sit' } } : {}) }, node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos, slot: null as number | null, rot, at: null, ...extra });
+  const lies = r.thing?.turned ? [Math.round(Math.cos(r.thing.turned * DEG / 2) * Q), 0, Math.round(Math.sin(r.thing.turned * DEG / 2) * Q), 0] : rot, onTable = { parent: 't.1', slot: 2, pos: [0, 0, 0], rot: lies }, inHand = { parent: 'b.7', slot: r.hand, pos: [0, 0, 0], rot }, theirs = { ...inHand, parent: 'b.8' }, cup = node('c.1', r.given ? 'b.8' : 't.1', r.thing?.kind ?? CUP, [0, 0, 0], { slot: r.given ? r.hand : 2, rot: r.given ? rot : lies });
   const to = r.mode === 'take' ? inHand : onTable, sits = node('b.7', 't.1', BODY, [0, 0, 0], { ...worn, soul: 'fixture-soul', slot: 1, at: r.seated ? T0 : null }), puts = r.then?.mode === 'put', inOther = { ...inHand, slot: r.then?.own ? r.hand : 3 - r.hand }, second = node('c.2', puts ? 'b.7' : 't.1', CUP, [0, 0, 0], { slot: puts ? 3 - r.hand : 3 }), other = puts ? { ...onTable, slot: 3 } : inOther;
   const way = (r.walksIn ?? 0) * Math.PI / 180, faces = Math.atan2(r.aside ?? 0, r.ahead ?? 450), stops = AT + 50_000, facing = (a: number) => [Math.round(Math.cos(a / 2) * Q), 0, Math.round(-Math.sin(a / 2) * Q), 0];
   const floor = r.rides === undefined ? 'w.0' : 'r.1', turned = r.turns ? AT + r.turns.after : r.then && r.walksIn !== undefined ? AT + r.then.after : Infinity, turnedTo = r.turns ? r.turns.to * DEG : Math.atan2(r.then?.aside ?? 0, r.then?.ahead ?? 450);
@@ -67,9 +73,11 @@ function takesOf(r: Reach) {
   const lays = r.lays ? AT + r.lays.after : Infinity, then = r.then ? AT + r.then.after : Infinity, sat = r.sitsDown === undefined ? Infinity : AT + r.sitsDown + 500_000;
   b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0], { family }), ...(r.rides === undefined ? [] : [node('r.1', 'w.0', 'fixture:ride@1', [0, 0, 0], { course: new Uint8Array([1]) })]),
     node('k.1', null, 'souls:kind@1', [0, 0, 0], { defines: CUP, entry: enc({ owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, 40, 0] } } }) }),
-    ...(r.thing ? [node('k.3', null, 'souls:kind@1', [0, 0, 0], { defines: r.thing.kind, entry: enc({ owner: 'thing', points: { grip: { role: 'grip', at_mm: r.thing.grip } } }) })] : []),
+    ...(r.thing ? [node('k.3', null, 'souls:kind@1', [0, 0, 0], { defines: r.thing.kind, entry: enc({ owner: 'thing', ...(r.thing.size ? { geometry: { bounds_mm: r.thing.size } } : {}), points: { grip: { role: 'grip', at_mm: r.thing.grip }, ...(r.thing.rim ? { rim: { role: 'contact', at_mm: r.thing.rim } } : {}) } }) })] : []),
     node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: TABLE, entry: enc({ owner: 'thing', slots: r.seated || r.sitsDown !== undefined ? { seat: { admits: 'body', posture: 'sit', at_mm: [0, 460, 0], yaw_mdeg: r.seated && (r.then || r.faces) ? 90_000 : 0 } } : {} }) }), node('t.1', floor, TABLE, [0, 0, 0], { slots: [[1, 0, 460, 0, r.seated && (r.then || r.faces) ? 90_000 : 0, 1], [2, r.ahead ?? 450, (r.high ?? 800) - 40, r.aside ?? 0, 0, 1], [3, r.then?.ahead ?? 450, (r.high ?? 800) - 40, r.then?.aside ?? 0, 0, 1], ...(r.lays ? [[4, r.lays.ahead, (r.high ?? 800) - 40, r.lays.aside, 0, 1]] : [])] }), ...(r.then ? [second] : []),
-    r.seated ? sits : node('b.7', floor, BODY, r.walksIn === undefined ? [0, 0, 0] : [Math.round(Math.cos(way) * walked(AT - 2_500_000)), 0, Math.round(Math.sin(way) * walked(AT - 2_500_000))], { ...worn, soul: 'fixture-soul', ...walker }), r.mode === 'put' ? { ...cup, parent: 'b.7', slot: r.hand } : cup], removed: [] } } as never);
+    r.seated ? sits : node('b.7', floor, BODY, r.walksIn === undefined ? [0, 0, 0] : [Math.round(Math.cos(way) * walked(AT - 2_500_000)), 0, Math.round(Math.sin(way) * walked(AT - 2_500_000))], { ...worn, soul: 'fixture-soul', ...walker }), r.mode === 'put' ? { ...cup, parent: 'b.7', slot: r.hand, rot } : cup,
+    // (so far off that the hands meet `ahead` and `aside` of it)
+    ...(r.given ? [node('b.8', floor, BODY, [(r.ahead ?? 450) * 2_180, 0, (r.aside ?? 0) * 2_180], { soul: 'fixture-soul-8', rot: facing(faces + Math.PI) })] : [])], removed: [] } } as never);
   const moves = r.move ? [{ body: 'b.7', name: r.move[0], start: AT + r.move[1], ends: [AT + r.move[1] + r.move[2] / 2, AT + r.move[1] + r.move[2]], target: null as string | null, run: 'm' }] : [];
   if (r.sitsDown !== undefined) moves.push({ body: 'b.7', name: 'souls:sit', start: sat - 500_000, ends: [sat, sat + 300_000], target: 't.1', run: 's' });
   for (let n = 0; n < 20; n++) {
@@ -78,8 +86,8 @@ function takesOf(r: Reach) {
     if (r.walksIn !== undefined) for (let t = AT - 2_500_000; t <= stops; t += 50_000) if (here(t)) samples.push(['b.7', floor, null, t, Math.round(Math.cos(way) * walked(t)), 0, Math.round(Math.sin(way) * walked(t))]);
     samples.sort((x, y) => (x as number[])[3] - (y as number[])[3]);
     b.receive({ t: 'part', p: { number: n, from, to: from + PART, removed: [], samples, moves: moves.filter((m) => here(m.start)), runEnds: [],
-      nodes: [...(r.walksIn !== undefined && here(stops) ? [node('b.7', floor, BODY, [0, 0, 0], { ...worn, soul: 'fixture-soul', rot: facing(faces) })] : []), ...(r.walksIn !== undefined && r.walk !== undefined && here(AT + r.walk) ? [node('b.7', floor, BODY, [0, 0, -Math.round((from + PART - AT - r.walk) * 1.3)], { ...worn, soul: 'fixture-soul', rot: facing(-Math.PI / 2) })] : []), ...(here(turned) ? [node('b.7', floor, BODY, [0, 0, 0], { ...worn, soul: 'fixture-soul', rot: facing(turnedTo) })] : []), ...(here(AT) || here(lays) && r.mode === 'take' ? [{ ...cup, parent: here(lays) ? 't.1' : to.parent, slot: here(lays) ? 4 : to.slot }] : []), ...(here(sat) ? [sits] : []), ...(here(then) ? [{ ...second, parent: other.parent, slot: other.slot }] : []), ...(here(lays) && r.mode === 'put' ? [{ ...second, parent: 't.1', slot: 4 }] : []), ...(r.again !== undefined && here(AT + r.again) ? [{ ...cup, parent: 'b.7', slot: r.hand }] : [])],
-      carryChanges: [...(here(AT) ? [{ at: AT, node: 'c.1', pose: to }] : []), ...(here(then) ? [{ at: then, node: 'c.2', pose: other }] : []), ...(here(lays) ? [{ at: lays, node: r.mode === 'put' ? 'c.2' : 'c.1', pose: { ...onTable, slot: 4 } }] : []), ...(r.again !== undefined && here(AT + r.again) ? [{ at: AT + r.again, node: 'c.1', pose: inHand }] : [])] } } as never);
+      nodes: [...(r.walksIn !== undefined && here(stops) ? [node('b.7', floor, BODY, [0, 0, 0], { ...worn, soul: 'fixture-soul', rot: facing(faces) })] : []), ...(r.walksIn !== undefined && r.walk !== undefined && here(AT + r.walk) ? [node('b.7', floor, BODY, [0, 0, -Math.round((from + PART - AT - r.walk) * 1.3)], { ...worn, soul: 'fixture-soul', rot: facing(-Math.PI / 2) })] : []), ...(here(turned) ? [node('b.7', floor, BODY, [0, 0, 0], { ...worn, soul: 'fixture-soul', rot: facing(turnedTo) })] : []), ...(here(AT) || here(lays) && r.mode === 'take' ? [{ ...cup, parent: here(lays) ? r.given ? 'b.8' : 't.1' : to.parent, slot: here(lays) ? r.given ? r.hand : 4 : to.slot, rot: here(lays) ? cup.rot : to.rot }] : []), ...(here(sat) ? [sits] : []), ...(here(then) ? [{ ...second, parent: other.parent, slot: other.slot }] : []), ...(here(lays) && r.mode === 'put' ? [{ ...second, parent: 't.1', slot: 4 }] : []), ...(r.again !== undefined && here(AT + r.again) ? [{ ...cup, parent: 'b.7', slot: r.hand }] : [])],
+      carryChanges: [...(here(AT) ? [{ at: AT, node: 'c.1', pose: to }] : []), ...(here(then) ? [{ at: then, node: 'c.2', pose: other }] : []), ...(here(lays) ? [{ at: lays, node: r.mode === 'put' ? 'c.2' : 'c.1', pose: r.given ? theirs : { ...onTable, slot: 4 } }] : []), ...(r.again !== undefined && here(AT + r.again) ? [{ at: AT + r.again, node: 'c.1', pose: inHand }] : [])] } } as never);
   }
   const chunks = (b.view.takes.chunks as unknown as { take: Take }[]).slice().sort((x, y) => x.take.startTick - y.take.startTick), gait = new RecordedGaitContinuity();
   return chunks.map((c) => ({ take: c.take, walked: gait.offsets(chunks as never, c as never), chunk: c as unknown as Chunk }));
@@ -768,28 +776,75 @@ const GRIPPED: [string, [number, number, number], { min: [number, number, number
   ['a handle on the far side', [62, 48, 0], { min: [-.045, 0, -.042], max: [.07, .09, .042] }, true], ['a rim on the far side', [120, 60, 0], { min: [-.12, 0, -.12], max: [.12, .1, .12] }, true],
   ['a handle on the near side', [-90, 150, 0], { min: [-.13, 0, -.09], max: [.13, .26, .09] }, false], ['a shaft', [-100, 70, 0], { min: [-.15, 0, -.015], max: [.15, .1, .015] }, false], ['a ball', [0, 40, 0], { min: [-.04, 0, -.04], max: [.04, .08, .04] }, false],
   ['a wide box held by its far side', [150, 60, 0], { min: [-.15, 0, -.09], max: [.15, .26, .09] }, false]];
+/** #11345: the angle, seen from above, between the forearm and the way from the thing's grip to its middle, degrees. */
+const acrossArm = (arm: Arm, held: THREE.Object3D, grip: THREE.Vector3) => {
+  const along = arm.hand.getWorldPosition(new THREE.Vector3()).sub(arm.lower.getWorldPosition(new THREE.Vector3())).setY(0), out = held.localToWorld(new THREE.Vector3(0, grip.y, 0)).sub(held.localToWorld(grip.clone())).setY(0);
+  return along.angleTo(out) / DEG;
+};
 test('#9658: a thing with its grip on its far side is held beside the forearm, not through it, and does not turn where it is taken or laid down', async (t) => {
   setHumanGround(() => 0);
   try {
     for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const hand of [1, 2] as const) for (const [what, grip, box, turns] of GRIPPED) for (const both of turns ? [false, true] : [false]) await t.test(`${name}: ${what}, ${hand === 1 ? 'left' : 'right'} hand${both ? ', and the other takes one just before it lays this down' : ''}`, () => {
-      const side = hand === 1 ? 'left' : 'right', seen: { ms: number; turn: number; off: number; inside: number }[] = [], at = new THREE.Vector3(...grip).divideScalar(1000), body = new THREE.Box3(new THREE.Vector3(...box.min), new THREE.Vector3(...box.max));
+      const side = hand === 1 ? 'left' : 'right', seen: { ms: number; turn: number; off: number; across: number; inside: number }[] = [], at = new THREE.Vector3(...grip).divideScalar(1000), body = new THREE.Box3(new THREE.Vector3(...box.min), new THREE.Vector3(...box.max));
       const f = play(tpl, { mode: 'take', hand, ahead: 420, aside: hand === 1 ? -160 : 160, thing: { kind: 'fixture:held@1', grip, box }, lays: { after: 1_800_000, ahead: 420, aside: hand === 1 ? -160 : 160 }, ...(both ? { then: { after: 1_500_000, ahead: 420, aside: hand === 1 ? 160 : -160 } } : {}) }, 5, (x) => {
         const held = [...(x.body as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.values()].flatMap((m) => [...m.values()])[0]?.picture.object;
         if (!held || x.ms > 1_799) return;
         const arm = (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.values().next().value!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? 1 : -1))!, turned = x.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(held.getWorldQuaternion(new THREE.Quaternion()));
         const wrist = arm.hand.getWorldPosition(new THREE.Vector3()), elbow = arm.lower.getWorldPosition(new THREE.Vector3());
         const inside = Math.max(...Array.from({ length: 21 }, (_, k) => held.worldToLocal(wrist.clone().lerp(elbow, k / 20))).map((p) => -body.distanceToPoint(p) || Math.min(...[p.x - body.min.x, body.max.x - p.x, p.y - body.min.y, body.max.y - p.y, p.z - body.min.z, body.max.z - p.z])));
-        seen.push({ ms: x.ms, turn: 2 * Math.atan2(turned.y, turned.w) / DEG, off: held.localToWorld(at.clone()).distanceTo(palm(arm, new THREE.Vector3())), inside });
+        seen.push({ ms: x.ms, turn: 2 * Math.atan2(turned.y, turned.w) / DEG, off: held.localToWorld(at.clone()).distanceTo(palm(arm, new THREE.Vector3())), across: acrossArm(arm, held, at), inside });
       });
-      const least = Math.max(...seen.map((x) => x.off)), rests = seen.filter((x) => x.ms > 950 && x.ms < 1350), step = Math.max(...seen.slice(1).map((x, k) => Math.abs(x.turn - seen[k].turn)));
-      t.diagnostic(`${name}, ${side}, ${what}: turned ${rests[0].turn.toFixed(0)} degrees, ${step.toFixed(1)} at most in a frame, ${seen[0].turn.toFixed(1)} when taken, ${seen.at(-1)!.turn.toFixed(1)} when laid down; the forearm ${(Math.max(...rests.map((x) => x.inside)) * 1000).toFixed(0)} mm in it`);
-      assert.ok(least < .001, `the grip is ${(least * 1000).toFixed(1)} mm from the palm`);
+      const off = Math.max(...seen.map((x) => x.off)), rests = seen.filter((x) => x.ms > 950 && x.ms < 1350), step = Math.max(...seen.slice(1).map((x, k) => Math.abs(x.turn - seen[k].turn)));
+      t.diagnostic(`${name}, ${side}, ${what}: turned ${rests[0].turn.toFixed(0)} degrees, ${rests[0].across.toFixed(0)} to the arm, ${step.toFixed(1)} at most in a frame, ${seen[0].turn.toFixed(1)} when taken, ${seen.at(-1)!.turn.toFixed(1)} when laid down; the forearm ${(Math.max(...rests.map((x) => x.inside)) * 1000).toFixed(0)} mm in it`);
+      assert.ok(off < (turns ? .05 : .001) && seen[0].off < .001 && seen.at(-1)!.off < .002, `the grip is ${(off * 1000).toFixed(1)} mm from the palm, ${(seen[0].off * 1000).toFixed(1)} when taken, ${(seen.at(-1)!.off * 1000).toFixed(1)} when laid down`);
       assert.ok(Math.abs(seen[0].turn) < 3 && Math.abs(seen.at(-1)!.turn) < 6, `turned ${seen[0].turn.toFixed(1)} degrees when taken, ${seen.at(-1)!.turn.toFixed(1)} when laid down`);
       assert.ok(step < 8, `it turns ${step.toFixed(1)} degrees in a frame`);
-      for (const x of rests) assert.ok(Math.abs(x.turn - (turns ? hand === 1 ? 90 : -90 : 0)) < .5, `turned ${x.turn.toFixed(0)} degrees`);
+      for (const x of rests) assert.ok(turns ? Math.abs(x.across - 90) < 5 : Math.abs(x.turn) < .5, `turned ${x.turn.toFixed(0)} degrees, ${x.across.toFixed(0)} to the arm`);
       if (turns) assert.ok(Math.max(...rests.map((x) => x.inside)) < 0, 'the forearm goes through it');
       const far = Math.max(...f.slice(1).flatMap((x, k) => [x.palm.left.distanceTo(f[k].palm.left), x.palm.right.distanceTo(f[k].palm.right)]));
       assert.ok(far <= ONE_FRAME, `a hand goes ${far.toFixed(2)} m in one frame`);
+    }); }
+  } finally { setHumanGround(null); }
+});
+
+test('#11242: through a give a thing with a handle stays turned beside the forearm, in the hand that gives and in the one that takes', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const hand of [1, 2] as const) for (const [what, grip, box, turns] of GRIPPED) await t.test(`${name}: ${what}, ${hand === 1 ? 'left' : 'right'} hand`, () => {
+      const seen: { ms: number; turn: number; across: number; inside: number }[] = [], at = new THREE.Vector3(...grip).divideScalar(1000), aside = hand === 1 ? -160 : 160, body = new THREE.Box3(new THREE.Vector3(...box.min), new THREE.Vector3(...box.max));
+      play(tpl, { mode: 'take', hand, ahead: 420, aside, thing: { kind: 'fixture:held@1', grip, box }, lays: { after: 1_800_000, ahead: 420, aside }, given: true }, 5, (x) => {
+        const id = Object.keys(x.body.bones())[0]; assert.match(id, /^v2_b_7/);
+        const held = [...(x.body as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.get(id)?.values() ?? []][0]?.picture.object;
+        if (!held || x.ms > 1_799) return;
+        const arm = (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.values().next().value!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? 1 : -1))!, turned = x.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(held.getWorldQuaternion(new THREE.Quaternion()));
+        const wrist = arm.hand.getWorldPosition(new THREE.Vector3()), elbow = arm.lower.getWorldPosition(new THREE.Vector3()), along = Array.from({ length: 21 }, (_, k) => held.worldToLocal(wrist.clone().lerp(elbow, k / 20)));
+        seen.push({ ms: x.ms, turn: 2 * Math.atan2(turned.y, turned.w) / DEG, across: acrossArm(arm, held, at), inside: along.filter((p) => body.containsPoint(p) && !(what === 'a handle on the far side' && p.x > .045 && Math.abs(p.z) > .015)).length }); // (beside a handle there is nothing, though its box is as wide as the cup)
+      });
+      const off = Math.max(...seen.map((x) => turns ? Math.abs(x.across - 90) : Math.abs(x.turn))), step = Math.max(...seen.slice(1).map((x, k) => Math.abs(x.turn - seen[k].turn))), through = seen.filter((x) => x.inside > 0);
+      t.diagnostic(`${name}, ${what}: ${seen.length} pictures from ${seen[0].ms.toFixed(0)} to ${seen.at(-1)!.ms.toFixed(0)} ms, at most ${off.toFixed(1)} degrees from ${turns ? 'beside the arm' : 'as it was'}, ${step.toFixed(1)} in a frame; the forearm goes through it in ${through.length}`);
+      assert.ok(seen.length > 100, 'it is held all the while');
+      assert.ok(off < (turns ? 5 : .5) && step < 8, `it turns ${off.toFixed(1)} degrees away, ${step.toFixed(1)} in a frame`);
+      if (turns && box.max[0] - box.min[0] < .2) assert.equal(through.length, 0, 'the forearm goes through it'); // (a bowl 0.24 m wide reaches the arm stretched out beside it, turned or not)
+    }); }
+  } finally { setHumanGround(null); }
+});
+
+/** #11242: how straight a hand's four fingers are: 1 stretched out, less the more they close. */
+const straight = (arm: Arm) => { const at = arm.fingers.map((o) => o.getWorldPosition(new THREE.Vector3())); return [0, 1, 2, 3].reduce((sum, f) => { const [a, b, c, d] = at.slice(f * 4, f * 4 + 4); return sum + a.distanceTo(d) / (a.distanceTo(b) + b.distanceTo(c) + c.distanceTo(d)) / 4; }, 0); };
+test('#11242: a hand that gives or takes from hand to hand keeps its fingers round the thing as it reaches, and opens them only as it lets go', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const hand of [1, 2] as const) for (const [what, grip, box, turns] of GRIPPED.filter(([, , b]) => b.max[0] - b.min[0] < .2)) await t.test(`${name}: ${what}, ${hand === 1 ? 'left' : 'right'} hand`, () => {
+      const seen: { ms: number; open: number }[] = [], aside = hand === 1 ? -160 : 160;
+      play(tpl, { mode: 'take', hand, ahead: 420, aside, thing: { kind: 'fixture:held@1', grip, box }, lays: { after: 1_800_000, ahead: 420, aside }, given: true }, 5, (x) => {
+        const arm = (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.values().next().value!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? 1 : -1))!;
+        seen.push({ ms: x.ms, open: straight(arm) });
+      });
+      // (a third of a second after it is taken they are round it, and until 0.12 s before it is given; between, no picture shows them jump)
+      const round = seen.find((x) => x.ms > 1_000)!.open, held = Math.max(...seen.filter((x) => x.ms > 330 && x.ms < 1_670).map((x) => x.open)), step = Math.max(...seen.map((x, k) => x.ms > 0 && x.ms < 1_900 ? Math.abs(x.open - seen[k - 1].open) : 0));
+      t.diagnostic(`${name}, ${what}: ${round.toFixed(2)} round it, ${held.toFixed(2)} at most while it is held; ${step.toFixed(3)} at most in a frame`);
+      assert.ok(held < round + .04, `the fingers open to ${held.toFixed(2)} with the thing in them, ${round.toFixed(2)} round it`);
+      assert.ok(step < (turns ? .2 : .07), `the fingers go ${step.toFixed(3)} in one frame`); // (#11345: from open to closed round a handle, in 0.12 s)
     }); }
   } finally { setHumanGround(null); }
 });
@@ -812,5 +867,155 @@ test('#10441: a page that opens in the middle of a walk, or just after a take, d
         }
       });
     }
+  } finally { setHumanGround(null); }
+});
+
+/** #11345: the points of the drawn body that go with the wrist, the fingers or the thumb more than with any other bone. */
+function skinOf(root: THREE.Object3D, arm: Arm): { mesh: THREE.SkinnedMesh; points: number[] }[] {
+  const own = new Set<THREE.Object3D>([arm.hand, ...arm.fingers, ...arm.thumb]), out: { mesh: THREE.SkinnedMesh; points: number[] }[] = [];
+  root.traverse((o) => {
+    const mesh = o as THREE.SkinnedMesh; if (!mesh.isSkinnedMesh || !mesh.visible) return;
+    const at = mesh.geometry.getAttribute('skinIndex'), w = mesh.geometry.getAttribute('skinWeight');
+    const points = Array.from({ length: at.count }, (_, i) => i).filter((i) => { let k = 0; for (let j = 1; j < 4; j++) if (w.getComponent(i, j) > w.getComponent(i, k)) k = j; return own.has(mesh.skeleton.bones[at.getComponent(i, k)]); });
+    if (points.length) out.push({ mesh, points });
+  });
+  return out;
+}
+test('#11345: the hand that holds a cup by its handle is at the handle and not inside the cup: while it is held, and all through a give', async (t) => {
+  setHumanGround(() => 0);
+  const R = .042, H = .09, grip: [number, number, number] = [62, 48, 0], box = { min: [-R, 0, -R] as [number, number, number], max: [.07, H, R] as [number, number, number] };
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const hand of [1, 2] as const) for (const given of [true, false]) await t.test(`${name}: ${given ? 'a give' : 'from a table and back'}, ${hand === 1 ? 'left' : 'right'} hand`, () => {
+      const where = { ahead: 420, aside: hand === 1 ? -160 : 160 }, seen: { ms: number; deep: number; off: number }[] = [], p = new THREE.Vector3(), handle = new THREE.Vector3(.068, .048, 0); let skin: ReturnType<typeof skinOf> | undefined, points = 0;
+      play(tpl, { mode: 'take', hand, ...where, thing: { kind: 'fixture:held@1', grip, box, size: [90, 90, 84] }, lays: { after: 1_800_000, ...where }, ...(given ? { given } : {}) }, 5, (x) => {
+        // (on a table it does not turn where it is taken or laid down, #9658: there the hand comes over it from above)
+        if (given ? x.ms < 0 || x.ms > 1_799 : x.ms < 950 || x.ms > 1_350) return;
+        const id = Object.keys(x.body.bones())[0], held = [...(x.body as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.get(id)?.values() ?? []][0]?.picture.object;
+        if (!held) return;
+        x.root.updateMatrixWorld(true);
+        skin ??= skinOf(x.root, (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.get(id)!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? 1 : -1))!);
+        points = skin.reduce((sum, k) => sum + k.points.length, 0);
+        let deep = -Infinity, off = Infinity;
+        for (const { mesh, points } of skin) for (const i of points) { held.worldToLocal(mesh.localToWorld(mesh.getVertexPosition(i, p))); off = Math.min(off, p.distanceTo(handle)); if (p.y > 0 && p.y < H) deep = Math.max(deep, R - Math.hypot(p.x, p.z)); }
+        seen.push({ ms: x.ms, deep, off });
+      });
+      // (from hand to hand the fingers close in the first 0.12 s and open in the last: a little of them goes through the wall there)
+      const [most, opens] = [seen.filter((x) => x.ms > 120 && x.ms < 1_680), seen].map((all) => all.reduce((a, b) => b.deep > a.deep ? b : a)), off = Math.max(...seen.filter((x) => x.ms > 200 && x.ms < 1_680).map((x) => x.off));
+      t.diagnostic(`${name}, ${hand === 1 ? 'left' : 'right'}, ${given ? 'a give' : 'held'}: ${(most.deep * 1000).toFixed(0)} mm of the hand in the cup at most, at ${most.ms.toFixed(0)} ms, ${(opens.deep * 1000).toFixed(0)} as they close and open; the handle ${(off * 1000).toFixed(0)} mm from the skin at most (${seen.length} pictures, ${points} points)`);
+      assert.ok(seen.length > (given ? 100 : 20) && points > 300, 'the hand is looked at');
+      assert.ok(most.deep < .008 && opens.deep < .016, `the hand is ${(most.deep * 1000).toFixed(0)} mm inside the cup at ${most.ms.toFixed(0)} ms, ${(opens.deep * 1000).toFixed(0)} at ${opens.ms.toFixed(0)}`);
+      assert.ok(off < .02, `the handle is ${(off * 1000).toFixed(0)} mm from the hand`);
+    }); }
+  } finally { setHumanGround(null); }
+});
+
+/** The most a hand turns in one frame, degrees: 60 on its way before, 180 at the world's moment where the cup stood turned. */
+const TURNS_FRAME = 60;
+test('#11415: a cup put down goes with the hand to its place, a hand that takes one goes to its handle, whatever way that points, and neither goes through it', async (t) => {
+  setHumanGround(() => 0);
+  type Mm = [number, number, number];
+  // and Eden's cup of coffee by its own record, whose size has the handle in it: how far its side is, is said by its rim
+  const coffee = JSON.parse(await readFile(new URL('../../../../content/kinds/kitchen/cup_of_coffee.json', import.meta.url), 'utf8')) as { geometry: { bounds_mm: Mm }; points: { grip: { at_mm: Mm }; rim: { at_mm: Mm } } };
+  const every = [[400, 0], [700, 0], [1000, 0], ...[45, 90, 135, 180, 225, 270, 315].flatMap((a) => [[400, a], [700, a], [900, a]])];
+  const CUPS: { what: string; R: number; H: number; grip: Mm; size: Mm; rim?: Mm; cases: number[][] }[] = [{ what: 'a cup', R: .042, H: .09, grip: [62, 48, 0], size: [90, 90, 84], cases: every },
+    { what: 'a cup of coffee', R: .04, H: .088, grip: coffee.points.grip.at_mm, size: coffee.geometry.bounds_mm, rim: coffee.points.rim.at_mm, cases: [[400, 0], [900, 0], [700, 90], [700, 225]] }];
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const { what, R, H, grip, size, rim, cases } of CUPS) for (const mode of ['put', 'take'] as const) for (const hand of [1, 2] as const) for (const [ahead, turned] of cases) await t.test(`${name}: ${what}, ${mode}, ${hand === 1 ? 'left' : 'right'} hand, ${ahead / 1000} m, turned ${turned}`, () => {
+      const box = { min: [-R, 0, -R] as Mm, max: [R + .028, H, R] as Mm };
+      const side = hand === 1 ? 'left' : 'right', place = new THREE.Vector3(ahead, 760, 0).divideScalar(1000), p = new THREE.Vector3(); let skin: ReturnType<typeof skinOf> | undefined;
+      const seen: { ms: number; off: number; cup: THREE.Vector3 }[] = [], deep = { by: -1, ms: 0 }, ways: THREE.Quaternion[] = [];
+      const f = play(tpl, { mode, hand, ahead, aside: 0, thing: { kind: 'fixture:held@1', grip, box, size, rim, turned } }, 5, (x) => {
+        if (x.ms < -520 || x.ms > 1000) return;
+        const held = x.holds && [...(x.body as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.values()].flatMap((m) => [...m.values()])[0]?.picture.object;
+        const arm = (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.values().next().value!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? 1 : -1))!;
+        x.root.updateMatrixWorld(true); skin ??= skinOf(x.root, arm); ways.push(arm.hand.getWorldQuaternion(new THREE.Quaternion()));
+        if (held) { const cup = held.getWorldPosition(new THREE.Vector3()).sub(x.root.position); seen.push({ ms: x.ms, off: cup.distanceTo(place), cup }); }
+        for (const { mesh, points } of skin) for (const i of points) {
+          mesh.localToWorld(mesh.getVertexPosition(i, p)); if (held) held.worldToLocal(p); else p.sub(x.root.position).sub(place);
+          if (p.y > 0 && p.y < H && R - Math.hypot(p.x, p.z) > deep.by) { deep.by = R - Math.hypot(p.x, p.z); deep.ms = x.ms; }
+        }
+      });
+      const at = mode === 'put' ? seen.at(-1)! : seen.find((x) => x.ms > 5)!, palms = f.map((x) => x.palm[side]);
+      const cups = Math.max(...seen.slice(1).map((x, k) => x.ms - seen[k].ms < 20 && (mode === 'put' || seen[k].ms > 5) ? x.cup.distanceTo(seen[k].cup) : 0)), hands = Math.max(...palms.slice(1).map((x, k) => x.distanceTo(palms[k])));
+      const turns = Math.max(...ways.slice(1).map((q, k) => q.angleTo(ways[k]))) / DEG;
+      t.diagnostic(`${name}, ${what}, ${mode}, ${side}, ${ahead / 1000} m, turned ${turned}: the cup is ${(at.off * 1000).toFixed(1)} mm from its place at ${at.ms.toFixed(0)} ms, goes ${(cups * 1000).toFixed(0)} mm in a frame at most, the hand ${(hands * 1000).toFixed(0)} and ${turns.toFixed(0)} degrees; skin ${(deep.by * 1000).toFixed(0)} mm in it at ${deep.ms.toFixed(0)} ms`);
+      assert.ok(at.off < .01, `the cup is ${(at.off * 1000).toFixed(0)} mm from its place as the hand ${mode === 'put' ? 'lets go' : 'has it'}`);
+      assert.ok(cups <= hands + (turned ? .015 : .002), // (one that turns in the hand swings about it: 12 mm at most)
+        `the cup goes ${(cups * 1000).toFixed(0)} mm in one frame, the hand ${(hands * 1000).toFixed(0)}`);
+      assert.ok(deep.by < (turned ? .015 : .01), `the hand is ${(deep.by * 1000).toFixed(0)} mm in the cup at ${deep.ms.toFixed(0)} ms`);
+      assert.ok(hands <= ONE_FRAME, `the hand goes ${hands.toFixed(2)} m in one frame`);
+      assert.ok(turns < TURNS_FRAME, `the hand turns ${turns.toFixed(0)} degrees in one frame`);
+    }); }
+  } finally { setHumanGround(null); }
+});
+
+test('#11415: a thing held by its rim turns in the hand from the way it stands to the way it is held, and back, whatever way that is, and neither leaps as the hand takes it or lets it go', async (t) => {
+  setHumanGround(() => 0);
+  type Mm = [number, number, number];
+  const entry = async (file: string) => JSON.parse(await readFile(new URL(`../../../../content/kinds/${file}.json`, import.meta.url), 'utf8')) as { geometry: { bounds_mm: Mm }; points: Record<string, { role: string; at_mm: Mm }> };
+  const files = globSync('*/{mess_kit,ration_tin}.json', { cwd: new URL('../../../../content/kinds/', import.meta.url) }).map((f) => f.slice(0, -5)); assert.equal(files.length, 2);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const file of files) { const { geometry: { bounds_mm: size }, points } = await entry(file), grip = Object.values(points).find((p) => p.role === 'grip')!.at_mm;
+      // 0: as an older world left it, its hold away from the body; 90 and 270: to the one side and the other, as it is put down now; 45: as near to that as a table's quarter turns let it
+      for (const mode of ['put', 'take'] as const) for (const hand of [1, 2] as const) for (const turned of [0, 45, 90, 180, 270]) await t.test(`${name}: ${file}, ${mode}, ${hand === 1 ? 'left' : 'right'} hand, turned ${turned}`, () => {
+        const [w, h, d] = size.map((mm) => mm / 1000), box = { min: [-w / 2, 0, -d / 2] as Mm, max: [w / 2, h, d / 2] as Mm }, side = hand === 1 ? 'left' : 'right';
+        const place = new THREE.Vector3(.5, .76, 0), way = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turned * DEG), seen: { ms: number; at: THREE.Vector3; q: THREE.Quaternion }[] = [];
+        const f = play(tpl, { mode, hand, ahead: 500, aside: 0, thing: { kind: 'fixture:held@1', grip, box, size, turned } }, 5, (x) => {
+          const held = x.holds && [...(x.body as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.values()].flatMap((m) => [...m.values()])[0]?.picture.object;
+          if (held && x.ms > -520 && x.ms < 1000) seen.push({ ms: x.ms, at: held.getWorldPosition(new THREE.Vector3()).sub(x.root.position), q: held.getWorldQuaternion(new THREE.Quaternion()) });
+        });
+        const own = seen.filter((x) => mode === 'put' || x.ms > 5), end = mode === 'put' ? own.at(-1)! : own[0], off = end.at.distanceTo(place), turnedOff = end.q.angleTo(way) / DEG;
+        const steps = own.slice(1).map((x, k) => x.q.angleTo(own[k].q) / DEG), spins = Math.max(...steps), when = own[steps.indexOf(spins) + 1].ms, palms = f.map((x) => x.palm[side]), hands = Math.max(...palms.slice(1).map((x, k) => x.distanceTo(palms[k])));
+        t.diagnostic(`${name}, ${file}, ${mode}, ${side}, turned ${turned}: ${turnedOff.toFixed(1)} degrees and ${(off * 1000).toFixed(0)} mm off its place at ${end.ms.toFixed(0)} ms, turns ${steps.reduce((a, b) => a + b, 0).toFixed(0)} degrees in all, ${spins.toFixed(0)} in a frame at most, at ${when.toFixed(0)} ms; the hand goes ${(hands * 1000).toFixed(0)} mm`);
+        assert.ok(turnedOff < 3, `${turnedOff.toFixed(0)} degrees from the way it stands`);
+        assert.ok(off < .04, `${(off * 1000).toFixed(0)} mm from its place`); // (with its hold on the other hand's side the arm falls that short of it)
+        assert.ok(spins < 15, `it turns ${spins.toFixed(0)} degrees in one frame`);
+        assert.ok(hands <= ONE_FRAME, `the hand goes ${hands.toFixed(2)} m in one frame`);
+      }); } }
+  } finally { setHumanGround(null); }
+});
+
+/** How far a hand may be in the ground, m: the arm falls so far short of where it is asked to be (it was up to 0.116). Round the handle of a
+ *  cup that stands there the knuckles are lower than that: lifted out, the cup would hop. */
+const IN_GROUND = .02, ROUND_A_HANDLE = .03;
+test('#11415: a hand that lays a cup on the ground or takes one from there does not go through the ground, empty or not, nor snatches at it, whether the body stands or sits there', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const onGround of [undefined, true] as const) for (const mode of ['put', 'take'] as const) for (const hand of [1, 2] as const) for (const turned of [10, 100, 190]) await t.test(`${name}: ${onGround ? 'sits there' : 'stands'}, ${mode}, ${hand === 1 ? 'left' : 'right'} hand, turned ${turned}`, () => {
+      const p = new THREE.Vector3(), under = { by: 0, ms: 0 }, there = { by: 0, ms: 0 }, place = new THREE.Vector3(.5, 0, hand === 1 ? -.25 : .25); let skin: ReturnType<typeof skinOf> | undefined, off = 0;
+      const f = play(tpl, { mode, hand, onGround, ahead: 500, aside: hand === 1 ? -250 : 250, high: 40, thing: { kind: 'fixture:held@1', grip: [62, 48, 0], box: { min: [-.042, 0, -.042], max: [.07, .09, .042] }, size: [90, 90, 84], turned } }, 5, (x) => {
+        if (x.ms < -520 || x.ms > 1000) return;
+        const held = x.holds && [...(x.body as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.values()].flatMap((m) => [...m.values()])[0]?.picture.object;
+        x.root.updateMatrixWorld(true); skin ??= skinOf(x.root, (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.values().next().value!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? 1 : -1))!);
+        for (const { mesh, points } of skin) for (const i of points) { mesh.localToWorld(mesh.getVertexPosition(i, p)); const u = held || Math.abs(x.ms) < 120 ? there : under; if (-p.y > u.by) { u.by = -p.y; u.ms = x.ms; } }
+        if (held && Math.abs(x.ms) < 17) off = held.getWorldPosition(new THREE.Vector3()).sub(x.root.position).distanceTo(place);
+      });
+      assert.ok(under.by < IN_GROUND, `the hand is ${(under.by * 1000).toFixed(0)} mm in the ground at ${under.ms.toFixed(0)} ms`);
+      const palms = f.map((x) => x.palm[hand === 1 ? 'left' : 'right']), far = Math.max(...palms.slice(1).map((x, k) => x.distanceTo(palms[k])));
+      assert.ok(far <= ONE_FRAME, `the hand goes ${far.toFixed(2)} m in one frame`);
+      assert.ok(there.by < ROUND_A_HANDLE, `round the handle the hand is ${(there.by * 1000).toFixed(0)} mm in the ground at ${there.ms.toFixed(0)} ms`);
+      if (!onGround && turned === 100) assert.ok(off < .01, `the cup is ${(off * 1000).toFixed(0)} mm from its place, lifted with the hand`);
+    }); }
+  } finally { setHumanGround(null); }
+});
+
+/** The farthest a hand goes in one frame, m, as a body that has a cup at arm's length turns round at once to sit or to walk off: 0.128, the body's own turn (one that gave the lean up at once: 0.22 to 0.48). */
+const TURNS_WITH_CUP = .13;
+test('#11415: whatever a body does right after it takes a cup, no hand jumps, and for one low down near it its feet stay', async (t) => {
+  setHumanGround(() => 0);
+  const thing: Reach['thing'] = { kind: 'fixture:held@1', grip: [62, 48, 0], box: { min: [-.042, 0, -.042], max: [.07, .09, .042] }, size: [90, 90, 84] };
+  const CASES: [string, Reach, stays?: true][] = [
+    ...[200, 40].map((high): [string, Reach] => [`walks up to one ${high} mm up beside its feet`, { mode: 'take', hand: 1, high, ahead: 50, aside: -430, walksIn: 0 }]),
+    ...[200, 40].map((high): [string, Reach, true] => [`takes one ${high} mm up, 0.42 m ahead`, { mode: 'take', hand: 1, high, ahead: 420, aside: -160 }, true]),
+    ...[100_000, 300_000].map((at): [string, Reach] => [`sits down ${at / 1e6} s after it took one far off`, { mode: 'take', hand: 1, ahead: 900, sitsDown: at }]),
+    ['walks off 0.1 s after it took one far off', { mode: 'take', hand: 1, ahead: 900, walk: 100_000 }]];
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const [what, r, stays] of CASES) await t.test(`${name}: ${what}`, () => {
+      const feet: THREE.Vector3[][] = [], far: string[] = [];
+      const f = play(tpl, { ...r, thing }, 5, (x) => { if (stays) feet.push([...(x.body as unknown as { views: Map<string, { legs: { foot: THREE.Object3D }[] }> }).views.values()][0].legs.map((l) => l.foot.getWorldPosition(new THREE.Vector3()))); });
+      for (let k = 1; k < f.length; k++) for (const s of ['left', 'right'] as const) { const d = f[k].palm[s].distanceTo(f[k - 1].palm[s]); if (d > TURNS_WITH_CUP) far.push(`the ${s} hand ${d.toFixed(2)} m at ${f[k].ms.toFixed(0)} ms`); }
+      assert.deepEqual(far, [], 'in one frame');
+      const slid = Math.max(0, ...feet.flatMap((now) => now.map((p, i) => p.distanceTo(feet[0][i])))); assert.ok(slid < .01, `a foot goes ${(slid * 1000).toFixed(0)} mm`);
+    }); }
   } finally { setHumanGround(null); }
 });

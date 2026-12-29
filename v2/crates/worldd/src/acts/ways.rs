@@ -393,7 +393,7 @@ impl Acts {
         let words = |w: &str| Err((w.to_owned(), None));
         let (body_at, node_at) = self.stand(on, act);
         let mut all = act.args.clone();
-        skills::form_runner::fill_stated(act.entry, act.form, &mut all);
+        skills::form_runner::fill_stated(act.entry, act.form, act.body, &mut all);
         let f = form_of(act.entry, act.form).unwrap_or(&Json::Null);
         let slots = act.entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
         for (key, take) in f.get("takes").and_then(Json::obj).unwrap_or(&[]) {
@@ -413,7 +413,7 @@ impl Acts {
                     &self.kinds,
                     on.near,
                     b,
-                    select,
+                    (act.entry, f, select),
                     act.node,
                     act.body,
                     key,

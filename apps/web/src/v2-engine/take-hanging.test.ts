@@ -32,7 +32,7 @@ function drawn(entry: { looks: { shape: object } }) {
   const args = parseKitArgs({ shapes: shapeInMetres(entry.looks.shape).shapes, round: 0 }); assert.ok(args.success);
   const obj = buildKit(args.data, { materials: lib, tint: (_k, f) => f }); obj.updateMatrixWorld(true); hangRoles(obj, 'e_thing');
   const v = () => new THREE.Vector3(), m = () => new THREE.Matrix4();
-  const layer = Object.assign(Object.create(WorldEntityLayer.prototype) as object, { carriers: new Map([['e_thing', null]]), drawn: new Map([['e_thing', { obj }]]), thingInv: m(), seatPoint: v(), invMove: m(), partRest: m(), partMove: m(), partBox: new THREE.Box3(), restPos: v(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: v() }) as unknown as WorldEntityLayer;
+  const layer = Object.assign(Object.create(WorldEntityLayer.prototype) as object, { past: new Map(), carriers: new Map([['e_thing', null]]), drawn: new Map([['e_thing', { obj }]]), thingInv: m(), seatPoint: v(), invMove: m(), partRest: m(), partMove: m(), partBox: new THREE.Box3(), restPos: v(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: v() }) as unknown as WorldEntityLayer;
   return { obj, layer, hung: obj.children.filter((o) => o.userData.role === 'hang') };
 }
 /** What the takes have of bodies that sit down (at s) and get up again (at s) in a place each, contact half a second later; `more`: what else
@@ -132,4 +132,18 @@ test('it swings smaller where a wall, another swing or somebody is in its way, a
   // walking through its way, they slow it and let it go again without a jump
   const h = { pivot: [-.7, 2.4, 0], axis: 'x' as const, under: 1.82, phase: 0, held: true as const, since: 0 }; const d = drawn(swings), mine = d.hung.find((o) => o.position.x < 0)!, hanging = new Hanging(); let was: number | null = null;
   for (let t = 0; t < 6; t += 1 / 60) { hanging.update({ me: { p: [-.7, 0, -.06], yaw: Math.PI / 2, state: { seatIn: 'e_thing', hangs: h } }, other: { p: [-4 + 1.4 * t, 0, 1.2], yaw: 0, state: {} } }, T0 + t * 1e6); const a = turn(mine); if (was !== null) assert.ok(Math.abs(a - was) < .04, `${Math.abs(a - was)} at ${t.toFixed(2)} s`); was = a; }
+});
+
+test('#11213: whoever pushes a friend stands behind them, clear of the way: it swings its full way on, and comes to their hands', () => {
+  const push = (n: number) => { const [walk, move] = swings.forms[n === 1 ? 'push_red' : 'push_blue'].steps; return { stand: swings.points[walk.point].at_mm.map((x: number) => x / 1000) as V3, hands: swings.points[move.at].at_mm.map((x: number) => x / 1000) as V3 }; };
+  const run = (n: number, there: boolean, p = push(n).stand) => { const d = drawn(swings), at = page(swings, [{ id: 'b.7', slot: n, sit: 1 }]), hanging = new Hanging(), seat = d.hung.find((o) => Math.sign(o.position.x) === Math.sign(swings.slots[`swing_${n}`].at_mm[0]))!;
+    let most = 0, near = Infinity, reach = Infinity; const back = new THREE.Vector3();
+    for (let s = 10; s < 16; s += 1 / 60) { const [f] = draw(d, { ...at(s), ...(there ? { friend: { p, yaw: Math.PI / 2, state: {} } } : {}) } as never, hanging, s, ['b.7']); most = Math.max(most, Math.abs(turn(seat)));
+      // the sitter's back, from the seat to their shoulders, 20 cm behind the middle of them
+      for (const up of [.6, .8, 1, 1.2]) { back.set(f.e.p[0], f.e.p[1] + up, f.e.p[2] - .2).applyMatrix4(f.m); near = Math.min(near, back.z - p[2]); reach = Math.min(reach, Math.hypot(back.x - push(n).hands[0], back.y - push(n).hands[1], back.z - push(n).hands[2])); } }
+    return { most, near, reach }; };
+  for (const n of [1, 2]) { const alone = run(n, false), pushed = run(n, true);
+    assert.ok(alone.most > .9 * SWUNG && Math.abs(pushed.most - alone.most) < 1e-6, `swing ${n}: ${pushed.most} rad, alone ${alone.most}`);
+    assert.ok(pushed.near > .25, `their back comes within ${pushed.near} m of the middle of whoever pushes`); assert.ok(pushed.reach < .15, `and ${pushed.reach} m from where the hands push`); }
+  assert.ok(run(1, true, [-.7, 0, .7]).most < 1e-6, 'before them they would stand in its way');
 });

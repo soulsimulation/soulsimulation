@@ -8,8 +8,8 @@
 # and changelog steps do not run (release.yml's publish makes them once), and it takes release.yml's turn on the
 # machine instead of waiting for it. reseed (fresh, or a label to resume) runs Eden's reseed on this build before the
 # move, with Eden as the canary: a dry run runs only its pre-check; rollback-v2.yml -f reseed=<label> undoes it.
-#   gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha>                  (the dry run, scratch)
-#   gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dry_run=false [-f target=production]
+#   gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha>                  (the dry run)
+#   gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dry_run=false
 name: release-v2
 run-name: release-v2 ${{ inputs.version }}${{ inputs.sha && format(' at {0}', inputs.sha) || '' }} on ${{ inputs.target }}${{ inputs.dry_run && ' (dry run)' || '' }}
 on:
@@ -27,10 +27,14 @@ on:
       part: { type: string, required: true }
       # Why a real run releases on a nightly that is not green (#6397); empty: such a run stops at preflight
       nightly_red_reason: { type: string, required: false }
+      # The nightly part=stage of the same release read (its output below): part=move judges that run, not another (#11358)
+      nightly_read: { type: string, required: false }
       # Why it goes on although a unit could not start again (release.sh reads); empty: it stops there
       reads_anyway_reason: { type: string, required: false }
       # #6558: compare (the live front door against the release's, and the one root command when they differ) or install
       front_door: { type: string, default: compare }
+    outputs:
+      nightly: { description: The full ci run this release stands on (one line of JSON), value: '${{ jobs.preflight.outputs.nightly }}' }
   workflow_dispatch:
     inputs:
       version:
@@ -44,10 +48,10 @@ on:
         type: boolean
         default: true
       target:
-        description: The GitHub environment that names the machine (scratch, a throwaway one, or production)
+        description: The GitHub environment that names the machine
         type: choice
-        options: [scratch, production]
-        default: scratch
+        options: [production]
+        default: production
       canary:
         description: The canary world (default the first by name)
         required: false
@@ -94,6 +98,7 @@ jobs:
     outputs:
       sha: ${{ steps.refs.outputs.sha }}
       date: ${{ steps.refs.outputs.date }}
+      nightly: ${{ steps.nightly.outputs.nightly }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
@@ -101,11 +106,14 @@ jobs:
       # "One full run a day"), its result, commit and age, first in the summary; scheduled runs that stood down for it
       # are skipped and counted (#8017). A real run stops when it is not green or over 36 h old, unless nightly_red_reason
       # says why; a dry run says what a real run would do and goes on (.github/scripts/release-nightly.mjs).
+      # The release's second part judges the run its first part read, its age anew (NIGHTLY_READ, #11358).
       - name: The nightly
+        id: nightly
         env:
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ inputs.dry_run }}
           NIGHTLY_RED_REASON: ${{ inputs.nightly_red_reason }}
+          NIGHTLY_READ: ${{ inputs.nightly_read }}
         run: |
           set -o pipefail
           for event in schedule workflow_dispatch; do
@@ -207,8 +215,15 @@ jobs:
         env:
           SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
           SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
+          HAS_KEY: ${{ secrets.DEPLOY_SSH_KEY != '' }}
+          HAS_KNOWN_HOSTS: ${{ secrets.SIM_DEPLOY_KNOWN_HOSTS != '' }}
         run: |
-          [ -n "$SIM_DEPLOY_HOST" ] && [ -n "$SIM_DEPLOY_USER" ] || { echo "::error::the environment names no machine (SIM_DEPLOY_HOST, SIM_DEPLOY_USER)"; exit 1; }
+          missing=
+          [ -n "$SIM_DEPLOY_HOST" ] || missing+=" SIM_DEPLOY_HOST"
+          [ -n "$SIM_DEPLOY_USER" ] || missing+=" SIM_DEPLOY_USER"
+          [ "$HAS_KEY" = true ] || missing+=" DEPLOY_SSH_KEY"
+          [ "$HAS_KNOWN_HOSTS" = true ] || missing+=" SIM_DEPLOY_KNOWN_HOSTS"
+          [ -z "$missing" ] || { echo "::error::This job did nothing: the environment production has no value for$missing. Set it in the repository's settings, under Environments, and start this again."; exit 1; }
           echo "::add-mask::$SIM_DEPLOY_HOST"
           echo "::add-mask::$SIM_DEPLOY_USER"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -355,7 +370,7 @@ jobs:
             if [ -n "$label" ] && grep -q '^reseed: 1\. stop' "$f"; then
               echo
               echo "Resume: \`gh workflow run release.yml --ref main -f version=$VERSION -f sha=$SHA -f dry_run=false -f reseed=$label\`"
-              echo "Undo: \`gh workflow run rollback-v2.yml --ref main -f target=production -f reseed=$label\`"
+              echo "Undo: \`gh workflow run rollback-v2.yml --ref main -f reseed=$label -f dry_run=false\`"
             fi
             echo '```'; cat "$f"; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

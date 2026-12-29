@@ -74,3 +74,16 @@ test('#10372: looking back, a lamp put out since is lit, lights the ground then 
  assert.equal(f.inner.drawn.get(f.lamp.id)!.obj,lampToday);assert.equal(f.inner.drawn.get(f.door.id)!.obj,doorToday);assert.deepEqual([lamp.object.parent,door.object.parent],[null,null]);
  lamp.dispose();door.dispose();f.living.dispose();
 });
+
+test('#11482: on a page that has long been open, the sky has the palette of the moment looked back to in its first frame, and today\'s again in the present',async()=>{
+ const f=await fixture(),{createWorldAtmosphere}=await import('./WorldAtmosphere.ts');(f.model.state as {sky:object}).sky={palette:'eden-summer'};
+ const scene=new THREE.Scene();scene.background=new THREE.Color('#9fc4e8');scene.add(new THREE.DirectionalLight(),new THREE.HemisphereLight(),f.living.group);
+ const camera=new THREE.PerspectiveCamera(),atmosphere=createWorldAtmosphere(scene);let s=0;
+ const frame=(then:string|null)=>{s+=.05;f.living.update(2000+s*1000,1,false,then);atmosphere.update({seconds:s,dt:.05,daylight:1,camera,eden:true,reducedMotion:false,clock:'2026-06-21T12:00:00-07:00',profile:'world',weather:{kind:'clear',clouds:0,rain:0,wind:0,fog:0} as never,indoors:()=>false});
+  return (scene.userData.skyNow as()=>Record<string,{value:THREE.Color}>)().uZenith.value.getHexString();};
+ try{
+  while(s<60)frame(null);const today=frame(null),then=frame('mars-desert');assert.notEqual(then,today,'in one frame');
+  for(let i=0;i<20;i++)assert.equal(frame('mars-desert'),then);
+  assert.equal(frame(null),today,'and back in one');
+ }finally{atmosphere.dispose();f.living.dispose();}
+});

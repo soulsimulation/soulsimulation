@@ -3,7 +3,7 @@
 
 use super::rule_module::{ANSWERS, LOOPS, module};
 use super::*;
-use replica::addons::{F_ADDONS, REFUSED};
+use replica::addons::{F_ADDONS, Held, Question, REFUSED};
 
 /// Rain from 18:00 to 20:00, clear otherwise.
 const EVENING: [i64; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0];
@@ -43,8 +43,9 @@ fn written(dir: &Path) -> Vec<Option<String>> {
             if let replica::effects::Change::Set { field, to, .. } = c.change
                 && field == F_ADDONS
             {
-                let rule = replica::addons::read(&BTreeMap::from([(field, to)])).unwrap();
-                out.push(rule.map(|(named, _)| named.name.as_str().to_owned()));
+                let held = replica::addons::read(&BTreeMap::from([(field, to)])).unwrap();
+                let rule = held.named(Question::Weather);
+                out.push(rule.map(|named| named.name.as_str().to_owned()));
             }
         }
     }
@@ -139,6 +140,15 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     .unwrap_err();
     assert!(e.contains("no such file"), "{e}");
     addon(&w.dir, &[]).expect_err("one of the three");
+    // An add-on's folder as it is handed in needs no world.
+    let handed = d.join("some-rain");
+    std::fs::create_dir_all(&handed).unwrap();
+    std::fs::write(handed.join("some_rain.wasm"), module(EVENING, ANSWERS)).unwrap();
+    let days = "{\"2027-03-04\": [0,0,0,0,0,0,0,0,0,2,0,0]}";
+    std::fs::write(handed.join("days.json"), days).unwrap();
+    let line = addon(&w.dir, &["--check", &handed.display().to_string()]).unwrap();
+    println!("{line}");
+    assert!(line.starts_with("some_rain: a world takes it."), "{line}");
     assert_eq!(std::fs::read_to_string(&meta).unwrap(), plain);
     assert!(!w.dir.join("addons").exists());
 
@@ -150,6 +160,13 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     };
     let rain = file("evening_rain.wasm", &module(EVENING, ANSWERS));
     println!("{}", addon(&w.dir, &["--weather", &rain]).unwrap());
+    // One for paces beside it (#11543), `i64.const 150`; what no pace is, is not taken.
+    let e = file("slow.wasm", &module(EVENING, &[0x42, 49]));
+    let e = addon(&w.dir, &["--pace", &e]).unwrap_err();
+    assert!(e.contains("a pace is 0, or 50 to 200"), "{e}");
+    let quick = file("quick.wasm", &module(EVENING, &[0x42, 0x96, 0x01]));
+    let line = addon(&w.dir, &["--pace", &quick]).unwrap();
+    assert_eq!(line, "pace: quick, from the next start");
 
     // The servers of other people's worlds are not started for rules: the folder's wish and its file do nothing.
     let s = start(&[]);
@@ -164,7 +181,7 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     let set = Op::Set {
         node: Ref::Node(w.root),
         field: F_ADDONS,
-        to: replica::addons::value(None, 0),
+        to: replica::addons::value(&Held::default()),
     };
     let bytes = edit_intent(&w, by, 1, 0, set);
     let length = u32::try_from(bytes.len()).unwrap().to_be_bytes();
@@ -174,14 +191,34 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     assert_eq!((got.kind, got.reason.as_str()), (2, REFUSED), "{got:?}");
     let line = state(&w.dir, "used since");
     assert!(
-        line.starts_with("weather: evening_rain, used since "),
+        line.starts_with("weather: evening_rain, used since ")
+            && line.contains("\npace: quick, used since "),
         "{line}"
     );
     let on = Some("evening_rain".to_owned());
     assert_eq!(until_written(&w.dir, 1), std::slice::from_ref(&on));
     drop(s);
 
-    // Its file gone, as after a fork or a copy: the world starts, and its host is told since when and why.
+    // A word that is no question clears nothing.
+    let wished = std::fs::read_to_string(&meta).unwrap();
+    let e = addon(&w.dir, &["--clear", "paces"]).unwrap_err();
+    assert!(e.contains("--clear paces: no rule is called so"), "{e}");
+    assert_eq!(std::fs::read_to_string(&meta).unwrap(), wished);
+    // The one for paces cleared by itself: the weather's stays.
+    let line = addon(&w.dir, &["--clear", "pace"]).unwrap();
+    assert_eq!(line, "pace: the core's own, from the next start");
+    std::fs::remove_file(w.dir.join("health.json")).unwrap();
+    let s = start(&["--addons"]);
+    let line = state(&w.dir, "used since");
+    assert!(
+        line.starts_with("weather: evening_rain, ") && !line.contains("pace"),
+        "{line}"
+    );
+    // The root says it anew: the weather's rule, and none for the pace.
+    assert_eq!(until_written(&w.dir, 2), [on.clone(), on.clone()]);
+    drop(s);
+
+    // Its file gone: the world starts, and its host is told since when and why.
     for f in std::fs::read_dir(w.dir.join("addons")).unwrap() {
         std::fs::remove_file(f.unwrap().path()).unwrap();
     }
@@ -190,7 +227,7 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     assert!(line.contains("skipped since this start"), "{line}");
     let line = state(&w.dir, "skipped since");
     assert!(
-        line.contains("this world's rule was not taken along"),
+        line.contains("the rule's file is not in this world's folder"),
         "{line}"
     );
     drop(s);
@@ -200,7 +237,7 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     assert_eq!(said(&s).as_deref(), Some(NONE));
     let line = state(&w.dir, "weather: the core's own");
     assert!(line.starts_with("weather: the core's own"), "{line}");
-    assert_eq!(until_written(&w.dir, 2), [on, None]);
+    assert_eq!(until_written(&w.dir, 3), [on.clone(), on, None]);
     drop(s);
     let s = start(&[]);
     assert_eq!(said(&s), None);
@@ -211,6 +248,110 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     let s = start(&["--addons"]);
     assert_eq!(said(&s), None);
     drop(s);
-    assert_eq!(written(&w.dir).len(), 2);
+    assert_eq!(written(&w.dir).len(), 3);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #11040: somebody else's code never starts by itself. A fork of a world with a rule leaves it off, also with the rule's
+/// file in its folder, says so and how to add it, and goes by it once its own host has.
+#[test]
+fn a_fork_leaves_the_rule_off_until_its_own_host_sets_it() {
+    let d = scratch("addons11040");
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    std::fs::copy(
+        content.join("body/humanoid.json"),
+        entries.join("humanoid.json"),
+    )
+    .unwrap();
+    // With no Soul, as a world others are made from is: only such a one has a `boot`.
+    let text = testworld::generate(1, 0).expect("the test world").text;
+    let w = seed_entries(&d, &text, 0, (-40, 30), Some(&entries));
+    let (c, _) = creator(0xab);
+    static_creator(&w, c);
+    let rain = d.join("evening_rain.wasm");
+    std::fs::write(&rain, module(EVENING, ANSWERS)).unwrap();
+    let rain = rain.display().to_string();
+    addon(&w.dir, &["--weather", &rain]).unwrap();
+    let socket = d.join("s");
+    let start = |w: &Seeded, store: Option<&str>| {
+        serve_args(
+            w,
+            &socket,
+            store,
+            &["--checkpoint-every", "1", "--addons"],
+            &[],
+        )
+    };
+    let s = start(&w, None);
+    assert_eq!(said(&s).as_deref(), Some(USED));
+    let end = Instant::now() + Duration::from_secs(60);
+    let named = |dir: &Path| -> Option<replica::addons::Named> {
+        let kept = sim::checkpoint::restore(&dir.join("checkpoints")).unwrap()?;
+        let root = kept.tree.node(kept.tree.root())?;
+        (replica::addons::read(root.fields()).unwrap())
+            .named(Question::Weather)
+            .cloned()
+    };
+    while named(&w.dir).is_none() {
+        assert!(Instant::now() < end, "no checkpoint holds the rule");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    drop(s);
+
+    let (parent, dir) = (d.join("p"), d.join("f"));
+    std::fs::rename(&w.dir, &parent).unwrap();
+    std::fs::rename(parent.join("checkpoints"), parent.join("ckpt")).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_worldd"))
+        .args(["fork", "--from"])
+        .arg(parent.join("ckpt"))
+        .arg("--template")
+        .arg(&parent)
+        .arg("--to")
+        .arg(&dir)
+        .args(["--through", &format!("{}:1", "ab".repeat(16))])
+        .args(["--scope", &"cd".repeat(16)])
+        .output()
+        .expect("worldd runs");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let w = Seeded {
+        dir,
+        root: Id::new(Scope([0xcd; 16]), 0).unwrap(),
+        ..w
+    };
+    // Its file put there by hand, which nobody has asked this world to run.
+    std::fs::create_dir_all(w.dir.join("addons")).unwrap();
+    for f in std::fs::read_dir(parent.join("addons")).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), w.dir.join("addons").join(f.file_name())).unwrap();
+    }
+    let bucket = d.join("store");
+    record(&bucket, &w, c);
+    let store = format!("folder:{}", bucket.display());
+
+    let s = start(&w, Some(&store));
+    let line = said(&s).expect("it says so");
+    println!("{line}");
+    assert!(
+        line.contains("evening_rain of the world this one was copied from is left off")
+            && line.contains("--weather evening_rain.wasm"),
+        "{line}"
+    );
+    assert_eq!(until_written(&w.dir, 1), [None], "its root names none");
+    let line = state(&w.dir, "left off");
+    assert!(line.starts_with("weather: the core's own; "), "{line}");
+    println!("{}", addon(&w.dir, &["--weather", &rain]).unwrap());
+    let line = state(&w.dir, "asked for");
+    assert!(
+        line.ends_with("; asked for from the next start: evening_rain"),
+        "{line}"
+    );
+    drop(s);
+    let s = start(&w, Some(&store));
+    assert_eq!(said(&s).as_deref(), Some(USED));
+    let on = Some("evening_rain".to_owned());
+    assert_eq!(until_written(&w.dir, 2), [None, on]);
+    drop(s);
     let _ = std::fs::remove_dir_all(&d);
 }

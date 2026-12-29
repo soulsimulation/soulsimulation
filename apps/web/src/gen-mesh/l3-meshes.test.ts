@@ -10,6 +10,7 @@ import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-co
 import terrainKit from '../../../../packages/world-compiler/src/core-kit/terrain.json' with { type: 'json' };
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
+import { withAreas } from './own-ground.ts';
 import { Soup, drapeAreaSteps } from './soup.ts';
 import './roads.mesh.ts';
 import './water.mesh.ts';
@@ -74,6 +75,23 @@ test('every L3 def draws within budget on a small world', () => {
   for (const name of Object.keys(budget)) { const o = draw(w, name); assert.ok(o, `${name} draws`); counts[name] = tris(o); assert.ok(counts[name] > 0 && counts[name] <= budget[name], `${name}: ${counts[name]} tris (budget ${budget[name]})`); }
   for (const sport of ['tennis', 'basketball', 'petanque', 'volleyball']) assert.ok(tris(draw(w, `court-${sport}`)) > 50, sport);
   console.log(JSON.stringify(counts));
+});
+
+test('#11141: a gap a creator opened in a wall is drawn with its pillars and nothing hung in it', () => {
+  const w = world(), wall = (id: string, z: number, gates: object[]) => { placeP(w, 'core/garden-wall@1', id, { path: [[0, z], [20, z]] }, { gates }); return tris(draw(w, id)); };
+  const gate = wall('gate', 0, [{ at: 10, width: 2 }]), gap = wall('gap', 10, [{ at: 10, width: 2, leaf: false }]), whole = wall('whole', 20, []);
+  assert.ok(gap < gate, `${gap} against ${gate}: no leaf`); assert.notEqual(gap, whole);
+});
+
+test('#11141: a hedge, a wall and a fence are drawn where the world has their boxes: along the line as laid, with the whole gap free', () => {
+  const ring: [number, number][] = [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]], v = new THREE.Vector3();
+  for (const [def, thick, free] of [['core/hedge@1', .5, 1.6], ['core/garden-wall@1', .32, 1.85], ['core/fence@1', .12, 1.8]] as const) for (const [at, width] of [[50, 2], [50.4, 2], [51, 2]]) {
+    const w = world(); placeP(w, def, 'x', { path: ring }, { gates: [{ at, width, leaf: false }] });
+    const o = draw(w, 'x')!, mid = 20 - (at - 40); let near = Infinity; o.updateMatrixWorld(true); // the third side runs from x 20 to 0 at z 20
+    o.traverse((c) => { const m = c as THREE.Mesh; if (!m.isMesh) return; const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld);
+      assert.ok(Math.max(-v.x, v.x - 20, -v.z, v.z - 20) <= thick, `${def}: ${v.x.toFixed(2)}, ${v.z.toFixed(2)} lies off its line`); if (v.z > 19) near = Math.min(near, Math.abs(v.x - mid)); } });
+    assert.ok(2 * near >= free, `${def}, a gap of ${width} m at ${at}: ${(2 * near).toFixed(2)} m free`); assert.ok(2 * near <= width + .7, `${def}: it ends ${near.toFixed(2)} m from the middle of its gap`);
+  }
 });
 
 test('#10101: a football goal is drawn at its solid posts, on a long pitch, a short one and a turned one', () => {
@@ -330,4 +348,20 @@ test('a way that is only a line draws nothing, and the road it runs on is whole 
   const alone = tris(draw(made(null), 'street')), line = made({ surface: false });
   assert.equal(draw(line, 'lane'), null); assert.equal(tris(draw(line, 'street')), alone);
   const seen = made({}); assert.ok(tris(draw(seen, 'lane')) > 0); assert.notEqual(tris(draw(seen, 'street')) + tris(draw(seen, 'lane')), alone);
+});
+
+test('#11569: a lawn in a place with a ground colour of its own is drawn in it, and one beside it stays as it was', () => {
+  const w = world(), lawn = [...w.defs.values()].find((d) => d.make?.kind === 'gen' && d.make.gen === 'lawn/1')!;
+  placeP(w, lawn.ref, 'in', { area: [[0, 0], [12, 0], [12, 12], [0, 12]] }); placeP(w, lawn.ref, 'beside', { area: [[30, 0], [42, 0], [42, 12], [30, 12]] });
+  const mean = (name: string) => {
+    const sum = [0, 0, 0]; let n = 0;
+    draw(w, name)!.traverse((o) => { const c = (o as THREE.Mesh).geometry?.getAttribute?.('color'); if (c) for (let i = 0; i < c.count; i++, n++) for (let k = 0; k < 3; k++) sum[k] += c.getComponent(i, k); });
+    assert.ok(n > 0, name); return sum.map((x) => x / n);
+  };
+  const was = [mean('in'), mean('beside')];
+  (w.state as { ground?: unknown }).ground = { palette: withAreas('grass', [{ outline: [[-1, -1], [13, -1], [13, 13], [-1, 13]].map((p) => p.map((x) => x * 1000)), rows: [['ground:base', 0x9c3b22]] }]) };
+  const red = new THREE.Color('#9c3b22'), now = mean('in');
+  assert.ok(was[0][1] > was[0][0], 'green before'); assert.ok(now[0] > 2 * now[1], `red now: ${now}`);
+  for (const [k, c] of (['r', 'g', 'b'] as const).entries()) assert.ok(Math.abs(now[k] - red[c]) < 0.02, `${c}: ${now[k]}, ${red[c]}`);   // but for its patches
+  assert.deepEqual(mean('beside'), was[1]);
 });

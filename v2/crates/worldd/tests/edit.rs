@@ -2254,6 +2254,473 @@ fn what_a_tilted_thing_has_high_up_lies_in_a_helpers_area_where_the_tilt_puts_it
     stays_inside(r, 2, "doorway 0 of name 3 reaches 3000 mm over");
 }
 
+/// #11569: a ground's own colours are taken on the open ground and on a thing with an outline that lies on it, placed so
+/// or set later. A room has an outline too, in its own frame and on no ground: refused, placed or set.
+#[test]
+fn a_grounds_colours_lie_on_the_ground_and_never_on_a_room() {
+    use replica::mood::{F_GROUND_COLOURS, MALFORMED};
+    // The helper's area lies clear of the ground's own point, (0, 0), and of what is placed here.
+    let mut g = Grounds::new([90_000, 90_000, 91_000, 91_000]);
+    let [house, floor, room, thing] = [
+        "testworld:building",
+        "eden:floor",
+        "eden:room",
+        "testworld:box",
+    ]
+    .map(|k| g.kind(k));
+    let (lead, ground) = (g.lead, Ref::Node(g.ground));
+    let row = |rgb: u64| Value::Array(vec![text("ground:base"), Value::Uint(rgb)]);
+    let red = || (F_GROUND_COLOURS, Value::Array(vec![row(0x9c_3b22)]));
+    let outline = || {
+        (
+            11,
+            points(&[[0, 0], [2_000, 0], [2_000, 2_000], [0, 2_000]]),
+        )
+    };
+    let set = |node: Id| Op::Set {
+        node: Ref::Node(node),
+        field: F_GROUND_COLOURS,
+        to: red().1,
+    };
+    let at = || spot(50_000_000, None);
+    let house_with = |own: Vec<(u64, Value)>| {
+        vec![
+            place(1, &house, ground, at()),
+            place(2, &floor, Ref::New(1), spot(0, None)),
+            with(place(3, &room, Ref::New(2), spot(0, None)), 0, own),
+        ]
+    };
+    let area = |own| vec![with(place(1, &thing, ground, at()), 0, own)];
+    let refused = |r: Result<Committed, Refused>, op: usize| {
+        let r = r.map(|_| ()).expect_err("refused");
+        assert_eq!((r.op, r.name), (Some(op), MALFORMED), "{r:?}");
+        assert!(r.detail.contains("lies on it"), "{}", r.detail);
+    };
+    refused(g.edit(lead, None, house_with(vec![outline(), red()])), 2);
+    let built = g.edit(lead, None, house_with(vec![outline()]));
+    let in_house = built.expect("a house with a room").names[&3];
+    refused(g.edit(lead, None, vec![set(in_house)]), 0);
+    refused(g.edit(lead, None, area(vec![red()])), 0);
+
+    let laid = g.edit(lead, None, area(vec![outline(), red()]));
+    laid.expect("placed with its colours");
+    let laid = g.edit(lead, None, area(vec![outline()]));
+    let later = laid.expect("an area").names[&1];
+    for node in [later, g.ground] {
+        g.edit(lead, None, vec![set(node)]).expect("set on it");
+    }
+}
+
+/// A course (field 80) there and back through `stations` (mm, [x, z]), with a heading (millidegrees) at each when `yaws`
+/// has them.
+fn course_of(stations: &[[i64; 2]], yaws: &[i64]) -> replica::schedule::course::Course {
+    use replica::schedule::course::{Course, Going, Shape, Station, Way};
+    let station = |[x, z]: &[i64; 2]| Station {
+        at: Vec3::new(x.saturating_mul(1_000), 0, z.saturating_mul(1_000)),
+        dwell: 1_000_000,
+    };
+    let way = |yaw: &i64| Way {
+        yaw: *yaw,
+        pace: 1_000_000,
+    };
+    Course {
+        stations: stations.iter().map(station).collect(),
+        shape: Shape::ThereAndBack,
+        speed: 1_000_000,
+        t0: 0,
+        within: 1_000_000_000,
+        going: Going {
+            ways: yaws.iter().map(way).collect(),
+            clock: None,
+        },
+    }
+}
+
+#[test]
+fn a_helper_furnishes_what_its_area_holds_and_the_lead_takes_anything_away() {
+    const FAR: i64 = 3_000_000;
+    let mut g = Grounds::new([FAR, -5_000, FAR + 10_000, 5_000]);
+    let (thing, ground) = (g.kind("testworld:box"), Ref::Node(g.ground));
+    // A box `half` each way about its spot, `x` mm along in what it is in.
+    let built = |name: u64, on: Ref, x: i64, half: i64| {
+        let boxes = numbers(&[&[0, 0, half, half, 0, 0, 1_000, 0, 0]]);
+        with(
+            place(name, &thing, on, spot(x * 1000, None)),
+            0,
+            vec![(12, boxes)],
+        )
+    };
+    let mut wrong = Vec::new();
+    // The lead's houses: one all inside the area, one 100 mm over its edge, one 101 mm, and a hall far over, with a
+    // table in it that is inside.
+    let mut house = |x: i64, half: i64| {
+        let lay = built(1, ground, FAR + x, half);
+        // One that stands in the area is laid under it.
+        let under = (0..=10_000).contains(&x).then_some("c:house");
+        g.edit(g.lead, under, vec![lay]).expect("a house").names[&1]
+    };
+    let [held, edge, over] =
+        [(5_000, 4_000), (9_000, 1_100), (9_000, 1_101)].map(|(x, h)| house(x, h));
+    let hall = house(14_000, 9_000);
+    let lay = vec![built(1, Ref::Node(hall), -8_000, 500)];
+    let table = g.edit(g.lead, Some("c:house"), lay).expect("a table").names[&1];
+    for (what, on, x, fits) in [
+        ("in a house it holds", held, 1_000, true),
+        ("in one at its edge", edge, 0, true),
+        ("in one over its edge", over, 0, false),
+        ("in the hall", hall, -8_000, false),
+        ("on a table in the hall", table, 0, false),
+    ] {
+        match g.help(vec![built(1, Ref::Node(on), x, 100)]) {
+            Ok(_) if fits => {}
+            Err(r)
+                if !fits
+                    && r.name == "edit.outside-claim"
+                    && r.detail.contains("not all inside") =>
+            {
+                assert_eq!(r.op, Some(0), "{what}: {r:?}");
+            }
+            r => wrong.push(format!("{what}: {:?}", r.map(|_| ()))),
+        }
+    }
+    // What it puts there in one edit is its own; and so is what stands on that, or in it.
+    let own = |on: Ref| {
+        let shelf = built(2, on, 100, 200);
+        vec![shelf, built(3, Ref::New(2), 0, 50)]
+    };
+    g.help(own(Ref::Node(held))).expect("a shelf and a cup");
+    let mut new = own(Ref::New(1));
+    new.insert(0, built(1, ground, FAR + 2_000, 1_000));
+    g.help(new).expect("a hut of its own, furnished");
+    match g.help(own(Ref::Node(hall))) {
+        Err(r) if r.name == "edit.outside-claim" => {}
+        r => wrong.push(format!("a shelf in the hall: {:?}", r.map(|_| ()))),
+    }
+    // What the lead put in the hall it may still paint and take away: that stands in its area.
+    let paint = Op::Set {
+        node: Ref::Node(table),
+        field: 12,
+        to: numbers(&[&[0, 0, 400, 400, 0, 0, 900, 0, 0]]),
+    };
+    g.help(vec![paint]).expect("the table, smaller");
+
+    // The lead takes the hall away, naming no area: it stands outside, whatever is in it. A helper cannot.
+    let gone = |id: Id| {
+        vec![Op::Remove {
+            node: Ref::Node(id),
+        }]
+    };
+    let r = g
+        .help(gone(hall))
+        .map(|_| ())
+        .expect_err("not the helper's");
+    assert_eq!(r.name, "edit.outside-claim", "{r:?}");
+    let lead = g.lead;
+    if let Err(r) = g.edit(lead, None, gone(hall)) {
+        wrong.push(format!("the hall, by the lead: {r:?}"));
+    }
+    // One that stands in the area it takes away under it, though something in it stands outside.
+    let lay = vec![built(1, Ref::Node(over), 2_000, 100)];
+    g.edit(lead, None, lay).expect("a step outside");
+    let r = g
+        .edit(lead, None, gone(over))
+        .map(|_| ())
+        .expect_err("in the area");
+    assert_eq!(r.name, "edit.claimed", "{r:?}");
+    let r = g
+        .help(gone(over))
+        .map(|_| ())
+        .expect_err("the step is outside");
+    assert_eq!(r.name, "edit.outside-claim", "{r:?}");
+    if let Err(r) = g.edit(lead, Some("c:house"), gone(over)) {
+        wrong.push(format!("a house with a step outside: {r:?}"));
+    }
+    // And what crosses the edge itself: a path laid before there was an area.
+    let areas = |g: &mut Grounds, some: bool| {
+        let area = [FAR, -5_000, FAR + 10_000, 5_000];
+        let row = helpers_row("c:house", "part:house", area, helper_id(7));
+        g.areas(if some { vec![row] } else { vec![] });
+    };
+    areas(&mut g, false);
+    let path = road(
+        1,
+        &thing,
+        ground,
+        &[[FAR - 9_000, 0], [FAR + 9_000, 0]],
+        2_000,
+    );
+    let path = g.edit(lead, None, vec![path]).expect("a path").names[&1];
+    areas(&mut g, true);
+    let r = g
+        .edit(lead, None, gone(path))
+        .map(|_| ())
+        .expect_err("in the area too");
+    assert_eq!(r.name, "edit.claimed", "{r:?}");
+    let r = g
+        .help(gone(path))
+        .map(|_| ())
+        .expect_err("it goes on outside");
+    assert_eq!(r.name, "edit.outside-claim", "{r:?}");
+    if let Err(r) = g.edit(lead, Some("c:house"), gone(path)) {
+        wrong.push(format!("a path across the edge: {r:?}"));
+    }
+    // A thing all outside is not taken away under the area.
+    let far = g.edit(lead, None, vec![built(1, ground, FAR - 9_000, 500)]);
+    let far = far.expect("a box far off").names[&1];
+    let r = g
+        .edit(lead, Some("c:house"), gone(far))
+        .map(|_| ())
+        .expect_err("outside");
+    assert_eq!(r.name, "edit.outside-claim", "{r:?}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_thing_a_helper_sends_on_a_course_stays_in_its_area_all_the_way() {
+    use replica::schedule::calls::{Call, Calls, F_CALLS};
+    use replica::schedule::{F_COURSE, F_SEAT_COURSES, F_STEER, course::pose_at};
+    const FAR: i64 = 3_000_000;
+    let mut g = Grounds::new([FAR, -5_000, FAR + 10_000, 5_000]);
+    let (thing, house, ground) = (
+        g.kind("testworld:box"),
+        g.kind("testworld:building"),
+        Ref::Node(g.ground),
+    );
+    // Every case is asked before the test says which of them went wrong.
+    let mut wrong: Vec<String> = Vec::new();
+    let mut refused =
+        |what: &str, r: Result<Committed, Refused>, op: usize, words: &str| match r.map(|_| ()) {
+            Err(r) if (r.op, r.name) == (Some(op), "edit.outside-claim") => {
+                if !r.detail.contains(words) {
+                    wrong.push(format!("{what}: not \"{words}\" but {}", r.detail));
+                }
+            }
+            r => wrong.push(format!("{what}: {r:?}")),
+        };
+    let on = |stations: &[[i64; 2]], yaws: &[i64]| course_of(stations, yaws).to_value();
+    let along = |from: i64, to: i64| on(&[[FAR + from, 0], [FAR + to, 0]], &[]);
+    let boxes = |hx: i64, hz: i64| numbers(&[&[0, 0, hx, hz, 0, 0, 1_000, 0, 0]]);
+    let set = |node: Id, field: u64, to: Value| Op::Set {
+        node: Ref::Node(node),
+        field,
+        to,
+    };
+    let at = |x: i64| spot((FAR + x) * 1_000, None);
+    let cart = |x: i64, own: Vec<(u64, Value)>| {
+        let own = std::iter::once((12, boxes(500, 500))).chain(own).collect();
+        with(place(1, &thing, ground, at(x)), 0, own)
+    };
+
+    // A cart of a metre a side goes up and down inside, and as far past the edge as any piece may stand.
+    let mine = g.help(vec![cart(5_000, vec![])]).expect("a cart").names[&1];
+    for to in [9_000, 9_600] {
+        g.help(vec![set(mine, F_COURSE, along(1_000, to))])
+            .expect("a course inside");
+    }
+    let r = g.help(vec![set(mine, F_COURSE, along(1_000, 9_700))]);
+    refused("a little over", r, 0, "course 0 of 77:");
+    let r = g.help(vec![set(mine, F_COURSE, along(5_000, 40_000))]);
+    refused("far out", r, 0, "reaches 30500 mm over");
+    let r = g.help(vec![cart(5_000, vec![(F_COURSE, along(5_000, 40_000))])]);
+    refused(
+        "placed with it",
+        r,
+        0,
+        "course 0 of name 1 reaches 30500 mm",
+    );
+    let across = on(&[[FAR + 5_000, 0], [FAR + 5_000, -9_000]], &[]);
+    let r = g.help(vec![set(mine, F_COURSE, across)]);
+    refused("across the other edge", r, 0, "reaches 4500 mm over");
+    // Judged as the whole edit leaves it: a box too wide for the way there is refused, whichever is written first.
+    let both = [
+        set(mine, F_COURSE, along(1_000, 9_000)),
+        set(mine, 12, boxes(1_500, 500)),
+    ];
+    let r = g.help(both.to_vec());
+    refused("wider", r, 1, "reaches 500 mm over");
+    let r = g.help(both.iter().rev().cloned().collect());
+    refused("wider, the other way round", r, 1, "reaches 500 mm over");
+    g.help(vec![set(mine, F_COURSE, along(1_000, 9_000))])
+        .expect("as it was");
+
+    // What is on it goes along, also what is put there later.
+    let load = |half: i64| {
+        let own = vec![(12, boxes(half, 200))];
+        vec![with(
+            place(1, &thing, Ref::Node(mine), spot(0, None)),
+            0,
+            own,
+        )]
+    };
+    let board = g.help(load(900)).expect("a load").names[&1];
+    let r = g.help(load(3_000));
+    refused(
+        "a load that reaches out on the way",
+        r,
+        0,
+        "reaches 2000 mm over",
+    );
+    let r = g.help(vec![set(board, 12, boxes(3_000, 200))]);
+    refused("a load made larger", r, 0, "reaches 2000 mm over");
+    let r = g.help(vec![set(mine, F_COURSE, along(1_000, 9_600))]);
+    refused(
+        "sent where its load does not fit",
+        r,
+        0,
+        "reaches 500 mm over",
+    );
+    // And what goes on a course of its own on one that goes: both ways together.
+    let r = g.help(vec![set(board, F_COURSE, on(&[[0, 0], [2_000, 0]], &[]))]);
+    refused("a course on a course", r, 0, "reaches 1900 mm over");
+    g.help(vec![set(board, F_COURSE, on(&[[0, 0], [0, 2_000]], &[]))])
+        .expect("across it");
+
+    // A course is in the frame of what the thing is in: a house turned round has it the other way.
+    let turned = |x: i64, to: i64| {
+        let own = vec![
+            (12, boxes(500, 500)),
+            (F_COURSE, on(&[[0, 0], [to, 0]], &[])),
+        ];
+        vec![
+            with(place(1, &house, ground, at(x)), 180_000, vec![]),
+            with(place(2, &thing, Ref::New(1), spot(0, None)), 0, own),
+        ]
+    };
+    let r = g.help(turned(8_000, -5_000));
+    refused(
+        "in a turned house",
+        r,
+        1,
+        "course 0 of name 2 reaches 3500 mm",
+    );
+    let home = g.help(turned(8_000, 5_000)).expect("the other way").names[&1];
+    let shift = Op::Move {
+        node: Ref::Node(home),
+        at: Spot {
+            orientation: Quat::from_yaw_mdeg(180_000).expect("a turn"),
+            ..at(4_000)
+        },
+    };
+    refused(
+        "moved with its house",
+        g.help(vec![shift]),
+        0,
+        "reaches 1500 mm over",
+    );
+
+    // One that turns on its way takes the room it needs all round.
+    let ways = |z: i64, yaws: &[i64]| on(&[[FAR + 4_000, z], [FAR + 6_000, z]], yaws);
+    let long = |z: i64, own: Vec<(u64, Value)>| {
+        let mut op = place(1, &thing, ground, at(4_000));
+        if let Op::Place { at, .. } = &mut op {
+            at.position.z = z * 1_000;
+        }
+        vec![with(op, 0, [vec![(12, boxes(2_000, 100))], own].concat())]
+    };
+    g.help(long(4_000, vec![(F_COURSE, ways(4_000, &[]))]))
+        .expect("along the edge, never turned");
+    let r = g.help(long(4_000, vec![(F_COURSE, ways(4_000, &[0, 90_000]))]));
+    refused(
+        "turned at the edge",
+        r,
+        0,
+        "course 0 of name 1 reaches 1003 mm",
+    );
+    let turns = g
+        .help(long(0, vec![(F_COURSE, ways(0, &[0, 90_000]))]))
+        .expect("turned in the middle")
+        .names[&1];
+
+    // It stands upright as it turns, so of one laid on its side nobody knows from here how wide it is then.
+    let mut lying = long(0, vec![(F_COURSE, ways(0, &[0, 90_000]))]);
+    if let Some(Op::Place { at, .. }) = lying.first_mut() {
+        at.orientation = Quat::new(759_250_125, 0, 0, 759_250_125).expect("a turn");
+    }
+    refused("on its side, turned", g.help(lying), 0, "cannot be read");
+
+    // Where the world has each of those it took, at any time, is inside.
+    for (id, [hx, hz]) in [(mine, [500, 500]), (turns, [2_000, 100])] {
+        let tree = g.w.live.tree();
+        let n = tree.node(tree.handle(id).expect("it stands")).expect("it");
+        let stood = n.place().map(|p| (p.position, p.orientation));
+        let mut seen = BTreeSet::new();
+        for k in 0..400 {
+            let (p, q) = pose_at(n.fields(), stood.expect("its place"), k * 100_000);
+            seen.insert(p.x);
+            for [x, z] in [[hx, hz], [-hx, hz], [hx, -hz], [-hx, -hz]] {
+                let c = q
+                    .rotate(Vec3::new(x * 1_000, 0, z * 1_000))
+                    .expect("turned");
+                let c = [p.x + c.x - FAR * 1_000, p.z + c.z];
+                assert!((-100_000..=10_100_000).contains(&c[0]), "{c:?} at {k}");
+                assert!((-5_100_000..=5_100_000).contains(&c[1]), "{c:?} at {k}");
+            }
+        }
+        assert!(seen.len() > 20, "it goes");
+    }
+
+    // What the world writes of one under way is the world's: who drives it and where to, where its seats
+    // run, and the stops it makes. That it does none of it anybody may say.
+    let mut order = BTreeMap::from([(1, mine.to_value()), (6, Value::Uint(0))]);
+    order.insert(
+        5,
+        Value::Array([FAR + 40_000, 0].map(|v| mm(v * 1_000)).to_vec()),
+    );
+    let order = Value::Map(order);
+    let stop = |station: usize| Call {
+        station,
+        stop: home,
+    };
+    let calls = Calls {
+        calls: vec![stop(0), stop(1)],
+        next: Some(1),
+        ..Calls::default()
+    };
+    let calls = calls.to_value();
+    let seats = Value::Map(BTreeMap::from([(1, along(0, 1_000))]));
+    for (field, to) in [
+        (F_STEER, &order),
+        (F_SEAT_COURSES, &seats),
+        (F_CALLS, &calls),
+    ] {
+        let r = g.help(vec![set(mine, field, to.clone())]);
+        refused("the world's own", r, 0, "is the world's own");
+        let r = g.help(vec![cart(5_000, vec![(field, to.clone())])]);
+        refused("the world's own, placed", r, 0, "is the world's own");
+        g.help(vec![set(mine, field, Value::Map(BTreeMap::new()))])
+            .expect("none");
+    }
+
+    // The lead is not bound; and what the lead's thing did before is let be, but no more than that.
+    let ferry = vec![(F_COURSE, along(5_000, 40_000)), (F_STEER, order.clone())];
+    let ferry = g
+        .edit(g.lead, Some("c:house"), vec![cart(5_000, ferry)])
+        .expect("the lead's ferry")
+        .names[&1];
+    g.help(vec![set(ferry, FIELD, mm(3))]).expect("painted");
+    g.help(vec![set(ferry, F_COURSE, along(5_000, 40_000))])
+        .expect("the same course");
+    g.help(vec![set(ferry, F_STEER, order)])
+        .expect("the same order");
+    let r = g.help(vec![set(ferry, F_COURSE, along(5_000, 41_000))]);
+    refused("farther than it went", r, 0, "reaches 31500 mm over");
+    g.help(vec![set(ferry, F_COURSE, along(2_000, 8_000))])
+        .expect("kept inside");
+
+    // What is no course is not known to stay inside, and numbers of any size are answered.
+    let r = g.help(vec![set(mine, F_COURSE, mm(1))]);
+    refused("no course", r, 0, "cannot be read");
+    for v in [i64::MAX, i64::MIN] {
+        let r = g.help(vec![set(mine, F_COURSE, on(&[[FAR, 0], [v, v]], &[]))]);
+        refused("any size", r, 0, "claim c:house");
+        let r = g.help(vec![set(mine, F_COURSE, on(&[[FAR, 0], [v, v]], &[0, 1]))]);
+        refused("any size, turned", r, 0, "claim c:house");
+    }
+    g.help(vec![set(mine, F_COURSE, Value::Map(BTreeMap::new()))])
+        .expect("none any more");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 fn a3962_a_shape_is_judged_by_its_outline_and_line_not_its_origin() {
     use replica::edit::claims::{F_CLAIMS, judge_effects};
@@ -2876,6 +3343,66 @@ fn a1_a2_plans_and_claims_are_checked_before_they_are_recorded() {
     w.close();
 }
 
+#[test]
+fn the_worlds_own_lists_are_checked_as_one_edit_makes_them_step_by_step() {
+    use replica::edit::claims::{F_CLAIMS, F_ZONES};
+    let mut w = W::new();
+    let (lead, root) = (w.creator(), w.root);
+    let area = |id: &str, x: i64| claim_row(id, "part:north", [x, 0, x + 10, 10]);
+    let zone = |usage: &str| {
+        let ring = Value::Array([0, 0, 10, 0, 10, 10].map(mm).to_vec());
+        Value::Array(vec![text("zone:one"), text(usage), ring])
+    };
+    let rows = |field: u64, row: Value| Op::Rows {
+        node: Ref::Node(root),
+        field,
+        rows: vec![row],
+    };
+    let list = |field: u64, rows: Vec<Value>| set_root(root, field, Value::Array(rows));
+    let ask = |w: &mut W, ops: Vec<Op>| {
+        let v = w.live.version();
+        w.edit(lead, v, ops)
+    };
+    let held = |w: &W, field: u64| {
+        let tree = w.live.tree();
+        let n = tree.node(tree.root()).expect("the root");
+        n.fields().get(&field).cloned()
+    };
+    ask(&mut w, vec![list(F_CLAIMS, vec![area("c:old", 0)])]).expect("an area");
+    // One laid beside the list that the same edit has just set, not beside the old one: over an area of the new list it
+    // is refused, and where only the old one lay it is taken.
+    let set = || list(F_CLAIMS, vec![area("c:new", 100)]);
+    let mut wrong = Vec::new();
+    match ask(&mut w, vec![set(), rows(F_CLAIMS, area("c:over", 105))]).map(|_| ()) {
+        Err(r) if (r.op, r.name) == (Some(1), "edit.claim-malformed") => {}
+        r => wrong.push(format!("two areas that overlap: {r:?}")),
+    }
+    ask(&mut w, vec![list(F_CLAIMS, vec![area("c:old", 0)])]).expect("as it was");
+    match ask(&mut w, vec![set(), rows(F_CLAIMS, area("c:there", 5))]).map(|_| ()) {
+        Ok(()) => {
+            let both = Value::Array(vec![area("c:new", 100), area("c:there", 5)]);
+            assert_eq!(held(&w, F_CLAIMS), Some(both));
+        }
+        r => wrong.push(format!("where only an area of before lay: {r:?}")),
+    }
+    // Two rows, one after the other; and another of the world's lists, one name twice in it.
+    let ops = ["c:a", "c:b"].map(|id| rows(F_CLAIMS, area(id, 300)));
+    match ask(&mut w, ops.to_vec()).map(|_| ()) {
+        Err(r) if (r.op, r.name) == (Some(1), "edit.claim-malformed") => {}
+        r => wrong.push(format!("two that overlap, row by row: {r:?}")),
+    }
+    let twice = vec![
+        list(F_ZONES, vec![zone("use:civic")]),
+        rows(F_ZONES, zone("use:wild")),
+    ];
+    match ask(&mut w, twice).map(|_| ()) {
+        Err(r) if (r.op, r.name) == (Some(1), "edit.zone-malformed") => {}
+        r => wrong.push(format!("a zone named twice: {r:?}")),
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    w.close();
+}
+
 // --- #3700: owner and access marks, and land-use zones ---------------------------------------------------------------
 
 #[test]
@@ -3192,6 +3719,68 @@ fn r4_a_recolour_is_the_creators_alone_logged_streamed_and_kept_across_a_restart
 
     let reread = w.close();
     assert_eq!(tint_of(&reread, cr), Some(seat), "kept across a restart");
+}
+
+/// #11553: how worn and overgrown a thing looks is the creator's to set, streamed as it is written, refused by name
+/// where it does not read, with nothing written, and kept over a restart.
+#[test]
+fn i11553_how_weathered_a_thing_is_is_streamed_refused_when_malformed_and_kept() {
+    use replica::weathered::F_WORN;
+    let mut w = W::new();
+    let (room, cr, _) = w.furnish();
+    let says = |v: &[u64]| Value::Array(v.iter().map(|n| Value::Uint(*n)).collect());
+    let held = |live: &Replica| {
+        let Some(Value::Map(n)) = live.node(cr) else {
+            panic!("the node")
+        };
+        match n.get(&6) {
+            Some(Value::Map(fields)) => fields.get(&F_WORN).cloned(),
+            _ => None,
+        }
+    };
+    let set = |to: Value| Op::Set {
+        node: Ref::Node(cr),
+        field: F_WORN,
+        to,
+    };
+    let v = w.live.version();
+    w.edit(w.creator(), v, vec![set(says(&[60, 20]))])
+        .expect("worn and a little overgrown");
+    assert_eq!(held(&w.live), Some(says(&[60, 20])));
+    assert_eq!(held(&w.client), Some(says(&[60, 20])), "the client's copy");
+    let (log, v) = (w.log_hash(), w.live.version());
+    let link = Op::Link {
+        name: 1,
+        ty: Name::new("test:link").expect("a name"),
+        ends: [Ref::Node(cr), Ref::Node(room)],
+        owner: replica::world_model::End::First,
+        field: F_WORN,
+        row: vec![Value::Uint(7)],
+        door: None,
+        bare: false,
+    };
+    for op in [
+        set(says(&[101, 0])),
+        set(says(&[60])),
+        set(Value::Uint(60)),
+        link,
+    ] {
+        let r = w
+            .edit(w.creator(), v, vec![op.clone()])
+            .expect_err("malformed");
+        assert_eq!(
+            (r.op, r.name),
+            (Some(0), "edit.weathered-malformed"),
+            "{op:?}"
+        );
+    }
+    assert_eq!(w.log_hash(), log, "nothing refused reached the log");
+    let reread = w.close();
+    assert_eq!(
+        held(&reread),
+        Some(says(&[60, 20])),
+        "kept across a restart"
+    );
 }
 
 /// #10471: a creator writes boxes and surfaces of up to 1 km each way on a thing; larger ones are refused by name, set

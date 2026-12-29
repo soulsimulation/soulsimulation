@@ -145,6 +145,8 @@ pub struct FactPlaces {
     pub kinds: BTreeMap<String, FactPoints>,
     /// The things that list a point, as they were seeded.
     pub things: BTreeSet<Id>,
+    /// All that the facts seeded: whatever else stands in the world was put down since.
+    pub seeded: BTreeSet<Id>,
 }
 
 /// The points that things of one kind list in the facts. A point of a thing is `[x, y, z, yaw mdeg]`, mm, as its row
@@ -169,7 +171,10 @@ type R<T> = Result<T, String>;
 
 /// [`FactPlaces`] of the facts' `things`, each seeded in `tree` as its node of `nodes`.
 fn fact_places(tree: &Tree, things: &[Json], nodes: &BTreeMap<String, Id>) -> R<FactPlaces> {
-    let mut out = FactPlaces::default();
+    let mut out = FactPlaces {
+        seeded: nodes.values().copied().collect(),
+        ..FactPlaces::default()
+    };
     let mut places: BTreeMap<String, BTreeSet<[i64; 4]>> = BTreeMap::new();
     for t in things {
         let rows = t.get("slots").map(Json::arr).unwrap_or(&[]);
@@ -1319,20 +1324,11 @@ pub fn way_rows(
     // A row's top level: the floor at its height nearest its top (a ladder's own face's), else one of its own past
     // the floors.
     let mut next = w.floors.len() as i64 + 1;
-    let mut level_at = |y: i64, p: [i64; 2]| {
-        let far = |f: &replica::kinds::ways::Floor| {
-            let d = |a: i64, c: i64, h: i64| a.saturating_sub(c).saturating_abs().saturating_sub(h);
-            d(p[0], f.at[0], f.size[0] / 2).max(d(p[1], f.at[1], f.size[1] / 2))
-        };
-        match (0..w.floors.len())
-            .filter(|k| w.floors[*k].top == y)
-            .min_by_key(|k| far(&w.floors[*k]))
-        {
-            Some(k) => k as i64 + 1,
-            None => {
-                next += 1;
-                next - 1
-            }
+    let mut level_at = |y: i64, p: [i64; 2]| match w.floor_at(y, p) {
+        Some(k) => k as i64 + 1,
+        None => {
+            next += 1;
+            next - 1
         }
     };
     let mut stairs = Vec::new();
@@ -2854,7 +2850,7 @@ pub fn body_slots(
 
 /// [`body_slots`] for one thing, `id` of `kind` with its `fields` (a god edit's moved or placed thing): the entry it
 /// names in field 27, else its kind's, and its own slots when it borrows another kind's entry. A ride with no course
-/// gets no seats it would have only for the course `worldd serve` gives at its start: an edit gives no course.
+/// gets no seats it would have only for the course `worldd serve` gives at its start: an edit's comes a tick after it.
 pub fn body_slots_of(
     id: Id,
     kind: &str,

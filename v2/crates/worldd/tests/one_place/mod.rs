@@ -123,15 +123,31 @@ impl Time {
     }
 }
 
-/// [`serve`] on the test's clock.
-fn serve_asked(dir: &Path) -> (Served, Time) {
+/// How many turns of the way thread a search may take. The longest seen of these two cars took 42, on a fast machine or
+/// a slow one; a search that comes to nothing is given up after 750.
+const TURNS_MOST: u32 = 100;
+
+/// [`serve`] on the test's clock, and the turns each search for a way took, all of them once the world is gone.
+fn serve_asked(dir: &Path) -> (Served, Time, std::thread::JoinHandle<Vec<u32>>) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["serve", "--dir"])
         .arg(dir)
         .env("WORLDD_TEST_CLOCK", "1")
+        .env("WORLDD_TEST_WAY_TURNS", "1")
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn_world()
         .unwrap();
+    let err = BufReader::new(child.stderr.take().unwrap());
+    let turns = std::thread::spawn(move || {
+        let mut all = Vec::new();
+        for l in err.lines().map_while(Result::ok) {
+            let n = l.strip_prefix("worldd: a way was searched in ");
+            all.extend(n.map(|n| n.trim_end_matches(" turns").parse::<u32>().unwrap()));
+            eprintln!("{l}");
+        }
+        all
+    });
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let served = Served(child);
     let mut line = String::new();
@@ -140,7 +156,7 @@ fn serve_asked(dir: &Path) -> (Served, Time) {
     }
     print!("serve: {line}");
     std::thread::spawn(move || for _ in out.lines().map_while(Result::ok) {});
-    (served, Time::Asked(Asked::connect(dir)))
+    (served, Time::Asked(Asked::connect(dir)), turns)
 }
 
 /// How far from the place asked for one may come to stand, mm.
@@ -333,7 +349,8 @@ fn two_bicycles_come_to_one_place_and_leave_again() {
     trips("bicycles-one-place", &things, &all);
 }
 
-/// The same of two cars, and at a place where a car stands that nobody drives; on the test's clock ([`Asked`]).
+/// The same of two cars, and at a place where a car stands that nobody drives; on the test's clock ([`Asked`]). That
+/// clock waits for every search, so what a search costs is asked for itself.
 #[test]
 fn two_cars_come_to_one_place_and_leave_again() {
     let idle = Thing {
@@ -351,8 +368,18 @@ fn two_cars_come_to_one_place_and_leave_again() {
         (OPEN, (1, Then::Parked)),
     ];
     let place = Place::with("cars-one-place", &things);
-    let served = serve_asked(&place.dir);
-    trips_in("cars-one-place", place, served, &all);
+    let (served, time, turns) = serve_asked(&place.dir);
+    trips_in("cars-one-place", place, (served, time), &all);
+    let turns = turns.join().unwrap();
+    println!("the searches took {turns:?} turns");
+    // Each steer has one, so none told is a test that measures nothing.
+    assert!(
+        turns.len() >= 2 * all.len(),
+        "{} searches told",
+        turns.len()
+    );
+    let most = turns.iter().max();
+    assert!(most <= Some(&TURNS_MOST), "a search took {most:?} turns");
 }
 
 /// The place is a hut, as whoever names one means it: they stand by it.

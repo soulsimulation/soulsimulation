@@ -29,6 +29,7 @@
       1320,
       160
     ],
+    "doorway": "open",
     "parts": {
       "door": {
         "field": "open",

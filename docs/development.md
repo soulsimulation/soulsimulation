@@ -140,22 +140,59 @@ rain every evening from 18:00 to 20:00, clear otherwise.
 ```sh
 worldd addon --dir <run>/world --weather v2/addons/evening-rain/evening_rain.wasm
 worldd addon --dir <run>/world --state                         # used, or skipped since when and why
-worldd addon --dir <run>/world --clear                         # the engine's own weather again
+worldd addon --dir <run>/world --clear                         # the engine's own again: weather and pace
 ```
 
 It counts from the world's next start (`kill -USR1 <run.sh's process>`), and there from the moment the world had stopped:
 a start runs through the time a world missed. To make your own, copy the folder beside it in `v2/addons`, change `weather`
-in `rule.rs` and run its `build.sh`; the head of `rule.rs` says what a rule is asked and what it answers. A rule is called
-as its file is: rename the `.wasm`. It is a WebAssembly module of at most 1 MiB that imports nothing and uses no
-floating-point numbers. The command tries it for every day of a year and says why it does not take one.
+in `rule.rs` and run `v2/addons/build.sh <folder>`; the head of `rule.rs` says what a rule is asked and what it answers.
+A rule is called as its folder is, with `_` for `-`. It is a WebAssembly module of at most 1 MiB that imports nothing and
+uses no floating-point numbers. The command tries it for every day of a year and says why it does not take one.
 
 - The rule is asked for a day at a time and must answer a day the same way every time. It gets the date and the world's
   seed, and sees nothing else of the world, the network or your machine.
 - It cannot stop the world. A day it fails on, by a crash or by taking too long, has the engine's own weather, and the
   world's log and `--state` say since when and why. A creator's weather still goes before it.
-- The world writes on its root which rule it goes by and since when, so its history says so. The rule's file stays in the
-  world's folder: a fork does not take it along and goes by the engine's own weather until it is given the rule itself.
+- The world writes on its root which rule it goes by and since when, so its history says so, and the page tells a visitor:
+  the time panel has a line with the rule's name.
+- A copy leaves the rule off: a fork, `run.sh --copy <file>` and `god import` alike. It has the engine's own weather, says
+  which rule stayed behind, and has it again once you give it the rule's file with the command above. So a program somebody
+  else wrote never starts by itself in your world.
+- A world's whole folder is another matter: copied by hand or unpacked from an archive, it brings its `world.json` along,
+  and with it the wish for the rule. Run `worldd addon --dir <the folder> --clear` first if you do not want that program.
 - Only a server started with `worldd serve --addons`, as `run.sh` starts one, runs rules. The worlds on soul.game never do.
+
+Others may want yours too: [an add-on is handed in](../CONTRIBUTING.md#an-add-on-a-change-for-the-worlds-that-want-it) as
+its folder and nothing else. It then has a `days.json` as well, some days and the weather you expect of them
+(`{"2027-03-04": [0,0,0,0,0,0,0,0,0,2,0,0]}`, or `null` for a day it leaves to the engine, but one day at least with
+weather of its own), and its `rule.rs` takes in no other file and nothing of the environment.
+`worldd addon --check v2/addons/<folder>` says what the first check there will say, and what the rule costs a world.
+
+### A pace rule of its own
+
+Such a program may also say how fast a Soul goes on a walk. `v2/addons/rain-hurry` is one: 1.3 times as fast in the rain
+and 1.6 times in a storm, unless the Soul carries something.
+
+```sh
+worldd addon --dir <run>/world --pace v2/addons/rain-hurry/rain_hurry.wasm
+worldd addon --dir <run>/world --clear pace                    # the world's own pace again; the weather's rule stays
+```
+
+All that is said of a weather rule above holds for it, and a world may have one of each. What differs:
+
+- It is asked each time an act of a Soul's starts with a walk: a walk, or going to the thing it uses. It gets the gait,
+  the local date and time, the weather, where the body stands, how many things its hands hold, the body's number and the
+  world's seed. The head of its `rule.rs` has them in order.
+- It answers 0, the world's own pace, or 50 to 200 per cent of it. No walk goes below 0.7 or above 4 metres a second,
+  whatever it answers. The answer holds until that act ends, also when the rain stops on the way.
+- Who follows somebody keeps up with them, whatever pace that is. Only through a door does the world walk them after their
+  leader, at its own jog; and it walks whoever gives way at its own pace. Two or more who carry a load together go at the
+  engine's. A walk under way when the world stops goes on at the world's own pace.
+- A walk it fails for goes at the world's own pace. `--state` keeps saying since when and why until the next start.
+- Its own test is `paces.json`, a list of walks with the pace each gets: `[{"weather": "rain", "hands": 1, "pace": null}]`.
+  A walk may name `gait`, `day`, `time`, `weather`, `x`, `y`, `z` (metres), `hands` and `body`; what it leaves out is a
+  walk at noon on 1 January 2027 in clear weather, from the middle of the world, with free hands.
+- The page and the client do not tell a visitor yet that a world has such a rule.
 
 ## Try an engine change
 
@@ -173,9 +210,11 @@ Soul client (15 MB, once, checked by its hash) comes with `gh` when that is sign
 is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
 
 It runs the engine of this checkout as it is on disk, committed or not, and builds it when no published kit has it. It
-serves a throwaway copy of the template's world on this machine only, and pairs one test Soul with it. When it is up it prints six lines: `ready` (the
+serves a throwaway copy of the template's world on this machine only. When it is up it prints six lines: `ready` (the
 address), `world`, `copy` (the template, the commit, how many files differ from it, the build), `soul` (the command
-that drives the test Soul), `god` (the command that acts as the copy's creator) and `end`. To keep the world and go on with
+that drives a test Soul), `god` (the command that acts as the copy's creator) and `end`. **It starts no Souls client:** the first
+`soul` command pairs the test Soul and starts its client, which takes some seconds, and the first `god` command the creator's.
+Each starts a client program on your machine, which runs until the copy ends. `--with-soul` starts the test Soul's with the copy. To keep the world and go on with
 it another day, give it a folder ([a copy that stays](#a-copy-that-stays)). In a second terminal, with
 the folder the `soul` line names:
 
@@ -276,7 +315,7 @@ pnpm install --frozen-lockfile && pnpm assets:pull     # once: about 600 MB of p
 v2/tools/dev/run.sh --copy pond-village --page
 ```
 
-The copy's address, on the line `page`, then shows the world as soul.game draws it, live, with the test Soul in it.
+The copy's address, on the line `page`, then shows the world as soul.game draws it, live, with the test Soul in it once it has joined.
 The page is built from this checkout, in some seconds and 30 MB, and again only when something in the checkout has
 changed (the engine's source aside). It asks nothing of any address but the copy's, and ends with it.
 For a picture before and one after, put `?shot&eye=<x>,<y>,<z>&at=<x>,<y>,<z>` (metres) behind the address: the camera stays there.

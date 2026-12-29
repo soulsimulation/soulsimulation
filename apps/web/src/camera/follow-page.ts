@@ -18,6 +18,7 @@
 // LiveWorld.tsx hands it the camera each frame while Follow runs and the viewer's hand is off: it then skips the old
 // follow motion, WorldFollow.resolve and the ground clamp. A drag or a zoom takes the camera back at once (LiveWorld
 // stops calling `frame`); when the old Follow would couple again, the planner starts from the view the viewer left.
+import { futureOf, type ChunkLike } from './future.ts';
 import * as THREE from 'three';
 import { WorldRenderedVisibility } from '../WorldRenderedVisibility.ts';
 import { entityOf } from '../v2-engine/bridge.ts';
@@ -53,7 +54,7 @@ function seedOf(text: string): number { let h = 2166136261; for (let i = 0; i < 
 /** Seconds over which a travelling ride's place from its rider follows what its course says (C12). */
 const RIDE_EASE = 1.5;
 /** A chunk as the page keeps it: ticks, and a take whose tracks hold `[tick from the take's start, x mm, y mm, z mm, …]`. */
-export type ChunkLike = { fromTick: number; toTick: number; take: { startTick: number; tracks: Record<string, number[][]> } };
+export type { ChunkLike };
 export type FollowFrame = {
   /** The followed body's entity id, and every entity drawn this frame. */
   id: string;
@@ -81,40 +82,11 @@ export type PlanFrame = Omit<FollowFrame, 'camera' | 'target'> & { nearby?: Foll
 
 /** A partner counts fully within NEAR metres of the followed body and not at all past FAR. */
 const NEAR = 3, FAR = 6;
-const FUTURE_STEP = 0.1, FUTURE_MOST = 1.5;
 /** #7906: other bodies within this many metres of the followed one are told to the planner (the widest Follow shot
  *  stands about 22 m off). */
 const OTHERS_NEAR = 25;
 /** Bodies within FUTURE_NEAR metres of the place a group finder is told of are given their future (`groupsIn`). */
 const FUTURE_NEAR = 12;
-
-/** Where `entity` is at `tick`, from the chunk that holds it; null when no chunk does. */
-function trackAt(chunks: readonly ChunkLike[], entity: string, tick: number, out: Vec3): Vec3 | null {
-  for (let i = chunks.length - 1; i >= 0; i--) {
-    const c = chunks[i];
-    if (tick < c.fromTick || tick > c.toTick) continue;
-    const tr = c.take.tracks?.[entity];
-    if (!tr?.length) return null;
-    const k = tick - c.take.startTick;
-    let lo = 0, hi = tr.length - 1;
-    if (k <= tr[0][0]) hi = 0; else if (k >= tr[hi][0]) lo = hi;
-    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (tr[mid][0] <= k) lo = mid; else hi = mid; }
-    const a = tr[lo], b = tr[hi], u = b[0] > a[0] ? Math.min(1, Math.max(0, (k - a[0]) / (b[0] - a[0]))) : 0;
-    out[0] = (a[1] + (b[1] - a[1]) * u) / 1000; out[1] = (a[2] + (b[2] - a[2]) * u) / 1000; out[2] = (a[3] + (b[3] - a[3]) * u) / 1000;
-    return out;
-  }
-  return null;
-}
-
-/** The body's future from the page's chunks: flat `[s, x, y, z]` every 0.1 s, as far as the chunks reach. */
-export function futureOf(chunks: readonly ChunkLike[], entity: string, tick: number, dt: number): number[] {
-  const out: number[] = [], p: Vec3 = [0, 0, 0];
-  for (let s = FUTURE_STEP; s <= FUTURE_MOST + 1e-9; s += FUTURE_STEP) {
-    if (!trackAt(chunks, entity, tick + s / dt, p)) break;
-    out.push(s, p[0], p[1], p[2]);
-  }
-  return out;
-}
 
 /** What the stream has said, kept for the page's life (a remounted view finds it as it left it). */
 export type Shared = { facts: WorldFacts; space: SpaceMapClient; nodeOf: Map<string, string>; places: RidePlaces };
@@ -247,14 +219,15 @@ export class NewFollow {
     if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-small') === 'high') this.interior.small = ['high', 'doorway'];
     // ties are broken by a seed (C15): the world's address, or `?camera-seed=` to film another way
     const seed = seedOf(new URLSearchParams(location.search).get('camera-seed') ?? location.pathname);
-    this.planner = new FollowPlanner(this.space, (ax, ay, az, bx, by, bz) => {
+    // the drawn scene's list of meshes is gathered at most once a second (it walks the whole scene)
+    const gather = () => { if (this.t - this.preparedAt >= 1 || this.roots.length !== this.preparedRoots) { this.visibility.prepare(this.roots); this.preparedAt = this.t; this.preparedRoots = this.roots.length; } };
+    this.planner = new FollowPlanner(this.space, Object.assign((ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
       try {
-        // the drawn scene's list of meshes is gathered at most once a second (it walks the whole scene)
-        if (this.t - this.preparedAt >= 1 || this.roots.length !== this.preparedRoots) { this.visibility.prepare(this.roots); this.preparedAt = this.t; this.preparedRoots = this.roots.length; }
+        gather();
         // the ride itself never blocks (rides.ts): all of it, or at rest what is at the rider's own place and what is thin
         return rideSight((a, b) => this.visibility.reach(a, b), this.own, this.through, [ax, ay, az], [bx, by, bz]);
       } catch { return true; }
-    }, this.interior, seed);
+    }, { together: <T>(run: () => T): T => { try { gather(); } catch { return run(); } return this.visibility.drawn(run); } }), this.interior, seed);
     // (C21: Broadcast makes a second one; the readout stays Follow's)
     const g = window as unknown as { __soulsNewFollow?: unknown };
     g.__soulsNewFollow ??= this;

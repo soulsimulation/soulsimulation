@@ -16,6 +16,7 @@ export { buildingBuffers, type BuildingJob, type BuildingBuffers } from './build
 import { groundRealismFor } from './ground-palette.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { decalGroups } from './faces.ts'; // XP8 hook
+import { houseWear } from '../rendering/look/first-names.ts';
 import { addShadowProxy, proxiedCasters, removeShadowProxies, setShadowCut } from './shadow-proxy.ts';
 // Z2: { def hash: the def hash its random facade details are drawn from }. A size-range or plan-footprint edit to a
 // library building changes its hash but not its look, so the edited def keeps the facade of the revision it replaced
@@ -39,7 +40,7 @@ registerMesh({
       // lane W1: the geometry may already have been made in a worker (prefetchBuilding, at the world's first build)
       const job = buildingJob(ctx, L, paint), mat = L.material in FACADE ? L.material : 'plaster';
       // W2b: old Eden's per-building finish; Eden's own look (the meadow ground) varies painted render
-      const finish = buildingFinish(mat, paint, col(ctx.params.roofColor, '#8a3b2a'), job.seed, groundRealismFor((ctx.model.state as { ground?: { palette?: string } }).ground?.palette));
+      const finish = buildingFinish(mat, paint, col(ctx.params.roofColor, '#8a3b2a'), job.seed, groundRealismFor((ctx.model.state as { ground?: { palette?: string } }).ground?.palette), houseWear(ctx.params.wear)); // how it is drawn only: its colours fade by its own `wear` alone (building-buffers.ts)
       const built = emitBuilding(L, takeBuilt(key) ?? buildingBuffers(job), ctx.materials, finish);
       tpl = built.group;
       for (const group of decalGroups(ctx.params.decals, ctx.baked?.slots, L.yaw)) tpl.children[0].add(group); // XP8 hook: wall decals
@@ -144,7 +145,7 @@ function disposeOwnGeometry(g: THREE.Object3D) { g.traverse((o) => { const m = o
  *  ashlar; wood: clapboard; plaster: limewash); in Eden's own look (the meadow ground) painted render varies as old
  *  Eden's districts did: some brick, dressed stone or clapboard. The roof colour picks clay tile, slate or shingle.
  *  Glass and metal buildings keep the plain kit. */
-export function buildingFinish(mat: string, paint: string, roofCol: string, seed: number, eden: boolean): Finish | null {
+export function buildingFinish(mat: string, paint: string, roofCol: string, seed: number, eden: boolean, wear = 0): Finish | null {
   if (mat === 'glass' || mat === 'metal') return null;
   const pick = (Math.imul(seed ^ 0x9e3779b9, 2654435761) >>> 0) / 4294967296;
   const hsl = { h: 0, s: 0, l: 0 }, hueOf = (c: string) => { new THREE.Color(c).getHSL(hsl, THREE.SRGBColorSpace); return hsl.h * 360; };
@@ -155,7 +156,7 @@ export function buildingFinish(mat: string, paint: string, roofCol: string, seed
     wall = warm ? (pick < 0.45 ? 0 : pick < 0.6 ? 1 : pick < 0.75 ? 2 : 4) : hsl.l > 0.82 ? (pick < 0.5 ? 3 : 4) : pick < 0.45 ? 3 : pick < 0.6 ? 2 : 4;
   }
   const hue = hueOf(roofCol), roof = hsl.s < 0.22 || hsl.l < 0.2 ? 1 : hue < 40 || hue > 330 ? 0 : 2;
-  return { wall, roof };
+  return { wall, roof, ...(wear >= 0.1 ? { wear: Math.min(3, Math.floor(wear * 10 + 1e-6)) / 10 } : {}) };
 }
 
 export function buildingJob(ctx: Pick<MeshCtx, 'def' | 'params' | 'args'>, L: BuildingLayout, paint: string): BuildingJob {

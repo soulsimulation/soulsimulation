@@ -1,0 +1,60 @@
+{
+  "about": "#11180: the words an act may have (`act`), a stage of one (`stage`), its function (`hatch`), each argument it takes by its type (`take`, with those of its `select`), each need and each step by its name; the words of a slot, a link, a state field and an audience; and `values`, the words that take one of a few values. `x.y` is the word `y` of an object `x` holds, `x[].y` of each object in a list. `engine`: what only the engine reads, and the entry check does not take. The engine's lists (v2/crates/replica/src/kinds/newer.rs, act_words.rs) and the entry check's (tools/entry/format.mjs, asked by tools/entry/act-words.test.mjs) are each tested against this file, so a word added to one of them alone fails: an act with a word the engine's lists lack is refused.",
+  "act": ["who", "starts", "takes", "needs", "steps", "effects", "stage", "stages", "hatch", "ends"],
+  "stage": ["steps", "effects"],
+  "hatch": ["module", "reads", "reads[].field", "reads[].arg", "steps_most", "answers", "answers.field", "answers.fields", "why"],
+  "select": ["select.of", "select.kind", "select.has", "select.in", "select.anchor", "select.order", "select.rank"],
+  "slot": ["admits", "posture", "most", "at_mm", "yaw_mdeg", "turn_mdeg", "approach_mdeg", "stand", "board_mm", "fits_mm", "apart_mm", "arrange", "kinds", "row", "place", "end", "joins", "holds_mm", "grips_mm", "places_mm", "hang", "hands_at", "by_name"],
+  "link": ["n", "from", "most", "most_per", "per", "within_mm", "while_member", "clears", "audience"],
+  "field": ["n", "type", "default", "audience", "values", "unit", "min", "max", "ends", "of", "most", "key"],
+  "audience": ["rule", "link"],
+  "take": {
+    "slot": ["of", "select"],
+    "part": ["of", "select"],
+    "thing": ["default", "select"],
+    "text": ["select"],
+    "duration": ["default", "select"],
+    "count": ["default", "select"],
+    "field": ["of", "default"],
+    "value": ["of", "default"],
+    "placement": ["select"]
+  },
+  "need": {
+    "state": ["field", "field.arg", "is", "is.arg", "not", "not.arg", "at_least", "at_most", "link", "of", "of.arg"],
+    "slot_free": ["slot", "slot.arg"],
+    "within_reach": ["point", "point.arg"],
+    "hand": ["free", "empty", "holds", "holds_none"],
+    "held_by_actor": ["thing", "thing.arg"],
+    "not_in_hand": [],
+    "linked": ["link", "end", "side"],
+    "unlinked": ["link", "end", "side"],
+    "most_per": ["link"],
+    "room": [],
+    "enough": [],
+    "sum": ["fields", "at_least", "at_most", "after_moves"],
+    "any": ["fields", "not"],
+    "moves": ["thing", "thing.arg", "by"]
+  },
+  "step": {
+    "walk_to": ["point", "point.arg"],
+    "sit": ["slot", "slot.arg"],
+    "rise": [],
+    "move": ["move", "toward", "toward.arg", "at", "at.arg", "for_s", "for_s.arg", "for_s.default", "from"],
+    "take": ["slot", "slot.arg"],
+    "put": ["slot", "slot.arg", "place", "place.at", "place.at.arg", "place.anchor", "place.anchor.arg", "place.facing", "place.facing.toward", "place.facing.toward.arg"],
+    "use_held": [],
+    "wait": ["us"],
+    "settle": ["posture"]
+  },
+  "values": {
+    "act": {"starts": ["act", "timer"], "who": ["anyone", "holder", "world"]},
+    "take": {"select.of": ["things", "free_slots"], "select.in": ["this", "here", "parent", "held"], "select.anchor": ["me", "this"], "select.order": ["nearest", "furthest"], "select.rank": ["last"]},
+    "need": {"end": ["actor"], "side": ["own", "other"], "by": ["carry", "push"]},
+    "step": {"from": ["here"], "posture": ["sit", "lie"]},
+    "hatch": {"answers": ["verdict"]}
+  },
+  "engine": {
+    "need": {"slot_free": ["slot.node", "slot.slot"], "within_reach": ["of", "of.arg"]},
+    "step": {"lie": ["slot", "slot.arg"], "take": ["what", "what.arg", "move", "at", "at.arg", "for_s", "for_s.arg", "for_s.default", "from"], "put": ["what", "what.arg", "move", "at", "at.arg", "for_s", "for_s.arg", "for_s.default", "from"]}
+  }
+}
