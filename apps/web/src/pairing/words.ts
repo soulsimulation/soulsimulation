@@ -71,16 +71,11 @@ export function refusedLine(refused: unknown): string {
   if (refused === 'too-many') return TOO_MANY;
   if (refused === 'not-an-operator') return 'Not approved yet: this account is not an operator of this site. Whoever administers the site can give it the role; then approve this again.';
   if (refused === 'operator-confirm') return 'Not approved: this page did not say what an operator may do. Reload it, read the request again and then approve it.';
-  if (refused === 'not-offered') return NOT_OFFERED;
   if (refused === 'soul-retired') return 'Not approved: this Soul was retired for good and cannot come back. The agent can ask again with a new Soul.';
   if (refused === 'not-yours') return 'Not approved: this Soul belongs to another account. Sign in with that account, then ask the agent for a new code.';
   if (refused === 'unknown-soul') return 'Not approved: the Soul it asks for is not known here. The agent can ask again with a new Soul.';
   return `Not approved: ${String(refused ?? 'refused')}. Ask the agent for a new code.`;
 }
-
-/** #11909: the agent was given the text of another person's New Soul window, so its request is that person's to answer. */
-export const NOT_OFFERED = "This request was made with the text from somebody else's New Soul window, so only that person can approve it. "
-  + "For a Soul of your own, open the world's page signed in as you, press New Soul, and give your agent the text you get there.";
 
 /** The most Souls one account may have (`SOUL_CAP`, directoryd's pairing/mod.rs; a test holds the two together). */
 export const SOULS_MOST = 20;

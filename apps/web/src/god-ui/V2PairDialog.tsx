@@ -11,7 +11,7 @@
 // offers the request that brings it to that person alone (`yours`): its card comes up by itself. A request without one
 // (an older client, an agent that starts by itself) is anybody's on this network as far as the directory knows, and only
 // the code says whose. On a page whose person opened New Soul and waits, it comes up large, to compare the code; two or
-// more come up together, each with its code. On any other page it is one small line (PairLines) that covers nothing, and
+// more come up together, each with its code. On any other page it is one small line (PairLines.tsx) that covers nothing, and
 // its × closes it for good. Such a request has no Decline here: "Not mine" only closes it, so nobody ends another's.
 // The card is over everything but blocks nothing: New Soul can always be pressed.
 // #5006: the request of this world's creator's agent (`souls-god.mjs pair <world> --creator <grant>`) comes up the same
@@ -31,6 +31,7 @@ import { worldTitle } from '../world-title.ts';
 
 /** This page's world name, as its title says it (the launcher's config), for a creator's card (#6304 G1). */
 const pageWorldName = () => worldTitle((typeof window === 'undefined' ? undefined : (window as unknown as { __simConfig?: { worldName?: unknown } }).__simConfig)?.worldName, worldKey);
+import type { PairLines } from './PairLines.tsx';
 import './approval-card.css';
 
 /** `name`: the name a new Soul's agent asked for (`souls.mjs pair --name`), when it asked for one. */
@@ -131,10 +132,11 @@ export function useV2WaitingPair(place: Directory | null, enabled: boolean, crea
   return { ...shown, again };
 }
 
-const clip = (s: string, fallback: string) => s.trim().slice(0, 60) || fallback;
+export const clip = (s: string, fallback: string) => s.trim().slice(0, 60) || fallback;
 /** The agent as its client names itself ("Claude Code on this computer"); an older client's script name ("souls.mjs",
- *  "agent") reads as "An agent". The device's name is never shown: it is the computer's host name (first day, 25 Nov). */
-export const agentWords = (label: string) => (/^(agent|[\w.-]+\.m?js)$/i.test(label.trim()) ? 'An agent' : clip(label, 'An agent'));
+ *  "agent") reads as "An agent". The device's name is never shown: it is the computer's host name (first day, 25 Nov).
+ *  #11909: its "this computer" is the agent's own, which need not be the reader's: left out. */
+export const agentWords = (label: string) => { const l = label.trim().replace(/ on this computer$/i, ''); return /^(agent|[\w.-]+\.m?js)$/i.test(l) ? 'An agent' : clip(l, 'An agent'); };
 const ago = (s: number) => (s < 90 ? `${Math.max(0, Math.round(s))} s ago` : `${Math.round(s / 60)} min ago`);
 /** #6304 G1: "5 minutes ago", as Gene's card says it (and the /pair page). */
 const askedWords = (s: number) => { const n = s < 90 ? Math.max(0, Math.round(s)) : Math.round(s / 60); return `${n} ${s < 90 ? 'second' : 'minute'}${n === 1 ? '' : 's'} ago`; };
@@ -312,38 +314,20 @@ export function V2PairDialog({ place, request, onDone, onHold }: { place: Direct
         </div>
       </> : <>
         <p className="ap-state"><span className="ap-pairing"><i aria-hidden="true" />Pairing</span><span className="ap-dim">asked {ago(request.age)}</span></p>
-        {own ? <p className="ap-ask ap-code" data-pair-code={request.code}>Code <b>{request.code}</b>: check it matches the one {chat ? 'your chat app' : 'your agent'} shows you.</p>
-          : <p className="ap-ask ap-code" data-pair-code={request.code}>Does {chat ? 'your chat app' : 'your agent'} show you this code? <b>{request.code}</b></p>}
+        <p className="ap-ask ap-code" data-pair-code={request.code}>Does your {chat ? 'chat app' : 'agent'} show you this code? <b>{request.code}</b></p>
         <p className="ap-ask"><b>{agentWords(request.label)}</b>{request.near === false ? ', on another network than this page,' : ''} asks to {what}.</p>
-        {own ? <p className="ap-warn">{fresh ? 'Approve only if you gave your agent the text from New Soul yourself. If you passed the text on, that person needs one from New Soul on their own page.'
-          : 'Approve only if you started it yourself, just now.'}</p>
-          : <p className="ap-warn">Compare the code. Somebody else on your network may be asking too: approve only if your own agent shows you this very code.</p>}
+        <p className="ap-warn">{!own ? 'Compare the code. Somebody else on your network may be asking too: approve only if your own agent shows you this very code.'
+          : fresh ? 'Approve only if you gave your agent the text from New Soul yourself. If you passed the text on, that person needs one from New Soul on their own page.'
+            : 'Approve only if you started it yourself, just now.'}</p>
         {fresh && <label className="ap-ask">Name (optional) <input type="text" data-pair-name="1" maxLength={40} disabled={busy} value={name} onChange={(e) => setName(e.target.value)} placeholder="its agent can name it later" /></label>}
         <div className="ap-actions">
           <button type="button" className="ap-btn ap-primary" data-pair-approve={request.code} disabled={busy} onClick={() => void approve()}>Approve</button>
-          {own ? <button type="button" className="ap-btn" data-pair-decline={request.code} disabled={busy} onClick={() => void decline()}>Decline</button>
-            : <button type="button" className="ap-btn" data-pair-not-mine={request.code} disabled={busy} onClick={close}>Not mine</button>}
+          <button type="button" className="ap-btn" {...{ [own ? 'data-pair-decline' : 'data-pair-not-mine']: request.code }} disabled={busy} onClick={own ? () => void decline() : close}>{own ? 'Decline' : 'Not mine'}</button>
         </div>
       </>}
       {said && <p className="ap-line ap-bad" role="alert">{said}</p>}
     </div>
   </dialog>;
-}
-
-/** #11909: the requests only their code tells whose they are, each with its code. Small, at the page's corner, on a page
- *  whose person asked for nothing; `large`, where the card comes up, on one that waits for its agent. It covers nothing
- *  either way. */
-export function PairLines({ asking, large, onOpen, onClose }: { asking: readonly WaitingPair[]; large: boolean; onOpen(w: WaitingPair): void; onClose(w: WaitingPair): void }) {
-  return <section className={`ap-lines${large ? ' ap-lines-large' : ''}`} data-pair-lines={large ? 'large' : 'small'} aria-label="New Souls asking on your network">
-    <p className="ap-lines-ask" role="status">{large ? 'Which of these codes does your agent show you? Compare the code: others on your network are asking too.'
-      : asking.every((w) => w.soul || w.former) ? 'An agent on your network asks to connect a Soul. Is it yours?' : 'An agent on your network asks to make a new Soul. Is it yours?'}</p>
-    <ul>{asking.slice(0, 4).map((w) => <li key={w.code} data-pair-line={w.code}>
-      <span className="ap-lines-who">{clip(w.name ?? '', w.soul || w.former ? 'A Soul' : 'A new Soul')}</span>
-      <span>Does your agent show you <b>{w.code}</b>?</span>
-      <button type="button" className="ap-btn" data-pair-mine={w.code} onClick={() => onOpen(w)}>It is mine</button>
-      <button type="button" className="ap-lines-close" data-pair-line-close={w.code} aria-label={`Not mine: close ${w.code}`} onClick={() => onClose(w)}>×</button>
-    </li>)}</ul>
-  </section>;
 }
 
 /** What the page shows of the waiting requests. A card: one that is this person's own, or, on a page whose person opened
@@ -370,6 +354,8 @@ export function V2PairApprovals({ place }: { place: Directory }) {
   }, []);
   const { mine, asking, again } = useV2WaitingPair(place, true, creator);
   const { card, lines, large } = pairView({ mine, asking }, newSoulAwaited());
+  const [Lines, setLines] = useState<typeof PairLines | null>(null), some = lines.length > 0;
+  useEffect(() => { if (some && !Lines) void import('./PairLines.tsx').then((m) => setLines(() => m.PairLines), () => { /* the page is older than the site: no lines */ }); }, [some, Lines]);
   useEffect(() => {
     if (!active) { if (card && !closedHere().has(card.code)) setActive({ request: card, chosen: false }); return; }
     if (held.current) return;
@@ -383,6 +369,6 @@ export function V2PairApprovals({ place }: { place: Directory }) {
   }, [mine, asking, active]); // eslint-disable-line react-hooks/exhaustive-deps
   if (active) return <V2PairDialog key={active.request.code} place={place} request={active.request} onHold={(h) => { held.current = h; }}
     onDone={() => { held.current = false; setActive(null); again(); }} />;
-  return lines.length ? <PairLines asking={lines} large={large} onOpen={(w) => setActive({ request: w, chosen: true })}
+  return lines.length && Lines ? <Lines asking={lines} large={large} onOpen={(w) => setActive({ request: w, chosen: true })}
     onClose={(w) => { closeApproval(w.code, safeLocal()); again(); }} /> : null;
 }

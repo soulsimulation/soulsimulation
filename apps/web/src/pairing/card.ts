@@ -2,7 +2,8 @@ import { local } from '../browser-storage.ts';
 import { notifyAccountChanged } from '../account-refresh.ts';
 // X2 (0.134): the pairing card's script, copied from v2/web/src/pairing/card.ts; the page is apps/web/pair.html.
 import { browserSession, localTestSignIn, sessionRequest, type BrowserSession } from './signin.ts';
-import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, FAULT_LINE, isChatApp, isFault, loginWords, NOT_OFFERED, oneRefused, pairWords, refusedLine, returnOf, SOUL_IS, stillWaiting, suggestSoulName } from './words.ts';
+import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, FAULT_LINE, isChatApp, isFault, loginWords, oneRefused, pairWords, refusedLine, returnOf, SOUL_IS, stillWaiting, suggestSoulName } from './words.ts';
+import { NOT_OFFERED } from './not-offered.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -213,7 +214,7 @@ $('approve').onclick = async () => {
     const { status, body } = await post(request ? `${accountPath}/approve` : '/v1/pair/approve', { code, confirm: true, ...(operator ? { operator: true } : {}) });
     if (status === 200) notifyAccountChanged();
     $('said').textContent = status === 200 ? words.approved
-      : refusedLine(body.refused);
+      : body.refused === 'not-offered' ? NOT_OFFERED : refusedLine(body.refused);
     if (status !== 200 && stillWaiting(body.refused)) again();
   } catch (e) { $('said').textContent = (e as Error).message; again(); }
 };

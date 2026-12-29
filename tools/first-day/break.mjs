@@ -669,7 +669,7 @@ function personOn(page, { pageState, openLine, open }) {
     approveAll: (names) => {
       const want = new Set(names.map((n) => n.toLowerCase()));
       let on = true;
-      (async () => { while (on) { const c = await shown(); if (c?.pending && want.has(c.name.toLowerCase())) await press('approve', c); await pause(700); } })();
+      (async () => { while (on) { for (const name of want) { const c = await shown({ name }); if (c?.mine) await press('approve', c); } await pause(700); } })();
       return { add: (ns) => ns.forEach((n) => want.add(n.toLowerCase())), stop: () => { on = false; } };
     },
   };

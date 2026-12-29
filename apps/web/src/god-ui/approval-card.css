@@ -7,6 +7,7 @@
   border: 1.5px solid #d6a700; box-shadow: 0 16px 50px #0004; }
 .ap-dialog:focus { outline: none; }
 .ap-dialog::backdrop { background: #10151418; }
+.ap-dialog:popover-open::backdrop { background: none; }   /* #11909: the card blocks nothing, so it dims nothing */
 .ap-card { position: relative; }
 .ap-close { position: absolute; top: -8px; right: -8px; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: color-mix(in srgb, var(--fg) 70%, transparent); font-size: 22px; line-height: 1; cursor: pointer; }
 .ap-close:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); }
@@ -61,7 +62,7 @@
 .ap-embedded .ap-head { padding-right: 40px; }
 .ap-embedded .ap-name { font-size: 20px; }
 /* #2245: the account request card. The confirm code stands out; Retire is the danger button. */
-.ap-code b { font: 650 15px/1 ui-monospace, monospace; letter-spacing: .12em; }
+.ap-code b { font: 650 15px/1 ui-monospace, monospace; letter-spacing: .12em; white-space: nowrap; }
 .ap-btn.ap-danger { background: var(--bad); color: #fff; border-color: var(--bad); }
 .ap-btn.ap-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 86%, transparent); }
 /* #11909: new Souls asking on this network, each with its code: small and below the header, covering no control; large

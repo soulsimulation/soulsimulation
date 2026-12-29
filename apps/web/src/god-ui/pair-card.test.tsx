@@ -36,6 +36,8 @@ test('A1: the /pair page has no code checkbox, and its Approve is enabled once t
 });
 
 const { refusedLine, answeredLine } = await import('../pairing/words.ts');
+const { NOT_OFFERED } = await import('../pairing/not-offered.ts');
+const { PairLines } = await import('./PairLines.tsx');
 const { replacedBy } = await import('./V2PairDialog.tsx');
 
 test('G1: the world page\'s creator card says exactly Gene\'s words: godmode in the world, Code, Device, Asked, two buttons', () => {
@@ -63,7 +65,7 @@ test('A3: a replaced request\'s card says so, and the world page shows the newer
   assert.equal(replacedBy(w('BCDF-GHJK', null), w('BCDF-GHJL', null), new Set(['BCDF-GHJL'])), null, 'a new Soul\'s card keeps its own course');
 });
 
-const { nextWaiting, pairView, PairLines, waitingOf } = await import('./V2PairDialog.tsx');
+const { nextWaiting, pairView, waitingOf } = await import('./V2PairDialog.tsx');
 const words = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const asks = (code: string, more: Record<string, unknown> = {}) => ({ code, device: 'laptop', label: 'Claude Code', soul: null, age: 3, former: null, name: null, ...more });
 const listOf = (...rows: unknown[]) => waitingOf({ waiting: rows });
@@ -102,9 +104,10 @@ test('#11909: the lines show each code and close one by one; the card of such a 
 
 test('#11909: the person\'s own card says it came of their New Soul text, and when the agent is on another network', () => {
   const near = words(card({ name: 'Fern', yours: true, near: true })), away = words(card({ name: 'Fern', yours: true, near: false }));
-  assert.match(near, /matches the one your agent shows you\. Claude Code asks to make a new Soul .*Approve only if you gave your agent the text from New Soul yourself\. If you passed the text on/);
+  assert.match(near, /Does your agent show you this code\? BCDF-GHJK Claude Code asks to make a new Soul .*Approve only if you gave your agent the text from New Soul yourself\. If you passed the text on/);
   assert.match(away, /Claude Code , on another network than this page, asks to make a new Soul/);
   assert.match(card({ yours: true }), /data-pair-decline="BCDF-GHJK"/);
-  assert.match(words(card({ yours: true, label: 'chat app' })), /matches the one your chat app shows you/);
-  assert.match(refusedLine('not-offered'), /somebody else's New Soul window.*press New Soul/);
+  assert.match(words(card({ yours: true, label: 'Claude Code on this computer' })), /BCDF-GHJK Claude Code asks/, 'its "this computer" is the agent\'s, not the reader\'s');
+  assert.match(words(card({ yours: true, label: 'chat app' })), /Does your chat app show you this code\?/);
+  assert.match(NOT_OFFERED, /somebody else's New Soul window.*press New Soul/);
 });
