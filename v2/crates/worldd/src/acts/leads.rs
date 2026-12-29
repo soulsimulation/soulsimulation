@@ -26,6 +26,9 @@ const ASKED: usize = 256;
 /// How near the place it is steered to a boat's way ends for it to be told as one it reaches, µm: a boat keeps
 /// [`SHORT_OF_SHORE`] off, and its way is looked at every metre.
 const REACHED: i64 = SHORT_OF_SHORE + 1_000_000;
+/// How far its way there takes it at least for a place to be named, µm: nearer, it lies at that place already, and a steer
+/// there would not move it.
+const MOVES: i64 = 2_000_000;
 /// The most places a way is searched to for one steer on level ground, nearest first.
 const SEARCHED: usize = 8;
 /// How far off a place is at least to be named to who drives there, µm: nearer it is there already.
@@ -86,8 +89,8 @@ impl Acts {
         let leads = Leads::of(tree, vehicle, now)?;
         let there = self.places_it_reaches(tree, body, (vehicle, entry), &leads, now);
         let none = format!(
-            "no landing and no shore lies open to it over the water from here; next: name a thing on this water, or \
-             carrier:land on {} to go back",
+            "no landing and no shore but where it lies is open to it over the water from here; next: name a thing on this \
+             water, or carrier:land on {} to go back",
             show(vehicle)
         );
         Some(told(vehicle, (form, key), &there, &none))
@@ -119,7 +122,7 @@ impl Acts {
     }
 
     /// The landings and the shores on the vehicle's ground that `leads` takes it to, nearest first, each with how far it
-    /// is, whole metres: none it is over already, and none kept from `body`.
+    /// is, whole metres: none it is over or lies at already, and none kept from `body`.
     fn places_it_reaches(
         &self,
         tree: &Tree,
@@ -143,9 +146,11 @@ impl Acts {
         let about = self.places_about(tree, body, (vehicle, entry), place, now);
         (about.iter().take(ASKED))
             .filter(|p| {
-                let ends = leads.to(p.to).ok();
-                let ends = ends.map(|e| (e.x - p.to[0], e.z - p.to[1]));
-                ends.is_some_and(|(x, z)| x.abs().max(z.abs()) <= REACHED)
+                let Ok(end) = leads.to(p.to) else {
+                    return false;
+                };
+                let off = |p: [i64; 2]| (end.x - p[0]).abs().max((end.z - p[1]).abs());
+                off(p.to) <= REACHED && off([leads.here.x, leads.here.z]) >= MOVES
             })
             .map(|p| (p.id, p.metres()))
             .take(NAMED)
@@ -188,5 +193,72 @@ impl Acts {
             .collect();
         about.sort_unstable_by_key(|p| (p.far, p.id));
         about
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use replica::ids::Scope;
+
+    /// #11936: what each boat of all of Eden is told from where it lies, and how long that takes, and how long it takes to
+    /// find what a way is searched to for each thing driven there: both are worked out on the world's clock. Needs the facts file, as the rows of [`crate::acts::tests`] on all of Eden.
+    #[test]
+    #[ignore = "needs the Eden 2026 facts file"]
+    fn i11936_every_boat_of_eden_is_told_where_to_in_time() {
+        let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+        let path = std::env::var("EDEN_FACTS")
+            .unwrap_or_else(|_| format!("{root}/.local/import-eden/eden-2026.facts.json"));
+        let facts = std::fs::read_to_string(path).expect("the Eden 2026 facts file");
+        let (kinds, texts) = crate::acts::tests::content_kinds();
+        let imported = import_eden::load_with(&facts, &texts).expect("Eden imports");
+        let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+        let body = Id::new(Scope([0x73; 16]), 1).unwrap();
+        let acts = Acts::new(kinds, Vec::new(), header, body.scope());
+        let tree = &imported.tree;
+        let (mut boats, mut driven, mut longest) = (0, 0, std::time::Duration::ZERO);
+        for (name, &id) in &imported.nodes {
+            let Some(node) = tree.handle(id).and_then(|h| tree.node(h)) else {
+                continue;
+            };
+            let Some(entry) = crate::acts::entry_in(&acts.kinds, tree, &node) else {
+                continue;
+            };
+            if crate::engine::driven::drives(&entry) {
+                driven += 1;
+                let from = std::time::Instant::now();
+                let form = ("steer", "toward");
+                let asked = acts.drive_where(tree, body, (id, &entry), form, 0);
+                let all = from.elapsed();
+                longest = longest.max(all);
+                println!("i11936 | driven {name} | {all:?} | {}", asked.is_some());
+                continue;
+            }
+            if crate::courses::boat_speed(&entry).is_none() {
+                continue;
+            }
+            let Some(here) = crate::acts::node_where(tree, &acts.kinds, id, 0) else {
+                continue;
+            };
+            boats += 1;
+            let from = std::time::Instant::now();
+            let leads = Leads::lying(tree, id, here);
+            let read = from.elapsed();
+            let there = acts.places_it_reaches(tree, body, (id, &entry), &leads, 0);
+            let all = from.elapsed();
+            longest = longest.max(all);
+            let there: Vec<String> = (there.iter())
+                .map(|(to, metres)| {
+                    let named = imported.nodes.iter().find(|(_, n)| *n == to);
+                    format!("{} {metres} m", named.map_or("?", |(n, _)| n.as_str()))
+                })
+                .collect();
+            println!(
+                "i11936 | {name} | {read:?} of {all:?} | {}",
+                there.join(", ")
+            );
+        }
+        println!("i11936 | {boats} boats, {driven} driven | longest {longest:?}");
+        assert!(boats > 0, "Eden has boats");
     }
 }
