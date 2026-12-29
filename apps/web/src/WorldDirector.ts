@@ -38,7 +38,7 @@ import { WholeLine } from './camera/whole-line.ts';
 /** `carries` (#10945): it has its hands on a load, as the world's record of the holds says: it carries, lifts or places it. */
 export type DirectorBody = { id: string; p: readonly number[]; activity?: string; riding?: boolean; inWater?: boolean; carries?: boolean };
 /** `rank` (#6511, camera/broadcast-views.ts): the night order, 0 lit, 1 the rest, 2 water and open ground; absent 1. */
-export type Landmark = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; rank?: number; dull?: true; /** #12020: where it is of most of a group, the middle of all of them. */ of?: readonly [number, number, number] };
+export type Landmark = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; rank?: number; dull?: true };
 export type DirectorInput = {
   bodies: readonly DirectorBody[];
   /** entity id → conversation thread and when it last spoke, and until when that line can be read over its head (seconds, same clock as `now`). */
@@ -161,7 +161,7 @@ export const VIEW_AGAIN = 30, BESIDE = 4;
 const ELSEWHERE = 12;
 /** #11099: by day a sleeper has a turn once no Soul has been on screen for this long (s): after two views, not after each. */
 export const SLEEPER_EVERY = 2 * LANDMARK_HOLD;
-const nearView = (l: Landmark, bodies: readonly DirectorBody[]) => bodies.filter(b => flat(b.p, l.of ?? l.target) < VIEW_NEAR).length;
+const nearView = (l: Landmark, bodies: readonly DirectorBody[]) => bodies.filter(b => Math.hypot(b.p[0] - l.target[0], b.p[2] - l.target[2]) < VIEW_NEAR).length;
 /** #5182: the town views with a Soul within VIEW_NEAR metres of their target (at night a view with nobody in it is dark ground). */
 export function nearViews(input: DirectorInput): Landmark[] { return input.landmarks.filter(l => nearView(l, input.bodies) > 0); }
 

@@ -542,7 +542,7 @@ export class WorldBroadcast {
     }
     this.search = null;
     const rank = new Map(all.map(v => [v.id, v.rank]));
-    const landmarks: Landmark[] = [...(named?.landmarks ?? []).map(l => ({ ...l, rank: rank.get(l.id) ?? m.nightRank(l) })), ...s.ok.map(v => ({ id: v.id, label: v.label, p: v.p, target: v.target, rank: v.rank, ...(v.dull && { dull: v.dull }), ...(v.of && { of: v.of }) }))];
+    const landmarks: Landmark[] = [...(named?.landmarks ?? []).map(l => ({ ...l, rank: rank.get(l.id) ?? m.nightRank(l) })), ...s.ok.map(v => ({ id: v.id, label: v.label, p: v.p, target: v.target, rank: v.rank, ...(v.dull && { dull: v.dull }) }))];
     const views = [...(named?.views ?? []), ...s.ok];
     const tour = named?.tour ?? (s.ok.length ? this.foundTour ??= new WorldTour(views) : null);
     tour?.setViews(views);
@@ -786,7 +786,8 @@ export class WorldBroadcast {
       const hints = this.hints?.();
       const v = this.viewsOf(hints);
       if (!v) { this.choice = null; return null; }
-      const prefer = v.views.find(x => x.id === choice.landmark.id) ?? null;
+      // (#12020: a view on screen is filmed to its end, also when its Souls have moved and it is offered no more: the tour would go somewhere else)
+      const prefer = v.views.find(x => x.id === choice.landmark.id) ?? (this.viewOn === choice.since ? choice.landmark : null);
       // #6511: a bridge, and with the director's stories on any view, films the director's view (the tour's moves of it),
       // not one the tour draws instead: the director keeps the views' rhythm and that none repeats in the quiet world. #10945: so does a
       // view while somebody does something: the tour would draw an empty place

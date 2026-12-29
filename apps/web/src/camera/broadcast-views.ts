@@ -255,7 +255,7 @@ export function viewsFor(i: ViewsIn): FoundView[] {
   const out: FoundView[] = i.named.map(v => ({ ...v, kind: 'named' as const, rank: nightRank(v) }));
   if (!i.named.length) out.push(...worldViews(i));
   // (#10979: `cl` itself where its middle holds something; else the Souls of it who are together)
-  for (const cl of clusters(i.bodies).flatMap(c => gathered(c, i.bodies, i.things))) { const near = most(cl, i.bodies), a = aerial(near, i.daylight, i.sun, i.backdrop); if (a) out.push(near === cl ? a : { ...a, of: cl.c }); }
+  for (const cl of clusters(i.bodies).flatMap(c => gathered(c, i.bodies, i.things))) { const a = aerial(most(cl, i.bodies), i.daylight, i.sun, i.backdrop); if (a) out.push(a); }
   return out;
 }
 

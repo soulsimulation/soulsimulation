@@ -51,7 +51,7 @@ test('one settlement: the views are those of before, to the last digit', () => {
   const sun = [.5, .7, .5];
   for (const name of ['eden-2026', 'littlemartians-two']) for (const light of [null, sun]) {
     const w = world(name), c = w.spots[40], d = w.spots[90], bodies = [0, 4, 9].flatMap(k => [at(c.x + k, c.z + 3), at(d.x - k, d.z + 6)]);
-    const before = [worldOrbit(w.all, w.spots.length, () => null, light), ...builtPlaces(things(w.spots), light), ...clusters(bodies).flatMap(cl => { const near = most(cl, bodies), a = aerial(near, .1, light); return !a ? [] : near === cl ? a : { ...a, of: cl.c }; })];
+    const before = [worldOrbit(w.all, w.spots.length, () => null, light), ...builtPlaces(things(w.spots), light), ...clusters(bodies).flatMap(cl => aerial(most(cl, bodies), .1, light) ?? [])];
     assert.ok(before.length >= 5); assert.deepEqual(viewsFor(look(w, { bodies, sun: light })), before, name);
   }
 });
