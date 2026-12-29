@@ -144,7 +144,8 @@ fn i11864_three_who_warmed_at_one_fire_watch_the_stars_beside_it() {
         println!("#11864 | warmed | at {:?}", body_at(&w, *b));
     }
     // A minute of it: they get up where they lay.
-    let minute = BTreeMap::from([(1, Value::Uint(60))]);
+    let seconds = vec![Value::Bytes(b"for".to_vec()), Value::Uint(60)];
+    let minute = BTreeMap::from([(1, Value::Array(vec![Value::Array(seconds)]))]);
     all("eden:stargaze", &|k| bodies[k], minute);
     let lines: Vec<Vec<Vec3>> = bodies
         .iter()
