@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { SLOW_LOOK, WorldBroadcast, spanInFrame } from '../src/WorldBroadcast.ts';
+import { SHUT, SHUT_ONCE, SLOW_LOOK, WorldBroadcast, spanInFrame } from '../src/WorldBroadcast.ts';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
 import { COVER_AREA, COVER_GRID, EMPTY, EMPTY_GRID, acrossShare, coverShare, emptyWhy, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/broadcast-empty.ts';
 import { MIN_CUT } from '../src/WorldDirector.ts';
@@ -347,4 +347,23 @@ test('#10945: a ride whose rider is shut in is not shown; one whose rider can be
     assert.ok(open >= 8, `${fps} pictures a second: the open ride on screen ${open.toFixed(1)} s`);
     assert.equal(shut, 0, `${fps} pictures a second: the shut one ${shut.toFixed(1)} s`);
   }
+});
+
+test('#10945: a page that does not keep time carries the word of its last look only for the picture it looked at', async () => {
+  // (a board comes before the lens at 6 s; the stand-in then films the same Soul from the other side)
+  const board = new THREE.Group(); board.add(slab(3, 1.1, 0, 2.6, .1)); board.children[0].position.x += .55; board.children[0].position.z -= .55; board.updateMatrixWorld(true);
+  const far = new THREE.Mesh(new THREE.BoxGeometry(.1, .1, .1), material); far.position.set(-30, 0, -30); far.updateMatrixWorld(true);
+  for (const fps of [60, 12]) {
+    const told: number[][] = [], load = fakeStage({ answer: 'shot', calls: 0, moves: true }), inner = load.load;
+    load.load = async () => { const m = await inner(), P = (m.BroadcastStage as unknown as { prototype: { screened(e: readonly number[]): void } }).prototype, was = P.screened; P.screened = function (e) { told.push([...e]); was.call(this, e); }; return m; };
+    const camera = new WorldBroadcast(load); camera.hints = eden; await loaded();
+    for (let i = 0; i < 14 * fps; i++) { const t = i / fps; camera.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / fps, [t < 6 ? far : board]); }
+    assert.deepEqual(told, [[6, 2, 6]], `${fps} pictures a second`);
+  }
+});
+
+test('#10945: a rider hidden for once is looked for again soon, one hidden again only after a minute', async () => {
+  const camera = new WorldBroadcast(fakeStage()) as unknown as { lost(id: string, now: number): void; shut: Map<string, number> };
+  const until = (now: number) => { camera.lost('r', now); return camera.shut.get('r')! - now; };
+  assert.deepEqual([until(0), until(15), until(500)], [SHUT_ONCE, SHUT, SHUT_ONCE]);
 });

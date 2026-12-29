@@ -108,8 +108,9 @@ export function rideEntry(yaw: number, from: number, clear: (azimuth: number) =>
 const RIDER_DRIFT = .03;
 /** #5366: a choice nothing has filmed for this long (the planner's part not loaded, or it answers null) is rejected. */
 export const STAGE_WAIT = 3;
-/** #10945: a rider no picture shows is not looked for again for this long (s); a page that does not keep time looks at its picture this often (s). */
-export const SHUT = 60, SLOW_LOOK = 2;
+/** #10945: a rider no picture shows is not looked for again for this long (s), the first time only shortly (a house in between); a page that does not keep
+ *  time looks at its picture this often (s). */
+export const SHUT = 60, SHUT_ONCE = 10, SLOW_LOOK = 2;
 /** #6577: how long a move round a story may be planned (the view on screen held meanwhile) before it is refused (s). */
 export const ROUND_WAIT = 1;
 /** #5366: how long the planner's part waits before its one more try to load. */
@@ -426,7 +427,7 @@ export class WorldBroadcast {
   private sharedAt = -Infinity;
   /** #7924: how long the shot on screen has had nothing to see (broadcast-empty.ts). */
   private readonly empty = new EmptyWatch();
-  emptyPrepared = -Infinity; private emptyRoots = 0; private lookedAt = -Infinity; private lookedWhy: { key: string; why: EmptyWhy | null } | null = null;
+  emptyPrepared = -Infinity; private emptyRoots = 0; private lookedAt = -Infinity; private lookedWhy: { key: string; from: readonly number[]; why: EmptyWhy | null } | null = null;
   /** #7964: the Souls drawn this frame (their page ids), for whether any is in view. */
   people: readonly string[] = [];
   /** #7924: the page's frame times: the check runs only while it keeps time. */
@@ -642,8 +643,10 @@ export class WorldBroadcast {
     const { looked, all, cover, id } = this.lookAt(pose, framing.souls, frame, aspect, rays);
     // (#11868: with nobody awake a view without anybody is what there is to show)
     let why: EmptyWhy | null = looked === 'none' && !this.up ? null : looked;
-    // (#10945: a page that does not keep time looks now and then, and goes by that until the next look)
-    if (rays) { this.lookedAt = now; this.lookedWhy = { key: framing.key, why }; } else if (!why && this.lookedWhy?.key === framing.key) why = this.lookedWhy.why;
+    // (#10945: a page that does not keep time looks now and then, and goes by that until the next look, while the picture is from the same side)
+    const from = pose.position.map((v, k) => v - pose.target[k]), had = this.lookedWhy;
+    if (rays) { this.lookedAt = now; this.lookedWhy = { key: framing.key, from, why }; }
+    else if (!why && had?.key === framing.key && Math.hypot(from[0] - had.from[0], from[1] - had.from[1], from[2] - had.from[2]) < 1) why = had.why;
     // #7980: a shot of the planner's covered near the lens: the planner is asked for another place for the same subject
     // at once (the shot is left below if it is still covered EMPTY.hold s on)
     if (why === 'cover' && framing.path === 'planner' && emptyMode() !== 'keep') this.stage?.screened?.([pose.position[0], pose.position[1], pose.position[2]]);
@@ -659,15 +662,16 @@ export class WorldBroadcast {
     // (#7991: a leave for the camera's place gives that place up for the subject for a while: chosen again, it is filmed
     // from elsewhere)
     if (why !== 'none' && framing.path === 'planner' && id) this.stage?.screen?.(id, [pose.position[0], pose.position[1], pose.position[2]], now + EMPTY.rest);
-    if (why === 'hidden' && key.startsWith('ride:') && id) this.shut.set(id, now + SHUT);
+    if (why === 'hidden' && key.startsWith('ride:') && id) this.lost(id, now);
     if (this.stay?.staying && key === this.stay.staying.id) { broadcastLog('empty', `${key} ${why}`); this.stay.unseen(now); this.empty.reset(); return; }
     broadcastLog('empty', `${key} ${why}`);
     // (#10945: something in the way of one who is busy: another place first, the same Soul)
     if (why !== 'none' && this.choice && this.picker.goesOn(this.choice, now)) { broadcastLog('goes-on', key); this.lastPick = -Infinity; this.stage?.leave(); this.empty.reset(); return; }
     this.picker.reject(key, now, true); if (why === 'none') this.picker.restViews(now); this.lastPick = -Infinity; this.refused = key; this.stage?.leave(); this.empty.reset();
   }
-  /** Riders no picture showed, and until when they are not looked for again (SHUT). */
-  private shut = new Map<string, number>();
+  /** Riders no picture showed, and until when they are not looked for again: SHUT_ONCE, SHUT when it was so a short while ago too. */
+  private shut = new Map<string, number>(); private unseenAt = new Map<string, number>();
+  private lost(id: string, now: number): void { this.shut.set(id, now + (now - (this.unseenAt.get(id) ?? -Infinity) < 2 * SHUT ? SHUT : SHUT_ONCE)); this.unseenAt.set(id, now); }
   /** Whether something stands right before the lens in a picture not shown yet, or (`rides`) its rider is not to be seen in it. */
   private blocked(q: { eye: Vec3; look: Vec3; fov: number }, of: readonly string[], frame: Record<string, SampledEntity>, aspect: number, now: number, roots: readonly THREE.Object3D[], rides = false): EmptyWhy | null {
     if (!roots.length || emptyMode() !== 'on') return null;
@@ -815,7 +819,7 @@ export class WorldBroadcast {
       if (entered && ride && !ride.small && this.onScreen) {
         const hides = (p: CameraPose) => this.blocked({ eye: p.position as Vec3, look: p.target as Vec3, fov: p.fov }, [focus], frame, aspect, wallSeconds, renderRoots, true) === 'hidden';
         if (hides(pose)) { const to = riderAzimuths(ride.azimuth).find(a => !hides(riderPose(ridden, a)));
-          if (to === undefined) { broadcastLog('shut', choice.key); this.shut.set(focus, wallSeconds + SHUT); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.ride = null; this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:shut`, held: true as const }; }
+          if (to === undefined) { broadcastLog('shut', choice.key); this.lost(focus, wallSeconds); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.ride = null; this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:shut`, held: true as const }; }
           ride.azimuth = to; pose = riderPose(ridden, to); }
       }
       if (on() && this.ride) this.framing = { ...this.framing, id: `${choice.key}|ride|${this.ride.n ?? 0}`, cut: !!this.ride.cut };
@@ -855,13 +859,13 @@ export class WorldBroadcast {
         const q = out.pose; if (!rides && was && Math.hypot(q.eye[0] - was[0], q.eye[1] - was[1], q.eye[2] - was[2]) < 1) break;
         const why = this.blocked(q, out.souls.length ? out.souls : [out.lead], frame, aspect, wallSeconds, renderRoots, rides); if (!why) break;
         // (nor one of a rider nobody sees: from no other place either, and the ride isn't shown for a while)
-        if (why === 'hidden' && n) { broadcastLog('shut', choice.key); this.shut.set(focus, wallSeconds + SHUT); out = 'reject'; break; }
+        if (why === 'hidden' && n) { broadcastLog('shut', choice.key); this.lost(focus, wallSeconds); out = 'reject'; break; }
         broadcastLog('blocked', choice.key); was = [q.eye[0], q.eye[1], q.eye[2]]; this.stage.screen(choice.focus, was, wallSeconds + EMPTY.rest); this.stage.leave(); out = film();
       }
       if (out === 'reject' && on()) { broadcastLog('reject', choice.key); scenes!.elsewhere(wallSeconds); }
       // (#10945: still busy: from another side, as `picker.turns` says in the next frame)
       // (and from this place none of those in the picture for a while, whoever of them comes next)
-      else if (out === 'reject') { const p = this.onScreen?.position, goes = !this.shut.has(choice.focus) && this.picker.goesOn(choice, wallSeconds); if (p && view) for (const id of new Set([choice.focus, ...this.framing?.souls ?? []])) this.stage.screen(id, [p[0], p[1], p[2]], wallSeconds + EMPTY.rest / 2);
+      else if (out === 'reject') { const p = this.onScreen?.position, goes = !(rides && this.shut.has(choice.focus)) && this.picker.goesOn(choice, wallSeconds); if (p && view) for (const id of new Set([choice.focus, ...this.framing?.souls ?? []])) this.stage.screen(id, [p[0], p[1], p[2]], wallSeconds + EMPTY.rest / 2);
         if (goes) { broadcastLog('goes-on', choice.key); this.lastPick = -Infinity; } else { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.refused = choice.key; } }
       else if (out && !('round' in out)) {
         { const s = on(); if (s && wallSeconds < s.plain) { s.plain = -Infinity; s.settled = true; } }
