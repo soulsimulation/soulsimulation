@@ -753,6 +753,11 @@ pub trait Unstick: World {
     }
     /// The far end of `link` for a body on `node` at `at`: its node and middle (µm, that node's frame).
     fn far_end(&self, link: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)>;
+    /// Point `p` of `from`'s frame in `to`'s (µm): where a walker on one side of a link stands, as the other side has it
+    /// (#11875). A world that cannot tell names none between two nodes.
+    fn seen_from(&self, from: Id, p: Vec3, to: Id) -> Option<Vec3> {
+        (from == to).then_some(p)
+    }
     /// The nearest legal point on `node` to `at` (µm): `at` itself when it is legal.
     fn nearest(&self, node: Id, at: Vec3) -> Option<Vec3>;
     /// [`Unstick::nearest`] for `body` by its own size class's ground (#7129: a medium body walked out to a point
@@ -2267,7 +2272,13 @@ impl Ladder {
             }
             // The line it blocks: the walker's to where it must get, or the link's far end it waits at.
             let line = match far {
-                Some((_, fp)) if blocks => (p, fp),
+                // In the frame of the floor it stands on, which a building's and the open ground's never share (#11875).
+                Some((fnode, fp)) if blocks => {
+                    let Some(from) = town.seen_from(node, p, fnode) else {
+                        continue;
+                    };
+                    (from, fp)
+                }
                 _ => line,
             };
             let placed = reads.placed.get_or_insert_with(|| {
