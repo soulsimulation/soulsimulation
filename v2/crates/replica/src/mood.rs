@@ -1,5 +1,5 @@
-//! A world's own mood: the colours and strengths a creator gives its sky, its light, its haze and its ground, as numbers
-//! and not as one of a list of names. Three fields, each written by a creator's edit, logged and streamed as any set is,
+//! A world's own mood: the colours and strengths a creator gives its sky, its moon, stars and northern lights, its light,
+//! its haze and its ground, as numbers and not as one of a list of names. Three fields, each written by a creator's edit, logged and streamed as any set is,
 //! and undone like any other. Display only: no rule reads them, and the world's clock runs on.
 //!
 //! - [`F_MOOD`], on the world's own node: rows `[name, number]`, the names those of [`PARTS`].
@@ -39,7 +39,7 @@ pub enum Is {
 }
 
 /// The mood's parts.
-pub const PARTS: [(&str, Is); 8] = [
+pub const PARTS: [(&str, Is); 14] = [
     ("mood:zenith", Is::Colour(0)),
     ("mood:horizon", Is::Colour(0x20)),
     ("mood:sun", Is::Colour(0x60)),
@@ -54,6 +54,23 @@ pub const PARTS: [(&str, Is); 8] = [
     ),
     ("mood:haze", Is::Colour(0x20)),
     ("mood:sight", Is::From(100, 2000, "metres")),
+    ("mood:moon", Is::Colour(0x40)),
+    (
+        "mood:moon-size",
+        Is::From(50, 1500, "percent of the page's own"),
+    ),
+    ("mood:stars", Is::From(0, 300, "percent of the page's own")),
+    // The northern lights: their colour low in the sky, the one they fade into above it, and how strong they are.
+    ("mood:aurora", Is::Colour(0x40)),
+    ("mood:aurora-top", Is::Colour(0x40)),
+    (
+        "mood:aurora-strength",
+        Is::From(
+            0,
+            200,
+            "percent of the page's own, over 100 also faint by day",
+        ),
+    ),
 ];
 /// The ground's four colours.
 pub const GROUND: [(&str, Is); 4] = [
@@ -185,6 +202,14 @@ mod tests {
             list(&[("mood:zenith", 0)]),
             list(&[("mood:sight", 100), ("mood:haze", 0xff_b0c0)]),
             list(&[("mood:sun-strength", 30), ("mood:light-strength", 150)]),
+            list(&[("mood:moon", 0xf4_efe2), ("mood:moon-size", 1500)]),
+            list(&[("mood:moon-size", 50), ("mood:stars", 0)]),
+            list(&[("mood:aurora", 0x39_ff9c), ("mood:aurora-strength", 200)]),
+            list(&[("mood:aurora-top", 0x40), ("mood:aurora-strength", 0)]),
+            list(&PARTS.map(|(n, is)| match is {
+                Is::Colour(_) => (n, RGB_MOST),
+                Is::From(least, ..) => (n, least),
+            })),
         ] {
             assert_eq!(mood(&ok), Ok(()), "{ok:?}");
         }
@@ -198,7 +223,16 @@ mod tests {
                 list(&[("mood:zenith", 1), ("mood:zenith", 1)]),
                 "said twice",
             ),
-            (list(&[("mood:moon", 1)]), "none of mood:zenith"),
+            (list(&[("mood:comet", 1)]), "none of mood:zenith"),
+            (list(&[("mood:moon", 0x3f_3f3f)]), "too dark"),
+            (list(&[("mood:aurora", 0x3f_0000)]), "too dark"),
+            (
+                list(&[("mood:moon-size", 1501)]),
+                "50 to 1500 percent of the page's own, not 1501",
+            ),
+            (list(&[("mood:moon-size", 6)]), "50 to 1500"),
+            (list(&[("mood:stars", 301)]), "0 to 300"),
+            (list(&[("mood:aurora-strength", 201)]), "0 to 200"),
             (Value::Uint(3), "a list"),
             (Value::Array(vec![Value::Uint(3)]), "a row is"),
         ] {
