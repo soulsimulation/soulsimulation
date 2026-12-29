@@ -79,11 +79,11 @@ function withSouls(frame: Record<string, SampledEntity>, records: Record<string,
 /** #10946: the frame with these bodies only: a scene the viewer stays on is all the planner knows, so it films no other group. */
 const only = (frame: Record<string, SampledEntity>, ids: readonly string[]) => Object.fromEntries(ids.flatMap(id => frame[id] ? [[id, frame[id]]] : [])) as Record<string, SampledEntity>;
 /** A drawn body as the director judges it: what it is doing, whether it rides, whether it is in deep water. */
-export function directed(id: string, e: SampledEntity, record: Entity | undefined, carriers: readonly CarrierPose[], water: WaterAt | undefined): DirectorBody {
+export function directed(id: string, e: SampledEntity, record: Entity | undefined, carriers: readonly CarrierPose[], water: WaterAt | undefined, holding?: ReadonlySet<string> | null): DirectorBody {
   const floats = record?.body?.family === 'floater';
   // (one who sits in a boat and reads, eats or waves has that activity: the seat is its base. A swimmer has none under it)
   const seated = e.state?.baseActivity === 'sit' && !/swim|tread/.test(e.activity ?? '');
-  return { id, p: e.p, activity: e.activity, riding: !floats && !!ridingCarrier(e.p, carriers), inWater: !floats && !seated && inDeepWater(e.p, e.activity, water) };
+  return { id, p: e.p, activity: e.activity, riding: !floats && !!ridingCarrier(e.p, carriers), inWater: !floats && !seated && inDeepWater(e.p, e.activity, water), ...(holding?.has(id) ? { carries: true } : {}) };
 }
 /** V1 (3.2 walk): a rider's shot. A ridden carrier gets its own side-on shot: the eye a little above the
  * basket floor (under the envelope mouth), RIDER_DISTANCE out, looking at the basket and lower envelope. It holds for
@@ -360,6 +360,8 @@ export class WorldBroadcast {
     carriers?: readonly CarrierPose[];
     /** The world's water: who swims is told by it. Absent: only a body's activity tells. */
     water?: WaterAt;
+    /** #10945: the bodies with their hands on a load, by the world's record of the holds at the moment drawn. */
+    holding?: () => ReadonlySet<string>;
     /** C21: the page's chunks, for the planner's forecast of where bodies are going. */
     chunks?: readonly ChunkLike[];
     /** #5365: the page plays the past: the planner films what is drawn, without the present's facts. */
@@ -623,7 +625,8 @@ export class WorldBroadcast {
         this.speaking = said; }
       // #10979: a Soul without its figure waits, while there is another or a place to film
       const landmarks = this.viewsOf(hints)?.landmarks ?? [], late = hints?.undrawn?.(), wait = this.waiting.now(people, late, landmarks.length > 0, wallSeconds), here = wait.size ? people.filter(id => !wait.has(id)) : people;
-      const bodies = people.map(id => directed(id, frame[id], records[id], carriers, hints?.water));
+      const holding = hints?.holding?.();
+      const bodies = people.map(id => directed(id, frame[id], records[id], carriers, hints?.water, holding));
       this.want = late?.size ? wantedOf({ bodies, speaking, now: wallSeconds, landmarks }, late) : [];
       this.wait = wait; this.people = here; for (const id of wait) speaking.delete(id);
       // #6506: what Souls are doing together, from the world's published facts (none until the stage has loaded)
