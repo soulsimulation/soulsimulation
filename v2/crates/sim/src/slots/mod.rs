@@ -2322,8 +2322,8 @@ impl Slots {
             (Ok(Some(s)), Ok(p)) if s.left >= left && p == *home => None,
             _ => {
                 let back = home_back(t, *home, now, left).map(|b| (b, secs_until(b, now)));
-                let when = back.map_or(String::new(), |(b, s)| {
-                    format!("; back at its stop at {b} us, in {s} s")
+                let when = back.map_or(String::new(), |(_, s)| {
+                    format!("; back at its stop in {s} s")
                 });
                 let words = format!("{} is not at its stop{when}", show(thing));
                 Some((words, back.map(|(_, s)| s)))
@@ -2571,11 +2571,11 @@ impl Slots {
                 None => {}
             }
         }
-        any.then(|| match back.map(|t| (t, secs_until(t, now))) {
+        any.then(|| match back.map(|t| secs_until(t, now)) {
             // #8184: and in how many seconds, as `at_home` says it: the words a Soul waits by.
-            Some((t, s)) => (
+            Some(s) => (
                 format!(
-                    "{}: its cabins are away; the next with a free place is back at its stop at {t} us, in {s} s",
+                    "{}: its cabins are away; the next with a free place is back at its stop in {s} s",
                     show(thing)
                 ),
                 Some(s),
@@ -3903,7 +3903,7 @@ impl Slots {
             if let Some(t) = next_own(run, from, way).filter(|t| *t > from) {
                 let s = secs_until(t, from);
                 let words = format!(
-                    "{} slot {slot}: it leaves its stop before you are in it; back at its stop at {t} us, in {s} s",
+                    "{} slot {slot}: it leaves its stop before you are in it; back at its stop in {s} s",
                     show(r.thing)
                 );
                 return Err(wait_told("boarding-frame-away", words, Some(s)).refusal);
@@ -6311,11 +6311,11 @@ fn held(t: &crate::courses::Table) -> bool {
 /// What is said then of the times of its next stops.
 const HELD: &str = " at the soonest: it stands now for somebody or something, and is later by as long as that lasts";
 
-/// The words a refusal adds for a run away from its own stop: when it is back there, world µs, so a client can time
-/// itself, and in how many seconds, the words a Soul waits by (#8184).
+/// The words a refusal adds for a run away from its own stop: in how many seconds it is back there, the words a Soul waits
+/// by (#8184). Never the world's clock itself: nobody who reads a refusal can tell the time by it (#11937).
 fn back(r: &Run, now: Micros) -> String {
     next_own(r, now, crate::links::boarding::CROSSING).map_or(String::new(), |t| {
-        format!("; back at its stop at {t} us, in {} s", secs_until(t, now))
+        format!("; back at its stop in {} s", secs_until(t, now))
     })
 }
 

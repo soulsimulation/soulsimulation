@@ -1066,9 +1066,10 @@ export class V2Bridge {
 
   /** The world's own row of a place, else its entry's, laid on the outline a thing is placed on (as the world lays it). */
   private slotRow(n: NodeRec | undefined, slot: number | null): number[] | undefined {
-    const own = n?.slots?.find((s) => s[0] === slot);
-    if (own) return own;
-    const row = this.declaredSlot(n, slot)?.row;
+    const own = n?.slots?.find((s) => s[0] === slot), declared = own && (own[4] || n!.outline || n!.fields?.[27]) ? undefined : this.declaredSlot(n, slot);
+    // #11741: a place to lie on from before its kind said which way one lies there is turned as the entry says, as the world has it (`slot_yaw`)
+    if (own) return declared?.posture === 'lie' && declared.row[4] ? [own[0], ...declared.row.slice(1, 5), ...own.slice(5)] : own;
+    const row = declared?.row;
     return row && n?.outline ? rowOnOutline(row, n.outline, this.placesOf(n)[1]) : row;
   }
 
@@ -1257,9 +1258,9 @@ export class V2Bridge {
       const [a, b] = [stand && out(stand), other && out(other)];
       const along = a && b ? (a[0] * b[0] + a[1] * b[1]) / (Math.hypot(...a) * Math.hypot(...b)) : 1;
       // set down farther off than an edge can be: out by the place's own point, if that is on the same side
-      const h = seat!.height / 1000, far = m.kind === 'rise' && !!b && overAnEdge(h, 0) && !overAnEdge(h, Math.hypot(...b)), sameSide = along > (far ? 0 : .7);
+      const h = (seat!.edge ?? seat!.height) / 1000, far = m.kind === 'rise' && !!b && overAnEdge(h, 0) && !overAnEdge(h, Math.hypot(...b)), sameSide = along > (far ? 0 : .7);
       const by = rung ? rung.top.map((v) => v / 1000) as [number, number, number] : a && sameSide ? stand : other; if (!by) continue;
-      best = off; m.by = by; faces = seat!.heading; goes = overAnEdge(rung ? (p[1] + seat!.height - rung.top[1]) / 1000 : seat!.height / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
+      best = off; m.by = by; faces = seat!.heading; goes = overAnEdge(rung ? (p[1] + seat!.height - rung.top[1]) / 1000 : (seat!.edge ?? seat!.height) / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
     }
     if (rung && !goes) delete m.by;
     if (rung && goes) { // (what is drawn changes hands a tick after the contact, getting out; and getting in, the world hands them the place then)

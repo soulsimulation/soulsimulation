@@ -64,7 +64,7 @@ uniform vec4 uDusk; // rgb horizon glow colour, w strength
 uniform mat3 uStarRot;
 uniform vec4 uEdenGradeA;
 uniform vec4 uEdenGradeB;
-varying vec3 vDir;${own.moon?'\nuniform vec4 uMoonOwn; // rgb colour, w radius, radians\nuniform float uMoonUp;':''}${own.aurora?AURORA:''}
+varying vec3 vDir;${own.moon?'\nuniform vec4 uMoonOwn; // rgb colour, w radius, radians\nuniform vec4 uMoonSun; // xyz where its light comes from, w how much of its face is lit\nuniform float uMoonUp;':''}${own.aurora?AURORA:''}
 float h(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float h3(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
 float fbm(vec2 p){return texture2D(uNoise,p*.25).r*.72+texture2D(uNoise,p*.83+.37).a*.28;}
@@ -106,13 +106,17 @@ void main(){
  }
  // Moon: a sphere lit by the sun (so the phase and terminator are true), faint maria, earthshine and a halo.
  if(${own.moon?'uMoonUp':'uMoon.w'}>0.0){
-  vec3 m=uMoon.xyz;float c=dot(d,m);${own.moon?'float shine=0.0; // the glow lies before the dark part too, the lit one outshines it':''}
+  vec3 m=uMoon.xyz;float c=dot(d,m);${own.moon?`float shine=0.0; // the glow lies before the dark part too, the lit one outshines it
+  // Round in the picture, wherever it stands in it: a wide lens draws a round thing near the edge as an egg, and a huge moon shows it. So
+  // it is measured on the picture's plane, and what is found there is turned to lie across the way to the moon.
+  vec3 ahead=-vec3(viewMatrix[0].z,viewMatrix[1].z,viewMatrix[2].z);float md=dot(m,ahead);
+  vec3 off=d*(md/max(dot(d,ahead),.01))-m;off-=(ahead+m)*(dot(off,m)/max(1.0+md,.1));`:''}
   ${own.moon?'float R=uMoonOwn.w;':'const float R=.0145;'}
-  if(c>${own.moon?'sqrt(1.0-1.1*R*R)':'.995'}){
-   vec3 o=(d-m*c)/R;float r2=dot(o,o);
+  if(c>${own.moon?'.9':'.995'}){
+   vec3 o=${own.moon?'off/R':'(d-m*c)/R'};float r2=dot(o,o);
    if(r2<1.08){
     float w=sqrt(max(0.0,1.0-r2));vec3 n=normalize(o-m*w);
-    float lit=smoothstep(-.04,.12,dot(n,normalize(uSun.xyz)));
+    float lit=smoothstep(-.04,.12,dot(n,${own.moon?'uMoonSun.xyz':'normalize(uSun.xyz)'}));
     vec3 e1=normalize(cross(m,vec3(0.0,1.0,0.0)+1e-4)),e2=cross(e1,m);
     vec2 uv=vec2(dot(o,e1),dot(o,e2));
     float maria=texture2D(uNoise,uv*.33+.21).b;${own.moon?'maria=mix(maria,texture2D(uNoise,uv*.71+.4).g,.45);':''}
@@ -120,12 +124,12 @@ void main(){
     vec3 moon=${own.moon?`uMoonOwn.rgb*albedo*(1.0+.3*uMoonLight.y);
     // its lit part in the colour given, never darker than the sky before it; its dark part is that sky, with a breath of earthshine
     const vec3 L=vec3(.2126,.7152,.0722);moon=mix(air+uMoonOwn.rgb*.035*uMoonLight.y,moon*clamp(dot(air,L)/max(dot(moon,L),1e-3),1.0,2.5),lit)`:'vec3(.96,.94,.88)*(albedo*lit+.035)'};
-    float a=smoothstep(1.0,${own.moon?'1.0-.00116/R,r2)*uMoonUp;shine=a*lit':'.92,r2)*uMoon.w'};
+    float a=smoothstep(1.0,${own.moon?'1.0-.00116/R,r2)*uMoonUp*smoothstep(-.03,.0,d.y);shine=a*lit':'.92,r2)*uMoon.w'};
     col=mix(col,${own.moon?'moon':'moon*(1.0+.3*uMoonLight.y)'},a);
    }
   }
-  float ang=${own.moon?'(max(R,sqrt(max(0.0,2.0*(1.0-c))))-R+.0145)*sqrt(min(1.0,.0145/R))':'sqrt(max(0.0,2.0*(1.0-c)))'};
-  col+=${own.moon?'uMoonOwn.rgb*vec3(.75,.83,1.05)':'vec3(.72,.78,.92)'}*uMoonLight.x*uMoonLight.y*${own.moon?'uMoonUp':'uMoon.w'}*(exp(-ang*ang/.0016)*.22+exp(-ang/.18)*.05)${own.moon?'*(1.0-.75*shine)':''};
+  ${own.moon?'float far=sqrt(max(0.0,2.0*(1.0-c)));far=mix(length(off),far,smoothstep(.35,1.0,far)); // about the disc as the disc is, far from it as the air is\n  ':''}float ang=${own.moon?'(max(R,far)-R+.0145)*max(.5,sqrt(min(1.0,.0145/R)))':'sqrt(max(0.0,2.0*(1.0-c)))'};
+  col+=${own.moon?'uMoonOwn.rgb*vec3(.75,.83,1.05)*uMoonSun.w':'vec3(.72,.78,.92)*uMoonLight.x'}*uMoonLight.y*${own.moon?'uMoonUp':'uMoon.w'}*(exp(-ang*ang/.0016)*.22+exp(-ang/.18)*.05)${own.moon?'*(1.0-.75*shine)':''};
  }
 ${own.aurora?' if(uAurora.w>0.0&&d.y>.03)col+=aurora(d)*max(vec3(0.0),1.0-col);\n':''} if(d.y>0.015){
   vec2 p=d.xz/(d.y+.06)*1.4+uCloud.yz;
@@ -144,7 +148,7 @@ ${own.aurora?' if(uAurora.w>0.0&&d.y>.03)col+=aurora(d)*max(vec3(0.0),1.0-col);\
   // Low sun colours the exposed cloud edges, fading continuously with solar elevation/weather.
   cc+=uDusk.rgb*uDusk.w*pow(max(dot(normalize(d.xz+1e-5),normalize(uSun.xz+1e-5)),0.0),2.0)*(1.0-thick*.65)*.55;
   // Moonlight silvers thin cloud near the moon at night.
-  cc+=${own.moon?'uMoonOwn.rgb*vec3(.57,.64,.82)':'vec3(.55,.6,.72)'}*uMoonLight.x*uMoonLight.y*${own.moon?'uMoonUp':'uMoon.w'}*pow(max(dot(d,uMoon.xyz),0.0),10.0)*(1.0-thick)*.35;
+  cc+=${own.moon?'uMoonOwn.rgb*vec3(.57,.64,.82)*uMoonSun.w':'vec3(.55,.6,.72)*uMoonLight.x'}*uMoonLight.y*${own.moon?'uMoonUp':'uMoon.w'}*pow(max(dot(d,uMoon.xyz),0.0),10.0)*(1.0-thick)*.35;
   col=mix(col,cc,c*(.55+.45*cover));
  }
  float bowK=0.0;vec3 bowTint=vec3(1.0),bowAdd=vec3(0.0);
@@ -183,7 +187,7 @@ export class SkyDome{
  readonly uniforms={uZenith:{value:new THREE.Color()},uHorizon:{value:new THREE.Color()},uCloudLit:{value:new THREE.Color()},uCloudShade:{value:new THREE.Color()},uCloud:{value:new THREE.Vector4()},uSunDir:{value:new THREE.Vector3(0,1,0)},uBow:{value:new THREE.Vector4()},uFlash:{value:new THREE.Vector4()},uNoise:{value:null as THREE.Texture|null},
   uSun:{value:new THREE.Vector4(0,1,0,0)},uSunColor:{value:new THREE.Color(1,1,1)},uMoon:{value:new THREE.Vector4(0,1,0,0)},uMoonLight:{value:new THREE.Vector4()},uDusk:{value:new THREE.Vector4()},uStarRot:{value:new THREE.Matrix3()},
   uEdenGradeA:{value:GRADE_A},uEdenGradeB:{value:GRADE_B},uSkyDepth:SKY_DEPTH,
-  uMoonOwn:{value:new THREE.Vector4(.96,.94,.88,MOON_R)},uMoonUp:{value:0},uStars:{value:new THREE.Vector2(0,1)}, // x how well stars are seen, y times what a creator asked: together uBow.y
+  uMoonOwn:{value:new THREE.Vector4(.96,.94,.88,MOON_R)},uMoonSun:{value:new THREE.Vector4(0,1,0,0)},uMoonUp:{value:0},uStars:{value:new THREE.Vector2(0,1)}, // x how well stars are seen, y times what a creator asked: together uBow.y
   uAurora:{value:new THREE.Vector4()},uAuroraTop:{value:new THREE.Color()},uAuroraAt:{value:new THREE.Vector4()}};
  constructor(){
   const m=new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:frag(this.own),uniforms:this.uniforms,side:THREE.BackSide,depthWrite:false,fog:false});

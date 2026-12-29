@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { box, cbox, cyl, cone, sph, tor, limb, lathe, seat, stand, surface, shelf, hang, bedSlot, wedge, withRole as dslWithRole } from './dsl.mjs';
 import { vocabDef, setDef } from './vocab-dsl.mjs';
 import { GENERATORS } from '../../../../generators/src/index.ts';
+import { shapeInMetres } from '../../../../../tools/entry/look.mjs';
 import { furnishBatch } from '../../../../../tools/god-skill/lib/furnish.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -29,6 +30,9 @@ const legs4 = (w, d, h, c, r = 0.025) => [[-1, -1], [1, -1], [-1, 1], [1, 1]].ma
 // ======================================================================= 1. FIXTURES
 /** A gable: two wedges back to back, `h` high over `y0` and `half` wide on each side of the middle. */
 const gable = (y0, h, half, z, thick, c, o = {}) => [-1, 1].map((side) => wedge([side * half / 2, y0 + h / 2, z], [thick, h, half], c, { round: 0, yaw: side * PI / 2, ...o }));
+/** The tub's parts as its kind's entry draws them, those that stand on the floor and the others. */
+const TUB = ((shapes) => ({ foot: shapes.filter((s) => s.at[1] < 0.05), rest: shapes.filter((s) => s.at[1] >= 0.05) }))(
+  shapeInMetres(JSON.parse(readFileSync(new URL('../../../../../content/kinds/washing/bathtub.json', import.meta.url), 'utf8')).looks.shape).shapes.map((s) => (s.kind === 'extrude' ? { ...s, round: 0 } : s)));
 const BATH = { category: 'furniture.bath', tags: ['furniture', 'bath'] };
 const fixtures = [
   vocabDef({ ...BATH, name: 'toilet', synonyms: ['loo', 'wc', 'lavatory', 'water closet', 'john', 'commode'],
@@ -40,11 +44,10 @@ const fixtures = [
   vocabDef({ ...BATH, name: 'bathtub', synonyms: ['bath', 'tub', 'clawfoot tub', 'bathing tub', 'soaking tub'],
     description: 'A white bathtub (0.8 × 1.7 m, 0.6 m tall) with chrome taps; fill it and empty it, and lie in it. Variants: built-in, clawfoot.',
     variants: ['built-in', 'clawfoot'], actuators: [['fill', { default: 0 }]], label: 'the bath', ranges: { sx: [0.85, 1.2], sy: [0.9, 1.1], sz: [0.85, 1.25] },
-    shapes: [...when('variant=built-in', [cbox([0, 0.28, 0], [0.8, 0.56, 1.7], 'porcelain')]),
-      ...when('variant=clawfoot', [cbox([0, 0.4, 0], [0.76, 0.42, 1.62], 'porcelain'), ...[[-0.3, -0.65], [0.3, -0.65], [-0.3, 0.65], [0.3, 0.65]].map(([x, z]) => sph([x, 0.1, z], 0.07, 'brass', { seg: 5 }))]),
-      cbox([0, 0.57, 0], [0.62, 0.04, 1.5], 'inside'), ...withRole('fill', [0, 0.3, 0], [box([0, 0.5, 0], [0.6, 0.06, 1.46], 'water')]),
-      cyl([0, 0.7, -0.78], 0.025, 0.25, 'chrome', { seg: 5 }), cyl([0, 0.82, -0.7], 0.02, 0.14, 'chrome', { seg: 5, pitch: PI / 2 })],
-    palette: { porcelain: C.porcelain, inside: '#dfe4e4', water: '#8ec5d6', chrome: C.chrome, brass: C.brass }, slots: [bedSlot('soak', [0, 0.35, 0])], components: { bed: {} } }),
+    // #11741: hollow, as its kind's entry has it; on feet it stands a little off the floor, its rim, its inside and its taps where they were
+    shapes: [...when('variant=built-in', TUB.foot), ...when('variant=clawfoot', [...TUB.foot.map((s) => ({ ...s, at: [s.at[0], 0.09, s.at[2]], h: s.at[1] + s.h - 0.09 })),
+      ...[[-0.26, -0.68], [0.26, -0.68], [-0.26, 0.68], [0.26, 0.68]].map(([x, z]) => sph([x, 0.07, z], 0.06, 'brass', { seg: 5 }))]), ...TUB.rest],
+    palette: { porcelain: C.porcelain, inside: '#dfe4e4', water: '#8ec5d6', chrome: C.chrome, brass: C.brass }, extraArgs: { v: 2 } /* a part that moves is see-through only in the kit's contract 2: the water */, slots: [bedSlot('soak', [0, 0.1, 0.23], PI)], components: { bed: {} } }),
   vocabDef({ ...BATH, name: 'shower', synonyms: ['shower stall', 'shower cubicle', 'walk-in shower', 'shower cabin', 'wet room'],
     description: 'A glass shower cubicle (0.9 × 0.9 m, 2.1 m tall) with a tray, a chrome head and a door; switch it on and the water runs. Stand in it.',
     actuators: [['power', { default: false }]], label: 'the shower', ranges: { sx: [0.9, 1.4], sy: [0.95, 1.1], sz: [0.9, 1.4] },

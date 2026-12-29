@@ -464,8 +464,8 @@ the world's build, and `woke: true` when the look (`WATCH_TOKEN`) said the world
 measures the wake too). The run's public log is one line of counts, with the step that failed and its refusal's name.
 A failed run is a red job in a green run, so a look at the workflow shows it and nobody is mailed every five minutes.
 Each run's job summary has the day so far (UTC), the same as
-`node v2/tools/ops/watch/canary.mjs --day <YYYY-MM-DD> --out canary.jsonl`: runs, failures, median and
-worst seconds to the receipt, and the share of runs that woke the world. The last run of a day has the whole day.
+`node v2/tools/ops/watch/canary.mjs --day <YYYY-MM-DD> --out canary.jsonl`: runs, failures, first
+acts refused for their number (`first_acts_refused`), median and worst seconds to the receipt, and the share of runs that woke the world. The last run of a day has the whole day.
 
 ### Making the test Soul (once, the owner)
 

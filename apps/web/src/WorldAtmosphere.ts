@@ -14,7 +14,7 @@ import {desertDustAt,parseDustOverride,DESERT_DUST_SEED,type DustSample} from '.
 import {SkyDome,bowSunGate,MOON_R} from './atmosphere/sky.ts';
 import {RainbowThings} from './atmosphere/rainbow-things.ts';
 import {skyLook,type SkyLook} from './atmosphere/palettes.ts';
-import {hasSky,hazeOf,moodOf,MoodLight,northernLights,paintSky,type Mood} from './atmosphere/mood.ts';
+import {hasSky,hazeOf,moodOf,MoodLight,northernLights,ownMoon,paintSky,type Mood} from './atmosphere/mood.ts';
 import {COVER_A,updateRainCover,rainCoverRendering,disposeRainCover} from './atmosphere/rain-cover.ts';
 import {MotionPatches,ROTOR,RIPPLE,SKY_OBJECTS} from './atmosphere/motion.ts';
 import {Rain} from './atmosphere/rain.ts';
@@ -249,8 +249,8 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
   const u=sky.uniforms,b=bodies;
   if(b){const sunUp=smooth(-1.2,.8,b.sunElevation);u.uSun.value.set(b.sun.x,b.sun.y,b.sun.z,sunUp*(1-state.fog*.9));
    if(lights.sunLight)u.uSunColor.value.copy(lights.sunLight.color);
-   const moonUp=smooth(-1.5,1.5,Math.asin(Math.max(-1,Math.min(1,b.moon.y)))*180/Math.PI);
-   u.uMoon.value.set(b.moon.x,b.moon.y,b.moon.z,moonUp*(.3+.7*(1-day))*(1-state.fog*.85));
+   const moonUp=smooth(-1.5,1.5,Math.asin(Math.max(-1,Math.min(1,b.moon.y)))*180/Math.PI),moonSeen=(.3+.7*(1-day))*(1-state.fog*.85);
+   u.uMoon.value.set(b.moon.x,b.moon.y,b.moon.z,moonUp*moonSeen);
    u.uMoonLight.value.set(b.illumination,1-smooth(.05,.4,day),1-.75*b.illumination,0);
    u.uStarRot.value.copy(b.starRotation);
    // warm band on the sun's side at dawn/dusk, into a rosy-violet afterglow in the blue hour; less under cloud
@@ -261,7 +261,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    u.uDusk.value.set(cWarm.r,cWarm.g,cWarm.b,dusk+glow.strength*.12*(1-state.fog));
    u.uCloudLit.value.lerp(cTmp.setRGB(...glow.rgb).multiplyScalar(.95),glow.strength*.28*(1-state.fog));
    sky.uniforms.uBow.value.y*=1-.5*b.illumination*moonUp;
-   if(mood?.moon){const c=mood.moon.colour;u.uMoonOwn.value.set(c.r,c.g,c.b,MOON_R*mood.moon.size);u.uMoonUp.value=u.uMoon.value.w;}
+   if(mood?.moon)ownMoon(mood.moon,MOON_R,b,moonSeen,u);
    setGrade(day,b.warmth,b.blueHour,state.cloud);
   }else{u.uSun.value.w=0;u.uMoon.value.w=0;u.uMoonUp.value=0;u.uDusk.value.w=0;u.uMoonLight.value.set(0,0,1,0);setGrade(day,0,0,state.cloud);}
   u.uStars.value.set(u.uBow.value.y,mood?.stars??1);u.uBow.value.y*=u.uStars.value.y;
@@ -402,7 +402,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
   },
   onLightning:null as ((strength:number,dir:THREE.Vector3)=>void)|null,
   inspect(){return {bow:sky.uniforms.uBow.value.x,rainbowThings:rainbowThings.count,rainbowThing:rainbowThings.strength,sun:sunDir.toArray(),rainCover:COVER_A.value.w,profile,dust:desert?{profile:'mars-desert' as const,seed:DESERT_DUST_SEED,...dustSample}:null,set:!!setWeather,lightning:lastFlash,active,kind,state:{...state},rotor:motion.rotorFound,fountainWater:motion.waterFound,skyClouds:motion.skyClouds,windMaterials:wind.count,windModes:wind.modes(),smokeSources:smoke.sourceCount,flowers:lastFound.flowers,meadow:lastFound.meadow,roofs:lastFound.roofs,water:lastFound.water,harbour:lastFound.harbour,scans,lightCollects,lightRefreshes,drawCalls:root.children.filter(o=>o.visible).length};},
-  dispose(){if(closed)return;closed=true;if(scene.userData.skyNow===skyNow)delete scene.userData.skyNow;delete scene.userData.skyMine;delete scene.userData.lightMine;if(review&&(globalThis as Record<string,unknown>).edenAtmosphere===api)delete (globalThis as Record<string,unknown>).edenAtmosphere;deactivate();wind.dispose();motion.dispose();fauna.dispose();balloons.dispose();fireflies.dispose();smoke.dispose();sky.dispose();rain.dispose();halos.dispose();lighthouse.dispose();for(const b of beacons)b.dispose();fogBanks.dispose();root.removeFromParent();if(ownsFog&&scene.fog===fog)scene.fog=null;if(scene.onBeforeRender===beforeRender)scene.onBeforeRender=previousBeforeRender;},
+  dispose(){if(closed)return;closed=true;if(scene.userData.skyNow===skyNow)delete scene.userData.skyNow;delete scene.userData.skyMine;delete scene.userData.lightMine;delete scene.userData.moonMine;if(review&&(globalThis as Record<string,unknown>).edenAtmosphere===api)delete (globalThis as Record<string,unknown>).edenAtmosphere;deactivate();wind.dispose();motion.dispose();fauna.dispose();balloons.dispose();fireflies.dispose();smoke.dispose();sky.dispose();rain.dispose();halos.dispose();lighthouse.dispose();for(const b of beacons)b.dispose();fogBanks.dispose();root.removeFromParent();if(ownsFog&&scene.fog===fog)scene.fog=null;if(scene.onBeforeRender===beforeRender)scene.onBeforeRender=previousBeforeRender;},
  };
  // Review hook (only with ?weather=… or ?atmos in the URL): window.edenAtmosphere.inspect() in the console.
  const review=typeof location!=='undefined'&&/[?&](weather|dust|atmos)\b/.test(location.search);

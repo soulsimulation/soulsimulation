@@ -2974,7 +2974,7 @@ fn n14_a_trip_ends_at_the_next_stop_and_a_board_waits_for_the_cabin() {
         // #8184: and in whole seconds, rounded up, the words a Soul waits by; #9480: that wait its next step, in its
         // words and as the fact.
         let in_s = (26_000_000 - t + 999_999) / 1_000_000;
-        let said = format!("at 26000000 us, in {in_s} s; next: wait {in_s} s, then ask again");
+        let said = format!("at its stop in {in_s} s; next: wait {in_s} s, then ask again");
         assert!(r.refusal.detail.ends_with(&said), "{r}");
         let s = u64::try_from(in_s).expect("ahead");
         let wait = replica::intents::NextStep::Wait { s };
@@ -3162,7 +3162,7 @@ fn i11280_nobody_is_still_on_the_way_to_a_horse_as_it_goes() {
             let s = (back - t + S - 1) / S;
             println!("#11280 asked {left} us before it goes: {no}");
             assert_eq!(no.name, "boarding-frame-away");
-            let said = format!("stop at {back} us, in {s} s; next: wait {s} s, then ask again");
+            let said = format!("stop in {s} s; next: wait {s} s, then ask again");
             assert!(no.detail.ends_with(&said), "{no}");
             assert_eq!(w.c.body(b).expect("a body").pose, stood, "not moved");
             assert_eq!(w.slots.held_by(b), None);
@@ -3307,7 +3307,7 @@ fn i9480_the_wait_for_a_cabin_is_for_the_next_with_a_free_place() {
         let ask = |now| slots.boardable_seat_unless(wheel, now, None, &|s| taken.contains(&s));
         let r = ask(t).expect_err("none at the platform");
         let s = (at - t + S - 1) / S;
-        let said = format!("stop at {at} us, in {s} s; next: wait {s} s, then ask again");
+        let said = format!("stop in {s} s; next: wait {s} s, then ask again");
         assert!(r.refusal.detail.ends_with(&said), "{r}");
         let wait = replica::intents::NextStep::Wait {
             s: u64::try_from(s).expect("ahead"),

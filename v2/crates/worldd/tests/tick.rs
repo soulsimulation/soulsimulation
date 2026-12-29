@@ -754,6 +754,8 @@ fn i11928_the_log_holds_the_state_once_a_second_and_in_the_last_part() {
     let store = Mem::with(Vec::new());
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.clock = Some(Box::new(Set(time.clone())));
+    // Every tick waits for its planner, else a loaded machine's log also notes which answers came late, for a replay.
+    cfg.planner_wait = Some(Duration::from_secs(20));
     cfg.bodies = Some(Box::new(|p: &Placed| bodies(p, false)));
     let w = answers::start(lamp_world().replica, toggles::rules(), store.clone(), cfg).unwrap();
     // The world run to `tick`, where it stands then, and its log so far.
