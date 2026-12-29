@@ -74,7 +74,13 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
   }
 
   // ---- walls with openings
-  L.walls.forEach((w, wi) => drawWall(b, L, w, L.openings.filter((o) => o.wall === wi), { ext: extOf(w.floor), trim, sillTrim, quoin: F.quoin, roomPaint, glassWalls, shutter, plant: (c) => worn(c, '#8f7f62', 1), r, detail, mat, F, fy }));
+  // #11801: a house whose creator changed an opening keeps the shutters and flowers of all the others, and its facade and
+  // roof: its plan's own walls are dressed first, unseen, for the chances each opening had; a new one has its own.
+  const wallOpts = (floor: number, chance: WallOpts['chance']): WallOpts => ({ ext: extOf(floor), trim, sillTrim, quoin: F.quoin, roomPaint, glassWalls, shutter, plant: (c) => worn(c, '#8f7f62', 1), chance, detail, mat, F, fy });
+  const had = new Map<string, number[]>(), before = L.before;
+  if (before) before.walls.forEach((w, wi) => drawWall(new Builder(), { ...L, ...before }, w, before.openings.filter((o) => o.wall === wi), wallOpts(w.floor, (op) => { const mine: number[] = []; had.set(op.id, mine); return () => { const v = r(); mine.push(v); return v; }; })));
+  const chance: WallOpts['chance'] = before ? (op) => { const mine = [...(had.get(op.id) ?? [])], own = rng(hashStr(`${seed}|${op.id}`)); return () => mine.shift() ?? own(); } : () => r;
+  L.walls.forEach((w, wi) => drawWall(b, L, w, L.openings.filter((o) => o.wall === wi), wallOpts(w.floor, chance)));
 
   // ---- facade details: plinth band, string courses, cornice, corners
   if (!L.open) facade(b, L, { trim, quoin: F.quoin, base: F.base, mat, r, detail, ext: paint, lighthouse });
@@ -141,7 +147,7 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
   return b;
 }
 
-type WallOpts = { ext: string; trim: string; sillTrim: string; quoin: string; roomPaint: (id: string | null) => string; glassWalls: boolean; shutter: string; plant: (c: string) => string; r: () => number; detail: number; mat: string; F: (typeof FACADE)[string]; fy: (k: number) => number };
+type WallOpts = { ext: string; trim: string; sillTrim: string; quoin: string; roomPaint: (id: string | null) => string; glassWalls: boolean; shutter: string; plant: (c: string) => string; /** The chances an opening is dressed by. */ chance: (op: Opening) => () => number; detail: number; mat: string; F: (typeof FACADE)[string]; fy: (k: number) => number };
 
 /** One wall run: two skins (outside / inside colours, or room paints either side), cut at its openings, then dressed. */
 function drawWall(b: Builder, L: BuildingLayout, w: Wall, ops: Opening[], o: WallOpts) {
@@ -200,7 +206,7 @@ function toCorner(L: BuildingLayout, w: Wall, end: V2): number {
 function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: WallOpts & { outSign: number; base: number }) {
   const T = w.thick, sOut = o.outSign, face = sOut * (T / 2 + 0.015);
   const sill = o.base + op.sill, top = sill + op.height, cx = op.s, hw = op.width / 2;
-  const r = o.r, framed = !o.glassWalls || !w.exterior;
+  const r = o.chance(op), framed = !o.glassWalls || !w.exterior;
   if (op.kind === 'window') {
     // E2C: an outside window's pane carries its size and outdoor side, so at night a room shows behind it (building-windows.ts)
     b.pane = w.exterior && framed ? { w: op.width, h: op.height, sill: op.sill, out: sOut } : null;

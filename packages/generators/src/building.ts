@@ -9,6 +9,7 @@ import { n, s, b, segmentColliders, rectPoly } from './geom.ts';
 import type { Baked, BakedSlot, Generator, LocalOBB, Opening, Room, Slot, Surface, Vec2, Link } from './types.ts';
 import { autoPlan, explicitPlan, stairClearOf, stairFootOf, SLAB, FLOOR0 } from './building-plan.ts';
 import { realize, architectureChecks, type Layout, type Checks } from './building-layout.ts';
+import { changedOpenings } from './building-openings.ts';
 
 export const BUILDING_STYLES = ['cottage', 'townhouse', 'hall', 'barn', 'tower', 'pavilion', 'greenhouse', 'shed', 'shop', 'chapel'] as const;
 
@@ -37,13 +38,14 @@ export const buildingParams = {
   wear: { type: 'number', min: 0, max: 1, doc: 'how neglected it looks: sand on the floor, faded rooms and woodwork (0 = kept up)' },
   plan: { type: 'json', doc: 'optional explicit plan: {floors:[{rooms:[{id,name,rect:[x0,z0,x1,z1]}],doors:[…],exterior:[…]}],stairs:[…]}' },
   wallThickness: { type: 'number', min: 0.1, max: 0.6, default: 0.22 },
+  openings: { type: 'json', doc: 'optional changes to this one house: [{id, shut}|{id, width, height, sill, at}|{kind: window|door, at: [x, z], floor, width, height, sill}] (building-openings.ts)' },
   // XP8 hook: drawn only by the viewer (no physics); world-compiler/src/faces.ts checks slots and images.
   decals: { type: 'json', doc: 'optional wall decals: [{slot (a wall slot: facade-*, opening-*, gable-*, wall-*), w, h, at?:[right,up], text|image|pattern, …face fields}]' },
 } as const;
 
 const FRONT_YAW: Record<string, number> = { s: 0, e: Math.PI / 2, n: Math.PI, w: -Math.PI / 2 };
 
-export type BuildingLayout = Layout & { yaw: number; front: string; style: string; roof: string; roofPitch: number; roofRise: number; material: string; checks: Checks; params: Record<string, unknown>; args: Record<string, unknown> };
+export type BuildingLayout = Layout & { yaw: number; front: string; style: string; roof: string; roofPitch: number; roofRise: number; material: string; checks: Checks; params: Record<string, unknown>; args: Record<string, unknown>; /** #11801: the plan's own layout, where the house's openings are otherwise. */ before?: Layout };
 
 /** Roof rise above the wall top for the box and the mesh. */
 function roofRise(roof: string, pitchDeg: number, W: number, D: number, round: boolean): number {
@@ -95,7 +97,10 @@ export function buildingLayout(params: Record<string, unknown>, args: Record<str
   // #2434 (doorThings 2): every doorway, inside and upstairs too; an inside one is as wide as its wall allowed (realize)
   if (args.doorThings) for (const o of L.openings) if (fittedDoorway(o, args.doorThings === 2)) { o.leaf = false; if (o.exterior) o.width = Math.max(o.width, FITTED_MIN_W); }
   const roof = s(params.roof, 'gable');
-  const out: BuildingLayout = { ...L, yaw: usePlan ? 0 : FRONT_YAW[front] ?? 0, front: usePlan ? 's' : front, style: usePlan ? 'plan' : style, roof, roofPitch: n(params.roofPitch, 32), roofRise: roofRise(roof, n(params.roofPitch, 32), L.W, L.D, !!L.round), material: s(params.material, 'plaster'), checks: architectureChecks(L), params, args };
+  const yaw = usePlan ? 0 : FRONT_YAW[front] ?? 0, cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const openings = changedOpenings(L, params.openings, ([x, z]) => [x * cy - z * sy, x * sy + z * cy], (o) => !!args.doorThings && fittedDoorway(o, args.doorThings === 2));
+  const now: Layout = openings === L.openings ? L : { ...L, openings };
+  const out: BuildingLayout = { ...now, ...(now === L ? {} : { before: L }), yaw, front: usePlan ? 's' : front, style: usePlan ? 'plan' : style, roof, roofPitch: n(params.roofPitch, 32), roofRise: roofRise(roof, n(params.roofPitch, 32), L.W, L.D, !!L.round), material: s(params.material, 'plaster'), checks: architectureChecks(now), params, args };
   if (layoutCache.size > 256) layoutCache.clear();
   layoutCache.set(key, out);
   return out;
