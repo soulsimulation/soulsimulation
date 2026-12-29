@@ -40,23 +40,6 @@ test('a thing in a path, not one at its edge, over it or lying flat', () => {
   assert.deepEqual(rules([...road(), thing('lamp', 5, 1.1)]), []);
   assert.deepEqual(rules([...road(), thing('sign', 5, 0, { y: 2.5 }), thing('mat', 0, 0, { solids: [box(500, 500, 100)] })]), []);
 });
-const plot = (name, x, z, tag) => ({ id: `t${id++}`, ref: 'area', name, parent: null, ...at(0, 0), worldShape: true, floors: [{ level: 0, y: 20, tag, polygon: rect(3000, 2000).map(([u, v]) => [u + x * 1000, v + z * 1000]) }] });
-test('a path over a bed or a playing court, not beside it nor over a lawn', () => {
-  assert.deepEqual(rules([...road(), plot('bed', 0, 0, 'garden-bed')]), ['path over a plot: road / bed']);
-  assert.deepEqual(rules([...road(), plot('court', 0, 2.5, 'pitch')]), ['path over a plot: road / court']);
-  assert.deepEqual(rules([...road(), plot('bed', 0, 3.1, 'garden-bed'), plot('lawn', 0, 0, 'lawn')]), []);
-});
-test('one thing across the whole of a path, not one that leaves a way past or that a path ends at', () => {
-  const stairs = (x, z) => thing('stairs', x, z, { solids: [box(500, 1500, 300)] });
-  assert.deepEqual(rules([...road(), stairs(0, 0)]), ['across a path: stairs / road', 'in a path: stairs / road']);
-  assert.deepEqual(rules([...road(), stairs(0, 1.4)]), ['in a path: stairs / road']);
-  assert.deepEqual(rules([...road(), stairs(19.5, 0)]).filter((r) => r.startsWith('across')), []);
-});
-test('two gates of a wall or a fence in one another', () => {
-  const wall = (...gates) => ({ id: `t${id++}`, ref: 'path', name: 'wall', parent: null, ...at(0, 0), worldShape: true, shape: { path: [[-9000, 0], [9000, 0]] }, openings: gates.map(([x, z, yaw, width]) => ({ at: [x * 1000, z * 1000], yaw: yaw * 1000, width: width * 1000 })) });
-  assert.deepEqual(rules([wall([0, 0, 0, 3], [1, 0.2, 14, 3])]), ['gate in a gate: wall / wall']);
-  assert.deepEqual(rules([wall([0, 0, 0, 3], [4, 0, 0, 3])]), []);
-});
 test('a path or a whole thing under water', () => {
   const dip = (x) => (Math.abs(x) < 6 ? -2 : 0);
   // the dip's edge is dry beside this pond and the whole of it is with the pond beside the road: the road hangs there too

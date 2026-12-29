@@ -35,8 +35,6 @@ export const LIMITS = {
   step: 0.15, overlap: 0.5, // between two pieces of one surface
   end: 2, // a path's end from the nearest thing it could lead to
   over: 0.3, // what lies on the ground, over dry ground that falls away under it
-  plot: 0.3, // as wide a part of a path, on a bed or a playing court
-  body: 0.34, // half a standing body's width with its clearance (v2/crates/sim/src/ground, HUMAN_RADIUS + MARGIN)
 };
 
 // --- Plan geometry, metres (x, z); a box is {x, z, hx, hz, a, y0, y1} ------------------------------------------------
@@ -112,8 +110,6 @@ export function wrong(facts, sizes = new Map()) {
   const open = things.filter((t) => !indoors(t) && !housed.has(t.id));
   const waters = things.filter((t) => t.water && t.area).map((t) => ({ t, p: t.area, level: t.water.level / 1000 }));
   const paths = things.filter((t) => t.worldShape && t.line && !t.water && t.floors.length && !t.boxes.length && t.floors.every((f) => !f.abs && f.up <= 0.15));
-  // Ground meant for something else than walking over: what is planted, and what is played on.
-  const plots = things.filter((t) => t.worldShape && t.floors.some((f) => /^(garden-bed|pitch)/.test(f.tag ?? ''))).flatMap((t) => t.floors.map((f) => ({ t, p: f.p, box: bounds(f.p) })));
   const surfaces = things.filter((t) => t.layer === 'surface' && t.point && t.size && t.size[1] > 0.2 && !indoors(t)).map((t) => ({ t, box: { x: t.x, z: t.z, hx: t.size[0] / 2, hz: t.size[2] / 2, a: t.a }, top: t.y + t.size[1] }));
   const onSurface = new Set();
 
@@ -167,28 +163,6 @@ export function wrong(facts, sizes = new Map()) {
       }
       if (most > LIMITS.building && long > 1) say('path in a building', p, r.t, ...at, most);
     }
-    for (const r of plots) {
-      if (!meet(box, r.box)) continue;
-      let most = 0, at = null;
-      for (const [a, b] of rows) {
-        const w = Math.hypot(b[0] - a[0], b[1] - a[1]), k = Math.max(2, Math.ceil(w / 0.1)); let inn = 0, x = 0, z = 0;
-        for (let j = 0; j <= k; j++) { const X = a[0] + ((b[0] - a[0]) * j) / k, Z = a[1] + ((b[1] - a[1]) * j) / k; if (inside(r.p, X, Z)) { inn++; x += X; z += Z; } }
-        if ((inn * w) / (k + 1) > most) { most = (inn * w) / (k + 1); at = [x / inn, z / inn]; }
-      }
-      if (most > LIMITS.plot) say('path over a plot', p, r.t, ...at, most);
-    }
-    // A thing on the middle of the path, where no body gets past it within the path's width.
-    for (const t of open) {
-      if (!t.point || t.door || onSurface.has(t.id) || t.layer === 'surface') continue;
-      const solid = t.boxes.filter((b) => { const g = ground(b.x, b.z); return b.y0 - g <= 1.8 && b.y1 - g >= 0.22 && meet(box, bounds(corners(b)), LIMITS.body); });
-      if (!solid.length) continue;
-      const off = (x, z) => Math.min(...solid.map((b) => { const [u, v] = turn(-b.a, x - b.x, z - b.z); return Math.hypot(Math.max(0, Math.abs(u) - b.hx), Math.max(0, Math.abs(v) - b.hz)); }));
-      const across = ([a, b]) => { const k = 2 * Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.2)); for (let j = 0; j <= k; j++) if (off(a[0] + ((b[0] - a[0]) * j) / k, a[1] + ((b[1] - a[1]) * j) / k) >= (j * 2 === k ? 0.01 : LIMITS.body)) return false; return true; };
-      // a path may end at what it leads to
-      const middle = ([a, b]) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], ends = [middle(rows[0]), middle(rows.at(-1))];
-      const shut = rows.filter(across).map(middle).filter((m) => ends.every((e) => Math.hypot(m[0] - e[0], m[1] - e[1]) > LIMITS.end));
-      if (shut.length) say('across a path', t, p, ...shut[shut.length >> 1], shut.length * 0.25);
-    }
     for (const w of waters) {
       let deep = 0, at = null;
       for (const [a, b] of rows) { const x = (a[0] + b[0]) / 2, z = (a[1] + b[1]) / 2; if (inside(w.p, x, z) && w.level - ground(x, z) > deep) { deep = w.level - ground(x, z); at = [x, z]; } }
@@ -208,10 +182,6 @@ export function wrong(facts, sizes = new Map()) {
       if (most > LIMITS.inPath) say('in a path', t, p, ...at, most);
     }
   }
-
-  // No two gates of a wall or a fence stand in one another.
-  const gates = things.filter((t) => t.worldShape && t.line).flatMap((t) => (t.openings ?? []).map((o) => ({ t, b: { x: o.at[0] / 1000, z: o.at[1] / 1000, hx: o.width / 2000, hz: 0.1, a: (o.yaw / 1000) * (Math.PI / 180) } })));
-  gates.forEach((g, i) => gates.slice(i + 1).forEach((h) => { const d = into(g.b, h.b); if (d > 0.05) say('gate in a gate', h.t, g.t, h.b.x, h.b.z, d); }));
 
   // A thing's own outline: round its solids lower than a person. One larger than 6 m may be a hall with things in it:
   // there each solid counts for itself.
