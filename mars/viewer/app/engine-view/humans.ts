@@ -1951,7 +1951,7 @@ export class HumanViews {
     v.layered = true;
     const faces = () => { _fwd.set(Math.cos(yaw), 0, Math.sin(yaw)); _right.set(-Math.sin(yaw), 0, Math.cos(yaw)); }; // engine yaw 0 faces +x; holder.rotation.y = -yaw
     faces(); // #9684: and again after each pose worked out apart (below), which is of a body that may have faced elsewhere
-    const seatClip = this.libraryBody(v, lib, curW, prevW, talkW, yaw);
+    const seatClip = this.libraryBody(v, lib, curW, prevW, talkW, yaw, libShare > 0 && lib.fade < 1 && lib.cur?.pick.body === 'seat');
     const seatHands = seatClip || !!v.seatSample && (lib.cur?.pick.body === 'seat' || lib.prev?.pick.body === 'seat');
     h.updateMatrixWorld(true);
     const talks = Math.min(1, talkW + ([[lib.cur, curW], [lib.prev, prevW]] as const).reduce((sum, [one, share]) => one?.clip === 'Sitting_Talking_Loop' ? sum + share : sum, 0));
@@ -3136,14 +3136,15 @@ export class HumanViews {
    * Place the library clip's body (after the mixer): a sitting clip lowered / raised so the pelvis rests on this seat (its
    * feet stay on the floor by leg IK, or dangle from a high seat); LayToIdle laid along the heading with the hips over
    * the body point and the back resting on the ground; swimming / treading with the body at the water surface.
-   * Returns whether a sitting clip owns the legs.
+   * Returns whether a sitting clip owns the legs: from the `first` picture it fades in from, where it has no weight yet (#11662: the half-sit under it
+   * showed in that one).
    */
-  private libraryBody(v: View, lib: LibPlan, curW: number, prevW: number, talkW: number, yaw: number): boolean {
+  private libraryBody(v: View, lib: LibPlan, curW: number, prevW: number, talkW: number, yaw: number, first: boolean): boolean {
     const h = v.rig.holder, t = v.rig.template;
     if (!v.spine || v.legs.length < 2) return false;
     let seatW = 0, seatShift = 0, seatX = 0, seatZ = 0, supportW = 0;
     for (const [one, wgt] of [[lib.cur, curW], [lib.prev, prevW], [lib.talk ?? null, talkW]] as [LibOne | null, number][]) {
-      if (!one || wgt <= 1e-4) continue;
+      if (!one || wgt <= 1e-4 && !(first && one === lib.cur)) continue;
       const body = one.pick.body;
       if (body === 'seat') {
         const d = one.act.getClip().duration, k = one.clip === 'Sitting_Enter' ? smooth(one.time / d) : one.clip === 'Sitting_Exit' ? 1 - smooth(one.time / d) : 1;
@@ -3197,7 +3198,7 @@ export class HumanViews {
         place(root, root.getWorldPosition(V()).addScaledVector(UP, dy));
       }
     }
-    if (seatW <= 1e-4) return false;
+    if (seatW <= 1e-4 && !first) return false;
     // #6871: a seat clip owns the legs from its first weight, its layout eased in by that weight (seatShift, seatX/Z):
     // handing them over at half weight popped the hips 67 mm in one frame, the procedural half-sit (sitPose) under it
     v.seatShare = supportW;

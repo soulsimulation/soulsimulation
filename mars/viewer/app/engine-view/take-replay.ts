@@ -242,6 +242,12 @@ const EMPTY_SCENE: SpatialScene = { bounds: [0, 0, 0, 0], levels: [], surfaces: 
  */
 /** P5d: a sit or rise as v2's takes record it (takes.ts `seatMoveRec`), world µs. */
 type SeatMoveRec = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; land: number; cut?: number; at?: [number, number, number]; up?: number; heading?: number; by?: [number, number, number]; climbed?: boolean; line?: HoldLineTake };
+/** #11662: how high the seat is over the feet of whoever sits down on it now, before the world hands them over (`up`, takes.ts `seatOf`): they come down
+ *  onto that seat, not onto a chair's and then up. */
+function seatAhead(v: unknown): number | undefined {
+  const m = v as { kind?: string; up?: number; cut?: number } | null | undefined;
+  return m?.kind === 'sit' && m.cut === undefined && typeof m.up === 'number' && Number.isFinite(m.up) ? m.up : undefined;
+}
 function seatMoveRecOf(v: unknown): SeatMoveRec | null {
   const r = v as Partial<SeatMoveRec> | null;
   if (!r || typeof r !== 'object' || !['sit', 'lie', 'rise'].includes(r.kind as string) || ![r.start, r.contact, r.land].every(Number.isFinite)) return null;
@@ -575,7 +581,7 @@ export class TakePeople {
     const pc = current.postureChange, tm = pc?.timing, plan = seatTransition(pc, current.activity ?? 'idle', current.baseActivity);
     if (!pc || !tm || !plan) return undefined;
     const kind = plan.activity === 'sit-down' ? 'sit' : 'rise', [g0, g1] = kind === 'sit' ? [tm.start, tm.contact] : [tm.contact, tm.land];
-    if (!(g1 > g0) || pc.age < g0 || pc.age > g1 + ACT_BLEND) return undefined;
+    if (!(g1 > g0) || pc.age < g0 - 1e-4 || pc.age > g1 + ACT_BLEND) return undefined; // (from its very first picture: the two times come from sums that differ in their last digits)
     const at = (age: number) => {
       const k = tick - (pc.age - age) / this.take.dt;
       const take = [this.take, ...this.history].find(t => { const o = t.startTick - this.take.startTick; return k >= o && k <= o + t.ticks; });
@@ -586,7 +592,7 @@ export class TakePeople {
     if (!from || !to) return undefined;
     const change = tick - pc.age / this.take.dt, start = kind === 'sit' ? this.seatOrigin(id, change + 1e-4, { ...current, postureChange: { ...pc, age: 1e-4 * this.take.dt } })?.sample : undefined;
     const seatHeight = kind === 'sit' ? current.seatHeight : current.seatOrigin?.height;
-    return { kind, key: `${id}@${(this.take.startTick + change) * this.take.dt}`, u: Math.min(1, (pc.age - g0) / (g1 - g0)), after: Math.max(0, pc.age - g1), ages: [g0, g1], from, to,
+    return { kind, key: `${id}@${(this.take.startTick + change) * this.take.dt}`, u: Math.max(0, Math.min(1, (pc.age - g0) / (g1 - g0))), after: Math.max(0, pc.age - g1), ages: [g0, g1], from, to,
       ...(typeof seatHeight === 'number' ? { seatHeight } : {}), ...(start ? { startSample: start } : {}) };
   }
 
@@ -1162,7 +1168,7 @@ export class TakePeople {
       const phaseK = typeof st.phaseK === 'number' ? st.phaseK / 100 : undefined;
       const shore=shoreDepiction(e);
       // a scenery seat (armchair, piano bench) carries its seat top in the body state (ACTIVITIES-v1 human.seatHeight)
-      const seatHeight=this.nativeBoat?.seatHeightFor(frame,id)??(typeof st.seatHeight==='number'&&Number.isFinite(st.seatHeight)?st.seatHeight:undefined);
+      const seatHeight=this.nativeBoat?.seatHeightFor(frame,id)??(typeof st.seatHeight==='number'&&Number.isFinite(st.seatHeight)?st.seatHeight:seatAhead(e.state.seatMove));
       const publicSoulKey=(src.human as {soul?:unknown}|undefined)?.soul;
       const game=recordedGame(e.state.game);
       const nativeHands = nativeHandsOf(body);
