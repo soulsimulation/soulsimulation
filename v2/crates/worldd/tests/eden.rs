@@ -7661,7 +7661,7 @@ fn stands_by(
     let things = all.get("things").and_then(|t| t.arr()).unwrap_or(&[]);
     by.extend(things.iter().filter_map(|t| {
         let at = |k: usize| match t.get("world")?.arr()?.get(k)? {
-            replica::rules::json::Value::Int(v) => Some(*v * 1000),
+            replica::rules::json::Value::Int(v) => i64::try_from(*v).ok()?.checked_mul(1000),
             _ => None,
         };
         let name = t.get("name")?.str()?.to_owned();

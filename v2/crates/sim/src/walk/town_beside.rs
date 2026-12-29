@@ -6,7 +6,9 @@
 //!   table indoors is the room's, not the roof's over it or the storey's above; a bed upstairs is the walker's who is
 //!   upstairs. [`View::level_under`] reads only where a body may stand, so it went to the other storey. Never one a
 //!   floor lies over lower than a body is high (the ground under a deck), nor one a building's own box fills there (a
-//!   roof over solid walls is the roof). A walk that names its floor goes to that floor, and is not read here.
+//!   roof over solid walls is the roof). A walk that names its floor goes to that floor, and is not read here. A wall or
+//!   an edge too near counts only on the walker's own storey where another has a place at the very point: whoever is on a
+//!   roof, or upstairs in the next house, and is sent to the street under a balcony's edge goes to the street.
 //! - **Which place.** On the first ring round the point, [`crate::spots::REACH_PITCH`] apart out to [`OUT`], with a
 //!   place the walk may reach, clear of every doorway and stair: the one nearest the walker. None with a building's own
 //!   wall between it and the point, the sill under a window with it, or a thing over [`OVER`]: never the next room, nor
@@ -167,6 +169,22 @@ impl View<'_> {
             .map(|(_, thing)| thing);
         if thing.is_none() && on.is_none() && !about.boxes.iter().any(|b| too_near(&b)) {
             return None;
+        }
+        // An edge or a wall of a floor that is not the walker's own storey, over or under a place to stand at the very point:
+        // that place. From a roof, the street under a balcony's edge, not the balcony.
+        if let (None, Some(on), Some((false, _, node, _))) = (thing, on, found) {
+            let top = |of: Id| {
+                let up = std::iter::successors(Some(of), |&n| {
+                    let n = self.tree.node(self.tree.handle(n)?)?;
+                    n.parent().filter(|&p| p != self.ground)
+                });
+                up.last()
+            };
+            let own =
+                (y - stood.y).abs() < APART && (node != self.ground || top(from.0) == top(on));
+            if !own {
+                return None;
+            }
         }
         let apart = match (thing, on) {
             (None, Some(_)) => STEP * 1_000 + 1,

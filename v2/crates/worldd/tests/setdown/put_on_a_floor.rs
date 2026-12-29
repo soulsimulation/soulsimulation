@@ -1453,6 +1453,8 @@ fn with_ledge() -> String {
 ///   floor's, and the roof's, at the point.
 /// - **A wall beside a drop**, and an open edge, of a deck over open ground: the deck (before, the ground under it).
 /// - **The outside of the building's wall**: the ground, never the room behind it.
+/// - **The ground under a deck's edge** (#11386): the ground, at the point, for whoever is not on that deck: from the
+///   ground, and from a roof and an upper floor of a building (before, the deck's edge).
 #[test]
 fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
     let mut r = Run::sized("wall", with_ledge(), "-30,14", Some("medium"));
@@ -1499,6 +1501,27 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
                 [LOFT[0] - 2_800, LOFT[1]],
                 loft,
                 true,
+            ),
+            (
+                "under that edge, from the ground",
+                outside,
+                [LOFT[0] - 2_800, LOFT[1]],
+                "ground",
+                false,
+            ),
+            (
+                "under that edge, from a roof",
+                (roof, [0, 2 * STOREY, 4_700]),
+                [LOFT[0] - 2_800, LOFT[1]],
+                "ground",
+                false,
+            ),
+            (
+                "under that edge, from an upper floor",
+                (high, [5_000, STOREY, 4_700]),
+                [LOFT[0] - 2_800, LOFT[1]],
+                "ground",
+                false,
             ),
         ] {
             if class == "medium" {
