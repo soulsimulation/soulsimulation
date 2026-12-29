@@ -439,10 +439,8 @@ fn restarts_after_a_set_down_move_nobody() {
     );
     let middle = c.aim(2, at);
     println!("sent on to the load's middle: {middle:?}");
-    assert!(
-        middle.kind == 2 && middle.why.starts_with("walk.no-ground-there"),
-        "the load's middle is not ground to stand on: {middle:?}"
-    );
+    // The load's middle is not ground to stand on: the walk ends beside the load (#11675), outside it (below).
+    assert_eq!(middle.kind, 1, "{middle:?}");
     let before: Vec<_> = (0..3).map(|i| c.at(i)).collect();
     let saved: BTreeMap<_, _> =
         c.w.souls
