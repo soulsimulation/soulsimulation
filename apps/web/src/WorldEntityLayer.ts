@@ -959,10 +959,18 @@ export class WorldEntityLayer {
       // the arrival's own last steps (first frame, shaders, the card, the Live pill's preparation) go first: the fill starts
       // at the first live frame, not when the card goes (it took the 4x phone's main thread from Live's preparation)
       while (!liveOver()) { await new Promise((r) => setTimeout(r, 100)); if (signal.aborted || this.model !== m) return; }
-      if (workersNow) this.prefetchBuildings(m, all.slice(from), pending);   // P7b: phones start the building workers now
+      // P7b: phones start the building workers now, #8120: a few buildings ahead of the one drawn, not the whole world's: what a
+      // worker has made waits in memory for its turn, 80 MB of it at once in a big world, which ended the page on an iPhone 12
+      const ahead: number[] = []; let ask = from;
+      const askAhead = (i: number) => {
+        if (!workersNow) return;
+        while (ahead.length && ahead[0]! < i) ahead.shift();
+        for (ask = Math.max(ask, i); ask < all.length && ahead.length < BUILDINGS_AHEAD; ask++) { this.prefetchBuildings(m, [all[ask]!], pending); if (pending.has(all[ask]!.id)) ahead.push(ask); }
+      };
       const arrival = this.coarse.size ? this.arrivalAt() : null;
       for (let i = from; i < all.length || this.coarse.size;) {
         await nextTask('user-visible'); if (signal.aborted || this.model !== m) return;  // background tasks starve between busy phone frames
+        askAhead(i);
         // P7: one coarse terrain sector at full detail, then a slice of things
         const viewing = i < inView;
         if (!viewing && this.refineCoarseSector(arrival, performance.now() + FILL_SLICE_MS)) { await nextTask('user-visible'); if (signal.aborted || this.model !== m) return; }
@@ -2607,6 +2615,8 @@ function coarseHeights(g: Ground, x0: number, z0: number, nx: number, nz: number
   const at = (i: number, j: number) => h[Math.min(nz, Math.max(0, j)) * (nx + 1) + Math.min(nx, Math.max(0, i))];
   return { h, slope: (i, j) => Math.hypot((at(i + 1, j) - at(i - 1, j)) / (2 * step), (at(i, j + 1) - at(i, j - 1)) / (2 * step)) };
 }
+/** #8120: how many buildings a phone's workers make ahead of the one being drawn. */
+const BUILDINGS_AHEAD = 6;
 /** P1 phones: the fill's slices run between frames, so they are short. */
 const FILL_SLICE_MS = 25;
 /** #7047: the fill's slices for the things in the arrival's view: longer, so they are drawn about as soon as when a big
