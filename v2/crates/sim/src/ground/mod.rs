@@ -156,7 +156,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The clearance kept beyond the body's radius, mm, where a narrow way leaves it ([`clearance`]).
 pub const MARGIN: i64 = 60;
-/// The narrowest way houses are built with (a townhouse's stairs), mm, and the strip of ground left on such a one for a
+/// The narrowest way houses are built with, mm, and the strip of ground left on such a one for a
 /// body's middle to walk on (#11952).
 const NARROWEST: i64 = 790;
 const STRIP: i64 = 2;
