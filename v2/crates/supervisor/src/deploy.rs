@@ -1027,7 +1027,11 @@ impl Rehearsal {
         if self.going.is_empty() {
             return String::new();
         }
-        format!(", {} still going: {}", self.going.len(), self.going.join("; "))
+        format!(
+            ", {} still going: {}",
+            self.going.len(),
+            self.going.join("; ")
+        )
     }
 }
 
@@ -1228,7 +1232,8 @@ impl Heard {
         let all = fed.iter().flatten().zip(&self.fed);
         all.filter(|(_, h)| h.going(most))
             .map(|(f, h)| {
-                let left = h.by.map_or(0, |by| by.saturating_duration_since(now).as_secs());
+                let left =
+                    h.by.map_or(0, |by| by.saturating_duration_since(now).as_secs());
                 format!("{} with {left} s left", f.what)
             })
             .collect()
@@ -3751,7 +3756,10 @@ mod tests {
         ]];
         let line = heard.unanswered(&two, now + s(120));
         assert_eq!(line.matches("the copy's last answer none").count(), 1);
-        assert!(!line.contains("accepted"), "the long one is no fault: {line}");
+        assert!(
+            !line.contains("accepted"),
+            "the long one is no fault: {line}"
+        );
         assert_eq!(heard.answer(&accepted(2, Some(1))), None);
         assert_eq!(waits(&heard), s(18), "a short one has the wait it had");
     }
