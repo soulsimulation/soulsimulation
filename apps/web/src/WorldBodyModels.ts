@@ -32,9 +32,12 @@ export class WorldBodyModels{
  private retry:RetryOptions;
  constructor(loader:GLTFLoader,problem:(message:string)=>void,retry:RetryOptions={}){this.loader=loader;this.problem=problem;this.retry=retry;}
  /** A Soul is expected: what every look needs comes now, not when its body stands there as a simple figure. In a world
-  *  without a Soul nothing has asked for it yet. A failure is the first look's to say: it asks again. */
- expect(){if(!this.disposed)void loadAlone(()=>Promise.all([people(),compose().then(m=>m.humanoidKit(this.loader).warm())])).catch(()=>{});}
+  *  without a Soul nothing has asked for it yet. While held, after that. One part alone: the people's code comes with it,
+  *  and of two that fail `loadAlone` notes one. A failure is the first look's to say: it asks again. */
+ expect(){this.expected=true;if(this.held||this.disposed)return;this.expected=false;void loadAlone(compose).then(m=>m.humanoidKit(this.loader).warm()).catch(()=>{});}
+ private expected=false;
  sync(records:Readonly<Record<string,{kind:string;body?:unknown}>>,entities:Readonly<Record<string,SampledEntity>>){
+  if(this.expected&&!this.held)this.expect();
   this.unresolved.clear();const looks:{id:string;p:readonly number[];start:()=>void;key:string}[]=[];const holds=(key:string)=>performance.now()-(this.composing.get(key)??-Infinity)<LOOK_HOLDS_MS;let alone=false;
   for(const [id,e] of Object.entries(entities)){const record=records[id];if(record?.kind!=='human')continue;const b=recordedBody(record.body,e.state);if(b?.family!=='humanoid')continue;
    // core/humanoid@2: a look composed from the shared kit, keyed by the record's model (the look key).
