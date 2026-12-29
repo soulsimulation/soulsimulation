@@ -610,6 +610,10 @@ test('who is shown again after something else is shown from another side as soon
   const see = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => { const flat = Math.hypot(bx - ax, bz - az), a = Math.atan2(bz - az, bx - ax) - Math.atan2(4 - az, 5.3 - ax), d = Math.atan2(Math.sin(a), Math.cos(a)) * 180 / Math.PI; return flat < 1 || d < 8 || d > 24 || Math.atan2(by - ay, flat) * 180 / Math.PI > 2; };
   const c = cuts(together(see, 30, { back: 12 }).frames).filter((t) => t > 1); assert.ok(c[0] >= 8 && c[0] < 12 && c.some((t) => t >= 20 && t <= 22), `cuts at ${c}`);
 });
+test('a big thing past the middle of the way, beside them, counts too: that side is left sooner (#10945)', () => {
+  const e = together(drawn([]), 2).frames.at(-1)!.eye, to = Math.atan2(4 - e[2], 5.3 - e[0]), d = Math.hypot(5.3 - e[0], 4 - e[2]), x = e[0] + Math.cos(to + 0.3) * d * 0.68, z = e[2] + Math.sin(to + 0.3) * d * 0.68;
+  const c = cuts(together(drawn([[x - 0.3, 0, z - 0.3, x + 0.3, 1.9, z + 0.3]]), 30).frames).filter((t) => t > 1); assert.ok(c[0] >= 8 && c[0] <= 13, `cuts at ${c}`);
+});
 test('a place in clear sight is not left for one that counts as covered (#10945)', () => {
   // (only from the corner the camera starts in is nothing in the way)
   let free: Vec3 = [0, 0, 0];

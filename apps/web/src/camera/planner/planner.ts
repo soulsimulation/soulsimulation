@@ -589,7 +589,7 @@ export class FollowPlanner {
     if (!I) return null;
     // (Broadcast: from where, and through what, the subject before was filmed)
     const was = s.jumped && I.direct && this.room ? this.rig.eye.slice() as Vec3 : null, seen = !!was && onScreen(view.eye, view.look, I.direct!.lens!, view.aspect, [s.centre[0], s.centre[1] + 1.2, s.centre[2]], 0.9);
-    if (s.jumped) { I.reset(); this.room = null; }
+    if (s.jumped) { I.reset(true); this.room = null; }
     const asked = I.update(t, s, this.space, view.fov, this.rig.cuts.available(t), this.rig.cuts.urgent(t));
     // (#5389: the vantage the viewer's hand turned the camera from is the hand's shot while the room keeps it; another
     // vantage, or none, lets the hand's room shot go)

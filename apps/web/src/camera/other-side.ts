@@ -10,7 +10,7 @@ import { inRing } from './space-map/space-map.ts';
  *  places, `step` m from each other, that show the lead the one with the most faces (`faces`) and the least before it (`cost` for a whole picture of
  *  it); one with more than `much` before it, and no less than now, is none, and the camera stays. A new lead in the picture already is not cut to
  *  for a place less than `like` round them and less than `size` times as far or as near: that would be the same picture again. */
-export const OTHER = { after: 20, soon: 8, much: 0.12, apart: 60 * DEG, faces: 1.5, cost: 8, tries: 8, step: 1.5, rows: [-0.7, 0, 0.7], columns: [-0.9, -0.6, -0.3, 0, 0.3, 0.6, 0.9], like: 30 * DEG, size: 1.4 };
+export const OTHER = { after: 20, soon: 8, much: 0.12, apart: 60 * DEG, faces: 1.5, cost: 8, tries: 8, step: 1.5, reach: 0.8, rows: [-0.7, 0, 0.7], columns: [-0.9, -0.6, -0.3, 0, 0.3, 0.6, 0.9], like: 30 * DEG, size: 1.4 };
 const O = OTHER, D = INTERIOR.direct;
 
 /** Of `faces` (flat x, z, yaw, weight; feet at `y`) the share a camera at `e` sees from three-quarter front on, one in profile a half, one hidden not at all. */
@@ -22,13 +22,13 @@ function facesSeen(P: RoomPlans, e: Vec3, y: number, faces: readonly number[]): 
   }
   return (4 * n) / faces.length;
 }
-/** How much of the picture from `e` to `b` (feet) through a lens of `lens` degrees things of room `p` take that stand in the nearer half of the way. */
+/** How much of the picture from `e` to `b` (feet) through a lens of `lens` degrees things of room `p` take that stand within `reach` of the way. */
 export function before(P: RoomPlans, p: RoomPlan, e: Vec3, b: Vec3, lens: number, aspect: number): number {
   const d = Math.hypot(b[0] - e[0], b[2] - e[2]), turn = Math.atan2(b[2] - e[2], b[0] - e[0]), tilt = Math.atan2(b[1] + 1.2 - e[1], d), half = Math.tan((lens * DEG) / 2);
   let hit = 0;
   for (const v of O.rows) for (const h of O.columns) {
     const a = turn + Math.atan(h * half * aspect), c = Math.tan(tilt + Math.atan(v * half)), ca = Math.cos(a), sa = Math.sin(a);
-    for (let r = d / 2; r > 0.2; r -= 0.2) {
+    for (let r = d * O.reach; r > 0.2; r -= 0.2) {
       const x = e[0] + ca * r, y = e[1] + c * r, z = e[2] + sa * r;
       if (y < p.y0 + 0.1 || y > p.y1 - 0.1 || !inRing(p.ring, x, z) || toEdge(p.ring, x, z).d < 0.15) continue;
       if (!P.line(e, x, y, z)) hit++;
@@ -41,7 +41,8 @@ export function before(P: RoomPlans, p: RoomPlan, e: Vec3, b: Vec3, lens: number
 export class OtherSides implements Sides {
   /** How much of the picture things near the lens take (null: not asked yet), and when another side was last looked for. */
   private beforeIt: number | null = null; private asked = -Infinity;
-  reset(): void { this.beforeIt = null; this.asked = -Infinity; }
+  /** `jumped`: another of them is filmed now; the wait between two sides goes on. */
+  reset(jumped: boolean): void { this.beforeIt = null; if (!jumped) this.asked = -Infinity; }
   due(P: RoomPlans, p: RoomPlan, d: Direct, e: Vec3, fill: number, hidden: boolean, may: boolean, t: number): Side | null {
     const { stood, faces } = d, lead = d.bodies[0], aspect = d.aspect ?? 1.78; if (stood === undefined || !faces?.length) return null;
     if (stood < 1) this.beforeIt = null;

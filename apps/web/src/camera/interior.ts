@@ -164,7 +164,7 @@ export type Spot = { x: number; z: number; kind: 'corner' | 'door'; floor: numbe
 /** #10945: another side than the one the camera films several from now (other-side.ts): is a place `round` on one, and which of `list`, best first, is it? */
 export type Side = { round(x: number, z: number): boolean; pick(list: readonly { e: Vec3; score: number; share: number }[], lead: Vec3, bodies: readonly Vec3[], fill: number, aspect: number): Generator<undefined, Vec3 | null, unknown> };
 /** `due`: the side to look for now, or null; `looked`: that was done; `likes`: a cut would give nearly the same picture. */
-export type Sides = { reset(): void; due(P: RoomPlans, p: RoomPlan, d: Direct, e: Vec3, fill: number, hidden: boolean, may: boolean, t: number): Side | null; looked(t: number, found: boolean): void; likes(P: RoomPlans, p: RoomPlan, was: Vec3, to: Vec3, c: readonly number[]): boolean };
+export type Sides = { reset(jumped: boolean): void; due(P: RoomPlans, p: RoomPlan, d: Direct, e: Vec3, fill: number, hidden: boolean, may: boolean, t: number): Side | null; looked(t: number, found: boolean): void; likes(P: RoomPlans, p: RoomPlan, was: Vec3, to: Vec3, c: readonly number[]): boolean };
 export type RoomPlan = {
   ring: Float64Array; y0: number; y1: number; roof: number;
   /** Middle, area (m²), shorter side of the outline's box (m). */
@@ -726,7 +726,7 @@ export class Interior {
 
   constructor(map: RoomMap) { this.map = map; this.plans = new RoomPlans(map); }
 
-  reset(): void { this.set(null); this.room = this.released = this.wanted = 0; this.at = this.tried = this.askedAt = -Infinity; this.outSince = this.lostSince = this.stillSince = null; this.used = this.settled = false; this.seen = true; this.climbing = 0; this.search = null; this.noneAt = this.blockedAt = -Infinity; this.leftPlaces.length = 0; this.largeSince = null; this.sides?.reset(); }
+  reset(jumped = false): void { this.set(null); this.room = this.released = this.wanted = 0; this.at = this.tried = this.askedAt = -Infinity; this.outSince = this.lostSince = this.stillSince = null; this.used = this.settled = false; this.seen = true; this.climbing = 0; this.search = null; this.noneAt = this.blockedAt = -Infinity; this.leftPlaces.length = 0; this.largeSince = null; this.sides?.reset(jumped); }
   /** The planner set the camera down at `held`. */
   took(t: number): void { this.used = true; this.at = t; }
   /** The planner took an outdoor shot (or an ordinary one in a hall). */
