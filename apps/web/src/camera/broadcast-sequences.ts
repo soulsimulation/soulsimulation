@@ -430,6 +430,8 @@ export class Sequences {
       return { ...this.held(t, choice, SEQUENCES.closing, -1, cur.n + 1, 'scene', group.id, group.id, cur.order, 'scene') };
     }
     if (t < cur.until && drawn(cur.lead)) return cur;
+    // (#10945: one of them near was all there was to show: from another place then, or somebody else)
+    if (cur.kind === 'member' && cur.why === 'establish-again') return null;
     return this.after(t, cur, choice, group, drawn);
   }
 

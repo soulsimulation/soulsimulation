@@ -609,6 +609,18 @@ test('#10945: a ride nobody can be seen in, chosen and refused at once, does not
     assert.ok(rides>=3&&looks.slice(1).every((t,k)=>t-looks[k]<=BREATH_EVERY+2*MIN_CUT+2),`seed ${seed}: ${rides} rides refused, looks at ${looks}`);
   }
 });
+test('#10945: a line said long ago does not put the short look elsewhere off, one said now does',()=>{
+  const looks=(said:number)=>{
+    const d=new WorldDirector(1,{cast:true}),shots:{who:string;from:number;to:number}[]=[];
+    for(let t=0;t<200;t+=.25){
+      const c=d.choose({bodies:[body('a',0,0,'operate'),body('b',2,0,'operate'),body('far',60,0,'sit'),body('too',61,0,'sit')],speaking:new Map([['a',{at:Math.min(t,said),thread:'x'}]]),now:t,landmarks:[],daylight:.8});
+      const who=c?.kind==='subjects'&&(c.focus==='far'||c.focus==='too')?'far':'work';
+      if(shots.at(-1)?.who!==who)shots.push({who,from:t,to:t});shots.at(-1)!.to=t;
+    }
+    return shots.filter(s=>s.who==='far'&&s.to<199&&s.to-s.from<=MIN_CUT).length;
+  };
+  assert.deepEqual([looks(0),looks(Infinity)],[3,0]);
+});
 test('#10945: with nobody else, or others as silent as they are, those who sit together are shown as long as before',()=>{
   const alone=beside(seated('p','q'),()=>[]),both=beside(seated('p','q'),pair('sit'));
   assert.ok(alone.longest>=20&&alone.quiet>.5,JSON.stringify(alone));assert.ok(both.longest>=20&&Math.abs(both.quiet-both.busy)<.2,JSON.stringify(both));
