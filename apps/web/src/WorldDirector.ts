@@ -84,8 +84,9 @@ export class Memory {
   add(r: ShotRecord) { this.list.push(r); while (this.list.length && this.list[0].t1 < r.t1 - MEMORY) this.list.shift(); }
   clear() { this.list.length = 0; }
 }
-/** `bridge` (#6511): a view cut to while a story is live, the one nearest the next story; held BRIDGE_HOLD. */
-export type LandmarkChoice = { kind: 'landmark'; key: string; label: string; score: number; landmark: Landmark; since: number; bridge?: true };
+/** `bridge` (#6511): a view cut to while a story is live, the one nearest the next story; held BRIDGE_HOLD. `near` (#10945): cut to while
+ *  somebody does something, for somebody awake is near it: the page films this one, not another that its tour would draw. */
+export type LandmarkChoice = { kind: 'landmark'; key: string; label: string; score: number; landmark: Landmark; since: number; bridge?: true; near?: true };
 export type DirectorChoice = SubjectChoice | LandmarkChoice;
 
 /** DIRECTOR2: never two cuts within MIN_CUT seconds; an event is "fresh" (worth a visit) for FRESH seconds; arrivals score for ARRIVAL. */

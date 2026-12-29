@@ -659,8 +659,9 @@ export class WorldBroadcast {
       if (!v) { this.choice = null; return null; }
       const prefer = v.views.find(x => x.id === choice.landmark.id) ?? null;
       // #6511: a bridge, and with the director's stories on any view, films the director's view (the tour's moves of it),
-      // not one the tour draws instead: the director keeps the views' rhythm and that none repeats in the quiet world
-      if ((choice.bridge || this.storiesFirst) && prefer) {
+      // not one the tour draws instead: the director keeps the views' rhythm and that none repeats in the quiet world. #10945: so does a
+      // view while somebody does something: the tour would draw an empty place
+      if ((choice.bridge || choice.near || this.storiesFirst) && prefer) {
         const kept = this.viewTours.get(prefer.id), on = this.viewOn === choice.since;
         const moved = !kept || Math.hypot(kept.at[0] - prefer.target[0], kept.at[2] - prefer.target[2]) > VIEW_MOVED;
         const t = kept && (on || !moved) ? kept.tour : new WorldTour([prefer], Math.floor(wallSeconds * 1000));
