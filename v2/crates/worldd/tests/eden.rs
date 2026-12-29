@@ -7630,7 +7630,7 @@ fn stands_by(
         .into_iter()
         .map(|(who, (on, slot, bx, bz))| {
             let place = slot.map_or(String::new(), |s| format!(" in slot {s}"));
-            ((bx - x).hypot(bz - z), format!("{who} on {on}{place}"))
+            ((bx - x).hypot(bz - z), format!("{who:?} on {on:?}{place}"))
         })
         .collect();
     let things = all.get("things").and_then(|t| t.arr()).unwrap_or(&[]);
@@ -7649,7 +7649,7 @@ fn stands_by(
         .map(|(far, what)| format!("{what} {far:.2} m off")))
     .collect();
     format!(
-        "on {} at ({x:.2}, {z:.2}) has by it: {}",
+        "on {:?} at ({x:.2}, {z:.2}) has by it: {}",
         point.0,
         by.join(", ")
     )
