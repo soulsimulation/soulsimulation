@@ -166,6 +166,12 @@ impl Town {
 }
 
 impl Kept {
+    /// The same ground, to be compared with what `tree` gives: the world's, where the town's own lacks a part that was
+    /// written without its ground ([`Town::left_behind`]).
+    pub fn of_world(self, tree: Tree) -> Kept {
+        Kept { tree, ..self }
+    }
+
     /// What differs from the ground and the buildings built whole from the same tree, by body size. One size is built
     /// and let go of before the next, so one whole ground more is held at a time. Seconds on a large world: never on
     /// the clock's thread, nor on one an edit waits for.

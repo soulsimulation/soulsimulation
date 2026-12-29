@@ -1772,6 +1772,9 @@ pub struct Slots {
     /// #8726: the things carried now (in a hand, on a crew's frame), whose places are not offered
     /// ([`Slots::withhold`]).
     withheld: BTreeSet<Id>,
+    /// #11441: the grounds that are worked on, where nobody lies down ([`Slots::work_on`]). Never stored: a world opened
+    /// again is given them again.
+    worked: Vec<worked::Worked>,
     /// #8726: the things that moved while a body was on its way into or out of one of their places, so those could not
     /// follow ([`Slots::follow`]): read again once they can ([`Slots::to_read_again`]).
     stale: BTreeSet<Id>,
@@ -1856,8 +1859,13 @@ impl Slots {
         self.builds.insert(body, build);
     }
 
-    /// `body`'s standing reach, µm: its admitted build's, else the standard body's.
-    pub fn reach_of(&self, body: Id) -> i64 {
+    /// How high `body` holds, raises and seats a part, µm: as high as anybody else, whatever its build (#9242).
+    pub fn reach_of(&self, _body: Id) -> i64 {
+        STANDARD_REACH
+    }
+
+    /// `body`'s own standing reach, µm: its admitted build's, else the standard body's. A seat's height is judged by it.
+    pub fn own_reach(&self, body: Id) -> i64 {
         standing_reach(self.builds.get(&body).copied().unwrap_or(STANDARD_BUILD))
     }
 
@@ -3643,6 +3651,9 @@ impl Slots {
         if let Some(e) = self.ground_refused(r.body, r.thing, Some(slot)) {
             return Err(e);
         }
+        if r.stance == Stance::Lie {
+            self.may_lie(r.body, r.thing, Some(slot))?;
+        }
         // A body handed in standing into a slot of several places takes the free one nearest it (#5883), the place its
         // walk aimed at; every other the lowest free place, as before. #8492: of the places that take it
         // ([`Slots::takes`]), as its walk was aimed; where none does, the place it would have taken, refused below.
@@ -3717,7 +3728,7 @@ impl Slots {
             Some((p, true)) => p,
             None => at,
         };
-        let reach = self.reach_of(r.body);
+        let reach = self.own_reach(r.body);
         // A place with a line of holds is climbed to from its floor (#7373): its lowest hold is what the body reaches
         // from there. From anywhere else (another frame) it is handed in as any place is, and its own height counts.
         let held_line = self.holds_of(r.thing, slot).to_vec();
@@ -6432,6 +6443,7 @@ pub fn clear_spot_where(
 pub mod hand_places;
 pub mod hands;
 pub mod holds;
+pub mod worked;
 pub use hands::{
     Cx, Entry, Hand, Holding, Log, free_hands, gone, hands, in_slot, kind_words, occupies, steer,
     transfer, transfer_at,

@@ -27,8 +27,8 @@
 use super::Turn;
 use super::scene::{
     Doorway, F_LINE, F_LINE_WIDTH, F_OUTLINE, F_WHILE_JOINED, FLOOR, Scene, Solid, Surface,
-    TREAD_DEPTH, Terrain, Water, Xz, drawn_box, high_edges_by, kind_of, looks_about, may_fill,
-    ring_mm, span_of, surfaces_held, um, xform_to,
+    TREAD_DEPTH, Terrain, Water, Xz, carried, drawn_box, high_edges_by, kind_of, looks_about,
+    may_fill, ring_mm, span_of, surfaces_held, um, xform_to,
 };
 use super::{BODY_HIGH, Meet, OpenGround, Piece, SQUARE, Wet, jambs, prepare_on, read_by};
 use replica::ids::Id;
@@ -132,8 +132,12 @@ pub fn looking(tree: &Tree, ground: Id, floors: &BTreeSet<Id>) -> BTreeSet<Id> {
 }
 
 /// The bounds, on the ground `gh`, of the floors of the thing at `h`, and of those in it, that may depend on what
-/// stands about them, one that is no ground now for what lies over it among them. `None`: it has none.
+/// stands about them, one that is no ground now for what lies over it among them. `None`: it has none. Nor has what is
+/// carried: it is in no scene, wherever its bearer goes, until it is put down, which reads it again.
 fn floors_about(tree: &Tree, gh: Handle, h: Handle) -> Result<Option<[i64; 4]>, String> {
+    if carried(tree, h) {
+        return Ok(None);
+    }
     let mut bb = None;
     if kind_of(tree, h) != FLOOR {
         for &c in tree.children(h).unwrap_or(&[]) {
@@ -911,6 +915,11 @@ impl Index {
             }
             up = p;
         }
+    }
+
+    /// The bounds of the part of the scene that the ground's child `k` gives, for one it lists.
+    pub fn bounds(&self, k: Id) -> Option<Option<[i64; 4]>> {
+        self.parts.get(&k).map(|p| p.bb)
     }
 
     /// The open ground it indexes.

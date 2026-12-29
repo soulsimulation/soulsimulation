@@ -73,6 +73,7 @@ pub mod stock;
 pub mod stream_pause;
 pub mod swing;
 mod syncs;
+mod taking_part;
 pub use syncs::{SEAL_EVERY, SealClock};
 pub mod testbodies;
 pub mod town_compare;

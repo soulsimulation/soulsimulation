@@ -46,6 +46,8 @@ impl NoBack {
 /// The most a crew's front walks to carry its load back to where it lay, µm: one number for every load. The crews
 /// that could not rest a deck's frame where they stood were 4.11 m from it.
 const BACK_MOST: i64 = 4_500_000;
+/// The same for a crew that gets no further where it is (#11485), µm: it came from there, so there is a way.
+const BACK_FAR: i64 = 20_000_000;
 /// How many walks of one way back a crew is led on before it is given up: each pose of a way found is one, and a walk
 /// held up is led again.
 const BACK_LEADS: u32 = 16;
@@ -75,6 +77,12 @@ pub(super) struct Return {
     /// Given up: the place is not what it was checked to be, no way was found, or the load could not rest there
     /// either. The crew holds, as with no such place.
     over: bool,
+    /// To a place aside: a crew of more than two takes it as well (#11082).
+    pub(super) aside: bool,
+    /// Which of its lift's ways aside it is: the tries to find room on one count for no other.
+    pub(super) nth: u64,
+    /// The most its front is led, µm.
+    most: i64,
 }
 
 /// What a crew whose load cannot rest where it stands does about it.
@@ -167,7 +175,18 @@ impl Return {
             going: None,
             seen: (front, now),
             over: false,
+            aside: false,
+            nth: 0,
+            most: BACK_MOST,
         })
+    }
+
+    /// The same way, from as far as a crew that gets no further is led.
+    pub(super) fn led_farther(self) -> Return {
+        Return {
+            most: BACK_FAR,
+            ..self
+        }
     }
 
     /// Whether the crew is moving on its way: its front was seen a step on within [`BACK_STILL`].
@@ -189,7 +208,7 @@ impl Return {
     fn late(&self, now: Micros, way: Option<i64>) -> bool {
         self.leads >= BACK_LEADS
             || now.saturating_sub(self.since) > BACK_LONGEST
-            || way.is_some_and(|w| w > BACK_MOST)
+            || way.is_some_and(|w| w > self.most)
     }
 }
 
@@ -652,7 +671,14 @@ impl Engine {
             .unwrap()
             .asked
             .get_or_insert(now);
-        let blocked_now = !self.leave_lands_on(c, t, crew, body, now).is_empty();
+        // On its way back to where its load lay, the rest is not asked where the crew stands: only there. Whoever it goes
+        // past with its load over them keeps it from nothing (#11082).
+        let on_its_way = self
+            .departures
+            .returning
+            .get(&crew)
+            .is_some_and(|r| !r.over && !self.back_there(t, c, crew, r));
+        let blocked_now = !on_its_way && !self.leave_lands_on(c, t, crew, body, now).is_empty();
         // A probe parks the leave before the ordinary bystander check.
         // Report a late arrival without naming it or retaining a new reason.
         let pending = self.probe_out(crew);
@@ -677,12 +703,6 @@ impl Engine {
             || pending
             || self.working(c, crew, now)
             || self.departures.waiting[&id].retry > now);
-        // On its way back to where its load lay, the rest is not asked where the crew stands: only there.
-        let on_its_way = self
-            .departures
-            .returning
-            .get(&crew)
-            .is_some_and(|r| !r.over && !self.back_there(t, c, crew, r));
         let mut tried =
             (resting && !on_its_way).then(|| self.start_departure(t, b, crew, now, busy));
         let mut walk = None;
@@ -763,6 +783,19 @@ impl Engine {
         now: Micros,
         why: &mut Option<NoBack>,
     ) -> Option<Return> {
+        self.place_back_within(t, b, (crew, false), now, why)
+    }
+
+    /// The same, `far` for a crew that gets no further where it is (#11485): from up to [`BACK_FAR`], by any way there is
+    /// for each holder and not only a straight one.
+    pub(super) fn place_back_within(
+        &self,
+        t: &Tree,
+        b: &crate::bodies::Bodies,
+        (crew, far): (Id, bool),
+        now: Micros,
+        why: &mut Option<NoBack>,
+    ) -> Option<Return> {
         let c = &b.runner.controller;
         let k = self.carries.get(&crew)?;
         let ground = k.ground;
@@ -799,14 +832,19 @@ impl Engine {
         };
         let (front_there, back_there) = (there(front)?, there(back)?);
         let way = apart(front, front_there);
-        if way <= skills::route::AT_SPOT || way > BACK_MOST {
+        if way <= skills::route::AT_SPOT || way > if far { BACK_FAR } else { BACK_MOST } {
             return None;
         }
-        // Every holder's standing place there, and its straight way to it.
+        // Every holder's standing place there, and its way to it.
         let d = self.bound_crew(t, k)?;
         for m in &d.crew {
             let feet = stands_on(t, c, ground, m.body).ok()?;
-            if !way_is_ground(c, &b.town, ground, m.body, feet, there(feet)?) {
+            let to = there(feet)?;
+            let leads = match far {
+                true => leads_to(b, m.body, ground, to),
+                false => way_is_ground(c, &b.town, ground, m.body, feet, to),
+            };
+            if !leads {
                 return None;
             }
         }
@@ -834,7 +872,8 @@ impl Engine {
             *why = Some(NoBack::Taken);
             return None;
         }
-        Return::to(k.board, front, (front_there, back_there), now)
+        let way = Return::to(k.board, front, (front_there, back_there), now)?;
+        Some(if far { way.led_farther() } else { way })
     }
 
     /// Whether no body outside `crew` stands where its load would come down with its ends at `ends`, each by its own
@@ -936,8 +975,9 @@ impl Engine {
             return Back::Hold;
         };
         // A crew of two only, for now: with side holders nothing run shows that each ends on the place worked out
-        // for it, and where the crew stands there is read from its front and back alone. A larger crew holds.
-        if d.crew.len() != 2 {
+        // for it, and where the crew stands there is read from its front and back alone. A larger crew holds, but on a
+        // way that says otherwise: where its part then rests is judged as any set-down is.
+        if d.crew.len() != 2 && !way.as_ref().is_some_and(|w| w.aside) {
             return Back::Hold;
         }
         // Whether it is under way: where its front stands is read each pass.
@@ -1020,12 +1060,12 @@ impl Engine {
         }
         let errand = Errand {
             part,
-            goal: (ground, 0),
+            goal: (ground, r.nth),
             lifted,
         };
         let c = &b.runner.controller;
         let next = match self.on_route(t, c, crew, errand, (front, back), now) {
-            Next::Free => self.way_there(t, c, crew, errand, (front, back), (to, face)),
+            Next::Free => self.way_there(t, c, (crew, now), errand, (front, back), (to, face)),
             next => next,
         };
         let (point, face) = match next {
@@ -1300,6 +1340,7 @@ impl Engine {
                 return None;
             }
             hand.feet = stands_on(t, c, k.ground, hand.body).ok()?;
+            hand.more = reach_more(c, hand.body);
             crate::assembly::out_of_reach(&[hand], here).ok()?;
         }
         let order = by_holders(t, a, crew);
@@ -1490,6 +1531,9 @@ fn i9356_a_way_back_ends_with_its_leave_and_by_its_bounds() {
         going: None,
         seen: (Vec3::ZERO, 1_000_000),
         over,
+        aside: false,
+        nth: 0,
+        most: BACK_MOST,
     };
     let mut d = Departures::default();
     d.waiting.insert(id(8), waits(id(4)));
