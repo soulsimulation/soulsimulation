@@ -917,11 +917,12 @@ fn i11932_a_pair_across_a_table_is_laid_on_free_ground() {
     let there = Vec3::new(mid.x + 600_000, 0, mid.z);
     let (clear, off, _, other) = run(true, 1_600_000, Some(5_000_000), None, &[there]);
     assert!(clear && off <= 2_500_000 && apart(mid, other) > 5_000);
-    // A dance goes on to where each has half a metre to spare, and takes the nearest without it where that is too far.
+    // A dance goes on to where each has half a metre to spare, and takes the nearest without it where that is too far
+    // (0.9 m, and the ring's own 0.6 m).
     let (clear, off, between, _) = of(true, true, 1_600_000, Some(5_000_000), None, &[]);
     assert!(clear && (1_580_000..=1_700_000).contains(&off), "{off} µm");
     assert!((between - 1_200_000).abs() <= 5_000, "{between} µm apart");
-    let (clear, off, _, _) = of(true, true, 1_600_000, Some(1_300_000), None, &[]);
+    let (clear, off, _, _) = of(true, true, 1_600_000, Some(900_000), None, &[]);
     assert!(clear && (1_080_000..=1_130_000).contains(&off), "{off} µm");
     // Nearer than any free ground: they stay where they stood.
     let (clear, off, _, _) = run(true, 1_600_000, Some(500_000), None, &[]);
