@@ -80,11 +80,11 @@ function withSouls(frame: Record<string, SampledEntity>, records: Record<string,
 /** #10946: the frame with these bodies only: a scene the viewer stays on is all the planner knows, so it films no other group. */
 const only = (frame: Record<string, SampledEntity>, ids: readonly string[]) => Object.fromEntries(ids.flatMap(id => frame[id] ? [[id, frame[id]]] : [])) as Record<string, SampledEntity>;
 /** A drawn body as the director judges it: what it is doing, whether it rides, whether it is in deep water. */
-export function directed(id: string, e: SampledEntity, record: Entity | undefined, carriers: readonly CarrierPose[], water: WaterAt | undefined): DirectorBody {
+export function directed(id: string, e: SampledEntity, record: Entity | undefined, carriers: readonly CarrierPose[], water: WaterAt | undefined, holding?: ReadonlySet<string> | null): DirectorBody {
   const floats = record?.body?.family === 'floater';
   // (one who sits in a boat and reads, eats or waves has that activity: the seat is its base. A swimmer has none under it)
   const seated = e.state?.baseActivity === 'sit' && !/swim|tread/.test(e.activity ?? '');
-  return { id, p: e.p, activity: e.activity, riding: !floats && !!ridingCarrier(e.p, carriers), inWater: !floats && !seated && inDeepWater(e.p, e.activity, water) };
+  return { id, p: e.p, activity: e.activity, riding: !floats && !!ridingCarrier(e.p, carriers), inWater: !floats && !seated && inDeepWater(e.p, e.activity, water), ...(holding?.has(id) ? { carries: true } : {}) };
 }
 /** V1 (3.2 walk): a rider's shot. A ridden carrier gets its own side-on shot: the eye a little above the
  * basket floor (under the envelope mouth), RIDER_DISTANCE out, looking at the basket and lower envelope. It holds for
@@ -405,7 +405,7 @@ export class WorldBroadcast {
    *  showed. */
   cutClock = -Infinity;
   /** #10939: the shot on screen has been begun again (the director's `anew`). */
-  private begunAnew = false;
+  private begunAnew = false; private turnsSeen = 0;
   private wasPlanned: boolean | null = null;
   /** The epoch's seconds less Broadcast's clock, taken once: the rundown's records are stamped with their frame's time. */
   private epoch: number | null = null;
@@ -448,6 +448,8 @@ export class WorldBroadcast {
     carriers?: readonly CarrierPose[];
     /** The world's water: who swims is told by it. Absent: only a body's activity tells. */
     water?: WaterAt;
+    /** #10945: the bodies with their hands on a load, by the world's record of the holds at the moment drawn. */
+    holding?: () => ReadonlySet<string>;
     /** C21: the page's chunks, for the planner's forecast of where bodies are going. */
     chunks?: readonly ChunkLike[];
     /** #5365: the page plays the past: the planner films what is drawn, without the present's facts. */
@@ -718,7 +720,8 @@ export class WorldBroadcast {
         this.speaking = said; }
       // #10979: a Soul without its figure waits, while there is another or a place to film
       const landmarks = this.viewsOf(hints)?.landmarks ?? [], late = hints?.undrawn?.(), wait = this.waiting.now(people, late, landmarks.length > 0, wallSeconds), here = wait.size ? people.filter(id => !wait.has(id)) : people;
-      const bodies = people.map(id => directed(id, frame[id], records[id], carriers, hints?.water));
+      const holding = hints?.holding?.();
+      const bodies = people.map(id => directed(id, frame[id], records[id], carriers, hints?.water, holding));
       // #11377: behind the overview a scene is looked for that the camera can travel to
       const asleep = this.souls ? new Set(people.filter(id => this.souls!.get(id))) : undefined; // (#11099)
       this.up = bodies.some(b => !asleep?.has(b.id) && activityScore(b.activity).label !== 'sleeping'); if (this.overview && !this.leaving) { this.stirs = bodies.some(b => !asleep?.has(b.id) && awake(frame[b.id])); const fit = bodies.filter(b => !this.unfit(b, asleep)), stay = fit.filter(b => !this.walks(b, wallSeconds)); this.travels = new Set((stay.length ? stay : fit).map(b => b.id)); }
@@ -733,7 +736,7 @@ export class WorldBroadcast {
       const film = wait.size ? bodies.filter(b => !wait.has(b.id)) : bodies;
       const stay = scenes?.wanted ? scenes.scenes({ bodies: film, speaking, now: wallSeconds, landmarks: [], stories: told }, frame, records, tick, dt, !!hints?.past) : null;
       const go = wallSeconds < this.owed && here.some(id => awake(frame[id]));
-      const pick = (landmarks: readonly TourView[]) => this.picker.choose({ mine: this.mine, waited: this.waiting.waited, asleep, awakeUnseen: [...wait].some(id => !asleep?.has(id)), bodies: to ? film.filter(b => to.has(b.id)) : film, speaking, now: wallSeconds, landmarks, ...(to ? { behind: true } : {}), daylight: hints?.daylight ?? null, stories, ...(stay ? { stay } : {}),
+      const pick = (landmarks: readonly TourView[]) => this.picker.choose({ mine: this.mine, waited: this.waiting.waited, asleep, awakeUnseen: [...wait].some(id => !asleep?.has(id)), bodies: to ? film.filter(b => to.has(b.id)) : film, speaking, saying: this.speaking, now: wallSeconds, landmarks, ...(to ? { behind: true } : {}), daylight: hints?.daylight ?? null, stories, ...(stay ? { stay } : {}),
         ...(this.stage && this.choice?.kind === 'subjects' && this.stage.closedOn?.(this.choice.key) ? { closed: true } : {}) });
       if (to) for (const id of speaking.keys()) if (!to.has(id)) speaking.delete(id);
       // (it is chosen once more when the overview has stood a second and the world is known better, and then kept)
@@ -758,8 +761,9 @@ export class WorldBroadcast {
       if (!v) { this.choice = null; return null; }
       const prefer = v.views.find(x => x.id === choice.landmark.id) ?? null;
       // #6511: a bridge, and with the director's stories on any view, films the director's view (the tour's moves of it),
-      // not one the tour draws instead: the director keeps the views' rhythm and that none repeats in the quiet world
-      if ((choice.bridge || this.storiesFirst) && prefer) {
+      // not one the tour draws instead: the director keeps the views' rhythm and that none repeats in the quiet world. #10945: so does a
+      // view while somebody does something: the tour would draw an empty place
+      if ((choice.bridge || choice.near || this.storiesFirst) && prefer) {
         const kept = this.viewTours.get(prefer.id), on = this.viewOn === choice.since;
         const moved = !kept || Math.hypot(kept.at[0] - prefer.target[0], kept.at[2] - prefer.target[2]) > VIEW_MOVED;
         const t = kept && (on || !moved) ? kept.tour : new WorldTour([prefer], Math.floor(wallSeconds * 1000));
@@ -798,6 +802,7 @@ export class WorldBroadcast {
       // (#10939: a shot that goes on from another framing is begun again on the stage as a return, which opens on one)
       // (#10946: and one stayed on that has stood its longest, with nothing new from the planner)
       if (scenes?.stoodLong(wallSeconds)) this.begunAnew = false;
+      if (this.picker.turns !== this.turnsSeen) { this.turnsSeen = this.picker.turns; this.begunAnew = false; }
       const anew = on() ? on()!.anew > -Infinity : this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice;
       if (anew && !this.begunAnew) this.stage.leave(); this.begunAnew = anew;
       if (this.over && !this.stage.arriving) this.stage.arriving = 'choosing'; // (#11377: from its first picture on, or that one sets a lens of its own)
@@ -904,7 +909,8 @@ export class WorldBroadcast {
         const free = clear(this.ride.azimuth);
         // (#10946: stayed on, a post before the rider for a moment is no reason; for 3 s it is, and it goes to another side its own way)
         if (staying) this.stay!.rideBlocked(this.ride, wallSeconds, !free);
-        else if (!free) { const to = riderAzimuths(this.ride.azimuth - Math.PI / 2).find(a => clear(a)); if (to !== undefined) this.ride.azimuth = to; } }
+        // (#11457: the picture jumps to the other side: a cut)
+        else if (!free) { const to = riderAzimuths(this.ride.azimuth - Math.PI / 2).find(a => clear(a)); if (to !== undefined) { this.ride.azimuth = to; this.ride.cut = true; } } }
     }
     return riderPose(c, this.ride.azimuth, this.ride.near);
   }
