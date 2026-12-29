@@ -18260,7 +18260,7 @@ fn edit_checker(
                                 // #11801: a window it puts where the wall stays shut: said, and never refused.
                                 let (was, is) = (&t.tree, &after.tree);
                                 let nothing = crate::opens_nothing::of(is, after.ground, &places_part, &entries);
-                                let nothing = crate::opens_nothing::said(&nothing, (was, is), &hidden);
+                                let nothing = crate::opens_nothing::said(&nothing, (was, is), after.ground, &hidden);
                                 said = crate::undo::said::and(said, nothing);
                             }
                             stages.end(measures::EDIT_SHUTS);

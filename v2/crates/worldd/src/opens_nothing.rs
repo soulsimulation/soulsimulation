@@ -123,26 +123,26 @@ fn holds(b: &Solid, p: Vec3) -> bool {
     (b.y0..b.y1).contains(&p.y) && within(&b.ring, [p.x, p.z], 0)
 }
 
-/// `shut` ([`of`]) in words, for an edit's answer: each by its id, or a new one by where it is put, for its id is minted as
-/// the edit is written and a check writes none; `hidden` ones are only counted.
+/// `shut` ([`of`]) in words, for an edit's answer: each by its id, or a new one by where it stands on the open `ground`, for
+/// its id is minted as the edit is written and a check writes none; `hidden` ones are only counted.
 pub fn said(
     shut: &[Id],
     (before, after): (&Tree, &Tree),
+    ground: Id,
     hidden: &dyn Fn(Id) -> bool,
 ) -> Option<(&'static str, String)> {
     let mut words: Vec<String> = Vec::new();
     for id in shut.iter().filter(|id| !hidden(**id)).take(NAMED) {
-        let n = after.handle(*id).and_then(|h| after.node(h))?;
+        let h = after.handle(*id)?;
+        let n = after.node(h)?;
+        let on = after.handle(ground);
+        let at = on.and_then(|on| xform_to(after, h, on).ok());
         let kind = crate::edit_places::kind_in_words(n.kind().as_str());
         let m = crate::edit_places::metres;
-        words.push(match (before.handle(*id), n.place()) {
+        words.push(match (before.handle(*id), at) {
             (Some(_), _) => format!("the {kind} {}", replica::world_model::show(*id)),
-            (None, Some(p)) => {
-                format!(
-                    "the new {kind} at ({}, {}) m",
-                    m(p.position.x),
-                    m(p.position.z)
-                )
+            (None, Some(at)) => {
+                format!("the new {kind} at ({}, {}) m", m(at.pos.x), m(at.pos.z))
             }
             (None, None) => format!("the new {kind}"),
         });

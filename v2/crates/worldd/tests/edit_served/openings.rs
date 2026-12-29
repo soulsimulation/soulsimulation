@@ -360,6 +360,19 @@ fn i11801_a_window_at_a_shut_wall_opens_nothing_and_the_answer_says_so() {
     let tells = |said: &str| said.contains("opens nothing: the wall there is shut");
     let (said, _) = s.says("a window at a shut wall", &[window(left)]);
     assert!(tells(&said), "{said}");
+    // Where it stands on the open ground, not in its room: that is where its creator looks for it.
+    let on = tree.handle(s.w.ground).unwrap();
+    let there = sim::ground::scene::xform_to(tree, h, on).unwrap();
+    let there = there
+        .point(Vec3::new(left * 1_000, x.pos.y, cz * 1_000))
+        .unwrap();
+    let numbers = said.split(" at (").nth(1).expect("a place");
+    let numbers = numbers.split(") m").next().unwrap().split(", ");
+    let numbers: Vec<f64> = numbers.map(|n| n.parse().unwrap()).collect();
+    for (told, is) in numbers.iter().zip([there.x, there.z]) {
+        assert!((told - is as f64 / 1e6).abs() < 0.011, "{said}: {there:?}");
+    }
+    assert_eq!(numbers.len(), 2, "{said}");
     s.does("away with it", &Asked::Undo);
     // The wall in four boxes: to either side of the opening, under its sill and over its top.
     let y = x.pos.y / 1_000;
