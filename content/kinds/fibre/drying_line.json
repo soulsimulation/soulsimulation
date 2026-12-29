@@ -8,7 +8,7 @@
   "slots": {
     "line": { "admits": "thing", "kinds": ["eden:camp_linen"], "most": 3, "at_mm": [0, 1500, 0], "hang": true, "places_mm": [[-900, 1780, 0], [0, 1780, 0], [900, 1780, 0]], "fits_mm": [400, 400, 300], "stand": "stand" }
   },
-  "geometry": { "bounds_mm": [3000, 1800, 200] },
+  "geometry": { "bounds_mm": [3000, 1800, 200], "solids_mm": [[-1460, 0, 40, 100, 0, 0, 1800], [1460, 0, 40, 100, 0, 0, 1800]] },
   "forms": {
     "hang": {
       "who": "anyone",
@@ -38,6 +38,21 @@
   },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:drying_line",
+    "shape": {
+      "round": 10,
+      "shapes": [
+        { "kind": "cyl", "at": [-1460, 900, 0], "r": 32, "h": 1800, "segments": 7, "tint": "post" },
+        { "kind": "cyl", "at": [1460, 900, 0], "r": 32, "h": 1800, "segments": 7, "tint": "post" },
+        { "kind": "box", "at": [-1460, 1760, 0], "size": [50, 40, 200], "tint": "post" },
+        { "kind": "box", "at": [1460, 1760, 0], "size": [50, 40, 200], "tint": "post" },
+        { "kind": "box", "at": [0, 1780, 0], "size": [2920, 10, 10], "tint": "line" }
+      ],
+      "palette": { "post": "#8a6a4a", "line": "#d8d4c8" },
+      "tags": ["laundry", "yard", "object"]
+    }
+  },
   "text": {
     "card": "A drying line between two posts: hang up to three linens on it, take one down.",
     "laundry": "laundry",
