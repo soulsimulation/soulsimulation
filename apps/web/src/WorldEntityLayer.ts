@@ -33,7 +33,10 @@ import {buildKit} from './gen-mesh/kit.mesh.ts';
 import {isSprayShape} from './fx/water.ts';
 import { meshFor, type MeshBuilder, type MeshCtx } from './gen-mesh/index.ts';
 import { makeRoom } from './gen-mesh/ecology.mesh.ts';
-import { clearBuildingPrefetch, prefetchBuilding, releaseBuildingWorkersWhenIdle } from './gen-mesh/building.mesh.ts';
+import { letGoFaces } from './gen-mesh/kits/slide.ts';
+import { keepFewSignPictures } from './gen-mesh/kits/sign.mesh.ts';
+import { keepFewFacePictures } from './gen-mesh/faces.ts';
+import { clearBuildingPrefetch, keepFewBuildings, prefetchBuilding, releaseBuildingWorkersWhenIdle } from './gen-mesh/building.mesh.ts';
 import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { roll, type Rolled } from './gen-mesh/rolling.ts';
@@ -238,7 +241,7 @@ export class WorldEntityLayer {
     this.forget(id);
     if (d.inst) this.instancer.remove(d.inst, id);
     else this.takeDown(d);
-    this.drawn.delete(id); this.left(id); this.staticRevision++; this.streamStats.unloaded++;
+    this.drawn.delete(id); this.left(id); this.staticRevision++; this.streamStats.unloaded++; if (this.streaming?.phone) letGoFaces(id);
   }
   /** Distinct picture/pool owners of geometry, including children attached after a lazy asset arrives. Pool prototypes
    * remain owners even when their last instance unloads. A replacement is retained before the previous owner leaves. */
@@ -862,7 +865,7 @@ export class WorldEntityLayer {
     arrivalMark('snapshot-model-ready');
     { const m = this.model; this.instancer.coming = () => [...new Set([...m.entities.values()].map((e) => e.def))].map((ref) => m.resolvedDef(ref)); }
     // PERF-STREAM: by distance from here on (a frozen context capture is never streamed: it draws the whole world once)
-    this.streaming = this.immutable ? null : this.streamOption(snap.entities.length); if (this.streaming?.phone) modelLoads.tighten(PHONE_TIGHT_LOADS);   // #8120
+    this.streaming = this.immutable ? null : this.streamOption(snap.entities.length); { const few = !!this.streaming?.phone; keepFewBuildings(few); keepFewSignPictures(few); keepFewFacePictures(few); } if (this.streaming?.phone) modelLoads.tighten(PHONE_TIGHT_LOADS);   // #8120
     this.ring = this.streaming ? new StreamRing(this.streaming) : null;
     this.landmarks = this.streaming?.phone ? landmarks(this.worldSizes(this.model)) : new Set();
     if (this.farGroundOn()) { await loadFarGround(); if (signal.aborted) return; }   // #10191: under way since the snapshot came

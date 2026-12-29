@@ -231,7 +231,14 @@ export class Builder {
 // oldest geometry is released; a mesh still drawing it uploads it again (three re-creates disposed buffers), the same
 // self-healing the template cap relied on.
 export const SHARED_GEOMETRY_CAP = 4096;
+/** #8120: how many are kept at most (a phone in a world with very many things: a few houses' worth; what is drawn is held by the picture). */
+let geometryCap = SHARED_GEOMETRY_CAP;
+export function capSharedGeometries(n = SHARED_GEOMETRY_CAP): void { geometryCap = n; }
 const sharedGeometries = new Map<string, THREE.BufferGeometry>();
+/** Give an array's memory back now, not when the browser next collects. It is empty afterwards: only for arrays nobody else holds. */
+export function letGo(a: { buffer: ArrayBufferLike; byteLength: number } | undefined): void {
+  const b = a?.buffer as (ArrayBuffer & { transfer?: (n: number) => ArrayBuffer }) | undefined; if (b && b.byteLength === a!.byteLength && b.byteLength > 0) b.transfer?.(0);
+}
 function fnv(h: number, a: Float32Array): number {
   const u = new Uint32Array(a.buffer, a.byteOffset, a.length);
   for (let i = 0; i < u.length; i++) { const x = u[i]; h = Math.imul(h ^ (x & 0xffff), 16777619); h = Math.imul(h ^ (x >>> 16), 16777619); }
@@ -248,7 +255,7 @@ function sharedGeometry(key: string, make: () => THREE.BufferGeometry): THREE.Bu
   let g = sharedGeometries.get(key);
   if (g) { sharedGeometries.delete(key); sharedGeometries.set(key, g); return g; }   // most recent last
   g = make(); g.userData.sharedKey = key; sharedGeometries.set(key, g);
-  if (sharedGeometries.size > SHARED_GEOMETRY_CAP) { const [k, old] = sharedGeometries.entries().next().value!; sharedGeometries.delete(k); old.dispose(); }
+  while (sharedGeometries.size > geometryCap) { const [k, old] = sharedGeometries.entries().next().value!; sharedGeometries.delete(k); old.dispose(); }
   return g;
 }
 /** Shared building geometries held (tests and probes). */

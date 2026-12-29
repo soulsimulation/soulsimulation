@@ -554,7 +554,7 @@ async function run(stream: URL) {
     let records = few < Infinity ? countAt(baseline, 3, 2) ?? 0 : 0, nextVersion: number; batched = records >= few;
     if (batched) nextVersion = num(valueAt(baseline, 3, 1));
     else { const state = (decode(baseline) as Map<number, unknown>).get(3) as Map<number, unknown>; nextVersion = num(state.get(1)); records = (state.get(2) as unknown[] | undefined)?.length ?? 0; }
-    if (!player) takeRoom(started, roomFor(baseline.length, records));   // once: before the first world is read
+    if (!player) takeRoom(started, roomFor(baseline.length, records, batched));   // once: before the first world is read
     const nextPlayer = StreamPlayer.fromBaseline(header, baseline);
     let nodes: NodeRec[];
     try {

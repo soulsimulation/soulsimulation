@@ -17,11 +17,16 @@ import { pictureUrl } from './slide-pictures.ts';
 import { drawWork } from './work.ts';
 import type { Laid } from './laid.ts';
 import { laidGroup } from './laid.mesh.ts';
+import { copyPainted, shrinkPainted } from '../faces.ts';
 
 type Face = { at: [number, number, number]; w: number; h: number; yaw?: number; pitch?: number; bg?: string; ink?: string; font?: string; line?: number; media?: boolean; slot?: number; fadeDays?: number;
   /** #5766: a slide face (creator-kinds.ts `textFaces`): it shows the thing's text field `shows`, lit while it has words */
   slide?: boolean; shows?: string; lit?: boolean; off?: string };
-const texCache = new Map<string, THREE.Texture>();
+/** Painted pictures by what they show. A phone in a very large world keeps the last few (`keepFewSignPictures`): one that is drawn stays with its board, one that is not is let go. */
+let pictureCap = Infinity;
+class Pictures extends Map<string, THREE.Texture> { override set(key: string, t: THREE.Texture) { if (pictureCap < Infinity) shrinkPainted(t); super.set(key, t); for (const k of this.keys()) { if (this.size <= pictureCap) break; this.delete(k); } return this; } }
+const texCache = new Pictures();
+export function keepFewSignPictures(few: boolean): void { pictureCap = few ? 4 : Infinity; }
 const loader = typeof document !== 'undefined' ? new THREE.TextureLoader() : null;
 
 /** What a media line loads: an http(s) URL as is, this world's `/assets/<sha>` under its world path, other same-site
@@ -228,7 +233,7 @@ export function checkersTexture(text: string, f: Face): THREE.Texture {
  *  older posters, a little grime toward the foot. The posters themselves are separate meshes (poster-sheet.ts). */
 export function posterWallTexture(f: Face): THREE.Texture {
   const key = JSON.stringify(['poster-wall', f.w, f.h, f.bg]); const hit = texCache.get(key); if (hit) return hit;
-  const { c, g, cw, ch, px } = canvasOf(f, 2048); let seed = 23; const rnd = () => ((seed = Math.imul(seed ^ (seed >>> 13), 1103515245) + 12345 | 0) >>> 0) / 4294967296;
+  const { c, g, cw, ch, px } = canvasOf(f, pictureCap < Infinity ? 1024 : 2048); let seed = 23; const rnd = () => ((seed = Math.imul(seed ^ (seed >>> 13), 1103515245) + 12345 | 0) >>> 0) / 4294967296;
   g.fillStyle = f.bg ?? '#4c6a58'; g.fillRect(0, 0, cw, ch);
   const plank = 0.16 * px;
   for (let x = 0, i = 0; x < cw; x += plank, i++) {
@@ -341,7 +346,9 @@ export function slidePlane(entity: string, f: Face, index: number, live = true, 
     // an id that is no row stays on the face as the words the speaker typed, so a slip is seen on the screen
     const typed = slide?.picture && !url ? `picture: ${slide.picture}` : null;
     const drawn = slide && typed ? (slide.title ? { ...slide, lines: [...slide.lines, typed] } : { ...slide, title: typed }) : slide;
-    drawSlide(canvas, drawn, f, image && { image, w: image.naturalWidth, h: image.naturalHeight });
+    const sheet = pictureCap < Infinity ? document.createElement('canvas') : canvas;
+    drawSlide(sheet, drawn, f, image && { image, w: image.naturalWidth, h: image.naturalHeight });
+    if (sheet !== canvas) copyPainted(sheet, canvas);
     texture.needsUpdate = true; plane.material = slide && f.lit ? glow : matte; plane.userData.slide = slide;
     plane.userData.picture = slide?.picture ? (url ? (image ? 'shown' : 'loading') : 'slide.picture-unknown') : undefined;
   };
