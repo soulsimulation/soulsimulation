@@ -51,8 +51,8 @@
       "needs": [],
       "steps": [
         { "step": "walk_to", "point": "by_break_end" },
-        { "step": "move", "move": "slide", "at": "cue_ball" },
-        { "step": "wait", "us": 10000000 }
+        { "step": "move", "move": "craft", "at": "cue_ball", "for_s": 9 },
+        { "step": "wait", "us": 400000 }
       ],
       "effects": [{ "change": "set", "field": "racked", "to": true, "event": "balls_racked" }]
     },

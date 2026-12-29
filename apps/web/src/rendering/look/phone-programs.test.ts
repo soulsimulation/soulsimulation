@@ -1,10 +1,11 @@
 // Offline: node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/rendering/look/phone-programs.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { arrivalMark } from '../../arrival-marks.ts';
 import { comesNew, takesPlace } from '../newly-come.ts';
-import { CARD_WAITS_MS, PhonePrograms } from './phone-programs.ts';
+import { CARD_WAITS_MS, ON_A_COMPUTER, PhonePrograms } from './phone-programs.ts';
 
 /** three's own renderer over a canvas that only keeps count: programs linked, how often the page was held for one that was not ready, draws. */
 function canvas(parallel = true) {
@@ -47,6 +48,23 @@ void test('a program that never comes holds the card for so long at most, and th
   let now = 1000; t.mock.method(performance, 'now', () => now); t.mock.method(console, 'warn', () => {});
   const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera), frame = framesOf(p, renderer, scene, camera); p.start();
   const from = now; while (p.waiting && now < 60_000) { frame(); now += 50; } assert.ok(now - from <= CARD_WAITS_MS + 200, `${now - from} ms`); assert.ok(seen.drawn > 0, 'with a whole picture'); p.dispose();
+});
+
+void test('a second start behind the same card: a computer counts from the first one, a phone anew', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now); t.mock.method(console, 'warn', () => {});
+  for (const [what, options, again, most] of [['a computer', ON_A_COMPUTER, 7000, ON_A_COMPUTER.longest + 500], ['a phone', {}, 2500, 2500 + CARD_WAITS_MS + 200]] as const) {
+    const { renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera, undefined, options), frame = framesOf(p, renderer, scene, camera), from = now; p.start();
+    while (now - from < again) { frame(); now += 50; } assert.equal(p.waiting, true, what); p.start();
+    while (p.waiting && now - from < 60_000) { frame(); now += 50; } assert.ok(now - from <= most, `${what}: ${now - from} ms`); if (what === 'a phone') assert.ok(now - from > again + CARD_WAITS_MS, `${now - from} ms`); p.dispose();
+  }
+});
+
+void test('the card stays a moment more for Souls who are still plain markers, so long at most, and for nobody once it was let go', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now);
+  for (const dressMs of [0, 1000]) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera, undefined, { dressMs }), frame = framesOf(p, renderer, scene, camera); assert.equal(p.holds(3), false, 'before its start'); p.start(); assert.equal(p.holds(0), true, 'the picture is not whole');
+    seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) frame(); assert.equal(p.waiting, false); assert.equal(p.holds(3), dressMs > 0); assert.equal(p.bodies, dressMs ? 4 : 1, 'more bodies a frame while the card waits for them'); now += 900; assert.equal(p.holds(1), dressMs > 0); now += 101; assert.equal(p.holds(1), false); assert.equal(p.bodies, 1); assert.equal(p.holds(5), false); p.dispose();
+  }
 });
 
 void test('after the card a thing that comes new appears when its program is there, and holds nothing up; what was seen stays', () => {
@@ -96,6 +114,17 @@ void test('cut after cut: what waits is left out for six seconds at most, once, 
   }
 });
 
+// here the card goes, once for a page: tests of what happens behind it stand above
+void test('four bodies a frame only while the card covers the page on a computer: never before its start, on a phone, once the Souls are dressed, or when the card went some other way', () => {
+  const of = (options: { dressMs?: number }) => { const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera, undefined, options); return { seen, p, frame: framesOf(p, renderer, scene, camera) }; };
+  const phone = of({}); phone.p.start(); assert.equal(phone.p.waiting, true); assert.equal(phone.p.bodies, 1, 'a phone'); phone.p.dispose();
+  const dressed = of({ dressMs: 60_000 }); assert.equal(dressed.p.bodies, 1, 'before its start'); dressed.p.start(); assert.equal(dressed.p.bodies, 4);
+  dressed.seen.ready = true; for (let i = 0; i < 12 && dressed.p.waiting; i++) dressed.frame(); assert.equal(dressed.p.holds(1), true); assert.equal(dressed.p.bodies, 4);
+  assert.equal(dressed.p.holds(0), false, 'the card may go'); for (let i = 0; i < 5; i++) { assert.equal(dressed.p.bodies, 1, 'from this very frame on'); dressed.frame(); assert.equal(dressed.p.holds(9), false); } dressed.p.dispose();
+  const other = of({ dressMs: 60_000 }); other.p.start(); assert.equal(other.p.waiting, true); assert.equal(other.p.bodies, 4);
+  arrivalMark('card-done'); assert.equal(other.p.waiting, true); assert.equal(other.p.bodies, 1, 'the page shows'); other.p.dispose();
+});
+
 void test('once the card is gone what was out of the picture is linked beside the page, until the page ends', async () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera), frame = framesOf(p, renderer, scene, camera), behind = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial()); behind.position.z = 50; scene.add(behind);
   p.start(); seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) frame(); const { linked } = seen; arrivalMark('card-done'); await new Promise((r) => { setTimeout(r, 300); }); assert.ok(seen.linked > linked); assert.equal(seen.held, 0); p.dispose();
@@ -104,4 +133,23 @@ void test('once the card is gone what was out of the picture is linked beside th
 void test('a browser that cannot tell whether a program is ready: nothing is changed, the scene is linked as ever', () => {
   const { renderer } = canvas(false), { scene, camera } = world(), draw = renderer.renderBufferDirect, p = new PhonePrograms(renderer, scene, camera);
   assert.equal(p.start(), false); assert.equal(renderer.renderBufferDirect, draw); assert.equal(p.waiting, false); assert.equal(p.before(), false); p.after();
+});
+
+void test('a computer: a start once the card is gone (the scene changed) counts anew, not from behind the card long ago', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now); t.mock.method(console, 'warn', () => {}); arrivalMark('card-done');
+  const { renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera, undefined, ON_A_COMPUTER), frame = framesOf(p, renderer, scene, camera);
+  const waits = () => { const from = now; p.start(); while (p.waiting && now - from < 60_000) { frame(); now += 50; } return now - from; };
+  const first = waits(); now += 30_000; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial())); const second = waits(); p.dispose(); assert.ok(first > ON_A_COMPUTER.longest && second >= first - 100, `${first} ms, then ${second} ms`);
+});
+
+void test('the page: a phone has it where the look is off, and a computer with a graphics card whose page opens on the overview, with its own times; a picture for a tool never', () => {
+  const page = readFileSync(new URL('../../LiveWorld.tsx', import.meta.url), 'utf8').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n'), made = page.split('\n').find((l) => l.includes('new m.PhonePrograms('))!;
+  assert.ok(made.includes("const askInPictures=()=>{if(newWorld&&!shotMode&&!phoneOff.has('programs'))")); assert.ok(made.includes("quality.tier==='phone'?{}:m.ON_A_COMPUTER")); assert.ok(made.trimEnd().endsWith("if(quality.tier==='phone')askInPictures();"));
+  // a computer: only once the world's records say that the camera will travel. Every other computer never has it, so it links the scene behind the card as it did
+  const line = page.split('\n').find((l) => l.includes('entityLayer.travels='))!; assert.equal(line.trim(), "entityLayer.travels=()=>{if(quality.tier==='phone'||!travels(entityLayer))return false;if(!shotMode&&!lookNext.coming)post?.ask(renderer);if(!softwareRenderer(rendererName(renderer)))askInPictures();return true;};");
+  assert.equal(page.split('askInPictures(').length - 1, 2); assert.equal(page.split('post?.ask(').length - 1, 1); assert.equal(page.split('new m.PhonePrograms(').length - 1, 1);
+  assert.ok(page.includes("if(!shotMode&&!eyes&&(lookNext.asksItself()||!lookNext.coming&&phonePrograms?.start()))return;"), 'without it the scene is linked, whether or not the live data is there'); assert.match(page, /!phonePrograms\?\.holds\([^;]*initialGate\.firstFrame\(/, 'the card waits for it');
+  assert.ok(page.includes("mergeClock.due(stillRevision(),now,quality.tier!=='phone'&&!!phonePrograms?.waiting)"), 'merged behind the card'); assert.ok(page.includes('const rigBudget={remaining:phonePrograms?.bodies??1};'));
+  assert.match(page, /:!!phonePrograms\?\.before\(\)\)/); assert.match(page, /phonePrograms\?\.after\(\)/);
+  assert.ok(page.indexOf('entityLayer.travels=') < page.indexOf('entityLayer.start(abort.signal)'));
 });

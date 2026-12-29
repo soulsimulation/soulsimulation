@@ -76,6 +76,7 @@ mod taking_part;
 pub use syncs::{SEAL_EVERY, SealClock};
 pub mod testbodies;
 pub mod town_compare;
+pub mod tryout;
 pub mod undo;
 pub mod unstick;
 pub mod view_out;

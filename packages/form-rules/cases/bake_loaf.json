@@ -1,0 +1,146 @@
+{
+  "format": "souls-form-cases/1",
+  "about": "A bread board, one portion of dough and a stove with an oven. Only the dough selected in the baker's hand pays for this loaf.",
+  "cases": [
+    {
+      "name": "resume_a_bake_after_clearing_the_oven",
+      "act": {"this": "s", "form": "resume_bake"},
+      "state": {"actor": "a", "nodes": {"s": {"kind": "eden:stove", "fields": {"baking": true}}, "a": {"hands": {"left": null, "right": null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes"}
+    },
+    {
+      "name": "cannot_resume_an_empty_oven_without_a_paid_batch",
+      "act": {"this": "s", "form": "resume_bake"},
+      "state": {"actor": "a", "nodes": {"s": {"kind": "eden:stove"}, "a": {"hands": {"left": null, "right": null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "says": "no_batch"}
+    },
+    {
+      "name": "a_loaf_in_the_oven_blocks_recovery_until_taken",
+      "act": {"this": "s", "form": "resume_bake"},
+      "state": {"actor": "a", "nodes": {"s": {"kind": "eden:stove", "fields": {"baking": true}, "slots": {"oven": ["old"]}}, "old": {"kind": "eden:loaf"}, "a": {"hands": {"left": null, "right": null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "slot_taken", "need": 1, "says": "oven_full"}
+    },
+    {
+      "name": "knead_the_last_portion",
+      "act": {"this": "board", "form": "knead"},
+      "state": {"actor": "a", "nodes": {"board": {"kind": "eden:bread_board", "fields": {"dough": 1}}, "a": {"hands": {"left": null, "right": null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes"}
+    },
+    {
+      "name": "knead_needs_dough_on_the_board",
+      "act": {"this": "board", "form": "knead"},
+      "state": {"actor": "a", "nodes": {"board": {"kind": "eden:bread_board", "fields": {"dough": 0}}, "a": {"hands": {"left": null, "right": null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "says": "no_dough", "fix": {"form": "lay_out_dough"}}
+    },
+    {
+      "name": "knead_needs_a_free_hand",
+      "act": {"this": "board", "form": "knead"},
+      "state": {"actor": "a", "nodes": {"board": {"kind": "eden:bread_board"}, "a": {"hands": {"left": "x", "right": "y"}}, "x": {"kind": "eden:bread_roll"}, "y": {"kind": "eden:bread_roll"}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "no_free_hand", "need": 1, "fix": {"step": "put"}}
+    },
+    {
+      "name": "take_kneaded_dough",
+      "act": {"this": "d", "form": "take"},
+      "state": {"actor": "a", "nodes": {"d": {"kind": "eden:bread_dough"}, "a": {"hands": {"left": null, "right": null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes"}
+    },
+    {
+      "name": "take_dough_needs_a_free_hand",
+      "act": {"this": "d", "form": "take"},
+      "state": {"actor": "a", "nodes": {"d": {"kind": "eden:bread_dough"}, "a": {"hands": {"left": "x", "right": "y"}}, "x": {"kind": "eden:bread_roll"}, "y": {"kind": "eden:bread_roll"}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "no_free_hand", "need": 0}
+    },
+    {
+      "name": "bake_with_the_dough_in_hand",
+      "act": {"this": "s", "form": "bake", "args": {"dough": "d"}},
+      "state": {"actor": "a", "nodes": {"s": {"kind": "eden:stove", "fields": {"lit": true}}, "d": {"kind": "eden:bread_dough"}, "a": {"hands": {"left": "d", "right": null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes"}
+    },
+    {
+      "name": "switch_on_before_baking",
+      "act": {"this": "s", "form": "bake", "args": {"dough": "d"}},
+      "state": {"actor": "a", "nodes": {"s": {"kind": "eden:stove"}, "d": {"kind": "eden:bread_dough"}, "a": {"hands": {"left": "d", "right": null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "says": "cold_oven", "fix": {"form": "switch_on"}}
+    },
+    {
+      "name": "a_second_baker_cannot_replace_a_pending_loaf",
+      "act": {"this": "s", "form": "bake", "args": {"dough": "d"}},
+      "state": {"actor": "a", "nodes": {"s": {"kind": "eden:stove", "fields": {"lit": true, "baking": true}}, "d": {"kind": "eden:bread_dough"}, "a": {"hands": {"left": "d", "right": null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 1, "says": "already_baking"}
+    },
+    {
+      "name": "take_the_loaf_out_first",
+      "act": {"this": "s", "form": "bake", "args": {"dough": "d"}},
+      "state": {"actor": "a", "nodes": {"s": {"kind": "eden:stove", "fields": {"lit": true}, "slots": {"oven": ["l"]}}, "l": {"kind": "eden:loaf"}, "d": {"kind": "eden:bread_dough"}, "a": {"hands": {"left": "d", "right": null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "slot_taken", "need": 2, "says": "oven_full"}
+    },
+    {
+      "name": "dough_on_the_counter_must_be_taken_first",
+      "act": {"this": "s", "form": "bake", "args": {"dough": "d"}},
+      "state": {"actor": "a", "nodes": {"s": {"kind": "eden:stove", "fields": {"lit": true}}, "d": {"kind": "eden:bread_dough"}, "a": {"hands": {"left": null, "right": null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "not_held", "need": 3, "says": "take_dough", "fix": {"step": "take", "thing": "d"}}
+    },
+    {
+      "name": "no_dough_in_hand_to_select",
+      "act": {"this": "s", "form": "bake"},
+      "state": {"actor": "a", "nodes": {"s": {"kind": "eden:stove", "fields": {"lit": true}}, "a": {"hands": {"left": null, "right": null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "none_selected", "need": -1, "detail": {"node": "s", "arg": "dough"}}
+    },
+    {
+      "name": "finish_an_occupied_bake",
+      "act": {"this": "s", "form": "loaf_ready"},
+      "state": {"actor": "s", "nodes": {"s": {"kind": "eden:stove", "fields": {"baking": true}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes"}
+    },
+    {
+      "name": "an_idle_oven_never_makes_another_loaf",
+      "act": {"this": "s", "form": "loaf_ready"},
+      "state": {"actor": "s", "nodes": {"s": {"kind": "eden:stove"}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0}
+    },
+    {
+      "name": "never_overwrite_a_loaf",
+      "act": {"this": "s", "form": "loaf_ready"},
+      "state": {"actor": "s", "nodes": {"s": {"kind": "eden:stove", "fields": {"baking": true}, "slots": {"oven": ["l"]}}, "l": {"kind": "eden:loaf"}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "slot_taken", "need": 1}
+    },
+    {
+      "name": "lay_out_dough_for_the_next_baker",
+      "act": {"this": "board", "form": "lay_out_dough"},
+      "state": {"actor": "a", "nodes": {"board": {"kind": "eden:bread_board", "fields": {"dough": 0}}, "a": {"hands": {"left": null, "right": null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes"}
+    },
+    {
+      "name": "do_not_replace_unused_dough",
+      "act": {"this": "board", "form": "lay_out_dough"},
+      "state": {"actor": "a", "nodes": {"board": {"kind": "eden:bread_board", "fields": {"dough": 1}}, "a": {"hands": {"left": null, "right": null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "says": "still_enough"}
+    },
+    {
+      "name": "laying_out_dough_needs_a_free_hand",
+      "act": {"this": "board", "form": "lay_out_dough"},
+      "state": {"actor": "a", "nodes": {"board": {"kind": "eden:bread_board", "fields": {"dough": 0}}, "a": {"hands": {"left": "x", "right": "y"}}, "x": {"kind": "eden:bread_roll"}, "y": {"kind": "eden:bread_roll"}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "no_free_hand", "need": 1}
+    }
+  ]
+}

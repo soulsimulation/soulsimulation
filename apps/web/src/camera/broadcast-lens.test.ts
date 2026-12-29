@@ -564,3 +564,20 @@ test('a wide of something going on shows its first Soul at a quarter of the fram
   const far = [[0, 0, 0], [-6, 0, 0], [6, 0, 0]] as Vec3[], o = new Lens().apply({ t: 0, pose: { eye: [0, 1.6, 10], look: [0, 1, 0], fov: 45, cut: true }, aspect: 16 / 9, beat: {}, kind: 'scene', wide: false, souls: far, cue: false, ask: { scale: 'W', move: 'still', least: 0.27 } });
   assert.ok(far.every((p) => onScreen([0, 1.6, 10], o.look, o.fov, 16 / 9, p)), `${o.fov}`);
 });
+
+test('#11868: one asleep on the ground, its head on its knees, is well inside the picture, near its middle, and not at its lower edge', async () => {
+  const { BroadcastStage, sequences } = await page(), seen = new Set<string>();
+  for (let seed = 1; seed <= 6; seed++) {
+    const stage = new BroadcastStage(seed, await sequences(seed)); let eye: Vec3 = [12, 3, 12], look: Vec3 = [0, 1, 0], shown = 45, cutAt = -Infinity, turned = 0;
+    for (let i = 0; i < 30 * 60; i++) {
+      const t = i / 30, o = stage.shot({ key: 'soul:a', focus: 'a', members: ['a'], tier: 1 }, { id: 'a', entities: { a: { p: [0, 0, 0], yaw: seed, activity: 'sleep' } }, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, shown, aspect: 16 / 9, roots: [] }, eye, look, t, cutAt, () => true);
+      if (!o || o === 'reject' || !('pose' in o)) continue;
+      const p = o.pose; if (p.cut || o.scale !== [...seen].at(-1)) turned = t; eye = [...p.eye] as Vec3; look = [...p.look] as Vec3; shown = p.fov; if (p.cut) cutAt = t;
+      // (a new scale without a cut turns the camera gently: looked at when it has)
+      if (!o.scale || o.scale === 'W' || t - turned < 2 && !p.cut) { if (o.scale) { seen.delete(o.scale); seen.add(o.scale); } continue; } seen.delete(o.scale); seen.add(o.scale);
+      const down = Math.atan2(look[1] - eye[1], Math.hypot(look[0] - eye[0], look[2] - eye[2])), at = (h: number) => (down - Math.atan2(h - eye[1], Math.hypot(eye[0], eye[2]))) / (shown / 360 * Math.PI);
+      assert.ok(at(.85) > -.6 && at(.1) < .6 && at(.45) < .3, `seed ${seed}, ${t.toFixed(1)} s, ${o.scale}: its head at ${at(.85).toFixed(2)}, its seat at ${at(.1).toFixed(2)} of half the picture below the middle`);
+    }
+  }
+  assert.ok(seen.has('C') && seen.has('M'), [...seen].join());
+});

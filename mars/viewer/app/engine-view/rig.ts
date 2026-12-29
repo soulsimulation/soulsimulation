@@ -222,6 +222,20 @@ export function palmWay(from: THREE.Vector3, to: THREE.Vector3, shoulder: THREE.
   return line.lerp(way.multiplyScalar(la + (lb - la) * k).add(shoulder), around);
 }
 
+/** Which way the upper arm points, a unit vector (world). */
+export const armWay = (arm: Arm) => arm.lower.getWorldPosition(V()).sub(arm.upper.getWorldPosition(V())).normalize();
+/**
+ * An arm blended `w` of the way from `rest` to `held` (the ways its upper arm points in each) that has far to go, as from hanging to
+ * over the head: bone by bone it comes round by the side, stretched out. It goes by the `front`, the elbow bent on the way. Nothing at
+ * either end, nothing for a short way, and nothing for a thing held low, whichever way a bent body's arm hangs.
+ */
+export function byTheFront(arm: Arm, rest: THREE.Vector3, held: THREE.Vector3, front: THREE.Vector3, w: number) {
+  const far = smooth(Math.min(rest.angleTo(held), Math.PI - held.angleTo(UP)) / 0.9 - 1.8), mid = 3 * w * (1 - w); if (!(mid * far > 0)) return;
+  const at = arm.upper.getWorldPosition(V()), way = V().copy(rest).multiplyScalar((1 - w) ** 2).addScaledVector(held, w * w).addScaledVector(front, mid).addScaledVector(UP, -mid / 2);
+  swing(arm.upper, arm.lower.getWorldPosition(V()), at.add(way), far);
+  turn(arm.lower, way.crossVectors(front, UP), 1.6 * w * mid * far);
+}
+
 /** Set `bone`'s world rotation (its parent stays). */
 export function setWorldQuat(bone: THREE.Object3D, q: THREE.Quaternion) {
   bone.parent!.getWorldQuaternion(_qp);

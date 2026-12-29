@@ -1013,17 +1013,26 @@ impl Terrain {
 
     /// The terrain `after` with this one's tiles where they are the same (shared, never copied), its tops none, and the
     /// boxes (`[x0, z0, x1, z1]` µm, one a tile) round the samples and cells that differ, each grown by one cell: the
-    /// ground a terrain edit changes (#8366). `None` when the two cannot be compared tile by tile: another tile size,
-    /// a tile that came or went, or a tile of other samples a side.
+    /// ground a terrain edit changes (#8366); of a tile that came or went, the whole tile (#11626). `None` when the two
+    /// cannot be compared tile by tile: another tile size, or a tile of other samples a side.
     pub fn changed(&self, after: &Terrain) -> Option<(Terrain, Vec<[i64; 4]>)> {
-        if self.side != after.side || self.tiles.len() != after.tiles.len() {
+        if self.side != after.side {
             return None;
         }
         let (mut tiles, mut boxes) = (std::collections::HashMap::new(), Vec::new());
-        let mut keys: Vec<&(i64, i64)> = after.tiles.keys().collect();
-        keys.sort();
+        let keys: std::collections::BTreeSet<&(i64, i64)> =
+            self.tiles.keys().chain(after.tiles.keys()).collect();
         for k in keys {
-            let (old, new) = (self.tiles.get(k)?, &after.tiles[k]);
+            let (old, new) = match (self.tiles.get(k), after.tiles.get(k)) {
+                (Some(old), Some(new)) => (old, new),
+                (old, new) => {
+                    let n = old.or(new).map_or(1, |t| t.n.max(1)) as i64;
+                    let ([x0, z0, x1, z1], step) = (tile_box(self.side, *k), self.side / n);
+                    boxes.push([x0 - step, z0 - step, x1 + step, z1 + step]);
+                    tiles.extend(new.map(|t| (*k, std::sync::Arc::clone(t))));
+                    continue;
+                }
+            };
             if old.n != new.n {
                 return None;
             }
@@ -1069,6 +1078,18 @@ impl Terrain {
             },
             boxes,
         ))
+    }
+
+    /// Whether the two have tiles at the same places.
+    pub(super) fn tiled_as(&self, other: &Terrain) -> bool {
+        self.tiles.len() == other.tiles.len()
+            && self.tiles.keys().all(|k| other.tiles.contains_key(k))
+    }
+
+    /// The box its tiles cover, µm, its far edges not on it, as [`Scene::of`] widens the squares cut by them.
+    pub(super) fn reach(&self) -> Option<[i64; 4]> {
+        let keys: Vec<(i64, i64)> = self.tiles.keys().copied().collect();
+        tiles_box(self.side, &keys).map(|b| [b[0], b[1], b[2] - 1_000, b[3] - 1_000])
     }
 
     /// The tops it carries whose bounds may come into the box `b` (µm), in their one order: each one's height and its

@@ -233,7 +233,7 @@ const pct = (a, b) => b ? `${Math.floor((a * 100) / b)} %` : '-';
 const kindNameOf = (def) => { const m = /^(?:core|eden)\/([a-z][a-z0-9-]*)@\d+$/.exec(def ?? ''); return m ? `eden:${m[1].replace(/-/g, '_')}` : null; };
 
 /** The kinds a request may name: every entry, and each copy's kind name in the world's map that is not an entry itself,
- *  standing for the entry the world runs for those copies (Eden's easels run eden:mural_panel). */
+ *  standing for the entry the world runs for those copies (Eden's rain barrels run eden:rain_collector). */
 export function withMapNames(kinds, map = MAP) {
   if (!existsSync(map)) return kinds;
   const out = {...kinds};
