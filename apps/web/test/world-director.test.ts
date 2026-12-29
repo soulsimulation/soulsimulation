@@ -597,6 +597,18 @@ test('#10945: no look elsewhere while somebody there carries; it comes once the 
     assert.ok(shots.every(s=>s.who!=='idle'),say);
   }
 });
+test('#10945: a ride nobody can be seen in, chosen and refused at once, does not put the look elsewhere off',()=>{
+  for(let seed=1;seed<=4;seed++){
+    const d=new WorldDirector(seed,{cast:true}),looks:number[]=[];let rides=0,was='';
+    for(let t=0;t<200;t+=.25){
+      const c=d.choose({bodies:[body('a',0,0,'operate'),body('far',60,0,'sit'),body('too',61,0,'sit'),{...body('r',0,80,'sit',20),riding:true}],speaking:new Map(),now:t,landmarks:[],daylight:.8})!;
+      if(c.kind!=='subjects')continue;
+      if(c.key.startsWith('ride:')){rides++;d.reject(c.key,t);continue;}
+      const who=c.focus==='a'?'a':'far';if(who!==was){d.noteCut(t);if(who==='far')looks.push(t);was=who;}
+    }
+    assert.ok(rides>=3&&looks.slice(1).every((t,k)=>t-looks[k]<=BREATH_EVERY+2*MIN_CUT+2),`seed ${seed}: ${rides} rides refused, looks at ${looks}`);
+  }
+});
 test('#10945: with nobody else, or others as silent as they are, those who sit together are shown as long as before',()=>{
   const alone=beside(seated('p','q'),()=>[]),both=beside(seated('p','q'),pair('sit'));
   assert.ok(alone.longest>=20&&alone.quiet>.5,JSON.stringify(alone));assert.ok(both.longest>=20&&Math.abs(both.quiet-both.busy)<.2,JSON.stringify(both));

@@ -108,6 +108,8 @@ export const STILL_HOLD = 12;
 /** While the same Souls at work stay on screen, a short look at something else is due every so often (s): who does something or walks elsewhere, those who
  *  sit together not shown for that long, else the town view nearest them; then back. */
 export const BREATH_EVERY = 40;
+/** Away from a scene for less than this (s) is still being at it. */
+const MOMENT = 3;
 /** Then the camera rather goes over to somebody who does something, if anybody does: one kept away until now by a ride's share
  *  (RIDE_SHARE) or because they were shown a moment ago (COOLDOWN) too. A ride gone over to has this long (s), its share used up or not. */
 export const OVER_HOLD = 15;
@@ -1120,11 +1122,13 @@ export class WorldDirector {
   private sceneNow(input: DirectorInput): void {
     const on = this.current, p = on?.kind === 'subjects' && !on.key.startsWith('ride:') ? input.bodies.find(b => b.id === on.focus)?.p : undefined;
     if (on?.kind === 'landmark') this.viewOn = input.now;
-    if (!p) { this.scene = null; return; }
+    // (a choice refused at once, or on screen for a moment, is no leaving)
+    if (!p) { if (input.now - this.sceneAt > MOMENT) this.scene = null; return; }
+    this.sceneAt = input.now;
     if (!this.scene || flat(this.scene.p, p) > GROUP && this.sceneOf !== on!.key) this.scene = { p, since: input.now }; else this.scene.p = p;
     this.sceneOf = on!.key;
   }
-  private sceneOf: string | null = null; private viewOn = -Infinity;
+  private sceneOf: string | null = null; private sceneAt = -Infinity; private viewOn = -Infinity;
   private lookDue(now: number): boolean { return !this.stories && !!this.scene && now - Math.max(this.breathAt, this.scene.since) >= BREATH_EVERY; }
   /** What a short look from those `of` the shot at `here` goes to: who does something, or walks, elsewhere and was not on screen for BREATH_EVERY s; else those who
    *  sit or stand together or the nearest view, whichever was shown longer ago. */
