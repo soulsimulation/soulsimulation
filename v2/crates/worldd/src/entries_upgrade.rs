@@ -2756,7 +2756,7 @@ mod tests {
         let across = |at: &Path| {
             let mut entries = Vec::new();
             serve::entries(at, &mut entries).unwrap();
-            let kinds = crate::activity_kinds::activity_kinds(&entries).unwrap();
+            let kinds = worldd::activity_kinds::activity_kinds(&entries).unwrap();
             assert_eq!(kinds.len(), has.len());
             let says = kinds.iter().filter(|k| k.across).count();
             let pins: Vec<Name> = kinds.into_iter().map(|k| k.name).collect();
