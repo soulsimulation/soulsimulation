@@ -59,6 +59,12 @@ format's whole vocabulary; this page explains them. Examples: [the kettle](../..
 6. **No time of day and no waiting for a condition.** A `wait` step is a pause of stated microseconds. Opening hours
    and timetables are fields (SA-F16); when to act is the agent's client's business (contract T10).
 7. **Written out in full.** A published entry `extends` nothing.
+8. **Names and values are plain words.** The
+   world refuses a new or changed definition `kind.invalid` when a key or a text in it has one of
+   ``! " $ & ' ( ) * ; < = > ? [ \ ] ` { | }``, a curly quote or a line's end, or when a word in it starts with `-`, `#`
+   or `~`. It names the place, the sign and a word that would do. A number below zero is fine, and so are a space, a
+   capital or a `-` inside a name (`top-shelf`). Free are the texts in `text`, `looks` and `card.tags`, and those of a
+   list in `geometry.parts`; a colour there is `#` and its digits. What a world holds from before is read as it was.
 
 ## Sections
 

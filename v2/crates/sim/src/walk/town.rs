@@ -4930,6 +4930,23 @@ impl Levels<'_> {
         self.keyed_on(&self.stood(from)?, self.floors(), has, p, terrain)
     }
 
+    /// Whether a walk to point `p` of the open ground's plan goes to a floor by it, though the body may stand on the ground
+    /// there (`gap` µm off its own height): at the edge of a floor nearer its own height it stays up there
+    /// ([`View::beside_thing`], #11757). By where the map has that floor's places, so a little past its edge counts too.
+    fn over_edge(&self, from: (Id, Vec3), gap: i64, p: Vec3) -> bool {
+        if gap < beside::APART / 2 {
+            return false;
+        }
+        let Some(own) = self.stood(from).map(|s| s.own) else {
+            return false;
+        };
+        self.floors_near(p, beside::BY_EDGE).into_iter().any(|n| {
+            plan_in(self.tree, self.ground, n, p)
+                .and_then(|at| self.map.spot_near(n, at, beside::BY_EDGE / 1_000))
+                .is_some_and(|s| (self.map.world(s.piece, s.at)[1] * 1_000 - own).abs() < gap)
+        })
+    }
+
     /// [`Levels::keyed`] for a walker already read ([`Levels::stood`]), on the open ground and `floors` alone.
     fn keyed_on(
         &self,
@@ -5271,9 +5288,10 @@ impl Ground for Grounds<'_> {
             surfaces: self.surfaces,
             ground: self.ground,
         };
-        levels
-            .keyed(from, self.has(body), p, terrain)
-            .is_none_or(|(_, _, level, _)| level == node)
+        let Some((_, gap, level, _)) = levels.keyed(from, self.has(body), p, terrain) else {
+            return true;
+        };
+        level == node && !levels.over_edge(from, gap, p)
     }
 
     fn mouth(&self, node: Id, p: Vec3) -> bool {
@@ -6223,9 +6241,20 @@ impl<'a> View<'a> {
     /// that is the floor, not the open ground beside the building; from the open ground just outside a raised floor
     /// it is the open ground, `p` itself, as before. `None` with no ground within `out`.
     pub fn level_near(&self, body: &Body, p: Vec3, out: i64) -> Option<(Id, Vec3)> {
+        match self.ring_near(body, p, out)? {
+            (_, _, node, at) if node != self.ground => {
+                let local = self.plan_in(node, p)?;
+                Some((node, Vec3::new(local.x, at.y, local.z)))
+            }
+            _ => Some((self.ground, p)),
+        }
+    }
+
+    /// The level [`View::level_near`] goes by, with its key and the place found on it.
+    fn ring_near(&self, body: &Body, p: Vec3, out: i64) -> Option<Keyed> {
         let pitch = crate::spots::REACH_PITCH;
         let keyed = self.level_keyed_near(body, p, out);
-        let ring = (1..=out / pitch).find_map(|k| {
+        (1..=out / pitch).find_map(|k| {
             let n = (6_283 * k / 1_000).max(6);
             (0..n)
                 .filter_map(|j| {
@@ -6235,14 +6264,7 @@ impl<'a> View<'a> {
                     keyed(Vec3::new(p.x + off.x, 0, p.z + off.z))
                 })
                 .min_by_key(|(far, gap, ..)| (*far, *gap))
-        });
-        match ring? {
-            (_, _, node, at) if node != self.ground => {
-                let local = self.plan_in(node, p)?;
-                Some((node, Vec3::new(local.x, at.y, local.z)))
-            }
-            _ => Some((self.ground, p)),
-        }
+        })
     }
 
     /// The nearest point of the open ground's plan (µm, the ground's frame) round `p` where `body` would stand
@@ -7893,6 +7915,9 @@ mod passage_tests {
         );
     }
 }
+
+#[path = "town_beside.rs"]
+pub mod beside;
 
 #[path = "town_compared.rs"]
 pub mod compared;
