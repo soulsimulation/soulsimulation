@@ -294,6 +294,7 @@ fn k18d_committed_connectivity_and_mixed_batches_keep_exact_map_identity() {
                 ring: None,
                 aim: None,
                 taken: None,
+                around: None,
             },
         }],
         ..Default::default()

@@ -6948,11 +6948,7 @@ fn i10423_pushed_off_while_its_sit_waits_it_has_time_for_the_way_back() {
     }
     let (end, _) = b.forms.still_way[&run];
     let until = b.now + 30_000_000;
-    let kept = super::Crowded {
-        until,
-        from: b.now,
-        told: true,
-    };
+    let kept = super::Crowded::new(until, b.now, true);
     b.forms.crowded.insert(run, kept);
     b.forms.ended_short.insert(run);
     b.forms.late.clear();
@@ -6982,7 +6978,7 @@ fn i10423_of_several_kept_the_one_whose_end_frees_what_is_asked_is_told() {
         b.start(body, node, &entry, &form, Limits::default());
         let run = b.forms.by_body[&body];
         let (from, told) = (0, true);
-        let kept = super::Crowded { until, from, told };
+        let kept = super::Crowded::new(until, from, told);
         b.forms.crowded.insert(run, kept);
         runs.push((run, body));
     }
@@ -7081,4 +7077,38 @@ fn i10933_a_movement_of_a_creators_kind_is_made_to_its_end_however_long() {
         let words = format!("its move was not over within {most} s; next: ask again");
         assert_eq!(why.as_deref(), Some(&*words));
     }
+}
+
+#[test]
+fn a_wider_way_is_tried_once_for_the_same_still_body_with_no_gain() {
+    use super::{Crowded, HeldWay};
+    let by = Id::new(Scope([1; 16]), 1).unwrap();
+    let first = HeldWay {
+        by,
+        at: Vec3::ZERO,
+        to: Vec3::new(1_000_000, 0, 0),
+        left: 2_000_000,
+    };
+    let mut c = Crowded::new(60_000_000, 1_000_000, false);
+    c.note(Some(first));
+    assert!(!c.around, "the first approach");
+    c.note(Some(HeldWay {
+        left: 1_700_000,
+        ..first
+    }));
+    assert!(!c.around, "making progress");
+    c.note(None);
+    c.note(Some(first));
+    assert!(!c.around, "interrupted by another approach");
+    c.note(Some(HeldWay {
+        at: Vec3::new(100_000, 0, 0),
+        ..first
+    }));
+    c.note(Some(first));
+    assert!(!c.around, "the other moved");
+    c.note(Some(first));
+    assert!(c.around);
+    c.note(Some(first));
+    assert!(!c.around, "once per wait");
+    assert_eq!((c.until, c.from), (60_000_000, 1_000_000));
 }

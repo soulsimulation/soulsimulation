@@ -2223,10 +2223,14 @@ mod shipped_hatch;
 mod sloped_ground;
 #[path = "acts/spoken_as_one_rises.rs"]
 mod spoken_as_one_rises;
+#[path = "acts/stand_covered.rs"]
+mod stand_covered;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
 #[path = "acts/turns_to_the_giver.rs"]
 mod turns_to_the_giver;
+#[path = "acts/walk_behind_a_wall.rs"]
+mod walk_behind_a_wall;
 #[path = "acts/way_to_ones_place.rs"]
 mod way_to_ones_place;
 
