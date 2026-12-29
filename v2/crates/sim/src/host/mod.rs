@@ -1635,32 +1635,35 @@ pub(crate) fn near_point(controller: &Controller, b: &Moved) -> Vec3 {
 /// keeps from each (`skills::route`), nobody finds a way over them between two.
 const LYING_ENDS: i64 = 570_000;
 
-/// The points besides `b`'s own at which others keep off it, µm along the way it lies, for one that lies `from` there `to`
-/// there: near either end, or, for one whose feet are at its own point, its middle and near its head. None for one that
-/// sits.
-fn ends_of([from, to]: [i64; 2]) -> Option<[i64; 2]> {
-    if from < 0 {
-        Some([to.min(LYING_ENDS), from.max(-LYING_ENDS)])
-    } else {
-        (to > 0).then(|| [(to / 2).min(LYING_ENDS), to.min(2 * LYING_ENDS)])
-    }
+/// Where along the way it lies the middle is of one that lies `from` there `to` there, µm from its own point: at that point,
+/// or, for one whose feet are there (#11884), half its length on.
+fn middle_of([from, to]: [i64; 2]) -> i64 {
+    if from < 0 { 0 } else { to / 2 }
 }
 
-/// Where others keep off `b`: its own point ([`near_point`]), and for one that lies two more ([`ends_of`], #10258): who
-/// walks by goes round the legs, not over them. True for those.
+/// The points besides its middle at which others keep off one that lies `from` there `to` there, µm along the way it lies
+/// from its own point: near either end. None for one that sits.
+fn ends_of([from, to]: [i64; 2]) -> Option<[i64; 2]> {
+    let mid = middle_of([from, to]);
+    (from < to).then(|| [to.min(mid + LYING_ENDS), from.max(mid - LYING_ENDS)])
+}
+
+/// Where others keep off `b`: its own point ([`near_point`]), the middle for one that lies, and for that one two more
+/// ([`ends_of`], #10258): who walks by goes round the legs, not over them. True for those.
 pub(crate) fn near_points(
     controller: &Controller,
     b: &Moved,
 ) -> impl Iterator<Item = (bool, Vec3)> {
-    let at = near_point(controller, b);
-    let ends = controller.lies(b).and_then(|(along, line)| {
-        let on = move |by: i64| {
-            let [x, z] = along.map(|k| k * (by / 1000) / 1000);
-            (true, Vec3::new(at.x + x, at.y, at.z + z))
-        };
-        Some(ends_of(line)?.map(on))
-    });
-    std::iter::once((false, at)).chain(ends.into_iter().flatten())
+    let own = near_point(controller, b);
+    let lies = controller.lies(b);
+    let on = move |by: i64| {
+        let [x, z] = lies.map_or([0; 2], |(along, _)| along.map(|k| k * (by / 1000) / 1000));
+        Vec3::new(own.x + x, own.y, own.z + z)
+    };
+    let middle = lies.map_or(0, |(_, line)| middle_of(line));
+    let ends = lies.and_then(|(_, line)| ends_of(line));
+    std::iter::once((false, on(middle)))
+        .chain(ends.into_iter().flatten().map(move |by| (true, on(by))))
 }
 
 /// The line `b` takes where it is down on a floor, sitting or lying ([`crate::walk::Mark::down`], #11884); none for one
@@ -1669,13 +1672,13 @@ pub fn down_at(controller: &Controller, b: &Moved) -> Option<[Vec3; 2]> {
     if b.pose.frame.slot.is_some() {
         return None;
     }
-    let (_, [from, _]) = controller.lies(b)?;
+    controller.lies(b)?;
     let mut points = near_points(controller, b).map(|(_, p)| p);
-    let own = points.next()?;
-    let one = points.next().unwrap_or(own);
-    let last = points.next().unwrap_or(own);
-    // One whose feet are at its own point lies from there.
-    Some([if from < 0 { one } else { own }, last])
+    let middle = points.next()?;
+    Some([
+        points.next().unwrap_or(middle),
+        points.next().unwrap_or(middle),
+    ])
 }
 
 /// The node `b` is met on, and where on it, the first its middle: where it stands or walks; held in a place, that place's point
@@ -1697,7 +1700,24 @@ pub(crate) fn near_bodies(
     p: [i64; 2],
     radius: i64,
 ) -> Vec<Near> {
-    let found = controller.near().bodies_within(node, p, radius);
+    let mut found = controller.near().bodies_within(node, p, radius);
+    // The index holds a body at its own point. One whose feet are there is near where its middle is, as any other (#11884).
+    for id in controller.lie_from_their_feet(node) {
+        let middle = (controller.body(id).filter(|b| controller.lies(b).is_some()))
+            .and_then(|b| near_points(controller, b).next());
+        let Some((_, m)) = middle else {
+            continue;
+        };
+        let off = [m.x - p[0], m.z - p[1]].map(|v| i128::from(v).pow(2));
+        let within = off[0] + off[1] < i128::from(radius).pow(2);
+        match found.binary_search_by_key(&id, |(i, _)| *i) {
+            Ok(k) if !within => {
+                found.remove(k);
+            }
+            Err(k) if within => found.insert(k, (id, (off[0] + off[1]).isqrt() as i64)),
+            _ => {}
+        }
+    }
     // Sized once: in a crowd each walker has many near it, every tick.
     let mut out = Vec::with_capacity(found.len());
     for (id, _) in found {

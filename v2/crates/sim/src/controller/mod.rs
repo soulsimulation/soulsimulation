@@ -1420,6 +1420,14 @@ impl Controller {
         };
     }
 
+    /// Who went down on `node` by such an act and lies from its own point on, the feet there ([`Controller::goes_down`]), in
+    /// id order.
+    pub(crate) fn lie_from_their_feet(&self, node: Id) -> impl Iterator<Item = Id> {
+        (self.down.iter())
+            .filter(move |(_, (on, _, [from, to]))| *on == node && *from >= 0 && from < to)
+            .map(|(id, _)| *id)
+    }
+
     /// How `b` is down on the floor where the near have it: the way its head has it (x, z, 1 m long), and from where to
     /// where it lies along that way, µm, twice 0 for one that sits; `None` for one that stands or moves (#10258, #11884).
     /// One on the ground lies the way it faced.
