@@ -103,7 +103,10 @@ fn i11932_two_across_a_table_dance_beside_it() {
     assert!((apart - 1_200_000).abs() <= 150_000, "{apart} µm apart");
     for (p, from) in [(a, before[0]), (b, before[1])] {
         assert!(sim::spots::flat(p, from) > 300_000, "both walked: {p:?}");
-        assert!(sim::spots::flat(p, middle) < 2_500_000, "and not far: {p:?}");
+        assert!(
+            sim::spots::flat(p, middle) < 2_500_000,
+            "and not far: {p:?}"
+        );
     }
     for h in &mut hands {
         let got = h.act("activity:leave", dance, BTreeMap::new());

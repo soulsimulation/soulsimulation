@@ -1874,8 +1874,7 @@ impl Activities {
     /// Whether the places of `activity`'s members are still to be laid, on free ground (#11932): not once they are, as
     /// they started, nor those of one bound to its thing (B10), which is played there.
     pub fn lays_places(&self, activity: Id) -> bool {
-        !self.frames.contains_key(&activity)
-            && self.live.get(&activity).is_some_and(|l| !l.bound)
+        !self.frames.contains_key(&activity) && self.live.get(&activity).is_some_and(|l| !l.bound)
     }
 
     /// Whether a bound activity's thing is gone from `tree` (B10: a creator's edit removed it, and the activity's node

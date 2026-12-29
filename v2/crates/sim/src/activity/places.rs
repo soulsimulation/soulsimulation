@@ -308,10 +308,7 @@ pub fn laid_clear(
 /// members' roles with one, spaced by `sizes`, the members' body sizes in the same order (#7081). A member keeps where it stands (none) when its role names no stand or none is left, when the
 /// members are not all on one node, when the frame cannot be set, or when it stands farther from the middle than its
 /// role's `within`.
-pub fn ahead(
-    members: &[(&Role, Option<(Id, Vec3)>)],
-    sizes: &[Size],
-) -> Vec<Option<Vec3>> {
+pub fn ahead(members: &[(&Role, Option<(Id, Vec3)>)], sizes: &[Size]) -> Vec<Option<Vec3>> {
     let shaped = members.iter().map(|m| m.0).find(|r| r.shape.is_some());
     let arranged: Vec<(Option<&Name>, Option<&Role>)> = members
         .iter()

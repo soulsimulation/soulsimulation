@@ -882,7 +882,10 @@ fn i11932_a_pair_across_a_table_is_laid_on_free_ground() {
         for (t, to) in [(&todo[0], b), (&todo[1], a)] {
             let f = t.5.rotate(Vec3::new(1_000_000, 0, 0)).unwrap();
             let (dx, dz) = (to.x - t.4.x, to.z - t.4.z);
-            assert!(f.x * (dx / 1000) + f.z * (dz / 1000) > 0, "it faces the other");
+            assert!(
+                f.x * (dx / 1000) + f.z * (dz / 1000) > 0,
+                "it faces the other"
+            );
         }
         (clear, len_of(mid), apart(a, b), mid)
     };
@@ -902,7 +905,10 @@ fn i11932_a_pair_across_a_table_is_laid_on_free_ground() {
     assert!(!clear && off <= 2_000, "{off} µm");
     // A touch reaches 0.7 m: past something narrow they step aside together, past a table they do not.
     let (clear, off, between, _) = run(false, 100_000, None, Some(700_000), &[]);
-    assert!(clear && off > 0 && (between - 550_000).abs() <= 2_000, "{off}, {between}");
+    assert!(
+        clear && off > 0 && (between - 550_000).abs() <= 2_000,
+        "{off}, {between}"
+    );
     let (clear, off, _, _) = run(false, 1_600_000, None, Some(700_000), &[]);
     assert!(!clear && off <= 2_000, "{off} µm");
     // No distance said: as before.

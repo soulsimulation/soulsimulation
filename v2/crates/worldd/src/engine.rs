@@ -6145,9 +6145,7 @@ impl Engine {
                     for (b, p) in pair.into_iter().zip(ahead) {
                         // A seated member is placed where it sits (`Bodies::take_places`).
                         let seated = c.body(b).is_none_or(|m| m.pose.frame.slot.is_some());
-                        if let (Some(p), false, Some((_, now))) =
-                            (p, seated, feet.0.get_mut(&b))
-                        {
+                        if let (Some(p), false, Some((_, now))) = (p, seated, feet.0.get_mut(&b)) {
                             let (dx, dz) = (i128::from(now[0] - p.x), i128::from(now[1] - p.z));
                             steps.push((
                                 b,
