@@ -173,9 +173,9 @@ export function fills(v: TourView, things: readonly { p: readonly number[]; top:
   return n / seen.length;
 }
 const COLS = 96, ROWS = 54;
-/** A view found in the world that is filled less than this much of the fullest one is none while there are fuller ones. */
+/** A view of a settlement that is filled less than this much of its fullest one is none. */
 export const EMPTY_BESIDE = .25;
-/** The views without those with next to nothing in them; the first, the world's opening view, stays. */
+/** A settlement's views without those with next to nothing in them; the first, its overview, stays. */
 function filled(views: FoundView[], things: NonNullable<ViewsIn['things']>, known: Map<string, number>): FoundView[] {
   if (!things.length) return views;
   const f = views.map(v => { const k = `${v.p} ${v.target}`; let n = known.get(k); if (n === undefined) { if (known.size > 64) known.clear(); known.set(k, n = fills(v, things)); } return n; }), most = Math.max(...f);
@@ -189,10 +189,10 @@ export const PLACES_MOST = 3;
 function worldViews(i: ViewsIn): FoundView[] {
   const ground = i.ground ?? (() => null), at = (p: readonly number[]) => ({ x: p[0], z: p[2] }), w = settled(i.things ?? [], i.lights ?? [], i.bounds);
   if (w.places.length < 2) return filled([worldOrbit(w.box, i.built, ground, i.sun), ...framed(w.built[0], i.sun)], i.things ?? [], w.fills);
-  return filled(peopled(w.places, i.bodies.map(b => at(b.p))).slice(0, PLACES_MOST).flatMap(pl => {
+  return peopled(w.places, i.bodies.map(b => at(b.p))).slice(0, PLACES_MOST).flatMap(pl => {
     const box = [pl.box[0] - 10, pl.box[1] - 10, pl.box[2] + 10, pl.box[3] + 10] as const;
-    return [{ ...worldOrbit(box, pl.things.length, ground, i.sun), id: `world:overview:${pl.cell}`, rank: pl.lit ? 0 : 2 }, ...framed(w.built[w.places.findIndex(p => p.cell === pl.cell)].slice(0, 2), i.sun)];
-  }), i.things ?? [], w.fills);
+    return filled([{ ...worldOrbit(box, pl.things.length, ground, i.sun), id: `world:overview:${pl.cell}`, rank: pl.lit ? 0 : 2 }, ...framed(w.built[w.places.findIndex(p => p.cell === pl.cell)].slice(0, 2), i.sun)], i.things ?? [], w.fills); // (each by itself: a village is not held against a town)
+  });
 }
 type Settled = { key: string; places: Settlement[]; built: BuiltSpot[][]; box: ViewsIn['bounds']; /** (how much each view of it is filled) */ fills: Map<string, number> };
 let last: Settled | null = null;

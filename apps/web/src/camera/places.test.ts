@@ -107,4 +107,7 @@ test('#10945: a view with next to nothing standing in it is none while the world
   const all = [...houses, ...yard], most = Math.max(...v.map(x => fills(x, all))); for (const x of v.slice(1)) assert.ok(fills(x, all) >= most * EMPTY_BESIDE, x.id);
   // (a yard is a view where there is nothing fuller, and the same yard with sheds on it is one beside the houses)
   assert.ok(views(yard).some(x => x.id.startsWith('built:'))); assert.ok(views([...houses, ...field(-90, 60, 5, 4)]).some(x => far(x) && x.id.startsWith('built:')));
+  // (a hamlet far from a large town is measured by itself: it keeps its overview and its houses)
+  const town = field(0, 0, 8, 8), hamlet = Array.from({ length: 10 }, (_, k) => block(600 + Math.cos(k * Math.PI / 5) * 22, Math.sin(k * Math.PI / 5) * 22, 3)), there = views([...town, ...hamlet]).filter(x => x.target[0] > 500);
+  assert.ok(there.some(x => x.label === 'Overview') && there.some(x => x.id.startsWith('built:')), there.map(x => x.id).join());
 });
