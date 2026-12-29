@@ -41,7 +41,7 @@ test('one more window or door, in an outside wall and between two rooms, where t
 
 test('what has no room is left as it was: over another opening, past the wall end, through the ceiling, nothing wide', () => {
   const was = buildingLayout(P, ARGS), win = was.openings.find((o) => o.kind === 'window')!, all = was.openings;
-  for (const c of [{ kind: 'window', at: win.at, floor: 0, width: 1, height: 1, sill: 1 }, { of: win.at, width: 40 }, { of: win.at, height: 9 }, { of: win.at, width: 0 }, { of: win.at, sill: -1 }]) assert.deepEqual(buildingLayout({ ...P, openings: [c] }, ARGS).openings, all, JSON.stringify(c));
+  for (const c of [{ kind: 'window', at: win.at, floor: 0, width: 1, height: 1, sill: 1 }, { of: win.at, width: 40 }, { of: win.at, at: [-3.4, win.at[1]] }, { of: win.at, height: 9 }, { of: win.at, width: 0 }, { of: win.at, sill: -1 }]) assert.deepEqual(buildingLayout({ ...P, openings: [c] }, ARGS).openings, all, JSON.stringify(c));
 });
 
 test("a house turned to another front takes places in its own frame, as its solids are", () => {

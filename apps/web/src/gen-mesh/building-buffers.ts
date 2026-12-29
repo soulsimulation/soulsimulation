@@ -75,13 +75,13 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
 
   // ---- walls with openings
   // #11801: a house whose creator changed an opening keeps the shutters and flowers of all the others, and its facade and
-  // roof: its plan's own walls are dressed first, unseen, for the chances each opening had; a new one has its own.
+  // roof: its plan's own walls are dressed first, unseen, for the chances each opening had; a new one comes plain.
   const wallOpts = (floor: number, chance: WallOpts['chance']): WallOpts => ({ ext: extOf(floor), trim, sillTrim, quoin: F.quoin, roomPaint, glassWalls, shutter, plant: (c) => worn(c, '#8f7f62', 1), chance, detail, mat, F, fy });
   const had = new Map<string, number[]>(), before = L.before;
   if (before) before.walls.forEach((w, wi) => drawWall(new Builder(), { ...L, ...before }, w, before.openings.filter((o) => o.wall === wi), wallOpts(w.floor, (op) => (what) => {
     const key = `${op.id} ${what}`, mine = had.get(key) ?? [], v = r(); had.set(key, mine); mine.push(v); return v;
   })));
-  const chance: WallOpts['chance'] = before ? (op) => { const own = rng(hashStr(`${seed}|${op.id}`)); return (what) => had.get(`${op.id} ${what}`)?.shift() ?? own(); } : () => r;
+  const chance: WallOpts['chance'] = before ? (op) => (what) => had.get(`${op.id} ${what}`)?.shift() ?? 1 : () => r;
   L.walls.forEach((w, wi) => drawWall(b, L, w, L.openings.filter((o) => o.wall === wi), wallOpts(w.floor, chance)));
 
   // ---- facade details: plinth band, string courses, cornice, corners
@@ -204,6 +204,18 @@ function toCorner(L: BuildingLayout, w: Wall, end: V2): number {
   return floor.some((q) => q.exterior && q.axis === 'x' && Math.sign(q.out?.[1] ?? 0) === away && near(q.thick, w.thick) && near(q.a[1], end[1]) && near(side * Math.max(side * q.a[0], side * q.b[0]), face)) ? w.thick / 2 : 0;
 }
 
+/**
+ * #11801: whether open shutters have room beside an opening its creator changed: clear of the house's corner with its downpipe, and of the
+ * next opening, whose own may stand open too. What the plan made stands as it always did.
+ */
+function shuttersFit(L: BuildingLayout, w: Wall, op: Opening): boolean {
+  if (!L.before) return true;
+  const len = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]), leaf = Math.min(0.5, op.width / 2) + 0.04, plan = L.before.openings;
+  const moved = (o: Opening) => !plan.some((p) => p.id === o.id && p.s === o.s && p.width === o.width), own = moved(op);
+  return !(own && (op.s - op.width / 2 - leaf < 0.25 || op.s + op.width / 2 + leaf > len - 0.25))
+    && L.openings.every((o) => o === op || o.wall !== op.wall || !(own || moved(o)) || Math.abs(o.s - op.s) - (o.width + op.width) / 2 >= 2 * leaf + 0.02);
+}
+
 /** Frames, glass, sills, lintels, shutters, flower boxes (windows); jambs, a leaf, hood and step (doors). Wall-local frame. */
 function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: WallOpts & { outSign: number; base: number }) {
   const T = w.thick, sOut = o.outSign, face = sOut * (T / 2 + 0.015);
@@ -227,7 +239,7 @@ function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: Wa
     b.box(cx, sill - 0.07, sOut * (T / 2 + 0.03), op.width + 0.2, 0.08, 0.16, o.sillTrim);
     b.box(cx, top, sOut * (T / 2 + 0.02), op.width + 0.24, 0.14, 0.08, o.mat === 'wood' ? o.trim : o.sillTrim);
     b.optional(L.params.shutters !== false, () => {
-      if (o.detail >= 1 && L.round === undefined && op.width <= 1.4 && op.height <= 1.9 && o.mat !== 'stone' && o.F.shutters.length && r('shutters') < 0.65) {
+      if (o.detail >= 1 && L.round === undefined && op.width <= 1.4 && op.height <= 1.9 && o.mat !== 'stone' && o.F.shutters.length && r('shutters') < 0.65 && shuttersFit(L, w, op)) {
         const sw = Math.min(0.5, op.width / 2);
         for (const sd of [-1, 1]) {
           const x = cx + sd * (hw + sw / 2 + 0.04);

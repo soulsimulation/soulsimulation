@@ -44,3 +44,22 @@ test('a window that had no flower box gets none when it is made wider than shutt
   assert.ok(was.includes(true) && was.includes(false), 'some have one, some have none');
   assert.deepEqual(seeds.map((s) => box([{ of: at, floor: 0, width: 1.7, height: 1.35, sill: 0.8 }], s)), was);
 });
+
+test('shutters keep to the wall: none past the corner of the house or over the window next to it', () => {
+  const args = def.make.kind === 'gen' ? def.make.args as Record<string, unknown> : {}, shape = { ...own, w: 12 }, plan = buildingLayout(shape, args);
+  const win = plan.openings.find((o) => o.kind === 'window' && o.exterior && plan.walls[o.wall].side === 'n')!, wall = plan.walls[win.wall], z = win.at[1], x0 = Math.min(wall.a[0], wall.b[0]), len = Math.abs(wall.b[0] - wall.a[0]);
+  const here = plan.openings.filter((o) => o.wall === win.wall), clear = here.filter((o) => o !== win).map((o) => ({ of: [...o.at], floor: 0, shut: true }));
+  // the plan's own window slid along, and one more, which comes plain
+  const slid = (x: number) => ({ of: [...win.at], at: [x, z], floor: 0, width: 0.9 }), more = (x: number) => ({ kind: 'window', at: [x, z], floor: 0, width: 0.9, height: 1.25, sill: 0.9 });
+  // how far the shutters go along the wall's outer face, for the seed of a house whose new window has them
+  const reach = (list: object[]) => {
+    const params = { ...shape, openings: [...clear, ...list] as unknown as Value }, L = buildingLayout(params, args); assert.equal(L.openings.filter((o) => o.wall === win.wall).length, list.length, 'each has room');
+    return Array.from({ length: 12 }, (_, i) => { const xs: number[] = [];
+      for (const s of buildingBuffers({ L, params, presetTrim: undefined, paint: '#888888', seed: i + 1 }).raw) for (let k = 0; k < s.p.length; k += 3) if (Math.abs(s.p[k + 2] - (z - 0.16)) < 0.002 && s.p[k + 1] > 1.2 && s.p[k + 1] < 2.3 && s.p[k] < x0 + len - 0.3) xs.push(s.p[k]); // the wall goes on along the next room, with windows of its own
+      return xs; });
+  };
+  const mid = x0 + len / 2; assert.ok(len > 3, `${len} m of wall`);
+  assert.ok(reach([slid(mid)]).some((xs) => xs.length > 0), 'a window with room has them, in some houses');
+  for (const xs of reach([slid(x0 + 0.82)])) assert.ok(!xs.length, 'none past the corner');
+  assert.ok(reach([slid(mid - 0.6), more(mid + 0.6)]).every((xs) => !xs.length), 'none between two that stand close');
+});

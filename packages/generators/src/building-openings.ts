@@ -4,15 +4,15 @@
 //   { of: [x, z], floor: 0, shut: true }                                       the opening the plan has there, closed
 //   { of: [x, z], floor: 0, width: 1.45, height: 2.4 }                         the opening the plan has there, changed
 //   { kind: 'window', at: [x, z], floor: 0, width: 1, height: 1.25, sill: .9 } one more, in the wall that runs there
-// What has no room is left as it was: an opening keeps END from its wall's ends and GAP from its neighbours and stays
-// under the storey's ceiling. A house that says nothing is as its plan makes it.
+// What has no room is left as it was: an opening keeps END from its wall's ends, CORNER from the corners of the house,
+// where the downpipes hang, and GAP from its neighbours, and stays under the storey's ceiling. A house that says nothing is as its plan makes it.
 import { FLOOR0, SLAB } from './building-plan.ts';
 import type { LOpening, LWall, Layout } from './building-layout.ts';
 import type { Vec2 } from './types.ts';
 
 /** How far an opening keeps from its wall's ends (beyond half the wall's thickness) and from another opening, and how
  *  near an opening's middle, or a wall's middle line, a spot names it, metres. */
-export const END = 0.1, GAP = 0.1, NEAR = 0.3;
+export const END = 0.1, CORNER = 0.36, GAP = 0.1, NEAR = 0.3;
 const MOST = 64, LEAST = 0.3;
 
 type Change = { of?: unknown; shut?: unknown; kind?: unknown; at?: unknown; floor?: unknown; width?: unknown; height?: unknown; sill?: unknown };
@@ -29,6 +29,9 @@ const along = (w: LWall, s: number): Vec2 => { const len = Math.hypot(w.b[0] - w
 function fits(L: Layout, all: LOpening[], o: LOpening): boolean {
   const w = L.walls[o.wall]; if (!w) return false;
   const len = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]), end = w.thick / 2 + END - 1e-6, half = o.width / 2;
+  // an outside wall's two ends at the house's corners, from its middle; a round tower has none
+  const [mid, corner] = w.axis === 'x' ? [o.at[0], L.W / 2] : [o.at[1], L.D / 2];
+  if (w.exterior && w.axis !== 'r' && !L.round && Math.abs(mid) + half > corner - CORNER + 1e-6) return false;
   return o.width >= LEAST && o.height >= LEAST && o.sill >= 0 && o.s - half >= end && o.s + half <= len - end
     && FLOOR0 + o.floor * L.fh + o.sill + o.height <= w.y1 - 0.05 && o.sill + o.height <= L.fh - SLAB
     && all.every((x) => x === o || x.id === o.id || x.wall !== o.wall || Math.abs(x.s - o.s) >= (x.width + o.width) / 2 + GAP - 1e-6);
