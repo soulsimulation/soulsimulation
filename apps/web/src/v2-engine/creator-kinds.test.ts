@@ -77,6 +77,26 @@ test('things of a defined kind become entities at their world pose, once; a remo
   assert.deepEqual(gone.diff.defs, []);
 });
 
+test('#11801: a thing that is shown as another kind of this world (field 179) is drawn as that one, as itself again without it, and as itself while the page has no such kind', () => {
+  const k = new CreatorKinds(), layer = { seq: 7, model: { entities: new Map<string, { id: string; def: string }>(), defs: new Map<string, unknown>() } };
+  const wide = { ...KIT, geometry: { ...KIT.geometry, bounds_mm: [900, 900, 600] } }, at: [number, number, number] = [2_000_000, 0, 0];
+  const drawn = (at: number) => {
+    const d = k.next(layer, at);
+    for (const f of (d?.diff.defs ?? []) as { ref: string }[]) layer.model.defs.set(f.ref, f);
+    for (const e of (d?.diff.upserts ?? []) as { id: string; def: string }[]) layer.model.entities.set(e.id, e);
+    assert.equal(layer.model.entities.size, 1, 'one thing, the same all along');
+    return (layer.model.defs.get(layer.model.entities.get(entityId('aa11.3'))!.def) as { size: { box: number[] } }).size.box[0];
+  };
+  k.apply([root, node('kb', 'souls:kind', [0, 0, 0], { defines: 'atelier:birdbath@aa', entry: bytes(KIT) }), node('aa11.3', 'atelier:birdbath@aa', at)], []);
+  assert.equal(drawn(1), 0.6);
+  k.apply([node('aa11.3', 'atelier:birdbath@aa', at, { fields: { 179: 'atelier:birdbath_wide' } })], []);
+  assert.equal(drawn(2), 0.6, 'the page has not heard of it yet');
+  k.apply([node('kw', 'souls:kind', [0, 0, 0], { defines: 'atelier:birdbath_wide@bb', entry: bytes(wide) })], []);
+  assert.equal(drawn(3), 0.9);
+  k.apply([node('aa11.3', 'atelier:birdbath@aa', at)], []);
+  assert.equal(drawn(4), 0.6, 'and back');
+});
+
 test('a thing its creator has just placed is drawn before its part (source/early-rows.ts); the part that holds it moves nothing, and one from before the edit does not put it back', () => {
   const k = new CreatorKinds((h) => `/v2/uploads/${h}`), parts = new CarriedParts(k), layer = { seq: 7, model: { entities: new Map<string, { id: string; p?: number[] }>(), defs: new Map<string, unknown>() } };
   const page = k.watch(parts.watch(new EventTarget() as unknown as Worker)), says = (data: unknown) => page.dispatchEvent(Object.assign(new Event('message'), { data }));

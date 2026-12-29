@@ -71,6 +71,8 @@ const UPLOAD = /^upload:(1220([0-9a-f]{64}))$/;
 const isBody = (n: NodeLike) => !!n.soul || /:(humanoid|body)$/.test(plain(n.kind));
 /** A kind's plain name: `ns:name`, without its revision. */
 const plain = (k: string) => k.split('@')[0];
+/** #11801: the kind of this world a thing is shown as (`replica::kinds::defined::F_SHOWN_AS`). */
+const F_SHOWN_AS = 179;
 /** The namespaces of the library's own kinds (content/kinds): they keep the look they were made with. */
 const LIBRARY: ReadonlySet<string> = new Set(['eden', 'mars']);
 
@@ -565,6 +567,13 @@ export class CreatorKinds {
   private defined(kind: string): Drawn | undefined {
     return this.defs.get(kind) ?? this.shapes.get(kind) ?? this.defs.get(plain(kind)) ?? this.shapes.get(plain(kind));
   }
+  /** #11801: the kind a thing is drawn as: the one defined in this world that it is shown as (field 179, by its plain
+   *  name: an edit's value has no room for the full one), else its own. So a house whose walls were opened keeps its
+   *  node and all that is in it, and shows the walls it has now. What the thing is and does stays its own kind's. */
+  private drawnAs(n: Pick<NodeLike, 'kind' | 'fields'>): string {
+    const by = n.fields?.[F_SHOWN_AS];
+    return typeof by === 'string' && this.defs.has(by) ? by : n.kind;
+  }
   /** #9130: what a kind's entry says of faces that follow (its text fields, its following faces), by the kind a node names. */
   private followOf(kind: string): FollowKind | undefined {
     const d = this.defined(kind);
@@ -686,7 +695,7 @@ export class CreatorKinds {
   /** #10372: the state a thing of this record, today's or another moment's, is drawn by as the layer's `e` (`look` gives a
    *  thing its state so); its words are not in it. */
   stateOf(n: NodeLike, e: { def?: string }, resolvedDef: (ref: string) => unknown): Record<string, Shown> {
-    const d = [this.defs.get(n.kind), this.selfDrawn(n.kind), this.shapes.get(n.kind)].find((x) => x?.def.ref === e.def);
+    const by = this.drawnAs(n), d = [this.defs.get(by), this.selfDrawn(by), this.shapes.get(by)].find((x) => x?.def.ref === e.def);
     // without its origin: `thingState` hands on the words of a thing that has one
     const state = d ? (d.fields ? Object.fromEntries(Object.entries(shownState(n.fields as Fields | undefined, d)).filter(([k]) => reads(d, k))) : {}) : drawnState(thingState({ ...n, origin: undefined }) ?? {}, (e.def ? resolvedDef(e.def) : null) as Parameters<typeof drawnState>[1]);
     return { ...state, tint: '', ...paintState(n) };
@@ -787,13 +796,14 @@ export class CreatorKinds {
     const look = (id: string, n: NodeLike): void => {
       if (n.gone) return; // #8850: out of the world for now (take-parts.ts)
       if (n.roam) return; // #10179: the world itself moves it, and the page draws it where it goes (WorldMovedBodies.ts)
-      let self = this.selfDrawn(n.kind);
+      const by = this.drawnAs(n);
+      let self = this.selfDrawn(by);
       if (layerDraws(n)) { // the world's own scene: the layer has it, and world-state.ts moves it
         const eid = n.origin, e = eid ? m.entities.get(eid) : undefined;
         if (!eid || !e?.def) return;
         const prior = this.replaced.get(eid);
         // one of the creator's own kind (it says where it came from once it has a size of its own): by its definition, in its state
-        const mine = this.defs.get(n.kind);
+        const mine = this.defs.get(by);
         if (!self && mine && !('plan' in mine) && !n.def && e.def.startsWith('v2-')) self = mine;
         // #9330: a def of the world's own that has the faces already is kept
         if (self && e.def !== self.def.ref && !self.follow?.laid && !prior && hasTextFaces(m.resolvedDef?.(e.def) as SignDef | undefined)) self = undefined;
@@ -822,7 +832,7 @@ export class CreatorKinds {
       }
       // W2 (0.135): a kind neither defined by a creator nor shown by the world's own things draws by its library def,
       // else by its content entry's own shape
-      const own = this.defs.get(n.kind) ?? self, scenes = own ? undefined : this.oldDefs.get(plain(n.kind));
+      const own = this.defs.get(by) ?? self, scenes = own ? undefined : this.oldDefs.get(plain(n.kind));
       // #11008: the scene's def of a way or an area draws nothing without its line or outline: a bridge a creator puts at a
       // point in a world that has some is drawn by its entry's shape, as in a world that has none
       const form = scenes && ((m.resolvedDef?.(scenes) as StoredDef | undefined) ?? libraryDef(n.kind))?.form;
