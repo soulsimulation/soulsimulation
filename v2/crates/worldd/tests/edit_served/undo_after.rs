@@ -274,7 +274,13 @@ fn middle_of(room: &replica::tree::NodeRef<'_>) -> Vec3 {
         };
         outline.iter().map(of).sum::<i64>() / outline.len() as i64 * 1_000
     };
-    v3(mid(0), 0, mid(1))
+    // Its outline is in the room's own frame.
+    let at = room.place().expect("it stands");
+    let mid = at
+        .orientation
+        .rotate(v3(mid(0), 0, mid(1)))
+        .expect("a turn");
+    v3(at.position.x + mid.x, 0, at.position.z + mid.z)
 }
 
 /// Before `door` on the side of the room that a node of a building is, up to 2.5 m from it: µm on its floor.
