@@ -20,6 +20,7 @@ import { lookKey } from './vocab-look.ts';
 import { trackShadowProxies } from './shadow-proxy.ts';
 import { meshLodAsset, type LodMake } from './mesh-lod.ts';
 import { variantOf } from './material-variants.ts';
+import { weather } from './thing-wear.ts';
 import { takesPlace } from '../rendering/newly-come.ts';
 import { addOwn, mayBeMany } from '../rendering/look/first-names.ts';
 
@@ -37,7 +38,7 @@ const meshBuilder: MeshBuilder = {
     const holder = new THREE.Group(); holder.name = `mesh ${ctx.def.name}`;
     const behavior = ctx.def.components.behavior?.kind;
     const phase = hashPhase(ctx.entity.id);
-    let inst: ModelInstance | null = null, gone = false;
+    let inst: ModelInstance | null = null, gone = false; const dressed: THREE.BufferGeometry[] = [];
     const last = new THREE.Vector3(Number.NaN, 0, 0), now = new THREE.Vector3();
     let stillFor = 0;
     const b = ctx.def.components.behavior;
@@ -82,11 +83,12 @@ const meshBuilder: MeshBuilder = {
       if (ctx.def.size.box[1] <= 0.06) loaded.object.traverse((o) => { const mesh = o as THREE.Mesh; if (!mesh.isMesh || !mesh.material) return; const lift = (m: THREE.Material) => variantOf(m, 'flat-offset', (x) => { x.polygonOffset = true; x.polygonOffsetFactor = -2; x.polygonOffsetUnits = -4; }); mesh.material = Array.isArray(mesh.material) ? mesh.material.map(lift) : lift(mesh.material); });
       if (v && [...variants.values()].some((x) => x !== v && x.inst)) takesPlace(target);   // the other version stands there
       target.add(loaded.object); assetShown(sha); if (v) show();
+      const worn = ctx.entity.state?.weathered ? weather(holder, ctx.entity, ctx.model.worldPose(ctx.entity).s) : null; if (worn) dressed.push(...worn);   // #11553
       trackShadowProxies(loaded.object);   // lane PERF2: its one shadow caster draws only in the shadow pass (shadow-proxy.ts)
       // lane PERF2: repeated static copies (no clips, no roof to hide, no motion rig, no look) share one InstancedMesh per
       // part (glb-instances.ts); the holder (or the model's lod group) stays the anchor the layer eases, carries and removes
       // (a boat keeps its own: how deep it lies is read from its hull, afloat.ts)
-      if (GLB_INSTANCING && !loaded.clips.length && !b && !isBoat(ctx.def) && !lookKey(ctx) && !loaded.object.getObjectByName('roof')) { const join = () => adoptInstance(sha, target, loaded.object); if (holder.userData.fills) share = join; else join(); }
+      if (GLB_INSTANCING && !worn && !loaded.clips.length && !b && !isBoat(ctx.def) && !lookKey(ctx) && !loaded.object.getObjectByName('roof')) { const join = () => adoptInstance(sha, target, loaded.object); if (holder.userData.fills) share = join; else join(); }
       if (loaded.clips.length && !clipHooked) { clipHooked = true; loaded.play('Idle', Date.now() / 1000, { phase }); const hook = clipHook(); hook.userData.animates = true; holder.add(hook); }  // P1: an animated model never freezes (WorldEntityLayer.freeze)
       // a building cut with a `roof` group (the Mars campus pieces): hidden in the roofs-off view (?hideRoofs=1 or the
       // viewer's toggle). PARITY: not when the camera is inside — sim.mars.college keeps every ceiling, and its rooms are
@@ -138,7 +140,7 @@ const meshBuilder: MeshBuilder = {
       const filled = holder.userData.fills = start(make.asset).then(() => { delete holder.userData.fills; });
       void filled.then(() => {}).then(() => share?.());   // after the other has gone: two copies of a one-off would make a pool
     }
-    holder.addEventListener('removed', () => { gone = true; if (variants.size) for (const v of variants.values()) { v.inst?.dispose(); v.root.removeFromParent(); } else inst?.dispose(); });
+    holder.addEventListener('removed', () => { gone = true; for (const g of dressed) g.dispose(); if (variants.size) for (const v of variants.values()) { v.inst?.dispose(); v.root.removeFromParent(); } else inst?.dispose(); });
     return holder;
   },
 };

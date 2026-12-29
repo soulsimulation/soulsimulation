@@ -60,6 +60,7 @@ import { ownShare } from './gen-mesh/own-ground.ts';
 import { OWN_GROUND, bareOwnGround } from './gen-mesh/own-ground-shader.ts';
 import { mottleSector } from './gen-mesh/terrain-mottle.ts';
 import { edgePaint } from './gen-mesh/areas.mesh.ts';
+import { weather } from './gen-mesh/thing-wear.ts';
 import { viewPast } from './atmosphere/sky-depth.ts';
 import { applyWorldRealism } from './WorldEdenRealism.ts';
 import { stepSurfaceKit } from './WorldEdenSurfaceKit.ts';
@@ -1173,6 +1174,7 @@ export class WorldEntityLayer {
     const c=def.components,runs=hasMotion(def)&&(hasFlames(def)||!hasMotion({...def,components:{...c,light:undefined,lights:undefined,spin:undefined}} as StoredDef));
     // of one that moves otherwise (a car) its lamps alone: lit as they were then (#11079)
     const step=runs?(t:number)=>animate(object,e,def,t,{y:0,yaw:0}):c.light||c.lights?(t:number)=>syncLightGlow(object,e,def,m,t):undefined;step?.(this.now/1000);
+    weather(object,e,e.s??1);
     this.retainGeometry(object);
     // what it gave off then, in puffs of its own time; only while the picture stands in the scene
     const gave=(def as GivesOffDef).gives_off?`then ${this.picturesThen++}`:null;if(gave)this.givesOff().put(gave,def as GivesOffDef,e.state,()=>{for(let o:THREE.Object3D|null=object;o;o=o.parent)if(o===this.thingsGroup)return object;return null;},object,e.id);
@@ -2338,7 +2340,7 @@ export class WorldEntityLayer {
     const pdef = parent && m.resolvedDef(parent.def);
     if (pdef && keptBehindDoor(pdef, e.in.slot)) this.keptIn.set(e.id, parent!.id); else this.keptIn.delete(e.id);
     const existing = this.drawn.get(e.id);
-    const defHash = def.hash + ':' + JSON.stringify(e.params ?? {}) + ':' + JSON.stringify(e.state ?? {}) + ':' + JSON.stringify(e.shape ?? null) + ':' + JSON.stringify(e.r ?? 0);
+    const defHash = def.hash + ':' + JSON.stringify(e.params ?? {}) + ':' + JSON.stringify(e.state ?? {}) + ':' + JSON.stringify(e.shape ?? null) + ':' + JSON.stringify(e.r ?? 0) + (e.state?.weathered ? ':' + m.worldPose(e).s : '');   // what wears is dressed at its real size
     const builder = meshFor(def);
     const isWorld = !!builder?.world;
     const wp = m.worldPose(e);
@@ -2411,6 +2413,9 @@ export class WorldEntityLayer {
     const seen = !!existing || this.fromHand.has(e.id) || !!this.past.get(e.id)?.made; if (!seen) comesNew(built);
     // Shared builders can hand back the very geometry the old object owns. Register the new owner first, so replacing
     // the sole drawn copy cannot dispose a buffer the replacement or its pool is about to use.
+    // static things with an instance key share one InstancedMesh per part (a few draws for hundreds of props)
+    const rainbow = isRainbowDef(def), pools = !this.immutable && !isWorld && !rainbow && !hasMotion(def) && typeof built.userData.instanceKey === 'string' && instanceable(built);
+    if (e.state?.weathered && !isWorld) weather(built, e, wp.s, pools ? this.instancer : null);   // #11553; what comes from a file is dressed as it comes in (mesh.mesh.ts)
     this.retainGeometry(built, isWorld);   // #10275: also in a small world for what is laid on the ground, which each edit of the ground draws again
     if (builder?.ground) built.userData.builtOn = landOf(m.ground());
     if (isWorld) built.userData.laidOn = this.builtLaidOn;
@@ -2419,10 +2424,9 @@ export class WorldEntityLayer {
     if (existing) { if (existing.inst) this.instancer.remove(existing.inst, e.id); else if (fills && !existing.obj.userData.fills) this.stays.set(e.id, existing); else this.takeDown(existing); this.drawn.delete(e.id); }
     if (fills) void fills.then(() => { if (this.drawn.get(e.id)?.obj === built) this.goes(e.id); }); else this.goes(e.id);
     // a rainbow thing is weather: hidden until the atmosphere shows it after rain (its own meshes, never instanced)
-    const rainbow = isRainbowDef(def); if (rainbow) holdRainbow(built);
-    // static things with an instance key share one InstancedMesh per part (a few draws for hundreds of props)
-    const instKey = !this.immutable && !isWorld && !rainbow && !hasMotion(def) && typeof built.userData.instanceKey === 'string' && instanceable(built) ? built.userData.instanceKey as string : undefined;
-    if (instKey) { this.instancer.ensure(instKey, built, def); if (seen) this.instancer.takesPlace(instKey); this.releaseGeometry(built); built = new THREE.Object3D(); }
+    if (rainbow) holdRainbow(built);
+    const instKey = pools ? built.userData.instanceKey as string : undefined;
+    if (instKey) { this.instancer.ensure(instKey, built, def); if (built.userData.ofCopy) this.instancer.own(instKey, e.id, built.userData.ofCopy as number[]); if (seen) this.instancer.takesPlace(instKey); this.releaseGeometry(built); built = new THREE.Object3D(); }
     if (!isWorld) { built.rotation.set(0, wp.yaw, 0); applyTilt(built, e); }
     const fresh = !existing;
     const from = refinement ? { p: target.clone(), s: wp.s * refinement.scale } : fresh && ease ? { p: target.clone().add(new THREE.Vector3(0, DROP_M, 0)), s: this.dropping.size > 1 ? wp.s : wp.s * DROP_SCALE } : { p: target.clone(), s: wp.s };
@@ -2470,6 +2474,7 @@ export class WorldEntityLayer {
     const entity = { id: entry.id, def: resolved.def.ref, in: { parent: 'world' }, state: resolved.state,
       ...(entry.params ? { params: entry.params } : {}) } as Entity;
     const object = this.build(entity, resolved.def); if (!object) return null;
+    weather(object, { ...entity, id: entry.origin ?? entityId(entry.id) }, timesOf(entry));   // #11553: worn in the hand as where it stood, with the same stains: by the id it is drawn by there
     this.retainGeometry(object);
     const box = modelBox(resolved.def) ?? heldMeshBounds(object);
     if (box.isEmpty()) { disposeObject(object); this.releaseGeometry(object); return null; }
