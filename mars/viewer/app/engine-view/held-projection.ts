@@ -86,7 +86,8 @@ export function asHeld(picture: HeldPicture, entry: HeldEntry, hand: 'left' | 'r
 }
 /** #11345: how far beside the palm, to the thing's own side, and how far back along the arm its grip is, mm (listed stand-ins: the world
  *  says which hand, not where in it): a handle at the closed fingers, a round thing held by its own side at the open palm. */
-const HELD_HANDLE = [45, -20], HELD_ROUND = [25, 0];
+export const HELD_HANDLE = [45, -20];
+const HELD_ROUND = [25, 0];
 /** #11345: whether a thing that stands beside its hand is held by a handle, 0 to 1, by its shape: longer that way than across. */
 export function heldHandle({ bounds: b }: HeldPicture): number {
   const wide = b ? b.max[0] - b.min[0] : 0;

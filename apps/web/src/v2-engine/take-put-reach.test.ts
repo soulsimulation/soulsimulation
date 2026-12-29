@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { V2Bridge } from './bridge.ts';
+import { setKindEntries } from './kind-entries.ts';
 import { entityWithLook, defaultLookOf, seededLooksReady } from './take-bodies.ts';
 import { REACH, REACH_HOLD, REACH_IN, REACH_OUT } from './take-gestures.ts';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
@@ -19,10 +20,11 @@ const CUP_ENTRY = { owner: 'thing', points: { grip: { role: 'grip', at_mm: [40, 
 const FAMILY = { kind: 'souls:body@1', resources: [{ name: 'souls:hand-left', class: 2 as const, slot: 4 }, { name: 'souls:hand-right', class: 2 as const, slot: 5 }] };
 const TAKE = T0 + 1_300_000, PUT = T0 + 3_200_000, IN_HAND: [number, number, number] = [0, 0, 100_000];
 
-function play() {
+/** `lent`: the cup is of a kind with no entry of its own and borrows that one (field 27). */
+function play(lent?: string) {
   const b = new V2Bridge({ rulesVersion: 'take-put/1' });
   const node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos: pos as [number, number, number], slot: null as number | null, rot: [Q, 0, 0, 0] as [number, number, number, number], at: null, ...extra });
-  const cup = node('c.1', 't.1', CUP, [0, 0, 0], { slot: 1 });
+  const cup = node('c.1', 't.1', lent ? 'fixture:mars_cup@2' : CUP, [0, 0, 0], { slot: 1, ...(lent ? { fields: { 27: lent } } : {}) });
   b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0], { family: FAMILY }),
     node('k.1', null, 'souls:kind@1', [0, 0, 0], { defines: CUP, entry: enc(CUP_ENTRY) }),
     node('t.1', 'w.0', TABLE, [0, 0, 0], { slots: [[1, -400, 750, 0, 0, 1], [2, 400, 750, 0, 0, 1]] }),
@@ -60,6 +62,14 @@ test('#8364: at a take the hand reaches the cup\'s grip where it rests, and hold
   const taken = at(TAKE).takenAt as { right?: unknown; given?: object } | undefined;
   assert.ok(taken?.right && !taken.given, 'and from a table is no give (#11242)');
   assert.notEqual(at(TAKE + REACH_HOLD + REACH_OUT).activity, REACH, 'and the reach is over');
+});
+
+test('#11542: a cup that borrows its entry is reached for at the borrowed grip, as it is held', () => {
+  setKindEntries(new Map([['fixture:cup', enc(CUP_ENTRY)]]));
+  try {
+    const at = play('fixture:cup');
+    for (const t of [TAKE - REACH_IN, TAKE]) near(at(t).handAt, [-0.46, 0.81, 0], `the hand's point at ${(t - T0) / 1e6} s`);
+  } finally { setKindEntries(new Map()); }
 });
 
 test('#8364: at a put the hand carries the cup to where the world sets it, and holds it to the world\'s moment of the put', () => {

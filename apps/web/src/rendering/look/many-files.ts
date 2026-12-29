@@ -26,7 +26,7 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { computeBounds } from '../../gen-mesh/fast-geometry.ts';
 import { assetShown } from '../../gen-mesh/lazy-assets.ts';
-import { levelSource, placeModel, type PlacedModel } from '../../gen-mesh/placed-models.ts';
+import { levelSource, placedAnew, placeModel, type PlacedModel } from '../../gen-mesh/placed-models.ts';
 import { addShadowProxy, trackShadowProxies } from '../../gen-mesh/shadow-proxy.ts';
 import { captureTexturePreparation, compileObject } from '../../gen-mesh/texture-budget.ts';
 import { streamRecords } from '../../v2-engine/held-kind.ts';
@@ -105,13 +105,13 @@ function show(m: Many, things: OwnModel[]) {
   for (const mark of m.marks) mark.removeFromParent();
   for (const t of things) for (const o of [...t.holder.children]) if (o.name === m.group.name && o !== m.group) o.removeFromParent();   // an earlier start's, whose own models never came
   for (const t of things) { clearTimeout(t.timer); t.own.removeFromParent(); assetShown(t.file); }
-  things[0].holder.add(m.group); join(m); m.group.updateWorldMatrix(true, true); trackShadowProxies(m.group);
+  things[0].holder.add(m.group); placedAnew(); join(m); m.group.updateWorldMatrix(true, true); trackShadowProxies(m.group);
   m.marks = things.slice(1).map((t) => { const mark = new THREE.Group(); t.holder.add(mark); return mark; });
   m.shown = things;
 }
 function hide(m: Many) {
   if (m.shown.length && !m.group.parent) { for (const mark of m.marks) mark.removeFromParent(); m.shown = []; m.marks = []; return; }   // others were drawn in its place meanwhile
-  m.group.removeFromParent(); for (const mark of m.marks) mark.removeFromParent();
+  m.group.removeFromParent(); placedAnew(); for (const mark of m.marks) mark.removeFromParent();
   for (const t of m.shown) { t.holder.add(t.own); t.own.updateWorldMatrix(true, true); trackShadowProxies(t.own); }
   m.shown = []; m.marks = [];
 }

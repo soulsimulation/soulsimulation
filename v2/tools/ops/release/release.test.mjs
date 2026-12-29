@@ -1145,6 +1145,74 @@ test('rollback of a whole site: a world the older build cannot read stays, one i
   assert.deepEqual([whole.status, whole.named, whole.moved], [0, [], []]);
 });
 
+test('rollback check says which build each world is pinned to and changes nothing', () => {
+  const m = join(dir, 'rollback-check'), data = join(m, 'data'), root = join(data, 'worlds'), log = join(m, 'log');
+  const [from, to, other] = ['f', '7', '5'].map((c) => `1220${c.repeat(64)}`);
+  const [on, off, lost] = ['a', 'b', 'c'].map((c) => `${c.repeat(32)}-${c.repeat(32)}-0`);
+  // The stand-in logs every call, so one that isn't `pinned` would show.
+  exe(join(data, 'releases', sha, 'bin/deploy'), [`echo "$*" >> ${log}`, `cat ${m}/pin-$2`].join('\n'));
+  writeFileSync(join(data, 'releases', sha, 'manifest.json'), `{"commit":"${sha}"}\n{"name":"worldd","hash":"${from}","path":"bin/worldd"}\n`);
+  exe(join(root, 'builds', to, 'worldd'), '# generation-bad: ');
+  for (const w of [on, off, lost]) exe(join(data, 'releases', sha, 'moved', w), '');
+  writeFileSync(join(m, `pin-${on}`), `${from}\n`);
+  writeFileSync(join(m, `pin-${off}`), `${other}\n`);
+  const env = { RELEASE_DATA: data, WORLDS_ROOT: root, RELEASE_ETC: join(m, 'etc') };
+  const good = run(['rollback', 'check', to, from, on], env);
+  assert.equal(good.status, 0, good.stdout + good.stderr);
+  assert.match(good.stdout, new RegExp(`${on} is pinned to ${from.slice(0, 16)}…\nrollback check: nothing was changed\n$`));
+  const bad = run(['rollback', 'check', to, from, on, off, lost], env);
+  assert.equal(bad.status, 3);
+  assert.match(bad.stdout, new RegExp(`rollback\\.wrong-from: ${off} is pinned to ${other}, not`));
+  assert.match(bad.stdout, new RegExp(`rollback\\.wrong-from: ${lost} is pinned to a build that could not be read, not`));
+  assert.match(bad.stdout, new RegExp(`refused: rollback\\.would-stay: ${off} ${lost} would not go back .*\n$`));
+  assert.match(run(['rollback', 'check', other, from, on], env).stdout, /rollback\.to-missing/);
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [on, on, off, lost].map((w) => `pinned ${w}`));
+  for (const w of [on, off, lost]) assert.ok(existsSync(join(data, 'releases', sha, 'moved', w)));
+  assert.ok(!existsSync(join(root, 'release.lock')), 'a look holds no lock');
+});
+
+test('the engine\'s release and rollback name one machine, are a dry run unless told otherwise, and name a value that is missing', () => {
+  for (const [f, jobs] of [['release-v2.yml', 1], ['rollback-v2.yml', 2]]) {
+    const yml = readFileSync(join(here, '../../../../.github/workflows', f), 'utf8');
+    const by = yml.slice(yml.indexOf('  workflow_dispatch:'), yml.indexOf('\npermissions:'));
+    const input = (name) => new RegExp(`\\n {6}${name}:\\n((?: {8}.*\\n)+)`).exec(`${by}\n`)[1];
+    assert.match(input('target'), /options: \[production\]\n {8}default: production\n/, f);
+    assert.match(input('dry_run'), /type: boolean\n {8}default: true\n/, f);
+    // Each job's own check, run as the runner runs it, up to where it hides the values.
+    const checks = [...yml.matchAll(/\n( {10}missing=\n[^]*?)\n {10}echo "::add-mask::/g)].map((c) => c[1]);
+    assert.equal(checks.length, jobs, f);
+    for (const c of checks) {
+      const say = (env) => spawnSync('bash', ['-e', '-c', c], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+      const all = { SIM_DEPLOY_HOST: 'h', SIM_DEPLOY_USER: 'u', HAS_KEY: 'true', HAS_KNOWN_HOSTS: 'true' };
+      assert.deepEqual([say(all).status, say(all).stdout], [0, ''], f);
+      const keyless = say({ ...all, HAS_KEY: 'false' });
+      assert.equal(keyless.status, 1);
+      assert.match(keyless.stdout, /^::error::This job did nothing: the environment production has no value for DEPLOY_SSH_KEY\. Set it/);
+      assert.match(say({}).stdout, /no value for SIM_DEPLOY_HOST SIM_DEPLOY_USER DEPLOY_SSH_KEY SIM_DEPLOY_KNOWN_HOSTS\./);
+    }
+  }
+  // Its last line is the real one's command, without a world's name; one that could not run says so instead.
+  const m = join(dir, 'rollback-step'), w = `${'a'.repeat(32)}-${'b'.repeat(32)}-0`;
+  const step = readFileSync(join(here, '../../../../.github/workflows/rollback-v2.yml'), 'utf8')
+    .match(/- name: deploy rollback, world by world\n[^]*?run: \|\n([^]*?)\n {6}- name/)[1];
+  const does = (dry, says, code) => {
+    exe(join(m, 'v2/tools/ops/release/release.sh'), `echo "$*" > ${m}/args\n${says}\nexit ${code}`);
+    const got = spawnSync('bash', ['-e', '-c', step], { cwd: m, encoding: 'utf8',
+      env: { PATH: process.env.PATH, RUNNER_TEMP: m, GITHUB_STEP_SUMMARY: join(m, 'summary'), TO: 'T', FROM: 'F', WORLDS: w, DRY_RUN: dry } });
+    return { code: got.status, args: readFileSync(join(m, 'args'), 'utf8').trim(), last: got.stdout.trim().split('\n').at(-1) };
+  };
+  const real = 'Nothing was changed. The real switch back: gh workflow run rollback-v2.yml --ref main -f target=production -f to=T -f from=F -f worlds="<the same worlds>" -f dry_run=false';
+  assert.deepEqual(does('true', 'echo fine', 0), { code: 0, args: `remote rollback check T F ${w}`, last: real });
+  assert.deepEqual(does('true', "echo 'refused: rollback.would-stay: [world]'", 3), { code: 3, args: `remote rollback check T F ${w}`, last: real });
+  assert.match(does('true', "echo 'refused: rollback.to-missing: T'", 3).last, /^Nothing was changed\. A real switch back would stop here too/);
+  assert.equal(does('', 'echo fine', 0).args, `remote rollback check T F ${w}`, 'only the word false is a real one');
+  assert.deepEqual(does('false', 'echo gone', 0), { code: 0, args: `remote rollback T F ${w}`, last: 'gone' });
+  // A rollback's dry run only looks: both of its jobs change something under dry_run=false alone.
+  const back = readFileSync(join(here, '../../../../.github/workflows/rollback-v2.yml'), 'utf8');
+  assert.match(back, /look=check\n {10}\[ "\$DRY_RUN" != false \] \|\| look=\n[^]*?remote rollback \$look "\$TO"/);
+  assert.match(back, /reseed-undo "\$RESEED" check [^\n]*\n {10}\[ "\$DRY_RUN" = false \] \|\| \{[^\n]*exit 0; \}\n[^\n]*reseed-undo "\$RESEED" run /);
+});
+
 test('move: a world whose rehearsal fails keeps its build and the other worlds move; the canary\'s, or any later failure, stops the move', async () => {
   const m = join(dir, 'kept'), data = join(m, 'data'), root = join(data, 'worlds'), rel = join(data, 'releases', sha);
   const log = join(m, 'log');
@@ -1264,12 +1332,16 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
   // #9562: Eden's facts too, exported from the repository, every def's settings in them (without, the page draws each wood
   // with trees the world does not have). A release without them comes first here, and one with small ones after it.
-  assert.deepEqual(readdirSync(join(out, 'templates')).sort(), ['eden-2026', 'empty', 'pond-village']);
+  assert.deepEqual(readdirSync(join(out, 'templates')).sort(), ['eden-2026', 'empty', 'mars-camp', 'pond-village']);
   const eden = JSON.parse(readFileSync(join(out, 'templates/eden-2026/facts.json'), 'utf8'));
   const woods = eden.things.filter((x) => x.entry === 'eden:woodland');
   assert.ok(woods.length > 100 && woods.every((x) => JSON.parse(x.params).density > 0), `${woods.length} woods, each with its settings`);
   assert.ok(eden.things.filter((x) => x.params !== undefined).length > 4000);
-  rmSync(join(out, 'templates/eden-2026'), { recursive: true });
+  // #11825: the Mars camp's too, its map read with it: what lies on its tables names what it is, or no Soul can take it.
+  const camp = JSON.parse(readFileSync(join(out, 'templates/mars-camp/facts.json'), 'utf8'));
+  const named = (entry) => camp.things.filter((x) => x.entry === entry).length;
+  assert.deepEqual(['eden:spoon', 'mars:paperback', 'mars:sketch_pad', 'mars:drawing_pencil'].map(named), [5, 1, 1, 1]);
+  for (const t of ['eden-2026', 'mars-camp']) rmSync(join(out, 'templates', t), { recursive: true });
   const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_ETC: etc, RELEASE_LIB: lib, RELEASE_SERVICES: 'directory',
     RELEASE_HEALTH_S: '1', RELEASE_DIRECTORY_URL: 'http://directory.test', RELEASE_UNITS: units, PATH: `${shim}:${process.env.PATH}` };
   assert.equal(run(['stage', out], env).status, 0);
@@ -1440,7 +1512,7 @@ esac`);
   assert.equal(JSON.parse(readFileSync(join(etc, '.placement.json.prev'), 'utf8')).build, config.build);
   // Only the three templates beside the aside folder: nothing stray the directory would list.
   assert.deepEqual(readdirSync(tpl).sort(), ['.aside', 'eden-2026', 'empty', 'mars-camp', 'pond-village']);
-  assert.deepEqual(readdirSync(join(tpl, '.aside')).sort(), ['eden-2026', 'eden-2026.own', 'mars-camp', 'mars-camp.20261126']);
+  assert.deepEqual(readdirSync(join(tpl, '.aside')).sort(), ['eden-2026', 'eden-2026.own', 'mars-camp', 'mars-camp.20261126', 'mars-camp.own']);
   assert.equal(existsSync(join(lib, '.templates.next')), false);
   for (const n of ['eden-2026', 'mars-camp']) {
     assert.match(readFileSync(join(tpl, n, 'template'), 'utf8'), /^pins new lineage \d+$/m, n);
@@ -2403,7 +2475,7 @@ test('the release log: every command `remote` runs prints no world, folder, host
   // Any other command, whatever it ends as: the next adds to the file, and an unknown world's refusal names none.
   for (const args of [['verify', sha], ['entries', 'plan', sha], ['mailbox', 'plan'], ['inbox', 'plan'], ['eden-alias', 'plan'], ['bodies', 'worlds', join(m, 'none.tar')],
     ['stream', 'binding'], ['front-door', 'plan', sha], ['placement', sha, 'check'], ['news', sha, '0.1', 'https://example.net/x', '2026-01-01'],
-    ['rollback', hash('1'), hash('2'), worlds[0]], ['move', sha, world('f', 9)], ['reseed', sha, 'check'], ['reseed-undo', '20260101T000000Z', 'check']]) clean(run(['remote', ...args], env), args.join(' '));
+    ['rollback', hash('1'), hash('2'), worlds[0]], ['rollback', 'check', hash('1'), hash('2'), worlds[0]], ['move', sha, world('f', 9)], ['reseed', sha, 'check'], ['reseed-undo', '20260101T000000Z', 'check']]) clean(run(['remote', ...args], env), args.join(' '));
   assert.match(readFileSync(kept, 'utf8'), /keeps its build[\s\S]*release\.no-such-world: ffff/);
   // The bundle's stage: its own way to the machine.
   const bundle = join(m, 'bundle');

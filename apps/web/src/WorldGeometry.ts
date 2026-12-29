@@ -8,18 +8,12 @@ import {parseBackdropHide,applyBackdropVisibility,type BackdropHide} from './Wor
 import * as THREE from 'three';
 import {ownedLiveChunk} from './owned-live-chunks.ts';
 import {parsePlatformFloors,type PlatformFloor} from '../../../mars/viewer/lib/platform-floor.ts';
-import {parseWorldShore,type WorldShore} from './WorldShore.ts';
-import {createConnectedNativeShore} from '../../../mars/viewer/app/engine-view/content/environment/connected-native-shore.ts';
-import {shoreBankEdgePositions,SHORE_BANK_EDGE_NAME} from './WorldShoreBankEdges.ts';
-import {groundOutsideTerrain,type GroundRectangle} from './WorldGround.ts';
-import {createCapturedShoreEnvironment,type CapturedShoreView} from '../../../mars/viewer/app/engine-view/content/environment/captured-shore.ts';
+import type {WorldShore} from './WorldShore.ts';
+import {groundOutsideTerrain,isMarsCamp,type GroundRectangle} from './WorldGround.ts';
+import type {CapturedShoreView} from '../../../mars/viewer/app/engine-view/content/environment/captured-shore.ts';
 import { commonsSceneMetadataV1Schema, type CommonsSceneMetadataV1 } from '@souls/engine-contract';
-import { authoredCommons, commonsFixtureAtRoot } from './WorldCommons.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
-import { createEdenCommonsEnvironment, type ContentView } from '../../../mars/viewer/app/engine-view/content/environment/commons.ts';
-import { createCommonsPaths } from '../../../mars/viewer/app/engine-view/content/environment/commons-paths.ts';
-import { createCommonsMeadow } from '../../../mars/viewer/app/engine-view/content/environment/commons-meadow.ts';
-import { createPavilionVines } from '../../../mars/viewer/app/engine-view/content/assets/pavilion-vines.ts';
+import type { ContentView } from '../../../mars/viewer/app/engine-view/content/environment/commons.ts';
 import { recordedTakeSchema, recordedTakeChunkSchema } from '@souls/protocol';
 import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {StaticRootRegistry} from './rendering/StaticRootRegistry.ts';
@@ -31,7 +25,7 @@ import {dropCoarse} from './WorldBackdropTiers.ts';
 import type { Link, Obstacle, SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
 import type { KinPlacement } from '../../../mars/viewer/app/engine-view/floaters.ts';
 import type { Take } from '../../../mars/viewer/engine/take/types.ts';
-import { isMarsCamp, MarsDesert } from './WorldMarsDesert.ts';
+import type { MarsDesert } from './WorldMarsDesert.ts';
 
 // ------------------------------------------------------------------ wire shapes
 export type Chunk = { fromTick: number; toTick: number; take: Take };
@@ -78,6 +72,17 @@ const link = (x: unknown): x is Link => obj(x) && id(x.id) && ['stairs','ladder'
 const level = (x: unknown): x is SpatialScene['levels'][number] => obj(x) && num(x.id) && num(x.y) && (x.label === undefined || typeof x.label === 'string');
 const entries = <T,>(x: unknown, accepts: (entry: unknown) => entry is T): T[] => Array.isArray(x) ? x.filter(accepts) : [];
 
+type OldLand=typeof import('./old-land.ts');
+let oldLand:OldLand|null=null;
+/** Gives this module the first worlds' land (old-land.ts), for a page or a test that has it at hand. */
+export const useOldLand=(land:OldLand)=>{oldLand=land;};
+const land=():OldLand=>{if(!oldLand)throw Error('This layout draws old land, which was not asked for first (oldLandFor)');return oldLand;};
+/** Whether a layout draws a shore, the authored commons or the Mars camp's desert. No world on the new engine has one. */
+export function wantsOldLand(x:unknown):boolean{const o=obj(x)?x:{},s=o.scene;return o.shore!==undefined||obj(s)&&(s.commons!==undefined||Array.isArray(s.surfaces)&&s.surfaces.some(q=>obj(q)&&q.id==='camp-ground'));}
+/** Before parseSceneInfo and WorldGeometry: fetches the old land if this layout draws it. The layout fails with it, and is asked for again. */
+export const oldLandFor=async(x:unknown):Promise<void>=>{if(!oldLand&&wantsOldLand(x))oldLand=await import('./old-land.ts');};
+/** What makes the boat of a shore that has one, for the people who sit in it (take-replay.ts); undefined without one. */
+export const oldBoatOf=(shore?:WorldShore)=>{const boat=shore?.metadata.boat,design=shore?.appearance;return boat&&design?()=>new (land().NativeBoatViews)(boat.layout,design.boat):undefined;};
 /** GET /v1/scene. Malformed render entries are omitted, never repaired into supports. */
 export function parseSceneInfo(x: unknown): SceneInfo {
   const o = obj(x) ? x : {};
@@ -94,7 +99,7 @@ export function parseSceneInfo(x: unknown): SceneInfo {
   const b=obj(s)?s.backdrop:null;
   const backdrop=obj(b)&&b.contract==='mars-campus-backdrop/1'&&typeof b.url==='string'&&/^\/browser\/campus\.glb(?:\?[a-zA-Z0-9=._-]+)?$/.test(b.url)&&vec3(b.at)?{contract:b.contract,url:b.url,at:b.at,hide:parseBackdropHide(b.hide)} as MarsBackdrop:undefined;
   const platforms=obj(s)&&Array.isArray(s.platforms)?parsePlatformFloors(s.platforms):undefined;
-  return { scene, buildings, kin, backdrop,assetRoot:safeRoot,...(platforms?{platforms}:{}),clock,ground:o.ground==='grass'?'grass':undefined, commons:commons?.success?commons.data:undefined, ...(o.shore===undefined?{}:{shore:parseWorldShore(o.shore,scene)}) };
+  return { scene, buildings, kin, backdrop,assetRoot:safeRoot,...(platforms?{platforms}:{}),clock,ground:o.ground==='grass'?'grass':undefined, commons:commons?.success?commons.data:undefined, ...(o.shore===undefined?{}:{shore:land().parseWorldShore(o.shore,scene)}) };
 }
 
 /** URL of a decorative building GLB, or null for a name that is not a plain file name. */
@@ -234,7 +239,7 @@ export class WorldGeometry {
     this.bounds = scene?.bounds ?? [-20, -20, 20, 20];
     if(shore){
       const {metadata,appearance}=shore;
-      this.shore=shore.profile==='connected-commons-shore/1'?createConnectedNativeShore(metadata.terrain,metadata.water):createCapturedShoreEnvironment(metadata.terrain,metadata.water,appearance);
+      this.shore=shore.profile==='connected-commons-shore/1'?land().createConnectedNativeShore(metadata.terrain,metadata.water):land().createCapturedShoreEnvironment(metadata.terrain,metadata.water,appearance);
       // Transparent water is visible scenery, not a wall for camera sightlines.
       this.shore.group.traverse(o=>{if(o.name===metadata.water.id)o.userData.cameraTransparent=true;});
       this.group.add(this.shore.group);
@@ -254,17 +259,17 @@ export class WorldGeometry {
     const backdropY=(scene?.levels.find(level=>level.id===0)?.y??0)-.02;
     groundPlanes([x0-80,z0-80,x1+80,z1+80],backdropY,this.materials.outside,'outside-ground');
     if(shore?.profile==='connected-commons-shore/1'){
-      const edge=new THREE.BufferGeometry();edge.setAttribute('position',new THREE.Float32BufferAttribute(shoreBankEdgePositions(shore.metadata.terrain,backdropY),3));edge.computeVertexNormals();
-      const banks=new THREE.Mesh(edge,this.materials.bank);banks.name=SHORE_BANK_EDGE_NAME;banks.userData.cameraTransparent=true;
+      const edge=new THREE.BufferGeometry();edge.setAttribute('position',new THREE.Float32BufferAttribute(land().shoreBankEdgePositions(shore.metadata.terrain,backdropY),3));edge.computeVertexNormals();
+      const banks=new THREE.Mesh(edge,this.materials.bank);banks.name=land().SHORE_BANK_EDGE_NAME;banks.userData.cameraTransparent=true;
       // Both banks must be readable from water and land without a duplicated mesh.
       this.group.add(banks);
     }
     if (!scene) return;
-    this.commons=authoredCommons(scene,commons);
+    this.commons=commons?land().authoredCommons(scene,commons):null;
     if(this.commons){
-      this.scenery=[createEdenCommonsEnvironment(()=>0),createCommonsPaths(),createCommonsMeadow(()=>0)];
+      this.scenery=[land().createEdenCommonsEnvironment(()=>0),land().createCommonsPaths(),land().createCommonsMeadow(()=>0)];
       for(const view of this.scenery)this.group.add(view.group);
-      this.vines=createPavilionVines();this.vines.group.position.set(9,0,-5);this.vines.group.visible=false;this.group.add(this.vines.group);
+      this.vines=land().createPavilionVines();this.vines.group.position.set(9,0,-5);this.vines.group.visible=false;this.group.add(this.vines.group);
     }
     for (const s of scene.surfaces) {
       const w = s.obb.half[0] * 2, d = s.obb.half[1] * 2;
@@ -292,7 +297,7 @@ export class WorldGeometry {
     }
     for (const l of scene.links) if (l.kind === 'stairs' && l.path.length > 1) this.group.add(this.stairs(l));
     // Mars only: the desert around the camp, outside its walkable ground (WorldMarsDesert.ts; Mars lane PM-R047)
-    if (ground !== 'grass' && isMarsCamp(scene)) { this.desert = new MarsDesert(scene); this.group.add(this.desert.group); }
+    if (ground !== 'grass' && isMarsCamp(scene)) { this.desert = new (land().MarsDesert)(scene); this.group.add(this.desert.group); }
   }
 
   setAssetRoot(assetRoot:string){if(/^\/world-assets\/[a-z0-9][a-z0-9_-]{0,63}$/.test(assetRoot))this.assetRoot=assetRoot;}
@@ -335,8 +340,8 @@ export class WorldGeometry {
   /** Synchronize depiction to this sampled frame; never moves the native fixtures. */
   setRecordedFixtures(entities:Readonly<Record<string,SampledEntity>>,records:Readonly<Record<string,{def:string;kind:string}>>) {
     if(this.disposed||!this.commons)return;
-    for(const [mesh,id] of this.replacements)mesh.visible=!commonsFixtureAtRoot(this.commons,id,entities,records);
-    if(this.vines)this.vines.group.visible=commonsFixtureAtRoot(this.commons,'commons-pavilion',entities,records);
+    for(const [mesh,id] of this.replacements)mesh.visible=!land().commonsFixtureAtRoot(this.commons,id,entities,records);
+    if(this.vines)this.vines.group.visible=land().commonsFixtureAtRoot(this.commons,'commons-pavilion',entities,records);
   }
 
   private box(mat: THREE.Material, cx: number, y0: number, cz: number, sx: number, sy: number, sz: number, yaw = 0) {
