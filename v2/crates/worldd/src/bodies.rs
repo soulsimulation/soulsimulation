@@ -1617,7 +1617,7 @@ impl Bodies {
     /// The invariant that no body stands below what it stands on (#5916): every body the mover holds, against the
     /// town's ground ([`Town::sunk`]). One newly sunk is named on the world's error output, by
     /// [`sim::walk::town::BODY_SUNK`]; the count is the world's health (`sunk`). Nothing is moved: a sunk body is a
-    /// fault to explain, not to hide.
+    /// fault to explain, not to hide. One on its way up to a floor that was just raised under it (#11410) is none.
     fn sunk_after_tick(&mut self) {
         let now: BTreeSet<Id> = self
             .runner
@@ -1625,6 +1625,9 @@ impl Bodies {
             .bodies()
             .filter_map(|b| {
                 let below = self.town.sunk(b)?;
+                if self.runner.controller.rises_with_floor(b.id) {
+                    return None;
+                }
                 if !self.sunk.contains(&b.id) {
                     eprintln!(
                         "worldd: {}: {} at ({}, {}, {}) µm, {below} µm below what it stands on",

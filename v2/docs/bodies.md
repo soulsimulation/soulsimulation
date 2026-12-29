@@ -432,8 +432,9 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   The sit, lie or standing slot then waits (#8853): it is held and asked again each tick, nothing reserved and nothing
   moved, for at most 60 s from the first tick the way was found so taken (`forms::WAY_WAIT`), whatever that body does
   next. The one who waits is told once in its receipt (`souls:place-way-waits`; field 8 names the thing and the body
-  and says the sit starts by itself), and again only when the body in the way changes. Each body the wait names is
-  told once by `souls:make-way`, written on the one who waits: 1 who waits, 2 its intent, 3 the still body, 4 the
+  and says the sit starts by itself), and again only when the body in the way changes. A sit whose cabin is not at a
+  ride's platform yet waits there and is told the same way, once, with the seconds until it comes (#11813). Each body
+  the wait names is told once by `souls:make-way`, written on the one who waits: 1 who waits, 2 its intent, 3 the still body, 4 the
   thing, 5 until (world time, µs), 6 the place the line runs to (#8941: `{1: floor, 2: [x, y, z] µm in its frame}`,
   a place to stand's value without `again`; left out when that floor or the thing is a closed container or in
   one, `Closed::holds`, and field 4 too when the thing is), so its Soul steps off
@@ -524,7 +525,10 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   done on the ground (`ground` in `content/moves`: push-ups, sit-ups, stargazing, yoga) is refused it
   `move-needs-ground`, the move and the slot's thing in its words (#5729): the slot keeps it on its feet. One marked `lying` as well (sit-ups, stargazing) is made by a body lying in a slot, on a
   bench or in a hammock, its legs the slot's; a body that sits is refused it `resource-held`. On open ground
-  or a floor, not in a slot, it makes them as any move. A form
+  or a floor, not in a slot, it makes them as any move, on ground that is free: as long as the body is tall and as wide
+  as it is, with nobody else and no thing in it (#11864, `sim::forms::free_ground`). Where that is not free the body turns,
+  or walks at most 3 m by a walk of its own act; with no such place it is refused `no-free-ground`. An act of its own that
+  ends in a posture on the ground (`sit`, `kneel`, `lie`) does the same before it ends. A form
   whose last walk is to the standing slot it hands the actor into, followed only by moves with no point and pauses,
   is handed in right after that walk, before its moves; its effect lands at that hand-off, and its run holds only that
   slot, not the whole thing (#5873: each dancer's turn holds its own spot, so several dance at once). A standing slot

@@ -81,6 +81,9 @@ export function browserQuality(): QualitySettings {
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   return pickQualityTier({ search: typeof location === 'undefined' ? '' : location.search, coarsePointer: coarse, screen: typeof screen === 'undefined' ? [0, 0] : [screen.width, screen.height], deviceMemory: (navigator as { deviceMemory?: number }).deviceMemory });
 }
+/** #11376: whether a world opens on its heart (camera/heart.ts) and the camera travels from there to the first scene (camera/first-move.ts).
+ *  Not on a phone, whose cover would go later for it: there it opens as before. This line is the whole switch. */
+export const opensOnHeart = (): boolean => browserQuality().tier !== 'phone';
 /** #9588: may still things freeze, and be merged into larger meshes? Not in a picture page (?shot), where every thing stays by
  *  itself; `?shot&merged` lets it, so that what is timed or looked at there is what a visitor's page draws. */
 export const stillMayFreeze = (search: string): boolean => { const q = new URLSearchParams(search); return !q.has('shot') || q.has('merged'); };

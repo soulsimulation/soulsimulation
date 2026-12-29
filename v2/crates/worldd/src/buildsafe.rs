@@ -731,7 +731,10 @@ pub fn with_buildings(
 /// no box onto a Soul: there is none, and one set later is judged where it stands.
 ///
 /// A path or area thing on the open ground (one carrying a line or an outline, fields 16 and 11) is judged by that
-/// shape in the world's frame instead (#6732): its node stands at the frame's origin, wherever its shape runs.
+/// shape in the world's frame instead (#6732): its node stands at the frame's origin, wherever its shape runs. One no
+/// higher than a step ([`sim::ground::STEP`]: a path, a painted patch, a lawn) is walked on and buries nobody (#11240).
+/// Any other thing no higher than a step (a mat, a low platform) buries nobody of whom `free` says that they stand or walk
+/// freely on their feet (#11410): the ground as it comes out there has the last word, and raises them, or refuses.
 ///
 /// A set of a thing's part field that would turn the part through a Soul is refused `edit.in-the-swing` first
 /// (#8354, [`crate::swing::edit_clear`]).
@@ -740,6 +743,7 @@ pub fn bounds_clear(
     planned: &sim::edit::Planned,
     entries: &Json,
     souls: &[Who],
+    free: &dyn Fn(replica::ids::Id) -> bool,
     names: replica::ids::Minter,
 ) -> Result<(), replica::edit::Refused> {
     use replica::edit::{Op, Ref, Unsafe};
@@ -889,6 +893,9 @@ pub fn bounds_clear(
             .filter(|n| n.parent() == ground)
             .and_then(|n| Shape::of(n.fields()));
         if let Some(shape) = shape {
+            if h <= sim::ground::STEP {
+                continue;
+            }
             for (who, at) in &feet {
                 if (0..=h * 1000).contains(&at.y) && shape.holds([at.x, at.z]) {
                     let u = Unsafe {
@@ -926,7 +933,7 @@ pub fn bounds_clear(
             let inside = p.x.abs() * 2 <= w * 1000
                 && p.z.abs() * 2 <= d * 1000
                 && (0..=h * 1000).contains(&p.y);
-            if inside {
+            if inside && !(h <= sim::ground::STEP && free(who.body)) {
                 let u = Unsafe {
                     name: replica::edit::BURIES,
                     soul: who.soul,
@@ -2016,8 +2023,10 @@ fn held_at(
     }
     let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
     let local = sim::setdown::body_on(tree, frame, pose.position, &given, now).ok()?;
+    // By the town, which has the land read: the tree alone would read every floor of the world, for each body in a place.
+    let deck = |thing| town.deck_under(thing);
     let (floor, point, _) =
-        crate::edit_places::on_floor(tree, Some(town.ground), frame.node, local)?;
+        crate::edit_places::on_floor_with(tree, Some(town.ground), (frame.node, local), deck)?;
     Some((floor, point))
 }
 
@@ -2154,6 +2163,16 @@ mod i9097_held_at_tests {
                     .unwrap(),
                 ),
                 ("things", J::Arr(a)) => {
+                    // Things all over the ground, which nobody asks of.
+                    for k in 0..200 {
+                        let (x, z) = (5_000 * (k % 20), 20_000 + 5_000 * (k / 20));
+                        a.push(
+                            parse(&format!(
+                                r#"{{"id":"far-{k}","def":"core-stage@1","ref":"core-stage@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"far-{k}"}}"#
+                            ))
+                            .unwrap(),
+                        );
+                    }
                     for (id, x, course) in [("stage", -5_000, ""), ("raft", 5_000, r#","course":{"stations":[[300000000,0,0,10000000],[400000000,0,0,10000000]],"shape":2,"speed":1000000,"t0":0,"within":1000000000}"#)] {
                         a.push(
                             parse(&format!(
@@ -2197,6 +2216,14 @@ mod i9097_held_at_tests {
         let (x, z) = (-5_000_000, -10_000_000);
         let at = held_at(&town, Some(&*points), 50_000_000, seated(stage)).expect("placed");
         assert_eq!(at.0, ground, "on the open ground");
+        // The clock asks this of each body in a place, some ticks of a carry: it reads the thing, not the world.
+        town.tree.reset_reads();
+        held_at(&town, Some(&*points), 50_000_000, seated(stage)).expect("placed again");
+        let (nodes, _) = town.tree.reads();
+        assert!(
+            (1..100).contains(&nodes),
+            "{nodes} nodes read, with 200 things elsewhere"
+        );
         assert!(
             (at.1.x - x).abs() <= 1 && (at.1.z - (z - 3_000_000)).abs() <= 1,
             "3 m along the stage, not at its origin: {at:?}"

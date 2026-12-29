@@ -1,8 +1,8 @@
 # Scaling: what it is for, and how to stay honest about it
 
 Read this before any work whose point is that Souls carries more: more Souls, more agents acting, more people
-watching, more worlds. It states the goal and the rules. It is not a plan; the current plan is the server lane's tracker
-([#6395](https://github.com/soulsimulation/soulsimulation/issues/6395)) of the plan [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385). Mechanisms are in [worlds](worlds.md) and `v2/docs`.
+watching, more worlds. It states the goal and the rules. It is not a plan; the current one is under "Fast" and "Stays up" in
+[#6385](https://github.com/soulsimulation/soulsimulation/issues/6385). Mechanisms are in [worlds](worlds.md) and `v2/docs`.
 
 ## The goal
 

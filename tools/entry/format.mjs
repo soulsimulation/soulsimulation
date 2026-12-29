@@ -576,7 +576,7 @@ export function validateEntry(entry) {
   if (entry.geometry !== undefined) {
     if (!isObj(entry.geometry)) err('geometry', 'an object');
     else {
-      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'deck', 'border', 'doorway', 'while', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
+      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'deck', 'border', 'doorway', 'while', 'under', 'clear_mm', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
       // The thing's own walk boxes, [cx, cz, hx, hz, yaw_mdeg, y0, y1] in whole mm, as the engine reads them (solids_of).
       const sol = entry.geometry.solids_mm;
       const boxed = v => Array.isArray(v) && v.length > 0 && v.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]);
@@ -642,6 +642,9 @@ export function validateEntry(entry) {
       if (entry.geometry.front !== undefined && !FRONTS.includes(entry.geometry.front)) err('geometry.front', `one of ${FRONTS.join(', ')}: "z" is the front the frame names, "none" a thing with no front (a round table)`);
       // The ground under its slots (E107): "boxed", the default, blocks the span of its legs up to a seat or a top; "open" never does (a rack's parts).
       if (entry.geometry.under !== undefined && !['boxed', 'open'].includes(entry.geometry.under)) err('geometry.under', '"boxed" (the default) or "open": whether the ground under its slots is blocked');
+      // How far round its middle nobody sits, kneels or lies down on the ground, as worldd's acts/free_ground.rs reads it (#11864).
+      const clear = entry.geometry.clear_mm;
+      if (clear !== undefined && !(isInt(clear) && clear >= 1 && clear <= 2500)) err('geometry.clear_mm', 'a whole number of mm, 1 to 2500: how far round its middle nobody sits or lies down on the ground');
     }
   }
 
@@ -880,7 +883,7 @@ function children(table, err) {
  *  form: its take arms a world form by "timer", and that form sets the count (#6369). Free to take for now: buying, lending
  *  and debts are not here. What a stocked thing carries by reference (a book's title and first page) comes from a
  *  library the world's creator supplies; the entry only names the text fields. */
-export const STOCK_KEYS = ['kind', 'count', 'take', 'carries'];
+export const STOCK_KEYS = ['kind', 'count', 'take', 'carries', 'draw'];
 function stock(entry, err) {
   const table = section(entry, 'stock', err), state = section(entry, 'state', err), forms = section(entry, 'forms', err);
   for (const [name, s] of Object.entries(table)) {
@@ -896,6 +899,14 @@ function stock(entry, err) {
     if (!(typeof s.count === 'string' && isObj(f))) err(`${p}.count`, 'names a state field of this kind: how many are left');
     else if (!(f.type === 'int' && f.unit === 'count' && f.min === 0 && isInt(f.max) && f.max > 0 && isInt(f.default) && f.default >= 0 && f.default <= f.max)) err(`${p}.count`, `"${s.count}" is an int field in unit count with a min of 0 and a max above 0, its default within them: stock is a count and it runs out`);
     if (s.carries !== undefined && !(Array.isArray(s.carries) && s.carries.length > 0 && s.carries.length <= 4 && s.carries.every(c => typeof c === 'string' && IDENT.test(c)))) err(`${p}.carries`, 'one to four text fields of the yielded kind that come by reference from the world\'s library (a book\'s title and first page)');
+    if (s.draw !== undefined) {
+      if (!isObj(s.draw)) err(`${p}.draw`, 'what a copy holds where the world\'s stock file has no row for this kind: {"library": "books"}');
+      else {
+        only(s.draw, ['library'], `${p}.draw`, err);
+        if (!(typeof s.draw.library === 'string' && IDENT.test(s.draw.library))) err(`${p}.draw.library`, 'the name of the library its rows come from');
+        if (s.carries === undefined) err(`${p}.draw`, 'a draw gives the fields "carries" names, so this stock needs "carries"');
+      }
+    }
     const t = forms[s.take], tp = `${p}.take`;
     if (!(typeof s.take === 'string' && isObj(t))) { err(tp, 'names the form of this kind that takes one'); continue; }
     const needs = Array.isArray(t.needs) ? t.needs : [], effects = Array.isArray(t.effects) ? t.effects : [];
@@ -1221,6 +1232,8 @@ function vehicle(entry, err) {
 
 /** How long a line stands at a stop at least, ms: a rider crosses to it in two seconds, or off it (sim's `CROSSING`). */
 const LINE_STANDS_MS = 5000;
+/** How long any other ride stands at a stop at most, ms. */
+const STANDS_MOST_MS = 600_000;
 
 /** A ride's line (#10182): its stops lie apart in the world, so the whole thing goes from one to the next with its riders. */
 function line(entry, r, slots, points, err) {
@@ -1252,7 +1265,7 @@ function line(entry, r, slots, points, err) {
 function ride(entry, err) {
   const r = entry.ride, slots = isObj(entry.slots) ? entry.slots : {}, points = isObj(entry.points) ? entry.points : {}, forms = isObj(entry.forms) ? entry.forms : {};
   if (!isObj(r)) { err('ride', 'an object: {"seats", "stops", "returns", "start", "speed_mm_s", "ground"}, or with a "line" for stops that lie apart'); return; }
-  only(r, r.line === undefined ? ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'ground'] : ['seats', 'line', 'returns', 'speed_mm_s', 'turn_mm', 'ground'], 'ride', err);
+  only(r, r.line === undefined ? ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'stands_ms', 'ground'] : ['seats', 'line', 'returns', 'speed_mm_s', 'turn_mm', 'ground'], 'ride', err);
   if (entry.owner !== 'thing') err('owner', 'a ride is a thing');
   if (!Array.isArray(entry.geometry?.bounds_mm)) err('geometry.bounds_mm', 'a ride says its size: the bounds');
   speed(r, 'ride', err);
@@ -1262,6 +1275,7 @@ function ride(entry, err) {
   if (!Array.isArray(r.stops) || r.stops.length < 2) err('ride.stops', 'two or more stand points, in the order of the trip');
   else r.stops.forEach((n, i) => { if (points[n]?.role !== 'stand') err(`ride.stops.${i}`, 'names a point of this kind whose role is stand'); });
   if (typeof r.returns !== 'boolean') err('ride.returns', 'true if the trip goes back the way it came, false if it ends at the last stop');
+  if (r.stands_ms !== undefined && !(isInt(r.stands_ms) && r.stands_ms >= LINE_STANDS_MS && r.stands_ms <= STANDS_MOST_MS)) err('ride.stands_ms', `how long it stands at each stop, whole milliseconds, ${LINE_STANDS_MS} to ${STANDS_MOST_MS}`);
   const f = forms[r.start];
   if (!(typeof r.start === 'string' && isObj(f) && f.starts === 'act')) err('ride.start', 'names the form of this kind that an actor starts the trip with');
 }

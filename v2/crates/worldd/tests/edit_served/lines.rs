@@ -1592,7 +1592,7 @@ fn i10182_one_whose_entry_lost_its_line_comes_to_a_stand() {
 #[test]
 fn i10182_nothing_is_put_where_it_is_or_is_about_to_go() {
     let l = seeded("line-put", &ALL);
-    // Served once, until what it wrote can be read: its log's first part, and the header its views' thread writes later.
+    // Served once, until what it wrote can be read: its log's first part.
     let (first, _) = l.serve(&[]);
     l.until("it is laid", |c| !c.calls.is_empty());
     drop(first);
