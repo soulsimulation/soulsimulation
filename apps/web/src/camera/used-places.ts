@@ -32,7 +32,7 @@ export class UsedPlaces implements Shows {
     this.uses = this.uses.filter((u) => t - u.at < P.long).slice(1 - P.most);
     this.uses.push({ eye: [eye[0], eye[1], eye[2]], dx: x / l, dz: z / l, far: Math.hypot(this.lead[0] - eye[0], this.lead[2] - eye[2]), at: t });
   }
-  /** The room filmed last, once `within` pictures in a row were taken in it: then one from outside through a door comes first, face or not. */
+  /** The room filmed last, once `within` pictures in a row were taken in it: then one from outside through a door that shows a face comes first. */
   private out: RoomPlan['ring'] | null = null;
   /** Whether somebody walks in the room a place is looked for in. */
   private walked = false;
@@ -55,7 +55,7 @@ export class UsedPlaces implements Shows {
     const ago = this.now - Math.max(-Infinity, ...uses.map((u) => u.at));
     // (somebody who walks about in the room comes by every place in it: filmed as without this rule, from its edges)
     if (this.walked) return;
-    s.score -= (this.beside(e) ? 6 * OLD : 0) + (this.inVain(e) ? 3 * OLD : 0) + (ago < P.just ? 2 * OLD : ago < P.again ? OLD * 0.4 : 0) + (this.out && !inRing(this.out, e[0], e[2]) ? -OLD * 0.2 : faces.length ? 0 : OLD * 0.8) + P.cost * (uses.length + (was && Math.max(was / d, d / was) < P.size ? 1 : 0)) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
+    s.score -= (this.beside(e) ? 6 * OLD : 0) + (this.inVain(e) ? 3 * OLD : 0) + (ago < P.just ? 2 * OLD : ago < P.again ? OLD * 0.4 : 0) + (!faces.length ? OLD * 0.8 : this.out && !inRing(this.out, e[0], e[2]) ? -OLD * 0.2 : 0) + P.cost * (uses.length + (was && Math.max(was / d, d / was) < P.size ? 1 : 0)) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
   }
   /** Who is drawn near the shot's first Soul: gathered once a frame, when a place is looked for. */
   private around: { drawn: Drawn; by: { p: readonly number[]; walks: boolean }[] } | null = null;

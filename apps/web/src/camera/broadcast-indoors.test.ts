@@ -497,6 +497,9 @@ test('#10945: after four pictures in a row from inside a small room one is taken
   // (one shot that moves through the room is one picture)
   places.at(200, two, lead, () => false).stood([0.6, 1.55, 0.6], lead); for (let k = 0; k <= 90; k++) places.at(210 + k / 10, two, lead, () => false).stood([0.6 + k * 0.05, 1.55, 4.4], lead);
   assert.equal(less(), false);
+  // (from there only a back shows: the room's faces come first)
+  two.a.yaw = 0; for (const [k, at] of ([[0.6, 0.6], [5.4, 0.6], [0.6, 4.4], [5.4, 4.4]] as const).entries()) places.at(300 + k * 10, two, lead, () => false).stood([at[0], 1.55, at[1]], lead);
+  assert.equal(less(), false);
 });
 
 test('#10945: no place is taken where somebody stands', () => {
