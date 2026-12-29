@@ -431,8 +431,10 @@ where it stepped off.
     With `11: [[act, ...], times]` and nothing else it is a question too (#11555): the acts, each a Soul's intent as its
     bytes, are done in turn by a stand-in in a throwaway copy of what stands within 15 m of the first one's target, at most
     24 in all, by this same program in a process of its own (`worldd::tryout`). The answer is `{1: actor, 2: sequence, 3: 7, 4:
-    told}`: for each act the receipt or the refusal a Soul would get and what changed, then what began by itself, or a refusal
-    `try.<why>` (`try.busy`: ask again). Nothing is written, and an operator is told a field kept from it as if never set.
+    told}`: for each act the receipt or the refusal a Soul would get and what changed, then what began by itself in the ten
+    minutes after, or a refusal `try.<why>` (`try.busy`: ask again). Nothing is written, and an operator is told a field kept from it as if never set.
+    It looks no longer than a minute at a copy where nothing is under way, due in those ten minutes or changing, and says how
+    long it looked and why it stopped (`tryout::stopped`).
     An undo takes back what its edit wrote and still reads as the edit left it; what has changed since stays and is
     named (rule 8, #10401). A removed thing comes back with its pending timers, due when they were. An undo is in the
     log as the changes it wrote, so a replay never works it out again. For the question, nothing is written: no part,

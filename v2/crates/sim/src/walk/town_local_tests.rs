@@ -2551,7 +2551,13 @@ fn judged_and_put_on(
         if !t.surfaces.contains_key(&on) && refused.contains(&on) {
             continue;
         }
-        if *stays != anew.relocate(b).is_ok_and(|now| now.pose == b.pose) {
+        // At their very place, on a floor at most a step higher or lower than theirs was (#11410).
+        let same = |mut now: Pose| {
+            let off = now.position.y - b.pose.position.y;
+            now.position.y = b.pose.position.y;
+            now == b.pose && crate::mover::within_a_step(off)
+        };
+        if *stays != anew.relocate(b).is_ok_and(|now| same(now.pose)) {
             let (at, tall) = (b.pose.position, b.height_mm);
             wrong.push(format!("{tall} mm at {at:?} stays {stays}"));
         }
