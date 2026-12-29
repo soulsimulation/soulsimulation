@@ -641,3 +641,10 @@ test('#10945: in a world with views nobody holds the camera: a ride makes room w
     assert.ok(longest <= 60, say); if (what === 'ride') assert.ok(longest <= 30 && on / n < .75, say); else assert.ok(on / n > .4, `shown for what it does: ${say}`);
   }
 });
+test('#10945: a rider no picture shows is no choice while anybody else is there, nor somebody to go over to',()=>{
+  const at=(shut:boolean,others:boolean)=>(t:number):DirectorInput=>({bodies:[{...body('r',60,0,'sit',20),riding:true},...(others?[body('b',0,0)]:[])],speaking:new Map(),now:t,landmarks:[],...(shut?{shut:new Set(['r'])}:{})});
+  const d=()=>new WorldDirector(3,{cast:true});
+  assert.ok(run(d(),at(false,true),0,90).includes('ride:r'),'one who is seen has turns');
+  assert.ok(!run(d(),at(true,true),0,90).includes('ride:r'),'one who is not has none');
+  assert.deepEqual(run(d(),at(true,false),0,30),['ride:r'],'with nobody else there, still that one');
+});

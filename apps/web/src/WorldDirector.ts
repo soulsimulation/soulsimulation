@@ -56,6 +56,8 @@ export type DirectorInput = {
   awakeUnseen?: boolean;
   /** #11099: whom the world itself calls asleep, whatever their bodies do: one afloat, on a chair. Who is not named is awake. */
   asleep?: ReadonlySet<string>;
+  /** #10945: riders the page has looked for and no picture shows: shut in what they ride. */
+  shut?: ReadonlySet<string>;
   /** #5182: the page's daylight (0 night, 1 noon), or null/absent when unknown (then never night). */
   daylight?: number | null;
   /** #11377: the scene is looked for behind the opening view: nobody sees a change of choice, so none waits for a cut. */
@@ -562,6 +564,8 @@ export class WorldDirector {
     for (const aliases of [this.talkBanned, this.talkCooling]) for (const [k, until] of aliases) if (until <= now) aliases.delete(k);
     // (#6510: with stories, an arrival is a story of its own, broadcast-events.ts)
     const raw = candidates({ ...input, arrivals: input.arrivals ?? (input.stories ? new Map() : this.arrivals(input)) });
+    // (#10945: nor is a ride nobody is seen on, while there is anything else)
+    if (input.shut?.size) { const open = raw.filter(c => !(c.key.startsWith('ride:') && input.shut!.has(c.focus))); if (open.length || views.length) raw.splice(0, raw.length, ...open); }
     this.normalizeTalk(raw); this.offered = [...raw];
     // (#10945: nor is a Soul asleep alone)
     const dozes = this.atItAt.size && (stood < CARRY_HOLD || views.length) ? new Set(input.bodies.filter(b => !isUp(b, input)).map(b => b.id)) : null;
@@ -654,7 +658,7 @@ export class WorldDirector {
   /** #10945: whether somebody awake does something, or did up to SOMEBODY_AT_IT s ago: moves something, carries, dances, rides, talks. */
   private atIt(input: DirectorInput): boolean {
     const now = input.now, says = (id: string) => { const s = input.speaking.get(id); return !!s && now - s.at < SPEECH_RECENT; };
-    for (const b of input.bodies) if (b.riding || (isUp(b, input) && (doing(b).score >= ACTING || says(b.id)))) {
+    for (const b of input.bodies) if ((b.riding && !input.shut?.has(b.id)) || (isUp(b, input) && (doing(b).score >= ACTING || says(b.id)))) {
       this.atItAt.set(b.id, now);
       if (this.hushed.delete(b.id)) { this.cooling.delete('soul:' + b.id); this.cooling.delete('group:' + b.id); }
     }
