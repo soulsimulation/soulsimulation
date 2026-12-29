@@ -295,13 +295,14 @@ const HUT_BICYCLE: Thing = Thing {
     ..BICYCLE
 };
 
-/// #11936: four sheds of the library in a world with a [`SHED_BICYCLE`], nearest to it first; the third stands in the pen
-/// that has no gate.
-const SHEDS: [(&str, [i64; 2]); 4] = [
+/// #11936: sheds of the library in a world with a [`SHED_BICYCLE`], nearest to it first; the third stands in the pen that
+/// has no gate, the last is a second one at the first one's spot.
+const SHEDS: [(&str, [i64; 2]); 5] = [
     ("shed-near", [40_000, -20_000]),
     ("shed-far", [70_000, -50_000]),
     ("shed-in-the-pen", [-20_000, -64_000]),
     ("shed-farthest", [25_000, -80_000]),
+    ("shed-near-again", [40_000, -20_000]),
 ];
 const SHED_BICYCLE: Thing = Thing {
     name: "shed-bicycle",
@@ -944,9 +945,14 @@ fn i11936_a_steer_that_names_no_place_is_told_where_the_bicycle_can_go() {
         "{why}"
     );
     let at = |k: usize| why.find(&show(shed(k)));
-    assert!(at(0).is_some() && at(0) < at(1) && at(1) < at(3), "{why}");
+    let near = if at(0).is_some() { 0 } else { 4 };
+    assert!(
+        at(near).is_some() && at(near) < at(1) && at(1) < at(3),
+        "{why}"
+    );
+    assert!(at(0).is_none() || at(4).is_none(), "one spot, once: {why}");
     assert!(at(2).is_none(), "the pen has no gate: {why}");
-    let (it, first) = (show(place.thing), show(shed(0)));
+    let (it, first) = (show(place.thing), show(shed(near)));
     assert!(
         why.ends_with(&format!("; next: steer on {it} with toward {first}")),
         "{why}"
@@ -959,7 +965,7 @@ fn i11936_a_steer_that_names_no_place_is_told_where_the_bicycle_can_go() {
     let pen = a.act("eden:steer", Some(place.thing), toward(shed(2)));
     println!("into the pen: {pen:?}");
     assert!(pen.is_err(), "no way into the pen");
-    a.done("eden:steer", place.thing, toward(shed(0)));
+    a.done("eden:steer", place.thing, toward(shed(near)));
     let ride = place.stands(Duration::from_secs(120));
     let end = ride.now().at;
     println!(

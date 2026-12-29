@@ -27,7 +27,8 @@ const ASKED: usize = 256;
 /// [`SHORT_OF_SHORE`] off, and its way is looked at every metre.
 const REACHED: i64 = SHORT_OF_SHORE + 1_000_000;
 /// How far its way there takes it at least for a place to be named, µm: nearer, it lies at that place already, and a steer
-/// there would not move it.
+/// there would not move it. As far from where the way to each place named before it ends: nearer, it is the same spot
+/// under another name.
 const MOVES: i64 = 2_000_000;
 /// The most places a way is searched to for one steer on level ground, nearest first.
 const SEARCHED: usize = 8;
@@ -114,15 +115,26 @@ impl Acts {
             })
         };
         let about = self.places_about(tree, body, (vehicle, entry), place, now);
+        // Two places at one spot are searched and named as one.
+        let mut spots: Vec<[i64; 2]> = Vec::new();
         let asks: Vec<Near> = (about.into_iter())
             .filter(|p| p.far >= OFF)
+            .filter(|p| {
+                let off = |q: &[i64; 2]| (p.to[0] - q[0]).abs().max((p.to[1] - q[1]).abs());
+                let new = spots.iter().all(|q| off(q) >= MOVES);
+                if new {
+                    spots.push(p.to);
+                }
+                new
+            })
             .take(SEARCHED)
             .collect();
         (!asks.is_empty()).then(|| Where::new((form, key), asks))
     }
 
     /// The landings and the shores on the vehicle's ground that `leads` takes it to, nearest first, each with how far it
-    /// is, whole metres: none it is over or lies at already, and none kept from `body`.
+    /// is, whole metres: none it is over or lies at already, none that ends where one named before it does, and none kept
+    /// from `body`.
     fn places_it_reaches(
         &self,
         tree: &Tree,
@@ -144,13 +156,18 @@ impl Acts {
             }
         };
         let about = self.places_about(tree, body, (vehicle, entry), place, now);
+        let mut ends = vec![[leads.here.x, leads.here.z]];
         (about.iter().take(ASKED))
             .filter(|p| {
                 let Ok(end) = leads.to(p.to) else {
                     return false;
                 };
                 let off = |p: [i64; 2]| (end.x - p[0]).abs().max((end.z - p[1]).abs());
-                off(p.to) <= REACHED && off([leads.here.x, leads.here.z]) >= MOVES
+                let new = off(p.to) <= REACHED && ends.iter().all(|&p| off(p) >= MOVES);
+                if new {
+                    ends.push([end.x, end.z]);
+                }
+                new
             })
             .map(|p| (p.id, p.metres()))
             .take(NAMED)
@@ -202,7 +219,8 @@ mod tests {
     use replica::ids::Scope;
 
     /// #11936: what each boat of all of Eden is told from where it lies, and how long that takes, and how long it takes to
-    /// find what a way is searched to for each thing driven there: both are worked out on the world's clock. Needs the facts file, as the rows of [`crate::acts::tests`] on all of Eden.
+    /// find what a way is searched to for each thing driven there: both are worked out on the world's clock. Needs the
+    /// facts file, as the rows of [`crate::acts::tests`] on all of Eden.
     #[test]
     #[ignore = "needs the Eden 2026 facts file"]
     fn i11936_every_boat_of_eden_is_told_where_to_in_time() {
