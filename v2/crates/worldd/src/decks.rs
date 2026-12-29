@@ -593,7 +593,7 @@ pub fn stand_up(
     let mut open = Vec::new();
     let mut stay: BTreeSet<Id> = first.iter().map(|f| f.0).collect();
     let given = given_boxes((tree, header), entries, bodies, first, &mut open);
-    let written = |([boxes, first], mut left): Given| {
+    let mut written = |([boxes, first], mut left): Given| {
         let mut out = standing(tree, &boxes, now)?;
         for (id, _) in first {
             stay.remove(&id);
