@@ -40,7 +40,8 @@ export const WORLD_BATCH = 512;
 /** Every live node of the replica's copy in id order, each through `rec` as it is read: the ids (its query 5: every node it has
  *  had since its baseline), then the nodes a few hundred at a time (query 7). One snapshot of them all is the same nodes, but
  *  costs a big world's worker 60 MB of WASM memory that is never given back and as much again in Maps, which a phone does not have
- *  (#8120). `snapshot` where the replica does not answer (an older one). */
+ *  (#8120). `snapshot` where the replica does not answer (an older one). Query 5 names what changed ABOVE a version: a node of
+ *  version 0 would be left out, but a baseline gives every node its own version, and nothing in the engine writes a 0. */
 export function everyNode<R>(query: (which: number, arg: unknown) => unknown, snapshot: () => Map<number, unknown>[], rec: (v: Map<number, unknown>) => R): R[] {
   type Id = [Uint8Array, number | bigint];
   const order = ([a, m]: Id, [b, n]: Id) => { for (let i = 0; i < a.length && i < b.length; i++) if (a[i] !== b[i]) return a[i]! - b[i]!; return a.length - b.length || (m < n ? -1 : m > n ? 1 : 0); };
