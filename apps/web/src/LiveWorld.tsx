@@ -124,7 +124,9 @@ import { ShadowTurns } from './rendering/ShadowTurns.ts';
 import { GodWorldLiving, calendarClock, entityWorldState, godTourViews, momentCuts, parseShotHour, shotClockAt, skyDrawn, stagedHours, whenShotClock } from './world-env.ts';
 import { setFleeSources, AFLOAT } from './gen-mesh/motion.ts';
 import { WorldLightning } from './WorldLightning.ts';
-import { worldArrivalPose } from './arrival-shot.ts';
+import { travels, worldArrivalPose } from './arrival-shot.ts';
+import { soulsAt } from './camera/souls-at.ts';
+import { loadHeart } from './camera/heart-load.ts';
 import { anyPersonInView } from './people-in-view.ts';
 import { setAssetLoader } from './gen-mesh/gltf-assets.ts';import { worldResolution, rendererName, softwareRenderer } from './adaptive-resolution.ts';import { browserQuality, stillMayFreeze } from './quality-tier.ts';import { WorldDistanceDetail } from './WorldDistanceDetail.ts';import { WorldMeshLod, PHONE_MESH_LOD, DESKTOP_MESH_LOD, workerSimplifier, type Simplifier } from './WorldMeshLod.ts';import { WorldFarStandIns, PHONE_STAND_INS, rendererSnapshotter } from './WorldFarStandIns.ts';import { captureTexturePreparation, fitTextures, compileSceneAsync, compileMeshes, setTextureRenderer, warmReadyProgramMetadata } from './gen-mesh/texture-budget.ts';
 // P1 phones: the god panel and the constitution card are lazy chunks, mounted once the arrival card has gone (20 s cap), or
@@ -438,8 +440,9 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     const farStandIns=quality.tier==='phone'&&quality.detail&&!phoneOff.has('cards')?new WorldFarStandIns(PHONE_STAND_INS,rendererSnapshotter(renderer)):null;if(farStandIns)scene.add(farStandIns.group);  // lane phones: flat cards for far scattered things
     // the next look (rendering/look): off unless ?look=next or the world says so, and then its code is not fetched and a frame costs one check
     const lookNext=new LookSwitch({worldId:owner.worldId,tier:quality.tier,search:location.search,renderer,scene,available:look.enabled,firstView:()=>firstView(),noCard:shotMode||softwareRenderer(rendererName(renderer))});if(shotMode)(window as unknown as {__soulsLookNext?:unknown}).__soulsLookNext=lookNext.probe();
-    // #11010: on a phone, whose look is off, no picture waits for shader programs either (?phoneOff=programs: as before)
-    let phonePrograms:PhonePrograms|null=null;if(quality.tier==='phone'&&newWorld&&!shotMode&&!phoneOff.has('programs'))void loadAlone(()=>import('./rendering/look/phone-programs.ts')).then(m=>{if(!abort.signal.aborted)phonePrograms=new m.PhonePrograms(renderer,scene,camera,()=>light.baked);}).catch(()=>{});
+    // #11010: where that look is off no picture waits for shader programs either, on a phone (?phoneOff=programs: as before), and on a computer with a graphics card whose
+    // page opens on the overview (below, `entityLayer.travels`): any other computer links the scene behind the card, as ever
+    let phonePrograms:PhonePrograms|null=null;const askInPictures=()=>{if(newWorld&&!shotMode&&!phoneOff.has('programs'))void loadAlone(()=>import('./rendering/look/phone-programs.ts')).then(m=>{if(!abort.signal.aborted)phonePrograms=new m.PhonePrograms(renderer,scene,camera,()=>light.baked,quality.tier==='phone'?{}:m.ON_A_COMPUTER);}).catch(()=>{});};if(quality.tier==='phone')askInPictures();
     const staticBatches=new StaticBatchOwner(scene),batchEnabled=new URLSearchParams(location.search).get('staticBatches')!=='0';
     let batchGeometry:WorldGeometry|null=null,batchRevision=-1,batchGeneration=0;
     // PERF-BATCH: the entity world's frozen things (WorldEntityLayer.staticBatchRoots) merge per cell and plain material
@@ -544,7 +547,10 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // say something new, the page shows its locations again, as the context's listing does when it has read a page
     {let said=namedSignature(null);const t=setInterval(()=>{const now=namedSignature(buildNodes() as ReadonlyMap<string,NamedNode>|null);if(now===said)return;said=now;const state=latestViewerState.current;if(state&&!abort.signal.aborted)context.current.onViewerState?.({...state});},1000);abort.signal.addEventListener('abort',()=>clearInterval(t));}
     const edgeItems=new WorldEdgeItems(apiPath('/v1/edge/items'));scene.add(edgeItems.group);if(oldViews())edgeItems.start(abort.signal);  // things lying around (together/1); none on a v2 world without old views
-    const early=newWorld?takeEarlyLayer():null;if(early)abort.signal.addEventListener('abort',()=>early.abort.abort());const entityLayer=early?.layer??new WorldEntityLayer(apiPath);entityLayer.opensOn=worldArrivalPose;entityLayerRef.current=entityLayer;{const q=new URLSearchParams(location.search);entityLayer.scatterPooling=q.get('scatterPools')!=='0';entityLayer.motionInstancing=q.get('motionPools')!=='0';entityLayer.scatterPools.cellSize=Number(q.get('scatterCell'))||(quality.tier==='phone'?192:Infinity);}  // P7b: a phone's layer may have started before this page's code was in (early-layer.ts)
+    const early=newWorld?takeEarlyLayer():null;if(early)abort.signal.addEventListener('abort',()=>early.abort.abort());const entityLayer=early?.layer??new WorldEntityLayer(apiPath);entityLayer.opensOn=worldArrivalPose;entityLayer.souls=()=>soulsAt(buildNodes());entityLayerRef.current=entityLayer;{const q=new URLSearchParams(location.search);entityLayer.scatterPooling=q.get('scatterPools')!=='0';entityLayer.motionInstancing=q.get('motionPools')!=='0';entityLayer.scatterPools.cellSize=Number(q.get('scatterCell'))||(quality.tier==='phone'?192:Infinity);}  // P7b: a phone's layer may have started before this page's code was in (early-layer.ts)
+    // #11377: only now does the page know whether its camera will travel to the first scene; the screen passes ask for their programs before the world does, or the first frame stands behind all of it
+    if(newWorld&&quality.tier!=='phone')void loadHeart(); // (a built page asked long ago, early-entry.ts; a dev server has none)
+    entityLayer.travels=()=>{if(quality.tier==='phone'||!travels(entityLayer))return false;if(!shotMode&&!lookNext.coming)post?.ask(renderer);if(!softwareRenderer(rendererName(renderer)))askInPictures();return true;};
     scene.add(entityLayer.group);entityLayer.cover.bindScene(scene);let entityWorldFramed=false,rideNames:string[]|null=null,rideNamesAt=0,rideCarriers:CarrierPose[]=[],rideCars:string[]=[],rideCarWheels=new Map<string,[number,number]>(),rideWheels=new Map<string,string>(),carrierIds:string[]=[],carrierRecords:object|null=null;let holding:ReadonlySet<string>=new Set();
     // E2 #3: shy animals in a god world run from where the Souls' figures are now; ANI: every animal (god worlds and old Eden) gives way to them
     setFleeSources(()=>{const out:[number,number][]=[];for(const soul of context.current.sim.conn.replica.souls.values()){const e=shown.current.entities[soul.entityId];if(e?.p)out.push([e.p[0],e.p[2]]);}return out;});
@@ -1019,7 +1025,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if(eyes&&!eyes.wake(performance.now()))return;  // VF1b: a slow frame leaves room for socket messages
       const now = performance.now(), real = (now - last) / 1000, step = Math.min(0.1, real);
       last = now;
-      const rigBudget={remaining:1};  // one shared cap for this animate, including any repeated people updates
+      const rigBudget={remaining:phonePrograms?.bodies??1};  // one shared cap for this animate, including any repeated people updates
       const s = context.current.sim, dt = dtOf(s), liveList = liveChunks();
       let chunks: Chunk[], tick: number;
       const p = past.current;
@@ -1483,7 +1489,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if((!initialGate||initialGate.snapshot().stage==='ready')&&batchEnabled&&(batchGeometry!==geometry||batchRevision!==geometry.staticRenderRevision))void prepareStaticRendering();
       // PERF-BATCH: re-prepare once the layer's revision has been still for 300 ms (things freeze one by one after an
       // arrival or an edit), or after 3 s of continuous change; never while a build is drawing or under the card.
-      if(entityBatchEnabled&&entityLayer.active&&!entityLayer.building&&!eyes&&entityLayer.freezeSettled&&mergeClock.due(stillRevision(),now))prepareEntityBatches();
+      if(entityBatchEnabled&&entityLayer.active&&!entityLayer.building&&!eyes&&entityLayer.freezeSettled&&mergeClock.due(stillRevision(),now,quality.tier!=='phone'&&!!phonePrograms?.waiting))prepareEntityBatches();
       if(geometry.backdropDetailPending&&(!initialGate||initialGate.snapshot().stage==='ready'))geometry.backdropDetailWhenSettled(loader,now);  // W3: the campus's exact furniture after arrival
       if(look.enabled&&entityLayer.active&&!expansion){if(look.follow)light.follow(controls.target,camera.position);renderer.toneMappingExposure=lookExposure(light.daylight,look.nightExposure);}
       if(lookNext.look?.on&&!holdDraw&&!expansion)lookNext.look.frame({camera,light,daylight:light.daylight,night:nightLightStrength(),hour:hourOfDay(light.clock),dt:step,seconds:atmosphereSeconds,target:controls.target,groundHeight:entityLayer.groundPeek,shot:shotMode});
@@ -1536,7 +1542,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
         // on a 4x phone: the town appeared ~1.5 s after the card) and the compile below covers its lights
         if(context.current.edenExpansion){const until=performance.now()+15_000;while(expansionWantedNow!==false&&!expansionFailed&&!past.current&&!expansion?.group.visible&&performance.now()<until){await new Promise(r=>setTimeout(r,100));if(abort.signal.aborted||initialGate!==gate||!gate.attached)return;}}
         await prepareStaticRendering();if(abort.signal.aborted||initialGate!==gate||!gate.attached)return;await compileInitialPrograms();})();void prepared.then(()=>{if(!abort.signal.aborted&&initialGate===gate)gate.preparationComplete(gate.generation);},()=>{if(!abort.signal.aborted&&initialGate===gate)gate.preparationFailed('Rendering preparation');});}
-      if (!renderer.getContext().isContextLost()) {if(at.take&&!holdDraw&&!lookNext.waiting&&!phonePrograms?.waiting&&initialGate?.snapshot().stage==='first-frame')initialGate.firstFrame(initialGate.generation);drawnTick.current = at.take&&initialGate?.snapshot().stage==='ready' ? at.tick : null;if(drawnTick.current!==null){arrivalMark('first-live-frame');if(liveAt===null){liveAt=now;const idle=(window as {requestIdleCallback?:(f:()=>void,o?:{timeout:number})=>void}).requestIdleCallback,go=()=>{if(!abort.signal.aborted)void loadInside();};if(idle)idle(go,{timeout:3000});else setTimeout(go,500);}}}
+      if (!renderer.getContext().isContextLost()) {if(at.take&&!holdDraw&&!lookNext.waiting&&!phonePrograms?.holds(bodyModels.held||context.current.cameraMode==='broadcast'&&broadcast.opensOnOverview?0:standIns.children.length)&&initialGate?.snapshot().stage==='first-frame')initialGate.firstFrame(initialGate.generation);drawnTick.current = at.take&&initialGate?.snapshot().stage==='ready' ? at.tick : null;if(drawnTick.current!==null){arrivalMark('first-live-frame');if(liveAt===null){liveAt=now;const idle=(window as {requestIdleCallback?:(f:()=>void,o?:{timeout:number})=>void}).requestIdleCallback,go=()=>{if(!abort.signal.aborted)void loadInside();};if(idle)idle(go,{timeout:3000});else setTimeout(go,500);}}}
       // A paused seek is a discrete displayed moment. Publish its first drawn
       // frame immediately; moving playback retains the existing 250ms cadence.
       const pausedFrameChanged = !!past.current && !past.current.playing &&
