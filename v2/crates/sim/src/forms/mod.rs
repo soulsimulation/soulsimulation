@@ -2234,6 +2234,27 @@ impl Forms {
             })
     }
 
+    /// Whether `run` is in a move that its act repeats for a while and that claims no leg.
+    fn works_on<G: Geometry, R: Reach>(&self, w: &World<'_, G, R>, run: RunId) -> bool {
+        use replica::bodies::{Class, Want};
+        let Some(Step::Move {
+            name,
+            repeat: Some(_),
+            ..
+        }) = self.runs.get(&run).and_then(|fr| fr.runner.step())
+        else {
+            return false;
+        };
+        named(w.library, w.tree, name).is_some_and(|m| {
+            !m.claims.iter().any(|c| {
+                matches!(
+                    c,
+                    Want::All(Class::Locomotion) | Want::One(Class::Locomotion)
+                )
+            })
+        })
+    }
+
     /// The Soul on `body` leaves its run: taken at once (`form-not-running` when there is none), and the run ends
     /// `left` at the next stable moment (the runner's rule). When `intent` names the act waiting on that run (#4187),
     /// only the waiting act is left: it ends `left` now and never starts, and the run goes on.
@@ -2274,8 +2295,9 @@ impl Forms {
             self.finish(w, run, name("left"), now);
             return Ok(());
         }
-        // A round (#7374) is safe to stop at any tick: the body stands where it is and lets go.
-        if self.runs.get(&run).is_some_and(|fr| fr.rounding) {
+        // A round (#7374) is safe to stop at any tick: the body stands where it is and lets go. So is a move the act
+        // makes again and again for a while, when it takes no leg (work at a bench): no round of it is one to finish.
+        if self.runs.get(&run).is_some_and(|fr| fr.rounding) || self.works_on(w, run) {
             self.finish(w, run, name("left"), now);
             return Ok(());
         }

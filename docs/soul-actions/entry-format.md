@@ -1403,7 +1403,8 @@ entries.slot-narrowed`), and gets the release's other entries.
   no pause, for whole seconds from 1 to 3600, written out or `{"arg": <a count it takes>, "default": <seconds>}`
   (with no default, a move the act gives no such count is done once: a wave, unless asked to keep waving): the
   humanoid's `dance for=60` dances a minute, `dance` alone (default 3600) until the Soul's next act or `stop` (a
-  stop or a walk ends it at the move's next phase, another form at once); its held activities and gestures are listed in `content/kinds/body/humanoid.json`.
+  stop or a walk ends it at the move's next phase, another form at once; a repeated move that takes only the hands ends
+  at once for each of them); its held activities and gestures are listed in `content/kinds/body/humanoid.json`.
   A first move `at` a point of the thing is walked to first, unless it already reaches that point from where the body
   is (seated or standing: no walk and no rise, #5796). A first move `at` or `toward` a thing argument is walked to
   that argument, not to the form's own thing: the walk is aimed at the argument's place and ends within the move's
@@ -2120,6 +2121,11 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 An entry that passes may also have `warnings`, of the same shape: true of a correct entry, worth a look, never a refusal
 (`WARNINGS`). **`place-names-larger`** names a slot whose `kinds` include one larger than its `fits_mm`.
 **`slot-renumbered`** names a kind whose slots a release did renumber (the band, below).
+**`stands-still`** names an act that leaves a Soul standing for ten seconds or more with no move of its own: everybody
+sees it do nothing. Give the time to a move that lasts (`craft` with `for_s`, at a contact point), and end with a short
+`wait`, so that the effects still come at the end. Where standing still is what the act is, let the Soul look at
+something first (a `move` `look` before the `wait`); one that sits or lies is not named. The library's own acts that
+still stand are listed in `tools/entry/cases/stands-still.json`; an act that gets its moves leaves the list.
 **`seat-holds-thing`** (#9210): an act that gives the body a place on the thing and also changes the thing (an amount
 moved, a thing made or taken away, a timer, a link passed on) holds the whole thing from the walk to it until it ends,
 so of four Souls who set off for one card table together three were refused. An act that only takes the place holds that
