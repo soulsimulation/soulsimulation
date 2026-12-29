@@ -212,8 +212,8 @@ struct Stay<'a> {
 }
 
 /// Nearer than this to the line somebody down on the floor takes, a body stands in them, µm: half as wide as one lies,
-/// and a foot.
-pub const IN_ONE_DOWN: i64 = 380_000;
+/// and a foot. A place asked for 330 mm from their head or feet is still given (#10258).
+pub const IN_ONE_DOWN: i64 = 320_000;
 
 /// Where `asker` (of class `size`) may stand for place `p` of a table on `node`, by every body the world will not move
 /// (`stay`); `None` when one keeps the place from the asker. One room for each, sized by what the body is to the asker:

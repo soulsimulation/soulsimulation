@@ -1632,38 +1632,47 @@ pub(crate) fn near_point(controller: &Controller, b: &Moved) -> Vec3 {
 /// keeps from each (`skills::route`), nobody finds a way over them between two.
 const LYING_ENDS: i64 = 570_000;
 
-/// Where others keep off `b`: its middle ([`near_point`]), and for one that lies a point toward the head and one toward
-/// the feet, a body's radius short of either (#10258): who walks by goes round the legs, not over them. True for those.
+/// The points besides `b`'s own at which others keep off it, µm along the way it lies, for one that lies `from` there `to`
+/// there: near either end, or, for one whose feet are at its own point, its middle and near its head. None for one that
+/// sits.
+fn ends_of([from, to]: [i64; 2]) -> Option<[i64; 2]> {
+    if from < 0 {
+        Some([to.min(LYING_ENDS), from.max(-LYING_ENDS)])
+    } else {
+        (to > 0).then(|| [(to / 2).min(LYING_ENDS), to.min(2 * LYING_ENDS)])
+    }
+}
+
+/// Where others keep off `b`: its own point ([`near_point`]), and for one that lies two more ([`ends_of`], #10258): who
+/// walks by goes round the legs, not over them. True for those.
 pub(crate) fn near_points(
     controller: &Controller,
     b: &Moved,
 ) -> impl Iterator<Item = (bool, Vec3)> {
     let at = near_point(controller, b);
-    let ends = controller.lies_along(b).and_then(|along| {
-        let build = controller.build(b.id)?;
-        let far = (build.height_mm / 2 - build.size.radius_mm()) * 1000;
-        // One no longer than wide has no ends.
-        let far = (far > 0).then(|| far.min(LYING_ENDS))?;
-        let [x, z] = along.map(|k| k * (far / 1000) / 1000);
-        Some([(x, z), (-x, -z)])
+    let ends = controller.lies(b).and_then(|(along, line)| {
+        let on = move |by: i64| {
+            let [x, z] = along.map(|k| k * (by / 1000) / 1000);
+            (true, Vec3::new(at.x + x, at.y, at.z + z))
+        };
+        Some(ends_of(line)?.map(on))
     });
-    let end = move |(x, z)| (true, Vec3::new(at.x + x, at.y, at.z + z));
-    std::iter::once((false, at)).chain(ends.into_iter().flatten().map(end))
+    std::iter::once((false, at)).chain(ends.into_iter().flatten())
 }
 
 /// The line `b` takes where it is down on a floor, sitting or lying ([`crate::walk::Mark::down`], #11884); none for one
 /// that stands, moves or is held in a place.
 fn down_at(controller: &Controller, b: &Moved) -> Option<[Vec3; 2]> {
-    // Most of a crowd walks or stands: asked no further.
-    if b.linear != Vec3::ZERO || b.pose.frame.slot.is_some() {
+    if b.pose.frame.slot.is_some() {
         return None;
     }
-    (controller.input(b.id)?.stance != Stance::Stand).then(|| {
-        let mut ends = near_points(controller, b)
-            .filter(|(end, _)| *end)
-            .map(|(_, p)| p);
-        [(); 2].map(|()| ends.next().unwrap_or(b.pose.position))
-    })
+    let (_, [from, _]) = controller.lies(b)?;
+    let mut points = near_points(controller, b).map(|(_, p)| p);
+    let own = points.next()?;
+    let one = points.next().unwrap_or(own);
+    let last = points.next().unwrap_or(own);
+    // One whose feet are at its own point lies from there.
+    Some([if from < 0 { one } else { own }, last])
 }
 
 /// The node `b` is met on, and where on it, the first its middle: where it stands or walks; held in a place, that place's point
