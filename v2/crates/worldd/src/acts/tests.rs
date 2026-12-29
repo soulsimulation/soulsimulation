@@ -3176,7 +3176,7 @@ fn a_here_selector_ranks_the_same_from_the_cells_as_from_every_node() {
 }
 
 /// The entries under `content/kinds`, by kind, as the world reads them, and as texts for the import.
-fn content_kinds() -> (Json, Vec<(String, String)>) {
+pub(super) fn content_kinds() -> (Json, Vec<(String, String)>) {
     fn walk(dir: &std::path::Path, out: &mut Vec<(String, Json)>) {
         let mut paths: Vec<_> = std::fs::read_dir(dir)
             .unwrap()

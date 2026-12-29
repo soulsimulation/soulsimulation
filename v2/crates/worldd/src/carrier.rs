@@ -222,6 +222,12 @@ impl Leads {
         ))
     }
 
+    /// As [`Leads::of`] gives them for one that lies at `here`, its home, for a test on a tree with no courses.
+    #[cfg(test)]
+    pub(crate) fn lying(live: &Tree, punt: Id, here: Vec3) -> Leads {
+        Leads::from(live, punt, here, here)
+    }
+
     fn from(live: &Tree, punt: Id, here: Vec3, home: Vec3) -> Leads {
         let ground = (live.handle(punt).and_then(|h| live.node(h))).and_then(|n| n.parent());
         Leads {

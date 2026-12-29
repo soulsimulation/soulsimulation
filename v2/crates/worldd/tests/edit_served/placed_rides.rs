@@ -304,7 +304,7 @@ fn i11936_a_steer_that_names_no_place_is_told_where_the_boat_can_go() {
     let shown = replica::world_model::show;
     let why = asked(&mut ada);
     assert!(
-        why.contains("no landing and no shore lies open to it"),
+        why.contains("no landing and no shore but where it lies is open to it"),
         "{why}"
     );
 
@@ -335,7 +335,8 @@ fn i11936_a_steer_that_names_no_place_is_told_where_the_boat_can_go() {
         why.ends_with(&next(near)),
         "the nearer landing first: {why}"
     );
-    let place = |id: Id| why.find(&shown(id));
+    let place_in = |why: &str, id: Id| why.find(&shown(id));
+    let place = |id: Id| place_in(&why, id);
     assert!(place(near) < place(far) && place(far).is_some(), "{why}");
     assert!(place(other).is_none(), "nothing in the other water: {why}");
 
@@ -355,7 +356,12 @@ fn i11936_a_steer_that_names_no_place_is_told_where_the_boat_can_go() {
         );
         pass(&y.w, Duration::from_millis(500));
     }
+    pass(&y.w, Duration::from_secs(5));
     println!("the boat lies at {:?} mm", y.at(boat));
+    // It lies at that pier now: a steer there would not move it, so the other is the one it is told.
+    let why = asked(&mut ada);
+    assert!(why.ends_with(&next(far)), "the other landing: {why}");
+    assert!(place_in(&why, near).is_none(), "not where it lies: {why}");
 }
 
 /// The pond is taken away while Ada is out on it: the boat goes nowhere at once, brings her back the way it came, and is on
