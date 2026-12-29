@@ -96,35 +96,23 @@ fn i11864_three_who_warmed_at_one_fire_watch_the_stars_beside_it() {
         let name = file.rsplit('/').next().unwrap();
         std::fs::copy(kinds.join(file), entries.join(name)).unwrap();
     }
-    let text = testworld::generate(1, 0).unwrap().text;
-    let w = seed_entries(&d, &text, 3, (-40, 30), Some(&entries));
-    let author = creator(0xc9);
-    static_creator(&w, author.0);
+    let w = seed_entries(&d, &with_fire(FIRE), 3, (-40, 30), Some(&entries));
     let socket = d.join("s");
     let s = serve_clocked(&w, &socket);
     s.line("listening ", 120);
-    let (_, rules) = served_copy(&w);
-    let full = |k: &&String| replica::world_model::plain(k) == "eden:campfire";
-    let op = Op::Place {
-        name: 1,
-        kind: Name::new(rules.kinds.keys().find(full).expect("pinned")).unwrap(),
-        parent: Ref::Node(w.ground),
-        at: Spot {
-            slot: None,
-            position: v3(FIRE[0], 0, FIRE[1]),
-            orientation: Quat::IDENTITY,
-            support: Support::Surface {
-                surface: w.ground,
-                height: 0,
-            },
-        },
-        audience: Audience::Everyone,
-        fields: BTreeMap::new(),
+    #[expect(clippy::let_and_return, reason = "what it reads from is dropped here")]
+    let fire = {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let on = t.children(t.handle(w.ground).unwrap()).unwrap();
+        let fires = on
+            .iter()
+            .map(|h| t.node(*h).unwrap())
+            .filter(|n| import_eden::entry_name(n.kind().as_str(), n.fields()) == "eden:campfire");
+        let id = fires.map(|n| n.id()).next().expect("the fire stands");
+        id
     };
-    let fire = member_bay::edit_from(&w, &socket, author, 1, &[op], true)[&1];
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
-    let got = hands[0].act("eden:light", fire, BTreeMap::new());
-    assert_eq!(got.kind, 1, "lit: {got:?}");
     // Each is asked before anybody's answer is read, so all three are at it at once.
     let mut all = |verb: &str, on: &dyn Fn(usize) -> Id, p: BTreeMap<u64, Value>| {
         for (k, hand) in hands.iter_mut().enumerate() {
@@ -173,6 +161,35 @@ fn i11864_three_who_warmed_at_one_fire_watch_the_stars_beside_it() {
             );
         }
     }
+}
+
+/// The test world with a campfire of Eden's at `at` (µm), burning: its logs and the three to sit on are solid.
+fn with_fire(at: [i64; 2]) -> String {
+    const SOLIDS: &str = "[[0, 300, 60, 219, 180023, 23, 272, 0, 0], [0, -100, 60, 219, 180023, 158, 407, 0, 0], [259, -151, 60, 219, 300298, 23, 272, 0, 0], [-87, 51, 60, 219, 300298, 158, 407, 0, 0], [-261, -147, 60, 219, 60619, 23, 272, 0, 0], [87, 49, 60, 219, 60619, 158, 407, 0, 0], [1683, 1081, 700, 200, 57296, 0, 200, 0, 0], [1683, 1081, 700, 200, 57296, 200, 400, 0, 0], [83, -1998, 700, 200, 177617, 0, 200, 0, 0], [83, -1998, 700, 200, 177617, 200, 400, 0, 0], [-1767, 937, 700, 200, 297938, 0, 200, 0, 0], [-1767, 937, 700, 200, 297938, 200, 400, 0, 0]]";
+    let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let [x, z] = at.map(|v| v / 1000);
+    let kind = format!(
+        r#"{{"ref": "core-campfire@1", "hash": "{}", "name": "core:campfire", "form": "point"}}"#,
+        "cf".repeat(32)
+    );
+    let fire = format!(
+        r#"{{"id": "e_fire", "def": "core-campfire@1", "ref": "core-campfire@1", "parent": null,
+          "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "fire",
+          "entry": "eden:campfire", "state": {{"lit": true}}, "solids": {SOLIDS}}}"#
+    );
+    for (k, v) in top.iter_mut() {
+        if let json::Value::Arr(rows) = v {
+            match k.as_str() {
+                "kinds" => rows.push(json::parse(&kind).unwrap()),
+                "things" => rows.push(json::parse(&fire).unwrap()),
+                _ => {}
+            }
+        }
+    }
+    f.to_json()
 }
 
 /// Thirteen points along the line a body lies on, from its feet's end to its head's, each at least its radius within it.

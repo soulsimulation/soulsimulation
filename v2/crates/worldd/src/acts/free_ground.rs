@@ -118,9 +118,9 @@ impl Sight<'_> {
         }
         let (node, at) = (sim::walk::node_of(me), me.pose.position);
         let stands = at;
-        // Where the ground of a surface ends within a body's length every way (one sheet of a deck of several) its map
-        // says nothing of what the body lies across: there only the bodies count, those on the surfaces beside it too.
-        let long = self.tall_of(mine.body) / 1000 - 2 * self.radius_of(mine.body) / 1000;
+        // Where the ground of a surface is shorter than the body every way (one sheet of a deck of several) its map says
+        // nothing of what the body lies across: there only the bodies count, those on the surfaces beside it too.
+        let long = self.tall_of(mine.body) / 1000;
         let small = self
             .with_view(mine.body, |view| {
                 let pieces = view.surfaces().get(&node)?.pieces();
