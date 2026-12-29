@@ -58,6 +58,8 @@ export type DirectorInput = {
   asleep?: ReadonlySet<string>;
   /** #5182: the page's daylight (0 night, 1 noon), or null/absent when unknown (then never night). */
   daylight?: number | null;
+  /** #11377: the scene is looked for behind the opening view: nobody sees a change of choice, so none waits for a cut. */
+  behind?: boolean;
   /** #6508: the bodies of the viewer's own Souls present (empty or absent: the plain programme). */
   mine?: ReadonlySet<string>;
   /** #6506: what Souls are doing together, from the world's published facts (camera/broadcast-interest.ts); none or
@@ -88,7 +90,7 @@ export class Memory {
   clear() { this.list.length = 0; }
 }
 /** `bridge` (#6511): a view cut to while a story is live, the one nearest the next story; held BRIDGE_HOLD. `near` (#10945): cut to while
- *  somebody does something, for somebody awake is near it: the page films this one, not another that its tour would draw. */
+ *  somebody does something, for one of those is near it: the page films this one, not another that its tour would draw. */
 export type LandmarkChoice = { kind: 'landmark'; key: string; label: string; score: number; landmark: Landmark; since: number; bridge?: true; near?: true };
 export type DirectorChoice = SubjectChoice | LandmarkChoice;
 
@@ -184,7 +186,7 @@ const TIER2: Record<string, { label: string; why: string; phase: string }> = {
  *  them counted in. */
 const AT_LENGTH = /^(clip:.+|own-loop:\d+|row|lift-weights)$/, HANDS = /^(operate|touch|reach|climb-up|climb-down|keys:.+|own-once:\d+)$/;
 export const HANDS_LINGER = 5;
-/** #10945: after somebody awake did something, so long no Soul asleep alone and no view without a Soul awake near it is a scene, s:
+/** #10945: after somebody awake did something, so long no Soul asleep alone and no view without one of those near it is a scene, s:
  *  as long as builders wait between two parts. One who carries is not left in the middle of it, for up to CARRY_HOLD s of one carry. */
 export const SOMEBODY_AT_IT = 40, CARRY_HOLD = 45;
 const RESTING = /^(sit|warm|sit-ground|rest)$/;
@@ -376,6 +378,8 @@ export class WorldDirector {
   /** #5182: the opening was skipped at night with Souls drawn; until the first choice, a walker beats a dark empty view.
    *  #7048: by day too when no awake Soul is near the opening view: the first choice is a Soul, not an empty town. */
   private soulFirst = false;
+  /** #11377: since when views go on after an opening on the world's heart with nobody awake (-Infinity: it was no such opening). */
+  private viewsFrom = -Infinity;
   /** #6511: when the last view began, the gap drawn to the next while Souls act, whether anyone acts (a live story, a
    *  voice, an event, an activity scored ACTING or more: not walking, sitting or standing), since when and when last. */
   private lastView = -Infinity;
@@ -448,7 +452,7 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.offered = null; this.over = null; this.work.clear(); this.loadedAt.clear(); this.atItLast = -Infinity; this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
+  reset() { this.offered = null; this.over = null; this.work.clear(); this.loadedAt.clear(); this.atItAt.clear(); this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. `atOnce` (#7924): the shot
    *  on screen has had nothing to see for a while: it is left at once, not held to MIN_CUT after its cut. */
   reject(key: string, now: number, atOnce = false) {
@@ -464,6 +468,8 @@ export class WorldDirector {
   /** C21 fix round (`?broadcast=new` only): a cut Broadcast showed at `now` on another path (the planner's own, a
    *  switch to a ride or back): the next change of choice keeps MIN_CUT from it too. One cut clock for every path. */
   noteCut(now: number) { this.lastCut = Math.max(this.lastCut, now); this.screenCut = Math.max(this.screenCut, now); }
+  /** #11377: the camera is on its way to the choice, or has come to it at `now`: its hold counts from here, and the page has had its opening. */
+  arrived(now: number) { this.started = now - OPENING; this.since = this.shownAt = this.lastCut = this.screenCut = now; }
   /** #6883: the programme moved the shot on screen to a clearly different framing at `now` (its fresh beat: a glide
    *  within one scene, not a cut, #5771). The framing changed, so the HOLD_LIMIT count starts again; MIN_CUT does not. */
   noteFresh(now: number) { this.freshAt = Math.max(this.freshAt, now); }
@@ -528,9 +534,10 @@ export class WorldDirector {
     if (!this.stories && input.stories) input = { ...input, stories: undefined };
     input = { ...input, bodies: this.stillAt(input) };
     const now = input.now;
-    // #10945: while somebody awake is at something, a view with nobody awake near it is no scene (once the opening is over)
-    let aside = false;
-    if (this.atIt(input) && this.started !== null && now - this.started >= OPENING) { const up = input.bodies.filter(b => isUp(b, input)); aside = input.landmarks.length > 0; input = { ...input, landmarks: input.landmarks.filter(l => nearView(l, up)) }; }
+    if (input.behind) { this.started = now - OPENING; this.lastCut = this.screenCut = -Infinity; }
+    // #10945: while somebody awake is at something, a view with none of those who are near it is no scene (once the opening is over)
+    let aside = false; const views = input.landmarks;
+    if (this.atIt(input) && this.started !== null && now - this.started >= OPENING) { const who = input.bodies.filter(b => this.atItAt.has(b.id)); aside = views.length > 0; input = { ...input, landmarks: views.filter(l => nearView(l, who)) }; }
     // The opening starts when the town views are available (the Eden scenery may arrive a moment after people).
     // A placeholder framing before the scenery loads does not count against cut discipline: the opening is the real first cut.
     // #5182: at night with Souls drawn there is no opening hold either (the first view would be dark ground).
@@ -540,7 +547,9 @@ export class WorldDirector {
       const awake = input.bodies.filter(b => !/sleeping|swimming/.test(doing(b).label) && !b.inWater);
       // (#11099: with nobody awake the sleepers count, those out of the water)
       const there = allAsleep(input) ? input.bodies.filter(b => !b.inWater && doing(b).label !== 'swimming') : awake;
-      this.soulFirst = night(input) ? input.bodies.length > 0 : there.length > 0 && !nearView(input.landmarks[0], there);
+      // (#11377: a page that has just stood on its world's heart with nobody awake goes on to other views; a sleeper has its turn later)
+      const slept = this.openingShown && allAsleep(input); this.viewsFrom = slept ? now : -Infinity;
+      this.soulFirst = !slept && (night(input) ? input.bodies.length > 0 : there.length > 0 && !nearView(input.landmarks[0], there));
       this.started = this.openingShown || this.soulFirst ? now - OPENING : now; this.openingShown = false; this.lastCut = -Infinity;
     }
     for (const [k, until] of this.banned) if (until <= now) this.banned.delete(k);
@@ -550,7 +559,7 @@ export class WorldDirector {
     const raw = candidates({ ...input, arrivals: input.arrivals ?? (input.stories ? new Map() : this.arrivals(input)) });
     this.normalizeTalk(raw); this.offered = [...raw];
     // (#10945: nor is a Soul asleep alone)
-    const dozes = now - this.atItLast < SOMEBODY_AT_IT ? new Set(input.bodies.filter(b => !isUp(b, input)).map(b => b.id)) : null;
+    const dozes = this.atItAt.size ? new Set(input.bodies.filter(b => !isUp(b, input)).map(b => b.id)) : null;
     const all = raw.filter(c => !this.banned.has(c.key) && !this.talkAlias(c.key, this.talkBanned) && !(dozes?.has(c.focus) && (c.members.length === 1 || c.members.every(id => dozes.has(id)))));
     // (nor, with no view left, one who only stands about somewhere, in place of whoever is at it: the camera stays, from another side)
     if (aside && !input.landmarks.length && all.some(c => c.score >= LANDMARK_SCORE)) all.splice(0, all.length, ...all.filter(c => c.score >= LANDMARK_SCORE));
@@ -576,7 +585,7 @@ export class WorldDirector {
     const floor = this.floor(input, all);
     this.act(input, all);
     // (#11098: several of the rules keep the choice on screen; a Soul or scene the page has refused is none. A view's refusal only means: leave it now)
-    const found = this.carrying(input, all) ?? this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), settled = found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always(input, raw);
+    const found = this.carrying(input, all) ?? this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), settled = found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always({ ...input, landmarks: views }, raw);
     const over = this.stoodLong(input, settled) ? this.goesOver(input, offered, settled as SubjectChoice) : null, choice = over ?? settled;
     if (choice) this.soulFirst = false;
     if (!over && this.stoodLong(input, choice)) { this.turns++; this.turnedAt = now; }
@@ -619,11 +628,12 @@ export class WorldDirector {
   /** #10945: whether somebody awake does something, or did up to SOMEBODY_AT_IT s ago: moves something, carries, dances, rides, talks. */
   private atIt(input: DirectorInput): boolean {
     const now = input.now, says = (id: string) => { const s = input.speaking.get(id); return !!s && now - s.at < SPEECH_RECENT; };
-    if (this.atItLast > now) this.atItLast = -Infinity;
-    if (input.bodies.some(b => b.riding || (isUp(b, input) && (doing(b).score >= ACTING || says(b.id))))) this.atItLast = now;
-    return now - this.atItLast < SOMEBODY_AT_IT;
+    for (const b of input.bodies) if (b.riding || (isUp(b, input) && (doing(b).score >= ACTING || says(b.id)))) this.atItAt.set(b.id, now);
+    for (const [id, t] of this.atItAt) if (t > now || now - t >= SOMEBODY_AT_IT) this.atItAt.delete(id);
+    return this.atItAt.size > 0;
   }
-  private atItLast = -Infinity;
+  /** Who that is, and when each last did. */
+  private atItAt = new Map<string, number>();
   /** #10945: whoever carries is not left for another in the middle of it (CARRY_HOLD). */
   private carrying(input: DirectorInput, all: readonly SubjectChoice[]): SubjectChoice | null {
     const cur = this.current; if (cur?.kind !== 'subjects' || !(input.now - (this.loadedAt.get(cur.focus) ?? -Infinity) < CARRY_HOLD)) return null;
@@ -1138,7 +1148,7 @@ export class WorldDirector {
         if (stays) return cur; }
       // #10939, #11185: after a view's hold, a Soul standing idle has a turn: by night, when the views drawn are few, and by
       // day in a world with one view, or (#11099) now and then while nobody is awake
-      if (cur?.kind === 'landmark' && held >= LANDMARK_HOLD && (night(input) || !allAsleep(input) || now - Math.max(-Infinity, ...this.shown.focus.values()) >= SLEEPER_EVERY)) { const turn = this.idleTurn(input, all, floor, cur.landmark); if (turn) return turn; }
+      if (cur?.kind === 'landmark' && held >= LANDMARK_HOLD && (!allAsleep(input) || now - this.viewsFrom >= SLEEPER_EVERY && (night(input) || now - Math.max(-Infinity, ...this.shown.focus.values()) >= SLEEPER_EVERY))) { const turn = this.idleTurn(input, all, floor, cur.landmark); if (turn) return turn; }
       // #6511: in the quiet world a view runs on (the tour's next move) while views have had under QUIET_SHARE
       if (cur?.kind === 'landmark' && cur.key.startsWith('landmark:') && this.quiet(now) && held < QUIET_RUN && this.viewShare(now - QUIET_WINDOW, false) < QUIET_SHARE) return cur;
       if (this.cast && cur?.kind === 'landmark' && held >= LANDMARK_HOLD) { const turn = this.castTurn(input, floor); if (turn) return turn; }

@@ -342,6 +342,14 @@ export class WorldPost {
     const shift = renderer.getPixelRatio() >= 1.5 ? 2 : 1, hw = Math.max(1, w >> shift), hh = Math.max(1, h >> shift), small = () => { const t = new THREE.WebGLRenderTarget(hw, hh, { depthBuffer: false, type: THREE.UnsignedByteType }); t.texture.generateMipmaps = false; t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter; return t; };
     this.target = target; this.aoTarget = small(); this.blurTarget = small();
   }
+  /** Has the driver make the programs of the three passes now, beside the page: they need nothing of the world. Asked for in the first frame they
+   *  came behind all of the world's own, and the page stood 1.6 s in a small world and 2.5 s in a town until they were there. */
+  ask(renderer: THREE.WebGLRenderer) {
+    if (!renderer.compile) return; const was = renderer.getRenderTarget(), kept = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+    // into a target of its own or onto the canvas: three writes another program for each
+    try { for (const [pass, to] of [[this.ao, kept], [this.blur, kept], [this.composite, null]] as const) { this.quad.material = pass; renderer.setRenderTarget(to); renderer.compile(this.quadScene, this.quadCamera); } }
+    catch { /* linked when they are drawn */ } finally { renderer.setRenderTarget(was); kept.dispose(); }
+  }
   /** Draw scene through the look pass; falls back to a plain draw (and stays there) if a target cannot be made. */
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
     if (this.failed || !(camera as THREE.PerspectiveCamera).isPerspectiveCamera) { renderer.render(scene, camera); return; }
