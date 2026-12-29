@@ -3248,7 +3248,7 @@ mod class_tests {
                 c.bodies.get_mut(&id).unwrap().input.stance = Stance::Sit;
             }
             let ready = c.certify_rebinds(std::slice::from_ref(&target));
-            assert_eq!(ready.is_ok(), taken, "{said}: {ready:?}");
+            assert_eq!(ready.is_ok(), taken, "{said}");
             let Ok(ready) = ready else { continue };
             c.commit_rebinds(&ready, || Ok(())).unwrap();
             assert!(c.rises_with_floor(id), "{said}");
