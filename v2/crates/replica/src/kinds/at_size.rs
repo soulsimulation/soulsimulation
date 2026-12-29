@@ -28,7 +28,8 @@ pub fn size_of(kind: &str, fields: &BTreeMap<u64, Value>, entry: &Json) -> u64 {
     };
     let lent = matches!(fields.get(&crate::tree::F_BORROWS), Some(Value::Text(e)) if plain(e.as_str()) != plain(kind));
     let drawn = fields.contains_key(&crate::select::F_OUTLINE);
-    let has = matches!(fields.get(&crate::select::F_SLOTS), Some(Value::Array(rows)) if !rows.is_empty());
+    let has =
+        matches!(fields.get(&crate::select::F_SLOTS), Some(Value::Array(rows)) if !rows.is_empty());
     let some = entry
         .get("slots")
         .and_then(Json::obj)

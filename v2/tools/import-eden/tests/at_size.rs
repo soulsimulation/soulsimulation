@@ -9,7 +9,9 @@ use replica::ids::{Id, Scope};
 use replica::kinds::at_size::{AS_ITS_KIND, at_size, size_of};
 use replica::pose::Vec3;
 use replica::rules::json::{Value as Json, parse};
-use sim::slots::{STANDARD_BUILD, STANDARD_REACH, check_place_reach, hand_places::check_hand_place};
+use sim::slots::{
+    STANDARD_BUILD, STANDARD_REACH, check_place_reach, hand_places::check_hand_place,
+};
 
 const BENCH: &str = include_str!("../../../../content/kinds/seating/bench.json");
 const TRESTLE: &str = include_str!("../../../../content/kinds/furniture/sawhorse.json");
@@ -43,7 +45,11 @@ fn a_bench_has_its_seats_at_the_height_it_has() {
     ] {
         let s = seats(&fields(ppm));
         assert_eq!(s.len(), 2);
-        assert_eq!((s[0].at.y, s[0].stand.z, s[0].stand.y), (up, out, 0), "at {ppm}");
+        assert_eq!(
+            (s[0].at.y, s[0].stand.z, s[0].stand.y),
+            (up, out, 0),
+            "at {ppm}"
+        );
         assert_eq!(s[1].at.x, i64::try_from(400_000 * ppm / 1_000_000).unwrap());
         let r = check_place_reach(thing(), s[0].at.y, &[], STANDARD_REACH);
         assert_eq!(r.is_ok(), reached, "at {ppm}: {r:?}");
