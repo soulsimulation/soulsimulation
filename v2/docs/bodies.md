@@ -764,11 +764,13 @@ Meshes and sampled clips determine the admitted Small (200 mm), Standard (280), 
 (1300) class, the smallest at or above the footprint: the widest the body reaches while it stands and walks (its
 `Idle`, `Walk` and `Run` clips, #6265); a gesture such as a dance plays but does not widen it. A preset re-measured
 this way is a new revision worn by its name; its earlier revision stays in the catalogue as `<preset>@<k>` (`pip@1`,
-`monster@1`), bytes unchanged, so a Soul wearing it keeps it. Medium (#6268) fits a body about 0.78 m wide through
+`monster@1`), bytes unchanged, so a Soul wearing it keeps it. A body keeps 60 mm clear
+beside it, or what a 900 mm doorway leaves it when that is less: 50 mm for Medium; on a stair or a ramp it needs its own
+width and 5 mm on each side (#11952). Medium (#6268) fits a body about 0.78 m wide through
 Eden's 900 mm doors and up its stairs (its cottages' from `core/cottage@5`, #8883: before it their landings and stair
-lines left room for a standard body only; a large body, 1,120 mm with its clearance, is told a 950 mm flight is too
-narrow. Its walk upstairs is answered `spot-none-free` with the route's words, #8950: "link <id>: link-too-narrow: the
-flight of stairs is 950 mm wide; a large body needs 1120 mm with its clearance; next: walk somewhere else, or wear a
+lines left room for a standard body only; a large body, which needs 1,010 mm on a stair, is told a 950 mm flight is
+too narrow. Its walk upstairs is answered `spot-none-free` with the route's words, #8950: "link <id>: link-too-narrow: the
+flight of stairs is 950 mm wide; a large body needs 1010 mm with its clearance; next: walk somewhere else, or wear a
 smaller body: wear dark-blue or wear pip"; #9040: only when its own route's refusal is a missing way, not a body off
 its ground or one lacking an ability; #9074: the step names up to three of the world's own presets whose class has
 its own way there (not only one that fits this flight: a later, narrower link or ground that ends short leaves it
