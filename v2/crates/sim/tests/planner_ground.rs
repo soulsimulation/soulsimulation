@@ -168,6 +168,7 @@ fn wants(body: Body, target: Target, to: Vec3, map: &Arc<Versions>) -> Wants {
                     ring: None,
                     aim: None,
                     taken: None,
+                    around: None,
                 },
             },
             FormQuestion {

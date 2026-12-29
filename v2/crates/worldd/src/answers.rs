@@ -145,7 +145,7 @@ mod support_facts;
 use check_times::say_checked;
 
 use crate::acts::{self, Acts};
-use crate::bodies::{self, Ask, Asked, Bodies, Cut, HeldFrom, Placed};
+use crate::bodies::{self, Ask, Asked, Bodies, Cut, HeldFrom, HeldOff, Placed};
 use crate::buildsafe;
 use crate::checkers::{self, Act, Candidate, Rules, SpotAct};
 use crate::directory::Directory;
@@ -13697,10 +13697,10 @@ impl Clock {
         // A walk held off its goal by a crowd standing at it ends done as near as the crowd allows (A2-4, after being
         // sent again while the crowd might move); one with no way nearer is a named stop.
         let (how, said) = match (how, stopped) {
-            (Ok(()), Some((mm, false))) => {
+            (Ok(()), Some((mm, by @ (HeldOff::Ground | HeldOff::Wall)))) => {
                 stopped_refusal = Refusal {
                     name: "walk.stopped-short",
-                    detail: stopped_short_detail(mm, thing),
+                    detail: stopped_short_detail(mm, by, thing),
                 };
                 (Err("walk.stopped-short".to_owned()), Some(&stopped_refusal))
             }
@@ -14843,12 +14843,18 @@ impl Clock {
 /// #8513: `thing` is given for a walk to a thing whose place had changed when the walk came to where it was last sent
 /// and that was not sent on again: how far from the thing the body stands now, mm, when both are in one frame. Its
 /// words say only that, with no count, and name nobody and no place.
-fn stopped_short_detail(mm: u64, thing: Option<Option<u64>>) -> String {
+fn stopped_short_detail(mm: u64, by: HeldOff, thing: Option<Option<u64>>) -> String {
     if let Some(away) = thing {
         let far = away.map_or_else(String::new, |mm| format!(" {mm} mm from it"));
         return format!(
             "stopped{far}: it had moved again when the walk came to where it was sent; next: look for where it is \
              now, then walk to it again once it is at rest"
+        );
+    }
+    if by == HeldOff::Wall {
+        return format!(
+            "stopped {mm} mm short of where it was sent: that is behind a wall or in another room, and no free \
+             place there can be walked to now; next: look for a door to it, or walk again once others have left"
         );
     }
     format!(
@@ -23086,7 +23092,12 @@ mod tests {
     /// something.
     #[test]
     fn a5619_a4_a_stopped_short_walks_next_is_whole_in_its_answer() {
-        let words = stopped_short_detail(999_999, None);
+        for by in [HeldOff::Wall, HeldOff::Ground] {
+            let words = stopped_short_detail(999_999, by, None);
+            let whole = replica::intents::answer_detail(&words);
+            assert_eq!(whole.as_deref(), Some(words.as_str()), "not cut");
+        }
+        let words = stopped_short_detail(999_999, HeldOff::Ground, None);
         assert_eq!(
             replica::intents::answer_detail(&words).as_deref(),
             Some(words.as_str()),

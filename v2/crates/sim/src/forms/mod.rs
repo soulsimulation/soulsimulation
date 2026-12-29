@@ -1101,11 +1101,51 @@ pub const WAY_WAIT: Micros = WAY_OUT_WAIT;
 /// planned in that time.
 const WALK_ON_AFTER: Micros = 1_000_000;
 
+/// The still body that held a walk to a place short of it: who and where, the point the walk goes to, and how far from
+/// it the walker was left, µm.
+#[derive(Clone, Copy)]
+struct HeldWay {
+    by: Id,
+    at: Vec3,
+    to: Vec3,
+    left: i64,
+}
+
+impl Crowded {
+    fn new(until: Micros, from: Micros, told: bool) -> Self {
+        Self {
+            until,
+            from,
+            told,
+            last: None,
+            around: false,
+            tried: false,
+        }
+    }
+
+    /// Its walk was held once more, by `held`.
+    fn note(&mut self, held: Option<HeldWay>) {
+        self.around = !self.tried
+            && self.last.zip(held).is_some_and(|(a, b)| {
+                a.by == b.by
+                    && a.at == b.at
+                    && a.to == b.to
+                    && a.left - b.left < crate::walk::stall::GAIN
+            });
+        self.tried |= self.around;
+        self.last = held;
+    }
+}
+
 /// A run the crowd keeps from the place it walks to (#10315): it is not sent on again after `until`, and its next way
 /// is planned no sooner than `from`.
 struct Crowded {
     until: Micros,
     from: Micros,
+    /// What held its last walk; whether the next goes round that, and whether one did: once a run.
+    last: Option<HeldWay>,
+    around: bool,
+    tried: bool,
     /// Its Soul has heard that it is kept from its place.
     told: bool,
 }
@@ -1795,6 +1835,15 @@ impl Forms {
     fn kept(&self, body: Id) -> Option<Micros> {
         let run = self.by_body.get(&body)?;
         self.crowded.get(run).map(|c| c.until)
+    }
+
+    /// The still body that held `body` off its place twice in a row with nothing gained between, and where it stands:
+    /// its next walk, being planned, goes round it where there is a way.
+    pub fn walk_around(&self, body: Id) -> Option<(Id, Vec3)> {
+        let run = self.by_body.get(&body)?;
+        let c = self.crowded.get(run)?;
+        let last = c.last?;
+        (c.around && self.planning.contains(run)).then_some((last.by, last.at))
     }
 
     /// The bodies on their way to a place of `thing` their runs hold (#10182): the walk or the sitting down is ahead.
@@ -4484,7 +4533,7 @@ impl Forms {
     /// reason to be left out. For [`WAY_WAIT`] in all from the first time, and its act is due after it; what keeps it
     /// from its place then ends it as before. Kept from it a second time, its Soul is told so, once: it may go on
     /// waiting, or stop and take another place.
-    fn walks_on(&mut self, run: RunId, now: Micros) -> bool {
+    fn walks_on(&mut self, run: RunId, now: Micros, held: Option<HeldWay>) -> bool {
         let Some(fr) = self.runs.get_mut(&run) else {
             return false;
         };
@@ -4509,10 +4558,13 @@ impl Forms {
         }
         let Some(c) = self.crowded.get_mut(&run) else {
             let told = false;
-            self.crowded.insert(run, Crowded { until, from, told });
+            let mut wait = Crowded::new(until, from, told);
+            wait.last = held;
+            self.crowded.insert(run, wait);
             return true;
         };
         c.from = from;
+        c.note(held);
         if !std::mem::replace(&mut c.told, true) {
             let words = format!(
                 "{}: others stand in the way to your place; you walk on to it by yourself, and no new way is begun after \
@@ -4899,14 +4951,30 @@ impl Forms {
                     Some(Err(r)) => {
                         let by = (r.name == "out-of-reach")
                             .then(|| places.slots.way_body(w.controller, body, node, slot))
-                            .flatten()
-                            .map(|(by, _)| by);
+                            .flatten();
                         // #10315: out of reach only because the crowd ended its walk short: it walks on.
                         let short = self.ended_short.remove(&run);
-                        if short && r.name == "out-of-reach" && self.walks_on(run, now) {
-                            return self.wake(w, run, Woke::Crowded, now);
+                        if short && r.name == "out-of-reach" {
+                            let held = by.and_then(|(by, moving)| {
+                                if moving {
+                                    return None;
+                                }
+                                let (_, to) = places.slots.way_to(node, slot)?;
+                                Some(HeldWay {
+                                    by,
+                                    at: w.controller.body(by)?.pose.position,
+                                    to,
+                                    left: crate::spots::flat(
+                                        w.controller.body(body)?.pose.position,
+                                        to,
+                                    ),
+                                })
+                            });
+                            if self.walks_on(run, now, held) {
+                                return self.wake(w, run, Woke::Crowded, now);
+                            }
                         }
-                        if let Some(by) = by {
+                        if let Some((by, _)) = by {
                             self.way_named.insert(run, by);
                         }
                         self.refused(w, run, r, now);

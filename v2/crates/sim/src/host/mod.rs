@@ -1033,6 +1033,9 @@ pub struct Runner {
     keeps_off: BTreeMap<Id, (BTreeSet<Id>, bool)>,
     /// The orders whose walk is timed anew from its next plan, or from now ([`Runner::timed_anew`]).
     anew: BTreeSet<Id>,
+    /// The bodies granted a place a wall divides from their target ([`crate::spots::Granted::behind`]), until they are
+    /// sent anew: their walk ends short of it.
+    pub behind: BTreeSet<Id>,
     /// The bodies held in a place (a seat, a bed) since their spot was granted (#7640): off that spot, never settled
     /// on it again until a new one is granted.
     left_spot: BTreeSet<Id>,
@@ -1834,6 +1837,7 @@ impl Runner {
             overflow: BTreeSet::new(),
             keeps_off: BTreeMap::new(),
             anew: BTreeSet::new(),
+            behind: BTreeSet::new(),
             left_spot: BTreeSet::new(),
             route_metrics: BTreeMap::new(),
             refused: Vec::new(),
@@ -1895,6 +1899,7 @@ impl Runner {
         self.asks.remove(&body);
         self.granted.remove(&body);
         self.overflow.remove(&body);
+        self.behind.remove(&body);
         self.route_metrics.remove(&body);
         self.runs.push(Run {
             body,
@@ -1922,6 +1927,7 @@ impl Runner {
         self.asks.insert(body, (target, order));
         self.granted.remove(&body);
         self.overflow.remove(&body);
+        self.behind.remove(&body);
         self.route_metrics.remove(&body);
         Ok(())
     }
@@ -2183,6 +2189,7 @@ impl Runner {
         self.asks.remove(&body);
         self.granted.remove(&body);
         self.overflow.remove(&body);
+        self.behind.remove(&body);
         self.route_metrics.remove(&body);
         self.ended.insert(body, (self.now, Progress::Failed(name)));
     }
@@ -2198,6 +2205,7 @@ impl Runner {
         self.asks.remove(&body);
         self.granted.remove(&body);
         self.overflow.remove(&body);
+        self.behind.remove(&body);
         self.route_metrics.remove(&body);
     }
 
@@ -2615,6 +2623,7 @@ impl Runner {
         for who in revoked {
             self.granted.remove(&who);
             self.overflow.remove(&who);
+            self.behind.remove(&who);
         }
         // A walk sent to a point gets its route once its place is granted; a refusal ends it by name. A body the world
         // carries by its own rule (a rise's step off its seat, a climb out) is asked for once it has landed: until then
@@ -2665,6 +2674,10 @@ impl Runner {
                         if p.overflow {
                             self.overflow.insert(who);
                         }
+                        match p.behind {
+                            true => self.behind.insert(who),
+                            false => self.behind.remove(&who),
+                        };
                         self.route(who, legs);
                     }
                     Some((o, Err(name))) if *o == order => self.end(who, named(name)),
@@ -2701,6 +2714,10 @@ impl Runner {
                         if p.overflow {
                             self.overflow.insert(who);
                         }
+                        match p.behind {
+                            true => self.behind.insert(who),
+                            false => self.behind.remove(&who),
+                        };
                         self.route(who, &legs);
                     }
                     (Err(e), _) => self.end(who, named(e.name)),
