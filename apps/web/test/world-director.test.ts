@@ -610,16 +610,16 @@ test('#10945: a ride nobody can be seen in, chosen and refused at once, does not
   }
 });
 test('#10945: a line said long ago does not put the short look elsewhere off, one said now does',()=>{
-  const looks=(said:number)=>{
+  const looks=(said:number,read?:number)=>{
     const d=new WorldDirector(1,{cast:true}),shots:{who:string;from:number;to:number}[]=[];
     for(let t=0;t<200;t+=.25){
-      const c=d.choose({bodies:[body('a',0,0,'operate'),body('b',2,0,'operate'),body('far',60,0,'sit'),body('too',61,0,'sit')],speaking:new Map([['a',{at:Math.min(t,said),thread:'x'}]]),now:t,landmarks:[],daylight:.8});
+      const c=d.choose({bodies:[body('a',0,0,'operate'),body('b',2,0,'operate'),body('far',60,0,'sit'),body('too',61,0,'sit')],speaking:new Map([['a',{at:Math.min(t,said),thread:'x',...(read?{until:read}:{})}]]),now:t,landmarks:[],daylight:.8});
       const who=c?.kind==='subjects'&&(c.focus==='far'||c.focus==='too')?'far':'work';
       if(shots.at(-1)?.who!==who)shots.push({who,from:t,to:t});shots.at(-1)!.to=t;
     }
     return shots.filter(s=>s.who==='far'&&s.to<199&&s.to-s.from<=MIN_CUT).length;
   };
-  assert.deepEqual([looks(0),looks(Infinity)],[3,0]);
+  assert.deepEqual([looks(0),looks(Infinity),looks(0,300)],[3,0,0],'and none while a long line can still be read');
 });
 test('#10945: beside one who plays and no picture can be had of, the neighbours take turns, not always the first by name',()=>{
   const at=(x:number,z:number):Landmark=>({id:`v${x}`,label:'V',p:[x+10,20,z+10],target:[x,1,z]}),views=[at(20,20),at(-30,20),at(0,-40)];
