@@ -13,6 +13,8 @@ import type { MeshCtx } from './registry.ts';
 import { DRAWER_TRAVEL } from '@souls/world-compiler';
 import { foldCanopy } from '../opening-motion.ts';
 import { variantOf } from './material-variants.ts';
+import { keepRealism } from '../WorldEdenRealism.ts';
+import { keepNightWindows } from './building-windows.ts';
 import { fitOutline, type OnOutline } from './on-outline.ts';
 import { declaredState, isTimed, looks as tableLooks, type LookRow, type Placement } from '../../../../packages/form-rules/src/looks.ts';
 
@@ -110,7 +112,7 @@ function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
 }
 /** #8444: each thing's state as its picture last drew it, and when that state reached the page (ms, performance.now()),
  *  so the next picture eases its moving parts from it over the row's `over_us`. */
-const lastDrawn = new Map<string, { key: string; state: ReturnType<typeof declaredState>; prev?: ReturnType<typeof declaredState>; since?: number }>();
+export const lastDrawn = new Map<string, { key: string; state: ReturnType<typeof declaredState>; prev?: ReturnType<typeof declaredState>; since?: number }>();
 function placeParts(root: THREE.Object3D, placed: Record<string, Placement>) {
   const tint = new THREE.Color();
   root.traverse((o) => {
@@ -171,7 +173,7 @@ function stateMatters(s: Record<string, unknown>, ctx: MeshCtx) {
 /** A material changed for a look, shared by every instance with the same look (a variant of the source material,
  *  material-variants.ts: released with its source instead of a uuid-keyed map). */
 function lookMaterial(m: THREE.Material, key: string, edit: (m: THREE.MeshStandardMaterial) => void): THREE.Material {
-  return variantOf(m, 'look:' + key, edit as (m: THREE.Material) => void);
+  return variantOf(m, 'look:' + key, (c) => { edit(c as THREE.MeshStandardMaterial); keepRealism(m, c); keepNightWindows(m, c); }); // the planks and the lit rooms stay (#11586)
 }
 function hashSeed(s: string) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; }
 

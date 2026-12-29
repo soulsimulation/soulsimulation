@@ -16,6 +16,8 @@ const APART = 1, BROAD = 0.25;
 /** How far from the middle a hand has a broad thing that names no grips, how far behind its near side, and how high at most. */
 const HALF = 0.35, IN = 0.15, HIGH = 1.1;
 const OUTSIDE = 0.15;
+/** From here on, of the way from the middle to the side, a grip is at the rim. */
+const RIM = 0.8;
 
 /** One grip: that. Two or more: the two that lie most evenly about its middle, closer together where no arms span them. None: its
  *  middle, and a broad thing by its two sides. `box`: its size; without it one that names no grip is held where it stands. A grip
@@ -51,3 +53,9 @@ export function holdOf(named: readonly HoldPoint[], box?: { min: HoldPoint; max:
   const near = wide ? box.max[2] - into : box.min[0] + into, at = (side: number): HoldPoint => (wide ? [x + side, y, near] : [near, y, z + side]);
   return { grip: at(0), pair: [at(-out), at(out)], turn };
 }
+
+/** The grips of kind entry `box` (its size), for a thing that borrows that entry and has another shape. One at the rim of a broad
+ *  kind (a chair's back) lies on that kind's own shape: the borrower is held by its two sides, as one that names none. One of a
+ *  small kind, or nearer the middle (a lamp's pole, a can's handle), holds for the borrower too. */
+export const lentGrips = (grips: readonly HoldPoint[], box?: { min: HoldPoint; max: HoldPoint } | null): readonly HoldPoint[] =>
+  (box && grips.length === 1 && holdOf([], box).pair && Math.max(Math.abs(grips[0][0]) / box.max[0], Math.abs(grips[0][2]) / box.max[2]) > RIM ? [] : grips);

@@ -72,6 +72,7 @@ impl Engine {
         Some(crate::assembly::Carrier {
             body,
             feet: stands_on(tree, c, ground, body).ok()?,
+            more: reach_more(c, body),
             reach: crate::assembly::reach_standing(stands_to_hold(c, body), reach),
             grip: grip.at,
             hands: grip.hands,

@@ -122,10 +122,7 @@
       "name": "push_someone_swinging",
       "act": {
         "this": "t1",
-        "form": "push",
-        "args": {
-          "swing": "swing_1"
-        }
+        "form": "push_red"
       },
       "state": {
         "actor": "b1",
@@ -176,10 +173,7 @@
       "name": "push_with_nobody_swinging",
       "act": {
         "this": "t1",
-        "form": "push",
-        "args": {
-          "swing": "swing_1"
-        }
+        "form": "push_red"
       },
       "state": {
         "actor": "b1",
@@ -222,10 +216,7 @@
       "name": "push_with_hands_full",
       "act": {
         "this": "t1",
-        "form": "push",
-        "args": {
-          "swing": "swing_1"
-        }
+        "form": "push_red"
       },
       "state": {
         "actor": "b1",
