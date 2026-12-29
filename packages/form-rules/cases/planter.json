@@ -2303,6 +2303,106 @@
      "form": "pick_one"
     }
    }
+  },
+  {
+   "name": "water_from_an_empty_can",
+   "act": {
+    "this": "p1",
+    "form": "water"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": "c1"
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "seed",
+       "water": {
+        "value": 1000000,
+        "per_s": -15,
+        "set_us": 0
+       }
+      }
+     },
+     "c1": {
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 0
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "says": "can_empty"
+   }
+  },
+  {
+   "name": "water_soil_with_under_a_gram_of_room",
+   "act": {
+    "this": "p1",
+    "form": "water"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": "c1"
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "seed",
+       "water": {
+        "value": 3999001,
+        "per_s": -15,
+        "set_us": 0
+       }
+      }
+     },
+     "c1": {
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 2500
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 2,
+    "says": "soil_wet"
+   }
   }
  ]
 }

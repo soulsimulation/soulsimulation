@@ -1491,7 +1491,8 @@ entries.slot-narrowed`), and gets the release's other entries.
   `water` (g) poured into a planter's `water` (mg, drying at its rate). The timed value is read at the act's time, its
   room is its `max` less that, and it is written with what landed and its rate kept, set at that time; the amount lands
   times the units' scale, and `"room"` is counted in the source's unit, rounded down. Its two `set`s carry no `by`. A
-  timed field is never a transfer's source.
+  timed field is never a transfer's source; the entry that has it says the same pour from its own side with `from` a `thing`
+  argument and `into` `"this"` (a planter's `water`, out of the can in the hand).
   `from` may instead be `{"held": <kind>}` ([#8854](https://github.com/soulsimulation/soulsimulation/issues/8854)): out of
   what the actor holds of that kind, into `"this"`, the same field. Everything of the kind in its hands counts as one
   amount, drawn in order of their ids. In a **leave** (a form that takes the actor out of exactly one role) holding none
