@@ -3577,6 +3577,22 @@ impl Slots {
             .or_else(|| in_slot(tree, at.node, slot))
     }
 
+    /// Every body but `but` in a place on floor `floor`, or on its way into one or out of it (#11914): who, and its
+    /// place's point there, x and z µm. In the order of the places.
+    pub fn in_places_on(&self, floor: Id, but: Id) -> Vec<(Id, [i64; 2])> {
+        (self.held.iter())
+            .filter(|(_, h)| h.body != but)
+            .filter_map(|(spot, h)| {
+                let at = self
+                    .places
+                    .get(&seat_of(*spot))
+                    .filter(|p| p.floor == floor)?;
+                let d = at.facing.rotate(at.spot(spot.2)).ok()?;
+                Some((h.body, [at.point.x + d.x, at.point.z + d.z]))
+            })
+            .collect()
+    }
+
     /// The thing whose seat `body` holds, if any.
     pub fn held_by(&self, body: Id) -> Option<Id> {
         self.by_body.get(&body).map(|k| k.0)

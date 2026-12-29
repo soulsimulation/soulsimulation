@@ -613,11 +613,26 @@ impl Client {
         parameters: BTreeMap<u64, Value>,
         expiry: i64,
     ) {
+        self.send_at(verb, target.map(Target::Node), parameters, expiry);
+    }
+
+    /// An intent aimed at any `target`, a described spot among them.
+    fn send_to(&mut self, verb: &str, target: Option<Target>, parameters: BTreeMap<u64, Value>) {
+        self.send_at(verb, target, parameters, answers::now() + 60_000_000);
+    }
+
+    fn send_at(
+        &mut self,
+        verb: &str,
+        target: Option<Target>,
+        parameters: BTreeMap<u64, Value>,
+        expiry: i64,
+    ) {
         self.2 += 1;
         let i = Intent {
             actor: Actor::Soul(self.1),
             verb: name(verb),
-            target: target.map(Target::Node),
+            target,
             parameters,
             sequence: self.2,
             basis: Version {
@@ -1585,6 +1600,95 @@ fn i8813_a_soul_that_leaves_on_a_stair_puts_what_it_holds_at_its_height() {
     assert_eq!((parent, slot), (Some(me.frame.node), None), "on her floor");
     assert_eq!(lies, me.position, "where she was, at her height");
     run.stop();
+}
+
+/// #11967: what Ada, over 1 m up a stair 3 m high, hears of the order `ask` sends then: of each of its first `answers`
+/// progress answers, whether it names an expected time, and how high she was. Before, nothing until she had landed.
+fn told_on_a_stair(tag: &str, answers: usize, ask: fn(&mut Client, Id)) -> Vec<(bool, i64)> {
+    let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
+        .expect("the test world loads");
+    let above = im.nodes["building/floor-1"];
+    let (run, mut a, _b) = serve_built(tag, Mem::with(Vec::new()), None, world_dining, false);
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.send("eden:walk", Some(above), upstairs(3_000_000));
+    // At most 1,200 looks, 50 ms apart.
+    let height = |run: &Run| poses(run, body).last().map_or(0, |p| p.position.y);
+    assert!(
+        (0..1_200).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            height(&run) > 1_000_000
+        }),
+        "she climbs"
+    );
+    ask(&mut a, above);
+    let second = a.2;
+    let mut told = Vec::new();
+    while told.len() < answers {
+        let mut len = [0u8; 4];
+        a.0.read_exact(&mut len).expect("an answer");
+        let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+        a.0.read_exact(&mut frame).unwrap();
+        let progress = answers::progress_of(&frame).is_some_and(|(_, s)| s == second);
+        let Value::Map(m) = decode(&frame).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(answer)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        if progress {
+            told.push((answer.contains_key(&answers::EXPECTED), height(&run)));
+        } else {
+            let of = answer.get(&2);
+            assert_ne!(
+                of,
+                Some(&Value::Uint(second)),
+                "told {told:?}, then it ended: {answer:?}"
+            );
+        }
+    }
+    println!("#11967 {tag}: {told:?}");
+    run.stop();
+    assert!(!told[0].0, "no expected time before its way is known");
+    assert!(told[0].1 < 2_900_000, "told on the stair: {told:?}");
+    told
+}
+
+/// A point on the building's upper floor, `z` µm in.
+fn upstairs(z: u64) -> BTreeMap<u64, Value> {
+    let at = [
+        Value::Nint(5_000_000 - 1),
+        Value::Uint(3_000_000),
+        Value::Uint(z),
+    ];
+    p(&[(1, Value::Array(at.to_vec()))])
+}
+
+/// #11967: a walk sent on a stair is told there, and again with its expected time once its way is known.
+#[test]
+fn i11967_a_walk_sent_on_a_stair_is_told_there() {
+    let told = told_on_a_stair("i11967-walk", 2, |a, above| {
+        a.send("eden:walk", Some(above), upstairs(2_000_000));
+    });
+    assert!(told[1].0, "the expected time, its way known");
+}
+
+/// #11967: so is a sit.
+#[test]
+fn i11967_a_sit_sent_on_a_stair_is_told_there() {
+    told_on_a_stair("i11967-sit", 1, |a, _| {
+        a.send("eden:sit", Some(chair()), BTreeMap::new());
+    });
+}
+
+/// #11967: so is a walk to a described spot, here halfway between two tables on the open ground.
+#[test]
+fn i11967_a_walk_to_a_described_spot_sent_on_a_stair_is_told_there() {
+    let told = told_on_a_stair("i11967-spot", 2, |a, _| {
+        let between = replica::select::Spot::Between(id(31), id(32));
+        a.send_to("eden:walk", Some(between.target()), BTreeMap::new());
+    });
+    assert!(told[1].0, "the expected time, its way known");
 }
 
 /// `[[name, value], ...]`: a form's arguments by name.
