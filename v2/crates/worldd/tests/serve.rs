@@ -3817,7 +3817,7 @@ fn r15_a_new_machine_on_a_generation_with_no_parts_serves() {
         .unwrap_or_default()
         .contains("\"stream\":{\"state\":\"serving\"}")
     {
-        assert!(Instant::now() < end, "it serves within one back-off");
+        assert!(Instant::now() < end, "it serves within one back-off: {}\n{}", std::fs::read_to_string(&health).unwrap_or_default(), w.all.lock().unwrap().join("\n"));
         std::thread::sleep(Duration::from_millis(100));
     }
     let mut c = connect(&socket);
