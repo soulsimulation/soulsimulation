@@ -352,7 +352,7 @@ export function V2PairApprovals({ place }: { place: Directory }) {
     const own = active.request.yours === true || isCreatorRequest(active.request), asks = lastWaiting?.codes.has(active.request.code);
     if (!own && !active.chosen && asks && (mine || lines.length > 1)) setActive(mine ? { request: mine, chosen: false } : null);
   }, [mine, asking, active]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => lineHere(some && !active), [some, active]);
+  useEffect(() => lineHere(some && !!Lines && !active), [some, Lines, active]);   // God Mode makes way for one that can be shown (#11983)
   if (active) return <V2PairDialog key={active.request.code} place={place} request={active.request} onHold={(h) => { held.current = h; }}
     onDone={() => { held.current = false; setActive(null); again(); }} />;
   return lines.length && Lines ? <Lines asking={lines} large={large} onOpen={(w) => setActive({ request: w, chosen: true })}

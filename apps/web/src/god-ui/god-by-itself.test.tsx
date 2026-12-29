@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { registerHooks } from 'node:module';
 import { act } from 'react';
 type Seen = { opened: number; open: boolean; line: boolean; used: boolean };
 class Node_ {
@@ -49,18 +50,25 @@ if (row) {
   publishSession({ mode: 'dev', ready: true, authed: true, label: 'p', getToken: async () => 'dev:pat', login() {}, logout() {} } as never);
   const { V2PairApprovals } = await import('./V2PairDialog.tsx'), { GodPanel } = await import('../GodPanel.tsx'), { godState, openGod } = await import('./god-store.ts');
   const box = create('div'), root = createRoot(box as unknown as HTMLElement), mark = 'sim.godIntro:eden', store = g.localStorage as Storage;
-  let opened = 0, was = false;
+  let opened = 0, was = false, missed = 0;
   const line = () => box.textContent.includes('BCDF-GHJK');
   const step = () => act(async () => { await new Promise((r) => setTimeout(r, 10)); const now = godState().open; if (now && !was) opened++; was = now; });
   const until = async (what: string, is: () => boolean) => { for (const t = Date.now(); !is(); await step()) if (Date.now() - t > 40_000) throw new Error(`never: ${what}`); };
   const pass = async (ms: number) => { const t = Date.now(); await until(`${ms} ms`, () => Date.now() - t >= ms); };
   const say = async () => { await step(); console.log(`SEEN ${JSON.stringify({ opened, open: godState().open, line: line(), used: store.getItem(mark) === '1' })}`); };
   if (row === 'ownHand') store.setItem(mark, '1');   // here before
+  if (row === 'noLines') registerHooks({ resolve(at, ctx, next) { if (/\/PairLines\.tsx$/.test(at) && ctx.parentURL?.includes('/V2PairDialog.tsx')) { missed++; throw Error('not there'); } return next(at, ctx); } });
   await act(async () => root.render(<><GodPanel flagMode={false} onFlagMode={() => {}} /><V2PairApprovals place={{ directory: 'https://d.example' }} /></>));
   if (row === 'statusFirst' || row === 'listFirst') {
     if (row === 'statusFirst') { await until('the owner', () => told > 0); await pass(500); await say(); list = true; } else { await until('the line', line); await say(); owner = true; }
     await until('both', () => told > 0 && line()); await pass(500); await say();
     asks = false; await until('answered', () => !line()); await pass(500); await say();
+  } else if (row === 'noLines') {
+    await until('God Mode', () => godState().open); asks = true; await until('the part asked for', () => missed > 0); await pass(500); await say();
+  } else if (row.startsWith('touched:') || row === 'heldKey') {
+    await until('God Mode', () => godState().open);
+    await act(async () => { page.dispatchEvent(row === 'heldKey' ? Object.assign(new Event('keydown'), { repeat: true }) : new Event(row.slice(8))); }); await say();
+    asks = true; await until('the line', line); await pass(500); await say();
   } else if (row === 'nobody') { await until('God Mode', () => godState().open); await say(); }
   else if (row === 'noList') {
     await until('the owner', () => told > 0); await pass(500); await say();
@@ -92,3 +100,9 @@ test('the list does not answer: it opens after 6 s, and makes way for the line t
 test('opened by the person: it stays when a line comes', async () => {
   assert.deepEqual(await visit('ownHand'), [s(1, true, false, true), s(1, true, true, true)]);
 });
+for (const by of ['pointerdown', 'keydown', 'wheel', 'copy'])
+  test(`opened by itself, then touched (${by}): it is the person's and stays when a line comes`, async () => {
+    assert.deepEqual(await visit(`touched:${by}`), [s(1, true, false, true), s(1, true, true, true)]);
+  });
+test('a key held since before it opened is no touch: it makes way', async () => { assert.deepEqual(await visit('heldKey'), [s(1, true, false, true), s(1, false, true, false)]); });
+test('the line\'s own part does not come: God Mode stays, there is nothing to make way for', async () => { assert.deepEqual(await visit('noLines'), [s(1, true, false, true)]); });
