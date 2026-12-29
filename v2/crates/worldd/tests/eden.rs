@@ -5071,11 +5071,19 @@ fn i11827_a_soul_slides_down_the_parks_slide() {
     }
     let highest = rows.iter().filter(|r| !r.0).map(|r| r.1[1]).max();
     let chute: Vec<[i64; 3]> = rows.iter().filter(|r| r.0).map(|r| r.1).collect();
-    println!("#11827: {done:?}; climbed to {highest:?} mm; on the chute {chute:?}; ends {:?}", rows.last());
+    println!(
+        "#11827: {done:?}; climbed to {highest:?} mm; on the chute {chute:?}; ends {:?}",
+        rows.last()
+    );
     done.expect("done");
     assert!(highest > Some(1_300), "it climbs the ladder");
-    let between: Vec<_> = (chute.iter()).filter(|p| (200..1_650).contains(&p[2])).collect();
-    assert!(between.len() >= 10, "it comes down the chute, not at once: {between:?}");
+    let between: Vec<_> = (chute.iter())
+        .filter(|p| (200..1_650).contains(&p[2]))
+        .collect();
+    assert!(
+        between.len() >= 10,
+        "it comes down the chute, not at once: {between:?}"
+    );
     // The chute falls 1310 mm over the 1850 from its top to its foot.
     for p in &between {
         let off = p[1] + p[2] * 1_310 / 1_850;
@@ -5083,7 +5091,10 @@ fn i11827_a_soul_slides_down_the_parks_slide() {
     }
     let (seated, end) = rows.last().expect("a row");
     let (x, z) = (end[0] - 20_000, end[2] - 101_500);
-    assert!(!seated && x.abs() < 1_500 && z.abs() < 1_500, "by its foot: {end:?}");
+    assert!(
+        !seated && x.abs() < 1_500 && z.abs() < 1_500,
+        "by its foot: {end:?}"
+    );
 }
 
 /// #3890 A2: born round the park pond (today's e_5c6d4b00, water 26 by 17 m round (-6, 112) m, inside a stone kerb
