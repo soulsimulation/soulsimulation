@@ -226,7 +226,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   const asks = useRequestsHere();
   useEffect(() => {
     if (!god.open) byItself = false;
-    else if (byItself && asks.line) { closeGod(); try { localStorage.removeItem(INTRO_KEY); } catch { /* storage off */ } }
+    else if (byItself && asks.line) { closeGod(); try { local()?.removeItem(INTRO_KEY); } catch { /* storage off */ } }
   }, [god.open, asks.line]);
   // a new owner whose agent is not connected yet: God opens by itself once (it shows the line to give the agent), but
   // never over another dialog, nor in a visit in which a request waited, card or line: approving it never needs God
