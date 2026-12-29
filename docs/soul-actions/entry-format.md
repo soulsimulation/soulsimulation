@@ -620,6 +620,9 @@ move. The world says each role's movements, in order and which of them touch, in
 `"on_beat": true` (0.134 T3) puts the move on the world's beat: each member's begins on one beat, at its own body, and
 again on the next beat after it ends, until the member leaves. The role's link `most` is how many take it, so a dance
 (`dance_together`) offered to several takes up to thirty, standing in a ring sized by who joined (#7534).
+An activity whose moves take the legs (a dance, a bow), or that stands its members in pairs, is not taken up from a chair
+or a bed (#11933): the yes, or the join, is refused `together.not-standing`, which says who has to stand up first, and is
+taken once they have. One made with the hands, the voice or the eyes alone (applause, a wave) is, from where they sit.
 A role whose `places` stand it in `"shape": "pairs"` on open ground (#6491) pairs the activity's members in the order
 they join (0 and 1, 2 and 3), and the activity's node says who is whose partner (its field 5). Each pair keeps its own
 two places, partners facing across `row_mm` (else `apart_mm`; within the held move's reach) and each pair `apart_mm`
@@ -908,7 +911,8 @@ from -width/2 to width/2, y from 0 to height, z from -depth/2 to depth/2. A thin
 that has no walk box is kept clear of others by this size when things are set down, unless it is 50 mm high or less or
 is there to sit or lie on (#9948): state it as large as the thing is drawn. A point is a name, a `role` (`grip`, `contact`
 for a button or switch, `outlet` for a spout, `stand` for where a body stands, `joint` for a connector), a position and
-an optional `yaw_mdeg`. A `joint` point is where a part joins another (Engine v2 B17,
+an optional `yaw_mdeg`: at a `stand` point the way a body faces there, 0 too; at one that says none it faces the thing
+(#11930). A `joint` point is where a part joins another (Engine v2 B17,
 [#3338](https://github.com/soulsimulation/soulsimulation/issues/3338)): it names its `connector` kind and the kind it `mates`
 with (a rack beam's `beam_end` mates with an upright's `beam_seat`); no other point names either. The joint itself is a
 link (section 4), never a parent: a beam seated between two uprights is a child of its bay
@@ -1490,7 +1494,8 @@ entries.slot-narrowed`), and gets the release's other entries.
   `water` (g) poured into a planter's `water` (mg, drying at its rate). The timed value is read at the act's time, its
   room is its `max` less that, and it is written with what landed and its rate kept, set at that time; the amount lands
   times the units' scale, and `"room"` is counted in the source's unit, rounded down. Its two `set`s carry no `by`. A
-  timed field is never a transfer's source.
+  timed field is never a transfer's source; the entry that has it says the same pour from its own side with `from` a `thing`
+  argument and `into` `"this"` (a planter's `water`, out of the can in the hand).
   `from` may instead be `{"held": <kind>}` ([#8854](https://github.com/soulsimulation/soulsimulation/issues/8854)): out of
   what the actor holds of that kind, into `"this"`, the same field. Everything of the kind in its hands counts as one
   amount, drawn in order of their ids. In a **leave** (a form that takes the actor out of exactly one role) holding none

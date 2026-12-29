@@ -776,8 +776,9 @@ pub struct Arrival {
 }
 
 /// 0.135: the facing a run's body takes when its walk step is done, by [`crate::controller::facing_toward`] (the one
-/// rule a walk to a thing keeps too): the way the step's stand point says (its `face`), else toward the walk's point,
-/// else (on the point) toward the thing's origin. The node is read as the runner read it (the world's geometry, else
+/// rule a walk to a thing keeps too): the way the step's stand point says (its `face`), for one that says none toward the
+/// thing's origin (#11930). For a walk to no stand point, or one with another walk right after it (a lap's corner), toward
+/// the walk's point, else (on the point) the origin. The node is read as the runner read it (the world's geometry, else
 /// the tree), the point in its parent's frame; a body standing in another frame has it carried over through the tree.
 /// None for a body in a slot, a node gone, or nothing to turn to. A walk right before a `sit` (not a `lie`, not a
 /// standing slot) into a slot of the thing it walked to ends with the body's back to the seat (P4d D4): the way the
@@ -809,13 +810,18 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
     let toward =
         |off: Vec3| here(off).and_then(|to| crate::controller::facing_toward(b.pose.position, to));
     match face {
-        Some(f) => {
+        Some(form_runner::Facing::Way(f)) => {
             // the stand point's way, from wherever the walk ended (a body cannot stand there: the nearest place)
             let to = here(add(*at, *f))?;
             let from = here(*at)?;
             crate::controller::facing_toward(from, to)
         }
-        None => toward(*at).or_else(|| toward(Vec3::ZERO)),
+        Some(form_runner::Facing::Thing)
+            if !matches!(fr.runner.next_step(), Some(Step::WalkTo { .. })) =>
+        {
+            toward(Vec3::ZERO).or_else(|| toward(*at))
+        }
+        Some(form_runner::Facing::Thing) | None => toward(*at).or_else(|| toward(Vec3::ZERO)),
     }
 }
 
@@ -5376,8 +5382,7 @@ impl Forms {
                 // A move that is made lying on a thing too (`Move::lying`: sit-ups on a bench, the sky from a hammock)
                 // by a body lying in a slot, whatever thing that is: the same, its legs stay the slot's. One who sits
                 // there gets nothing by it.
-                let lies = in_slot && held == Some(Some(crate::controller::Stance::Lie));
-                if standing || (found.seated && held.is_some()) || (found.lying && lies) {
+                if held.is_some_and(|stance| crate::moves::legs_left(&found, in_slot, stance)) {
                     use replica::bodies::{Class, Want};
                     found.claims.retain(|c| {
                         !matches!(

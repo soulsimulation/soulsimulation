@@ -1702,18 +1702,29 @@ impl Activities {
     /// when that role states none: a lecture's speaker), as a dance's accept is checked. None when it has no member
     /// yet, its kind states no `within`, or the join is refused anyway (a proposal past its expiry at `now` too).
     pub fn join_reach(&self, activity: Id, place: &Name, now: Micros) -> Option<(Id, i64)> {
+        let (kind, role) = self.join_role(activity, place, now)?;
+        let opener = self.live.get(&activity)?.node.members.first()?.body;
+        let within = role
+            .within
+            .or_else(|| kind.roles.iter().filter_map(|r| r.within).max())?;
+        Some((opener, within.saturating_mul(2)))
+    }
+
+    /// The kind of `activity` and the role a join naming `place` would take in it at `now`. None when the join is refused
+    /// anyway (a proposal past its expiry too).
+    pub fn join_role(
+        &self,
+        activity: Id,
+        place: &Name,
+        now: Micros,
+    ) -> Option<(&ActivityKind, &replica::activity::Role)> {
         let l = self
             .live
             .get(&activity)
             .filter(|l| !self.past_expiry(activity, l, now))?;
         let kind = self.kinds.get(&l.kind)?;
-        let opener = l.node.members.first()?.body;
         let role = Self::place_in(kind, &self.by_name_only(&l.kind), activity, l, place).ok()?;
-        let within = kind
-            .role(&role)?
-            .within
-            .or_else(|| kind.roles.iter().filter_map(|r| r.within).max())?;
-        Some((opener, within.saturating_mul(2)))
+        Some((kind, kind.role(&role)?))
     }
 
     /// Starts `activity` at a member's ask: every role filled, and every role's claims taken on its member's body
