@@ -4370,6 +4370,53 @@ fn i11930_a_walk_to_a_stand_point_with_no_yaw_ends_facing_the_thing() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// #11930: a written yaw of 0 is kept: at a point on the thing's front it looks away from the thing (a way out).
+#[test]
+fn i11930_a_written_yaw_of_0_is_kept() {
+    let entry = parse(
+        r#"{"format":"souls-entry/1","kind":"t:gate","owner":"thing",
+        "points":{"out":{"role":"stand","at_mm":[0,0,1000],"yaw_mdeg":0}},
+        "forms":{"leave_by":{"steps":[{"step":"walk_to","point":"out"},{"step":"wait","us":20000000}]}}}"#,
+    )
+    .expect("JSON");
+    for start in [
+        Vec3::new(0, 0, -4_000_000),
+        Vec3::new(4_000_000, 0, 1_000_000),
+    ] {
+        let mut b = Bench::new();
+        let (body, node) = b.add(&entry, start, Vec3::ZERO);
+        let steps = bind(&entry, "leave_by").expect("binds");
+        b.look();
+        let now = b.now;
+        {
+            let (mut w, forms) = b.world();
+            forms
+                .start(
+                    &mut w,
+                    body,
+                    node,
+                    intent(body, 0),
+                    steps,
+                    Vec::new(),
+                    Limits::default(),
+                    now,
+                )
+                .expect("started");
+        }
+        while b.now < 9_000_000 {
+            b.tick();
+        }
+        let m = b.c.bodies().find(|x| x.id == body).expect("the body");
+        let f = m
+            .pose
+            .orientation
+            .rotate(Vec3::new(1_000_000, 0, 0))
+            .expect("turns");
+        println!("#11930 a written 0: faces ({}, {})", f.x, f.z);
+        assert!(f.x.abs() < 20_000 && f.z > 990_000, "({}, {})", f.x, f.z);
+    }
+}
+
 /// A form that only goes to its thing and waits there ([`super::only_there`]: Eden's campfire `warm`, a bridge's
 /// `cross`) holds nothing. Seen on a served Eden: while one Soul warmed at the campfire, three asked to sit on its logs
 /// were refused `thing-reserved`. Here, while Ada's wait at the bench runs, the bench is held by nobody; Bea's wait
@@ -4652,7 +4699,7 @@ fn a_walk_to_a_sit_ends_with_its_back_to_the_seat() {
             at: stand,
             on: None,
             approach: false,
-            face: Some(face),
+            face: Some(skills::form_runner::Facing::Way(face)),
         };
         let next = match then {
             "wait" => Step::Wait(500_000),

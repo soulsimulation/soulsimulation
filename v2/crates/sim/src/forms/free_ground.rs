@@ -210,7 +210,7 @@ impl Forms {
                     at: by,
                     on: Some(body),
                     approach: false,
-                    face: Some(faces),
+                    face: Some(form_runner::Facing::Way(faces)),
                 };
                 (lain, Before::Walk(walk))
             }
