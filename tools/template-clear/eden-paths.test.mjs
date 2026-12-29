@@ -1,5 +1,6 @@
 // Check Eden's baked paving, including its full width on bends. The ordinary clearance
 // check skips area objects, so a walk could run straight through a fenced court.
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { boxOf, corners, factsOf, groundOf, inside } from './clear.mjs';
@@ -87,12 +88,17 @@ test('the commons walk goes around the tea house posts and the parasol table', (
   }
 });
 
-test('the pond opens at its jetty and at the landing of its punt, and nowhere else', () => {
+test('the pond opens at its jetty, at the landing of its punt and at the way to the harbour', () => {
   const kerb = named.get('park-pond-stone-kerb'), jetty = named.get('land-park-pond-jetty').shape.path;
-  // where the engine moors the pond's punt (v2/crates/sim/src/courses/punts.rs): the dry end of its plank
-  const landing = [-6500, 103900];
-  assert.deepEqual(kerb.openings.map(o => o.state), ['open', 'open']);
-  const [bank, deck] = kerb.openings.map(o => o.at);
-  assert.ok(Math.hypot(bank[0] - landing[0], bank[1] - landing[1]) < 1800, 'the way to the landing');
-  assert.ok(deck[1] === jetty[0][1] && deck[0] < jetty[0][0] && deck[0] > jetty[1][0], 'the way to the jetty');
+  // Where the engine moors the pond's punt, from the row that asks it (every_punt_lies_at_its_landing): an opening can
+  // itself move the punt, so after a change of the kerb that row is to be run too.
+  const row = readFileSync(new URL('../../v2/crates/worldd/tests/eden.rs', import.meta.url), 'utf8').match(/"the park pond", \[(-?[\d.]+), (-?[\d.]+)\]/);
+  const punt = [Number(row[1]) * 1000, Number(row[2]) * 1000], far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const openings = kerb.openings.map(o => o.at);
+  assert.equal(openings.length, 3);
+  assert.deepEqual(kerb.openings.map(o => o.state), ['open', 'open', 'open']);
+  // the plank's dry end is 3.1 m from the punt's middle; the opening is a step behind it
+  assert.equal(openings.filter(at => far(at, punt) < 3100 + 1800).length, 1, 'the way to the punt');
+  assert.equal(openings.filter(([x, z]) => z === jetty[0][1] && x < jetty[0][0] && x > jetty[1][0]).length, 1, 'the way to the jetty');
+  assert.equal(openings.filter(at => far(at, [-6000, 121600]) < 100).length, 1, 'the way to the harbour');
 });
