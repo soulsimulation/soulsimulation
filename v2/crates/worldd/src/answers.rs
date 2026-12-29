@@ -90,7 +90,8 @@
 //!    each counts as outstanding, so lockstep waits for it as for an act), and new moves start (I4b); what they made
 //!    loose gets its end, and what they made kept loses it (F10b, [`crate::loose`]);
 //! 5. the tick's input record, then its part, go to the log (K4, K12): the part carries the answers ([`ANSWERED`]),
-//!    the bodies that moved ([`BODIES`]), the tick ([`TICK`]) and the zone's state hash after it ([`STATE`]);
+//!    the bodies that moved ([`BODIES`]), the tick ([`TICK`]) and, once a second, the zone's state hash after it
+//!    ([`STATE`], [`Config::state_every`]);
 //! 6. the frozen copy is published (K8);
 //! 7. the answers thread waits for the tick's words to be on the disk, appends and syncs the records, then hands the
 //!    synced tick to the view tier (R3) and sends the answers;
@@ -391,7 +392,8 @@ pub const ANSWERED: u64 = 3;
 pub const BODIES: u64 = 4;
 /// The field of a tick's part holding its tick number (K18): where a restart's ticker resumes.
 pub const TICK: u64 = 5;
-/// The field of a tick's part holding the zone's state hash after the tick (K18): [`state_hash`].
+/// The field of a tick's part holding the zone's state hash after the tick (K18): [`state_hash`]. Not every part holds
+/// it ([`Config::state_every`]); a reader takes the newest that does.
 pub const STATE: u64 = 6;
 /// The field of a tick's part listing accepted set-downs and explicit placements (#5911, #8290): `[[intent id, actor key, actor,
 /// sequence], ...]`. A terminal row in [`ANSWERED`] retires one; a restart answers those left `act.interrupted`.
@@ -486,6 +488,9 @@ pub enum Event {
         held: Sender<()>,
         release: Receiver<()>,
     },
+    /// #11928: the process is about to end: the log's last part gets the world's state ([`STATE`]), and so does every
+    /// part after it. Answered once that is on the disk.
+    Ending(Sender<Ran>),
     Stop,
 }
 
@@ -1279,6 +1284,10 @@ pub struct Config {
     /// carriers are asked to stand exactly ([`Engine::member_follow_arrival`]).
     #[cfg(test)]
     pub at_approach: bool,
+    /// #11928: how long a free-running world's log may go on past its newest [`STATE`]. The world's hash takes a sixth of
+    /// a busy clock's time and no program reads it back, so it is written once a second; a part of its own follows when
+    /// the world falls quiet or stops before. Zero, and lockstep always: every tick's part holds it.
+    pub state_every: Micros,
     /// K5's checkpoints: their folder and the log bytes between two.
     pub checkpoints: Option<(PathBuf, u64)>,
     /// Who still needs the first checkpoint of that folder (a copied world's archive, #10936); none: it goes as others do.
@@ -1716,6 +1725,7 @@ impl Config {
             hold_check: Duration::ZERO,
             #[cfg(test)]
             at_approach: false,
+            state_every: 1_000_000,
             checkpoints: None,
             first_checkpoint: None,
             restoring: None,
@@ -2440,6 +2450,11 @@ struct Clock {
     /// re-check is held to the tick's end and sent once its copy is out ([`Clock::rechecks`]), so which copy a check
     /// reads follows from the inputs alone. On the live clock neither: a check reads the newest copy, as before.
     lockstep: bool,
+    /// Ticks from one [`STATE`] in the log to the next ([`Config::state_every`]), the newest's tick, and whether a part
+    /// was written since without it.
+    state_every: i64,
+    stated: Option<i64>,
+    unstated: bool,
     /// #8822: lockstep, this tick's re-checks, sent once its copy is out (6), pinned to it.
     rechecks: Vec<Act>,
     #[cfg(test)]
@@ -13868,6 +13883,60 @@ impl Clock {
         state_hash_kept(&tree, poses, &mut self.pose_rows)
     }
 
+    /// The fields every part has: the effects, answers and moved bodies' rows waiting for it, its tick, and with `poses`
+    /// the [`STATE`].
+    fn part_fields(
+        &mut self,
+        moved: Vec<Value>,
+        poses: Option<&[(Id, Pose)]>,
+    ) -> BTreeMap<u64, Value> {
+        let effects = self.effects.drain(..).map(|e| e.to_value()).collect();
+        let mut fields = BTreeMap::from([
+            (1, Value::Bytes(self.replica.header().hash().to_bytes())),
+            (2, Value::Array(effects)),
+            (ANSWERED, Value::Array(std::mem::take(&mut self.rows))),
+            (BODIES, Value::Array(moved)),
+            (TICK, Value::Uint(u64::try_from(self.tick).unwrap_or(0))),
+        ]);
+        self.unstated = poses.is_none();
+        if let Some(poses) = poses {
+            fields.insert(STATE, Value::Bytes(self.state_of(poses).to_vec()));
+            self.stated = Some(self.tick);
+        }
+        fields
+    }
+
+    /// #11928: the world stops: when its last part holds no [`STATE`], one more that does. `done` hears of it once it is
+    /// on the disk.
+    fn stopping(&mut self, done: Option<Sender<Ran>>) {
+        self.state_every = 1;
+        let record = self.unstated.then(|| {
+            let poses = self.bodies.as_ref().map(Bodies::poses).unwrap_or_default();
+            let fields = self.part_fields(Vec::new(), Some(&poses));
+            encode(&Value::Map(fields)).unwrap_or_default()
+        });
+        self.records += u64::from(record.is_some());
+        let ran = done.map(|d| (d, self.ran()));
+        let size = record.as_ref().map_or(0, |r| r.len() as u64);
+        if let Some(m) = &self.measures {
+            m.log_waiting.handed(size);
+        }
+        let _ = self.answers.send(Tick {
+            size,
+            record,
+            inputs: None,
+            placed: None,
+            replies: Vec::new(),
+            started: None,
+            handed: None,
+            bare: Vec::new(),
+            parts: Vec::new(),
+            words: 0,
+            ran,
+            to: None,
+        });
+    }
+
     /// A job the edit checker's thread took: outstanding until it is back ([`Clock::edit_job_back`]), or until the
     /// thread ends ([`Event::EditsGone`]).
     fn edit_job_out(&mut self) {
@@ -14445,40 +14514,27 @@ impl Clock {
                 now,
             )
         });
-        let record = (!self.rows.is_empty()
+        let states = self.stated.is_none_or(|at| n - at >= self.state_every);
+        let says = !self.rows.is_empty()
             || !self.effects.is_empty()
             || !moved.is_empty()
-            || !self.new_setdown_answers.is_empty())
-        .then(|| {
+            || !self.new_setdown_answers.is_empty()
+            || (states && self.unstated);
+        let record = says.then(|| {
             // #8311: the acts taken since the last part and still open. They wait for a part written for its own
             // sake, so they cost no record: what an act does is logged in a part, which then carries the act first.
             let opened: Vec<Value> = std::mem::take(&mut self.new_opened)
                 .iter()
                 .filter_map(|id| self.opened.get(id).map(Reopened::to_value))
                 .collect();
-            let state = self.state_of(&poses);
-            let mut fields = BTreeMap::from([
-                (1, Value::Bytes(self.replica.header().hash().to_bytes())),
-                (
-                    2,
-                    Value::Array(self.effects.drain(..).map(|e| e.to_value()).collect()),
-                ),
-                (ANSWERED, Value::Array(std::mem::take(&mut self.rows))),
-                (
-                    BODIES,
-                    Value::Array(
-                        moved
-                            .iter()
-                            .map(|(id, p, s, on, from)| match on {
-                                Some(on) => bodies::row_on(*id, p, *on),
-                                None => bodies::row_from(*id, p, *s, *from),
-                            })
-                            .collect(),
-                    ),
-                ),
-                (TICK, Value::Uint(u64::try_from(n).unwrap_or(0))),
-                (STATE, Value::Bytes(state.to_vec())),
-            ]);
+            let moved = moved
+                .iter()
+                .map(|(id, p, s, on, from)| match on {
+                    Some(on) => bodies::row_on(*id, p, *on),
+                    None => bodies::row_from(*id, p, *s, *from),
+                })
+                .collect();
+            let mut fields = self.part_fields(moved, states.then_some(&poses[..]));
             if !self.new_setdown_answers.is_empty() {
                 fields.insert(
                     PENDING_SETDOWNS,
@@ -14662,6 +14718,8 @@ impl Clock {
             && self.inputs.is_empty()
             && self.presence.is_empty()
             && self.scheduled_inputs.is_empty()
+            // #11928: nor before the log holds the state it sleeps with.
+            && !self.unstated
             // #5378: a Soul away is freed on time, never after a sleep that forgot it (at most two minutes awake).
             && self.away.next_due().is_none()
             // #7320: a withdrawn kind's live activity is let go before the world sleeps.
@@ -16540,6 +16598,12 @@ pub fn start<S: Storage + 'static>(
         inputs: Vec::new(),
         outstanding: 0,
         lockstep: cfg.lockstep,
+        state_every: match cfg.lockstep {
+            true => 1,
+            false => (cfg.state_every / tick_us).max(1),
+        },
+        stated: None,
+        unstated: false,
         rechecks: Vec::new(),
         #[cfg(test)]
         hold_publish: cfg.hold_publish,
@@ -16906,6 +16970,7 @@ pub fn start<S: Storage + 'static>(
                         c.scheduled_inputs.entry(tick).or_default().push(input)
                     }
                     Event::Stall(d) => thread::sleep(d),
+                    Event::Ending(done) => c.stopping(Some(done)),
                     Event::Hold { held, release } => {
                         let _ = held.send(());
                         let _ = release.recv();
@@ -17026,6 +17091,7 @@ pub fn start<S: Storage + 'static>(
                     Err(RecvTimeoutError::Timeout) => {}
                 }
             }
+            c.stopping(None);
             drop(c);
             let _ = answering.join();
         })
@@ -19387,6 +19453,8 @@ mod tests {
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.tick = Duration::from_micros(PERIOD as u64);
         cfg.rate = Some((1, 1));
+        // Every tick states, so none of the parts counted below is a stop's own (#11928).
+        cfg.state_every = 0;
         cfg.clock = Some(Box::new(OverrunPace {
             startup: true,
             entered: Some(entered),
@@ -23092,6 +23160,8 @@ mod tests {
             let mut cfg = Config::new(LINEAGE, 1);
             cfg.measures = true;
             cfg.rate = Some((1, 1));
+            // Every tick states, so none of the parts counted below is a stop's own (#11928).
+            cfg.state_every = 0;
             cfg.clock = Some(Box::new(MappedPace {
                 real: real + restart * 1_000_000,
                 zero: std::sync::OnceLock::new(),
