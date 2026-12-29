@@ -326,7 +326,7 @@ pub const AT_ONCE: usize = 5 * ASKS;
 /// free (`free`: a member and the shift), else the least shift at which it is and every member may still walk to its
 /// place ([`Laid::within`], [`Laid::step`]), clear of the bodies `still` at rest too where there is such ground. With
 /// `spare` (µm), the least of those with that much free ground on every side of each member as well (`free` with the way
-/// from its place), where there is one. Places
+/// from its place), where there is one the ground leads straight to from the least of all. Places
 /// whose activity says no such distance stay where they are, and so do those a member stands too far from to begin with
 /// (it is left where it is, as before). It asks at most `asks` times, and a few more to finish the shift it is at.
 pub fn lay(
@@ -399,7 +399,9 @@ pub fn lay(
         }
         let roomy = spare.is_none_or(|s| {
             let ways = sides(s);
-            (laid.iter()).all(|m| ways.iter().all(|w| ask(m, Some(*w))))
+            // For more room nobody goes round a wall or out by a door: the ground leads there from the nearest free.
+            let back = search.tight.map(|t| (t.0 - v.0, t.1 - v.1));
+            (laid.iter()).all(|m| ways.iter().chain(&back).all(|w| ask(m, Some(*w))))
         });
         if roomy {
             return Lay::At(v);
