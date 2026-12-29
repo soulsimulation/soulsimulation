@@ -8,6 +8,7 @@ import { bulbSpacing, defLights, flickers, isStrand, lightPhase, nightLightStren
 import type { HaloSource } from './atmosphere/halos.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 import { isWorldNode, pinnedHour } from './v2-engine/pinned-hour.ts';
+import { lightOn } from './gen-mesh/light-on.ts';
 
 type WorldStateLike = { weather?: { kind?: string; clouds?: number; rain?: number; wind?: number; fog?: number; intensity?: number; until?: number | null } | null } | null | undefined;
 
@@ -437,7 +438,7 @@ export class GodWorldLiving {
     const candidates = (this.layer.lightCandidates?.() as Iterable<ModelLike['entities'] extends Map<string, infer E> ? E : never> | null | undefined) ?? m.entities.values();   // PERF-STREAM: the drawn things only under streaming
     const waiting = this.waiting ? null : new Set<string>(), visited = new Set<string>();
     const scan = () => { for (const e of candidates) {
-      if (e.state?.on === false || e.state?.lit === false) continue; // switched off, or a fire or candle put out
+      if (!lightOn(e.state)) continue; // switched off, or a fire or candle put out
       if (waiting) visited.add(e.id);
       const def = m.resolvedDef(e.def), components = def?.components, lights = defLights(components);
       // W2: any lighthouse sweeps its beams at night from its lantern room (near the top of its box)

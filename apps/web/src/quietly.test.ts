@@ -38,7 +38,7 @@ const LATE: Record<string, readonly [alone: number, reloads: number, why?: strin
   'LiveWorld.tsx': [1, 9, `${ASKED}; its kits: ${PICTURE}`], 'WorldBroadcast.ts': [2, 0], 'WorldRtsCamera.ts': [0, 1, ASKED], 'camera/broadcast-page.ts': [2, 0], 'place-names.ts': [1, 0],
   'WorldBodyModels.ts': [0, 2, PICTURE], 'build-sites-late.ts': [0, 1, PICTURE], 'creatures/looks.ts': [0, 1, PICTURE], 'gen-mesh/animals.mesh.ts': [0, 1, PICTURE], 'gen-mesh/gltf-assets.ts': [0, 1, PICTURE],
   'rendering/look/first-load.ts': [0, 1, PICTURE], 'rendering/look/sky/moons.ts': [0, 1, PICTURE], 'v2-engine/take-bodies.ts': [0, 1, PICTURE],
-  'WorldEntityLayer.ts': [2, 1, WORLD], 'WorldMovedBodies.ts': [1, 0], 'moved-looks.ts': [1, 0],
+  'fx/given-off-late.ts': [1, 0], 'WorldEntityLayer.ts': [2, 1, WORLD], 'WorldMovedBodies.ts': [1, 0], 'moved-looks.ts': [1, 0],
   'gen-mesh/music.ts': [6, 0], 'gen-mesh/sound-start.ts': [1, 0], 'gen-mesh/sound.ts': [1, 0], 'gen-mesh/struck-swing.ts': [2, 0],
   'scenes-load.ts': [0, 1, 'none: it is loaded alone too, by the name `from`'],
   'score/playlist/engine.mjs': [0, 45, 'none: each piece is loaded alone, by gen-mesh/music.ts fetchPiece'],

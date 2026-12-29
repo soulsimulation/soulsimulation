@@ -918,9 +918,24 @@ test('the two nightly legs share every nightly test of edit_served, each once, a
   assert.deepEqual(JOBS.filter(j => j.name.startsWith('v2-worldd-nightly')).map(j => j.name), run.map(([name]) => name));
 });
 
+test('v2-goes-back: the jobs are the parts ci.sh runs, every test name is in one of them, and the restart scenes run in one', () => {
+  const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
+  const parts = ci.match(/^for k in ([\d ]+); do if on "goes-back-\$k" && \[\[ -n \$full \]\]; then goes_back "\$k"; fi; done$/m)[1].split(' ');
+  assert.deepEqual(JOBS.filter(j => j.leg?.startsWith('goes-back')).map(j => [j.name, j.leg]), parts.map(k => [`v2-goes-back-${k}`, `goes-back-${k}`]));
+  assert.ok(ci.includes(`goes-back-[0-${parts.at(-1)}] |`), 'the names ci.sh takes');
+  const cut = ci.match(/^goes_back_part\(\) \{ .* \}$/m)[0];
+  for (const n of [1, 5, 1047, 1048, 1049]) {
+    const names = Array.from({ length: n }, (_, i) => `t${i}`);
+    const ran = parts.flatMap(k => execFileSync('bash', ['-c', `${cut}; goes_back_part ${k}`], { input: `${names.join('\n')}\n`, encoding: 'utf8' }).split('\n').filter(Boolean));
+    assert.deepEqual(ran.sort(), names.sort(), `${n} names, each once`);
+  }
+  const [, rest] = ci.match(/^  \[\[ \$1 != (\d) \]\] \|\| step worlds-of-the-rest /m);
+  assert.ok(parts.includes(rest));
+});
+
 const FACTS = [...[0, 1, 2, 3, 4].map(k => `v2-facts-sim-${k}`), ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools'];
 test('v2-worldd-nightly and -storeys, v2-worldd-slots, v2-goes-back, v2-speed-bars and the facts legs run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {
-  for (const leg of ['v2-worldd-nightly', 'v2-worldd-nightly-storeys', 'v2-worldd-slots', 'v2-goes-back-0', 'v2-goes-back-1', 'v2-goes-back-2', 'v2-goes-back-3', 'v2-speed-bars', ...FACTS]) {
+  for (const leg of ['v2-worldd-nightly', 'v2-worldd-nightly-storeys', 'v2-worldd-slots', 'v2-goes-back-0', 'v2-goes-back-1', 'v2-goes-back-2', 'v2-goes-back-3', 'v2-goes-back-4', 'v2-speed-bars', ...FACTS]) {
     for (const event of ['schedule', 'workflow_dispatch']) assert.ok(run('--files', '', '--event', event).matrix.includes(leg), event);
     for (const event of ['pull_request', 'merge_group', 'push', 'request']) assert.ok(!run('--files', '', '--event', event, '--labels', '["ci:run"]').matrix.includes(leg), event);
     for (const f of ['v2/crates/worldd/tests/edit_served.rs', 'v2/crates/sim/tests/routes.rs', 'v2/tools/import-eden/export/export.ts', '.github/workflows/ci.yml']) assert.ok(!names([f]).includes(leg), f);

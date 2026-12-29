@@ -2,8 +2,30 @@
   "format": "souls-entry/1",
   "kind": "eden:fallen_house",
   "owner": "thing",
+  "geometry": {"bounds_mm": [5960, 2400, 6000], "solids_mm": [[-2900, 0, 80, 3000, 0, 0, 2300], [2900, -1400, 80, 1600, 0, 0, 1700], [2900, 1900, 80, 1100, 0, 0, 700], [-1900, -2900, 1000, 80, 0, 0, 2400], [1300, -2900, 1500, 80, 0, 0, 1200], [-2100, 2900, 850, 80, 0, 0, 1900], [1700, 2900, 1250, 80, 0, 0, 2200], [400, -600, 60, 1300, 0, 0, 900]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:fallen_house",
+    "shape": {
+      "round": 0,
+      "palette": {"wall":"#cfc4b2","floor":"#a8977e"},
+      "tags": ["structure","building","ruin"],
+      "shapes": [
+        {"kind":"box","at":[-2900,1150,0],"size":[160,2300,6000],"tint":"wall"},
+        {"kind":"box","at":[2900,850,-1400],"size":[160,1700,3200],"tint":"wall"},
+        {"kind":"box","at":[2900,350,1900],"size":[160,700,2200],"tint":"wall"},
+        {"kind":"box","at":[-1900,1200,-2900],"size":[2000,2400,160],"tint":"wall"},
+        {"kind":"box","at":[1300,600,-2900],"size":[3000,1200,160],"tint":"wall"},
+        {"kind":"box","at":[-2100,950,2900],"size":[1700,1900,160],"tint":"wall"},
+        {"kind":"box","at":[1700,1100,2900],"size":[2500,2200,160],"tint":"wall"},
+        {"kind":"box","at":[400,450,-600],"size":[120,900,2600],"tint":"wall"},
+        {"kind":"box","at":[0,12,0],"size":[5800,24,5800],"tint":"floor","collide":false},
+        {"kind":"box","at":[768,108,768],"size":[1600,100,240],"tint":"floor","yaw":34377,"collide":false},
+        {"kind":"box","at":[-1200,100,1400],"size":[2200,100,200],"tint":"floor","yaw":-22918,"collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "What is left of a small house: broken walls, no roof, sand on the floor.",
     "ruin": "ruin",

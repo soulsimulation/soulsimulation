@@ -31,7 +31,7 @@ const Q = 1 << 30;
 function page(kind: string, origin?: string, def = newest(`eden:${kind}`), params?: Json) {
   const k = new CreatorKinds(), e = entry(kind), id = `t.${kind}`, eid = origin ?? entityId(id);
   k.addFollows(Object.fromEntries(ENTRIES));
-  const defs = new Map<string, unknown>(LIB.map((d) => [d.ref, d]));
+  const defs = new Map<string, unknown>([...LIB, def].map((d) => [d.ref, d]));
   const entities = new Map<string, Json>(origin ? [[origin, { id: origin, def: def.ref, p: [3, 0, 4], yaw: 1, ...(params ? { params } : {}) }]] : []);
   const layer = { seq: 1, model: { entities, defs, resolvedDef: (r: string) => defs.get(r) } };
   let seq = 1;
@@ -201,4 +201,17 @@ test('#9330: every library kind with words for everyone shows them, or is listed
     if (!faces && !says) missing.push(kind);
   }
   assert.deepEqual(missing.sort(), NO_FACE);
+});
+
+test('#11624: a scene\'s drawing with words printed on it keeps them until others are written, and has them again once those are wiped', () => {
+  const printed = { ref: 'town-board@1', name: 'town-board', version: 1, form: 'point', params: {}, components: {}, make: { kind: 'gen', gen: 'kit/2', args: { v: 2, shapes: [{ kind: 'box', at: [0, 1, 0], size: [2, 1, 0.1], faces: [{ side: 'front', text: ['Welcome'] }] }] } } };
+  const p = page('welcome_board', 'e_0badcafe', printed as unknown as typeof LIB[number]);
+  p.feed({});
+  assert.equal(p.entity().def, 'town-board@1', 'as the scene drew it');
+  p.feed({ words: 'Market on Sunday' });
+  assert.ok(hasTextFaces(p.def()), 'drawn with a face for what was written');
+  assert.equal(wordsOf(p.eid, 'words'), 'Market on Sunday');
+  p.feed({});
+  assert.equal(p.entity().def, 'town-board@1', 'its own words again');
+  p.forget();
 });
