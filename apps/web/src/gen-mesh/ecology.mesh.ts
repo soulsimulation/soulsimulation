@@ -142,7 +142,7 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
     // #8249: a kit thing's floor lying on the ground (a dance floor's tiles, a rug) is too low to be a collider (kit.ts:
     // under 0.3 m), so it has no footprint, but nothing grows through it either: each such shape is blocked, padded as a
     // footprint is (a scattered plant's point is jittered after its test)
-    if (gen === 'kit/2' && d.make.kind === 'gen') for (const o of groundShapes(model, e, d.make.args)) { const p = o.low ? BOARD_PAD : pad; own(o.c, o.half, p, { kind: 'obb', c: o.c, h: [o.half[0] + p, o.half[1] + p], yaw: o.yaw, id: e.id, ...(o.low ? { low: o.low } : {}) }); }
+    if (gen === 'kit/2' && d.make.kind === 'gen') for (const o of groundShapes(model, e, d.make.args)) if (o.ring) { const b = shapeBox({ kind: 'poly', p: o.ring, id: e.id }); put(b[0], b[1], b[2], b[3], { kind: 'poly', p: o.ring, id: e.id, ...(o.low ? { low: o.low } : {}) }); } else { const p = o.low ? BOARD_PAD : pad; own(o.c, o.half, p, { kind: 'obb', c: o.c, h: [o.half[0] + p, o.half[1] + p], yaw: o.yaw, id: e.id, ...(o.low ? { low: o.low } : {}) }); }
     // #870: a footprinted kit's (or a mesh sidecar's) ground rooms are walkable floor, not colliders, but no meadow either:
     // each floor-0 room polygon is blocked in the thing's world pose (the bake footprint() just made, memoised). Only a
     // def with a footprint has rooms: the rest skip the second bake lookup
@@ -162,7 +162,8 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
 }
 
 /** #8249: the shapes of a kit thing that lie flat on the ground under it (a floor's tiles, a rug, a mat): upright boxes
- *  and cylinders no taller than a collider, their underside within 5 cm of the ground and at least 0.5 m across, as
+ *  and cylinders no taller than a collider, and plates cut to an outline (`ring`: the floor of a building drawn by its own
+ *  shapes, #11831), their underside within 5 cm of the ground and at least 0.5 m across, as
  *  world boxes. A taller shape has a footprint already. One above the ground there (a bridge's boards, a plate on a table) goes
  *  with its height (`low`): the ground under its ends need not be the ground under its middle. */
 const BOARD_PAD = 0.15;   // a blade leans so far
@@ -172,16 +173,17 @@ function groundShapes(model: WorldModel, e: Entity, args: unknown): GroundShape[
   const shapes = flatShapesOf(args, (e.params ?? {}) as Record<string, unknown>); if (!shapes.length) return [];
   const world = e.in.parent === 'world' && model.resolvedDef(e.def)?.form !== 'point', wp = world ? null : model.worldPose(e);
   const co = wp ? Math.cos(wp.yaw) : 1, si = wp ? Math.sin(wp.yaw) : 0, s = wp?.s ?? 1, out: GroundShape[] = [];
-  for (const { at, half, h, yaw } of shapes) {
+  for (const { at, half, h, yaw, ring } of shapes) {
     const x = wp ? wp.x + (at[0] * co + at[2] * si) * s : at[0], z = wp ? wp.z + (-at[0] * si + at[2] * co) * s : at[2];
     const y = model.terrain.sample(x, z), under = wp ? wp.y + (at[1] - h / 2) * s : at[1] - h / 2 + y, lies = Math.abs(under - y) <= 0.05;
     if (!lies && at[1] - h / 2 > BOARD_UP) continue;
-    out.push({ c: [x, z], half: [half[0] * s, half[1] * s], yaw: (wp?.yaw ?? 0) + yaw, ...(lies ? {} : { low: [under, under + h * s] as const }) });
+    const cut = ring?.map(([a, b]): [number, number] => { const lx = a * Math.cos(yaw) + b * Math.sin(yaw), lz = b * Math.cos(yaw) - a * Math.sin(yaw); return [x + (lx * co + lz * si) * s, z + (lz * co - lx * si) * s]; });
+    out.push({ c: [x, z], half: [half[0] * s, half[1] * s], yaw: (wp?.yaw ?? 0) + yaw, ...(cut ? { ring: cut } : {}), ...(lies ? {} : { low: [under, under + h * s] as const }) });
   }
   return out;
 }
-type GroundShape = { c: [number, number]; half: [number, number]; yaw: number; low?: Board };
-type FlatShape = { at: readonly number[]; half: readonly [number, number]; h: number; yaw: number };
+type GroundShape = { c: [number, number]; half: [number, number]; yaw: number; low?: Board; ring?: [number, number][] };
+type FlatShape = { at: readonly number[]; half: readonly [number, number]; h: number; yaw: number; ring?: readonly (readonly number[])[] };
 /** The upright, low, wide shapes of a kit in its own frame. They follow from its program and the thing's params alone, so
  *  they are read once for each pair, not for every thing with every change of the world: reading the programs was 0.37 of
  *  the 0.5 s a world with 200 Souls spent on blocked ground before its card went (#10100). Freed with the def. */
@@ -200,6 +202,12 @@ function readFlatShapes(args: object, params: Record<string, unknown>): FlatShap
   const out: FlatShape[] = [];
   for (const sh of shapes) {
     if (!kitWhen(sh.when, params) || Math.abs(sh.pitch ?? 0) > 1e-6 || Math.abs(sh.roll ?? 0) > 1e-6) continue;
+    if (sh.kind === 'extrude' && sh.polygon) {   // its `at` is under it, its outline about that
+      const k = sh.scale ?? [1, 1, 1], ring = sh.polygon.map(([x, z]) => [x * k[0], z * k[2]]), h = (sh.h ?? 0.2) * k[1];
+      const half = [0, 1].map((i) => (Math.max(...ring.map((p) => p[i])) - Math.min(...ring.map((p) => p[i]))) / 2) as [number, number];
+      if (h < 0.3 && Math.min(...half) >= 0.25) out.push({ at: [sh.at[0], sh.at[1] + h / 2, sh.at[2]], half, h, yaw: sh.yaw ?? 0, ring });
+      continue;
+    }
     const box = sh.kind === 'box' || sh.kind === 'rbox', h = box ? sh.size?.[1] ?? 1 : sh.kind === 'cyl' ? sh.h ?? 1 : NaN;
     const half: [number, number] = box ? [(sh.size?.[0] ?? 1) / 2, (sh.size?.[2] ?? 1) / 2] : [sh.r ?? 0.5, sh.r ?? 0.5];
     if (!(h < 0.3) || Math.min(half[0], half[1]) < 0.25) continue;

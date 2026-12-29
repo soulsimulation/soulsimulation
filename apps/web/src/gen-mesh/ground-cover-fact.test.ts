@@ -168,6 +168,25 @@ test('a creator\'s own low deck covers the grass under it; under a high one what
   assert.ok(high.every((p) => p.y + p.top <= 0.9), 'none of them through the boards');
 });
 
+// #11831: a building of a creator's own shapes has its floor as a plate cut to the plan; tufts grew through a shed's
+test('a creator\'s own floor cut to an outline covers the grass under it, turned and moved as it is drawn, and no more than its outline', () => {
+  const L = [[-3000, -2000], [3000, -2000], [3000, 0], [0, 0], [0, 2000], [-3000, 2000]];
+  const floor = (yaw: number) => new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind: 'mine:shed', owner: 'thing',
+    geometry: { bounds_mm: [6000, 100, 4000], parts: [{ kind: 'extrude', at: [0, 0, 0], polygon: L, h: 100, round: 0, yaw, tint: 'wood' }], palette: { wood: '#a05a2c' } } }));
+  for (const [thing, plate] of [[0, 0], [30, 0], [30, 90]]) {
+    const inL = (p: Plant) => { const a = (thing + plate) * Math.PI / 180, dx = p.x - 38, dz = p.z - 17; return inPoly(dx * Math.cos(a) - dz * Math.sin(a), dx * Math.sin(a) + dz * Math.cos(a), L.map(([x, z]): [number, number] => [x / 1000, z / 1000])); };
+    const w = model(), all = plantsIn(w, 38, 17, 16, 16), open = all.filter(inL).length;
+    put(w, new CreatorKinds(), [ROOT, { id: 'kp', kind: 'souls:kind', parent: 'root', pos: [0, 0, 0], rot: still, slot: null, defines: 'mine:shed@aa', entry: floor(plate * 1000) },
+      { id: 'pp11.1', kind: 'mine:shed@aa', parent: 'root', pos: [38_000_000, 0, 17_000_000], rot: about(thing), slot: null }]);
+    const left = plantsIn(w, 38, 17, 16, 16);
+    assert.ok(open > 5, `${open} on open ground`);
+    assert.equal(left.filter(inL).length, 0, `turned ${thing}, plate ${plate}: through its floor`);
+    // the corner cut out of it is ground, and as green as before
+    const corner = (p: Plant) => { const a = (thing + plate) * Math.PI / 180, dx = p.x - 38, dz = p.z - 17, x = dx * Math.cos(a) - dz * Math.sin(a), z = dx * Math.sin(a) + dz * Math.cos(a); return x > 0 && x < 3 && z > 0 && z < 2; };
+    assert.ok(all.filter(corner).length > 5 && left.filter(corner).length >= all.filter(corner).length * 0.8, `turned ${thing}, plate ${plate}: ${left.filter(corner).length} of ${all.filter(corner).length} beside it`);
+  }
+});
+
 test('no plant stands up through a pier or a bridge a creator lays along a line; they are back when it goes, and grow under a high one', () => {
   // 9 m wide along 24 m, as the world lays it (#11070): the thing, and its floor of planks 1.5 m deep
   const lay = (w: WorldModel, k: CreatorKinds, kind: string, up: number) => put(w, k, [ROOT,
