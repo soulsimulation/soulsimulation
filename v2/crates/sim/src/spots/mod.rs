@@ -43,6 +43,10 @@
 //!   off the ring's grid, so it can block up to three places, more than a holder's one; in a full room with no
 //!   overflow that can leave none free. One seated or lying (the controller's rested bodies, which have no mark),
 //!   carried or on its way keeps none. Read from the marks the tables already take, at the first ask a pass answers.
+//! - **Whoever is down on the floor** (#11884): who sits or lies there, with an act running or none, takes up the floor
+//!   it is on, one that lies all along its length ([`Spots::down`]). No place in it is granted ([`IN_ONE_DOWN`]), the
+//!   target's own spot neither, but to a crew's member, placed by its load, and to one walking to a thing's own place (a
+//!   bed's stand point at a sleeper's feet), which has no other.
 //! - **A crew's member holding a claim** (#6940). A crew's member keeps no rest room (#5605), but one at rest with a
 //!   hand on what it holds is never stepped aside by the world. No place within [`HOLDER_ROOM`] of where it stands,
 //!   the walk's own room for two bodies, is granted to an asker in no crew, the target's own spot neither: the walk
@@ -200,15 +204,23 @@ pub const NUDGE: i64 = 200_000;
 struct Stay<'a> {
     still: &'a [(Id, Vec3, Size)],
     holders: &'a [(Id, Vec3)],
+    /// Those down on the floor, each with the line it takes (#11884); empty for an asker in a crew or on its way to a
+    /// thing's own place.
+    down: &'a [(Id, [Vec3; 2])],
     /// Per body, the thing or activity whose places it stands among ([`Spots::places_of`]).
     places_of: &'a BTreeMap<Id, Id>,
 }
+
+/// Nearer than this to the line somebody down on the floor takes, a body stands in them, µm: half as wide as one lies,
+/// and a foot.
+pub const IN_ONE_DOWN: i64 = 380_000;
 
 /// Where `asker` (of class `size`) may stand for place `p` of a table on `node`, by every body the world will not move
 /// (`stay`); `None` when one keeps the place from the asker. One room for each, sized by what the body is to the asker:
 ///
 /// - a body at rest keeps both radii (and 140 mm more for any pair but two standard bodies, or a fine place, #5617);
 /// - a crew's member holding a claim keeps the walk's room for two bodies ([`HOLDER_ROOM`], #6940);
+/// - one down on the floor keeps [`IN_ONE_DOWN`] from the line it takes (#11884);
 /// - a member at rest of the asker's own activity keeps a body's room too, but the place is stepped straight off it,
 ///   by at most [`NUDGE`] in all, when that leaves the point clear of every room above and on ground the asker stands
 ///   on (#6950): its shape's place, as near as the members allow, never inside one. A place on another node's frame
@@ -221,6 +233,7 @@ fn stand(stay: Stay, asker: Id, size: Size, p: &Place, g: &dyn Ground, node: Id)
     let room = |s: Size| still_room(size, s, fine);
     let level = |w: Vec3, q: Vec3| (w.y - q.y).abs() < LEVEL;
     let within = |w: Vec3, s: Size, q: Vec3| kept_by_standing(size, q, fine, s, w);
+    let mine = stay.places_of.get(&asker);
     // Clear of every body that stays, each by its own room.
     let clear = |q: Vec3| {
         !stay.still.iter().any(|&(_, w, s)| within(w, s, q))
@@ -228,8 +241,10 @@ fn stand(stay: Stay, asker: Id, size: Size, p: &Place, g: &dyn Ground, node: Id)
                 .holders
                 .iter()
                 .any(|&(who, w)| who != asker && level(w, q) && flat(w, q) < HOLDER_ROOM)
+            && !(stay.down.iter()).any(|&(who, [a, b])| {
+                who != asker && level(a, q) && to_segment(q, a, b) < IN_ONE_DOWN
+            })
     };
-    let mine = stay.places_of.get(&asker);
     let mut q = p.world;
     for &(who, w, s) in stay.still {
         if !within(w, s, q) {
@@ -716,6 +731,9 @@ pub struct Spots {
     /// [`HOLDER_ROOM`] of one is kept from an asker in no crew: its walk could end there only by moving the holder off
     /// what it holds.
     pub holding: Vec<(Id, Id, Vec3, Size)>,
+    /// Whoever is down on the floor (#11884): who, the node, the line it takes there ([`crate::walk::Mark::down`]) and
+    /// its class.
+    pub down: Vec<(Id, Id, [Vec3; 2], Size)>,
     /// Per asker, the thing whose place it asks for, as the marks of this pass say (#5605): two places of one thing
     /// keep no room from each other, as the thing's def spaced them. Per body that asks for no place, the activity it
     /// belongs to whose places others ask for (#6950): those places keep no room from where it stands.
@@ -1767,6 +1785,7 @@ impl Spots {
         let mut still: Option<Vec<(Id, Vec3, Size)>> = None;
         // Where each crew's member holding a claim stands, in the ground's frame (#6940), read the same way.
         let mut holders: Option<Vec<(Id, Vec3)>> = None;
+        let mut down: Option<Vec<(Id, [Vec3; 2])>> = None;
         if self.invalid_geometry {
             let holders: Vec<_> = self.held.iter().map(|(&id, &h)| (id, h)).collect();
             for (who, h) in holders {
@@ -1984,6 +2003,19 @@ impl Spots {
                         .collect()
                 }),
             };
+            // An end that lies where nobody stands (a head over a kerb) counts as far as the other.
+            let sent = self.crews.contains(&a.who) || self.places_of.contains_key(&a.who);
+            let down: &[(Id, [Vec3; 2])] = match sent {
+                true => &[],
+                false => down.get_or_insert_with(|| {
+                    let line = |&(who, node, ends, size): &(Id, Id, [Vec3; 2], Size)| {
+                        let on = ends.map(|p| grounds.start(size, node, p).map(|(_, w)| w));
+                        let one = on[0].or(on[1])?;
+                        Some((who, on.map(|w| w.unwrap_or(one))))
+                    };
+                    self.down.iter().filter_map(line).collect()
+                }),
+            };
             let t = a.target;
             let mut g = Selected {
                 ground: grounds,
@@ -2069,6 +2101,7 @@ impl Spots {
             let stay = Stay {
                 still,
                 holders,
+                down,
                 places_of: &self.places_of,
             };
             let kept = |held: &BTreeMap<Id, Held>, g: &dyn Ground, p: &Place| -> bool {
@@ -2237,6 +2270,12 @@ impl Spots {
                             .chain(still.iter().map(|&(_, w, s)| (w, s)))
                             .filter(|(w, _)| flat(*w, round.centre_world) <= reach)
                             .map(|(w, s)| (w, (r + s.radius_mm() + 140) * 1000))
+                            .chain((down.iter()).filter(|d| d.0 != a.who).flat_map(
+                                |&(_, [a, b])| {
+                                    let middle = Vec3::new((a.x + b.x) / 2, a.y, (a.z + b.z) / 2);
+                                    [a, middle, b].map(|p| (p, IN_ONE_DOWN))
+                                },
+                            ))
                             .collect();
                         if let Some((i, cost)) = otb.nearest_round(&mut g, a, asker, round, &held) {
                             found = Ok((i, cost, Some(k)));
@@ -2273,6 +2312,7 @@ impl Spots {
                             let stay = Stay {
                                 still,
                                 holders,
+                                down,
                                 places_of: &self.places_of,
                             };
                             stand(stay, a.who, *size, p, &g, t.node).map_or((p.at, p.world), |q| {

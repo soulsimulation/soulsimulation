@@ -73,6 +73,9 @@ pub struct Mark {
     pub place_of: Option<Id>,
     /// The live touch partner of this place walk, if any.
     pub place_partner: Option<Id>,
+    /// It is down on the floor `node` (#11884), sitting there or lying, by its act or after it: the line it takes, from
+    /// near the head to near the feet of one that lies, else `at` twice.
+    pub down: Option<[Vec3; 2]>,
 }
 
 /// One leg of a walk: walk to `to` (µm, in the frame of the node the body stands on), then cross `link`, or arrive.

@@ -72,7 +72,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::End;
 
-use crate::controller::{Controller, Driver, EndSpot, Line, Part, Track};
+use crate::controller::{Controller, Driver, EndSpot, Line, Part, Stance, Track};
 use crate::mover::Body as Moved;
 use crate::spots::Target;
 use crate::unit::{Ran, Units};
@@ -1651,6 +1651,21 @@ pub(crate) fn near_points(
     std::iter::once((false, at)).chain(ends.into_iter().flatten().map(end))
 }
 
+/// The line `b` takes where it is down on a floor, sitting or lying ([`crate::walk::Mark::down`], #11884); none for one
+/// that stands, moves or is held in a place.
+fn down_at(controller: &Controller, b: &Moved) -> Option<[Vec3; 2]> {
+    // Most of a crowd walks or stands: asked no further.
+    if b.linear != Vec3::ZERO || b.pose.frame.slot.is_some() {
+        return None;
+    }
+    (controller.input(b.id)?.stance != Stance::Stand).then(|| {
+        let mut ends = near_points(controller, b)
+            .filter(|(end, _)| *end)
+            .map(|(_, p)| p);
+        [(); 2].map(|()| ends.next().unwrap_or(b.pose.position))
+    })
+}
+
 /// The node `b` is met on, and where on it, the first its middle: where it stands or walks; held in a place, that place's point
 /// on the floor; and for one that lies two more ([`near_points`]). None for one on its way into a place or out of it.
 pub fn met(controller: &Controller, b: &Moved) -> Option<(Id, impl Iterator<Item = Vec3>)> {
@@ -1934,6 +1949,7 @@ impl Runner {
                             .is_some_and(|k| !k.running().is_empty())),
                 place_of,
                 place_partner: partners.get(&b.id).copied(),
+                down: down_at(controller, b),
             }
         })
     }

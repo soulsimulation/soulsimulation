@@ -150,6 +150,7 @@ fn wants(body: Body, target: Target, to: Vec3, map: &Arc<Versions>) -> Wants {
             holds: false,
             place_of: None,
             place_partner: None,
+            down: None,
         }]),
         places: vec![(body, target, order)],
         lines: vec![(body, to)],

@@ -5196,6 +5196,13 @@ impl World for Town {
             .map(|m| (m.who, m.node, m.at, self.size_of(m.who)))
             .filter(|(_, _, _, size)| self.surfaces_for(*size).is_some())
             .collect::<Vec<_>>();
+        // Whoever is down on the floor (#11884), by an act that runs on or none: nobody is given a place in it.
+        let down = marks
+            .iter()
+            .filter(|m| !m.carried && m.crossing.is_none())
+            .filter_map(|m| Some((m.who, m.node, m.down?, self.size_of(m.who))))
+            .filter(|(_, _, _, size)| self.surfaces_for(*size).is_some())
+            .collect::<Vec<_>>();
         // A crew's member at rest holding a claim, where it stands (#6940): the world never steps it aside, so it keeps
         // the walk's room from the places of walkers in no crew. One carried or crossing stands nowhere yet.
         let holding = marks
@@ -5249,6 +5256,7 @@ impl World for Town {
         }
         spots.crews = marks.iter().filter(|m| m.crew).map(|m| m.who).collect();
         spots.holding = holding;
+        spots.down = down;
         spots.places_of = marks
             .iter()
             .filter_map(|m| Some((m.who, m.place_of?)))
