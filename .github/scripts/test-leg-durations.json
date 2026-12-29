@@ -86,7 +86,9 @@
    "soul-people.test.mjs": 1
   },
   "web": {
-   "src/v2-engine/hand-after-a-reach.test.ts": 459.3,
+   "src/v2-engine/hand-after-a-reach.test.ts": 132,
+   "src/v2-engine/hand-after-two-reaches.test.ts": 164,
+   "src/v2-engine/hand-round-a-cup.test.ts": 163,
    "test/humanoid-kit.cpu.mjs": 134.8,
    "test/humanoid-look-keys.test.ts": 120.9,
    "src/camera/broadcast-lens.test.ts": 65.8,
