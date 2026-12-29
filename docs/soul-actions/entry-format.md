@@ -59,6 +59,12 @@ format's whole vocabulary; this page explains them. Examples: [the kettle](../..
 6. **No time of day and no waiting for a condition.** A `wait` step is a pause of stated microseconds. Opening hours
    and timetables are fields (SA-F16); when to act is the agent's client's business (contract T10).
 7. **Written out in full.** A published entry `extends` nothing.
+8. **Names and values are plain words.** The
+   world refuses a new or changed definition `kind.invalid` when a key or a text in it has one of
+   ``! " $ & ' ( ) * ; < = > ? [ \ ] ` { | }``, a curly quote or a line's end, or when a word in it starts with `-`, `#`
+   or `~`. It names the place, the sign and a word that would do. A number below zero is fine, and so are a space, a
+   capital or a `-` inside a name (`top-shelf`). Free are the texts in `text`, `looks` and `card.tags`, and those of a
+   list in `geometry.parts`; a colour there is `#` and its digits. What a world holds from before is read as it was.
 
 ## Sections
 
@@ -1584,8 +1590,11 @@ not prove visible contact.
   their hands are on a load. Left out, they are turned as the activity starts and as others join.
 - **Offering and accepting** (#6373): a kind is offered only when its first role takes one place, and the world's
   served activities name that role as the offerer's; any other kind is proposed. An offer may be made in another role
-  of an offered kind; its event then names that role (field 9, #10932). An accept, or a join that names no role, takes the role with a free place and the fewest
-  members, then the first in the entry's order.
+  of an offered kind; its event then names that role (field 9, #10932). An accept, or a join that names no role, takes
+  the role with a free place and the fewest members, then the first in the entry's order. An offer that lapses, or that
+  all decline, takes its activity with it only while that has not begun and nobody but the offerer is in it (#11433). On
+  an assembly whose members the world gives their work, an offered activity begins as a proposed one does: once the
+  roles it needs are filled.
 - **open** (`true` or `false`, #6592) says whether a plain `join` may take the role. Left out, it is `true` only for
   an `optional` role, so a game's player roles say `"open": true` for a Soul's client to take one without naming it.
 - **handed** (`{"kinds", "by"}`, #10932) says what an act may offer whoever holds this role, and which role's member
