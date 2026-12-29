@@ -1,5 +1,5 @@
 {
-  "seats": "the names of its slots with \"admits\": \"body\", each once",
+  "seats": "the names of its slots with \"admits\": \"body\", each once; what turns with them on a ring is drawn by parts with \"role\": \"wheel\" and their \"pivot\" in its middle",
   "stops": "the names of its points with \"role\": \"stand\", in the order of the trip",
   "returns": "true if it goes back the way it came (a lift, a cable car), false if it goes round (a carousel, a wheel)",
   "start": "the name of its form that whoever gets on sets it off with: one of its forms with \"starts\": \"act\"",

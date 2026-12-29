@@ -80,3 +80,16 @@ test('looking back, a picture that is lent is drawn while it is told, and is its
  layer.pastThings();assert.deepEqual([shown(two.object),gone,a.past.size],[false,0,0],'out of the scene, and not thrown away');
  layer.pastThings({'x@then':{pose,made:two}});assert.ok(shown(two.object),'shown again as it was made');layer.dispose();
 });
+
+test('#11606: a ride the page holds in its native pose stays there, and its platform goes round with its seats', async () => {
+ const index=new URL('./gen-mesh/index.ts',import.meta.url).href,h=registerHooks({load(url,c,next){return url===index?{format:'module',shortCircuit:true,source:"export {meshFor} from './registry.ts';"}:next(url,c);}});
+ const {WorldEntityLayer}=await import('./WorldEntityLayer.ts').finally(()=>h.deregister());
+ const layer=new WorldEntityLayer(p=>p);layer.active=true;const a=layer as any,obj=new THREE.Group(),wheel=new THREE.Group(),zero=new THREE.Vector3();wheel.name='role:wheel';obj.add(wheel);a.thingsGroup.add(obj);
+ const entity={id:'ride',def:'ride',in:{parent:'world'}},def={components:{spin:{axis:'y',rpm:0,role:'wheel'}},tags:[]};
+ a.model={entities:new Map([['ride',entity]]),resolvedDef:()=>def,ground:()=>({extent:[0,0,0,0]})};
+ a.drawn.set('ride',{obj,from:{p:zero,s:1},to:{p:zero.clone(),s:1},t0:0,dur:.001,defHash:'ride',world:true,settled:false,k:0,motion:{entity,def,yaw:0}});
+ const p:[number,number,number]=[3,0,2],q=new THREE.Quaternion().setFromEuler(new THREE.Euler(0,.8,0));
+ for(const [k,angle] of [0,1.2,2.9].entries()){layer.nativeTransportPoses({ride:{p,q:[q.w,q.x,q.y,q.z]}});layer.seatTurn('ride',{axis:'y',angle});layer.update(.016,40000+k*16);
+  assert.ok(Math.abs(wheel.rotation.y-angle)<1e-9,`the platform at ${angle}`);assert.deepEqual(obj.position.toArray(),p);assert.ok(obj.quaternion.angleTo(q)<1e-6,'the thing itself is turned as the world has it');}
+ layer.dispose();
+});

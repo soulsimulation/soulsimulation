@@ -49,27 +49,29 @@ export function ringTurn(rests: readonly V3[], now: readonly V3[]): SeatTurn | n
 type RideEntry = { ride?: { ground?: unknown; returns?: unknown; stops?: unknown; seats?: unknown; seats_mm?: unknown }; points?: Record<string, { at_mm?: unknown }>; slots?: Record<string, { at_mm?: unknown }>;
   geometry?: { parts?: unknown }; looks?: { model?: unknown; table?: unknown; shape?: unknown } };
 /** #11025: the parts of a ride, drawn from its entry's own shape, that go round with its seats: those its looks table turns about the
- *  axis of the ring its seats stand in. The table can turn a part once, from one state to the other; the seats go all the way,
+ *  axis of the ring its seats stand in, or the kit's `wheel` in that ring's middle. The table can turn a part once, from one state to the other; the seats go all the way,
  *  so the parts are drawn where the seats are (gen-mesh/motion.ts, `components.spin`). `role`: the one that turns about its
  *  middle. `hung`: others hang from it and stay upright, each with its rider in it. `parts`: all of them. */
 export function turningParts(e: RideEntry | null): { axis: Axis; role: string; hung: boolean; parts: ReadonlySet<string> } | null {
   const shapes = (e?.looks?.shape as { shapes?: unknown } | undefined)?.shapes, table = e?.looks?.table;
-  if (!e?.ride || !Array.isArray(shapes) || !Array.isArray(table) || (Array.isArray(e.geometry?.parts) && e.geometry.parts.length)) return null;
+  if (!e?.ride || !Array.isArray(shapes) || (Array.isArray(e.geometry?.parts) && e.geometry.parts.length)) return null;
   // as the engine has it (courses/rides.rs seat_runs): seats go round only between two stops of their own, and not there and back
   if (e.ride.returns === true || new Set(Array.isArray(e.ride.stops) ? e.ride.stops : []).size < 2) return null;
   const at = (Array.isArray(e.ride.seats_mm) ? e.ride.seats_mm : (Array.isArray(e.ride.seats) ? e.ride.seats : []).map((s) => e.slots?.[String(s)]?.at_mm)).filter(Array.isArray) as [number, number, number][];
   const axis = ringTurn(at, at)?.axis;
   if (!axis) return null;
-  const turned = new Set<string>(table.filter((r) => r?.do === 'rotate' && r.axis === axis && typeof r.part === 'string').map((r) => r.part));
+  const turned = new Set<string>((Array.isArray(table) ? table : []).filter((r) => r?.do === 'rotate' && r.axis === axis && typeof r.part === 'string').map((r) => r.part));
   const pivots = (role: string) => new Set(shapes.filter((x) => x?.role === role && x.pivot).map((x) => String(x.pivot))).size;
   // the ring's own part turns about the ring's middle: a gate at its edge that opens on a hinge does not
   const k = AXES.indexOf(axis), hub = [0, 1, 2].map((i) => at.reduce((n, p) => n + p[i], 0) / at.length), flat = (p: readonly number[]) => Math.hypot(...[0, 1, 2].filter((i) => i !== k).map((i) => p[i] - hub[i]));
   const near = Math.min(...at.map(flat)) / 2;
-  const role = [...turned].find((r) => pivots(r) === 1 && flat(shapes.find((x) => x?.role === r && x.pivot)!.pivot) < near);
+  const role = [...turned, WHEEL].find((r) => pivots(r) === 1 && flat(shapes.find((x) => x?.role === r && x.pivot)!.pivot) < near);
   if (!role) return null;
   const hung = axis === 'z' && turned.has(HUNG) && pivots(HUNG) > 1;
   return { axis, role, hung, parts: new Set([role, ...(hung ? [HUNG] : [])]) };
 }
+/** The kit's role for what turns about its own pivot: round the ring's middle that is with the seats, also where no row of the table says so. */
+const WHEEL = 'wheel';
 /** The kit's role for what hangs from a turning part, each at a point of its own (gen-mesh/motion.ts `hangsOf`). */
 const HUNG = 'gondola';
 

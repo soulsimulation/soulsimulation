@@ -59,7 +59,16 @@ test('#11025: the page draws no second car where a ride has its own; a cable car
   assert.equal(turningParts(entry('cable_car')), null);
   // no gondola of its own, or a table that turns nothing: riders on a ring that turns over need a car, as before
   const bare = entry('big_wheel'); bare.looks.table = bare.looks.table.filter((r) => r.part !== 'gondola'); assert.equal(car(bare), true);
-  const still = entry('big_wheel'); still.looks.table = []; assert.deepEqual([turningParts(still), car(still)], [null, true]);
+  const still = entry('big_wheel'); still.looks.table = []; assert.deepEqual([turningParts(still)?.role, turningParts(still)?.hung, car(still)], ['wheel', false, true]);
+});
+
+test('#11606: the platform of a creator\'s own carousel goes round with its riders, though no row of its looks table says so; a wheel at its edge does not', () => {
+  const e = entry('carousel'); e.kind = 'yard:whirl'; delete (e.looks as { table?: unknown; model?: unknown }).table; delete (e.looks as { model?: unknown }).model;
+  assert.equal(turningParts(e)?.role, 'wheel');
+  assert.ok(hasMotion(kindDef('yard:whirl@1220abcdef', new TextEncoder().encode(JSON.stringify(e)))!.def));
+  const edge = structuredClone(e) as unknown as { looks: { shape: { shapes: { role?: string; pivot?: number[] }[] } } };
+  for (const p of edge.looks.shape.shapes) if (p.role === 'wheel') p.pivot = [4000, 0, 0];
+  assert.equal(turningParts(edge as never), null);
 });
 
 test('#11025: a hinged door or gate is no turning ring: not on a ride that runs there and back, nor beside one that goes round', () => {

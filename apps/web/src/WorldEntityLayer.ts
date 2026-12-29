@@ -1465,7 +1465,7 @@ export class WorldEntityLayer {
       const restYaw = afloat ? 2 * Math.atan2(native!.q[2], native!.q[0]) : d.motion ? (ride && this.overrideYaw.has(id) ? -this.overrideYaw.get(id)! : d.motion.yaw) : d.obj.rotation.y;
       // #11469: out of view it skips frames, and stays where its motion had it last. Drawn at its resting place in those, it
       // flashed there, before whoever looked at that place. Asked before a carrier's matrix is set to where it rests.
-      const moves = (!native || afloat) && !!d.motion && t >= 1 && !inHand && shown && moving, skips = moves && !!view && !ride && !afloat && !this.motionInView(d, view, d.k! + frame);
+      const moves = (!native || afloat || !!d.obj.userData.seatTurn /* #11606: its ring turns with its seats where the world holds it */) && !!d.motion && t >= 1 && !inHand && shown && moving, skips = moves && !!view && !ride && !afloat && !this.motionInView(d, view, d.k! + frame);
       const carrying = this.carriers.has(id) && (!native || afloat); if (boat && !afloat && this.carriers.get(id)) this.carriers.set(id, null);
       // where it rests: its place before its animation, turned by its yaw alone (the animation keeps none of its own)
       if (carrying) { d.obj.updateWorldMatrix(true, false); this.restMatrix.compose(d.obj.position, afloat ? this.restTurn.copy(d.obj.quaternion) : this.restTurn.setFromAxisAngle(UP, restYaw), d.obj.scale); if (d.obj.parent) this.restMatrix.premultiply(d.obj.parent.matrixWorld); }
