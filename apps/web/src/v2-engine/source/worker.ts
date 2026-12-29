@@ -8,12 +8,12 @@
 // place's name (import-eden's field 4, a SHA-256 of its words) is a `[hash, words]` row of the same files (#3574).
 import init, { StreamPlayer, readPointer } from 'replica';
 import * as replica from 'replica';
-import { decode, encode } from './profile.ts';
+import { countAt, decode, encode, valueAt } from './profile.ts';
 import { sha256Hex } from '@souls/world-compiler';
 import { publicLinks, publicSoul, type MoveRec, type RunEndRec, type NodeRec, type PartRec, type Pointer, type SaidRec, type SnapshotRec } from './source.ts';
 import { happenedInPart } from './sound-record.ts';
 import { nameKey, nodeRecord, refOf } from './node-record.ts';
-import { readChanged } from './changed.ts';
+import { everyNode, readChanged } from './changed.ts';
 import { same } from './same-record.ts';
 import { BEHIND_US, CUT_US } from './clock.ts';
 import { LateWords, readWords } from './late-words.ts';
@@ -164,6 +164,10 @@ async function toldBy(res: Response): Promise<StreamPointer | null> {
 const SAID = 'souls:said';
 const SAID_PRIVATELY = 'souls:said-privately'; // #3775: who spoke in a private conversation, and when; no words
 /** A node as the live stream has it: its record, whose it is, and whom it is linked to. */
+/** #8120: on a phone (reader.ts) a world of at least so many records is read a few hundred at a time, and its file is not built whole beside it. */
+let few = Infinity, batched = false;
+const everyIn = (copy: StreamPlayer): NodeRec[] => batched ? everyNode((which, arg) => decode(copy.query(encode(new Map<number, unknown>([[1, which], [2, arg]])))), () => decode(copy.snapshot()) as Map<number, unknown>[], nodeRec)
+  : (decode(copy.snapshot()) as Map<number, unknown>[]).map(nodeRec);
 function nodeRec(v: Map<number, unknown>): NodeRec {
   const rec = nodeRecord(v), links = publicLinks(v.get(9), key); // C05 (#5345): membership and reservations, for the camera
   rec.soul = publicSoul(v.get(9));
@@ -547,15 +551,17 @@ async function run(stream: URL) {
     if ((globalThis.crypto?.subtle ? hex(new Uint8Array(await crypto.subtle.digest('SHA-256', baseline as BufferSource))) : sha256Hex(baseline)) !== p.baseline) throw new Error('stream-baseline-hash');
     refuseFormat(p, baseline);
     coverTo ??= performance.now() + COVER_MS;
-    const state = (decode(baseline) as Map<number, unknown>).get(3) as Map<number, unknown>, nextVersion = num(state.get(1));
-    if (!player) takeRoom(started, roomFor(baseline.length, (state.get(2) as unknown[] | undefined)?.length ?? 0));   // once: before the first world is read
+    let records = few < Infinity ? countAt(baseline, 3, 2) ?? 0 : 0, nextVersion: number; batched = records >= few;
+    if (batched) nextVersion = num(valueAt(baseline, 3, 1));
+    else { const state = (decode(baseline) as Map<number, unknown>).get(3) as Map<number, unknown>; nextVersion = num(state.get(1)); records = (state.get(2) as unknown[] | undefined)?.length ?? 0; }
+    if (!player) takeRoom(started, roomFor(baseline.length, records));   // once: before the first world is read
     const nextPlayer = StreamPlayer.fromBaseline(header, baseline);
     let nodes: NodeRec[];
     try {
       if (p.legacyHash && nextPlayer.publicHash() !== p.legacyHash) throw new Error('stream-handoff-baseline');
       late.clear(); // this baseline's words hold all its state names
       if (said) addWords(await wordsFile(path(p, 'baseline.text'), said, WORDS_TRIES));
-      nodes = (decode(nextPlayer.snapshot()) as Map<number, unknown>[]).map(nodeRec);
+      nodes = everyIn(nextPlayer);
     } catch (error) { nextPlayer.free(); throw error; }
     if (active === p.generation) passed.drop(); else passed.next();
     copyTo = null;
@@ -595,7 +601,7 @@ async function run(stream: URL) {
     showAll(to < 0 ? unshown : whole(), to);
     shownTo = Math.max(shownTo, to);
   };
-  const whole = (): NodeRec[] => { const nodes = (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec); resolveWords(nodes); return nodes; };
+  const whole = (): NodeRec[] => { const nodes = everyIn(player); resolveWords(nodes); return nodes; };
   /** What the parts played but not posted told beside their nodes: it goes with the copy they make (passed-parts.ts). */
   const passed = new PassedParts();
   /** Up to when the copy is played, and whether the page has a time of the world: from a part, or a still world's word. */
@@ -993,7 +999,7 @@ async function run(stream: URL) {
       // #7986: a world that writes no part (none for STILL_MS) has none to say late words with: the page shows the whole
       // picture again with them, as a baseline does. While parts come a part says them, so nothing in motion is cut.
       if (came && performance.now() - playedAt >= STILL_MS && Number(player.next()) > (ptr.newest ?? -1)) {
-        const nodes = filled(new Set()).length ? (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec) : [];
+        const nodes = filled(new Set()).length ? everyIn(player) : [];
         if (nodes.length) { resolveWords(nodes); showAll(nodes); }
       }
     } catch (e) {
@@ -1019,7 +1025,8 @@ async function run(stream: URL) {
   setInterval(tick, POLL_MS);
 }
 
-scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean } | { want: [number, number][] } | { edited: number }>) => {
+scope.onmessage = (e: MessageEvent<{ few: number } | { stream: string } | { hidden: boolean } | { want: [number, number][] } | { edited: number }>) => {
+  if ('few' in e.data) { few = e.data.few; return; }
   if ('edited' in e.data) { edited?.(e.data.edited); return; }
   if ('want' in e.data) { land?.want(e.data.want); return; }
   if ('hidden' in e.data) { hidden = e.data.hidden; if (!hidden) wake?.(); return; }
