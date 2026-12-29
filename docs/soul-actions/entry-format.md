@@ -704,7 +704,9 @@ keeping its offset from the stop's stand point and its height over the floor the
 or more seats) the seats of an upright one (a big wheel) turn one step at a time between their declared points; a level
 one (a carousel) stands for 30 seconds with every seat where it is declared, then goes twice round without a stop
 (#11280). Every other seat waits
-3 minutes at a stop. So a ride's seat is declared where it waits for riders, beside its stop and within standing reach.
+3 minutes at a stop. `stands_ms`, optional, says how long it stands at each stop instead (5000 to 600000): a big wheel of
+sixteen gondolas that stands 10 s at each is once round in four minutes, and one that stands 3 minutes in three quarters of
+an hour (#11813). So a ride's seat is declared where it waits for riders, beside its stop and within standing reach.
 A thing whose riders sit still in it has no `ride`: the steps on the two sides of a cab are the `stand` points of its
 seats, never `stops`, which would carry the seats out through its side (#10108).
 The page draws a cabin at a seat that moves where the thing itself has nothing under the rider there: a ride whose `ground` is
@@ -712,7 +714,10 @@ The page draws a cabin at a seat that moves where the thing itself has nothing u
 own (a big wheel's gondolas); none in a cab or on a carousel's horse (#10093). A rider
 boards only at its seat's own stop, gets off at any stop within reach, and is carried on between them (a rise there is
 refused `boarding-frame-away`; a form that sits is refused before any walk while no cabin waits at its stop, saying
-when the next with a free place is back, or that no place in them is free). What a Soul that leaves the world held on such a seat stays on the seat, rides on with it, and
+when the next with a free place is back, or that no place in them is free). Where its places come to the platform one after
+another, a form that sits is given the one that is there when its Soul is, not the one there as it is asked; a Soul whose
+place is not there yet, or has just left, waits for it at the platform, up to 4 minutes, told once in how many seconds it
+comes (#11813). What a Soul that leaves the world held on such a seat stays on the seat, rides on with it, and
 is put down by the world beside the stand point of the next stop riders get off at, clear of it and of every other
 thing, once the seat stands there ([#8926](https://github.com/soulsimulation/soulsimulation/issues/8926)). A trip ends when the seats next come to a stop: the fields its `start` form `set` (a bool or a
 whole number, such as `under_way`) go back to their defaults, so a ride set off once is boarded again. A kind is a
@@ -1398,7 +1403,8 @@ entries.slot-narrowed`), and gets the release's other entries.
   no pause, for whole seconds from 1 to 3600, written out or `{"arg": <a count it takes>, "default": <seconds>}`
   (with no default, a move the act gives no such count is done once: a wave, unless asked to keep waving): the
   humanoid's `dance for=60` dances a minute, `dance` alone (default 3600) until the Soul's next act or `stop` (a
-  stop or a walk ends it at the move's next phase, another form at once); its held activities and gestures are listed in `content/kinds/body/humanoid.json`.
+  stop or a walk ends it at the move's next phase, another form at once; a repeated move that takes only the hands ends
+  at once for each of them); its held activities and gestures are listed in `content/kinds/body/humanoid.json`.
   A first move `at` a point of the thing is walked to first, unless it already reaches that point from where the body
   is (seated or standing: no walk and no rise, #5796). A first move `at` or `toward` a thing argument is walked to
   that argument, not to the form's own thing: the walk is aimed at the argument's place and ends within the move's
@@ -2115,6 +2121,11 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 An entry that passes may also have `warnings`, of the same shape: true of a correct entry, worth a look, never a refusal
 (`WARNINGS`). **`place-names-larger`** names a slot whose `kinds` include one larger than its `fits_mm`.
 **`slot-renumbered`** names a kind whose slots a release did renumber (the band, below).
+**`stands-still`** names an act that leaves a Soul standing for ten seconds or more with no move of its own: everybody
+sees it do nothing. Give the time to a move that lasts (`craft` with `for_s`, at a contact point), and end with a short
+`wait`, so that the effects still come at the end. Where standing still is what the act is, let the Soul look at
+something first (a `move` `look` before the `wait`); one that sits or lies is not named. The library's own acts that
+still stand are listed in `tools/entry/cases/stands-still.json`; an act that gets its moves leaves the list.
 **`seat-holds-thing`** (#9210): an act that gives the body a place on the thing and also changes the thing (an amount
 moved, a thing made or taken away, a timer, a link passed on) holds the whole thing from the walk to it until it ends,
 so of four Souls who set off for one card table together three were refused. An act that only takes the place holds that

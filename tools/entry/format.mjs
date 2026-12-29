@@ -1229,6 +1229,8 @@ function vehicle(entry, err) {
 
 /** How long a line stands at a stop at least, ms: a rider crosses to it in two seconds, or off it (sim's `CROSSING`). */
 const LINE_STANDS_MS = 5000;
+/** How long any other ride stands at a stop at most, ms. */
+const STANDS_MOST_MS = 600_000;
 
 /** A ride's line (#10182): its stops lie apart in the world, so the whole thing goes from one to the next with its riders. */
 function line(entry, r, slots, points, err) {
@@ -1260,7 +1262,7 @@ function line(entry, r, slots, points, err) {
 function ride(entry, err) {
   const r = entry.ride, slots = isObj(entry.slots) ? entry.slots : {}, points = isObj(entry.points) ? entry.points : {}, forms = isObj(entry.forms) ? entry.forms : {};
   if (!isObj(r)) { err('ride', 'an object: {"seats", "stops", "returns", "start", "speed_mm_s", "ground"}, or with a "line" for stops that lie apart'); return; }
-  only(r, r.line === undefined ? ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'ground'] : ['seats', 'line', 'returns', 'speed_mm_s', 'turn_mm', 'ground'], 'ride', err);
+  only(r, r.line === undefined ? ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'stands_ms', 'ground'] : ['seats', 'line', 'returns', 'speed_mm_s', 'turn_mm', 'ground'], 'ride', err);
   if (entry.owner !== 'thing') err('owner', 'a ride is a thing');
   if (!Array.isArray(entry.geometry?.bounds_mm)) err('geometry.bounds_mm', 'a ride says its size: the bounds');
   speed(r, 'ride', err);
@@ -1270,6 +1272,7 @@ function ride(entry, err) {
   if (!Array.isArray(r.stops) || r.stops.length < 2) err('ride.stops', 'two or more stand points, in the order of the trip');
   else r.stops.forEach((n, i) => { if (points[n]?.role !== 'stand') err(`ride.stops.${i}`, 'names a point of this kind whose role is stand'); });
   if (typeof r.returns !== 'boolean') err('ride.returns', 'true if the trip goes back the way it came, false if it ends at the last stop');
+  if (r.stands_ms !== undefined && !(isInt(r.stands_ms) && r.stands_ms >= LINE_STANDS_MS && r.stands_ms <= STANDS_MOST_MS)) err('ride.stands_ms', `how long it stands at each stop, whole milliseconds, ${LINE_STANDS_MS} to ${STANDS_MOST_MS}`);
   const f = forms[r.start];
   if (!(typeof r.start === 'string' && isObj(f) && f.starts === 'act')) err('ride.start', 'names the form of this kind that an actor starts the trip with');
 }
