@@ -586,6 +586,85 @@ fn i11928_a_world_stopped_mid_walk_has_its_state_in_the_last_part() {
     );
 }
 
+/// Trial, never merged (#11928): the way back. OLD=<an older worldd>. One folder served by today's program, the older and
+/// today's again, each killed on a Soul's way at a moment of its own; before each change of program both start on a copy
+/// of the folder and say the same tick and state.
+#[test]
+#[ignore = "needs OLD"]
+#[allow(clippy::disallowed_methods)]
+fn trial_11928_there_and_back() {
+    let old = std::env::var("OLD").expect("OLD");
+    let d = scratch("back");
+    let (dir, body, root, ground) = seeded(&d);
+    let run = |program: &str, dir: &Path, socket: &Path| {
+        let mut child = Command::new(program)
+            .args(["serve", "--dir"]).arg(dir).arg("--socket").arg(socket)
+            .args(["--checkpoint-every", "200000"])
+            .env_remove("SOULS_BACKUP_URL").env_remove("SOULS_BACKUP_KEY_FILE")
+            .stdout(Stdio::piped()).stderr(Stdio::piped())
+            .spawn_world().expect("starts");
+        let (tx, lines) = channel();
+        let all = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        for pipe in [Box::new(child.stdout.take().unwrap()) as Box<dyn Read + Send>, Box::new(child.stderr.take().unwrap())] {
+            let (tx, all) = (tx.clone(), all.clone());
+            std::thread::spawn(move || {
+                for l in BufReader::new(pipe).lines().map_while(Result::ok) {
+                    all.lock().unwrap().push(l.clone());
+                    let _ = tx.send(l);
+                }
+            });
+        }
+        Served { child, lines, early: RefCell::default(), all }
+    };
+    let new = env!("CARGO_BIN_EXE_worldd");
+    let (mut seq, mut lacked) = (1, 0);
+    for round in 0..9u64 {
+        let program = if round % 3 == 1 { old.as_str() } else { new };
+        let socket = d.join("s");
+        let w = run(program, &dir, &socket);
+        w.line("worldd: started at tick");
+        let mut s = connect(&socket);
+        for _ in 0..2 {
+            walk(&mut s, body, root.scope(), ground, seq, -34 - 2 * (seq as i64 % 4), 30 + 3 * (seq as i64 % 2));
+            seq += 1;
+            std::thread::sleep(Duration::from_millis(1_100 + 170 * round));
+        }
+        if round % 2 == 0 { w.kill() } else {
+            let mut w = w;
+            let pid = w.child.id().to_string();
+            assert!(Command::new("kill").args(["-TERM", &pid]).status().unwrap().success());
+            w.child.wait().unwrap();
+        }
+        let states: Vec<bool> = {
+            let copy = d.join("look");
+            let _ = std::fs::remove_dir_all(&copy);
+            assert!(Command::new("cp").arg("-R").arg(&dir).arg(&copy).status().unwrap().success());
+            let (l, found) = Log::open(FileStore::open(&copy.join("log")).unwrap(), 1).expect("opens");
+            drop(l.close());
+            found.records.iter().filter(|r| !sim::recorder::is_input(r))
+                .map(|r| Part::read(r).unwrap().rest.contains_key(&STATE)).collect()
+        };
+        lacked += usize::from(states.last() == Some(&false));
+        let mut said = Vec::new();
+        for (name, program) in [("old", old.as_str()), ("new", new)] {
+            let copy = d.join(name);
+            let _ = std::fs::remove_dir_all(&copy);
+            assert!(Command::new("cp").arg("-R").arg(&dir).arg(&copy).status().unwrap().success());
+            let w = run(program, &copy, &d.join(format!("s{name}")));
+            let read = w.line("restart: ");
+            let started = w.line("worldd: started at tick");
+            println!("round {round}, {name}: {read}; {started}");
+            said.push((read, started));
+            w.kill();
+        }
+        println!("round {round}: {} parts in the log, {} with the state, the last {:?}", states.len(), states.iter().filter(|s| **s).count(), states.last());
+        assert_eq!(said[0].1.split(" in ").next(), said[1].1.split(" in ").next());
+        assert_eq!(said[0].0, said[1].0);
+    }
+    println!("{lacked} of 9 logs ended in a part without the state");
+    assert!(lacked > 0);
+}
+
 /// K16 (0.133): a world seeded by an older build is served by today's, under the header its log names. The older
 /// build is stood for by rewriting the seeded world's header and import part as one whose code differed: its ground's
 /// kind at another revision (an import loader change; every body is born under the ground) and no give (an activity
