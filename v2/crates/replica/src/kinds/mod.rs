@@ -45,6 +45,7 @@ pub mod defined;
 pub mod entry;
 pub mod follows;
 pub mod handed;
+pub mod never;
 pub mod newer;
 pub mod own_moves;
 pub mod parts;

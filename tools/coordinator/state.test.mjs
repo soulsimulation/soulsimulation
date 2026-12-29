@@ -126,68 +126,60 @@ test('collectAgenda + checkpoint: one Markdown checkpoint, bindings left out, pu
   assert.deepEqual(publicationFindings(out, { denylist: [] }), []);
 });
 
-// Lines copied from the plan (#6385) and two of its trackers (#6386, #6396), in their own format.
-const PLAN = `This is the plan one coordinator runs from.
+// The plan's form (#6385): one page, its lists as headings, an area in bold, that area's tasks below it.
+const PLAN = `One page: what we work on, in which order.
 
-## The lanes
-| Lane | Tracker | Tier | Horizon 1 | Horizon 2 | Starts with |
-|---|---|---|---|---|---|
-| Release, front door and checks | #6386 | service | 19 tasks, 31.5 h (about 19) | 31 tasks, 79.5 h (about 48) | #6552, #6216 |
-| Intent to screen (measuring) | #6396 | 1 | 2 tasks, 3 h (about 1.5) | 1 tasks, 4 h (about 2.5) | #6546, #6547 |
+# 1. First: the essentials
+A sentence about the order.
 
-## Contracts between lanes
-| | Contract | Owner lane | Tasks that change it (H1 / H2) | Other lanes that change it |
-|---|---|---|---|---|
-| C12 | World routes and the front door | Release | 5 / 4 | — |
+**Release, front door and checks**
+- [x] #6552 The publication guard refuses the one Souls folder · 1 h
+- [ ] #6088 Client K37 · Rename the client file, keeping the old address working · 0.5 h
+- [ ] #6341 The live front door answers 404 for a world's safety page · 1.5 h · after #6088
+- [ ] soulsimulation/soul#907 A cut-off file stops every away turn
 
-## Before the lanes start: what Gene is asked
-**Yes or no**
-1. **Production Eden.** May the lanes change production Eden? *Recommended: yes to both.*
+**Intent to screen**
+- [ ] #6546 The errands battery with a live model on the new engine
 
-## How this plan was made
-Four passes of a backlog audit.
+# 2. Then
 
----
-Plan rewritten by the backlog audit on 6 Dec 2026 (fourth pass).
+**Release, front door and checks**
+- [ ] #6554 The coordinator's status tool reads the plan · 1.5 h
+- [ ] #6398 Versions: a world states the client it recommends · 3 h · after #6216, #6341
+- [ ] #6341 The live front door answers 404 for a world's safety page
+
+# 3. This week and next
+
+**Intent to screen**
+- [ ] #6547 A check that fails when an agent must read more before it can act · 1 h
+
+# 4. Later
+
+**Intent to screen**
+- [ ] #6545 The yardstick: seconds from the owner's message to the first changed pixel
+
+# 5. Waiting for the owner's word
+
+**Together**
+- [ ] #11646 One Soul alone can't build anything, however small
+
+# Low lists
+- #11836 Stays up
 `;
-const TRACKERS = new Map([[6386, `## Done when
-- [ ] The first release of the plan has shipped with a stated nightly.
 
-## Horizon 2, in order
-- [ ] #6382 A malformed percent-escape under \`/world-assets/\` is a 500 · 1 h · leverage 3
-- [ ] #6398 Versions: a world states the client it recommends · 3 h · leverage 3 · after #6216, #6341
-
-## Horizon 1, in order
-- [x] #6552 The publication guard refuses the one Souls folder · 1 h · leverage 5
-- [ ] #6088 Client K37 · Rename the client file, keeping the old address working · 0.5 h · leverage 5
-- [ ] #6341 The live front door answers 404 for a world's safety page · 1.5 h · leverage 5 · after #6088
-- [ ] #6554 The coordinator's status tool reads the plan and its trackers · 1.5 h · leverage 4
-
-## What Gene is asked
-- Nothing of this lane's own.
-`], [6396, `## Horizon 1, in order
-- [ ] #6546 The errands battery with a live model on the new engine · 2 h · leverage 4
-### A sub-heading keeps the horizon
-- [ ] #6547 A check that fails when an agent must read more before it can act · 1 h · leverage 3
-
-## Horizon 2, in order
-- [ ] #6545 The yardstick: seconds from the owner's message to the first changed pixel · 4 h · leverage 3
-`]]);
-
-test('parsePlan (A1): lane from the lanes table, rank with Horizon 1 first, ceiling, after, ticked is done, Gene section', () => {
-  const { tasks, needsGene } = parsePlan(PLAN, TRACKERS);
-  const R = 'Release, front door and checks', I = 'Intent to screen (measuring)';
-  assert.deepEqual(tasks.map(t => [t.number, t.lane, t.tracker, t.horizon, t.rank, t.ceiling, t.depends, t.done]), [
-    [6552, R, 6386, 1, 0, 1, 'none', true], [6088, R, 6386, 1, 1, 0.5, 'none', false], [6341, R, 6386, 1, 2, 1.5, '#6088', false],
-    [6554, R, 6386, 1, 3, 1.5, 'none', false], [6382, R, 6386, 2, 4, 1, 'none', false], [6398, R, 6386, 2, 5, 3, '#6216, #6341', false],
-    [6546, I, 6396, 1, 0, 2, 'none', false], [6547, I, 6396, 1, 1, 1, 'none', false], [6545, I, 6396, 2, 2, 4, 'none', false]]);
+test('parsePlan: lists 1 to 3 by area, each task once, ceiling, after, ticked is done; what waits for the owner', () => {
+  const { tasks, needsGene, elsewhere } = parsePlan(PLAN);
+  const R = 'Release, front door and checks', I = 'Intent to screen';
+  assert.deepEqual(tasks.map(t => [t.number, t.lane, t.list, t.rank, t.ceiling, t.depends, t.done]), [
+    [6552, R, 1, 0, 1, 'none', true], [6088, R, 1, 1, 0.5, 'none', false], [6341, R, 1, 2, 1.5, '#6088', false], [6546, I, 1, 3, null, 'none', false],
+    [6554, R, 2, 4, 1.5, 'none', false], [6398, R, 2, 5, 3, '#6216, #6341', false], [6547, I, 3, 6, 1, 'none', false]]);
   assert.equal(tasks[1].title, 'Client K37 · Rename the client file, keeping the old address working');
-  assert.equal(needsGene, '**Yes or no**\n1. **Production Eden.** May the lanes change production Eden? *Recommended: yes to both.*');
-  assert.deepEqual(parsePlan(PLAN, new Map()).tasks, [], 'a tracker not fetched lists nothing');
+  assert.equal(needsGene, "**Together**\n- [ ] #11646 One Soul alone can't build anything, however small");
+  assert.deepEqual(elsewhere, ['soulsimulation/soul#907 A cut-off file stops every away turn']);
 });
 
 test('taskRow on a plan task: the footer ceiling wins, then the checklist, then the old Ceiling line; a tick is merged', () => {
-  const { tasks } = parsePlan(PLAN, TRACKERS);
+  const { tasks } = parsePlan(PLAN);
   const t = n => tasks.find(x => x.number === n);
   const issue = (body, o = {}) => ({ number: 1, state: 'OPEN', body, labels: { nodes: [] }, timelineItems: { nodes: [] }, closedByPullRequestsReferences: { nodes: [] }, ...o });
   const at = Date.parse('2026-12-07T00:00:00Z');
@@ -200,14 +192,14 @@ test('taskRow on a plan task: the footer ceiling wins, then the checklist, then 
   assert.equal(taskRow(t(6398), issue(''), [], new Map([[6216, 'OPEN'], [6341, 'CLOSED']]), at).waits, 'deps #6216');
 });
 
-test('collectPlan + checkpoint: the plan and its trackers give a non-empty lane table of open tasks, publishable', async () => {
+test('collectPlan + checkpoint: the plan gives a non-empty table of open tasks for each area, publishable; a page it cannot read is an error', async () => {
   const open = n => ({ number: n, state: 'OPEN', body: '', labels: lbl(), timelineItems: { nodes: [] }, closedByPullRequestsReferences: { nodes: [] } });
-  const issues = Object.fromEntries([6552, 6088, 6341, 6554, 6382, 6398, 6546, 6547, 6545, 6216].map(n => [n, open(n)]));
+  const issues = Object.fromEntries([6552, 6088, 6341, 6554, 6398, 6546, 6547, 6216].map(n => [n, open(n)]));
   issues[6088] = { ...open(6088), state: 'CLOSED', closedAt: '2026-12-07T08:00:00Z', closedByPullRequestsReferences: { nodes: [pr(6700, { state: 'MERGED', mergedAt: '2026-12-07T08:00:00Z' })] } };
   issues[6554] = { ...open(6554), body: '**ceiling 1.5 agent-hours** (usually about 0.75)', labels: lbl('agent:claimed'), timelineItems: claimed('2026-12-07T11:00:00Z') };
   const gets = [];
   const api = {
-    get: async path => { gets.push(path); const n = Number(/issues\/(\d+)$/.exec(path)[1]); return [{ body: n === 6385 ? PLAN : TRACKERS.get(n) }]; },
+    get: async path => { gets.push(path); return [{ body: PLAN }]; },
     graphql: async q => {
       if (/latestRelease/.test(q)) return { repository: { latestRelease: { tagName: 'v0.157', publishedAt: '2026-12-06T10:30:00Z' }, pullRequests: { nodes: [] } } };
       if (/search\(/.test(q)) return { search: { issueCount: 3 } };
@@ -215,19 +207,21 @@ test('collectPlan + checkpoint: the plan and its trackers give a non-empty lane 
     },
   };
   const a = await collectPlan({ repo: 'o/r', plan: 6385, api, now: Date.parse('2026-12-07T12:00:00Z') });
-  assert.deepEqual(gets, ['repos/o/r/issues/6385', 'repos/o/r/issues/6386', 'repos/o/r/issues/6396'], 'the plan, then its trackers in table order');
+  assert.deepEqual(gets, ['repos/o/r/issues/6385'], 'the plan alone');
   assert.deepEqual(a.rows.map(r => [r.number, r.state, r.waits]), [[6552, 'merged', null], [6088, 'merged', null], [6341, 'ready', 'coordinator (dispatch)'],
-    [6554, 'claimed', 'lane'], [6382, 'ready', 'coordinator (dispatch)'], [6398, 'ready', 'deps #6216 #6341'], [6546, 'ready', 'coordinator (dispatch)'],
-    [6547, 'ready', 'coordinator (dispatch)'], [6545, 'ready', 'coordinator (dispatch)']]);
+    [6546, 'ready', 'coordinator (dispatch)'], [6554, 'claimed', 'lane'], [6398, 'ready', 'deps #6216 #6341'], [6547, 'ready', 'coordinator (dispatch)']]);
   const md = formatAgenda(a);
   assert.match(md, /^Plan #6385 on o\/r/);
   assert.match(md, /1 of them plan tasks \(#6088\)/);
-  assert.match(md, /## Release, front door and checks\n\nDone 2 of 6\. On: #6554 \(claimed\)\. Next: #6341 \(depends on #6088\)\./);
+  assert.match(md, /## Release, front door and checks\n\nDone 2 of 5\. On: #6554 \(claimed\)\. Next: #6341 \(depends on #6088\)\./);
   assert.match(md, /\| #6554 \| claimed \| — \| lane \| 1\.0h \/ 1\.5h \|/);
   assert.ok(!/\| #6552 \||\| #6088 \|/.test(md), 'done tasks are counted, not listed');
-  assert.ok(md.indexOf('## Release, front door') < md.indexOf('## Intent to screen'), 'lanes in tracker order');
-  assert.match(md, /From the plan:\n\n\*\*Yes or no\*\*/);
+  assert.ok(md.indexOf('## Release, front door') < md.indexOf('## Intent to screen'), 'areas in the order of the page');
+  assert.match(md, /\| #6547 \| ready .*\| 3\. A check that fails/, 'its list before the title');
+  assert.match(md, /not looked up here .*\n\n- soulsimulation\/soul#907 /);
+  assert.match(md, /From the plan:\n\n\*\*Together\*\*/);
   const out = checkpoint(valid(), a);
   assert.ok(out.includes('| #6341 | ready |'), 'the lane table is not empty');
   assert.deepEqual(publicationFindings(out, { denylist: [] }), []);
+  await assert.rejects(collectPlan({ repo: 'o/r', plan: 1, api: { ...api, get: async () => ({ body: '| Lane | Tracker |' }) } }), /no task this reads/);
 });
