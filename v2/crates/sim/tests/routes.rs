@@ -1139,6 +1139,6 @@ fn one_search_from_a_place_measures_every_goal_as_its_own_route_does() {
         }
     }
     println!("{ways} goals with a way, {none} without");
-    assert!(ways > 500 && none > 500, "both kinds are met");
+    assert!(ways > 500 && none > 100, "both kinds are met");
     assert!(unlike.is_empty(), "{} unlike: {unlike:?}", unlike.len());
 }

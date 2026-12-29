@@ -72,7 +72,13 @@ impl Reach {
 impl Map {
     /// How far it is from `reach`'s start to `to` as a body could walk it, mm: what [`Map::walked_in`] says of
     /// [`Map::route_in`]'s route, or `None` where that finds none. `sc` keeps the lines it measures.
-    pub fn reached(&self, sc: &mut Scratch, reach: &mut Reach, tree: &Tree, to: Spot) -> Option<u64> {
+    pub fn reached(
+        &self,
+        sc: &mut Scratch,
+        reach: &mut Reach,
+        tree: &Tree,
+        to: Spot,
+    ) -> Option<u64> {
         crate::commit::off_clock();
         let from = reach.from;
         let xz = |s: Spot| [s.at[0], s.at[2]];
@@ -95,7 +101,10 @@ impl Map {
                     at = prev;
                 }
                 chain.reverse();
-                Some(self.through(sc, xz(from), xz(to), &chain).min(u64::from(cost)))
+                Some(
+                    self.through(sc, xz(from), xz(to), &chain)
+                        .min(u64::from(cost)),
+                )
             }
         }
     }
@@ -202,7 +211,9 @@ impl Map {
         let l = at.link;
         if l != NONE
             && via != LINK | l
-            && (self.refuse(tree, l, at.side as usize, reach.has.into()).is_none()
+            && (self
+                .refuse(tree, l, at.side as usize, reach.has.into())
+                .is_none()
                 || self.ashore(l, at.side))
         {
             let link = &self.links[l as usize];
