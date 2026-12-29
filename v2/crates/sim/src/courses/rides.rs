@@ -20,7 +20,7 @@
 //!   station, on its own cable (two cabins never cross).
 //! - **Round its ring** (`returns` false, three or more seats: a big wheel, a carousel). The seats' declared points are
 //!   a ring in the order `seats` lists them. An upright ring turns one seat's step at a time and stands [`SEAT_STOP`]
-//!   after each, with every seat halfway between two declared points (its own and the one before), so at the bottom of a
+//!   after each (or as long as its entry's `stands_ms` says, which any ride may), with every seat halfway between two declared points (its own and the one before), so at the bottom of a
 //!   wheel two gondolas stand at the platform together. A level one's riders all get on and off wherever it stands, so it
 //!   stands once, [`RING_STOP`], with every seat at its own declared point, where its thing is made with them (#11118),
 //!   and then goes [`RING_ROUNDS`] times round without a stop (#11280). Points evenly round a circle are gone round on
@@ -62,6 +62,9 @@ pub struct Ride {
     pub returns: bool,
     pub speed: i64,
     pub air: bool,
+    /// How long it stands at each stop, µs, where its entry says so (`stands_ms`); else as long as its shape does
+    /// ([`BOARDING`], [`SEAT_STOP`], [`RING_STOP`]).
+    pub stands: Option<Micros>,
 }
 
 impl Ride {
@@ -83,6 +86,10 @@ impl Ride {
             returns: matches!(r.get("returns"), Some(Json::Bool(true))),
             speed,
             air: r.get("ground").and_then(Json::str) == Some("air"),
+            stands: match r.get("stands_ms") {
+                Some(Json::Int(n)) if *n > 0 => i64::try_from(*n).ok()?.checked_mul(1000),
+                _ => None,
+            },
         })
     }
 
@@ -110,9 +117,10 @@ pub fn course(
         let under = ground(x, z).unwrap_or(home.y).max(home.y);
         Vec3::new(x, under + ALOFT + ppm(SWELL, TURN16[(2 * k) % 16].1), z)
     };
+    let stands = ride.stands.unwrap_or(BOARDING);
     let mut stations = vec![Station {
         at: home,
-        dwell: BOARDING,
+        dwell: stands,
     }];
     stations.extend((0..=16).map(|k| Station {
         at: ring(k),
@@ -128,7 +136,7 @@ pub fn course(
     };
     // It states exactly the time from leaving its stop to coming back to it.
     let table = c.load().ok()?;
-    c.within = table.period - BOARDING;
+    c.within = table.period - stands;
     c.load().ok()?;
     Some(c)
 }
@@ -437,7 +445,7 @@ pub fn seat_runs(
         // The stations (thing frame) and, for each, the stand point it is left at: none for a point it only passes. A
         // level ring's say how far it is turned there (#11118).
         type Stop = (Vec3, Option<Vec3>, Option<i64>);
-        let mut stands = SEAT_STOP;
+        let mut stands = ride.stands.unwrap_or(SEAT_STOP);
         let (stations, shape): (Vec<Stop>, Shape) = if ride.returns {
             let Some(o) = stops.iter().position(|(n, _)| n == own) else {
                 continue;
@@ -472,7 +480,7 @@ pub fn seat_runs(
             let st = match &circle {
                 Some(c) => {
                     if c.level.is_some() {
-                        stands = RING_STOP;
+                        stands = ride.stands.unwrap_or(RING_STOP);
                     }
                     (c.way(k))
                         .map(|(p, stops, yaw)| (p, stops.then_some(stand), yaw))
@@ -616,6 +624,13 @@ mod tests {
         // The ring rides over the ground beneath it: a hill under it lifts it.
         let hill = course(&air, home, |_, _| Some(30_000_000), 0).unwrap();
         assert!(hill.stations[5].at.y >= 30_000_000 + 40_000_000);
+        // One that says how long it stands does, and flies the same ring.
+        let brief = ride(
+            r#"{"ride":{"stops":["door","door"],"returns":false,"speed_mm_s":3000,"stands_ms":15000,"ground":"air"}}"#,
+        );
+        let b = course(&brief, home, |_, _| Some(0), 0).expect("a loop").load().unwrap();
+        assert_eq!(b.stopped(0).unwrap().map(|s| s.left), Some(15_000_000));
+        assert_eq!(b.period, t.period - BOARDING + 15_000_000);
         // Two stops, a line back, the ground: each makes a ride that is not a loop aloft.
         for text in [
             r#"{"ride":{"stops":["boarding","alighting"],"returns":false,"speed_mm_s":1089,"ground":"level"}}"#,
@@ -759,6 +774,11 @@ mod tests {
                     .iter()
                     .all(|(_, p)| p.place.height <= STANDARD_REACH)
             );
+        }
+        // #11813: whoever gets in is at the platform again within a few minutes (it took 45).
+        for r in &runs {
+            let t = r.course.load().unwrap();
+            assert!(t.period < 5 * 60_000_000, "once round in {} s", t.period / 1_000_000);
         }
         // Each gondola comes round to the platform in its turn: gondola 9, at the top, after the wheel has turned half
         // way.

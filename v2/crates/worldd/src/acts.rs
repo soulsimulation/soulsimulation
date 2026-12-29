@@ -8590,7 +8590,13 @@ impl Acts {
                             _ => false,
                         })
                         .map(|p| p.place.slot);
-                    let free = held.or_else(|| {
+                    // #11813: of places that come to the platform one after another, the one that is there when it is.
+                    let soonest = || {
+                        let taken = |s| forms.seat_taken(&b.slots, *node, s, body) || unlisted(s);
+                        let pace = b.paces().walk();
+                        (b.slots).free_soonest(&b.runner.controller, body, *node, pace, now, &taken)
+                    };
+                    let free = held.or_else(soonest).or_else(|| {
                         b.slots
                             .free_unless(&b.runner.controller, body, *node, &|s| {
                                 forms.seat_taken(&b.slots, *node, s, body)
@@ -9271,7 +9277,23 @@ impl Acts {
                 continue;
             }
             // A form that sits in a ride's seat that moves with its cabin (N14) is refused before any walk while no cabin
-            // stands at its stop, saying when the next is back.
+            // stands at its stop, saying when the next is back; but not where its own comes while it walks there, or soon
+            // after (#11813).
+            let own = || {
+                let f = entry.get("forms")?.get(form)?;
+                let names = entry.get("slots")?.obj()?;
+                (f.get("takes")?.obj()?.iter()).find_map(|(key, _)| match all.get(key) {
+                    Some(skills::form_runner::Arg::Name(n)) if selects_body_slot(f, key) => {
+                        let k = names.iter().position(|(m, _)| m == n)?;
+                        u64::try_from(k + 1).ok()
+                    }
+                    _ => None,
+                })
+            };
+            let comes = |b: &Bodies| {
+                let (c, pace) = (&b.runner.controller, b.paces().walk());
+                own().is_some_and(|s| b.slots.cabin_in_time(c, body, (*node, s), pace, now))
+            };
             let sits = entry
                 .get("forms")
                 .and_then(|f| f.get(form))
@@ -9281,7 +9303,7 @@ impl Acts {
                 .iter()
                 .any(|s| matches!(s.get("step").and_then(Json::str), Some("sit" | "lie")));
             if sits
-                && let Some(Err(e)) = bodies.as_deref().map(|b| {
+                && let Some(Err(e)) = bodies.as_deref().filter(|b| !comes(b)).map(|b| {
                     let taken = |s| self.forms.seat_taken(&b.slots, *node, s, body);
                     b.slots
                         .boardable_seat_unless(*node, now, Some(body), &taken)

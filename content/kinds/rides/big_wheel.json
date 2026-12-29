@@ -49,7 +49,7 @@
       "takes": {
         "seat": {"type":"slot","select":{"of":"free_slots","in":"this","anchor":"me","order":"nearest","rank":1}}
       },
-      "needs": [{"need":"state","field":"under_way","is":false},{"need":"slot_free","slot":{"arg":"seat"}}],
+      "needs": [{"need":"slot_free","slot":{"arg":"seat"}}],
       "steps": [{"step":"walk_to","point":{"arg":"seat"}},{"step":"sit","slot":{"arg":"seat"}}],
       "effects": [
         {"change":"reparent","what":"actor","into":{"arg":"seat"},"event":"boarded"},
@@ -62,7 +62,7 @@
       "takes": {
         "seat": {"type":"slot","select":{"of":"free_slots","in":"this","anchor":"me","order":"nearest","rank":1}}
       },
-      "needs": [{"need":"state","field":"under_way","is":false},{"need":"slot_free","slot":{"arg":"seat"}}],
+      "needs": [{"need":"slot_free","slot":{"arg":"seat"}}],
       "steps": [{"step":"walk_to","point":{"arg":"seat"}},{"step":"sit","slot":{"arg":"seat"}}],
       "effects": [{"change":"reparent","what":"actor","into":{"arg":"seat"},"event":"boarded"}]
     }
@@ -90,6 +90,7 @@
     "returns": false,
     "start": "ride",
     "speed_mm_s": 1089,
+    "stands_ms": 10000,
     "ground": "level"
   },
   "motion": {"how":"fixed"},
@@ -217,11 +218,11 @@
     }
   },
   "text": {
-    "card": "A big wheel with sixteen gondolas: two ride in each, carried up and around.",
+    "card": "A big wheel with sixteen gondolas: two ride in each, once up and around in about four minutes.",
     "play": "play",
     "ferris_wheel": "ferris wheel",
     "observation_wheel": "observation wheel",
-    "howto_ride": "Step into the gondola at the bottom while it stands still; it carries you round and lets you off.",
+    "howto_ride": "Wait at the platform and step into a gondola as it stops there. One round takes about four minutes, with a short stop at every gondola; get off when yours is at the platform again, or stay for another round.",
     "fairground_ride": "fairground ride"
   },
   "card": { "text": "card", "category": "play", "synonyms": ["ferris_wheel", "observation_wheel", "fairground_ride"] },

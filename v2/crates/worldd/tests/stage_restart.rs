@@ -323,6 +323,13 @@ fn facts_without(entries: &Path, skip: &[&str]) -> String {
     ] {
         std::fs::copy(root.join(from), entries.join(to)).expect("a shipped entry");
     }
+    // The wheel stands three minutes at each step here, as a ride that says nothing of it does: a restart takes longer
+    // than its own stop (#11813).
+    let wheel = entries.join("big_wheel.json");
+    let text = std::fs::read_to_string(&wheel).unwrap();
+    let long = text.replace(r#""stands_ms": 10000,"#, "");
+    assert_ne!(long, text, "the wheel's own stop");
+    std::fs::write(&wheel, long).unwrap();
     let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
     let Json::Obj(top) = &mut f else {
         panic!("facts")
