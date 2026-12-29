@@ -163,6 +163,12 @@ const RESERVED: &[Reserved] = &[
     r(crate::tint::F_TINT, "tint::F_TINT", On::Thing),
     // #11553: how worn and how overgrown a thing looks.
     r(crate::weathered::F_WORN, "weathered::F_WORN", On::Thing),
+    // #11801: the kind of its world whose picture a thing shows.
+    r(
+        crate::kinds::defined::F_SHOWN_AS,
+        "kinds::defined::F_SHOWN_AS",
+        On::Thing,
+    ),
     // #5068: what the world's default body is made of, on the world's root, written by the world alone. Kept on
     // things too, so no kind's state takes the number: an edit that names it on any node (a set, rows, a placed
     // thing's first fields, a link's row) is refused.
@@ -197,9 +203,9 @@ pub fn sets_words(on: &std::collections::BTreeMap<u64, crate::encode::Value>, fi
 
 /// Whether setting `field` on a node whose fields are `on` changes only how a thing looks or is named, never its shape,
 /// place or supports: its [`WORDS`], its tint ([`crate::tint::F_TINT`]), how weathered it is
-/// ([`crate::weathered::F_WORN`]) or its ground's colours. The world moves, supports and seats nothing
-/// by them, so setting one is not an edit of the thing in use (BUILDSAFE, #6905, #7607). An activity's node is no thing
-/// ([`sets_words`]).
+/// ([`crate::weathered::F_WORN`]), the kind it is shown as ([`crate::kinds::defined::F_SHOWN_AS`]) or its ground's
+/// colours. The world moves, supports and seats nothing by them, so setting one is not an edit of the thing in use
+/// (BUILDSAFE, #6905, #7607). An activity's node is no thing ([`sets_words`]).
 pub fn sets_appearance(
     on: &std::collections::BTreeMap<u64, crate::encode::Value>,
     field: u64,
@@ -208,6 +214,7 @@ pub fn sets_appearance(
         || [
             crate::tint::F_TINT,
             crate::weathered::F_WORN,
+            crate::kinds::defined::F_SHOWN_AS,
             crate::mood::F_GROUND_COLOURS,
         ]
         .contains(&field))
@@ -290,10 +297,11 @@ mod tests {
             assert!(sets_words(&thing, field), "{field} on a thing");
         }
         assert!(!sets_words(&thing, 13), "a thing's slots are not words");
-        for field in WORDS
-            .into_iter()
-            .chain([crate::tint::F_TINT, crate::weathered::F_WORN])
-        {
+        for field in WORDS.into_iter().chain([
+            crate::tint::F_TINT,
+            crate::weathered::F_WORN,
+            crate::kinds::defined::F_SHOWN_AS,
+        ]) {
             assert!(
                 sets_appearance(&thing, field),
                 "{field} is how a thing looks or is named"
