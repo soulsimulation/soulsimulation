@@ -564,7 +564,7 @@ export class WorldDirector {
     // (#11098: several of the rules keep the choice on screen; a Soul or scene the page has refused is none. A view's refusal only means: leave it now)
     const found = this.carrying(input, all) ?? this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), choice = found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always(input, raw);
     if (choice) this.soulFirst = false;
-    if (aside && choice?.kind === 'landmark' && choice.key !== this.current?.key) choice.near = true;
+    if (aside && choice?.kind === 'landmark' && choice !== this.current) choice.near = true;
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
     if (choice && choice.key !== this.current?.key) {
