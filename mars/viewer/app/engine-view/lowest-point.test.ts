@@ -14,6 +14,7 @@ import { CLIP_BODY } from './clip-library.ts';
 import { CHARACTER_WIRE } from './character-wire.ts';
 import { templateFromGltf, type Template } from './people.ts';
 import { HumanViews, lowestEach, lowestY, setHumanGround, type SampledHuman } from './humans.ts';
+import { lowestOver } from './lowest-point.ts';
 
 const media = fileURLToPath(new URL('../../public/modular/', import.meta.url)), rigDir = process.env.HUMAN_RIG_DIR ?? media + 'environment';
 const bytes = async (file: string) => { const b = await readFile(file); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
@@ -79,5 +80,23 @@ test('a point that is moved in the shape is read anew', async () => {
     const refs = (v as unknown as { views: Map<string, Seen> }).views.get('body')!.surf.foot.get(1)!, before = lowestY(refs), at = refs[0].mesh.geometry.attributes.position as THREE.BufferAttribute;
     for (const i of refs[0].idx) at.setXYZ(i, at.getX(i) * 1.5, at.getY(i) * 1.5, at.getZ(i) * 1.5); at.needsUpdate = true;
     const after = lowestY(refs); assert.ok(Math.abs(after - before) > .001); assert.ok(Math.abs(after - Math.min(...refs.map(lowestEach))) < 1e-9);
+  } finally { v.clear(); setHumanGround(null); }
+});
+
+test('the least height over uneven ground is the same as with every point worked out whole, and few of them are asked about', async () => {
+  const t = await stock('woman'), v = new HumanViews(); v.setTemplates([t]); setHumanGround(() => 0);
+  try {
+    v.setFrame([{ id: 'body', p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, activity: 'idle' }], 1); v.render(1);
+    const { surf, rig: { holder } } = (v as unknown as { views: Map<string, Seen> }).views.get('body')!, next = random(11), p = new THREE.Vector3(); let asked = 0, points = 0;
+    for (let k = 0; k < 60; k++) {
+      holder.position.set(next() * 40, next() * 4, next() * 40); holder.rotation.y = next() * 6;
+      holder.traverse((o) => { if ((o as THREE.Bone).isBone) o.quaternion.set(next() * .4 - .2, next() * .4 - .2, next() * .4 - .2, 1).normalize(); }); holder.updateMatrixWorld(true);
+      const floor = holder.position.y + next() * .1, bears = (x: number, z: number) => floor + .06 * (1 + Math.sin(x * 40) * Math.cos(z * 30));
+      for (const r of surf.foot.get(1)!) {
+        let whole = Infinity; for (const i of r.idx) { r.mesh.getVertexPosition(i, p).applyMatrix4(r.mesh.matrixWorld); whole = Math.min(whole, p.y - bears(p.x, p.z)); }
+        points += r.idx.length; const low = lowestOver(r.mesh, r.idx, floor, .12, (x, z) => { asked++; return bears(x, z); }); assert.ok(Math.abs(low - whole) < 1e-9, `${low} ${whole}`);
+      }
+    }
+    assert.ok(asked < points / 3, `${asked} of ${points}`);
   } finally { v.clear(); setHumanGround(null); }
 });

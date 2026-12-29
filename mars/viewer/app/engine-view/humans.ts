@@ -35,7 +35,8 @@ import {BODY_MODEL as ENGINE_BODY} from '../../engine/body/model.ts';
 // All of it is a pure function of (world history, entity id): no randomness.
 import * as THREE from 'three';
 import { hashId, humanGroundAt, humanGroundSampler, setHumanGround, templateNameFor } from './people-light.ts';
-import { seatedFootWeight, seatedSupportY } from './seated-ground.ts';
+import { NEARBY, seatedFootWeight, seatedSupportY } from './seated-ground.ts';
+import { lowestOver } from './lowest-point.ts';
 import { overAnEdge, seatTransition } from './seat-transition.ts';
 import type { Entity, Pose, WorldState } from '../../engine/world/types.ts';
 import type { Vec3 } from '../../engine/core/math.ts';
@@ -331,6 +332,8 @@ type View = {
   seatShare?: number;
   /** #11395: how far who lies on a mat was tipped onto it last, rad, how far they rose for it, m, and where (`limbsOnMat`). */
   onMat?: { key: string; tip: number; up: number };
+  /** How this body sat when that was last worked out (`seatedAlready`). */
+  seated?: Seated;
   /** How far the head of who lies settled on a bed was tipped last, and where (`headOnBed`). */
   headTip?: { key: string; tip: number };
   /** #11075: the same for a sleeper on the ground, once it is settled. */
@@ -3180,10 +3183,14 @@ export class HumanViews {
       }
     }
     if (seatW <= 1e-4 && !first) return false;
+    // #6871: a seat clip owns the legs from its first weight, its layout eased in by that weight (seatShift, seatX/Z):
+    // handing them over at half weight popped the hips 67 mm in one frame, the procedural half-sit (sitPose) under it
+    v.seatShare = supportW;
+    const seatOffset = V().set(seatX, seatShift, seatZ);
+    if (seatedAlready(v, seatOffset, supportW)) return true;
     h.updateMatrixWorld(true);
     // feet first (Root children: they stay where the clip put them), then the pelvis onto the seat, then the legs to the feet
     const feet = v.legs.map((l) => ({ p: l.foot.getWorldPosition(V()), q: l.foot.getWorldQuaternion(new THREE.Quaternion()) }));
-    const seatOffset = V().set(seatX, seatShift, seatZ);
     place(v.spine.body, v.spine.body.getWorldPosition(V()).add(seatOffset));
     h.updateMatrixWorld(true);
     const floorY = h.position.y + (v.dims?.ankleH ?? 0.08);
@@ -3193,9 +3200,8 @@ export class HumanViews {
       legTo(l, v.ankle[i], goal, V().copy(_fwd).addScaledVector(UP, 0.35), 0.995, feet[i].q);
       fitSeatedFoot(v, i, supportW);
     });
-    // #6871: a seat clip owns the legs from its first weight, its layout eased in by that weight (seatShift, seatX/Z):
-    // handing them over at half weight popped the hips 67 mm in one frame, the procedural half-sit (sitPose) under it
-    v.seatShare = supportW; return true;
+    seatedSo(v);
+    return true;
   }
 
   private gaitOf(p: THREE.Vector3,v:View): { g: Gait; f: Flight } | null {
@@ -3708,6 +3714,13 @@ function highestAlong(refs: VertexRefs | undefined, N: THREE.Vector3) {
 export function lowestY(refs: VertexRefs | undefined) {
   let low = Infinity;
   for (const r of refs ?? []) low = Math.min(low, bonesOnly(r.mesh) ? lowestOf(r.mesh, r.idx) : lowestEach(r));
+  return low;
+}
+/** How far the lowest of these vertices is over what a seated foot can rest on (`seatedSupportY`). */
+function overSupport(refs: VertexRefs | undefined, rootY: number, ground: ((x: number, z: number) => number | null) | null) {
+  const bears = (x: number, z: number) => seatedSupportY(rootY, ground?.(x, z)); let low = Infinity;
+  for (const r of refs ?? []) if (!bonesOnly(r.mesh)) eachSkinnedWorld([r], _vp, (p) => { low = Math.min(low, p.y - bears(p.x, p.z)); });
+    else low = Math.min(low, ground ? lowestOver(r.mesh, r.idx, rootY, NEARBY, bears) : lowestOf(r.mesh, r.idx) - rootY);
   return low;
 }
 /** The same, each vertex worked out whole: for a mesh with morphs, and what the test holds the other against. */
@@ -4580,6 +4593,52 @@ function fitGroundFeet(v: View, holder: THREE.Object3D, fullSkinWeight?: number)
   }
 }
 
+/** The joints that sitting sets: the pelvis and both legs. */
+const jointsOf = (v: View) => [v.spine!.body, ...v.legs.flatMap((l) => [l.upper, l.lower, l.foot])];
+/** How a body sat when that was last worked out: from what (`from`, `skin`), its joints then (`is`), its feet (`feet`, in its own frame) with the
+ *  ground round them over its root (`under`), where in the world that was (`at`), and how many pictures ago. */
+type Seated = { from: number[]; skin: unknown; is: number[]; feet: THREE.Vector3[]; under: number[]; at: number[]; n: number };
+/** So many pictures a seated body is taken to sit as before; then it is looked at again, for ground that changed between the places asked. */
+const SEATED_ANEW = 60, /** and what counts as the same, m: a clip that stands still differs in its last digits */ STILL = 1e-7;
+const same = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) <= STILL);
+/** The ground round each foot, over the body's root: at the ankle and a foot's length round it; far below where there is none. */
+function groundRound(h: THREE.Object3D, feet: readonly THREE.Vector3[]): number[] {
+  const ground = humanGroundSampler(); if (!ground) return [];
+  return feet.flatMap((f) => { const at = _tmp.copy(f).applyQuaternion(h.quaternion).add(h.position); return UNDER.map(([x, z]) => (ground(at.x + x, at.z + z) ?? -Infinity) - h.position.y); });
+}
+/** Whether ground like this bears the feet of `h` as it did. A body that is elsewhere now has other ground between the places asked too: so there
+ *  it is level, or none of it comes near. */
+function bornAlike(under: readonly number[], was: Seated, at: readonly number[]): boolean {
+  const bears = (list: readonly number[]) => list.map((x) => seatedSupportY(0, x));
+  if (!same(bears(under), bears(was.under))) return false;
+  return same(at, was.at) || under.every((x) => Math.abs(x - under[0]) <= STILL) || under.every((x) => x < -.05 || x > NEARBY + .05);
+}
+const whereOf = ({ position: p, quaternion: q }: THREE.Object3D) => [p.x, p.y, p.z, q.x, q.y, q.z, q.w];
+const UNDER = [[0, 0], [.15, 0], [-.15, 0], [0, .15], [0, -.15]];
+/** Whoever sits still has the pelvis and the legs set once: while the clip's joints, the seat, the body's tilt and the ground under its feet are what
+ *  they were then (not in the picture before, so nothing creeps), all as the body itself sees them, they are put where they were; the caller works
+ *  out where that is in the world. So one in a boat or a bus sits still too. Says whether it was so; else the caller works it out and `seatedSo`. */
+function seatedAlready(v: View, offset: THREE.Vector3, weight: number): boolean {
+  if (v.grip || v.on || v.frame) { v.seated = undefined; return false; } // (`fitSeatedFoot` leaves these alone)
+  const joints = jointsOf(v), h = v.rig.holder, from: number[] = [weight, h.scale.x], back = h.quaternion.clone().invert(), at = whereOf(h);
+  const add = ({ position: p, quaternion: q }: THREE.Object3D) => { from.push(p.x, p.y, p.z, q.x, q.y, q.z, q.w); };
+  for (const way of [offset, UP, _fwd]) { _tmp.copy(way).applyQuaternion(back); from.push(_tmp.x, _tmp.y, _tmp.z); }
+  for (let o = v.spine!.body.parent; o && o !== h; o = o.parent) add(o);
+  for (const o of joints) add(o);
+  const was = v.seated;
+  if (was && was.skin === v.surf && ++was.n < SEATED_ANEW && same(from, was.from) && bornAlike(groundRound(h, was.feet), was, at)) {
+    joints.forEach((o, i) => { o.position.fromArray(was.is, i * 7); o.quaternion.fromArray(was.is, i * 7 + 3); });
+    return true;
+  }
+  v.seated = { from, skin: v.surf, is: [], feet: [], under: [], at, n: Math.floor(v.vary * SEATED_ANEW / 2) }; return false;
+}
+/** Keeps how a body sits now for the pictures after this one. */
+function seatedSo(v: View) {
+  const { seated } = v, h = v.rig.holder; if (!seated) return;
+  const back = h.quaternion.clone().invert();
+  seated.is = jointsOf(v).flatMap(({ position: p, quaternion: q }) => [p.x, p.y, p.z, q.x, q.y, q.z, q.w]);
+  seated.feet = v.legs.map((l) => l.foot.getWorldPosition(V()).sub(h.position).applyQuaternion(back)); seated.under = groundRound(h, seated.feet);
+}
 /** Seat-owned leg correction, after its pelvis fit. No root/pelvis/bearing or hand-contact target changes. */
 function fitSeatedFoot(v: View, i: number, phase: number, liftOnly = false) {
   if (phase <= 0 || v.grip || v.on || v.frame) return;
@@ -4590,11 +4649,8 @@ function fitSeatedFoot(v: View, i: number, phase: number, liftOnly = false) {
   const end = leg.lower.localToWorld(v.ankle[i].clone()), length = hip.distanceTo(knee) + knee.distanceTo(end);
   const ground = humanGroundSampler(), legRefs = v.surf.leg?.get(leg.side);
   const clearance = () => {
-    let low = Infinity;
-    eachSkinnedWorld(refs, _vp, p => { low = Math.min(low, p.y - seatedSupportY(holder.position.y, ground?.(p.x, p.z)) - (liftOnly ? 0 : .003)); });
     // Trouser cuffs blend across the ankle; they must also clear the support.
-    if (legRefs) eachSkinnedWorld(legRefs, _vp, p => { low = Math.min(low, p.y - seatedSupportY(holder.position.y, ground?.(p.x, p.z))); });
-    return low;
+    return Math.min(overSupport(refs, holder.position.y, ground) - (liftOnly ? 0 : .003), overSupport(legRefs, holder.position.y, ground));
   };
   const before = clearance();
   if (!Number.isFinite(before) || liftOnly && before >= 0) return;
