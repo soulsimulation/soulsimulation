@@ -100,13 +100,16 @@ import type { RpsState } from '../../engine/social/rps.ts';
 import {recordedGame,type RecordedGame} from './recorded-games.ts';
 import {runningGaitAt} from './running-gait.ts';
 import { chooseGait, type GaitChoice } from './gait-choice.ts';
-import {PLAY_MOTION, playSeatAt, rideSeat} from './play-motion.ts';
-import {BIKE_SADDLE, crankAngle, makeBicycle, pedalLocal, poseBicycle} from './bicycle.ts';
+import {BIKE_SADDLE, PLAY_MOTION, playSeatAt, rideSeat} from './play-motion.ts';
 
 /** #11292: how two hug is reckoned in a file of its own (hug-pose.ts), fetched once two bodies are here, so no page
  *  waits for it to show its first picture. Until it is here, or if it cannot be had, two who hug are drawn by the pose in activity-poses.ts. */
 let hugs: typeof import('./hug-pose.ts') | undefined, hugsAsked: Promise<void> | undefined;
 export const hugReady = (): Promise<void> => hugsAsked ??= import('./hug-pose.ts').then((m) => { hugs = m; }, () => {});
+
+/** #11938: so is the old engine's bicycle (bicycle.ts), fetched as somebody rides one: until it is here the rider is drawn without it. */
+let bikes: typeof import('./bicycle.ts') | undefined, bikesAsked: Promise<void> | undefined;
+export const bikesReady = (): Promise<void> => bikesAsked ??= import('./bicycle.ts').then((m) => { bikes = m; }, () => {});
 
 /** #12026: so is the hand on the keys (piano-hands.ts), fetched as somebody begins to play: until it is here the arms are at rest. */
 let keysHand: typeof import('./piano-hands.ts').posePianoHand | undefined, keysAsked: Promise<void> | undefined;
@@ -2128,10 +2131,11 @@ export class HumanViews {
       const cycling = v.activity === 'cycle';
       if (cycling) v.bikeAt = tSec;
       const show = cycling || (v.bikeAt !== undefined && tSec - v.bikeAt >= 0 && tSec - v.bikeAt < 0.6 && !['pick-up', 'put-down'].includes(v.activity));
-      if (show) {
-        if (!v.bike) { v.bike = makeBicycle(hashId(h.name) % 4); this.group.add(v.bike); }
-        const crank = crankAngle(v.dist), by = a.p[1] + (b.p[1] - a.p[1]) * alpha;
-        v.bike.visible = true; poseBicycle(v.bike, h.position.x, by, h.position.z, yaw, crank);
+      if (show && !bikes) void bikesReady();
+      if (show && bikes) {
+        if (!v.bike) { v.bike = bikes.makeBicycle(hashId(h.name) % 4); this.group.add(v.bike); }
+        const crank = bikes.crankAngle(v.dist), pedalLocal = bikes.pedalLocal, by = a.p[1] + (b.p[1] - a.p[1]) * alpha;
+        v.bike.visible = true; bikes.poseBicycle(v.bike, h.position.x, by, h.position.z, yaw, crank);
         if (cycling && v.legs.length >= 2) {
           v.legs.forEach((leg, i) => {
             const [lx, ly, lz] = pedalLocal(crank, -leg.side), goal = V().set(h.position.x, by, h.position.z).addScaledVector(_fwd, lx).addScaledVector(UP, ly).addScaledVector(_right, lz);

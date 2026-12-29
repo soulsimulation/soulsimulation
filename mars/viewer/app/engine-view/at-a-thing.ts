@@ -21,12 +21,10 @@ export function drinkingAt({ start, ends, run }: Sip, at: [number, number, numbe
 }
 
 /** Whether this move is a look at the very place where a thing keeps its books: a point its entry names, of a kind with a stock of them. */
-export function readsAt(move: { name: string; contact?: string }, entry: () => Uint8Array | undefined, propOf: (kind: string) => string): boolean {
+export function readsAt(move: { name: string; contact?: string }, entry: () => { points?: object; stock?: Record<string, { kind?: string } | null> } | undefined, propOf: (kind: string) => string): boolean {
   if (!move.contact || commonMove(move.name) !== 'look') return false;
-  try {
-    const e = JSON.parse(new TextDecoder().decode(entry())) as { points?: object; stock?: Record<string, { kind?: string }> };
-    return move.contact in (e.points ?? {}) && Object.values(e.stock ?? {}).some((s) => propOf(s.kind ?? '') === 'book');
-  } catch { return false; /* no entry, or a malformed one, keeps nothing */ }
+  const e = entry(); // no entry, or a malformed one, keeps nothing
+  return move.contact in Object(e?.points) && Object.values(Object(e?.stock)).some((s) => propOf((s as { kind?: string } | null)?.kind ?? '') === 'book');
 }
 
 const S = (x: number) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
