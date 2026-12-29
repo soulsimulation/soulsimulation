@@ -151,6 +151,13 @@ fn a_start_puts_no_first_box_into_somebody() {
     };
     assert!(said.contains("somebody is in it"), "{said}");
     assert_eq!(w.looked(&[at, other], &[]).1, BTreeMap::new());
+    // Whoever sits in one is no reason to leave that very one without.
+    let mut sits = stands_at(&w, OUTSIDE);
+    sits.pose.frame = Frame {
+        node: at,
+        slot: Some(0),
+    };
+    assert_eq!(w.looked(&[at, other], &[sits]).0, [at, other]);
 }
 
 /// Before a house's only door, close to its front: the house keeps its way out. One with room before the door gets its box.

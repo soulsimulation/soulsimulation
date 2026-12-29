@@ -799,7 +799,10 @@ fn given_boxes(
         let mut out: BTreeMap<Id, Option<Id>> = BTreeMap::new();
         for (size, guard) in &guards {
             let mut shut = guard.judge(by_size.get(size).map_or(&[][..], |b| b));
-            shut.retain(|s| !home.contains(&s.soul) || s.name != edit::IN_USE);
+            // Whoever sits or lies in a thing, or holds it, is in no box's way for being there when that very thing has its
+            // boxes for the first time.
+            let its_own = |s: &Unsafe| s.thing.is_some_and(|u| first.iter().any(|f| f.0 == u.0));
+            shut.retain(|s| s.name != edit::IN_USE || !(home.contains(&s.soul) || its_own(s)));
             for (id, soul) in leave_open((tree, ground), &all, (guard, *size), &shut, most) {
                 let why = out.entry(id).or_default();
                 *why = why.or(home.contains(&soul).then_some(soul));
