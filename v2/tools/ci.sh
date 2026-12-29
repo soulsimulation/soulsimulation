@@ -669,6 +669,14 @@ step edit-check-borrowed node --input-type=module -e '
   const rows = r.editCheckBorrowed().trim().split("\n"), wrong = rows.filter((l) => !/ ok$/.test(l));
   console.log(`edit-check-borrowed: WASM in Node ${process.version}, ${rows.length} checks, ${wrong.length} wrong`, wrong);
   if (wrong.length || rows.length !== 5) process.exit(1);'
+# #11801: editCheck judges the openings of a wall (moved, added, taken away, with a door in them) as the world does.
+step edit-check-openings node --input-type=module -e '
+  import { readFileSync } from "node:fs"; import { pathToFileURL } from "node:url";
+  const r = await import(pathToFileURL("target/wasm-load/pkg/replica.js").href);
+  r.initSync({ module: readFileSync("target/wasm-load/pkg/replica_bg.wasm") });
+  const rows = r.editCheckOpenings().trim().split("\n"), wrong = rows.filter((l) => !/ ok$/.test(l));
+  console.log(`edit-check-openings: WASM in Node ${process.version}, ${rows.length} checks, ${wrong.length} wrong`, wrong);
+  if (wrong.length || rows.length !== 17) process.exit(1);'
 # #9078: the browser's edit check on a fork's kinds text as the start serves it (a kept entry read as this build's
 # revision) takes and refuses as the world's judges do, and on the text a fork served before reads the kept reading.
 step edit-check-forked node --input-type=module -e '
