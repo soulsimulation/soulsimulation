@@ -202,8 +202,8 @@ function readFlatShapes(args: object, params: Record<string, unknown>): FlatShap
   const out: FlatShape[] = [];
   for (const sh of shapes) {
     if (!kitWhen(sh.when, params) || Math.abs(sh.pitch ?? 0) > 1e-6 || Math.abs(sh.roll ?? 0) > 1e-6) continue;
-    if (sh.kind === 'extrude' && sh.polygon) {   // its `at` is under it, its outline about that
-      const k = sh.scale ?? [1, 1, 1], ring = sh.polygon.map(([x, z]) => [x * k[0], z * k[2]]), h = (sh.h ?? 0.2) * k[1];
+    if (sh.kind === 'extrude' && sh.polygon) {   // its `at` is under it, its outline about that; a hole is walked round on the same line, there and back, and stays open ground
+      const k = sh.scale ?? [1, 1, 1], outer = sh.polygon, ring = (sh.holes ?? []).reduce((all, hole) => [...all, ...hole, hole[0], outer[0]], [...outer, outer[0]]).map(([x, z]) => [x * k[0], z * k[2]]), h = (sh.h ?? 0.2) * k[1];
       const half = [0, 1].map((i) => (Math.max(...ring.map((p) => p[i])) - Math.min(...ring.map((p) => p[i]))) / 2) as [number, number];
       if (h < 0.3 && Math.min(...half) >= 0.25) out.push({ at: [sh.at[0], sh.at[1] + h / 2, sh.at[2]], half, h, yaw: sh.yaw ?? 0, ring });
       continue;

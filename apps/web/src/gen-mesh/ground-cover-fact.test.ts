@@ -187,6 +187,18 @@ test('a creator\'s own floor cut to an outline covers the grass under it, turned
   }
 });
 
+test('in the hole of a creator\'s flat ring the grass grows on, and none through the ring', () => {
+  const round = (r: number) => Array.from({ length: 24 }, (_, i) => [Math.round(r * Math.cos(i * Math.PI / 12)), Math.round(r * Math.sin(i * Math.PI / 12))]);
+  const ring = new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind: 'mine:ring', owner: 'thing',
+    geometry: { bounds_mm: [8000, 80, 8000], parts: [{ kind: 'extrude', at: [0, 0, 0], polygon: round(4000), holes: [round(2500)], h: 80, round: 0, tint: 'wood' }], palette: { wood: '#a05a2c' } } }));
+  const w = model(), far = (p: Plant) => Math.hypot(p.x - 38, p.z - 17), open = plantsIn(w, 38, 17, 8, 8).filter((p) => far(p) < 2.4).length;
+  put(w, new CreatorKinds(), [ROOT, { id: 'kp', kind: 'souls:kind', parent: 'root', pos: [0, 0, 0], rot: still, slot: null, defines: 'mine:ring@aa', entry: ring },
+    { id: 'pp11.1', kind: 'mine:ring@aa', parent: 'root', pos: [38_000_000, 0, 17_000_000], rot: about(30), slot: null }]);
+  const left = plantsIn(w, 38, 17, 8, 8);
+  assert.ok(open > 5 && left.filter((p) => far(p) < 2.4).length >= open * 0.8, `${left.filter((p) => far(p) < 2.4).length} of ${open} within it`);
+  assert.equal(left.filter((p) => far(p) > 2.55 && far(p) < 3.9).length, 0, 'through the ring');
+});
+
 test('no plant stands up through a pier or a bridge a creator lays along a line; they are back when it goes, and grow under a high one', () => {
   // 9 m wide along 24 m, as the world lays it (#11070): the thing, and its floor of planks 1.5 m deep
   const lay = (w: WorldModel, k: CreatorKinds, kind: string, up: number) => put(w, k, [ROOT,
