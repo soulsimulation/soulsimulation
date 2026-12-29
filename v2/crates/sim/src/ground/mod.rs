@@ -154,11 +154,12 @@ pub use scene::{Doorway, Scene, Solid, Surface, Terrain, Water};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// The clearance kept beyond the body's radius, mm, where a doorway leaves it ([`clearance`]).
+/// The clearance kept beyond the body's radius, mm, where a narrow way leaves it ([`clearance`]).
 pub const MARGIN: i64 = 60;
-/// An ordinary doorway, mm, and the strip of ground left in one for a body's middle to walk on (#11952).
-const DOORWAY: i64 = 900;
-const STRIP: i64 = 18;
+/// The narrowest way houses are built with (a townhouse's stairs), mm, and the strip of ground left on such a one for a
+/// body's middle to walk on (#11952).
+const NARROWEST: i64 = 790;
+const STRIP: i64 = 2;
 /// The body's height span above the floor, mm: a box that meets it blocks.
 pub const BODY_LOW: i64 = 220;
 pub const BODY_HIGH: i64 = 1_800;
@@ -609,11 +610,11 @@ pub fn blocks(y0: i64, y1: i64, round: bool, floor: i64) -> bool {
 /// How far beyond a body's radius the walkers' ground is cut round a box, mm: [`MARGIN`] and 1 ([`prepare`]).
 pub const CUT_ROOM: i64 = MARGIN + 1;
 
-/// The clearance a body of `radius` mm keeps, mm (#11952): [`MARGIN`], or what an ordinary [`DOORWAY`] leaves it when that
-/// is less, so whoever fits through one walks through it. Before, a body 780 mm wide asked for 902 mm and stood before
-/// every doorway of 900. One too wide for such a doorway keeps the whole margin.
+/// The clearance a body of `radius` mm keeps, mm (#11952): [`MARGIN`], or what the [`NARROWEST`] way leaves it when that
+/// is less, so whoever fits a way walks it. Before, a body 780 mm wide asked for 902 mm, and 294 of the 991 rooms of Eden
+/// that a standard body walks to were shut to it. One too wide for such a way keeps the whole margin.
 pub const fn clearance(radius: i64) -> i64 {
-    let left = (DOORWAY - STRIP) / 2 - 1 - radius;
+    let left = (NARROWEST - STRIP) / 2 - 1 - radius;
     if 0 < left && left < MARGIN {
         left
     } else {

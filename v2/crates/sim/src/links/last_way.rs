@@ -158,7 +158,7 @@ pub fn landings<K>(bs: &[&Building], joins: &mut [(K, Link)]) {
     let mut clear: Vec<_> = rooms.iter().flat_map(|r| r.joins.iter().copied()).collect();
     let mut refused = Vec::new();
     let radius = rooms.first().map_or(0, |r| r.radius);
-    let wide = |l: &Link| !too_narrow(l.kind, l.width, radius);
+    let wide = |l: &Link| l.kind == Kind::Ladder || !too_narrow(l.width, radius);
     for (_, l) in joins.iter().filter(|(_, l)| wide(l)) {
         let [Some(a), Some(b)] = &l.ends else {
             continue;

@@ -150,6 +150,56 @@ pub fn walk(
     Ok(legs)
 }
 
+/// `body`, of `size`, walked from where it stands to `goal` on `node` as a world walks it, with the stages a stuck walker
+/// goes through (`sim::unstick`), in a runner of its own: the ticks it took and its place at each, by the node it stood on.
+/// An error where it has no way, is refused on it, or ends elsewhere.
+pub fn walked(
+    t: &mut Town,
+    body: Body,
+    size: Size,
+    node: Id,
+    goal: Vec3,
+) -> Result<(u32, Vec<(Id, Vec3)>), String> {
+    const SPEED: i64 = 1_400_000;
+    let said = |e: Refusal| format!("{}: {}", e.name, e.detail);
+    let build = Build {
+        size,
+        ..Build::STANDARD
+    };
+    let me = body.id;
+    t.set_class(me, size);
+    let legs = t.plan(&body, node, goal).map_err(said)?;
+    let mut c = Runner::new(50_000);
+    c.controller
+        .add_built(humanoid(), body, build)
+        .map_err(said)?;
+    c.start(me, route(&legs, SPEED, c.tick)).map_err(said)?;
+    let mut ladder = sim::unstick::Ladder::new();
+    ladder.add(me, me, SPEED, node, goal, legs);
+    let (mut line, mut ticks) = (Vec::new(), 0);
+    while !ladder.done(&c) {
+        ticks += 1;
+        if ticks > 2_000 {
+            return Err("it does not come to an end".into());
+        }
+        ladder.step(&mut c, t).map_err(said)?;
+        let p = c.controller.body(me).map_err(said)?.pose;
+        line.push((p.frame.node, p.position));
+    }
+    let end = c.controller.body(me).map_err(said)?.pose;
+    let off = dist(
+        Vec3::new(goal.x, 0, goal.z),
+        Vec3::new(end.position.x, 0, end.position.z),
+    );
+    if end.frame.node != node || off > skills::route::AT_GOAL {
+        return Err(format!(
+            "it ends elsewhere, {} mm off: {end:?}",
+            off / 1_000
+        ));
+    }
+    Ok((ticks, line))
+}
+
 /// A walker sent to a point (N9): `body` (new to the runner, or already in it) asks a standing spot near `target`
 /// for the order `order`, and walks there at `speed` once one is granted.
 pub fn send(

@@ -1504,7 +1504,7 @@ impl Building {
                 Some(a) => about::around(a, th, &place, &links, &loose, radius * 1000, &mut near)?,
                 None => BTreeMap::new(),
             };
-            let wide = |kind: Kind, width: i64| !too_narrow(kind, width, radius);
+            let wide = |kind: Kind, width: i64| kind == Kind::Ladder || !too_narrow(width, radius);
             // A flight that lands on another thing's floor, as far as its own top: with no room it is joined to that
             // floor all the same, which may have no other way. Not kept (read strictly, or too narrow for the body),
             // it stays the link with no upper end it is read as alone.

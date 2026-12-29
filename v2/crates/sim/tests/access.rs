@@ -35,11 +35,11 @@ use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Quat, Vec3};
 use replica::tree::Handle;
 use replica::world_model::plain;
-use sim::ground::Piece;
-use sim::ground::scene::Scene;
-use sim::ground::sizes::needs_mm;
-use sim::links::Building;
+use sim::ground::scene::{Scene, solids_under};
+use sim::ground::{MARGIN, Piece, with_clearance};
 use sim::links::last_way::{KEPT, kept_ways};
+use sim::links::swept::met;
+use sim::links::{Building, Kind};
 use sim::routes::ALL;
 use sim::walk::World;
 use sim::walk::town::Town;
@@ -356,12 +356,14 @@ fn ways(t: &Town, thing: Id, floor: Id, size: Size, reading: Reading) -> String 
     let Ok(b) = Building::read_checked(&t.tree, thing, None, size.radius_mm(), room) else {
         return "its thing cannot be read".into();
     };
+    // What the routes ask of a way that is walked: the body and its clearance.
+    let needs = 2 * with_clearance(size.radius_mm());
     let ways: BTreeSet<String> = (b.links.iter())
         .filter(|l| l.nodes.contains(&floor) || l.ends.iter().flatten().any(|e| e.floor == floor))
         .map(|l| {
             let wide = l.width / 1_000;
             let why = match l.blocked {
-                _ if wide < needs_mm(l.kind, size.radius_mm()) => "link-too-narrow",
+                _ if l.kind != Kind::Ladder && wide < needs => "link-too-narrow",
                 why => why.unwrap_or("open"),
             };
             format!("{:?} {wide} mm {why}", l.kind)
@@ -828,4 +830,154 @@ fn a_loft_whose_ladder_stands_in_a_wall_is_found() {
         stale.iter().all(|c| c.contains("take it off")),
         "{stale:#?}"
     );
+}
+
+/// Whether `p` (µm) lies on `q`, by its triangles.
+fn holds(q: &Piece, p: Vec3) -> bool {
+    let at = [p.x / 1_000, p.z / 1_000];
+    q.triangles.iter().any(|t| {
+        let v = t.map(|k| q.vertices[k as usize].map(i64::from));
+        let side = |a: [i64; 3], b: [i64; 3]| {
+            (b[0] - a[0]) * (at[1] - a[2]) - (b[2] - a[2]) * (at[0] - a[0])
+        };
+        let s = [side(v[0], v[1]), side(v[1], v[2]), side(v[2], v[0])];
+        s.iter().all(|&c| c >= 0) || s.iter().all(|&c| c <= 0)
+    })
+}
+
+/// Eden as its worlds read it, and the parts of its floors a body of each size stands on and walks to.
+fn eden() -> Town {
+    let im = import_eden::load(&exported("eden-2026.facts.json")).expect("Eden loads");
+    let (mut t, _) = common::town_reading(im, b"souls/access/3", false);
+    t.prepare_classes(SIZES).unwrap();
+    let start = outside(&t);
+    t.set_entry(start);
+    t
+}
+
+/// #11952: of the parts of Eden's floors a standard body walks to from the open ground, those a medium one walks to. Before,
+/// 697 of 991; the four left are in cottages, where the ground before their doorway is too shallow for it.
+#[test]
+#[ignore = "needs Eden's exported facts file"]
+fn i11952_a_medium_body_gets_into_the_rooms_of_eden() {
+    let mut t = eden();
+    let (std, med) = (Size::Standard, Size::Medium);
+    let pieces = |t: &Town, s: Size, f: Id| -> Vec<Piece> {
+        let on = t.surfaces_for(s).unwrap().get(&f);
+        on.iter().flat_map(|s| s.pieces()).cloned().collect()
+    };
+    let (mut rooms, mut shut) = (0, Vec::new());
+    for (floor, _, kind, at, level) in floors(&t) {
+        let theirs: Vec<Vec3> = pieces(&t, med, floor)
+            .iter()
+            .filter_map(|p| Some(middle(p)?.1))
+            .filter(|p| stand(&t, med, floor, *p).is_some())
+            .collect();
+        for part in pieces(&t, std, floor) {
+            let Some((_, p)) = middle(&part) else {
+                continue;
+            };
+            if stand(&t, std, floor, p).is_none() || t.view_for_size(std).unwrap().sealed(floor, p)
+            {
+                continue;
+            }
+            rooms += 1;
+            let v = t.view_for_size(med).unwrap();
+            if !(theirs.iter()).any(|q| holds(&part, *q) && !v.sealed(floor, *q)) {
+                shut.push(format!("{kind} {at}, level {level}"));
+            }
+        }
+    }
+    println!(
+        "i11952 | a standard body walks to {rooms} parts of Eden's floors, a medium one to {}; shut to it: {shut:?}",
+        rooms - shut.len()
+    );
+    assert!(rooms >= 991, "a standard body walked to 991: {rooms} now");
+    assert!(shut.len() <= 4, "a medium body had no way to 4: {shut:#?}");
+}
+
+/// #11952: a medium body walks Eden's narrow ways, there and back: for each kind of building, way and width, the first few
+/// ways of it that a standard body has. It ends where it was sent, and keeps [`MARGIN`] clear of walls on the floors except
+/// where the way leaves it less.
+#[test]
+#[ignore = "needs Eden's exported facts file"]
+fn i11952_a_medium_body_walks_the_narrow_ways_of_eden() {
+    let each: usize = std::env::var("WAYS").map_or(2, |n| n.parse().unwrap());
+    let mut t = eden();
+    let size = Size::Medium;
+    let kinds: BTreeMap<Id, String> = (floors(&t).into_iter())
+        .map(|(_, thing, kind, ..)| (thing, kind))
+        .collect();
+    let ground = t.ground;
+    let mut ways = Vec::new();
+    let mut nth: BTreeMap<(String, String, i64), usize> = BTreeMap::new();
+    for b in t.view_for_size(size).unwrap().buildings() {
+        for l in &b.links {
+            let (Some(kind), [Some(a), Some(z)]) = (kinds.get(&b.thing), l.ends) else {
+                continue;
+            };
+            if l.blocked.is_some() || l.kind == Kind::Ladder || l.width > 1_250_000 {
+                continue;
+            }
+            let k = (kind.clone(), format!("{:?}", l.kind), l.width / 1_000);
+            let n = nth.entry(k.clone()).or_default();
+            *n += 1;
+            if *n <= each {
+                ways.push((k, b.thing, [a, z]));
+            }
+        }
+    }
+    let mut wrong = Vec::new();
+    for ((kind, way, wide), thing, ends) in ways {
+        // From the middle of the room on one side to that on the other; on the open ground, at the way's own end.
+        let spot = |t: &Town, k: usize| {
+            let (f, at) = (ends[k].floor, ends[k].middle());
+            let own = || {
+                let on = t.surfaces_for(size)?.get(&f)?;
+                let near = on.pieces().iter().find(|p| holds(p, at))?;
+                let p = middle(near)?.1;
+                stand(t, size, f, p).map(|_| p)
+            };
+            (f, own().filter(|_| f != ground).unwrap_or(at))
+        };
+        let (a, z) = (spot(&t, 0), spot(&t, 1));
+        let house = t.tree.handle(thing).unwrap();
+        let solids = solids_under(&t.tree, house, house).expect("its solids");
+        for (what, from, to) in [("there", a, z), ("back", z, a)] {
+            let what = format!("{kind}, {way} {wide} mm, {what}, from {:?}", from.1);
+            t.set_class(id(1), size);
+            let Some(body) = stand(&t, size, from.0, from.1) else {
+                wrong.push(format!("{what}: it does not stand at its start"));
+                continue;
+            };
+            let (ticks, line) = match common::walked(&mut t, body, size, to.0, to.1) {
+                Ok(w) => w,
+                Err(why) => {
+                    wrong.push(format!("{what}: {why}"));
+                    continue;
+                }
+            };
+            // How near it came to what stands in the house, on its floors: a stair's own treads are not walls.
+            let floor: Vec<Vec3> = (line.iter())
+                .filter(|(f, p)| {
+                    *f != ground && [from, to].iter().any(|e| e.0 == *f && e.1.y == p.y)
+                })
+                .map(|(_, p)| *p)
+                .collect();
+            let near = |keep: i64| met(&floor, &solids, (size.radius_mm() + keep) * 1_000);
+            let least = (0..=MARGIN).rev().step_by(5).find(|&k| near(k).is_empty());
+            let close: BTreeSet<usize> = near(MARGIN - 5).iter().map(|m| m.stretch).collect();
+            println!(
+                "i11952 | {what} | {ticks} ticks | least clear {} mm | nearer than {} mm for {} of {} ticks on the floors",
+                least.map_or("none".into(), |k| k.to_string()),
+                MARGIN - 5,
+                close.len(),
+                floor.len()
+            );
+            if least.is_none() {
+                wrong.push(format!("{what}: it went into something"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

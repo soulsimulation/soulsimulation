@@ -60,7 +60,7 @@
 //!
 //! - **Sizes** (B12, #2743). A map is built for one size class (`replica::kinds::sizes::Size`), its ground cut for
 //!   that class's radius, and every route it gives carries the class. A link narrower than the class's body with its
-//!   clearance (a flight: than the body, [`needs_mm`]) is `link-too-narrow` whatever else stops it, and a body refused
+//!   clearance (twice [`with_clearance`]) is `link-too-narrow` whatever else stops it, and a body refused
 //!   there is told the link, its door and both widths. A floater routes as a walker of its class.
 //!
 //! Not here: re-routing on edits (G3), other walkers as cost, who may pass (F6), a gait's speed as cost (a route is
@@ -80,8 +80,8 @@ pub mod way;
 use crate::gaits::Ground;
 use crate::ground::scene::Xform;
 use crate::ground::scene::{About, FLOOR, xform_to};
-use crate::ground::sizes::{needs_mm, too_narrow};
-use crate::ground::{OpenGround, Piece, SQUARE, Wet};
+use crate::ground::sizes::too_narrow;
+use crate::ground::{OpenGround, Piece, SQUARE, Wet, with_clearance};
 use crate::links::locks::DOOR_LOCKED;
 use crate::links::{
     Building, END_ON_EDGE, End, Kind, Link, Open, door_shut, floor_joins_on, ground_doors, shore_id,
@@ -800,7 +800,7 @@ fn shore_n(kind: Kind, s0: [i64; 2], s1: [i64; 2]) -> u64 {
 /// narrower than the body with its clearance, whatever else stops it (a ladder is climbed facing it, so its width is
 /// not the body's), then the link's own reason, then an end on no ground.
 fn blocked_by(l: &Link, ends: &[Vec<u32>; 2], radius: i64) -> Option<&'static str> {
-    let narrow = too_narrow(l.kind, l.width, radius);
+    let narrow = l.kind != Kind::Ladder && too_narrow(l.width, radius);
     narrow
         .then_some("link-too-narrow")
         .or(l.blocked)
@@ -2856,7 +2856,7 @@ impl Map {
     pub fn too_narrow_words(&self, id: Id) -> Option<String> {
         let l = self.links.iter().position(|k| k.id == id && !k.gone)?;
         let link = &self.links[l];
-        too_narrow(link.kind, link.width, self.size.radius_mm()).then(|| {
+        (link.kind != Kind::Ladder && too_narrow(link.width, self.size.radius_mm())).then(|| {
             format!(
                 "link {}: link-too-narrow{}",
                 show(id),
@@ -2871,6 +2871,7 @@ impl Map {
         if why != "link-too-narrow" || link.width == 0 {
             return String::new();
         }
+        let r = self.size.radius_mm();
         let door = link
             .door
             .map_or(String::new(), |d| format!(" (door {})", show(d)));
@@ -2886,7 +2887,7 @@ impl Map {
              else{WEAR_STEP}",
             link.width / 1000,
             self.size.name(),
-            needs_mm(link.kind, self.size.radius_mm())
+            2 * with_clearance(r)
         )
     }
 

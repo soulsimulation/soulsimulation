@@ -22,23 +22,9 @@ use replica::pose::Vec3;
 use replica::tree::Tree;
 use replica::world_model::show;
 
-/// The room a body on a flight has on each side at the least, mm.
-const FLIGHT_SPARE: i64 = 5;
-
-/// The width a body of `radius` mm needs on a way of `kind`, mm (#11952). A flight is walked along its own line, so the
-/// body's own width and [`FLIGHT_SPARE`] is enough; a doorway or a step is walked over ground that keeps the body's clearance. A ladder is
-/// climbed facing it: its width is not the body's.
-pub const fn needs_mm(kind: Kind, radius: i64) -> i64 {
-    match kind {
-        Kind::Ladder => 0,
-        Kind::Stairs | Kind::Ramp => 2 * (radius + FLIGHT_SPARE),
-        _ => 2 * with_clearance(radius),
-    }
-}
-
-/// A way of `kind`, `width_um` wide (0: not known), is too narrow for a body of `radius` mm ([`needs_mm`]).
-pub fn too_narrow(kind: Kind, width_um: i64, radius: i64) -> bool {
-    width_um > 0 && width_um < needs_mm(kind, radius) * 1000
+/// A link walked through, `width_um` wide (0: not known), is too narrow for a body of `radius` mm with its clearance.
+pub fn too_narrow(width_um: i64, radius: i64) -> bool {
+    width_um > 0 && width_um < 2 * with_clearance(radius) * 1000
 }
 
 fn refusal(name: &'static str, detail: String) -> Refusal {
@@ -127,7 +113,7 @@ pub fn change_size_on(
             .links
             .iter()
             .filter(|l| l.kind == Kind::Doorway && !l.nodes.contains(&ground))
-            .filter(|l| l.blocked.is_some() || too_narrow(l.kind, l.width, r))
+            .filter(|l| l.blocked.is_some() || too_narrow(l.width, r))
             .map(|l| l.id)
             .collect();
         for m in patch.meets.iter_mut().filter(|m| dead.contains(&m.link)) {
@@ -137,7 +123,7 @@ pub fn change_size_on(
             .links
             .iter()
             .filter(|l| !matches!(l.kind, Kind::Doorway | Kind::Step) && l.blocked.is_none())
-            .filter(|l| !too_narrow(l.kind, l.width, r))
+            .filter(|l| l.kind == Kind::Ladder || !too_narrow(l.width, r))
             .flat_map(|l| l.ends.iter().flatten().filter(|e| e.floor == node))
             .map(|e| e.middle())
             .collect();
@@ -173,26 +159,13 @@ mod tests {
     use super::*;
     use crate::ground::{MARGIN, clearance};
 
-    /// #11952: a body that fits a doorway of 900 mm keeps what the doorway leaves it, at most the margin; a flight asks
-    /// for the body and 5 mm on each side; a ladder for nothing.
+    /// #11952: a body that fits the narrowest stairs keeps what they leave it, at most the margin; a wider one the margin.
     #[test]
-    fn i11952_what_each_size_needs() {
-        let of = |f: &dyn Fn(i64) -> i64| Size::ALL.map(|s| f(s.radius_mm()));
-        assert_eq!(of(&clearance), [MARGIN, MARGIN, 50, MARGIN, MARGIN]);
-        assert_eq!(
-            of(&|r| needs_mm(Kind::Doorway, r)),
-            [520, 680, 880, 1_120, 2_720]
-        );
-        assert_eq!(
-            of(&|r| needs_mm(Kind::Stairs, r)),
-            [410, 570, 790, 1_010, 2_610]
-        );
-        assert_eq!(of(&|r| needs_mm(Kind::Ladder, r)), [0; 5]);
-        assert!(!too_narrow(Kind::Stairs, 790_000, 390));
-        assert!(too_narrow(Kind::Stairs, 789_000, 390));
-        assert!(
-            !too_narrow(Kind::Doorway, 0, 390),
-            "a width not known is no reason"
-        );
+    fn i11952_what_each_size_keeps_clear() {
+        let keeps = Size::ALL.map(|s| clearance(s.radius_mm()));
+        assert_eq!(keeps, [MARGIN, MARGIN, 3, MARGIN, MARGIN]);
+        assert!(!too_narrow(790_000, Size::Medium.radius_mm()));
+        assert!(too_narrow(785_000, Size::Medium.radius_mm()));
+        assert!(too_narrow(1_100_000, Size::Large.radius_mm()));
     }
 }

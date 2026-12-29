@@ -1,8 +1,8 @@
 //! #9074: a too-narrow answer names only presets whose class has a way to the goal, not every class that fits the first
 //! link too narrow. On N2's test world a giant body outside the building asks to walk to its upper floor by its one stair. The
 //! front door is 1,500 mm wide, the stair 1,000 mm: the door is the first link too narrow for a giant (2,720 mm with
-//! its clearance), and a large body (1,120 mm; 1,010 on a stair) fits it but not the stair, so the large preset is never named. The
-//! medium one (790 mm) has a way up, and is named first.
+//! its clearance), and a large body (1,120 mm) fits it but not the stair, so the large preset is never named. The
+//! medium one (900 mm) has a way up, and is named first.
 //!
 //! In process, through the world's bodies ([`worldd::bodies::Bodies`]), as `worldd serve` answers the gateway's walk.
 
