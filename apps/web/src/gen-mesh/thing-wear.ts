@@ -5,7 +5,7 @@
  *  kind share a pool as the others do, the rest merge with each other (StaticBatchOwner.ts), and a thing without wear keeps its material,
  *  its pool and its program. */
 import * as THREE from 'three';
-import { compileUnderLook, keyUnderLook, keyValue } from '../rendering/look/first-load.ts';
+import { compileUnderLook, keyUnderLook, keyValue } from '../rendering/look/first-names.ts';
 import { isShadowProxyMaterial } from './shadow-proxy.ts';
 import { NO_EDGE, WORN, wornAmount } from './worn.ts';
 
