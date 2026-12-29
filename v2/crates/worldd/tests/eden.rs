@@ -4973,8 +4973,9 @@ fn wet_rows(facts: &str, track: &[(u64, Id, f64, f64)]) -> Vec<(u64, f64, f64)> 
 
 /// #3890 A1: born on either bank of the west river's stone bridge (today's e_d10385f7, a deck of 18 stepped slabs laid
 /// in the world's frame from (-252, -61) to (-225, -55) m, over the 7 m river), a Soul crosses it by its own entry
-/// (`cross`: `end_a`, then `end_b`), three starts a bank. Each ends `done` within 2.5 m of the east end, having stood
-/// on the deck, and never stands in the river ([`wet_rows`]).
+/// (`cross`), three starts a bank. Each ends `done` within 2.5 m of the end across the river (#11808: who came from the
+/// east crossed twice and was back in the east), having come past the deck's middle once, and never stands in the river
+/// ([`wet_rows`]).
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn i3890_the_river_stone_bridge_is_crossed_from_each_bank() {
@@ -5015,10 +5016,22 @@ fn i3890_the_river_stone_bridge_is_crossed_from_each_bank() {
         let end = w.track.last().map(|t| (t.1, t.2, t.3));
         let on_deck = w.track.iter().any(|t| t.1 == deck);
         let wet = wet_rows(&facts, &w.track).len();
-        let to_end = end.map_or(f64::INFINITY, |e| (e.1 + 225.0).hypot(e.2 + 55.0));
+        // (its west end at (-252, -61), its east end at (-225, -55))
+        let across = if at.starts_with("-25") {
+            (-225.0, -55.0)
+        } else {
+            (-252.0, -61.0)
+        };
+        let to_end = end.map_or(f64::INFINITY, |e| (e.1 - across.0).hypot(e.2 - across.1));
+        // How often it comes past the river's middle: the side by the way along the deck.
+        let mut sides: Vec<bool> = (w.track.iter())
+            .map(|t| (t.2 + 238.5) * 27.0 + (t.3 + 58.0) * 6.0 > 0.0)
+            .collect();
+        sides.dedup();
+        let past = sides.len().saturating_sub(1);
         println!(
-            "BRIDGE from ({at}): {:?} in {:.1} s; on the deck {on_deck}; {wet} rows in water; ends {to_end:.2} m from \
-             the east end, on {}",
+            "BRIDGE from ({at}): {:?} in {:.1} s; on the deck {on_deck}; past the middle {past} times; {wet} rows in water; \
+             ends {to_end:.2} m from the end across, on {}",
             w.done.as_ref().map(|_| "done"),
             w.secs,
             if end.map(|e| e.0) == Some(deck) {
@@ -5027,7 +5040,7 @@ fn i3890_the_river_stone_bridge_is_crossed_from_each_bank() {
                 "the ground"
             }
         );
-        if w.done.is_err() || !on_deck || wet > 0 || to_end > 2.5 {
+        if w.done.is_err() || !on_deck || past != 1 || wet > 0 || to_end > 2.5 {
             wrong.push(*at);
         }
     }
