@@ -4,6 +4,7 @@ import { registerHooks, createRequire } from 'node:module';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import './idle-timers.mjs';
 const { transformSync } = createRequire(new URL('../../apps/web/package.json', import.meta.url))('esbuild');
 // URL-only browser context for modules computing public asset paths at import time.
 globalThis.location ??= new URL('http://fixture.invalid/w/eden/');

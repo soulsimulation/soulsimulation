@@ -8,7 +8,7 @@
  * night prefers lit town streets and close views, dawn/dusk the skylines and panoramas, day everything.
  * A move is checked once against the drawn scenery before it runs (its path stays clear of walls and the view keeps
  * its target in sight); otherwise a safer move on the same view is used. No per-frame cost beyond a pose. */
-export type TourView = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number] };
+export type TourView = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; /** #11980: next to the world's other views there is little in it. */ dull?: true };
 export type TourPose = { position: [number, number, number]; target: [number, number, number]; fov: number };
 export type MoveType = 'flyover' | 'crane-up' | 'crane-down' | 'dolly' | 'orbit' | 'push' | 'glide' | 'detail';
 export type TourMove = { view: TourView; type: MoveType; seconds: number; at: (k: number) => TourPose };
@@ -33,12 +33,17 @@ const dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b
 /** Small deterministic PRNG (mulberry32), so a sequence is reproducible in tests and varied in use. */
 export function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
+/** #11457: every move has this lens (degrees tall), so that one goes over into the next with none to change. A flyover's picture was made
+ *  for one of 50 and a detail's for one of 40: they stand so much farther from, and nearer to, what they look at. */
+export const TOUR_FOV = 45;
+const asBy = (fov: number) => Math.tan(fov * Math.PI / 360) / Math.tan(TOUR_FOV * Math.PI / 360);
+
 /** One move of `type` on `view`, as a pose for k in 0..1 (eased inside). */
 export function makeMove(view: TourView, type: MoveType, seconds: number, side: 1 | -1): TourMove {
   const t = view.target, p = view.p, d = [p[0] - t[0], p[1] - t[1], p[2] - t[2]];
   const flat = Math.hypot(d[0], d[2]) || 1, r = Math.hypot(d[0], d[1], d[2]) || 1;
   const right = [d[2] / flat, 0, -d[0] / flat]; // horizontal, perpendicular to the sightline
-  const fov = 45;
+  const fov = TOUR_FOV;
   const at = (k: number): TourPose => {
     const e = ease(k);
     switch (type) {
@@ -57,15 +62,16 @@ export function makeMove(view: TourView, type: MoveType, seconds: number, side: 
       }
       case 'flyover': { // high and wide: a long lateral sweep with a slight climb
         const A = r * .45 * side, o = (e - .5) * 2 * A;
-        return { position: [p[0] + right[0] * o, p[1] * (1 + .12 * e), p[2] + right[2] * o], target: [t[0] + right[0] * o * .5, t[1], t[2] + right[2] * o * .5], fov: 50 };
+        const target: [number, number, number] = [t[0] + right[0] * o * .5, t[1], t[2] + right[2] * o * .5];
+        return { position: lerp3(target, [p[0] + right[0] * o, p[1] * (1 + .12 * e), p[2] + right[2] * o], asBy(50)), target, fov };
       }
       case 'push': case 'glide': { // along the authored sightline toward the target (clear by construction)
         const amount = type === 'glide' ? .45 : .3;
         return { position: lerp3(p, t, amount * e), target: [...t], fov };
       }
       case 'detail': { // close: start nearer than the authored view, push in gently
-        const near = Math.min(16, r * .5), k0 = 1 - near / r, k1 = 1 - near * .7 / r;
-        return { position: lerp3(p, t, k0 + (k1 - k0) * e), target: [...t], fov: 40 };
+        const near = Math.min(16, r * .5) * asBy(40), k0 = 1 - near / r, k1 = 1 - near * .7 / r;
+        return { position: lerp3(p, t, k0 + (k1 - k0) * e), target: [...t], fov };
       }
     }
   };
@@ -83,12 +89,14 @@ const SKYLINE = /panorama|lookout|hillside|cliff|seaside|harbour|vineyard|observ
  *  move beginning at least `AGAIN_APART` round from where it began before; the turns tried, in order (0: its own eye). */
 const AGAIN_S = 180, AGAIN_APART = Math.PI / 3, TURNS = [0, 1, -1, 2, .5, -.5, 1.5, -1.5].map((q) => q * Math.PI / 2);
 /** A move glides in from where the camera is only if it begins within this many metres of it, and (#11193) within this share of
- *  the new move's own distance to what it looks at: in a small world the other side of a view is a few metres away, and a glide
+ *  the new move's own distance to what it looks at (#11457: its view's, where that is less): in a small world the other side of a view is a few metres away, and a glide
  *  there in 3 s swung past the middle at 10 to 20 m/s. */
 const NEAR = 40, NEAR_SHARE = .65;
 /** #11193: a tour that was not on screen for over a second and comes back with less than this left of its move begins the next
  *  one at once: its cut is then the one that brought the tour back, never a second one right after it (WorldDirector MIN_CUT). */
 const COMES_BACK = 6;
+/** #11980: a dull view is drawn this much less often than another, and stays this long (s), on one of the moves that go least far. */
+const DULL_SHARE = .3, DULL_S = 8, DULL_TYPES: readonly MoveType[] = ['push', 'detail'];
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** The bearing from a move's target to its camera where it begins. */
 const startBearing = (m: TourMove) => { const p = m.at(0); return Math.atan2(p.position[2] - p.target[2], p.position[0] - p.target[0]); };
@@ -121,7 +129,7 @@ export class WorldTour {
 
   private weight(v: TourView, daylight: number | null) {
     const night = daylight !== null && daylight < .3, golden = daylight !== null && daylight >= .3 && daylight < .65;
-    let w = 1;
+    let w = v.dull ? DULL_SHARE : 1;
     if (night) w *= NIGHT.test(v.label + v.id) ? 3 : PANORAMA.test(v.label) ? .5 : .08; // dark hills and woods read as black at night
     else if (golden) w *= SKYLINE.test(v.label) || PANORAMA.test(v.label) ? 2.5 : 1;
     if (/night/i.test(v.label) && !night) w *= .2;
@@ -133,6 +141,7 @@ export class WorldTour {
     return w;
   }
   private types(v: TourView, daylight: number | null): MoveType[] {
+    if (v.dull) return [...DULL_TYPES];
     const h = v.p[1] - v.target[1], r = dist(v.p, v.target), night = daylight !== null && daylight < .3;
     const out: MoveType[] = [];
     if (PANORAMA.test(v.label) || h > 30) out.push('flyover', 'flyover', 'crane-down', 'orbit');
@@ -170,20 +179,20 @@ export class WorldTour {
     return null;
   }
   private choose(ctx: TourContext, now: number): TourMove {
-    const prefer = ctx.prefer && (this.count === 0 || this.count % 3 === 2) && this.recentViews.at(-1) !== ctx.prefer.id ? ctx.prefer : null;
+    const prefer = ctx.prefer && !ctx.prefer.dull && (this.count === 0 || this.count % 3 === 2) && this.recentViews.at(-1) !== ctx.prefer.id ? ctx.prefer : null;
     if (ctx.quick) return openingMove(prefer ?? this.pick(this.views, v => this.weight(v, ctx.daylight)));
     for (let attempt = 0; attempt < 6; attempt++) {
       const view = prefer && attempt === 0 ? prefer : this.pick(this.views, v => this.weight(v, ctx.daylight));
       const options = this.types(view, ctx.daylight);
       for (let tries = 0; tries < 3 && options.length; tries++) {
-        const type = this.pick(options, () => 1), seconds = type === 'detail' ? 11 + this.next() * 4 : type === 'flyover' ? 20 + this.next() * 5 : 14 + this.next() * 8;
+        const type = this.pick(options, () => 1), seconds = view.dull ? DULL_S : type === 'detail' ? 11 + this.next() * 4 : type === 'flyover' ? 20 + this.next() * 5 : 14 + this.next() * 8;
         const side = this.next() < .5 ? 1 : -1;
         const m = this.aside(view, now, v => makeMove(v, type, seconds, side), m => this.safe(m, ctx));
         if (m) return m;
         options.splice(options.indexOf(type), 1);
       }
       // The authored view itself is clear: a gentle push along its sightline is always safe.
-      const fallback = makeMove(view, 'push', 14, 1);
+      const fallback = makeMove(view, 'push', view.dull ? DULL_S : 14, 1);
       if (this.safe(fallback, ctx) || attempt === 5) return fallback;
     }
     return makeMove(this.views[0], 'push', 14, 1);
@@ -200,14 +209,14 @@ export class WorldTour {
       this.recentTypes = [...this.recentTypes, this.move.type].slice(-4);
       // Continuous when the next move begins near the camera; a deliberate cut otherwise.
       const begin = this.move.at(0);
-      this.from = previous && dist(previous.position, begin.position) < Math.min(NEAR, dist(begin.position, begin.target) * NEAR_SHARE) && dist(previous.target, begin.target) < 60 ? previous : null;
+      this.from = previous && dist(previous.position, begin.position) < Math.min(NEAR, Math.min(dist(begin.position, begin.target), dist(this.move.view.p, this.move.view.target)) * NEAR_SHARE) && dist(previous.target, begin.target) < 60 ? previous : null;
       cut = !this.from; this.run = cut ? 0 : this.run + 1;
     }
     const k = (now - this.start) / this.move.seconds;
     let pose = this.move.at(k);
     if (this.from) { // glide in from where the previous move ended over the first 3 s
       const b = ease((now - this.start) / 3);
-      if (b < 1) pose = { position: lerp3(this.from.position, pose.position, b), target: lerp3(this.from.target, pose.target, b), fov: this.from.fov + (pose.fov - this.from.fov) * b };
+      if (b < 1) pose = { position: lerp3(this.from.position, pose.position, b), target: lerp3(this.from.target, pose.target, b), fov: pose.fov };
       else this.from = null;
     }
     this.last = pose;

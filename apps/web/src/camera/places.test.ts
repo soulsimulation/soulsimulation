@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { coreLibrary } from '@souls/world-compiler';
 import { placeBox, placesOf, bareAt, PLACE_LEAST, type Box, type Spot } from './places.ts';
-import { viewsFor, worldOrbit, builtPlaces, clusters, aerial, astray, AREA_MIN, type ViewsIn } from './broadcast-views.ts';
+import { viewsFor, worldOrbit, builtPlaces, clusters, aerial, astray, fills, AREA_MIN, EMPTY_BESIDE, type ViewsIn } from './broadcast-views.ts';
 
 type Op = { op: string; def: string & { name: string }; p?: number[]; in?: unknown };
 /** What stands in a template (placed on the ground, 1.5 m or higher, as `standing` reads the page's world), and the box round all of it. */
@@ -94,4 +94,32 @@ test('what is built is looked at once for each state of it, however often the vi
   assert.ok(first > 4 * seen.length); assert.equal(again, seen.length, 'read once, to see that nothing changed'); assert.equal(a.length, b.length);
   // one house more: the new state
   const [, c] = reads({ things: [...seen, ...things(village(3000, 0, 8, 15))] }); assert.equal(c.filter(v => v.label === 'Overview').length, 3);
+});
+
+test('#11980: a lone house beside a town is one view, a dull one; with a Soul in it, tall, a village or a hamlet it keeps its views, and so does the town', () => {
+  type T = { p: number[]; top: number }; const row = (x: number, z: number, n: number, high: number): T[] => Array.from({ length: n }, (_, k) => ({ p: [x + k * 8, 0, z], top: high }));
+  // (the town is all one cluster too: its lanes are narrow)
+  const town = Array.from({ length: 8 }, (_, k) => row(0, k * 8, 8, 8)).flat(), house = row(600, 0, 7, 3), camp = [...row(600, 0, 4, 3), ...row(600, 40, 4, 3)];
+  const views = (things: T[], bodies: { p: number[] }[] = []) => viewsFor({ named: [], bodies, bounds: [-50, -50, 1300, 100], built: things.length, things, daylight: .8, sun: null }), far = (list: ReturnType<typeof views>) => list.filter(v => v.target[0] > 500);
+  const all = views([...town, ...house]), lone = far(all); assert.deepEqual(lone.map(v => v.dull), [true]);
+  assert.equal(fills(lone[0], [...town, ...house]), Math.max(...far(views([...town, ...house], [at(620, 5)])).map(v => fills(v, [...town, ...house]))), 'its fullest');
+  assert.deepEqual(all.filter(v => v.target[0] < 500).map(v => [v.label, v.dull]), [['Overview', undefined], ['Built place', undefined]], 'the town keeps both');
+  const village = Array.from({ length: 5 }, (_, k) => row(600, k * 8, 5, 8)).flat(), high = town.map(t => ({ ...t, top: 30 }));
+  for (const [why, list] of [['a village beside a much fuller town', views([...high, ...village])], ['a Soul in it', views([...town, ...house], [at(620, 5)])], ['tall', views([...town, ...row(600, 0, 7, 40)])], ['a hamlet', views([...town, ...camp])]] as const) assert.ok(far(list).length > 1 && far(list).every(v => !v.dull), why);
+});
+
+test('#10945: a view with next to nothing standing in it is none while the world has fuller ones, whatever lies there', () => {
+  type T = { p: number[]; top: number }; const block = (x: number, z: number, high: number): T => ({ p: [x, 0, z], top: high });
+  const field = (x: number, z: number, n: number, high: number) => Array.from({ length: n * n }, (_, k) => block(x + (k % n) * 8, z + Math.floor(k / n) * 8, high));
+  const houses = [...field(0, 0, 3, 5), ...field(60, 10, 2, 6)], yard = [...field(-90, 60, 5, .3)], far = (v: { target: readonly number[] }) => v.target[0] < -50;
+  const views = (things: T[]) => viewsFor({ named: [], bodies: [], bounds: [-100, -10, 80, 110], built: things.length, things, daylight: .8, sun: null });
+  // (the yard is the place with the most things: by their number it came first)
+  assert.equal(clusters([...yard, ...houses], 2, 12).sort((a, b) => b.n - a.n)[0].n, 25);
+  const v = views([...houses, ...yard]); assert.ok(v.length >= 3); assert.ok(!v.some(x => far(x) && x.id.startsWith('built:')), v.map(x => x.id).join());
+  const all = [...houses, ...yard], most = Math.max(...v.map(x => fills(x, all))); for (const x of v.slice(1)) assert.ok(fills(x, all) >= most * EMPTY_BESIDE, x.id);
+  // (a yard is a view where there is nothing fuller, and the same yard with sheds on it is one beside the houses)
+  assert.ok(views(yard).some(x => x.id.startsWith('built:'))); assert.ok(views([...houses, ...field(-90, 60, 5, 4)]).some(x => far(x) && x.id.startsWith('built:')));
+  // (a hamlet far from a large town is measured by itself: it keeps its overview and its houses)
+  const town = field(0, 0, 8, 8), hamlet = Array.from({ length: 10 }, (_, k) => block(600 + Math.cos(k * Math.PI / 5) * 22, Math.sin(k * Math.PI / 5) * 22, 3)), there = views([...town, ...hamlet]).filter(x => x.target[0] > 500);
+  assert.ok(there.some(x => x.label === 'Overview') && there.some(x => x.id.startsWith('built:')), there.map(x => x.id).join());
 });

@@ -7,8 +7,9 @@
 
 mod common;
 
-use common::{arrived, id, stand, walk};
+use common::{arrived, floater, id, placed, stand, walk};
 use replica::ids::Id;
+use replica::kinds::sizes::Build;
 use replica::pose::{Frame, Quat, Vec3};
 use sim::ground::STEP;
 use sim::ground::scene::{Scene, Surface, Terrain};
@@ -575,5 +576,211 @@ fn i9252_a_way_round_somebody_never_leaves_over_a_covers_high_edge() {
                 "{what}: at {last:?}"
             );
         }
+    }
+}
+
+/// What is laid out in a [`meadow`]: a thing and its floor `y` mm over the plan's level.
+struct Sheet {
+    y: i32,
+    /// The outline its thing says, if it says one: its own ring, as what is spread over the land does, or another (a
+    /// shore says its water's).
+    outline: Option<&'static str>,
+}
+
+/// The ring of the floor of a [`Sheet`].
+const RING: &str = "[[4000, 4000], [60000, 4000], [60000, 60000], [4000, 60000]]";
+
+/// How deep the hollow in the middle of a [`meadow`] is, mm.
+const HOLLOW: i32 = 2_200;
+
+/// A world of one 64 m terrain tile sampled every metre, level but for a hollow in its middle (`deep` mm deep, 24 m
+/// across its floor, its sides rising 2 m in 5): a sheet lies over all of it but its rim, from 4 m to 60 m, and what
+/// `more` says is there too (things and places, each a JSON row that ends in a comma, or none).
+fn meadow(deep: i32, sheet: Sheet, [things, places]: [&str; 2]) -> String {
+    let rim = |p: i32| (p - 15).min(49 - p).clamp(0, 5);
+    let mut heights = Vec::new();
+    for j in 0..=64 {
+        for i in 0..=64 {
+            heights.extend_from_slice(&(-deep / 5 * rim(i).min(rim(j))).to_le_bytes());
+        }
+    }
+    let shape = (sheet.outline).map_or(String::new(), |area| {
+        format!(r#""shape": {{"area": {area}}}, "#)
+    });
+    format!(
+        r#"{{"format": "souls/import-eden/1",
+  "kinds": [{{"ref": "core-sheet@1", "hash": "aa", "name": "core:sheet", "form": "point"}}],
+  "things": [{things}
+    {{"id": "e_sheet", "def": "core-sheet@1", "ref": "core-sheet@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-sheet", {shape}
+     "floors": [{{"level": 0, "y": {}, "polygon": {RING}}}]}}
+  ],
+  "doors": [],
+  "places": [{places}{{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[2000, 2000], [62000, 2000], [62000, 62000], [2000, 62000]]}}],
+  "ground": {{"tileM": 64, "tiles": [{{"tx": 0, "tz": 0, "heights": "{}", "classes": "{}"}}]}},
+  "bake": {{}},
+  "byRef": {{"core-sheet@1": 1}}
+}}"#,
+        sheet.y,
+        b64(&heights),
+        b64(&vec![0u8; 64 * 64])
+    )
+}
+
+/// A water over the hollow's floor of a [`meadow`], its level `level` mm.
+fn pond(level: i32) -> String {
+    format!(
+        r#"{{"id": "pond.water", "of": "water", "kind": "pond", "name": "pond", "level": {level},
+            "polygon": [[24000, 24000], [40000, 24000], [40000, 40000], [24000, 40000]]}}, "#
+    )
+}
+
+/// How high (mm) a body stands in a [`meadow`]: on its level rim, half way down the hollow's side and on its floor.
+fn stands(text: &str) -> [Option<i64>; 3] {
+    let im = import_eden::load(text).expect("the meadow loads");
+    let (t, nodes) = common::town_of(im, b"souls/cover-slopes-test/6");
+    let ground = nodes["ground"];
+    let f = sweep(&t, ground);
+    assert_eq!(f.sunk, 0, "nobody is sunk: {f:?}");
+    [[10_000, 32_000], [17_500, 32_000], [32_000, 32_000]].map(|[x, z]| {
+        let b = stood(&t, ground, x * 1000, z * 1000)?;
+        assert_eq!(t.sunk(&b), None);
+        Some(b.pose.position.y / 1000)
+    })
+}
+
+const SPREAD: Sheet = Sheet {
+    y: 15,
+    outline: Some(RING),
+};
+
+/// #11470: what is spread over the land (sand, turf) lies on it, down in a hollow too: one stands on the land there. It
+/// was a plate at the height it was laid at, and everybody walked 2.2 m over the sand they saw.
+#[test]
+fn i11470_what_is_spread_over_a_hollow_is_stood_on_down_in_it() {
+    let deep = i64::from(HOLLOW);
+    assert_eq!(
+        stands(&meadow(HOLLOW, SPREAD, ["", ""])),
+        [Some(0), Some(-deep / 2), Some(-deep)]
+    );
+    // A hollow knee deep as well, and a hill under the sheet as before.
+    assert_eq!(
+        stands(&meadow(400, SPREAD, ["", ""])),
+        [Some(0), Some(-200), Some(-400)]
+    );
+    assert_eq!(stands(&meadow(-1000, SPREAD, ["", ""]))[2], Some(1000));
+    // A pond far down on the hollow's floor makes no landing of it: its bank is the land.
+    let far = meadow(HOLLOW, SPREAD, ["", &pond(-2_000)]);
+    assert_eq!(stands(&far)[..2], [Some(0), Some(-deep / 2)]);
+}
+
+/// #11470: what lies as it was built stays as it was, each at its height over the same hollow.
+#[test]
+fn i11470_what_is_built_over_a_hollow_stays_as_high_as_it_was_built() {
+    let flat = |y: i64| [Some(y), Some(y), Some(y)];
+    let at = |y, outline| Sheet { y, outline };
+    // A bridge's deck over a dry hollow, that says no outline of its own; a deck that says one, higher than what is
+    // spread.
+    assert_eq!(stands(&meadow(HOLLOW, at(15, None), ["", ""])), flat(15));
+    let deck = meadow(HOLLOW, at(200, Some(RING)), ["", ""]);
+    assert_eq!(stands(&deck), flat(200));
+    // A shore, whose outline is its water's, with that water run dry; and a step cut into the land.
+    let shore = Some("[[24000, 24000], [40000, 24000], [40000, 40000], [24000, 40000]]");
+    let dry = meadow(HOLLOW, at(20, shore), ["", ""]);
+    assert_eq!(stands(&dry), flat(20));
+    let [cut, said] = [None, Some(RING)].map(|o| stands(&meadow(HOLLOW, at(-80, o), ["", ""])));
+    assert_eq!(said, cut);
+    assert_eq!(said[2], Some(-80));
+    // A landing over a pond that fills the hollow.
+    let over = meadow(HOLLOW, at(20, Some(RING)), ["", &pond(-100)]);
+    assert_eq!(stands(&over), flat(20));
+    // On level land a sheet is a top as it was, and over a dip of less than a step.
+    assert_eq!(stands(&meadow(0, SPREAD, ["", ""])), flat(15));
+    assert_eq!(stands(&meadow(200, SPREAD, ["", ""])), flat(15));
+}
+
+/// #11470: a hall's floor in a cellar under the sheet is a floor of its own, at its own height, whatever lies above it.
+#[test]
+fn i11470_a_cellar_under_what_is_spread_keeps_its_floor() {
+    let hall = r#"
+    {"id": "e_hall", "def": "core-sheet@1", "ref": "core-sheet@1", "parent": null, "pose": [32000, -2200, 32000, 0],
+     "world": [32000, -2200, 32000, 0], "scale_ppm": 1000000, "name": "test-hall",
+     "floors": [{"level": 0, "y": 0, "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}],
+     "rooms": [{"id": "cellar", "name": "Cellar", "floor": 0, "pose": [0, 0, 0, 0], "height": 2000,
+                "polygon": [[-5900, -5900], [5900, -5900], [5900, 5900], [-5900, 5900]]}]},"#;
+    for deep in [0, HOLLOW] {
+        let im = import_eden::load(&meadow(deep, SPREAD, [hall, ""])).expect("the hall loads");
+        let (t, nodes) = common::town_of(im, b"souls/cover-slopes-test/7");
+        let floor = nodes["e_hall/floor-0"];
+        let b = stand(&t, id(1), floor, Vec3::new(0, 0, 0));
+        assert_eq!(
+            (b.pose.frame.node, b.pose.position.y),
+            (floor, 0),
+            "on the cellar's floor, the land over it {deep} mm down"
+        );
+    }
+}
+
+/// #11470: a walk over the sheet down into the hollow, over its floor and up again keeps to the land, with no jump; and
+/// who hovers keeps as high over the land all the way.
+#[test]
+fn i11470_a_walk_through_the_hollow_keeps_to_the_land() {
+    for build in [Build::STANDARD, floater()] {
+        let im = import_eden::load(&meadow(HOLLOW, SPREAD, ["", ""])).expect("the meadow loads");
+        let (mut t, nodes) = common::town_of(im, b"souls/cover-slopes-test/8");
+        let ground = nodes["ground"];
+        let scene = Scene::of(&t.tree, ground).expect("the open ground's scene");
+        let (land, over) = (scene.terrain.as_ref(), build.hover_mm * 1000);
+        let mut c = Runner::new(50_000);
+        let from = Vec3::new(8_000_000, 0, 32_000_000);
+        let me = placed(&mut c, &mut t, ground, from, build);
+        let to = Vec3::new(56_000_000, 0, 32_000_000);
+        walk(&mut c, &mut t, me, 1_400_000, ground, to)
+            .unwrap_or_else(|e| panic!("no way across: {}: {}", e.name, e.detail));
+        let (mut last, mut low, mut jump, mut off) = (me.pose.position.y, 0, 0, 0);
+        for _ in 0..12_000 {
+            if c.runs.is_empty() {
+                break;
+            }
+            c.tick(&mut t)
+                .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            let p = c.controller.body(id(1)).unwrap().pose.position;
+            off = off.max((p.y - over - terrain_at(land, p.x, p.z)).abs());
+            (low, jump, last) = (low.min(p.y - over), jump.max((p.y - last).abs()), p.y);
+        }
+        assert!(arrived(&c, id(1)).is_some(), "the walk arrives");
+        println!(
+            "hovering {over} µm: lowest {low} µm, most in a tick {jump} µm, off the land {off} µm"
+        );
+        assert_eq!(low, -i64::from(HOLLOW) * 1000, "over the hollow's floor");
+        assert!(off <= 50_000, "on the land all the way: {off} µm off it");
+        assert!(jump <= 50_000, "no jump: {jump} µm in a tick");
+    }
+}
+
+/// #11470: who stood too high over the hollow, as a world kept them, stands on the land once found again on the ground:
+/// with legs, and hovering.
+#[test]
+fn i11470_who_stood_over_the_hollow_comes_down_when_found_again() {
+    let at = Vec3::new(32_000_000, 0, 32_000_000);
+    let load = |outline| {
+        let sheet = Sheet { y: 15, outline };
+        let im = import_eden::load(&meadow(HOLLOW, sheet, ["", ""])).expect("the meadow loads");
+        common::town_of(im, b"souls/cover-slopes-test/9")
+    };
+    for build in [Build::STANDARD, floater()] {
+        let over = build.hover_mm * 1000;
+        let (mut plate, nodes) = load(None);
+        let mut r = Runner::new(50_000);
+        let high = placed(&mut r, &mut plate, nodes["ground"], at, build);
+        assert_eq!(high.pose.position.y, 15_000 + over, "on the plate");
+        let (mut t, nodes) = load(Some(RING));
+        t.prepare_classes([build.size]).unwrap();
+        t.set_class(id(1), build.size);
+        let mut b = high;
+        b.pose.frame.node = nodes["ground"];
+        let now = t.relocate(&b).expect("found again");
+        assert_eq!(now.pose.position.y, over - i64::from(HOLLOW) * 1000);
     }
 }

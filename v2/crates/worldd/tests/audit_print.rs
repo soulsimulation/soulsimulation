@@ -1,20 +1,16 @@
 //! The auditor's faults and the clock (K21, #3422): a world whose every pass names standing faults runs on
-//! the real clock for ten seconds while its stderr drains slowly, as a loaded log reader does, so a write to stderr
-//! blocks. The clock never waits on a print: the auditor's phase stays far under one blocked write (250 ms here), and
-//! the lines its printer could not keep up with are dropped, counted (`health.json`'s `audit`) and said on
-//! stderr. A fault that stands is one counted line a pass (souls#7956), so 80 standing faults are one line, not 80:
-//! to hold the printer up the child first fills its stderr with other writing, as a busy process does, and gives the
-//! printer a short queue. `cargo test -p worldd --release --test audit_print -- --nocapture` prints the numbers.
+//! the real clock for ten seconds while nobody else can write to its stderr, as when a loaded log reader stands still,
+//! so the printer waits at its first line. The clock never waits on a print: the auditor's phase stays far under that
+//! wait, and the lines the printer could not take are dropped, counted (`health.json`'s `audit`) and said on stderr
+//! once it goes on. `cargo test -p worldd --release --test audit_print -- --nocapture` prints the numbers.
 //!
-//! The slow stderr is real: the test runs itself again as a child process whose stderr is a pipe this process reads
-//! a little at a time, then all at once when the child's run is measured.
+//! The row holds stderr itself, from before the world starts until its run is over (#11984). A fault that stands is
+//! written once (#11380), so a printer held up any later may have written its one line already and never wait. The test
+//! runs itself again as a child process: the held stderr is the child's, and this process reads what it wrote.
 
 #![allow(clippy::disallowed_methods)]
 
-use std::io::{BufRead, BufReader, Read};
-use std::process::{Command, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::Command;
 use std::time::Duration;
 
 use replica::ids::Scope;
@@ -30,17 +26,18 @@ const NAME: &str = "the_clock_never_waits_on_the_auditors_prints";
 const BODIES: usize = 40;
 /// How long the world runs.
 const RUN: Duration = Duration::from_secs(10);
-/// The slow reader: this much of stderr every 250 ms, 16 KiB a second.
-const READ: usize = 4096;
-const EVERY: Duration = Duration::from_millis(250);
-/// The child's other writing to stderr: the pipe's 64 KiB and six seconds of the slow reader, so the printer is held
-/// up for most of the run and has the rest to catch up and say what it dropped.
-const FILL: usize = 64 * 1024 + 6 * 4 * READ;
 /// The printer's queue in the child: a few passes' lines.
 const QUEUE: usize = 8;
-/// The most the auditor's phase may take of a tick: well under one blocked write (`EVERY`), well over its slice
+/// The most the auditor's phase may take of a tick: well under one blocked write (`RUN`), well over its slice
 /// (`answers::AUDIT_TIME`, 2 ms), for a loaded machine.
 const AUDIT_MOST_US: u64 = 100_000;
+
+/// The printer's gauge in `health.json` (its `audit` that begins with the passes; the phases have one too).
+fn gauge(health: &str) -> Option<String> {
+    let (_, g) = health.split_once("\"audit\":{\"passes")?;
+    let (g, _) = g.split_once('}')?;
+    Some(format!("{{\"passes{g}}}"))
+}
 
 /// The world, run in the child: its numbers on one line of stdout.
 fn child() {
@@ -50,35 +47,37 @@ fn child() {
     // 256 nodes a slice, not 64: about a pass a tick, so the printer's short queue fills at once while it is held up.
     cfg.audit = 256;
     cfg.audit_lines = QUEUE;
-    // Other writing that fills the slow stderr first: the printer's writes wait behind it.
-    std::thread::spawn(|| {
-        let line = format!("filler {}\n", "x".repeat(4089));
-        for _ in 0..FILL / line.len() {
-            eprint!("{line}");
-        }
-    });
+    // Held by this thread: whatever another thread writes to stderr waits until it is let go.
+    let held = std::io::stderr().lock();
     let world = answers::start(w.replica, toggles::rules(), Mem::with(Vec::new()), cfg)
         .expect("the world starts");
+    let until = |what: &str, is: &dyn Fn() -> bool| {
+        let mut waits = 0;
+        while !is() {
+            waits += 1;
+            assert!(waits < 2_000, "{what} within 10 s");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
     // The first tick, so the ticks run are counted from it.
-    let mut waits = 0;
-    while world.beat.read().0 < 0 {
-        waits += 1;
-        assert!(waits < 2_000, "the world ticks within 10 s");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until("the world ticks", &|| world.beat.read().0 >= 0);
     let (first, _) = world.beat.read();
     std::thread::sleep(RUN);
     let m = world.measures.clone().expect("measures are on");
-    let ticks = world.beat.read().0 - first;
+    let last = world.beat.read().0;
+    let ticks = last - first;
+    let dropped = AUDIT.drops();
+    drop(held);
+    // A clock that had waited on the printer ends that tick now, and its phase tells how long it was.
+    until("the clock goes on", &|| world.beat.read().0 > last + 1);
+    until("the printer catches up", &|| {
+        gauge(&m.health(0)).is_none_or(|g| g.contains("\"queued\":0,"))
+    });
     let audit = PHASES
         .iter()
         .position(|p| *p == "audit")
         .expect("the audit phase");
-    let health = m.health(0);
-    let gauge = health
-        .split_once("\"audit\":{\"passes")
-        .and_then(|(_, g)| g.split_once('}'))
-        .map(|(g, _)| format!("{{\"passes{g}}}"));
+    let gauge = gauge(&m.health(0));
     println!(
         "audit-print: {per_pass} faults a pass; {ticks} ticks in {} s; worst tick {} us (p99 {} us); audit phase \
          worst {} us (p99 {} us); auditor {}",
@@ -96,7 +95,7 @@ fn child() {
     );
     assert!(gauge.is_some(), "health.json carries the printer's gauge");
     assert!(
-        AUDIT.drops() > 0,
+        dropped > 0,
         "the printer fell behind, and the clock dropped lines rather than wait"
     );
 }
@@ -106,43 +105,17 @@ fn the_clock_never_waits_on_the_auditors_prints() {
     if std::env::var_os(CHILD).is_some() {
         return child();
     }
-    let mut c = Command::new(std::env::current_exe().expect("this test's binary"))
+    let out = Command::new(std::env::current_exe().expect("this test's binary"))
         .args(["--exact", NAME, "--nocapture", "--test-threads", "1"])
         .env(CHILD, "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .output()
         .expect("the child runs");
-    let fast = Arc::new(AtomicBool::new(false));
-    let mut err = c.stderr.take().expect("its stderr");
-    let reader = {
-        let fast = fast.clone();
-        std::thread::spawn(move || {
-            let (mut text, mut buf) = (Vec::new(), vec![0; READ]);
-            loop {
-                let n = err.read(&mut buf).unwrap_or(0);
-                if n == 0 {
-                    break;
-                }
-                text.extend_from_slice(&buf[..n]);
-                if !fast.load(Ordering::Relaxed) {
-                    std::thread::sleep(EVERY);
-                }
-            }
-            String::from_utf8_lossy(&text).into_owned()
-        })
-    };
-    let mut numbers = None;
-    for line in BufReader::new(c.stdout.take().expect("its stdout")).lines() {
-        let line = line.expect("a line");
-        // The harness writes the test's name on the same line, before its output.
-        if let Some((_, n)) = line.split_once("audit-print: ") {
-            numbers = Some(n.to_string());
-            fast.store(true, Ordering::Relaxed);
-        }
-    }
-    let status = c.wait().expect("the child ends");
-    let err = reader.join().expect("the reader");
+    let (said, err) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    // The harness writes the test's name on the same line, before its output.
+    let numbers = said.lines().find_map(|l| l.split_once("audit-print: "));
     let faults = err
         .lines()
         .filter(|l| l.starts_with("worldd: audit: Fault"))
@@ -151,13 +124,13 @@ fn the_clock_never_waits_on_the_auditors_prints() {
         .lines()
         .filter(|l| l.starts_with("worldd: audit:") && !l.starts_with("worldd: audit: Fault"))
         .collect();
-    println!("{}", numbers.as_deref().unwrap_or("no numbers"));
+    println!("{}", numbers.map_or("no numbers", |(_, n)| n));
     println!(
         "stderr: {faults} fault lines read; {} other audit lines, the last: {:?}",
         said.len(),
         said.last()
     );
-    assert!(status.success(), "the child passed: {status}");
+    assert!(out.status.success(), "the child passed: {err}");
     assert!(numbers.is_some(), "the child measured its run");
     assert!(faults > 0, "the faults were printed");
     assert!(

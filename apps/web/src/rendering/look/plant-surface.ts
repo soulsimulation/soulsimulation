@@ -142,7 +142,8 @@ const RELIEF = /* glsl */`{
 	}
 }`;
 /* Light that comes in on the other side: spread evenly by the flesh, and a little of it straight on towards the light. */
-const THROUGH = /* glsl */`#ifdef RE_Direct
+const THROUGH = /* glsl */`#define LOOK_LIT_THROUGH /* sun-shade.ts */
+#ifdef RE_Direct
 void RE_Direct_Plant( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
 	RE_Direct_Physical( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 	float behind = saturate( - dot( geometryNormal, directLight.direction ) ), towards = pow( saturate( - dot( geometryViewDir, directLight.direction ) ), 5.0 );

@@ -300,6 +300,8 @@ export class HumanoidKit {
       return {root, ib: binder.skeleton.boneInverses, clips, names: bones, joints, ends};
     });
   }
+  /** What every look needs before its own parts (the list, both skeletons with their clips), fetched ahead of the first. */
+  warm(): Promise<unknown> { return this.manifest().then(m => Promise.all(Object.keys(m.frames).map(f => this.rig(f)))); }
   part(slot: string, id: string, frame: string): Promise<THREE.BufferGeometry> {
     return this.cache(this.parts, `${slot}-${id}.${frame}`, async () => {
       const key = `${slot}-${id}.${frame}`;

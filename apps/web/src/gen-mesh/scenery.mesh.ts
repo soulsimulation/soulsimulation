@@ -19,6 +19,7 @@ import { edgePaint } from './areas.mesh.ts';
 import { overLand } from './soup.ts';
 import { terrainColorFor } from './ground-palette.ts';
 import { isBare } from './playa-mottle.ts';
+import { openOf } from './own-ground.ts';
 import { AIR_CAP_M, seaMurk, waterMaterial, waterMesh } from './water.ts';
 import { largeGround, LAND_BEYOND_M } from '../ground-size.ts';
 import { RANGE_STEP, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
@@ -242,7 +243,7 @@ function* buildFarLand(ctx: MeshCtx): Generator<void, THREE.Object3D | null> {
   terrainColor(tc, base, 0, base, 0, 0);
   const gBase: RGB = typeof P.ground === 'string' && /^#/.test(P.ground) ? rgb(P.ground) : [tc.r, tc.g, tc.b];
   const groundP: Paint = { base: gBase, mott: [mul(gBase, 0.92), mul(gBase, 1.05), mix(gBase, [0.6, 0.6, 0.6], 0.18)], shrub: null, sh: 0, seed: seed + 1, det: mul(gBase, 0.82), da: 0.3, bed: false };
-  const bare = isBare((m.state as { ground?: { palette?: string } }).ground?.palette), bareGround = (x: number, z: number): RGB => { terrainColor(tc, base, 0, base, x, z); return [tc.r, tc.g, tc.b]; };   // scraped and worn as the ground inside
+  const bare = isBare(openOf((m.state as { ground?: { palette?: string } }).ground?.palette)), bareGround = (x: number, z: number): RGB => { terrainColor(tc, base, 0, base, x, z); return [tc.r, tc.g, tc.b]; };   // scraped and worn as the ground inside
   const areas: Area[] = (Array.isArray(P.areas) ? P.areas : []).flatMap((f, i) => { const o = f as Record<string, unknown>; const poly = W(pointsOf(o.pts)); if (poly.length < 3) return []; const edge = num(o.edge, 30); return [{ poly, bb: bbox(poly, edge), p: paintOf(o, seed + 11 + i), edge }]; });
   const rect: [number, number, number, number] = [bx0, bz0, bx1, bz1];
   const goesOn = landGoesOn(), on = (path: V2[]): { path: V2[]; ends: V2[][] } => (goesOn ? pathBeyond(path, cx, cz, R) : { path, ends: [] });
@@ -701,7 +702,7 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   const wo = P.water as Record<string, unknown> | null | undefined;
   const water = wo ? { from: num(wo.from, 135), to: num(wo.to, 225), c: rgb(isHex(wo.c) ? wo.c : '#5d93b8'), far: rgb(isHex(wo.far) ? wo.far : '#a9c7dc') } : null;
   if (water) water.to = bearingAfter(water.from, water.to);
-  const tcol = new THREE.Color(); terrainColorFor((m.state as { ground?: { palette?: string } }).ground?.palette)(tcol, m.constants.base, 0, m.constants.base, 0, 0);
+  const tcol = new THREE.Color(); terrainColorFor(openOf((m.state as { ground?: { palette?: string } }).ground?.palette))(tcol, m.constants.base, 0, m.constants.base, 0, 0);
   const ground: RGB = isHex(P.ground) ? rgb(P.ground) : [tcol.r, tcol.g, tcol.b];   // default: the terrain palette's plain
   const pos: number[] = [], col: number[] = [], far: number[] = [], goesOn = landGoesOn(), sea = footSea(m, water), wet: number[] = [];   // wet: each corner's water, below 0 on a range
   const dir = (b: number): [number, number] => [Math.sin(b * DEG), -Math.cos(b * DEG)];

@@ -27,8 +27,9 @@ import {fileURLToPath} from 'node:url';
 import {isMain} from '../lib/is-main.mjs';
 import {canonical, loadDir, parseEntry, validateEntry} from './format.mjs';
 
-/** The members of an activity's roles that are not roles: its now line and how long a proposal lasts (#6481). */
-const NOT_ROLES = ['now', 'lasts_s'];
+/** The members of an activity's roles that are not roles: its now line, how long a proposal lasts (#6481), and that two of
+ *  its members need the ground between them free (#11932). */
+const NOT_ROLES = ['now', 'lasts_s', 'across'];
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const ACTIVITY_FORMAT = 'souls-activity/1';
@@ -38,7 +39,7 @@ export const CASES_DIR = join(ROOT, 'packages/form-rules/cases');
 
 const TOP = ['format', 'kind', 'owner', 'card', 'category', 'synonyms', 'state', 'links', 'points', 'slots', 'geometry', 'roles', 'forms', 'moves', 'motion', 'loose', 'looks', 'text'];
 /** A role's keys carried into the entry as written (format.mjs `roles` checks them). */
-const CARRIED = ['need', 'least', 'turns', 'crew', 'open', 'part', 'turn', 'leads', 'move', 'moves', 'on_beat', 'follows'];
+const CARRIED = ['need', 'least', 'turns', 'crew', 'open', 'part', 'turn', 'leads', 'move', 'moves', 'on_beat', 'follows', 'handed'];
 const ROLE = [...CARRIED, 'most', 'places', 'join', 'leave', 'howto'];
 const EXTRA = ['events', 'needs', 'steps', 'effects'];
 const NAME = /^[a-z][a-z0-9_]*$/;
@@ -92,7 +93,7 @@ export function shortErrors(s) {
   const verbs = new Set();
   const anyShape = Object.entries(s.roles).some(([n, r]) => !NOT_ROLES.includes(n) && r?.places?.shape !== undefined);
   for (const [name, r] of Object.entries(s.roles)) {
-    if (NOT_ROLES.includes(name)) continue; // the activity's now line and how long a proposal lasts, carried as written
+    if (NOT_ROLES.includes(name)) continue; // the activity's own lines, carried as written
     const p = `roles.${name}`;
     if (!NAME.test(name)) err(p, 'a role\'s name is lower-case letters, digits and "_"');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "most", "places"}'); continue; }
@@ -264,7 +265,7 @@ export function expand(s, {from} = {}) {
     ...(s.moves !== undefined && {moves: s.moves}),
     ...(s.looks !== undefined && {looks: s.looks}),
     text: {card: s.card, ...Object.fromEntries(words.map((w) => [w, w.replace(/_/g, ' ')])), ...howtoText, ...s.text},
-    card: {text: 'card', category: s.category, synonyms: s.synonyms ?? []},
+    card: {text: 'card', category: s.category, ...(s.synonyms?.length && {synonyms: s.synonyms})},
     ...(Object.keys(howtos).length && {howtos}),
   };
   if (!Object.keys(entry.points).length) delete entry.points;

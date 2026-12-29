@@ -2,8 +2,26 @@
   "format": "souls-entry/1",
   "kind": "eden:yard_heap_boards",
   "owner": "thing",
+  "geometry": {"bounds_mm": [4180, 900, 1780], "solids_mm": [[1800, 500, 290, 290, 0, 0, 880], [1700, -300, 290, 290, 0, 0, 880], [-1700, 600, 290, 440, 0, 387, 580], [-1700, 600, 290, 440, 0, 193, 387], [-1700, 600, 290, 440, 0, 0, 193], [-1600, -500, 300, 300, 0, 0, 900]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:yard_heap_boards",
+    "shape": {
+      "round": 0,
+      "palette": {"wood":"#8f7c63","rust":"#8a5236","white":"#dcd9d0","tyre":"#2b2826","blue":"#4f7f96"},
+      "tags": ["clutter"],
+      "shapes": [
+        {"kind":"box","at":[0,120,0],"size":[2600,240,1100],"tint":"wood"},
+        {"kind":"box","at":[200,320,100],"size":[2200,160,700],"tint":"wood","yaw":20054},
+        {"kind":"box","at":[-300,460,0],"size":[1900,80,300],"tint":"wood","yaw":-28648},
+        {"kind":"cyl","at":[1800,440,500],"r":290,"h":880,"segments":7,"tint":"rust"},
+        {"kind":"cyl","at":[1700,440,-300],"r":290,"h":880,"segments":7,"tint":"blue"},
+        {"kind":"cyl","at":[-1700,290,600],"r":290,"h":880,"segments":7,"tint":"rust","pitch":90012},
+        {"kind":"box","at":[-1600,450,-500],"size":[600,900,600],"tint":"white"}
+      ]
+    }
+  },
   "text": {
     "card": "A heap of old boards, drums and a rusty cooker.",
     "junk": "junk",

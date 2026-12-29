@@ -30,7 +30,11 @@ const age = (s: number) => s < 90 ? `${s} seconds ago` : s < 5400 ? `${Math.roun
 const accountPath = `/v1/account/requests/${encodeURIComponent(request ?? '')}`;
 async function show() {
   const { status, body } = await post(request ? accountPath : '/v1/pair/show', { code });
-  if (status !== 200) { $('said').textContent = `Nothing to approve: ${body.refused}`; return; }
+  if (status !== 200) {
+    $('said').textContent = body.refused === 'not-offered' ? "This request was made with the text from somebody else's New Soul window, so only that person can approve it. For a Soul of your own, press New Soul on the world's page and give your agent the text you get there."
+      : `Nothing to approve: ${body.refused}`;
+    return;
+  }
   if (request) {
     const r = body.request;
     const asOperator = r.operator === true;

@@ -1,4 +1,4 @@
 ---
 type: feature
 ---
-A Soul can take off one of the world's bodies: `look set <look> --rejoin` lets it leave and come in again as a person, in that look, still the same Soul.
+The engine's half of getting out of one of the world's bodies: a Soul can leave and come in again as a person, still the same Soul. The command for it, `look set <look> --rejoin`, comes with a later Soul client. (#11615)

@@ -2551,7 +2551,13 @@ fn judged_and_put_on(
         if !t.surfaces.contains_key(&on) && refused.contains(&on) {
             continue;
         }
-        if *stays != anew.relocate(b).is_ok_and(|now| now.pose == b.pose) {
+        // At their very place, on a floor at most a step higher or lower than theirs was (#11410).
+        let same = |mut now: Pose| {
+            let off = now.position.y - b.pose.position.y;
+            now.position.y = b.pose.position.y;
+            now == b.pose && crate::mover::within_a_step(off)
+        };
+        if *stays != anew.relocate(b).is_ok_and(|now| same(now.pose)) {
             let (at, tall) = (b.pose.position, b.height_mm);
             wrong.push(format!("{tall} mm at {at:?} stays {stays}"));
         }
@@ -4122,6 +4128,116 @@ fn a_land_edit_and_its_undo_cut_only_the_tiles_they_change_and_equal_the_whole()
     }
 }
 
+/// #11626: tiles that come or go are cut where they are, and the town equals one built whole from the same tree in every
+/// prepared class, its squares the same: a tile at the outer edge, two round its corner, a hole in the middle, a hole
+/// under each of some things, and a whole side of the ground; each undone after.
+#[test]
+fn tiles_that_come_or_go_are_cut_where_they_are_and_equal_the_whole() {
+    use crate::ground::scene::F_TILES;
+    let w = testworld::generate(1, 0).expect("the test world");
+    let text = with_terrain(&w.text, &|x, z| 40 * ((x + 2 * z).rem_euclid(9) - 4));
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (_, rows) = tile_rows(&t);
+    let at = |r: &Value| match r {
+        Value::Array(r) => match (&r[0], &r[1]) {
+            (Value::Uint(x), Value::Uint(z)) => (*x as i64, *z as i64),
+            (Value::Uint(x), Value::Nint(z)) => (*x as i64, -1 - *z as i64),
+            (Value::Nint(x), Value::Uint(z)) => (-1 - *x as i64, *z as i64),
+            (Value::Nint(x), Value::Nint(z)) => (-1 - *x as i64, -1 - *z as i64),
+            _ => panic!("a tile's place"),
+        },
+        _ => panic!("a tile row"),
+    };
+    // The first tile's own heights and classes, laid at (`x`, `z`).
+    let laid = |x: i64, z: i64| {
+        let Value::Array(r) = &rows[0] else {
+            panic!("a tile row")
+        };
+        Value::Array(vec![int(x), int(z), r[2].clone(), r[3].clone()])
+    };
+    let and = |more: &[(i64, i64)]| -> Vec<Value> {
+        let more = more.iter().map(|&(x, z)| laid(x, z));
+        rows.iter().cloned().chain(more).collect()
+    };
+    let but = |gone: &dyn Fn((i64, i64)) -> bool| -> Vec<Value> {
+        rows.iter().filter(|r| !gone(at(r))).cloned().collect()
+    };
+    let mut cases = vec![
+        ("one at the outer edge".to_owned(), and(&[(8, 3)])),
+        ("two round the corner".to_owned(), and(&[(8, 7), (8, 8)])),
+        ("one off the other corner".to_owned(), and(&[(-9, -9)])),
+        ("a hole in the middle".to_owned(), but(&|k| k == (1, 1))),
+        ("a side taken away".to_owned(), but(&|k| k.0 == 7)),
+        (
+            "a corner of sides".to_owned(),
+            but(&|k| k.0 == -8 || k.1 == 7),
+        ),
+    ];
+    let gh = t.tree.handle(t.ground).unwrap();
+    let things = t.tree.children(gh).unwrap().iter();
+    let under: BTreeSet<(i64, i64)> = things
+        .filter_map(|&c| Some(t.tree.node(c)?.place()?.position))
+        .map(|p| (p.x.div_euclid(16 * M), p.z.div_euclid(16 * M)))
+        .filter(|k| (-8..8).contains(&k.0) && (-8..8).contains(&k.1))
+        .collect();
+    let step = under.len().div_ceil(5).max(1);
+    for k in under.into_iter().step_by(step) {
+        cases.push((format!("a hole under a thing at {k:?}"), but(&|x| x == k)));
+    }
+    let mut wrong = Vec::new();
+    let mut moved = 0;
+    for (what, tiles) in cases {
+        let had = t.basis.open.squares.len();
+        for (what, tiles) in [
+            (what.clone(), tiles),
+            (format!("{what}, undone"), rows.clone()),
+        ] {
+            let set = Change::Set {
+                node: t.ground,
+                field: F_TILES,
+                to: Value::Array(tiles),
+                by: None,
+            };
+            let p = part(&t, vec![set]);
+            let (r, _) = rebuilt(&t, &p);
+            let (cut, why) = (r.squares(), r.why);
+            let classes = r.whole_classes();
+            assert!(
+                !r.whole() && classes.is_empty(),
+                "{what}: cut where the tiles are ({why:?}, {classes:?})"
+            );
+            t.install(r, &p).unwrap();
+            let mut whole = whole_of(&t);
+            println!(
+                "{what}: {cut} squares cut, {} now, {} in a whole build",
+                t.basis.open.squares.len(),
+                whole.basis.open.squares.len()
+            );
+            let keys =
+                |t: &Town| -> Vec<(i32, i32)> { t.basis.open.squares.keys().copied().collect() };
+            if keys(&t) != keys(&whole) {
+                wrong.push(format!("{what}: other squares"));
+            }
+            for (class, of) in t.classes.iter().map(|(k, g)| (k, &g.basis)) {
+                if !of
+                    .open
+                    .squares
+                    .keys()
+                    .eq(whole.classes[class].basis.open.squares.keys())
+                {
+                    wrong.push(format!("{what}: other squares for {class:?}"));
+                }
+            }
+            let d = differences(&mut t, &mut whole, 60);
+            wrong.extend(d.into_iter().map(|d| format!("{what}: {d}")));
+            moved += usize::from(t.basis.open.squares.len() != had);
+        }
+    }
+    assert!(moved >= 5, "the ground's edge moved out and in: {moved}");
+    assert!(wrong.is_empty(), "equals the whole: {wrong:#?}");
+}
+
 /// [`platform`] of the world's building kind with one room over its whole floor: a floor of its own however low (one
 /// with no room is ground cover); the room is numbered after the floor.
 fn low_platform(t: &Town, at: Vec3, half: (i64, i64), y: i64, n: u64) -> Part {
@@ -4932,6 +5048,59 @@ fn a_flight_with_no_room_for_a_post_at_its_foot_has_room_once_the_post_is_gone()
         set.is_empty() && taken.is_empty(),
         "the post set: equals the whole: {set:?}; taken: {taken:?}"
     );
+}
+
+/// #11470: what is spread over level land is read again with the land and the water under it, and only there: a top as it
+/// is laid, the land itself down in a hollow dug under it, a landing once a pond stands in the hollow, the land again
+/// when the pond is gone. After each edit the town equals one built whole.
+#[test]
+fn i11470_a_hollow_and_a_pond_made_under_what_is_spread_equal_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&with_terrain(&w.text, &|_, _| 0));
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let (cx, cz) = (x + 8, z + 6);
+    let kind = building_kinds(&t).0;
+    let mut sheet = platform(
+        &t,
+        &kind,
+        Vec3::new(cx * M, 0, cz * M),
+        (8000, 6000),
+        15,
+        40,
+    );
+    let Changes::Changes(made) = &mut sheet.effects[0].body else {
+        unreachable!()
+    };
+    let Change::Create { fields, .. } = &mut made[0].change else {
+        unreachable!()
+    };
+    fields.insert(F_OUTLINE, polygon(-8000, 8000, -6000, 6000));
+    let high = |t: &Town| {
+        let frame = Frame {
+            node: t.ground,
+            slot: None,
+        };
+        let (at, who) = (Vec3::new(cx * M, 0, cz * M), Id::new(Scope([0x77; 16]), 2));
+        let body = t.surfaces[&t.ground].place(who.unwrap(), frame, at, Quat::IDENTITY);
+        body.map(|b| b.pose.position.y / 1000).ok()
+    };
+    let step = |t: &mut Town, what: &str, p: &Part, want: i64| {
+        let (whole, why, _) = apply(t, p);
+        assert!(!whole, "{what} is cut where it changes ({why:?})");
+        let mut w = whole_of(t);
+        assert_eq!((high(t), high(&w)), (Some(want), Some(want)), "{what}");
+        let d = differences(t, &mut w, 100);
+        assert!(d.is_empty(), "{what}: equals the whole: {d:?}");
+    };
+    step(&mut t, "the sheet laid", &sheet, 15);
+    let (hollow, _) = landform(&t, 50, (cx, cz), 5, -1_500, None);
+    step(&mut t, "a hollow dug under it", &hollow, -1_500);
+    let (pond, _) = landform(&t, 51, (cx, cz), 4, -200, Some(-100));
+    step(&mut t, "a pond in the hollow", &pond, 15);
+    let node = new_id(&t, 51);
+    let gone = part_on(&t, node, vec![Change::Remove { node }]);
+    step(&mut t, "the pond gone, its bed left", &gone, -1_700);
 }
 
 /// #8366: many edits in a row, drawn at random, on low platforms close beside each other over a terrain: one is placed,

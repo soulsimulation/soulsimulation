@@ -46,3 +46,5 @@ export function nightWindows(m: THREE.Material): THREE.Material {
   m.userData.batchSafePatch = true; m.userData.batchTransparent = true;
   return m;
 }
+/** A copy of the window glass (a creator's colour on it) shows the rooms too: `clone` leaves the patch behind. */
+export function keepNightWindows(from: THREE.Material, to: THREE.Material) { if (done.has(from)) nightWindows(to); }

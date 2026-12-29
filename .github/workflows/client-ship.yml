@@ -1,0 +1,85 @@
+# A client update without a release (K43, #6099): the Soul client v2/client/release.json on main names is put where the
+# worlds on the machine hand it out, by version and hash. No world, gateway or page restarts, and the oldest client the
+# worlds accept stays as it is. A dry run by default: every check, on the machine too, and nothing changed there.
+#   gh workflow run client-ship.yml --ref main -f version=<x.y.z>
+#   gh workflow run client-ship.yml --ref main -f version=<x.y.z> -f dry_run=false
+#   gh workflow run client-ship.yml --ref main -f version=<the one before> -f step=back -f dry_run=false
+# Docs: v2/docs/release.md#the-served-client-without-a-release.
+name: client-ship
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The client version, x.y.z. The one the pin on main names; for a step back, the one served before it
+        required: true
+      step:
+        description: forward to the pin's client, or one step back to the one the last run replaced
+        type: choice
+        options: [forward, back]
+        default: forward
+      dry_run:
+        description: Check everything and change nothing
+        type: boolean
+        default: true
+permissions:
+  contents: read
+  actions: read   # whether a release, install or rollback is at work
+# A group of its own: two switches never run at once. Not release.yml's: there, a run that comes to wait takes the place
+# of the one already waiting, which could be a release. Beside a release it refuses instead (client-ship.mjs, and
+# release.lock on the machine).
+concurrency:
+  group: client-ship
+  cancel-in-progress: false
+jobs:
+  client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      # Host and user are secrets only: a variable's value is printed with a step's env before anything can mask it.
+      - name: Inputs
+        env:
+          REF: ${{ github.ref }}
+          VERSION: ${{ inputs.version }}
+          SIM_DEPLOY_HOST: ${{ secrets.SIM_DEPLOY_HOST }}
+          SIM_DEPLOY_USER: ${{ secrets.SIM_DEPLOY_USER }}
+        run: |
+          [ -z "$SIM_DEPLOY_HOST" ] || echo "::add-mask::$SIM_DEPLOY_HOST"
+          [ -z "$SIM_DEPLOY_USER" ] || echo "::add-mask::$SIM_DEPLOY_USER"
+          [ "$REF" = refs/heads/main ] || { echo "::error::client-ship runs from main only"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version is x.y.z"; exit 1; }
+      # with the tags: whether the client's kit is in the release the worlds run
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SIM_DEPLOY_KNOWN_HOSTS: ${{ secrets.SIM_DEPLOY_KNOWN_HOSTS }}
+          SIM_DEPLOY_HOST: ${{ secrets.SIM_DEPLOY_HOST }}
+          SIM_DEPLOY_USER: ${{ secrets.SIM_DEPLOY_USER }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$SIM_DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
+          printf 'Host %s\n  User %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\n' \
+            "$SIM_DEPLOY_HOST" "$SIM_DEPLOY_USER" > ~/.ssh/config && chmod 600 ~/.ssh/config
+      - name: The client
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          STEP: ${{ inputs.step }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SHIP_TARGET: ${{ secrets.SIM_DEPLOY_HOST }}
+          SHIP_HIDE: ${{ secrets.SIM_DEPLOY_USER }}
+          SIM_ORIGIN: ${{ vars.SIM_ORIGIN || 'https://soul.game' }}
+        run: |
+          set -o pipefail
+          args=()
+          [ "$STEP" != back ] || args+=(--back)
+          [ "$DRY_RUN" != false ] || args+=(--apply)
+          node v2/tools/ops/release/client-ship.mjs "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Remove deploy credentials
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

@@ -52,6 +52,9 @@ concurrency:
 # and not only when the lockfile next changes.
 env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # A fetch that gets under 1,000 bytes/s for a minute is ended by git, and the checkout tries again (three tries in all).
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 60
 jobs:
   # scope, repo and ci-ok (and the required security, fragment and merge_group proof jobs) run on
   # CI_LIGHT_RUNNER when set (a label, or a JSON label list), else GitHub-hosted. Unset it to go back to hosted runners.
@@ -641,6 +644,7 @@ jobs:
           path: |
             .local/crowd-gate/crowd-gate.json
             .local/crowd-gate/crowd-gate.log
+            .local/crowd-gate/part-*
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 90

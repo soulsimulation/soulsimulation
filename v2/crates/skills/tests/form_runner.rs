@@ -9,11 +9,11 @@ use replica::effects::{Change, Event, Refusal};
 use replica::encode::Name;
 use replica::host::{Answer, Ask, Host, Progress, Seen};
 use replica::ids::Id;
-use replica::pose::{ControllerInput, Vec3, fixture};
+use replica::pose::{ControllerInput, Quat, Vec3, fixture};
 use replica::rules::json::{Value, parse};
 use replica::time::Micros;
 
-use skills::form_runner::{Limits, Next, Runner, Step, Woke, bind};
+use skills::form_runner::{Facing, Limits, Next, Runner, Step, Woke, bind};
 
 /// Every entry in `kinds/`, with its forms' names.
 fn entries() -> Vec<(Value, Vec<String>)> {
@@ -384,7 +384,7 @@ fn c25_every_step_shape_binds() {
             at: Vec3::new(0, 0, 500_000),
             on: None,
             approach: false,
-            face: None,
+            face: Some(Facing::Thing),
         }
     );
     assert_eq!(seat[2], Step::Rise);
@@ -425,6 +425,47 @@ fn c25_every_step_shape_binds() {
             approach: false,
             face: None,
         }]
+    );
+}
+
+/// #11930: only a stand point that says no yaw is walked to facing the thing. A written yaw is kept, 0 too, and turns
+/// with the thing; an area, a grip and a contact, and the walk a move at one adds, say no facing, as before.
+#[test]
+fn i11930_only_a_stand_point_with_no_yaw_faces_the_thing() {
+    let entry = parse(
+        r#"{"format":"souls-entry/1","kind":"t:x",
+        "points":{"plain":{"role":"stand","at_mm":[0,0,500]},
+                  "zero":{"role":"stand","at_mm":[0,0,500],"yaw_mdeg":0},
+                  "grip":{"role":"grip","at_mm":[0,900,100]},"knob":{"role":"contact","at_mm":[0,900,200]}},
+        "areas":{"room":{"at_mm":[0,0,300],"size_mm":[1000,2000,1000]}},
+        "forms":{
+          "plain":{"steps":[{"step":"walk_to","point":"plain"}]},
+          "zero":{"steps":[{"step":"walk_to","point":"zero"}]},
+          "grip":{"steps":[{"step":"walk_to","point":"grip"}]},
+          "room":{"steps":[{"step":"walk_to","point":"room"}]},
+          "knob":{"steps":[{"step":"move","move":"press","at":"knob"}]}}}"#,
+    )
+    .expect("JSON");
+    let face = |form: &str, turned: i64| {
+        let mut steps = bind(&entry, form).expect("binds");
+        let q = Quat::from_yaw_mdeg(turned).expect("a turn");
+        skills::form_runner::turn(&mut steps, q).expect("turns");
+        match steps[0] {
+            Step::WalkTo { face, .. } => face,
+            ref other => panic!("{form}: {other:?}"),
+        }
+    };
+    for turned in [0, 90_000] {
+        assert_eq!(face("plain", turned), Some(Facing::Thing), "{turned}");
+        for none in ["grip", "room", "knob"] {
+            assert_eq!(face(none, turned), None, "{none}, {turned}");
+        }
+    }
+    let way = Vec3::new(0, 0, 1_000_000);
+    assert_eq!(face("zero", 0), Some(Facing::Way(way)), "away from it");
+    assert_eq!(
+        face("zero", 90_000),
+        Some(Facing::Way(Vec3::new(1_000_000, 0, 0)))
     );
 }
 

@@ -99,11 +99,18 @@ v2 adapter turns the engine's public stream into that frame's input.
    fingers until they touch it. **A stand-in:** the world names the point, not the hand; how the hand is turned about the
    thing (thumb up or toward the body's middle, the wrist at most 30 degrees to the side) is the page's. So is the lean of whoever
    sits too far from it to reach (a bicycle's bar): from the hips, as far as both hands need, 40 degrees at most.
+   Where a hand in a carry is on a flat piece of its load (`plate-thing.ts` reads it from the shape the entry draws), the piece
+   lies about level and the arm's shoulder is under it, the palm lies flat on the underside with the fingers open
+   (`hands-under.ts`). **A stand-in:** the world names one point for a hand, at the piece's edge and half its thickness, and
+   neither the face it is on nor which way the palm looks; so the page moves the palm up to 9 cm in from the edge. A load
+   at the hip or one that stands is held as the world says it. It ends when the world gives a hold on the thing's surface that
+   says which way the palm faces (#11590).
    A place that hangs (a swing, a hammock) goes to and fro with whoever is in it (`mars/viewer/app/engine-view/hanging.ts`).
    The entry says which: a part of its shape over the place, with the role `hang` and a `pivot`, the height it is hung at.
    Two `contact` points on what it hangs by are where the hands hold on. **A stand-in:** the world says who is in the place
    from when to when, not that it moves. The beat is that of a pendulum as long as the part hangs, by the world's clock, so a
    live page, a page opened late and a replay have the same angle. It goes less far where a thing or a body is in its way.
+   A hand that pushes them (`push_along`) goes along: from where the entry's point is at that end of the way, to the drawn back there.
    Whoever lies down on something higher than the ground, or gets up from it, goes over its edge: sits down on it, brings the
    legs up, lies back (`overTheEdge` in `humans.ts`). **A stand-in:** the world records where the body stood, where it lies and
    when it took and left the place, not the edge or the way over it.
@@ -185,8 +192,10 @@ page time and passes it through `creator-kinds.ts` and `world-state.ts`. This cu
 `use-v2-souls.ts`, followed by the entity layer's ordinary world-diff easing (`WorldEntityLayer.ts`); it is not yet a
 per-frame load pose on the bodies' clock. Its turn is inferred from travel rather than a consumed full sampled
 quaternion. A lifted or set-down load keeps its old record until the page reaches the end of that part. The page's
-rewind does not draw carries yet: history chunks carry bodies and things on a course only. Carrier hand targets,
-synchronized load drawing and final contact remain unfinished; the camera must not hide these gaps.
+rewind draws a carry from its own window's record of the holds (`history-feed.ts`): the load, the carriers' hands, and the
+way the world has each of them turned (`pastCarries`, `carry-page.ts`). Live and in a rewind a carrier's arms go over to
+its hold in the 0.3 s before it begins, and back in the 0.3 s after it ends (`EASE_US`, `recorded-carry.ts`); while the
+world says a hand holds the load, it is on it. The camera must not hide what is left of these gaps.
 
 ## The next look: its switch and its record
 
