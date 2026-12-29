@@ -7,7 +7,7 @@ import {COVER_A,COVER_B,COVER_MAP} from './rain-cover.ts';
  * three times as wide that gives the air its depth. They sink slowly, sway, and go with the wind; the distance the wind has
  * carried them is summed here, so a turn of the wind never makes them jump. What a roof or a tree shelters (rain-cover.ts, the
  * map from above) has none, and lamps light the flakes around them. */
-export const FLAKES=20000,NEAR_M=14,LAMPS=4;
+export const FLAKES=25000,NEAR_M=14,LAMPS=4;
 const VERT=/* glsl */`
 uniform vec4 uSnow; // x time, y how much falls 0..1, z daylight, w pixels per metre at 1 m
 uniform vec3 uCam;
@@ -32,7 +32,7 @@ void main(){
  float on=smoothstep(aSeed.w-.05,aSeed.w,uSnow.y*1.05);
  float a=on*smoothstep(.5,1.8,dist)*(1.0-smoothstep(box*.3,box*.5,length(xz)))*clamp(px/drawn,.42,1.0)*.92;
  vec3 lit=mix(vec3(.105,.125,.185),vec3(.93,.95,.98),uSnow.z);
- for(int i=0;i<${LAMPS};i++){vec3 d=uLamps[i].xyz-p;lit+=vec3(1.0,.74,.42)*uLamps[i].w/(1.0+dot(d,d)*.45);}
+ for(int i=0;i<${LAMPS};i++){vec3 d=uLamps[i].xyz-p;lit+=vec3(1.0,.74,.42)*uLamps[i].w/(1.0+dot(d,d)*.16);}
  vC=vec4(min(lit,vec3(1.0)),a);
  gl_PointSize=drawn;gl_Position=a<.004||sheltered(p)?vec4(2.0,2.0,2.0,1.0):projectionMatrix*mv;
 }`;
@@ -70,7 +70,7 @@ export class Snow{
   if(!glow||!glow.visible||night<.05)return;
   const at=glow.instanceMatrix.array,found:[number,number][]=[];
   for(let i=0;i<glow.count;i++){const d=Math.hypot(at[i*16+12]!-cam.x,at[i*16+13]!-cam.y,at[i*16+14]!-cam.z);if(d<40)found.push([d,i]);}
-  found.sort((a,b)=>a[0]-b[0]).slice(0,LAMPS).forEach(([,i],k)=>lamps[k]!.set(at[i*16+12]!,at[i*16+13]!,at[i*16+14]!,night*.8));
+  found.sort((a,b)=>a[0]-b[0]).slice(0,LAMPS).forEach(([,i],k)=>lamps[k]!.set(at[i*16+12]!,at[i*16+13]!,at[i*16+14]!,night));
  }
  dispose(){this.points.removeFromParent();this.points.geometry.dispose();this.points.material.dispose();}
 }
