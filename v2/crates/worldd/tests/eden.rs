@@ -32,6 +32,8 @@ use worldd::answers::{self, JOIN};
 mod world_child;
 use world_child::SpawnWorld;
 
+#[path = "eden/punt_steps.rs"]
+mod punt_steps;
 #[path = "eden/shelf_books.rs"]
 mod shelf_books;
 

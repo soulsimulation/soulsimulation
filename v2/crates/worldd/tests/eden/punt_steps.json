@@ -1,0 +1,342 @@
+{
+ "format": "souls-entry/1",
+ "kind": "made:steps_to_a_punt",
+ "owner": "thing",
+ "card": {
+  "text": "card"
+ },
+ "text": {
+  "card": "Low wooden steps down a bank to the water, where a rowing punt lies."
+ },
+ "geometry": {
+  "bounds_mm": [
+   4800,
+   2120,
+   2600
+  ],
+  "solids_mm": [],
+  "floors": [
+   {
+    "top_mm": 2120,
+    "size_mm": [
+     630,
+     2600
+    ],
+    "at_mm": [
+     2085,
+     0
+    ]
+   },
+   {
+    "top_mm": 1950,
+    "size_mm": [
+     550,
+     2600
+    ],
+    "at_mm": [
+     1495,
+     0
+    ]
+   },
+   {
+    "top_mm": 1790,
+    "size_mm": [
+     430,
+     2600
+    ],
+    "at_mm": [
+     1005,
+     0
+    ]
+   },
+   {
+    "top_mm": 1620,
+    "size_mm": [
+     420,
+     2600
+    ],
+    "at_mm": [
+     580,
+     0
+    ]
+   },
+   {
+    "top_mm": 1450,
+    "size_mm": [
+     350,
+     2600
+    ],
+    "at_mm": [
+     195,
+     0
+    ]
+   },
+   {
+    "top_mm": 1280,
+    "size_mm": [
+     350,
+     2600
+    ],
+    "at_mm": [
+     -155,
+     0
+    ]
+   },
+   {
+    "top_mm": 1120,
+    "size_mm": [
+     350,
+     2600
+    ],
+    "at_mm": [
+     -505,
+     0
+    ]
+   },
+   {
+    "top_mm": 950,
+    "size_mm": [
+     320,
+     2600
+    ],
+    "at_mm": [
+     -840,
+     0
+    ]
+   },
+   {
+    "top_mm": 780,
+    "size_mm": [
+     320,
+     2600
+    ],
+    "at_mm": [
+     -1160,
+     0
+    ]
+   },
+   {
+    "top_mm": 620,
+    "size_mm": [
+     320,
+     2600
+    ],
+    "at_mm": [
+     -1480,
+     0
+    ]
+   },
+   {
+    "top_mm": 450,
+    "size_mm": [
+     320,
+     2600
+    ],
+    "at_mm": [
+     -1800,
+     0
+    ]
+   },
+   {
+    "top_mm": 280,
+    "size_mm": [
+     440,
+     2600
+    ],
+    "at_mm": [
+     -2180,
+     0
+    ]
+   }
+  ]
+ },
+ "looks": {
+  "shape": {
+   "shapes": [
+    {
+     "kind": "box",
+     "at": [
+      2085,
+      1990,
+      0
+     ],
+     "size": [
+      630,
+      260,
+      2600
+     ],
+     "color": "#98724b",
+     "material": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      1495,
+      1820,
+      0
+     ],
+     "size": [
+      550,
+      260,
+      2600
+     ],
+     "color": "#98724b",
+     "material": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      1005,
+      1660,
+      0
+     ],
+     "size": [
+      430,
+      260,
+      2600
+     ],
+     "color": "#98724b",
+     "material": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      580,
+      1490,
+      0
+     ],
+     "size": [
+      420,
+      260,
+      2600
+     ],
+     "color": "#98724b",
+     "material": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      195,
+      1320,
+      0
+     ],
+     "size": [
+      350,
+      260,
+      2600
+     ],
+     "color": "#98724b",
+     "material": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      -155,
+      1150,
+      0
+     ],
+     "size": [
+      350,
+      260,
+      2600
+     ],
+     "color": "#98724b",
+     "material": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      -505,
+      990,
+      0
+     ],
+     "size": [
+      350,
+      260,
+      2600
+     ],
+     "color": "#98724b",
+     "material": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      -840,
+      820,
+      0
+     ],
+     "size": [
+      320,
+      260,
+      2600
+     ],
+     "color": "#98724b",
+     "material": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      -1160,
+      650,
+      0
+     ],
+     "size": [
+      320,
+      260,
+      2600
+     ],
+     "color": "#98724b",
+     "material": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      -1480,
+      490,
+      0
+     ],
+     "size": [
+      320,
+      260,
+      2600
+     ],
+     "color": "#98724b",
+     "material": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      -1800,
+      320,
+      0
+     ],
+     "size": [
+      320,
+      260,
+      2600
+     ],
+     "color": "#98724b",
+     "material": "wood"
+    },
+    {
+     "kind": "box",
+     "at": [
+      -2180,
+      150,
+      0
+     ],
+     "size": [
+      440,
+      260,
+      2600
+     ],
+     "color": "#98724b",
+     "material": "wood"
+    }
+   ]
+  }
+ },
+ "motion": {
+  "how": "fixed"
+ }
+}
