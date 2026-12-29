@@ -329,6 +329,8 @@ export class WorldBroadcast {
   private unseen = false; private broke = false;
   /** Whether anybody there is awake. */
   private stirs = false;
+  /** Whether anybody there was awake at the last choice, a swimmer too (watchEmpty). */
+  private up = true;
   /** Whom the first move can't go to. */
   private unfit(b: DirectorBody, asleep: ReadonlySet<string> | undefined): boolean {
     const map = (this.stage?.follow as { world?: { space?: { map?: { roomAt?(x: number, y: number, z: number): number } } } } | undefined)?.world?.space?.map;
@@ -658,7 +660,8 @@ export class WorldBroadcast {
         coverShare(d, subject) > 0 ? coverShare(c, subject, COVER_AREA) : 0, acrossShare(c, subject, planes), filmed.every(x => x === id || sighted(x, frame[x], EMPTY.about))] as const;
     });
     const look = Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
-    const why: EmptyWhy | null = emptyWhy(depths, look, lead, souls, subject, cover, across);
+    // (#11868: with nobody awake a view without anybody is what there is to show)
+    const looked = emptyWhy(depths, look, lead, souls, subject, cover, across), why: EmptyWhy | null = looked === 'none' && !this.up ? null : looked;
     // #7980: a shot of the planner's covered near the lens: the planner is asked for another place for the same subject
     // at once (the shot is left below if it is still covered EMPTY.hold s on)
     if (why === 'cover' && framing.path === 'planner' && emptyMode() !== 'keep') this.stage?.screened?.([pose.position[0], pose.position[1], pose.position[2]]);
@@ -721,7 +724,7 @@ export class WorldBroadcast {
       const bodies = people.map(id => directed(id, frame[id], records[id], carriers, hints?.water, holding));
       // #11377: behind the overview a scene is looked for that the camera can travel to
       const asleep = this.souls ? new Set(people.filter(id => this.souls!.get(id))) : undefined; // (#11099)
-      if (this.overview && !this.leaving) { this.stirs = bodies.some(b => !asleep?.has(b.id) && awake(frame[b.id])); const fit = bodies.filter(b => !this.unfit(b, asleep)), stay = fit.filter(b => !this.walks(b, wallSeconds)); this.travels = new Set((stay.length ? stay : fit).map(b => b.id)); }
+      this.up = bodies.some(b => !asleep?.has(b.id) && activityScore(b.activity).label !== 'sleeping'); if (this.overview && !this.leaving) { this.stirs = bodies.some(b => !asleep?.has(b.id) && awake(frame[b.id])); const fit = bodies.filter(b => !this.unfit(b, asleep)), stay = fit.filter(b => !this.walks(b, wallSeconds)); this.travels = new Set((stay.length ? stay : fit).map(b => b.id)); }
       const to = this.overview ? this.travels : null;
       this.want = late?.size ? wantedOf({ bodies, speaking, now: wallSeconds, landmarks }, late) : [];
       this.wait = wait; this.people = here; for (const id of wait) speaking.delete(id);

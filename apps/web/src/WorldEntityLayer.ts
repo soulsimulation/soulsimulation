@@ -157,9 +157,9 @@ export class WorldEntityLayer {
   /** How the page frames the world it opens on (arrival-shot.ts). LiveWorld hands it over before it hands on the first change: the page's first part
    *  does not carry that file. A layer nobody gives it to plans nothing for the view. */
   opensOn: typeof worldArrivalPose | null = null;
-  /** Where whoever could be the page's first scene is, by the world's records (LiveWorld hands it over: camera/first-souls.ts); null: not known. */
-  awake: (() => readonly (readonly [number, number])[] | null) | null = null;
-  /** Asked once the world's records are here and nothing is built yet: does the page open on the heart of its world (arrival-shot.ts `travels`)? LiveWorld's; with none, no. */
+  /** Where the world's Souls are, by its records (LiveWorld hands it over: camera/souls-at.ts). */
+  souls: (() => readonly (readonly [number, number])[]) | null = null;
+  /** Asked once the world is here and nothing is built yet: does the page open on the heart of its world (arrival-shot.ts `travels`)? LiveWorld's; with none, no. */
   travels: (() => boolean) | null = null;
   /** The address names only a point to look at (place-link.ts): the page opens there, and nothing is planned for the view above. */
   private elsewhere = false;

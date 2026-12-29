@@ -2,7 +2,7 @@
 // first frames and Broadcast's opening, so nothing jumps between them. It is a view from above of the world's heart, where
 // the most is built (camera/heart.ts); a world where nothing stands keeps the framing of what there is (entity-arrival.ts).
 // It is a pose as it is seen: no other lift toward the horizon is added (`asShown` in WorldBroadcast).
-// A phone opens as before (quality-tier.ts `opensOnHeart`), and so does a page that doesn't know in time who is where (`travels`): a world with
+// A phone opens as before (quality-tier.ts `opensOnHeart`), and so does a page where the overview's own part comes too late (`travels`): a world with
 // Souls on its tour's first view, any other on the framing of what was built. The near ring stays round that framing then: round the view's own
 // target it left a far shore bare.
 import { entityArrivalPose } from './entity-arrival.ts';
@@ -12,11 +12,11 @@ import { opensOnHeart } from './quality-tier.ts';
 import { entryWorldSouls, godTourViews } from './world-env.ts';
 import type { Heart, HeartView, Stand, standsOf, Vec3 } from './camera/heart.ts';
 import { heartPiece } from './camera/heart-load.ts';
-import type { Spot } from './camera/first-souls.ts';
+import type { Spot } from './camera/souls-at.ts';
 
 type Model = Parameters<typeof standsOf>[0] & { editSeq?: number; terrain?: { peek(x: number, z: number): number } };
 type ArrivalLayer = { viewBounds(): readonly [number, number, number, number]; arrivalBox?(): readonly [number, number, number, number]; entityCount: number; groundAt: (x: number, z: number) => number | null; groundPeek?: (x: number, z: number) => number | null; arrivalAt(): [number, number] | null;
-  /** Where whoever could be the first scene is, as the world's records have it now (camera/first-souls.ts); null: not known. */ awake?: (() => readonly Spot[] | null) | null };
+  /** Where the world's Souls are, by its records (camera/souls-at.ts): of two settlements it opens on one where somebody is. */ souls?: (() => readonly Spot[]) | null };
 export type WorldArrival = { target: Vec3; eye: Vec3; fov: number;
   /** What Broadcast opens on (WorldBroadcast.opening): this view, or on a phone the tour's. */
   opening: HeartView | FirstTour | null };
@@ -26,7 +26,13 @@ let last: { model: object; key: string; stands: Stand[]; heart: Heart | null; vi
 function standing(layer: ArrivalLayer): NonNullable<typeof last> | null {
   const m = (layer as unknown as { model?: (Model & object) | null }).model, piece = heartPiece(); if (!m || !piece) return null;
   const key = `${m.editSeq ?? ''}:${m.entities.size}`; if (last?.model === m && last.key === key) return last;
-  const stands = piece.standsOf(m); return last = { model: m, key, stands, heart: piece.heartOf(stands, layer.arrivalAt()) };
+  const stands = piece.standsOf(m); return last = { model: m, key, stands, heart: piece.heartOf(stands, layer.arrivalAt(), livesAt(layer)) };
+}
+/** Asked once a page: the view does not go over to another settlement with somebody who walks there while the page is built. */
+const lives = new WeakMap<object, readonly Spot[]>();
+function livesAt(layer: ArrivalLayer): readonly Spot[] {
+  let l = lives.get(layer); if (!l) { try { l = layer.souls?.() ?? []; } catch (e) { console.warn('who is where', e); l = []; } lives.set(layer, l); }
+  return l;
 }
 function heart(layer: ArrivalLayer, aspect: number): HeartView | null {
   const w = standing(layer), m = w?.model as Model | undefined, shape = aspect.toFixed(2), piece = heartPiece(); if (!w || !m || !piece) return null;
@@ -34,25 +40,22 @@ function heart(layer: ArrivalLayer, aspect: number): HeartView | null {
   // PERF-ARRIVAL (#1481): groundPeek is groundAt's height without baking a tile of terrain for each far point
   const ground = layer.groundPeek ?? layer.groundAt, at = performance.now();
   let view: HeartView | null = null;
-  try { view = piece.heartView({ stands: w.stands, arrival: layer.arrivalAt(), woods: piece.woodsOf(m), ranges: piece.rangesOf(m), ground, water: (x, z) => { const y = ground(x, z), bed = m.terrain?.peek(x, z); return y !== null && bed !== undefined && y > bed + .02; }, aspect }); } catch (e) { console.warn('the opening view', e); }
+  try { view = piece.heartView({ stands: w.stands, arrival: layer.arrivalAt(), souls: livesAt(layer), woods: piece.woodsOf(m), ranges: piece.rangesOf(m), ground, water: (x, z) => { const y = ground(x, z), bed = m.terrain?.peek(x, z); return y !== null && bed !== undefined && y > bed + .02; }, aspect }); } catch (e) { console.warn('the opening view', e); }
   Object.assign(probe(), { ms: performance.now() - at, view });
   w.view = { aspect: shape, is: view }; return view;
 }
 const probe = (): object => (globalThis as unknown as { __soulsOpening?: object }).__soulsOpening ??= {};
 
 const asked = new WeakMap<object, boolean>();
-/** #11377: whether a page opens on the heart of its world. Asked first when the world's records are there and nothing is built yet, and that
- *  answer stands for the page. Not where the page doesn't know by then who is where (or the overview's own part has not come,
- *  camera/heart-load.ts): it opens as it did before there was an overview, and waits for nothing. How far off whoever is awake is does not
- *  matter: the camera travels to somebody near, and to the others it cuts (camera/first-move.ts). */
+/** #11377: whether a page opens on the heart of its world. Asked first when the world is there and nothing is built yet, and that answer stands
+ *  for the page. Not where the overview's own part has not come by then (camera/heart-load.ts): the page opens as it did before there was
+ *  an overview, and waits for nothing. It does not depend on who is awake or where, which a page often can't know so early: the camera
+ *  travels to somebody near, and to the others it cuts (camera/first-move.ts). */
 export function travels(layer: ArrivalLayer): boolean {
   if (!opensOnHeart()) return false;
   const had = asked.get(layer); if (had !== undefined) return had;
   if (!(layer as { model?: unknown }).model) return false;
-  const at = performance.now(); let souls: readonly Spot[] | null = null;
-  try { souls = layer.awake?.() ?? null; } catch (e) { console.warn('who is where', e); } // (not known)
-  const is = !!souls && !!heartPiece();
-  Object.assign(probe(), { travels: is, part: !!heartPiece(), souls: souls?.length ?? null, askedMs: performance.now() - at }); // probes
+  const is = !!heartPiece(); Object.assign(probe(), { travels: is }); // probes
   asked.set(layer, is); return is;
 }
 /** The framing of all that is built (entity-arrival.ts). */
