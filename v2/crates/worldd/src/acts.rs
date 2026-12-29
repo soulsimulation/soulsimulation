@@ -3419,6 +3419,15 @@ impl Sight<'_> {
 }
 
 impl Reach for Sight<'_> {
+    fn free_ground(
+        &self,
+        mine: &sim::forms::free_ground::Lain,
+        others: &[sim::forms::free_ground::Lain],
+        again: bool,
+    ) -> Option<sim::forms::free_ground::Free> {
+        self.ground_to_lie(mine, others, again)
+    }
+
     /// #8300: the point on the part where it is now and once moved, the entry as written posed each way.
     fn touch(
         &self,
@@ -4288,6 +4297,7 @@ struct Tie {
     near: Option<i64>,
 }
 
+mod free_ground;
 mod membership;
 mod ways;
 

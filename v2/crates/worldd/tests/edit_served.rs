@@ -4334,6 +4334,8 @@ mod addons;
 mod afloat;
 #[path = "edit_served/arrival_point.rs"]
 mod arrival_point;
+#[path = "edit_served/free_ground.rs"]
+mod free_ground;
 #[path = "edit_served/asked_places.rs"]
 mod asked_places;
 #[path = "edit_served/body_family.rs"]

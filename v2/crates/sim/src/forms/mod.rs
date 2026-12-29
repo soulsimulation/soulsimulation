@@ -112,6 +112,7 @@
 pub mod ahead;
 pub mod amounts;
 mod chance;
+pub mod free_ground;
 mod links;
 mod posture;
 mod recount;
@@ -453,6 +454,10 @@ struct FormRun {
     rounding: bool,
     /// The thing its round holds (the move's target: its step's `on`, or the run's thing), never what blocks it.
     round_held: Option<Id>,
+    /// The way its last walk turned its body as it ended.
+    turned: Option<replica::pose::Quat>,
+    /// The ground its body takes for the step it goes down in (#11864).
+    goes: Option<free_ground::Goes>,
     /// The kinds of its thing and of the things its effects name, as it started ([`amounts::kinds_named`], #8632). One
     /// the world did not hold then is left out: a thing in here and not in the tree is gone since (#9680).
     kinds: BTreeMap<Id, Name>,
@@ -3443,6 +3448,8 @@ impl Forms {
                 round: None,
                 rounding: false,
                 round_held: None,
+                turned: None,
+                goes: None,
             },
         );
         self.by_body.insert(body, run);
@@ -4314,6 +4321,24 @@ impl Forms {
             held.wakes.push(why);
             return;
         }
+        // #11864: an act that ends with its body down on the ground ends on ground that is free.
+        if why == Woke::Walked(Progress::Done)
+            && let Some(fr) = self.runs.get(&run)
+            && fr.runner.next_step().is_none()
+            && let Some(down) = self.ends_down(w, fr)
+        {
+            let step = fr.runner.begun().len();
+            match self.before_down(w, run, (step, down)) {
+                free_ground::Before::Down => {}
+                free_ground::Before::Refused(r) => return self.end_refused(w, run, r, now),
+                free_ground::Before::Walk(walk) => {
+                    if let Some(fr) = self.runs.get_mut(&run) {
+                        fr.runner.walk_next(walk);
+                    }
+                    self.due_again(run, now);
+                }
+            }
+        }
         let emitted = self.out.len();
         let Some(fr) = self.runs.get_mut(&run) else {
             return;
@@ -4441,6 +4466,15 @@ impl Forms {
             return self.finish(w, run, name("left"), now);
         }
         self.handle(w, run, next, now);
+    }
+
+    /// Run `run` was given a walk it had not when its act was due: due again by all it has ahead.
+    fn due_again(&mut self, run: RunId, now: Micros) {
+        if let Some(fr) = self.runs.get_mut(&run) {
+            let ahead = span(fr.runner.ahead(), fr.runner.limits());
+            fr.due = now.saturating_add(ahead).min(fr.intent.expiry);
+            self.late.push(run);
+        }
     }
 
     /// Why run `run`'s effects may not land now (#9214): what its act needs of its thing was decided when it was asked, or
@@ -5152,6 +5186,30 @@ impl Forms {
                     };
                     return self.refused(w, run, r, now);
                 }
+                // #11864: nor is it made where another body or a thing takes the ground its body needs: the body walks to
+                // free ground close by first.
+                if node == body
+                    && let Some(step) = fr.runner.at()
+                {
+                    fr.goes = fr.goes.filter(|_| found.ground);
+                    if let Some(down) = free_ground::Down::of(&found).filter(|_| !in_slot)
+                        && !self.is_down_for(run, step)
+                    {
+                        match self.before_down(w, run, (step, down)) {
+                            free_ground::Before::Down => {}
+                            free_ground::Before::Refused(r) => {
+                                return self.refused(w, run, r, now);
+                            }
+                            free_ground::Before::Walk(walk) => {
+                                self.wake(w, run, Woke::First(walk), now);
+                                return self.due_again(run, now);
+                            }
+                        }
+                    }
+                }
+                let Some(fr) = self.runs.get_mut(&run) else {
+                    return;
+                };
                 // A move that is made lying on a thing too (`Move::lying`: sit-ups on a bench, the sky from a hammock)
                 // by a body lying in a slot, whatever thing that is: the same, its legs stay the slot's. One who sits
                 // there gets nothing by it.
@@ -5672,12 +5730,13 @@ impl Forms {
         for run in settled {
             self.settling.remove(&run);
             // It turns to its thing again from where it stands now (#9248).
-            if let Some(fr) = self.runs.get(&run)
+            if let Some(fr) = self.runs.get_mut(&run)
                 && let Some(q) = arrival(w, fr)
                 && let Ok(d) = w
                     .controller
                     .claim(fr.body, &skills::route::Route::sent(0, 0).shape())
             {
+                fr.turned = Some(q);
                 let _ = w.controller.set(fr.body, d, Part::Facing(q));
                 let _ = w.controller.release(fr.body, d);
             }
@@ -5798,6 +5857,7 @@ impl Forms {
                 if p == Progress::Done
                     && let Some(q) = arrival(w, fr)
                 {
+                    fr.turned = Some(q);
                     let _ = w.controller.set(body, d, Part::Facing(q));
                 }
                 let _ = w.controller.release(body, d);

@@ -509,7 +509,10 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   done on the ground (`ground` in `content/moves`: push-ups, sit-ups, stargazing, yoga) is refused it
   `move-needs-ground`, the move and the slot's thing in its words (#5729): the slot keeps it on its feet. One marked `lying` as well (sit-ups, stargazing) is made by a body lying in a slot, on a
   bench or in a hammock, its legs the slot's; a body that sits is refused it `resource-held`. On open ground
-  or a floor, not in a slot, it makes them as any move. A form
+  or a floor, not in a slot, it makes them as any move, on ground that is free: as long as the body is tall and as wide
+  as it is, with nobody else and no thing in it (#11864, `sim::forms::free_ground`). Where that is not free the body turns,
+  or walks at most 3 m by a walk of its own act; with no such place it is refused `no-free-ground`. An act of its own that
+  ends in a posture on the ground (`sit`, `kneel`, `lie`) does the same before it ends. A form
   whose last walk is to the standing slot it hands the actor into, followed only by moves with no point and pauses,
   is handed in right after that walk, before its moves; its effect lands at that hand-off, and its run holds only that
   slot, not the whole thing (#5873: each dancer's turn holds its own spot, so several dance at once). A standing slot

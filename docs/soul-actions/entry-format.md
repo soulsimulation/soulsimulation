@@ -1807,7 +1807,8 @@ for `aim`) and `phases` in whole microseconds:
 `start_up_us`, `recovery_us` and for a slide `slide_us`. `seated: true` (#4143) marks a move made from a seat (a
 stretch, a slump): a body a seat, a bed or a standing slot holds makes it with its legs left to the slot, which its
 `locomotion` claim and block then skip; any other move that claims the legs is refused there `resource-held`. `ground: true` (#5729) marks a move done on the ground (push-ups, yoga): a body a
-slot holds standing is refused it `move-needs-ground`. `lying: true` marks a move that is made lying on a thing too, whatever the
+slot holds standing is refused it `move-needs-ground`; a body on the ground makes it where nobody else and no thing is in
+the way of its length, a few steps off if need be, and is refused `no-free-ground` where there is no such place (#11864). `lying: true` marks a move that is made lying on a thing too, whatever the
 thing (sit-ups on a gym bench, the sky watched from a hammock): a body lying in a slot makes it with its legs left to
 the slot; one who sits there is refused it as before. `round: {side, turn_us}` (#7374) makes a move go once round
 its contact: from contact the hand on `side` (`left` or `right`) keeps hold of the point while the world's mover takes
