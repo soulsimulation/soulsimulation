@@ -494,6 +494,16 @@ test('#10945: after four pictures in a row from inside a small room one is taken
   const less = () => { places.doors(door); const s: Spotted = { e, score: 0, share: 0 }, i: Spotted = { e: [1, 1.55, 2.3], score: 0, share: 0 }; for (const x of [s, i]) places.rate(x, lead, 58, 16 / 9, []); return s.score - i.score > 5; };
   const seen: boolean[] = []; for (const [k, at] of ([[0.6, 0.6], [5.4, 0.6], [0.6, 4.4], [5.4, 4.4], [e[0], e[2]]] as const).entries()) { places.at(k * 10, two, lead, () => false).stood([at[0], 1.55, at[1]], lead); seen.push(less()); }
   assert.deepEqual(seen.slice(2), [false, true, false]);
+  // (one shot that moves through the room is one picture)
+  places.at(200, two, lead, () => false).stood([0.6, 1.55, 0.6], lead); for (let k = 0; k <= 90; k++) places.at(210 + k / 10, two, lead, () => false).stood([0.6 + k * 0.05, 1.55, 4.4], lead);
+  assert.equal(less(), false);
+});
+
+test('#10945: no place is taken where somebody stands or walks to: they would walk through the lens', () => {
+  const lead: Vec3 = [3, 0, 2.5], score = (e: Vec3, activity: string, c: Vec3 = [9, 0, 9]) => { const s: Spotted = { e, score: 0, share: 0 }, places = new UsedPlaces(); places.at(1, { a: { p: lead, yaw: 0, activity }, c: { p: c, yaw: 0, activity: 'idle' } }, lead, () => true); places.rate(s, lead, 58, 16 / 9, []); return s.score; };
+  const ahead: Vec3 = [5.2, 1.55, 2.9], beside: Vec3 = [3.4, 1.55, 0.6];
+  assert.ok(score(ahead, 'walk') < score(beside, 'walk') - 2 * 50, 'ahead of who walks'); assert.equal(score(beside, 'walk'), 0, 'else who walks is filmed as before');
+  assert.ok(score(ahead, 'idle', [5.3, 0, 2.8]) < score(ahead, 'idle') - 2 * 50, 'where another stands');
 });
 
 test('#10945: a place tried in vain is not tried again before the others, until the one filmed is somewhere else', () => {
