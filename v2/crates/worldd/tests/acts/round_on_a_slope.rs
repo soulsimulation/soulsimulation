@@ -159,7 +159,8 @@ fn on_slope_from([x, z]: [i64; 2]) -> Vec3 {
 
 /// Who walks across somebody who lies goes round the head or the feet on ground that rises as on level ground, wherever
 /// along them the walk's line leads, and also where it leads to a corner first: at the edge of a square of the ground on a
-/// long straight way, or at a block.
+/// long straight way, or at a block. A walker keeps off their middle and both ends, so one that comes slantwise dips a
+/// little nearer to the line between two of them.
 #[test]
 fn i11884_somebody_who_lies_on_a_slope_is_walked_round_as_on_level_ground() {
     type Make = fn() -> Result<Bodies, replica::effects::Refusal>;
@@ -205,7 +206,9 @@ fn i11884_somebody_who_lies_on_a_slope_is_walked_round_as_on_level_ground() {
         };
         let run = lockstep_with(make);
         let (answer, rungs) = walk_in(&run, to, 400);
-        let mut least = i64::MAX;
+        // How near it came to their line, and to its middle and either end, mm.
+        let (mut least, mut end) = (i64::MAX, i64::MAX);
+        let middle = Vec3::new((a.x + z.x) / 2, a.y, (a.z + z.z) / 2);
         let log = run.store.0.lock().unwrap().bytes.clone();
         for rec in recover(&log).unwrap().records {
             if sim::recorder::is_input(&rec) {
@@ -215,16 +218,19 @@ fn i11884_somebody_who_lies_on_a_slope_is_walked_round_as_on_level_ground() {
                 for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                     if b == w1() {
                         least = least.min(sim::spots::to_segment(pose.position, a, z) / 1000);
+                        for at in [a, middle, z] {
+                            end = end.min(sim::spots::flat(pose.position, at) / 1000);
+                        }
                     }
                 }
             }
         }
         println!(
-            "#11884 {name}: {answer:?}, rungs {:?}, nearest {least} mm to the line {a:?} {z:?}, from {from:?} to {to:?}",
+            "#11884 {name}: {answer:?}, rungs {:?}, nearest {end} mm to a point, {least} mm to the line {a:?} {z:?}, from {from:?} to {to:?}",
             names(&rungs)
         );
-        if !matches!(answer, (1, Ok(_))) || !rungs.is_empty() || least < 250 {
-            over.push((name, answer, least));
+        if !matches!(answer, (1, Ok(_))) || !rungs.is_empty() || end < 300 || least < 200 {
+            over.push((name, answer, end, least));
         }
         run.world.stop();
     }
