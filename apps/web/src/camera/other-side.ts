@@ -41,7 +41,7 @@ export function before(P: RoomPlans, p: RoomPlan, e: Vec3, b: Vec3, lens: number
 export class OtherSides implements Sides {
   /** How much of the picture things near the lens take (null: not asked yet), and when another side was last looked for. */
   private beforeIt: number | null = null; private asked = -Infinity;
-  reset(): void { this.beforeIt = null; }
+  reset(): void { this.beforeIt = null; this.asked = -Infinity; }
   due(P: RoomPlans, p: RoomPlan, d: Direct, e: Vec3, fill: number, hidden: boolean, may: boolean, t: number): Side | null {
     const { stood, faces } = d, lead = d.bodies[0], aspect = d.aspect ?? 1.78; if (stood === undefined || !faces?.length) return null;
     if (stood < 1) this.beforeIt = null;
