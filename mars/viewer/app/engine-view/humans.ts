@@ -240,8 +240,6 @@ type View = {
   layBeside?: [number, number];
   /** #11741: what the entry says of the place they lie in: its ends and its slope. */
   layIn?: LieIn;
-  /** #11741: what the entry says of the place they lie in: its ends and its slope. */
-  layIn?: LieIn;
   seatFeet?: Map<string, THREE.Vector3[][]>;
   seatOrigins?: Map<string, DrawnOrigin>;
   ownerArmBase?: NonNullable<DrawnOrigin['arms']>;
