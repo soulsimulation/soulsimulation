@@ -62,12 +62,8 @@ fn int(v: i64) -> Value {
 }
 
 impl Client {
-    pub(crate) fn act(
-        &mut self,
-        verb: &str,
-        target: Option<Id>,
-        parameters: BTreeMap<u64, Value>,
-    ) -> Result<BTreeMap<u64, Value>, String> {
+    /// Asks for an act and does not wait for its answer: a follow has none until it ends.
+    fn send(&mut self, verb: &str, target: Option<Id>, parameters: BTreeMap<u64, Value>) {
         self.2 += 1;
         let i = Intent {
             actor: self.1,
@@ -94,6 +90,15 @@ impl Client {
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
         self.0.write_all(&bytes).unwrap();
+    }
+
+    pub(crate) fn act(
+        &mut self,
+        verb: &str,
+        target: Option<Id>,
+        parameters: BTreeMap<u64, Value>,
+    ) -> Result<BTreeMap<u64, Value>, String> {
+        self.send(verb, target, parameters);
         let a = loop {
             let mut len = [0u8; 4];
             self.0.read_exact(&mut len).expect("an answer");
