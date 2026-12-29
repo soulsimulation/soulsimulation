@@ -228,7 +228,7 @@ fifteen, and the next search took about 0.1 s instead of 0.01 s, with the same a
 | S1 | `find`'s index is let go after ten minutes with no search | 2 h | What a search finds; a search while the index is built again |
 | T1 | The world part in a file of its own, still one Soul a process | 4 h | Entries applied and compared as now; `status`'s counts; `look`'s time |
 | T2 | One saved copy per world and home, one writer | 3 h | A damaged or foreign file is set aside, never read; a Soul whose view differs never reads another's |
-| T3 | The seven files beside `daemon.mjs` hold one Soul's values in an object, not in the module (17 `let`s; with constants and bound references about 147 names) | 3 h | Every command's answer |
+| T3 | The seven files beside `daemon.mjs` hold one Soul's values in an object, not in the module (17 `let`s; with bound references about 147 names) | 3 h | Every command's answer |
 | T4 | `daemon.mjs`'s own state (73 `let` lines, about 113 variables, and about 68 constant maps, sets and lists) in a Soul part that can be made twice; no `process.exit` inside it | 4 h | The order of a stop: last writes, lock, answer; no intent sent twice |
 | T5 | The rule of whose view is read: feeder, take-over when it leaves, a Soul's leaving and coming back | 4 h | No Soul reads what the world keeps from it, tested with a closed container and a field with an audience |
 | T6 | The host: takes a Soul on, lets one go, starts the next process at the limit; errors kept in their Soul | 4 h | `quit` stops one Soul; one login, socket, queue and listener a Soul; two chats with different Souls (#6438) |
