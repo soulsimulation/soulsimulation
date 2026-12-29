@@ -160,7 +160,10 @@ pub fn check(entry: &Json) -> Result<(), String> {
         let at = place(carries[i]);
         at.is_some() && carries[..i].iter().any(|n| place(n) == at)
     });
-    if !one && !returns && let Some(i) = there.next() {
+    if !one
+        && !returns
+        && let Some(i) = there.next()
+    {
         return at(
             &format!("slots.{}.at_mm", carries[i]),
             "a place of its own on the ring: another one lies there already, and the ride would stand still",
