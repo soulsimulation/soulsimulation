@@ -2042,12 +2042,15 @@ impl Sight<'_> {
         }
     }
 
-    /// Where a walk that goes out at the far end `end` of a way ends (#11970): on the ground past it, straight on from the
-    /// way's middle, where that end is an area, so far out that whoever ends within `reach` of the place is off the way.
-    /// Before, it ended as every walk into an area does, on its near side: 1.6 m before the end, on the planks. `None` for
-    /// any other walk, and where no ground past the end lets somebody stand who comes from here: it ends as before.
-    fn past_the_end(&self, body: Id, step: usize, node: Id, end: Vec3, reach: i64) -> Option<Vec3> {
-        const OFF: i64 = 300_000;
+    /// Where a walk that goes out at the far end `end` of a way ends (#11970): on the ground a metre past it, straight on
+    /// from the way's middle, where that end is an area. Before, it ended as every walk into an area does, on its near side:
+    /// 1.6 m before the end, on the planks. The nearest such place to the line on, with nothing between it and the end that
+    /// stops a body. `None` for any other walk, and where there is no such place: it ends as before.
+    fn past_the_end(&self, body: Id, step: usize, node: Id, end: Vec3) -> Option<Vec3> {
+        // From how far out, µm, and between the places tried there; how far to either side.
+        const OUT: i64 = 1_000_000;
+        const PITCH: i64 = 100_000;
+        const SIDE: i64 = 300_000;
         let &(at_step, thing, _) = self.walks.get(&body)?;
         if at_step != step || !self.over.contains(&body) {
             return None;
@@ -2063,14 +2066,36 @@ impl Sight<'_> {
             None => n.place()?.position,
         };
         let [dx, dz] = [end.x - middle.x, end.z - middle.z].map(i128::from);
-        let long = (dx * dx + dz * dz).isqrt();
-        let out = i128::from(2 * reach + OFF);
-        let on = |d: i128| i64::try_from(d * out / long.max(1)).ok();
-        let past = Vec3::new(end.x + on(dx)?, end.y, end.z + on(dz)?);
+        let long = (dx * dx + dz * dz).isqrt().max(1);
+        let spot = |out: i64, side: i64| {
+            let [out, side] = [out, side].map(i128::from);
+            let on = |d: i128| i64::try_from(d / long).ok();
+            let [x, z] = [on(dx * out - dz * side)?, on(dz * out + dx * side)?];
+            Some(Vec3::new(end.x + x, end.y, end.z + z))
+        };
         let me = self.bodies.get(&body)?.pose;
+        let radius = self.builds.get(&body)?.size.radius_mm() * 1000;
         self.with_view(body, |v| {
-            let p = v.stand_near(node, past, reach, None)?;
-            v.stand_reached(node, p, (me.frame.node, me.position))
+            // Where the way's own end covers the ground there, nobody stands on the end's point: what stands beside it says
+            // whether the line on is free.
+            let stood = v.on_map(node, end);
+            let round = OUT + 6 * PITCH + SIDE + radius;
+            let bb = [end.x - round, end.z - round, end.x + round, end.z + round];
+            let solids = match stood {
+                true => Vec::new(),
+                false if node == v.ground() => v.ground_solids_near(bb, thing),
+                false => return None,
+            };
+            (0..=5)
+                .flat_map(|k| [0, SIDE, -SIDE].map(|side| (OUT + k * PITCH, side)))
+                .filter_map(|(out, side)| spot(out, side))
+                .find_map(|p| {
+                    let p = v.stand_reached(node, p, (me.frame.node, me.position))?;
+                    match stood {
+                        true => v.stand_beside(node, p, end),
+                        false => sim::links::swept::clear(&[end, p], &solids, radius).then_some(p),
+                    }
+                })
         })
         .flatten()
     }
@@ -2648,7 +2673,7 @@ impl Geometry for Sight<'_> {
         };
         // A walk to be in an area ends within reach of the area's circle, not of its middle; one over a way, on the
         // other side of it.
-        let past = self.past_the_end(body, step, node, at, reach);
+        let past = self.past_the_end(body, step, node, at);
         let reach = match past {
             Some(_) => reach,
             None => reach.saturating_add(self.area_radius(body, step).unwrap_or(0)),
