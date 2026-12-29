@@ -1,8 +1,8 @@
 # Roadmap
 
 The [constitution](constitution.md) guides design and review. The [vision](vision.md) explains the shared
-world model. [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385) and its current trackers
-set the order and identify holds. The [coordinator](../process/development-coordinator.md) uses
+world model. [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385), one page of eight areas,
+sets the order and names what waits. The [coordinator](../process/development-coordinator.md) uses
 [planning and intake](../process/planning.md) to reconcile findings, approvals and available capacity.
 Older issue links below preserve design history. Check current evidence before assuming a gap.
 

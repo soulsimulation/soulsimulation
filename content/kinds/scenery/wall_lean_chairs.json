@@ -2,8 +2,48 @@
   "format": "souls-entry/1",
   "kind": "eden:wall_lean_chairs",
   "owner": "thing",
+  "points": {
+    "by_left": {"role": "stand", "at_mm": [-950, 0, 985], "yaw_mdeg": 180000},
+    "by_right": {"role": "stand", "at_mm": [950, 0, 985], "yaw_mdeg": 180000}
+  },
+  "slots": {
+    "left": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [-950, 430, 520], "stand": "by_left"},
+    "right": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [950, 430, 520], "stand": "by_right"}
+  },
+  "geometry": {"bounds_mm": [2420, 995, 2000], "solids_mm": [[-950, 500, 250, 270, 0, 0, 430], [950, 500, 250, 270, 0, 0, 430], [0, 600, 400, 400, 0, 0, 450]], "tops": [{"top_mm": 570, "size_mm": [560, 560], "at_mm": [0, 600]}]},
+  "forms": {
+    "sit": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {"seat": {"type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}},
+      "needs": [{"need": "slot_free", "slot": {"arg": "seat"}}],
+      "steps": [{"step": "walk_to", "point": {"arg": "seat"}}, {"step": "sit", "slot": {"arg": "seat"}}],
+      "effects": [{"change": "reparent", "what": "actor", "into": {"arg": "seat"}, "event": "sat_down"}]
+    }
+  },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:wall_lean_chairs",
+    "shape": {
+      "round": 0,
+      "palette": {"seat":"#5f9a94","leg":"#b9bcb8","wood":"#9a8468"},
+      "tags": ["clutter"],
+      "shapes": [
+        {"kind":"box","at":[-950,400,500],"size":[520,60,500],"tint":"seat","collide":false},
+        {"kind":"box","at":[-950,720,260],"size":[520,550,50],"tint":"seat","collide":false},
+        {"kind":"box","at":[-1170,200,500],"size":[40,400,460],"tint":"leg","collide":false},
+        {"kind":"box","at":[-730,200,500],"size":[40,400,460],"tint":"leg","collide":false},
+        {"kind":"box","at":[950,400,500],"size":[520,60,500],"tint":"seat","collide":false},
+        {"kind":"box","at":[950,720,260],"size":[520,550,50],"tint":"seat","collide":false},
+        {"kind":"box","at":[730,200,500],"size":[40,400,460],"tint":"leg","collide":false},
+        {"kind":"box","at":[1170,200,500],"size":[40,400,460],"tint":"leg","collide":false},
+        {"kind":"cyl","at":[0,60,600],"r":400,"h":60,"segments":7,"tint":"wood","collide":false},
+        {"kind":"cyl","at":[0,300,600],"r":160,"h":420,"segments":7,"tint":"wood","collide":false},
+        {"kind":"cyl","at":[0,540,600],"r":400,"h":60,"segments":7,"tint":"wood","collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "Two worn garden chairs and a cable drum for a table.",
     "furniture": "furniture",
