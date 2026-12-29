@@ -4299,6 +4299,55 @@ fn a_forms_walk_ends_facing_the_way_its_stand_point_says() {
     }
 }
 
+/// #11930: who comes down the helter-skelter looks away from the tower: its last point says so.
+#[test]
+fn i11930_the_helter_skelter_ends_looking_away_from_the_tower() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/play/helter_skelter.json");
+    let entry = parse(&std::fs::read_to_string(file).expect("read")).expect("JSON");
+    let mut b = Bench::new();
+    let (body, node) = b.add(&entry, Vec3::new(0, 0, 4_000_000), Vec3::ZERO);
+    let steps = bind(&entry, "slide_down").expect("binds");
+    b.look();
+    let now = b.now;
+    {
+        let (mut w, forms) = b.world();
+        forms
+            .start(
+                &mut w,
+                body,
+                node,
+                intent(body, 0),
+                steps,
+                Vec::new(),
+                Limits::default(),
+                now,
+            )
+            .expect("started");
+    }
+    while b.now < 30_000_000 {
+        b.tick();
+    }
+    let m = b.c.bodies().find(|x| x.id == body).expect("the body");
+    let f = m
+        .pose
+        .orientation
+        .rotate(Vec3::new(1_000_000, 0, 0))
+        .expect("turns");
+    let at = m.pose.position;
+    // The part of its facing that points away from the tower: 1 is straight away.
+    let away = (at.x as f64 * f.x as f64 + at.z as f64 * f.z as f64)
+        / (at.x as f64).hypot(at.z as f64)
+        / 1e6;
+    println!(
+        "#11930 helter-skelter: stands at ({}, {}) mm, away {away:.2}",
+        at.x / 1000,
+        at.z / 1000
+    );
+    assert!(at.x < -2_600_000, "came down: {} mm", at.x / 1000);
+    assert!(away > 0.9, "looks away from the tower: {away:.2}");
+}
+
 /// A form that only goes to its thing and waits there ([`super::only_there`]: Eden's campfire `warm`, a bridge's
 /// `cross`) holds nothing. Seen on a served Eden: while one Soul warmed at the campfire, three asked to sit on its logs
 /// were refused `thing-reserved`. Here, while Ada's wait at the bench runs, the bench is held by nobody; Bea's wait
