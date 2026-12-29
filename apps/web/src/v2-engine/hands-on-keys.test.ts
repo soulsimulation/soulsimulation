@@ -31,8 +31,8 @@ const turned = (deg: number) => { const a = deg * Math.PI / 360; return [Math.ro
 const raw = (n: number, kind: string, parent: number | null, at: number[], rot = [Q, 0, 0, 0], music?: string) => new Map<number, unknown>([[1, id(n)], [2, kind], ...(parent === null ? [] : [[3, id(parent)]] as [number, unknown][]),
   [6, new Map<number, unknown>(music ? [[MUSIC, music]] : [])], [7, new Map<number, unknown>([[2, at], [3, rot]])], [8, new Map([[1, T0]])]]);
 
-/** Where the page has the hands of who stands `out` m before a thing of `kind`, `size` times its kind's, and plays it; and once it has stopped. */
-function playedAt(kind: string, size: number, out: number, askew = 0): [unknown, unknown] {
+/** Where the page has the hands of who stands `out` m before a thing of `kind`, `size` times its kind's, and plays it; in the two pieces of the take after it stopped; and long after. */
+function playedAt(kind: string, size: number, out: number, askew = 0): unknown[] {
   const bridge = new V2Bridge({ rulesVersion: 'test/1' }), give = (m: object) => bridge.receive(m as never);
   const thing = (playing: boolean): NodeRec => ({ ...nodeRec(raw(THING, kind, PLACE, [3 * S, 0, 2 * S], [Q, 0, 0, 0], playing ? 'calm' : 'silent')), scale: Math.round(size * S), ...(playing ? { links: [['eden:player', name(BODY)]] } : {}) }) as NodeRec;
   const body = nodeRec(raw(BODY, 'souls:body@1', PLACE, [3 * S, 0, (2 + out) * S], turned(-90 + askew)));
@@ -40,13 +40,14 @@ function playedAt(kind: string, size: number, out: number, askew = 0): [unknown,
   for (let s = 0; s < 10; s += 0.5) give({ t: 'part', p: { number: s * 2, from: T0 + s * S, to: T0 + (s + 0.5) * S, nodes: s === 2 ? [thing(true)] : s === 6 ? [thing(false)] : [], removed: [], samples: [] } });
   const at = (s: number) => { const tick = (T0 + s * S) / TICK_US, c = [...bridge.view.takes.chunks as unknown as { take: unknown; fromTick: number; toTick: number }[]].reverse().find((x) => x.fromTick <= tick && tick < x.toTick)!;
     return Object.entries(sampleTake(c.take as Take, s + (T0 - c.fromTick * TICK_US) / S).entities).flatMap(([k, e]) => (k.startsWith(entity) ? [(e as { state: { playedAt?: unknown } }).state.playedAt] : []))[0]; };
-  return [at(4), at(8.9)];
+  return [at(4), at(6.2), at(6.7), at(8.9)];
 }
 
 test('where the hands go is the place the thing names for it, at its own size, from where the body is', () => {
   for (const size of [0.8, 1, 1.25]) for (const askew of [0, 20, -20]) {
-    const [plays, after] = playedAt('eden:keyboard_stand@1', size, 0.45, askew), want = [0.45 - 0.06 * size, 0.858 * size, 0, size, -askew * Math.PI / 180];
+    const [plays, goes, gone, after] = playedAt('eden:keyboard_stand@1', size, 0.45, askew), want = [0.45 - 0.06 * size, 0.858 * size, 0, size, -askew * Math.PI / 180];
     assert.ok(Array.isArray(plays) && want.every((x, i) => Math.abs((plays as number[])[i] - x) < 0.002), `${size}: ${JSON.stringify(plays)}, not ${JSON.stringify(want)}`);
+    assert.deepEqual([goes, gone], [plays, plays], 'the hands come away from the same place');
     assert.equal(after ?? null, null, 'and none long after');
   }
   assert.equal(playedAt('eden:drum_kit@1', 1, 0.45)[0] ?? null, null, 'a thing that names no such place');

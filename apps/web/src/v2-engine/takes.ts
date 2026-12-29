@@ -869,8 +869,8 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // A card player's cards are the hand the world puts in its hand (#8219), drawn from heldEntries like any held thing.
       const nextInstrument = nextActivity === 'play-music' ? solo ?? instrumentOf(seat?.of) ?? instrumentOf(prop ?? undefined) : null;
       if (k < ticks && nextInstrument !== (instrument ?? null) && (nextInstrument !== null || instrument !== undefined)) { changes.push([k, b.entity, 'instrument', nextInstrument]); instrument = nextInstrument; }
-      // #12026: and where its hands go on that thing. It stays said when the playing is over: the hands come away from there
-      const at = nextActivity === 'play-music' ? solo ? playedAt(b.plays, t, p, heading) : null : undefined, playedNow = JSON.stringify(at ?? null);
+      // #12026: and where its hands go on that thing. It is still said just after the playing: the hands come away from there
+      const at = nextActivity !== 'play-music' ? playedAt(b.plays, t, p, heading) ?? undefined : solo ? playedAt(b.plays, t, p, heading) : null, playedNow = JSON.stringify(at ?? null);
       if (k < ticks && at !== undefined && playedNow !== (playedKey ?? 'null')) { changes.push([k, b.entity, 'playedAt', at]); playedKey = playedNow; }
       const nextHeard = !!solo && nextActivity === 'play-music'; // #11931: that music is the thing's own: the page adds none (sound-plan.ts `scoredFor`)
       if (k < ticks && nextHeard !== heardAtThing) { changes.push([k, b.entity, 'heardAtThing', nextHeard]); heardAtThing = nextHeard; }

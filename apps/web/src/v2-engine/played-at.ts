@@ -18,9 +18,11 @@ export function handsAt(places: readonly PlayedAt[], p: readonly number[], headi
   }).filter(([ahead, up, right]) => ahead > 0 && ahead < BEFORE && up > 0 && Math.abs(right) < BESIDE);
   return near.sort((a, b) => Math.hypot(a[0], a[2]) - Math.hypot(b[0], b[2]))[0] ?? null;
 }
-/** #12026: where the hands of whoever plays by the record at `t` go (`handsAt`). */
+/** How long after the last note its place is still said, µs: a little more than the hands take to come away (PIANO_FADE). */
+const LETS_GO = 1_000_000;
+/** #12026: where the hands of whoever plays by the record at `t`, or did until just before, go (`handsAt`). */
 export function playedAt(plays: readonly Plays[] | undefined, t: number, p: readonly number[], heading: number): ReturnType<typeof handsAt> {
-  let now: Plays | undefined;
-  for (const q of plays ?? []) { if (q.at > t) break; now = q; }
-  return handsAt(now?.hands?.(t) ?? [], p, heading);
+  let last: Plays | undefined, over = Infinity;
+  for (const q of plays ?? []) { if (q.at > t) break; if (q.hands) [last, over] = [q, Infinity]; else if (over === Infinity) over = q.at; }
+  return last && t - over < LETS_GO ? handsAt(last.hands!(t), p, heading) : null;
 }
