@@ -120,8 +120,8 @@ impl Forms {
         if fr.node != fr.body || fr.long.is_some() {
             return None;
         }
-        let kind = w.tree.node(w.tree.handle(fr.body)?)?.kind();
-        let field = of_kind(&self.postures, kind.as_str())?;
+        let node = w.tree.node(w.tree.handle(fr.body)?)?;
+        let field = of_kind(&self.postures, node.kind().as_str())?;
         fr.effects.iter().find_map(|e| match e {
             form_runner::Effect::Set { field: f, to } if f == field => Down::posture(to),
             _ => None,

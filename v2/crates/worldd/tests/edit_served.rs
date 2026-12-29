@@ -4334,8 +4334,6 @@ mod addons;
 mod afloat;
 #[path = "edit_served/arrival_point.rs"]
 mod arrival_point;
-#[path = "edit_served/free_ground.rs"]
-mod free_ground;
 #[path = "edit_served/asked_places.rs"]
 mod asked_places;
 #[path = "edit_served/body_family.rs"]
@@ -4356,6 +4354,8 @@ mod creator_timed;
 mod follows;
 #[path = "edit_served/fork_start.rs"]
 mod fork_start;
+#[path = "edit_served/free_ground.rs"]
+mod free_ground;
 #[path = "edit_served/ground_palette.rs"]
 mod ground_palette;
 #[path = "edit_served/hand_up.rs"]
