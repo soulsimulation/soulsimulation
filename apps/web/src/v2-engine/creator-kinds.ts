@@ -54,7 +54,7 @@ import { LIGHT } from '../gen-mesh/light-on.ts';
 export { heldKindOf } from './held-kind.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
-type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
+type NodeLike = { id: string; kind: string; parent: string | null; scale?: number; pos?: [number, number, number]; rot?: [number, number, number, number];
   def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][]; weathered?: number[];
   line?: number[][]; lineWidth?: number; openings?: number[][]; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; surfaces?: [number, number[][]][]; gone?: true; name?: string | null; roam?: object };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
@@ -551,7 +551,8 @@ export class CreatorKinds {
     if (n.kind.startsWith('souls:') || isFrame(n.kind) || !n.solids?.length) return null;
     let d = this.boxes.get(n.kind);
     if (d === undefined) {
-      const s = n.solids.filter((r) => r.length >= 7 && r.slice(0, 7).every(Number.isFinite));
+      const size = (n.scale || 1_000_000) / 1_000_000; // #11544: its solids are as large as it is, the kind's picture is drawn at its size
+      const s = n.solids.filter((r) => r.length >= 7 && r.slice(0, 7).every(Number.isFinite)).map((r) => r.map((v, i) => (i < 7 && i !== 4 ? v / size : v)));
       const bounds = [Math.max(0, ...s.map((r) => 2 * (Math.abs(r[0]) + r[2]))), Math.max(0, ...s.map((r) => r[6])), Math.max(0, ...s.map((r) => 2 * (Math.abs(r[1]) + r[3])))];
       d = s.length && bounds.every((x) => x > 0) ? kindDef(n.kind, new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind: plain(n.kind), geometry: { bounds_mm: bounds } }))) : null;
       this.boxes.set(n.kind, d);
@@ -863,12 +864,14 @@ export class CreatorKinds {
       // #6895: a thing placed on an outline (`place --rect`, `--size`) is drawn on it, as the world lays its places
       const outline = outlineParam(n);
       const ref = d ? d.def.ref : old!, mm = (p: readonly number[]) => p.map((v) => Math.round(v * 1000)).join();
-      const key = JSON.stringify([ref, mm(to.p), [to.yaw, ...(to.tilt ?? [])].map((v) => Math.round(v * 1000)), shown ?? null, outline ?? null]), e = m.entities.get(eid);
+      // #11544: its own size, of its kind's; one laid on an outline is as large as that
+      const size = outline || !n.scale ? 1 : n.scale / 1_000_000;
+      const key = JSON.stringify([ref, mm(to.p), [to.yaw, ...(to.tilt ?? [])].map((v) => Math.round(v * 1000)), shown ?? null, outline ?? null, ...(size === 1 ? [] : [size])]), e = m.entities.get(eid);
       live.add(eid);
       // #8874: and the layer draws it so: of two diffs with one sequence it applies the first, which may be an older one (a
       // thing painted, turned or switched right after it was placed, with no picture of the page in between)
       const turn = (v?: number | number[]) => { const [y = 0, x = 0, z = 0] = [v ?? 0].flat(); return mm([y, x, z]); };
-      if (this.sent.get(eid) === key && e?.def === ref && mm(e.p ?? []) === mm(to.p) && turn(e.r) === turn([to.yaw, ...(to.tilt ?? [])])
+      if (this.sent.get(eid) === key && e?.def === ref && mm(e.p ?? []) === mm(to.p) && turn(e.r) === turn([to.yaw, ...(to.tilt ?? [])]) && ((e as Json).s ?? 1) === size
         && holds(e.state, shown) && holds(obj((e as Json).params)?.outline, outline) && !(d && need(d.def))) return;
       if (d && need(d.def)) give(d.def);
       if (this.inHands.delete(eid) && !m.entities.has(eid)) hand(eid);
@@ -881,7 +884,7 @@ export class CreatorKinds {
       if (to.tilt) this.tilted.add(eid); else this.tilted.delete(eid);
       // #8371: a thing of a kind whose entry says it is ground cover, placed on an outline, covers it (ground-cover-recipe.ts)
       const cover = outline ? (d && 'cover' in d ? d.cover : KIND_COVER[plain(n.kind)]) : undefined;
-      upserts.push({ id: eid, def: ref, in: { parent: 'world' }, p: [...to.p], r, ...(shown !== undefined ? { state: shown } : {}), ...(outline ? { params: { outline } } : {}), ...(cover ? { cover } : {}) });
+      upserts.push({ id: eid, def: ref, in: { parent: 'world' }, p: [...to.p], r, ...(size === 1 ? {} : { s: size }), ...(shown !== undefined ? { state: shown } : {}), ...(outline ? { params: { outline } } : {}), ...(cover ? { cover } : {}) });
       if ((this.borne.size || this.confirmed.size) && m.entities.has(eid) && (within(this.nodes, id, this.borne) || within(this.nodes, id, this.confirmed))) glides.push(eid);
       this.sent.set(eid, key);
     };
