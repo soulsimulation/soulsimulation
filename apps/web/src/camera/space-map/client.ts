@@ -31,32 +31,25 @@ export function forMap(msg: { t: string; s?: unknown; p?: unknown; scene?: unkno
   return read.nodes.length || read.removed.length ? { t: 'part', p: read } : null;
 }
 
-/** How long after its first tiles the worker of a map that is drawn once goes on, ms: what came while it drew is still drawn. */
-export const ONCE_REST_MS = 2000;
-/** `once`: a world of at least so many records is drawn once and its worker let go, with all it holds (#8120: some 275 MB of the page in
- *  Eden, measured in Apple's engine, more than a phone's Safari has to spare): the camera keeps the map of the world as the page found it, without later edits. A new snapshot starts
- *  another, also while the first still draws. */
-export function startSpaceMap(make: () => Worker = () => new Worker(new URL('./space-map.worker.ts', import.meta.url), { type: 'module' }), once: number | null = null): SpaceMapClient {
-  const map = new SpaceMap(), stats = { lastMs: 0, updates: 0, changes: 0 };
-  let worker: Worker | null = null, drawnOnce = false, rest: ReturnType<typeof setTimeout> | undefined;
-  const letGo = () => { clearTimeout(rest); rest = undefined; worker?.terminate(); worker = null; };
-  const start = () => {
-    const w = worker = make();
-    w.addEventListener('message', (e: MessageEvent<SpaceOut>) => {
-      if (e.data?.t !== 'tiles' || w !== worker) return;
-      const u = e.data.u; if (u.tiles.length || u.gone.length || u.water?.length || u.terrain) stats.changes++;
-      map.apply(u); stats.lastMs = e.data.ms; stats.updates++;
-      if (drawnOnce) rest ??= setTimeout(letGo, ONCE_REST_MS);
-    });
-  };
-  start();
+const mapWorker = () => new Worker(new URL('./space-map.worker.ts', import.meta.url), { type: 'module' });
+export function startSpaceMap(make: () => Worker = mapWorker): SpaceMapClient {
+  const map = new SpaceMap(), worker = make(), stats = { lastMs: 0, updates: 0, changes: 0 };
+  worker.addEventListener('message', (e: MessageEvent<SpaceOut>) => {
+    if (e.data?.t !== 'tiles') return;
+    const u = e.data.u; if (u.tiles.length || u.gone.length || u.water?.length || u.terrain) stats.changes++;
+    map.apply(u); stats.lastMs = e.data.ms; stats.updates++;
+  });
   return {
     map, stats,
-    feed(msg) {
-      const m = forMap(msg); if (!m) return;
-      if (m.t === 'snapshot') { if (drawnOnce) letGo(); drawnOnce = once !== null && m.s.nodes.length >= once; if (!worker) start(); }
-      worker?.postMessage(m);
-    },
-    stop: letGo,
+    feed(msg) { const m = forMap(msg); if (m) worker.postMessage(m); },
+    stop() { worker.terminate(); },
   };
+}
+
+/** #8120: on a phone, the map of a world of at least `once` records is drawn once, later and in slices (once.ts); a smaller world's is kept as above. */
+export function startSpaceMapLater(once: number, make?: () => Worker): SpaceMapClient {
+  const map = new SpaceMap(), stats = { lastMs: 0, updates: 0, changes: 0 }, early: Parameters<SpaceMapClient['feed']>[0][] = [];
+  let on: SpaceMapClient | null = null, stopped = false;
+  void import('./once.ts').then((m) => { if (stopped) return; on = m.startMapOnce(once, make ?? mapWorker, map, stats); for (const e of early.splice(0)) on.feed(e); });
+  return { map, stats, feed(e) { if (on) on.feed(e); else if (!stopped) early.push(e); }, stop() { stopped = true; early.length = 0; on?.stop(); } };
 }
