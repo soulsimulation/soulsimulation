@@ -7,6 +7,7 @@ import { worldKey } from '../world-path.ts';
 import { BASE } from '../base-path.ts';
 import { worldKeyFrom } from '../snapshot-prefetch.ts';
 import { local } from '../browser-storage.ts';
+import { loadAlone } from '../quietly.ts';
 
 /** The page's sign-in as far as the hint needs it (auth-session.ts Session). */
 export type HintSession = { ready: boolean; authed: boolean; scope?: string | null; label: string | null };
@@ -57,7 +58,7 @@ export function ownsHint(subject: string): boolean {
 }
 /** The world's exchange, which God Mode's panel waits for, asked with the provider's `token` beside the world's sign-in
  *  check instead of after it: for the hint's own sign-in only, and once, since the creator's `who` takes that answer. */
-export async function exchangeBesideCheck(subject: string, token: string, load = () => import('../v2-engine/creator-socket.ts')): Promise<void> {
+export async function exchangeBesideCheck(subject: string, token: string, load = () => loadAlone(() => import('../v2-engine/creator-socket.ts'))): Promise<void> {
   if (!ownsHint(subject)) return;
   try { (await load()).askEarly(subject, token); } catch { /* the panel asks, as before */ }
 }
