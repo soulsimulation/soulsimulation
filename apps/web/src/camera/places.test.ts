@@ -96,15 +96,15 @@ test('what is built is looked at once for each state of it, however often the vi
   const [, c] = reads({ things: [...seen, ...things(village(3000, 0, 8, 15))] }); assert.equal(c.filter(v => v.label === 'Overview').length, 3);
 });
 
-test('#11980: a settlement that is one building is one view, a dull one beside a town; a hamlet is not', () => {
+test('#11980: a lone house beside a town is one view, a dull one; with a Soul in it, tall, or a hamlet it keeps its views, and so does the town', () => {
   type T = { p: number[]; top: number }; const row = (x: number, z: number, n: number, high: number): T[] => Array.from({ length: n }, (_, k) => ({ p: [x + k * 8, 0, z], top: high }));
-  const town = Array.from({ length: 8 }, (_, k) => row(0, k * 8, 8, 8)).flat(), camp = [...row(600, 0, 4, 3), ...row(600, 40, 4, 3)];
-  const views = (things: T[], bodies: { p: number[] }[] = []) => viewsFor({ named: [], bodies, bounds: [-50, -50, 1300, 100], built: things.length, things, daylight: .8, sun: null }), there = (list: ReturnType<typeof views>, x: number) => list.filter(v => Math.abs(v.target[0] - x) < 60);
-  const lone = there(views([...town, ...row(600, 0, 7, 3)]), 620); assert.deepEqual(lone.map(v => [v.label, v.dull]), [['Overview', true]]);
-  assert.deepEqual(there(views([...town, ...row(600, 0, 7, 3)], [at(620, 5)]), 620).map(v => [v.label, v.dull]), [['Overview', undefined]], 'with a Soul in it');
-  // (a tall one fills its picture: one view, not a dull one; two rows apart are a hamlet, with its houses)
-  const tall = there(views([...town, ...row(600, 0, 7, 40)]), 620); assert.deepEqual(tall.map(v => [v.label, v.dull]), [['Overview', undefined]]);
-  const two = there(views([...town, ...camp]), 612); assert.ok(two.length > 1 && two.every(v => !v.dull), two.map(v => v.id).join());
+  // (the town is all one cluster too: its lanes are narrow)
+  const town = Array.from({ length: 8 }, (_, k) => row(0, k * 8, 8, 8)).flat(), house = row(600, 0, 7, 3), camp = [...row(600, 0, 4, 3), ...row(600, 40, 4, 3)];
+  const views = (things: T[], bodies: { p: number[] }[] = []) => viewsFor({ named: [], bodies, bounds: [-50, -50, 1300, 100], built: things.length, things, daylight: .8, sun: null }), far = (list: ReturnType<typeof views>) => list.filter(v => v.target[0] > 500);
+  const all = views([...town, ...house]), lone = far(all); assert.deepEqual(lone.map(v => v.dull), [true]);
+  assert.equal(fills(lone[0], [...town, ...house]), Math.max(...far(views([...town, ...house], [at(620, 5)])).map(v => fills(v, [...town, ...house]))), 'its fullest');
+  assert.deepEqual(all.filter(v => v.target[0] < 500).map(v => [v.label, v.dull]), [['Overview', undefined], ['Built place', undefined]], 'the town keeps both');
+  for (const [why, list] of [['a Soul in it', views([...town, ...house], [at(620, 5)])], ['tall', views([...town, ...row(600, 0, 7, 40)])], ['a hamlet', views([...town, ...camp])]] as const) assert.ok(far(list).length > 1 && far(list).every(v => !v.dull), why);
 });
 
 test('#10945: a view with next to nothing standing in it is none while the world has fuller ones, whatever lies there', () => {

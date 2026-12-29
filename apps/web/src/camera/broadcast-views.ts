@@ -186,9 +186,9 @@ function filled(views: FoundView[], things: NonNullable<ViewsIn['things']>, know
  *  `builtPlaces` give them, or, in a world with several settlements, for each of the first PLACES_MOST an overview of its
  *  heart and its largest built places, the settlement with more Souls or more light first. */
 export const PLACES_MOST = 3;
-/** #11980: a settlement that is all one building gives its overview alone, not the building once more; filled less than this much of the world's
- *  fullest view, and with no Soul in it, it is a dull one (a single house on a plain). */
-export const DULL_BESIDE = 1 / 3;
+/** #11980: a settlement that is all one building, with no Soul in it and its fullest view filled less than this much of the world's fullest, gives
+ *  that one view, a dull one: a single house on a plain, whose overview and largest built place are the same picture. */
+export const DULL_BESIDE = 1 / 2;
 function worldViews(i: ViewsIn): FoundView[] {
   const ground = i.ground ?? (() => null), at = (p: readonly number[]) => ({ x: p[0], z: p[2] }), w = settled(i.things ?? [], i.lights ?? [], i.bounds);
   if (w.places.length < 2) return filled([worldOrbit(w.box, i.built, ground, i.sun), ...framed(w.built[0], i.sun)], i.things ?? [], w.fills);
@@ -198,7 +198,7 @@ function worldViews(i: ViewsIn): FoundView[] {
     return { views, one: built.length === 1 && built[0].cl.n === pl.things.length, souls: pl.souls };
   });
   const most = Math.max(...each.flatMap(e => e.views.map(full)));
-  return each.flatMap(({ views, one, souls }) => !one ? views : !souls && full(views[0]) < most * DULL_BESIDE ? [{ ...views[0], dull: true as const }] : [views[0]]);
+  return each.flatMap(({ views, one, souls }) => { const best = views.reduce((a, b) => full(b) > full(a) ? b : a); return one && !souls && full(best) < most * DULL_BESIDE ? [{ ...best, dull: true as const }] : views; });
 }
 type Settled = { key: string; places: Settlement[]; built: BuiltSpot[][]; box: ViewsIn['bounds']; /** (how much each view of it is filled) */ fills: Map<string, number> };
 let last: Settled | null = null;
