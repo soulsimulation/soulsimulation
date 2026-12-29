@@ -230,12 +230,7 @@ fn header(zone: Id) -> Header {
         (5, Value::Uint(0)),
         (
             6,
-            Value::Array(
-                KINDS
-                    .iter()
-                    .map(|k| Value::Text(name(&full(k))))
-                    .collect(),
-            ),
+            Value::Array(KINDS.iter().map(|k| Value::Text(name(&full(k)))).collect()),
         ),
         (7, Value::Array(Vec::new())),
     ]));
@@ -684,7 +679,10 @@ fn i11933_a_yes_with_one_of_the_two_in_a_chair_says_who_has_to_get_up() {
     // The one who asks sits: the one who says yes is told so.
     c[2].sit(chair());
     assert!(run.seated(soul(3)), "Soul 3 is seated again");
-    let dance = run.created(DANCE, &c[2].offer(DANCE, 2).expect("offered from the chair"));
+    let dance = run.created(
+        DANCE,
+        &c[2].offer(DANCE, 2).expect("offered from the chair"),
+    );
     let got = c[1].accept(dance);
     println!("i11933: a dance offered from the chair: {got:?}");
     assert_eq!(got, Err(THEY.to_owned()));

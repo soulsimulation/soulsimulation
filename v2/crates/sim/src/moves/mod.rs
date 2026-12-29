@@ -544,7 +544,12 @@ pub fn legs_left(mv: &Move, rests: bool, stance: Option<Stance>) -> bool {
 
 /// Whether `mv` takes the legs, by its claims or by what it blocks.
 pub fn takes_legs(mv: &Move) -> bool {
-    let legs = |w: &Want| matches!(w, Want::All(Class::Locomotion) | Want::One(Class::Locomotion));
+    let legs = |w: &Want| {
+        matches!(
+            w,
+            Want::All(Class::Locomotion) | Want::One(Class::Locomotion)
+        )
+    };
     mv.claims.iter().any(legs) || mv.blocks.contains(&Class::Locomotion)
 }
 

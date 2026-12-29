@@ -3731,8 +3731,9 @@ fn gets_up_for(
         Stance::Stand => return None,
     };
     let held = |mv: &Name| {
-        sim::moves::named(library, tree, mv)
-            .is_some_and(|m| sim::moves::takes_legs(&m) && !sim::moves::legs_left(&m, rests, stance))
+        sim::moves::named(library, tree, mv).is_some_and(|m| {
+            sim::moves::takes_legs(&m) && !sim::moves::legs_left(&m, rests, stance)
+        })
     };
     (kind.paired().is_some() || role.moves().any(held)).then_some(how)
 }
@@ -6163,7 +6164,8 @@ impl Engine {
                 }
                 // #11933: near enough, but one of the two rests where the activity's moves need its legs: said as it is,
                 // to the one who answers first.
-                if let (Some((kind, asker)), Some(names)) = (e.offered(offer), e.offered_roles(offer))
+                if let (Some((kind, asker)), Some(names)) =
+                    (e.offered(offer), e.offered_roles(offer))
                 {
                     for (b, role) in [(a.body, names[1]), (asker, names[0])] {
                         if let Some(role) = kind.role(role)
