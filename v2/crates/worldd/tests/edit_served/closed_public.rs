@@ -61,14 +61,14 @@ type Span = (i64, i64, bool);
 /// What a view was sent: each entry's world time and bytes, as they come.
 pub(super) type Seen = Arc<std::sync::Mutex<Vec<(i64, Vec<u8>)>>>;
 
-struct Told {
-    place: &'static str,
-    entries: Vec<(i64, Vec<u8>)>,
+pub(super) struct Told {
+    pub(super) place: &'static str,
+    pub(super) entries: Vec<(i64, Vec<u8>)>,
 }
 
 impl Told {
     /// Each entry that names `id` from `from` until `to`, as the words of its events and its node.
-    fn naming(&self, id: Id, from: i64, to: i64) -> Vec<String> {
+    pub(super) fn naming(&self, id: Id, from: i64, to: i64) -> Vec<String> {
         self.entries
             .iter()
             .filter(|(at, b)| (from..to).contains(at) && has(b, id))
@@ -193,9 +193,9 @@ pub(super) fn stream_past(w: &Seeded, t: i64) -> (PathBuf, Pointer, Vec<u8>) {
     }
 }
 
-/// The public stream as its reader plays it, once it shows the world to `t`: its entries, whether the public state
-/// holds `id` after each part that ends by each of `times`, and each part's span with whether it holds `id` after it.
-fn stream(w: &Seeded, t: i64, id: Id, times: &[i64]) -> (Told, Vec<bool>, Vec<Span>) {
+/// The public stream's reader at its baseline, the folder of its parts and how many there are, once it shows the world
+/// past `t`.
+pub(super) fn reader(w: &Seeded, t: i64) -> (PublicPlayer, PathBuf, u64) {
     let (dir, pointer, raw) = stream_past(w, t);
     let Value::Map(fields) = decode(&raw).unwrap().value else {
         panic!("a pointer")
@@ -207,9 +207,16 @@ fn stream(w: &Seeded, t: i64, id: Id, times: &[i64]) -> (Told, Vec<bool>, Vec<Sp
     let header = std::fs::read(headers.join(replica::encode::to_hex(&pointer.header))).unwrap();
     let parts = dir.join("g").join(replica::encode::to_hex(generation));
     let baseline = std::fs::read(parts.join("baseline")).unwrap();
-    let mut player = PublicPlayer::start(&header, &baseline).unwrap();
+    let player = PublicPlayer::start(&header, &baseline).unwrap();
+    (player, parts, pointer.newest.map_or(0, |n| n + 1))
+}
+
+/// The public stream as its reader plays it, once it shows the world to `t`: its entries, whether the public state
+/// holds `id` after each part that ends by each of `times`, and each part's span with whether it holds `id` after it.
+fn stream(w: &Seeded, t: i64, id: Id, times: &[i64]) -> (Told, Vec<bool>, Vec<Span>) {
+    let (mut player, parts, count) = reader(w, t);
     let (mut entries, mut held, mut spans) = (Vec::new(), vec![false; times.len()], Vec::new());
-    for n in 0..=pointer.newest.unwrap() {
+    for n in 0..count {
         let bytes = std::fs::read(parts.join(n.to_string())).unwrap();
         let p = StreamPart::read(&bytes).unwrap();
         player.play(&bytes).expect("the public reader plays it");
@@ -241,7 +248,12 @@ pub(super) fn streamed(w: &Seeded, t: i64) -> Vec<(i64, Vec<u8>)> {
 
 /// The saved bundles in the world's public history, once they hold an entry at `t`: their entries, every bundle's bytes
 /// and whether the world a bundle gives back holds `id` at each of `times`.
-fn bundles(w: &Seeded, t: i64, id: Id, times: &[i64]) -> (Told, Vec<Vec<u8>>, Vec<bool>) {
+pub(super) fn bundles(
+    w: &Seeded,
+    t: i64,
+    id: Id,
+    times: &[i64],
+) -> (Told, Vec<Vec<u8>>, Vec<bool>) {
     let header = Header::read(&std::fs::read(w.dir.join("header")).unwrap()).unwrap();
     let history = w.dir.join("history");
     let read = |key: &str| -> Bundle {

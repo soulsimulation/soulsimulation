@@ -1,5 +1,22 @@
 import * as THREE from 'three';
-import {installGroundOcclusion} from './WorldGroundOcclusion.ts';
+import {installGroundOcclusion,WorldMapTexture} from './WorldGroundOcclusion.ts';
+/** A roof takes no light from the lamps under it: how much of a pool a surface keeps, by how far it lies above the pool's
+ *  base (`rise`, metres) and how far it faces up (`up`: 1 a floor, 0 a wall, -1 a ceiling). Walls, ceilings and everything
+ *  below ROOF_FROM keep all of it. The ground never loses any: poolBase lifts a pool's base where the ground about it climbs.
+ *  Only in a world with no light on an upper storey (setUnderRoofs): storeys that share a layer share a mean floor, and an
+ *  upstairs floor would be taken for a roof. There every light stays as it was. */
+const ROOF_FROM=2,ROOF_FULL=2.5;
+export const UNDER_ROOF_GLSL=`float edenUnderRoof(float rise,float up){
+ return 1.0-smoothstep(${ROOF_FROM.toFixed(2)},${ROOF_FULL.toFixed(2)},rise)*smoothstep(0.35,0.75,up);
+}`;
+/** A pool's base: the ground under its lamp, but no more than CLIMB below the highest ground its light reaches (a path up a
+ *  hill), nor HANGS below the lamp itself (a floor under a high lamp). On ground that climbs less it is the ground. */
+const CLIMB=1.75,HANGS=3,RING=Array.from({length:8},(_,i)=>[Math.cos(i*Math.PI/4),Math.sin(i*Math.PI/4)] as const);
+export function poolBase(ground:(x:number,z:number)=>number|null,x:number,z:number,base:number,reach:number,lampY=base):number{
+ let high=-Infinity;
+ for(const r of [reach*.75,reach*1.5])for(const [c,s] of RING)high=Math.max(high,ground(x+c*r,z+s*r)??-Infinity);
+ return Math.max(base,high-CLIMB,lampY-HANGS);
+}
 /** Night lighting as a world-space light map, not as many real point lights.
  *
  * Every lit built-in material (lambert/phong/standard/physical/toon) samples
@@ -155,8 +172,6 @@ export const EDEN_NIGHT_PATHS:readonly (readonly [number,number])[][]=Object.fre
  [[9,-12],[9,-28],[9,-40]],
 ]);
 const SIZE=[1536,1024] as const;
-/** A DataTexture that uniform cloning shares rather than copies, so one repaint reaches every compiled material. */
-class SharedDataTexture extends THREE.DataTexture{override clone(){return this as this;}}
 /** Paint sources into a float RGB map, then soft-saturate so clusters glow
  * brighter without blowing out (diffuse pooling rather than spotlights). Alpha
  * carries the light-weighted ground height under the pools. */
@@ -189,8 +204,7 @@ function paintInto(data:Uint8Array,sources:readonly NightSource[],paths:readonly
   const base=wt>1e-4?acc[k+3]/wt:0;data[k+3]=Math.round(255*Math.min(1,Math.max(0,(base-BASE_MIN)/BASE_RANGE)));}
 }
 export function paintNightMap(sources:readonly NightSource[],paths:readonly (readonly [number,number])[][],bounds:NightBounds=NIGHT_MAP_BOUNDS){
- const [w,h]=SIZE,data=new Uint8Array(w*h*4);if(sources.length||paths.length)paintInto(data,sources,paths,bounds);
- const texture=new SharedDataTexture(data,w,h,THREE.RGBAFormat);texture.magFilter=THREE.LinearFilter;texture.minFilter=THREE.LinearMipmapLinearFilter;texture.generateMipmaps=true;texture.wrapS=texture.wrapT=THREE.ClampToEdgeWrapping;texture.needsUpdate=true;
+ const texture=new WorldMapTexture(SIZE);if(sources.length||paths.length)paintInto(texture.points(),sources,paths,bounds);
  return texture;
 }
 // Shared uniform objects: plain {x,y,z,w} so three's per-material uniform
@@ -198,11 +212,14 @@ export function paintNightMap(sources:readonly NightSource[],paths:readonly (rea
 const NIGHT_PARAMS={x:0,y:0,z:0,w:0};
 // A plain struct survives UniformsUtils cloning by reference, including its replaceable sampler.
 // layers: the map's rows of layers (1: the ground's only; #6678).
-const NIGHT_MAP={map:null as THREE.Texture|null,bounds:{x:0,y:0,z:1,w:1},raw:0,layers:1};
+const NIGHT_MAP={map:null as THREE.Texture|null,bounds:{x:0,y:0,z:1,w:1},raw:0,layers:1,roofs:0};
+/** The roof rule on or off, for every material at once. */
+export function setUnderRoofs(on:boolean){NIGHT_MAP.roofs=on?1:0;}
+export function underRoofs(){return NIGHT_MAP.roofs===1;}
 function useMap(map:THREE.Texture,bounds:NightBounds,raw=0,layers=1){NIGHT_MAP.map=map;Object.assign(NIGHT_MAP.bounds,{x:bounds.x0,y:bounds.z0,z:bounds.x1-bounds.x0,w:bounds.z1-bounds.z0});NIGHT_MAP.raw=raw;NIGHT_MAP.layers=layers;}
 /** Lit windows (eden-window-interiors): x fraction of rooms lit now, y time (s) for the slow silhouettes. */
 const WINDOW_PARAMS={x:.75,y:0,z:0,w:0};
-let installed=false,installedTexture:THREE.DataTexture|null=null;
+let installed=false,installedTexture:WorldMapTexture|null=null;
 /** Patch three's shared shader chunks once, before any lit program compiles. The map starts dark; the Eden expansion
  * paints it once when it is built (paintNightSources), since the lights only show there. */
 export function installNightLighting(texture=paintNightMap([],[])){
@@ -223,7 +240,7 @@ vEdenNightWorld=(modelMatrix*edenNightWorld).xyz;
  // #6678: the map holds `layers` layers stacked in v (the ground's first); an upper storey's layer lights only surfaces at
  // or above its floor (alpha), so its pools never reach the rooms below through their ceilings.
  THREE.ShaderChunk.lights_pars_begin+=`
-struct EdenNightMap { sampler2D map; vec4 bounds; float raw; float layers; };
+struct EdenNightMap { sampler2D map; vec4 bounds; float raw; float layers; float roofs; };
 uniform EdenNightMap uEdenLightMap;
 uniform vec4 uEdenNight;
 vec4 edenNightLayer(vec2 uv,float layer){
@@ -236,6 +253,7 @@ vec4 edenNightLayer(vec2 uv,float layer){
  l.a=${f(BASE_MIN)}+l.a*${f(BASE_RANGE)};
  return l;
 }
+${UNDER_ROOF_GLSL}
 `;
  THREE.ShaderChunk.lights_fragment_end+=`
 if(uEdenNight.x>0.0){
@@ -244,6 +262,7 @@ if(uEdenNight.x>0.0){
   vec4 edenLight=edenNightLayer(edenUv,0.0);
   // Light pools hug the ground under them (alpha = ground height): roofs and tree tops receive less.
   vec3 edenSum=edenLight.rgb*clamp(1.0-max(0.0,vEdenNightWorld.y-edenLight.a-1.0)/7.0,0.2,1.0);
+  if(uEdenLightMap.roofs>0.5)edenSum*=edenUnderRoof(vEdenNightWorld.y-edenLight.a,dot(geometryNormal,viewMatrix[1].xyz));
   for(int edenI=1;edenI<=${STOREY_LAYERS};edenI++){
    if(float(edenI)>=uEdenLightMap.layers)break;
    vec4 edenUpper=edenNightLayer(edenUv,float(edenI));
@@ -309,14 +328,14 @@ export function shareNightLights(share:NightShare|null){nightShare=share;}
 export function sharedNightLights(){return nightShare;}
 /** R4-LIVE: a god (new) world paints only its own lights (none of Eden's static layout). */
 export function paintOnlySources(sources:readonly NightSource[],bounds:NightBounds=NIGHT_MAP_BOUNDS){
- if(installedTexture){const data=installedTexture.image.data as Uint8Array;data.fill(0);if(sources.length)paintInto(data,sources,[],bounds);installedTexture.needsUpdate=true;useMap(installedTexture,bounds);}
+ if(installedTexture){if(sources.length||!installedTexture.empty){const data=installedTexture.points();data.fill(0);if(sources.length)paintInto(data,sources,[],bounds);installedTexture.needsUpdate=true;}useMap(installedTexture,bounds);}
  return sources.length;
 }
 /** Repaint the installed map with the static sources plus these (sources within 1 m of a static one are dropped). */
 export function paintNightSources(extra:readonly NightSource[]){
  const sources=[...EDEN_NIGHT_SOURCES];
  for(const s of extra)if(!EDEN_NIGHT_SOURCES.some(o=>Math.hypot(o.x-s.x,o.z-s.z)<1&&o.color===s.color))sources.push(s);
- if(installedTexture){paintInto(installedTexture.image.data as Uint8Array,sources,EDEN_NIGHT_PATHS);installedTexture.needsUpdate=true;useMap(installedTexture,NIGHT_MAP_BOUNDS);}
+ if(installedTexture){paintInto(installedTexture.points(),sources,EDEN_NIGHT_PATHS);installedTexture.needsUpdate=true;useMap(installedTexture,NIGHT_MAP_BOUNDS);}
  return sources.length;
 }
 

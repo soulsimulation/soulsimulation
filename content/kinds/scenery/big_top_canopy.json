@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:big_top_canopy",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "The striped canvas of a circus tent.",
+    "tent": "tent",
+    "circus_tent": "circus tent",
+    "big_tent": "big tent",
+    "canopy": "canopy"
+  },
+  "card": { "text": "card", "category": "tent", "synonyms": ["circus_tent", "big_tent", "canopy"] }
+}

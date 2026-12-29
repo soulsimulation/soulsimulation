@@ -27,7 +27,7 @@ use replica::pose::{Quat, Vec3};
 use replica::time::Micros;
 use replica::world_model::show;
 
-use crate::assembly::{Carrier, out_of_reach};
+use crate::assembly::{Carrier, out_of_reach, reaches};
 
 type R<T> = Result<T, Refusal>;
 
@@ -41,6 +41,8 @@ pub struct Member {
     pub body: Id,
     /// Its standing reach above its feet, µm (`i64::MIN`: it stands on no floor and reaches nothing).
     pub reach: i64,
+    /// How much farther than most it reaches ([`Carrier::more`]), µm.
+    pub more: i64,
     /// A carrier's own hold as the way starts, in the node's frame, µm; None for one apart from the crew.
     pub grip: Option<Vec3>,
     /// A carrier's two hands there, when its grip's entry authors them.
@@ -56,6 +58,8 @@ pub struct Stands {
     pub body: Id,
     pub feet: Vec3,
     pub reach: i64,
+    /// How much farther than most it reaches ([`Carrier::more`]), µm.
+    pub more: i64,
     /// The most hands a grip may need for it to take that grip: 2, 1, or 0 with none free.
     pub spare: usize,
 }
@@ -149,14 +153,18 @@ fn unreached(
     hold: (Vec3, Option<[Vec3; 2]>),
     node: (Vec3, Quat),
 ) -> Option<Refusal> {
-    let c = Carrier {
+    out_of_reach(&[at_hold(m, feet, hold)], node).err()
+}
+
+fn at_hold(m: &Member, feet: Vec3, (grip, hands): (Vec3, Option<[Vec3; 2]>)) -> Carrier {
+    Carrier {
         body: m.body,
         feet,
+        more: m.more,
         reach: m.reach,
-        grip: hold.0,
-        hands: hold.1,
-    };
-    out_of_reach(&[c], node).err()
+        grip,
+        hands,
+    }
 }
 
 /// Who holds the load at every tick of `way` (the module's rule): each hold in the order it begins, or `part.unheld`
@@ -208,8 +216,9 @@ pub fn held(members: &[Member], way: &Way) -> R<Vec<Hold>> {
                     let mut best: Option<(i128, &Grip)> = None;
                     for g in way.grips {
                         let theirs = |h: &Hold| h.grip == g.at || g.by.contains(&h.body);
+                        // Asked of every grip at every tick of a way: why not is not written down.
                         if holds.iter().any(|h| h.at(k) && theirs(h))
-                            || unreached(m, feet, (g.at, g.hands), node).is_some()
+                            || !reaches(&at_hold(m, feet, (g.at, g.hands)), node)
                         {
                             continue;
                         }
@@ -324,6 +333,7 @@ mod tests {
         ];
         let member = |n: u64, grip: Option<Vec3>, spare: usize| Member {
             body: id(n),
+            more: 0,
             reach: REACH,
             grip,
             hands: None,
@@ -497,6 +507,7 @@ mod tests {
         let carrier = |n: u64, x: i64, grip: Vec3| Carrier {
             body: id(n),
             feet: Vec3::new(x * MM, 0, -600 * MM),
+            more: 0,
             reach: REACH,
             grip,
             hands: None,
@@ -505,6 +516,7 @@ mod tests {
         let stay = |n: u64, x: i64| Stands {
             body: id(n),
             feet: Vec3::new(x * MM, floor, 640 * MM),
+            more: 0,
             reach: REACH,
             spare: 2,
         };
@@ -526,6 +538,8 @@ mod tests {
             radius: &|_| 300,
             apart,
             grips: &loose,
+            over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| crate::assembly::Reads {
                 fixed: None,
                 ground: 0,
@@ -569,6 +583,7 @@ mod tests {
     fn beside(grips: &[Grip]) -> Vec<(Id, Vec3)> {
         let carrier = |n: u64, x: i64, z: i64| Member {
             body: id(n),
+            more: 0,
             reach: REACH,
             grip: Some(Vec3::new(x * MM, 0, z * MM)),
             hands: None,
@@ -582,6 +597,7 @@ mod tests {
         ];
         members.push(Member {
             body: id(4),
+            more: 0,
             reach: REACH,
             grip: None,
             hands: None,

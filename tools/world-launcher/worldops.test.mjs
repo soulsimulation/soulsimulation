@@ -5,7 +5,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { addGodToken } from './worldops.mjs';
+import { addGodToken, audit, readAudit } from './worldops.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openLauncher } from './launcher.mjs';
@@ -106,6 +106,31 @@ test('the operator archives any world (a godless one too); restore refuses an oc
   mkdirSync(join(data, 'worlds/orphan'), { recursive: true });
   r = await post('/__sim/op/restore-world', { id: a.id }); assert.equal(r.status, 409); assert.equal((await r.json()).code, 'occupied');
   assert.equal((await post('/__sim/op/restore-world', { id: '../etc' })).status, 400);
+});
+
+test('#9989: an archived world whose record was cut short is listed as one that cannot be read, and its name stays taken', async () => {
+  let r = await post('/__sim/worlds', { name: 'Attic', template: 'plain' }); assert.equal(r.status, 201);
+  const { id } = await (await post('/__sim/op/archive-world', { slug: 'attic' })).json();
+  const record = join(data, 'archive', id, 'archived.json'), whole = readFileSync(record, 'utf8');
+  mkdirSync(join(data, 'archive', 'nothing-20260101T000000Z'));   // an archiving that stopped before it began
+  for (const cut of ['', whole.slice(0, whole.length / 2), 'null']) {
+    writeFileSync(record, cut);
+    const { archive } = await (await post('/__sim/op/list-archive', {})).json();
+    assert.deepEqual(archive.filter((x) => x.unreadable), [{ id, slug: 'attic', name: 'attic', archivedAt: null, by: null, restoredAt: null, hasData: true, unreadable: true }]);
+    r = await post('/__sim/op/restore-world', { id }); assert.equal(r.status, 409); assert.equal((await r.json()).code, 'unreadable');
+  }
+  r = await post('/__sim/worlds', { name: 'Attic', template: 'plain' }); assert.equal((await r.json()).slug, 'attic-2');
+  assert.equal((await post('/__sim/op/restore-world', { id: 'nowhere-20260101T000000Z' })).status, 404);
+  writeFileSync(record, whole);
+  assert.equal((await post('/__sim/op/restore-world', { id })).status, 200, 'with its record back it is restored');
+  for (const slug of ['attic', 'attic-2']) assert.equal((await post('/__sim/op/archive-world', { slug })).status, 200);   // their ports are the next tests'
+});
+test('#9989: a line of the audit log after one cut short can be read', () => {
+  const at = join(dir, 'audit-cut'); mkdirSync(at);
+  audit(at, { op: 'archive', slug: 'one' });
+  writeFileSync(join(at, 'audit.jsonl'), readFileSync(join(at, 'audit.jsonl'), 'utf8') + '{"at":"2026-12');
+  audit(at, { op: 'restore', slug: 'one' }); audit(at, { op: 'archive', slug: 'two' });
+  assert.deepEqual(readAudit(at).map((x) => [x.op, x.slug]), [['archive', 'one'], ['restore', 'one'], ['archive', 'two']]);
 });
 
 const tokenCount = (slug, prefix = '') => { const d = new DatabaseSync(join(data, 'worlds', slug, 'sim.db'), { readOnly: true }); try { return d.prepare('SELECT count(*) n FROM god_tokens_v1 WHERE world_id=? AND label LIKE ?').get(`${slug}-1`, `${prefix}%`).n; } finally { d.close(); } };

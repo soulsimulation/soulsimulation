@@ -6,9 +6,20 @@ import * as THREE from 'three';
  * Presentation only. Installed with the night lighting (it reuses that patch's world-position varying). */
 const SIZE=[1536,1024] as const;
 const BASE_MIN=-10,BASE_RANGE=100;
-class SharedDataTexture extends THREE.DataTexture{override clone(){return this as this;}}
+/** A map painted over a world's ground (this one and the night lights'), read by every lit material. Uniform cloning
+ * shares it rather than copies it, so one repaint reaches every compiled material. Until something is painted it is one
+ * empty point: most worlds never paint it (#10596). `points()` gives the bytes to paint into; the first call makes the
+ * full size, and only the storage on the card is made anew: the texture, its uniforms and the programs stay. */
+export class WorldMapTexture extends THREE.DataTexture{
+ private full:readonly [number,number];
+ constructor(full:readonly [number,number]){super(new Uint8Array(4),1,1,THREE.RGBAFormat);this.full=full;
+  this.magFilter=THREE.LinearFilter;this.minFilter=THREE.LinearMipmapLinearFilter;this.generateMipmaps=true;this.wrapS=this.wrapT=THREE.ClampToEdgeWrapping;this.needsUpdate=true;}
+ override clone(){return this as this;}
+ get empty(){return this.image.width!==this.full[0];}
+ points():Uint8Array{const [width,height]=this.full;if(this.empty){this.dispose();this.image={data:new Uint8Array(width*height*4),width,height};}return this.image.data as Uint8Array;}
+}
 const AO={x:0,y:0,z:0,w:0};
-let texture:SharedDataTexture|null=null;
+let texture:WorldMapTexture|null=null;
 /** Footprint: a closed polygon (world x/z) and an optional strength (default 1). */
 export type OcclusionFootprint={corners:readonly (readonly [number,number])[];strength?:number};
 type Bounds={x0:number;z0:number;x1:number;z1:number};
@@ -16,8 +27,7 @@ let BOUNDS:Bounds={x0:0,z0:0,x1:1,z1:1};
 /** Called by installNightLighting (same bounds; needs its world-position varying). */
 export function installGroundOcclusion(bounds:Bounds){
  if(texture)return;BOUNDS={...bounds};
- const data=new Uint8Array(SIZE[0]*SIZE[1]*4);texture=new SharedDataTexture(data,SIZE[0],SIZE[1],THREE.RGBAFormat);
- texture.magFilter=THREE.LinearFilter;texture.minFilter=THREE.LinearMipmapLinearFilter;texture.generateMipmaps=true;texture.wrapS=texture.wrapT=THREE.ClampToEdgeWrapping;texture.needsUpdate=true;
+ texture=new WorldMapTexture(SIZE);
  const {x0,z0,x1,z1}=BOUNDS,f=(n:number)=>n.toFixed(4);
  THREE.ShaderChunk.lights_pars_begin+='\nuniform sampler2D uEdenAoMap;\nuniform vec4 uEdenAo;\n';
  THREE.ShaderChunk.lights_fragment_end+=`
@@ -39,7 +49,7 @@ const segDist=(px:number,pz:number,ax:number,az:number,bx:number,bz:number)=>{co
 const inside=(px:number,pz:number,c:readonly (readonly [number,number])[])=>{let s=false;for(let i=0,j=c.length-1;i<c.length;j=i++){const [xi,zi]=c[i],[xj,zj]=c[j];if((zi>pz)!==(zj>pz)&&px<(xj-xi)*(pz-zi)/(zj-zi)+xi)s=!s;}return s;};
 /** Paint footprints (max-blended): outside the walls exp(-d/0.85), inside a faint band along the walls. */
 export function paintGroundOcclusion(footprints:readonly OcclusionFootprint[],ground:(x:number,z:number)=>number|null){
- if(!texture)return 0;const data=texture.image.data as Uint8Array,[w,h]=SIZE,{x0,z0,x1,z1}=BOUNDS,sx=(x1-x0)/w,sz=(z1-z0)/h,REACH=2.6;
+ if(!texture)return 0;const data=texture.points(),[w,h]=SIZE,{x0,z0,x1,z1}=BOUNDS,sx=(x1-x0)/w,sz=(z1-z0)/h,REACH=2.6;
  data.fill(0);let painted=0;
  for(const fp of footprints){const c=fp.corners;if(c.length<3)continue;const s=Math.max(0,Math.min(1,fp.strength??1));
   let bx0=Infinity,bz0=Infinity,bx1=-Infinity,bz1=-Infinity;for(const [x,z] of c){bx0=Math.min(bx0,x);bx1=Math.max(bx1,x);bz0=Math.min(bz0,z);bz1=Math.max(bz1,z);}

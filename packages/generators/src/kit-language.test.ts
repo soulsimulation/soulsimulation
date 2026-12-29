@@ -61,5 +61,10 @@ test('triangle admission includes holes, smooth boxes and path subdivisions', ()
 test('E2: each gondola hangs from its own pivot; other roles still share one', () => {
   const two = (role: string) => kitArgs.safeParse({ v: 2, shapes: [{ kind: 'box', at: [5, 10, 0], role, pivot: [5, 10, 0] }, { kind: 'box', at: [-5, 10, 0], role, pivot: [-5, 10, 0] }] });
   assert.equal(two('gondola').success, true);
-  assert.equal(two('wheel').success, false);
+  assert.equal(two('crank').success, false);
+});
+
+test('#4932: each wheel turns about its own axle', () => {
+  const two = (role: string) => kitArgs.safeParse({ v: 2, shapes: [{ kind: 'box', at: [5, 10, 0], role, pivot: [5, 10, 0] }, { kind: 'box', at: [-5, 10, 0], role, pivot: [-5, 10, 0] }] });
+  assert.equal(two('wheel').success, true);
 });

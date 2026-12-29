@@ -40,7 +40,7 @@ pub(crate) fn live_joint_ids(edit: &Edit, copy: &Replica) -> u64 {
     let mut kinds = BTreeMap::new();
     let mut earlier = BTreeMap::<Ref, (usize, bool)>::new();
     let mut extra = 0usize;
-    let limit = edit::OPS_MOST.saturating_sub(edit.ops.len());
+    let limit = edit::OPS_WITH_PARTS_MOST.saturating_sub(edit.ops.len());
     for op in &edit.ops {
         let Op::Place {
             name,
@@ -195,6 +195,8 @@ pub fn with_joins(
     else {
         return Ok(());
     };
+    // Its joints aren't written yet: two parts of it may stand into each other here.
+    let planned = planned.only_where();
     let mut preview = copy.frozen();
     let Ok(committed) = sim::edit::commit(
         &mut preview,

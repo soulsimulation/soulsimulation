@@ -111,7 +111,7 @@ test('#3703: a Soul announces from the notice board; another reads it in whatson
     mkdirSync(at);
     const home = join(at, '.souls');
     const asking = run(process.execPath, [join(client.src, 'pair/pair.mjs'), '--directory', directory, '--world', 'local',
-      '--gateway', gateway, '--device', 'calendar machine', '--label', label], null, { cwd: at, env: { SOULS_HOME: home } });
+      '--gateway', gateway, '--device', 'calendar machine', '--label', label, '--name', `Wren ${label}`], null, { cwd: at, env: { SOULS_HOME: home } });
     const asked = await waitFor(`${label}'s pairing code`, () => asking.text().split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.step === 'approve'));
     const approve = await fetch(new URL('/v1/pair/approve', directory), { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code: asked.code, confirm: true, test_person: label }) });

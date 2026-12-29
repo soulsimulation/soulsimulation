@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:post_ring",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A ring of old pier posts with bright bottles on their tops.",
+    "art": "art",
+    "circle_of_posts": "circle of posts",
+    "bottles": "bottles",
+    "sculpture": "sculpture"
+  },
+  "card": { "text": "card", "category": "art", "synonyms": ["circle_of_posts", "bottles", "sculpture"] }
+}

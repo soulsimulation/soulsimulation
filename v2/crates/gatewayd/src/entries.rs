@@ -24,7 +24,8 @@
 //!
 //! The folder is read at start (an unreadable folder, or one without an entry, stops the gateway) and again at a
 //! request whenever its files' names, sizes or times changed, so a world given new entries serves them without a
-//! restart. If a re-read fails, the last good array is served.
+//! restart. If a re-read fails, the last good array is served. A file there that is not whole JSON is passed over and
+//! named on stderr with its reason (#10000), once while it stays so.
 //!
 //! **The world's kinds text** (#1960, 0.133): `GET /v2/kinds`, signed in the same way, serves `world.kinds` beside
 //! the entries folder (`<world>/world.kinds`, which `worldd serve` writes at each start): the pinned kinds and boot
@@ -74,6 +75,8 @@ pub struct Built {
     pub gz: Vec<u8>,
     pub etag: String,
     pub count: usize,
+    /// The files passed over because they can't be read, each as `<path>: <why>`.
+    pub unread: Vec<String>,
 }
 
 /// One file's name, size and modification time: the folder's fingerprint is the list of them.
@@ -90,6 +93,7 @@ impl Entries {
     pub fn open(dir: &Path) -> Result<Entries, String> {
         let stamps = stamps(dir)?;
         let built = build(&stamps)?;
+        name_unread(&[], &built.unread);
         Ok(Entries {
             dir: dir.to_owned(),
             held: Mutex::new((stamps, Arc::new(built))),
@@ -108,10 +112,22 @@ impl Entries {
             && now != held.0
             && let Ok(b) = build(&now)
         {
+            name_unread(&held.1.unread, &b.unread);
             *held = (now, Arc::new(b));
         }
         held.1.clone()
     }
+}
+
+/// Names on stderr each file that can't be read and was not named `before`; answers how many.
+fn name_unread(before: &[String], now: &[String]) -> usize {
+    let log = crate::stderr_log();
+    let mut named = 0;
+    for f in now.iter().filter(|f| !before.contains(f)) {
+        log(&format!("entries: can't be read, so not served: {f}"));
+        named += 1;
+    }
+    named
 }
 
 fn stamps(dir: &Path) -> Result<Vec<Stamp>, String> {
@@ -148,10 +164,19 @@ fn walk(dir: &Path, out: &mut Vec<Stamp>) -> std::io::Result<()> {
 
 fn build(stamps: &[Stamp]) -> Result<Built, String> {
     let mut raw = String::from("[");
-    let (mut count, mut served) = (0, false);
-    for (p, _, _) in stamps {
-        let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
-        let Ok(v) = json::parse(&text) else { continue };
+    let (mut count, mut served, mut unread) = (0, false, Vec::new());
+    // `world.kinds` is among the stamps for its time only: it is no JSON.
+    let files = stamps.iter().map(|(p, _, _)| p);
+    for p in files.filter(|p| p.extension().is_some_and(|x| x == "json")) {
+        let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let text = String::from_utf8(bytes).map_err(|e| e.utf8_error().to_string());
+        let (text, v) = match text.and_then(|t| json::parse(&t).map(|v| (t, v))) {
+            Ok(read) => read,
+            Err(why) => {
+                unread.push(format!("{}: {why}", p.display()));
+                continue;
+            }
+        };
         let format = v.get("format").and_then(json::Value::str);
         if format == Some("souls-kind-bindings/1") {
             // Validate the complete embedded record, never reconstruct pin/entry associations from other files.
@@ -184,12 +209,18 @@ fn build(stamps: &[Stamp]) -> Result<Built, String> {
     }
     raw.push(']');
     if count == 0 {
-        return Err("no souls-entry/1 file".into());
+        let mut why = String::from("no souls-entry/1 file");
+        for f in &unread {
+            why.push_str("; can't be read: ");
+            why.push_str(f);
+        }
+        return Err(why);
     }
     Ok(Built {
         etag: format!("\"{}\"", to_hex(&sha256(raw.as_bytes()))),
         gz: gzip(raw.as_bytes()),
         count,
+        unread,
     })
 }
 
@@ -378,6 +409,53 @@ mod tests {
                 .ends_with(r#""places":[]},{"format":"souls-slides/1","deck":{},"pictures":[]}]"#)
         );
         assert_eq!(e.current().etag, now.etag, "unchanged: the same tag");
+        let _ = std::fs::remove_dir_all(&world);
+    }
+
+    #[test]
+    fn i10000_a_file_that_cannot_be_read_is_named_once_and_the_rest_is_served() {
+        let world = std::env::temp_dir().join(format!("gatewayd-unread-{}", std::process::id()));
+        let dir = world.join("entries");
+        let _ = std::fs::remove_dir_all(&world);
+        std::fs::create_dir_all(&dir).unwrap();
+        let whole = |kind: &str| format!(r#"{{"format":"souls-entry/1","kind":"{kind}é"}}"#);
+        let put = |file: &str, bytes: &[u8]| std::fs::write(dir.join(file), bytes).unwrap();
+        let named = |b: &Built| -> Vec<String> {
+            let of = |f: &String| f.split(": ").next().unwrap().to_owned();
+            let file = |f: String| Path::new(&f).strip_prefix(&dir).unwrap().to_owned();
+            let files = b.unread.iter().map(|f| file(of(f)));
+            files.map(|f| f.display().to_string()).collect()
+        };
+        let b = whole("x:b");
+        // Cut in its text, cut inside a letter, and empty; a file of another format and `world.kinds` are sound.
+        put("cut.json", &b.as_bytes()[..20]);
+        put("letter.json", &b.as_bytes()[..b.len() - 3]);
+        put("none.json", b"");
+        put("other.json", br#"{"format":"other"}"#);
+        std::fs::write(world.join("world.kinds"), "kind x:a\n").unwrap();
+        let why = Entries::open(&dir).err().expect("no entry is left");
+        for f in ["cut.json: ", "letter.json: ", "none.json: "] {
+            assert!(why.contains(f), "{why}");
+        }
+        put("a.json", whole("x:a").as_bytes());
+        let e = Entries::open(&dir).unwrap();
+        let first = e.current();
+        let raw =
+            miniz_oxide::inflate::decompress_to_vec(&first.gz[10..first.gz.len() - 8]).unwrap();
+        assert_eq!(
+            String::from_utf8(raw).unwrap(),
+            format!("[{}]", whole("x:a"))
+        );
+        assert_eq!(named(&first), ["cut.json", "letter.json", "none.json"]);
+        assert_eq!(name_unread(&[], &first.unread), 3);
+        // One is written whole, one more is cut: only the new one is news.
+        put("cut.json", b.as_bytes());
+        put("z.json", b"{");
+        let now = e.current();
+        assert_eq!(now.count, 2);
+        assert_eq!(named(&now), ["letter.json", "none.json", "z.json"]);
+        assert_eq!(name_unread(&first.unread, &now.unread), 1);
+        assert_eq!(name_unread(&now.unread, &now.unread), 0);
         let _ = std::fs::remove_dir_all(&world);
     }
 

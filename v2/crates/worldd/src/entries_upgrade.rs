@@ -17,21 +17,40 @@
 //!   namespace, `eden:` today, is in every pin, role and link of every world, so it is not renamed; a Soul is offered
 //!   an action by its plain name): a world's own entry of the same name in its own namespace overrides one, which is
 //!   then not added.
-//! - A fork (a world made from a template, `worldd fork`) is brought up for added kinds only (#6802): its `boot` and
-//!   its header are written once, at the fork, and pin the entries it was made with, so an entry it has is never
-//!   changed, whatever the release holds (listed as kept), and one of a kind its header already pins by some revision
-//!   (from its facts) is not added. One only the release has is added as for a seeded world; its start takes an entry
-//!   `boot` does not name as an added kind (`serve`'s fork check) and defines it in its history (`serve::added_kinds`).
-//!   The rehearsal below holds for it too, and any pin of its header the build would leave with no definition refuses
-//!   it (`entries.kind-unpaired`): a fork serves only under every pin its header holds.
+//! - A fork (a world made from a template, `worldd fork`) has its `boot` and its header written once, at the fork
+//!   (#6802): `boot` names each entry file it was made with by its hash, the header its kinds, each with the hash of its
+//!   definition. Neither is ever written again. An entry of it is changed as a seeded world's is (#10234), but for two
+//!   things, each held by name:
+//!   - **The kind keeps its hash.** One whose hash the release's entry would change (its slots' numbers and what they
+//!     admit, what it may hold, its roles) is `entries.pin-changed`: the header, and every record of the log, names the
+//!     old one for good, and the log replays the same because no kind it names changes. One hash may change: that of a
+//!     kind that only gets more places at the end of its list ([`grown`]). Every place the log names keeps its number,
+//!     and a start reads the pin by the entry of that name (`serve::kept_revisions`, #9078).
+//!   - **Nobody but a release wrote the entry.** Its bytes are the ones `boot` names or ones a release put there
+//!     ([`Changes`]); any other text is the creator's, `entries.changed-here`, and so is one the world's operator took
+//!     (`take`), for every release. A file `boot` does not name (a kind added since) counts as the release's from the
+//!     first stage that finds it byte for byte the release's own.
+//!
+//!   `stage` first keeps the entry the world was made with and writes the new one's hash down, in
+//!   `<world>/`[`ENTRIES_MADE`], and only then stages: a kill at any moment leaves a folder a start takes, on the old
+//!   entries or the new ones. On the way back to a build that does not know that list, `worldd entries back` gives such a
+//!   world the entries it was made with, all of them, and keeps what they replaced (`left/`, [`LEFT`]): things may hold
+//!   state by those, so the next release's entry of such a kind is judged by both ([`unfit_after`]), and a number that
+//!   entry gave a field is no unknown one. One only the release has is added as for a seeded world, but not one of a kind
+//!   its header already pins by some revision (from its facts); its start takes an entry `boot` does not name as an
+//!   added kind (`serve`'s fork check) and defines it in its history (`serve::added_kinds`). The rehearsal below holds
+//!   for it too, and any pin of its header the build would leave with no definition, and the world keeps none of (#7715),
+//!   refuses it (`entries.kind-unpaired`): a fork serves only under every pin its header holds.
 //! - A change is held, by name, where the world's state may no longer fit it: a state field gone that a thing of the
 //!   world carries, an entry it keeps may read or not everyone may see (`entries.state-removed`, as
 //!   [`crate::held_entries`] reads them from the world; any field gone from a body's entry, or from one with roles),
 //!   one given another number or type (`entries.state-retyped`), a new one whose number a thing of the kind has a
-//!   value under already (`entries.state-number-held`), an enum value gone (`entries.state-value-removed`), an int's
-//!   range narrowed (`entries.state-narrowed`), a slot gone, renumbered or admitting less (`entries.slot-removed`,
-//!   `entries.slot-renumbered`, `entries.slot-narrowed`), a role gone
-//!   (`entries.role-removed`) or another owner (`entries.owner-changed`). The world keeps its own entry of that kind,
+//!   value under already (`entries.state-number-held`) or another owner (`entries.owner-changed`). And, only while
+//!   somebody or something in the world uses what goes, whom the line names: an enum value gone
+//!   (`entries.state-value-removed`), an int's range narrowed (`entries.state-narrowed`), a slot gone, renumbered or
+//!   admitting less (`entries.slot-removed`, `entries.slot-renumbered`, `entries.slot-narrowed`) and a role gone
+//!   (`entries.role-removed`); of a body's kind always, since a Soul may come to it at any moment. The world's first
+//!   start on the staged entries asks that once more ([`again`]), and every later release's stage asks anew. The world keeps its own entry of that kind,
 //!   so what holds it keeps its rules, and the release's other changes and added kinds are staged (#7412: one held
 //!   change kept fourteen new library kinds out of production Eden on 0.159).
 //! - A world is refused where, built from its facts with the staged entries under its own header (as a start builds
@@ -50,8 +69,11 @@
 //!   in between the pin and the restart (`supervisor::deploy::swap_entries`), so the build that reads the new entries
 //!   is the one that was checked with them. With nothing to change it removes a stale `entries.next`. Every line
 //!   printed is the log: `entries: <world>: change <kind> <old>..<new>`, with the entry's SHA-256 (first 12 hex)
-//!   before and after, `entries: <world>: add <kind> <new>`, `kept: entries.<name>: <world>: <kind>: <why>` (a held
-//!   change, one line per reason), or `refused: entries.<name>: <world>: <why>`.
+//!   before and after, `entries: <world>: who is told what is in <kind>, of the past as well: was ..., now ...` where that
+//!   changes, and so for each state field, `who is told the <field> of <kind>, ...` (an entry's `closed` and its fields'
+//!   audiences: each start makes the kept history again from the world's records, and tells it by the entries the world
+//!   has then), `entries: <world>: add <kind> <new>`, `kept: entries.<name>: <world>: <kind>: <why>` (a
+//!   held change, one line per reason), or `refused: entries.<name>: <world>: <why>`.
 //!
 //! `worldd entries take --dir <world folder> --kinds <a folder of entries> [--start-within-s <n>]` (#9462) is for whoever
 //! runs a world's programs on their own computer, where no release's `deploy` comes: `stage`, then the deploy's own
@@ -76,19 +98,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
-use replica::encode::to_hex;
-use replica::ids::sha256;
+use replica::encode::{Name, Value as Cbor, to_hex};
+use replica::ids::{Id, sha256};
 use replica::rules::json::{self, Value as Json};
-use replica::world_model::plain;
+use replica::world_model::{plain, show};
 
 use supervisor::deploy::{
     Canary, ENTRIES_BEFORE, ENTRIES_NEXT, Probe, Rehearsal, rehearse, settle_entries,
     with_last_said,
 };
 
-use crate::held_entries::{Kept, Things, open, reads};
+use worldd::boot::{By, Changes, ENTRIES_MADE, LEFT, boot_entries};
+
+use crate::held_entries::{Kept, OWN_LIST, Things, Use, User, open, reads};
 use crate::serve;
 
+pub(crate) mod again;
 mod back;
 
 type R<T> = Result<T, String>;
@@ -121,8 +146,10 @@ pub(crate) struct Plan {
     pub dropped: Vec<String>,
     /// `entries.<name>: <kind>: <why>` each: nothing of the world is staged.
     pub refused: Vec<String>,
-    /// A fork's entries the release has another revision of (#6802): its `boot` pins them, so they are kept as they are.
-    pub pinned: Vec<String>,
+    /// A fork's own record of its entries (#10234); of any other world, none.
+    made: Option<Made>,
+    /// A fork's entry files `boot` does not name whose bytes are the release's own, each with their hash.
+    same: Vec<(String, [u8; 32])>,
     /// The release's entries of kinds a fork's header pins already, by some revision (from its facts): not added.
     pub in_header: Vec<String>,
     /// Why nothing was looked at: no entries.
@@ -132,8 +159,65 @@ pub(crate) struct Plan {
     pub hatches: Vec<(String, PathBuf)>,
 }
 
+/// Which entries a fork was made with, and which a release or its operator wrote since (#10234).
+struct Made {
+    /// Each entry file `boot` names, with its hash; empty when `boot` does not read.
+    boot: BTreeMap<String, Vec<u8>>,
+    changes: Changes,
+}
+
+impl Made {
+    fn read(dir: &Path) -> R<Made> {
+        let boot = std::fs::read(dir.join("boot")).ok();
+        Ok(Made {
+            boot: boot
+                .and_then(|b| boot_entries(&b))
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            changes: Changes::read(dir)?,
+        })
+    }
+
+    /// The release's entry that a rollback took out of `file` ([`LEFT`]), where `hash` is the one the world was made with
+    /// again: some of what its things hold may be by that release's.
+    fn left(&self, dir: &Path, file: &str, hash: &[u8]) -> Option<Json> {
+        self.boot.get(file).filter(|h| h.as_slice() == hash)?;
+        let bytes = std::fs::read(dir.join(ENTRIES_MADE).join(LEFT).join(file)).ok()?;
+        self.changes.by(file, &sha256(&bytes))?;
+        json::parse(std::str::from_utf8(&bytes).ok()?).ok()
+    }
+
+    /// Why the entry `file`, of the bytes of `hash`, is not `by`'s to change; none where it is.
+    fn others(&self, file: &str, hash: &[u8], by: By) -> Option<String> {
+        if self.boot.get(file).is_some_and(|h| h == hash) {
+            return None;
+        }
+        match self.changes.by(file, hash) {
+            Some(By::Release) => None,
+            Some(By::Taken) if by == By::Taken => None,
+            Some(By::Taken) => Some(format!("the world's operator took {file} for it")),
+            None => Some(match self.boot.contains_key(file) {
+                true => {
+                    format!(
+                        "{file} is neither what the world was made with nor what a release put there"
+                    )
+                }
+                false => format!(
+                    "{file} came after the world was made, and no release is known to have put it there"
+                ),
+            }),
+        }
+    }
+}
+
 fn io(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
     move |e| format!("{}: {e}", path.display())
+}
+
+/// A file's own name.
+fn name_of(path: &Path) -> &str {
+    path.file_name().and_then(|n| n.to_str()).unwrap_or("")
 }
 
 fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a String> {
@@ -187,18 +271,21 @@ fn int(v: &Json, key: &str) -> Option<i128> {
 pub(crate) struct World<'a> {
     pub things: &'a dyn Fn() -> &'a R<Things>,
     pub kept: Vec<(&'a str, &'a Json)>,
+    /// Whether the first start on the new entries asks once more who uses what goes ([`again`]). A rollback's starts a
+    /// build that may not: there whatever goes is taken to be used.
+    pub again: bool,
 }
 
 impl World<'_> {
     /// Why state field `field` (`was`) of `kind` may not go, if it may not. A body's never goes: a Soul may write it at
-    /// any moment. Nor does one of a kind with roles, whose open activity goes on over the restart by the new entry's
-    /// forms from what the old one's left; nor one not everyone may see; nor any while the world cannot be read.
+    /// any moment. Nor does one of a kind with an activity open, which goes on over the restart by the new entry's forms
+    /// from what the old one's left; nor one not everyone may see; nor any while the world cannot be read.
     fn holds(&self, kind: &str, old: &Json, field: &str, was: &Json) -> Option<String> {
         let n = int(was, "n").and_then(|n| u64::try_from(n).ok());
         let (Some(n), false) = (n, old.get("owner").and_then(Json::str) == Some("family")) else {
             return Some("things may hold it".into());
         };
-        if old.get("roles").is_some() {
+        if !self.again && old.get("roles").is_some() {
             return Some("an open activity of it may go by it".into());
         }
         if !open(old, field, was) {
@@ -210,6 +297,12 @@ impl World<'_> {
                 return Some(format!("things may hold it (the world was not read: {e})"));
             }
         };
+        if let (Some(_), [open, ..]) = (old.get("roles"), things.opened(kind)) {
+            return Some(format!(
+                "the activity {} is open and may go by it",
+                show(*open)
+            ));
+        }
         match things.carrying(kind, n) {
             0 => {}
             1 => return Some("1 thing of this kind holds a value of it".into()),
@@ -221,6 +314,49 @@ impl World<'_> {
             .find(|(k, e)| *k != kind && reads(e, field))
             .map(|(k, _)| format!("{k}, which the world keeps, may read it"))
     }
+
+    /// Who in the world uses what goes from the kind of entry `old`, if anybody does, as `users` tells it. Of a body's
+    /// kind always somebody: a Soul may come to it at any moment. So too while the world cannot be read.
+    fn used(&self, old: &Json, users: &dyn Fn(&Things) -> Vec<String>) -> Option<String> {
+        if old.get("owner").and_then(Json::str) == Some("family") {
+            return Some(format!("{ALWAYS}: it is a body's"));
+        }
+        if !self.again {
+            return Some(format!("{ALWAYS} until the restart"));
+        }
+        let users = match (self.things)() {
+            Ok(t) => users(t),
+            Err(e) => return Some(format!("{ALWAYS}: the world was not read: {e}")),
+        };
+        match users.len() {
+            0 => None,
+            n if n <= NAMED => Some(users.join(", ")),
+            n => {
+                let first = users[..NAMED].join(", ");
+                Some(format!("{first}, and {} more", n - NAMED))
+            }
+        }
+    }
+}
+
+/// What holds an entry whatever the world does now: no waiting ends it.
+const ALWAYS: &str = "somebody may use it";
+
+/// How many users of what goes a held entry's reason names.
+const NAMED: usize = 3;
+
+/// Whether a held entry's reason ends by itself once who it names is gone: the next release's stage asks again.
+fn passes(held: &str) -> bool {
+    let name = held.split_once(": ").map_or(held, |(name, _)| name);
+    let by_use = [
+        "entries.slot-removed",
+        "entries.slot-renumbered",
+        "entries.slot-narrowed",
+        "entries.role-removed",
+        "entries.state-value-removed",
+        "entries.state-narrowed",
+    ];
+    by_use.contains(&name) && ![ALWAYS, OWN_LIST].iter().any(|l| held.contains(l))
 }
 
 /// Why the world's state may no longer fit `new` where it fitted `old`, each `entries.<name>: <kind>: <why>`.
@@ -273,11 +409,25 @@ pub(crate) fn unfit(
                 .filter_map(|x| x.str().map(str::to_owned))
                 .collect()
         };
+        let n = int(was, "n").and_then(|n| u64::try_from(n).ok());
+        // The things of the kind with a value in the field that `goes`.
+        let holding = |t: &Things, goes: &dyn Fn(&Cbor) -> bool| -> Vec<String> {
+            let held = n.map_or(&[][..], |n| t.values(kind, n)).iter();
+            held.filter(|(_, v)| goes(v))
+                .map(|(id, _)| format!("{} has it", show(*id)))
+                .collect()
+        };
         let kept = values(now);
         for v in values(was).iter().filter(|v| !kept.contains(v)) {
-            out.push(format!(
-                "entries.state-value-removed: {kind}: state field {field} no longer has value {v}"
-            ));
+            let goes = |is: &Cbor| match is {
+                Cbor::Text(is) => is.as_str() == v,
+                _ => true,
+            };
+            if let Some(who) = world.used(old, &|t| holding(t, &goes)) {
+                out.push(format!(
+                    "entries.state-value-removed: {kind}: state field {field} no longer has value {v}, and {who}"
+                ));
+            }
         }
         let narrowed = |key: &str, lower: bool| match (int(was, key), int(now, key)) {
             (_, None) => false,
@@ -285,10 +435,21 @@ pub(crate) fn unfit(
             (Some(a), Some(b)) => (lower && b > a) || (!lower && b < a),
         };
         if narrowed("min", true) || narrowed("max", false) {
-            out.push(format!(
-                "entries.state-narrowed: {kind}: state field {field}'s range narrowed, and things may hold a value \
-                 outside it"
-            ));
+            let (min, max) = (int(now, "min"), int(now, "max"));
+            let goes = |is: &Cbor| {
+                let is = match is {
+                    Cbor::Uint(v) => i128::from(*v),
+                    Cbor::Nint(v) => -1 - i128::from(*v),
+                    _ => return true,
+                };
+                min.is_some_and(|m| is < m) || max.is_some_and(|m| is > m)
+            };
+            if let Some(who) = world.used(old, &|t| holding(t, &goes)) {
+                out.push(format!(
+                    "entries.state-narrowed: {kind}: state field {field}'s range narrowed, and a value is outside it: \
+                     {who}"
+                ));
+            }
         }
     }
     // A value a thing kept under a number no entry had for a while is never read as a new field's. A body needs no such
@@ -320,69 +481,210 @@ pub(crate) fn unfit(
         }
     }
     // Slots are numbered in the entry's order (1, 2, ...): one gone or moved renumbers what a body or a thing holds.
+    // Only who holds one now is in the way: its number in what they keep would be another's, or no one's. A thing's own
+    // list of its places goes by the number too, but not for a seat: where a body sits there, the entry says.
     let new_slots = obj(new, "slots");
-    for (k, (slot, was)) in obj(old, "slots").iter().enumerate() {
-        match new_slots.iter().position(|(s, _)| s == slot) {
-            None => out.push(format!(
-                "entries.slot-removed: {kind}: slot {slot} is gone, and a body or thing may hold it"
-            )),
-            Some(at) if at != k => out.push(format!(
-                "entries.slot-renumbered: {kind}: slot {slot} was number {}, now {}",
-                k + 1,
-                at + 1
-            )),
-            Some(at) => {
-                if let Some(why) = slot_narrowed(was, &new_slots[at].1) {
+    for ((slot, was), number) in obj(old, "slots").iter().zip(1_u64..) {
+        let at = new_slots.iter().position(|(s, _)| s == slot);
+        let now = at.map(|at| (at as u64 + 1, &new_slots[at].1));
+        if let Some((_, is)) = now.filter(|(n, _)| *n == number) {
+            for (why, unfit) in slot_narrowed(was, is) {
+                if let Some(who) = world.used(old, &|t| unfit.whom(t.users(kind, number))) {
                     out.push(format!(
-                        "entries.slot-narrowed: {kind}: slot {slot} {why}, and a body or thing may hold it"
+                        "entries.slot-narrowed: {kind}: slot {slot} {why}, and {who}"
                     ));
+                    break;
                 }
             }
+            continue;
+        }
+        let bodies = was.get("admits").and_then(Json::str) == Some("body");
+        let who = world.used(old, &|t| {
+            let held = t.users(kind, number).iter();
+            let held = held.filter(|u| !(bodies && u.how == Use::Listed));
+            let open = t.opened(kind).iter();
+            held.map(User::said)
+                .chain(open.map(|a| format!("the activity {} is open", show(*a))))
+                .collect()
+        });
+        match (who, now) {
+            (None, _) => {}
+            (Some(who), None) => out.push(format!(
+                "entries.slot-removed: {kind}: slot {slot} is gone, and {who}"
+            )),
+            (Some(who), Some((now, _))) => out.push(format!(
+                "entries.slot-renumbered: {kind}: slot {slot} was number {number}, now {now}, and {who}"
+            )),
         }
     }
     // An activity's members each hold a role: one gone leaves them holding nothing.
     let new_roles = obj(new, "roles");
     for (role, _) in obj(old, "roles") {
-        if !new_roles.iter().any(|(r, _)| r == role) {
+        if new_roles.iter().any(|(r, _)| r == role) {
+            continue;
+        }
+        let who = world.used(old, &|t| {
+            let holds = t.members(kind).iter().filter(|(_, _, r)| r == role);
+            let body = |b: &Option<Id>| b.map_or_else(|| "a member".to_owned(), show);
+            holds
+                .map(|(on, b, _)| format!("{} holds it in the activity {}", body(b), show(*on)))
+                .collect()
+        });
+        if let Some(who) = who {
             out.push(format!(
-                "entries.role-removed: {kind}: role {role} is gone, and an open activity's member may hold it"
+                "entries.role-removed: {kind}: role {role} is gone, and {who}"
             ));
         }
     }
     out
 }
 
-/// How slot `now` admits less than `was` did, if it does: what it admits, which kinds, how many, how large, or how
-/// its places are arranged (#6479: a body held in one would be at a place the slot no longer has).
-fn slot_narrowed(was: &Json, now: &Json) -> Option<String> {
+/// [`unfit`] of a fork's entry `old`, the one it was made with, which came back in place of a release's, `left` (#10234).
+/// What the world's things hold may be by either, so `new` has to fit after both, each with the state fields only the
+/// other has: a value under a number `left` gave a field is that field's, and no unknown one.
+fn unfit_after(
+    kind: &str,
+    old: &Json,
+    left: Option<&Json>,
+    new: &Json,
+    world: &World<'_>,
+    dropped: &mut Vec<String>,
+) -> Vec<String> {
+    let Some(left) = left else {
+        return unfit(kind, old, new, world, dropped);
+    };
+    let mut out = unfit(kind, &with_state(old, left), new, world, dropped);
+    let mut again = Vec::new();
+    for why in unfit(kind, &with_state(left, old), new, world, &mut again) {
+        if !out.contains(&why) {
+            out.push(why);
+        }
+    }
+    for field in again {
+        if !dropped.contains(&field) {
+            dropped.push(field);
+        }
+    }
+    out
+}
+
+/// `entry` with each state field that only `other` has.
+fn with_state(entry: &Json, other: &Json) -> Json {
+    let mut state = obj(entry, "state").to_vec();
+    for (field, is) in obj(other, "state") {
+        if state.iter().all(|(f, _)| f != field) {
+            state.push((field.clone(), is.clone()));
+        }
+    }
+    let mut sections = entry.obj().unwrap_or(&[]).to_vec();
+    sections.retain(|(k, _)| k != "state");
+    sections.push(("state".into(), Json::Obj(state)));
+    Json::Obj(sections)
+}
+
+/// What a change of `kind` from `old` to `new` does to who is told what, in the kept history as well, which each start
+/// tells anew: a line for what is in a thing of the kind (an entry's `closed` section; without one, everyone), and one
+/// for each state field of `old` (its audience; without one, or with the field gone, everyone). None where it is the same.
+fn told(kind: &str, old: &Json, new: &Json) -> Vec<String> {
+    let of = |rule: Option<&Json>| match rule {
+        Some(r) if r.str().or_else(|| r.get("rule")?.str()) != Some("everyone") => r.to_json(),
+        _ => "everyone".to_owned(),
+    };
+    let mut out = Vec::new();
+    let mut line = |what: String, was: Option<&Json>, now: Option<&Json>| {
+        let (was, now) = (of(was), of(now));
+        if was != now {
+            out.push(format!(
+                "who is told {what}, of the past as well: was {was}, now {now}"
+            ));
+        }
+    };
+    let (was, now) = (old.get("closed"), new.get("closed"));
+    line(format!("what is in {kind}"), was, now);
+    let now = replica::unnamed::field_audiences(new);
+    for (n, was) in replica::unnamed::field_audiences(old) {
+        let mut names = obj(old, "state").iter();
+        let named = names.find(|(_, f)| int(f, "n") == Some(n.into()));
+        let field = named.map_or("", |(name, _)| name.as_str());
+        let now = now.iter().find(|(m, _)| *m == n).and_then(|(_, a)| *a);
+        line(format!("the {field} of {kind}"), was, now);
+    }
+    out
+}
+
+/// Whom a slot that takes less no longer fits.
+enum Unfit {
+    /// Whoever uses it: it takes something else, is arranged otherwise (#6479: a body held in one would be at a place
+    /// the slot no longer has) or takes a smaller size, which is not measured.
+    All,
+    /// Those of none of these kinds.
+    Kinds(Vec<String>),
+    /// Those of a slot with more in it than this.
+    Most(i128),
+}
+
+impl Unfit {
+    /// Of a slot's `users`, those it no longer fits.
+    fn whom(&self, users: &[User]) -> Vec<String> {
+        let users = users.iter().filter(|u| u.how != Use::Listed);
+        let said = |us: Vec<&User>| us.into_iter().map(User::said).collect();
+        match self {
+            Unfit::All => said(users.collect()),
+            // A crew carries its load there: which kind that is, the crew's own node does not say.
+            Unfit::Kinds(kinds) => said(
+                users
+                    .filter(|u| u.how == Use::Goal || !kinds.iter().any(|k| u.kinds.contains(k)))
+                    .collect(),
+            ),
+            Unfit::Most(most) => {
+                let mut on: BTreeMap<Id, Vec<&User>> = BTreeMap::new();
+                for u in users {
+                    on.entry(u.on).or_default().push(u);
+                }
+                let over = on.into_values().filter(|us| us.len() as i128 > *most);
+                said(over.flatten().collect())
+            }
+        }
+    }
+}
+
+/// Each way slot `now` takes less than `was` did: what it admits, which kinds, how many, how large, or how its places
+/// are arranged. Each with whom it no longer fits.
+fn slot_narrowed(was: &Json, now: &Json) -> Vec<(String, Unfit)> {
+    let mut out = Vec::new();
     let text = |v: &Json, key: &str| v.get(key).map(Json::to_json);
     if text(was, "arrange") != text(now, "arrange") {
-        return Some(format!(
+        let said = format!(
             "arranged {}, now {}",
             text(was, "arrange").unwrap_or_else(|| "as a grid".into()),
             text(now, "arrange").unwrap_or_else(|| "as a grid".into())
-        ));
+        );
+        out.push((said, Unfit::All));
     }
     if text(was, "admits") != text(now, "admits") {
-        return Some(format!(
+        let said = format!(
             "admits {}, now {}",
             text(was, "admits").unwrap_or_default(),
             text(now, "admits").unwrap_or_default()
-        ));
+        );
+        out.push((said, Unfit::All));
     }
-    let list = |v: &Json, key: &str| -> Option<Vec<String>> {
-        Some(v.get(key)?.arr()?.iter().map(Json::to_json).collect())
+    let list = |v: &Json| -> Option<Vec<String>> {
+        let kinds = v.get("kinds")?.arr()?.iter();
+        Some(kinds.filter_map(|k| Some(k.str()?.to_owned())).collect())
     };
-    match (list(was, "kinds"), list(now, "kinds")) {
-        (None, Some(_)) => return Some("now admits only some kinds".into()),
+    match (list(was), list(now)) {
+        (None, Some(b)) => out.push(("now admits only some kinds".into(), Unfit::Kinds(b))),
         (Some(a), Some(b)) if a.iter().any(|k| !b.contains(k)) => {
-            return Some("admits fewer kinds".into());
+            out.push(("admits fewer kinds".into(), Unfit::Kinds(b)));
         }
         _ => {}
     }
     match (int(was, "most"), int(now, "most")) {
-        (None, Some(_)) => return Some("now holds a most".into()),
-        (Some(a), Some(b)) if b < a => return Some(format!("holds at most {b}, was {a}")),
+        (None, Some(b)) => out.push((format!("now holds at most {b}"), Unfit::Most(b))),
+        (Some(a), Some(b)) if b < a => {
+            out.push((format!("holds at most {b}, was {a}"), Unfit::Most(b)));
+        }
         _ => {}
     }
     let size = |v: &Json| -> Option<Vec<i128>> {
@@ -396,16 +698,179 @@ fn slot_narrowed(was: &Json, now: &Json) -> Option<String> {
             .collect()
     };
     match (size(was), size(now)) {
-        (None, Some(_)) => Some("now fits only a size".into()),
+        (None, Some(_)) => out.push(("now fits only a size".into(), Unfit::All)),
         (Some(a), Some(b)) if a.len() != b.len() || a.iter().zip(&b).any(|(x, y)| y < x) => {
-            Some("fits a smaller size".into())
+            out.push(("fits a smaller size".into(), Unfit::All));
         }
-        _ => None,
+        _ => {}
+    }
+    out
+}
+
+/// The entry `old` with the places `new` has after all of `old`'s, or none where it has no such place, or one of `old`'s
+/// is gone, moved in the list or another. Where they are and what they stand by comes with them: no hash reads that.
+fn grown(old: &Json, new: &Json) -> Option<Json> {
+    let (had, has) = (obj(old, "slots"), obj(new, "slots"));
+    let same = had.iter().zip(has).all(|((a, _), (b, _))| a == b);
+    if !same || has.len() <= had.len() {
+        return None;
+    }
+    let slots = had.iter().chain(&has[had.len()..]).cloned().collect();
+    let mut fields = old.obj()?.to_vec();
+    let mut put = |key: &str, value: Json| match fields.iter_mut().find(|(k, _)| k == key) {
+        Some((_, v)) => *v = value,
+        None => fields.push((key.to_owned(), value)),
+    };
+    put("slots", Json::Obj(slots));
+    for key in ["points", "geometry"] {
+        if let Some(v) = new.get(key) {
+            put(key, v.clone());
+        }
+    }
+    Some(Json::Obj(fields))
+}
+
+/// Of the entries `goes` of the fork at `dir`, each with the release's, those the fork must keep because a kind would
+/// get another hash (#10234), each with why: but for one that gets no more than places added at the end of its list
+/// ([`grown`], #11664), where the fork's start takes the kind it pins from the kinds text it keeps
+/// ([`serve::kept_pins`]). The world is built from its facts with its own entries (`was`, built once) and with the
+/// release's; one that does not build, or that moves another kind's hash than its own, is no matter here: the plan's
+/// last build says so and refuses it.
+fn repinned(
+    dir: &Path,
+    header: Option<&replica::effects::Header>,
+    facts: &str,
+    world: &BTreeMap<String, (PathBuf, Json)>,
+    goes: &BTreeMap<&str, &Json>,
+    was: &std::cell::OnceCell<R<Vec<Name>>>,
+) -> R<Vec<(String, Vec<String>)>> {
+    if goes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let own = || world.iter().map(|(k, (_, e))| (k.clone(), e.clone()));
+    let was = was.get_or_init(|| serve::pins(facts, &own().collect::<Vec<_>>()));
+    let was = was.as_ref().map_err(Clone::clone)?;
+    let with = |entry: &dyn Fn(&str, &Json) -> Option<Json>| -> Vec<_> {
+        own()
+            .map(|(k, e)| {
+                let e = entry(&k, &e).unwrap_or(e);
+                (k, e)
+            })
+            .collect()
+    };
+    let next = with(&|k, _| goes.get(k).map(|new| (*new).clone()));
+    let Ok(now) = serve::pins(facts, &next) else {
+        return Ok(Vec::new());
+    };
+    let gone: Vec<&str> = was
+        .iter()
+        .chain(&now)
+        .filter(|k| !was.contains(k) || !now.contains(k))
+        .map(|k| plain(k.as_str()))
+        .collect();
+    let of = |kind: &str| {
+        gone.iter()
+            .any(|p| *p == kind || p.strip_suffix("_activity") == Some(kind))
+    };
+    let why = "its kind would get another hash, and the world's history names the one it has";
+    let of_kind = |p: &str, kind: &str| p == kind || p.strip_suffix("_activity") == Some(kind);
+    let kinds: Vec<&str> = goes.keys().copied().filter(|k| of(k)).collect();
+    // The hashes the world's own entries give with nothing but the release's added places.
+    let more = |k: &str, e: &Json| kinds.contains(&k).then(|| grown(e, goes[k])).flatten();
+    let only_more = match kinds.iter().any(|k| more(k, &world[*k].1).is_some()) {
+        true => serve::pins(facts, &with(&more)).unwrap_or_default(),
+        false => Vec::new(),
+    };
+    let hashes = |pins: &[Name], kind: &str| -> BTreeSet<String> {
+        let named = pins.iter().filter(|p| of_kind(plain(p.as_str()), kind));
+        named.map(|p| p.as_str().to_owned()).collect()
+    };
+    let grows =
+        |k: &str| more(k, &world[k].1).is_some() && hashes(&only_more, k) == hashes(&now, k);
+    // The pins of the header a start would neither make nor take from the fork's kept kinds text.
+    let lost: Vec<&Name> = match header {
+        Some(header) if kinds.iter().any(|k| grows(k)) => {
+            let Ok(mut built) = serve::build_with(None, facts, &next) else {
+                return Ok(Vec::new());
+            };
+            let kept = serve::kept_pins(dir, header, &mut built);
+            let has = |k: &Name| now.contains(k) || kept.contains(k);
+            header.kinds.iter().filter(|k| !has(k)).collect()
+        }
+        _ => Vec::new(),
+    };
+    Ok(kinds
+        .iter()
+        .copied()
+        .filter(|k| !grows(k) || lost.iter().any(|p| of_kind(plain(p.as_str()), k)))
+        .map(|k| {
+            (
+                k.to_owned(),
+                vec![format!("entries.pin-changed: {k}: {why}")],
+            )
+        })
+        .collect())
+}
+
+/// What else holds some of the entries that would change, each kind with the release's entry: which, and why.
+type More<'a> = dyn Fn(&BTreeMap<&str, &Json>) -> R<Vec<(String, Vec<String>)>> + 'a;
+
+/// Which kinds of `world` keep their entry though `release` has another, each with why, added to `held`; and in
+/// `dropped` the state fields that go with nobody the worse. `left` is what a rollback took out of a fork ([`Made::left`]).
+/// A kind held keeps its own entry, which may read a field of another: looked at again until no more are held.
+fn judge<'a>(
+    world: &'a BTreeMap<String, (PathBuf, Json)>,
+    release: &BTreeMap<String, Json>,
+    things: &'a dyn Fn() -> &'a R<Things>,
+    left: &BTreeMap<&str, Json>,
+    held: &mut BTreeMap<&'a str, Vec<String>>,
+    dropped: &mut Vec<String>,
+    also: &More,
+) -> R<()> {
+    loop {
+        let keeps = |kind: &str| !release.contains_key(kind) || held.contains_key(kind);
+        let of = World {
+            things,
+            kept: world
+                .iter()
+                .filter(|(k, _)| keeps(k))
+                .map(|(k, (_, e))| (k.as_str(), e))
+                .collect(),
+            again: true,
+        };
+        let mut more = Vec::new();
+        dropped.clear();
+        for (kind, (_, old)) in world.iter().filter(|(k, _)| !keeps(k)) {
+            let mut gone = Vec::new();
+            let after = left.get(kind.as_str());
+            let why = unfit_after(kind, old, after, &release[kind], &of, &mut gone);
+            if why.is_empty() {
+                dropped.extend(gone);
+            } else {
+                more.push((kind.clone(), why));
+            }
+        }
+        if more.is_empty() {
+            let goes = world
+                .iter()
+                .filter(|(k, (_, old))| !keeps(k) && release[*k].to_json() != old.to_json())
+                .map(|(k, _)| (k.as_str(), &release[k]))
+                .collect();
+            more = also(&goes)?;
+        }
+        if more.is_empty() {
+            return Ok(());
+        }
+        for (kind, why) in more {
+            if let Some((kind, _)) = world.get_key_value(&kind) {
+                held.insert(kind, why);
+            }
+        }
     }
 }
 
-/// What `apply` would change in the world at `dir`, from the release's entries under `kinds`.
-pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
+/// What `by` would change in the world at `dir`, from the release's entries under `kinds`.
+pub(crate) fn plan(dir: &Path, kinds: &Path, by: By) -> R<Plan> {
     let mut p = Plan::default();
     let meta_path = dir.join("world.json");
     let meta = json::parse(&std::fs::read_to_string(&meta_path).map_err(io(&meta_path))?)?;
@@ -434,44 +899,55 @@ pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
     p.offered = release.keys().cloned().collect();
     let read = std::cell::OnceCell::new();
     let things = || read.get_or_init(|| Things::read(dir));
-    // A kind held keeps its own entry, which may read a field of another: looked at again until no more are held. Not of
-    // a fork, whose entries are pinned.
     let mut held: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    loop {
-        if fork {
-            break;
-        }
-        let keeps = |kind: &str| !release.contains_key(kind) || held.contains_key(kind);
-        let of = World {
-            things: &things,
-            kept: world
-                .iter()
-                .filter(|(k, _)| keeps(k))
-                .map(|(k, (_, e))| (k.as_str(), e))
-                .collect(),
-        };
-        let mut more = Vec::new();
-        p.dropped.clear();
-        for (kind, (_, old)) in world.iter().filter(|(k, _)| !keeps(k)) {
-            let mut dropped = Vec::new();
-            let why = unfit(kind, old, &release[kind], &of, &mut dropped);
-            if why.is_empty() {
-                p.dropped.extend(dropped);
-            } else {
-                more.push((kind.as_str(), why));
+    let mut left: BTreeMap<&str, Json> = BTreeMap::new();
+    // Of a fork, only what it was made with or a release wrote is a release's to change (#10234).
+    if fork {
+        let made = Made::read(dir)?;
+        for (kind, (path, old)) in &world {
+            let Some(new) = release.get(kind) else {
+                continue;
+            };
+            let hash = sha256(&std::fs::read(path).map_err(io(path))?);
+            let file = name_of(path);
+            if new.to_json() == old.to_json() {
+                if !made.boot.contains_key(file) && made.changes.by(file, &hash).is_none() {
+                    p.same.push((file.to_owned(), hash));
+                }
+            } else if let Some(why) = made.others(file, &hash, by) {
+                held.insert(kind, vec![format!("entries.changed-here: {kind}: {why}")]);
+            } else if let Some(entry) = made.left(dir, file, &hash) {
+                left.insert(kind, entry);
             }
         }
-        if more.is_empty() {
-            break;
-        }
-        held.extend(more);
+        p.made = Some(made);
     }
+    let header =
+        match std::fs::read(dir.join("header")) {
+            Ok(bytes) => Some(replica::effects::Header::read(&bytes).map_err(|e| {
+                format!("{}: {}: {}", dir.join("header").display(), e.name, e.detail)
+            })?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(io(&dir.join("header"))(e)),
+        };
+    let was = std::cell::OnceCell::new();
+    let more: &More = &|goes| match fork {
+        true => repinned(dir, header.as_ref(), &facts, &world, goes, &was),
+        false => Ok(Vec::new()),
+    };
+    judge(
+        &world,
+        &release,
+        &things,
+        &left,
+        &mut held,
+        &mut p.dropped,
+        more,
+    )?;
     for (kind, (path, old)) in &world {
         match release.get(kind) {
             None => p.own.push(kind.clone()),
             Some(new) if new.to_json() == old.to_json() => p.unchanged += 1,
-            // A fork's `boot` pins the entries it was made with: never changed, whatever the release holds (#6802).
-            Some(_) if fork => p.pinned.push(kind.clone()),
             Some(new) => {
                 if let Some(why) = held.remove(kind.as_str()) {
                     p.held.extend(why);
@@ -486,14 +962,6 @@ pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
             }
         }
     }
-    let header =
-        match std::fs::read(dir.join("header")) {
-            Ok(bytes) => Some(replica::effects::Header::read(&bytes).map_err(|e| {
-                format!("{}: {}: {}", dir.join("header").display(), e.name, e.detail)
-            })?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(io(&dir.join("header"))(e)),
-        };
     // A fork's start takes an extra entry only of a kind its header pins by no revision, nor its activity
     // (`serve`'s fork check): one its facts already make is not added.
     let pinned = |kind: &str| {
@@ -559,8 +1027,16 @@ pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
             return Ok(p);
         }
     };
+    // The pins a fork's start takes from the kinds text it keeps (#7715) are made too.
+    let kept = match fork {
+        true => serve::kept_pins(dir, &header, &mut built),
+        false => Vec::new(),
+    };
     let unknown = serve::adopt(&mut built, header, &serve::owners(dir));
     for pin in unknown {
+        if kept.iter().any(|k| k.as_str() == pin) {
+            continue;
+        }
         let name = plain(&pin);
         // A fork serves only under every pin its header holds (`serve`'s fork check): any left with no definition
         // would stop its start, so the added entries are not staged.
@@ -716,6 +1192,75 @@ fn copy_owned(from: &Path, to: &Path, uid: u32, gid: u32) -> R<()> {
             std::fs::copy(&p, &t).map_err(io(&t))?;
             let _ = std::os::unix::fs::chown(&t, Some(uid), Some(gid));
         }
+    }
+    Ok(())
+}
+
+/// `<folder>/<name>` with `bytes`, on the disk and `own`ed before it has its name. `at` is told each step done.
+fn write_whole(
+    folder: &Path,
+    name: &str,
+    bytes: &[u8],
+    own: &dyn Fn(&Path),
+    at: &mut dyn FnMut(&str),
+) -> R<()> {
+    let building = folder.join(format!(".{name}.new"));
+    std::fs::write(&building, bytes).map_err(io(&building))?;
+    own(&building);
+    std::fs::File::open(&building)
+        .and_then(|f| f.sync_all())
+        .map_err(io(&building))?;
+    at("written");
+    std::fs::rename(&building, folder.join(name)).map_err(io(&building))?;
+    at("in place");
+    Ok(())
+}
+
+/// Before a fork's entries change (#10234): each entry `boot` names that `p` changes, as the world was made with it, in
+/// `<dir>/`[`ENTRIES_MADE`], then the hash of what `p` puts there, by whom. Each file is written beside and renamed in,
+/// the hashes last, and nothing is taken away, so a kill leaves the world's entries right by what was there or is.
+/// Nothing to say, nothing written. `at` is told each step done (the tests look at what a kill there leaves).
+fn keep_made(dir: &Path, p: &Plan, by: By, at: &mut dyn FnMut(&str)) -> R<()> {
+    let Some(made) = &p.made else {
+        return Ok(());
+    };
+    let same = p.same.iter().filter(|_| by == By::Release);
+    if p.changes.is_empty() && p.added.is_empty() && same.clone().next().is_none() {
+        return Ok(());
+    }
+    let live = dir.join("entries");
+    let owner = std::fs::metadata(&live).map_err(io(&live))?;
+    let own = |at: &Path| {
+        let _ = std::os::unix::fs::chown(at, Some(owner.uid()), Some(owner.gid()));
+    };
+    let folder = dir.join(ENTRIES_MADE);
+    if !folder.is_dir() {
+        std::fs::create_dir(&folder).map_err(io(&folder))?;
+        own(&folder);
+    }
+    at("folder");
+    let mut write = |name: &str, bytes: &[u8]| write_whole(&folder, name, bytes, &own, at);
+    let mut changes = made.changes.clone();
+    for c in &p.changes {
+        let file = name_of(&c.path);
+        let now = std::fs::read(&c.path).map_err(io(&c.path))?;
+        if made.boot.get(file).is_some_and(|h| *h == sha256(&now)) {
+            write(file, &now)?;
+        }
+        changes.add(file, &sha256(c.new.to_json().as_bytes()), by);
+    }
+    for (kind, entry) in &p.added {
+        let text = entry.to_json();
+        changes.add(&added_file(kind), &sha256(text.as_bytes()), by);
+    }
+    for (file, hash) in same {
+        changes.add(file, hash, By::Release);
+    }
+    write(Changes::FILE, changes.text().as_bytes())?;
+    for on in [folder.as_path(), dir] {
+        std::fs::File::open(on)
+            .and_then(|f| f.sync_all())
+            .map_err(io(on))?;
     }
     Ok(())
 }
@@ -1028,6 +1573,88 @@ struct Left {
     kept: Kept,
 }
 
+/// What an operator is to know of plan `p` before the release: of each kind held, whether that ends by itself, and
+/// which things the page draws by the release's library while the world goes by its own entry; and of each kind that
+/// changes, which things keep a place where it was.
+fn foreseen(dir: &Path, p: &Plan) -> Vec<String> {
+    let mut why: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
+    for h in &p.held {
+        if let Some(kind) = h.split(": ").nth(1) {
+            why.entry(kind).or_default().push(h);
+        }
+    }
+    let moved: Vec<(&str, Vec<&str>)> = p.changes.iter().map(|c| (&*c.kind, moved(c))).collect();
+    let moved: Vec<_> = moved.into_iter().filter(|(_, s)| !s.is_empty()).collect();
+    if why.is_empty() && moved.is_empty() {
+        return Vec::new();
+    }
+    let things = match Things::read(dir) {
+        Ok(t) => t,
+        Err(e) => return vec![format!("which things it is about is not known: {e}")],
+    };
+    let ids = |of: Vec<Id>| of.into_iter().map(show).collect::<Vec<_>>().join(" ");
+    let mut out = Vec::new();
+    for (kind, why) in why {
+        let ends = match why.iter().all(|w| passes(w)) {
+            true => "waits until who is named above is gone; the next release after that brings it",
+            false => {
+                "stays as it is with every release, until somebody changes what is named above"
+            }
+        };
+        let of = things.of(kind);
+        let of = match of.len() {
+            0 => "the world has none".to_owned(),
+            n => format!(
+                "page and world differ for {n} of it until then: {}",
+                ids(of.to_vec())
+            ),
+        };
+        out.push(format!("{kind} {ends}; {of}"));
+    }
+    for (kind, slots) in moved {
+        let old = obj(
+            p.changes
+                .iter()
+                .find(|c| c.kind == kind)
+                .map_or(&Json::Null, |c| &c.old),
+            "slots",
+        );
+        let mut of = BTreeSet::new();
+        for ((slot, _), n) in old.iter().zip(1_u64..) {
+            if slots.contains(&slot.as_str()) {
+                let users = things.users(kind, n).iter();
+                of.extend(users.filter(|u| u.how == Use::Listed).map(|u| u.on));
+            }
+        }
+        if !of.is_empty() {
+            out.push(format!(
+                "{kind}: {} moved: these keep the old place until put down again: {}",
+                slots.join(", "),
+                ids(of.into_iter().collect())
+            ));
+        }
+    }
+    out
+}
+
+/// The places for things that change `c` puts elsewhere on its kind.
+fn moved(c: &Change) -> Vec<&str> {
+    let new = obj(&c.new, "slots");
+    let body = |s: &Json| s.get("admits").and_then(Json::str) == Some("body");
+    let elsewhere = |slot: &str, was: &Json| {
+        let now = new.iter().find(|(s, _)| s == slot);
+        now.is_some_and(|(_, now)| {
+            let at = |s: &Json| s.get("at_mm").map(Json::to_json);
+            at(was) != at(now)
+        })
+    };
+    obj(&c.old, "slots")
+        .iter()
+        .filter(|(slot, was)| !body(was) && elsewhere(slot, was))
+        .map(|(slot, _)| slot.as_str())
+        .collect()
+}
+
 /// `plan`, or `stage` (for the deploy, or for [`take`]), its lines printed and its exit code.
 fn plan_or_stage(act: &str, dir: &Path, world: &str, kinds: &Path, left: &mut Left) -> i32 {
     // A stage replaces what an earlier one left: only this release's entries go with this release's deploy.
@@ -1046,8 +1673,15 @@ fn plan_or_stage(act: &str, dir: &Path, world: &str, kinds: &Path, left: &mut Le
             }
         }
         let _ = std::fs::remove_dir_all(dir.join(ENTRIES_NEXT));
+        for line in again::said(dir) {
+            println!("entries: {world}: never started on the entries it has: {line}");
+        }
     }
-    let p = match plan(dir, kinds) {
+    let by = match act {
+        "take" => By::Taken,
+        _ => By::Release,
+    };
+    let p = match plan(dir, kinds, by) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("worldd entries: {world}: {e}");
@@ -1059,15 +1693,18 @@ fn plan_or_stage(act: &str, dir: &Path, world: &str, kinds: &Path, left: &mut Le
         return 0;
     }
     left.offered.clone_from(&p.offered);
-    left.kept = Kept::of(&p.held, p.pinned.len());
+    left.kept = Kept::of(&p.held);
     for c in &p.changes {
         println!(
             "entries: {world}: change {} {}..{} ({})",
             c.kind,
             rev(&c.old),
             rev(&c.new),
-            c.path.file_name().and_then(|n| n.to_str()).unwrap_or("")
+            name_of(&c.path)
         );
+        for said in told(&c.kind, &c.old, &c.new) {
+            println!("entries: {world}: {said}");
+        }
     }
     if !p.own.is_empty() {
         println!(
@@ -1083,21 +1720,12 @@ fn plan_or_stage(act: &str, dir: &Path, world: &str, kinds: &Path, left: &mut Le
         );
     }
     for (m, file) in &p.hatches {
-        println!(
-            "entries: {world}: hatch {m} ({})",
-            file.file_name().and_then(|n| n.to_str()).unwrap_or("")
-        );
+        println!("entries: {world}: hatch {m} ({})", name_of(file));
     }
     if !p.overridden.is_empty() {
         println!(
             "entries: {world}: the world's own entry of the same name overrides, not added: {}",
             p.overridden.join(" ")
-        );
-    }
-    if !p.pinned.is_empty() {
-        println!(
-            "entries: {world}: a fork's boot pins them, kept as they are: {}",
-            p.pinned.join(" ")
         );
     }
     if !p.in_header.is_empty() {
@@ -1117,9 +1745,14 @@ fn plan_or_stage(act: &str, dir: &Path, world: &str, kinds: &Path, left: &mut Le
         p.held.iter().filter_map(|h| h.split(": ").nth(1)).collect();
     if !held.is_empty() {
         println!(
-            "entries: {world}: {} kept as they are: the release's change of each would not fit the world's state",
+            "entries: {world}: {} kept as they are: the release's change of each does not fit this world (above)",
             held.len()
         );
+    }
+    if act == "plan" {
+        for line in foreseen(dir, &p) {
+            println!("entries: {world}: {line}");
+        }
     }
     if !p.refused.is_empty() {
         for r in &p.refused {
@@ -1147,6 +1780,12 @@ fn plan_or_stage(act: &str, dir: &Path, world: &str, kinds: &Path, left: &mut Le
             "entries: {world}: {} hatch modules installed in hatches",
             p.hatches.len()
         );
+    }
+    if act != "plan"
+        && let Err(e) = keep_made(dir, &p, by, &mut |_| {})
+    {
+        eprintln!("worldd entries: {world}: not staged: {ENTRIES_MADE}: {e}");
+        return 1;
     }
     if act == "plan" || (p.changes.is_empty() && p.added.is_empty()) {
         println!(
@@ -1208,6 +1847,183 @@ mod tests {
         d
     }
 
+    /// A thing or an activity of `kind`.
+    fn node(kind: &str, fields: &[(u64, Cbor)]) -> replica::effects::NodeState {
+        replica::effects::NodeState {
+            kind: Name::new(&format!("{kind}@00")).unwrap(),
+            parent: None,
+            slot: None,
+            audience: replica::world_model::Audience::Everyone,
+            fields: fields.iter().cloned().collect(),
+            place: None,
+            motion: None,
+        }
+    }
+
+    fn id(n: u64) -> Id {
+        Id::new(replica::ids::Scope([7; 16]), n).unwrap()
+    }
+
+    /// What is read of a world with these nodes, numbered from 1.
+    fn world_of(nodes: Vec<replica::effects::NodeState>) -> R<Things> {
+        let nodes = (1..).map(id).zip(nodes).collect();
+        let mut out = Things::default();
+        out.add_all(&nodes, &BTreeMap::new(), [].iter());
+        Ok(out)
+    }
+
+    /// An `a:b` with an open activity, one member of it as `diner`.
+    fn dining() -> Things {
+        let word = |w: &str| Cbor::Text(Name::new(w).unwrap());
+        let row = Cbor::Array(vec![word("diner"), id(9).to_value()]);
+        let members = Cbor::Array(vec![row]);
+        let open = node("a:b_activity", &[(replica::activity::F_MEMBERS, members)]);
+        world_of(vec![node("a:b", &[]), open]).unwrap()
+    }
+
+    /// Why `a:b`'s entry of `old` may not give way to that of `new` among `things`.
+    fn keeps(things: &R<Things>, old: &str, new: &str) -> Vec<String> {
+        let (old, new) = (of_thing(old.into()), of_thing(new.into()));
+        let world = World {
+            things: &|| things,
+            kept: Vec::new(),
+            again: true,
+        };
+        unfit("a:b", &old, &new, &world, &mut Vec::new())
+    }
+
+    /// The entry of a thing with the sections `inner`.
+    fn of_thing(inner: String) -> Json {
+        json::parse(&format!(r#"{{"owner": "thing", {inner}}}"#)).unwrap()
+    }
+
+    /// Each use of a slot that goes, and each that does not count.
+    #[test]
+    fn a_slot_that_goes_is_held_by_whoever_uses_it() {
+        let slots = |admits: &str| {
+            format!(
+                r#""slots": {{"one": {{"admits": "{admits}"}}, "two": {{"admits": "{admits}"}}}}"#
+            )
+        };
+        let less = |admits: &str| format!(r#""slots": {{"one": {{"admits": "{admits}"}}}}"#);
+        let why = |nodes: Vec<_>, admits: &str| {
+            keeps(&world_of(nodes), &slots(admits), &less(admits)).concat()
+        };
+        let stand = || node("a:b", &[]);
+        let into = |slot: u64| replica::effects::NodeState {
+            parent: Some(id(1)),
+            slot: Some(slot),
+            ..node("a:small", &[])
+        };
+        assert_eq!(why(vec![stand()], "things"), "");
+        assert_eq!(
+            why(vec![stand(), into(1)], "things"),
+            "",
+            "in the one that stays"
+        );
+        let said = why(vec![stand(), into(2)], "things");
+        assert!(said.starts_with("entries.slot-removed: a:b: slot two is gone, and "));
+        assert!(said.contains("(a:small) is in it at "), "{said}");
+        // An open crew carries its load there.
+        let goal = Cbor::Array(vec![id(1).to_value(), Cbor::Uint(2)]);
+        let crew = node("a:crew", &[(sim::activity::carry::F_GOAL, goal)]);
+        let said = why(vec![stand(), crew], "things");
+        assert!(said.contains("carries its load to it at "), "{said}");
+        // A list of the thing's own places counts for things, never for a seat: where a body sits, the entry says.
+        let list = Cbor::Array(vec![Cbor::Array(vec![Cbor::Uint(2)])]);
+        let listed = || node("a:b", &[(sim::ground::scene::F_SLOTS, list.clone())]);
+        let said = why(vec![listed()], "things");
+        assert!(
+            said.contains("stands with a list of its own places"),
+            "{said}"
+        );
+        assert!(!passes(&said), "no waiting ends that");
+        assert_eq!(why(vec![listed()], "body"), "");
+        // Who cannot be asked is taken to use it.
+        let unread = Err("no log".to_owned());
+        let said = keeps(&unread, &slots("body"), &less("body")).concat();
+        assert!(
+            said.contains("not read: no log") && !passes(&said),
+            "{said}"
+        );
+        // Nor is it asked for a rollback, whose start does not ask again.
+        let (old, new) = [slots("body"), less("body")].map(of_thing).into();
+        let world = World {
+            things: &|| unreachable!("the world is not read"),
+            kept: Vec::new(),
+            again: false,
+        };
+        let said = unfit("a:b", &old, &new, &world, &mut Vec::new()).concat();
+        assert!(
+            said.ends_with("somebody may use it until the restart"),
+            "{said}"
+        );
+    }
+
+    /// A slot that takes less is held by what is over or of another kind, not by what still fits.
+    #[test]
+    fn a_slot_that_takes_less_is_held_by_what_no_longer_fits() {
+        let into = |kind: &str| replica::effects::NodeState {
+            parent: Some(id(1)),
+            slot: Some(1),
+            ..node(kind, &[])
+        };
+        let slot = |rest: &str| format!(r#""slots": {{"one": {{"admits": "things", {rest}}}}}"#);
+        let two = world_of(vec![node("a:b", &[]), into("a:small"), into("a:small")]);
+        let why = |old: &str, new: &str| keeps(&two, &slot(old), &slot(new)).concat();
+        assert_eq!(why(r#""most": 4"#, r#""most": 2"#), "");
+        let said = why(r#""most": 4"#, r#""most": 1"#);
+        assert!(
+            said.starts_with("entries.slot-narrowed: a:b: slot one holds at most 1, was 4, and ")
+        );
+        let kinds = r#""kinds": ["a:small", "a:large"]"#;
+        assert_eq!(why(kinds, r#""kinds": ["a:small"]"#), "");
+        assert!(why(kinds, r#""kinds": ["a:large"]"#).contains("admits fewer kinds, and "));
+        assert!(!why(r#""fits_mm": [90, 90]"#, r#""fits_mm": [80, 90]"#).is_empty());
+    }
+
+    /// A role that goes is held by who has it, a value and a range by a thing with one that goes.
+    #[test]
+    fn a_role_and_a_value_that_go_are_held_by_who_has_them() {
+        let roles = r#""roles": {"cook": {"most": 1}, "diner": {"most": 4}}"#;
+        let (cook, diner) = (
+            r#""roles": {"cook": {"most": 1}}"#,
+            r#""roles": {"diner": {"most": 4}}"#,
+        );
+        assert_eq!(keeps(&Ok(Things::default()), roles, cook).concat(), "");
+        assert_eq!(
+            keeps(&Ok(dining()), roles, diner).concat(),
+            "",
+            "nobody cooks"
+        );
+        let said = keeps(&Ok(dining()), roles, cook).concat();
+        assert!(
+            said.starts_with("entries.role-removed: a:b: role diner is gone, and "),
+            "{said}"
+        );
+
+        let state = |of: &str| format!(r#""state": {{"level": {{"n": 62, {of}}}}}"#);
+        let has = |v: Cbor| world_of(vec![node("a:b", &[(62, v)])]);
+        let word = |w: &str| Cbor::Text(Name::new(w).unwrap());
+        let (more, less) = (
+            state(r#""type": "enum", "values": ["low", "high"]"#),
+            state(r#""type": "enum", "values": ["low"]"#),
+        );
+        assert_eq!(keeps(&has(word("low")), &more, &less).concat(), "");
+        let said = keeps(&has(word("high")), &more, &less).concat();
+        assert!(
+            said.starts_with("entries.state-value-removed: a:b: "),
+            "{said}"
+        );
+        let (wide, narrow) = (
+            state(r#""type": "int", "min": 0, "max": 9"#),
+            state(r#""type": "int", "min": 0, "max": 5"#),
+        );
+        assert_eq!(keeps(&has(Cbor::Uint(5)), &wide, &narrow).concat(), "");
+        let said = keeps(&has(Cbor::Uint(6)), &wide, &narrow).concat();
+        assert!(said.starts_with("entries.state-narrowed: a:b: "), "{said}");
+    }
+
     /// #7412: a field gone holds the entry where that cannot be told: the world does not read, the field has no number, or
     /// it is a body's.
     #[test]
@@ -1220,6 +2036,7 @@ mod tests {
             let world = World {
                 things: &|| things,
                 kept: Vec::new(),
+                again: true,
             };
             let mut dropped = Vec::new();
             let why = unfit("a:b", &old, &new, &world, &mut dropped);
@@ -1236,9 +2053,11 @@ mod tests {
         assert!(!why(&empty, family, numbered).is_empty());
         let said = why(&empty, thing, r#"{"n": 62, "type": "int"}"#);
         assert!(said.contains("not everyone"), "{said}");
+        // One with roles only while an activity of it is open.
         let meal = r#""owner": "thing", "roles": {"diner": {"most": 4}}"#;
-        let said = why(&empty, meal, numbered);
-        assert!(said.contains("open activity"), "{said}");
+        assert_eq!(why(&empty, meal, numbered), "");
+        let said = why(&Ok(dining()), meal, numbered);
+        assert!(said.contains("is open"), "{said}");
     }
 
     /// #7412: a new field never reads what a thing kept under its number from an entry before the last.
@@ -1248,6 +2067,7 @@ mod tests {
         let (unread, empty) = (Err("no log".to_owned()), Ok(Things::default()));
         let mut one = Things::default();
         one.add(
+            id(1),
             "a:b@00",
             &BTreeMap::from([(62, replica::encode::Value::Uint(7))]),
         );
@@ -1260,6 +2080,7 @@ mod tests {
             let world = World {
                 things: &|| things,
                 kept: Vec::new(),
+                again: true,
             };
             unfit("a:b", &old, &new, &world, &mut Vec::new()).concat()
         };
@@ -1284,6 +2105,7 @@ mod tests {
             let world = World {
                 things: &|| things,
                 kept: Vec::new(),
+                again: true,
             };
             unfit("a:b", &of("level"), &of("tilt"), &world, &mut Vec::new()).concat()
         };
@@ -1443,12 +2265,16 @@ mod tests {
             slot(r#", "arrange": {"shape": "rows"}"#),
             slot(r#", "arrange": {"shape": "line"}"#),
         );
-        assert_eq!(slot_narrowed(&rows, &rows), None);
+        let said = |was: &Json, now: &Json| -> Vec<String> {
+            let all = slot_narrowed(was, now).into_iter();
+            all.map(|(why, _)| why).collect()
+        };
+        assert!(said(&rows, &rows).is_empty());
         assert_eq!(
-            slot_narrowed(&grid, &rows).as_deref(),
-            Some(r#"arranged as a grid, now {"shape":"rows"}"#)
+            said(&grid, &rows),
+            [r#"arranged as a grid, now {"shape":"rows"}"#]
         );
-        assert!(slot_narrowed(&rows, &line).is_some());
+        assert_eq!(said(&rows, &line).len(), 1);
     }
 
     /// #6802: a fork whose release brings one new kind with no roles and one new group Soul Action takes both. A group
@@ -1503,7 +2329,7 @@ mod tests {
         )
         .unwrap();
         let _ = std::fs::remove_file(world.join("header.kinds"));
-        let p = plan(&world, &release).unwrap();
+        let p = plan(&world, &release, By::Release).unwrap();
         let added: Vec<&str> = p.added.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(
             added,
@@ -1516,5 +2342,454 @@ mod tests {
             p.refused
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Every file under `at`, by its path there.
+    fn files(at: &Path) -> BTreeMap<String, Vec<u8>> {
+        fn walk(at: &Path, under: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+            for e in std::fs::read_dir(at).into_iter().flatten().flatten() {
+                if e.path().is_dir() {
+                    walk(&e.path(), under, out);
+                } else {
+                    let name = e.path().strip_prefix(under).unwrap().display().to_string();
+                    out.insert(name, std::fs::read(e.path()).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(at, at, &mut out);
+        out
+    }
+
+    /// A made-up stool that says `name`.
+    fn stool(name: &str) -> String {
+        format!(
+            r#"{{"format": "souls-entry/1", "kind": "test:stool", "owner": "thing",
+                "geometry": {{"bounds_mm": [400, 450, 400]}}, "text": {{"name": "{name}"}}}}"#
+        )
+    }
+
+    /// A folder of the body's entry and `more`, each `(file, text)`.
+    fn library(at: &Path, more: &[(&str, String)]) -> PathBuf {
+        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        let _ = std::fs::remove_dir_all(at);
+        std::fs::create_dir_all(at).unwrap();
+        std::fs::copy(content.join("body/humanoid.json"), at.join("humanoid.json")).unwrap();
+        for (file, text) in more {
+            std::fs::write(at.join(file), text).unwrap();
+        }
+        at.to_owned()
+    }
+
+    /// A world made with the entries of `library`, marked as `worldd fork` leaves one.
+    fn fork_with(d: &Path, library: &Path) -> PathBuf {
+        let (facts, world) = (d.join("facts.json"), d.join("w"));
+        std::fs::write(&facts, testworld::generate(1, 0).unwrap().text).unwrap();
+        let mut args = vec!["worldd", "seed", "--souls", "0", "--at", "0,0"];
+        args.extend(["--facts", facts.to_str().unwrap()]);
+        args.extend(["--entries", library.to_str().unwrap()]);
+        args.extend(["--dir", world.to_str().unwrap()]);
+        let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+        assert_eq!(serve::seed(&args), 0, "seeded");
+        let meta = std::fs::read_to_string(world.join("world.json")).unwrap();
+        let (fields, _) = meta.rsplit_once('}').unwrap();
+        let fork = format!("{fields}, \"fork\": true}}");
+        std::fs::write(world.join("world.json"), fork).unwrap();
+        let _ = std::fs::remove_file(world.join("header.kinds"));
+        worldd::boot::fork_fits(&world).expect("as made");
+        world
+    }
+
+    /// `act` on the fork at `w` with `library`, and what it staged put in place as a deploy or a take does.
+    fn given(act: &str, w: &Path, library: &Path) {
+        assert_eq!(plan_or_stage(act, w, "w", library, &mut Left::default()), 0);
+        if w.join(ENTRIES_NEXT).is_dir() {
+            put_in_place(w, &mut |_| {}).unwrap();
+        }
+        worldd::boot::fork_fits(w).expect("a start takes it");
+    }
+
+    /// #10234: a fork's entry is a release's to change where the world was made with it or a release wrote it, and
+    /// nobody's where anybody else did: a text of the creator's, one the operator took, a file nothing says who put there.
+    #[test]
+    fn a_forks_entry_is_a_releases_only_where_a_release_wrote_it() {
+        let d = scratch("made");
+        let release = |name: &str| library(&d.join("release"), &[("stool.json", stool(name))]);
+        let w = fork_with(
+            &d,
+            &library(&d.join("old"), &[("stool.json", stool("first"))]),
+        );
+        let file = w.join("entries/test.stool.json");
+        let first = std::fs::read(&file).unwrap();
+        let says = |name: &str| {
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(text.contains(&format!("\"{name}\"")), "{name}: {text}");
+        };
+        let asked = |name: &str, by: By| {
+            let p = plan(&w, &release(name), by).unwrap();
+            assert!(p.refused.is_empty(), "{:?}", p.refused);
+            (p.changes.len(), p.held.concat())
+        };
+        // As the world was made, then as a release left it, and so again. The one it was made with is kept.
+        for name in ["second", "third"] {
+            assert_eq!(asked(name, By::Release), (1, String::new()));
+            given("stage", &w, &release(name));
+            says(name);
+        }
+        let kept = w.join(ENTRIES_MADE).join("test.stool.json");
+        assert_eq!(std::fs::read(&kept).unwrap(), first);
+        // The creator's own text: kept, whoever asks, and by its name.
+        std::fs::write(&file, stool("mine")).unwrap();
+        for by in [By::Release, By::Taken] {
+            let (changes, held) = asked("fourth", by);
+            assert_eq!(changes, 0);
+            assert!(
+                held.starts_with("entries.changed-here: test:stool: test.stool.json is neither "),
+                "{held}"
+            );
+        }
+        // Staged all the same, with a kind of the release's more: that one goes, the creator's text stays as it was.
+        let more = stool("new").replace("test:stool", "test:bench");
+        let both = [("stool.json", stool("fourth")), ("bench.json", more)];
+        let next = library(&d.join("release"), &both);
+        let code = plan_or_stage("stage", &w, "w", &next, &mut Left::default());
+        assert_eq!(code, 0);
+        let staged = files(&w.join(ENTRIES_NEXT));
+        assert_eq!(staged["test.stool.json"], stool("mine").as_bytes());
+        assert!(staged.contains_key("test.bench.json"), "{staged:?}");
+        std::fs::remove_dir_all(w.join(ENTRIES_NEXT)).unwrap();
+        // What the operator took stays for every release, and is the operator's to change again.
+        std::fs::write(&file, &first).unwrap();
+        given("take", &w, &release("taken"));
+        says("taken");
+        let (changes, held) = asked("fourth", By::Release);
+        assert_eq!(changes, 0);
+        assert!(
+            held.contains("the world's operator took test.stool.json"),
+            "{held}"
+        );
+        assert_eq!(asked("fourth", By::Taken), (1, String::new()));
+        // A file that came after the world was made: nobody's, until a release's own text is found in it.
+        let bench = |name: &str| stool(name).replace("test:stool", "test:bench");
+        let offers = |name: &str| library(&d.join("release"), &[("bench.json", bench(name))]);
+        std::fs::write(w.join("entries/test.bench.json"), bench("one")).unwrap();
+        let p = plan(&w, &offers("two"), By::Release).unwrap();
+        assert!(p.changes.is_empty());
+        let why = "entries.changed-here: test:bench: test.bench.json came after the world was made";
+        assert!(p.held.concat().starts_with(why), "{:?}", p.held);
+        given("stage", &w, &offers("one"));
+        let p = plan(&w, &offers("two"), By::Release).unwrap();
+        assert_eq!((p.changes.len(), p.held.len()), (1, 0));
+        // Changed by hand since, a listed file is nobody's again, and no start of the world writes it down as a
+        // release's: neither one that came after the world was made, nor one the operator took.
+        for (name, mine) in [
+            ("test.bench.json", bench("mine")),
+            ("test.stool.json", stool("mine")),
+        ] {
+            let at = w.join("entries").join(name);
+            let whole = std::fs::read(&at).unwrap();
+            std::fs::write(&at, &mine).unwrap();
+            let list = || std::fs::read(w.join(ENTRIES_MADE).join(Changes::FILE)).unwrap();
+            let was = list();
+            // The start of the one `boot` names is only this last step: before it, the file is put back.
+            crate::entries_mend::last(&w).unwrap();
+            assert_eq!(list(), was, "{name}");
+            if name == "test.bench.json" {
+                assert!(!crate::entries_mend::at_start(&w).unwrap());
+                let p = plan(&w, &offers("two"), By::Release).unwrap();
+                assert!(p.changes.is_empty(), "a stranger's text is overwritten");
+                assert!(p.held.concat().starts_with(why), "{:?}", p.held);
+            }
+            assert_eq!(std::fs::read(&at).unwrap(), mine.as_bytes());
+            std::fs::write(&at, whole).unwrap();
+        }
+        // A list that is there and does not read is no word that no release changed anything.
+        let list = w.join(ENTRIES_MADE).join(Changes::FILE);
+        std::fs::remove_file(&list).unwrap();
+        std::fs::create_dir(&list).unwrap();
+        for why in [
+            worldd::boot::fork_fits(&w).expect_err("a start"),
+            plan(&w, &offers("two"), By::Release)
+                .err()
+                .expect("a stage"),
+            crate::entries_mend::at_start(&w).expect_err("a mend"),
+        ] {
+            assert!(why.contains("entries.made/changes: "), "{why}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// #10234: who is told what is in a thing, and who is told each of its state fields, is said where it changes, and
+    /// nowhere else.
+    #[test]
+    fn who_is_told_is_said_of_what_is_in_a_thing_and_of_each_field() {
+        let of = |text: &str| json::parse(text).unwrap();
+        let entry = |closed: &str, phase: &str| {
+            of(&format!(
+                r#"{{"owner": "thing"{closed}, "state": {{"count": {{"n": 28, "type": "int"}},
+                "phase": {{"n": 62, "type": "int"{phase}}}}}}}"#
+            ))
+        };
+        let shut = r#", "closed": {"audience": {"rule": "owner"}, "fields": ["count"]}"#;
+        let to = |rule: &str| format!(r#", "audience": {{"rule": "{rule}"}}"#);
+        let (open, all) = (entry("", ""), entry("", &to("everyone")));
+        assert_eq!(told("a:b", &open, &all), Vec::<String>::new());
+        let creators = entry(shut, &to("creator"));
+        assert_eq!(told("a:b", &creators, &creators), Vec::<String>::new());
+        let (rule, closed) = (
+            |r: &str| format!(r#"{{"rule":"{r}"}}"#),
+            creators.get("closed").unwrap().to_json(),
+        );
+        let was = |what: &str, was: &str, now: &str| {
+            format!("who is told {what}, of the past as well: was {was}, now {now}")
+        };
+        let (owners, creator) = (rule("owner"), rule("creator"));
+        assert_eq!(
+            told("a:b", &all, &creators),
+            [
+                was("what is in a:b", "everyone", &closed),
+                was("the count of a:b", "everyone", &owners),
+                was("the phase of a:b", "everyone", &creator),
+            ]
+        );
+        assert_eq!(
+            told("a:b", &creators, &all)[2],
+            was("the phase of a:b", &creator, "everyone")
+        );
+        // A field that is gone has no rule: what a thing holds under its number is everyone's.
+        let none = of(r#"{"owner": "thing"}"#);
+        assert_eq!(
+            told("a:b", &entry("", &to("creator")), &none),
+            [was("the phase of a:b", &creator, "everyone")]
+        );
+    }
+
+    /// #10234: where a release's entry was the world's for a while and the one it was made with came back, the next is
+    /// judged by both. A value under the number the release gave a field is that field's, and a change it would not fit
+    /// is held by the same names as ever.
+    #[test]
+    fn a_value_by_a_releases_entry_is_known_after_that_entry_went_back() {
+        let of = |text: &str| json::parse(text).unwrap();
+        let mut one = Things::default();
+        one.add(
+            id(1),
+            "a:b@00",
+            &BTreeMap::from([(62, replica::encode::Value::Uint(7))]),
+        );
+        let one: R<Things> = Ok(one);
+        let entry = |state: &str| of(&format!(r#"{{"owner": "thing", "state": {{{state}}}}}"#));
+        let turn = |ty: &str, max: u64| {
+            format!(
+                r#""turn": {{"n": 62, "type": "{ty}", "max": {max}, "audience": {{"rule": "everyone"}}}}"#
+            )
+        };
+        let (old, left) = (of(r#"{"owner": "thing"}"#), entry(&turn("int", 9)));
+        let why = |left: Option<&Json>, new: &Json| {
+            let world = World {
+                things: &|| &one,
+                kept: Vec::new(),
+                again: true,
+            };
+            unfit_after("a:b", &old, left, new, &world, &mut Vec::new()).join("\n")
+        };
+        let said = why(None, &left);
+        assert!(
+            said.starts_with("entries.state-number-held: a:b: "),
+            "{said}"
+        );
+        assert_eq!(why(Some(&left), &left), "");
+        let more = format!(r#"{}, "more": {{"n": 63, "type": "int"}}"#, turn("int", 9));
+        assert_eq!(why(Some(&left), &entry(&more)), "");
+        for (new, name) in [
+            (old.clone(), "entries.state-removed: "),
+            (
+                entry(r#""tilt": {"n": 62, "type": "int"}"#),
+                "entries.state-removed: ",
+            ),
+            (entry(&turn("bool", 9)), "entries.state-retyped: "),
+            (entry(&turn("int", 5)), "entries.state-narrowed: "),
+        ] {
+            let said = why(Some(&left), &new);
+            assert!(said.starts_with(name), "{name}: {said}");
+            assert_eq!(said.lines().count(), 1, "said once: {said}");
+        }
+    }
+
+    /// #10234: an entry that would give its kind another hash is kept by name, and a release's other changes go. #11664:
+    /// but for places added at the end of its list, for things and for Souls: those go. One put before
+    /// another, and one that admits something else by then, are held as before; and so is one
+    /// that changes the hash in a world that keeps no kinds text to take its own pin from, while the release's other
+    /// changes go.
+    #[test]
+    fn a_fork_keeps_an_entry_whose_kind_would_get_another_hash() {
+        let d = scratch("pins");
+        let rack = |places: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "test:rack", "owner": "thing",
+                    "geometry": {{"bounds_mm": [900, 900, 400]}}, "slots": {{{places}}}}}"#
+            )
+        };
+        let one = r#""low": {"admits": "thing", "most": 1, "at_mm": [0, 300, 0], "fits_mm": [300, 300, 300]}"#;
+        let two = r#""high": {"admits": "thing", "most": 1, "at_mm": [0, 700, 0], "fits_mm": [300, 300, 300]}"#;
+        let old = [("stool.json", stool("first")), ("rack.json", rack(one))];
+        let w = fork_with(&d, &library(&d.join("old"), &old));
+        // As `worldd fork` leaves it: the kinds text its pins are read from.
+        let (_, text) = serve::template_pins(&w).unwrap();
+        let kept = w.join("world.kinds");
+        std::fs::write(&kept, &text).unwrap();
+        let asked = |places: &str| {
+            let release = [("stool.json", stool("second")), ("rack.json", rack(places))];
+            let p = plan(&w, &library(&d.join("release"), &release), By::Release).unwrap();
+            assert!(p.refused.is_empty(), "{:?}", p.refused);
+            let changes: Vec<String> = p.changes.iter().map(|c| c.kind.clone()).collect();
+            (changes, p.held)
+        };
+        // Where the place is and what has room in it: the hash is the same.
+        let moved = one.replace("[0, 300, 0]", "[0, 320, 0]");
+        let wider = moved.replace("[300, 300, 300]", "[400, 300, 300]");
+        assert_eq!(
+            asked(&wider),
+            (vec!["test:rack".into(), "test:stool".into()], vec![])
+        );
+        let body =
+            r#""beside": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [200, 300, 0]}"#;
+        // A place for a Soul alone is in no hash of a kind that joins nothing: it needs no text.
+        for (added, hashed) in [
+            (format!("{one}, {two}"), true),
+            (format!("{one}, {body}"), false),
+            (format!("{one}, {two}, {body}"), true),
+        ] {
+            let both = vec!["test:rack".to_owned(), "test:stool".to_owned()];
+            assert_eq!(asked(&added), (both.clone(), vec![]), "{added}");
+            // Without the text, and with one that lacks the rack.
+            let others = text.lines().filter(|l| !l.contains("\"test:rack\""));
+            let others: String = others.map(|l| format!("{l}\n")).collect();
+            assert_ne!(others, text, "SETUP: the text names the rack");
+            for text in [None, Some(others)] {
+                match &text {
+                    None => std::fs::remove_file(&kept).unwrap(),
+                    Some(text) => std::fs::write(&kept, text).unwrap(),
+                }
+                let (changes, held) = asked(&added);
+                if !hashed {
+                    assert_eq!((changes, held), (both.clone(), vec![]), "{added}: {text:?}");
+                    continue;
+                }
+                assert_eq!(changes, ["test:stool"], "{added}: {text:?}");
+                assert_eq!(held.len(), 1, "{added}: {held:?}");
+                let why = "entries.pin-changed: test:rack: ";
+                assert!(held[0].starts_with(why), "{added}: {held:?}");
+            }
+            std::fs::write(&kept, &text).unwrap();
+        }
+        let for_souls = body.replace("beside", "low");
+        for other in [
+            format!("{two}, {one}"),
+            for_souls.clone(),
+            format!("{for_souls}, {two}"),
+        ] {
+            let (changes, held) = asked(&other);
+            assert_eq!(changes, ["test:stool"], "{other}");
+            assert_eq!(held.len(), 1, "{other}: {held:?}");
+            let why = "entries.pin-changed: test:rack: ";
+            assert!(held[0].starts_with(why), "{other}: {held:?}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// #10926: the bus of release 0.200, which went by itself, and the shipped one that is driven from one of its places: its line names that
+    /// place, which the world chooses for nobody, one act takes it, and its points and what is drawn of it are others. Its
+    /// slots are the same in number and in what they take, so a release brings the entry to a world as it is, and to a
+    /// fork as well: nothing is held.
+    #[test]
+    fn a_line_that_is_driven_now_comes_to_a_world_and_to_a_fork() {
+        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        let shipped = std::fs::read_to_string(content.join("vehicles/open_bus.json")).unwrap();
+        let own =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/edit_served/bus_by_itself.json");
+        let was = std::fs::read_to_string(own).unwrap();
+        let d = scratch("driven");
+        let file = |at: &str, text: String| library(&d.join(at), &[("open_bus.json", text)]);
+        let (old, new) = (file("old", was), file("release", shipped));
+        let w = fork_with(&d, &old);
+        let (at, fork) = (w.join("world.json"), ", \"fork\": true");
+        let marked = std::fs::read_to_string(&at).unwrap();
+        assert!(marked.contains(fork), "SETUP: marked as a fork");
+        for meta in [marked.replace(fork, ""), marked] {
+            std::fs::write(&at, meta).unwrap();
+            let p = plan(&w, &new, By::Release).unwrap();
+            assert!(p.refused.is_empty(), "{:?}", p.refused);
+            let changes: Vec<&str> = p.changes.iter().map(|c| c.kind.as_str()).collect();
+            assert_eq!((changes, p.held), (vec!["eden:open_bus"], vec![]));
+        }
+        given("stage", &w, &new);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// #10234: a kill at any step of what a stage writes for a fork leaves its entries as they were, right by its
+    /// start's check; the stage run again finishes, and the check takes what it puts in. A kill at any step of the swap
+    /// leaves the old entries or the new ones, whole, and the check takes either.
+    #[test]
+    fn a_kill_while_a_fork_is_staged_leaves_what_a_start_takes() {
+        let d = scratch("killed");
+        let kinds = |name: &str| {
+            let bench = stool(name).replace("test:stool", "test:bench");
+            [("stool.json", stool(name)), ("bench.json", bench)]
+        };
+        let w = fork_with(&d, &library(&d.join("old"), &kinds("first")));
+        let release = library(&d.join("release"), &kinds("second"));
+        let was = files(&w.join("entries"));
+        let copy = |to: &Path| {
+            let meta = std::fs::metadata(&w).unwrap();
+            copy_owned(&w, to, meta.uid(), meta.gid()).unwrap();
+        };
+        let p = plan(&w, &release, By::Release).unwrap();
+        let mut left = Vec::new();
+        keep_made(&w, &p, By::Release, &mut |step| {
+            let at = d.join(format!("k{}", left.len()));
+            copy(&at);
+            left.push((step.to_owned(), at));
+        })
+        .unwrap();
+        // The folder, then each of two entries and the list of hashes, written and in place.
+        assert_eq!(left.len(), 7, "{left:?}");
+        stage(&w, &p).unwrap();
+        let at = d.join("staged");
+        copy(&at);
+        left.push(("staged".into(), at));
+        // Then what puts the staged ones in place: the world's entries are the old set or the new, whole, each right.
+        let mut swapped = Vec::new();
+        put_in_place(&w, &mut |step| {
+            let at = d.join(format!("s{}", swapped.len()));
+            copy(&at);
+            swapped.push((step.to_owned(), at));
+        })
+        .unwrap();
+        let next = files(&w.join("entries"));
+        let steps: Vec<&str> = swapped.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(steps, ["copied", "kept", "exchanged", "cleaned"]);
+        for (i, (step, at)) in swapped.iter().enumerate() {
+            worldd::boot::fork_fits(at).unwrap_or_else(|e| panic!("{step}: {e}"));
+            let has = files(&at.join("entries"));
+            assert!(
+                has == if i < 2 { was.clone() } else { next.clone() },
+                "{step}"
+            );
+        }
+        for (step, at) in left {
+            worldd::boot::fork_fits(&at).unwrap_or_else(|e| panic!("{step}: {e}"));
+            assert_eq!(files(&at.join("entries")), was, "{step}");
+            given("stage", &at, &release);
+            let now = files(&at.join("entries"));
+            for file in ["test.stool.json", "test.bench.json"] {
+                assert_ne!(now[file], was[file], "{step}: {file}");
+                assert_eq!(files(&at.join(ENTRIES_MADE))[file], was[file], "{step}");
+            }
+            // Without the list, as a copy of the world from a tool that does not know it: refused, never taken as whole.
+            std::fs::remove_dir_all(at.join(ENTRIES_MADE)).unwrap();
+            let why = worldd::boot::fork_fits(&at).expect_err("no list");
+            assert!(why.contains("a file boot names differs"), "{why}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

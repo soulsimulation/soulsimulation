@@ -187,3 +187,23 @@ test('#5446, #6871: through a sit and a rise a foot slides at most 50 mm while i
       assert.ok(v.mm <= 30, `${k} jumps ${v.mm.toFixed(1)} mm in one sixtieth at ${v.at.toFixed(3)} s`);
   } finally { r.clear(); }
 });
+
+test('#8116: the sits the next window begins are read out of its changes once, however many bodies there are', () => {
+  /** How often the next window's changes are gone through while `n` bodies are drawn in the window before it, and what the drawing gets. */
+  const reads = (n: number) => {
+    const bodies = Array.from({ length: n }, (_, i) => ({ ...body(), entity: `v2_s_${i}` })), frame = { rulesVersion: 'seat-approach/1', datetime: '2026-06-01T12:00:00.000Z' };
+    const [take, next] = [1, 2].map(i => chunkOf(bodies, B / TICK_US + i * TICKS, frame).take as unknown as Take);
+    let times = 0; const own = next.changes[Symbol.iterator];
+    Object.defineProperty(next.changes, Symbol.iterator, { value() { times++; return own.call(next.changes); } });
+    const p = new TakePeople(take), walk: number[] = [];
+    (p as unknown as { humans: { setFrame(s: { walk: number }[]): void } }).humans.setFrame = s => { walk.push(...s.map(x => x.walk)); };
+    p.setWaterHistory([take, next]);
+    for (const s of [0.5, 0.75, 0.9, 1]) p.show(s, s);
+    return { times, walk };
+  };
+  const one = reads(1), many = reads(40);
+  assert.ok(one.times > 0, 'the next window is looked at');
+  assert.equal(many.times, one.times, 'no oftener for 40 bodies than for one');
+  assert.deepEqual(many.walk, one.walk.flatMap(w => Array(40).fill(w)), 'each of them walks and stops as the one does');
+  assert.ok(one.walk[0] > .9 && one.walk.at(-1)! < one.walk[0], 'it walks, and eases out to the sit the next window begins');
+});

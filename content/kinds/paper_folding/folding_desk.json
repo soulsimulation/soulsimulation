@@ -163,6 +163,20 @@
           "event": "bird_folded"
         }
       ]
+    },
+    "lay_out_paper": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "sheets", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "worker" },
+        { "step": "move", "move": "press", "at": "mat" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "sheets", "to": 2, "event": "paper_laid_out" }]
     }
   },
   "motion": { "how": "fixed" },
@@ -179,7 +193,8 @@
     "art": "art",
     "origami": "origami",
     "folding": "folding",
-    "howto_fold": "With empty hands, fold a boat or a bird for ten seconds; take it off the tray before folding again."
+    "howto_fold": "With empty hands, fold a boat or a bird for ten seconds; take it off the tray before folding again.",
+    "still_enough": "There is paper left: fold it first."
   },
   "card": {
     "text": "card",

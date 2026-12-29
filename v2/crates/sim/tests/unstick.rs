@@ -684,6 +684,12 @@ fn board_across_the_corridor(covered: bool) {
     assert_eq!(name, "goal-unreachable");
     assert!(at >= 15_000_000, "at 15 s: {at}");
     assert!(detail.contains("next: "), "names a next step: {detail}");
+    // In words its Soul understands: seconds and metres, and what it was on its way to.
+    assert!(
+        detail.starts_with("you came no nearer for 15 seconds, ")
+            && detail.contains(" m short of where you were going; "),
+        "plain words: {detail}"
+    );
     assert!(furthest < 0, "never past the board: {furthest} um");
     let room = 2 * skills::route::ROOM + skills::route::SLACK;
     assert!(

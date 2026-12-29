@@ -61,7 +61,7 @@ pub fn register_on(
                 .chunks(run)
                 .zip(split.scratches.iter_mut())
                 .map(|(part, scratch)| {
-                    sc.spawn(move || {
+                    sim::threads::part(sc, move || {
                         let (mut lines, spent) = (Vec::new(), std::cell::Cell::default());
                         let view =
                             shared.view(scratch, sim::walk::town::Lines::All(&mut lines), &spent);
@@ -73,7 +73,7 @@ pub fn register_on(
                 })
                 .collect();
             jobs.into_iter()
-                .flat_map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .flat_map(sim::threads::Part::join)
                 .collect::<Vec<_>>()
         })
     };
@@ -88,51 +88,10 @@ pub fn register_on(
         }
         out.push(place);
     }
-    // Each boarded seat's solids, in its floor's frame: the thing's own, and every solid on its floor near enough to lie
-    // across a boarding step (the floor's own, read once per floor).
-    let mut on_floor: std::collections::BTreeMap<Id, Vec<Solid>> = Default::default();
-    let solids: Vec<(Vec<Solid>, Vec<Solid>)> = boarded
-        .iter()
-        .map(|&(i, board, _)| {
-            let tree = &town.tree;
-            let (thing, floor, at) = (out[i].thing, out[i].floor, out[i].point);
-            let under = |h| {
-                tree.handle(h)
-                    .zip(tree.handle(floor))
-                    .and_then(|(h, f)| sim::ground::scene::solids_under(tree, h, f).ok())
-                    .unwrap_or_default()
-            };
-            let all = on_floor.entry(floor).or_insert_with(|| under(floor));
-            let far = board + BOARD_NEAR;
-            let near = all
-                .iter()
-                .filter(|s| {
-                    s.ring
-                        .iter()
-                        .any(|c| (c[0] - at.x).abs() <= far && (c[1] - at.z).abs() <= far)
-                })
-                .cloned()
-                .collect();
-            (under(thing), near)
-        })
-        .collect();
     let view = town.view();
-    for (&(i, board, stand), (own, near)) in boarded.iter().zip(&solids) {
-        let place = &mut out[i];
-        let floor = place.floor;
-        let [w, x, y, z] = place.facing.parts();
-        // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
-        let Ok(back) = Quat::new(w, -x, -y, -z).or_else(|_| Quat::new(-w, x, y, z)) else {
-            continue;
-        };
-        let slot = Vec3::new(place.point.x, stand.y, place.point.z);
-        let passage = |p: Vec3| view.in_passage(floor, p);
-        if let Some(clear) = board_from(&view, floor, slot, stand, board, (own, near), &passage)
-            && let Ok(d) = back.rotate(Vec3::new(clear.x - slot.x, 0, clear.z - slot.z))
-        {
-            place.place.stand = [d.x, d.z];
-            moved += 1;
-        }
+    let mut floors = Floors::default();
+    for (i, reach, stand) in boarded {
+        moved += usize::from(board(&view, &mut out[i], (reach, stand), &mut floors));
     }
     let left = found.len() - out.len();
     let mut things: Vec<Id> = out.iter().map(|p| p.thing).collect();
@@ -168,18 +127,90 @@ fn judge_place(
         floor,
         more: s.more.clone(),
     };
+    let floor_y = point.y - s.at.y;
+    let (moved, board) = stand_or_board(view, ground, &mut place, (floor_y, s.board), boxes);
+    Some((place, moved, board))
+}
+
+/// Where `place`, as its entry declares it, is taken from at the floor's height `floor_y` under it: its stand point is
+/// stepped clear when it must be ([`stand_clear`]). Whether it was, and, for one whose stand point no body can stand on or
+/// near but whose slot has a boarding reach `reach`, that reach and its stand point on the floor ([`board`]).
+fn stand_or_board(
+    view: &sim::walk::town::View<'_>,
+    ground: Id,
+    place: &mut PlaceAt,
+    (floor_y, reach): (i64, i64),
+    boxes: &mut Boxes,
+) -> (bool, Option<(i64, Vec3)>) {
     // The stand point on the floor, at the floor's height under the seat.
-    let stand = place.stand().map(|p| Vec3::new(p.x, point.y - s.at.y, p.z));
-    if stand_clear(view, ground, &mut place, point.y - s.at.y, boxes) {
-        return Some((place, true, None));
+    let stand = place.stand().map(|p| Vec3::new(p.x, floor_y, p.z));
+    if stand_clear(view, ground, place, floor_y, boxes) {
+        return (true, None);
     }
-    let board = match stand {
-        Ok(stand) if s.board > 0 && view.stand_near(floor, stand, 1, None).is_none() => {
-            Some((s.board, stand))
-        }
-        _ => None,
+    let stand = stand.ok().filter(|_| reach > 0);
+    let stand = stand.filter(|p| view.stand_near(place.floor, *p, 1, None).is_none());
+    (false, stand.map(|p| (reach, p)))
+}
+
+/// Each floor's boxes, in its frame, read once and only for a place that is boarded ([`board`]).
+pub type Floors = std::collections::BTreeMap<Id, Vec<Solid>>;
+
+/// `place`, whose stand point `stand` (on its floor) no body can stand on or near, is boarded from the clear ground
+/// nearest it within its slot's boarding reach `reach` ([`board_from`]): its stand point is moved there. Whether there is
+/// any. The boxes a boarding step may cross are the thing's own, and all on its floor near enough to lie across one.
+fn board(
+    view: &sim::walk::town::View<'_>,
+    place: &mut PlaceAt,
+    (reach, stand): (i64, Vec3),
+    floors: &mut Floors,
+) -> bool {
+    let (floor, at) = (place.floor, place.point);
+    // Far from any ground none of the thousands of points about it needs to be looked up (#10384: 0.1 s a place).
+    if !view.dry_near(floor, at, reach) {
+        return false;
+    }
+    let [w, x, y, z] = place.facing.parts();
+    // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
+    let Ok(back) = Quat::new(w, -x, -y, -z).or_else(|_| Quat::new(-w, x, y, z)) else {
+        return false;
     };
-    Some((place, false, board))
+    let far = reach + BOARD_NEAR;
+    let by = |c: &[i64; 2]| (c[0] - at.x).abs() <= far && (c[1] - at.z).abs() <= far;
+    let near: Vec<Solid> = (floors.entry(floor))
+        .or_insert_with(|| solids_in(view.tree, floor, floor))
+        .iter()
+        .filter(|s| s.ring.iter().any(by))
+        .cloned()
+        .collect();
+    let own = solids_in(view.tree, place.thing, floor);
+    let slot = Vec3::new(at.x, stand.y, at.z);
+    let passage = |p: Vec3| view.in_passage(floor, p);
+    let clear = board_from(view, floor, slot, stand, reach, (&own, &near), &passage);
+    let off = clear.and_then(|c| back.rotate(Vec3::new(c.x - slot.x, 0, c.z - slot.z)).ok());
+    let Some(d) = off else {
+        return false;
+    };
+    place.place.stand = [d.x, d.z];
+    true
+}
+
+/// #10384: `place`, as its entry declares it, filed as a start files it ([`register`]), for a creator's edit or an undo
+/// on the ground it leaves (`edit_places::Projection`): its stand point stepped clear, or, for one whose slot has a
+/// boarding reach `reach` and that nobody can stand beside, moved to the ground it is boarded from. `false`: it is such a
+/// one and has no such ground. The search for it asks for up to thousands of points, so with no `floors`, on the clock,
+/// it is not made, and such a place has none.
+pub fn file(
+    view: &sim::walk::town::View<'_>,
+    ground: Id,
+    place: &mut PlaceAt,
+    reach: i64,
+    (boxes, floors): (&mut Boxes, Option<&mut Floors>),
+) -> bool {
+    let floor_y = place.point.y - place.place.height;
+    match stand_or_board(view, ground, place, (floor_y, reach), boxes) {
+        (_, Some(from)) => floors.is_some_and(|f| board(view, place, from, f)),
+        _ => true,
+    }
 }
 
 /// Each place's line of holds (#7373) on the things of `town` whose entries `kinds` (or a creator's kind) declare one, by
@@ -852,55 +883,66 @@ pub fn runs(
     out
 }
 
-/// The rides on `town`'s ground that fly a loop from their stop (their entry in `kinds`, the one the thing names, has a
-/// ride that [`sim::courses::rides::Ride::loops_aloft`]) and have no course in the tree: a world seeded before its
-/// rides flew (soul.game's Eden, whose launch balloon then had neither seats nor a course). Each with the course
-/// `worldd seed` would give it from where it stands, over the terrain beneath it, its lap starting at world time 0;
-/// the world starts it at its first tick ([`sim::slots::Slots::give_course`]).
-pub fn rides_given(town: &Town, kinds: &[(String, Json)]) -> Vec<(Id, sim::courses::Course)> {
+/// The things on `town`'s ground whose kind has a course of its own ([`crate::courses::own_at`]; their entry in `kinds`,
+/// the one the thing names) and that go on none from where they stand: a world seeded before its rides flew (soul.game's
+/// Eden, whose launch balloon then had neither seats nor a course), a boat that was put down or moved before an edit gave
+/// one (#11169). Each with the course `worldd seed` would give it from there, its lap starting at world time 0; the world
+/// starts it at its first tick ([`sim::slots::Slots::give_course`]). `None` for a boat that had one and lies on dry ground
+/// since: moved there, or out with somebody when its water was taken away.
+pub fn rides_given(
+    town: &Town,
+    kinds: &[(String, Json)],
+) -> Vec<(Id, Option<sim::courses::Course>)> {
     let tree = &town.tree;
     let Some(ground) = tree.handle(town.ground) else {
         return Vec::new();
     };
-    let terrain = sim::ground::Terrain::of(tree, town.ground).ok().flatten();
+    let mut waters = None;
     tree.children(ground)
         .unwrap_or(&[])
         .iter()
         .filter_map(|&h| {
             let n = tree.node(h)?;
-            if n.fields().contains_key(&replica::schedule::F_COURSE) {
+            let at = n.place()?.position;
+            let had = crate::carrier::home_of(n.fields());
+            let steer = n.fields().get(&replica::schedule::F_STEER);
+            let out = steer.and_then(sim::courses::punts::Steer::read).is_some();
+            let stays = had.is_some_and(|home| crate::carrier::one_place(home, at));
+            if stays && !out {
                 return None;
             }
             let name = import_eden::entry_name(n.kind().as_str(), n.fields());
             let (_, entry) = kinds.iter().find(|(k, _)| k == name)?;
-            let ride = sim::courses::rides::Ride::of(entry)?;
-            let home = n.place()?.position;
-            let c = sim::courses::rides::course(
-                &ride,
-                home,
-                |x, z| terrain.as_ref().and_then(|g| g.height_at(x, z)),
-                0,
-            )?;
-            Some((n.id(), c))
+            crate::courses::has_own(entry).then_some(())?;
+            let read = || sim::courses::punts::waters_of(tree, town.ground).unwrap_or_default();
+            let c = crate::courses::own_at(entry, at, waters.get_or_insert_with(read));
+            let anew = match stays {
+                true => c.is_none(),
+                false => c.is_some() || had.is_some(),
+            };
+            anew.then_some((n.id(), c))
         })
         .collect()
 }
 
 /// What the trips of the rides that fly a loop from their stop set back when they end (a balloon's `under_way`,
-/// `sim::courses::rides::trip_ends`): each thing of `places` on a course whose entry in `kinds` has a ride that
-/// [`sim::courses::rides::Ride::loops_aloft`], with its ends. Its trip ends when it next stands at its home, so a balloon
-/// set off once is boarded again.
+/// `sim::courses::rides::trip_ends`): each thing of `places` that is on a course or is `given` one ([`rides_given`]) and
+/// whose entry in `kinds` has a ride that [`sim::courses::rides::Ride::loops_aloft`], with its ends. Its trip ends when it
+/// next stands at its home, so a balloon set off once is boarded again.
 pub fn ride_trips(
     town: &Town,
     kinds: &[(String, Json)],
     places: &[PlaceAt],
+    given: &[(Id, Option<sim::courses::Course>)],
 ) -> Vec<(Id, Vec<(u64, replica::encode::Value)>)> {
     let things: std::collections::BTreeSet<Id> = places.iter().map(|p| p.thing).collect();
     things
         .into_iter()
         .filter_map(|thing| {
             let node = town.tree.handle(thing).and_then(|h| town.tree.node(h))?;
-            node.fields().get(&replica::schedule::F_COURSE)?;
+            let on = node.fields().contains_key(&replica::schedule::F_COURSE)
+                || given.iter().any(|(id, c)| *id == thing && c.is_some());
+            on.then_some(())?;
             let name = import_eden::entry_name(node.kind().as_str(), node.fields());
             let (_, entry) = kinds.iter().find(|(k, _)| k == name)?;
             sim::courses::rides::Ride::of(entry)?
@@ -1053,8 +1095,17 @@ fn board_ring_of(
     ground: &dyn Fn(Vec3) -> Option<Vec3>,
     sealed: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
-    let open = |p: Vec3| ground(p).filter(|q| !sealed(*q));
-    board_ring_on(ends, board, fits, &open).or_else(|| board_ring_on(ends, board, fits, ground))
+    let shut = std::cell::Cell::new(false);
+    let open = |p: Vec3| {
+        ground(p).filter(|q| {
+            let sealed = sealed(*q);
+            shut.set(shut.get() || sealed);
+            !sealed
+        })
+    };
+    // With no sealed ground met, the first pass looked at every point the second would (#10384).
+    board_ring_on(ends, board, fits, &open)
+        .or_else(|| (shut.get().then(|| board_ring_on(ends, board, fits, ground))).flatten())
 }
 
 /// [`board_ring`]'s one pass, over the ground `ground` gives.

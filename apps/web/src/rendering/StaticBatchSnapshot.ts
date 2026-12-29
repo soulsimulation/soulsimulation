@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {frozenMatrixWorld} from './FrozenMatrixWorld.ts';
 
-type NodeStamp={object:THREE.Object3D;parent:NodeStamp|null;index:number;childCount:number;visible:boolean;static:boolean;complete:boolean;registered:boolean;whole:boolean;path:boolean};
+type NodeStamp={object:THREE.Object3D;parent:NodeStamp|null;index:number;childCount:number;complete:boolean;registered:boolean;whole:boolean;path:boolean};
 const nativeWorld=THREE.Object3D.prototype.updateWorldMatrix,nativeLocal=THREE.Object3D.prototype.updateMatrix,nativeTree=THREE.Object3D.prototype.updateMatrixWorld;
 const ordinary=(o:THREE.Object3D)=>o.updateWorldMatrix===nativeWorld&&(!o.matrixAutoUpdate||o.updateMatrix===nativeLocal)&&(o.updateMatrixWorld===nativeTree||o.updateMatrixWorld===frozenMatrixWorld);
 const isStatic=(o:THREE.Object3D)=>!o.animations.length&&!o.userData.dynamicScreen&&!o.userData.renderDynamic&&o.userData.kind!=='context_person';
@@ -27,7 +27,7 @@ export class StaticBatchSnapshot{
  }
  private add(object:THREE.Object3D,parent:NodeStamp|null,index:number){
   if(!ordinary(object))throw Error('static-batches.unsupported-matrices');
-  const stamp:NodeStamp={object,parent,index,childCount:object.children.length,visible:object.visible,static:isStatic(object),complete:false,registered:object===this.scene||!!parent?.registered,whole:true,path:object.visible&&isStatic(object)&&(!parent||parent.path)};
+  const stamp:NodeStamp={object,parent,index,childCount:object.children.length,complete:false,registered:object===this.scene||!!parent?.registered,whole:true,path:object.visible&&isStatic(object)&&(!parent||parent.path)};
   refresh(object);this.matrixUpdates++;this.nodes.set(object,stamp);this.records.push(stamp);return stamp;
  }
  capture(root:THREE.Object3D){
@@ -57,15 +57,22 @@ export class StaticBatchSnapshot{
   }catch(error){for(const s of completed)s.complete=false;for(let i=this.records.length-1;i>=start;i--)this.nodes.delete(this.records[i].object);this.records.length=start;throw error;}
  }
  finishCapture(){this.indices.clear();}
+ /** Whether a saved node is still among its parent's children. One that was taken away beside it moves the later ones up:
+  * they are found once per parent (`shifted`), at their new index. Without this, one thing removed from a world undid the
+  * batches of every thing after it. */
+ private placed(s:NodeStamp,parent:THREE.Object3D,shifted:Map<THREE.Object3D,Map<THREE.Object3D,number>>){
+  if(parent.children[s.index]===s.object)return true;
+  let at=shifted.get(parent);if(!at){at=new Map();for(let i=0;i<parent.children.length;i++)at.set(parent.children[i],i);shifted.set(parent,at);}
+  const index=at.get(s.object);if(index===undefined)return false;s.index=index;return true;
+ }
  /** Current source paths use only saved parent links. Child counts affect complete coverage, not the validity of an
   * unchanged represented sibling. Reparenting to a new/deep/cyclic branch never follows that branch. */
  refresh(){
-  const paths=new Map<THREE.Object3D,boolean>();
-  for(const s of this.records){const o=s.object,linked=o.parent===(s.parent?.object??null)&&(!s.parent||s.parent.object.children[s.index]===o),parentOkay=!s.parent||paths.get(s.parent.object)===true;
+  const paths=new Map<THREE.Object3D,boolean>(),shifted=new Map<THREE.Object3D,Map<THREE.Object3D,number>>();
+  for(const s of this.records){const o=s.object,linked=o.parent===(s.parent?.object??null)&&(!s.parent||this.placed(s,s.parent.object,shifted)),parentOkay=!s.parent||paths.get(s.parent.object)===true;
    const okay=linked&&parentOkay&&ordinary(o);if(okay){refresh(o);this.matrixUpdates++;}paths.set(o,okay&&o.visible&&isStatic(o));
   }return paths;
  }
- unchanged(){return this.records.every(s=>s.object.parent===(s.parent?.object??null)&&(!s.parent||s.parent.object.children[s.index]===s.object)&&ordinary(s.object)&&(!s.complete||s.object.children.length===s.childCount&&s.object.visible===s.visible&&isStatic(s.object)===s.static));}
  covered(root:THREE.Object3D,represented:Set<THREE.Mesh>,cache:Map<THREE.Object3D,boolean>){
   if(!cache.size){
    for(const s of this.records){const o=s.object;cache.set(o,!o.visible||s.complete&&o.children.length===s.childCount&&(inert(o)||represented.has(o as THREE.Mesh)||o.userData.shadowProxy===true));}

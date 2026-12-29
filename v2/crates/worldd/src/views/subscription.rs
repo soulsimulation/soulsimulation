@@ -55,7 +55,8 @@
 //!    (`replica::activity::addressed`); an activity's join, start, leave, end and carry set-down
 //!    (and why its load may not come down yet, #8109, or it or a member's leave waits, #9545:
 //!    `replica::activity::TO_MEMBERS`, 0.135) to its members wherever they stand: those it held as the entry was
-//!    written and those the entry joins, and its end to those who left it before too. A word for one member (that it
+//!    written and those the entry joins, and its end to those who left it before too. Why a load may not come down
+//!    goes to the bodies it names in the way as well, where everybody may see the load (#10083). A word for one member (that it
 //!    holds nothing of its crew's part, that its hold is kept, #9552: `replica::activity::to_one`) goes to that one.
 //!
 //! 6. **Audience** (T7 rule 5, T8): a subscriber is sent the public entries and those of the audience ids it is in
@@ -759,6 +760,8 @@ pub struct Hub {
     /// read), and for each body the newest second reached when a Soul's inbox first listened for it since (#9515): it
     /// has heard nothing of this run before that. At most [`LISTENS_KEPT`].
     log_end: Option<i64>,
+    /// How many words had been kept when that log ended, those let go included: the first after them is this run's.
+    log_said: u64,
     listens: BTreeMap<Id, i64>,
     nodes: BTreeMap<Id, NodeSecond>,
     /// Every node's counts by cell at the last world second, and the grid's size.
@@ -967,6 +970,17 @@ impl Hub {
                 .and_then(|v| read_id(v).ok())
                 .unwrap_or(e.envelope.node)
         }))
+    }
+
+    /// The bodies entry `e` names in the way of a crew's load ([`replica::activity::in_loads_way`]), the world's own or
+    /// one of who asks to leave; none when that load is private or in a closed container.
+    fn in_loads_way(&self, e: &Effect) -> BTreeSet<Id> {
+        (e.events.iter().flatten())
+            .filter_map(|ev| replica::activity::in_loads_way(ev.name.as_str(), &ev.fields))
+            .filter(|(load, _)| !self.private.hides(*load) && !self.inside.hides(*load))
+            .flat_map(|(_, who)| who)
+            .filter(|b| self.places.is_body(*b))
+            .collect()
     }
 
     /// The bodies that are members of `activity` now.
@@ -1180,9 +1194,14 @@ impl Hub {
         }
         let whole =
             !ahead && !hole && end.is_none() && self.said_from.is_some_and(|from| from <= since);
-        // Each is kept with the newest second reached, so their seconds never go back.
-        let from = end.map_or(since, |end| end + 1);
-        let first = self.said.partition_point(|(s, _)| !ahead && *s < from);
+        let first = match end {
+            _ if ahead => 0,
+            // Told by their number: this run's first words may be of the very second its log ended in, as the ticks it
+            // owes go on from there (#11282).
+            Some(_) => usize::try_from(self.log_said.saturating_sub(self.gone)).unwrap_or(0),
+            // Each is kept with the newest second reached, so their seconds never go back.
+            None => self.said.partition_point(|(s, _)| *s < since),
+        };
         s.behind = Some(Behind {
             next: self.gone + first as u64,
             since,
@@ -1197,6 +1216,7 @@ impl Hub {
     /// The log this run began with has been read: what is read from now on is of this run (#9515).
     pub fn log_ends(&mut self) {
         self.log_end = Some(self.said_from.map_or(i64::MIN, |_| self.reached));
+        self.log_said = self.gone + self.said.len() as u64;
     }
 
     /// Ends a subscription.
@@ -1346,6 +1366,10 @@ impl Hub {
                     Some(r) => actor.intersection(r).copied().collect(),
                 };
                 readers = Some(Arc::new(kept));
+            }
+            // #10083: who is in the way of a crew's load is told so, member or not, where everybody may see that load.
+            if e.envelope.audience == Audience::Everyone && kept_inside.is_none() {
+                members.extend(self.in_loads_way(e));
             }
             if let Some((c, was)) = &creator {
                 // A private thing's entry, or one kept to its actor in a closed container, names nothing (#8824).
@@ -2505,6 +2529,14 @@ mod seed_speech_tests {
             whisper(&mut hub, 50, 5_003, 2);
             assert_eq!(again(&mut hub, 2, 50), (vec![5_003], true), "{second}");
         }
+        // #11282: the ticks it owes go on from the log's last second. A word said in that second, after the log's end,
+        // is this run's too, and one said before it is not sent.
+        let mut hub = Hub::new();
+        whisper(&mut hub, 14, 4_999, 2);
+        hub.log_ends();
+        whisper(&mut hub, 14, 5_000, 2);
+        whisper(&mut hub, 40, 5_001, 2);
+        assert_eq!(again(&mut hub, 2, 16), (vec![5_000, 5_001], false));
         let mut hub = restarted();
         assert_eq!(again(&mut hub, 2, 14), (vec![4_999, 5_001, 5_002], true));
         // It listened from second 41 on, and may have had a word of second 40, so all before that.

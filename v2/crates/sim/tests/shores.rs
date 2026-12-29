@@ -1029,3 +1029,38 @@ fn i8992_a_walks_level_under_a_deck_is_judged_with_the_bodys_own_abilities() {
     assert!(!by_walker, "a walker's walk ends on the deck over it");
     assert!(deck_too, "a point of the deck is walked to on the deck");
 }
+
+/// #10293: one who stands in the pond comes to a thing on its shore, on whose stand point somebody rests: its walk ends
+/// on a free place beside them, and there is a way there out of the water.
+#[test]
+fn a_wader_has_a_place_past_a_taken_stand_point_on_the_shore() {
+    let (mut t, _) = walkers(world(Pond::Shallow), TICK);
+    let (who, ground) = (common::id(5), t.ground);
+    t.allow(who, WADER);
+    let frame = replica::pose::Frame {
+        node: ground,
+        slot: None,
+    };
+    let b = t
+        .surfaces_on(replica::kinds::sizes::Size::Standard, Ground::Wading)
+        .expect("the wading ground's surface")[&ground]
+        .place(who, frame, um([5.0, 8.0]), replica::pose::Quat::IDENTITY)
+        .expect("in the pond");
+    t.water.grounds.insert(who, Ground::Wading);
+    let stand = um([1.5, 8.0]);
+    let taken = sim::spots::Taken {
+        by: None,
+        contact: [800_000, 8_000_000],
+        outline: None,
+        within: 1_200_000,
+        rests: vec![([stand.x, stand.z], 560_000)],
+    };
+    let view = t.view_for(who).expect("a standard body");
+    let at = view.stand_past(ground, stand, &taken, &b);
+    println!("#10293 out of the pond: {at:?}");
+    let at = at.expect("a free place on the shore");
+    let off = sim::reach::flat([at.x, at.z], [stand.x, stand.z]);
+    assert!(off >= 560_000, "{off} from the one at rest");
+    let legs = view.plan(&b, ground, at).expect("a way there");
+    assert!(legs.last().is_some_and(|l| l.to == at), "{legs:?}");
+}

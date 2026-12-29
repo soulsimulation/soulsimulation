@@ -5,6 +5,10 @@
 Description=Souls agents' relay
 After=network-online.target
 Wants=network-online.target
+# Never given up (as worldd@.service): a cause that passes by itself, a full disk or a file being replaced, must not
+# leave it down for good. The wait grows from RestartSec to 5 s, no more: systemd counts every end since the last start
+# by hand, so a longer one would be waited after each single end of a program that has run for weeks.
+StartLimitIntervalSec=0
 
 [Service]
 User=souls
@@ -16,6 +20,8 @@ RuntimeDirectory=souls-agents
 ExecStart=/usr/bin/env node /usr/local/lib/souls/origin/agents.mjs 7330 localhost
 Restart=always
 RestartSec=1s
+RestartSteps=10
+RestartMaxDelaySec=5s
 # Two sockets an agent (its own and its gateway's).
 LimitNOFILE=65536
 # About 50 MB idle and a few kB a relayed socket. Inside souls.slice's 3G.

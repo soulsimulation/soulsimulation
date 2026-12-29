@@ -57,11 +57,11 @@ function seat(frame, face, side, y) {
   return hit[0][0];
 }
 
-/** The assembly activity is published from its source entry as `<kind>_activity`. */
-function buildChild(kinds) {
-  const source = need(kinds, 'mars:carry');
+/** An activity whose members are given their work on an assembly, published from its source entry as `<kind>_activity`. */
+function workChild(kinds, name) {
+  const source = need(kinds, name);
   const kind = `${source.kind}_activity`;
-  if (kind !== 'mars:carry_activity') fail('mars:carry must publish mars:carry_activity');
+  if (kind !== `${name}_activity`) fail(`${name} must publish ${name}_activity`);
   const [error] = validateEntry(source);
   if (error) fail(`${source.kind} ${error.path}: ${error.reason}`);
   const roles = Object.keys(source.roles ?? {}).filter(name => name !== 'now' && name !== 'lasts_s');
@@ -74,10 +74,11 @@ function buildChild(kinds) {
  *  With `storeys` 2 the frames are the tall kind and each bay gets a second deck on the frame's fourth beam level: its
  *  two high beams, joists and sheets, every one after all of storey 1 (the upper sheets are laid from the deck below).
  *  It gets no low beam there: storey 1's two levels brace the frame, and a beam half a metre over the first deck would
- *  cross the floor the upper sheets' carriers stand on. The tall frame's ladder to the second deck is on its front
- *  face only, since it starts at the ground and a deck beside that face would lie across it: the first frame stands a
- *  half turn round, so the row's two end frames have it on their outer faces. An interior frame still has a
- *  ladder through a first deck. The plan does not control which ladder a walker takes. */
+ *  cross the floor the upper sheets' carriers stand on. The tall frame is the same after half a turn: each face has a
+ *  ladder to the first deck and one to the second, so the row's two end frames have both on their outer faces. A long
+ *  one on an inner face goes through a first deck. The plan does not control which ladder a walker takes.
+ *  A tall frame is longer than two bays: the two end frames lie with their heads away from the row and are raised from
+ *  outside it. The row opens a build its members join. */
 export function deckRow({bays, storeys = 1, deckMm = 1800, stair = storeys === 1 ? {bay: 1, side: 'l'} : null, joined = false,
   kind = joined ? undefined : `mars:deck_row_${bays}${storeys === 1 ? '' : `_storey_${storeys}`}`, kinds = libraryKinds()}) {
   if (!(Number.isSafeInteger(bays) && bays >= 1)) fail('bays is a whole number from 1');
@@ -107,18 +108,20 @@ export function deckRow({bays, storeys = 1, deckMm = 1800, stair = storeys === 1
   // the frame before a bay, as that bay's beams meet it: frame 1 of two storeys stands a half turn round, so the face
   // toward the bay is its back and its left post is on the row's right
   const turned = i => storeys === 2 && i === 1;
+  // an end frame of two storeys as it is laid: frame 1's own turn, and the usual lay of the last, have the head in the row
+  const stood = i => ({...(turned(i) ? {turn_mdeg: 180000} : {}), ...(storeys === 2 && (i === 1 || i === bays + 1) ? {approach_mdeg: 180000} : {})});
   const before = (i, side, y) => turned(i) ? seat(frame, 'back', side === 'l' ? 'r' : 'l', y) : seat(frame, 'front', side, y);
   const place = (name, part, at_mm, extra = {}) => { slots[name] = {admits: 'thing', kinds: [part.kind], most: 1, at_mm, ...extra}; };
   // The middle frame lies toward -z before its near neighbour stands. Each loose frame is
   // brought to its foot when called for, not laid among all the other frames at the start.
   // Brace bay 1 before the last frame arrives, freeing its holders for the next bay.
   if (bays === 2) {
-    for (const i of [2, 1]) place(`frame_${i}`, frame, [0, 0, frameZ(i)], turned(i) ? {turn_mdeg: 180000} : {});
+    for (const i of [2, 1]) place(`frame_${i}`, frame, [0, 0, frameZ(i)], stood(i));
   } else {
-    for (let i = 1; i <= bays + 1; i++) place(`frame_${i}`, frame, [0, 0, frameZ(i)], turned(i) ? {turn_mdeg: 180000} : {});
+    for (let i = 1; i <= bays + 1; i++) place(`frame_${i}`, frame, [0, 0, frameZ(i)], stood(i));
   }
   for (let b = 1; b <= bays; b++) {
-    if (bays === 2 && b === 2) place('frame_3', frame, [0, 0, frameZ(3)]);
+    if (bays === 2 && b === 2) place('frame_3', frame, [0, 0, frameZ(3)], stood(3));
     for (const [level, y] of [['low', low], ['high', deckMm]]) for (const side of ['l', 'r']) {
       place(`beam_${b}_${level}_${side}`, beam, [side === 'l' ? -BAY.side : BAY.side, y, mid(b)], {joins: [
         {to: `frame_${b}`, own: ends[-1], its: before(b, side, y)},
@@ -161,8 +164,9 @@ export function deckRow({bays, storeys = 1, deckMm = 1800, stair = storeys === 1
     motion: {how: 'fixed'}, loose: {ever: true}, text: {card}, card: {text: 'card'},
   };
   entry.looks = {shape: groundMarks(entry, kinds)};
-  if (joined) {
-    entry.children = {build: buildChild(kinds)};
+  if (joined || storeys === 2) {
+    // #9142: what is built by joins is taken down by joins too.
+    entry.children = {build: workChild(kinds, 'mars:carry'), take_apart: workChild(kinds, 'mars:take_apart')};
     const [error] = [...validateEntry(entry), ...joinErrors(entry, kinds)];
     if (error) fail(`${error.path}: ${error.reason}`);
   }

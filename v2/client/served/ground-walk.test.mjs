@@ -104,7 +104,7 @@ test('served ground walk: current planner result moves the ordinarily joined bod
   }
   await pause(Math.max(...seats.map(s=>s.interval))*1000);
   for(const s of seats){const paired=await post(origin,'/v1/pair/poll',{secret:s.secret});assert.equal(paired.status,200);assert.ok(paired.body.token&&paired.body.grant);s.token=paired.body.token;s.grant=paired.body.grant;s.id=s.grant.slice(5);delete s.secret;}
-  writeFileSync(join(home,'config.json'),JSON.stringify({worlds:{local:{gateway,directory:origin}}}));
+  writeFileSync(join(home,'config.json'),JSON.stringify({worlds:{local:{gateway,directory:origin}},souls:Object.fromEntries(seats.map((s,k)=>[s.soul,{name:`Wren ${k+1}`,world:'local'}]))}));
   writeFileSync(join(home,'credentials.json'),JSON.stringify({souls:Object.fromEntries(seats.map(s=>[s.soul,{local:{token:s.token}}]))}),{mode:0o600});
   const wire=await import(pathToFileURL(join(pkg,'replica.js')).href);wire.initSync({module:readFileSync(join(pkg,'replica_bg.wasm'))});
   // Passive byte-exact relays watch only each daemon's actual authorized connection. Nothing is held or injected.
@@ -188,7 +188,7 @@ test('served ground walk: current planner result moves the ordinarily joined bod
   };
   for(const s of seats){
     s.observer=await observe(s);
-    writeFileSync(join(home,'config.json'),JSON.stringify({worlds:{local:{gateway:s.observer.gateway,directory:origin}}}));
+    writeFileSync(join(home,'config.json'),JSON.stringify({worlds:{local:{gateway:s.observer.gateway,directory:origin}},souls:Object.fromEntries(seats.map((s,k)=>[s.soul,{name:`Wren ${k+1}`,world:'local'}]))}));
     s.rt=runtimeOf(home,s.soul);s.p=(await run(process.execPath,[DAEMON,'--home',home,'--soul',s.soul,'--pkg',pkg],true,{cwd:s.rt.dir})).p;daemons.push(s);
     await until(async()=>{try{return(await request(s.rt.socket,{op:'status'})).connected;}catch{return false;}});
     const joined=await cli(s.soul,'act','life:join');reports.lastJoin=joined;save();assert.equal(joined.ok,true);assert.equal(joined.sent,true);

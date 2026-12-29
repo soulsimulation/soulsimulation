@@ -750,9 +750,64 @@ fn level_chord_checks_top_seams_highest_top_and_step_eligibility() {
     );
     let b = chord_body(&s, Vec3::new(500_000, 0, 500_000));
     assert!(
-        level_chord(&s, &b, Vec3::new(1_500_000, 0, 500_000)),
-        "top beyond the existing step rule never replaces terrain"
+        !level_chord(&s, &b, Vec3::new(1_500_000, 0, 500_000)),
+        "a body stands on a top however high over the terrain it is"
     );
+}
+
+/// A pad on a pad: its top is 150 mm over the lower one, 300 mm over the terrain. A body going along the lower one
+/// stands on the upper where that lies, so a way over it is not level, and a way that stays on it is.
+#[test]
+fn level_chord_counts_a_top_on_a_top() {
+    let pad = |x0, x1, y| sim::ground::scene::Surface {
+        y,
+        ring: vec![[x0, 0], [x1, 0], [x1, 2_000_000], [x0, 2_000_000]],
+    };
+    let pads = [pad(0, 2_000_000, 150_000), pad(800_000, 1_200_000, 300_000)];
+    let s = chord_terrain_surface(chord_terrain(false).with_tops(&pads));
+    let stands = |x| chord_body(&s, Vec3::new(x, 0, 500_000));
+    let heights = [500_000, 1_000_000, 1_500_000].map(|x| stands(x).pose.position.y);
+    assert_eq!(heights, [150_000, 300_000, 150_000]);
+    let to = |x, y| Vec3::new(x, y, 500_000);
+    assert!(!level_chord(&s, &stands(500_000), to(1_500_000, 150_000)));
+    assert!(level_chord(&s, &stands(500_000), to(700_000, 150_000)));
+    assert!(level_chord(&s, &stands(850_000), to(1_150_000, 300_000)));
+}
+
+/// #11089: a body on the last µm of a path, a low box or a deck stands on it, at each edge and corner, walks level along
+/// each, and past the 2 mm a top reaches beyond its outline (#11287) it stands on what is there. At the edges of a quay's
+/// greatest x and z it stood on the sea floor.
+#[test]
+fn a_body_on_the_last_of_a_top_stands_on_the_top() {
+    for y in [30_000, 300_000, 6_000_000] {
+        stands_to_the_last(y);
+    }
+}
+
+fn stands_to_the_last(y: i64) {
+    let (lo, hi) = (500_000, 1_500_000);
+    let ring = vec![[lo, lo], [hi, lo], [hi, hi], [lo, hi]];
+    let deck = sim::ground::scene::Surface { y, ring };
+    let s = chord_terrain_surface(chord_terrain(false).with_tops(&[deck]));
+    let stands = |x, z| chord_body(&s, Vec3::new(x, 0, z));
+    for (a, b) in [
+        ([lo, lo], [hi, lo]),
+        ([hi, lo], [hi, hi]),
+        ([hi, hi], [lo, hi]),
+        ([lo, hi], [lo, lo]),
+    ] {
+        let on = stands(a[0], a[1]);
+        assert_eq!(on.pose.position.y, y, "at {a:?}");
+        let along = Vec3::new(b[0], y, b[1]);
+        assert!(level_chord(&s, &on, along), "along {a:?} to {b:?}");
+        let middle = [0, 1].map(|k| (a[k] + b[k]) / 2);
+        let off = |by: i64| [0, 1].map(|k| middle[k] + (middle[k] - 1_000_000).signum() * by);
+        for [x, z] in [middle, off(1), off(2_000)] {
+            assert_eq!(stands(x, z).pose.position.y, y, "{x}, {z}");
+        }
+        let out = off(2_001);
+        assert_eq!(stands(out[0], out[1]).pose.position.y, 0, "{out:?}");
+    }
 }
 
 /// #8710: a cover bears on a level chord only where its bounds hold the point, as in the height read. A chord that

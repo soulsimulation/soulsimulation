@@ -72,6 +72,8 @@
 // iterated, so their order reaches no route.
 #![allow(clippy::disallowed_types)]
 
+pub mod locked;
+pub mod shut;
 pub mod way;
 
 use crate::gaits::Ground;
@@ -79,11 +81,13 @@ use crate::ground::scene::Xform;
 use crate::ground::scene::{About, FLOOR, xform_to};
 use crate::ground::sizes::too_narrow;
 use crate::ground::{MARGIN, OpenGround, Piece, SQUARE, Wet};
+use crate::links::locks::DOOR_LOCKED;
 use crate::links::{
-    Building, END_ON_EDGE, End, F_OPEN, Kind, Link, Open, floor_joins_on, ground_doors, shore_id,
+    Building, END_ON_EDGE, End, Kind, Link, Open, door_shut, floor_joins_on, ground_doors, shore_id,
 };
+pub use locked::By;
+pub(crate) use locked::Past;
 use replica::effects::Refusal;
-use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::Vec3;
@@ -235,13 +239,39 @@ struct Corners {
 }
 
 impl PieceRec {
-    fn new(at: PatchAt, body: PieceBody) -> PieceRec {
+    fn new(at: PatchAt, body: Arc<PieceBody>) -> PieceRec {
         PieceRec {
             at,
             portals: Arc::default(),
             dist: None,
-            body: Arc::new(body),
+            body,
         }
+    }
+}
+
+impl PieceBody {
+    fn of(frame: u32, piece: Piece, water: Option<u32>) -> Arc<PieceBody> {
+        Arc::new(PieceBody {
+            frame,
+            bounds: bounds_of(&piece),
+            piece,
+            water,
+            adj: OnceLock::new(),
+            corners: OnceLock::new(),
+        })
+    }
+}
+
+/// A square of the open ground's pieces, made ready off the clock for [`Map::replace_squares`] (#10130): its dry ones,
+/// then its wet ones, each in their cut's order.
+#[derive(Clone)]
+pub struct Ready(Vec<Arc<PieceBody>>);
+
+impl Ready {
+    pub fn of(dry: Vec<Piece>, wet: Wet) -> Ready {
+        let dry = dry.into_iter().map(|p| PieceBody::of(0, p, None));
+        let wet = wet.into_iter().map(|(w, p)| PieceBody::of(0, p, Some(w)));
+        Ready(dry.chain(wet).collect())
     }
 }
 
@@ -340,6 +370,9 @@ struct Owned {
     elsewhere: usize,
 }
 
+/// Why the edit guard counts a last way as shut that is as it was, a better one gone ([`Map::shut_newly_kept`]).
+pub(crate) const LAST_NOW: &str = "link-no-room-last-now";
+
 /// A link of the map as a reader sees it.
 #[derive(Clone, Copy, Debug)]
 pub struct LinkInfo {
@@ -402,6 +435,14 @@ impl Route {
     }
 }
 
+impl LinkRec {
+    /// Whether a body with `has` may use it, a door counted as needing hands, as it may be shut.
+    fn lets(&self, has: Mask) -> bool {
+        let door = if self.door.is_some() { HANDS } else { 0 };
+        self.blocked.is_none() && (needs(self.kind) | door) & !has == 0
+    }
+}
+
 /// The map of a world's walkable ground and links for one size class.
 #[derive(Clone)]
 pub struct Map {
@@ -426,6 +467,8 @@ pub struct Map {
     /// Each piece's part for a body with hands ([`Map::parts`]), found on first need and dropped when the map changes
     /// ([`Map::replace`], [`Map::replace_squares`]): [`Map::may_reach`] (#4072).
     hands_parts: std::sync::OnceLock<Vec<u32>>,
+    /// Which way its locked doors keep out ([`locked`], #11442), kept and dropped as `hands_parts`.
+    locked: locked::Kept,
     /// Where each held body's rise asked of ends on this map (#8000, `crate::edit::safety`), found on first need. Shared by
     /// the maps cloned from this one, and a map that changes takes a new one, as it drops `hands_parts`.
     pub(crate) rises: Arc<crate::edit::safety::Rises>,
@@ -795,6 +838,31 @@ fn stretches(pc: &Piece, sq: (i32, i32), id: u32, lines: &mut BTreeMap<(bool, i6
     }
 }
 
+/// The pairs of stretches of one line, of two squares each, that share ground of it: `(earlier, later, from, to)` by
+/// their places in `list`, in the order that comparing each with every later one finds them, as their portals are
+/// numbered. Found by a sweep along the line: a line crosses the whole ground, and comparing all of its stretches took
+/// the clock's tick longer the larger the ground was (#10541).
+fn meetings(list: &[Stretch]) -> Vec<(usize, usize, i64, i64)> {
+    let mut by_start: Vec<usize> = (0..list.len()).collect();
+    by_start.sort_by_key(|&k| list[k].0);
+    let (mut open, mut out): (Vec<usize>, Vec<_>) = (Vec::new(), Vec::new());
+    for k in by_start {
+        let s = &list[k];
+        // Those begun before it that reach past its start.
+        open.retain(|&o| list[o].1 > s.0);
+        for &o in &open {
+            let t = &list[o];
+            let (lo, hi) = (s.0.max(t.0), s.1.min(t.1));
+            if s.2 != t.2 && hi > lo {
+                out.push((o.min(k), o.max(k), lo, hi));
+            }
+        }
+        open.push(k);
+    }
+    out.sort_unstable();
+    out
+}
+
 /// What [`Map::build_cut`] gives: the map, the buildings it read (the open ground's gates last), before their floors
 /// were joined, and those joins.
 pub type Cut = (Map, Vec<Building>, Vec<(usize, Link)>);
@@ -880,6 +948,7 @@ impl Map {
             meets_elsewhere: 0,
             scratch: Scratch::default(),
             hands_parts: std::sync::OnceLock::new(),
+            locked: locked::Kept::default(),
             rises: Arc::default(),
         };
         let mut ground_meets = Vec::new();
@@ -904,18 +973,9 @@ impl Map {
         }
         // Shared stretches of neighbouring squares' pieces.
         for ((vertical, c), list) in &lines {
-            for (u, s) in list.iter().enumerate() {
-                for t in &list[u + 1..] {
-                    if s.2 == t.2 {
-                        continue;
-                    }
-                    let (lo, hi) = (s.0.max(t.0), s.1.min(t.1));
-                    if hi <= lo {
-                        continue;
-                    }
-                    let pt = |v: i64| if *vertical { [*c, v] } else { [v, *c] };
-                    m.add_portal([s.3, t.3], pt(lo), pt(hi), NONE, 0);
-                }
+            for (u, t, lo, hi) in meetings(list) {
+                let pt = |v: i64| if *vertical { [*c, v] } else { [v, *c] };
+                m.add_portal([list[u].3, list[t].3], pt(lo), pt(hi), NONE, 0);
             }
         }
         // Each building: its floors, in its frame, and its stairs and ladders.
@@ -956,6 +1016,7 @@ impl Map {
         let reads = {
             let m = &m;
             let read = |&(id, place): &(Id, Xform)| {
+                crate::pieces::next();
                 let on = |sq: (i32, i32), p: [i64; 2]| m.on_square(ground, sq, p);
                 let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
                 let open = Open {
@@ -974,10 +1035,12 @@ impl Map {
             // them) spread over the threads, not all on one (#7618); the reads are put back in the buildings' order.
             let threads = crate::ground::fan_out(threads, placed.len());
             let placed = &placed;
+            let rest = crate::pieces::rest();
             let mut reads: Vec<_> = std::thread::scope(|s| {
                 let parts: Vec<_> = (0..threads)
                     .map(|t| {
-                        s.spawn(move || {
+                        crate::threads::part(s, move || {
+                            crate::pieces::take(rest);
                             (t..placed.len())
                                 .step_by(threads)
                                 .map(|k| (k, read(&placed[k])))
@@ -987,7 +1050,7 @@ impl Map {
                     .collect();
                 parts
                     .into_iter()
-                    .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                    .flat_map(crate::threads::Part::join)
                     .collect()
             });
             reads.sort_by_key(|(k, _)| *k);
@@ -1063,6 +1126,7 @@ impl Map {
         version: &dyn Fn(Id) -> u64,
     ) {
         self.hands_parts = std::sync::OnceLock::new();
+        self.locked = locked::Kept::default();
         self.rises = Arc::default();
         let bs: Vec<&Building> = bs.into_iter().collect();
         for b in &bs {
@@ -1159,10 +1223,11 @@ impl Map {
         &mut self,
         ground: Id,
         version: u64,
-        squares: Vec<((i32, i32), Vec<Piece>, Wet)>,
+        squares: Vec<((i32, i32), Ready)>,
         link_of: &dyn Fn(Id) -> Option<Link>,
     ) -> Result<(), String> {
         self.hands_parts = std::sync::OnceLock::new();
+        self.locked = locked::Kept::default();
         self.rises = Arc::default();
         let set: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, ..)| *sq).collect();
         let keys: Vec<(i32, i32)> = set.iter().copied().collect();
@@ -1170,7 +1235,7 @@ impl Map {
         let dry_of = |m: &Map, sq: (i32, i32)| m.dry_of(ground, sq);
         let mut lines: BTreeMap<(bool, i64), Vec<Stretch>> = BTreeMap::new();
         let mut fresh = Vec::new();
-        for (sq, pieces, wet) in squares {
+        for (sq, Ready(pieces)) in squares {
             let old = self
                 .by_patch
                 .get(&(ground, Some(sq)))
@@ -1191,28 +1256,30 @@ impl Map {
                     self.drop_portal(p);
                 }
             }
-            if let Some(v) = self.by_patch.get_mut(&(ground, Some(sq))) {
-                v.retain(|q| !old.contains(q));
-            }
             let first = self.pieces.len() as u32;
-            for (k, pc) in pieces.iter().enumerate() {
-                stretches(pc, sq, first + k as u32, &mut lines);
-                fresh.push((sq, first + k as u32));
+            let numbers = first..first + pieces.len() as u32;
+            for (q, body) in numbers.clone().zip(&pieces) {
+                if body.water.is_none() {
+                    stretches(&body.piece, sq, q, &mut lines);
+                }
+                fresh.push((sq, q));
             }
             let at = PatchAt {
                 node: ground,
                 square: Some(sq),
                 version,
             };
-            self.add_patch(at, 0, pieces);
-            let first = self.pieces.len() as u32;
-            fresh.extend((first..first + wet.len() as u32).map(|q| (sq, q)));
-            self.add_wet(at, wet);
+            let list = self.by_patch.entry((ground, Some(sq))).or_default();
+            list.clear();
+            list.extend(numbers);
+            let pieces = pieces.into_iter().map(|body| PieceRec::new(at, body));
+            self.pieces.extend(pieces);
         }
-        // The pieces of the squares beside them, kept.
+        // The pieces of the squares beside them, kept: each once, also one between two of them.
+        let mut beside = BTreeSet::new();
         for &(i, j) in &set {
             for n in [(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)] {
-                if set.contains(&n) {
+                if set.contains(&n) || !beside.insert(n) {
                     continue;
                 }
                 for q in dry_of(self, n) {
@@ -1221,31 +1288,35 @@ impl Map {
             }
         }
         for ((vertical, c), list) in &lines {
-            for (u, s) in list.iter().enumerate() {
-                for t in &list[u + 1..] {
-                    if s.2 == t.2 || !(set.contains(&s.2) || set.contains(&t.2)) {
-                        continue;
-                    }
-                    let (lo, hi) = (s.0.max(t.0), s.1.min(t.1));
-                    if hi <= lo {
-                        continue;
-                    }
-                    let pt = |v: i64| if *vertical { [*c, v] } else { [v, *c] };
-                    self.add_portal([s.3, t.3], pt(lo), pt(hi), NONE, 0);
+            for (u, t, lo, hi) in meetings(list) {
+                let (s, t) = (list[u], list[t]);
+                if !(set.contains(&s.2) || set.contains(&t.2)) {
+                    continue;
                 }
+                let pt = |v: i64| if *vertical { [*c, v] } else { [v, *c] };
+                self.add_portal([s.3, t.3], pt(lo), pt(hi), NONE, 0);
             }
         }
         // The new pieces' shores and wet portals: across the edges each shares with a piece of its square or the four
         // beside, where one of the two is wet, each pair once, joined as a whole build joins them (`Map::join_wet`).
         let new: BTreeSet<u32> = fresh.iter().map(|&(_, q)| q).collect();
-        for &(sq, x) in &fresh {
-            for (di, dj) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let near = self
-                    .by_patch
-                    .get(&(ground, Some((sq.0 + di, sq.1 + dj))))
-                    .cloned()
-                    .unwrap_or_default();
-                for y in near {
+        for of in fresh.chunk_by(|a, b| a.0 == b.0) {
+            // Most squares have no water in them or beside them, and nothing to join (#10130).
+            let sq = of[0].0;
+            let near: Vec<u32> = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .filter_map(|(di, dj)| self.by_patch.get(&(ground, Some((sq.0 + di, sq.1 + dj)))))
+                .flatten()
+                .copied()
+                .collect();
+            if near
+                .iter()
+                .all(|&q| self.pieces[q as usize].water.is_none())
+            {
+                continue;
+            }
+            for &(_, x) in of {
+                for &y in &near {
                     if y == x || (new.contains(&y) && y < x) {
                         continue;
                     }
@@ -1385,17 +1456,8 @@ impl Map {
         let list = self.by_patch.entry((at.node, at.square)).or_default();
         for pc in pieces {
             list.push(self.pieces.len() as u32);
-            self.pieces.push(PieceRec::new(
-                at,
-                PieceBody {
-                    frame,
-                    bounds: bounds_of(&pc),
-                    piece: pc,
-                    water: None,
-                    adj: OnceLock::new(),
-                    corners: OnceLock::new(),
-                },
-            ));
+            self.pieces
+                .push(PieceRec::new(at, PieceBody::of(frame, pc, None)));
         }
     }
 
@@ -1438,17 +1500,8 @@ impl Map {
         let list = self.by_patch.entry((at.node, at.square)).or_default();
         for (w, pc) in wet {
             list.push(self.pieces.len() as u32);
-            self.pieces.push(PieceRec::new(
-                at,
-                PieceBody {
-                    frame: 0,
-                    bounds: bounds_of(&pc),
-                    piece: pc,
-                    water: Some(w),
-                    adj: OnceLock::new(),
-                    corners: OnceLock::new(),
-                },
-            ));
+            self.pieces
+                .push(PieceRec::new(at, PieceBody::of(0, pc, Some(w))));
         }
     }
 
@@ -1703,6 +1756,11 @@ impl Map {
     /// Each piece's part of the map for a body with `has`: pieces joined by a shared portal or by a link the body may
     /// use (a door counted as needing hands, as it may be shut), each part named by its smallest piece.
     pub fn parts(&self, has: Mask) -> Vec<u32> {
+        self.parts_by(&|l| l.lets(has))
+    }
+
+    /// Each piece's part of the map, pieces joined by a shared portal or by a link `by` takes.
+    fn parts_by(&self, by: &dyn Fn(&LinkRec) -> bool) -> Vec<u32> {
         let mut up: Vec<u32> = (0..self.pieces.len() as u32).collect();
         fn top(up: &mut [u32], mut k: u32) -> u32 {
             while up[k as usize] != k {
@@ -1721,8 +1779,7 @@ impl Map {
             }
         }
         for l in &self.links {
-            let door = if l.door.is_some() { HANDS } else { 0 };
-            if l.blocked.is_none() && (needs(l.kind) | door) & !has == 0 {
+            if by(l) {
                 for &a in &l.ends[0] {
                     for &b in &l.ends[1] {
                         join(
@@ -1748,25 +1805,66 @@ impl Map {
         parts.get(a as usize) == parts.get(b as usize)
     }
 
-    /// Refuses (`link-no-room`) each link this map offers with no room for a whole body that `before` did not offer with
-    /// as little in its way (#9127). Such a one is open only as its floor's last way ([`crate::links::last_way`]), and a
-    /// change that leaves it so has shut it. For the edit guard's own map of the ground after a change
-    /// (`crate::edit::safety`); no body walks by it.
+    /// Refuses (`link-no-room`) each link this map offers with no room for a whole body where `before` joined what it
+    /// joins by ways with less in the way of each (#9127). Such a one is open only as its floor's last way
+    /// ([`crate::links::last_way`]), and a change that leaves it so has shut it. It is the way itself, made worse, or
+    /// it takes over from a better one. One that takes over from a way with as much in it or more, or leads where none
+    /// led, stays. So does one with no more in it than before where ways with less in them still lead: a building
+    /// keeps its own flight though a neighbour's floor leads there too, as it does not see that, and a change that
+    /// touches neither has shut nothing. One shut with no more in it than before, as a better way went, is
+    /// [`LAST_NOW`] instead: nothing was put where a body on it is. For the edit guard's own map of the ground after a
+    /// change (`crate::edit::safety`); no body walks by it.
     pub(crate) fn shut_newly_kept(&mut self, before: &Map) {
-        let offered = |l: &&LinkRec| !l.gone && l.blocked.is_none();
-        if !self.links.iter().filter(offered).any(|l| l.kept > 0) {
-            return;
-        }
-        let was: HashMap<Id, i64> = (before.links.iter().filter(offered))
+        let offered = |l: &LinkRec| !l.gone && l.blocked.is_none();
+        let was: HashMap<Id, i64> = (before.links.iter().filter(|l| offered(l)))
             .map(|l| (l.id, l.kept))
             .collect();
-        for l in &mut self.links {
-            let more = l.kept > 0 && was.get(&l.id).is_none_or(|&k| l.kept > k);
-            if !l.gone && l.blocked.is_none() && more {
-                l.blocked = Some("link-no-room");
+        // The least in the way first: what is still joined counts no way shut here.
+        let mut kept: Vec<(i64, usize)> = (self.links.iter().enumerate())
+            .filter(|(_, l)| offered(l) && l.kept > 0)
+            .map(|(k, l)| (l.kept, k))
+            .collect();
+        kept.sort_unstable();
+        // What the ways with less in them than `most` joined before, and what they join now.
+        let mut less: Option<(i64, Vec<u32>, Vec<u32>)> = None;
+        for (most, k) in kept {
+            if less.as_ref().is_none_or(|(m, ..)| *m != most) {
+                let by = |l: &LinkRec| offered(l) && l.kept < most;
+                less = Some((most, before.parts_by(&by), self.parts_by(&by)));
+            }
+            let (_, then, now) = less.as_ref().expect("made above");
+            let l = &self.links[k];
+            // Each end's piece. None: an end that meets nothing.
+            let piece = |end: &[u32]| Some(self.portals[*end.first()? as usize].pieces[0]);
+            let (Some(p), Some(q)) = (piece(&l.ends[0]), piece(&l.ends[1])) else {
+                continue;
+            };
+            let no_worse = was.get(&l.id).is_some_and(|&k| k >= most);
+            if no_worse && now[p as usize] == now[q as usize] {
+                continue;
+            }
+            // The part each end lay in. None: on a floor the change made.
+            let lay = |end: &[u32]| -> Option<Option<u32>> {
+                let p = &self.portals[end[0] as usize];
+                let on = &self.pieces[p.pieces[0] as usize];
+                if on.at.square.is_none() && !before.is_floor(on.at.node) {
+                    return None;
+                }
+                let y = on.piece.vertices.first().map_or(0, |v| i64::from(v[1]));
+                let [x, z] = p.mid();
+                let at = Vec3::new(x * 1000, y * 1000, z * 1000);
+                let spot = before.spot_near(on.at.node, at, MEET_OFF);
+                Some(spot.map(|s| then[s.piece as usize]))
+            };
+            if let (Some(a), Some(b)) = (lay(&l.ends[0]), lay(&l.ends[1]))
+                // Where nobody could stand before, nothing says how the way was: counted as shut.
+                && (a.is_none() || b.is_none() || a == b)
+            {
+                self.links[k].blocked = Some(if no_worse { LAST_NOW } else { "link-no-room" });
+                self.hands_parts = std::sync::OnceLock::new();
+                self.locked = locked::Kept::default();
             }
         }
-        self.hands_parts = std::sync::OnceLock::new();
     }
 
     /// Each link: its id, kind, whether a door stands in it, why it cannot be crossed if it cannot, and how many
@@ -1850,6 +1948,15 @@ impl Map {
         [mm(w.x), mm(w.y), mm(w.z)]
     }
 
+    /// The point (µm) of the floor `node`'s frame that lies at `w` in the ground's frame: [`Map::world`] the other way.
+    /// `None` for a node with no floor on the map, the open ground among them.
+    pub fn local(&self, node: Id, w: Vec3) -> Option<Vec3> {
+        let q = *self.by_patch.get(&(node, None))?.first()?;
+        self.frames[self.pieces[q as usize].frame as usize]
+            .back(w)
+            .ok()
+    }
+
     /// The piece's triangles' middles (mm, its frame, with height): places a body may stand.
     pub fn standing(&self, piece: u32) -> Vec<[i64; 3]> {
         let pc = &self.pieces[piece as usize].piece;
@@ -1898,6 +2005,53 @@ impl Map {
             }
         }
         most
+    }
+
+    /// Whether `node` has any dry ground within `within` (µm) of `at`, by the distance to its triangles: `false` only
+    /// where [`Map::spot`] finds nothing at any point that near (#10384).
+    pub fn dry_near(&self, node: Id, at: Vec3, within: i64) -> bool {
+        // Both points are looked up in whole mm, and a triangle's nearest point is rounded so ([`gap_in`]).
+        let far = within / 1000 + 4;
+        let p = [mm(at.x), mm(at.z)];
+        let (lo, hi) = (p.map(|v| v - far), p.map(|v| v + far));
+        let near = |list: &[u32]| {
+            list.iter().any(|&q| {
+                let rec = &self.pieces[q as usize];
+                self.dry(q) && gap_in(&rec.piece, &rec.bounds, p).1 <= sq(far)
+            })
+        };
+        if let Some(list) = self.by_patch.get(&(node, None)) {
+            return near(list);
+        }
+        let square = |v: [i64; 2]| v.map(|v| v.div_euclid(SQUARE) as i32);
+        // One square more to the low side: a point on a square's edge line is looked up in those that share it.
+        let (lo, hi) = (square(lo).map(|v| v - 1), square(hi));
+        (lo[0]..=hi[0]).any(|i| {
+            (lo[1]..=hi[1]).any(|j| {
+                self.by_patch
+                    .get(&(node, Some((i, j))))
+                    .is_some_and(|l| near(l))
+            })
+        })
+    }
+
+    /// Whether floor `node` may have dry ground within `within` (µm) of `at` on its plan, by its triangles' boxes:
+    /// `false` only where [`Map::spot`] finds nothing at any point that near. Rougher than [`Map::dry_near`], for one
+    /// question of every floor there is, and any `at` may be asked: no distance is squared.
+    pub fn floor_near(&self, node: Id, at: Vec3, within: i64) -> bool {
+        // Both points are looked up in whole mm.
+        let far = within / 1000 + 4;
+        let p = [mm(at.x), mm(at.z)];
+        let near = |b: &[i64; 4]| {
+            (0..2).all(|k| p[k] >= b[k].saturating_sub(far) && p[k] <= b[k + 2].saturating_add(far))
+        };
+        let list = self.by_patch.get(&(node, None));
+        list.into_iter().flatten().any(|&q| {
+            let rec = &self.pieces[q as usize];
+            // One without a box for each triangle is tried whole ([`Map::locate`]).
+            let boxed = rec.bounds.len() == rec.piece.triangles.len();
+            self.dry(q) && (!boxed || rec.bounds.iter().any(near))
+        })
     }
 
     /// As [`Map::spot`], on ground a body with `has` may stand on: wading ground with wading, water with swimming.
@@ -2239,14 +2393,7 @@ impl Map {
     #[doc(hidden)]
     pub fn reshape_for_test(&mut self, q: u32, piece: Piece) {
         let old = &mut self.pieces[q as usize];
-        old.body = Arc::new(PieceBody {
-            frame: old.frame,
-            bounds: bounds_of(&piece),
-            piece,
-            water: old.water,
-            adj: OnceLock::new(),
-            corners: OnceLock::new(),
-        });
+        old.body = PieceBody::of(old.frame, piece, old.water);
         old.dist = None;
         self.scratch.adj.remove(&q);
     }
@@ -2723,8 +2870,9 @@ impl Map {
         )
     }
 
-    /// Why a body with `has` cannot cross link `l` now, if it cannot.
-    fn refuse(&self, tree: &Tree, l: u32, has: Mask) -> Option<&'static str> {
+    /// Why a body that may use `by` cannot cross link `l` from its end `side` now, if it cannot.
+    fn refuse(&self, tree: &Tree, l: u32, side: usize, by: By<'_>) -> Option<&'static str> {
+        let has = by.has;
         let link = &self.links[l as usize];
         if let Some(b) = link.blocked {
             return Some(b);
@@ -2738,17 +2886,13 @@ impl Map {
         }
         if let Some(d) = link.door
             && has & HANDS == 0
+            && door_shut(tree, d)
         {
-            let shut = tree
-                .handle(d)
-                .and_then(|h| tree.node(h))
-                .and_then(|n| n.fields().get(&F_OPEN).cloned())
-                != Some(Value::Uint(1));
-            if shut {
-                return Some("door-needs-hands");
-            }
+            return Some("door-needs-hands");
         }
-        None
+        by.who
+            .is_some_and(|who| self.keeps_out(who, l, side))
+            .then_some(DOOR_LOCKED)
     }
 
     /// A* over portals from `from` to `to` for a body with `has`: whether the goal was reached (the way back is left in
@@ -2764,7 +2908,7 @@ impl Map {
         tree: &Tree,
         from: Spot,
         to: Spot,
-        has: Mask,
+        by: By<'_>,
         cross: bool,
     ) -> (bool, u32, Vec<Failed>) {
         sc.stamp = sc.stamp.wrapping_add(1);
@@ -2811,7 +2955,7 @@ impl Map {
         let h_of = |m: &Map, p: u32| (len3(m.portals[p as usize].world, goal_w)) as u32;
         for k in 0..self.pieces[from.piece as usize].portals.len() {
             let p = self.pieces[from.piece as usize].portals[k];
-            if self.shore_shut(p, has) {
+            if self.shore_shut(p, by.has) {
                 continue;
             }
             let mid = self.portals[p as usize].mid();
@@ -2856,7 +3000,7 @@ impl Map {
                 }
                 for k in 0..self.pieces[q as usize].portals.len() {
                     let r = self.pieces[q as usize].portals[k];
-                    if r == u || self.shore_shut(r, has) {
+                    if r == u || self.shore_shut(r, by.has) {
                         continue;
                     }
                     let d = self.between(sc, q, u, r);
@@ -2878,7 +3022,10 @@ impl Map {
             // went in by, a doorway used as a bridge between two squares' pieces of the open ground, which no walk
             // follows (#3187). Ground there is reached across the pieces.
             if cross && l != NONE && sc.seen[u as usize].3 != LINK | l {
-                if let Some(why) = self.refuse(tree, l, has).filter(|_| !self.ashore(l, side)) {
+                if let Some(why) = self
+                    .refuse(tree, l, side as usize, by)
+                    .filter(|_| !self.ashore(l, side))
+                {
                     let far = self.links[l as usize].ends[1 - side as usize]
                         .iter()
                         .map(|&r| len3(self.portals[r as usize].world, goal_w))
@@ -2922,60 +3069,60 @@ impl Map {
 
     /// The route for a body with abilities `has` from `from` to `to`, door states read from `tree`. A search never
     /// runs on the clock thread ([`crate::commit::off_clock`], K18b #3175): the world's planner runs it.
-    pub fn route(
+    pub fn route<'b>(
         &mut self,
         tree: &Tree,
         from: Spot,
         to: Spot,
-        has: Mask,
+        by: impl Into<By<'b>>,
     ) -> Result<Route, Refusal> {
         let mut scratch = std::mem::take(&mut self.scratch);
-        let r = self.route_in(&mut scratch, tree, from, to, has);
+        let r = self.route_in(&mut scratch, tree, from, to, by);
         self.keep(&mut scratch);
         self.scratch = scratch;
         r
     }
 
     /// [`Map::route`] on a map shared by several threads, each with its own `sc` (N17b, #3255): the same route.
-    pub fn route_in(
+    pub fn route_in<'b>(
         &self,
         sc: &mut Scratch,
         tree: &Tree,
         from: Spot,
         to: Spot,
-        has: Mask,
+        by: impl Into<By<'b>>,
     ) -> Result<Route, Refusal> {
-        self.route_from(sc, tree, from, None, to, has)
+        self.route_from(sc, tree, from, None, to, by)
     }
 
     /// [`Map::route_in`] for a body at `side` (µm, the start piece's frame): its first line leaves a start on a
     /// point where two parts of the piece's edge touch into the body's side only ([`Map::line_from`], #5595).
-    pub fn route_from(
+    pub fn route_from<'b>(
         &self,
         sc: &mut Scratch,
         tree: &Tree,
         from: Spot,
         side: Option<[i64; 2]>,
         to: Spot,
-        has: Mask,
+        by: impl Into<By<'b>>,
     ) -> Result<Route, Refusal> {
-        self.route_by(sc, tree, from, side, to, has, true)
+        self.route_by(sc, tree, from, side, to, by.into(), true)
     }
 
     /// [`Map::route_from`] that crosses no link: the way over the ground of the node the body stands on, round a
     /// building and never through it. What a leg of a planned walk is (#8275): the walk crosses a link only as a leg's
     /// end, so a leg's line that led through a doorway led its walker to a place it could not go on from.
     /// `no-route` where the two ends are joined by links alone, or not at all.
-    pub fn route_on_node(
+    pub fn route_on_node<'b>(
         &self,
         sc: &mut Scratch,
         tree: &Tree,
         from: Spot,
         side: Option<[i64; 2]>,
         to: Spot,
-        has: Mask,
+        by: impl Into<By<'b>>,
     ) -> Result<Route, Refusal> {
-        self.route_by(sc, tree, from, side, to, has, false)
+        self.route_by(sc, tree, from, side, to, by.into(), false)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2986,7 +3133,7 @@ impl Map {
         from: Spot,
         side: Option<[i64; 2]>,
         to: Spot,
-        has: Mask,
+        by: By<'_>,
         cross: bool,
     ) -> Result<Route, Refusal> {
         crate::commit::off_clock();
@@ -3009,19 +3156,22 @@ impl Map {
                 searched: 0,
             }
         });
-        // On one piece, the line inside it, unless a shore this body may cross leaves it: across a pond may be shorter
-        // than round it.
+        // On one piece, the line inside it, unless a shore this body may cross leaves it, or a doorway of the open ground
+        // leads from one side of something to its other side (a gate, #11141): across a pond may be shorter than round it,
+        // and through a fence than round its end.
         let shore = cross
-            && has & (WADE | SWIM) != 0
             && self.pieces[from.piece as usize].portals.iter().any(|&p| {
                 let l = self.portals[p as usize].link;
-                l != NONE && matches!(self.links[l as usize].kind, Kind::Wade | Kind::Swim)
+                l != NONE
+                    && (by.has & (WADE | SWIM) != 0
+                        && matches!(self.links[l as usize].kind, Kind::Wade | Kind::Swim)
+                        || self.leads_back(l))
             });
         let direct = match direct {
             Some(d) if !shore => return Ok(d),
             d => d,
         };
-        let (found, searched, failed) = self.search(sc, tree, from, to, has, cross);
+        let (found, searched, failed) = self.search(sc, tree, from, to, by, cross);
         if let Some(d) = direct
             && (!found || u64::from(sc.seen[self.portals.len()].1) >= d.length)
         {
@@ -3037,22 +3187,24 @@ impl Map {
             // The link that failed: the first this body cannot use on the route a body with every ability takes;
             // when there is none, of the links it came to, the one whose far end is nearest the goal, then the least
             // id (#5602: a link's number depends on how the map was built).
-            let (relaxed, ..) = self.search(sc, tree, from, to, ALL, true);
-            let first = if relaxed {
-                self.chain(sc).iter().find_map(|&(_, via)| {
-                    (via != NONE && via & LINK != 0)
-                        .then_some(via & !LINK)
-                        .and_then(|l| self.refuse(tree, l, has).map(|w| (l, w)))
-                })
-            } else {
-                None
-            };
+            let (relaxed, ..) = self.search(sc, tree, from, to, ALL.into(), true);
+            let first = relaxed
+                .then(|| self.first_shut(tree, &self.chain(sc), by))
+                .flatten();
             let pick = first.or_else(|| {
                 failed
                     .iter()
                     .min_by_key(|f| (f.2, self.links[f.0 as usize].id))
                     .map(|f| (f.0, f.1))
             });
+            if let (Some((l, DOOR_LOCKED)), Some((_, locks))) = (pick, by.who)
+                && let Some(door) = self.links[l as usize].door
+            {
+                return Err(Refusal {
+                    name: DOOR_LOCKED,
+                    detail: locks.words(door),
+                });
+            }
             let detail = match pick {
                 Some((l, why)) => format!(
                     "link {}: {why}{}",
@@ -3210,6 +3362,24 @@ impl Map {
         } else {
             middles()
         }
+    }
+
+    /// Whether link `l`'s two ends both lie on the open ground, the one ground cut into squares: a gate's (#11141).
+    fn leads_back(&self, l: u32) -> bool {
+        self.links[l as usize].ends.iter().all(|end| {
+            end.first().is_some_and(|&p| {
+                let q = self.portals[p as usize].pieces[0];
+                self.pieces[q as usize].at.square.is_some()
+            })
+        })
+    }
+
+    /// Which of its two ends `r` goes into each link by, in the order of its hops.
+    pub fn entered(&self, r: &Route) -> Vec<usize> {
+        let links = r.crossed.windows(2).filter(|w| w[1].1 & LINK != 0);
+        links
+            .map(|w| usize::from(self.portals[w[0].0 as usize].side))
+            .collect()
     }
 
     /// [`Map::walked_in`] with the map's own scratch.
@@ -3638,4 +3808,49 @@ fn funnel(portals: &[([i64; 2], [i64; 2])]) -> Vec<[i64; 2]> {
         out.push(end);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Stretch, meetings};
+
+    /// #10541: the sweep finds the pairs that comparing every stretch of a line with every later one finds, in that order.
+    #[test]
+    fn a_sweep_along_a_line_finds_every_pair_in_the_order_of_comparing_them_all() {
+        let every_pair = |list: &[Stretch]| {
+            let mut out = Vec::new();
+            for (u, s) in list.iter().enumerate() {
+                for (t, r) in list.iter().enumerate().skip(u + 1) {
+                    let (lo, hi) = (s.0.max(r.0), s.1.min(r.1));
+                    if s.2 != r.2 && hi > lo {
+                        out.push((u, t, lo, hi));
+                    }
+                }
+            }
+            out
+        };
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut drawn = |m: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % m) as i64
+        };
+        let mut found = 0;
+        for case in 0..2_000 {
+            // Stretches that meet end to end, lie in one another, repeat, and come in any order; of few squares and many.
+            let (len, squares) = (1 + drawn(60), 1 + drawn(6) as u64);
+            let list: Vec<Stretch> = (0..len)
+                .map(|k| {
+                    let lo = 500 * (drawn(80) - 40) + if drawn(3) == 0 { drawn(500) } else { 0 };
+                    let long = 1 + if drawn(2) == 0 { 499 } else { drawn(6_000) };
+                    (lo, lo + long, (drawn(squares) as i32, 0), k as u32)
+                })
+                .collect();
+            let wanted = every_pair(&list);
+            found += wanted.len();
+            assert_eq!(meetings(&list), wanted, "case {case}");
+        }
+        assert!(found > 10_000, "{found} pairs");
+    }
 }

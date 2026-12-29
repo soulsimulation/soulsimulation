@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:locomotive (core/locomotive@1, 1 placed): a ride on rails. Its fire is lit and put out at the regulator; it sets off only with the fire lit, and the fire is not put out while it is under way.",
+ "about": "eden:locomotive (core/locomotive@1, 1 placed): a steam engine that goes along its railway from stop to stop. Its fire is lit and put out at the regulator; a seat in its cab is free to board, and to drive once the fire is lit.",
  "cases": [
   {
    "name": "locomotive_light_fire",
@@ -21,8 +21,7 @@
      "t1": {
       "kind": "eden:locomotive",
       "fields": {
-       "fire": false,
-       "under_way": false
+       "fire": false
       }
      },
      "b1": {
@@ -75,8 +74,7 @@
      "t1": {
       "kind": "eden:locomotive",
       "fields": {
-       "fire": true,
-       "under_way": false
+       "fire": true
       }
      },
      "b1": {
@@ -141,8 +139,7 @@
      "t1": {
       "kind": "eden:locomotive",
       "fields": {
-       "fire": false,
-       "under_way": false
+       "fire": false
       }
      },
      "b1": {
@@ -205,8 +202,7 @@
      "t1": {
       "kind": "eden:locomotive",
       "fields": {
-       "fire": true,
-       "under_way": false
+       "fire": true
       }
      },
      "b1": {
@@ -259,8 +255,7 @@
      "t1": {
       "kind": "eden:locomotive",
       "fields": {
-       "fire": false,
-       "under_way": false
+       "fire": false
       }
      },
      "b1": {
@@ -307,70 +302,6 @@
    }
   },
   {
-   "name": "locomotive_put_out_fire_while_under_way",
-   "act": {
-    "this": "t1",
-    "form": "put_out_fire"
-   },
-   "state": {
-    "actor": "b1",
-    "now_us": 0,
-    "nodes": {
-     "room": {
-      "loose": [
-       "b1",
-       "t1"
-      ]
-     },
-     "t1": {
-      "kind": "eden:locomotive",
-      "fields": {
-       "fire": true,
-       "under_way": true
-      }
-     },
-     "b1": {
-      "kind": "eden:humanoid",
-      "hands": {
-       "left": null,
-       "right": null
-      },
-      "effector_mm": [
-       0,
-       1500,
-       -1700
-      ]
-     }
-    },
-    "moves": {
-     "press": {
-      "reach_mm": 600
-     },
-     "steer": {
-      "reach_mm": 600
-     }
-    }
-   },
-   "asker": {
-    "sees": [
-     "public"
-    ]
-   },
-   "expect": {
-    "verdict": "no",
-    "reason": "field_differs",
-    "need": 1,
-    "detail": {
-     "field": "under_way",
-     "found": true,
-     "wanted": {
-      "is": false
-     }
-    },
-    "fix": null
-   }
-  },
-  {
    "name": "locomotive_put_out_fire_out_of_reach",
    "act": {
     "this": "t1",
@@ -389,8 +320,7 @@
      "t1": {
       "kind": "eden:locomotive",
       "fields": {
-       "fire": true,
-       "under_way": false
+       "fire": true
       }
      },
      "b1": {
@@ -423,7 +353,7 @@
    "expect": {
     "verdict": "no",
     "reason": "out_of_reach",
-    "need": 2,
+    "need": 1,
     "detail": {
      "point": "regulator",
      "move": "press"
@@ -456,8 +386,7 @@
      "t1": {
       "kind": "eden:locomotive",
       "fields": {
-       "fire": true,
-       "under_way": false
+       "fire": true
       }
      },
      "b1": {
@@ -513,8 +442,7 @@
      "t1": {
       "kind": "eden:locomotive",
       "fields": {
-       "fire": false,
-       "under_way": false
+       "fire": false
       }
      },
      "b1": {
@@ -561,73 +489,6 @@
    }
   },
   {
-   "name": "locomotive_drive_while_under_way",
-   "act": {
-    "this": "t1",
-    "form": "drive",
-    "args": {
-     "seat": "driver"
-    }
-   },
-   "state": {
-    "actor": "b1",
-    "now_us": 0,
-    "nodes": {
-     "room": {
-      "loose": [
-       "b1",
-       "t1"
-      ]
-     },
-     "t1": {
-      "kind": "eden:locomotive",
-      "fields": {
-       "fire": true,
-       "under_way": true
-      }
-     },
-     "b1": {
-      "kind": "eden:humanoid",
-      "hands": {
-       "left": null,
-       "right": null
-      },
-      "effector_mm": [
-       0,
-       1000,
-       0
-      ]
-     }
-    },
-    "moves": {
-     "press": {
-      "reach_mm": 600
-     },
-     "steer": {
-      "reach_mm": 600
-     }
-    }
-   },
-   "asker": {
-    "sees": [
-     "public"
-    ]
-   },
-   "expect": {
-    "verdict": "no",
-    "reason": "field_differs",
-    "need": 1,
-    "detail": {
-     "field": "under_way",
-     "found": true,
-     "wanted": {
-      "is": false
-     }
-    },
-    "fix": null
-   }
-  },
-  {
    "name": "locomotive_drive_seat_taken",
    "act": {
     "this": "t1",
@@ -649,8 +510,7 @@
      "t1": {
       "kind": "eden:locomotive",
       "fields": {
-       "fire": true,
-       "under_way": false
+       "fire": true
       },
       "slots": {
        "driver": [
@@ -695,7 +555,7 @@
    "expect": {
     "verdict": "no",
     "reason": "slot_taken",
-    "need": 2,
+    "need": 1,
     "detail": {
      "node": "t1",
      "slot": "driver"
@@ -730,8 +590,7 @@
      "t1": {
       "kind": "eden:locomotive",
       "fields": {
-       "fire": true,
-       "under_way": false
+       "fire": true
       }
      },
      "b1": {
@@ -766,73 +625,6 @@
    }
   },
   {
-   "name": "locomotive_board_while_under_way",
-   "act": {
-    "this": "t1",
-    "form": "board",
-    "args": {
-     "seat": "fireman"
-    }
-   },
-   "state": {
-    "actor": "b1",
-    "now_us": 0,
-    "nodes": {
-     "room": {
-      "loose": [
-       "b1",
-       "t1"
-      ]
-     },
-     "t1": {
-      "kind": "eden:locomotive",
-      "fields": {
-       "fire": true,
-       "under_way": true
-      }
-     },
-     "b1": {
-      "kind": "eden:humanoid",
-      "hands": {
-       "left": null,
-       "right": null
-      },
-      "effector_mm": [
-       0,
-       1000,
-       0
-      ]
-     }
-    },
-    "moves": {
-     "press": {
-      "reach_mm": 600
-     },
-     "steer": {
-      "reach_mm": 600
-     }
-    }
-   },
-   "asker": {
-    "sees": [
-     "public"
-    ]
-   },
-   "expect": {
-    "verdict": "no",
-    "reason": "field_differs",
-    "need": 0,
-    "detail": {
-     "field": "under_way",
-     "found": true,
-     "wanted": {
-      "is": false
-     }
-    },
-    "fix": null
-   }
-  },
-  {
    "name": "locomotive_board_seat_taken",
    "act": {
     "this": "t1",
@@ -854,8 +646,7 @@
      "t1": {
       "kind": "eden:locomotive",
       "fields": {
-       "fire": true,
-       "under_way": false
+       "fire": true
       },
       "slots": {
        "fireman": [
@@ -900,7 +691,7 @@
    "expect": {
     "verdict": "no",
     "reason": "slot_taken",
-    "need": 1,
+    "need": 0,
     "detail": {
      "node": "t1",
      "slot": "fireman"

@@ -16,6 +16,11 @@ use replica::rules::json;
 use replica::world_model::Audience;
 use sim::edit::{commit, plan};
 
+#[path = "god_kind_floors/building.rs"]
+mod building;
+#[path = "god_kind_floors/tower.rs"]
+mod tower;
+
 /// A deck 3 m square and 0.3 m high, its walk box a block beside it; with `floors`, the deck's top as a floor row.
 fn record(name: &str, floors: bool) -> Vec<u8> {
     let rows = if floors {
@@ -252,9 +257,13 @@ fn a6859_a_floor_with_a_length_past_a_kilometre_is_refused_and_never_panics() {
         r#"{"bounds_mm":[6000,900,3000],"floors":[{"top_mm":300,"size_mm":[3000,3000],"at_mm":[9223372036854775807,0]}]}"#,
         "",
     );
-    let (name, why) = defined::read(text.as_bytes(), &|_| false).expect_err("refused");
+    let (name, why) = defined::read_new(text.as_bytes(), &|_| false).expect_err("refused");
     assert_eq!(name, "kind.invalid", "{why}");
-    assert!(why.contains("at_mm is over 1000000 mm"), "{why}");
+    let at = "geometry.floors.0.at_mm.0: 9223372036854775807 is not a length of 1 km at most";
+    assert!(why.starts_with(at), "{why}");
+    // As a stored record it is refused too: its floor lies outside its bounds at 1 km as well (#10440).
+    let (name, why) = defined::read(text.as_bytes(), &|_| false).expect_err("refused");
+    assert_eq!(name, "kind.floor-outside", "{why}");
     // The record read as it was sent, with no check: counting its ways' ids sums nothing and refuses.
     let entry = json::parse(&text).expect("JSON");
     assert_eq!(import_eden::placed::way_ids_most(&entry), None);
@@ -329,19 +338,4 @@ fn a6859_a_floor_outside_the_kinds_bounds_is_refused_by_name() {
         &|_| false,
     )
     .expect("a floor at the bounds' edge");
-}
-
-#[test]
-fn a6859_a_creators_record_with_a_building_is_refused() {
-    let (name, why) = defined::read(
-        sent(
-            r#"{"bounds_mm":[6000,900,3000],"floors":[{"top_mm":300,"size_mm":[3000,3000]}]}"#,
-            r#","building":{"floors":[{"level":1,"y":300}]}"#,
-        )
-        .as_bytes(),
-        &|_| false,
-    )
-    .expect_err("refused");
-    assert_eq!(name, "kind.invalid");
-    assert!(why.contains("no building section"), "{why}");
 }

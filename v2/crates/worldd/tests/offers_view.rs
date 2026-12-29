@@ -16,6 +16,8 @@ use worldd::views::subscription::{Hub, Request, Scope};
 
 const BODY: &str =
     "souls:body@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb2";
+const CRATE: &str =
+    "test:crate@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb2";
 
 fn id(n: u64) -> Id {
     Id::new(IdScope([0x8e; 16]), n).expect("an id")
@@ -408,5 +410,105 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
         late,
         [10, 8, 2],
         "its memberships let go: to no one",
+    );
+}
+
+/// #10083: why a crew's load may not come down is told to the body it names in the way, which is in the crew no longer,
+/// and to nobody else outside; not when that load, or the word, is only for some.
+#[test]
+fn i10083_who_is_in_a_loads_way_is_told_so_and_nobody_else_outside_the_crew() {
+    use replica::activity::{MEMBER, SET_DOWN_WAITING};
+    use replica::world_model::End;
+    let (floor, holds, gone, near, act) = (id(1), id(2), id(3), id(4), id(5));
+    let (open, kept) = (id(6), id(7));
+    let create = |n: Id, kind: &str, x: i64, audience: Audience| Change::Create {
+        node: n,
+        kind: name(kind),
+        pose: Pose {
+            frame: Frame {
+                node: floor,
+                slot: None,
+            },
+            position: Vec3::new(x, 0, 0),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: floor,
+                height: 0,
+            },
+        },
+        audience,
+        fields: BTreeMap::new(),
+    };
+    let mut hub = Hub::new();
+    let made = vec![
+        create(holds, BODY, 0, Audience::Everyone),
+        create(gone, BODY, 1_000_000, Audience::Everyone),
+        create(near, BODY, 2_000_000, Audience::Everyone),
+        create(open, CRATE, 500_000, Audience::Everyone),
+        create(kept, CRATE, 500_000, Audience::Of(holds)),
+    ];
+    let joined = Change::Link {
+        link: id(8),
+        ty: name(MEMBER),
+        ends: [holds, act],
+        owner: End::Second,
+        audience: Audience::Everyone,
+    };
+    hub.tick(&part(&[
+        effect(0, floor, made, None),
+        effect(1, act, vec![joined], None),
+    ]))
+    .expect("the start");
+    let subs = [holds, gone, near].map(|b| {
+        hub.subscribe(Request {
+            scopes: vec![Scope::Follow(b)],
+            level: Level::Counts,
+            budget: 1_000_000,
+        })
+        .expect("subscribed")
+    });
+    let world = (Actor::World, Cause::World);
+    let mut by = world;
+    let mut step = |load: Id, who: Vec<Value>, audience: Audience, want: [u64; 3], what: &str| {
+        let fields = BTreeMap::from([
+            (1, act.to_value()),
+            (2, load.to_value()),
+            (3, Value::Bytes(b"edit.would-bury".to_vec())),
+            (5, Value::Array(who)),
+        ]);
+        let word = Event {
+            name: name(SET_DOWN_WAITING),
+            fields,
+            changes: Vec::new(),
+            rest: Rest::new(),
+        };
+        let mut e = effect(2, act, Vec::new(), Some(vec![word]));
+        e.envelope.audience = audience;
+        // Said by the world, and by who asks to leave, in turn.
+        (e.envelope.actor, e.envelope.cause) = by;
+        by = if by == world {
+            (Actor::Soul(holds), Cause::Intent(id(9)))
+        } else {
+            world
+        };
+        hub.tick(&part(&[e])).expect(what);
+        let got = subs.map(|s| hub.stats(s).expect("stats").addressed_in);
+        assert_eq!(got, want, "{what}");
+    };
+    let all = Audience::Everyone;
+    let gone = gone.to_value();
+    let somebody = Value::Text(name("souls:somebody"));
+    step(open, vec![gone.clone()], all, [1, 1, 0], "named: told");
+    step(open, vec![gone.clone()], all, [2, 2, 0], "by who leaves");
+    step(open, vec![somebody], all, [3, 2, 0], "kept from the crew");
+    step(open, vec![open.to_value()], all, [4, 2, 0], "no body");
+    step(kept, vec![gone.clone()], all, [5, 2, 0], "a private load");
+    // Nobody here reads as a member of the crew: a word for the crew alone.
+    step(
+        open,
+        vec![gone],
+        Audience::Of(act),
+        [5, 2, 0],
+        "a private word",
     );
 }

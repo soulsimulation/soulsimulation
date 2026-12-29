@@ -34,12 +34,14 @@
 //! - Polls closer than the interval are answered `slow_down`, and the interval grows by 5 s (RFC 8628 §3.5).
 //! - The account page (W9, #2827) lists an account's Souls, each with the device that holds it, and revokes one: its
 //!   token's hash leaves the store and the gateway's tokens file, so the gateway refuses its next intent
-//!   (`token.refused`), and the Soul is unconnected. A revoke takes the Soul to no other device.
+//!   (`token.refused`), and the Soul is unconnected. A revoke takes the Soul to no other device, and the Soul's
+//!   approvals end with it, refused `declined`: the owner approves whichever device connects next.
 //! - My Souls (W11, #2749): each Soul's world, name, description and picture, and its retirement: see [`souls`].
 //! - Wrong short codes are counted per account: [`GUESSES_MOST`] in [`GUESS_WINDOW`] seconds, then every code is
 //!   refused `code-guesses` until the window passes.
 
 mod account;
+pub(crate) use account::{ByHand, OPERATOR_DAYS};
 mod authority;
 pub use authority::{PLACED_ENV, record_placed};
 pub mod operator;
@@ -1167,6 +1169,16 @@ impl Pairing {
                 }
             }
             ("approved", Some(grant)) => {
+                // A retired Soul gets no key. Read under this lock, which a retire takes too: none comes in between.
+                match db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM soul_profiles_v1 WHERE grant_text=?1 AND retired_at IS NOT NULL)",
+                    params![grant],
+                    |r| r.get(0),
+                ) {
+                    Ok(false) => {}
+                    Ok(true) => return refused("soul-retired"),
+                    Err(_) => return failed("store"),
+                }
                 let code: String = match db.query_row(
                     "SELECT code FROM pair_requests_v1 WHERE secret_hash=?1",
                     params![to_hex(&hash)],
@@ -1193,6 +1205,17 @@ impl Pairing {
                 {
                     return refused("not-the-creator");
                 }
+                // #10094: a creator holds a token in each of their worlds, so only what was given for this one, by any
+                // of its names, gives way below. A Soul has one seat: all of its do.
+                let names = match &authority {
+                    Some(authority) if is_creator_grant(&grant) => {
+                        match self.world_keys(&authority.world) {
+                            Ok(names) => Some(serde_json::json!(names).to_string()),
+                            Err(e) => return failed(e),
+                        }
+                    }
+                    _ => None,
+                };
                 let minted = random::<32>();
                 let token = format!("{grant}.{}", to_hex(&minted));
                 let token_hash = to_hex(&sha256(token.as_bytes()));
@@ -1226,24 +1249,25 @@ impl Pairing {
                         return Err(rusqlite::Error::QueryReturnedNoRows);
                     }
                     // #7283: this grant's other sealed copies name a token it no longer holds; this one is sealed, so a
-                    // poll whose answer was lost is handed it again for a while.
-                    tx.execute(
-                        "DELETE FROM pair_handed_v1 WHERE grant_text = ?1 AND secret_hash <> ?2",
-                        params![grant, to_hex(&hash)],
-                    )?;
+                    // poll whose answer was lost is handed it again for a while. A creator's in another world stays.
+                    Self::forget_ended(&tx, &grant)?;
                     tx.execute(
                         "INSERT OR REPLACE INTO pair_handed_v1(secret_hash, grant_text, token_hash, nonce, sealed, at)
                          VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
                         params![to_hex(&hash), grant, token_hash, to_hex(&nonce), to_hex(&sealed), now as i64],
                     )?;
                     // #6304 G2: an approval of the same grant given before this one and not yet collected is
-                    // superseded, so a device that comes back days later never takes the seat from a newer one.
+                    // superseded, so a device that comes back days later never takes the seat from a newer one. A
+                    // creator's for another world is not (#10094); one that names no world is.
                     tx.execute(
                         "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'superseded'
                           WHERE grant_text = ?1 AND state = 'approved' AND code <> ?2
                             AND COALESCE((SELECT at FROM pair_answered_v1 a WHERE a.code = pair_requests_v1.code), 0)
-                             < COALESCE((SELECT at FROM pair_answered_v1 WHERE code = ?2), ?3)",
-                        params![grant, code, now as i64],
+                             < COALESCE((SELECT at FROM pair_answered_v1 WHERE code = ?2), ?3)
+                            AND (?4 IS NULL OR NOT EXISTS(SELECT 1 FROM pair_request_worlds_v1 w
+                                 WHERE w.code = pair_requests_v1.code
+                                   AND w.world NOT IN (SELECT value FROM json_each(?4))))",
+                        params![grant, code, now as i64, names],
                     )?;
                     // The exact world's files are built from this transaction (only that world's) and sent once the
                     // store is released, before the token is handed over: a failed write puts the request back to
@@ -1273,7 +1297,14 @@ impl Pairing {
                         return Poll::Pending;
                     }
                     Err(rusqlite::Error::QueryReturnedNoRows) => return refused("delivered"),
-                    Err(_) => return failed("store"),
+                    Err(_) => {
+                        // #9919: a commit that failed leaves the world's text waiting with a token nobody was given;
+                        // written again from the store, it names the Soul's earlier device, should this one not return.
+                        if let Some(authority) = &authority {
+                            self.owe(Some(&authority.world));
+                        }
+                        return failed("store");
+                    }
                     Ok(()) => {}
                 }
                 if let Some(authority) = &authority
@@ -1281,8 +1312,10 @@ impl Pairing {
                 {
                     self.owe(Some(&authority.world));
                     let db = self.db.lock().expect("the store");
+                    // Approved once more while its sealed copy is kept, so while its token is the one its grant holds.
                     if let Err(e) = db.execute(
-                        "UPDATE pair_requests_v1 SET state = 'approved' WHERE secret_hash = ?1 AND state = 'delivered'",
+                        "UPDATE pair_requests_v1 SET state = 'approved' WHERE secret_hash = ?1 AND state = 'delivered'
+                            AND secret_hash IN (SELECT secret_hash FROM pair_handed_v1)",
                         params![to_hex(&hash)],
                     ) {
                         // Its token is in no file its world reads, so the request is lost, not unsafe: asked again.
@@ -1374,6 +1407,18 @@ impl Pairing {
         .map(|_| ())
     }
 
+    /// #10094: a grant's token ended in one world: its sealed copies go, but for those of a token it still holds in
+    /// another (a creator holds one in each of their worlds).
+    pub(crate) fn forget_ended(db: &Connection, grant: &str) -> Result<(), rusqlite::Error> {
+        db.execute(
+            "DELETE FROM pair_handed_v1 WHERE grant_text = ?1
+                AND NOT EXISTS(SELECT 1 FROM paired_world_tokens_v1 t
+                     WHERE t.grant_text = ?1 AND t.token_hash = pair_handed_v1.token_hash)",
+            params![grant],
+        )
+        .map(|_| ())
+    }
+
     /// Rewrites the gateway's tokens file from the stored hashes: written whole, then renamed into place.
     fn write_tokens(&self, db: &Connection) -> std::io::Result<()> {
         if self.write_world_tokens(db)? {
@@ -1414,8 +1459,8 @@ impl Pairing {
         rows.collect::<Result<_, _>>().map_err(|_| "store")
     }
 
-    /// `account` revokes its Soul `grant`: the token's hash leaves the store and the gateway's tokens file, and the
-    /// Soul is unconnected. Revoking an unconnected Soul changes nothing and is not refused.
+    /// `account` revokes its Soul `grant`: the token's hash leaves the store and the gateway's tokens file, its
+    /// approvals end, and the Soul is unconnected. Revoking a Soul with neither changes nothing and is not refused.
     pub fn revoke(&self, account: &str, grant: &str) -> Result<(), &'static str> {
         match self.soul_of(grant)? {
             None => return Err("unknown-soul"),
@@ -1424,19 +1469,28 @@ impl Pairing {
             }
             Some(_) => {}
         }
-        let db = self.db.lock().expect("the store");
-        let worlds = Self::worlds_of(&db, grant)?;
-        db.execute(
+        let mut db = self.db.lock().expect("the store");
+        let tx = db.transaction().map_err(|_| "store")?;
+        let worlds = Self::worlds_of(&tx, grant)?;
+        tx.execute(
             "UPDATE paired_souls_v1 SET device = NULL, token_hash = NULL WHERE grant_text = ?1 AND account = ?2",
             params![grant, account],
         )
         .map_err(|_| "store")?;
-        db.execute(
+        tx.execute(
             "DELETE FROM paired_world_tokens_v1 WHERE grant_text=?1",
             params![grant],
         )
         .map_err(|_| "store")?;
-        Self::forget_handed(&db, grant).map_err(|_| "store")?;
+        // One lock for this and for a poll, so an approval gives its key before a revoke, which ends the key, or none.
+        tx.execute(
+            "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'declined'
+              WHERE grant_text = ?1 AND state = 'approved'",
+            params![grant],
+        )
+        .map_err(|_| "store")?;
+        Self::forget_handed(&tx, grant).map_err(|_| "store")?;
+        tx.commit().map_err(|_| "store")?;
         self.publish_removal(&db, &worlds, false, || {
             self.write_tokens(&db).map_err(|_| "tokens-file")
         })?;

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
 import {centreGround,WorldRtsCamera} from '../src/WorldRtsCamera.ts';
+import {cameraSpeed,KEY_EASE} from '../src/WorldCameraSpeed.ts';
+import {cameraGround} from '../src/WorldCameraGround.ts';
 import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 
 test('VF2: the pivot is the ground under the screen centre (drawn terrain, else y = 0)', () => {
@@ -33,7 +35,9 @@ test('Follow orbit never paints a manual pivot at the Soul torso; manual orbit r
   assert.equal(rts.marker.position.y,1.04);rts.dispose();
 });
 
+const FLAT=()=>0;
 function manualRig(radius=30,mode:'follow'|'manual'='manual'){
+ cameraGround.bindGround(FLAT);
  const win=new EventTarget(),doc=Object.assign(new EventTarget(),{defaultView:win,activeElement:null as unknown,hidden:false,querySelector:()=>null});
  const canvas=Object.assign(new EventTarget(),{ownerDocument:doc,focus(){doc.activeElement=canvas;},setPointerCapture(){},hasPointerCapture(){return false;}}) as unknown as HTMLCanvasElement;
  const camera=new THREE.PerspectiveCamera(45,16/9,.1,2000);camera.position.set(0,3,0);
@@ -43,16 +47,19 @@ function manualRig(radius=30,mode:'follow'|'manual'='manual'){
  const hold=(codes:string[])=>{codes.forEach(code=>fire('keydown',{code}));for(let i=0;i<60;i++)rts.update(1/60);codes.forEach(code=>fire('keyup',{code}));};
  return {camera,controls,rts,win,doc,canvas,fire,hold,takeovers:()=>takeovers,mode:()=>mode};
 }
-for(const radius of [30,300])for(const [keys,speed]of [[['KeyW'],3],[['KeyW','ShiftLeft'],9],[['KeyW','AltLeft'],.6],[['KeyW','KeyD','KeyE'],3]] as const){
- test(`manual speed at ${radius}m radius is bounded ${speed}m/s for ${keys.join('+')}`,()=>{
-  const f=manualRig(radius),p=f.camera.position.clone();try{f.hold([...keys]);assert.ok(Math.abs(f.camera.position.distanceTo(p)-speed)<1e-8);assert.equal(f.takeovers(),1);}finally{f.rts.dispose();}
+// #10724: the eye is 3 m over the ground; how far the pivot is says nothing about the speed. The first second is one ease short.
+const at3=cameraSpeed(3);
+for(const radius of [30,300])for(const [keys,speed]of [[['KeyW'],at3],[['KeyW','ShiftLeft'],4*at3+3],[['KeyW','AltLeft'],.2*at3+.3],[['KeyW','KeyD'],at3]] as const){
+ test(`manual speed at ${radius}m radius is bounded ${speed.toFixed(2)}m/s for ${keys.join('+')}`,()=>{
+  const f=manualRig(radius),p=f.camera.position.clone();try{f.hold([...keys]);assert.ok(Math.abs(f.camera.position.distanceTo(p)-speed*(1-KEY_EASE))<1e-5);assert.equal(f.takeovers(),1);
+   for(let i=0;i<60;i++)f.rts.update(1/60);assert.ok(Math.abs(f.camera.position.distanceTo(p)-speed)<1e-8,'the stop gives back what the start lost');assert.equal(f.takeovers(),1);}finally{f.rts.dispose();}
  });
 }
 test('Follow keyboard handover preserves eye/gaze before horizontal translation; arrows only turn the head',()=>{
  const f=manualRig(30,'follow'),before=f.camera.position.clone(),direction=f.camera.getWorldDirection(new THREE.Vector3());try{
   f.fire('keydown',{code:'KeyW'});f.rts.update(.1);assert.equal(f.mode(),'manual');assert.equal(f.takeovers(),1);
-  assert.ok(f.camera.position.distanceTo(before.clone().addScaledVector(direction,.3))<1e-9);
-  assert.ok(f.camera.getWorldDirection(new THREE.Vector3()).distanceTo(direction)<1e-9);f.fire('keyup',{code:'KeyW'});
+  const gone=f.camera.position.distanceTo(before);assert.ok(gone>.05&&f.camera.position.distanceTo(before.clone().addScaledVector(direction,gone))<1e-9,'along the gaze, from the first frame');
+  assert.ok(f.camera.getWorldDirection(new THREE.Vector3()).distanceTo(direction)<1e-9);f.fire('keyup',{code:'KeyW'});for(let i=0;i<10;i++)f.rts.update(.1);
   const p=f.camera.position.clone();f.hold(['ArrowRight','ArrowUp']);assert.ok(f.camera.position.distanceTo(p)<1e-9);assert.ok(f.camera.getWorldDirection(new THREE.Vector3()).x>.3);
  }finally{f.rts.dispose();}
 });
@@ -61,7 +68,7 @@ test('right mouse looks in place, mouse and keys combine, and blur clears all re
   assert.equal(f.fire('pointerdown',{},f.canvas).defaultPrevented,true);assert.equal(f.mode(),'follow','a right click alone does not change the camera');
   assert.equal(f.fire('pointermove',{clientX:40,clientY:-20},f.canvas).defaultPrevented,true);
   assert.equal(f.mode(),'manual');assert.ok(f.camera.position.distanceTo(before)<1e-9);assert.ok(f.camera.getWorldDirection(new THREE.Vector3()).x>.1);
-  f.fire('keydown',{code:'KeyW'});f.rts.update(.1);assert.ok(Math.abs(f.camera.position.distanceTo(before)-.3)<1e-8);
+  f.fire('keydown',{code:'KeyW'});f.rts.update(.1);assert.ok(f.camera.position.distanceTo(before)>.05);
   f.win.dispatchEvent(new Event('blur'));const p=f.camera.position.clone(),q=f.camera.quaternion.clone();f.rts.update(.1);
   f.fire('pointermove',{clientX:100,clientY:100},f.canvas);assert.ok(f.camera.position.distanceTo(p)<1e-9);assert.ok(f.camera.quaternion.angleTo(q)<1e-7);
  }finally{f.rts.dispose();}
@@ -96,4 +103,17 @@ test('camera arrows leave editors, widget buttons, modal dialogs and focused pan
    assert.ok(f.camera.position.distanceTo(p)<1e-9,role);assert.ok(f.camera.quaternion.angleTo(q)<1e-7,role);
   }finally{f.rts.dispose();}
  }
+});
+test('#11104: in hand from the press to the release, also when the drag takes Broadcast over, and while the wheel glides; not for keys or the stick',()=>{
+ const f=manualRig(30);f.rts.dispose();const again=()=>Object.assign(new THREE.EventDispatcher(),{target:f.controls.target.clone(),maxPolarAngle:Math.PI}) as unknown as OrbitControls;Object.assign(f.canvas,{getBoundingClientRect:()=>({left:0,top:0,width:1280,height:720})});let controls=f.controls,mode:'broadcast'|'manual'='broadcast';
+ const rts=new WorldRtsCamera(f.canvas,f.camera,{controls:()=>controls,mode:()=>mode,takeOver:()=>{mode='manual';},scene:()=>new THREE.Scene(),pickRoots:()=>[]});try{
+  assert.equal(rts.inHand,false);f.fire('pointerdown',{button:0,pointerType:'mouse'},f.canvas);controls.dispatchEvent({type:'start'});assert.equal(rts.inHand,true);
+  mode='manual';controls=again();rts.update(1/60);assert.equal(rts.inHand,true,'the controls are made anew in the middle of the drag');
+  f.fire('pointermove',{buttons:1},f.canvas);assert.equal(rts.inHand,true);f.fire('pointerup',{button:0});assert.equal(rts.inHand,false);
+  f.fire('wheel',{deltaY:-100,deltaMode:0},f.canvas);assert.equal(rts.inHand,true);for(let i=0;i<90;i++)rts.update(1/60);assert.equal(rts.inHand,false,'the wheel has glided out');
+  f.fire('keydown',{code:'KeyW'});rts.update(1/60);assert.equal(rts.inHand,false,'walking');f.fire('keyup',{code:'KeyW'});
+  f.fire('pointerdown',{button:0,pointerType:'touch',pointerId:7},f.canvas);assert.equal(rts.inHand,true);rts.setStick(1,0);assert.equal(rts.inHand,false,'the stick');rts.setStick(0,0);
+  assert.equal(rts.inHand,true);f.fire('blur');assert.equal(rts.inHand,false,'the window lost the pointer');
+  f.fire('pointerdown',{button:0,pointerType:'mouse'},f.canvas);f.fire('pointermove',{buttons:0},f.canvas);assert.equal(rts.inHand,false,'let go outside the window');
+ }finally{rts.dispose();}
 });

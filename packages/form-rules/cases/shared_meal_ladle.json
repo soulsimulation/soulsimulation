@@ -1,0 +1,468 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:shared_meal's ladle (#9134): the cook takes it with the pot into a free hand, while one is left; serving and ladling need it in the hand. Written by hand: tools/entry/activity.mjs writes no case for a need of the hand.",
+ "cases": [
+  {
+   "name": "join_cook_no_free_hand",
+   "act": {
+    "this": "t1",
+    "form": "join_cook",
+    "args": {
+     "place": "at_the_pot"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal"
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      }
+     },
+     "x1": {
+      "kind": "eden:bread_roll"
+     },
+     "x2": {
+      "kind": "eden:bread_roll"
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "no_free_hand",
+    "need": 1
+   }
+  },
+  {
+   "name": "join_cook_no_ladle_left",
+   "act": {
+    "this": "t1",
+    "form": "join_cook",
+    "args": {
+     "place": "at_the_pot"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "fields": {
+       "ladles": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 2
+   }
+  },
+  {
+   "name": "serve_every_need_met",
+   "act": {
+    "this": "t1",
+    "form": "serve"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "links": {
+       "cook": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:ladle"
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "serve_served_already",
+   "act": {
+    "this": "t1",
+    "form": "serve"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "fields": {
+       "served": true
+      },
+      "links": {
+       "cook": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:ladle"
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0
+   }
+  },
+  {
+   "name": "serve_the_meal_was_eaten",
+   "act": {
+    "this": "t1",
+    "form": "serve"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "fields": {
+       "eaten": true
+      },
+      "links": {
+       "cook": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:ladle"
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1
+   }
+  },
+  {
+   "name": "serve_without_the_ladle",
+   "act": {
+    "this": "t1",
+    "form": "serve"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "links": {
+       "cook": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "not_holding_kind",
+    "need": 2
+   }
+  },
+  {
+   "name": "ladle_every_need_met",
+   "act": {
+    "this": "t1",
+    "form": "ladle"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "fields": {
+       "served": true
+      },
+      "links": {
+       "cook": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:ladle"
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "ladle_not_served_yet",
+   "act": {
+    "this": "t1",
+    "form": "ladle"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "links": {
+       "cook": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:ladle"
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0
+   }
+  },
+  {
+   "name": "ladle_without_the_ladle",
+   "act": {
+    "this": "t1",
+    "form": "ladle"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "fields": {
+       "served": true
+      },
+      "links": {
+       "cook": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "not_holding_kind",
+    "need": 1
+   }
+  },
+  {
+   "name": "lay_out_ladles_one_left",
+   "act": {
+    "this": "t1",
+    "form": "lay_out_ladles"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "fields": {
+       "ladles": 1
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "lay_out_ladles_two_left",
+   "act": {
+    "this": "t1",
+    "form": "lay_out_ladles"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "fields": {
+       "ladles": 2
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0
+   }
+  }
+ ]
+}

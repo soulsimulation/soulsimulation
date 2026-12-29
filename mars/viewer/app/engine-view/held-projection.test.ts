@@ -66,3 +66,27 @@ test('holding clearance uses transformed actual mesh extent and excludes decorat
   assert(Math.abs(heldBackExtent(picture,entry)-.24)<1e-7);
   const reversed={...entry,rot:[0,0,Q,0] as const};assert(heldBackExtent(picture,reversed)<1e-7,'native local rotation changes the grip-relative rear extent');
 });
+
+test('#9658: a thing whose grip is on its far side is turned a quarter in the hand, to the middle of the body, and no other is',async()=>{
+  const {asHeld,placeHeld}=await import('./held-projection.ts');
+  const thing=(grip:[number,number,number],x:[number,number])=>({object:new THREE.Group(),grip,bounds:{min:[x[0],0,-.04] as const,max:[x[1],.1,.04] as const},dispose(){}});
+  const cup=thing([.06,.05,0],[-.045,.07]),palm=new THREE.Vector3(1,1,1),body=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),.7);
+  for(const [hand,side] of [['left',1],['right',-1]] as const){
+    placeHeld(cup,asHeld(cup,entry,hand),palm,body,new THREE.Group());
+    const middle=cup.object.position.clone().sub(palm).applyQuaternion(body.clone().invert());
+    assert(middle.distanceTo(new THREE.Vector3(.02,-.05,side*.105))<1e-6,`its middle is beside the ${hand} hand, towards the other, and its handle at the closed fingers`);
+    // #11345: by the arm, whichever way that points off the body's: all of it goes round with the arm
+    for(const lean of [-.6,.4]){
+      placeHeld(cup,asHeld(cup,entry,hand,1,lean),palm,body,new THREE.Group());
+      const round=cup.object.position.clone().sub(palm).applyQuaternion(body.clone().invert());
+      assert(round.distanceTo(middle.clone().applyAxisAngle(new THREE.Vector3(0,1,0),lean))<1e-6,`beside the arm, ${lean} off`);
+    }
+    // #11345: a round thing, held by its own side, is at the open palm
+    const ball=thing([.04,.05,0],[-.04,.04]);placeHeld(ball,asHeld(ball,entry,hand),palm,body,new THREE.Group());
+    assert(ball.object.position.clone().sub(palm).applyQuaternion(body.clone().invert()).distanceTo(new THREE.Vector3(0,-.05,side*.065))<1e-6,'a round thing at the open palm');
+    assert(Math.abs(new THREE.Quaternion(...asHeld(cup,entry,hand,.5).rot.slice(1) as [number,number,number],asHeld(cup,entry,hand,.5).rot[0]).angleTo(new THREE.Quaternion())-Math.PI/4)<1e-6,'half of it half way');
+  }
+  assert.equal(asHeld(cup,entry,'left',0),entry,'as the world has it where it is taken or laid down');
+  const turned={...entry,rot:[Math.round(Q*Math.SQRT1_2),0,Math.round(Q*Math.SQRT1_2),0] as const};assert.equal(asHeld(cup,turned,'left'),turned,'a turn the world gives is kept');
+  for(const [what,t] of [['near side',thing([-.09,.1,0],[-.13,.13])],['middle',thing([0,.05,0],[-.04,.04])],['a little off the middle',thing([.03,.05,0],[-.1,.1])],['wide',thing([.21,.04,0],[-.21,.21])]] as const) assert.equal(asHeld(t,entry,'right'),entry,what);
+});

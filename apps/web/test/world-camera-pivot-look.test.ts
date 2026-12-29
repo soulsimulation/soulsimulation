@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
 import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {WorldRtsCamera,clickPivotPose,headGaze,lookFor,orbitEye,CLICK_PIVOT_DELAY_MS,LOOK_BLEND_SECONDS,LOOK_MODEL} from '../src/WorldRtsCamera.ts';
+import {WorldRtsCamera,headGaze,lookFor,orbitEye,LOOK_MODEL} from '../src/WorldRtsCamera.ts';
 import {cameraGround} from '../src/WorldCameraGround.ts';
 import {SoulFlight,easeInOut,followShot,soulFlightSeconds,SHOT_NEAR,SHOT_FAR,SHOT_LOW,SHOT_HIGH} from '../src/WorldSoulFlight.ts';
 
@@ -24,7 +24,6 @@ function rig(ground?:THREE.Mesh){
   const pointerGround=(x:number,y:number)=>{const ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(x/1600*2-1,-(y/900)*2+1),camera);return ray.ray;};
   return {win,canvas,camera,controls,rts,fire,frame,centreMiss,pointerGround,setMode:(m:'manual'|'follow')=>{mode=m;},mode:()=>mode,scene};
 }
-const wait=()=>new Promise(r=>setTimeout(r,CLICK_PIVOT_DELAY_MS+40));
 const levelHorizon=(camera:THREE.Camera)=>{camera.updateMatrixWorld();return Math.abs(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0).y);};
 
 test('B2a: the pivot is the module state the ring shows; an outside re-frame of controls.target is adopted', () => {
@@ -36,27 +35,26 @@ test('B2a: the pivot is the module state the ring shows; an outside re-frame of 
   }finally{f.rts.dispose();}
 });
 
-test('B1: a click sets the pivot under the cursor and never translates the eye; the view turns onto it', async () => {
+// #10949: the view stays where it is (before: it turned until the pivot was at the screen's centre).
+test('B1: a click sets the pivot under the cursor at once and moves neither the eye nor the view', () => {
   const f=rig();try{
-    for(const [x,y] of [[400,700],[1250,600],[820,300]] as const){
-      const eye=f.camera.position.clone(),expected=f.pointerGround(x,y).intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),new THREE.Vector3())!;
+    for(const [x,y] of [[400,700],[1250,600],[820,330]] as const){
+      const eye=f.camera.position.clone(),view=f.camera.quaternion.clone(),expected=f.pointerGround(x,y).intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),new THREE.Vector3())!;
       f.rts.clickPivot({clientX:x,clientY:y,pointerType:'mouse'});f.frame();
-      assert.deepEqual(f.camera.position.toArray(),eye.toArray(),'inside the double-click window nothing moves');
-      await wait();
       assert.ok(f.rts.pivot.distanceTo(expected)<.02,`pivot ${f.rts.pivot.toArray()} = picked ${expected.toArray()}`);
       assert.deepEqual(f.controls.target.toArray(),f.rts.pivot.toArray(),'controls orbit about the pivot');
-      for(let t=0;t<LOOK_BLEND_SECONDS+.1;t+=1/60){f.frame();assert.deepEqual(f.camera.position.toArray(),eye.toArray(),'the eye never moves');}
-      assert.ok(f.centreMiss(f.rts.pivot)<1e-6,'after the re-aim the pivot is at the screen centre');
+      for(let i=0;i<30;i++){f.frame();assert.deepEqual(f.camera.position.toArray(),eye.toArray(),'the eye never moves');assert.ok(f.camera.quaternion.angleTo(view)<1e-6,'nor does the view turn');}
+      assert.ok(f.pointerGround(x,y).distanceToPoint(f.rts.pivot)<1e-4,'the pivot stays under the mouse');
       assert.ok(levelHorizon(f.camera)<1e-9);
     }
   }finally{f.rts.dispose();}
 });
 
-test('B1: a double-click still cancels the pending click and flies (unchanged)', async () => {
+test('B1: a double-click flies there and lands at a person\'s height, 8 m before it (#10950)', () => {
   const f=rig();try{
     const t=f.rts.pivot.clone();f.rts.clickPivot({clientX:1200,clientY:700,pointerType:'mouse'});f.fire('dblclick',{clientX:1200,clientY:700});
-    await wait();for(let i=0;i<70;i++)f.frame();
-    assert.ok(f.rts.pivot.distanceTo(t)>3,'the double-click flew to its point');
+    for(let i=0;i<110;i++)f.frame();
+    assert.ok(f.rts.pivot.distanceTo(t)>3,'the double-click flew to its point');assert.ok(Math.abs(f.camera.position.y-1.7)<1e-6,'at eye height');assert.ok(Math.abs(Math.hypot(f.camera.position.x-f.rts.pivot.x,f.camera.position.z-f.rts.pivot.z)-8)<1e-6);
   }finally{f.rts.dispose();}
 });
 
@@ -75,15 +73,15 @@ test('B2: arrows and right-drag turn the head and leave the pivot (and the eye) 
   }finally{f.rts.dispose();}
 });
 
-test('B2: the next orbit (or zoom) eases the head back onto the pivot over 0.3 s', () => {
+// #10949: an orbit or a zoom takes the view as it is (before: over 0.3 s it eased back onto the old pivot).
+test('B2: after a head turn the next orbit or zoom takes the point under the mouse and does not turn the view back', () => {
   for(const gesture of ['orbit','zoom'] as const){
     const f=rig();try{
-      f.fire('keydown',{code:'ArrowLeft'},f.win);for(let i=0;i<40;i++)f.frame();f.fire('keyup',{code:'ArrowLeft'},f.win);f.frame();
-      assert.ok(f.centreMiss(f.rts.pivot)>5,'looking away from the pivot');
-      if(gesture==='orbit')f.controls.dispatchEvent({type:'start'} as never);else f.fire('wheel',{deltaY:100});
-      f.frame(LOOK_BLEND_SECONDS/2);const mid=Math.abs(f.rts.headLook.yaw);assert.ok(mid>0&&mid<.9,'blending, not snapped');
-      for(let i=0;i<30;i++)f.frame();
-      assert.deepEqual(f.rts.headLook,{yaw:0,pitch:0});assert.ok(f.centreMiss(f.rts.pivot)<1e-6,`${gesture} ends looking at the pivot`);
+      f.fire('keydown',{code:'ArrowLeft'},f.win);for(let i=0;i<10;i++)f.frame();f.fire('keyup',{code:'ArrowLeft'},f.win);f.frame();
+      assert.ok(f.centreMiss(f.rts.pivot)>5,'looking away from the pivot');const view=f.camera.quaternion.clone(),at={clientX:700,clientY:600};
+      if(gesture==='orbit'){f.fire('pointerdown',{...at,pointerType:'mouse'});f.controls.dispatchEvent({type:'start'} as never);}else f.fire('wheel',{...at,deltaY:100});
+      for(let i=0;i<60;i++){f.frame();assert.ok(f.camera.quaternion.angleTo(view)<1e-6,`${gesture}: the view stays`);}
+      assert.ok(f.pointerGround(700,600).distanceToPoint(f.rts.pivot)<1e-4,`${gesture}: the pivot is under the mouse`);
       if(gesture==='orbit')f.controls.dispatchEvent({type:'end'} as never);
     }finally{f.rts.dispose();}
   }
@@ -136,14 +134,15 @@ test('B3: the Follow shot is 6-12 m out at 15-40 degrees on the camera side; a f
   assert.ok(near.seconds<1.2,`close by ${near.seconds}`);
 });
 
-test('B1: on a slope the pivot is on the drawn ground; an eye below the clicked point is lifted only to 1 m above it', async () => {
+// #10949: the eye stays below a clicked point too (before: it was lifted to 1 m above it).
+test('B1: on a slope the pivot is on the drawn ground; an eye below the clicked point stays where it is', () => {
   const slope=new THREE.Mesh(new THREE.PlaneGeometry(2000,2000).rotateX(-Math.PI/2).rotateZ(.2),new THREE.MeshBasicMaterial());
   const f=rig(slope),height=(x:number)=>Math.tan(.2)*x;try{
     cameraGround.heightAt(f.scene,0,0,performance.now()+1e7);  // the shared ground cache keeps the meshes it saw for 3 s: take this scene's (last test in the file)
-    f.rts.clickPivot({clientX:1300,clientY:650,pointerType:'mouse'});await wait();
+    f.rts.clickPivot({clientX:1300,clientY:650,pointerType:'mouse'});
     const p=f.rts.pivot;assert.ok(Math.abs(p.x)>3,'clicked off-centre');assert.ok(Math.abs(p.y-height(p.x))<.02,`on the slope: ${p.toArray()} vs ${height(p.x)}`);
+    f.camera.position.set(0,3,40);f.controls.target.set(60,8,0);f.camera.lookAt(f.controls.target);f.frame();const eye=f.camera.position.toArray();
+    f.rts.clickPivot({clientX:900,clientY:470,pointerType:'mouse'});f.frame();
+    assert.ok(p.y>eye[1]+1,`the point is above the eye: ${p.toArray()}`);assert.ok(Math.abs(p.y-height(p.x))<.02);assert.deepEqual(f.camera.position.toArray(),eye);
   }finally{f.rts.dispose();}
-  const low=clickPivotPose(new THREE.Vector3(10,-2,0),new THREE.Vector3(3,4,3));
-  assert.deepEqual(low.eye.toArray(),[10,5,0]);assert.deepEqual(low.pivot.toArray(),[3,4,3]);
-  const high=new THREE.Vector3(1,30,2);assert.deepEqual(clickPivotPose(high,new THREE.Vector3(0,0,0)).eye.toArray(),high.toArray());
 });

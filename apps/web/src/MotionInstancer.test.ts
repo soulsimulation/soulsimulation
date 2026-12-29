@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { MotionInstancer, NEVER_DRAWN, motionInstanceable } from './MotionInstancer.ts';
+import { comesNew, takesPlace, unseen } from './rendering/newly-come.ts';
 import { FixtureViews } from '../../../mars/viewer/app/engine-view/fixtures.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 
@@ -88,4 +89,15 @@ test('real FixtureViews stock updates release detached nested meshes and instanc
   const drawn = after.map(m => key(m.geometry, m.material as THREE.Material, new THREE.Matrix4().fromArray(new Float32Array(m.matrixWorld.elements))));
   assert.deepEqual(pooled.sort(), drawn.sort(), 'pool geometry, material and pose match only current real fixture meshes');
   inst.dispose(); views.dispose();
+});
+
+test('a pool begun for a new thing is new, also for a model that comes later; not one for a part that was drawn, or that comes where one goes', () => {
+  const scene = new THREE.Scene(), inst = new MotionInstancer(); scene.add(inst.group); const geo = new THREE.BoxGeometry(), mat = () => new THREE.MeshStandardMaterial(), last = () => inst.group.children.at(-1)!, first = mat();
+  const at = (x: number, m: THREE.Material, isNew = true) => { const d = duck(geo, m, x); if (isNew) comesNew(d.g); scene.add(d.g); inst.track(d.g); return d; };
+  const a = at(1, first); assert.ok(unseen(last())); for (let i = 0; i < 9; i++) at(i, first); assert.ok(unseen(last()), 'also when it grows');
+  a.pivot.add(new THREE.Mesh(geo, mat())); inst.sync(); assert.equal(inst.group.children.length, 2); assert.ok(unseen(last()), 'its model came later');
+  a.head.material = mat(); inst.sync(); assert.equal(inst.group.children.length, 3); assert.ok(unseen(last()), 'dressed anew before it was drawn');
+  takesPlace(last()); a.head.material = mat(); inst.sync(); assert.equal(inst.group.children.length, 4); assert.equal(unseen(last()), false, 'dressed anew after');
+  a.pivot.remove(a.head); a.pivot.add(new THREE.Mesh(geo, mat())); inst.sync(); assert.equal(inst.group.children.length, 5); assert.equal(unseen(last()), false, 'one goes, one comes');
+  at(2, mat(), false); assert.equal(unseen(last()), false); const other = mat(); at(3, other); assert.ok(unseen(last())); at(4, other, false); assert.equal(unseen(last()), false, 'something that was seen went into it');
 });

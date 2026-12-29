@@ -1,10 +1,19 @@
 //! Account connections (W15): private, revocable computer grants; Soul tokens and memories are independent.
+//!
+//! An operator's connection (`login --operator`) is one of its own kind: it acts for its account as an operator of the
+//! site ([`crate::accounts::operators`]) and does nothing else, and an ordinary one, which the agents of an account's
+//! Souls hold, never does. Over HTTP the approval is taken only from a page that showed what it grants
+//! (`"operator": true`) and from an account with the role; an administrator approves or ends one by hand, with the
+//! directory's own file ([`ByHand`], `directoryd site-operator`). Either way it is bound to that giving of the role, so it
+//! ends with it, and after [`OPERATOR_DAYS`] days by itself: the next is approved as the first was. A computer may hold
+//! one of each kind.
 use super::{Pairing, is_name, is_soul_grant};
 use crate::accounts::serve::{App, now};
 use crate::accounts::{b64url, random, view::follow_of};
-use replica::{encode::to_hex, ids::sha256};
+use crate::directory::store::{R, refuse};
+use replica::{effects::Refusal, encode::to_hex, ids::sha256};
 use ring::hmac;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 
 pub(super) const SCHEMA: &str = "
@@ -17,7 +26,21 @@ CREATE TABLE IF NOT EXISTS agent_logins_v1(
  label TEXT NOT NULL, created INTEGER NOT NULL, last_used INTEGER, token_hash TEXT UNIQUE, ended TEXT);
 CREATE TABLE IF NOT EXISTS agent_pair_deliveries_v1(
  login TEXT NOT NULL, idem_hash TEXT NOT NULL, input_hash TEXT NOT NULL, grant_text TEXT NOT NULL,
- PRIMARY KEY(login,idem_hash));";
+ PRIMARY KEY(login,idem_hash));
+CREATE TABLE IF NOT EXISTS agent_operator_requests_v1(request TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS agent_operator_logins_v1(login TEXT PRIMARY KEY, role INTEGER NOT NULL);";
+
+/// How many days after its approval an operator's connection ends.
+pub(crate) const OPERATOR_DAYS: u64 = 30;
+/// Until when one approved at `at` is good, seconds since 1970.
+const fn operator_until(at: u64) -> u64 {
+    at + OPERATOR_DAYS * 24 * 60 * 60
+}
+/// What the store holds of an operator's connection in place of its token's hash: a directory from before operators, gone
+/// back to, finds no connection by the token, where it would take one for the account's own.
+fn operator_hash(token: &str) -> String {
+    format!("operator:{}", hash(token))
+}
 
 type Result<T> = std::result::Result<T, &'static str>;
 fn sql<T>(r: rusqlite::Result<T>) -> Result<T> {
@@ -57,12 +80,17 @@ struct Request {
     account: Option<String>,
     grant: Option<String>,
     ended: Option<String>,
+    operator: bool,
 }
 impl Request {
     fn dto(&self) -> Value {
-        json!({"id":self.id,"kind":"login","status":self.state,
+        let mut v = json!({"id":self.id,"kind":"login","status":self.state,
         "agentLabel":self.label,"device":{"name":self.name},"confirm":confirm(&self.id),
-        "createdAt":self.created * 1000,"inWindow":false,"soul":null,"ended":self.ended})
+        "createdAt":self.created * 1000,"inWindow":false,"soul":null,"ended":self.ended});
+        if self.operator {
+            v["operator"] = json!(true);
+        }
+        v
     }
 }
 #[derive(Clone)]
@@ -75,17 +103,162 @@ struct Login {
 /// Deletes the agent login requests, pending or cancelled, made before `before` (#6584); a `ready` one stays, its poll
 /// derives the token again. The count deleted.
 pub(super) fn sweep_logins(db: &rusqlite::Connection, before: i64) -> rusqlite::Result<usize> {
-    db.execute(
+    let deleted = db.execute(
         "DELETE FROM agent_login_requests_v1 WHERE state IN ('pending', 'cancelled') AND created < ?1",
         params![before],
-    )
+    )?;
+    db.execute(
+        "DELETE FROM agent_operator_requests_v1 WHERE request NOT IN (SELECT id FROM agent_login_requests_v1)",
+        [],
+    )?;
+    Ok(deleted)
+}
+
+fn request_in(db: &Connection, id: &str) -> Result<Request> {
+    sql(db.query_row(
+            "SELECT id,device_id,device_name,label,secret_hash,input_hash,nonce,created,state,account,grant_id,ended,EXISTS(SELECT 1 FROM agent_operator_requests_v1 WHERE request=id) FROM agent_login_requests_v1 WHERE id=?1",
+            params![id], |r| Ok(Request { id:r.get(0)?,device:r.get(1)?,name:r.get(2)?,label:r.get(3)?,secret:r.get(4)?,input:r.get(5)?,nonce:r.get(6)?,created:r.get::<_,i64>(7)? as u64,state:r.get(8)?,account:r.get(9)?,grant:r.get(10)?,ended:r.get(11)?,operator:r.get(12)? })).optional())?.ok_or("not-found")
+}
+
+/// Makes the connection `r` asks for, if it still waits; whether this call made it. The writer lock is taken first, against
+/// another program too ([`ByHand`]), so only one approver can claim a request.
+fn approve_in(
+    db: &mut Connection,
+    r: &Request,
+    account: &str,
+    role: Option<u64>,
+    at: u64,
+) -> Result<bool> {
+    let tx = sql(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
+    if request_in(&tx, &r.id)?.state != "pending" {
+        return Ok(false);
+    }
+    let grant = id("ag_");
+    sql(tx.execute("UPDATE agent_logins_v1 SET ended='replaced' WHERE account=?1 AND device_id=?2 AND ended IS NULL AND (id IN (SELECT login FROM agent_operator_logins_v1))=?3",params![account,r.device,r.operator]))?;
+    sql(tx.execute("INSERT INTO agent_logins_v1(id,account,device_id,device_name,label,created) VALUES(?1,?2,?3,?4,?5,?6)",params![grant,account,r.device,r.name,r.label,at as i64]))?;
+    if let Some(role) = role {
+        sql(tx.execute(
+            "INSERT INTO agent_operator_logins_v1(login,role) VALUES(?1,?2)",
+            params![grant, role as i64],
+        ))?;
+    }
+    sql(tx.execute("UPDATE agent_login_requests_v1 SET state='ready',account=?2,grant_id=?3 WHERE id=?1 AND state='pending'",params![r.id,account,grant]))?;
+    sql(tx.commit())?;
+    Ok(true)
+}
+
+/// How long after it was asked an administrator may still approve a request by hand: they have just started it.
+const BY_HAND_WITHIN: u64 = 60 * 60;
+
+/// The pairing store, opened beside the running directory by the program an administrator runs on its machine
+/// (`directoryd site-operator approve | end`): whoever may write the file may do this, and nobody else. Only operators'
+/// requests are answered here, one by its id at a time; no token is made here, and no secret is said.
+pub(crate) struct ByHand(Connection);
+
+impl ByHand {
+    /// Opens the store at `path`, which must be there and writable: nothing is made.
+    pub(crate) fn open(path: &str) -> R<ByHand> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let db = Connection::open_with_flags(path, flags)
+            .or_else(|e| refuse("pairing-store", format!("{path}: {e}")))?;
+        match db.is_readonly(rusqlite::MAIN_DB) {
+            Ok(false) => Ok(ByHand(db)),
+            Ok(true) => refuse(
+                "pairing-store",
+                format!("{path}: may not be written: run this as the user that runs the directory"),
+            ),
+            Err(e) => refuse("pairing-store", format!("{path}: {e}")),
+        }
+    }
+
+    fn request(&self, request: &str) -> R<Request> {
+        let r = request_in(&self.0, request).or_else(|e| match e {
+            "not-found" => refuse("request-unknown", request),
+            e => refuse(
+                e,
+                "the pairing store did not answer: is --pairing the directory's own?",
+            ),
+        })?;
+        if !r.operator {
+            return refuse(
+                "request-not-operators",
+                "it asks for an account's own connection: its owner approves that on the site",
+            );
+        }
+        Ok(r)
+    }
+
+    /// The operator's request `request`, if it still waits, was asked within the hour and is from the computer named
+    /// `computer`; what it says of itself.
+    pub(crate) fn waiting(&self, request: &str, computer: &str, at: u64) -> R<String> {
+        let r = self.request(request)?;
+        let minutes = at.saturating_sub(r.created) / 60;
+        let said = format!(
+            "computer {:?}, agent {:?}, code {}, asked {minutes} min ago",
+            r.name,
+            r.label,
+            confirm(&r.id)
+        );
+        if r.state != "pending" {
+            let how = r.ended.as_deref().unwrap_or("approved");
+            return refuse("request-answered", format!("{how} already: {said}"));
+        }
+        if at.saturating_sub(r.created) > BY_HAND_WITHIN {
+            return refuse(
+                "request-old",
+                format!("{said}: ask again with login --operator --again"),
+            );
+        }
+        if r.name != computer {
+            return refuse(
+                "another-computer",
+                format!("the request is from another computer: {said}"),
+            );
+        }
+        Ok(said)
+    }
+
+    /// Approves it for `account` under `role`; whether this call did.
+    pub(crate) fn approve(
+        &mut self,
+        request: &str,
+        account: &str,
+        role: u64,
+        at: u64,
+    ) -> Result<bool> {
+        let r = request_in(&self.0, request)?;
+        if !r.operator {
+            return Err("not-found");
+        }
+        approve_in(&mut self.0, &r, account, Some(role), at)
+    }
+
+    /// Ends the operator's request `request`, or the connection it became; the account of that connection and what is
+    /// said of it. A request or connection that is over is refused, and its reason stays.
+    pub(crate) fn end(&mut self, request: &str) -> R<(Option<String>, String)> {
+        let r = self.request(request)?;
+        let said = format!("computer {:?}, agent {:?}", r.name, r.label);
+        let store = |_| Refusal {
+            name: "store",
+            detail: "nothing was changed".to_owned(),
+        };
+        // Each is one statement: what was answered or ended meanwhile, by whichever program, is left as it is.
+        let refused = self.0.execute("UPDATE agent_login_requests_v1 SET state='cancelled',ended='refused' WHERE id=?1 AND state='pending'",params![request]).map_err(store)?;
+        if refused == 1 {
+            return Ok((None, format!("the request is refused: {said}")));
+        }
+        let r = self.request(request)?;
+        let ended = self.0.execute("UPDATE agent_logins_v1 SET ended='revoked' WHERE id=?1 AND ended IS NULL AND id IN (SELECT login FROM agent_operator_logins_v1)",params![r.grant]).map_err(store)?;
+        if ended == 1 {
+            return Ok((r.account, format!("the connection is ended: {said}")));
+        }
+        refuse("connection-over", format!("it was over already: {said}"))
+    }
 }
 
 impl Pairing {
     fn login_request(&self, id: &str) -> Result<Request> {
-        sql(self.db.lock().expect("the store").query_row(
-            "SELECT id,device_id,device_name,label,secret_hash,input_hash,nonce,created,state,account,grant_id,ended FROM agent_login_requests_v1 WHERE id=?1",
-            params![id], |r| Ok(Request { id:r.get(0)?,device:r.get(1)?,name:r.get(2)?,label:r.get(3)?,secret:r.get(4)?,input:r.get(5)?,nonce:r.get(6)?,created:r.get::<_,i64>(7)? as u64,state:r.get(8)?,account:r.get(9)?,grant:r.get(10)?,ended:r.get(11)? })).optional())?.ok_or("not-found")
+        request_in(&self.db.lock().expect("the store"), id)
     }
     fn start_login(&self, b: &Value, at: u64) -> Result<Request> {
         let device = text(&b["device"], "id")?;
@@ -106,7 +279,12 @@ impl Pairing {
         {
             return Err("request");
         }
-        let input = hash(&json!([device, name, label]).to_string());
+        let operator = b["operator"].as_bool() == Some(true);
+        let input = match operator {
+            false => json!([device, name, label]),
+            true => json!([device, name, label, "operator"]),
+        };
+        let input = hash(&input.to_string());
         let previous: Option<String> = sql(self
             .db
             .lock()
@@ -133,6 +311,12 @@ impl Pairing {
             let tx = sql(db.transaction())?;
             sql(tx.execute("UPDATE agent_login_requests_v1 SET state='cancelled',ended='replaced' WHERE device_id=?1 AND state='pending'",params![device]))?;
             sql(tx.execute("INSERT INTO agent_login_requests_v1(id,device_id,device_name,label,secret_hash,idem_hash,input_hash,nonce,created,state) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'pending')",params![request,device,name,label,hash(poll),hash(idem),input,id("an_"),at as i64]))?;
+            if operator {
+                sql(tx.execute(
+                    "INSERT INTO agent_operator_requests_v1(request) VALUES(?1)",
+                    params![request],
+                ))?;
+            }
             sql(tx.commit())?;
         }
         self.login_request(&request)
@@ -144,28 +328,29 @@ impl Pairing {
         }
         Ok(r)
     }
-    fn approve_login(&self, request: &str, account: &str, at: u64) -> Result<Request> {
+    /// `role`: for an operator's connection, the giving of the role it is bound to.
+    fn approve_login(
+        &self,
+        request: &str,
+        account: &str,
+        role: Option<u64>,
+        at: u64,
+    ) -> Result<Request> {
         let r = self.addressed(request, account)?;
+        if r.operator != role.is_some() {
+            return Err(crate::accounts::operators::NOT_ONE);
+        }
         if r.state != "pending" {
             return Ok(r);
         }
-        {
-            let mut db = self.db.lock().expect("the store");
-            let tx = sql(db.transaction())?;
-            // Re-read under the writer lock: only one approver can claim a request.
-            let state: String = sql(tx.query_row(
-                "SELECT state FROM agent_login_requests_v1 WHERE id=?1",
-                params![request],
-                |r| r.get(0),
-            ))?;
-            if state == "pending" {
-                let grant = id("ag_");
-                sql(tx.execute("UPDATE agent_logins_v1 SET ended='replaced' WHERE account=?1 AND device_id=?2 AND ended IS NULL",params![account,r.device]))?;
-                sql(tx.execute("INSERT INTO agent_logins_v1(id,account,device_id,device_name,label,created) VALUES(?1,?2,?3,?4,?5,?6)",params![grant,account,r.device,r.name,r.label,at as i64]))?;
-                sql(tx.execute("UPDATE agent_login_requests_v1 SET state='ready',account=?2,grant_id=?3 WHERE id=?1 AND state='pending'",params![request,account,grant]))?;
-            }
-            sql(tx.commit())?;
-        }
+        // The database lock is released at the end of this statement.
+        approve_in(
+            &mut self.db.lock().expect("the store"),
+            &r,
+            account,
+            role,
+            at,
+        )?;
         self.addressed(request, account)
     }
     fn cancel_login(&self, r: &Request, ended: &str) -> Result<Value> {
@@ -199,34 +384,63 @@ impl Pairing {
                 .as_ref()
             )
         );
+        let held = match r.operator {
+            true => operator_hash(&token),
+            false => hash(&token),
+        };
         let db = self.db.lock().expect("the store");
         let live: bool = sql(db.query_row("SELECT EXISTS(SELECT 1 FROM agent_logins_v1 WHERE id=?1 AND account=?2 AND ended IS NULL)",params![grant,account],|r|r.get(0)))?;
         if !live {
             return Ok(out);
         }
-        sql(db.execute("UPDATE agent_logins_v1 SET token_hash=?2 WHERE id=?1 AND token_hash IS NULL AND ended IS NULL",params![grant,hash(&token)]))?;
+        sql(db.execute("UPDATE agent_logins_v1 SET token_hash=?2 WHERE id=?1 AND token_hash IS NULL AND ended IS NULL",params![grant,held]))?;
         out["token"] = json!(token);
         out["account"] = json!({"id":account});
         out["grant"] = json!({"id":grant,"createdAt":r.created*1000});
         Ok(out)
     }
+    /// An account's own connection. An operator's is none ([`Pairing::operator_login`]).
     fn login(&self, token: Option<&str>, at: u64) -> Result<Login> {
+        match self.connection(token, at)? {
+            (login, None) => Ok(login),
+            _ => Err("account.operator-only"),
+        }
+    }
+    /// The account an operator's connection acts for, and the giving of the role it was approved under. Whether the
+    /// account has the role now is not looked at here.
+    pub(crate) fn operator_login(&self, token: Option<&str>, at: u64) -> Result<(String, u64)> {
+        match self.connection(token, at)? {
+            (login, Some(role)) => Ok((login.account, role)),
+            _ => Err("account.not-operator"),
+        }
+    }
+    /// The live connection of `token`, and an operator's its role. An operator's is over after [`OPERATOR_DAYS`] days.
+    fn connection(&self, token: Option<&str>, at: u64) -> Result<(Login, Option<u64>)> {
         let token = token
             .filter(|s| s.starts_with("sacct_") && s.len() <= 256)
             .ok_or("account.unknown")?;
         let db = self.db.lock().expect("the store");
-        let found = sql(db.query_row("SELECT id,account,device_name,label,ended FROM agent_logins_v1 WHERE token_hash=?1",params![hash(token)],|r| Ok((Login{id:r.get(0)?,account:r.get(1)?,name:r.get(2)?,label:r.get(3)?},r.get::<_,Option<String>>(4)?))).optional())?.ok_or("account.unknown")?;
+        let found = sql(db.query_row("SELECT id,account,device_name,label,ended,(SELECT role FROM agent_operator_logins_v1 WHERE login=id),created FROM agent_logins_v1 WHERE token_hash IN (?1,?2)",params![hash(token),operator_hash(token)],|r| Ok((Login{id:r.get(0)?,account:r.get(1)?,name:r.get(2)?,label:r.get(3)?},r.get::<_,Option<String>>(4)?,r.get::<_,Option<i64>>(5)?,r.get::<_,i64>(6)?))).optional())?.ok_or("account.unknown")?;
         if found.1.is_some() {
             return Err("account.revoked");
         }
+        if found.2.is_some() && at >= operator_until(found.3 as u64) {
+            return Err("account.expired");
+        }
         sql(db.execute("UPDATE agent_logins_v1 SET last_used=?2 WHERE id=?1 AND (last_used IS NULL OR last_used<=?2-30)",params![found.0.id,at as i64]))?;
-        Ok(found.0)
+        Ok((found.0, found.2.map(|r| r as u64)))
     }
-    fn agents(&self, account: &str) -> Result<Value> {
+    /// The live connections of `account` at `at`.
+    fn agents(&self, account: &str, at: u64) -> Result<Value> {
         let db = self.db.lock().expect("the store");
-        let mut q = sql(db.prepare("SELECT id,label,device_name,created,last_used FROM agent_logins_v1 WHERE account=?1 AND ended IS NULL ORDER BY created DESC,id"))?;
-        let rows = sql(q.query_map(params![account],|r| Ok(json!({"id":r.get::<_,String>(0)?,"agentLabel":r.get::<_,String>(1)?,"device":{"name":r.get::<_,String>(2)?},"createdAt":r.get::<_,i64>(3)?*1000,"lastUsedAt":r.get::<_,Option<i64>>(4)?.map(|n|n*1000)}))))?;
-        Ok(json!({"agents":sql(rows.collect::<rusqlite::Result<Vec<_>>>())?}))
+        let mut q = sql(db.prepare("SELECT id,label,device_name,created,last_used,id IN (SELECT login FROM agent_operator_logins_v1) FROM agent_logins_v1 WHERE account=?1 AND ended IS NULL ORDER BY created DESC,id"))?;
+        let rows = sql(q.query_map(params![account],|r| Ok((r.get::<_,i64>(3)? as u64,r.get::<_,bool>(5)?,json!({"id":r.get::<_,String>(0)?,"agentLabel":r.get::<_,String>(1)?,"device":{"name":r.get::<_,String>(2)?},"createdAt":r.get::<_,i64>(3)?*1000,"lastUsedAt":r.get::<_,Option<i64>>(4)?.map(|n|n*1000),"operator":r.get::<_,bool>(5)?})))))?;
+        let rows = sql(rows.collect::<rusqlite::Result<Vec<_>>>())?;
+        let live = |&(created, operator, _): &(u64, bool, Value)| {
+            !operator || at < operator_until(created)
+        };
+        let rows: Vec<Value> = rows.into_iter().filter(live).map(|(.., v)| v).collect();
+        Ok(json!({"agents":rows}))
     }
     fn end_login(&self, account: &str, grant: &str, reason: &str) -> Result<Value> {
         let changed = sql(self.db.lock().expect("the store").execute(
@@ -543,7 +757,7 @@ pub(super) fn route(
             _ if path.starts_with("/v1/account/") => {
                 let account = super::route::signed_in(app, bearer, &b)?;
                 if path == "/v1/account/agents" {
-                    return p.agents(&account);
+                    return p.agents(&account, now());
                 }
                 if let Some(grant) = path
                     .strip_prefix("/v1/account/agents/")
@@ -559,11 +773,23 @@ pub(super) fn route(
                 match op {
                     "show" => Ok(json!({"request":r.dto()})),
                     "approve" if b["confirm"].as_bool() == Some(true) => {
-                        Ok(json!({"request":p.approve_login(request,&account,now())?.dto()}))
+                        // An operator's: only from a page that showed what it may do, and an account with the role.
+                        let role = match r.operator {
+                            false => None,
+                            true if b["operator"].as_bool() != Some(true) => {
+                                return Err("operator-confirm");
+                            }
+                            true => Some(crate::accounts::operators::role_of(app, &account)?),
+                        };
+                        Ok(json!({"request":p.approve_login(request,&account,role,now())?.dto()}))
                     }
                     "cancel" => p.cancel_login(&r, "refused"),
                     _ => Err("confirm"),
                 }
+            }
+            "/v1/agent/account/logout" => {
+                let (login, _) = p.connection(bearer, now())?;
+                p.end_login(&login.account, &login.id, "logout")
             }
             _ => {
                 let login = p.login(bearer, now())?;
@@ -571,7 +797,6 @@ pub(super) fn route(
                     "/v1/agent/account" => Ok(
                         json!({"account":{"id":login.account},"grant":{"id":login.id,"agentLabel":login.label,"device":{"name":login.name}},"souls":p.account_souls(&app.store,&login.account)?}),
                     ),
-                    "/v1/agent/account/logout" => p.end_login(&login.account, &login.id, "logout"),
                     // #3707: the agent disconnects a Soul's agent wherever it runs, or asks its retire (the owner's
                     // click on the page still decides), for a Soul of its account.
                     "/v1/agent/account/revoke" => {
@@ -655,7 +880,7 @@ mod tests {
     }
     fn issued(p: &Pairing, account: &str, b: &Value) -> (String, Login) {
         let r = p.start_login(b, 100).unwrap();
-        p.approve_login(&r.id, account, 101).unwrap();
+        p.approve_login(&r.id, account, None, 101).unwrap();
         let got = p
             .poll_login(&json!({"requestId":r.id,"pollSecret":b["pollSecret"]}))
             .unwrap();
@@ -688,9 +913,9 @@ mod tests {
             p.start_login(&changed, 100),
             Err("idempotency-conflict")
         ));
-        p.approve_login(&r.id, "owner", 100_000_001).unwrap();
+        p.approve_login(&r.id, "owner", None, 100_000_001).unwrap();
         assert!(matches!(
-            p.approve_login(&r.id, "other", 100_000_002),
+            p.approve_login(&r.id, "other", None, 100_000_002),
             Err("not-yours")
         ));
         let poll = json!({"requestId":r.id,"pollSecret":b["pollSecret"]});
@@ -724,6 +949,50 @@ mod tests {
         let pending = p.start_login(&pending, 102).unwrap();
         p.cancel_login(&pending, "refused").unwrap();
         assert_eq!(p.login_request(&pending.id).unwrap().state, "cancelled");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn an_operators_connection_ends_after_its_days_and_is_no_account_connection_to_an_older_directory()
+     {
+        let root = folder();
+        let p = Pairing::open(&root.join("db"), None, "https://example.invalid").unwrap();
+        let operators = |role, at| {
+            let mut b = input("a");
+            b["operator"] = json!(true);
+            let r = p.start_login(&b, at).unwrap();
+            p.approve_login(&r.id, "owner", Some(role), at).unwrap();
+            let poll = json!({"requestId":r.id,"pollSecret":b["pollSecret"]});
+            let got = p.poll_login(&poll).unwrap();
+            got["token"].as_str().unwrap().to_owned()
+        };
+        let (own, _) = issued(&p, "owner", &input("a"));
+        let first = operators(4, 1_000);
+        let ends = 1_000 + OPERATOR_DAYS * 86_400;
+        let hers = Ok(("owner".to_owned(), 4));
+        assert_eq!(p.operator_login(Some(&first), ends - 1), hers);
+        assert_eq!(p.operator_login(Some(&first), ends), Err("account.expired"));
+        let listed = |at| {
+            p.agents("owner", at).unwrap()["agents"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        assert_eq!((listed(ends - 1), listed(ends)), (2, 1));
+        // One approval more, and it goes on; the account's own connection never ended.
+        let second = operators(4, ends);
+        assert_eq!(p.operator_login(Some(&second), ends + 1), hers);
+        assert_eq!(
+            p.operator_login(Some(&first), ends + 1),
+            Err("account.revoked")
+        );
+        assert!(p.login(Some(&own), ends + 1).is_ok());
+        // What a directory that knows no operators looks a connection up by.
+        let found = |token: &str| -> u64 {
+            let q = "SELECT COUNT(*) FROM agent_logins_v1 WHERE token_hash=?1";
+            let db = p.db.lock().unwrap();
+            db.query_row(q, params![hash(token)], |r| r.get(0)).unwrap()
+        };
+        assert_eq!((found(&own), found(&second)), (1, 0));
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]

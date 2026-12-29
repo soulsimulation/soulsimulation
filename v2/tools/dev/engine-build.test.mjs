@@ -50,6 +50,18 @@ test('a scratch index keeps racy file timestamps detectable', (t) => {
   assert.notEqual(engineKey(co), before, 'copying the index must not make a racy file look older than it');
 });
 
+test('a shared build that has lost files is replaced by a whole one', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'engine-build-')); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const saved = { ...process.env }; t.after(() => { process.env = saved; });
+  process.env.SOULS_ENGINE_BUILDS = join(root, 'shared'); delete process.env.CARGO_TARGET_DIR;
+  const calls = [], a = checkout(root, 'a'), first = engineBuild({ checkout: a, compile: fake(calls) });
+  rmSync(join(first.shared, 'bin', PROGRAMS[0]));
+  const again = engineBuild({ checkout: checkout(root, 'b'), compile: fake(calls) });
+  assert.deepEqual([again.key, again.built, calls.length], [first.key, true, 2]);
+  assert.ok(existsSync(join(first.shared, 'bin', PROGRAMS[0])));
+  assert.deepEqual(readdirSync(join(root, 'shared')), [first.key]);
+});
+
 test('a new version is built once and shared; another checkout of it builds nothing', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'engine-build-')); t.after(() => rmSync(root, { recursive: true, force: true }));
   const saved = { ...process.env }; t.after(() => { process.env = saved; });

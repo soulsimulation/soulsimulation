@@ -31,11 +31,13 @@ fn recorded() -> (Load, Vec<Carrier>, Pose, Pose, Fixed, sim::mover::Surface) {
         front: Stood {
             body: id(2),
             feet: Vec3::new(63_868_107, 0, -23_414_556),
+            more: 0,
             reach: 2_060_000,
         },
         back: Stood {
             body: id(4),
             feet: Vec3::new(61_386_308, 0, -23_454_908),
+            more: 0,
             reach: 2_060_000,
         },
         sides: &[],
@@ -124,6 +126,8 @@ fn check_feed(
             radius: &|_| sim::ground::HUMAN_RADIUS,
             apart: &[],
             grips: &[],
+            over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| worldd::assembly::Reads {
                 fixed: None,
                 ground: 0,

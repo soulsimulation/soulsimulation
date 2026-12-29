@@ -11,6 +11,10 @@
 Description=Souls directory
 After=network-online.target
 Wants=network-online.target
+# Never given up (as worldd@.service): a cause that passes by itself, a full disk or a file being replaced, must not
+# leave it down for good. The wait grows from RestartSec to 5 s, no more: systemd counts every end since the last start
+# by hand, so a longer one would be waited after each single end of a program that has run for weeks.
+StartLimitIntervalSec=0
 
 [Service]
 User=souls
@@ -21,6 +25,8 @@ EnvironmentFile=-/etc/souls/secrets.env
 ExecStart=/usr/local/lib/souls/directoryd $DIRECTORYD_ARGS
 Restart=always
 RestartSec=1s
+RestartSteps=10
+RestartMaxDelaySec=5s
 MemoryMax=256M
 MemorySwapMax=0
 NoNewPrivileges=yes

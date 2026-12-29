@@ -28,7 +28,7 @@
 //! dropped: a kind named without it would be named by less than its meaning. Sections 20 and up (looks, text, card,
 //! howtos, a building kind's rooms, 24, which a place of it is given in its own edit, and where its crew stands, 26,
 //! checked by [`super::crew::Crew::read`]) sit beside the meaning and are left out, as is `from`, the short file a written entry was expanded from (`tools/entry/activity.mjs`): a comment,
-//! in no section and no hash.
+//! in no section and no hash. So is what [`super::newer`] says in memory of an entry with words of a newer version.
 
 use crate::rules::json::{Value, parse};
 
@@ -55,6 +55,10 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
             "from" | "format" | "looks" | "text" | "card" | "howtos" | "building" | "closed" => {
                 continue;
             }
+            // What it begins by itself (#2853): beside the meaning, read by [`super::reactions`].
+            super::reactions::SECTION => continue,
+            // Which of its acts are refused here (#11180): said in memory only, never by a record.
+            super::newer::KEY => continue,
             // Where its crew stands (#9006): beside the meaning, read by agents, checked here.
             "crew" => {
                 super::crew::Crew::read(&e).map_err(|w| format!("entry-value: {w}"))?;
@@ -102,6 +106,17 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
                 map(&[
                     (1, v.get("cover").map(quoted).transpose()?),
                     (2, v.get("palettes").map(diag).transpose()?),
+                ]),
+            ),
+            // A thing the world itself moves (#10179): how far, how fast and how long its rests are, and its body.
+            "roams" => (
+                12,
+                map(&[
+                    (1, v.get("within_mm").map(diag).transpose()?),
+                    (2, v.get("speed_mm_s").map(diag).transpose()?),
+                    (3, v.get("hurry_mm_s").map(diag).transpose()?),
+                    (4, v.get("rest_us").map(diag).transpose()?),
+                    (5, v.get("body").map(quoted).transpose()?),
                 ]),
             ),
             "loose" => (
@@ -314,7 +329,8 @@ fn hand_offsets(point: &Value) -> Result<Option<String>, String> {
     let bad = || {
         "entry-value: a grip's hand_offsets_mm is two centered three-integer vectors convertible to micrometres".to_owned()
     };
-    if point.get("role").and_then(Value::str) != Some("grip") {
+    let role = point.get("role").and_then(Value::str);
+    if !matches!(role, Some("grip" | "hand_over")) {
         return Err(bad());
     }
     let pair = value.arr().filter(|a| a.len() == 2).ok_or_else(bad)?;

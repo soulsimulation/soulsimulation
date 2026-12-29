@@ -9,10 +9,15 @@
 //! - Where that is not certain (no digest yet, another set, no `entries.before`) nothing is moved. When the world's header
 //!   names kinds this start cannot make, it says `worldd: entries.missing` with what an operator does, and `health.json`
 //!   has `entries` until a start with entries.
+//!
+//! #10016: a start that finds an entry file it can't read (its bytes are no text, or no whole JSON) passes it over and
+//! names it, `worldd: entries.unread`, and `health.json` has `entries` until a start that reads them all. The world's
+//! header and history pin its kinds, not the file, so a thing of that kind keeps what is recorded of it.
 
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use replica::rules::json;
 use supervisor::deploy::{
     ENTRIES_BEFORE, ENTRIES_NEXT, ENTRIES_SERVED, entries_digest, write_whole,
 };
@@ -21,6 +26,11 @@ use worldd::measures;
 fn served(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(dir.join(ENTRIES_SERVED)).ok()?;
     Some(text.trim().to_owned())
+}
+
+/// Whether the world served a set of entries before.
+pub fn had(dir: &Path) -> bool {
+    served(dir).is_some()
 }
 
 /// Before the start reads the entries: puts back a set that is certainly the one the world last served. The digest of
@@ -52,6 +62,33 @@ pub fn put_back(dir: &Path) -> Option<String> {
     }
 }
 
+/// An entry file's text, for a start's read of them: none for one that can't be read, which goes to `unread` with why.
+pub fn text(file: &Path, unread: &mut Vec<(PathBuf, String)>) -> Option<String> {
+    let text = std::fs::read_to_string(file).map_err(|e| e.to_string());
+    match text.and_then(|t| json::parse(&t).map(|_| t)) {
+        Ok(t) => Some(t),
+        Err(why) => {
+            unread.push((file.to_owned(), why));
+            None
+        }
+    }
+}
+
+/// The entry files a start passed over ([`text`]): each said in the log, and in `health.json` how many and what to do.
+pub fn tell(unread: &[(PathBuf, String)]) {
+    for (f, why) in unread {
+        let _ = writeln!(
+            std::io::stderr(),
+            "worldd: entries.unread: {}: {why}: passed over; things of its kind keep what is recorded of them",
+            f.display()
+        );
+    }
+    if !unread.is_empty() {
+        let act = "stop the world, bring the entry files its log names (entries.unread) back from a backup, start it";
+        let _ = measures::ENTRIES_UNREAD.set((unread.len(), act));
+    }
+}
+
 /// The start came through with the entries of `read`: the set the world serves from here. Written only when it is
 /// another than the last, beside its place and on the disk before it is renamed in: a kill leaves the old digest or the
 /// new, whole.
@@ -68,7 +105,8 @@ pub fn keep(dir: &Path, read: Option<&String>) {
 /// A start without entries (`read`) whose header names `unknown` kinds it has no definition of: said in the log and in
 /// `health.json`, with what to do.
 pub fn say(dir: &Path, read: Option<&String>, unknown: &[String]) {
-    if read.is_some() || unknown.is_empty() {
+    // A file the disk does not give leaves no digest either: that set is not gone, and was told of ([`tell`]).
+    if read.is_some() || unknown.is_empty() || measures::ENTRIES_UNREAD.get().is_some() {
         return;
     }
     let last = served(dir);

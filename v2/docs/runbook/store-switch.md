@@ -93,6 +93,9 @@ rebuilt world's): store-copy's `--skip`, counted on its result line as `N skippe
 behind.
 
 - **`aside/`** holds world sets put aside by reseeds (`world-aside`). Only an operator undoing a past reseed reads it.
+  Under `aside/archive-...` it holds the archives that `ops archive-remake` put aside
+  ([world-restarting.md](world-restarting.md)): they may hold records that are nowhere else. If there are any, don't skip
+  `aside/`.
 - **`stream-recovery/`** holds each world's public stream chain, its head and immutable objects. A world reads it from
   the store only when it starts with no chain on its own disk: a new machine, or a spool lost.
   - A world moved to a new store sends its whole chain from its own disk there before its first head (worldd: the

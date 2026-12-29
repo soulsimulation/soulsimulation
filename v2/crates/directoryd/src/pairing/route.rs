@@ -234,16 +234,20 @@ pub fn route(
             }
         }
         ("POST", "/v1/pair/poll") => {
+            // #9892: the client asks again, as it does while pending.
+            let waits = |fault: &'static str| {
+                json(
+                    200,
+                    json!({"pending": "authorization_pending", "fault": fault}),
+                    fault,
+                )
+            };
             match text(&body(), "secret").map(|s| (p.poll(&s, now()), s)) {
                 None => refuse(400, "request"),
                 Some((Poll::Pending, _)) => {
                     json(200, json!({"pending": "authorization_pending"}), "pending")
                 }
-                Some((Poll::Fault(e), _)) => json(
-                    200,
-                    json!({"pending": "authorization_pending", "fault": e}),
-                    e,
-                ),
+                Some((Poll::Fault(e), _)) => waits(e),
                 Some((Poll::SlowDown(n), _)) => json(
                     200,
                     json!({"pending": "slow_down", "interval": n}),
@@ -254,9 +258,12 @@ pub fn route(
                 }
                 Some((Poll::Token { token, grant }, secret)) => {
                     let mut answer = json!({"token": token, "grant": grant});
-                    // R18: a former Soul's answer says its former id back.
-                    if let Some(former) = p.former_by_secret(&secret) {
-                        answer["former"] = json!(former);
+                    // R18: a former Soul's answer says its former id back. Without it `upgrade` takes the Soul for
+                    // another, so a fault here waits: the next poll is handed the same token again (#7283).
+                    match p.former_by_secret(&secret) {
+                        Ok(Some(former)) => answer["former"] = json!(former),
+                        Ok(None) => {}
+                        Err(e) => return Some(waits(e)),
                     }
                     // #7891: the new Soul's name as approved, which the owner may have changed on the one screen
                     if let Some(name) = p.name_by_secret(&secret) {

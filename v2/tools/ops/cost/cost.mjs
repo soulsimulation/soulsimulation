@@ -26,7 +26,7 @@
 // is-main.mjs is the ops folder's copy of tools/lib's (byte for byte): the install puts this meter beside it ($LIB/ops/cost).
 import { isMain } from '../is-main.mjs';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -256,6 +256,19 @@ export function folderBytes(root, worlds, now, { measure = diskBytes, clock = Da
 }
 
 /**
+ * Adds `lines` to the day's file. After one cut short (a full disk, a power cut) they begin on a line of their own: only
+ * the cut one is lost (#9989). As tools/lib/add-lines.mjs, which is not installed beside this meter.
+ */
+function addLines(file, lines) {
+  const fd = openSync(file, 'a+', 0o600);
+  try {
+    const { size } = fstatSync(fd), last = Buffer.from('\n');
+    if (size) readSync(fd, last, 0, 1, size - 1);
+    writeFileSync(fd, `${last.toString('latin1') === '\n' ? '' : '\n'}${lines.join('\n')}\n`);
+  } finally { closeSync(fd); }
+}
+
+/**
  * One sample of every world under `root`, appended to the day's file. `pids` overrides the unit's MainPID. A world
  * with no process (asleep or stopped) uses no processor or memory: that is its use, not a failure. `log` is told how
  * the disk was read.
@@ -282,7 +295,7 @@ export function sample(root, pids = {}, now = Date.now(), { measure, clock, log 
   }
   const dir = join(root, 'health', 'cost');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (lines.length) appendFileSync(join(dir, `${utcDay(now)}.jsonl`), lines.join('\n') + '\n', { mode: 0o600 });
+  if (lines.length) addLines(join(dir, `${utcDay(now)}.jsonl`), lines);
   return lines.length;
 }
 

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { decode, encode } from 'cborg';
 // the page modules it loads read `location` when loaded
 Object.assign(globalThis, { location: { origin: 'http://localhost:5960', pathname: '/w/eden/', search: '', hash: '', href: 'http://localhost:5960/w/eden/' } });
-const { AGENT_NOW_MS, CLOSED, CreatorSession, V2Creator, creatorGrant, creatorToken, idOf, mayCreate, prayerRefusal, settledRefusal, refusalText, ticketOf, weatherSets, lightningSets, VERB } = await import('./creator-socket.ts');
+const { AGENT_NOW_MS, CLOSED, CreatorSession, FRAME_MOST, postEdit, V2Creator, creatorGrant, creatorToken, idOf, mayCreate, prayerRefusal, settledRefusal, refusalText, ticketOf, weatherSets, lightningSets, VERB } = await import('./creator-socket.ts');
 const { shownPrayer, soulIdOf } = await import('../god-ui/Prayers.tsx');
 const { MailBox, NothingOwned, V2OwnerMailbox, AGENT_GONE_MS } = await import('./owner-mailbox.ts');
 
@@ -56,6 +56,9 @@ test('undo and redo are the creator\'s souls:edit intents ({5: 1}, {5: 2}); the 
   const r = dec(sent.at(-1)!);
   assert.deepEqual([...(r.get(4) as Map<number, unknown>)], [[5, 2]]);
   assert.equal((r.get(6) as unknown[])[3], 9, 'planned against the newest version an answer carried');
+  s.frame(answer(101, 1, 10));
+  void s.edit({ undo: 'undo', of: 42 });
+  assert.deepEqual([...(dec(sent.at(-1)!).get(4) as Map<number, unknown>)], [[5, 1], [9, 42]], 'one edit by its number (#10541)');
 });
 
 test('a refusal is answered by name; a stale weather is sent once more against the newer version', async () => {
@@ -172,6 +175,7 @@ test('Build\'s place, move and remove are the batch\'s operations 1, 2 and 4; th
   assert.equal(f.t === 'receipt' && f.names.get(1), `${'1a'.repeat(16)}.41`, 'the new thing\'s id, as the stream keys it');
   assert.match(refusalText('edit.would-bury'), /^Refused: edit\.would-bury \(a Soul stands there now/, 'build safety\'s refusal by name, in plain words');
   assert.equal(refusalText('edit.node-missing'), 'Refused: edit.node-missing');
+  assert.match(refusalText('undo.before-start'), /^The world has started again,.*What you built before stands/, '#10099: an undo of what is from before the start');
 });
 
 test('#5006 row 9: a turn is one move whose spot carries the new facing where the thing stands; build safety\'s refusal of it comes back by name', async () => {
@@ -307,6 +311,7 @@ test('#5006 row 15: the panel lists and answers prayers by text frames on the cr
   s.text(JSON.stringify({ reply: { n: 3, ok: false, refused: 'prayer.not-found' } }));
   assert.deepEqual(await other, { ok: false, refused: 'prayer.not-found' }, 'another world\'s prayer is not found for this creator');
   assert.equal(prayerRefusal('prayer.not-found'), 'That prayer is not one of this world\'s.');
+  assert.equal(prayerRefusal('store'), 'The world could not reach its prayers just now. Try again.');
   const late = s.ask('prayers', {}), slow = s.ask('prayers', {}, 5);
   assert.deepEqual(await slow, { ok: false, refused: 'prayer.unanswered' }, 'no reply in time: named, never waiting for ever');
   s.closed();
@@ -315,4 +320,56 @@ test('#5006 row 15: the panel lists and answers prayers by text frames on the cr
   assert.equal(soulIdOf(SOUL), `s_${SCOPE}-2`);
   assert.deepEqual(shownPrayer(p as never, (g) => (soulIdOf(g) === `s_${SCOPE}-2` ? 'Moss' : null)), { id: p.id, soul_name: 'Moss', text: 'let it rain', at: 1_800_000_000_000, answer: null, answered_at: null });
   assert.equal(shownPrayer(p as never).soul_name, 'A Soul', 'a Soul the page does not know yet');
+});
+
+test('#9895: over the wire: a page read on from its place, the count and the next place kept, one put aside and back', async () => {
+  const { s, texts } = signedIn();
+  const creator = new V2Creator('/w/hamlet/');
+  Object.assign(creator, { open: async () => s });
+  const sent = async () => { await new Promise((r) => setImmediate(r)); return JSON.parse(texts.at(-1)!); };
+  const reply = (r: object) => s.text(JSON.stringify({ reply: r }));
+  const first = creator.prayers();
+  assert.deepEqual(await sent(), { prayers: { all: false, n: 1 } }, 'the newest: no place is named');
+  reply({ n: 1, ok: true, prayers: [], waiting: 101, more: 'w.0.5.p_1' });
+  assert.deepEqual(await first, { prayers: [], waiting: 101, more: 'w.0.5.p_1' });
+  const next = creator.prayers('w.0.5.p_1');
+  assert.deepEqual(await sent(), { prayers: { all: false, after: 'w.0.5.p_1', n: 2 } });
+  reply({ n: 2, ok: true, prayers: [] });
+  assert.deepEqual(await next, { prayers: [], waiting: null, more: null }, 'a directory from before it says neither');
+  for (const [n, aside] of [[3, true], [4, false]] as const) {
+    const put = creator.setPrayerAside('p_1', aside);
+    assert.deepEqual(await sent(), { answer: { id: 'p_1', aside, n } }, 'no words: an older directory refuses it and changes nothing');
+    reply({ n, ok: true });
+    await put;
+  }
+  const refused = creator.setPrayerAside('p_1', true); await sent();
+  reply({ n: 5, ok: false, refused: 'prayer.answered' });
+  await assert.rejects(refused, /That prayer is answered already\./);
+});
+
+test('#11471: the ground\'s rows and a thing lifted with it go as the world reads them, the thing with what it stands on', () => {
+  const { s, sent } = signedIn(), row = new Map<number, unknown>([[0, 'souls:cells'], [1, -1], [2, 0]]);
+  void s.edit({ ops: [{ op: 'rows', node: WORLD, field: 25, rows: [row] }, { op: 'move', node: WORLD, at: { x: 1, y: 2, z: 3 }, support: [1, WORLD, 0] }, { op: 'move', node: WORLD, at: { x: 1, y: 2, z: 3 } }] });
+  const ops = (dec(sent.at(-1)!).get(4) as Map<number, unknown>).get(1) as Map<number, unknown>[], node = [Uint8Array.from(Buffer.from('1a'.repeat(16), 'hex')), 1];
+  assert.deepEqual([...ops[0]!], [[1, 7], [2, node], [3, 25], [4, [row]]]);
+  assert.deepEqual((ops[1]!.get(3) as Map<number, unknown>).get(3), new Map<number, unknown>([[1, 1], [2, node], [3, 0]]));
+  assert.deepEqual((ops[2]!.get(3) as Map<number, unknown>).get(3), new Map([[1, 0]]), 'one put down by hand, as before');
+});
+
+test('#11471: an edit larger than a frame goes to creator-edit; its refusal there is the edit\'s, else the socket brings the answer', async () => {
+  const { s, sent } = signedIn(), large = { ops: [{ op: 'rows' as const, node: WORLD, field: 25, rows: [new Uint8Array(FRAME_MOST)] }] }, posted: Uint8Array[] = [], says: (string | null)[] = [null, 'sign-in.refused'];
+  s.bulk = async (b) => { posted.push(b); return says.shift()!; };
+  const n = sent.length, first = s.edit(large), small = s.edit({ undo: 'undo' });
+  assert.equal(sent.length, n + 1, 'only the small one by the socket'); assert.equal(dec(posted[0]!).get(5), 100);
+  s.frame(answer(101, 1, 8)); s.frame(answer(100, 1, 9)); assert.equal((await small).t, 'receipt'); assert.equal((await first).t, 'receipt');
+  const refused = await s.edit(large); assert.ok(refused.t === 'refused' && refused.reason === 'sign-in.refused');
+});
+
+test('#11471: creator-edit is asked beside the socket, with the token in a header', async () => {
+  const asked: [string, RequestInit][] = [], at = { gateway: 'wss://souls.example/w/eden/v2/ws' };
+  const post = (async (u: string, i: RequestInit) => { asked.push([u, i]); return new Response(JSON.stringify(asked.length === 1 ? { sent: true } : { refused: 'intent.too-large' }), { status: asked.length === 1 ? 202 : 413 }); }) as typeof fetch;
+  assert.equal(await postEdit(at, 'tok-1', new Uint8Array(3), post), null);
+  assert.equal(asked[0]![0], 'https://souls.example/w/eden/v2/creator-edit'); assert.equal((asked[0]![1].headers as Record<string, string>).authorization, 'Bearer tok-1');
+  assert.equal(await postEdit(at, 'tok-1', new Uint8Array(3), post), 'intent.too-large');
+  assert.equal(await postEdit(at, 'tok-1', new Uint8Array(3), (async () => { throw new Error('offline'); }) as typeof fetch), CLOSED);
 });

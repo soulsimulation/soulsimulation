@@ -42,7 +42,8 @@ fn leaves_during(g: &mut Game, verb: &str, after: i64, on: i64) {
     assert!(!there(&g.now(), 0), "it is gone");
 }
 
-/// How many runs the log has begun and not ended, and the reservations (`souls:reserves`) that still stand at the table.
+/// How many runs the log has begun and not ended, and the links of runs (`sim::forms::uses`) that still stand at the
+/// table.
 fn left_open(g: &Game) -> (usize, usize) {
     let runs = |event: &str| -> BTreeSet<u64> {
         let all = g.events(event).into_iter();
@@ -56,7 +57,7 @@ fn left_open(g: &Game) -> (usize, usize) {
     let r = g.now();
     let t = r.tree();
     let held = t.links_at(wheel());
-    let held = held.iter().filter(|l| t.ty(l).as_str() == "souls:reserves");
+    let held = held.iter().filter(|l| sim::forms::uses(t.ty(l).as_str()));
     (begun.difference(&ended).count(), held.count())
 }
 
@@ -172,6 +173,44 @@ fn top(r: &Replica) -> bool {
     let t = r.tree();
     let links = t.links_at(wheel());
     links.iter().any(|l| t.ty(l).as_str().ends_with(":top"))
+}
+
+/// How many hold the table's tally, and its count.
+fn tally(r: &Replica) -> (usize, Option<Value>) {
+    let t = r.tree();
+    let held = t.links_at(wheel()).iter();
+    let held = held
+        .filter(|l| t.ty(l).as_str().ends_with(":tallier"))
+        .count();
+    let n = t.node(t.handle(wheel()).unwrap()).unwrap();
+    (held, n.fields().get(&30).cloned())
+}
+
+/// A world saved with such a link of a Soul that had left it already: soon after its start the table is free and its
+/// count cleared, and the next Soul takes it up.
+#[test]
+fn a_link_left_by_a_soul_long_gone_is_ended_at_the_start() {
+    let mut g = Game::with_a_link_left((0..3).map(start_of).collect());
+    g.each_at(vec![], 5);
+    assert_eq!(tally(&g.now()), (0, Some(Value::Uint(0))));
+    g.ok(1, "test:keep_tally", 5);
+    assert_eq!(tally(&g.now()), (1, Some(Value::Uint(2))));
+    g.world.stop();
+}
+
+/// A link its Soul keeps only while about the table goes with it, and the table is left as that link's own leave leaves
+/// it (the count cleared): the next Soul takes it up. Before, a Soul's link stayed with a Soul that had gone.
+#[test]
+fn a_soul_gone_with_a_link_held_about_a_thing_leaves_it_free_as_its_own_leave_would() {
+    let mut g = game();
+    g.ok(0, "test:keep_tally", 5);
+    assert_eq!(tally(&g.now()), (1, Some(Value::Uint(2))));
+    let a = g.each_at(vec![(0, (0, answers::LEAVE, None, BTreeMap::new()))], 2);
+    assert!(!there(&g.now(), 0), "it is gone: {a:?}");
+    assert_eq!(tally(&g.now()), (0, Some(Value::Uint(0))));
+    g.ok(1, "test:keep_tally", 5);
+    assert_eq!(tally(&g.now()), (1, Some(Value::Uint(2))));
+    g.world.stop();
 }
 
 /// It leaves the table and asks for a seat again while it still rises, so that act waits. Gone then, neither is left:

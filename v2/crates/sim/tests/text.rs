@@ -451,13 +451,13 @@ fn a5_an_erasure_cut_short_is_finished_on_opening() {
         Store::open_mem(Mem::with(half), Mem::with(listed), Minter::new(scope)).expect("reopens");
     assert_eq!(name(again.read(gone, &[])), Err("removed"));
     assert_eq!(name(again.read(kept, &[])), Ok(ALOUD.as_bytes().to_vec()));
-    // A record changed with no erasure listed and bytes after it is corruption, refused by name and not trimmed.
+    // A record changed with no erasure listed costs its own words; nothing is trimmed, and what follows is read.
     let one = Mem::default();
     let s = Store::open_mem(one.clone(), Mem::default(), Minter::new(scope)).expect("opens");
-    s.write(BOARD.as_bytes(), Audience::Everyone, id(0xdd, 1))
-        .expect("written");
-    s.write(ALOUD.as_bytes(), Audience::Everyone, id(0xdd, 1))
-        .expect("written");
+    let said = [BOARD, ALOUD].map(|words| {
+        s.write(words.as_bytes(), Audience::Everyone, id(0xdd, 1))
+            .expect("written")
+    });
     drop(s);
     let mut bad = one.0.lock().unwrap().bytes.clone();
     let at = bad
@@ -465,10 +465,11 @@ fn a5_an_erasure_cut_short_is_finished_on_opening() {
         .position(|w| w == BOARD.as_bytes())
         .expect("the words");
     bad[at] ^= 1;
-    assert_eq!(
-        name(Store::open_mem(Mem::with(bad), Mem::default(), Minter::new(scope)).map(|_| ())),
-        Err("text-corrupt")
-    );
+    let (whole, text) = (bad.len(), Mem::with(bad));
+    let s = Store::open_mem(text.clone(), Mem::default(), Minter::new(scope)).expect("opens");
+    assert_eq!(name(s.read(said[0], &[])), Err("text-unknown"));
+    assert_eq!(name(s.read(said[1], &[])), Ok(ALOUD.as_bytes().to_vec()));
+    assert_eq!(text.0.lock().unwrap().bytes.len(), whole);
 }
 
 /// Where each record of a file starts, and the file's end.
@@ -521,14 +522,19 @@ fn a_damaged_length_is_never_taken_for_a_torn_end() {
     };
     for past in [0, 1, 1 << 30] {
         let at = starts(&text)[1];
-        let bad = damaged(&text, at, text.len() - at - 8 + past);
-        let (opened, left, _) = open(&bad, &list);
-        assert_eq!(opened.err(), Some("text-corrupt"), "{past} past");
-        assert_eq!(left, bad, "the words are not cut");
-        let bad = damaged(&list, 0, list.len() - 8 + past);
-        let (opened, _, left) = open(&text, &bad);
-        assert_eq!(opened.err(), Some("text-corrupt"), "{past} past");
-        assert_eq!(left, bad, "the list is not cut");
+        let bad_text = damaged(&text, at, text.len() - at - 8 + past);
+        let bad_list = damaged(&list, 0, list.len() - 8 + past);
+        for (one, other) in [
+            (&bad_text, &list),
+            (&text, &bad_list),
+            (&bad_text, &bad_list),
+        ] {
+            let (opened, left_text, left_list) = open(one, other);
+            assert!(opened.is_ok(), "{past} past");
+            // Only the length was damaged, so all of it is known again.
+            assert_eq!(left_text, text, "{past} past: the words are not cut");
+            assert_eq!(left_list, list, "{past} past: the list is not cut");
+        }
     }
     // Words that hold a record, or only the head of one, are not taken: one found after damage is always the store's own.
     let store = open(&text, &list).0.expect("opens");
@@ -588,8 +594,8 @@ fn an_erased_record_with_a_damaged_length_takes_no_other_with_it() {
         bad[..4].copy_from_slice(&len.to_le_bytes());
         let text = Mem::with(bad.clone());
         let opened = Store::open_mem(text.clone(), Mem::with(list.clone()), Minter::new(scope));
-        assert_eq!(name(opened).err(), Some("text-corrupt"), "to record {end}");
-        assert!(bytes(&text) == bad, "nothing is wiped or cut");
+        assert!(opened.is_ok(), "to record {end}");
+        assert!(bytes(&text) == whole, "nothing is wiped or cut");
     }
 }
 

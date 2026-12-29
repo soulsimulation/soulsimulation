@@ -2,7 +2,7 @@
 // W3b's finite, root-owned initializer. The path unit supplies no arguments: the inbox is request identity only.
 import { isMain } from './is-main.mjs';
 import { constants } from 'node:fs';
-import { lstat, realpath, readdir, mkdir, open, rename, rmdir, chmod, copyFile } from 'node:fs/promises';
+import { lstat, realpath, readdir, mkdir, open, rename, rmdir, chmod, copyFile, statfs } from 'node:fs/promises';
 import { basename, dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
@@ -164,6 +164,43 @@ async function asSouls(mode, request) {
   await command(process.execPath, [fileURLToPath(import.meta.url), '--as-souls', mode, request], { PATH:'/usr/bin:/bin', BRAIN_MODE:'fake' });
 }
 
+const whole = (config, value) => value?.format === 'souls/world-authority/1' && value.worldsRoot === resolve(config.worldsRoot) && Boolean(value.worlds) && typeof value.worlds === 'object' && !Array.isArray(value.worlds);
+const parsed = async path => { try { return { value: JSON.parse(await data(path)) }; } catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; return { [error.code === 'ENOENT' ? 'absent' : 'damaged']: true }; } };
+/** The authority (#9935): which world has which name, creator and port here. `authority.json`; when that is damaged, gone
+ *  or emptied (no world in it, though the copy or a ready receipt names one), the copy `authority.json.before` of its last
+ *  whole reading, unless the copy lacks a world of this machine: one that a ready receipt names, or a folder under worlds/
+ *  that no row, no receipt and not `own` (an instance) explains. With no copy, it is begun anew only on a machine with no
+ *  ready receipt and no other world than `own`. → {registry, from: 'file' | 'before' | 'new'}; everything else is refused by name. */
+export async function readAuthority(config, own = null) {
+  const path = join(config.placement, 'authority.json'), root = resolve(config.worldsRoot), now = await parsed(path);
+  if (now.value !== undefined && !whole(config, now.value)) fail('placement-authority-invalid');
+  if (now.value && Object.keys(now.value.worlds).length) return { registry: now.value, from: 'file' };
+  const before = await parsed(`${path}.before`), receipts = [], listed = folder => readdir(folder).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+  for (const name of await listed(join(config.placement, 'status'))) if (REQUEST.test(name)) {
+    const receipt = (await parsed(join(config.placement, 'status', name)).catch(() => ({}))).value; if (receipt && typeof receipt === 'object') receipts.push(receipt);
+  }
+  const ready = receipts.filter(receipt => receipt.ready), copy = whole(config, before.value) ? before.value : null;
+  if (now.value && !ready.length && !Object.keys(copy?.worlds ?? {}).length) return { registry: now.value, from: 'file' };
+  const folders = (await listed(join(root, 'worlds'))).filter(name => INSTANCE.test(name) && name !== own);
+  if (copy) {
+    const known = new Set([...Object.values(copy.worlds), ...receipts].map(world => world?.instance));
+    if (ready.some(receipt => copy.worlds[receipt.name]?.instance !== receipt.instance) || folders.some(name => !known.has(name))) fail('placement-authority-damaged');
+    return { registry: copy, from: 'before' };
+  }
+  if (now.damaged || before.damaged || before.value !== undefined) fail('placement-authority-damaged');
+  if (folders.length || ready.length) fail('placement-authority-missing');
+  return { registry: { format: 'souls/world-authority/1', worldsRoot: root, worlds: {} }, from: 'new' };
+}
+/** The ports the machine's gateways listen on, by their settings files, `own` left out. */
+async function gatewayPorts(folder, own) {
+  const ports = [];
+  for (const file of await readdir(folder).catch(error => { if (error.code === 'ENOENT') return []; throw error; })) {
+    if (!/^gateway-.+\.env$/.test(file) || file === `gateway-${own}.env`) continue;
+    const port = Number(/--listen \S*:(\d+)(?:\s|$)/.exec((await data(join(folder, file))).toString('utf8'))?.[1]); if (Number.isInteger(port)) ports.push(port);
+  }
+  return ports;
+}
+
 /** How many cut tries of one request are made without a pause; after that one a minute, for each leaves its folder. */
 const TRIES = 8;
 /** Whether no world stands on this request's fork: its receipt is not ready, there is no folder of its instance under
@@ -177,7 +214,15 @@ async function neverPlaced(config, { request, instance, name }) {
   return !Object.entries(authority?.worlds ?? {}).some(([key, row]) => key === name || row?.instance === instance);
 }
 
-export async function prepareData(config, phase, { run = command } = {}) {
+/** The bytes of the files in a folder. */
+async function bytesIn(folder) {
+  let sum = 0;
+  for (const entry of await readdir(folder, { withFileTypes: true, recursive: true })) if (entry.isFile()) sum += (await lstat(join(entry.parentPath, entry.name))).size;
+  return sum;
+}
+const freeAt = async folder => { const at = await statfs(folder); return at.bavail * at.bsize; };
+
+export async function prepareData(config, phase, { run = command, free = freeAt } = {}) {
   const { request, instance, port } = phase, root = resolve(config.worldsRoot);
   const template = await beneath(config.templates, join(config.templates, phase.template));
   const binary = await beneath(config.library, join(config.library, 'worldd'));
@@ -207,6 +252,10 @@ export async function prepareData(config, phase, { run = command } = {}) {
       if ((await readdir(staging)).length) { const aside = next(); await rename(staging, aside); console.error(`placement: ${request.slice(0, 12)}: a cut fork set aside as ${basename(aside).split('.').pop()}, forked again`); }
       else await rmdir(staging);
     }
+    // #9968: the fork is about its template's size and is then copied to the world's place: on a disk without room for both
+    // and 256 MiB more it is not begun, for the worlds that run write there too.
+    const need = 2 * await bytesIn(template) + (256 << 20), room = await free(root);
+    if (room < need) { console.error(`placement: ${request.slice(0, 12)}: ${need >> 20} MiB needed, ${Math.floor(room / 2 ** 20)} free`); fail('placement-no-room'); }
     // Made here and only if new, before the fork starts: a try stopped before its fork wrote anything has used its name too.
     const own = next(); await mkdir(dirname(own), { recursive: true });
     await mkdir(own).catch(error => { if (error.code !== 'EEXIST') throw error; fail('placement-fork-incomplete'); });
@@ -232,7 +281,7 @@ export async function publishData(config, phase) {
   await atomic(join(config.backup,phase.request), { format:'souls/placement-backup/1',receipt:phase,authority });
 }
 
-export async function placeRequest(config, request, { run = command, asSouls: underSouls = asSouls, store } = {}) {
+export async function placeRequest(config, request, { run = command, asSouls: underSouls = asSouls, store, gateways = dirname(CONFIG) } = {}) {
   checkedConfig(config); if (!REQUEST.test(request)) fail('placement-request-invalid');
   const root = resolve(config.worldsRoot);
   store ??= directoryStore(config, await readStoreSettings());
@@ -252,29 +301,42 @@ export async function placeRequest(config, request, { run = command, asSouls: un
   const instance = `${row.lineage}-${row.zone.replace(':','-')}`; if (!INSTANCE.test(instance)) fail('placement-identity-invalid');
   const statusPath = await beneath(config.placement,join(config.placement,'status',request),{missing:true});
   const phase = { request,name:row.name,template:row.template,zone:row.zone,lineage:row.lineage,creator:row.creator,ready:false,instance };
-  let receipt;
-  try { receipt = JSON.parse(await data(statusPath)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  // #9935: its own status damaged is as none: a world that was ready has its row and its folder, and is placed again as it is.
+  const own = await parsed(statusPath); let receipt = own.value;
+  if (own.damaged) console.error(`placement: the status of request ${request.slice(0,12)} cannot be read; placed again as without one`);
   if (receipt && ['request','name','template','zone','lineage','creator','instance'].some(k => receipt[k] !== phase[k])) fail('placement-status-mismatch');
   if (receipt?.ready) return receipt;
-  let registry;
-  const authorityPath = join(config.placement,'authority.json');
-  try { registry = JSON.parse(await data(authorityPath)); } catch (error) { if (error.code !== 'ENOENT') throw error; registry = {format:'souls/world-authority/1',worldsRoot:root,worlds:{}}; }
-  if (registry.format !== 'souls/world-authority/1' || registry.worldsRoot !== root || !registry.worlds || Array.isArray(registry.worlds)) fail('placement-authority-invalid');
+  const authorityPath = join(config.placement,'authority.json'), { registry, from } = await readAuthority(config, instance);
+  if (from === 'before') {
+    console.error('placement: authority.json could not be read: taken from authority.json.before');
+    await rename(authorityPath,`${authorityPath}.damaged`).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    await atomic(authorityPath,registry);
+  }
+  const keep = async () => { const before = await parsed(`${authorityPath}.before`); if (JSON.stringify(before.value) !== JSON.stringify(registry)) await atomic(`${authorityPath}.before`,registry); };
+  if (from === 'file' && Object.keys(registry.worlds).length) await keep();
   const existing = registry.worlds[row.name];
   if (existing && ['instance','creator','lineage','zone'].some(k => existing[k] !== phase[k])) fail('placement-authority-conflict');
   const reservations = Object.entries(registry.worlds).filter(([name]) => name !== row.name).map(([,v]) => v.port).filter(Number.isInteger);
   for (const name of await readdir(join(config.placement,'status'))) {
     if (!REQUEST.test(name) || name === request) continue;
-    const other = JSON.parse(await data(join(config.placement,'status',name))); if (Number.isInteger(other.port)) reservations.push(other.port);
+    // #9935: one that cannot be read costs only itself: its world's port is in the authority or its gateway's settings.
+    const other = (await parsed(join(config.placement,'status',name)).catch(() => ({}))).value;
+    if (other && typeof other === 'object') { if (Number.isInteger(other.port)) reservations.push(other.port); continue; }
+    console.error(`placement: the status of request ${name.slice(0,12)} cannot be read; its port is taken from the machine's gateways`);
+    reservations.push(...await gatewayPorts(gateways, instance));
   }
+  let mirrored = false;
   if (!receipt) {
     try {
       const restored = JSON.parse(await data(await beneath(config.backup,join(config.backup,request))));
       if (restored.format !== 'souls/placement-backup/1' || ['request','name','template','zone','lineage','creator','instance'].some(k => restored.receipt?.[k] !== phase[k])) fail('placement-backup-mismatch');
       // Restore only this revalidated identity's bounded port. Never adopt another writable authority row.
-      receipt = {port:restored.receipt.port};
+      receipt = {port:restored.receipt.port}; mirrored = true;
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
+  // #9968: its row and the mirror of its receipt are written only once its world has answered. One without the world's folder
+  // is a loss somebody must look at, never a reason to fork the template again under the same identity.
+  if ((existing || mirrored) && !await lstat(join(root,'worlds',instance)).then(at => at.isDirectory(), error => { if (error.code !== 'ENOENT') throw error; return false; })) fail('placement-world-missing');
   const port = receipt?.port ?? existing?.port ?? (() => { for (let p = config.portFirst; p <= config.portLast; p++) if (!reservations.includes(p)) return p; fail('placement-port-unavailable'); })();
   if (!Number.isInteger(port) || port < config.portFirst || port > config.portLast || reservations.includes(port)) fail('placement-port-invalid');
   phase.port = port; await atomic(statusPath,phase);
@@ -293,7 +355,7 @@ export async function placeRequest(config, request, { run = command, asSouls: un
   await underSouls('probe',request);
   const entry = {instance,creator:row.creator,lineage:row.lineage,zone:row.zone,port};
   if (registry.worlds[row.name] && JSON.stringify(registry.worlds[row.name]) !== JSON.stringify(entry)) fail('placement-authority-conflict');
-  registry.worlds[row.name] = entry; await atomic(authorityPath,registry);
+  registry.worlds[row.name] = entry; await atomic(authorityPath,registry); await keep();
   await underSouls('publish',request);
   // The existing route unit is the sole map writer. Starting an already-running oneshot may coalesce with an
   // earlier map snapshot, so require this request's actual activation marker before reporting ready.

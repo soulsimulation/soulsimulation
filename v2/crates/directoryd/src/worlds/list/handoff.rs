@@ -118,7 +118,15 @@ fn pending(world: &str, value: &Json) -> R<Pending> {
 
 pub(super) fn public_row(row: &mut Json) {
     if let Some(o) = row.as_object_mut() {
-        for key in [OFFER, PENDING, USED, GENERATION, archive::FIELD] {
+        for key in [
+            OFFER,
+            PENDING,
+            USED,
+            GENERATION,
+            archive::FIELD,
+            super::TEMPLATE_HASH,
+            super::MADE_RELEASE,
+        ] {
             o.remove(key);
         }
     }

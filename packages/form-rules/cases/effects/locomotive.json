@@ -1,6 +1,6 @@
 {
  "format": "souls-effect-cases/1",
- "about": "eden:locomotive (core/locomotive@1, 1 placed): a ride on rails. Its fire is lit and put out at the regulator; it sets off only with the fire lit, and the fire is not put out while it is under way.",
+ "about": "eden:locomotive (core/locomotive@1, 1 placed): a steam engine that goes along its railway from stop to stop. Its fire is lit and put out at the regulator; a seat in its cab is free to board, and to drive once the fire is lit.",
  "cases": [
   {
    "name": "locomotive_fire_up_board_and_drive",
@@ -18,8 +18,7 @@
      "t1": {
       "kind": "eden:locomotive",
       "fields": {
-       "fire": false,
-       "under_way": false
+       "fire": false
       }
      },
      "b1": {
@@ -147,13 +146,6 @@
          "node": "t1",
          "slot": "driver"
         }
-       },
-       {
-        "change": "set",
-        "node": "t1",
-        "field": "under_way",
-        "n": 29,
-        "to": 1
        }
       ],
       "events": [
@@ -162,13 +154,6 @@
         "node": "t1",
         "changes": [
          0
-        ]
-       },
-       {
-        "event": "eden:set_off",
-        "node": "t1",
-        "changes": [
-         1
         ]
        }
       ]
@@ -181,9 +166,25 @@
      },
      "receipt": "rlocomotive_f4",
      "expect": {
-      "verdict": "no",
-      "reason": "field_differs",
-      "need": 1
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "fire",
+        "n": 28,
+        "to": 0
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:fire_out",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ]
      }
     }
    ],
@@ -191,8 +192,7 @@
     "t1": {
      "kind": "eden:locomotive",
      "fields": {
-      "fire": 1,
-      "under_way": 1
+      "fire": 0
      },
      "slots": {
       "fireman": [
@@ -220,8 +220,7 @@
      "t1": {
       "kind": "eden:locomotive",
       "fields": {
-       "fire": true,
-       "under_way": false
+       "fire": true
       }
      },
      "b1": {
@@ -280,8 +279,7 @@
     "t1": {
      "kind": "eden:locomotive",
      "fields": {
-      "fire": 0,
-      "under_way": false
+      "fire": 0
      }
     }
    }

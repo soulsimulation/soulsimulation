@@ -258,8 +258,19 @@ test('move: the directory and the origin go on the release once, after the world
     // is-enabled answers, unlogged: each world's worldd is enabled unless DISABLED names it (worldd@<world>)
     // #6198: the connector's unit is disabled until the release enables it (then $LOG.mcp-enabled says so)
     // #6586: worldd@<world> is inactive with last exit 75 (asleep) when ASLEEP names it, else active; unlogged
+    // UNIT: what `systemctl show` says of every unit, and CAT its text, unlogged; without them, that it knows no unit.
+    // LOAD: every unit's LoadState; MASKED names the worlds whose unit is masked
+    // systemd-run: the settings files and the credentials as systemd gives them, then the command; its words, to $LOG.asked
+    exe(join(shim, 'systemd-run'), [
+      '[ -z "$NO_RUN" ] || { echo "Failed to start transient service unit" >&2; exit 1; }',
+      'echo "$*" >> "$LOG.asked"',
+      'while [ $# -gt 0 ]; do case $1 in -p) case $2 in EnvironmentFile=*) f=${2#*=}; case $f in -*) f=${f#-}; [ -e "$f" ] || f=/dev/null ;; esac; set -a; . "$f"; set +a ;; Environment=*) export "${2#*=}" ;; LoadCredential=*) c=${2#*=}; CREDENTIALS_DIRECTORY=$LOG.credentials; export CREDENTIALS_DIRECTORY; mkdir -p "$CREDENTIALS_DIRECTORY"; cp "${c#*:}" "$CREDENTIALS_DIRECTORY/${c%%:*}" || { echo "Failed to set up credentials" >&2; exit 243; } ;; esac; shift ;; -*) ;; *) break ;; esac; shift; done',
+      'exec "$@"',
+    ].join('\n'));
     exe(join(shim, 'systemctl'), [
-      'case "$1 $2" in "is-active --quiet") case $3 in worldd@*) w=${3#worldd@}; case " $ASLEEP " in *" ${w%.service} "*) exit 3 ;; esac; exit 0 ;; esac ;; esac',
+      'case "$1 $3 $4" in "show -p LoadState") if [ -n "$MUTE" ]; then exit 1; elif [ -n "$UNIT" ]; then w=${2#worldd@}; w=" ${w%.service} "; on=active; load=${LOAD:-loaded}; case " $STILL $ASLEEP " in *"$w"*) on=inactive ;; esac; case " $MASKED " in *"$w"*) load=masked ;; esac; printf "LoadState=%s\\nActiveState=%s\\n%s\\n" "$load" "$on" "$UNIT"; else echo LoadState=not-found; fi; exit 0 ;; esac',
+      'case $1 in cat) printf "%s\\n" "$CAT"; exit 0 ;; esac',
+      'case "$1 $2" in "is-active --quiet") case $3 in worldd@*) w=${3#worldd@}; case " $STILL " in *" ${w%.service} "*) exit 3 ;; esac; case " $ASLEEP " in *" ${w%.service} "*) exit 3 ;; esac; exit 0 ;; esac ;; esac',
       'case "$1 $2 $3 $4" in "show -p ExecMainStatus --value") w=${5#worldd@}; case " $ASLEEP " in *" ${w%.service} "*) echo 75 ;; *) echo 0 ;; esac; exit 0 ;; esac',
       'case "$1 $2" in "is-enabled souls-mcp.service") if [ -f "$LOG.mcp-enabled" ]; then echo enabled; exit 0; fi; echo disabled; exit 1 ;; esac',
       'case "$1" in is-enabled) case " $DISABLED " in *" ${2%.service} "*) echo disabled; exit 1 ;; esac; echo enabled; exit 0 ;; esac',
@@ -282,6 +293,8 @@ test('move: the directory and the origin go on the release once, after the world
     assert.equal(staged.status, 0, staged.stdout + staged.stderr);
     return { env, lib, units, worlds, rel: join(data, 'releases', sha), lines: () => read(log).trim().split('\n') };
   };
+
+  const lines0 = (m) => (existsSync(m.env.LOG) ? m.lines() : []);
 
   // Healthy: both worlds and the gateway first, then one daemon-reload for the changed directory unit, then each
   // service restarted once and asked; the release's programs and units are in place and nothing is left beside them.
@@ -310,6 +323,15 @@ test('move: the directory and the origin go on the release once, after the world
   assert.equal(read(join(ok.lib, 'proxy/frontdoor-install.sh')), read(join(here, '../proxy/frontdoor-install.sh')));
   assert.match(moved.stdout, /front-door: no live front door here \(\S+caddy\/sites\/soul-game\.caddy\): nothing to compare\nmoved: /);
   assert.doesNotMatch(moved.stdout, /warn: /);
+  // Unit files a release does not lay: the older ones here are named, one that is the release's is not, and none changes.
+  const older = machine('older');
+  writeFileSync(join(older.units, 'souls-gateway@.service'), '# an older unit\n');
+  writeFileSync(join(older.units, 'souls-agents.service'), '# an older unit\n');
+  writeFileSync(join(older.units, 'worldd@.service'), readFileSync(join(unitsDir, 'worldd@.service')));
+  const lag = run(['move', sha], older.env);
+  assert.equal(lag.status, 0, lag.stdout + lag.stderr);
+  assert.match(lag.stdout, /^warn: release\.units-differ: this machine's souls-gateway@\.service souls-agents\.service differ from this release's/m);
+  assert.equal(read(join(older.units, 'souls-gateway@.service')), '# an older unit\n');
   assert.match(moved.stdout, /move: no \S+watch\.env: the watcher's look is not installed on this machine/);
   // #6198: the chat-app connector, installed by its first release: its unit, the pinned client release unpacked (#7361;
   // its modules load where they are), the daemon's library and the release's version; enabled once it answered its card
@@ -460,6 +482,145 @@ test('move: the directory and the origin go on the release once, after the world
     assert.equal(deadCanary.status, 3, deadCanary.stdout + deadCanary.stderr);
     assert.match(deadCanary.stdout, /refused: release\.canary-not-serving/);
   } finally { live.kill(); }
+
+  // A world's start that cannot read a file its settings name is down on every build, and a rehearsal, run without those
+  // settings, does not see it: the move asks as the unit's own user before anything restarts, and refuses.
+  const reads = machine('reads'), etcOf = reads.env.RELEASE_ETC, keyFile = join(etcOf, 'a.key'), secrets = join(etcOf, 'secrets.env');
+  const asUnit = { ...reads.env, UNIT: `User=souls\nSupplementaryGroups=\nProtectHome=yes\nEnvironment=\nEnvironmentFiles=${join(etcOf, 'directory.env')} (ignore_errors=yes)\nEnvironmentFiles=${secrets} (ignore_errors=yes)` };
+  const note = join(etcOf, 'reads-check.txt');
+  const refusedFor = (why, more = {}) => {
+    const quietly = lines0(reads);
+    for (const cmd of [['reads'], ['move', sha]]) {
+      const r = run(cmd, { ...asUnit, ...more });
+      assert.equal(r.status, 3, r.stdout + r.stderr);
+      assert.match(r.stdout, /refused: release\.unreadable: 3 of 3 could not start again: nothing was restarted \(reads-check\.txt/);
+      assert.ok(!(r.stdout + r.stderr).includes(keyFile) && !r.stdout.includes('SOULS_BACKUP'), 'the log is public');
+      const said = read(note).trim().split('\n');
+      assert.deepEqual(said.map((l) => l.split(' ')[0]), [...reads.worlds.map((w) => `worldd@${w}.service`), 'souls-directory.service']);
+      for (const l of said) assert.match(l, why);
+      assert.equal(statSync(note).mode & 0o777, 0o600);
+      assert.deepEqual(lines0(reads), quietly, 'no world deployed, nothing restarted');
+    }
+  };
+  writeFileSync(secrets, 'SOULS_BACKUP_URL=s3:https://store.test/backup\n');
+  refusedFor(/cannot: SOULS_BACKUP_URL is set and SOULS_BACKUP_KEY_FILE is not/);
+  writeFileSync(secrets, `SOULS_BACKUP_URL=s3:https://store.test/backup\nSOULS_BACKUP_KEY_FILE=${keyFile}\n`);
+  refusedFor(/cannot: the file SOULS_BACKUP_KEY_FILE names is not there or not readable by /);
+  writeFileSync(keyFile, 'too short\n');
+  refusedFor(/cannot: the first line of the file SOULS_BACKUP_KEY_FILE names has fewer than 16 bytes/);
+  writeFileSync(keyFile, 'a passphrase of the test\n');
+  if (process.getuid() !== 0) {
+    chmodSync(keyFile, 0);
+    refusedFor(/not readable by /);
+    chmodSync(keyFile, 0o600);
+  }
+  // a check that cannot ask holds nothing up
+  const unasked = run(['reads'], { ...asUnit, NO_RUN: '1' });
+  assert.equal(unasked.status, 0, unasked.stdout + unasked.stderr);
+  assert.match(unasked.stdout, /^warn: release\.reads: 3 of 3 could not be asked /m);
+  assert.match(read(note), /could not be asked: Failed to start transient service unit/);
+  writeFileSync(`${reads.env.LOG}.asked`, '');
+  const readable = run(['reads'], asUnit);
+  assert.equal(readable.status, 0, readable.stdout + readable.stderr);
+  assert.match(readable.stdout, /^reads: all 3 can read the backup's key, where one is set$/m);
+  assert.equal(existsSync(note), false, 'the note of an earlier refusal goes');
+  assert.equal(read(`${reads.env.LOG}.asked`), `--quiet --wait --pipe --collect -p RuntimeMaxSec=30 -p User=souls -p ProtectHome=yes -p EnvironmentFile=-${join(etcOf, 'directory.env')} -p EnvironmentFile=-${secrets} /bin/sh -s -- \n`,
+    'as the unit runs, and units of the same settings once');
+  // A drop-in that gives the unit the file as a credential, named in its start line: that one counts, and what the
+  // settings file names, which the unit's user cannot read, does not. `systemctl show` does not print the credential.
+  const kept = join(etcOf, 'kept.key');
+  writeFileSync(kept, 'another passphrase of the test\n');
+  writeFileSync(secrets, `SOULS_BACKUP_URL=s3:https://store.test/backup\nSOULS_BACKUP_KEY_FILE=${join(etcOf, 'not-here')}\n`);
+  refusedFor(/not there or not readable/);
+  const given = { ...asUnit, CAT: `[Service]\nUser=souls\n\n# a drop-in\n[Service]\nLoadCredential=the-key:${kept}\nExecStart=`,
+    UNIT: `${asUnit.UNIT}\nLoadCredential=[unprintable]\nExecStart={ path=/usr/bin/env ; argv[]=/usr/bin/env SOULS_BACKUP_KEY_FILE=\${CREDENTIALS_DIRECTORY}/the-key /bin/program launch a ; ignore_errors=no ; pid=0 }` };
+  for (const cmd of [['reads'], ['move', sha]]) assert.match(run(cmd, given).stdout, /^reads: all 3 can read the backup's key, where one is set$/m);
+  rmSync(`${reads.env.LOG}.credentials`, { recursive: true });
+  writeFileSync(kept, 'too short\n');
+  assert.match(run(['reads'], given).stdout, /refused: release\.unreadable: 3 of 3 /);
+  rmSync(kept);
+  assert.match(run(['reads'], given).stdout, /refused: release\.unreadable: 3 of 3 /);
+  assert.match(read(note), /cannot: a credential of its unit cannot be set up/);
+  // a key the unit gets another way than this check carries, and a specifier other than its instance: a warning
+  for (const CAT of ['SetCredential=the-key:a passphrase in the unit', 'ImportCredential=the-key', `LoadCredential=the-key:%h/kept.key`]) {
+    const other = run(['reads'], { ...given, CAT: `[Service]\n${CAT}` });
+    assert.equal(other.status, 0, other.stdout + other.stderr);
+    assert.match(other.stdout, /^warn: release\.reads: 3 of 3 could not be asked /m);
+    assert.match(read(note), /could not be asked: its key is a credential given in a way this check does not carry/);
+  }
+  // blanks round the sign, and the unit's own instance in the name
+  for (const w of [...reads.worlds, 'souls-directory']) writeFileSync(join(etcOf, `${w}.key`), 'another passphrase of the test\n');
+  assert.match(run(['reads'], { ...given, CAT: `[Service]\n LoadCredential = the-key:${join(etcOf, '%i.key')}` }).stdout, /^reads: all 3 /m);
+  // a unit systemd holds as broken, one that runs and was masked meanwhile, and a settings file its unit requires and
+  // that is not there: none starts again; no answer at all is a warning
+  writeFileSync(secrets, 'SOULS_BACKUP_URL=\n');
+  for (const LOAD of ['bad-setting', 'masked', 'error']) refusedFor(new RegExp(`cannot: systemd does not start it as its unit stands \\(LoadState=${LOAD}\\)`), { LOAD });
+  refusedFor(/cannot: a settings file its unit requires is not there/, { UNIT: `${asUnit.UNIT}\nEnvironmentFiles=${join(etcOf, 'gone.env')} (ignore_errors=no)` });
+  const mute = run(['reads'], { ...asUnit, MUTE: '1' });
+  assert.equal(mute.status, 0, mute.stdout + mute.stderr);
+  assert.match(mute.stdout, /^warn: release\.reads: 3 of 3 could not be asked /m);
+  assert.match(read(note), /could not be asked: systemctl show gave no answer/);
+  rmSync(join(reads.env.RELEASE_DATA, 'releases', sha, 'moved'), { recursive: true });
+  mkdirSync(join(reads.env.RELEASE_DATA, 'releases', sha, 'moved'));
+  writeFileSync(secrets, `SOULS_BACKUP_URL=s3:https://store.test/backup\nSOULS_BACKUP_KEY_FILE=${keyFile}\n`);
+  // a world that does not run holds no release: a release does not start it
+  writeFileSync(keyFile, 'too short\n');
+  assert.match(run(['reads'], { ...asUnit, STILL: reads.worlds.join(' ') }).stdout, /refused: release\.unreadable: 1 of 1 /);
+  writeFileSync(secrets, 'SOULS_BACKUP_URL=\n'); // no bucket: nothing ships, so nothing is read
+  const goes = run(['move', sha], asUnit);
+  assert.equal(goes.status, 0, goes.stdout + goes.stderr);
+  assert.match(goes.stdout, /^reads: all 3 can read[^]*^move: deploy /m);
+  const unmoved = () => { rmSync(join(reads.env.RELEASE_DATA, 'releases', sha, 'moved'), { recursive: true }); mkdirSync(join(reads.env.RELEASE_DATA, 'releases', sha, 'moved')); };
+
+  // A world an operator masked and that does not run, though its last exit reads as asleep: nothing starts it, so it holds
+  // no release, whatever its settings; it is counted. The same one running is a `no`: the restart would end it for good.
+  const [one, two] = reads.worlds, masked = { ...asUnit, MASKED: one, ASLEEP: one };
+  for (const cmd of [['reads'], ['reads', sha], ['move', sha]]) {
+    unmoved();
+    const r = run(cmd, masked);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /^reads: 1 masked and not running: not asked, for nothing starts them\nreads: all 2 can read/m);
+    assert.equal(existsSync(note), false);
+  }
+  unmoved();
+  const running = run(['move', sha], { ...asUnit, MASKED: one });
+  assert.equal(running.status, 3, running.stdout + running.stderr);
+  assert.match(running.stdout, /refused: release\.unreadable: 1 of 3 could not start again/);
+  assert.equal(read(note), `worldd@${one}.service cannot: systemd does not start it as its unit stands (LoadState=masked)\n`);
+
+  // Asked with the release's sha it takes the worlds the move takes: neither one whose row is archived nor one in a loop.
+  const loops = join(reads.env.WORLDS_ROOT, 'health', `${two}.log`);
+  mkdirSync(dirname(loops), { recursive: true });
+  writeFileSync(loops, [90, 60, 30].map((ago) => `${Date.now() - ago * 1000} exit crashed\n`).join(''));
+  assert.match(run(['reads', sha], { ...asUnit, ARCHIVED_ROW: one, LOAD: 'error' }).stdout, /refused: release\.unreadable: 1 of 1 /);
+  assert.match(read(note), /^souls-directory\.service cannot: /);
+  rmSync(loops);
+
+  // The way past a wrong `no` without a new cut: a reason, said in the log with how many it lets through. Blanks are none.
+  const reason = `the note is wrong: "$(id)" isn't read, 'said' twice`;
+  for (const cmd of [['reads', sha], ['move', sha]]) {
+    unmoved();
+    assert.equal(run(cmd, { ...asUnit, LOAD: 'error', RELEASE_READS_ANYWAY: ' \n' }).status, 3);
+    const r = run(cmd, { ...asUnit, LOAD: 'error', RELEASE_READS_ANYWAY: reason });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(`\n${r.stdout}`.includes(`\nwarn: release.unreadable: 3 of 3 could not start again (reads-check.txt on the machine names each and why), and the release goes on: ${reason}\n`), r.stdout);
+    assert.equal(read(note).trim().split('\n').length, 3, 'the note still names each');
+    if (cmd[0] === 'move') assert.match(r.stdout, /^move: deploy /m);
+  }
+
+  // The workflow's step runs the release.sh of the commit it releases: one from before the question goes on without it.
+  const step = read(join(here, '../../../../.github/workflows/release-v2.yml')).match(/- name: What a start reads\n[^]*?run: \|\n([^]*?)\n {6}#/)[1];
+  const tree = join(dirname(reads.env.LOG), 'tree'), copy = join(tree, 'v2/tools/ops/release/release.sh');
+  mkdirSync(dirname(copy), { recursive: true });
+  // as over ssh, the machine has none of this run's settings but those in the command
+  exe(join(tree, 'ssh'), 'shift\nunset RELEASE_READS_ANYWAY\nexec bash -c "$*"');
+  for (const [text, status, says, why = ''] of [[read(release), 3, /refused: release\.unreadable/], [read(release).replace(/^reads\(\)/m, 'was()'), 0, /^::warning::what a start reads is not asked/],
+    [read(release), 0, new RegExp(`^::warning title=What a start reads::3 of 3 could not start again .*, and the release goes on: ${reason.replace(/[$()]/g, '\\$&')} and more$`, 'm'), `${reason}\n  and more \n`], [read(release), 3, /refused: release\.unreadable/, ' ']]) {
+    writeFileSync(copy, text);
+    const r = spawnSync('bash', ['-eo', 'pipefail', '-c', step], { cwd: tree, encoding: 'utf8', env: { ...process.env, ...asUnit, LOAD: 'masked', SHA: sha, RELEASE_READS_ANYWAY: why, RELEASE_TARGET: 'machine.test', RELEASE_SSH: join(tree, 'ssh'), GITHUB_STEP_SUMMARY: join(tree, 'summary') } });
+    assert.equal(r.status, status, r.stdout + r.stderr);
+    assert.match(r.stdout, says);
+  }
 
   // An unhealthy directory: its previous program and unit go back, it is restarted on them, and the release stops
   // before the origin.
@@ -937,6 +1098,121 @@ test('rollback refuses a build from before #4954 for a world on a store generati
   assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${fresh} ${to} --from ${from} --leave-asleep --entries-within-s 300`]);
 });
 
+test('rollback of a whole site: a world the older build cannot read stays, one it cannot start is named apart, the others go back (#10197)', () => {
+  const m = join(dir, 'rollback-site'), data = join(m, 'data'), root = join(data, 'worlds'), log = join(m, 'log');
+  const [from, to] = ['f', '7'].map((c) => `1220${c.repeat(64)}`);
+  const [first, made, last, dead, lost] = ['a', 'b', 'c', 'd', 'e'].map((c) => `${c.repeat(32)}-${c.repeat(32)}-0`);
+  // The stand-in keeps each world's pin and ends as `deploy rollback` does: a world made since is refused before its pin
+  // (its header says its ground is in blocks); the pin of one whose old build does not start has moved by then; and one
+  // whose pin cannot be read.
+  exe(join(data, 'releases', sha, 'bin/deploy'), [
+    `if [ "$1" = pinned ]; then [ "$2" != ${lost} ] || exit 2; cat ${m}/pin-$2; exit; fi`,
+    `echo "$2" >> ${log}`,
+    `[ "$2" != ${made} ] || { echo 'refused: rollback.kept-unread: the new build keeps the world in ["checkpoint 2"]'; exit 1; }`,
+    `[ "$2" != ${lost} ] || { echo 'refused: store: no answer'; exit 1; }`,
+    `echo "$3" > ${m}/pin-$2`,
+    `[ "$2" != ${dead} ] || { echo 'refused: canary.not-serving: it does not start'; exit 1; }`].join('\n'));
+  writeFileSync(join(data, 'releases', sha, 'manifest.json'),
+    `{"commit":"${sha}","version":"0.198.1","files":[]}\n{"name":"worldd","hash":"${from}","path":"bin/worldd"}\n`);
+  for (const b of [from, to]) exe(join(root, 'builds', b, 'worldd'), '# generation-bad: ');
+  const back = (...worlds) => {
+    rmSync(log, { force: true });
+    for (const w of worlds) {
+      mkdirSync(join(root, 'worlds', w), { recursive: true });
+      writeFileSync(join(m, `pin-${w}`), `${from}\n`);
+      exe(join(data, 'releases', sha, 'moved', w), '');
+    }
+    const got = run(['rollback', to, from, ...worlds], { RELEASE_DATA: data, WORLDS_ROOT: root, RELEASE_ETC: join(m, 'etc') });
+    assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), worlds, 'each in turn, those after a refused one too');
+    const says = got.stdout.trim().split('\n'), moved = worlds.filter((w) => existsSync(join(data, 'releases', sha, 'moved', w)));
+    return { status: got.status, moved, says, named: says.filter((l) => /^refused: rollback\.(stayed|not-serving|pin-unknown): /.test(l)) };
+  };
+  const stays = `refused: rollback.stayed: ${made} did not go back and stays on ${from.slice(0, 16)}… (why is above, at each)`;
+  const one = back(first, made, last);
+  assert.equal(one.status, 3);
+  assert.deepEqual([one.says.at(-1), one.named, one.moved], [stays, [stays], [made]]);
+  assert.ok(existsSync(join(root, 'builds', from, 'worldd')), 'the build it still runs on is there');
+  // A world whose old build does not start has gone back by its pin and stands still: it is never said to have stayed.
+  const all = back(first, made, dead, lost, last);
+  assert.equal(all.status, 3);
+  assert.equal(all.named.length, 3, all.says.join('\n'));
+  assert.equal(all.named[0], stays);
+  assert.match(all.named[1], new RegExp(`^refused: rollback\\.not-serving: ${dead} is pinned to ${to.slice(0, 16)}… .*may stand still.*deploy <world> ${from} takes it forward again$`));
+  assert.match(all.named[2], new RegExp(`^refused: rollback\\.pin-unknown: ${lost} `));
+  assert.deepEqual(all.says.slice(-3), all.named, 'the last lines');
+  assert.deepEqual(all.moved, [made, lost], 'a world back on the old build is no longer one this release moved');
+  const whole = back(first, last);
+  assert.deepEqual([whole.status, whole.named, whole.moved], [0, [], []]);
+});
+
+test('rollback check says which build each world is pinned to and changes nothing', () => {
+  const m = join(dir, 'rollback-check'), data = join(m, 'data'), root = join(data, 'worlds'), log = join(m, 'log');
+  const [from, to, other] = ['f', '7', '5'].map((c) => `1220${c.repeat(64)}`);
+  const [on, off, lost] = ['a', 'b', 'c'].map((c) => `${c.repeat(32)}-${c.repeat(32)}-0`);
+  // The stand-in logs every call, so one that isn't `pinned` would show.
+  exe(join(data, 'releases', sha, 'bin/deploy'), [`echo "$*" >> ${log}`, `cat ${m}/pin-$2`].join('\n'));
+  writeFileSync(join(data, 'releases', sha, 'manifest.json'), `{"commit":"${sha}"}\n{"name":"worldd","hash":"${from}","path":"bin/worldd"}\n`);
+  exe(join(root, 'builds', to, 'worldd'), '# generation-bad: ');
+  for (const w of [on, off, lost]) exe(join(data, 'releases', sha, 'moved', w), '');
+  writeFileSync(join(m, `pin-${on}`), `${from}\n`);
+  writeFileSync(join(m, `pin-${off}`), `${other}\n`);
+  const env = { RELEASE_DATA: data, WORLDS_ROOT: root, RELEASE_ETC: join(m, 'etc') };
+  const good = run(['rollback', 'check', to, from, on], env);
+  assert.equal(good.status, 0, good.stdout + good.stderr);
+  assert.match(good.stdout, new RegExp(`${on} is pinned to ${from.slice(0, 16)}…\nrollback check: nothing was changed\n$`));
+  const bad = run(['rollback', 'check', to, from, on, off, lost], env);
+  assert.equal(bad.status, 3);
+  assert.match(bad.stdout, new RegExp(`rollback\\.wrong-from: ${off} is pinned to ${other}, not`));
+  assert.match(bad.stdout, new RegExp(`rollback\\.wrong-from: ${lost} is pinned to a build that could not be read, not`));
+  assert.match(bad.stdout, new RegExp(`refused: rollback\\.would-stay: ${off} ${lost} would not go back .*\n$`));
+  assert.match(run(['rollback', 'check', other, from, on], env).stdout, /rollback\.to-missing/);
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [on, on, off, lost].map((w) => `pinned ${w}`));
+  for (const w of [on, off, lost]) assert.ok(existsSync(join(data, 'releases', sha, 'moved', w)));
+  assert.ok(!existsSync(join(root, 'release.lock')), 'a look holds no lock');
+});
+
+test('the engine\'s release and rollback name one machine, are a dry run unless told otherwise, and name a value that is missing', () => {
+  for (const [f, jobs] of [['release-v2.yml', 1], ['rollback-v2.yml', 2]]) {
+    const yml = readFileSync(join(here, '../../../../.github/workflows', f), 'utf8');
+    const by = yml.slice(yml.indexOf('  workflow_dispatch:'), yml.indexOf('\npermissions:'));
+    const input = (name) => new RegExp(`\\n {6}${name}:\\n((?: {8}.*\\n)+)`).exec(`${by}\n`)[1];
+    assert.match(input('target'), /options: \[production\]\n {8}default: production\n/, f);
+    assert.match(input('dry_run'), /type: boolean\n {8}default: true\n/, f);
+    // Each job's own check, run as the runner runs it, up to where it hides the values.
+    const checks = [...yml.matchAll(/\n( {10}missing=\n[^]*?)\n {10}echo "::add-mask::/g)].map((c) => c[1]);
+    assert.equal(checks.length, jobs, f);
+    for (const c of checks) {
+      const say = (env) => spawnSync('bash', ['-e', '-c', c], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+      const all = { SIM_DEPLOY_HOST: 'h', SIM_DEPLOY_USER: 'u', HAS_KEY: 'true', HAS_KNOWN_HOSTS: 'true' };
+      assert.deepEqual([say(all).status, say(all).stdout], [0, ''], f);
+      const keyless = say({ ...all, HAS_KEY: 'false' });
+      assert.equal(keyless.status, 1);
+      assert.match(keyless.stdout, /^::error::This job did nothing: the environment production has no value for DEPLOY_SSH_KEY\. Set it/);
+      assert.match(say({}).stdout, /no value for SIM_DEPLOY_HOST SIM_DEPLOY_USER DEPLOY_SSH_KEY SIM_DEPLOY_KNOWN_HOSTS\./);
+    }
+  }
+  // Its last line is the real one's command, without a world's name; one that could not run says so instead.
+  const m = join(dir, 'rollback-step'), w = `${'a'.repeat(32)}-${'b'.repeat(32)}-0`;
+  const step = readFileSync(join(here, '../../../../.github/workflows/rollback-v2.yml'), 'utf8')
+    .match(/- name: deploy rollback, world by world\n[^]*?run: \|\n([^]*?)\n {6}- name/)[1];
+  const does = (dry, says, code) => {
+    exe(join(m, 'v2/tools/ops/release/release.sh'), `echo "$*" > ${m}/args\n${says}\nexit ${code}`);
+    const got = spawnSync('bash', ['-e', '-c', step], { cwd: m, encoding: 'utf8',
+      env: { PATH: process.env.PATH, RUNNER_TEMP: m, GITHUB_STEP_SUMMARY: join(m, 'summary'), TO: 'T', FROM: 'F', WORLDS: w, DRY_RUN: dry } });
+    return { code: got.status, args: readFileSync(join(m, 'args'), 'utf8').trim(), last: got.stdout.trim().split('\n').at(-1) };
+  };
+  const real = 'Nothing was changed. The real switch back: gh workflow run rollback-v2.yml --ref main -f target=production -f to=T -f from=F -f worlds="<the same worlds>" -f dry_run=false';
+  assert.deepEqual(does('true', 'echo fine', 0), { code: 0, args: `remote rollback check T F ${w}`, last: real });
+  assert.deepEqual(does('true', "echo 'refused: rollback.would-stay: [world]'", 3), { code: 3, args: `remote rollback check T F ${w}`, last: real });
+  assert.match(does('true', "echo 'refused: rollback.to-missing: T'", 3).last, /^Nothing was changed\. A real switch back would stop here too/);
+  assert.equal(does('', 'echo fine', 0).args, `remote rollback check T F ${w}`, 'only the word false is a real one');
+  assert.deepEqual(does('false', 'echo gone', 0), { code: 0, args: `remote rollback T F ${w}`, last: 'gone' });
+  // A rollback's dry run only looks: both of its jobs change something under dry_run=false alone.
+  const back = readFileSync(join(here, '../../../../.github/workflows/rollback-v2.yml'), 'utf8');
+  assert.match(back, /look=check\n {10}\[ "\$DRY_RUN" != false \] \|\| look=\n[^]*?remote rollback \$look "\$TO"/);
+  assert.match(back, /reseed-undo "\$RESEED" check [^\n]*\n {10}\[ "\$DRY_RUN" = false \] \|\| \{[^\n]*exit 0; \}\n[^\n]*reseed-undo "\$RESEED" run /);
+});
+
 test('move: a world whose rehearsal fails keeps its build and the other worlds move; the canary\'s, or any later failure, stops the move', async () => {
   const m = join(dir, 'kept'), data = join(m, 'data'), root = join(data, 'worlds'), rel = join(data, 'releases', sha);
   const log = join(m, 'log');
@@ -1105,7 +1381,9 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
   // logs every other call. curl answers the directory 401, or 500 while BAD_DIRECTORY is set.
   exe(join(shim, 'systemctl'), `case "$*" in
   "is-active --quiet souls-place.service") [ -n "$BUSY" ] ;;
-  "is-active --quiet souls-host.service") [ -z "$PATH_FAILED" ] && [ -z "$HOST_DOWN" ] ;;
+  "is-active --quiet souls-host.service") [ -z "$PATH_FAILED$HOST_DOWN$HOST_ENDS" ] ;;
+  "is-active souls-host.service") if [ -n "$PATH_FAILED" ]; then echo failed; elif [ -n "$HOST_ENDS" ]; then echo activating; elif [ -n "$HOST_DOWN" ]; then echo inactive; else echo active; fi ;;
+  "is-active "souls-*) echo active ;;
   "is-failed --quiet souls-host.service") [ -n "$PATH_FAILED" ] ;;
   "is-active --quiet souls-usage.timer") [ -z "$USAGE_DOWN" ] ;;
   "is-active --quiet "*) exit 0 ;;
@@ -1186,6 +1464,17 @@ esac`);
   assert.match(down.stdout, /refused: release\.host-agent-missing: souls-host\.service does not start .*; nothing renamed/);
   unchanged('a host agent that does not start');
   assert.deepEqual(restarts(), ['enable --now souls-host.service']);
+  rmSync(log);
+
+  // One that ends at each start and waits for its next: it does not stop the release that may mend it, is stopped for the
+  // renames, started again after them, and named when it still does not run.
+  const ends = run(['placement', sha, 'run'], { ...env, BUSY: '1', RELEASE_PLACE_WAIT_S: '1', HOST_ENDS: '1' });
+  assert.equal(ends.status, 3, ends.stdout + ends.stderr);
+  assert.match(ends.stdout, /refused: release\.placement-busy/, 'not refused for the host agent');
+  unchanged('a host agent that ends at each start');
+  assert.match(ends.stdout, /^placement: souls-host\.service ended at each start .*: stopped, started again with the others$/m);
+  assert.match(ends.stdout, /^placement: warning: souls-host\.service is not active after its reset/m);
+  assert.deepEqual(restarts(), ['stop souls-host.service', 'start souls-host.service']);
   rmSync(log);
 
   // A directory that does not answer on the new catalogue: all of it goes back, and it is restarted on the previous one.
@@ -1376,25 +1665,42 @@ exit $m`);
   put(join(etc, 'host.key'), 'ab'.repeat(32));
   put(join(etc, 'secrets.env'), 'DIRECTORY_STORE_URL=s3:https://store.test/worlds\nexport SOULS_BACKUP_URL="s3:https://store.test/backup"\nSOULS_BACKUP_KEY_FILE=/a/key\n');
   for (const w of KINDS_OF_WORLD) for (const f of ['world.json', 'facts.json', 'boot']) if (w !== 'broken-folder-1' || f !== 'boot') put(join(worlds, w, f), `${w}'s ${f}\n`);
-  const down = join(m, 'directory-down'), hostDown = join(m, 'host-down'), within = join(m, 'within.log');
+  const down = join(m, 'directory-down'), hostDown = join(m, 'host-down'), within = join(m, 'within.log'), slow = join(m, 'agent-slow'), mended = join(m, 'agent-mended');
   put(join(etc, 'directory.args'), '--listen 127.0.0.1:1\n');
   // A unit is up or down by a file. MADE_IN_THE_PAUSE: a world whose placement the host agent finishes as it stops.
-  // KILL_AT: the release is killed once that call is done.
+  // KILL_AT: the release is killed once that call is done. AGENT_ENDS: the host agent ends at each start, but answers the
+  // first ask; the release's start of it is on the new ops/ and stays up.
   exe(join(shim, 'systemctl'), `case "$*" in is-*) ;; *) echo "$*" >> ${log} ;; esac
 case "$*" in
   "is-active --quiet souls-place.service"|"is-failed "*) exit 1 ;;
   "is-active --quiet souls-directory.service") [ ! -e ${down} ]; exit ;;
-  "is-active --quiet souls-host.service") [ ! -e ${hostDown} ]; exit ;;
+  "is-active --quiet souls-host.service") [ ! -e ${hostDown} ] && { [ -z "$AGENT_ENDS" ] || [ -e ${mended} ]; }; exit ;;
+  "is-active souls-directory.service") [ -e ${down} ] || echo active; exit ;;
+  "is-active souls-host.service") if [ -n "$AGENT_ENDS" ] && [ ! -e ${mended} ]; then echo activating; elif [ ! -e ${hostDown} ]; then echo active; fi; exit ;;
   "stop souls-directory.service") touch ${down} ;;
   "start souls-directory.service"|"restart souls-directory.service") [ -n "$DIRECTORY_DEAD" ] || rm -f ${down} ;;
   "stop souls-host.service") touch ${hostDown}
     [ -z "$MADE_IN_THE_PAUSE" ] || { mkdir -p "${worlds}/$MADE_IN_THE_PAUSE"; for f in world.json facts.json boot; do echo "$MADE_IN_THE_PAUSE's $f" > "${worlds}/$MADE_IN_THE_PAUSE/$f"; done; } ;;
-  "start souls-host.service"|"restart souls-host.service"|"enable --now souls-host.service") rm -f ${hostDown} ;;
+  "restart souls-host.service") if [ -n "$AGENT_DEAD" ]; then touch ${hostDown}; else rm -f ${hostDown}; fi; [ -z "$AGENT_SLOW" ] || echo x > ${slow} ;;
+  "start souls-host.service"|"enable --now souls-host.service") rm -f ${hostDown}; touch ${mended} ;;
 esac
 [ "$*" != "$KILL_AT" ] || kill -9 $PPID`);
   // what \`timeout -k 5 <seconds> <command>\` allows, and the command
   exe(join(shim, 'timeout'), `echo "$3" >> ${within}; shift 3; exec "$@"`);
-  exe(join(shim, 'curl'), `if [ -e ${down} ]; then echo 500; else echo 401; fi`);
+  // PAUSES: the host agent knows the pause (#9694). It answers while it runs and says whether the list stands; it is asked
+  // with the key on stdin. The first ask in the pause still counts a placement, whose world is then made.
+  const told = join(m, 'placing.log');
+  exe(join(shim, 'curl'), `case "$*" in *7340/v1/placing)
+  if [ -s ${slow} ]; then echo 'no answer yet' >> ${log}; if grep -q xx ${slow}; then rm ${slow}; else echo xx > ${slow}; fi; exit 7; fi
+  [ -n "$PAUSES" ] && [ ! -e ${hostDown} ] && grep -q "Bearer ${'ab'.repeat(32)}" || exit 7
+  if [ -n "$AGENT_WAS_OLD" ] && [ "$(grep -c '^restart souls-host.service' ${log})" -gt 1 ]; then echo '{"refused":"host-verb-unknown"}'; exit; fi
+  if [ -n "$AGENT_ENDS" ] && [ ! -e ${mended} ]; then [ ! -e ${told} ] || exit 7; touch ${told}; fi
+  if [ ! -e ${lib}/.placement.renaming ]; then echo '{"placing":0,"paused":false}'; exit; fi
+  if [ ! -e ${told} ] && [ -n "$MADE_IN_THE_PAUSE" ]; then touch ${told}; echo '{"placing":1,"paused":true}'
+    mkdir -p "${worlds}/$MADE_IN_THE_PAUSE"; for f in world.json facts.json boot; do echo "$MADE_IN_THE_PAUSE's $f" > "${worlds}/$MADE_IN_THE_PAUSE/$f"; done; exit; fi
+  echo '{"placing":'"\${STUCK:-0}"',"paused":true}'; exit ;;
+esac
+if [ -e ${down} ]; then echo 500; else echo 401; fi`);
   exe(join(shim, 'sync'), 'exit 0');
   // Every rename while the list of them is open, counted; the STOP_ATth is made and the release killed before its next line.
   exe(join(shim, 'mv'), `/bin/mv "$@" || exit 1
@@ -1434,7 +1740,7 @@ const BEFORE = Array(5).fill('before');
 
 test('placement: a template is replaced only when every world has its support in the bucket; otherwise the whole placement waits, says so, and a rerun does it (#9562)', () => {
   const p = placementMachine('support');
-  const untouched = () => { const t = { ...p.all(p.lib), ...p.all(p.etc) }; delete t['support-check.txt']; return t; }, first = untouched(), worldsFirst = p.all(p.worlds);
+  const untouched = () => { const t = { ...p.all(p.lib), ...p.all(p.etc) }; delete t['support-check.txt']; delete t['support-ahead.txt']; return t; }, first = untouched(), worldsFirst = p.all(p.worlds);
   const waits = (r, why) => {
     assert.equal(r.status, 0, `the release goes on: ${r.stdout}${r.stderr}`);
     assert.match(r.stdout, why);
@@ -1449,6 +1755,32 @@ test('placement: a template is replaced only when every world has its support in
   const quiet = (r) => { for (const word of ['store.test', p.etc, ...KINDS_OF_WORLD]) assert.ok(!(r.stdout + r.stderr).includes(word), `${word}: ${r.stdout}${r.stderr}`); };
   const noted = () => p.lines(join(p.etc, 'support-check.txt'));
   // Asked with the store settings a world ships its own with.
+  // A dry run says already whether the run would wait, and for how many: not for a world whose support is only not there
+  // yet, which the run ships, nor for a copy that does not fit where the run replaces it. It ships nothing itself.
+  const named = () => p.lines(join(p.etc, 'support-ahead.txt'));
+  const ahead = (more, why, names) => {
+    const r = p.place('check', more);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, why);
+    assert.match(r.stdout, /; check only, nothing changed$/m);
+    assert.deepEqual(untouched(), first, 'a check changes nothing');
+    assert.deepEqual(readdirSync(p.bucket), []);
+    assert.deepEqual(named(), names);
+    quiet(r);
+  };
+  const UNFIT = 'there but does not fit: support (made from eden-2026; ', broken = `broken-folder-1 ${NOTHING}`;
+  ahead({}, /^warn: release\.placement-waits: a run now would wait, and new worlds would be made as before: a release cannot ship the support of 1 world \(1 nothing left to ship\), named in support-ahead\.txt \(/m, [broken]);
+  for (const life of ['archived)', 'asleep)', 'held; the log: whole)', 'stopped)', 'running)']) ahead({ ODD: 'held-1', ODD_WHY: UNFIT + life }, /support of 1 world \(1 nothing/, [broken]);
+  for (const why of [`${UNFIT}not serving, not known to be stopped)`, 'there but does not fit: support; not replaced, for the bucket\'s entries has a and the folder has not (made from eden-2026; asleep)', 'could not be judged: its row: no lineage']) {
+    ahead({ ODD: 'held-1', ODD_WHY: why }, /support of 2 worlds \(/, [broken, `held-1 ${why}`]);
+  }
+  for (const more of [{ BUCKET_DOWN: '1' }, { GARBLED: 'held-1' }, { UNREAD: 'held-1' }]) assert.match(p.place('check', more).stdout, /^warn: release\.placement-waits: a run now would wait, and new worlds would be made as before: the bucket could not be asked /m);
+  p.put(join(p.etc, 'support-missing'), 'broken-folder-1\n');
+  assert.match(p.place('check').stdout, /^placement: a run would wait for no world's support$/m);
+  assert.deepEqual([...named(), ...noted()], []);
+  rmSync(join(p.etc, 'support-missing'));
+  assert.ok(p.lines(p.asked).every((l) => l.startsWith('support-ship --in-release --check ')), 'it only asks');
+  rmSync(p.asked);
   waits(p.place('run', { BUCKET_DOWN: '1' }), /^warn: release\.placement-waits: the bucket could not be asked which worlds have their support \(ops support-ship --check exited 3\)/m);
   assert.deepEqual(p.lines(p.asked), ['', ' --check'].map((c) => `support-ship --in-release${c} backup=s3:https://store.test/backup key=/a/key`));
   assert.deepEqual(noted(), []);
@@ -1552,7 +1884,9 @@ test('placement: stopped at any of its renames, every world keeps a way back, an
     delete files['renames.log'];
     // before the first rename is listed, a check goes on as any does, and clears what the killed run had only prepared
     const kept = (all) => Object.fromEntries(Object.entries(all).filter(([f]) => n > 1 || !/(^|\/)\.(templates\.next\/|[a-z.]+\.new)/.test(f)));
-    assert.deepEqual(kept(p.all(p.m)), kept(files), `${at}: a check changes nothing`);
+    const looked = p.all(p.m);
+    for (const f of ['ops.log', 'within.log']) { delete looked[f]; delete files[f]; } // what was asked, as the stand-ins note it
+    assert.deepEqual(kept(looked), kept(files), `${at}: a check changes nothing`);
     // With the bucket out of reach the rerun puts everything back and waits: never half of each.
     if (n === between || n === steps.length) {
       const waits = p.place('run', { BUCKET_DOWN: '1' });
@@ -1605,6 +1939,72 @@ test('placement: a world made between the ship and the pause has its support in 
     const own = k.read(join(k.bucket, 'late-1')) === "late-1's boot\n", template = k.read(join(k.tpl, 'eden-2026/template')) === 'pins old lineage old\n';
     assert.ok(own || template, at);
     assert.equal(k.place().status, 0, at);
+    k.whole(at);
+    assert.equal(k.read(join(k.bucket, 'late-1')), "late-1's boot\n", at);
+  }
+});
+
+test('placement: a host agent that knows the pause runs through it and restarts once, on the release\'s ops/; killed anywhere, the next run ends the pause (#9694)', () => {
+  const machine = (name) => { const p = placementMachine(name); p.put(join(p.etc, 'support-missing'), 'broken-folder-1\n'); return p; };
+  const calls = (p) => p.lines(p.log).filter((l) => /^(stop|start|restart) /.test(l));
+  const list = (p) => join(p.lib, '.placement.renaming');
+  const late = { PAUSES: '1', MADE_IN_THE_PAUSE: 'late-1' };
+  const p = machine('agent-stays'), ran = p.place('run', late);
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  p.whole('the agent stays');
+  assert.deepEqual(calls(p), ['stop souls-directory.service', 'restart souls-host.service', 'start souls-directory.service']);
+  assert.equal(p.read(join(p.bucket, 'late-1')), "late-1's boot\n", 'the world being placed as the pause began is finished, then shipped');
+  const steps = p.lines(p.renames).length;
+
+  // A placement that never ends, or a bucket that cannot be asked in the pause: nothing is replaced and the pause is over.
+  const stuck = machine('agent-stuck'), busy = stuck.place('run', { PAUSES: '1', STUCK: '1', RELEASE_PLACE_WAIT_S: '1' });
+  assert.equal(busy.status, 3, busy.stdout + busy.stderr);
+  assert.match(busy.stdout, /refused: release\.placement-busy: the host agent or souls-place\.service was still placing a world after 1 s; nothing renamed/);
+  const waits = machine('agent-waits');
+  assert.match(waits.place('run', { ...late, SHIP_FAILS_FOR: 'late-1' }).stdout, /^warn: release\.placement-waits: /m);
+  for (const q of [stuck, waits]) {
+    assert.deepEqual([q.live(), existsSync(list(q)), calls(q)], [BEFORE, false, []]);
+    q.running('not paused any more');
+  }
+  // One that ends at each start, but answers in the moment it is asked: it is stopped for the renames, not waited for.
+  const ends = machine('agent-ends'), mends = ends.place('run', { PAUSES: '1', AGENT_ENDS: '1', RELEASE_PLACE_WAIT_S: '1' });
+  assert.equal(mends.status, 0, mends.stdout + mends.stderr);
+  ends.whole('an agent that ends at each start');
+  assert.deepEqual(calls(ends), ['stop souls-host.service', 'stop souls-directory.service', 'start souls-directory.service', 'start souls-host.service']);
+
+  // The new catalogue does not answer: all of it goes back, and the agent restarts on the ops/ from before.
+  const dead = machine('agent-dead'), back = dead.place('run', { PAUSES: '1', DIRECTORY_DEAD: '1' });
+  assert.equal(back.status, 3, back.stdout + back.stderr);
+  assert.deepEqual([dead.live(), existsSync(list(dead))], [BEFORE, false]);
+  assert.deepEqual(calls(dead).filter((l) => l.includes('host')), Array(2).fill('restart souls-host.service'));
+
+  // The ops/ from before do not know the question (#9694): the agent on them refuses it, which is an answer, no warning.
+  const old = machine('agent-was-old'), known = old.place('run', { PAUSES: '1', DIRECTORY_DEAD: '1', AGENT_WAS_OLD: '1', RELEASE_HOST_WAIT_S: '1' });
+  assert.equal(known.status, 3, known.stdout + known.stderr);
+  assert.deepEqual(calls(old).filter((l) => l.includes('host')), Array(2).fill('restart souls-host.service'));
+  assert.doesNotMatch(known.stdout, /does not answer after its restart/);
+
+  // The agent does not listen at once after its restart: the directory, which would send it a click, starts when it does.
+  const slow = machine('agent-slow'), slowly = slow.place('run', { PAUSES: '1', AGENT_SLOW: '1' });
+  assert.equal(slowly.status, 0, slowly.stdout + slowly.stderr);
+  assert.doesNotMatch(slowly.stdout, /does not answer/);
+  assert.deepEqual(slow.lines(slow.log).filter((l) => /^((stop|start|restart) |no answer)/.test(l)),
+    ['stop souls-directory.service', 'restart souls-host.service', 'no answer yet', 'no answer yet', 'start souls-directory.service']);
+  // Neither the agent nor the directory comes up on the new ones: said, and put back without the five minutes for a placement.
+  const none = machine('agent-gone'), since = Date.now(), gone = none.place('run', { PAUSES: '1', DIRECTORY_DEAD: '1', AGENT_DEAD: '1', RELEASE_HOST_WAIT_S: '1' });
+  assert.equal(gone.status, 3, gone.stdout + gone.stderr);
+  assert.match(gone.stdout, /^placement: warning: souls-host\.service does not answer after its restart: New world is not placing/m);
+  assert.deepEqual([none.live(), existsSync(list(none))], [BEFORE, false]);
+  assert.ok(Date.now() - since < 60_000, `${Date.now() - since} ms`);
+
+  for (const stop of [...['stop souls-directory.service', 'restart souls-host.service', 'start souls-directory.service'].map((KILL_AT) => ({ KILL_AT })), ...Array.from({ length: steps }, (_, i) => ({ STOP_AT: String(i + 1) }))]) {
+    const at = JSON.stringify(stop), k = machine(`agent-${Object.values(stop)[0].replaceAll(' ', '-')}`);
+    assert.equal(k.place('run', { ...late, ...stop }).signal, 'SIGKILL', at);
+    assert.equal(existsSync(k.hostDown), false, `${at}: the agent runs`);
+    assert.match(k.place('check').stdout, new RegExp(`^warn: release\\.placement-paused: .*no new world is made until.* release\\.sh placement ${sha} run$`, 'm'), at);
+    const again = k.place('run', { PAUSES: '1' });
+    assert.equal(again.status, 0, at + again.stdout + again.stderr);
+    assert.match(again.stdout, /^placement: that run had stopped or paused .*souls-host\.service: started again$/m);
     k.whole(at);
     assert.equal(k.read(join(k.bucket, 'late-1')), "late-1's boot\n", at);
   }
@@ -2071,7 +2471,7 @@ test('the release log: every command `remote` runs prints no world, folder, host
   // Any other command, whatever it ends as: the next adds to the file, and an unknown world's refusal names none.
   for (const args of [['verify', sha], ['entries', 'plan', sha], ['mailbox', 'plan'], ['inbox', 'plan'], ['eden-alias', 'plan'], ['bodies', 'worlds', join(m, 'none.tar')],
     ['stream', 'binding'], ['front-door', 'plan', sha], ['placement', sha, 'check'], ['news', sha, '0.1', 'https://example.net/x', '2026-01-01'],
-    ['rollback', hash('1'), hash('2'), worlds[0]], ['move', sha, world('f', 9)], ['reseed', sha, 'check'], ['reseed-undo', '20260101T000000Z', 'check']]) clean(run(['remote', ...args], env), args.join(' '));
+    ['rollback', hash('1'), hash('2'), worlds[0]], ['rollback', 'check', hash('1'), hash('2'), worlds[0]], ['move', sha, world('f', 9)], ['reseed', sha, 'check'], ['reseed-undo', '20260101T000000Z', 'check']]) clean(run(['remote', ...args], env), args.join(' '));
   assert.match(readFileSync(kept, 'utf8'), /keeps its build[\s\S]*release\.no-such-world: ffff/);
   // The bundle's stage: its own way to the machine.
   const bundle = join(m, 'bundle');

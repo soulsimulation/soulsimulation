@@ -14,7 +14,7 @@ exporter writes, how many rows a Soul's copy held, and the id scope.
 
 | World | Template | Rows | Queries |
 | --- | --- | --- | --- |
-| `eden` | `worlds/templates/eden-2026.json` | 10,414 | 116 |
+| `eden` | `worlds/templates/eden-2026.json` | 10,412 | 116 |
 | `mars` | `worlds/templates/mars-two.json` (the Mars campus: Chiba, Mimos, the kitchen, the camps) | 210 | 108 |
 | `hamlet` | `worlds/templates/hello-hamlet.json` (the small world: a cottage, three halls, a pond) | 66 | 42 |
 
@@ -31,8 +31,9 @@ such a Soul's copy on 5 December 2026: every named row, through the client's own
 upstairs windows, which moved every later id by up to 39 (each accepted row found again by its name; no answer changed). No id is invented. A second
 export and seed of the hamlet gave the same hash, ids and names.
 
-**Before scoring, a runner checks the world is the one the set was written for:** the facts file's hash, and that
-every accepted id still names the row the file says (`name`). A world that differs is not scored; the set is updated
+**Before scoring, a runner checks the world is the one the set was written for:** the hash of its facts, and that
+every accepted id still names the row the file says (`name`). Each kind's own hash is left out of it (`factsSha`): it
+changes with every change to the kind's drawing, and no search reads it. A world that differs is not scored; the set is updated
 instead, in its own change (see "When a world changed"). `tools/client-eval/search-facts.test.mjs` compares the hashes
 without an engine, in the pull request that changes a template or a map and daily; the runner itself runs daily
 (`v2/tools/ci.sh`, `search-score`).

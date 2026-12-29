@@ -143,6 +143,8 @@
   },
   "text": {
     "card": "A pressed wet sheet retaining 10 g fibre and 20 g water; carry it by hand.",
+    "damp_paper": "damp paper",
+    "paper_making": "paper making",
     "paper": "paper",
     "wet_sheet": "wet sheet",
     "howto": "With a free hand, approach the wet sheet and touch its grip to take it, then set it down. It remains wet: this kind has no drying or writing form."
@@ -151,7 +153,9 @@
     "text": "card",
     "category": "paper",
     "synonyms": [
-      "wet_sheet"
+      "wet_sheet",
+      "damp_paper",
+      "paper_making"
     ]
   },
   "howtos": {

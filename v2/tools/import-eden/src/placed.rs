@@ -18,7 +18,7 @@
 //!   two floors, its row in the lower floor's field 21.
 //!
 //! Every place has no support of its own (as a creator's place without one), and each floor's, room's and window's
-//! origin (field 1) is `<def>/<key>`, the import's `<thing id>/<key>` with the def for the thing, so a room's kind reads
+//! origin (field 1) is `<def>/<key>` (a creator's own building has no def: `<kind>/<key>`, #11540), the import's `<thing id>/<key>` with the def for the thing, so a room's kind reads
 //! as a template room's (`furnish`). A door has none, so the page draws it as a thing placed live. A window with no room, a doorway to itself or to nothing there, and a flight within one storey
 //! are left out, as the import leaves them (it has no such building at a def's defaults).
 
@@ -94,7 +94,11 @@ pub fn ops(
     next: &mut u64,
 ) -> R<Vec<Op>> {
     let t = json::parse(&need_section(entry)?.to_json())?;
-    let def = s(&t, "def")?;
+    // A creator's own building (#11540) has no def of the library: the page draws it by its kind's own look, and its
+    // rooms and floors are named after its kind.
+    let def = t.get("def").and_then(Json::str);
+    let named = def.or_else(|| entry.get("kind").and_then(replica::rules::json::Value::str));
+    let named = named.ok_or("the building has no name")?;
     let said = |key: &str| {
         entry
             .get("text")
@@ -108,7 +112,7 @@ pub fn ops(
         *next += 1;
         n
     };
-    let origin = |key: &str| Value::Bytes(format!("{def}/{key}").into_bytes());
+    let origin = |key: &str| Value::Bytes(format!("{named}/{key}").into_bytes());
     let words = |text: &str| Value::Bytes(sha256(text.as_bytes()).to_vec());
     let place =
         |name: u64, kind: Name, parent: Ref, at: Spot, fields: BTreeMap<u64, Value>| Op::Place {
@@ -120,7 +124,9 @@ pub fn ops(
             fields,
         };
 
-    fields.insert(F_DEF, Value::Bytes(def.as_bytes().to_vec()));
+    if let Some(def) = def {
+        fields.insert(F_DEF, Value::Bytes(def.as_bytes().to_vec()));
+    }
     if let Some(sol) = t.get("solids") {
         fields.insert(F_SOLIDS, points(sol)?);
     }
@@ -227,6 +233,10 @@ pub fn ops(
             }
             if let Some(sol) = d.get("solids") {
                 df.insert(F_SOLIDS, points(sol)?);
+            }
+            // A creator's own says how large the door is, in thousandths (#11540).
+            if let Some(k) = d.get("scale").and_then(Json::int).filter(|k| *k != 1_000) {
+                df.insert(super::F_SCALE, i(k.saturating_mul(1_000)));
             }
             if let Some(p) = d.get("params").and_then(Json::str) {
                 df.insert(F_PARAMS, Value::Bytes(p.as_bytes().to_vec()));
@@ -441,7 +451,14 @@ pub fn way_ops(
 /// Counted from the rows the entry declares, with no sum over their lengths: the edit intake calls it on a creator's
 /// record before the world checks the edit (#6859).
 pub fn way_ids_most(entry: &replica::rules::json::Value) -> Option<u64> {
-    let (_, w, _) = crate::entry_ways(entry).ok()??;
-    let links = (w.stairs.len() + w.ladders.len()) as u64;
-    Some((w.floors.len() as u64).saturating_add(links.saturating_mul(3)))
+    // One that is walked along its line gets one floor (#11070), whatever its ways.
+    let deck = matches!(replica::kinds::ways::Deck::read(entry), Ok(Some(_)));
+    // One that is a doorway by itself gets one link (#11141), on the open ground.
+    let gate = matches!(replica::kinds::ways::Gateway::read(entry), Ok(Some(_)));
+    let ways = crate::entry_ways(entry).ok().flatten().map(|(_, w, _)| {
+        let links = (w.stairs.len() + w.ladders.len()) as u64;
+        (w.floors.len() as u64).saturating_add(links.saturating_mul(3))
+    });
+    let more = u64::from(deck) + u64::from(gate);
+    (more > 0 || ways.is_some()).then(|| ways.unwrap_or(0).saturating_add(more))
 }

@@ -247,6 +247,26 @@
       "expect": {"verdict": "yes", "read": [["c1/field/29", "playing"], ["c1/field/28", "white"]]}
     },
     {
+      "name": "move_white_without_its_promotion",
+      "act": {"this": "c1", "form": "move_white", "args": {"from": 12, "to": 28}},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "c1": {
+            "kind": "eden:chess_table",
+            "fields": {"phase": "playing"},
+            "links": {"white": ["b1"], "black": ["b2"]},
+            "slots": {}
+          },
+          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "b3": {"hands": {"left": null, "right": null}, "links": {"soul": ["s3"]}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes", "read": [["c1/field/29", "playing"], ["c1/field/28", "white"]]}
+    },
+    {
       "name": "move_white_before_the_game_begins",
       "act": {"this": "c1", "form": "move_white", "args": {"from": 12, "to": 28, "promotion": 0}},
       "state": {

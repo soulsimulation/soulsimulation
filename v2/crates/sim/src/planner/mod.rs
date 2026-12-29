@@ -43,6 +43,7 @@
 //!   ends in the same state. The planner works while the clock commits, records and waits for its next tick.
 
 use crate::host::{Planned, Wants};
+use crate::links::locks::DOOR_LOCKED;
 use crate::walk::World;
 use crate::walk::town::{Rebuilt, Town};
 use replica::effects::{Part, Refusal};
@@ -113,6 +114,19 @@ fn no_way(why: String) -> Refusal {
     }
 }
 
+/// A walk to a stand point `by` rests on (`None`: one the asker is not told of), before a move no other free place
+/// reaches from.
+fn none_free(by: Option<Id>) -> Refusal {
+    Refusal {
+        name: crate::commit::bind::NONE_FREE,
+        detail: format!(
+            "{} stands where this is done from, and no other place that reaches is free; next: wait until they leave, or \
+             do something else",
+            by.map_or_else(|| "somebody".to_owned(), replica::world_model::show)
+        ),
+    }
+}
+
 /// A point, µm, as the words of a refusal: millimetres.
 fn mm(p: Vec3) -> String {
     let mm = |um: i64| (um + 500 * um.signum()) / 1000;
@@ -153,11 +167,14 @@ pub enum FormQuery {
         /// The footprint of the thing a form's walk goes to, its corners in `node`'s frame (`at` its middle), and
         /// whether the walk ends on it: the walk ends within `reach` of its outline, not of `at`, or on it (#4072,
         /// [`crate::spots::within_footprint`]).
-        ring: Option<([Vec3; 4], bool)>,
+        ring: Option<Box<([Vec3; 4], bool)>>,
         /// An approach's aim (#3688): `at` moved short toward the body, in `node`'s frame. The walk ends near it when a
         /// body may stand there, else near `at`. Chosen here, not on the clock: finding a place to stand is a route
         /// search.
         aim: Option<Vec3>,
+        /// Another body rests on `at`, on floor `node`, and a move follows the walk: it ends on another place that move
+        /// reaches from ([`crate::spots::past_taken`]), or is refused [`crate::commit::bind::NONE_FREE`].
+        taken: Option<Box<crate::spots::Taken>>,
     },
     Line {
         to: Vec3,
@@ -253,6 +270,8 @@ pub struct Planner {
     behind: bool,
     /// Questions whose answers panicked, caught there (each refused [`FAILED`]).
     pub panics: u64,
+    /// What to tell the walk just refused at a locked door (#11442).
+    said: Option<String>,
     /// A test's forced panic in this body's answers.
     #[cfg(test)]
     fault: Option<Id>,
@@ -264,6 +283,7 @@ impl Planner {
             town,
             behind: false,
             panics: 0,
+            said: None,
             #[cfg(test)]
             fault: None,
         }
@@ -361,6 +381,7 @@ impl Planner {
             out.map = Some(Arc::clone(map));
         }
         self.town.body_classes.clone_from(&w.classes);
+        self.town.locks = Arc::clone(&w.locks);
         if let Some(marks) = &w.marks {
             trace.line("spots-start", String::new);
             let result = self.town.spots(marks, w.at);
@@ -387,6 +408,9 @@ impl Planner {
                     )
                 {
                     out.narrow.insert(body.id, proof);
+                }
+                if let Some(words) = self.said.take() {
+                    out.said.insert(body.id, (*order, words));
                 }
                 out.places.insert(body.id, (*order, r));
             }
@@ -451,7 +475,10 @@ impl Planner {
                     .town
                     .plan_with_metrics(body, p.node, p.at)
                     .map(|(legs, metrics)| (p, legs, metrics))
-                    .map_err(|e| e.name);
+                    .map_err(|e| {
+                        self.said = (e.name == DOOR_LOCKED).then_some(e.detail);
+                        e.name
+                    });
                 trace.line("route-end", || {
                     format!(
                         "{} result={}",
@@ -540,8 +567,9 @@ impl Planner {
                 at,
                 reach,
                 door,
-                ring,
+                ref ring,
                 aim,
+                ref taken,
             } => {
                 let view = match self.town.view_for(body.id) {
                     Ok(v) => v,
@@ -551,9 +579,17 @@ impl Planner {
                 // No way is refused with its words (#7192): the point on no floor a body walks, no place to stand
                 // within reach of it (the one rule for a walk's end, `View::walk_end`, #7671), or no route there. A
                 // form's approach still tries its move from where it stands.
-                let ring = ring.as_ref().map(|(r, on)| (&r[..], *on));
-                let (floor, to) = match view.walk_end(node, at, reach, ring, door, aim, Some(&body))
-                {
+                let ring = ring.as_ref().map(|r| (&r.0[..], r.1));
+                let past = (taken.as_ref()).map(|t| (t.by, view.stand_past(node, at, t, &body)));
+                let end = match past {
+                    Some((_, Some(to))) => Ok((node, to)),
+                    // The point itself is on a way: it is who stands there that keeps this body off, not the ground.
+                    Some((by, None)) if view.plan(&body, node, at).is_ok_and(|l| !l.is_empty()) => {
+                        return FormResult::Walk(Err(none_free(by)));
+                    }
+                    _ => view.walk_end(node, at, reach, ring, door, aim, Some(&body)),
+                };
+                let (floor, to) = match end {
                     Ok(end) => end,
                     Err(why) => {
                         let end = Wanted {
@@ -743,6 +779,7 @@ enum Input {
         before: Arc<crate::ground::Versions>,
         rebuilt: Box<Rebuilt>,
         part: Arc<Part>,
+        left: crate::walk::town::Left,
     },
 }
 
@@ -785,7 +822,9 @@ impl Thread {
                             before,
                             rebuilt,
                             part,
+                            left,
                         } => {
+                            drop(left);
                             if let Err(name) = planner.install(&before, *rebuilt, &part) {
                                 eprintln!("planner: committed map not installed: {name}");
                             }
@@ -837,13 +876,21 @@ impl Thread {
         }
     }
 
-    /// FIFO map control, before later wants and without an answer batch.
-    pub fn install(&self, before: Arc<crate::ground::Versions>, rebuilt: Rebuilt, part: Arc<Part>) {
+    /// FIFO map control, before later wants and without an answer batch. What the clock's own install `left` goes with
+    /// it, to be let go of on the planner's thread.
+    pub fn install(
+        &self,
+        before: Arc<crate::ground::Versions>,
+        rebuilt: Rebuilt,
+        part: Arc<Part>,
+        left: crate::walk::town::Left,
+    ) {
         if let Some(tx) = &self.wants {
             let _ = tx.send(Input::Map {
                 before,
                 rebuilt: Box::new(rebuilt),
                 part,
+                left,
             });
         }
     }
@@ -987,6 +1034,7 @@ mod tests {
                         door: None,
                         ring: None,
                         aim: None,
+                        taken: None,
                     },
                 },
                 FormQuestion {

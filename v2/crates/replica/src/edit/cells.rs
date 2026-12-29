@@ -586,6 +586,175 @@ mod tests {
         )
     }
 
+    /// #10197: what a rows operation changes, worked out of the rows it names, is what making the field anew and
+    /// comparing says, rows added after the field's last with them (#10541); and it says nothing where that sets the
+    /// whole field or refuses.
+    #[test]
+    fn what_rows_change_is_worked_out_without_making_the_field() {
+        use crate::edit::{changed_rows_as, changed_to, rows_changed_as, rows_merged};
+        let now = field(|_, i, j| rough(i, j));
+        let to = field(|k, i, j| rough(i, j) + if k == 2 { 0 } else { 7 + i as i32 });
+        let rows = |v: &Value| match v {
+            Value::Array(rows) => rows.clone(),
+            _ => unreachable!(),
+        };
+        let (was, is) = (rows(&now), rows(&to));
+        let cells = changed_rows_as(&now, &to, true).unwrap();
+        assert!(cells.iter().all(in_place));
+        let elsewhere = Value::Array(vec![Value::Uint(77), Value::Uint(0), Value::Uint(1)]);
+        let other = Value::Array(vec![Value::Uint(77), Value::Uint(0), Value::Uint(2)]);
+        let near = Value::Array(vec![Value::Uint(5), Value::Uint(0), Value::Uint(3)]);
+        let short = Value::Array(vec![Value::Uint(0)]);
+        let added: [(&str, Vec<Value>); 6] = [
+            ("a row added", vec![elsewhere.clone()]),
+            (
+                "one changed, one added",
+                vec![is[0].clone(), elsewhere.clone()],
+            ),
+            (
+                "added in their order",
+                vec![elsewhere.clone(), is[1].clone(), near.clone()],
+            ),
+            (
+                "one as it is, one added",
+                vec![was[2].clone(), near.clone()],
+            ),
+            (
+                "added, then changed",
+                vec![elsewhere.clone(), near.clone(), other],
+            ),
+            (
+                "a cells row, one added",
+                vec![cells[0].clone(), near.clone()],
+            ),
+        ];
+        let said: [(&str, Vec<Value>); 8] = [
+            ("two whole rows", vec![is[0].clone(), is[1].clone()]),
+            ("the later first", vec![is[1].clone(), is[0].clone()]),
+            ("two cells rows", cells.clone()),
+            ("one of each", vec![is[1].clone(), cells[0].clone()]),
+            ("a row as it is", vec![was[2].clone()]),
+            ("one of two as it is", vec![was[2].clone(), is[0].clone()]),
+            (
+                "the last of two stands",
+                vec![is[0].clone(), was[0].clone()],
+            ),
+            ("no row", Vec::new()),
+        ];
+        let unsaid: [(&str, Vec<Value>); 5] = [
+            ("one added, one too short", vec![elsewhere, short.clone()]),
+            ("a row too short", vec![short.clone()]),
+            (
+                "a cells row twice",
+                vec![cells[0].clone(), cells[0].clone()],
+            ),
+            ("whole and cells", vec![is[0].clone(), cells[0].clone()]),
+            ("no cells row", vec![Value::Map(BTreeMap::new())]),
+        ];
+        for write in [false, true] {
+            for (what, rows) in &said {
+                let made = rows_merged(Some(&now), rows).unwrap();
+                let want = changed_rows_as(&now, &made, write).unwrap_or_default();
+                assert_eq!(want.is_empty(), made == now, "{what}");
+                assert_eq!(
+                    rows_changed_as(&now, rows, write),
+                    Some((want, None)),
+                    "{what}"
+                );
+            }
+            for (what, rows) in &added {
+                let made = rows_merged(Some(&now), rows).unwrap();
+                assert_eq!(
+                    rows_changed_as(&now, rows, write),
+                    changed_to(&now, &made),
+                    "{what}"
+                );
+                // A field that holds no rows is set whole.
+                let none = Value::Array(Vec::new());
+                assert_eq!(rows_changed_as(&none, rows, write), None, "{what}");
+            }
+            for (what, rows) in &unsaid {
+                assert_eq!(rows_changed_as(&now, rows, write), None, "{what}");
+            }
+            // Cells of a field that has changed since, a field that names a row twice or holds none, and no field.
+            let mut twice = was.clone();
+            twice.push(was[1].clone());
+            for odd in [
+                to.clone(),
+                Value::Array(twice),
+                Value::Array(vec![was[0].clone(), short.clone()]),
+                Value::Uint(3),
+            ] {
+                assert_eq!(rows_changed_as(&odd, &cells[..1], write), None);
+            }
+        }
+    }
+
+    /// #10541: random fields and random rows: what a rows operation changes, and what puts it back, worked out of the
+    /// rows it names, are what making the field anew and comparing the whole of both say.
+    #[test]
+    fn random_rows_change_and_go_back_as_comparing_the_fields_says() {
+        use crate::edit::{
+            changed_to, rows_applied, rows_changed_as, rows_give, rows_merged, rows_undone,
+        };
+        let mut n: u64 = 0x5eed;
+        let mut next = |most: u64| {
+            n = n
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (n >> 33) % most
+        };
+        let num = |v: u64| match v % 2 {
+            0 => Value::Uint(v / 2),
+            _ => Value::Nint(v / 2),
+        };
+        let row = |k: u64, v: u64| Value::Array(vec![num(k % 6), num(k / 6), Value::Uint(v)]);
+        let (mut grew, mut same, mut unsaid) = (0, 0, 0);
+        for _ in 0..4000 {
+            let mut keys: Vec<u64> = (0..36).collect();
+            keys.sort_by_cached_key(|_| next(1 << 30));
+            let held = next(12) as usize;
+            let now = Value::Array(keys[..held].iter().map(|k| row(*k, next(3))).collect());
+            let many = next(7);
+            let rows: Vec<Value> = (0..many)
+                .map(|_| {
+                    let k = keys[next(16) as usize];
+                    row(k, next(3))
+                })
+                .collect();
+            let made = rows_merged(Some(&now), &rows).unwrap();
+            let quick = rows_changed_as(&now, &rows, false);
+            if made == now {
+                assert_eq!(quick, Some((Vec::new(), None)));
+                continue;
+            }
+            let slow = changed_to(&now, &made);
+            assert_eq!(quick, slow, "{now:?} {rows:?}");
+            let Some((rows, len)) = slow else {
+                unsaid += 1;
+                continue;
+            };
+            assert_eq!(rows_applied(Some(&now), &rows, len).as_ref(), Ok(&made));
+            assert!(rows_give(Some(&now), &rows, len, &made));
+            assert!(!rows_give(Some(&now), &rows, len, &now));
+            let back = rows_undone(&made, &now, &rows.iter().collect::<Vec<_>>());
+            assert_eq!(back, changed_to(&made, &now), "{now:?} {rows:?}");
+            let (undo, was) = back.unwrap();
+            assert_eq!(rows_applied(Some(&made), &undo, was).as_ref(), Ok(&now));
+            // And the undo's own undo, which adds them again.
+            let names: Vec<&Value> = undo.iter().chain(&rows).collect();
+            assert_eq!(rows_undone(&now, &made, &names), changed_to(&now, &made));
+            match len {
+                Some(_) => grew += 1,
+                None => same += 1,
+            }
+        }
+        assert!(
+            grew > 1000 && same > 100 && unsaid > 50,
+            "{grew} {same} {unsaid}"
+        );
+    }
+
     #[test]
     fn lists_of_rows_read_cells_rows_and_write_them_only_when_asked() {
         use crate::edit::{ROWS_SHAPE, changed_rows_as, rows_merged, rows_replaced};

@@ -108,12 +108,13 @@ const KIN_LORE = {
   role: 'background kin — scenery, not Souls',
   canon: 'smaller place-tending kin exist below the level of full Little Martian (02-pantheon.md "The other characters"); these unnamed heads stand in for them',
 };
-const kin = (id, name) => ({ id, archiveId: `${id}--ceramic-heads`, name, facing: { yaw: 0, source: 'not oriented (scenery; any facing)' }, lore: KIN_LORE });
+const kin = (id, name, facing = { yaw: 0, source: 'not oriented (scenery; any facing)' }) => ({ id, archiveId: `${id}--ceramic-heads`, name, facing, lore: KIN_LORE });
+const turned = { yaw: Math.PI, source: 'measured from the shading normals and a render from the front (face along −Z)' };
 export const KIN = [
-  kin('green-patterns-blue', 'Green Patterns Blue'),
+  kin('green-patterns-blue', 'Green Patterns Blue', turned),
   kin('chebel', 'Chebel'),
   kin('colors-lemuet', 'Colors (Lemuet)'),
   kin('crystal-freeman', 'Crystal (Freeman)'),
-  kin('dark-blue', 'Dark Blue'),
+  kin('dark-blue', 'Dark Blue', turned),
   kin('green-brains-out', 'Green, Brains Out'),
 ];

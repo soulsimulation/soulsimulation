@@ -4,18 +4,42 @@ import { entryPrefetchScript } from './src/snapshot-prefetch.ts';
 import { worldListPrefetchScript } from './src/world-list-prefetch.ts';
 import { rewritePhasedHtml } from './src/phased-entry.ts';
 import { bodySlotsOf } from './src/v2-engine/take-bodies.ts';
+import { kindCard, type KindCard } from './src/v2-engine/kind-card.ts';
 import { planPlaces, type PlanPlaces } from './src/v2-engine/plan-entry.ts';
 import { writtenFields } from './src/v2-engine/written-fields.ts';
+import { withLeft } from './src/v2-engine/left-out.ts';
 import { anonymousHello } from '../../packages/client/src/hello.ts';
 import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/pwa-manifest.ts';
 import { archiveMonths, changelogHtml, parseChangelog } from './src/changelog-page.ts';
 import { buildDocs } from './src/docs-site.ts';
 import { chatAppDoorOn } from './src/chat-app-door-switch.ts';
+import { withoutShaderComments } from './src/shader-comments.ts';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, relative, resolve as resolvePath } from 'node:path';
+
+// #9588: the look's shader texts leave without their comments (src/shader-comments.ts), 21 KB of its file. Only the look's
+// own modules, and only in a build.
+function shaderComments(): Plugin {
+  return { name: 'souls-shader-comments', apply: 'build', enforce: 'pre',
+    transform(code, id) { return /\/src\/rendering\/look\/[^?]+\.ts$/.test(id.replace(/\\/g, '/')) ? { code: withoutShaderComments(code), map: null } : null; } };
+}
+
+// three's DRACOLoader names five decoder files of its own as defaults, which the build would copy into assets/ (1.3 MB, asked
+// for by nobody): every loader of the page is given `/mars-assets/draco/` (LiveWorld.tsx, gen-mesh/gltf-loader.ts).
+export const withoutDracoDefaults = (code: string) => code.replace(/new URL\( '\.\.\/libs\/draco\/[\w/.]+', import\.meta\.url \)\.toString\(\)/g, "''");
+function noDracoCopies(): Plugin {
+  return { name: 'souls-no-draco-copies', apply: 'build', enforce: 'pre',
+    transform(code, id) {
+      if (!/\/three\/examples\/jsm\/loaders\/DRACOLoader\.js$/.test(id.replace(/\\/g, '/'))) return null;
+      const out = withoutDracoDefaults(code);
+      if (/libs\/draco\//.test(out)) throw Error('DRACOLoader.js names a decoder file in a way withoutDracoDefaults does not know (three changed?)');
+      return { code: out, map: null };
+    } };
+}
 
 // Lane L3h: a new world's /v1/world/snapshot GET leaves from index.html's head, before any chunk downloads
 // (src/snapshot-prefetch.ts); WorldEntityLayer.start takes that response. The workbench page has no world.
@@ -175,6 +199,8 @@ function docsSite(): Plugin {
 // 10 Dec 2026, #6854: the soundscape loads on the first gesture: 1,826,220 measured with #6852, rounded up (36 x 51,200).
 // 10 Dec 2026, #6855: the build sites load with the first site: 1,795,725 measured with #6852 and #6854, which still rounds
 // up to 36 x 51,200, so the ceiling stays.
+// 24 Dec 2026: the old kits' definition tables left (@souls/world-compiler: tea-facts.ts, watering-can-facts.ts,
+// board-facts.ts, vocab/stretch.ts); the page had only wanted the constants beside them.
 export const PHASE_ONE_CEILING = 1_843_200;
 type PhaseChunk = { fileName: string; name: string; code: string; imports: readonly string[]; modules: Record<string, { renderedLength: number }> };
 export type PhaseModule = { id: string; bytes: number; file: string };
@@ -188,11 +214,24 @@ export function phaseOne(chunks: readonly PhaseChunk[], early: string) {
   modules.sort((a, b) => b.bytes - a.bytes);
   return { files, modules, total: files.reduce((n, f) => n + f.bytes, 0) };
 }
-/** Throws when the first phase's raw total passes `ceiling`, naming the ten largest modules. */
-export function checkPhaseOne(p: { total: number; modules: readonly PhaseModule[] }, ceiling = PHASE_ONE_CEILING) {
+/** The first phase's modules whose source grew since main (the commit this one left it at), most first; null when git
+ *  cannot say. Source bytes, comments included. A file that did not change but is newly imported is not among them. */
+export function grownSinceMain(modules: readonly PhaseModule[], git: (...args: string[]) => string, size: (id: string) => number) {
+  try {
+    const base = git('merge-base', 'HEAD', 'origin/main'), root = git('rev-parse', '--show-toplevel') + '/';
+    const was = (path: string) => { try { return Number(git('cat-file', '-s', `${base}:${path}`)); } catch { return 0; } };
+    const changed = new Set((git('diff', '--name-only', base) + '\n' + git('ls-files', '--others', '--exclude-standard', '--full-name', root)).split('\n'));
+    return modules.filter((m) => m.id.startsWith(root) && changed.has(m.id.slice(root.length)))
+      .map((m) => ({ path: m.id.slice(root.length), by: size(m.id) - was(m.id.slice(root.length)) })).filter((m) => m.by > 0).sort((a, b) => b.by - a.by);
+  } catch { return null; }
+}
+/** Throws when the first phase's raw total passes `ceiling`, naming the ten largest modules and what `grown` lists. */
+export function checkPhaseOne(p: { total: number; modules: readonly PhaseModule[] }, ceiling = PHASE_ONE_CEILING, grown: () => { path: string; by: number }[] | null = () => null) {
   if (p.total <= ceiling) return;
+  const since = grown();
+  const grew = since === null ? 'unknown (no origin/main here)' : since.slice(0, 10).map((m) => `${m.path} +${m.by}`).join('; ') || 'none (is something newly imported?)';
   const top = p.modules.slice(0, 10).map((m) => `${m.id.replace(/^.*?\/(apps|packages|mars|node_modules)\//, '$1/')} ${m.bytes} (${m.file})`);
-  throw Error(`first phase: ${p.total} raw bytes, over the ceiling of ${ceiling} (PHASE_ONE_CEILING, apps/web/vite.config.ts). Largest modules: ${top.join('; ')}`);
+  throw Error(`first phase: ${p.total} raw bytes, over the ceiling of ${ceiling} (PHASE_ONE_CEILING, apps/web/vite.config.ts). Grown since main (source bytes): ${grew}. Largest modules: ${top.join('; ')}`);
 }
 
 // Lane VENDOR: the chunk graph vendorGroups promises, checked on every build. Phase one (early's static imports) loads no
@@ -206,10 +245,18 @@ function checkChunks(): Plugin {
       const byFile = new Map(chunks.map((c) => [c.fileName, c]));
       const main = chunks.find((c) => c.isEntry && c.name === 'main'), early = chunks.find((c) => c.isEntry && c.name === 'early');
       if (!main || !early) return; // not the app build
+      const decoders = Object.keys(bundle).filter((f) => /draco[^/]*\.(js|wasm)$/.test(f));
+      if (decoders.length) throw Error(`vendor chunks: ${decoders.join(', ')}: the page loads its model decoder from mars-assets/draco/ (noDracoCopies)`);
       const seen = new Set<string>(), walk = (f: string) => { for (const i of byFile.get(f)?.imports ?? []) if (!seen.has(i)) { seen.add(i); walk(i); } };
       walk(early.fileName);
       const late = [...seen].filter((f) => ['main', 'app-shared'].includes(byFile.get(f)?.name ?? ''));
       if (late.length) throw Error(`vendor chunks: phase one would load ${late.join(', ')}`);
+      // #10259: the reader of model files comes with a world's first model (gen-mesh/gltf-loader.ts), without the app
+      const reader = chunks.find((c) => c.name === 'gltf-loader');
+      if (!reader) throw Error('vendor chunks: the reader of model files has no chunk of its own');
+      const first = new Set(seen); seen.clear(); walk(reader.fileName);
+      const app = [...seen].filter((f) => ['main', 'app-shared'].includes(byFile.get(f)?.name ?? '')), heavy = [...first].filter((f) => byFile.get(f)?.name === 'model-reader');
+      if (app.length || heavy.length) throw Error(`vendor chunks: ${heavy.length ? 'phase one loads the reader of model files' : `the reader of model files would load ${app.join(', ')}`}`);
       const p = phaseOne(chunks, early.fileName);
       if (process.env.PHASE_ONE_TABLE === '1') {
         // the table: each file raw and compressed; each module over 20 KB with its share of its file's raw bytes (rendered
@@ -227,7 +274,8 @@ function checkChunks(): Plugin {
           '| file | raw | gzip | brotli |', '|---|---|---|---|', ...rows, '', 'modules over 20 KB raw:',
           '| module | raw (share of its file) | rendered | file | first imported by (from the early entry) |', '|---|---|---|---|---|', ...mods].join('\n'));
       }
-      checkPhaseOne(p);
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: fileURLToPath(new URL('.', import.meta.url)), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      checkPhaseOne(p, PHASE_ONE_CEILING, () => grownSinceMain(p.modules, git, (id) => statSync(id).size));
       const inMain = new Set(Object.keys(main.modules));
       for (const c of chunks) if (['vendor', 'app-shared'].includes(c.name) && c.imports.includes(main.fileName)) {
         const edges = Object.keys(c.modules).flatMap((m) => (this.getModuleInfo(m)?.importedIds ?? []).filter((i) => inMain.has(i)).map((i) => `${m} -> ${i}`));
@@ -310,8 +358,13 @@ function vendorGroups() {
     while (out.length) { const m = out.pop()!; if (shared.delete(m)) out.push(...ctx.getModuleInfo(m)!.importers.filter((i) => shared.has(i))); }
     return (graph = { vendor: inVendor, shared });
   };
+  // the reader of model files, its decoders and the helper it needs: main has them at once, phase one asks for them with a world's first
+  // model. All it imports is named here or in vendor, or phase one would fetch app-shared (React) with it
+  const reads = (id: string) => pkg(id) === 'three' && /\/examples\/jsm\/(?:loaders\/(?:GLTF|DRACO)Loader|libs\/meshopt_decoder\.module|utils\/BufferGeometryUtils)\.js$/.test(id);
   return [
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).vendor(id) ? 'vendor' : null), priority: 3 },
+    { name: (id: string) => (id.endsWith('/src/WorldEdenPlaceData.ts') ? 'old-eden-places' : null), priority: 2, includeDependenciesRecursively: false },  // the first Eden's whole place table, only for old-eden.js
+    { name: (id: string) => (reads(id) ? 'model-reader' : null), priority: 2, includeDependenciesRecursively: false },  // only these: three itself stays in vendor
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).shared.has(id) || isReact(id) ? 'app-shared' : null), priority: 1, includeDependenciesRecursively: false },
   ];
 }
@@ -324,41 +377,89 @@ function vendorGroups() {
  *  `KIND_STATE_URL`: a data file of each kind's state fields by name and number, which the page names a thing's fields by
  *  (world-state.ts), fetched with the looks. `KIND_PLANS` (#5508), and a plan's looks: the places that say it is a plan.
  *  `KIND_JOINS` (#7967): how many bodies may join a thing at once, by its links from bodies (Explore's gatherings).
- *  `KIND_COVER` (#8371): what a kind says it is as ground cover (its entry's `ground`), for the page's ground cover. */
+ *  `KIND_COVER` (#8371): what a kind says it is as ground cover (its entry's `ground`), for the page's ground cover.
+ *  `KIND_CARDS_URL`: a data file of each kind's one line for people and its open words, read when a thing's card first opens. */
 /** #7925: an entry's stand points (where a body stands to use the thing): the camera shoots a thing from that side. #8653:
- *  and its grip: a hand takes a thing and puts it down by it (bridge.ts `gripAt`). */
+ *  its grip: a hand takes a thing and puts it down by it (bridge.ts `gripAt`). #10973: and its contacts: a hand goes there
+ *  where the world's record of a move names one and no touch point of its own (bridge.ts `touchOf`). */
+const PAGE_POINTS = new Set<unknown>(['stand', 'grip', 'contact']);
 const pagePoints = (points: Record<string, { role?: unknown }> | undefined) => {
-  const out = Object.fromEntries(Object.entries(points ?? {}).filter(([, p]) => p?.role === 'stand' || p?.role === 'grip'));
+  const out = Object.fromEntries(Object.entries(points ?? {}).filter(([, p]) => PAGE_POINTS.has(p?.role)));
   return Object.keys(out).length ? out : null;
 };
+/** #10973: what an entry's forms change, for a kind whose table sounds at an event: which set strikes it (gen-mesh/struck.ts). */
+const pageForms = (e: { looks?: { table?: unknown }; forms?: unknown }) => {
+  if (!Array.isArray(e.looks?.table) || !e.looks.table.some((r) => r?.do === 'sound' && r.event !== undefined)) return {};
+  const forms = Object.entries((e.forms ?? {}) as Record<string, { effects?: unknown }>).filter(([, f]) => Array.isArray(f?.effects));
+  return { forms: Object.fromEntries(forms.map(([k, f]) => [k, { effects: f.effects }])) };
+};
+/** #10093: what an entry says of its ride that the page asks: whether its riders sit in or on the thing (seat-turns.ts `needsCar`).
+ *  #11025: and where its seats stand, for which of its parts go round with them (`turningParts`). */
+const pageRide = (e: object) => {
+  const { ride, slots } = e as { ride?: { ground?: unknown; returns?: unknown; stops?: unknown; seats?: unknown }; slots?: Record<string, { at_mm?: unknown }> };
+  const at = (Array.isArray(ride?.seats) ? ride.seats : []).map((s) => slots?.[String(s)]?.at_mm).filter(Array.isArray);
+  return ride ? { ride: { ground: ride.ground, returns: ride.returns, stops: ride.stops, ...(at.length ? { seats_mm: at } : {}) } } : {};
+};
+/** #10758: from which of its places a thing is driven (bridge.ts `driveOf`: such a thing is drawn where its course has it). */
+const pageDrive = (e: object) => {
+  const drive = (e as { vehicle?: { drive?: unknown } }).vehicle?.drive;
+  return typeof drive === 'string' ? { vehicle: { drive } } : {};
+};
+/** #10510: the look of its own a kind that roams names for its body (`look:…`, src/creatures/looks.ts). Every other entry's `look:…` is
+ *  no more than a name: the page draws it from its shape. */
+const lookOf = (e: { roams?: unknown; looks?: { model?: unknown } }) => e.roams && typeof e.looks?.model === 'string' && e.looks.model.startsWith('look:') ? e.looks.model : null;
+/** #10510: fills `src/v2-engine/source/kind-models.ts` with those looks by kind name. The stream's workers read it, so it is a plugin
+ *  of the workers' build too. */
+export function kindModels(): Plugin {
+  const dir = fileURLToPath(new URL('../../content/kinds', import.meta.url));
+  return {
+    name: 'souls-kind-models',
+    transform(_code, id) {
+      if (!id.endsWith('/src/v2-engine/source/kind-models.ts')) return null;
+      const out: Record<string, string> = {};
+      for (const family of readdirSync(dir)) for (const f of readdirSync(join(dir, family))) {
+        if (!f.endsWith('.json')) continue;
+        const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; roams?: unknown; looks?: { model?: unknown } }, look = lookOf(e);
+        this.addWatchFile(file);
+        if (typeof e.kind === 'string' && look) out[e.kind] = look;
+      }
+      return { code: `export const KIND_MODELS = ${JSON.stringify(out)};`, map: null };
+    },
+  };
+}
 export function kindBounds(): Plugin {
   const dir = fileURLToPath(new URL('../../content/kinds', import.meta.url));
-  let build = false;
+  let build = false, development = false;
   return {
     name: 'souls-kind-bounds',
-    configResolved(c) { build = c.command === 'build'; },
+    configResolved(c) { build = c.command === 'build'; development = c.mode === 'development'; },
     transform(_code, id) {
       if (!id.endsWith('/src/v2-engine/source/kind-bounds.ts')) return null;
       const slots: Record<string, ReturnType<typeof bodySlotsOf>> = {}, plans: Record<string, PlanPlaces> = {};
       const out: Record<string, number[]> = {}, looks: Record<string, unknown> = {}, state: Record<string, Record<string, unknown[]>> = {}, joins: Record<string, number> = {};
-      const cover: Record<string, { cover: string; palettes?: string[] }> = {};
+      const cover: Record<string, { cover: string; palettes?: string[] }> = {}, cards: Record<string, KindCard> = {};
       for (const family of readdirSync(dir)) for (const f of readdirSync(join(dir, family))) {
         if (!f.endsWith('.json')) continue;
-        const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; owner?: unknown; roles?: unknown; state?: unknown; links?: Record<string, { from?: unknown; most?: unknown }>; points?: Record<string, { role?: unknown }>; geometry?: { bounds_mm?: unknown }; looks?: { shape?: { shapes?: unknown }; table?: unknown } };
+        const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; roams?: unknown; owner?: unknown; roles?: unknown; state?: unknown; links?: Record<string, { from?: unknown; most?: unknown }>; points?: Record<string, { role?: unknown }>; geometry?: { bounds_mm?: unknown; border?: unknown }; looks?: { shape?: { shapes?: unknown }; table?: unknown } };
         this.addWatchFile(file);
         // #8371: what the kind is as ground cover (a thing or a place), as the world publishes it with the kind
         const g = (e as { ground?: { cover?: unknown; palettes?: unknown } }).ground;
         if (typeof e.kind === 'string' && (g?.cover === 'plants' || g?.cover === 'ground')) cover[e.kind] = { cover: g.cover, ...(Array.isArray(g.palettes) ? { palettes: g.palettes.map(String) } : {}) };
-        if (typeof e.kind !== 'string' || e.owner !== 'thing') continue;
+        // #11008: a place with a shape of its own (a bridge, a reed bed) is drawn as it where a creator puts it at a point: of
+        // a place the page gets its size and its look, by the same lines as a thing's, and nothing else
+        const place = e.owner === 'place' && Array.isArray(e.geometry?.bounds_mm) && Array.isArray(e.looks?.shape?.shapes);
+        if (typeof e.kind !== 'string' || (e.owner !== 'thing' && !place)) continue;
+        const line = place ? null : kindCard(e);
+        if (line) cards[e.kind] = line;
         // #7967: how many bodies may join the thing at once, by its links from bodies (a party's host and 12 guests)
         const together = Object.values(e.links ?? {}).reduce((n, l) => n + (l?.from === 'body' && typeof l.most === 'number' ? l.most : 0), 0);
-        if (together > 1) joins[e.kind] = together;
-        const places = bodySlotsOf(e);
+        if (together > 1 && !place) joins[e.kind] = together;
+        const places = place ? [] : bodySlotsOf(e);
         if (places.length) slots[e.kind] = places;
         // Roles also belong to physical things (a lectern); only geometry distinguishes them from activities here.
         if (!Array.isArray(e.geometry?.bounds_mm)) continue;
         out[e.kind] = e.geometry.bounds_mm as number[];
-        const plan = planPlaces(e);
+        const plan = place ? null : planPlaces(e);
         if (plan) plans[e.kind] = plan;
         // #5766: a text field only where a face of its look shows it (a slide), for world-state.ts to hand its words on
         // #9129: a face that shows one slide of a deck (`shows: {"field", "slide"}`) names the deck's text field, and the
@@ -366,17 +467,20 @@ export function kindBounds(): Plugin {
         const decks = new Map<string, string>();
         for (const x of ((e.looks?.shape as { faces?: { shows?: unknown }[] } | undefined)?.faces ?? [])) { const s = x?.shows as { link?: unknown; field?: unknown; slide?: unknown } | null; if (s && typeof s === 'object' && !('link' in s) && typeof s.field === 'string' && typeof s.slide === 'string') decks.set(s.field, s.slide); }
         const shown = new Set<unknown>([...((e.looks?.shape as { faces?: { shows?: unknown }[] } | undefined)?.faces ?? []).map((x) => x?.shows), ...decks.keys()]);
-        for (const [k, f] of Object.entries((e.state ?? {}) as Record<string, { n?: unknown; type?: unknown; default?: unknown; values?: unknown }>)) {
+        for (const [k, f] of Object.entries((place ? {} : e.state ?? {}) as Record<string, { n?: unknown; type?: unknown; default?: unknown; values?: unknown }>)) {
           if (typeof f?.n !== 'number' || (f.type !== 'bool' && f.type !== 'int' && f.type !== 'enum' && !(f.type === 'text' && shown.has(k)))) continue;
           const d = typeof f.default === 'boolean' ? Number(f.default) : typeof f.default === 'number' || typeof f.default === 'string' ? f.default : null;
           const pick = decks.has(k) ? (e.state as Record<string, { n?: unknown }>)[decks.get(k)!]?.n : undefined;
           (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : typeof pick === 'number' ? [[]] : []), ...(typeof pick === 'number' ? [pick] : [])];
         }
-        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), geometry: { bounds_mm: e.geometry.bounds_mm }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), ...pageDrive(e), ...pageForms(e), geometry: { bounds_mm: e.geometry.bounds_mm, ...(e.geometry.border ? { border: e.geometry.border } : {}) }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), ...(e.moves ? { moves: e.moves } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+        // what it leaves out, said by name when something reads it (src/v2-engine/left-out.ts): never in the shipped page
+        if (development && looks[e.kind]) looks[e.kind] = withLeft(e as Record<string, unknown>, looks[e.kind] as Record<string, unknown>);
       }
       const url = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-looks.json', source: JSON.stringify(looks) })}` : 'null';
       const stateUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-state.json', source: JSON.stringify(state) })}` : 'null';
-      return { code: `export const KIND_BOUNDS = ${JSON.stringify(out)};\nexport const KIND_PLANS = ${JSON.stringify(plans)};\nexport const KIND_LOOKS_URL = ${url};\nexport const KIND_STATE_URL = ${stateUrl};\nexport const KIND_SLOTS = ${JSON.stringify(slots)};\nexport const KIND_JOINS = ${JSON.stringify(joins)};\nexport const KIND_COVER = ${JSON.stringify(cover)};`, map: null };
+      const cardsUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-cards.json', source: JSON.stringify(cards) })}` : 'null';
+      return { code: `export const KIND_BOUNDS = ${JSON.stringify(out)};\nexport const KIND_PLANS = ${JSON.stringify(plans)};\nexport const KIND_LOOKS_URL = ${url};\nexport const KIND_STATE_URL = ${stateUrl};\nexport const KIND_CARDS_URL = ${cardsUrl};\nexport const KIND_SLOTS = ${JSON.stringify(slots)};\nexport const KIND_JOINS = ${JSON.stringify(joins)};\nexport const KIND_COVER = ${JSON.stringify(cover)};`, map: null };
     },
   };
 }
@@ -434,7 +538,8 @@ function builtUrl(filename: string, { hostType }: { hostType: 'js' | 'css' | 'ht
 
 export default defineConfig({
   experimental: { renderBuiltUrl: builtUrl },
-  plugins: [snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kindBounds()],
+  plugins: [shaderComments(), noDracoCopies(), snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kindBounds(), kindModels()],
+  worker: { plugins: () => [kindModels()] },
   define: { __BUILD__: JSON.stringify(process.env.BUILD_ID ?? 'dev'), __SIM_ARRIVAL_ENABLED__: process.env.SIM_ARRIVAL_UI_ENABLED==='1', __SIM_CHAT_APP_DOOR__: chatAppDoorOn(process.env),   // #6424: on since #6242 passed; SIM_CHAT_APP_DOOR=0 turns it off
     __SIM_GOATCOUNTER__: JSON.stringify(process.env.SIM_GOATCOUNTER ?? 'simeden'),
     __SIM_ASSETS_CDN_ENABLED__: process.env.SIM_ASSETS_CDN_ENABLED==='1',

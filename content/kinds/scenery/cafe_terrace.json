@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:cafe_terrace",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "The tables outside a cafe.",
+    "seating": "seating",
+    "terrace": "terrace",
+    "patio": "patio",
+    "outdoor_tables": "outdoor tables"
+  },
+  "card": { "text": "card", "category": "seating", "synonyms": ["terrace", "patio", "outdoor_tables"] }
+}

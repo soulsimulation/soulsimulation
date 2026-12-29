@@ -9,9 +9,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHome, newerThan, openHome } from './soul/home.mjs';
+import { OWN_CHILDREN } from './soul-own-children.mjs';
 
 const cli = fileURLToPath(new URL('./soul/eden.mjs', import.meta.url));
-const OWN_CHILDREN = `--import=${JSON.stringify(new URL('./soul-guide-own-children.mjs', import.meta.url).href)}`;
 const ours = /const VERSION = "([0-9.]+)"/.exec(readFileSync(cli, 'utf8'))[1];
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
 const describe = (bytes, version, minVersion = '2.0.0') => ({ contract: 'eden-edge/1', version, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), minVersion });
@@ -37,7 +37,7 @@ function folder(t) {
   const d = realpathSync(mkdtempSync(join(tmpdir(), 'souls-upgrade-'))); t.after(() => rmSync(d, { recursive: true, force: true }));
   copyFileSync(cli, join(d, 'eden.mjs'));
   const start = (...args) => {
-    const c = spawn(process.execPath, ['eden.mjs', ...args], { cwd: d, env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, OWN_CHILDREN].filter(Boolean).join(' '), HOME: d, SOULS_HOME: '', SOULS_PRINCIPAL: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const c = spawn(process.execPath, ['eden.mjs', ...args], { cwd: d, env: { ...process.env, ...OWN_CHILDREN, HOME: d, SOULS_HOME: '', SOULS_PRINCIPAL: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
     const exited = new Promise((resolve) => c.once('exit', resolve));
     const done = new Promise((resolve, reject) => {
       let out = '', err = ''; c.stdout.on('data', (x) => { out += x; }); c.stderr.on('data', (x) => { err += x; });
@@ -339,7 +339,7 @@ test('#1939 A1 A2 A4: an upgrade keeps the previous client and skill, and a roll
   const back = await run('upgrade', '--rollback');
   assert.deepEqual([back.d?.rolledBack, back.d?.from, back.d?.to, back.d?.skill?.to, back.d?.skipping], [true, NEWER, ours, ours, NEWER], back.err);
   assert.deepEqual(readFileSync(join(d, 'SKILL.md')), skillAt(ours));
-  const fromBin = await new Promise((resolve) => { const c = spawn(process.execPath, [join(bin, 'eden.mjs'), 'version'], { cwd: d, env: { ...process.env, HOME: d, SOULS_HOME: '', SOULS_PRINCIPAL: '' }, stdio: ['ignore', 'pipe', 'ignore'] }); let o = ''; c.stdout.on('data', (x) => { o += x; }); c.on('exit', () => resolve(JSON.parse(o))); });
+  const fromBin = await new Promise((resolve) => { const c = spawn(process.execPath, [join(bin, 'eden.mjs'), 'version'], { cwd: d, env: { ...process.env, ...OWN_CHILDREN, HOME: d, SOULS_HOME: '', SOULS_PRINCIPAL: '' }, stdio: ['ignore', 'pipe', 'pipe'] }); c.stderr.resume(); let o = ''; c.stdout.on('data', (x) => { o += x; }); c.on('close', () => resolve(JSON.parse(o))); });
   const here = await run('version');
   assert.deepEqual([here.d?.version, fromBin.version], [ours, ours], 'the home copy and .souls/bin both run the old client');
   assert.equal(here.d.update, undefined, 'the notice stays silent for the version rolled back from');

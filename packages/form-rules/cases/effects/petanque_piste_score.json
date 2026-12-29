@@ -1,6 +1,6 @@
 {
   "format": "souls-effect-cases/1",
-  "about": "eden:petanque_piste's count (#6490): side_a's twelfth point raised to 13 by a side_a player's throw, a fourteenth refused, side_b's win refused at 9, side_a's win sent by a side_b player (anyone may end a game its count has decided), a point after the end refused, and a new game clearing the count, the winner and the stage; the jack thrown first and gathered last. Each throw passes the turn (#9535); a side whose other side has gone takes the turn over.",
+  "about": "eden:petanque_piste's count (#6490): side_a's twelfth point raised to 13 by a side_a player's throw, a fourteenth refused, side_b's win refused at 9, side_a's win written by the world's own timer 3 s after the throw (#9535: no Soul sends it), a point after the end refused, and a new game clearing the count, the winner and the stage; the jack thrown first and gathered last. Each throw passes the turn (#9535); a side whose other side has gone takes the turn over. At 12 to 12 the next throw decides it: the end leaves what a player holds in its hand, and the same Souls play a second game from 0 to 0.",
   "cases": [
     {
       "name": "petanque_piste/score_to_13_win_and_new_game",
@@ -121,9 +121,21 @@
                 "changes": [
                   1
                 ]
+              },
+              {
+                "event": "eden:count_read",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "side_a_wins",
+                "after_us": 3000000,
+                "event": 2
+              }
+            ]
           }
         },
         {
@@ -139,7 +151,6 @@
           }
         },
         {
-          "actor": "b2",
           "act": {
             "this": "t1",
             "form": "side_b_wins"
@@ -152,7 +163,6 @@
           }
         },
         {
-          "actor": "b2",
           "act": {
             "this": "t1",
             "form": "side_a_wins"
@@ -333,6 +343,320 @@
       }
     },
     {
+      "name": "petanque_piste/twelve_all_decided_by_one_throw_and_a_second_game",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "side_a_score": 12,
+              "side_b_score": 12
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ],
+              "side_b": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": "x1",
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          },
+          "x1": {
+            "kind": "eden:bread_roll"
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "score_side_a"
+          },
+          "receipt": "petanque_piste_e1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "side_a_score",
+                "n": 31,
+                "to": 13
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 33,
+                "to": "side_b"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:side_a_scored",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:turn_passed",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:count_read",
+                "node": "t1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "t1",
+                "form": "side_a_wins",
+                "after_us": 3000000,
+                "event": 2
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "side_a_wins"
+          },
+          "receipt": "petanque_piste_e2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "winner",
+                "n": 30,
+                "to": "side_a"
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "phase",
+                "n": 29,
+                "to": "over"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:side_a_won",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:game_over",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "actor": "b2",
+          "act": {
+            "this": "t1",
+            "form": "new_game"
+          },
+          "receipt": "petanque_piste_e3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "side_a_score",
+                "n": 31,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "side_b_score",
+                "n": 32,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "winner",
+                "n": 30,
+                "to": "none"
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "phase",
+                "n": 29,
+                "to": "playing"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:new_game",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:new_game",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:new_game",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:new_game",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "actor": "b2",
+          "act": {
+            "this": "t1",
+            "form": "score_side_b"
+          },
+          "receipt": "petanque_piste_e4",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "side_b_score",
+                "n": 32,
+                "to": 1
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 33,
+                "to": "side_a"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:side_b_scored",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:turn_passed",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:count_read",
+                "node": "t1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "t1",
+                "form": "side_b_wins",
+                "after_us": 3000000,
+                "event": 2
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:petanque_piste",
+          "fields": {
+            "side_a_score": 0,
+            "side_b_score": 1,
+            "winner": "none",
+            "phase": "playing",
+            "turn": "side_a"
+          },
+          "links": {
+            "side_a": [
+              "b1"
+            ],
+            "side_b": [
+              "b2"
+            ]
+          }
+        },
+        "b1": {
+          "hands": {
+            "left": "x1",
+            "right": null
+          },
+          "links": {
+            "soul": [
+              "s1"
+            ]
+          }
+        }
+      }
+    },
+    {
       "name": "petanque_piste/side_b_reaches_13_and_wins",
       "state": {
         "actor": "b2",
@@ -423,13 +747,24 @@
                 "changes": [
                   1
                 ]
+              },
+              {
+                "event": "eden:count_read",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "side_b_wins",
+                "after_us": 3000000,
+                "event": 2
+              }
+            ]
           }
         },
         {
-          "actor": "b1",
           "act": {
             "this": "t1",
             "form": "side_b_wins"
@@ -568,9 +903,21 @@
                 "changes": [
                   1
                 ]
+              },
+              {
+                "event": "eden:count_read",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "side_a_wins",
+                "after_us": 3000000,
+                "event": 2
+              }
+            ]
           }
         },
         {
@@ -652,9 +999,21 @@
                 "changes": [
                   1
                 ]
+              },
+              {
+                "event": "eden:count_read",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "side_a_wins",
+                "after_us": 3000000,
+                "event": 2
+              }
+            ]
           }
         }
       ],
@@ -747,9 +1106,21 @@
                 "changes": [
                   1
                 ]
+              },
+              {
+                "event": "eden:count_read",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "side_b_wins",
+                "after_us": 3000000,
+                "event": 2
+              }
+            ]
           }
         },
         {
@@ -831,9 +1202,21 @@
                 "changes": [
                   1
                 ]
+              },
+              {
+                "event": "eden:count_read",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "side_b_wins",
+                "after_us": 3000000,
+                "event": 2
+              }
+            ]
           }
         }
       ],

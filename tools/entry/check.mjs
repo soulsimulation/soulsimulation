@@ -50,6 +50,7 @@ export const RULES = Object.freeze({
 export const WARNINGS = Object.freeze({
   'seat-holds-thing': 'an act that seats a Soul and also changes its thing keeps every other act off the whole thing from the walk to it on',
   'part-any-place': 'an act\'s "part" that lists no choices offers every place of the thing: its seats, points and areas alike',
+  'place-names-larger': 'a place names a kind larger than the room it states: it takes that kind all the same',
   'slot-renumbered': 'a release gave a slot of this kind another number, so worlds made before it keep the kind\'s old entry',
 });
 
@@ -123,7 +124,7 @@ function rules(entry) {
       // a thing or a slot from a selector or a choice list. A body's own moves (their counts are the Soul's) are not
       // offers on a thing; a duration is a time the agent picks (a calendar entry's start).
       if (f.starts !== 'act' || isBody || Array.isArray(a.of) || a.select) continue;
-      if (a.type === 'count' && !howtoArgs(fn).has(an)) add('targets', `${p}.takes.${an}`, `no how-to step gives "${an}" a value, so an agent has no published count to send`, `add a how-to step {"form": "${fn}", "args": {"${an}": <a count>}}, or list its choices in "of"`);
+      if (a.type === 'count' && a.default === undefined && !howtoArgs(fn).has(an)) add('targets', `${p}.takes.${an}`, `no how-to step gives "${an}" a value, so an agent has no published count to send`, `add a how-to step {"form": "${fn}", "args": {"${an}": <a count>}}, state the count it is when left out in "default", or list its choices in "of"`);
       if (a.type === 'thing' || a.type === 'slot') add('targets', `${p}.takes.${an}`, `argument "${an}" is a ${a.type} with no selector and no choices, so an agent has no published ${a.type} to send`, `add "select" (its kind and where it is, such as "in": "held") or list its choices in "of"`);
     }
     // makes: a create is paid for in its own form (something is removed, or a field the form needed is spent). A stock's
@@ -296,7 +297,11 @@ export function warnings(entry) {
     // moves made where the body stands, once it has walked to a standing place, are the body's own (a dancer's)
     const walked = steps.findLastIndex(s => s.step === 'walk_to'), stands = !steps.some(s => s.step === 'sit');
     const ownStep = (s, i) => ['walk_to', 'sit', 'rise', 'wait'].includes(s.step) || (s.step === 'move' && stands && i > walked && s.at === undefined && s.on === undefined);
+    // #10388: one taken from a count that a need of the act keeps high enough, and that is asked again as it is taken (not in a form that begins with a rise, nor where the act also sets that count to a value)
+    const taken = n => effects.reduce((sum, e) => sum + (e.change === 'set' && e.field === n && typeof e.by === 'number' ? e.by : 0), 0);
+    const kept = n => steps[0]?.step !== 'rise' && !effects.some(e => e.change === 'set' && e.field === n && e.by === undefined) && (f.needs ?? []).some(q => q.need === 'state' && q.field === n && q.of === undefined && q.link === undefined && Number.isInteger(q.at_least) && q.at_least + taken(n) >= (entry.state?.[n]?.min ?? 0));
     const ownEffect = e => (e.change === 'reparent' && e.what === 'actor') || (e.change === 'set' && e.by === undefined)
+      || (e.change === 'set' && e.by < 0 && kept(e.field)) || (e.change === 'create' && e.into === 'actor_hand') || (e.change === 'timer' && e.keep_pending === true)
       || (e.change === 'link' && !(isObj(e.from) && 'next' in e.from)) || (e.change === 'unlink' && e.from !== 'all' && e.to === undefined);
     const step = steps.findIndex((s, i) => !ownStep(s, i)), effect = effects.findIndex(e => !ownEffect(e));
     if (step < 0 && effect < 0) continue;
@@ -341,6 +346,27 @@ export function madeFields(entry, loaded) {
       }
     });
   });
+  return out;
+}
+
+/** Whether a thing of `size` stands in `room` upright, as it is or turned a quarter (the world's `Sizes::stands`). */
+export const stands = ([w, h, d], [rw, rh, rd]) => h <= rh && ((w <= rw && d <= rd) || (d <= rw && w <= rd));
+
+/** Each place that names a kind larger than its own `fits_mm`. The world takes a kind a place names whatever its size,
+ *  and asks the size only where a place names none, so this is advice: one of the two sizes is likely a slip. */
+export function largerKinds(entry, loaded) {
+  const out = [], mm = v => v.join(' x ');
+  for (const [name, s] of Object.entries(entry.slots ?? {})) {
+    if (s.admits !== 'thing' || !Array.isArray(s.fits_mm)) continue;
+    for (const kind of s.kinds ?? []) {
+      const size = (kind === entry.kind ? entry : loaded.get(kind))?.geometry?.bounds_mm;
+      if (Array.isArray(size) && !stands(size, s.fits_mm)) out.push({
+        rule: 'place-names-larger', form: null, field: 'slots', path: `slots.${name}.fits_mm`,
+        reason: `this place names a kind larger than itself: ${kind} is ${mm(size)} mm, and "${name}" has room for ${mm(s.fits_mm)} mm`,
+        fix: `state the room "${name}" has, or the size of ${kind}, as it is`,
+      });
+    }
+  }
   return out;
 }
 
@@ -410,6 +436,7 @@ export function checkFiles(files, all = files) {
     r.findings.push(...listedKinds(r.entry, loaded));
     r.findings.push(...madeFields(r.entry, loaded));
     r.findings.push(...roleParts(r.entry, loaded));
+    if (!r.findings.length) r.warnings.push(...largerKinds(r.entry, loaded));
   }
   try { F.hashKinds([...loaded.values()].filter(e => F.kindRefs(e).every(k => loaded.has(k)))); } catch (e) {
     const names = new Set(e.message.match(/[a-z][a-z0-9-]*:[a-z][a-z0-9_]*/g) ?? []);

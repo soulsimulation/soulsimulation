@@ -411,6 +411,15 @@ fn named_args_dresser_part_and_private_text_through_gateway() {
             client.act("eden:open", Some(dresser()), args(pairs)),
             Err(reason.into())
         );
+        // #9990: an argument left out is said with what it takes and one that can be sent.
+        if reason == "arg-missing" {
+            assert_eq!(
+                client.detail().as_deref(),
+                Some(
+                    "it needs drawer (one of top, middle, bottom); next: ask again with, for example, drawer=top"
+                )
+            );
+        }
         if reason == "bad_input" {
             assert_eq!(
                 client.detail().as_deref(),
@@ -460,6 +469,23 @@ fn named_args_dresser_part_and_private_text_through_gateway() {
         Value::Map(BTreeMap::new()),
         "a refused text argument selects no thing"
     );
+    // #9990: words, and a place of the thing's own.
+    for (verb, words) in [
+        (
+            "test:write",
+            "it needs words (words of your own); next: ask again with, for example, words=hello",
+        ),
+        (
+            "test:choose_slot",
+            "it needs seat (one of rest); next: ask again with, for example, seat=rest",
+        ),
+    ] {
+        assert_eq!(
+            client.act(verb, Some(note()), BTreeMap::new()),
+            Err("arg-missing".into())
+        );
+        assert_eq!(client.detail().as_deref(), Some(words), "{verb}");
+    }
     // #5964: a need on a text field reads it as set or empty; nothing is written yet, so `erase` (needs `words` not
     // null, as `screen_lecture`'s `clear_slide` needs `slide`) is refused.
     assert_eq!(

@@ -505,6 +505,48 @@ pub fn ownership(
     )
 }
 
+/// #11537: the ends that a thing's marks give its links of type `ty`: whoever `own` named, on the thing or on the nearest
+/// thing round it that names somebody, is the owner an entry's `owner` asks for, whatever links there are (none, where
+/// that is a group or the world's god: no Soul is). `None` where the links count: another type, or nobody is named.
+/// What is public inside keeps its owner; what is private and names nobody has none, as [`kept_from`] keeps all out.
+/// A thing whose `entry` has a form that makes its owner (a locker that is claimed) is theirs who did it, in anybody's
+/// house: only a mark on the thing itself comes before that.
+pub fn owner_by_mark(
+    tree: &crate::tree::Tree,
+    node: crate::ids::Id,
+    entry: &crate::rules::json::Value,
+    ty: &str,
+) -> Option<Vec<crate::ids::Id>> {
+    use crate::rules::json::Value as Json;
+    if ty != crate::audience::OWNS {
+        return None;
+    }
+    let is = |e: &Json, k: &str, v: &str| e.get(k).and_then(Json::str) == Some(v);
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    let mut effects = forms
+        .iter()
+        .flat_map(|(_, f)| f.get("effects").and_then(Json::arr).unwrap_or(&[]));
+    let far = match effects.any(|e| is(e, "change", "link") && is(e, "link", "owner")) {
+        true => 1,
+        false => crate::world_model::DEPTH_LIMIT as usize + 1,
+    };
+    let n = |id| tree.handle(id).and_then(|h| tree.node(h));
+    std::iter::successors(Some(node), |id| n(*id)?.parent())
+        .take(far)
+        .find_map(|id| {
+            let node = n(id)?;
+            let f = node.fields();
+            let owner = f.get(&F_OWNER).and_then(|v| Owner::read(v).ok()).flatten();
+            match owner {
+                Some(Owner::Soul(soul)) => Some(vec![soul]),
+                Some(_) => Some(Vec::new()),
+                None => {
+                    matches!(f.get(&F_ACCESS), Some(crate::encode::Value::Uint(2))).then(Vec::new)
+                }
+            }
+        })
+}
+
 /// [`ownership_by`] on a copy read through [`crate::read::Read`] (a checker's): a node's record keeps its fields at
 /// 6 and its parent at 3.
 pub fn ownership_read(
@@ -551,6 +593,78 @@ pub fn private_to(
     soul: crate::ids::Id,
 ) -> Option<String> {
     refusal_of(ownership(tree, node), soul)
+}
+
+/// [`private_to`] for an act of `body`, whose Soul is `soul`: its own body is its own, and so is what it holds, whoever's
+/// the place is that it stands in. A thing in its hand that is marked as another's stays the other's: it may let go of it
+/// ([`in_hand`]), and no more.
+pub fn kept_from(
+    tree: &crate::tree::Tree,
+    node: crate::ids::Id,
+    (soul, body): (crate::ids::Id, crate::ids::Id),
+) -> Option<String> {
+    let parent = |id| tree.node(tree.handle(id)?)?.parent();
+    not_own(ownership(tree, node), node, (soul, body), parent)
+}
+
+/// [`kept_from`] on a copy read through [`crate::read::Read`], as [`ownership_read`] reads it.
+pub fn kept_from_read(
+    copy: &impl crate::read::Read,
+    node: crate::ids::Id,
+    who: (crate::ids::Id, crate::ids::Id),
+) -> Option<String> {
+    use crate::encode::Value as V;
+    let parent = |id| match copy.node(id) {
+        Some(V::Map(m)) => m.get(&3).and_then(|p| crate::effects::read_id(p).ok()),
+        _ => None,
+    };
+    not_own(ownership_read(copy, node), node, who, parent)
+}
+
+/// [`refusal_of`] what was `found` for `node`, but `None` for the asker's body, and for a thing in its hand, or in such a
+/// thing, with no mark between it and the body: its marks are the place's, not its own.
+fn not_own(
+    found: Option<(Option<Owner>, bool, crate::ids::Id)>,
+    node: crate::ids::Id,
+    (soul, body): (crate::ids::Id, crate::ids::Id),
+    parent: impl Fn(crate::ids::Id) -> Option<crate::ids::Id>,
+) -> Option<String> {
+    let marked = found.as_ref()?.2;
+    let words = refusal_of(found, soul)?;
+    let own = std::iter::successors(Some(node), |id| parent(*id))
+        .take_while(|id| *id != marked)
+        .any(|id| id == body);
+    (node != body && !own).then_some(words)
+}
+
+/// Whether `node` is in `body`'s hand: it can always be let go of, whoever's it is.
+pub fn in_hand(tree: &crate::tree::Tree, node: crate::ids::Id, body: crate::ids::Id) -> bool {
+    let n = tree.handle(node).and_then(|h| tree.node(h));
+    n.is_some_and(|n| n.parent() == Some(body))
+}
+
+/// What to tell `soul`, who put `node` down in something private to another: a thing with no mark of its own takes the
+/// marks of what it is in, so its Soul cannot take it back. `None` when the asker may use it still, and for one with
+/// marks of its own, whoever's they are: it counts as it did before.
+pub fn counts_as(
+    tree: &crate::tree::Tree,
+    node: crate::ids::Id,
+    soul: crate::ids::Id,
+) -> Option<String> {
+    let found = ownership(tree, node)?;
+    refusal_of(Some(found.clone()), soul)?;
+    let (owner, _, marked) = found;
+    if marked == node {
+        return None;
+    }
+    let who = match &owner {
+        Some(Owner::Soul(_)) => "only they can",
+        _ => "no Soul can",
+    };
+    let whose = owner.map_or_else(String::new, |o| format!("{} and ", o.words()));
+    Some(format!(
+        "what it was put down in is {whose}private, and it counts as that too now: {who} take it from there"
+    ))
 }
 
 #[cfg(test)]

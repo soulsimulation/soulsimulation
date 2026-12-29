@@ -190,6 +190,11 @@ function guardedBody(response: Response, request: AssetRequest, timeoutMs: numbe
 export const CDN_HEADER_WAIT_MS = 60_000;
 export const CDN_BODY_IDLE_MS = 12_000;
 export const CDN_HEDGE_MS = 4_000;
+/** `then` runs once, at the first byte this page got from the CDN (at once when it already has): the asset worker then
+ *  knows that the CDN sends, only slowly (#10314). */
+let cdnByte: () => void = () => {};
+const firstCdnByte = new Promise<void>((resolve) => { cdnByte = resolve; });
+export function onCdnByte(then: () => void): void { void firstCdnByte.then(then); }
 /** Listed assets use separate header and positive-byte body budgets, without a total transfer deadline.
  * The original request retains its HTTP status and streaming body. Unlisted/range/non-GET requests pass through. */
 export function cdnFetch(original: Fetch, manifest: CdnManifest, origin: string, pageUrl: string, bodyIdleMs = CDN_BODY_IDLE_MS, onProgress?: CdnProgress, hedgeMs = CDN_HEDGE_MS): Fetch {
@@ -230,7 +235,7 @@ export function cdnFetch(original: Fetch, manifest: CdnManifest, origin: string,
       cdnBody = response.body!.getReader();
       const bytes = new Uint8Array(asset.bytes); let loaded = 0;
       for (;;) {
-        const { done, value } = await cdnBody.read(); if (done) break;
+        const { done, value } = await cdnBody.read(); if (done) break; cdnByte();
         if (loaded + value.byteLength > asset.bytes) throw Error('CDN length mismatch');
         bytes.set(value, loaded); loaded += value.byteLength; onProgress?.(url, loaded, asset.bytes);
       }

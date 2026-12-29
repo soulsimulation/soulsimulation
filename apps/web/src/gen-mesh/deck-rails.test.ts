@@ -39,3 +39,27 @@ test('a stair landing on a deck opens the drawn rail at its head; the other edge
   assert.ok(railHit(w, 1.5, -2, y) && railHit(w, -1.5, -2, y), 'the rail either side of the gap stays');
   assert.ok(railHit(w, 0, -6, y), 'the far rail stays');
 });
+
+test('a narrow board hides its own posts: in a flight of them none stands on the tread below (#10448)', () => {
+  // Boards as deep as the west lake's steps (0.2 m), the commons' (0.32 m) and a wide one, askew to the axes.
+  for (const deep of [0.2, 0.32, 0.6]) {
+    const w = world(), [ux, uz] = [Math.cos(0.4), Math.sin(0.4)], P = (a: number, b: number): [number, number] => [ux * a - uz * b, uz * a + ux * b];
+    const area = [P(-1.3, 0), P(1.3, 0), P(1.3, deep), P(-1.3, deep)];
+    assert.equal(applyBatch(w, { ops: [{ op: 'place', def: 'core/deck@1', name: 'deck', shape: { area }, params: { height: 0.8, rails: false } as never }] }, 'god', 1).result.accepted, true);
+    const e = w.get('deck')!, def = w.resolvedDef(e.def)!, top = (e.params!.at as { y: number } | undefined)?.y ?? 0.8;
+    const o = meshFor(def)!.build({ def, entity: e, params: (e.params ?? {}) as never, args: {}, baked: w.bake(def, e.params ?? {}, e.seed ?? 0, e.shape), model: w, materials: lib, tint: (_k: unknown, f: unknown) => f } as never)!;
+    o.updateMatrixWorld(true);
+    let posts = 0, out = 0; const v = new THREE.Vector3();
+    o.traverse((m) => {
+      const at = (m as THREE.Mesh).geometry?.getAttribute('position'); if (!at) return;
+      for (let i = 0; i < at.count; i++) {
+        v.fromBufferAttribute(at, i).applyMatrix4(m.matrixWorld);
+        const a = v.x * ux + v.z * uz, b = -v.x * uz + v.z * ux;
+        if (v.y < top - 0.3) posts++; // the board itself is 0.25 m thick: lower down there are posts only
+        if (Math.abs(a) > 1.301 || b < -0.001 || b > deep + 0.001 || v.y > top + 0.001) out++;
+      }
+    });
+    assert.ok(posts > 0, `a board ${deep} m deep stands on posts`);
+    assert.equal(out, 0, `corners of a board ${deep} m deep and its posts that stand out of it or over it`);
+  }
+});

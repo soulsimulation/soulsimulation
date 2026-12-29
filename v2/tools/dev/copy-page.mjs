@@ -3,7 +3,9 @@
 // the same checkout as the copy's engine. The page takes each kind's look from its own build, not from the world, so a
 // page built elsewhere would draw a changed kind as it was.
 //
-//   node copy-page.mjs build                    builds apps/web/dist, or says it is unchanged since the last build here
+//   node copy-page.mjs build <folder>           builds apps/web/dist, or says it is unchanged since the last build here;
+//                                               the copy in <folder> takes it at once and keeps it: a later copy of this
+//                                               checkout builds its own
 //   node copy-page.mjs bind <folder> <client>   writes what the page's launcher reads for the copy in <folder>, whose
 //                                               `routes.json` is there; <client> is the client the copy serves
 //
@@ -11,7 +13,7 @@
 // that differ from what git holds. The engine's own source is left out, for the page has none of it.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../../tools/lib/is-main.mjs';
@@ -39,14 +41,26 @@ export function fresh(repo = REPO) {
 /** Notes the page just built. `key` is what it was built from, taken before the build: a file saved during it is a change. */
 export const record = (repo = REPO, key = keyOf(repo)) => writeFileSync(kept(repo), JSON.stringify({ key, page: page(repo) }));
 
-function build() {
-  if (!existsSync(join(REPO, 'apps/web/node_modules/vite'))) throw Error(`the drawn page needs this checkout's packages (about 600 MB): \`pnpm install --frozen-lockfile\` in ${REPO}`);
-  // Nothing of the shell's settings: `vite.config.ts` reads some, a release's among them.
+/** Runs node with nothing of the shell's settings: `vite.config.ts` reads some, a release's among them. */
+function node(cwd, ...args) {
   const env = Object.fromEntries(['PATH', 'HOME', 'TMPDIR'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
-  const node = (cwd, ...args) => spawnSync(process.execPath, args, { cwd, env, encoding: 'utf8', maxBuffer: 1 << 28 });
-  const pull = (only) => node(REPO, 'tools/assets/pull.mjs', '--check', '--quiet', '--only', only.join(','));
-  if (pull(MEDIA.slice(0, 1)).status !== 0) throw Error(`the page's own pictures are not in this checkout: \`pnpm assets:pull\` in ${REPO} brings them (a public download, no account)`);
-  if (pull(MEDIA).status !== 0) console.error(`run.sh: some models are not in this checkout: people may be missing and things drawn as plain boxes, until \`pnpm assets:pull\` in ${REPO} brings them (a public download, no account)`);
+  return spawnSync(process.execPath, args, { cwd, env, encoding: 'utf8', maxBuffer: 1 << 28 });
+}
+const has = (repo, only) => node(repo, 'tools/assets/pull.mjs', '--check', '--quiet', '--only', only.join(',')).status === 0;
+
+/** What the page of `repo` cannot be built without and a person installs, all of it, in words, or null (ready.mjs asks too). */
+export function lacks(repo = REPO) {
+  const no = [
+    !existsSync(join(repo, 'apps/web/node_modules/vite')) && 'this checkout\'s packages (about 600 MB): `pnpm install --frozen-lockfile`',
+    !has(repo, MEDIA.slice(0, 1)) && 'the page\'s own pictures (270 MB with the models, a public download, no account): `pnpm assets:pull`',
+  ].filter(Boolean);
+  return no.length ? `the drawn page needs ${no.join('; and ')}; in ${repo}` : null;
+}
+
+function build() {
+  const no = lacks();
+  if (no) throw Error(no);
+  if (!has(REPO, MEDIA)) console.error(`run.sh: some models are not in this checkout: people may be missing and things drawn as plain boxes, until \`pnpm assets:pull\` in ${REPO} brings them (a public download, no account)`);
   if (fresh()) return console.error('run.sh: the drawn page is unchanged since its last build here: reused');
   const t0 = Date.now(), key = keyOf();
   // What `pnpm build` runs for apps/web: its `prebuild` and `build`.
@@ -74,8 +88,8 @@ export function bind(dir, client) {
 if (isMain(import.meta.url)) {
   const [what, dir, client] = process.argv.slice(2);
   try {
-    if (what === 'build') build();
+    if (what === 'build' && dir) { build(); cpSync(join(REPO, 'apps/web/dist'), join(dir, 'page/web'), { recursive: true }); }
     else if (what === 'bind' && client) bind(resolve(dir), resolve(client));
-    else throw Error('usage: copy-page.mjs build | bind <folder> <client>');
+    else throw Error('usage: copy-page.mjs build <folder> | bind <folder> <client>');
   } catch (e) { console.error(`run.sh: ${e.message}`); process.exitCode = 1; }
 }

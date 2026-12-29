@@ -1,4 +1,4 @@
-import type { HoldLineRec, MoveRec } from './source.ts';
+import type { HoldLineRec, MoveRec, RunEndRec } from './source.ts';
 
 const num = (v: unknown): number => typeof v === 'bigint' ? Number(v) : v as number;
 type IdValue = [Uint8Array, number];
@@ -47,6 +47,21 @@ export function moveRec(m: Map<number, unknown>, run?: unknown): MoveRec {
     rec.touch = { on: key(t.get(1) as IdValue), at, to };
   }
   return rec;
+}
+
+/** The public events that say what a body does with itself, and what they said: a move begun or let go, a run that ended early. */
+const MOVED = 'souls:form-move', RUN_ENDED = 'souls:form-ended';
+export type Gestures = { moves: MoveRec[]; runEnds: RunEndRec[] };
+/** Reads such an event (its type, fields and time) into `out`, from a part of the live stream and from a history bundle alike.
+ *  False for an event of another kind; one of these that cannot be read is not drawn. */
+export function gestureEvent(out: Gestures, type: unknown, fields: unknown, at: number): boolean {
+  if (type !== MOVED && type !== RUN_ENDED) return false;
+  try {
+    const f = fields as Map<number, unknown>, run = f.get(1);
+    if (type === MOVED) out.moves.push(moveRec(f.get(3) as Map<number, unknown>, run));
+    else out.runEnds.push({ body: key(f.get(2) as IdValue), at, how: text(f.get(3)) as string, ...(run === undefined ? {} : { run: typeof run === 'number' || typeof run === 'bigint' ? String(run) : key(run as IdValue) }) });
+  } catch { /* a record the page cannot read is not drawn */ }
+  return true;
 }
 
 /** Field 11 (#7373, `HoldLine::to_value`): `{1: on, 2: [[x, y, z], ...], 3: [[at, limb, hold?], ...]}`. Each contact's

@@ -220,8 +220,8 @@ fn i9876_the_first_state_stock_and_hours_of_a_thing_are_undone_to_the_start_and_
         assert_eq!(field(&w, *node, *n).as_ref(), Some(to), "{name} is redone");
     }
 
-    // What somebody else changed since is still a conflict: a Soul locks the other postbox, and its unlocking, the
-    // oldest of the settings, is not undone.
+    // A Soul locks the other postbox, as it was before its unlocking, the oldest of the settings: that is undone too,
+    // with nothing left to write and nothing to name.
     let got = hand.act("eden:lock", other, BTreeMap::new());
     assert_eq!(got.kind, 1, "the Soul locks the other postbox: {got:?}");
     for (name, ..) in first.iter().skip(1).rev() {
@@ -229,7 +229,7 @@ fn i9876_the_first_state_stock_and_hours_of_a_thing_are_undone_to_the_start_and_
         assert_eq!(got.kind, 1, "the first {name} is undone again: {got:?}");
     }
     let got = c.ask(&Asked::Undo);
-    assert_eq!((got.kind, got.reason.as_str()), (2, "undo.conflict"));
+    assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
 
     // The saved world opens again and reads the same.
     drop(hand);
@@ -243,5 +243,66 @@ fn i9876_the_first_state_stock_and_hours_of_a_thing_are_undone_to_the_start_and_
     for (name, node, n, _, none) in &first {
         assert_eq!(field(&w, *node, *n), Some(Value::Uint(*none)), "{name}");
     }
+
+    // #10099: what was edited before the start stands and is not undone; what is edited since is.
+    let mut c = Creator {
+        w: &w,
+        s: connect_socket(&socket),
+        actor,
+        sequence: 1_000,
+        planned: 0,
+    };
+    let before_start = |c: &mut Creator, asked: Asked| {
+        let got = c.ask(&asked);
+        println!("{got:?}");
+        assert_eq!((got.kind, got.reason.as_str()), (2, "undo.before-start"));
+        assert!(got.detail.contains("change it by hand"), "{got:?}");
+    };
+    before_start(&mut c, Asked::Undo);
+    before_start(&mut c, Asked::Redo);
+    c.set(lamp_id, HUE, Value::Uint(5));
+    assert_eq!(c.ask(&Asked::Undo).kind, 1);
+    assert_eq!(field(&w, lamp_id, HUE), Some(Value::Uint(3)));
+    before_start(&mut c, Asked::Undo);
+    assert_eq!(c.ask(&Asked::Redo).kind, 1);
+    assert_eq!(field(&w, lamp_id, HUE), Some(Value::Uint(5)));
     drop(s);
+}
+
+/// #10099: a world in which nothing was edited says so after a start too, whoever acted in it and whatever was refused.
+#[test]
+fn i10099_a_world_never_edited_has_nothing_to_undo_after_a_start() {
+    let d = scratch("i10099");
+    let w = seed(&d, &testworld::generate(1, 0).unwrap().text, 1, (-40, 30));
+    let (id, actor) = creator(0xca);
+    static_creator(&w, id);
+    for start in 0..2 {
+        let socket = d.join(format!("s{start}"));
+        let s = serve_with(&w, &socket, None);
+        s.line("listening ", 120);
+        let mut c = Creator {
+            w: &w,
+            s: connect_socket(&socket),
+            actor,
+            sequence: 100 * start,
+            planned: 0,
+        };
+        for (asked, reason) in [
+            (Asked::Undo, "undo.nothing"),
+            (Asked::Redo, "undo.nothing-to-redo"),
+        ] {
+            let got = c.ask(&asked);
+            assert_eq!(
+                (got.kind, got.reason.as_str()),
+                (2, reason),
+                "start {start}"
+            );
+        }
+        let mut hand = Hand::new(&socket, &w, w.souls[0]);
+        hand.sequence = 100 * start;
+        hand.walk_to(w.ground, v3(-38 * M, 0, (29 + start as i64) * M));
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "a Soul walks: {got:?}");
+        drop(s);
+    }
 }

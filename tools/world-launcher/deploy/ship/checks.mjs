@@ -3,6 +3,7 @@
 // release owner used to read by eye (the old walks.sh summary) and exits 1 when the step did not meet its bar:
 //   node checks.mjs quick-check <qc.txt>                      every db "ok" (PRAGMA quick_check on each compact backup)
 //   node checks.mjs walks <expected entries> <walk.json>...   every page arrived, 0 errors, 0 resync, every Explore pick ok
+//                                                             (a missing file of a kind that is gone by now is a note: walk.mjs `sortErrors`)
 //   node checks.mjs poster <poster.log> <poster-count.txt>    every run reached a world frame and never went blank after it, 0 page errors
 //   node checks.mjs stall <stall.log> [runs]                  every run reported, no frame gap over 1 s, 0 page errors
 //   node checks.mjs pair-card <status.txt> <body.html>        GET <origin>/pair?code=TEST is 200 and is the pairing card
@@ -36,6 +37,8 @@ export function checkWalks(logs, expected) {
     if (x.arrivalMs == null) problems.push(`${where}: never arrived (${x.arrivalErr ?? 'no arrival time'})`);
     if (x.arrivalMs > SLOW_ARRIVAL_MS) notes.push(`${where}: arrival ${(x.arrivalMs / 1000).toFixed(1)} s at laptop load ${x.load1 ?? '?'}: ${x.load1 > LOAD_QUIET ? `the laptop was busy; re-walk it when load1 < ${LOAD_QUIET}` : 'slow at normal load: look at it'}`);
     if (errs.length) problems.push(`${where}: ${errs.length} error(s): ${errs.slice(0, 2).join(' | ')}`);
+    if (x.retired?.length) notes.push(`${where}: ${x.retired.length} file(s) not there (404) that nothing on the finished page names: ${x.retired.join(' ')}`);
+    if (x.early) notes.push(`${where}: ${x.early} piece(s) of the live stream asked for before they were there (404, with the stream's state)`);
     if (x.resync) problems.push(`${where}: ${x.resync} resync`);
     for (const p of x.picks ?? []) if (!p.ok) problems.push(`${where}: Explore pick ${p.pick} failed (${p.err ?? '?'})`);
   }

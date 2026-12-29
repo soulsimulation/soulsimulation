@@ -14,7 +14,7 @@
 //!   obstacle for it). Crossing a shut door is stand, open, cross: the opening is part of the walk order the agent
 //!   wrote (a cross leg; the proof walker in `sim/tests/links.rs` writes one), and it is an effect in the stream, a set of the door's field with the event its kind
 //!   declares ([`opened_event`]: `eden:door_opened` for Eden's door). The room end owns the doorway link and the door
-//!   names it (its field 7); the door node owns its own `open` ([`F_OPEN`]) and `locked` ([`F_LOCKED`]) fields.
+//!   names it (its field 7); the door node owns its own `open` ([`F_OPEN`]) field, and those that keep it shut ([`locks`]).
 //!   Opening needs hands: a body without them is refused at a shut door as `door-needs-hands`, and
 //!   the door stays shut. No kind says "close behind" yet, so a door crossed stays open.
 //! - **What a link that cannot be crossed is.** A doorway with no width left for the centre (N3's four hall back
@@ -59,13 +59,14 @@
 //!   ground or dry ground meets swimming water, a [`Kind::Swim`] (`souls:swim`). No link of the tree (its id is
 //!   derived, [`shore_id`]): the routes find them along the edges the open ground's pieces share (`crate::routes`).
 //!
-//! Not here: routes (N5), the mover and walking (N6, N7), turns at a link (N8), who may pass (F6), boarding a moving frame (N12, [`boarding`]), a
-//! locked door (the door's `locked` field is not read yet), the durable log (K4).
+//! Not here: routes (N5), the mover and walking (N6, N7), turns at a link (N8), who may pass (F6), boarding a moving frame (N12, [`boarding`]),
+//! locked doors ([`locks`], #11442), the durable log (K4).
 
 pub mod about;
 pub mod boarding;
 pub mod climb;
 pub mod last_way;
+pub mod locks;
 pub mod swept;
 pub mod turns;
 
@@ -78,7 +79,9 @@ pub mod turns;
 /// asks for it by name: [`Building::read_with_room`], and a town built with `Town::new_reading(.., true)`.
 pub const WHOLE_BODY: bool = false;
 
-use crate::ground::scene::{About, DOORWAY, F_OPEN_DOOR_LINK, FLOOR, Solid, Terrain, Xform};
+use crate::ground::scene::{
+    About, DOORWAY, F_DOORWAYS, F_OPEN_DOOR_LINK, FLOOR, Solid, Terrain, Xform,
+};
 use crate::ground::sizes::too_narrow;
 use crate::ground::{HUMAN_RADIUS, MARGIN, Meet, Patch, Piece, SQUARE, Scene, Turn, cut_floor};
 use replica::effects::{
@@ -88,12 +91,44 @@ use replica::effects::{
 use replica::encode::{Name, Value, encode};
 use replica::ids::Id;
 use replica::pose::{Quat, Vec3};
-use replica::tree::{Rules, Tree};
+use replica::tree::{NodeRef, Rules, Tree};
 use replica::world_model::plain;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// A door's field: 1 open, 0 shut (N1's `F_OPEN`).
 pub const F_OPEN: u64 = 6;
+
+/// The field of the door `door` that says whether it stands open. A gate that is a doorway by itself (#11141) holds its
+/// doorway's row too (`ground::scene::F_DOORWAYS`), which names the field after its height; any other has [`F_OPEN`].
+pub fn opens_by(door: &NodeRef<'_>) -> u64 {
+    fn list(v: Option<&Value>) -> &[Value] {
+        match v {
+            Some(Value::Array(rows)) => rows,
+            _ => &[],
+        }
+    }
+    let f = door.fields();
+    let stands_in = f.get(&F_OPEN_DOOR_LINK);
+    let mut rows = list(f.get(&F_DOORWAYS)).iter().map(|r| list(Some(r)));
+    let own = rows.find(|r| stands_in.is_some() && r.first() == stands_in);
+    match own.and_then(|r| r.get(7)) {
+        Some(Value::Uint(field)) => *field,
+        _ => F_OPEN,
+    }
+}
+
+/// #11383: a door's mark, 1 while it stands open only for those walking through it, so that the world shuts it behind the
+/// last one, after a start too; 0 or none on any other. The world writes it, nobody outside the engine reads it.
+pub const F_IN_PASSING: u64 = 174;
+
+/// Whether the door `door` of `tree` is shut; one that is gone counts as shut.
+pub fn door_shut(tree: &Tree, door: Id) -> bool {
+    let n = tree.handle(door).and_then(|h| tree.node(h));
+    n.is_none_or(|n| n.fields().get(&opens_by(&n)) != Some(&Value::Uint(1)))
+}
+
 /// A floor's stairs, ramps and ladders (N1's `F_STAIRS`): `[[link, kind, to, width, y0, y1, [[x, z] …], holds?] …]` mm;
 /// `holds` a ladder's rungs `[[x, y, z] …]`, foot to top, when its entry gives them (#5563).
 pub const F_STAIRS: u64 = 21;
@@ -102,8 +137,6 @@ pub const F_LEVEL: u64 = 5;
 /// The event an opening of Eden's door carries, and the name any door falls back to ([`opened_event`]); its field 1
 /// is the doorway link.
 pub const DOOR_OPENED: &str = "eden:door_opened";
-/// A door's field: 1 locked, 0 not (the door entry's `locked`). The door node holds it, as it holds [`F_OPEN`].
-pub const F_LOCKED: u64 = 24;
 
 /// The event an opening of a door of kind `kind` emits: the one its kind declares. Eden's door (`eden:door`) declares
 /// `door_opened`, so `eden:door_opened`. Until K3 loads kinds' entries the tree holds no kind's events (Eden's doors
@@ -155,6 +188,19 @@ impl Kind {
             "eden:ladder" => Kind::Ladder,
             _ => return None,
         })
+    }
+
+    /// What a Soul is told it is, in plain words.
+    pub fn called(self) -> &'static str {
+        match self {
+            Kind::Doorway => "doorway",
+            Kind::Stairs => "stairs",
+            Kind::Ramp => "ramp",
+            Kind::Ladder => "ladder",
+            Kind::Step => "step",
+            Kind::Wade | Kind::Swim => "water's edge",
+            Kind::Boarding => "way on board",
+        }
     }
 
     /// The move that crosses it (contract T4).
@@ -258,6 +304,31 @@ pub struct Building {
     pub feet: Vec<End>,
     /// What it was read with for the room check ([`about::Room`]); none with the check off.
     pub room: Option<Box<about::Room>>,
+    /// What it asked of the open ground's pieces as it was read, in the order asked (#10130).
+    pub asked: Arc<[Asked]>,
+}
+
+/// A question a building asked of the open ground's pieces as it was read ([`Open::on`], [`Open::near`]), with its
+/// answer. That is all a read takes from them: from the same tree and meets, with every answer as it was, a building
+/// reads as it did, so an edit that changes none need not read it again (#10130).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    On((i32, i32), [i64; 2], bool),
+    Near([i64; 2], Option<[i64; 2]>),
+}
+
+impl Asked {
+    /// Whether `on` and `near` answer it as it was answered.
+    pub fn stands(
+        &self,
+        on: &dyn Fn((i32, i32), [i64; 2]) -> bool,
+        near: &dyn Fn([i64; 2]) -> Option<[i64; 2]>,
+    ) -> bool {
+        match *self {
+            Asked::On(sq, p, was) => on(sq, p) == was,
+            Asked::Near(p, was) => near(p) == was,
+        }
+    }
 }
 
 /// An outline step of a building's floor whose far side meets no open ground: its link, its end on the floor (the
@@ -315,7 +386,7 @@ pub fn floor_joins_on(bs: &[&Building], threads: usize) -> Vec<(usize, Link)> {
     let mut found: Vec<(usize, Vec<Link>)> = std::thread::scope(|s| {
         let parts: Vec<_> = (0..threads)
             .map(|t| {
-                s.spawn(move || {
+                crate::threads::part(s, move || {
                     (t..bs.len())
                         .step_by(threads)
                         .map(|i| (i, steps_from(bs, i)))
@@ -325,7 +396,7 @@ pub fn floor_joins_on(bs: &[&Building], threads: usize) -> Vec<(usize, Link)> {
             .collect();
         parts
             .into_iter()
-            .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .flat_map(crate::threads::Part::join)
             .collect()
     });
     found.sort_by_key(|(i, _)| *i);
@@ -911,6 +982,22 @@ impl Building {
         radius: i64,
         reading: Reading,
     ) -> Result<Building, String> {
+        let asked = RefCell::new(Vec::new());
+        let on = |sq: (i32, i32), p: [i64; 2]| {
+            let is = open.is_some_and(|o| (o.on)(sq, p));
+            asked.borrow_mut().push(Asked::On(sq, p, is));
+            is
+        };
+        let near = |p: [i64; 2]| {
+            let at = open.and_then(|o| (o.near)(p));
+            asked.borrow_mut().push(Asked::Near(p, at));
+            at
+        };
+        let open = open.map(|o| Open {
+            on: &on,
+            near: &near,
+            ..o
+        });
         let th = tree.handle(thing).ok_or("no such thing")?;
         let mut floors = BTreeMap::new();
         let mut doors: BTreeMap<Id, Id> = BTreeMap::new();
@@ -1495,6 +1582,7 @@ impl Building {
             loose,
             feet,
             room,
+            asked: asked.take().into(),
         })
     }
 
@@ -1592,6 +1680,7 @@ impl Building {
             loose: Vec::new(),
             feet: Vec::new(),
             room: None,
+            asked: Arc::default(),
         })
     }
 }
@@ -1605,6 +1694,12 @@ pub struct Doors {
     /// Every effect written, in order: the stream.
     pub stream: Vec<Effect>,
     asks: BTreeMap<Id, (Id, Cause, Actor)>,
+    /// #11383: where the world's own record says when a door stands open (a served world), each that somebody may go
+    /// through now, with the time from which it is drawn open. `None` where nothing keeps such a record: a door is open as
+    /// soon as it is asked.
+    pub ready: Option<BTreeMap<Id, i64>>,
+    /// Who stands at a door that is not ready, door and body: for the world to take and answer in [`Doors::ready`].
+    pub waiting: BTreeSet<(Id, Id)>,
 }
 
 impl Doors {
@@ -1615,7 +1710,21 @@ impl Doors {
             next,
             stream: Vec::new(),
             asks: BTreeMap::new(),
+            ready: None,
+            waiting: BTreeSet::new(),
         }
+    }
+
+    /// Whether `body` may go through `door` at world time `at`; one that may not yet is noted as waiting there (#11383).
+    pub fn lets(&mut self, door: Id, body: Id, at: i64) -> bool {
+        let Some(ready) = &self.ready else {
+            return true;
+        };
+        let yes = ready.get(&door).is_some_and(|from| *from <= at);
+        if !yes {
+            self.waiting.insert((door, body));
+        }
+        yes
     }
 
     /// Asks that `door` (standing in `link`) be opened, by `actor` for the order `cause`.
@@ -1629,7 +1738,8 @@ impl Doors {
             let n = tree
                 .node(tree.handle(door).ok_or_else(|| gone(door))?)
                 .ok_or_else(|| gone(door))?;
-            if n.fields().get(&F_OPEN) == Some(&Value::Uint(1)) {
+            let field = opens_by(&n);
+            if n.fields().get(&field) == Some(&Value::Uint(1)) {
                 continue;
             }
             let audience = n.audience();
@@ -1645,7 +1755,7 @@ impl Doors {
                 body: Body::Changes(vec![ChangeRec {
                     change: Change::Set {
                         node: door,
-                        field: F_OPEN,
+                        field,
                         to: Value::Uint(1),
                         by: None,
                     },

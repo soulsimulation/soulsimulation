@@ -21,12 +21,24 @@ import { isMain } from '../lib/is-main.mjs';
 import {existsSync, readFileSync} from 'node:fs';
 import {join, relative, resolve} from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {checkFiles, KINDS_DIR} from './check.mjs';
-import {loadDir} from './format.mjs';
-import {defOf, look} from './look.mjs';
-import {CASES, KIND_DIRS, caseTimers, loadCases, loadEffectCases, loadKinds, mismatches, same} from '../../packages/form-rules/src/load.ts';
-import {decide} from '../../packages/form-rules/src/rules.ts';
-import {apply, effects} from '../../packages/form-rules/src/effects.ts';
+
+/** Node looks a static import up before any line here runs, so on a fresh clone the packages these files use would end it
+ *  with a stack of paths and no way on. They are loaded here instead, and a missing package names the command. */
+const NOT_INSTALLED = 'the packages of this checkout are not installed: run `pnpm install --frozen-lockfile` in its folder first';
+async function load(file) {
+  try { return await import(file); } catch (e) {
+    if (e.code !== 'ERR_MODULE_NOT_FOUND' || !/^Cannot find package /.test(e.message)) throw e;
+    if (!isMain(import.meta.url)) throw new Error(NOT_INSTALLED, {cause: e});
+    console.log(JSON.stringify({error: NOT_INSTALLED}));
+    process.exit(2);
+  }
+}
+const {checkFiles, KINDS_DIR} = await load('./check.mjs');
+const {loadDir} = await load('./format.mjs');
+const {defOf, look} = await load('./look.mjs');
+const {CASES, KIND_DIRS, caseTimers, loadCases, loadEffectCases, loadKinds, mismatches, same} = await load('../../packages/form-rules/src/load.ts');
+const {decide} = await load('../../packages/form-rules/src/rules.ts');
+const {apply, effects} = await load('../../packages/form-rules/src/effects.ts');
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 /** The gates that need a runner (Engine v2). The verdict names them as waiting. */

@@ -31,13 +31,18 @@ on a real provider-identity change, so a previous account’s window code cannot
 
 The split camera control shows Broadcast, Free or Following a Soul (and loading/recorded state where applicable).
 Its main segment switches Broadcast → Free or returns Free/Following → Broadcast in one click. The chevron offers
-explicit modes and Camera controls, including the existing movement guide, reset and device fullscreen option.
-Dragging, zooming and movement keys retain their existing camera behavior.
-Follow is coupled until the viewer pulls the camera out (#1316, `WorldFollow.ts`). Coupled, the camera finds a clear
-view of the Soul, coming in close or following it into a house, on eased glides (no cut except an explicit jump such as
-a new Follow). A zoom out or a drag round decouples it: it keeps the viewer's angle and distance, carried along with the
-Soul, and occlusion never pulls it back in, also around a balloon basket or other ride. Zooming in stays coupled. A
-short cue says so, and Follow again (the chevron menu or the Soul's card) couples it.
+explicit modes, how conversation is shown (Automatic, Subtitles, Bubbles, Off) and Camera controls, including the
+existing movement guide, reset and device fullscreen option.
+In Broadcast, dragging, zooming and the movement keys take the camera (Free). The left and right arrow keys do not: they
+go to Broadcast's previous or next scene, which it then stays on, as do a sideways swipe and the line under the camera
+control, whose list names the scenes (#10946, `scene-press.ts`, `SceneLine.tsx`). "Back to automatic" lets Broadcast
+choose again. While Build is open, or with a dialog, a menu or a text field in use, the arrow keys choose no scene.
+Follow is filmed by the planner ([as built](../design/auto-camera.md)): it moves and, at most twice a minute, cuts. The
+viewer's first drag or zoom hands the view to the old Follow (`WorldFollow.ts`) until Follow starts afresh. There (#1316)
+a zoom in stays coupled: the camera still finds a clear view of the Soul, on eased glides. A zoom out or a drag round
+decouples it: it keeps the viewer's angle and distance, carried along with the Soul, and occlusion never pulls it back
+in, also around a balloon basket or other ride. A short cue says so, and Follow again (the chevron menu or the Soul's
+card) starts it afresh.
 `?camtrace` on a world page (#1317, `camera-trace.ts`, its own chunk, loaded only then) records what the camera did and
 why: per changed frame the mode, target, the pose asked for and the pose drawn, and while following the rule that moved
 it (`held`, `user`, `collision`, `opening`, `search`, `glide`, `speed-cap`) with its parameters, plus the viewer's
@@ -50,8 +55,9 @@ Free has no wall near the map's edge: a lost-camera guard (`WorldRtsCamera.keepP
 far-zoom limit (320–1,400 m) of the world's ground rectangle, far beyond the map; where the pivot sits does not matter.
 On a touch screen in Free (`apps/web/src/touch/WorldTouchFree.ts`), a touch that starts in the lower-left 45 % of the
 view spawns a floating stick that walks the eye; one finger elsewhere looks in place, a pinch glides toward the point
-between the fingers, a two-finger vertical drag rises or lowers, and a double-tap flies there. Each gesture feeds the
-existing `WorldRtsCamera` path (WASD, Q/E, right-drag, wheel, double-click), so the same guard holds. A finished touch
+between the fingers, a two-finger vertical drag rises or lowers, and a double-tap flies there, or into the building it
+meets (`camera/enter-building.ts`). Each gesture feeds the existing `WorldRtsCamera` path (WASD, Q/E, right-drag, wheel,
+double-click), so the same guard holds. A finished touch
 look always commits its new pivot, kept within that guard's rectangle. Follow and Broadcast keep OrbitControls' touch
 orbit and pinch. While the stick is available, a faint dashed ring marks its home in the lower left (#1387): a drag from
 the ring moves, and a drag anywhere else turns. The ring is hidden while the floating stick is up, and in Follow and

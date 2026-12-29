@@ -268,8 +268,9 @@ fn i8276_the_acts_expiry_bounds_the_whole_list() {
     ];
     let rx = arrive(&run, 1, listed(1, &ranks, EXPIRY));
     run_to(&run, 400);
-    let (_, answer, _) = ended(&rx);
+    let (_, answer, words) = ended(&rx);
     assert_eq!(answer, Err("act.timed-out".to_owned()));
+    assert!(words.contains("next: "), "#10423: {words}");
     assert_eq!(
         runs(&run.store).0,
         [sofa(), west_rack()],

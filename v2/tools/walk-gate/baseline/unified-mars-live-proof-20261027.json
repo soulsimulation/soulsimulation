@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "unified-mars-live-proof-20261027",
-  "totals": {"things": 172, "roots": 123, "seats": 0, "unreachable": 18, "oneWay": 0, "noRoom": 0, "goalless": 3, "float": 50, "unusable": 0},
+  "totals": {"things": 172, "roots": 123, "seats": 0, "unreachable": 18, "oneWay": 0, "noRoom": 0, "goalless": 3, "float": 50, "unusable": 0, "farDown": 0},
   "places": {
     "boat-2": {"float": 1},
     "classroom-folding-table": {"float": 1, "unreachable": 1},
@@ -135,5 +135,6 @@
     ["tool-library-low-table e_cd4d9fc7", "2.8", "tool-library-low-table"],
     ["tool-workshop-folding-table e_d4e1ed1c", "0.4", "tool-workshop-folding-table"]
   ],
-  "unusable": []
+  "unusable": [],
+  "farDown": []
 }

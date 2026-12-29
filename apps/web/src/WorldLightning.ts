@@ -3,14 +3,15 @@
 // and the god's `weather.strike`), so the server tells the Souls about the very bolts drawn here. Each strike draws a
 // jagged bolt from the cloud base to the ground with a few branches, flickers for a third of a second, lights the scene
 // (a cold point light at the strike, shared by every bolt, and a sky-wide flash), and plays thunder after distance / 343 m/s: a sharp crack when
-// it is close, a long low rumble when it is far (WebAudio, synthesised; the browser lets it sound after the first click
-// or key). Presentation only; nothing here is authoritative.
+// it is close, a long low rumble when it is far (WebAudio, synthesised, on the page's one sound context, which the first
+// click or key opens: gen-mesh/sound-start.ts). Presentation only; nothing here is authoritative.
 import * as THREE from 'three';
 import { strikesBetween, SOUND_MPS, type Strike } from '@souls/world-compiler';
 import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
 import { warmSceneChange } from './gen-mesh/texture-budget.ts';
 import { arrivalMark, arrivalOver } from './arrival-marks.ts';
-import { audible } from './audio-focus.ts';
+import { audible, audioFocus } from './audio-focus.ts';
+import { pageSound } from './gen-mesh/sound-start.ts';
 
 type ModelLike = { state: unknown; seed: string; ground(): { extent: readonly number[] } };
 type LayerLike = { active: boolean; groundAt(x: number, z: number): number | null };
@@ -36,10 +37,10 @@ export class WorldLightning {
   private warmAt = 0;               // performance.now() ms after which the warm may start (2 s past the arrival, then idle time)
   private lightWanted = 0;          // performance.now() ms until which the light stays in the scene (storm, or a recent bolt)
   private flashLevel = 0;
-  private audio: AudioContext | null = null;
   private noise: AudioBuffer | null = null;
+  /** Another tab takes the sound: the page's context is put to sleep, and what was still to roll would roll on when it wakes. */
+  private leave = audioFocus()?.subscribe(() => { if (!audible()) this.hush(); });
   private master: GainNode | null = null;
-  private unlock = () => this.ensureAudio();
   readonly heard: Heard[] = [];
   muted = false;
   /** Inspection (e2e screenshots): keep the bolts drawn, at full brightness, until this time (performance.now() ms). */
@@ -52,20 +53,19 @@ export class WorldLightning {
     this.layer = layer;
     this.group.name = 'god-lightning';
     this.group.add(this.flash);
-    for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, this.unlock, { passive: true });
   }
 
   private model(): ModelLike | null { return (this.layer as unknown as { model?: ModelLike | null }).model ?? null; }
 
-  /** Call every frame with the world tick the view shows. */
-  update(tick: number, camera: THREE.Camera, dt: number, reducedMotion = false) {
-    const m = this.model();
+  /** Call every frame with the world tick the view shows. `then`: a past moment's world state, in place of the world's now (#10225). */
+  update(tick: number, camera: THREE.Camera, dt: number, reducedMotion = false, then?: { weather: unknown }) {
+    const m = this.model(), state = then ?? m?.state;
     if (!this.layer.active || !m || !Number.isFinite(tick)) return;
-    this.keepLight(m, tick);
+    this.keepLight(state, tick);
     // first frame, a jump (replay, resync) or time running back: start from here, no backlog of old strikes
     if (this.lastTick < 0 || tick < this.lastTick || tick - this.lastTick > 400) this.lastTick = tick;
     else if (tick > this.lastTick) {
-      const list = strikesBetween(m.state as never, m.seed, m.ground().extent, this.lastTick, tick);
+      const list = strikesBetween(state as never, m.seed, m.ground().extent, this.lastTick, tick);
       this.lastTick = tick;
       for (const s of list) this.fire(s, camera, reducedMotion);
     }
@@ -123,25 +123,25 @@ export class WorldLightning {
     if (this.heard.length > 40) this.heard.shift();
   }
 
-  private ensureAudio() {
+  /** The noise thunder is made of, once: when a storm is on, or a bolt has struck out of fair weather. A page that sees
+   *  neither never works it out (#10218: it used to, in the first press). */
+  private readyThunder(a: AudioContext): boolean {
     try {
-      if (!this.audio) {
-        const AC = (window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!AC) return;
-        this.audio = new AC();
-        this.master = this.audio.createGain(); this.master.gain.value = 0.8; this.master.connect(this.audio.destination);
-        const len = this.audio.sampleRate * 6, buf = this.audio.createBuffer(1, len, this.audio.sampleRate), d = buf.getChannelData(0);
-        // brown-ish noise: thunder is mostly low frequencies
-        let last = 0; for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; last = (last + 0.035 * w) / 1.035; d[i] = last * 3.2 + w * 0.08; }
-        this.noise = buf;
-      }
-      if (this.audio.state === 'suspended') void this.audio.resume();
-    } catch { /* no audio: silent lightning */ }
+      if (!this.master) { this.master = a.createGain(); this.master.gain.value = 0.8; this.master.connect(a.destination); }
+      if (this.noise) return true;
+      const len = a.sampleRate * 6, buf = a.createBuffer(1, len, a.sampleRate), d = buf.getChannelData(0);
+      // brown-ish noise: thunder is mostly low frequencies
+      let last = 0; for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; last = (last + 0.035 * w) / 1.035; d[i] = last * 3.2 + w * 0.08; }
+      this.noise = buf; return true;
+    } catch { return false; /* no audio: silent lightning */ }
   }
+
+  /** Whatever thunder is under way or still to come is not heard any more; the next one is. */
+  private hush() { this.master?.disconnect(); this.master = null; }
 
   /** Schedule one thunder; false when the browser has not allowed sound yet. */
   private thunder(delay: number, dist: number, gain: number, r: () => number): boolean {
-    const a = this.audio; if (!a || !this.noise || !this.master || a.state !== 'running') return false;
+    const a = pageSound(); if (!a || a.state !== 'running' || !this.readyThunder(a) || !this.master) return false;
     const t0 = a.currentTime + delay;
     // the crack of a near strike
     if (dist < 700) {
@@ -167,9 +167,9 @@ export class WorldLightning {
    *  fair weather). Its programs are linked in parallel first (warmSceneChange: the scene compiled with the light and a bolt
    *  in it, both taken out again before the next frame), only 2 s after the arrival and in idle time, so it never competes with the arrival's frames.
    *  It leaves a minute after the storm and the last bolt; the programs without it are still cached then. */
-  private keepLight(m: ModelLike, tick: number) {
-    const now = performance.now(), w = (m.state as { weather?: { kind?: string; until?: number | null } } | null)?.weather;
-    if (w?.kind === 'storm' && setWeatherInForce(w, tick)) this.lightWanted = Math.max(this.lightWanted, now + 60_000);
+  private keepLight(state: unknown, tick: number) {
+    const now = performance.now(), w = (state as { weather?: { kind?: string; until?: number | null } } | null)?.weather;
+    if (w?.kind === 'storm' && setWeatherInForce(w, tick)) { this.lightWanted = Math.max(this.lightWanted, now + 60_000); const a = pageSound(); if (a?.state === 'running' && !this.noise) this.readyThunder(a); }
     const want = now < this.lightWanted;
     if (want && this.lightState === 'off' && arrivalOver()) {
       // the warm's whole-scene compile is a ~300 ms frame on a 4x-throttled phone: not on the arrival's frames, in idle time
@@ -192,13 +192,12 @@ export class WorldLightning {
     });
   }
 
-  inspect() { return { light: this.lightState, bolts: this.bolts.length, heard: this.heard.length, last: this.heard.slice(-6), audio: this.audio?.state ?? 'locked', flash: Math.round(this.flashLevel * 100) / 100 }; }
+  inspect() { return { light: this.lightState, bolts: this.bolts.length, heard: this.heard.length, last: this.heard.slice(-6), audio: pageSound()?.state ?? 'locked', noise: !!this.noise, flash: Math.round(this.flashLevel * 100) / 100 }; }
 
   dispose() {
-    for (const ev of ['pointerdown', 'keydown', 'touchstart']) removeEventListener(ev, this.unlock);
     for (const b of this.bolts) b.group.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     this.lightState = 'off'; this.light.dispose();
     this.bolts = []; this.group.clear(); this.core.dispose(); this.glow.dispose();
-    void this.audio?.close().catch(() => {}); this.audio = null;
+    this.leave?.(); this.hush(); this.noise = null;   // the context is the page's
   }
 }

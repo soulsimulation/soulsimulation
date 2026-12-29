@@ -67,9 +67,23 @@ world's own health: `bash v2/tools/ops/world-health.sh <world>` on the host
   a store, the log's bytes the store already holds are given back once 1 MiB has passed every reader (normally 64
   MiB). Nothing else is shed: world history, checkpoints and anything not yet in the store stay. **What to do:** read
   `df -h /var/lib/souls` and `du -sh /var/lib/souls/worlds/worlds/*` for what fills the disk; remove what is not
-  Souls' or not needed (old builds, old lane folders, logs), or grow the disk. Never delete a world's `log`,
+  Souls' or not needed (old lane folders, logs, and builds only as
+  [a build is still needed](../v2/docs/release.md#builds-that-must-stay) says: a world whose build is gone does not
+  start), or grow the disk. Never delete a world's `log`,
   `checkpoints` or stream folders by hand. If the disk fills anyway, the world ends once and waits as `disk.full`
   until there is room ([a world restarting](../v2/docs/runbook/world-restarting.md)).
+- **A world's saved history grows with what happens in it (#10378).** `history_kept` in its `health.json` says what it
+  weighs. `WORLDD_HISTORY_MOST_BYTES` gives a world a limit: over it, the oldest hours keep only their first minute
+  ([archive](../v2/docs/archive.md), item 6). There is none unless it is set, and then nothing goes. Set it for one
+  world, in a drop-in of its unit (`worldd@<world>.service.d/`, `Environment=WORLDD_HISTORY_MOST_BYTES=4000000000`),
+  read at its start. Set one only once the build you would go back to knows it too: an older build does not know the
+  mark and writes every minute back. It counts one copy of the history: where the store is a folder on the same disk,
+  that disk holds two. We recommend 4 GB, which keeps some dozens of busy hours whole in an ordinary world. `over: true`
+  means that every hour that may be thinned is, and it still weighs more: raise the limit or grow the disk. A look
+  back into a thinned hour shows its first minute, and the page says which it is ("as it was at 3:00 PM"). Taking the
+  limit away stops the thinning and brings nothing back. To have every minute again, take the limit away, stop the
+  world, remove `history/kept` among the world's history in its store, and start it: it makes them again from its
+  archive.
 
 ## Backups
 

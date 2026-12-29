@@ -152,6 +152,9 @@
   },
   "text": {
     "card": "A sealed ration tin: open it once, then eat its beans in two bites.",
+    "canned_food": "canned food",
+    "can": "can",
+    "beans": "beans",
     "food": "food",
     "ration": "ration",
     "tin": "tin",
@@ -162,7 +165,10 @@
     "category": "food",
     "synonyms": [
       "ration",
-      "tin"
+      "tin",
+      "canned_food",
+      "can",
+      "beans"
     ]
   },
   "howtos": {

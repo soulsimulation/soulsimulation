@@ -8,8 +8,8 @@
 # and changelog steps do not run (release.yml's publish makes them once), and it takes release.yml's turn on the
 # machine instead of waiting for it. reseed (fresh, or a label to resume) runs Eden's reseed on this build before the
 # move, with Eden as the canary: a dry run runs only its pre-check; rollback-v2.yml -f reseed=<label> undoes it.
-#   gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha>                  (the dry run, scratch)
-#   gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dry_run=false [-f target=production]
+#   gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha>                  (the dry run)
+#   gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dry_run=false
 name: release-v2
 run-name: release-v2 ${{ inputs.version }}${{ inputs.sha && format(' at {0}', inputs.sha) || '' }} on ${{ inputs.target }}${{ inputs.dry_run && ' (dry run)' || '' }}
 on:
@@ -27,8 +27,14 @@ on:
       part: { type: string, required: true }
       # Why a real run releases on a nightly that is not green (#6397); empty: such a run stops at preflight
       nightly_red_reason: { type: string, required: false }
+      # The nightly part=stage of the same release read (its output below): part=move judges that run, not another (#11358)
+      nightly_read: { type: string, required: false }
+      # Why it goes on although a unit could not start again (release.sh reads); empty: it stops there
+      reads_anyway_reason: { type: string, required: false }
       # #6558: compare (the live front door against the release's, and the one root command when they differ) or install
       front_door: { type: string, default: compare }
+    outputs:
+      nightly: { description: The full ci run this release stands on (one line of JSON), value: '${{ jobs.preflight.outputs.nightly }}' }
   workflow_dispatch:
     inputs:
       version:
@@ -42,10 +48,10 @@ on:
         type: boolean
         default: true
       target:
-        description: The GitHub environment that names the machine (scratch, a throwaway one, or production)
+        description: The GitHub environment that names the machine
         type: choice
-        options: [scratch, production]
-        default: scratch
+        options: [production]
+        default: production
       canary:
         description: The canary world (default the first by name)
         required: false
@@ -57,6 +63,9 @@ on:
         required: false
       nightly_red_reason:
         description: Why this release goes out although the last scheduled ci run on main is not green or is over 36 h old (the first line of the summary). Empty = a real run stops there
+        required: false
+      reads_anyway_reason:
+        description: Why this release goes on although a world or the directory could not start again (release.unreadable, v2/docs/release.md, What a start reads); printed in the log. Empty = it stops there
         required: false
       front_door:
         description: 'The front door (#6558): compare = say whether the live one is this release''s, and the one root command that installs it when not; install = the move installs it (a failure only warns)'
@@ -71,6 +80,8 @@ concurrency:
   group: ${{ inputs.called && format('release-v2-in-{0}-{1}', github.run_id, inputs.part) || 'release' }}
   cancel-in-progress: false
 env:
+  # as release.yml, whose own setting a called workflow doesn't get: each address of a site gets 2.5 s to connect, not Node's 250 ms
+  NODE_OPTIONS: --network-family-autoselection-attempt-timeout=2500
   SIM_ORIGIN: ${{ vars.SIM_ORIGIN || 'https://soul.game' }}
 # #6366: a pipe fails when any command in it fails (a step piped into tee took tee's status); .github/scripts/workflow-pipes.test.mjs
 defaults:
@@ -87,6 +98,7 @@ jobs:
     outputs:
       sha: ${{ steps.refs.outputs.sha }}
       date: ${{ steps.refs.outputs.date }}
+      nightly: ${{ steps.nightly.outputs.nightly }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
@@ -94,11 +106,14 @@ jobs:
       # "One full run a day"), its result, commit and age, first in the summary; scheduled runs that stood down for it
       # are skipped and counted (#8017). A real run stops when it is not green or over 36 h old, unless nightly_red_reason
       # says why; a dry run says what a real run would do and goes on (.github/scripts/release-nightly.mjs).
+      # The release's second part judges the run its first part read, its age anew (NIGHTLY_READ, #11358).
       - name: The nightly
+        id: nightly
         env:
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ inputs.dry_run }}
           NIGHTLY_RED_REASON: ${{ inputs.nightly_red_reason }}
+          NIGHTLY_READ: ${{ inputs.nightly_read }}
         run: |
           set -o pipefail
           for event in schedule workflow_dispatch; do
@@ -200,8 +215,15 @@ jobs:
         env:
           SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
           SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
+          HAS_KEY: ${{ secrets.DEPLOY_SSH_KEY != '' }}
+          HAS_KNOWN_HOSTS: ${{ secrets.SIM_DEPLOY_KNOWN_HOSTS != '' }}
         run: |
-          [ -n "$SIM_DEPLOY_HOST" ] && [ -n "$SIM_DEPLOY_USER" ] || { echo "::error::the environment names no machine (SIM_DEPLOY_HOST, SIM_DEPLOY_USER)"; exit 1; }
+          missing=
+          [ -n "$SIM_DEPLOY_HOST" ] || missing+=" SIM_DEPLOY_HOST"
+          [ -n "$SIM_DEPLOY_USER" ] || missing+=" SIM_DEPLOY_USER"
+          [ "$HAS_KEY" = true ] || missing+=" DEPLOY_SSH_KEY"
+          [ "$HAS_KNOWN_HOSTS" = true ] || missing+=" SIM_DEPLOY_KNOWN_HOSTS"
+          [ -z "$missing" ] || { echo "::error::This job did nothing: the environment production has no value for$missing. Set it in the repository's settings, under Environments, and start this again."; exit 1; }
           echo "::add-mask::$SIM_DEPLOY_HOST"
           echo "::add-mask::$SIM_DEPLOY_USER"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -277,6 +299,19 @@ jobs:
           RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
         run: |
           bash v2/tools/ops/release/release.sh remote stage "$RUNNER_TEMP/bundle" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" | sed 's/^warn: release\.launcher: /::warning title=The launcher::/'
+      # Read only: whether every world and the directory could start again, asked before anything restarts, in a dry run
+      # too. The move asks again. A commit from before this question has no `reads`: its release goes on without it.
+      - name: What a start reads
+        if: ${{ inputs.part != 'stage' }}
+        env:
+          RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          RELEASE_READS_ANYWAY: ${{ inputs.reads_anyway_reason }}
+        run: |
+          set -o pipefail
+          if ! grep -q '^reads()' v2/tools/ops/release/release.sh; then
+            echo "::warning::what a start reads is not asked: this commit's release.sh is older than the question"; exit 0
+          fi
+          bash v2/tools/ops/release/release.sh remote reads "$SHA" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" | sed -E 's/^warn: release\.(unreadable|reads): /::warning title=What a start reads::/'
       # #6558: whether the live front door is this release's (release.sh front-door plan, from the proxy.tar it staged),
       # read only: `same`, or `differs` with the path families the live file lacks and how many world lines differ; never
       # a line of either file (the live one holds the machine's port and proxy ranges). First in the move's summary: with
@@ -335,7 +370,7 @@ jobs:
             if [ -n "$label" ] && grep -q '^reseed: 1\. stop' "$f"; then
               echo
               echo "Resume: \`gh workflow run release.yml --ref main -f version=$VERSION -f sha=$SHA -f dry_run=false -f reseed=$label\`"
-              echo "Undo: \`gh workflow run rollback-v2.yml --ref main -f target=production -f reseed=$label\`"
+              echo "Undo: \`gh workflow run rollback-v2.yml --ref main -f reseed=$label -f dry_run=false\`"
             fi
             echo '```'; cat "$f"; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -378,6 +413,7 @@ jobs:
           RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
           # #6558: the front door, last of the move: compared, or installed (release.sh front_door_move)
           RELEASE_FRONT_DOOR: ${{ inputs.front_door || 'compare' }}
+          RELEASE_READS_ANYWAY: ${{ inputs.reads_anyway_reason }}
           # a reseed moves Eden first: it is the world the reseed changed (release.sh move resolves @eden)
           CANARY: ${{ inputs.reseed != '' && '@eden' || inputs.canary }}
         run: |

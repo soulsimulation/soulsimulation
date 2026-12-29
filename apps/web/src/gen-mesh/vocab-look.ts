@@ -13,6 +13,9 @@ import type { MeshCtx } from './registry.ts';
 import { DRAWER_TRAVEL } from '@souls/world-compiler';
 import { foldCanopy } from '../opening-motion.ts';
 import { variantOf } from './material-variants.ts';
+import { keepRealism } from '../WorldEdenRealism.ts';
+import { keepNightWindows } from './building-windows.ts';
+import { fitOutline, type OnOutline } from './on-outline.ts';
 import { declaredState, isTimed, looks as tableLooks, type LookRow, type Placement } from '../../../../packages/form-rules/src/looks.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
@@ -83,6 +86,7 @@ function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
       mesh.onBeforeRender = function (...a) { before.apply(this, a); const placed = place(), key = JSON.stringify(placed); if (key !== last) { last = key; placeParts(root, placed); } };
     }
   }
+  if (ctx.preview) { placeParts(root, place()); return; } // a picture of another moment under a live thing's id: nothing eases from it, nor to it
   // #8444: a row with `over_us` takes that long to go from the state before to this one, counted from when the page has
   // the world's change (the state the picture of this thing drew last); a new picture comes with each change of state
   const span_ms = Math.max(0, ...table.map((r) => r.over_us ?? 0)) / 1000, key = JSON.stringify(state), was = lastDrawn.get(ctx.entity.id);
@@ -108,7 +112,7 @@ function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
 }
 /** #8444: each thing's state as its picture last drew it, and when that state reached the page (ms, performance.now()),
  *  so the next picture eases its moving parts from it over the row's `over_us`. */
-const lastDrawn = new Map<string, { key: string; state: ReturnType<typeof declaredState>; prev?: ReturnType<typeof declaredState>; since?: number }>();
+export const lastDrawn = new Map<string, { key: string; state: ReturnType<typeof declaredState>; prev?: ReturnType<typeof declaredState>; since?: number }>();
 function placeParts(root: THREE.Object3D, placed: Record<string, Placement>) {
   const tint = new THREE.Color();
   root.traverse((o) => {
@@ -169,7 +173,7 @@ function stateMatters(s: Record<string, unknown>, ctx: MeshCtx) {
 /** A material changed for a look, shared by every instance with the same look (a variant of the source material,
  *  material-variants.ts: released with its source instead of a uuid-keyed map). */
 function lookMaterial(m: THREE.Material, key: string, edit: (m: THREE.MeshStandardMaterial) => void): THREE.Material {
-  return variantOf(m, 'look:' + key, edit as (m: THREE.Material) => void);
+  return variantOf(m, 'look:' + key, (c) => { edit(c as THREE.MeshStandardMaterial); keepRealism(m, c); keepNightWindows(m, c); }); // the planks and the lit rooms stay (#11586)
 }
 function hashSeed(s: string) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; }
 
@@ -323,28 +327,18 @@ export function applyLook(obj: THREE.Object3D | null, ctx: MeshCtx): THREE.Objec
 /** Builders' instance keys must not merge a looked-at instance with plain ones. */
 export const lookKey = (ctx: MeshCtx) => { const l = lookOf(ctx), o = onOutlineOf(ctx); return l || o ? JSON.stringify([l, o]) : ''; };
 
+export type { OnOutline };
 /** #6895: a thing placed on an outline (its node's field 11, the entity's `outline` param: `[x, z]` metres in its own
- *  frame) is drawn as the world lays it (import-eden `OnOutline`): the def's footprint fitted to the outline's box, each
- *  axis stretched from the footprint to the box about the box's middle, a quarter turn when their long sides differ
- *  (never on a square, which has no long side; the entry's x to the box's z, as a turn of +90° about y). Each of a kit's
- *  parts stands at its point laid so; a flat part lying on the ground (a floor's tiles) is stretched with it, so the
- *  parts fill the box; every other part keeps its size. Only a kit's parts are laid: another picture is drawn as before. */
-export type OnOutline = { middle: [number, number]; stretch: [number, number]; turned: boolean };
+ *  frame) is drawn as the world lays it (on-outline.ts). Each of a kit's parts stands at its point laid so; a flat part
+ *  lying on the ground (a floor's tiles) is stretched with it, so the parts fill the box; every other part keeps its
+ *  size. Only a kit's parts are laid: another picture is drawn as before. */
 const GROUND = 0.05, FLAT = 10;
 export function onOutlineOf(ctx: Pick<MeshCtx, 'entity' | 'def' | 'args'>): OnOutline | null {
-  const o = ctx.entity.params?.outline;
-  if (!Array.isArray(o) || !Array.isArray(ctx.args?.shapes)) return null;
-  const pts = o.filter((p): p is [number, number] => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
-  if (pts.length < 3 || pts.length !== o.length) return null;
-  const lo = [0, 1].map((k) => Math.min(...pts.map((p) => p[k]))), hi = [0, 1].map((k) => Math.max(...pts.map((p) => p[k])));
+  const outline = ctx.entity.params?.outline;
+  if (!Array.isArray(outline) || !Array.isArray(ctx.args?.shapes)) return null;
   // the footprint is the def's bounds (an entry's `bounds_mm`), as the world's is
-  const size = [hi[0] - lo[0], hi[1] - lo[1]], box = ctx.def.size.box, bounds = [box[0], box[2]];
-  if ([...size, ...bounds].some((v) => !(v > 0))) return null;
-  // the world compares whole micrometres; the outline came from whole millimetres
-  const um = (v: number) => Math.round(v * 1e6);
-  const turned = um(size[0]) !== um(size[1]) && (um(bounds[0]) >= um(bounds[1])) !== (um(size[0]) > um(size[1]));
-  return { middle: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2], turned,
-    stretch: turned ? [size[1] / bounds[0], size[0] / bounds[1]] : [size[0] / bounds[0], size[1] / bounds[1]] };
+  const box = ctx.def.size.box;
+  return fitOutline(outline, [box[0], box[2]]);
 }
 type Part = { kind?: unknown; at?: unknown; size?: unknown; pivot?: unknown };
 const xyz = (v: unknown): v is [number, number, number] => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number');
@@ -374,10 +368,11 @@ export function* buildOnOutlineSteps(steps: (ctx: MeshCtx) => Generator<void, TH
 const laidOn = (ctx: MeshCtx, o: NonNullable<ReturnType<typeof onOutlineOf>>): MeshCtx => ({ ...ctx, args: laidParts(ctx.args, o), def: { ...ctx.def, hash: `${ctx.def.hash}|${JSON.stringify(o)}` } });
 function onOutline(obj: THREE.Object3D | null, o: NonNullable<ReturnType<typeof onOutlineOf>>): THREE.Object3D | null {
   if (!obj) return obj;
-  const wrap = new THREE.Group(); wrap.name = obj.name; wrap.userData = { ...obj.userData, onOutline: o };
+  const wrap = new THREE.Group(), laid = new THREE.Group(); wrap.name = obj.name; wrap.userData = { ...obj.userData, onOutline: o };
   delete wrap.userData.instanceKey;
-  wrap.position.set(o.middle[0], 0, o.middle[1]);
-  if (o.turned) wrap.rotation.y = Math.PI / 2;
-  wrap.add(obj);
+  // #11008: in a group of its own: the entity layer writes the thing's own pose to the outermost one
+  laid.position.set(o.middle[0], 0, o.middle[1]);
+  if (o.turned) laid.rotation.y = Math.PI / 2;
+  laid.add(obj); wrap.add(laid);
   return wrap;
 }

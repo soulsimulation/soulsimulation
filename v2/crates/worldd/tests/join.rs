@@ -233,6 +233,7 @@ fn tree_rules() -> TreeRules {
         audiences: BTreeMap::new(),
         plain: Default::default(),
         lends: Default::default(),
+        sizes: Default::default(),
     }
 }
 
@@ -1476,12 +1477,31 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
     assert!(motions > 500, "the run wrote motion: {motions}");
     // #9310: a sit can start after the mover has stepped. The restart row and the handoff
     // must already face the unturned chair's +z, even though this body walked up at an angle.
-    let start = Part::read(&records[951]).unwrap();
-    assert_eq!(start.rest.get(&answers::TICK), Some(&Value::Uint(945)));
+    // The first record a sit starts in, and the one before it: the tick the sit starts at.
+    let sit_of = |k: usize| {
+        if sim::recorder::is_input(&records[k]) {
+            return None;
+        }
+        let part = Part::read(&records[k]).unwrap();
+        let mut events = part.effects.iter().flat_map(|e| e.events.iter().flatten());
+        let event = events.find(|ev| ev.name.as_str() == "souls:form-move")?;
+        match event.fields.get(&3) {
+            Some(Value::Map(f)) if f.get(&2) == Some(&Value::Bytes(b"souls:sit".to_vec())) => {
+                Some((k, f.clone()))
+            }
+            _ => None,
+        }
+    };
+    let (sat, form) = (0..records.len()).find_map(sit_of).expect("a sit starts");
+    let start = Part::read(&records[sat - 1]).unwrap();
+    let Some(Value::Uint(tick)) = start.rest.get(&answers::TICK) else {
+        panic!("no tick at the start of the sit");
+    };
+    let began = tick * 50_000;
     let Some(Value::Array(rows)) = start.rest.get(&answers::BODIES) else {
         panic!("no restart poses at the start of the sit");
     };
-    let handoff = Part::read(&records[952]).unwrap();
+    let handoff = Part::read(&records[sat]).unwrap();
     let changes: Vec<_> = handoff
         .effects
         .iter()
@@ -1493,18 +1513,8 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         .map(|c| &c.change)
         .collect();
     // The sit starts on the floor. The form names both the sitter and its chair.
-    let event = handoff
-        .effects
-        .iter()
-        .flat_map(|e| e.events.iter().flatten())
-        .find(|ev| ev.name.as_str() == "souls:form-move")
-        .expect("a form starts");
-    let Some(Value::Map(form)) = event.fields.get(&3) else {
-        panic!("no form record")
-    };
-    assert_eq!(form.get(&2), Some(&Value::Bytes(b"souls:sit".to_vec())));
     assert_eq!(form.get(&5), Some(&chair().to_value()));
-    assert_eq!(form.get(&7), Some(&Value::Uint(47_250_000)));
+    assert_eq!(form.get(&7), Some(&Value::Uint(began)));
     let (sitter, pose, _) = rows
         .iter()
         .filter_map(worldd::bodies::read_row)
@@ -1512,7 +1522,7 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         .expect("the sitter's turn is in the restart row");
     assert_eq!(pose.frame.node, ground());
     assert_eq!(pose.orientation, Quat::from_yaw_mdeg(-90_000).unwrap());
-    assert!(changes.iter().any(|c| matches!(c, Change::Motion(h) if h.node == sitter && h.at == 47_250_000 && h.pose == pose)),
+    assert!(changes.iter().any(|c| matches!(c, Change::Motion(h) if h.node == sitter && h.at == began as i64 && h.pose == pose)),
         "the handoff keeps that pose at the start of the sit");
     assert!(
         changes.iter().any(
@@ -1601,8 +1611,24 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// Re-pinned by #9310. Of 982 records and 1,703 motion samples, only records 951 and 952 (zero-based) change.
 /// The sit turns body 4 toward the chair's +z at tick 945. Its restart row and the handoff carry that heading.
 /// Reverting only the immediate turn at the start of a sit restores all 982 records byte for byte (93936a2f...).
+/// Re-pinned by #10188: a body beside the asker, when it alone shuts the straight way in to a place, is walked round, so
+/// it keeps no place by the point from the asker. Of the 44 moves' ends, 33 are the same, tick, place and answer. The
+/// second walks of Souls 0, 9, 21 and 24 end 2.12, 0.72, 0.70 and 0.75 m from their points (2.82, 2.83, 2.81 and
+/// 2.83 m before), 16 to 55 ticks later; those of Souls 6, 18 and 27 end 0.70, 0.71 and 0.70 m short (0.73, 0.70 and
+/// 0.70 m before). Soul 1's last walk ends 23 ticks later at its point, and Soul 2 sits 24 ticks sooner. No answer
+/// changes its name: 990 records, 1,761 motion samples. With only that rule switched off the run writes the previous pin
+/// (d2633c53...), so the rule is the whole difference.
+/// Re-pinned by #9252: a walker goes round a body at rest that closes its way and keeps to that way. One walk differs,
+/// Soul 1's last: from tick 815 it passes a body that stands 0.26 m off its straight way up to 0.09 m farther out, and
+/// ends `done` one tick sooner, 33 mm from its point (0 before). Every other body's motion is the same, tick for tick:
+/// 990 records, 1,760 motion samples. With main's `skills/src/route.rs` the run writes the previous pin (97b14835...),
+/// so the rule is the whole difference.
+/// Re-pinned by #9535: a body that walked stops facing the way it came. Only bodies' turns differ (and the state hashes
+/// over them), and there are 51 more restart rows, one where a walk stops, so that a restart keeps the new turn: the
+/// same 990 records and 1,760 motion samples, 0.8 % more bytes. With only that rule switched off the run writes the
+/// previous pin (1d9adce9...), so the rule is the whole difference.
 const PINNED_MOTION_HISTORY: &str =
-    "d2633c53c7645bb0e9d596c0cb6144bfab2a24416908a076d5c09ef301d645ec";
+    "7e2ba192ef33edab3b42bddc3432c8054247a4077a002dc45126214a3be31879";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]
@@ -1876,6 +1902,17 @@ fn lockstep_run(
     births: Option<(Id, &[u8])>,
     script: Vec<(i64, Vec<u8>)>,
 ) -> (Vec<u8>, Vec<Vec<u8>>) {
+    lockstep_on(Vec::new(), directory, births, script, 20)
+}
+
+/// [`lockstep_run`] over `log` (a restart when it holds one), run to tick `to`, with this test's wind-down clocks.
+fn lockstep_on(
+    log: Vec<u8>,
+    directory: Option<(Id, &[u8])>,
+    births: Option<(Id, &[u8])>,
+    script: Vec<(i64, Vec<u8>)>,
+    to: i64,
+) -> (Vec<u8>, Vec<Vec<u8>>) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     if let Some((soul, look)) = births {
@@ -1888,7 +1925,19 @@ fn lockstep_run(
             looks: BTreeMap::from([(soul, look.to_vec())]),
         });
     }
-    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    let wind = WIND.with(std::cell::Cell::get);
+    cfg.bodies = Some(Box::new(move |placed: &worldd::bodies::Placed| {
+        let mut b = bodies()?;
+        let Some(k) = wind else { return Ok(b) };
+        b.wind.set_knobs(k, 0);
+        // With its clocks shortened: the born stand where the log last had them, as a served world's do.
+        for (&id, (pose, _)) in placed {
+            let on = &b.town.surfaces[&pose.frame.node];
+            let body = on.place(id, pose.frame, pose.position, pose.orientation)?;
+            b.add_body_at(humanoid(), body, placed)?;
+        }
+        Ok(b)
+    }));
     cfg.engine = Some((tree_rules(), vec![pair_kind()]));
     cfg.join = Some(Join {
         entry: (ground(), entry()),
@@ -1900,7 +1949,7 @@ fn lockstep_run(
         kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
-    let store = Mem::with(Vec::new());
+    let store = Mem::with(log);
     let w = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
     if let Some((soul, look)) = directory {
         let (reply, _) = std::sync::mpsc::channel();
@@ -1923,12 +1972,20 @@ fn lockstep_run(
     }
     let (done, rx) = std::sync::mpsc::channel();
     w.events
-        .send(answers::Event::RunTo { tick: 20, done })
+        .send(answers::Event::RunTo { tick: to, done })
         .unwrap();
     rx.recv().unwrap();
     let answers = replies
         .iter()
-        .map(|rx| rx.recv_timeout(Duration::from_secs(20)).expect("an answer"))
+        .map(|rx| {
+            // A progress answer (C20) is read past.
+            loop {
+                let frame = (rx.recv_timeout(Duration::from_secs(20))).expect("an answer");
+                if !answers::is_progress(&frame) {
+                    return frame;
+                }
+            }
+        })
         .collect();
     w.stop();
     let log = store.0.lock().unwrap().bytes.clone();
@@ -1937,12 +1994,22 @@ fn lockstep_run(
 
 /// An intent of `soul`'s, as a lockstep script sends it.
 fn soul_intent(soul: Id, verb: &str, parameters: BTreeMap<u64, Value>) -> Vec<u8> {
+    soul_intent_nth(1, soul, verb, parameters)
+}
+
+/// [`soul_intent`], the Soul's `sequence`th.
+fn soul_intent_nth(
+    sequence: u64,
+    soul: Id,
+    verb: &str,
+    parameters: BTreeMap<u64, Value>,
+) -> Vec<u8> {
     let intent = Intent {
         actor: Actor::Soul(soul),
         verb: name(verb),
         target: None,
         parameters,
-        sequence: 1,
+        sequence,
         basis: Version {
             lineage: LINEAGE,
             zone: Id::new(LINEAGE, 0).unwrap(),
@@ -2119,3 +2186,443 @@ mod base_forms;
 /// E106 (#5420): a member in a seat or a standing slot counts as on its floor for a join.
 #[path = "join/in_slot.rs"]
 mod in_slot;
+
+/// What `body` says of its wind-down in a public copy's `state` ([`replica::stream::public::project`]'s layout).
+fn shown_wind_down(state: &Value, body: Id) -> Option<(u64, i64)> {
+    let Value::Map(state) = state else {
+        panic!("a state")
+    };
+    let Value::Array(nodes) = &state[&2] else {
+        panic!("its nodes")
+    };
+    let fields = nodes.iter().find_map(|row| match row {
+        Value::Array(row) if row[0] == body.to_value() => match &row[1] {
+            Value::Map(node) => node.get(&5),
+            _ => None,
+        },
+        _ => None,
+    });
+    let Some(Value::Map(fields)) = fields else {
+        panic!("the body is in the copy")
+    };
+    let said = fields.get(&replica::wind_down::F_AWAKE)?;
+    Some(replica::wind_down::read(said).expect("it reads"))
+}
+
+/// What a log says of `body`'s wind-down: each event (its name, its record's time, whether its record sets the field),
+/// and each record that sets the field with no event of the rule.
+fn wind_said(log: &[u8], body: Id) -> (Vec<(String, i64, bool)>, Vec<Effect>) {
+    let sets = |e: &Effect| {
+        matches!(&e.body, Body::Changes(cs) if cs.iter().any(|c| matches!(&c.change,
+            Change::Set { node, field, .. } if (*node, *field) == (body, replica::wind_down::F_AWAKE))))
+    };
+    let (mut events, mut silent) = (Vec::new(), Vec::new());
+    for rec in recover(log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            let ours = skills::wind_down::read(&e).is_some_and(|(b, _)| b == body);
+            if ours {
+                for ev in e.events.iter().flatten() {
+                    events.push((ev.name.as_str().to_owned(), e.envelope.at, sets(&e)));
+                }
+            } else if sets(&e) {
+                silent.push(e);
+            }
+        }
+    }
+    (events, silent)
+}
+
+/// `log` as a world wrote it before bodies said their wind-down: the same records and events, without the field.
+fn before_the_field(log: &[u8]) -> Vec<u8> {
+    let (mut out, _) = sim::log::Log::open(Mem::with(Vec::new()), 1).unwrap();
+    for rec in recover(log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            out.append(rec).unwrap();
+            continue;
+        }
+        let mut effects = Part::read(&rec).unwrap().effects;
+        for e in &mut effects {
+            if let Body::Changes(cs) = &mut e.body {
+                cs.retain(|c| {
+                    !matches!(&c.change, Change::Set { field, .. }
+                        if *field == replica::wind_down::F_AWAKE)
+                });
+            }
+        }
+        let Value::Map(mut m) = decode(&rec).unwrap().value else {
+            panic!("a record")
+        };
+        if m.contains_key(&2) {
+            m.insert(
+                2,
+                Value::Array(effects.iter().map(Effect::to_value).collect()),
+            );
+        }
+        out.append(encode(&Value::Map(m)).unwrap()).unwrap();
+    }
+    out.close().0.lock().unwrap().bytes.clone()
+}
+
+/// #10989: whether a Soul sleeps is a public field of its body, set by the record whose event says the word, so a
+/// starting picture made at any time holds it, and so do a gap and every moment of the past. A world that did not write
+/// it says it at its next start, with no word of a sleep that did not happen; after waking it says awake everywhere.
+#[test]
+fn i10989_a_body_says_in_every_copy_whether_its_soul_sleeps() {
+    use replica::stream::public;
+    use replica::wind_down::{ASLEEP, AWAKE, IDLE, ZOMBIE, held, read};
+    WIND.with(|w| {
+        w.set(Some(skills::wind_down::Knobs {
+            wander: 1_000_000,
+            zombie: 2_000_000,
+            leg_min: 500_000,
+            leg_max: 500_000,
+            // The rule stops a walk out 5 s before its bound: time for one, and for the stop that says `zombie` again.
+            bound: 12_000_000,
+            leg_min_um: 1_000_000,
+            leg_max_um: 2_000_000,
+            spot_gap_um: 15_000_000,
+            ..skills::wind_down::KNOBS
+        }))
+    });
+    // Two Souls side by side on open ground: the first lies down where it stands, the other walks out of its way first.
+    let two = [8, 9].map(|n| Id::new(Scope([0x5b; 16]), n).unwrap());
+    let cy = || p(&[(1, words("Cy"))]);
+    let joins = two.map(|soul| (2, soul_intent(soul, JOIN, cy())));
+    let (slept, _) = lockstep_on(Vec::new(), None, None, joins.to_vec(), 400);
+    let bodies = {
+        let r = replayed(&slept);
+        two.map(|soul| {
+            let t = r.tree();
+            t.links_at(soul)
+                .iter()
+                .filter(|e| t.ty(e).as_str() == "souls:body-of")
+                .map(|e| t.link(e.link).unwrap().1[0])
+                .next()
+                .expect("born")
+        })
+    };
+    let walked = |body: &Id| {
+        let (events, _) = wind_said(&slept, *body);
+        events.iter().any(|(n, _, _)| n == "souls:zombie")
+    };
+    let nth = bodies
+        .iter()
+        .position(walked)
+        .expect("one of them walks out");
+    let (soul, body) = (two[nth], bodies[nth]);
+    let (other, _) = wind_said(&slept, bodies[1 - nth]);
+    assert_eq!(
+        other.last().map(|e| (&*e.0, e.2)),
+        Some(("souls:asleep", true))
+    );
+    let (events, silent) = wind_said(&slept, body);
+    println!("#10989 {events:?}");
+    let words_of = |events: &[(String, i64, bool)], all: bool| -> Vec<String> {
+        let kept = events.iter().filter(|(_, _, sets)| all || *sets);
+        kept.map(|(n, _, _)| n.clone()).collect()
+    };
+    assert_eq!(
+        words_of(&events, false),
+        ["souls:idle", "souls:zombie", "souls:asleep"],
+        "the field is set once a state"
+    );
+    assert!(silent.is_empty(), "and never without its event");
+    let legs = words_of(&events, true);
+    assert!(
+        legs.iter().filter(|n| *n == "souls:idle").count() > 1,
+        "another leg is said again and changes no field: {legs:?}"
+    );
+
+    // Every copy, at every record that says a word: the world's, a starting picture made then (also of a moment of the
+    // past, which is the same bytes), and one that was there before and is given what changed. From the time `from`: a
+    // world from before the field says nothing until then.
+    let copies = |log: &[u8], from: i64| -> Vec<(u64, i64)> {
+        let mut r = world();
+        let mut seen: Vec<(u64, i64)> = Vec::new();
+        for rec in recover(log).unwrap().records {
+            if sim::recorder::is_input(&rec) {
+                continue;
+            }
+            let part = Part::read(&rec).unwrap();
+            if part.effects.is_empty() {
+                continue;
+            }
+            let new = part.effects.iter().filter(|e| e.envelope.at >= from);
+            let mut said = new.filter_map(skills::wind_down::read);
+            let says = said.rfind(|(b, _)| *b == body);
+            let before = says.map(|_| public::project(r.header(), &r.tree().to_state()).unwrap());
+            r.apply(&part).expect("the log replays");
+            let (Some((_, s)), Some(before)) = (says, before) else {
+                continue;
+            };
+            let now = held(r.tree(), body).expect("a public body");
+            let now = now.map(|v| read(&v).expect("it reads"));
+            assert_eq!(
+                now.map_or(AWAKE, |n| n.0),
+                s.word().code(),
+                "the world's own"
+            );
+            let state = r.tree().to_state();
+            let start = public::baseline(r.header(), &state, 7).unwrap();
+            let player = public::PublicPlayer::start(r.header().stored(), &start).unwrap();
+            assert_eq!(
+                shown_wind_down(player.state(), body),
+                now,
+                "a starting picture"
+            );
+            let after = public::project(r.header(), &state).unwrap();
+            let delta = public::observation_delta(r.header(), &before, &after).unwrap();
+            let gap = public::apply_observation(r.header(), &before, &delta).unwrap();
+            assert_eq!(
+                shown_wind_down(&gap, body),
+                now,
+                "a copy given what changed"
+            );
+            if let Some(now) = now
+                && seen.last() != Some(&now)
+            {
+                seen.push(now);
+            }
+        }
+        seen
+    };
+    let at_of = |events: &[(String, i64, bool)], name: &str| {
+        events.iter().find(|(n, _, _)| n == name).unwrap().1
+    };
+    let states = [
+        (IDLE, at_of(&events, "souls:idle")),
+        (ZOMBIE, at_of(&events, "souls:zombie")),
+        (ASLEEP, at_of(&events, "souls:asleep")),
+    ];
+    assert_eq!(copies(&slept, 0), states, "each state, since it began");
+
+    // Started again, a world that says it already writes nothing.
+    let (again, _) = lockstep_on(slept.clone(), None, None, Vec::new(), 420);
+    assert_eq!(wind_said(&again, body), (events.clone(), Vec::new()));
+
+    // The same world as one before the field wrote it: its Soul sleeps and its body does not say so. At its next start it
+    // does, in one record of the world with no event.
+    let old = before_the_field(&slept);
+    assert_eq!(held(replayed(&old).tree(), body), Some(None));
+    let (told, _) = lockstep_on(old, None, None, Vec::new(), 420);
+    let (still, silent) = wind_said(&told, body);
+    assert_eq!(
+        words_of(&still, true),
+        legs,
+        "no word of a sleep that did not happen"
+    );
+    let [one] = &silent[..] else {
+        panic!("one record says it: {silent:?}")
+    };
+    assert!(one.events.is_none(), "{one:?}");
+    assert_eq!(
+        (
+            one.envelope.actor,
+            one.envelope.cause,
+            one.envelope.audience
+        ),
+        (Actor::World, Cause::World, Audience::Everyone)
+    );
+    let says = |log: &[u8]| read(&held(replayed(log).tree(), body)??);
+    assert_eq!(
+        says(&told),
+        Some((ASLEEP, states[1].1)),
+        "asleep, since it went to lie down"
+    );
+
+    // Its agent acts: awake again in every copy, by the record of `souls:awake`, and the world never says it twice.
+    for log in [again, told] {
+        let act = soul_intent_nth(2, soul, answers::DESCRIBE, cy());
+        let (woke, _) = lockstep_on(log, None, None, vec![(425, act)], 440);
+        let (events, _) = wind_said(&woke, body);
+        let (last, at, sets) = events.last().unwrap();
+        assert_eq!((last.as_str(), *sets), ("souls:awake", true));
+        assert_eq!(copies(&woke, *at), [(AWAKE, *at)]);
+        assert_eq!(says(&woke), Some((AWAKE, *at)));
+    }
+    WIND.with(|w| w.set(None));
+}
+
+/// #10989: a body only some may see, or one no longer there, keeps its record as it was: a change in a record to everyone
+/// would make the world refuse the record, and with it the event.
+#[test]
+fn i10989_a_body_not_everybody_sees_keeps_its_record() {
+    use skills::wind_down::{KNOBS, Order, Phase, State, WindDown, read, record, say};
+    let mut r = world();
+    let hidden = id(77);
+    let audience = Audience::Of(id(90));
+    let Value::Map(mut made) = create(r.version(), hidden, RACK, rack(), Vec3::ZERO) else {
+        panic!("an effect")
+    };
+    let as_of = Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience,
+            node: rack(),
+        },
+        body: Body::Changes(Vec::new()),
+        events: None,
+        rest: Rest::new(),
+    };
+    let Value::Map(of) = as_of.to_value() else {
+        panic!("an effect")
+    };
+    made.insert(5, of[&5].clone());
+    let part = Value::Map(BTreeMap::from([
+        (1, Value::Bytes(r.header().hash().to_bytes())),
+        (2, Value::Array(vec![Value::Map(made)])),
+    ]));
+    let mut effects = Part::read(&encode(&part).unwrap()).unwrap().effects;
+    for e in &mut effects {
+        if let Body::Changes(cs) = &mut e.body {
+            for c in cs {
+                if let Change::Create { audience: a, .. } = &mut c.change {
+                    *a = audience;
+                }
+            }
+        }
+    }
+    let part = Part::of_effects(r.header().hash().to_bytes(), effects).unwrap();
+    r.apply(&part).expect("a thing only some may see");
+    let gone = id(78);
+    let s = State {
+        last: 0,
+        part: None,
+        wander: Some(5),
+        zombie: None,
+        slept: false,
+        spot: None,
+    };
+    let idle = |body| {
+        let o = Order {
+            body,
+            phase: Phase::Wander,
+            what: Vec::new(),
+        };
+        record(&o, &s, 5, 0)
+    };
+    let was = [idle(vessel()), idle(hidden), idle(gone)];
+    let mut said = was.clone();
+    say(&mut said, r.tree());
+    assert_eq!(said[1..], was[1..], "kept as they were");
+    assert_eq!(said[0].events, was[0].events, "the event is the same");
+    assert!(matches!(&said[0].body, Body::Changes(cs) if cs.len() == 1));
+    let mut rule = WindDown::new(KNOBS);
+    rule.resume(&was, |_| None, [vessel(), hidden, gone], 6);
+    let missing = rule.missing(r.tree(), 6);
+    let of: Vec<Id> = missing.iter().map(|e| e.envelope.node).collect();
+    assert_eq!(of, [vessel()], "a start says it of the public one alone");
+    assert!(missing.iter().all(|e| read(e).is_none()));
+}
+
+/// #11637: `soul`'s client asks what became of the act it sent as `sequence`: a cancel that names itself.
+fn asks_after(sequence: u64, soul: Id) -> Vec<u8> {
+    let mut i = Intent::read(&soul_intent_nth(sequence, soul, "souls:hold", p(&[]))).unwrap();
+    (i.verb, i.replaces) = (name("souls:cancel"), Some(sequence));
+    encode(&i.to_value()).unwrap()
+}
+
+fn says(frame: &[u8], reason: &str) -> bool {
+    frame.windows(reason.len()).any(|w| w == reason.as_bytes())
+}
+
+/// What an answer says, without how long the world took over it (its measures, O4: each answer has its own).
+fn unmeasured(frame: &[u8]) -> Value {
+    let Value::Map(mut m) = decode(frame).unwrap().value else {
+        panic!("an answer")
+    };
+    m.remove(&3);
+    Value::Map(m)
+}
+
+/// The bodies of `soul` in the world `log` leaves.
+fn bodies_of(log: &[u8], soul: Id) -> Vec<Id> {
+    let r = replayed(log);
+    let t = r.tree();
+    t.links_at(soul)
+        .iter()
+        .filter(|e| t.ty(e).as_str() == "souls:body-of")
+        .map(|e| t.link(e.link).unwrap().1[0])
+        .collect()
+}
+
+/// #11637: a question after an act that never came changes nothing. A Soul with no body asks after a join that was lost:
+/// it is told `order-not-open` and nobody is born, not by the join either, should it come after all.
+#[test]
+fn i11637_asking_after_a_join_that_never_came_births_nobody() {
+    let script = vec![
+        (2, asks_after(1, ada())),
+        (10, soul_intent(ada(), JOIN, p(&[(1, words("Ada"))]))),
+    ];
+    let (log, told) = lockstep_run(None, None, script);
+    assert!(says(&told[0], "order-not-open"));
+    let [first, late] = [&told[0], &told[1]].map(|f| unmeasured(f));
+    assert_eq!(late, first, "the number is closed");
+    assert!(bodies_of(&log, ada()).is_empty());
+}
+
+/// #11637: a join that waits for its birth is about to be done: asked after in the same tick, it is done once, and the
+/// question is told so.
+#[test]
+fn i11637_a_join_waiting_for_its_birth_is_born_once_and_told_so() {
+    let script = vec![
+        (2, soul_intent(ada(), JOIN, p(&[(1, words("Ada"))]))),
+        (2, asks_after(1, ada())),
+    ];
+    let (log, told) = lockstep_run(None, None, script);
+    let [join, asked] = [&told[0], &told[1]].map(|f| unmeasured(f));
+    assert_eq!(asked, join, "the join's own answer");
+    assert!(!says(&told[0], "order-not-open"));
+    assert_eq!(bodies_of(&log, ada()).len(), 1);
+}
+
+/// #11637: a question about a later act waits behind the join too, which is then done as asked: born with its name.
+#[test]
+fn i11637_a_question_about_a_later_act_leaves_the_waiting_join_whole() {
+    let join = soul_intent(ada(), JOIN, p(&[(1, words("Ada"))]));
+    let script = vec![(2, join), (2, asks_after(2, ada()))];
+    let (log, told) = lockstep_run(None, None, script);
+    assert!(!says(&told[0], "intent.stale-seq"), "the join is done");
+    assert!(says(&told[1], "order-not-open"));
+    let [body] = bodies_of(&log, ada())[..] else {
+        panic!("born once")
+    };
+    let r = replayed(&log);
+    let t = r.tree();
+    let n = t.node(t.handle(body).unwrap()).unwrap();
+    assert!(n.fields().contains_key(&NAME), "by the join, with its name");
+}
+
+/// #11637: nor does the question wake a body that sleeps; an act of its agent does (#10989).
+#[test]
+fn i11637_asking_after_an_act_wakes_nobody() {
+    WIND.with(|w| {
+        w.set(Some(skills::wind_down::Knobs {
+            wander: 1_000_000,
+            zombie: 2_000_000,
+            leg_min: 500_000,
+            leg_max: 500_000,
+            bound: 12_000_000,
+            ..skills::wind_down::KNOBS
+        }))
+    });
+    let join = soul_intent(ada(), JOIN, p(&[(1, words("Ada"))]));
+    let (slept, _) = lockstep_on(Vec::new(), None, None, vec![(2, join)], 400);
+    let body = bodies_of(&slept, ada())[0];
+    let word = |log: &[u8]| wind_said(log, body).0.last().map(|e| e.0.clone());
+    assert_eq!(word(&slept).as_deref(), Some("souls:asleep"));
+    let ask = vec![(410, asks_after(2, ada()))];
+    let (asked, told) = lockstep_on(slept.clone(), None, None, ask, 430);
+    assert!(says(&told[0], "order-not-open"));
+    assert_eq!(word(&asked).as_deref(), Some("souls:asleep"));
+    let act = soul_intent_nth(3, ada(), answers::DESCRIBE, p(&[(1, words("Ada"))]));
+    let (woke, _) = lockstep_on(asked, None, None, vec![(440, act)], 460);
+    assert_eq!(word(&woke).as_deref(), Some("souls:awake"));
+    WIND.with(|w| w.set(None));
+}

@@ -70,7 +70,9 @@
       "at_least": 1
      }
     },
-    "fix": null,
+    "fix": {
+     "form": "bring_stones_and_logs"
+    },
     "says": "no_supplies"
    }
   },

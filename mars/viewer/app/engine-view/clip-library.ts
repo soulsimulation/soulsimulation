@@ -6,6 +6,7 @@
 
 import { DRAWS } from '../../../../apps/web/src/v2-engine/draws.generated.ts';
 import type { DrawnClip } from './activity-poses.ts';
+import { keepOwn, ownDrawing } from './own-drawings.ts';
 
 /** How the clip time follows the activity: a loop on take time (per-id phase), a one-shot from the activity's
  *  start (`since`), the first frame held, or a phase in [0, 1] given by the engine (sleepPose.standingFraction). */
@@ -15,6 +16,8 @@ export type LibraryPick = {
   mode: ClipMode;
   /** Playback rate (once / loop); `fit`: a one-shot stretched to end after this many seconds. */
   rate?: number; fit?: number;
+  /** A clip that goes into a pose and out of it again, as a loop: the second of it that is held (`STAYS`). */
+  stay?: number;
   /** Play backwards (lie down = get-up reversed; put-down = pick-up reversed). */
   reverse?: boolean;
   /** Whole body: the clip replaces the procedural activity frame (lying layout, cycles). */
@@ -42,14 +45,34 @@ export type PickContext = {
   partner?: boolean;
 };
 
+/** #11052: the clips that go into a pose and out of it again, and the second at which the pose is reached. A drawing that
+ *  loops such a clip goes into the pose once and keeps it, for as long as its records follow each other; the fade to what
+ *  the body does next takes it out. Looped whole, a body that kneels for half a minute stood up every five seconds. */
+const STAYS: Readonly<Record<string, number>> = { Fixing_Kneeling: 0.9 };
+/** How the pose is come to: over about this many seconds more, so that no arm stops dead. */
+const STAY_EASE = 0.15;
+
 /** #8128: the picks of the drawings that name a clip (`content/draws/<move>.json` with `clip`), by their activity id
  *  (`clip:<move>`): a new whole-body animation from data, no page code. */
-export const pickOfDrawn = (d: DrawnClip): LibraryPick => ({ clip: d.clip, mode: d.mode, ...(d.fit_us !== undefined ? { fit: d.fit_us / 1e6 } : {}), body: d.body });
+export const pickOfDrawn = (d: DrawnClip): LibraryPick => ({ clip: d.clip, mode: d.mode, ...(d.fit_us !== undefined ? { fit: d.fit_us / 1e6 } : {}),
+  ...(d.mode === 'loop' && STAYS[d.clip] !== undefined ? { stay: STAYS[d.clip] } : {}), body: d.body });
 const DRAWN: ReadonlyMap<string, LibraryPick> = new Map(Object.values(DRAWS).flatMap((d) => d.clip && d.activity ? [[d.activity, pickOfDrawn(d.clip)] as const] : []));
 
+/** #10933: the pick of a world's own movement that is drawn by a clip, one for each id. */
+const OWN_PICKS = new Map<string, LibraryPick>();
+function ownPick(id: string): LibraryPick | undefined {
+  const known = OWN_PICKS.get(id), clip = known ? undefined : ownDrawing(id)?.clip;
+  if (clip) OWN_PICKS.set(id, pickOfDrawn(clip));
+  return known ?? OWN_PICKS.get(id);
+}
+
 /** Activities whose whole-body procedural frame (activity-poses.ts) the library clip replaces. Others keep theirs. */
-export const CLIP_BODY = new Set(['rest','lie', 'nap', 'listen', 'dance', 'sit-ground', 'cheer', 'nod', 'shake-head', 'pick-up', 'put-down', 'drink',
+export const CLIP_BODY = new Set(['rest','lie', 'nap', 'sleep', 'get-down', 'get-up', 'lay-down', 'lie-ground', 'lay-up', 'listen', 'dance', 'sit-ground', 'cheer', 'nod', 'shake-head', 'pick-up', 'put-down', 'drink',
   ...[...DRAWN].filter(([, p]) => p.body === 'stand').map(([id]) => id)]);
+keepOwn(CLIP_BODY, (d) => !!d.clip);
+
+/** #11075: seconds that sitting down on the ground to sleep and getting up from it take. */
+export const ASLEEP_DOWN = 2, ASLEEP_UP = 1.7;
 
 export function libraryPick(c: PickContext): LibraryPick | null {
   if (c.sleep !== undefined) return { clip: 'LayToIdle', mode: 'phase', body: 'lie' };
@@ -57,10 +80,12 @@ export function libraryPick(c: PickContext): LibraryPick | null {
   if (c.water === 'tread') return { clip: 'Swim_Idle_Loop', mode: 'loop', body: 'tread' };
   const a = c.activity;
   // a drawn clip plays in its own body only: a standing clip standing, a seat's on a seat; else the posture's own
-  const drawn = DRAWN.get(a);
+  const drawn = DRAWN.get(a) ?? ownPick(a);
   if (drawn && !c.ground && c.seated === (drawn.body === 'seat')) return drawn;
   if(a==='rest')return {clip:'Standby_Loop',mode:'loop',body:'stand'};
   if (a === 'lie' || a === 'nap') return { clip: 'LayToIdle', mode: 'hold', body: 'lie' };
+  // #11290: on the open ground: down to it and up again by the clip itself, and lying there as it begins
+  if (a === 'lie-ground') return { clip: 'LayToIdle', mode: 'hold', body: 'stand' };
   if (c.ground) {
     if (a === 'sit-ground' || a === 'idle' || a === 'sit') return { clip: 'GroundSit_Idle_Loop', mode: 'loop', body: 'ground-seat' };
     return { clip: 'GroundSit_Idle_Loop', mode: 'loop', body: 'ground-seat' }; // overlays: hands on top
@@ -73,6 +98,12 @@ export function libraryPick(c: PickContext): LibraryPick | null {
     return { clip: 'Sitting_Idle_Loop', mode: 'loop', body: 'seat', alt: ['Sitting_Idle_Loop', 'Sitting_Idle02_Loop', 'Sitting_Idle_Loop'] };
   }
   switch (a) {
+    // #11075: falling asleep where one stands: sitting down on the ground (asleep-pose.ts has the rest), and up again
+    case 'sleep': return { clip: 'GroundSit_Enter', mode: 'once', fit: ASLEEP_DOWN, body: 'stand' };
+    case 'get-down': return { clip: 'GroundSit_Enter', mode: 'once', fit: ASLEEP_DOWN, body: 'stand' }; // #11275: onto the ground, to sit there awake
+    case 'get-up': return { clip: 'GroundSit_Exit', mode: 'once', fit: ASLEEP_UP, body: 'stand' };
+    case 'lay-down': return { clip: 'LayToIdle', mode: 'once', fit: ASLEEP_DOWN, reverse: true, body: 'stand' };
+    case 'lay-up': return { clip: 'LayToIdle', mode: 'once', fit: ASLEEP_UP, body: 'stand' };
     case 'dance': return { clip: 'Dance_Loop', mode: 'loop', body: 'stand' };
     case 'cheer': return { clip: 'Celebration', mode: 'once', fit: 3, body: 'stand' };
     case 'nod': return { clip: 'Yes', mode: 'loop', body: 'stand', rate: 1.6 };
@@ -105,6 +136,8 @@ export const SPRINT_SPEED = 4.6;
 
 /** Idle variety: now and then (per person) a library idle blends in instead of standing still. */
 export const IDLE_VARIANTS = ['Idle_LookAround_Loop', 'Idle_FoldArms_Loop'] as const;
+/** #10436: the clips made with both arms: with a hand that holds something only the other half of them would be drawn. */
+export const BOTH_ARMS: ReadonlySet<string> = new Set(['Idle_FoldArms_Loop']);
 
 /** Seconds a library clip takes to blend in after its activity starts (and the previous one out). */
 export const CLIP_FADE = 0.35;
@@ -124,7 +157,8 @@ export function pickClip(p: LibraryPick, id: string): string {
 /**
  * Clip time (s) for a pick. `seconds`: take time (loops; phase per id, or per pair `phaseId` so partners move in step, or
  * WORLD_BEAT: none, so an activity's members do);
- * `since`: seconds since the activity began (one-shots; undefined = long ago: the end pose); `phase`: 0–1.
+ * `since`: seconds since the activity began (one-shots and `stay`; undefined = long ago: the end pose, or the held one);
+ * `phase`: 0–1.
  */
 export function clipTime(p: LibraryPick, duration: number, seconds: number, phaseId: string, since: number | undefined, phase?: number): number {
   const d = Math.max(1e-3, duration);
@@ -134,6 +168,9 @@ export function clipTime(p: LibraryPick, duration: number, seconds: number, phas
   else if (p.mode === 'once') {
     const rate = p.fit ? d / p.fit : (p.rate ?? 1);
     t = since === undefined ? d : Math.min(d, Math.max(0, since * rate));
+  } else if (p.stay !== undefined) {
+    const into = Math.max(0, since ?? Infinity);
+    t = Math.min(d, into < p.stay ? into : p.stay + STAY_EASE * (1 - Math.exp((p.stay - into) / STAY_EASE)));
   } else t = ((seconds * (p.rate ?? 1) + (phaseId === WORLD_BEAT ? 0 : hash(phaseId, 3) * d)) % d + d) % d;
   return p.reverse ? d - t : t;
 }

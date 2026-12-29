@@ -157,6 +157,19 @@
           "event": "toasted"
         }
       ]
+    },
+    "lay_wood": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "heat", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "heat", "to": 100, "event": "wood_laid" }]
     }
   },
   "motion": { "how": "fixed" },
@@ -182,7 +195,8 @@
     "campfire": "campfire",
     "fire": "fire",
     "howto_toast": "Light the fire, hold a marshmallow skewer and toast the side facing the fire; turn it and toast the other side; then eat it.",
-    "turn_first": "This exposed side is already golden; turn the skewer to expose the other side."
+    "turn_first": "This exposed side is already golden; turn the skewer to expose the other side.",
+    "still_enough": "There is wood on the fire already: light it."
   },
   "card": {
     "text": "card",

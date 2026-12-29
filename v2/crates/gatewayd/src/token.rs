@@ -67,6 +67,14 @@ pub fn actor_key(a: Actor) -> Vec<u8> {
     encode(&v).unwrap_or_default()
 }
 
+/// Whether an actor's key ([`actor_key`]) is a creator's.
+pub fn creators(key: &[u8]) -> bool {
+    matches!(
+        replica::encode::decode(key).map(|d| d.value),
+        Ok(Value::Map(m)) if m.get(&1) == Some(&Value::Uint(2))
+    )
+}
+
 /// A token as presented. Its text is private to this module and never formatted.
 pub struct Token {
     grant: Grant,
@@ -224,6 +232,22 @@ impl Tokens {
         self.browser.get(&presented.hash()).is_some_and(|s| s.page)
     }
 
+    /// Whether an agent holds a token of `grant`: one of the tokens file's, not a page's or a helper's short one.
+    pub fn has_agent(&self, grant: Grant) -> bool {
+        self.by_grant
+            .get(&grant.to_text())
+            .is_some_and(|(_, hashes)| hashes.iter().any(|h| !self.browser.contains_key(h)))
+    }
+
+    /// The keys ([`Grant::key`]) of the grants an agent holds a token of ([`Tokens::has_agent`]).
+    pub fn agents(&self) -> std::collections::BTreeSet<Vec<u8>> {
+        self.by_grant
+            .values()
+            .filter(|(_, hashes)| hashes.iter().any(|h| !self.browser.contains_key(h)))
+            .map(|(grant, _)| grant.key())
+            .collect()
+    }
+
     /// The hashes stored, as `(grant, hash)`: what a test reads to see that nothing else is kept.
     pub fn stored(&self) -> impl Iterator<Item = (Grant, &[u8; 32])> {
         self.by_grant
@@ -291,6 +315,10 @@ impl Tokens {
                 .ok()
                 .and_then(|b| b.try_into().ok())
                 .ok_or_else(bad)?;
+            // An operator of the site has no lasting token: only the short one the directory's word gives.
+            if matches!(grant, Grant::Actor(a) if replica::operator::acts(a)) {
+                continue;
+            }
             t.add(grant, hash);
             if let Some(a) = account {
                 t.set_account(grant, a);

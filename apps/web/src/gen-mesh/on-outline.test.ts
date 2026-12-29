@@ -4,7 +4,8 @@
 // the entry is.
 import test from 'node:test'; import assert from 'node:assert/strict'; import { readFileSync } from 'node:fs';
 import { kindDef } from '../v2-engine/creator-kinds.ts';
-import { laidParts, lookKey, onOutlineOf, type OnOutline } from './vocab-look.ts';
+import * as THREE from 'three';
+import { buildOnOutline, laidParts, lookKey, onOutlineOf, type OnOutline } from './vocab-look.ts';
 import type { MeshCtx } from './registry.ts';
 
 const bytes = readFileSync(new URL('../../../../content/kinds/together/dance_floor.json', import.meta.url));
@@ -20,6 +21,8 @@ const drawn = (o: OnOutline, p: number[]) => { const x = p[0] * o.stretch[0], z 
 test('the entry is drawn as before with no outline', () => {
   assert.equal(onOutlineOf(ctx()), null);
   assert.equal(onOutlineOf({ ...ctx(rect(0, 0, 4, 4)), args: {} }), null, 'only a kit\'s parts are laid');
+  const bare = { ...ctx(), def: {} as ReturnType<typeof ctx>['def'] };
+  assert.equal(onOutlineOf(bare), null, 'a thing on no outline is not asked its size');
 });
 
 for (const [name, outline, turned] of [['4 m square', rect(-20, 30, 4, 4), false], ['16 m square', rect(0, 0, 16, 16), false], ['16 by 4 m', rect(5, 0, 16, 4), true]] as const) {
@@ -48,3 +51,14 @@ for (const [name, outline, turned] of [['4 m square', rect(-20, 30, 4, 4), false
     assert.notEqual(lookKey(ctx(outline as unknown as number[][])), '', 'never merged with the plain instances');
   });
 }
+
+// #11008: the entity layer writes the thing's own pose (its node's: the world's origin, for a thing given an outline) to the
+// object it is handed; the floor stood at the world's middle, wherever its outline was.
+test('it stays on its outline when the layer gives it the thing\'s own pose', () => {
+  for (const [outline, turned] of [[rect(-20, 30, 4, 4), false], [rect(40, 7, 16, 4), true]] as const) {
+    const part = new THREE.Object3D(), built = buildOnOutline(() => { const g = new THREE.Group(); part.position.set(1, 0, 0); g.add(part); return g; }, ctx(outline))!;
+    built.position.set(100, 0, 200); built.rotation.set(0, 0, 0); built.updateMatrixWorld(true);
+    const at = part.getWorldPosition(new THREE.Vector3()), cx = (outline[0][0] + outline[1][0]) / 2, cz = (outline[0][1] + outline[2][1]) / 2;
+    near(at.x, 100 + cx + (turned ? 0 : 1), 'x'); near(at.z, 200 + cz - (turned ? 1 : 0), 'z');
+  }
+});

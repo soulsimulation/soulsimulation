@@ -6,8 +6,8 @@
 // scene, turns the scene's proxies on in its onBeforeShadow (the shadow pass walks the scene graph in order, so it runs
 // first) and off in its onBeforeRender (first in the main pass, whose render list was built while they were off).
 // The proxy's own material clips every vertex, in case anything ever draws it in a colour pass.
-// Left casting themselves: a `roof` group (hidden in the interior view, its shadow goes with it), alpha-mapped or
-// displaced materials, and alpha-tested ones whose map really has transparent texels (the depth pass needs the map).
+// Left casting themselves: a `roof` group (hidden in the interior view, its shadow goes with it), see-through panes with
+// numbers of their own (`_pane`, #9597), alpha-mapped or displaced materials, and alpha-tested ones whose map really has transparent texels (the depth pass needs the map).
 // Measured on mars-two: 257 of 262 alpha-tested casters had fully opaque maps (the exporter marks everything MASK).
 // `?shadowproxy=0` for A/B.
 //
@@ -95,6 +95,7 @@ export function addShadowProxy(root: THREE.Object3D, opts: ShadowProxyOptions = 
     if (Array.isArray(m.material) || Object.keys(m.geometry.morphAttributes).length || !m.geometry.attributes.position) return;
     const mat = m.material as THREE.MeshStandardMaterial;
     if (mat.name === 'shadow-proxy' || (opts.generated && mat.map)) return;
+    if (mat.transparent && m.geometry.attributes._pane) return;   // thick glass (look/pane-glass.ts): its shadow goes when the look lets the sun in
     if ((mat.alphaTest > 0 && !opaqueMap(mat.map)) || mat.alphaToCoverage || mat.wireframe || mat.alphaMap || mat.displacementMap || mat.clippingPlanes?.length || !mat.visible) return;
     const side = mat.side + 3 * (mat.shadowSide === null || mat.shadowSide === undefined ? 3 : mat.shadowSide);
     let list = bySide.get(side); if (!list) bySide.set(side, (list = []));

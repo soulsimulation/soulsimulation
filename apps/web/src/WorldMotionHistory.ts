@@ -25,11 +25,15 @@ export class WorldMotionHistory {
     private cachedSelected: Chunk | null = null;
     private cachedRequired = Infinity;
     private cachedHistory: Chunk[] = [];
-    private readonly fetch: (from: number, to: number, limit: number, signal: AbortSignal) => Promise<Chunk[]>;
+    private readonly fetch: ((from: number, to: number, limit: number, signal: AbortSignal) => Promise<Chunk[]>) | null;
     private readonly signal: AbortSignal;
     private readonly requiredSeconds: number;
     private readonly deadlineMs: number;
-    constructor(fetch: (from: number, to: number, limit: number, signal: AbortSignal) => Promise<Chunk[]>, signal: AbortSignal, requiredSeconds = 4, deadlineMs = 5000) { this.fetch = fetch; this.signal = signal; this.requiredSeconds = requiredSeconds; this.deadlineMs = deadlineMs; }
+    /** `fetch` null (a world the new engine runs, #10441): nothing is ever asked for. Its past is read a bundle at a time, the
+     *  world whole each (Eden: 1.6 MB), and the first picture waited for it wherever the stream held less than the window:
+     *  in a generation's first seconds, and while the stream still plays its parts in a burst. The page starts with what the
+     *  stream has. */
+    constructor(fetch: ((from: number, to: number, limit: number, signal: AbortSignal) => Promise<Chunk[]>) | null, signal: AbortSignal, requiredSeconds = 4, deadlineMs = 5000) { this.fetch = fetch; this.signal = signal; this.requiredSeconds = requiredSeconds; this.deadlineMs = deadlineMs; }
     get loading() { return this.state === 'new' || this.state === 'loading'; }
     get enabled() { return this.state === 'ready'; }
     /** While loading: the window's first tick and the fetch's cancel, so a stream that has since caught up ends it. */
@@ -53,6 +57,10 @@ export class WorldMotionHistory {
             return this.pending;
         if (covers(live, from)) {
             this.state = 'ready';
+            return this.pending = Promise.resolve();
+        }
+        if (!this.fetch) {
+            this.state = 'legacy';
             return this.pending = Promise.resolve();
         }
         this.state = 'loading';
@@ -82,9 +90,11 @@ export class WorldMotionHistory {
     }
     /** Supply only a unique, hash-contiguous prefix for the actual first depicted frame. */
     history(live: readonly Chunk[], selected: Chunk, depictedTick: number): Chunk[] {
-        if (this.state !== 'ready')
-            return [...live];
         const required = Math.max(0, depictedTick - this.requiredSeconds / selected.take.dt);
+        // (nothing fetched: still no more than the window, though the stream soon holds three times as much; who holds a thing
+        // has two past poses worked out for each chunk given)
+        if (this.state !== 'ready')
+            return this.fetch ? [...live] : live.filter(c => c.toTick >= required && c.fromTick <= selected.toTick);
         if (this.cachedLive === live && this.cachedSelected === selected && required >= this.cachedRequired)
             return this.cachedHistory;
         const byStart = new Map<number, Chunk>();

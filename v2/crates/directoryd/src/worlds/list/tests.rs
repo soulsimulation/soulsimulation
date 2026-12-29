@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use replica::encode::Name;
-use replica::ids::{Id, Scope};
+use replica::ids::{Hash, Id, Purpose, Scope};
 
 use super::*;
 use crate::directory::store::{Memory, Object};
@@ -46,6 +46,7 @@ fn worlds<'a>(
             dir: "eden-2026".into(),
             lineage: [0xe0; 16],
             zone: Id::new(Scope([0xe0; 16]), 1).expect("an id"),
+            hash: format!("1220{}", "e0".repeat(32)),
         },
     );
     Worlds::new(
@@ -113,6 +114,84 @@ fn a2_the_list_is_one_fresh_authoritative_read() {
     let before = gets.load(Ordering::SeqCst);
     assert_eq!(w.list().expect("a list")["worlds"][0]["awake"], true);
     assert_eq!(gets.load(Ordering::SeqCst), before + 1);
+}
+
+/// #9580: a world's row says from which template, by its sealed file's hash, and at which release it was made. It is
+/// written as the row joins the list and not again, whatever stands there when the same click is asked again; and
+/// neither the click's answer nor any list carries it.
+#[test]
+fn a_worlds_row_keeps_what_it_was_made_from_and_no_answer_says_it() {
+    let (store, gets, forks) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let mut w = worlds(&store, &gets, forks);
+    w.installed = || installed_at(Some("0.198.0"));
+    w.starter = Box::new(|_| refuse("world-starting", "not placed yet"));
+    let click = ask("k1", "first", "Ann");
+    assert_eq!(
+        w.create(&click, person(1), 0, 10 * DAY).unwrap_err().name,
+        "world-starting"
+    );
+    let row = |name: &str| {
+        let (_, rows) = read_rows(&store).expect("the list");
+        let row = rows.into_iter().find(|r| r["name"] == name);
+        row.expect("its row")
+    };
+    let hash = format!("1220{}", "e0".repeat(32));
+    let said = |r: &Json| (r[TEMPLATE_HASH].clone(), r[MADE_RELEASE].clone());
+    assert_eq!(said(&row("first")), (json!(hash), json!("0.198.0")));
+
+    w.installed = || installed_at(Some("0.199.0"));
+    w.templates.get_mut("eden-2026").expect("it").hash = format!("1220{}", "aa".repeat(32));
+    w.starter = Box::new(|_| Ok(()));
+    let made = w.create(&click, person(1), 0, 10 * DAY).expect("made");
+    assert_eq!(row("first")["ready"], true);
+    assert_eq!(said(&row("first")), (json!(hash), json!("0.198.0")));
+    let again = w.create(&click, person(1), 0, 10 * DAY).expect("the same");
+    let (listed, mine) = (w.list().expect("a list"), w.mine(person(1)).expect("hers"));
+    for shown in [
+        &made["world"],
+        &again["world"],
+        &listed["worlds"][0],
+        &mine["worlds"][0],
+    ] {
+        assert_eq!(shown["name"], "first");
+        assert_eq!(said(shown), (Json::Null, Json::Null), "{shown}");
+    }
+
+    // Settings that name no release: the template alone, and the world is made as before.
+    w.installed = || installed_at(None);
+    w.create(&ask("k2", "second", "Ann"), person(1), 0, 10 * DAY)
+        .expect("made");
+    let second = row("second");
+    assert_eq!(second[TEMPLATE_HASH], format!("1220{}", "aa".repeat(32)));
+    assert!(second.get(MADE_RELEASE).is_none(), "{second}");
+}
+
+fn installed_at(release: Option<&str>) -> R<placement::Installed> {
+    Ok(placement::Installed {
+        build: Hash::of(Purpose::Fixture, b"a build").to_bytes(),
+        release: release.map(str::to_owned),
+    })
+}
+
+/// A template's hash is of its `template` file as it lies there, the file its lineage is read from.
+#[test]
+fn a_template_is_read_with_its_files_hash() {
+    let dir = std::env::temp_dir().join(format!("souls-template-{}", to_hex(&random::<8>())));
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let zone = Id::new(Scope([7; 16]), 1).expect("an id");
+    let bytes = replica::encode::encode(&Value::Map(
+        [(2, Value::Bytes(vec![7; 16])), (3, zone.to_value())].into(),
+    ))
+    .expect("a manifest");
+    std::fs::write(dir.join("template"), &bytes).expect("written");
+    let read = Template::read(&dir).expect("a template");
+    assert_eq!((read.lineage, read.zone), ([7; 16], zone));
+    assert_eq!(read.hash, format!("1220{}", to_hex(&sha256(&bytes))));
+    std::fs::remove_dir_all(&dir).expect("cleared");
 }
 
 #[test]
@@ -1623,6 +1702,7 @@ fn a_created_world_is_unlisted_and_listed_by_its_creator_over_http() {
             dir: "mars-camp".into(),
             lineage: [0xe0; 16],
             zone: Id::new(Scope([0xe0; 16]), 1).expect("an id"),
+            hash: format!("1220{}", "e0".repeat(32)),
         },
     );
     let app = Arc::new(App {
@@ -1751,6 +1831,7 @@ fn i8240_the_operator_unlists_a_created_world_on_the_directorys_machine_alone() 
             dir: "mars-camp".into(),
             lineage: [0xe0; 16],
             zone: Id::new(Scope([0xe0; 16]), 1).expect("an id"),
+            hash: format!("1220{}", "e0".repeat(32)),
         },
     );
     let app = Arc::new(App {
@@ -2012,6 +2093,7 @@ fn fit_a_full_machine_answers_429_with_its_line() {
             dir: "mars-camp".into(),
             lineage: [0xe0; 16],
             zone: Id::new(Scope([0xe0; 16]), 1).expect("an id"),
+            hash: format!("1220{}", "e0".repeat(32)),
         },
     );
     let dir = slice("http", worlds_of(7), &(18 * GIB).to_string(), 100, "4096");
@@ -2314,6 +2396,62 @@ fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
     for tag in ["next-room", "next-full"] {
         let _ = std::fs::remove_dir_all(slice(tag, None, "max", 0, "max"));
     }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// #9694: while a machine's new worlds are paused, or its host agent does not answer (it restarts), a click is refused
+/// by name and nothing of it is kept; the same click afterwards makes one world. In the pause a world's tokens are
+/// written.
+#[test]
+fn i9694_a_click_while_new_worlds_are_paused_keeps_nothing_and_makes_one_world_after() {
+    let root = std::env::temp_dir().join(format!("souls-paused-{}", to_hex(&random::<8>())));
+    let world = format!("{}-{}-0", "1".repeat(32), "e".repeat(32));
+    std::fs::create_dir_all(root.join("worlds").join(&world)).unwrap();
+    let (hosts, stand_in) = crate::host::stand_in::hosts(&[("m1", &root, true)]);
+    let (store, gets, forks) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let (mut w, t) = (worlds(&store, &gets, forks), 10 * DAY);
+    w.starter = placement::starter(hosts.clone(), None, || 10 * DAY);
+    w.hosts = Some(hosts.clone());
+    let listed = || {
+        let (_, rows) = read_rows(&store).unwrap();
+        rows.iter().filter(|r| r["name"] == "one").count()
+    };
+    stand_in.paused.lock().unwrap().insert("m1".into());
+    let body = json!({"world": world, "tokens": "a\n"});
+    assert!(hosts.call(None, "tokens", &body).is_ok());
+    for name in ["worlds-paused", "machine-unreachable"] {
+        let refused = w
+            .create(&ask("k1", "one", "Ada"), person(1), 0, t)
+            .unwrap_err();
+        assert_eq!(refused.name, name);
+        assert!(stand_in.requests.lock().unwrap().is_empty());
+        assert_eq!(listed(), 0, "nothing is kept of it");
+        assert!(store.get(&NameRecord::key("one")).unwrap().is_none());
+        // the pause ends and the agent restarts
+        stand_in.paused.lock().unwrap().clear();
+        stand_in.stopped.lock().unwrap().insert("m1".into());
+    }
+    stand_in.stopped.lock().unwrap().clear();
+    // the machine is marked down: the click asked again is refused at once and has it probed; then it is up
+    let again = w
+        .create(&ask("k1", "one", "Ada"), person(1), 0, t)
+        .unwrap_err();
+    assert_eq!(again.name, "machine-unreachable");
+    assert!(hosts.wait_up("m1", std::time::Duration::from_secs(60)));
+    for _ in 0..2 {
+        let started = w
+            .create(&ask("k1", "one", "Ada"), person(1), 0, t)
+            .unwrap_err();
+        assert_eq!(
+            started.name, "world-starting",
+            "the same click, asked again"
+        );
+    }
+    assert_eq!(listed(), 1);
     let _ = std::fs::remove_dir_all(root);
 }
 

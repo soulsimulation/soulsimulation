@@ -160,3 +160,18 @@ test('B3-3: a v2 Soul\'s card says its name, description and what it is doing no
  assert.doesNotMatch(text(render(h(SoulCardView,{...v,soul,body:{state:'zombie',doing:null,since:0},place:null,now:null,doing:'zombie'}))),/· zombie/,'a wound-down body keeps its own words');
  assert.doesNotMatch(text(render(h(SoulCardView,{...v,soul,body:{state:'awake',doing:null,since:0},place:null,now:null}))),/Walking/,'an old-engine card shows no doing');
 });
+test('#10151: in a look back every card tells that moment, and nothing that is only known of the present',()=>{
+ const now=/Connected|Disconnected|World unavailable|Checking|Awake|Zombie|zombie|Asleep|asleep|dozing|approved|since \d|ago|koi|stopped listening|Reconnect|Slowed|Link details/;
+ const all={...F,slowed:{...F.connected,soul:{...F.connected.soul,slowed:{reason:'world.busy',until:Date.now()+60_000}},clock:Date.now()},checking:{...F.connected,link:null,here:null,checkingSince:F.connected.clock-600_000}};
+ for(const [of,mark] of [['slowed','slowed'],['checking','checking-why'],['connected-open','link-details'],['approved-waiting','waiting']])assert.match(render(h(SoulCardView,all[of])),new RegExp(`data-${mark}=`),`${of}: live, the card says it`);
+ for(const name of Object.keys(all)){if(name==='pairing')continue;const F=all,card=(n)=>render(h(SoulCardView,F[n]));
+  const live=text(card(name)),then=render(h(SoulCardView,{...F[name],past:'Holding frame 1 with Bo'})),t=text(then).replace(text(render(h(SoulCardView,{...F[name],past:null}))).split('Recorded')[0],'');
+  assert.match(live,now,`${name}: live, the card does tell the present`);
+  assert.match(t,/^Recorded · Holding frame 1 with Bo/,name);assert.doesNotMatch(t.split('Its story so far')[0],now,name);
+  assert.match(then,/data-soul-state="recorded"/);assert.doesNotMatch(then,/data-body=|data-sleeping=|data-now=|data-why-away=|data-slowed=|data-checking-why=|data-link-details=|data-waiting=/,name);
+  assert.equal(/class="soul-follow/.test(then),/class="soul-follow/.test(card(name)),`${name}: Follow stays`);
+  assert.doesNotMatch(text(render(h(SoulCardView,{...F[name],past:null}))),/Recorded · /,`${name}: what the past does not say is not said`);
+ }
+ assert.match(card('connected'),/data-soul-state="connected"/);assert.ok(has.box(render(h(SoulCardView,{...F.connected,past:null}))),'the owner can still write to its Soul');
+ assert.equal(render(h(SoulCardView,{...F.pairing,past:null})),card('pairing'),'an approval stays an approval');
+});

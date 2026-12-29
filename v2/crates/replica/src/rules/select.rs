@@ -62,6 +62,19 @@ fn seats_once(form: Option<&Value>) -> Option<&str> {
     }
 }
 
+/// `seatsIn`: whether the step by which `form` takes one posture and keeps it ([`seats_once`]) takes it in `slot`, as
+/// the entry writes it (`{"arg": "seat"}`), so that a need of that slot is a need of the place it seats the actor in.
+pub(super) fn seats_in(form: Option<&Value>, slot: Option<&Value>) -> bool {
+    let Some(step) = seats_once(form) else {
+        return false;
+    };
+    slot.is_some()
+        && (form.and_then(|f| f.get("steps")).and_then(Value::arr))
+            .unwrap_or(&[])
+            .iter()
+            .any(|s| s.get("step").and_then(Value::str) == Some(step) && s.get("slot") == slot)
+}
+
 /// `heldAsAsked` (worldd `Acts` and `sim::forms`, #7193, #7272): a body in a slot defined `def` is already as the form
 /// would put it there: the form takes one posture and keeps it, and it is the posture the body holds the slot in. A
 /// `lie` step, or a sit into a slot whose posture is `lie`, lays the body, else seats it; how the body is held is its
@@ -349,8 +362,33 @@ fn select_thing(
     Some(pick.map(|(_, id)| id.clone()))
 }
 
-/// `chosenSlots`: each body slot argument the act leaves out (its body half), then each thing argument the act leaves
-/// out that its form describes by a selector, then each thing's place it leaves out (worldd `thing_slot_pick`).
+/// `statedValue` (#10154): the value an argument, as its form `takes` it, states for an act that leaves it out
+/// (`default`): a whole number for a `count` or a `duration`, one of its choices for a `value` or a `field`, and
+/// [`WHO_ACTS`] for a `thing` (#11272). `None` when it states none that it could be given.
+pub fn stated_value(take: &Value) -> Option<&Value> {
+    let v = take.get("default")?;
+    let could_be = match take.get("type").and_then(Value::str)? {
+        "count" | "duration" => matches!(v, Value::Int(n) if (0..=MOST_STATED).contains(n)),
+        "value" | "field" => {
+            let of = take.get("of").and_then(Value::arr).unwrap_or(&[]);
+            v.str().is_some() && of.contains(v)
+        }
+        "thing" => v.str() == Some(WHO_ACTS),
+        _ => false,
+    };
+    could_be.then_some(v)
+}
+
+/// What a `thing` argument states to be the body of who acts when it is left out (#11272): a Soul told to sit down with no
+/// place named sits where it is.
+pub const WHO_ACTS: &str = "me";
+
+/// The largest whole number a stated value may be: the largest both forms of the rules read exactly.
+const MOST_STATED: i128 = (1 << 53) - 1;
+
+/// `chosenSlots`: each argument the act leaves out that states its value ([`stated_value`]), then each body slot
+/// argument it leaves out (its body half), then each thing argument the act leaves out that its form describes by a
+/// selector, then each thing's place it leaves out (worldd `thing_slot_pick`).
 pub(super) fn chosen(kinds: &Value, act: &Value, state: &Value, sees: Option<&Value>) -> Choice {
     let this = act.get("this").and_then(Value::str).unwrap_or_default();
     let Some(entry) = has(has(state.get("nodes"), this), "kind")
@@ -376,7 +414,19 @@ pub(super) fn chosen(kinds: &Value, act: &Value, state: &Value, sees: Option<&Va
         state.get("actor").and_then(Value::str).unwrap_or_default(),
     );
     let me = state.get("actor").and_then(Value::str);
-    let mut changed =
+    let given = args.len();
+    for key in sorted(form.get("takes")) {
+        let take = has(form.get("takes"), key);
+        let mut stated = take.and_then(stated_value);
+        if take.and_then(|t| t.get("type")).and_then(Value::str) == Some("thing") {
+            stated = stated.and(state.get("actor"));
+        }
+        if let Some(v) = stated.filter(|_| !args.iter().any(|(k, _)| k == key)) {
+            args.push((key.to_owned(), v.clone()));
+        }
+    }
+    let mut changed = args.len() > given;
+    changed |=
         match has(nodes, this).map(|n| chosen_slots(entry, form, n, actor, me, false, &mut args)) {
             Some(Ok(c)) => c,
             Some(Err(key)) => return Choice::NoSlot(key),

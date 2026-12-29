@@ -17,6 +17,10 @@ use replica::views::Level;
 use replica::world_model::Audience;
 use std::process::Command;
 
+mod early;
+mod far_ground;
+mod first_cut;
+
 thread_local! {
     /// Replays with the whole-state reference path instead of the tree-reading one (#3667's regression).
     pub(super) static WHOLE_STATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1346,6 +1350,80 @@ fn public_place_names_beside_public_nodes_only_and_hash_verified() {
     );
     // The private node's name is in the source but never in the public projection's names.
     assert!(!public_names(&state, &names).contains_key(&sha256(b"Secret garden")));
+}
+
+/// #11111: the words a creator's file gave a thing go beside the public nodes that refer to them, once; a private node's
+/// never do.
+#[test]
+fn words_of_the_file_a_world_was_opened_from_beside_public_nodes_only() {
+    use replica::ids::sha256;
+    let h = header();
+    let mut actual = Replica::restored(
+        h.clone(),
+        replica::tree::Tree::start(h.zone, h.kinds[0].clone()),
+        0,
+    );
+    let d = scratch("given-words");
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let names = Arc::new(crate::views::names::PublicNames::from([
+        (sha256(b"Dry inside."), "Dry inside.".to_string()),
+        (sha256(b"Not for you."), "Not for you.".to_string()),
+    ]));
+    let refer = |words: &[u8]| {
+        let h = sha256(words);
+        let counter = u64::from_be_bytes(h[16..24].try_into().unwrap()) >> 11;
+        Id::new(Scope(h[..16].try_into().unwrap()), counter).unwrap()
+    };
+    let minter = replica::ids::Minter::new(Scope([95; 16]));
+    let text = sim::text::Store::open_mem(Default::default(), Default::default(), minter).unwrap();
+    let mut out = PublicWriter::open(
+        PublicStart {
+            root: &d.join("views"),
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: Some(cp),
+            text: Some(Arc::new(text)),
+            names: Some(names),
+            clock_seed: None,
+            history: None,
+        },
+        &store,
+    )
+    .unwrap();
+    let owner = Id::new(Scope([93; 16]), 1).unwrap();
+    let about = |seq: u64, audience: Audience, words: &[u8]| {
+        let node = Id::new(Scope([94; 16]), seq + 1).unwrap();
+        let mut e = w3e_create(&h, seq, node, h.zone, audience);
+        if let Body::Changes(changes) = &mut e.body
+            && let Change::Create { fields, .. } = &mut changes[0].change
+        {
+            let to = BTreeMap::from([(replica::audience::REFERENCE, refer(words).to_value())]);
+            fields.insert(106, Value::Map(to));
+        }
+        e
+    };
+    let bytes = w3e_packet(
+        &h,
+        vec![
+            about(0, Audience::Everyone, b"Dry inside."),
+            about(1, Audience::Of(owner), b"Not for you."),
+            about(2, Audience::Everyone, b"Nowhere"),
+        ],
+    );
+    actual.apply_bytes(&bytes).unwrap();
+    out.push(0, &bytes).unwrap();
+    out.flush().unwrap();
+    let text = fs::read(out.generation_dir().join("0.text")).unwrap();
+    assert_eq!(
+        decode(&text).unwrap().value,
+        Value::Array(vec![Value::Array(vec![
+            refer(b"Dry inside.").to_value(),
+            Value::Bytes(b"Dry inside.".to_vec())
+        ])])
+    );
 }
 
 #[test]
@@ -4502,6 +4580,7 @@ fn i3948_a_hide_beside_a_public_change_still_leaves_the_public_state() {
                 &h,
                 Some((&i3948_closed(&h), true)),
                 Some(&out.inside),
+                &Default::default(),
                 actual.tree()
             )
             .unwrap()
@@ -5038,7 +5117,14 @@ fn ends_run(incremental: bool) -> (Vec<u8>, Vec<(&'static str, bool)>) {
         }
         // The reader holds the source's public state after each.
         let closed = i3948_closed(&h);
-        let truth = shown(&h, Some((&closed, out.unnames)), None, actual.tree()).unwrap();
+        let truth = shown(
+            &h,
+            Some((&closed, out.unnames)),
+            None,
+            &Default::default(),
+            actual.tree(),
+        )
+        .unwrap();
         assert_eq!(out.public_player().state(), &truth, "{what}");
     }
     let mut all = Vec::new();
@@ -6211,6 +6297,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     };
     let head = |s: &Path| s.join(format!("stream-recovery/{}/head", id_of(&h)));
     let why = "stream-recovery: baseline differs from canonical prefix";
+    const HIDES: &str = "ab";
 
     // The world's first stream: two records, each in a part.
     let mut out = open().unwrap();
@@ -6225,7 +6312,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
 
     // Set aside: the spool whole beside itself with the reason and the pointer, the store's head copied, nothing gone.
     let stored = store.list("").unwrap();
-    let a = set_aside(&spool, &pointer, &h, &store, why, 1_000).unwrap();
+    let a = set_aside(&spool, &pointer, &h, &store, why, HIDES, 1_000).unwrap();
     assert_eq!(
         (a.n, a.state.as_str(), a.why.as_str()),
         (1, ANEW_PENDING, why)
@@ -6254,13 +6341,13 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     );
     // Again, as a start killed after any step would: the same record, nothing more moved.
     assert_eq!(
-        set_aside(&spool, &pointer, &h, &store, why, 5_000).unwrap(),
+        set_aside(&spool, &pointer, &h, &store, why, HIDES, 5_000).unwrap(),
         a
     );
     // A build without this rule ran between and left a chain of its own in the spool, refused now: a second set.
     fs::create_dir_all(head(&spool).parent().unwrap()).unwrap();
     fs::write(head(&spool), b"another build's").unwrap();
-    let other = set_aside(&spool, &pointer, &h, &store, why, 6_000).unwrap();
+    let other = set_aside(&spool, &pointer, &h, &store, why, HIDES, 6_000).unwrap();
     assert_eq!((other.n, other.state.as_str()), (2, ANEW_PENDING));
     assert!(head(&other.aside(&spool)).is_file() && head(&aside).is_file() && !spool.exists());
     // (Put back as it was for what follows.)
@@ -6342,7 +6429,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     backed(&mut out);
     drop(out);
     // Refused straight after it was begun, with no start that recovered it between: not set aside again.
-    let e = set_aside(&spool, &pointer, &h, &store, why, 9_000).expect_err("not again");
+    let e = set_aside(&spool, &pointer, &h, &store, why, HIDES, 9_000).expect_err("not again");
     assert_eq!(e.name, "stream-anew-again");
     assert!(spool.exists() && !PathBuf::from(format!("{}.aside-2", spool.display())).exists());
     let again = open().unwrap();
@@ -6360,6 +6447,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
         &h,
         &store,
         "public-stream-format: 9",
+        HIDES,
         10_000,
     )
     .unwrap();
@@ -6389,7 +6477,16 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     drop(out);
     // A day on, a stream begun anew and never recovered may be set aside: a third time, a third set, a third address.
     let stood = (published(), generations());
-    let c = set_aside(&spool, &pointer, &h, &store, why, 10_000 + ANEW_AGAIN_MS).unwrap();
+    let c = set_aside(
+        &spool,
+        &pointer,
+        &h,
+        &store,
+        why,
+        HIDES,
+        10_000 + ANEW_AGAIN_MS,
+    )
+    .unwrap();
     assert_eq!(c.n, 3);
     // This time from the engine's checkpoint, as a served world whose log is kept only from there: the tree at record
     // 2 and nothing else of it. A world asking to sleep does not wait: the generation begins at the log's end.
@@ -6430,7 +6527,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     for n in 4..=7u64 {
         drop(open().unwrap());
         assert_eq!(Anew::read(&spool).unwrap().state, ANEW_RECOVERED);
-        let next = set_aside(&spool, &pointer, &h, &store, why, 20_000 + n as i64).unwrap();
+        let next = set_aside(&spool, &pointer, &h, &store, why, HIDES, 20_000 + n as i64).unwrap();
         assert_eq!((next.n, next.state.as_str()), (n, ANEW_PENDING));
         assert_eq!(
             Anew::kept(&spool),
@@ -6452,7 +6549,26 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     }
     let now = published();
     assert!(stood.0.iter().all(|(p, b)| now.get(p) == Some(b)));
-    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);
+    let begun = Anew::read(&spool).unwrap();
+    assert_eq!(begun.state, ANEW_BEGUN);
+    // Within the day by a start that hides other things than the one that began it: set aside. By the same, or where
+    // the record does not say, as an earlier build writes it, not.
+    let record = spool.with_file_name(ANEW);
+    let written = fs::read_to_string(&record).unwrap();
+    let by = |hides| set_aside(&spool, &pointer, &h, &store, why, hides, 20_010);
+    assert_eq!(by(HIDES).expect_err("the same").name, "stream-anew-again");
+    fs::write(&record, written.replace("hides ab\n", "")).unwrap();
+    assert_eq!(
+        Anew::read(&spool).unwrap(),
+        Anew {
+            hides: None,
+            ..begun
+        }
+    );
+    assert_eq!(by("cd").expect_err("unsaid").name, "stream-anew-again");
+    fs::write(&record, written).unwrap();
+    let next = by("cd").unwrap();
+    assert_eq!((next.n, next.hides.as_deref()), (8, Some("cd")));
 }
 
 /// 0.136 review: a subtree in flight across parts (its leave in one record, its arrive in the next) is landed and then
@@ -7879,6 +7995,48 @@ fn what_waits_for_a_slow_disk_is_written_in_one_wait() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+/// #11186: a part writer held up for 6 s in a world where a Soul walks is said in one line, and its end in one more; in
+/// a still world, whose pointers alone wait for the same disk, neither. By the test's clock: nothing here waits.
+#[test]
+fn a_part_writer_held_up_is_said_where_a_part_waits_and_not_in_a_still_world() {
+    use crate::stream_pause::{Seen, Watch};
+    use std::sync::atomic::Ordering::Release;
+    let real = 1_000_000_000_000;
+    let h = header();
+    for walks in [true, false] {
+        let d = scratch(if walks { "held-walks" } else { "held-still" });
+        let store = directoryd::directory::store::Memory::default();
+        let (mut out, wall) = named_writer(&d, &store, &h, real);
+        let held = held_disk();
+        held.store(false, Release);
+        out.write_beside().unwrap();
+        named_part(&mut out, &wall, &h, real, 0, 40_000);
+        out.wait_written().unwrap();
+        held.store(true, Release);
+        let seen = |out: &PublicWriter<_>| Seen::of(true, &out.named, 0);
+        let mut w = Watch::new(0, seen(&out));
+        let mut said = Vec::new();
+        for ms in (250..=6_250).step_by(250) {
+            if walks && ms % 500 == 0 {
+                named_part(&mut out, &wall, &h, real, ms / 500, 40_000);
+            } else if !walks {
+                out.idle(real + 1_000_000 + ms as i64 * 1_000).unwrap();
+            }
+            said.extend(w.look(ms, seen(&out)));
+        }
+        assert!(undone(&out) > 0, "the disk holds a step");
+        assert_eq!(said.len(), usize::from(walks), "{said:?}");
+        assert_eq!(w.now, if walks { 5_750 } else { 0 });
+        held.store(false, Release);
+        out.wait_written().unwrap();
+        said.extend(w.look(6_500, seen(&out)));
+        assert_eq!(said.len(), 2 * usize::from(walks), "{said:?}");
+        assert_eq!((w.now, w.longest), (0, if walks { 6_000 } else { 0 }));
+        drop(out);
+        fs::remove_dir_all(&d).unwrap();
+    }
+}
+
 /// A large step, a new generation's seed say, is not written together with a part that waits before it: the part would be
 /// named only once all of it is on the disk. With other steps of its generation, or before a part, it is.
 #[test]
@@ -7912,6 +8070,77 @@ fn a_sync_that_fails_beside_leaves_every_file_unnamed() {
     assert_eq!(groups[1].name_last().unwrap_err().name, "stream-write");
     drop(groups);
     assert_eq!(fs::read_dir(&d).unwrap().count(), 0, "a file is left");
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// The same whichever file of many is refused: this thread's own, one a thread beside it syncs, a pointer.
+#[test]
+fn whichever_file_of_many_fails_to_sync_none_is_named() {
+    const FILES: usize = 100;
+    for bad in [0, 1, 64, FILES - 1, FILES] {
+        let d = scratch("group-sync-any-fails");
+        let paths: Vec<_> = (0..FILES).map(|k| d.join(k.to_string())).collect();
+        let mut taking = Taking::new();
+        let mut groups = [Group::default()];
+        for p in &paths {
+            groups[0].whole(p, b"a", &mut taking).unwrap();
+        }
+        groups[0].last(&d.join("p"), b"p", &mut taking).unwrap();
+        let g = &mut groups[0];
+        let file = match bad {
+            FILES => g.last.as_mut(),
+            k => g.files.get_mut(k),
+        };
+        file.unwrap().file = Some(fs::File::open("/dev/null").unwrap());
+        assert!(Group::sync(&mut groups).is_err(), "file {bad}");
+        assert_eq!(groups[0].name().unwrap_err().name, "stream-write");
+        assert_eq!(groups[0].name_last().unwrap_err().name, "stream-write");
+        drop(groups);
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 0, "file {bad}: one left");
+        fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+/// #10970: a disk that has answered nothing yet has been asked for half the files that sixteen steps write, so a full
+/// group waits for it twice, and for no more: a world takes no more threads than that. With 31 it was four times.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn a_full_group_waits_for_a_slow_disk_twice_on_no_more_threads_than_a_world_may_take() {
+    use std::time::{Duration, Instant};
+    const FILES: usize = TOGETHER * 8;
+    const ASKED: usize = SYNC_THREADS + 1;
+    let d = scratch("group-sync-at-once");
+    let paths: Vec<_> = (0..FILES).map(|k| d.join(k.to_string())).collect();
+    let mut taking = Taking::new();
+    let mut groups = [Group::default()];
+    for p in &paths {
+        groups[0].whole(p, b"a", &mut taking).unwrap();
+    }
+    let held = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    // A thread whose sync waits holds the disk's switch twice, the thread's own and the wait's; this one holds it once.
+    let asked = |held: &Arc<_>| (Arc::strong_count(held) - 1) / 2;
+    let most = std::thread::scope(|s| {
+        let on = Arc::clone(&held);
+        let done = s.spawn(|| {
+            super::io::HELD.set(Some(on));
+            Group::sync(&mut groups)
+        });
+        let until = Instant::now() + Duration::from_secs(30);
+        while asked(&held) < ASKED && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let most = asked(&held);
+        held.store(false, std::sync::atomic::Ordering::Release);
+        done.join().unwrap().unwrap();
+        most
+    });
+    assert_eq!(
+        most, ASKED,
+        "files the disk was asked for before it answered"
+    );
+    assert_eq!(FILES.div_ceil(most), 2, "waits for a full group");
+    groups[0].name().unwrap();
+    assert_eq!(fs::read_dir(&d).unwrap().count(), FILES);
     fs::remove_dir_all(&d).unwrap();
 }
 
@@ -8729,6 +8958,7 @@ fn a_generation_leaves_out_kept_fields_only_when_it_begins_by_that_rule() {
                 &h,
                 Some((&closed, true)),
                 keeps.then_some(&out.inside),
+                &Default::default(),
                 actual.tree()
             )
             .unwrap()

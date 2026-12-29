@@ -88,9 +88,19 @@ pub fn swung(
     before: &dyn Fn(u64) -> Option<Value>,
     after: &dyn Fn(u64) -> Option<Value>,
 ) -> Option<Swung> {
+    let n = tree.node(tree.handle(thing)?)?;
+    swung_by(entry_of(kinds, &n)?, tree, thing, before, after)
+}
+
+/// [`swung`] by the thing's own `entry`.
+pub(crate) fn swung_by(
+    entry: &Json,
+    tree: &Tree,
+    thing: Id,
+    before: &dyn Fn(u64) -> Option<Value>,
+    after: &dyn Fn(u64) -> Option<Value>,
+) -> Option<Swung> {
     let h = tree.handle(thing)?;
-    let n = tree.node(h)?;
-    let entry = entry_of(kinds, &n)?;
     let fields = part_fields(entry);
     let words = |of: &dyn Fn(u64) -> Option<Value>, field: &str| {
         let (_, k) = fields.iter().find(|(f, _)| f == field)?;
@@ -218,7 +228,7 @@ pub struct Turning {
 
 /// How long the page draws a part of `entry` turning as its field `field` changes, µs: its looks table's rotate row
 /// for that field (`over_us`), none when it has none.
-fn drawn_us(entry: &Json, field: &str) -> Option<Micros> {
+pub(crate) fn drawn_us(entry: &Json, field: &str) -> Option<Micros> {
     entry
         .get("looks")?
         .get("table")?
@@ -295,14 +305,15 @@ impl Turning {
                     Change::Set {
                         node, field, to, ..
                     } => self.set(kinds, tree, (*node, *field, to), now),
-                    // #8380: a rows write sets its field to what the tree now holds, row by row.
+                    // #8380: a rows write sets its field to what the tree now holds, row by row. Looked at where it
+                    // stands: it may be a whole world's ground, and this runs in the tick (#10197).
                     Change::Rows { node, field, .. } => {
                         if let Some(to) = tree
                             .handle(*node)
                             .and_then(|h| tree.node(h))
-                            .and_then(|n| n.fields().get(field).cloned())
+                            .and_then(|n| n.fields().get(field))
                         {
-                            self.set(kinds, tree, (*node, *field, &to), now);
+                            self.set(kinds, tree, (*node, *field, to), now);
                         }
                     }
                     _ => {}
@@ -380,6 +391,7 @@ impl Turning {
 
 /// The thing whose drawn turn of `drawn` ([`Turning::drawn`]), at world time `now`, sweeps where a standard body would
 /// stand at `p` of node `frame`'s frame (read on `tree`), with when its drawing ends.
+/// Whether a walk there is refused for it, [`there_in`] says.
 pub fn holding(
     drawn: &[(Swung, Micros)],
     tree: &Tree,
@@ -394,4 +406,19 @@ pub fn holding(
         .filter(|(_, until)| *until > now)
         .find(|(s, _)| s.holds(tree, frame, p, radius, tall))
         .map(|(s, until)| (s.thing, *until))
+}
+
+/// Whether a body `from` a place would be at `to`, each a point of a node's frame, within `left` µs at `pace` µm/s: not
+/// when even the straight way there takes longer (#11383). One whose way can't be measured is taken to be there.
+pub(crate) fn there_in(
+    tree: &Tree,
+    (from, p): (Id, Vec3),
+    (to, q): (Id, Vec3),
+    pace: i64,
+    left: Micros,
+) -> bool {
+    into_frame(tree, from, p, to).is_none_or(|p| {
+        let off = crate::passing::len([q.x - p.x, q.z - p.z]);
+        off < pace.saturating_mul(left) / 1_000_000
+    })
 }

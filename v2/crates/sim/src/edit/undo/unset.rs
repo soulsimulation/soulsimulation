@@ -1,6 +1,6 @@
 //! What a node's field reads the same with as with none (#9876). A world can change a field but never take one away
 //! (T6 has no unset, and a build that did not know one would refuse the log), so an undo of a field's first value
-//! writes this one, and the conflict check counts a field that holds it as absent.
+//! writes this one, and what an undo compares (`super::left`) counts a field that holds it as absent.
 //!
 //! - **The engine's own fields** say theirs: `replica::edit::claims::neutral`, and on the world's root
 //!   `replica::sky::unset_on_world`.

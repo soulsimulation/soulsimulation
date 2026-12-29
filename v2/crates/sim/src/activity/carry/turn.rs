@@ -43,6 +43,9 @@ pub const TURNS: i64 = 24;
 pub const MARGIN: i64 = 100_000;
 /// Half the side of the square a carrier's body takes up while a way is searched, µm: the body's 0.28 m and 50 mm.
 pub const BODY_HALF: i64 = 330_000;
+/// The same for the body alone, µm: what a crew that already stands nearer to something than [`BODY_HALF`] takes its
+/// first step out by.
+const BODY_ALONE: i64 = 280_000;
 /// How far beyond half the span the middle may stray from the straight way, µm.
 pub const ROOM: i64 = 2_000_000;
 /// How many poses the search tries before it gives up as unproven. It bounds how long a lift waits for its way, off
@@ -60,8 +63,8 @@ pub(super) type State = (i64, i64, i64);
 /// Where each carrier stands, `(front, back)` on the open ground's plan, µm.
 pub type Ends = (Xz, Xz);
 
-fn square(p: Xz, d: Xz) -> Quad {
-    let u = scale(d, BODY_HALF, len(d));
+fn square(p: Xz, d: Xz, half: i64) -> Quad {
+    let u = scale(d, half, len(d));
     let n = [-u[1], u[0]];
     [
         [p[0] + u[0] + n[0], p[1] + u[1] + n[1]],
@@ -75,6 +78,11 @@ fn square(p: Xz, d: Xz) -> Quad {
 /// twice [`SWEEP_STEP`] of either: a body between two of those is within half that, 50 mm, of one, and the square
 /// checked there is 50 mm wider than the body's 0.28 m.
 fn bodies_clear(fixed: &Fixed, a: Ends, b: Ends) -> bool {
+    bodies_clear_by(BODY_HALF, fixed, a, b)
+}
+
+/// [`bodies_clear`] with each body's square `half` a side.
+fn bodies_clear_by(half: i64, fixed: &Fixed, a: Ends, b: Ends) -> bool {
     let moved = |p: Xz, q: Xz| len([q[0] - p[0], q[1] - p[1]]);
     let n = moved(a.0, b.0)
         .max(moved(a.1, b.1))
@@ -87,7 +95,7 @@ fn bodies_clear(fixed: &Fixed, a: Ends, b: Ends) -> bool {
     (0..=n).all(|k| {
         let (f, r) = (between(a.0, b.0, k), between(a.1, b.1, k));
         let d = [f[0] - r[0], f[1] - r[1]];
-        fixed.hit(&square(f, d)).is_none() && fixed.hit(&square(r, d)).is_none()
+        fixed.hit(&square(f, d, half)).is_none() && fixed.hit(&square(r, d, half)).is_none()
     })
 }
 
@@ -212,23 +220,64 @@ pub fn search(
 ) -> (R<Vec<Ends>>, usize) {
     crate::commit::off_clock();
     let mut tried = 0usize;
-    let r = search_counted(load, fixed, (front, back), to, budget, &mut tried);
+    let r = search_counted(load, fixed, (front, back), (to, None), budget, &mut tried);
     (r, tried)
+}
+
+/// [`turn_way`] to a whole pose (#7793): the way ends with the front within [`STEP`] of `to`'s and the back within
+/// [`STEP`] of its own, so the load is turned at its end as it is to be laid, and with the rest of the way there free:
+/// a crew sent to a pose it cannot stand in walks up to what is in the way and is held there. None when both carriers
+/// walk straight there, the load and their bodies clear of `fixed` all the way.
+pub fn way_between(
+    load: &Load,
+    fixed: &Fixed,
+    from: Ends,
+    to: Ends,
+    budget: usize,
+) -> R<Option<Vec<Ends>>> {
+    crate::commit::off_clock();
+    let straight = |a: Ends| way(fixed, load, a, to, &[]).is_ok() && bodies_clear(fixed, a, to);
+    if straight(from) {
+        return Ok(None);
+    }
+    if !straight(to) {
+        return refuse(
+            "carry-load-blocked",
+            "where it is to be laid, the load or a carrier meets fixed geometry".to_owned(),
+        );
+    }
+    search_counted(load, fixed, from, (to.0, Some(to.1)), budget, &mut 0).map(Some)
+}
+
+/// `load` grown by [`MARGIN`] each way.
+fn grown(load: &Load) -> Load {
+    let h = load.half;
+    Load {
+        half: Vec3::new(h.x + MARGIN, h.y + MARGIN, h.z + MARGIN),
+        ..*load
+    }
+}
+
+/// Whether `fat`, held between carriers who stand at `e`, and their bodies are clear of `fixed`.
+fn pose_fits(fat: &Load, fixed: &Fixed, e: Ends) -> bool {
+    way(fixed, fat, e, e, &[]).is_ok() && bodies_clear(fixed, e, e)
+}
+
+/// Whether a crew that stands at `ends` can hold `load` there and be found a way with it: the first pose of the
+/// search ([`way_between`]) is one of its poses (#7794).
+pub fn stands_clear(load: &Load, fixed: &Fixed, ends: Ends) -> bool {
+    pose_fits(&grown(load), fixed, ends)
 }
 
 fn search_counted(
     load: &Load,
     fixed: &Fixed,
     (front, back): Ends,
-    to: Xz,
+    (to, back_to): (Xz, Option<Xz>),
     budget: usize,
     tried: &mut usize,
 ) -> R<Vec<Ends>> {
-    let h = load.half;
-    let fat = Load {
-        half: Vec3::new(h.x + MARGIN, h.y + MARGIN, h.z + MARGIN),
-        ..*load
-    };
+    let fat = grown(load);
     let lattice = Lattice::new((front, back))?;
     let ends = |s: State| lattice.ends(s);
     let band = lattice.half + ROOM;
@@ -236,13 +285,28 @@ fn search_counted(
         let c = lattice.middle_of(s);
         off_segment(c, back, front).min(off_segment(c, front, to)) <= band
     };
-    let fits = |e: Ends| way(fixed, &fat, e, e, &[]).is_ok() && bodies_clear(fixed, e, e);
-    let goal = |e: Ends| len([e.0[0] - to[0], e.0[1] - to[1]]) <= STEP;
-    let guess = |e: Ends| GREED * len([e.0[0] - to[0], e.0[1] - to[1]]);
+    let fits = |e: Ends| pose_fits(&fat, fixed, e);
+    // How far the farther of the ends asked for has to go.
+    let left = |e: Ends| {
+        let off = |p: Xz, t: Xz| len([p[0] - t[0], p[1] - t[1]]);
+        off(e.0, to).max(back_to.map_or(0, |t| off(e.1, t)))
+    };
+    let goal = |e: Ends| {
+        let free =
+            |b: Xz| way(fixed, load, e, (to, b), &[]).is_ok() && bodies_clear(fixed, e, (to, b));
+        left(e) <= STEP && back_to.is_none_or(free)
+    };
+    let guess = |e: Ends| GREED * left(e);
 
     let start: State = (0, 0, 0);
     let first = (front, back);
-    if !fits(first) {
+    // #7794: a crew under way may stand nearer to something than the search keeps it: it was held up there. It takes its
+    // first step as it is, the load and the bodies at their own size, to a pose that fits.
+    let close = !fits(first);
+    let steps_out = |a: Ends, b: Ends| {
+        way(fixed, load, a, b, &[]).is_ok() && bodies_clear_by(BODY_ALONE, fixed, a, b)
+    };
+    if close && (back_to.is_none() || !steps_out(first, first)) {
         return refuse(
             "carry-load-blocked",
             "where it is lifted, the load or a carrier meets fixed geometry".to_owned(),
@@ -286,10 +350,13 @@ fn search_counted(
             }
             let there = ends(n);
             let ok = *fit.entry(n).or_insert_with(|| fits(there));
-            if !ok
-                || way(fixed, &fat, here, there, &[]).is_err()
-                || !bodies_clear(fixed, here, there)
-            {
+            let free = || {
+                if close && s == start {
+                    return steps_out(here, there);
+                }
+                way(fixed, &fat, here, there, &[]).is_ok() && bodies_clear(fixed, here, there)
+            };
+            if !ok || !free() {
                 continue;
             }
             best.insert(n, (ng, Some(s)));

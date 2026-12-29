@@ -15,6 +15,11 @@ pub(super) fn member(k: usize) -> Id {
     id(720 + k as u64)
 }
 
+/// Who may edit the world of the table as shipped ([`Game::shipped`]).
+fn creator() -> Id {
+    id(99)
+}
+
 /// The Soul whose body member `k` is, in a world of Souls ([`Game::of_souls`]).
 fn soul(k: usize) -> Id {
     id(830 + k as u64)
@@ -105,6 +110,8 @@ pub(super) struct Game {
     locker: bool,
     /// What else stands in the world.
     more: More,
+    /// Where it saves itself, if it does ([`Game::saving`]).
+    saves: Option<std::path::PathBuf>,
 }
 
 /// What stands beside the table.
@@ -125,8 +132,22 @@ enum More {
     Ballot,
     /// #9214: one thing of content's with places of its own ([`Game::with_one`]).
     One(One),
+    /// #9211: one, and a second of its kind near it ([`Game::with_two`]).
+    Two(One),
+    /// #9211: one, of a kind the world's own log defines ([`Game::with_stored`]).
+    Stored(One),
     /// Nothing, and each member is the body of a Soul of its own, which can leave the world ([`Game::of_souls`]).
     Souls,
+}
+
+impl More {
+    /// The one the test names, read as `test:circle`.
+    fn one(self) -> Option<One> {
+        match self {
+            More::One(one) | More::Two(one) => Some(one),
+            _ => None,
+        }
+    }
 }
 
 /// #9214: an entry of content's, read as written but for the words swapped, and its places by slot: each at its point
@@ -163,6 +184,38 @@ pub(super) fn band() -> Id {
 
 pub(super) fn band_at() -> Vec3 {
     Vec3::new(table_at().x - 6_000_000, 0, table_at().z - 1_500_000)
+}
+
+/// #9211: the second of the kind that stands in [`band`]'s place, 2 m from it ([`Game::with_two`]).
+pub(super) fn second_band() -> Id {
+    id(771)
+}
+
+/// #9211: [`band`] as a thing of `one`'s kind by the name `yard:<its own>`, and the definition of that kind as a world
+/// holds one a creator made: a node with the kind's record, which no check of a new definition is asked about.
+fn stored(one: One, on: Id) -> [(Id, Change); 2] {
+    use replica::kinds::defined;
+    let named = one.kind.replace("eden:", "yard:");
+    let entry = one.entry.replace(one.kind, &named);
+    let read = defined::read(entry.as_bytes(), &|_| false).expect("a record a world holds");
+    let mut made = [
+        create(id(772), CIRCLE, zone_place(), Vec3::ZERO),
+        create(band(), CIRCLE, on, band_at()),
+    ];
+    let [
+        (_, Change::Create { kind, fields, .. }),
+        (_, Change::Create { kind: its, .. }),
+    ] = &mut made
+    else {
+        unreachable!()
+    };
+    *kind = name(&defined::kind().0);
+    *fields = BTreeMap::from([
+        (defined::NAME, Value::Text(name(&read.full))),
+        (defined::ENTRY, Value::Bytes(read.bytes)),
+    ]);
+    *its = name(&read.full);
+    made
 }
 
 /// #8941: a closed container whose owners alone see into it ([`Game::standing`]).
@@ -212,8 +265,9 @@ fn sit_and_count() -> String {
 
 /// #9214: forms only these tests' table has. `sit_if_clear` seats the actor and needs nobody's card on top;
 /// `sit_on_top` seats it and puts it on top, as a seat's form that takes nothing else of the table; `clear_away` takes
-/// the table out of the world; `tidy_up` ends the round after 15 s where the actor stands, and needs nobody's card on
+/// the table out of the world; `tidy_up` sets the pile after 15 s where the actor stands, and needs nobody's card on
 /// top; `leave_if_clear` is a leave with that need. `keep_shuffling` is a move that repeats for a minute, as a dance does.
+/// `keep_tally` ties the actor by a link it keeps only while near ([`TALLIER`]), and `drop_tally` is that link's leave.
 fn walkers_forms() -> String {
     let sit = |name: &str, need: &str, link: &str| {
         format!(
@@ -240,7 +294,7 @@ fn walkers_forms() -> String {
         r#"    "tidy_up": {{
       "who": "anyone", "starts": "act", "needs": [{}],
       "steps": [{{ "step": "wait", "us": 15000000 }}],
-      "effects": [{{ "change": "set", "field": "phase", "to": "over", "event": "tidied_up" }}]
+      "effects": [{{ "change": "set", "field": "pile", "to": 1, "event": "tidied_up" }}]
     }},
     "leave_if_clear": {{
       "who": {{ "link": "player" }}, "starts": "act", "needs": [{}],
@@ -256,7 +310,21 @@ fn walkers_forms() -> String {
     );
     let on = r#"    "keep_shuffling": {
       "who": "anyone", "starts": "act", "needs": [], "steps": [{ "step": "move", "move": "play_card", "for_s": 60 }],
-      "effects": [{ "change": "set", "field": "phase", "to": "over", "event": "shuffled" }]
+      "effects": [{ "change": "set", "field": "pile", "to": 1, "event": "shuffled" }]
+    },
+    "keep_tally": {
+      "who": "anyone", "starts": "act", "needs": [{ "need": "unlinked", "link": "tallier" }], "steps": [],
+      "effects": [
+        { "change": "link", "link": "tallier", "from": "actor", "event": "took_up_the_tally" },
+        { "change": "set", "field": "pile", "to": 2, "event": "tallied" }
+      ]
+    },
+    "drop_tally": {
+      "who": { "link": "tallier" }, "starts": "act", "needs": [], "steps": [],
+      "effects": [
+        { "change": "set", "field": "pile", "to": 0, "event": "tally_cleared" },
+        { "change": "unlink", "link": "tallier", "from": "actor", "event": "dropped_the_tally" }
+      ]
     },
 "#;
     [
@@ -269,14 +337,20 @@ fn walkers_forms() -> String {
     .concat()
 }
 
+/// The link of `keep_tally` ([`walkers_forms`]).
+const TALLIER: &str = r#"  "links": {
+    "tallier": {"n": 9, "from": "soul", "most": 1, "within_mm": 8000, "audience": {"rule": "everyone"}},
+"#;
+
 /// The table's world on `store`'s log, from `initial`, its players standing at `starts` as built, with the closed
-/// locker's entry when `locker`.
+/// locker's entry when `locker`, and checkpoints in `saves`.
 fn opened(
     initial: &Replica,
     store: &Mem,
     starts: &[Vec3],
     locker: bool,
     more: More,
+    saves: Option<&std::path::Path>,
 ) -> answers::World {
     const STAND: &str =
         include_str!("../../../../../content/kinds/conference/conference_question.json");
@@ -306,6 +380,13 @@ fn opened(
                 match more {
                     More::Ballot => VOTES,
                     _ => "  \"state\": {\n",
+                },
+            )
+            .replace(
+                "  \"links\": {\n",
+                match more {
+                    More::Shipped => "  \"links\": {\n",
+                    _ => TALLIER,
                 },
             )
             .replace(
@@ -352,28 +433,37 @@ fn opened(
         } else if kind == CIRCLE && more == More::Bed {
             *e = parse(&BED.replace("\"eden:bed\"", "\"test:circle\"")).unwrap();
         } else if kind == CIRCLE
-            && let More::One(one) = more
+            && let Some(one) = more.one()
         {
             *e = one.read();
         }
     }
     // The table's `create` names the hand by its full name; all else in an entry names a kind plainly.
     rules.push((hand, held));
+    // #10388: what the shared meal's cook and its diners take with their places.
+    const LADLE: &str = include_str!("../../../../../content/kinds/food/ladle.json");
+    rules.push((fullname("eden:ladle"), parse(LADLE).unwrap()));
+    const SPOON: &str = include_str!("../../../../../content/kinds/food/spoon.json");
+    rules.push((fullname("eden:spoon"), parse(SPOON).unwrap()));
     if locker {
-        rules.push((
-            LOCKER.to_owned(),
-            parse(
-                r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
+        const SHUT: &str = r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
                   "closed": { "audience": { "rule": "owner" }, "fields": [] },
-                  "geometry": { "bounds_mm": [1600, 1800, 1000] } }"#,
-            )
-            .unwrap(),
-        ));
+                  "geometry": { "bounds_mm": [1600, 1800, 1000] } }"#;
+        // #9211: with a shelf a thing is put on, where the test's own things are shut away.
+        const SHELF: &str = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 900], "yaw_mdeg": 180000 } },
+                  "slots": { "shelf": { "admits": "thing", "most": 1, "at_mm": [0, 1000, 0], "stand": "front" } },
+                  "closed""#;
+        let entry = match more {
+            More::Two(_) => SHUT.replacen("\"closed\"", SHELF, 1),
+            _ => SHUT.to_owned(),
+        };
+        rules.push((LOCKER.to_owned(), parse(&entry).unwrap()));
     }
     let souls: Vec<Id> = (0..starts.len()).map(soul).collect();
     let starts = starts.to_vec();
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
+    cfg.checkpoints = saves.map(|d| (d.to_path_buf(), 4_096));
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
         let (town, ground) = town();
         let frame = Frame {
@@ -479,7 +569,7 @@ fn opened(
                 })?;
             }
         }
-        if let More::One(one) = more {
+        if let Some(one) = more.one() {
             let at = band_at();
             for &(slot, [x, y, z], stand) in one.places {
                 b.add_place(sim::slots::PlaceAt {
@@ -502,6 +592,19 @@ fn opened(
         for p in sofa_places(ground) {
             b.add_place(p)?;
         }
+        // #9211: a Soul that does nothing for a minute here is asleep two or three minutes later.
+        if let More::Two(_) = more {
+            let s = replica::time::MICROS_PER_SECOND;
+            let soon = skills::wind_down::Knobs {
+                wander: 60 * s,
+                zombie: 20 * s,
+                leg_min: 4 * s,
+                leg_max: 6 * s,
+                bound: 90 * s,
+                ..skills::wind_down::KNOBS
+            };
+            b.wind.set_knobs(soon, 0);
+        }
         Ok(b)
     }));
     let mut trees = tree_rules();
@@ -512,6 +615,12 @@ fn opened(
             family: humanoid(),
             kind: name(&fullname(WALKER)),
             per_tick: 8,
+        });
+    }
+    if more == More::Shipped {
+        cfg.edits = Some(replica::edit::World {
+            creator: creator(),
+            kinds: tree_rules().kinds,
         });
     }
     cfg.engine = Some((trees, Vec::new()));
@@ -630,10 +739,110 @@ impl Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::One(one))
     }
 
+    /// #9211: [`Game::with_one`], and a thing ([`question_stand`]) in a closed container the players `owners` own.
+    pub(super) fn with_one_shut(one: One, starts: Vec<Vec3>, owners: &'static [usize]) -> Game {
+        let shut = Shut::StandIn(owners);
+        Game::built(false, BTreeMap::new(), starts, shut, More::One(one))
+    }
+
+    /// #9211: [`Game::with_one`] with a second of its kind ([`second_band`]), and a closed container with a shelf the
+    /// players `owners` own; a Soul that does nothing for a minute winds down.
+    pub(super) fn with_two(one: One, starts: Vec<Vec3>, owners: &'static [usize]) -> Game {
+        Game::built(
+            false,
+            BTreeMap::new(),
+            starts,
+            Shut::StandIn(owners),
+            More::Two(one),
+        )
+    }
+
+    /// #9211: [`Game::with_one`], `one` of a kind the world's own log defines, as a creator's is ([`stored`]).
+    pub(super) fn with_stored(one: One, starts: Vec<Vec3>) -> Game {
+        Game::built(
+            false,
+            BTreeMap::new(),
+            starts,
+            Shut::Open,
+            More::Stored(one),
+        )
+    }
+
     /// [`Game::from`], each member the body of a Soul of its own ([`soul`]), as a joined Soul's is: it can leave the world
     /// for good (`life:leave`).
     pub(super) fn of_souls(starts: Vec<Vec3>) -> Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Souls)
+    }
+
+    /// [`Game::of_souls`] in a world an engine before #10978 saved: a Soul that has left it for good still holds
+    /// `keep_tally`'s link at the table, whose count is as that act set it.
+    pub(super) fn with_a_link_left(starts: Vec<Vec3>) -> Game {
+        let mut g = Game::built(
+            false,
+            BTreeMap::from([(30, Value::Uint(2))]),
+            starts,
+            Shut::Open,
+            More::Souls,
+        );
+        let left = (id(741), "test:tallier", soul(9));
+        write_link(&mut g.initial, left, Audience::Everyone);
+        g.afresh()
+    }
+
+    /// #11331: [`Game::of_souls`] in a world saved while the first two players were each at the table in an act, begun so
+    /// long before that its log no longer tells of it: only their links are left.
+    pub(super) fn with_acts_left(starts: Vec<Vec3>) -> Game {
+        let mut g = Game::of_souls(starts);
+        for k in 0..2 {
+            let ty = ["souls:reserves", "souls:moves-at"][k];
+            let left = (id(741 + k as u64), ty, member(k));
+            write_link(&mut g.initial, left, Audience::Everyone);
+        }
+        g.afresh()
+    }
+
+    /// The world, saving itself in `dir` (a checkpoint each 4 KiB of its log): started again, it reads its log from the
+    /// newest one on.
+    pub(super) fn saving(mut self, dir: std::path::PathBuf) -> Game {
+        self.saves = Some(dir);
+        self.afresh()
+    }
+
+    /// The world stopped, and opened again on what it holds as built and an empty log.
+    fn afresh(mut self) -> Game {
+        self.world.stop();
+        self.store = Mem::with(Vec::new());
+        let saves = self.saves.as_deref();
+        self.world = opened(
+            &self.initial,
+            &self.store,
+            &self.starts,
+            self.locker,
+            self.more,
+            saves,
+        );
+        self
+    }
+
+    /// Every change the log holds, in order.
+    pub(super) fn changes(&self) -> Vec<Change> {
+        let log = recover(&self.store.0.lock().unwrap().bytes).unwrap();
+        let told = log
+            .records
+            .iter()
+            .filter(|rec| !sim::recorder::is_input(rec));
+        told.flat_map(|rec| Part::read(rec).unwrap().effects)
+            .flat_map(|e| e.changes().to_vec())
+            .map(|c| c.change)
+            .collect()
+    }
+
+    /// The record of the log its newest checkpoint stands at, and how many the log has.
+    pub(super) fn saved(&self) -> (usize, usize) {
+        let names = (self.saves.iter()).flat_map(|d| std::fs::read_dir(d).unwrap().flatten());
+        let at = names.filter_map(|f| f.file_name().to_str()?.strip_prefix("ckpt-")?.parse().ok());
+        let log = recover(&self.store.0.lock().unwrap().bytes).unwrap();
+        (at.max().unwrap_or(0), log.records.len())
     }
 
     /// Who acts for member `k`: its Soul, where it has one ([`Game::of_souls`]).
@@ -724,10 +933,21 @@ impl Game {
             More::Band | More::Bed | More::One(_) => {
                 built.push(create(band(), CIRCLE, on, band_at()));
             }
+            More::Two(_) => {
+                let at = band_at();
+                built.push(create(band(), CIRCLE, on, at));
+                let near = Vec3::new(at.x, 0, at.z - 2_000_000);
+                built.push(create(second_band(), CIRCLE, on, near));
+            }
+            More::Stored(one) => built.extend(stored(one, on)),
             More::Stand => built.push(match shut {
                 Shut::StandIn(_) => create(question_stand(), PLANTER, locker(), Vec3::ZERO),
                 _ => create(question_stand(), PLANTER, on, stand_at()),
             }),
+        }
+        // #9211: beside one thing of a test's own, a thing in the closed container.
+        if let (More::One(_), Shut::StandIn(_)) = (more, shut) {
+            built.push(create(question_stand(), PLANTER, locker(), Vec3::ZERO));
         }
         for (k, at) in starts.iter().enumerate() {
             built.push(create(member(k), WALKER, g, *at));
@@ -780,7 +1000,7 @@ impl Game {
         }
         let store = Mem::with(Vec::new());
         Game {
-            world: opened(&initial, &store, &starts, closed.is_some(), more),
+            world: opened(&initial, &store, &starts, closed.is_some(), more, None),
             initial,
             store,
             seq: vec![0; starts.len()],
@@ -788,6 +1008,7 @@ impl Game {
             starts,
             locker: closed.is_some(),
             more,
+            saves: None,
         }
     }
 
@@ -801,6 +1022,7 @@ impl Game {
                 &self.starts,
                 self.locker,
                 self.more,
+                self.saves.as_deref(),
             ),
             initial: self.initial,
             store: self.store,
@@ -809,6 +1031,7 @@ impl Game {
             starts: self.starts,
             locker: self.locker,
             more: self.more,
+            saves: self.saves,
         }
     }
 
@@ -1282,7 +1505,11 @@ impl Game {
 
 /// Writes the first player's `top` link on `r`, in an audience of its own.
 fn private_link(r: &mut Replica) {
-    let audience = Audience::Of(id(740));
+    write_link(r, (id(741), "test:top", member(0)), Audience::Of(id(740)));
+}
+
+/// Writes `link`, a `ty` from `who` at the table, on `r`, in `audience`.
+fn write_link(r: &mut Replica, (link, ty, who): (Id, &str, Id), audience: Audience) {
     let effect = Effect {
         envelope: Envelope {
             sequence: r.version(),
@@ -1294,9 +1521,9 @@ fn private_link(r: &mut Replica) {
         },
         body: Body::Changes(vec![ChangeRec {
             change: Change::Link {
-                link: id(741),
-                ty: name("test:top"),
-                ends: [member(0), wheel()],
+                link,
+                ty: name(ty),
+                ends: [who, wheel()],
                 owner: replica::world_model::End::Second,
                 audience,
             },
@@ -1311,7 +1538,7 @@ fn private_link(r: &mut Replica) {
     ])))
     .unwrap();
     r.apply(&Part::read(&part).unwrap())
-        .expect("the card on top");
+        .expect("the link is written");
 }
 
 /// Four cards go 0, 1, 2, 0, so the first player's is on top, the pile is full and the turn is still its own (#9298). It
@@ -1424,4 +1651,63 @@ fn i8297_a_leave_the_world_refuses_still_takes_every_link_down() {
     assert_eq!(held_by(&r, member(0)).len(), 1, "the leave was not written");
     g.ok(2, "test:deal", 20);
     g.world.stop();
+}
+
+/// #10068: a player leaves the table as shipped while a creator takes the table out of the world. While it is still in
+/// its seat the table is in use and stays, and its cards go back; once it is out of the seat and steps off, the table
+/// goes, its pack with it, and the hand it dealt goes too. Whenever the edit comes the leave is done and the player has
+/// its hands free. Before, the hand stayed: it still held cards, and there was no pack left for them.
+#[test]
+fn i10068_a_hand_of_cards_goes_with_the_table_it_is_from() {
+    let mut told = Vec::new();
+    // The leave ends 21 ticks in.
+    for after in (0..=21).step_by(3) {
+        let mut g = Game::shipped();
+        // The other two leave first, so that nobody else keeps the table in use.
+        g.ok(1, "test:leave", 200);
+        g.ok(2, "test:leave", 200);
+        let hand = held_by(&g.now(), member(0));
+        assert_eq!(hand.len(), 1, "{after}: it was dealt a hand");
+        g.seq[0] += 1;
+        let (seq, no) = (g.seq[0], BTreeMap::new());
+        let leave = intent_bytes(member(0), seq, "test:leave", Some(wheel()), no);
+        let sent = |g: &Game, tick, bytes| {
+            let (reply, rx) = std::sync::mpsc::channel();
+            let arrives = answers::Event::ArrivalAt { tick, bytes, reply };
+            g.world.events.send(arrives).unwrap();
+            rx
+        };
+        let leave = sent(&g, g.t + 1, leave);
+        g.t += 1 + after;
+        let _ = ran(&g.world, g.t);
+        let gone = replica::edit::Op::Remove {
+            node: replica::edit::Ref::Node(wheel()),
+        };
+        let gone = replica::edit::wire::parameters(&[gone]);
+        let at = g.now().version();
+        let edit = crate::place_on_another::edit_bytes((creator(), 1), gone, at);
+        let edit = sent(&g, g.t + 1, edit);
+        g.t += 300;
+        let _ = ran(&g.world, g.t);
+        let [left, edit] = [leave, edit].map(|rx| {
+            let f = rx.try_iter().find(|f| answers::progress_of(f).is_none());
+            let f = f.expect("a final answer");
+            answer_in(&f).1.map(|_| ()).map_err(|e| (e, words_of(&f)))
+        });
+        let r = g.now();
+        let there = |n: Id| r.tree().handle(n).is_some();
+        let (table, card) = (there(wheel()), there(hand[0]));
+        let holds = held_by(&r, member(0)).len();
+        g.world.stop();
+        println!(
+            "#10068 the table removed {after} ticks into the leave: {left:?}; the edit {edit:?}; table there {table}, hand there {card}"
+        );
+        told.push((after, left, edit, table, card, holds));
+    }
+    assert!(told.iter().any(|t| !t.3), "a removal gets in as it leaves");
+    for (after, left, edit, table, card, holds) in told {
+        assert_eq!(left, Ok(()), "{after}: the leave");
+        assert_eq!((card, holds), (false, 0), "{after}: its hands are free");
+        assert_eq!(edit.is_err(), table, "{after}: refused, or gone: {edit:?}");
+    }
 }

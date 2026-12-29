@@ -41,7 +41,9 @@ service and data names stay `sim-*`. Every listed world runs the engine's `world
   waits for a Modal gate receipt. `gate=required` restores the old check ([accepted exceptions](#accepted-exceptions)).
 - **The nightly.** A release is main at a green nightly (`ci.yml`'s daily full-scope run on main, 06:23 UTC), or its
   summary says why not. `release-v2.yml`'s preflight prints the last completed full run's result, commit and age (the
-  daily one, or one by hand with no PR; scheduled runs that stood down for it are skipped and counted, #8017); a real run stops when it is not `success` or is over 36 hours old, unless `-f nightly_red_reason=<why>` is given, and
+  daily one, or one by hand with no PR; scheduled runs that stood down for it are skipped and counted, #8017; one
+  started by hand and cancelled by hand, with nothing red in any attempt, is passed over while a newer one is going, #11358); a release reads it once, at its start, and its second part judges
+  that same run's age again; a real run stops when it is not `success` or is over 36 hours old, unless `-f nightly_red_reason=<why>` is given, and
   that reason is then the first line of the summary (a dry run says what a real run would do and goes on; #6397).
 - **The checks at the head.** `v2/tools/ops/release/release.sh checks` refuses a head where `ci-ok`, the seven v2
   CI legs, `scrub-guard` or `gitleaks` has not passed. The merge queue's green `ci` run at the head counts, so a
@@ -67,13 +69,14 @@ Add `-f reseed=fresh` when the new build cannot read Eden's store. The inputs:
 | `dry_run` | true | Build, stage and check against the live build; nothing moves or goes live, nothing is published |
 | `date` | today (UTC) | The changelog date; give a real ship the date of its dry run of the same head, or stage refuses |
 | `v2` | true | Also release the engine (the jobs `v2` and `v2-move`); `false` releases the page alone |
-| `reseed` | none | `fresh`, or a label to resume: Eden's reseed on this build before the move (`rollback-v2.yml -f reseed=<label>` undoes it) |
+| `reseed` | none | `fresh`, or a label to resume: Eden's reseed on this build before the move (`rollback-v2.yml -f reseed=<label> -f dry_run=false` undoes it) |
 | `eyes` | `gpu-runner` | Where the browser checks run: the `eyes` job on a `souls-timed` GPU runner, a GPU workstation (`laptop`), or the hosted runner (`runner`, no GPU) |
 | `gate` | `report` | `required` makes a real ship need the receipts release (the old path) |
 | `accept_host_codes`, `unload_still` | none | Passed to ship.sh (`--accept-host-codes`, such as `halted`; `--unload-still 0\|1`) |
 | `receipts`, `accept_exceptions`, `receipts_only` | none, false, false | The gate-receipt path, used only with `gate=required` ([history](history/release-until-0.157.md#the-release-workflow)) |
 | `feed_only` | false | Post the feed item of a release already live and tagged, and stop (the job `feed`) |
 | `eyes_only` | false | Run the walks, poster, stall, header controls and the look against the live build, and stop |
+| `go_on_from` | none | The id of a red run whose page is live: check it again and publish ([below](#going-on-after-a-red-check)) |
 | `look_origin` | `SIM_ORIGIN` | With `eyes_only`: the address [the look](#the-look) reads, signed out only |
 
 `release-v2.yml` can also be dispatched alone, for the engine with no page release; it then makes its own tag,
@@ -143,9 +146,11 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    `CHANGELOG.md`, tags `v<version>` on the sha, creates the GitHub Release and opens the changelog commit as a pull
    request (`release/changelog-<version>`; the ruleset refuses a direct push to main).
 
-The job `feed` runs after publish, and alone for `feed_only` (the retry). **Built by the release run:** the engine in `release-v2.yml`'s job
+The job `feed` runs after publish, and alone for `feed_only` (the retry). The feed takes one item a day (UTC): when
+today's is there already, nothing is posted, and the summary says from when `feed_only` works. **Built by the release run:** the engine in `release-v2.yml`'s job
 `release`, the page in `release.yml`'s job `ship` (`tools/world-launcher/deploy/release.sh`, inside ship.sh's stage).
-A re-run of either builds again.
+A re-run of either builds again; the page's second build of one commit, version and date is the same bytes, so stage
+reuses the folder the first one left on the host and refuses one that differs.
 
 **A dry run** builds and stages both, runs the reseed's pre-check and the plans, stages the page with `--no-switch`
 and walks the live page. It moves nothing, takes no backup and publishes nothing, so it never sees the
@@ -156,6 +161,32 @@ run's failing check is evidence about the live build, never about the candidate.
 
 **If ship stops after v2-move,** the engine stays moved under the page that stayed live; the summary says so, and
 `rollback-v2.yml` takes it back.
+
+### Going on after a red check
+
+When the page is live and a browser check, the header controls, Eden's page or the look ended red, nothing is tagged
+or published. A re-run of that run can't pass, since `ship` refuses a commit that is live already. Read why it was red.
+If the release should stay, one command goes on (the red `ship` prints it too):
+
+```sh
+gh workflow run release.yml --ref main -f version=<v> -f go_on_from=<the red run's id> -f dry_run=false
+```
+
+It takes the commit from that run and stages and moves nothing. The walks, poster, stall, header controls, eden-check
+and the look run again on the live build. Once all are green, publish and feed follow, in this run. first-day runs
+after the look, as in a real ship. When a check is red again, nothing is published: give the same command with the
+same run id, or roll back. Right before the tag, publish reads once more that the site still serves this build. The
+changelog gets that run's day (UTC); `-f date=` changes it.
+
+One file is main's in such a run, the look's own script (`tools/release/look.mjs`), so that a look that was red by its own
+fault can be mended first. What it looks at, and what is tagged and published, stays the release's commit; the job prints
+both. Main is read when the command is given: after a mend give it anew, a re-run of the older run keeps the older script.
+
+preflight refuses, with the reason, whatever these checks can't make up for (`ship/go-on.mjs`): the site serves another
+build, the engine's move or a step of ship.sh did not pass, the probe failed (it watches edits while the page switches,
+so nobody can repeat it), or the tag is there already.
+
+Don't go on when the engine was taken back since that run (`rollback-v2.yml`): no check here sees it.
 
 ## ship.sh
 
@@ -319,6 +350,14 @@ dispatch. Start only when `gh run list --workflow release.yml --status in_progre
    `SOULS_HOME=$G node tools/playtest/rack-bay/site.mjs place --god '["node","<that folder>/soul.mjs","god"]' --list tools/playtest/rack-bay/fixtures/single-bay-east-final-sheet.json --plan mars:deck_single --at 4,8.5`
    Site B: the same with `--at 4,48.5`. The shade: `node tools/playtest/rack-bay/site.mjs list --plan mars:shade_site > .local/sitting/shade.json`,
    then the same with `--list .local/sitting/shade.json --plan mars:shade_site --at -36,8.5`.
+   **The film** (a graphics card, and a checkout of the release the world runs) starts before the build is opened, by
+   itself, from the page and the public stream alone: `node tools/playtest/rack-bay/film.mjs --world "$W" --out .local/sitting/film.mp4`.
+   Open the build when it prints `open now`, about a minute later, and only once all four agents have answered and their
+   Souls stand at their stations: the crew lifts the first part a few seconds after the third has joined. A fourth who
+   joins 30 s late costs nothing; without a fourth the three put up one frame and one of them cannot leave it. Nobody is
+   told to leave before the last part is in, and then only after about eight seconds, so that the film shows them step back
+   and look at it. The film ends ten seconds after the last has left, or by itself after a minute in which no part is
+   placed and nobody comes or leaves; then the take is over: nothing is taken out by force, and step 10 follows.
 10. Afterwards **O** ends the clients (`SOULS_HOME=$G node soul.mjs god quit`; `SOULS_HOME=$S node soul.mjs quit --soul <Name>`
     for each of the five), then **C** retires the world's Souls, for good, and archives the world (all its data is kept):
     `gh workflow run first-day.yml --ref main -f what=stage-archive -f world=<WORLD>`
@@ -340,13 +379,16 @@ seven days at the directory; the client gives it up after ten minutes.
 
 ## Rollback
 
-Code rolls back; data never does.
+Code rolls back; data never does. So a release writes nothing the engine before it refuses to start on: what is new is
+read in one release and written in the next, or is left out by the older engine. Every night shows it (`v2-goes-back`,
+[testing.md](testing.md#going-back-to-the-live-release)), and a release stands on that run.
 
 - **The page and launcher:** `gh workflow run rollback.yml --ref main -f build=<we-previous> -f from=<we-live>
   [-f dry_run=true]`, the command a failed ship's summary prints. It refuses, changing nothing, unless the live build
   is `from` and `build` is the previous one ([history](history/release-until-0.157.md#rollback-without-ssh)).
 - **The engine:** `gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live build> -f
-  worlds="<world> ..." -f target=production`; a reseed's undo is `-f reseed=<label>`
+  worlds="<world> ..." -f dry_run=false`; a reseed's undo is `-f reseed=<label> -f dry_run=false`. Without
+  `dry_run=false` either only looks
   ([a rollback](../v2/docs/release.md#a-rollback)).
 
 ## Accepted exceptions

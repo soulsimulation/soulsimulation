@@ -31,7 +31,7 @@ use super::{
     way, yaw_toward,
 };
 use crate::ground::scene::Xz;
-use crate::ground::{BODY_HIGH, BODY_LOW, CUT_ROOM};
+use crate::ground::{BODY_HIGH, BODY_LOW, CUT_ROOM, HUMAN_RADIUS};
 
 /// How far beyond half the span the middle may stray from the straight way, µm: round the end of a row of bays.
 const AROUND: i64 = 6_000_000;
@@ -68,8 +68,13 @@ pub struct Ask {
     pub held: Option<(Vec3, Quat)>,
     /// Each side carrier's place in its end carriers' frame, `[along, across]` ([`super::Carry::place_of`]).
     pub sides: Vec<[i64; 2]>,
-    /// The radius of the widest of its carriers.
-    pub radius: i64,
+    /// Each carrier's radius, in the order of [`Ask::highs`]: a narrow one goes where a wide one it carries with does not.
+    pub radii: Vec<i64>,
+    /// How far over their feet something must be to be over each carrier's head ([`Room::high`], #8145): its end
+    /// carriers', then its sides'.
+    ///
+    /// [`Room::high`]: crate::ground::scene::Room::high
+    pub highs: Vec<i64>,
     /// Where its end carriers stand, and where they are sent.
     pub from: Ends,
     pub to: Ends,
@@ -276,8 +281,8 @@ struct Room<'a> {
     fixed: &'a Fixed,
     /// The load grown by the margin each way.
     fat: Load,
-    /// How near a carrier may come to a box that the walkers' ground is cut round, and to a seated part, which it is not
-    /// cut round.
+    /// How much more than its radius a carrier keeps from a box that the walkers' ground is cut round, and from a seated
+    /// part, which it is not cut round.
     body: i64,
     walk: i64,
     /// The node off its carriers' middle, `[along, across]`, and its own line in their frame.
@@ -317,8 +322,8 @@ impl<'a> Room<'a> {
             fat,
             // Where the walkers' ground is cut round a box, less the 1 mm that rounds it: nearer, no carrier's own walk
             // takes it there.
-            body: ask.radius + (CUT_ROOM - 1) * 1000 + margin / 2,
-            walk: ask.radius + margin / 2,
+            body: (CUT_ROOM - 1) * 1000 + margin / 2,
+            walk: margin / 2,
             off,
             line,
             seated: Vec::new(),
@@ -394,6 +399,18 @@ impl<'a> Room<'a> {
         ))
     }
 
+    /// How far over its feet something must be to be over the head of carrier `k`.
+    fn high(&self, k: usize) -> i64 {
+        let own = self.ask.highs.get(k).copied();
+        own.unwrap_or(BODY_HIGH * 1000)
+    }
+
+    /// The radius of carrier `k`.
+    fn radius(&self, k: usize) -> i64 {
+        let own = self.ask.radii.get(k).copied();
+        own.unwrap_or(HUMAN_RADIUS * 1000)
+    }
+
     /// Where each carrier stands.
     fn bodies(&self, e: Ends) -> impl Iterator<Item = Xz> + '_ {
         let sides = self.ask.sides.iter().map(move |&p| at_place(e, p));
@@ -420,23 +437,25 @@ impl<'a> Room<'a> {
     /// What keeps the crew's carriers from going from `a` to `b`, or its load from `b`'s room by a body: a box a body
     /// meets, by the rule their walk is stopped by ([`walks_into`]), or a body that stands still.
     fn kept(&self, a: Ends, b: Ends) -> R<Option<Stop>> {
-        let r = self.body;
         for (k, (p, q)) in self.bodies(a).zip(self.bodies(b)).enumerate() {
+            let [r, walk] = [self.body, self.walk].map(|more| self.radius(k) + more);
             let near = self.fixed.near([q[0] - r, q[1] - r, q[0] + r, q[1] + r]);
             let boxes = near.into_iter().filter_map(|n| {
                 let ([lo, hi], f) = (self.fixed.heights[n], &self.fixed.quads[n]);
-                let met = lo < BODY_HIGH * 1000 && hi > BODY_LOW * 1000;
-                (met && !self.seated.contains(f)).then_some((f, r))
+                let met = lo < self.high(k) && hi > BODY_LOW * 1000;
+                (met && !self.seated.contains(f)).then_some((f, r, lo >= BODY_HIGH * 1000))
             });
-            let seated = self.seated.iter().map(|f| (f, self.walk));
-            // Where it is sent to stand nearer a box than the ground is cut round it, that is how near it may come.
-            let meets = |(f, r): &(&Quad, i64)| {
-                walks_into(f, p, q, *r) && {
-                    let end = self.bodies(self.ask.to).map(|e| quad_distance(f, e)).min();
-                    walks_into(f, p, q, (*r).min(end.unwrap_or(*r)).max(self.walk))
-                }
+            let seated = self.seated.iter().map(|f| (f, walk, false));
+            // Where it is sent to stand nearer a box than the ground is cut round it, that is how near it may come: but
+            // no step is let under what hangs too low for a head (#8145).
+            let meets = |(f, r, hangs): &(&Quad, i64, bool)| {
+                walks_into(f, p, q, *r)
+                    && (*hangs || {
+                        let end = self.bodies(self.ask.to).map(|e| quad_distance(f, e)).min();
+                        walks_into(f, p, q, (*r).min(end.unwrap_or(*r)).max(walk))
+                    })
             };
-            if let Some((f, _)) = boxes.chain(seated).find(meets) {
+            if let Some((f, ..)) = boxes.chain(seated).find(meets) {
                 return Ok(Some(Stop::Carrier(k, *f)));
             }
         }
@@ -556,7 +575,8 @@ impl<'a> Room<'a> {
                 let far = self.ask.ahead.min(len([end[0] - p[0], end[1] - p[1]]));
                 let d = scale(d, far, len(d).max(1));
                 let to = [p[0] + d[0], p[1] + d[1]];
-                if let Some(f) = self.seated.iter().find(|f| walks_into(f, p, to, self.walk)) {
+                let walk = self.radius(k) + self.walk;
+                if let Some(f) = self.seated.iter().find(|f| walks_into(f, p, to, walk)) {
                     return Some((k, *f));
                 }
             }
@@ -711,13 +731,14 @@ impl<'a> Room<'a> {
         let (_, high) = self.ask.load.as_held()?;
         let middle = |e: Ends| [(e.0[0] + e.1[0]) / 2, (e.0[1] + e.1[1]) / 2];
         let ends = [middle(from), middle(to)];
+        // What one of them walks under does not shut the crew's middle out: which of them goes there is not known here.
+        let high_of = (0..2 + self.ask.sides.len()).map(|k| self.high(k)).min();
+        let body = [BODY_LOW * 1000, high_of.unwrap_or(BODY_HIGH * 1000)];
         let shut = |c: Xz| {
             let near = (self.fixed).near([c[0] - CLOSE, c[1] - CLOSE, c[0] + CLOSE, c[1] + CLOSE]);
             near.into_iter().any(|n| {
                 let ([lo, hi], f) = (self.fixed.heights[n], &self.fixed.quads[n]);
-                let met = [high, [BODY_LOW * 1000, BODY_HIGH * 1000]]
-                    .iter()
-                    .any(|h| lo < h[1] && hi > h[0]);
+                let met = [high, body].iter().any(|h| lo < h[1] && hi > h[0]);
                 let closes = |p: Xz| quad_distance(f, p) < CLOSE;
                 met && closes(c) && !ends.into_iter().any(closes)
             })

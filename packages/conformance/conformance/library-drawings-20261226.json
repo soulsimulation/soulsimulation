@@ -1,0 +1,176 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-26 (#11220, PR #11221). Nine library drawings (11 revisions) took mended parts from their kinds' entries, so that no part hangs in the air, and have new hashes. Every tuple here re-pins an overrun already documented for the same def, field and code. The draws are the ones documented last. Two have more triangles, for the parts that were missing: core-open-bus@1 1460 to 1472 and core-wind-chime@1 422 to 482, only in the construction view (and one random sample of the chime). No budget or sample was relaxed.",
+  "findings": [
+    {
+      "def": "core-car-lift@1",
+      "hash": "8c0c64838f67692d8d30fb98d4c33eeb1e801b68117565218077f0f455a169e8",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "11 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-motorboat@1",
+      "hash": "538776ab3ee8227b9bc6a732b5118ab524a600d77c8ac14c1ded0afb10e09b86",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "13 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-narrowboat@1",
+      "hash": "d564c3a45e8f65dd219955bd97cfc155fb509ea0b4246d199b4b6f016a583663",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "22 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-office-desk@1",
+      "hash": "37a1f1b5093c24a316bb42359a881ed4772f932c919ce5fb3ff0233a2b0ff715",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "10 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[0]",
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-office-desk@2",
+      "hash": "91c3075631310c6d7799afa8a63e9de56758080977d10b6f75863d54b44947f2",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "10 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-open-bus@1",
+      "hash": "a67e00f66e8c11100cc79a2b4fea2acddcfe4c2931189928120c3dfeb073ceac",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "1472 > 1200",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-open-bus@1",
+      "hash": "a67e00f66e8c11100cc79a2b4fea2acddcfe4c2931189928120c3dfeb073ceac",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "24 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-open-car@1",
+      "hash": "e4f60b84c82222e600246469b832d9e39608a8bf7ca75267557ac2af1f9af26b",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "7 > 4",
+      "fields": [
+        "defaults",
+        "params.sx.min",
+        "params.sx.max",
+        "params.sy.min",
+        "params.sy.max",
+        "params.sz.min",
+        "params.sz.max",
+        "params.vary.min",
+        "params.vary.max",
+        "params.condition=new",
+        "params.condition=worn",
+        "params.condition=damaged",
+        "size.scale.min",
+        "size.scale.max",
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-open-car@1",
+      "hash": "e4f60b84c82222e600246469b832d9e39608a8bf7ca75267557ac2af1f9af26b",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "17 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-open-car@1",
+      "hash": "e4f60b84c82222e600246469b832d9e39608a8bf7ca75267557ac2af1f9af26b",
+      "stage": "gallery-budget",
+      "code": "materials",
+      "detail": "5 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-pew@1",
+      "hash": "d99b8f82807e15aeb570d29842df63bdfb0173a026a6e428124c96c30c233f4c",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "7 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-string-lights@1",
+      "hash": "a7b8922850357e58beeee4fdaf6ac796ebd282ad199714ec9186e8ab77c828dd",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "16 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-string-lights@2",
+      "hash": "c33b36cb4ae6f6915d386c2b5b35d99dfe030b05be6d8dd13e6fcf7e78167855",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "15 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-wind-chime@1",
+      "hash": "3e70b042d970fd37755529f970e26f1a8049b00c4e1583e0f24d9e8a3d129ed0",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "482 > 400",
+      "fields": [
+        "params.condition=construction",
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-wind-chime@1",
+      "hash": "3e70b042d970fd37755529f970e26f1a8049b00c4e1583e0f24d9e8a3d129ed0",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "9 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[0]"
+      ]
+    }
+  ]
+}

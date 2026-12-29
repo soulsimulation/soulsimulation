@@ -302,6 +302,76 @@ fn plan_four_post_stage_two_posts_and_a_rail_never_stand_the_fourth_rail_frees_t
     assert_eq!(b.w.braced(), ["post_1", "post_2", "post_3", "post_4"]);
 }
 
+/// #6499: how many hands it takes to go on once a standing part is up: the holders of what is not braced, and the two who
+/// bring the part that joins it to another. Told of the row, the four-post stage and the shade; nothing where no such
+/// part lies ready, as more hands would not help.
+#[test]
+fn i6499_the_hands_to_go_on_count_who_holds_what_is_not_braced() {
+    let mut b = Build::rows();
+    let beams = |k: u8| ["low_l", "low_r", "high_l", "high_r"].map(|p| format!("beam_{k}_{p}"));
+    for f in ["frame_1", "frame_2", "frame_3"] {
+        assert_eq!(b.w.hands(f, &[]), Some(4), "{f} first");
+    }
+    let first = beams(1);
+    let first: Vec<&str> = first.iter().map(String::as_str).collect();
+    assert_eq!(b.w.hands("frame_1", &first), None, "no beam lies ready");
+    assert_eq!(b.w.hands("frame_1", &["frame_2"]), None, "no other frame");
+    assert_eq!(b.w.hands("frame_2", &first), Some(4), "by the other bay");
+    assert_eq!(b.w.hands("beam_1_low_l", &[]), None, "nobody holds a beam");
+    accepted(b.raise("frame_1", 1), "frame_1 raised and held");
+    assert_eq!(b.w.hands("frame_2", &[]), Some(4));
+    let theirs = b.w.hands_if("frame_2", &[], false);
+    assert_eq!(theirs, Some(3), "frame_1 is held by somebody else");
+    assert_eq!(
+        b.w.hands("frame_3", &[]),
+        Some(5),
+        "frame_2 has to come too"
+    );
+    accepted(b.raise("frame_2", 1), "frame_2 raised and held");
+    assert_eq!(b.w.hands("frame_3", &[]), Some(5), "three hold, two bring");
+    for p in &first {
+        accepted(b.put(p), &format!("{p} put"));
+    }
+    assert_eq!(b.w.hands("frame_3", &[]), Some(3), "frame_2 stands braced");
+
+    let mut b = Build::stage();
+    assert_eq!(b.w.hands("post_1", &[]), Some(4));
+    for p in ["post_1", "post_2"] {
+        accepted(b.raise(p, 1), &format!("{p} raised and held"));
+    }
+    accepted(b.put("rail_12"), "one rail braces neither post");
+    assert_eq!(b.w.hands("post_3", &[]), Some(5));
+
+    let shade = World::of(shade_with(&[], "mars:shade_site"));
+    assert_eq!(shade.hands("bent_a", &[]), Some(4));
+    assert_eq!(shade.hands("bent_a", &["rail_l", "rail_r"]), None);
+}
+
+/// #9983: what is still to come before a standing part's holder may go: the parts that join it to another standing part,
+/// and that other one while its place is empty. Nothing else of the plan, and nothing once it is braced.
+#[test]
+fn i9983_what_braces_a_standing_part_is_what_is_left_to_bring() {
+    let mut b = Build::rows();
+    let beams = ["high_l", "high_r", "low_l", "low_r"].map(|p| format!("beam_1_{p}"));
+    let none = Vec::<String>::new();
+    assert_eq!(b.w.to_brace("frame_1"), none, "nothing stands there yet");
+    accepted(b.raise("frame_1", 1), "frame_1 raised and held");
+    let mut first = beams.to_vec();
+    first.push("frame_2".into());
+    assert_eq!(b.w.to_brace("frame_1"), first);
+    accepted(b.raise("frame_2", 1), "frame_2 raised and held");
+    assert_eq!(b.w.to_brace("frame_1"), beams);
+    assert_eq!(b.w.to_brace("beam_1_low_l"), none, "nobody holds a beam");
+    for p in ["beam_1_low_l", "beam_1_low_r", "beam_1_high_l"] {
+        accepted(b.put(p), &format!("{p} put"));
+    }
+    assert_eq!(b.w.to_brace("frame_1"), ["beam_1_high_r"]);
+    accepted(b.put("beam_1_high_r"), "the last beam put");
+    for f in ["frame_1", "frame_2"] {
+        assert_eq!(b.w.to_brace(f), none, "{f} stands by itself");
+    }
+}
+
 /// E201.1: a join braces only when the part joined there is also joined to another standing part. Two rails held by
 /// their crews, each joined to post 1 alone, one on each face, brace nothing; joined on to posts 2 and 4, they do.
 #[test]

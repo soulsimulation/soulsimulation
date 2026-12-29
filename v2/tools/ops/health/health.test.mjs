@@ -1,7 +1,7 @@
 // Engine v2 O21 (#3325): the site owner's health page, the daily usage table and the history of measures. Each
 // `aN` test is one acceptance box. A2 runs the real supervisor (`cargo build -p supervisor`; $SUPERVISOR overrides).
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -279,6 +279,23 @@ test('a4: report --range 24h prints from the history, which stays under its decl
   const small = join(scratch(), 'history'), c2 = collector(small, { maxBytes: 3_000_000 });
   for (let t = start; t < start + 10 * 86_400_000; t += 30_000) assert.ok(c2.add(rows, t) <= 3_000_000);
   assert.ok(bytes(small) <= 3_000_000);
+});
+
+test('#9989: an hourly day is written whole and put in place of the one there, and a sample after a cut line is kept', () => {
+  const dir = join(scratch(), 'history'), t = Date.parse('2026-12-18T10:00:00Z'), rows = readWorlds(machine(), t);
+  const c = collector(dir), fine = join(dir, 'fine', '2026-12-18.jsonl');
+  c.add(rows, t);
+  writeFileSync(fine, readFileSync(fine, 'utf8') + '{"t":17660');
+  for (const x of [collector(dir), collector(dir)]) assert.equal(x.add(rows, t + 30_000), bytes(dir), 'its count of the bytes holds');
+  assert.deepEqual(historyReport(dir, '24h', t + 60_000).worlds.map((w) => w.samples), [3, 3, 3], 'only the cut line is lost');
+  // A day that was begun and cut: the new one takes its place, and the file that was there is not written in.
+  const hourly = join(dir, 'hourly', '2026-12-18.jsonl'), was = join(dir, 'was');
+  writeFileSync(hourly, '{"t":1766'); linkSync(hourly, was);
+  collector(dir).add(rows, t + 8 * 86_400_000);
+  assert.ok(!existsSync(fine));
+  assert.deepEqual(readFileSync(hourly, 'utf8').trim().split('\n').map((l) => JSON.parse(l).n), [3, 3, 3]);
+  assert.equal(readFileSync(was, 'utf8'), '{"t":1766', 'the old file was replaced, never written in');
+  assert.deepEqual(readdirSync(join(dir, 'hourly')), ['2026-12-18.jsonl']);
 });
 
 test('#8091: a row and the history carry how late parts were named and ticks began; a still world has count 0, an old one null', () => {

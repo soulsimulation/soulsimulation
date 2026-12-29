@@ -280,6 +280,21 @@ test('a step in which one thing has changed looks at that thing and not at every
     assert.ok(!(inside(p).world.seen as Map<string, unknown>).has(lamp.origin!), 'one that has left is forgotten');
   } finally { setHandStep(null); }
 });
+test('the frame everything stands in, named as changed again: with nothing other in it no thing is looked at, with another name only itself, turned all of them', () => {
+  const p = page(plain.first, false), from = (plain.parts[0] as Part).from, all = plain.first.nodes.length, world = plain.first.nodes.find((n) => n.id === 'w.0')!;
+  const due = () => inside(p).kinds.due!.size, tell = (n: object) => p.kinds.apply([structuredClone(n)] as never, []);
+  try {
+    for (let i = 0; i < 6; i++) p.step(from);
+    const least = due();
+    tell(world); assert.equal(due(), least, 'the same, value for value');
+    tell({ ...world, name: 'Eden' }); assert.equal(due(), least + 1);
+    p.step(from); assert.equal(due(), least);
+    for (const [what, v] of [['pos', [S, 0, 0]], ['rot', [0, 0, 2 ** 30, 0]], ['slot', 3], ['slots', [[1, 0, 450, 0, 0, 1]]], ['parent', 'w.1'], ['kind', 'souls:body@1'], ['soul', 'soul-1'], ['origin', 'world-1']] as const) {
+      tell({ ...world, [what]: v }); assert.ok(due() > all * 0.8, `${what}: ${due()} of ${all}`);
+      tell(world); p.step(from); assert.ok(due() < all * 0.1, `${what}, back: ${due()}`);
+    }
+  } finally { setHandStep(null); }
+});
 test('one of the world’s own things: its def is made anew under its name, and a removal still in the log takes it out once it is back', () => {
   const own = plain.first.nodes.filter((n) => n.origin && !n.origin.includes('/')), lamp = own.find((n) => /:lamp_post@/.test(n.kind))!, bench = own.find((n) => /:bench_seat@/.test(n.kind))!;
   const p = page(plain.first, false), m = p.layer.model, draw = () => { const d = p.world.diff(p.layer as never, 0); if (d) p.layer.put(d as never, p.layer.seq); return d; };

@@ -407,6 +407,50 @@ fn a_contact_move_is_still_refused_at_0_8_m() {
     );
 }
 
+/// #11715: a thing 0.4 m away on the other side of a wall.
+struct PastWall;
+
+impl Reach for PastWall {
+    fn distance(&self, _: Id, e: &Effector, _: Option<&Name>, _: Id, _: &Name) -> Option<i64> {
+        Some(match e {
+            Effector::Aim => 400_000,
+            _ => replica::moves::REACH_MOST + 1,
+        })
+    }
+    fn cut_off(&self, _: Id, _: Id, _: &Name) -> Option<i64> {
+        Some(400_000)
+    }
+}
+
+/// #11715: a hand is refused what lies near past a wall, told how far it truly is and what is between; a look is not.
+#[test]
+fn a_touch_past_a_wall_is_refused_with_the_true_distance() {
+    let mut looked = 0;
+    for mv in moves() {
+        let mut w = world();
+        let said = w.moves.start(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &PastWall,
+            w.body,
+            &mv,
+            w.target,
+            0,
+        );
+        if mv.effector == Effector::Aim {
+            looked += 1;
+            said.expect("an aim goes there");
+            continue;
+        }
+        let no = said.expect_err("no touch does");
+        assert_eq!(no.name, "out-of-reach");
+        let words = ["400 mm to ", "no doorway or stair between"];
+        assert!(words.iter().all(|&w| no.detail.contains(w)), "{no:?}");
+    }
+    assert!(looked < moves().len(), "some touch");
+}
+
 /// #5063's geometry: every distance `d`, the thing argument named (`aimed`, none in a closed container) and seen or
 /// not (behind a wall).
 struct Afar {
@@ -1068,8 +1112,9 @@ fn i8530_a_move_out_of_reach_with_no_place_to_stand_says_why() {
     let r = refusal(Some(NoStand::NoPlace));
     assert_eq!(r.name, NO_PLACE_TO_STAND);
     assert!(
-        r.detail
-            .ends_with("; no place a body may stand is within reach of it"),
+        r.detail.ends_with(
+            "; no place a body may stand is within reach of it; next: choose another one, or ask a creator to move it"
+        ),
         "{}",
         r.detail
     );

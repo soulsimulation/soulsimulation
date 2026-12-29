@@ -30,8 +30,10 @@ const NOTICE: &str = "test:timed_notice";
 const HELD_POST: &str = "test:held_post";
 const QUESTION: &str = "eden:conference_question";
 const CHEST: &str = "eden:chest";
+const LOCKERS: &str = "eden:lockers";
+const VIOLIN: &str = "eden:music_stand_violin";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 16] = [
+const KINDS: [&str; 23] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -48,6 +50,13 @@ const KINDS: [&str; 16] = [
     HELD_POST,
     QUESTION,
     CHEST,
+    LOCKERS,
+    VIOLIN,
+    ones_seat::BAND,
+    ones_seat::TABLE,
+    ones_seat::CHAIR,
+    ones_seat::WALL,
+    ones_seat::READING,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -241,6 +250,13 @@ fn pinned(kind: &str) -> String {
         HELD_POST => 0x4e,
         QUESTION => 0x4f,
         CHEST => 0x50,
+        LOCKERS => 0x51,
+        VIOLIN => 0x52,
+        ones_seat::BAND => 0x53,
+        ones_seat::TABLE => 0x54,
+        ones_seat::CHAIR => 0x55,
+        ones_seat::WALL => 0x56,
+        ones_seat::READING => 0x57,
         _ => 0x42,
     };
     full(kind, n)
@@ -269,10 +285,17 @@ fn entry(kind: &str) -> Json {
         QUEUE => QUEUE_ENTRY,
         NOTICE => entry_end::NOTICE_ENTRY,
         HELD_POST => entry_end::HELD_POST_ENTRY,
+        ones_seat::BAND => include_str!("../../../../../content/kinds/music/band.json"),
+        ones_seat::TABLE => include_str!("../../../../../content/kinds/hall/panel_table.json"),
+        ones_seat::CHAIR => include_str!("../../../../../content/kinds/seating/chair.json"),
+        ones_seat::WALL => ones_seat::WALL_ENTRY,
+        ones_seat::READING => ones_seat::READING_ENTRY,
         QUESTION => {
             include_str!("../../../../../content/kinds/conference/conference_question.json")
         }
         CHEST => include_str!("../../../../../content/kinds/storage/chest.json"),
+        LOCKERS => include_str!("../../../../../content/kinds/storage/lockers.json"),
+        VIOLIN => include_str!("../../../../../content/kinds/music/music_stand_violin.json"),
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -355,7 +378,7 @@ fn furniture_with(notice: Option<bool>) -> Vec<(Id, &'static str, Vec3, BTreeMap
 
 /// The furniture: (node, kind, where, fields).
 fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
-    vec![
+    let mut all = vec![
         (hall_lecture(), HALL_LECTURE, lectures_at(), BTreeMap::new()),
         (
             lecture(),
@@ -448,7 +471,27 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             chest_keeper::chest_at(),
             BTreeMap::new(),
         ),
-    ]
+        (
+            chest_keeper::lockers(),
+            LOCKERS,
+            chest_keeper::lockers_at(),
+            BTreeMap::new(),
+        ),
+        (
+            player_gone::near(),
+            VIOLIN,
+            player_gone::near_at(),
+            BTreeMap::new(),
+        ),
+        (
+            player_gone::far(),
+            VIOLIN,
+            player_gone::far_at(),
+            BTreeMap::new(),
+        ),
+    ];
+    all.extend(ones_seat::things().map(|(n, kind, at)| (n, kind, at, ones_seat::fields(n))));
+    all
 }
 
 /// The header with the furniture's kinds pinned too.
@@ -638,6 +681,22 @@ fn hall_bodies(
             })?;
         }
     }
+    for (thing, slot, point) in ones_seat::seats() {
+        b.add_place(sim::slots::PlaceAt {
+            thing,
+            place: replica::moves::Place {
+                slot,
+                height: point.y,
+                stand: [0, 554_000],
+            },
+            point,
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+            yaw: 0,
+        })?;
+    }
     // The tent's `sleep` slot (slot 1), a place as a bench seat's.
     let place = replica::moves::Place::from_value(
         &decode(&replica::effects::fixture_bytes(
@@ -717,7 +776,7 @@ fn hall_bodies(
             turns: Vec::new(),
             yaw: 0,
         })?;
-        // The piano's `treble` (slot 2) and `bass` (slot 3), 190 mm along its bench either way, where the entry puts
+        // The piano's `treble` (slot 2) and `bass` (slot 3), 250 mm along its bench either way, where the entry puts
         // them (#8122, #9535).
         let at = piano_at();
         for (n, (part, stand)) in [(2, slot_of(PIANO, "treble")), (3, slot_of(PIANO, "bass"))] {
@@ -870,8 +929,33 @@ fn hall_world_with(
     notice: Option<bool>,
     hall: bool,
 ) -> (answers::World, Mem, Replica, std::path::PathBuf) {
-    let old = world();
-    let header = hall_header(&old);
+    hall_world_on(
+        &world(),
+        tag,
+        lockstep,
+        store,
+        gone_after,
+        checkpoints,
+        standing,
+        notice,
+        hall,
+    )
+}
+
+/// [`hall_world_with`] on the test world `old`.
+#[allow(clippy::too_many_arguments)]
+fn hall_world_on(
+    old: &Replica,
+    tag: &str,
+    lockstep: bool,
+    store: Mem,
+    gone_after: replica::time::Micros,
+    checkpoints: Option<std::path::PathBuf>,
+    standing: bool,
+    notice: Option<bool>,
+    hall: bool,
+) -> (answers::World, Mem, Replica, std::path::PathBuf) {
+    let header = hall_header(old);
     let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
     initial
         .apply(&furniture_part(
@@ -2954,6 +3038,52 @@ fn refused_with(
     (name, String::from_utf8_lossy(words).into_owned())
 }
 
+/// #9990: `play_on` is for the piano's player. Asked by a Soul that is not, it names the act that makes it one, and that
+/// act is done, and then `play_on`. While the first plays, the second is told what stands in the way, and no act that
+/// would be refused in turn; `stop` gives up a part that is the first's, so it names no way to it.
+#[test]
+fn i9990_an_act_for_a_part_names_the_act_that_gives_the_part() {
+    let (world, ..) = hall_world(
+        "piano-part",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let send = |who, n, verb| intent_bytes(who, n, verb, Some(piano()), BTreeMap::new());
+    let (name, words) = refused_with(&world, (1, 20), send(w1(), 1, "eden:play_on"));
+    println!("#9990 nobody plays: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert_eq!(
+        words,
+        "who may: its player, and it has none now; next: play"
+    );
+    let (done, t, _) = run_to(&world, 600, Some((21, send(w1(), 2, "eden:play"))));
+    assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
+    let (done, t, _) = run_to(&world, t + 60, Some((t + 1, send(w1(), 3, "eden:play_on"))));
+    assert!(matches!(done, Some(Ok(_))), "played on: {done:?}");
+
+    let (name, words) = refused_with(&world, (t + 1, t + 20), send(w2(), 1, "eden:play_on"));
+    println!("#9990 another plays: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert!(
+        words.contains("; play makes you that, but not now: its music is calm"),
+        "{words}"
+    );
+    assert!(words.ends_with("; next: choose another act"), "{words}");
+    let (name, words) = refused_with(&world, (t + 21, t + 40), send(w2(), 2, "eden:stop"));
+    println!("#9990 another's to stop: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert!(
+        words.starts_with("who may: its player") && words.ends_with("; next: choose another act"),
+        "{words}"
+    );
+    assert!(!words.contains("makes you that"), "{words}");
+    world.stop();
+}
+
 /// #8122: one Soul plays the piano from its bench, so another's `play_primo`, which needs the bench free too, is refused.
 /// The answer says the bench is taken, that no other place will do, and to wait until it is free, and never who is on
 /// it. The first gets up and goes, and the same act is done.
@@ -3240,11 +3370,15 @@ mod entry_end;
 /// #9221: a link held only while its body is about the thing.
 #[path = "about_link.rs"]
 mod about_link;
+#[path = "player_gone.rs"]
+mod player_gone;
 
-/// #9526: a locked chest's keeper, and who sees inside.
+/// #9526, #10069: the keeper of a locked chest or lockers, and who sees inside.
 #[path = "chest_keeper.rs"]
 mod chest_keeper;
 
 /// #7943: a near role's member off its seat.
 #[path = "near_member.rs"]
 mod near_member;
+#[path = "ones_seat.rs"]
+mod ones_seat;

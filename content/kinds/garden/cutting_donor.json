@@ -31,6 +31,20 @@
       "effects": [
         { "change": "transfer", "field": "shoots", "from": "this", "into": { "arg": "pot" }, "amount": 1, "event": "cutting_taken" }
       ]
+    },
+    "tend_herb": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "shoots", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "move", "move": "press", "at": "shoot" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "shoots", "to": 3, "event": "shoots_grown" }]
     }
   },
   "motion": { "how": "fixed" },
@@ -49,7 +63,8 @@
     "garden": "garden",
     "cutting": "cutting",
     "propagate": "propagate",
-    "howto_propagate": "With a hand free, take a cutting into the nearest empty nursery pot, then plant it in that pot."
+    "howto_propagate": "With a hand free, take a cutting into the nearest empty nursery pot, then plant it in that pot.",
+    "still_enough": "The herb has shoots to spare: take one first."
   },
   "card": { "text": "card", "category": "garden", "synonyms": ["cutting", "propagate"] },
   "howtos": {

@@ -226,9 +226,9 @@ test('actual OrbitControls accepts head tilt and a Follow handover without apply
  const key=(type:string,code:string)=>{const e=new Event(type,{cancelable:true});Object.assign(e,{code,key:code});f.window.dispatchEvent(e);};
  try{
   f.canvas.focus();const p=f.camera.position.clone(),direction=f.camera.getWorldDirection(new Vector3());
-  key('keydown','KeyW');rts.update(.1);controls.update();key('keyup','KeyW');
+  key('keydown','KeyW');rts.update(.1);controls.update();key('keyup','KeyW');for(let i=0;i<10;i++){rts.update(.1);controls.update();}
   const horizontal=direction.clone();horizontal.y=0;horizontal.normalize();
-  assert.ok(f.camera.position.distanceTo(p.clone().addScaledVector(horizontal,.3))<1e-8);
+  const gone=f.camera.position.distanceTo(p);assert.ok(gone>.05&&f.camera.position.distanceTo(p.clone().addScaledVector(horizontal,gone))<1e-8);
   assert.ok(f.camera.getWorldDirection(new Vector3()).distanceTo(direction)<1e-8);assert.equal(controls.mouseButtons.RIGHT,null);
   const eye=f.camera.position.clone();key('keydown','ArrowUp');for(let i=0;i<20;i++){rts.update(.05);controls.update();rts.afterControls();}key('keyup','ArrowUp');
   assert.ok(f.camera.position.distanceTo(eye)<1e-8,'head pitch stays at the eye even after actual OrbitControls update');assert.ok(f.camera.getWorldDirection(new Vector3()).y>.5);

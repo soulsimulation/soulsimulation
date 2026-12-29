@@ -4,7 +4,7 @@
 import { triBudget } from '../vocab/index.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { kitArgs, kitPhysics } from '@souls/generators';
+import { expandKitProgram, kitArgs, kitPhysics, kitWhen } from '@souls/generators';
 import { CORE_KIT, WorldModel, applyBatch, defSchema, type Refused } from '../index.ts';
 import { FAMILY_KITS } from './index.ts';
 import { readFileSync } from 'node:fs';
@@ -44,6 +44,18 @@ test('creatures: gait roles present (legs swing, heads nod, wings flap, tails wa
     for (const r of need[a.gait] ?? []) assert.ok(roles.has(r as never), `${d.name}: gait ${a.gait} needs role ${r}`);
     assert.ok(d.components?.behavior, `${d.name}: behavior component`);
   }
+});
+
+test('#10998: a looks table finds its part and its field in the picture it is for, and a bowl has its food', () => {
+  const tabled = kit.filter((d) => (d.make as { args: { looks_table?: unknown } }).args.looks_table);
+  for (const d of tabled) {
+    const { shapes, looks_table } = (d.make as unknown as { args: { shapes: { role?: string }[]; looks_table: { part?: string; field?: string }[] } }).args;
+    for (const r of looks_table) {
+      assert.ok(shapes.some((s) => s.role === r.part), `${d.name}: no part ${r.part}`);
+      assert.ok(r.field && d.state?.[r.field], `${d.name}: no field ${r.field}`);
+    }
+  }
+  for (const n of ['bowl', 'stove', 'fridge', 'sink', 'see-saw']) assert.ok(tabled.some((d) => d.name === `core-${n}`), `core-${n} has its kind's table`);
 });
 
 test('the library replaces the base kit placeholders (same names) and keeps their slots', () => {
@@ -89,4 +101,42 @@ test('perch slots: a robin perches on a tree branch and a lamp; a dog is refused
   const robin = w.get('oak/robin')!; assert.ok(w.worldPose(robin).y > 3, 'up in the tree');
   const no = applyBatch(w, { ops: [{ op: 'place', def: 'core/dog@1', in: { parent: 'oak', slot: 'branch-2' } }] }, 'god', 2);
   assert.equal(no.result.accepted, false);
+});
+
+// #10182: a bus with an open side is still nothing to walk into: its floor stands higher than a step, and what is solid
+// covers it whole, or somebody would stand in it when it drives off.
+test('a ride that goes round by itself is solid over its whole floor, however open its sides', () => {
+  for (const [name, version] of [['core-open-bus', 1], ['core-open-car', 1], ['core-locomotive', 2], ['core-rail-wagon', 2]] as const) {
+    const def = kit.find((d) => d.name === name && d.version === version)!;
+    const { colliders, box } = kitPhysics(kitArgs.parse((def.make as { args: unknown }).args));
+    const solid = colliders.filter((c) => c.y1 > 0.3 && c.y0 < 1.7);   // what is in the way of somebody on foot
+    for (let x = -box[0] / 2 + 0.3; x < box[0] / 2 - 0.3; x += 0.1) for (let z = -box[2] / 2 + 0.3; z < box[2] / 2 - 0.3; z += 0.1) {
+      assert.ok(solid.some((c) => Math.abs(x - c.c[0]) <= c.half[0] && Math.abs(z - c.c[1]) <= c.half[1]), `${name}@${version}: open at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+    }
+  }
+});
+
+test('the cabin hearth encloses the fire on three sides without moving the logs or narrowing the approach', () => {
+  const def = kit.find((d) => d.name === 'core-hearth' && d.version === 1)!;
+  const args = expandKitProgram((def.make as { args: unknown }).args);
+  const { box, colliders } = kitPhysics(args);
+  const mm = (n: number) => Math.round(n * 1000);
+  assert.deepEqual(box.map(mm), [1270, 1410, 795]);
+  assert.deepEqual(colliders.map(({ c, half, yaw, y0, y1 }) => [...c.map(mm), ...half.map(mm), yaw, mm(y0), mm(y1)]), [
+    [-550, -200, 85, 185, 0, 215, 1185], [550, -200, 85, 185, 0, 215, 1185],
+    [-120, 50, 60, 300, 0.6, 240, 360], [120, 50, 60, 300, -0.6, 240, 360],
+  ]);
+  // Check the actual lining around the burning logs, independent of the decorative stone courses.
+  const closed = (...p: number[]) => args.shapes.some(s => s.kind === 'box' && !s.when && !s.yaw && !s.pitch && !s.roll &&
+    p.every((v, i) => Math.abs(v - s.at[i]) <= s.size![i] / 2));
+  for (const y of [0.25, 0.5, 0.75, 0.95]) {
+    for (const x of [-0.4, 0, 0.4]) assert.ok(closed(x, y, -0.3), 'back');
+    for (const x of [-0.44, 0.44]) for (const z of [-0.25, 0, 0.2]) assert.ok(closed(x, y, z), 'side');
+    assert.ok(!closed(0, y, 0.2), 'open front');
+  }
+  for (const x of [-0.4, 0, 0.4]) for (const z of [-0.25, 0, 0.25]) assert.ok(closed(x, 0.24, z), 'hearth floor');
+  const flames = (state: { on?: boolean }) => args.shapes.filter(s => s.glow && kitWhen(s.when, {}, state)).map(s => s.at);
+  assert.deepEqual(flames({}), [[0, 0.3, 0.05]], 'old cabins without state start lit');
+  assert.deepEqual(flames({ on: false }), [], 'put out');
+  assert.deepEqual(flames({ on: true }), [[0, 0.3, 0.05]], 'relit');
 });

@@ -267,6 +267,7 @@ fn g1b_an_edit_reads_to_its_batch_and_other_answers_keep_their_bytes() {
             Op::Doorway { .. } => "doorway",
             Op::Link { .. } => "link",
             Op::Rows { .. } => "rows",
+            Op::RowsOut { .. } => "rows-out",
         })
         .collect();
     println!(
@@ -307,6 +308,7 @@ fn g1b_an_edit_reads_to_its_batch_and_other_answers_keep_their_bytes() {
         detail: None,
         stand: None,
         next: None,
+        said: None,
     };
     assert_eq!(keys(&receipt), [1, 2, 3, 4, 5]);
     assert_eq!(keys(&refused), [1, 2, 3, 4, 5]);
@@ -593,6 +595,59 @@ fn i9085_a_cut_answer_keeps_its_next_step_whole() {
     );
 }
 
+/// A refusal in its parts: the detail says them in one, its own step whole when it is cut, and field 13
+/// says each apart.
+#[test]
+fn a_refusals_own_step_and_the_kinds_words_are_apart() {
+    use replica::intents::{CUT_MARK, DETAIL_MOST, Said};
+    let own = "the old bell is worn; next: stand by the old door";
+    let said = |own: String, step: Option<&str>| Said {
+        what: "its rung is yes; it must be no".into(),
+        own: Some(own),
+        then: "; its rung becomes no in 90 s, by the world's fade".into(),
+        step: step.map(str::to_owned),
+    };
+    let short = said(own.into(), Some("stop"));
+    assert_eq!(
+        short.detail().as_deref(),
+        Some(
+            "its rung is yes; it must be no: the old bell is worn; next: stand by the old door; its rung becomes no in \
+             90 s, by the world's fade; next: stop"
+        )
+    );
+    assert_eq!(short.detail(), Some(short.words()));
+    assert_eq!(Said::of(Some(&short), &short.words()), Some(&short));
+    assert_eq!(Said::of(Some(&short), "other words"), None);
+    // Cut: the step is the world's own, or none.
+    let long = format!("{}{own}", "worn and old, ".repeat(20));
+    let cut = said(long.clone(), Some("stop")).detail().unwrap();
+    assert!(
+        cut.len() <= DETAIL_MOST && cut.ends_with(&format!("{CUT_MARK}; next: stop")),
+        "{cut}"
+    );
+    let none = said(long.clone(), None).detail().unwrap();
+    assert!(
+        none.len() <= DETAIL_MOST && none.ends_with(CUT_MARK),
+        "{none}"
+    );
+    assert!(!none.contains("next:"), "{none}");
+    // Field 13: each part at most the detail's most, on one line, an empty one left out.
+    let Value::Map(m) = said(long, Some("stop\nnow")).to_value() else {
+        panic!("a map")
+    };
+    let text = |n: u64| match m.get(&n) {
+        Some(Value::Bytes(b)) => Some(String::from_utf8(b.clone()).unwrap()),
+        _ => None,
+    };
+    assert_eq!(text(1).as_deref(), Some("its rung is yes; it must be no"));
+    assert!(text(2).is_some_and(|s| s.len() <= DETAIL_MOST && s.ends_with(CUT_MARK)));
+    assert_eq!(text(4).as_deref(), Some("stop now"));
+    let Value::Map(bare) = Said::default().to_value() else {
+        panic!("a map")
+    };
+    assert!(bare.is_empty());
+}
+
 #[test]
 fn a_refusals_detail_is_printable_one_line_and_at_most_240_bytes_cut_with_a_mark() {
     use replica::intents::{Answer, DETAIL_MOST, answer_detail};
@@ -620,6 +675,7 @@ fn a_refusals_detail_is_printable_one_line_and_at_most_240_bytes_cut_with_a_mark
         detail,
         stand: None,
         next: None,
+        said: None,
     })
     .to_value()
     {
@@ -654,6 +710,7 @@ fn i9480_a_refusals_next_step_is_field_10() {
             detail: None,
             stand: None,
             next: next.map(Box::new),
+            said: None,
         };
         match decode(&encode(&answer.to_value()).unwrap()).unwrap().value {
             Value::Map(m) => m.get(&10).cloned(),
@@ -689,6 +746,34 @@ fn i9480_a_refusals_next_step_is_field_10() {
     assert_eq!(field(Some(NextStep::Wait { s: 5 })), Some(wait));
 }
 
+/// #10067: what to look for first is field 10 too, by two keys no other step has: the kinds that would do, in the order
+/// the code that refused gave them, and where the act takes one from. It names no id, so nothing of it is kept from anybody.
+#[test]
+fn i10067_a_thing_to_look_for_is_told_by_its_kinds_and_its_set() {
+    use replica::encode::Name;
+    use replica::intents::{FindIn, NextStep};
+    let name = |t: &str| Name::new(t).unwrap();
+    for (set, said) in [
+        (FindIn::Held, "held"),
+        (FindIn::Here, "here"),
+        (FindIn::This, "this"),
+    ] {
+        let step = NextStep::find(["eden:tap", "eden:sink"], set).expect("two kinds");
+        assert_eq!(step.ids().count(), 0);
+        let kinds = ["eden:tap", "eden:sink"].map(|k| Value::Text(name(k)));
+        let wire = Value::Map(
+            [
+                (5, Value::Array(kinds.into())),
+                (6, Value::Text(name(said))),
+            ]
+            .into(),
+        );
+        assert_eq!(step.to_value(), wire);
+        assert_eq!(decode(&encode(&wire).unwrap()).unwrap().value, wire);
+        assert_eq!(NextStep::find([], set), None);
+    }
+}
+
 /// #8833: a refusal's place to stand is the answer's field 9, read back as it was written, with its height and with
 /// a point on the far side of an axis; left out, the refusal has the bytes it had before the field was known (the
 /// hex below is main's, from before it), so a client that never heard of the field sees nothing new. Words cut at 240
@@ -709,6 +794,7 @@ fn i8833_a_refusals_place_to_stand_is_field_9_and_without_one_the_bytes_are_as_b
         detail,
         stand,
         next: None,
+        said: None,
     };
     let refused = |detail, stand| refused_by("out-of-reach", detail, stand);
     let words = answer_detail("12500 mm to where it would be put down, reach 1500 mm");

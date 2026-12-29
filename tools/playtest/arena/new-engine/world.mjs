@@ -61,28 +61,38 @@ export function exportFacts(template, out, map = null, { checkout = REPO_ROOT, o
   return out;
 }
 
-/** The world map soul.game's world of this template was imported with (`content/worlds/<world>/map.json`), or null:
- *  Eden's names its things' entries (a cafe's `cup_of_coffee`, not a nameless `cup_of_coffee_pack`, whose offers no
- *  client knows). Only Eden's for now: the other maps are not known to be how their worlds are made. */
+/** Whether `template` is the repository's `<file>.json`, or a copy with things added, under any name, which keeps the
+ *  name the template gives itself (#10339: such a copy of Eden got no map, and the cups in its cafe could not be taken). */
+const isTemplate = (template, checkout, file, name) => {
+  if (basename(String(template ?? '')) === `${file}.json`) return true;
+  try { return JSON.parse(readFileSync(resolve(checkout, String(template)), 'utf8')).name === name; } catch { return false; }
+};
+const isEden = (template, checkout) => isTemplate(template, checkout, 'eden-2026', 'Eden 2026');
+
+/** The world map this template's things name their entries from (`content/worlds/<world>/map.json`), or null: Eden's
+ *  names a cafe's `cup_of_coffee`, not a nameless `cup_of_coffee_pack`, whose offers no client knows; the Camp's, the
+ *  Mars map, its spoons and its rack yard, as `v2/tools/ci.sh` exports it. Only these two for now: the other maps are
+ *  not known to be how their worlds are made. */
 export function mapFor(template, checkout = REPO_ROOT) {
-  return basename(String(template ?? '')) === 'eden-2026.json' ? join(checkout, 'content/worlds/eden/map.json') : null;
+  if (isEden(template, checkout)) return join(checkout, 'content/worlds/eden/map.json');
+  return isTemplate(template, checkout, 'mars-camp', 'Mars camp') ? join(checkout, 'content/worlds/mars/map.json') : null;
 }
 
 /** The stock soul.game's world of this template is seeded with (`content/worlds/<world>/stock.json`, #4837), or null:
  *  what Eden's containers hold and the title and first page each of its books carries, as a release seeds it. */
 export function stockFor(template, checkout = REPO_ROOT) {
-  return basename(String(template ?? '')) === 'eden-2026.json' ? join(checkout, 'content/worlds/eden/stock.json') : null;
+  return isEden(template, checkout) ? join(checkout, 'content/worlds/eden/stock.json') : null;
 }
 
 const portFree = (port) => new Promise((ok) => { const s = createServer().once('error', () => ok(false)).listen(port, '127.0.0.1', () => s.close(() => ok(true))); });
-/** A page port whose next three (directory, gateway, origin) are free too, from `from` upward. */
-export async function freePorts(from = 7400 + Math.floor(Math.random() * 400) * 4, tries = 50) {
+/** A page port whose next three (directory, gateway, origin) are free too, from `from` upward; with `count` 5, the drawn page's of a copy as well. */
+export async function freePorts(from = 7400 + Math.floor(Math.random() * 400) * 4, tries = 50, count = 4) {
   for (let p = from, i = 0; i < tries && p <= 65532; i++, p += 4) {
     let all = true;
-    for (let k = 0; k < 4 && all; k++) all = await portFree(p + k);
+    for (let k = 0; k < count && all; k++) all = await portFree(p + k);
     if (all) return p;
   }
-  throw new Error(`no four free ports from ${from}`);
+  throw new Error(`no ${count} free ports from ${from}`);
 }
 
 /** The addresses run.sh gives its programs for page port `port` (run.sh's header). */

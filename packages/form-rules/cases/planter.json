@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:planter. Its water is a timed value in mg falling 5 mg a second (a 4 L soak stays at or above the dry line, 1 360 000 mg, for 528 000.2 s, about six days); ripening is a timed count of whole seconds since its stage began. A stage is a timer form that needs the soil moist, the stage before it, and a world day in that stage. Watering soaks the soil full and arms every stage's timer; picking moves the planter's fruit, a count, into a basket and puts it back to flowering. Every number is worked from the value, rate and time.",
+ "about": "eden:planter. Its water is a timed value in mg falling 5 mg a second (a 4 L soak stays at or above the dry line, 1 360 000 mg, for 528 000.2 s, about six days); ripening is a timed count of whole seconds since its stage began. A stage is a timer form that needs the soil moist, the stage before it, and a world day in that stage. Watering soaks the soil full and arms every stage's timer; picking moves the planter's fruit, a count, into a basket and puts it back to flowering. Every number is worked from the value, rate and time. Ripe, its tomatoes go three at a time into a basket or a harvest basket (pick), or by hand one at a time (pick_one, and pick_last for the last).",
  "cases": [
   {
    "name": "sow_every_need_met",
@@ -1253,6 +1253,10 @@
       3
      ],
      [
+      "p1/field/31",
+      3
+     ],
+     [
       "bk1/field/28",
       0
      ]
@@ -1379,7 +1383,7 @@
    "expect": {
     "verdict": "no",
     "reason": "no_room",
-    "need": 1,
+    "need": 2,
     "detail": {
      "node": "bk1",
      "field": "fruit",
@@ -1791,6 +1795,512 @@
     },
     "fix": {
      "form": "clear"
+    }
+   }
+  },
+  {
+   "name": "pick_into_a_harvest_basket",
+   "act": {
+    "this": "p1",
+    "form": "pick",
+    "args": {
+     "basket": "hb"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "fruiting",
+       "fruit": 3
+      }
+     },
+     "hb": {
+      "kind": "eden:harvest_basket"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "tug": {
+      "reach_mm": 600
+     },
+     "slide": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "pick_with_two_left_says_by_hand",
+   "act": {
+    "this": "p1",
+    "form": "pick",
+    "args": {
+     "basket": "bk1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "fruiting",
+       "fruit": 2
+      }
+     },
+     "bk1": {
+      "kind": "eden:basket"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "tug": {
+      "reach_mm": 600
+     },
+     "slide": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "detail": {
+     "field": "fruit",
+     "found": 2,
+     "wanted": {
+      "at_least": 3
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "pick_one_of_three",
+   "act": {
+    "this": "p1",
+    "form": "pick_one"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "fruiting",
+       "fruit": 3
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "tug": {
+      "reach_mm": 600
+     },
+     "slide": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "pick_one_when_one_is_left",
+   "act": {
+    "this": "p1",
+    "form": "pick_one"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "fruiting",
+       "fruit": 1
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "tug": {
+      "reach_mm": 600
+     },
+     "slide": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "detail": {
+     "field": "fruit",
+     "found": 1,
+     "wanted": {
+      "at_least": 2
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "pick_one_not_yet_fruiting",
+   "act": {
+    "this": "p1",
+    "form": "pick_one"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "flowering",
+       "fruit": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "tug": {
+      "reach_mm": 600
+     },
+     "slide": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0
+   }
+  },
+  {
+   "name": "pick_one_hands_full",
+   "act": {
+    "this": "p1",
+    "form": "pick_one"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "fruiting",
+       "fruit": 3
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "t1",
+       "right": "t2"
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "t1": {
+      "kind": "eden:tomato"
+     },
+     "t2": {
+      "kind": "eden:tomato"
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "tug": {
+      "reach_mm": 600
+     },
+     "slide": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "no_free_hand",
+    "need": 2
+   }
+  },
+  {
+   "name": "pick_one_out_of_reach",
+   "act": {
+    "this": "p1",
+    "form": "pick_one"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "fruiting",
+       "fruit": 3
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       2000
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "tug": {
+      "reach_mm": 600
+     },
+     "slide": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "out_of_reach",
+    "need": 3,
+    "detail": {
+     "point": "soil",
+     "move": "tug"
+    },
+    "fix": {
+     "step": "walk_to",
+     "point": "soil"
+    }
+   }
+  },
+  {
+   "name": "pick_last_of_one",
+   "act": {
+    "this": "p1",
+    "form": "pick_last"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "fruiting",
+       "fruit": 1
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "tug": {
+      "reach_mm": 600
+     },
+     "slide": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "pick_last_when_two_are_left",
+   "act": {
+    "this": "p1",
+    "form": "pick_last"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "fruiting",
+       "fruit": 2
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "tug": {
+      "reach_mm": 600
+     },
+     "slide": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "detail": {
+     "field": "fruit",
+     "found": 2,
+     "wanted": {
+      "at_least": 1,
+      "at_most": 1
+     }
+    },
+    "fix": {
+     "form": "pick_one"
     }
    }
   }

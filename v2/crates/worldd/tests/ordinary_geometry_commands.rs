@@ -30,6 +30,7 @@ use worldd::engine::{Act, Engine, Verb};
 
 const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_upright.json");
 const BEAM: &str = include_str!("../../../../content/kinds/construction/rack_beam.json");
+const RAIL: &str = include_str!("../../../../content/kinds/carpentry/timber_rail.json");
 // #9006 added each a `crew` section, beside the meaning (in no pin); #9070 moved the frame's `hold_mm` into its plane.
 const BEAM_SHA: &str = "6ad4bca38a90bd8aac3801280d165656513f467e0785094bd316810efe9ef5c2";
 const ENTRY_SHA: &str = "6ded9673efef6d151356c39d622386f8d7cebc0740e3d2170b619db3054c83f0";
@@ -95,15 +96,16 @@ const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_6m",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_6m.json"),
-        sha: "ff71fad268b9ae058fc63990e8cc5a8a8ea4de9ce375ba0ea82da463c9a08a4a",
+        sha: "a220769fd6c90c9ffe162262f8636021f25778b8932dfd20508e4e97f42890b7",
         // Main trace with the 29 Nov entry: 61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642.
         // #9133 adds its foot and raise_crew. Only the 32-byte entry digest differs (entry was 4a6812ff, trace
         // 8601895f).
         // #9142 adds the tall frame's beam seats, ladders and drawn rungs (entry ef743bb3, trace 7079b414 before).
         // Eight post-and-web solids replace bounding boxes. The declared holds change only the entry digest
         // from the first two-storey trace (9e894960).
+        // #9142 makes it the same after half a turn, ladders with it (entry ff71fad2, trace 1a735de4 before).
         // Before #9354: ae65bd791d4e2af56051eca42bc9cc747a32fc03092ae9be38710029263f240a
-        expected_trace_sha: "1a735de4720e1d1e0a260c6e4bc6f405abe0f7def30b4befd4bb2a26197bc2c6",
+        expected_trace_sha: "c0b32fe01ccd0773f82a153fcf123a852faf27758c72f5e954152a08c094070a",
     },
     Entry {
         label: "timber_bent",
@@ -301,16 +303,24 @@ impl World {
         );
         let mut entries = vec![("upright".into(), entry.clone())];
         if assembly {
-            assert_eq!(spec.label, UPRIGHT.label, "the first minimal assembly case");
             assert_eq!(to_hex(&sha256(BEAM.as_bytes())), BEAM_SHA);
-            entries.push(("beam".into(), json::parse(BEAM).unwrap()));
-            entries.push(("site".into(), json::parse(r#"{
+            // What rests on it: with nothing that does, no kind is read as a part that stands.
+            let (rests, text) = match spec.label {
+                "timber_bent" => ("mars:timber_rail", RAIL),
+                _ => ("mars:rack_beam", BEAM),
+            };
+            entries.push(("beam".into(), json::parse(text).unwrap()));
+            let site = r#"{
                 "format":"souls-entry/1", "kind":"test:site", "owner":"thing",
                 "slots": {
                     "upright":{"n":1,"admits":"thing","kinds":["mars:rack_upright"],"most":1,"at_mm":[0,0,0]},
                     "beam":{"n":2,"admits":"thing","kinds":["mars:rack_beam"],"most":1,"at_mm":[0,0,0]}
                 }
-            }"#).unwrap()));
+            }"#;
+            let site = site
+                .replace("mars:rack_upright", kind)
+                .replace("mars:rack_beam", rests);
+            entries.push(("site".into(), json::parse(&site).unwrap()));
         }
         if joined {
             entries.push((
@@ -1047,7 +1057,11 @@ fn legacy_upright_take_put_keeps_the_approved_projected_ground_advice() {
 }
 
 fn working_crew() -> (World, Id) {
-    let mut w = World::setup(&UPRIGHT, true, true);
+    working_crew_of(&UPRIGHT)
+}
+
+fn working_crew_of(spec: &Entry) -> (World, Id) {
+    let mut w = World::setup(spec, true, true);
     let mut b = worldd::bodies::Bodies::new(w.town.copy().unwrap(), 50_000).unwrap();
     std::mem::swap(&mut b.runner.controller, &mut w.controller);
     let mut walks = vec![];
@@ -1074,6 +1088,70 @@ fn working_crew() -> (World, Id) {
         .unwrap()
         .0;
     (w, parent)
+}
+
+/// #11082: one of the two who hold a part is not free, and no check has words for it. The build gets nothing done and says
+/// nothing for a minute. Then it says once which part is held, by whom, and whom it waits for.
+#[test]
+fn i11082_a_build_in_which_nothing_gets_done_says_what_it_waits_for() {
+    // A part that is no rack's: a shade's timber bent.
+    let bent = REMAINING.iter().find(|e| e.label == "timber_bent").unwrap();
+    let (mut w, parent) = working_crew_of(bent);
+    let part = BTreeMap::from([(1, id(3).to_value())]);
+    w.act(0, Verb::Take, w.crew, part, "take").unwrap();
+    for at in (200_000..=2_000_000).step_by(50_000) {
+        w.tick(at);
+    }
+    let mut b = worldd::bodies::Bodies::new(w.town.copy().unwrap(), 50_000).unwrap();
+    let (one, two) = (id(4), id(5));
+    let (from, mut said) = (w.records.len(), Vec::new());
+    for s in 3..=120 {
+        let now = s * 1_000_000;
+        (w.now, w.serial) = (now, now as u64 / 1000);
+        std::mem::swap(&mut b.runner.controller, &mut w.controller);
+        w.engine.member_builds(
+            &w.tree,
+            &[],
+            &mut b,
+            now,
+            &mut vec![],
+            &mut BTreeMap::new(),
+            |_, body| body == two,
+            &Default::default(),
+        );
+        std::mem::swap(&mut b.runner.controller, &mut w.controller);
+        w.flush();
+        for record in w.records.drain(from..) {
+            let effects = Part::read(&record).unwrap().effects.into_iter();
+            let events = effects.flat_map(|e| e.events.unwrap_or_default());
+            said.extend(
+                events
+                    .filter(|v| v.name.as_str() == "souls:member-waiting")
+                    .filter(|v| v.fields[&1] == parent.to_value())
+                    .map(|v| (s, v.fields)),
+            );
+        }
+    }
+    let [(at, words)] = said.as_slice() else {
+        panic!("said once: {said:?}");
+    };
+    let text = |k: u64| match &words[&k] {
+        Value::Bytes(b) => String::from_utf8(b.clone()).unwrap(),
+        v => panic!("{v:?}"),
+    };
+    let (name, words) = (text(2), text(3));
+    println!("#11082 at {at} s: {name}: {words}");
+    assert!(
+        (63..=65).contains(at),
+        "a minute after it was seen first: {at}"
+    );
+    assert_eq!(name, "member.nothing-done");
+    let show = replica::world_model::show;
+    for who in [one, two, id(3)] {
+        assert!(words.contains(&show(who)), "{words}");
+    }
+    let whom = format!("waits for {} to be done", show(two));
+    assert!(words.contains(&whom), "{words}");
 }
 
 fn track(point: Vec3, hold: bool) -> sim::controller::Track {

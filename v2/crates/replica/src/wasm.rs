@@ -122,8 +122,8 @@ pub fn wire_sign_in(token: &str, cursor: &[u8], seen: Option<u32>) -> Result<Vec
 
 /// One frame from the gateway as a line: `outcome <name>`, `answer <sequence> <version hex> <kind> <reason or
 /// outcome> <names> <op>[ <detail>]`, with `-` for any the frame has none of (an answer the gateway gives itself has
-/// no version), a refusal's detail (its words, with spaces) or a progress answer's `left_us=<µs>` (and a walk's
-/// ` expected_us=<µs>`) last when it has one, or
+/// no version), a refusal's or a receipt's detail (its words, with spaces) or a progress answer's `left_us=<µs>`
+/// (and a walk's ` expected_us=<µs>`) last when it has one, or
 /// `sync <n> <refusal name or ->` for the answer to sync request `n` (R5b), which [`WasmCopy`] reads.
 #[wasm_bindgen(js_name = wireFrame)]
 pub fn wire_frame(frame: &[u8]) -> Result<String, JsError> {
@@ -172,12 +172,15 @@ pub fn wire_frame(frame: &[u8]) -> Result<String, JsError> {
             .join(","),
         _ => "-".to_owned(),
     };
-    // A refusal's detail (8), its own words, last: everything after the seventh space, when it has one. An act's
+    // A refusal's detail (8), its own words, last: everything after the seventh space, when it has one; a receipt's of
+    // something that went otherwise than it was asked (`Answer::ReceiptLeft`) the same. An act's
     // progress answer (accepted, with the µs it has left until its deadline in 5: worldd's `answers::progress`) says
     // that there as `left_us=<µs>`: the longest the world gives the act (a dance for a minute, an hour's held one).
     // A walk's also says how long it is expected to take (6: its route at its gait, #6621), as ` expected_us=<µs>`.
     let detail = match (a.get(&8), a.get(&5)) {
-        (Some(Value::Bytes(b)), _) if kind == "2" => format!(" {}", String::from_utf8_lossy(b)),
+        (Some(Value::Bytes(b)), _) if matches!(kind.as_str(), "1" | "2") => {
+            format!(" {}", String::from_utf8_lossy(b))
+        }
         (_, Some(Value::Uint(left))) if kind == "3" => match a.get(&6) {
             Some(Value::Uint(expected)) => format!(" left_us={left} expected_us={expected}"),
             _ => format!(" left_us={left}"),
@@ -712,9 +715,12 @@ fn ops_of(text: &str) -> Result<Vec<Op>, String> {
     batch_of(text).map(|(ops, _)| ops)
 }
 
-/// A batch as [`ops_of`] reads it, or `{"claim": "<claim id>", "ops": [...]}`: the batch sent under a build claim
-/// (#3701).
-fn batch_of(text: &str) -> Result<(Vec<Op>, Option<Name>), String> {
+/// What goes with a batch: the claim it is sent under, and what stands here of the file it brings in.
+type With = (Option<Name>, Option<crate::edit::Stood>);
+
+/// A batch as [`ops_of`] reads it, or `{"claim": "<claim id>", "stood": [["<id>", <how many>], ...], "ops": [...]}`: the
+/// batch sent under a build claim (#3701), or as it stood in another world ([`crate::edit::wire::STOOD`], #11065).
+fn batch_of(text: &str) -> Result<(Vec<Op>, With), String> {
     let v = json::parse(text)?;
     match v.get("ops") {
         Some(ops) => {
@@ -727,9 +733,21 @@ fn batch_of(text: &str) -> Result<(Vec<Op>, Option<Name>), String> {
                         .ok_or("a batch's claim is a name")?,
                 ),
             };
-            Ok((ops_in(ops)?, claim))
+            let row = |r: &json::Value| match r.arr()? {
+                [id, n] => Some((id_of_text(id.str()?)?, uint_of(Some(n), "how many").ok()?)),
+                _ => None,
+            };
+            let stood = match v.get("stood") {
+                None => None,
+                Some(rows) => Some(crate::edit::Stood(
+                    (rows.arr())
+                        .and_then(|a| a.iter().map(row).collect())
+                        .ok_or("what stands here of a batch's file is a list of [id, how many]")?,
+                )),
+            };
+            Ok((ops_in(ops)?, (claim, stood)))
         }
-        None => Ok((ops_in(&v)?, None)),
+        None => Ok((ops_in(&v)?, (None, None))),
     }
 }
 
@@ -876,15 +894,23 @@ fn ops_in(v: &json::Value) -> Result<Vec<Op>, String> {
                     }
                 }
                 // #3728: rows into an array field (a land edit's changed terrain tiles).
-                Some("rows") => Op::Rows {
-                    node: node()?,
-                    field: uint_of(o.get("field"), "the rows' field")?,
-                    rows: match field_value(o.get("rows").ok_or("the rows")?)? {
+                Some(how @ ("rows" | "rows-out")) => {
+                    let node = node()?;
+                    let field = uint_of(o.get("field"), "the rows' field")?;
+                    let rows = match field_value(o.get("rows").ok_or("the rows")?)? {
                         Value::Array(rows) => rows,
                         _ => return Err("rows are an array".into()),
-                    },
-                },
-                _ => return Err("op is place, move, set, remove, doorway, link or rows".into()),
+                    };
+                    match how {
+                        "rows" => Op::Rows { node, field, rows },
+                        _ => Op::RowsOut { node, field, rows },
+                    }
+                }
+                _ => {
+                    return Err(
+                        "op is place, move, set, remove, doorway, link, rows or rows-out".into(),
+                    );
+                }
             })
         })
         .collect()
@@ -908,14 +934,14 @@ pub fn wire_edit(
             .map_err(|_| JsError::new("scope-not-16-bytes"))?,
     );
     let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
-    let (ops, claim) = batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
+    let (ops, with) = batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
     edit_intent(
         id,
         creator,
         sequence,
         basis,
         &crate::edit::wire::Asked::Batch(ops, None),
-        claim.as_ref(),
+        &with,
         false,
     )
 }
@@ -938,14 +964,14 @@ pub fn wire_edit_check(
             .map_err(|_| JsError::new("scope-not-16-bytes"))?,
     );
     let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
-    let (ops, claim) = batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
+    let (ops, with) = batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
     edit_intent(
         id,
         true,
         sequence,
         basis,
         &crate::edit::wire::Asked::Batch(ops, None),
-        claim.as_ref(),
+        &with,
         true,
     )
 }
@@ -972,20 +998,46 @@ pub fn wire_edit_asked(
     );
     let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
     // A step's batch may be sent under a claim (`{"claim", "ops"}`, #3701), as a batch may.
-    let (asked, claim) = match asked {
-        "undo" => (Asked::Undo, None),
-        "redo" => (Asked::Redo, None),
+    let (asked, with) = match asked {
+        "undo" => (Asked::Undo, (None, None)),
+        "redo" => (Asked::Redo, (None, None)),
         "step" => {
-            let (ops, claim) =
+            let (ops, with) =
                 batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
             (
                 Asked::Batch(ops, Some((build.to_owned(), step.to_owned()))),
-                claim,
+                with,
             )
         }
         _ => return Err(JsError::new("edit-asked: undo, redo or step")),
     };
-    edit_intent(id, true, sequence, basis, &asked, claim.as_ref(), false)
+    edit_intent(id, true, sequence, basis, &asked, &with, false)
+}
+
+/// #10541: a creator's undo (or, with `redo`, redo) of the one edit of this `first`, a number from the kept edits
+/// ([`wire_kept`]): the world turns that one or none. A library without this function cannot name one.
+#[wasm_bindgen(js_name = wireTurnOf)]
+pub fn wire_turn_of(
+    scope: &[u8],
+    counter: u64,
+    sequence: u64,
+    basis: &[u8],
+    redo: bool,
+    first: u64,
+) -> Result<Vec<u8>, JsError> {
+    use crate::edit::wire::Asked;
+    let scope = Scope(
+        scope
+            .try_into()
+            .map_err(|_| JsError::new("scope-not-16-bytes"))?,
+    );
+    let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
+    let asked = if redo {
+        Asked::RedoOf(first)
+    } else {
+        Asked::UndoOf(first)
+    };
+    edit_intent(id, true, sequence, basis, &asked, &(None, None), false)
 }
 
 /// #8862: the creator's question for the edits the world still keeps for undo: the newest with no `before`, else those
@@ -1005,7 +1057,7 @@ pub fn wire_edits_kept(
     );
     let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
     let asked = crate::edit::wire::Asked::Kept(before);
-    edit_intent(id, true, sequence, basis, &asked, None, false)
+    edit_intent(id, true, sequence, basis, &asked, &(None, None), false)
 }
 
 /// #8862: the kept edits of an answer frame (kind 6), newest first, as JSON: `{"edits": [{"first", "at", "state":
@@ -1093,10 +1145,11 @@ fn edit_intent(
     sequence: u64,
     basis: &[u8],
     asked: &crate::edit::wire::Asked,
-    claim: Option<&Name>,
+    (claim, stood): &With,
     check: bool,
 ) -> Result<Vec<u8>, JsError> {
-    use crate::edit::wire::{parameters_of, with_check, with_claim};
+    use crate::edit::wire::{parameters_of, with_check, with_claim, with_stood};
+    let parameters = with_claim(parameters_of(asked), claim.as_ref());
     let intent = Intent {
         actor: if creator {
             Actor::Creator(id)
@@ -1105,7 +1158,7 @@ fn edit_intent(
         },
         verb: Name::new(crate::edit::wire::VERB).ok_or_else(|| JsError::new("verb"))?,
         target: None,
-        parameters: with_check(with_claim(parameters_of(asked), claim), check),
+        parameters: with_check(with_stood(parameters, stood.as_ref()), check),
         sequence,
         basis: decode(basis).map_err(js)?.value,
         expiry: i64::MAX,
@@ -1235,6 +1288,7 @@ fn creator_kinds_and_covers(
     // #7412: a kind the world takes at its own revision is checked under the pin its things hold, with the boot
     // admissions above.
     crate::world_model::take_revisions(text, &mut kinds)?;
+    crate::world_model::things_hold(text, &mut kinds)?;
     for line in text.lines().map(str::trim) {
         if let Some([world, pin]) = line
             .strip_prefix("# souls-kind-taken ")
@@ -1558,7 +1612,7 @@ pub fn definition_kind() -> String {
 /// uses; the world does.
 #[wasm_bindgen(js_name = defineName)]
 pub fn define_name(record: &str) -> String {
-    match defined::read(record.as_bytes(), &|_| false) {
+    match defined::read_new(record.as_bytes(), &|_| false) {
         Ok(d) => format!(
             r#"{{"ok":true,"kind":{},"bytes":{}}}"#,
             json_str(&d.full),
@@ -1578,6 +1632,9 @@ fn ref_text(r: Ref) -> String {
         Ref::New(n) => format!("name {n}"),
     }
 }
+
+/// A kinds text, the kinds it gives a world and those it only names as known.
+type ReadKinds = (String, BTreeMap<String, Kind>, Rc<BTreeMap<String, Kind>>);
 
 type Why = (&'static str, String);
 
@@ -1609,27 +1666,30 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         Ok(o) => o,
         Err(e) => return no(None, "edit.batch", &e),
     };
+    // The kinds the world knows and does not have ([`crate::world_model::KIND_KNOWN`]).
+    let mut known = Rc::new(BTreeMap::new());
     let mut kinds: Option<BTreeMap<String, Kind>> = if kinds.trim().is_empty() {
         None
     } else {
         // The daemon checks each batch with the same kinds text: it is read once, while it stays the same.
         let mut last = copy.kinds.borrow_mut();
-        match last.as_ref().filter(|(text, _)| text == kinds) {
-            Some((_, k)) => Some(k.clone()),
-            None => match creator_kinds(kinds) {
-                Ok(k) => {
-                    *last = Some((kinds.to_owned(), k.clone()));
-                    Some(k)
-                }
+        if last.as_ref().is_none_or(|(text, ..)| text != kinds) {
+            let read =
+                creator_kinds(kinds).and_then(|k| Ok((k, crate::world_model::known_kinds(kinds)?)));
+            match read {
+                Ok((k, known)) => *last = Some((kinds.to_owned(), k, Rc::new(known))),
                 Err(e) => return no(None, "edit.kinds-text", &format!("{e:?}")),
-            },
+            }
         }
+        let (_, k, of) = last.as_ref().expect("just read");
+        known = Rc::clone(of);
+        Some(k.clone())
     };
     // The fields a rows operation merges into, read as the copy holds them and as the batch leaves them (`edit::check`).
     let targets: BTreeSet<(Ref, u64)> = ops
         .iter()
         .filter_map(|op| match op {
-            Op::Rows { node, field, .. } => Some((*node, *field)),
+            Op::Rows { node, field, .. } | Op::RowsOut { node, field, .. } => Some((*node, *field)),
             _ => None,
         })
         .collect();
@@ -1652,6 +1712,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         .collect();
     if let Some(k) = kinds.as_mut() {
         k.extend(copy_defined(&nodes));
+        crate::world_model::take_known(defines.keys().map(String::as_str), &known, k);
     }
     let root = nodes
         .iter()
@@ -1721,11 +1782,12 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 return Ok(());
             }
             let d = format!(
-                "{} ({}) does not admit {} ({}) (slot {slot:?})",
+                "{} ({}) does not admit {} ({}) (slot {slot:?}){}",
                 plain(parent),
                 ref_text(at),
                 plain(child),
-                ref_text(of)
+                ref_text(of),
+                slot.map_or(String::new(), |s| crate::edit::not_a_slot(pk, s))
             );
             Err(("edit.child-not-admitted", d))
         };
@@ -1771,13 +1833,20 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                                 "a kind is defined at the world's root".into(),
                             ));
                         }
+                        if let Some(full) = crate::edit::asked(fields) {
+                            if let Some(k) = &kinds {
+                                let has = k.keys().chain(defines.keys()).map(String::as_str);
+                                crate::edit::known_new(full, &known, has)?;
+                            }
+                            return Err(("", full.to_owned()));
+                        }
                         let Some(Value::Bytes(sent)) = fields.get(&defined::ENTRY) else {
                             return Err((
                                 "kind.invalid",
                                 "the definition is its record, as bytes".into(),
                             ));
                         };
-                        let d = defined::read(sent, &|ns| boot.contains(ns))?;
+                        let d = defined::read_new(sent, &|ns| boot.contains(ns))?;
                         if defines.contains_key(&d.full) {
                             return Err((
                                 "kind.collision",
@@ -1809,14 +1878,15 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     let (k, _) = named(*node)?;
                     crate::ground_palette::check(*field, &k, to)
                         .map_err(|why| (crate::ground_palette::UNKNOWN, why))?;
-                    written = crate::edit::write_size(None, written, to)
-                        .map_err(|r| (r.name, r.detail))?;
+                    written =
+                        crate::edit::write_size(None, written, crate::encode::encoded_len(to))
+                            .map_err(|r| (r.name, r.detail))?;
                     if targets.contains(&(*node, *field)) {
                         fields.insert((*node, *field), to.clone());
                     }
                     Ok(())
                 }
-                Op::Rows { node, field, rows } => {
+                Op::Rows { node, field, rows } | Op::RowsOut { node, field, rows } => {
                     if let Some((code, words)) = crate::fields::world_only(*field) {
                         return Err((code, words.into()));
                     }
@@ -1843,11 +1913,26 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                         Ref::Node(id) => nodes.get(id).and_then(|h| h.fields.get(field)),
                         Ref::New(_) => None,
                     });
-                    let to = crate::edit::merged_rows(now, rows).ok_or((
-                        "edit.rows",
-                        "rows go into a field of rows, each at least two values".to_owned(),
-                    ))?;
-                    written = crate::edit::write_size(None, written, &to)
+                    let left = match op {
+                        Op::RowsOut { .. } => Some(crate::edit::rows_out(now, rows)?),
+                        _ => None,
+                    };
+                    let to = match &left {
+                        Some(left) => crate::edit::rows_left(now, left),
+                        None => crate::edit::merged_rows(now, rows).ok_or((
+                            "edit.rows",
+                            "rows go into a field of rows, each at least two values".to_owned(),
+                        ))?,
+                    };
+                    // The world says for good: it alone knows whether it keeps the field in blocks.
+                    let alone = !fields.contains_key(&(*node, *field))
+                        && now.is_some_and(|v| crate::tree::in_blocks(*field, v))
+                        && crate::tree::in_blocks(*field, &to);
+                    let more = match &left {
+                        Some(left) => crate::edit::rows_out_size(left, &to, alone),
+                        None => crate::edit::rows_size(rows, &to, alone),
+                    };
+                    written = crate::edit::write_size(None, written, more)
                         .map_err(|r| (r.name, r.detail))?;
                     fields.insert((*node, *field), to);
                     Ok(())
@@ -1976,7 +2061,9 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         match step() {
             // A definition that passed: its full name is pinned for the rest of the batch.
             Err(("", full)) => {
-                if let (Some(k), Op::Place { fields, .. }) = (kinds.as_mut(), op)
+                if let (Some(k), Some(kind)) = (kinds.as_mut(), known.get(&full)) {
+                    k.insert(full.clone(), kind.clone());
+                } else if let (Some(k), Op::Place { fields, .. }) = (kinds.as_mut(), op)
                     && let Some(Value::Bytes(b)) = fields.get(&defined::ENTRY)
                     && let Ok(d) = defined::read(b, &|_| false)
                 {
@@ -2254,8 +2341,8 @@ pub struct WasmCopy {
     asked: BTreeMap<u64, Vec<Vec<u8>>>,
     /// What [`held`] last read of the copy's records, by hash.
     held: RefCell<HeldCache>,
-    /// The kinds text [`edit_check`] last read, as read.
-    kinds: RefCell<Option<(String, BTreeMap<String, Kind>)>>,
+    /// The kinds text [`edit_check`] last read, as read: the kinds of the world, and those it knows.
+    kinds: RefCell<Option<ReadKinds>>,
 }
 
 #[wasm_bindgen(js_class = Copy)]
@@ -2364,7 +2451,7 @@ impl WasmCopy {
     }
 
     /// Ends the sync: lets go what the scope no longer reaches, and gives R5's counts as JSON, with `heldBytes`, the
-    /// records a snapshot of the scope would fetch.
+    /// records held as [`WasmCopy::record`] gives them.
     pub fn finish(&mut self) -> Result<String, JsError> {
         let d = self
             .descent
@@ -2382,15 +2469,14 @@ impl WasmCopy {
             s.sent,
             s.got,
             s.held,
-            self.copy.held_bytes()
+            self.copy.held_whole_bytes()
         ))
     }
 
-    /// The record a hash names (hex), if held (R7 reads the copy through it).
+    /// The record a hash names (hex), if held (R7 reads the copy through it), a field in blocks as one record
+    /// ([`crate::sync::Copy::record_whole`]).
     pub fn record(&self, hash: &str) -> Option<Vec<u8>> {
-        self.copy
-            .record(&crate::encode::from_hex(hash).ok()?)
-            .map(<[u8]>::to_vec)
+        self.copy.record_whole(&crate::encode::from_hex(hash).ok()?)
     }
 
     /// Each scope node's hash, as JSON `{"<id's bytes hex>": "<hash hex>"}`.
@@ -2407,7 +2493,9 @@ impl WasmCopy {
 /// Where a moving node is at world time `t` (#3603): `field` is the node's course field ([`crate::schedule::F_COURSE`],
 /// 80) as its record holds it (the value's canonical bytes), `t` world µs. Gives `[x, y, z, vx, vy, vz]` in whole
 /// units (a `BigInt64Array`): its position in its parent's frame, µm, and its velocity, µm a second, read by the same
-/// formula the world reads ([`crate::schedule::course::place_at`]). Throws (`schedule-malformed`, the track's load refusals,
+/// formula the world reads ([`crate::schedule::course::place_at`]). Of a course that says its headings (#4932) a seventh
+/// number is the yaw it is turned to about +y in that frame, millidegrees, in place of the turn its node was placed
+/// with. Throws (`schedule-malformed`, the track's load refusals,
 /// `before-track-start`) when the field is not a course the world would move the node by; the node then stands where
 /// it was placed.
 #[wasm_bindgen(js_name = courseAt)]
@@ -2418,5 +2506,62 @@ pub fn course_at(field: &[u8], t: i64) -> Result<Vec<i64>, JsError> {
         Course::read(&v).ok_or_else(|| JsError::new("schedule-malformed: not a course"))?;
     let table = course.load().map_err(js)?;
     let (p, v) = table.at(t).map_err(js)?;
-    Ok(vec![p.x, p.y, p.z, v.x, v.y, v.z])
+    let mut out = vec![p.x, p.y, p.z, v.x, v.y, v.z];
+    out.extend(table.yaw(t).map_err(js)?);
+    Ok(out)
+}
+
+/// The values of one row [`roam_at`] gives.
+const ROAM_ROW: usize = 10;
+
+/// Where a thing the world itself moves is (#10179): `walk` and `change` are its node's fields
+/// [`crate::roam::F_ROAM`] (112) and [`crate::roam::F_ROAM_NOW`] (113; empty when it has none) as its record holds them
+/// (the values' canonical bytes). Gives `count` rows (at most 4096) from world time `from` on, `step` µs apart, each ten
+/// whole numbers (a `BigInt64Array`): x, y, z (µm, in its parent's frame), the way it faces (x, z, millionths), its speed
+/// (µm a second), what it walked on this way (µm), what it is doing (0 walks, 1 turns, 2 stands, 3 looks, 4 hurries,
+/// 5 waits) and the direction it sees somebody in (x, z, millionths; 0, 0 for nobody). Read by the same formula the
+/// world reads ([`crate::roam::Moved`]). Throws (`roam-malformed`) when the walk is none the world would move the thing
+/// by; it then stands where it was placed.
+#[wasm_bindgen(js_name = roamAt)]
+pub fn roam_at(
+    walk: &[u8],
+    change: &[u8],
+    from: i64,
+    step: i64,
+    count: usize,
+) -> Result<Vec<i64>, JsError> {
+    use crate::roam::{Doing, Moved};
+    let walk = decode(walk).map_err(js)?.value;
+    let change = match change {
+        [] => None,
+        bytes => Some(decode(bytes).map_err(js)?.value),
+    };
+    let moved = Moved::read(&walk, change.as_ref())
+        .ok_or_else(|| JsError::new("roam-malformed: not a walk"))?;
+    let mut out = Vec::with_capacity(count.min(4096) * ROAM_ROW);
+    for r in moved.window(from, step, count.min(4096)) {
+        let doing = match r.doing {
+            Doing::Walks => 0,
+            Doing::Turns => 1,
+            Doing::Stands => 2,
+            Doing::Looks => 3,
+            Doing::Hurries => 4,
+            Doing::Waits => 5,
+        };
+        let [sx, sz] = r.sees.unwrap_or([0, 0]);
+        let row: [i64; ROAM_ROW] = [
+            r.at.x,
+            r.at.y,
+            r.at.z,
+            r.facing[0],
+            r.facing[1],
+            r.speed,
+            r.went,
+            doing,
+            sx,
+            sz,
+        ];
+        out.extend(row);
+    }
+    Ok(out)
 }

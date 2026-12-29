@@ -1,17 +1,21 @@
 import type { HeldEntry } from '../../../mars/viewer/app/engine-view/held-entry.ts';
 import { heldMeshBounds, type HeldPicture } from '../../../mars/viewer/app/engine-view/held-projection.ts';
-import { heldKindOf, entityId } from './v2-engine/held-kind.ts';
-import type { PastThings } from './v2-engine/history-feed.ts';
+import { holdOf } from '../../../mars/viewer/app/engine-view/held-hold.ts';
+import { heldKindOf, entityId, isBox, type HeldKind } from './v2-engine/held-kind.ts';
+import { kindEntriesGeneration } from './v2-engine/kind-entries.ts';
+import type { Made, PastThings } from './v2-engine/history-feed.ts';
 import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-motion.ts';
 import {lockPose, paletteTint, applyLook} from './gen-mesh/vocab-look.ts';
 import { drawnMove, still } from './v2-engine/drawn-frame.ts';
+import { drivenThings } from './v2-engine/driven-things.ts';
 import { handStep } from './v2-engine/hand-step.ts';
 import type { LayerLike } from './v2-engine/world-state.ts';
 import {frozenMatrixWorld} from './rendering/FrozenMatrixWorld.ts';
+import { comesNew } from './rendering/newly-come.ts';
 // The entity world's picture (spec <eden4>/28 §8): terrain baked from the
 // same ground recipe the server uses, water, a horizon ring, and one mesh per
 // placed entity drawn from its def. Diffs arrive over the hub as
-// `{type:'edge', kind:'world-diff'}`; new or moved things ease in over ~2.5 s.
+// `{type:'edge', kind:'world-diff'}`; one thing placed on its own drops in (0.6 s).
 // Inactive (and invisible) on worlds that have no entity layer.
 import { noteModeration, noteSnapshotVersion } from './moderation-hidden.ts';
 import { godFeature, isFlagDef } from './god-ui/features.ts';
@@ -19,6 +23,7 @@ import { loadSnapshot } from './snapshot-wire.ts';
 import { snapshotModel } from './snapshot-model.ts';
 import { fixTerrain, fixedTerrain, oldViews, streamScene, streamSceneAsked } from './v2-engine/source/scene-offer.ts';
 import type { StreamSnapshot } from './v2-engine/source/stream-scene.ts';
+import type { SheetGround } from './v2-engine/source/sheet-ground.ts';
 import type { SnapshotDecoder, SnapshotDelta } from './snapshot-delta.ts';
 import * as THREE from 'three';
 import { TILE_M, TILE_N, Terrain, groundForTile, heightAt, waterLevelAt, type Ground } from '@souls/ground';
@@ -30,7 +35,10 @@ import { meshFor, type MeshBuilder, type MeshCtx } from './gen-mesh/index.ts';
 import { clearBuildingPrefetch, prefetchBuilding } from './gen-mesh/building.mesh.ts';
 import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
-import { animate, glowKind, hasMotion, quantizeGlow, steadyGlowAt, syncLightGlow } from './gen-mesh/motion.ts';
+import { roll, type Rolled } from './gen-mesh/rolling.ts';
+import { drawnWays } from '../../../mars/viewer/app/engine-view/way-gone.ts';
+import { animate, atWater, glowKind, hasMotion, isBoat, quantizeGlow, steadyGlowAt, syncLightGlow } from './gen-mesh/motion.ts';
+import { letGo, type LetGo } from './gen-mesh/afloat.ts';
 import { hasFlames } from './fx/flames.ts';
 import {lightDiffAhead} from './light-diff-clock.ts';
 import {wateringDiffAhead} from './watering-diff-clock.ts';
@@ -39,22 +47,31 @@ import {pourJets, spoutJets, waterJets} from './fx/water-jets.ts';
 import {setSteam, steam} from './fx/steam.ts';
 import {isGrowingDef, plantGroup, plantLookOf, posePlants, type PlantGroup, type PlantLook} from './fx/plant-growth.ts';
 import {itemDiffAhead} from './item-diff-clock.ts';
+import {ropeSwing,swinging} from './gen-mesh/struck-swing.ts';
 import {beginOpeningMotion,stepOpeningMotion,type OpeningMotion} from './opening-motion.ts';
 import { EntityInstancer, instanceable } from './EntityInstancer.ts';
+import { flatsOn, landGoesOn, plainBeyond } from './gen-mesh/beyond.ts';
 import { terrainColorFor, terrainColorDeferred, groundRealismFor, horizonBaseFor } from './gen-mesh/ground-palette.ts';
+import { ownShare } from './gen-mesh/own-ground.ts';
+import { OWN_GROUND, bareOwnGround } from './gen-mesh/own-ground-shader.ts';
 import { mottleSector } from './gen-mesh/terrain-mottle.ts';
+import { edgePaint } from './gen-mesh/areas.mesh.ts';
+import { viewPast } from './atmosphere/sky-depth.ts';
 import { applyWorldRealism } from './WorldEdenRealism.ts';
 import { stepSurfaceKit } from './WorldEdenSurfaceKit.ts';
-import { waterMaterial, waterMesh } from './gen-mesh/water.ts';
+import { seaMurk, waterMaterial, waterMesh } from './gen-mesh/water.ts';
 import { assetUrl, loadAsset } from './gen-mesh/gltf-assets.ts';
 import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
-import { eagerShas, planEager } from './gen-mesh/lazy-assets.ts';
+import { covered, dropLate, eagerShas, lateModels, planEager, planLate } from './gen-mesh/lazy-assets.ts';
+import { waitingThings } from './rendering/look/first-names.ts';
 import { progressiveNearM } from './quality-tier.ts';
 import { contextStamp } from './context-stamp.ts';
 import { arrivalMark, arrivalOver, liveOver } from './arrival-marks.ts';
 import { computeVertexNormals } from './gen-mesh/fast-geometry.ts';
 import { entityArrivalPose } from './entity-arrival.ts';
+import { placeBox, standing } from './camera/places.ts';
+import type { worldArrivalPose } from './arrival-shot.ts';
 import { keySeen, shapeWedgeDistance, viewFirst, viewWedge, type ViewWedge } from './arrival-view.ts';
 import type { PublicSite } from './WorldBuildSites.ts';
 import { LateBuildSites, SITE_REFINEMENT } from './build-sites-late.ts';
@@ -65,24 +82,37 @@ import { holdRainbow, isRainbowDef } from './atmosphere/rainbow-things.ts';
 import {WorldEntityStairs,pendingStairDiff} from './WorldEntityStairs.ts';
 import { ScatterPools } from './ScatterPools.ts';
 import { MotionInstancer } from './MotionInstancer.ts';
-import { StreamRing, sectorsWithin, sectorDistance } from './StreamRing.ts';
+import { StreamRing } from './StreamRing.ts';
+import { groundTime, type Heights } from './v2-engine/ground-time.ts';
+import type { GroundHost, GroundMaker } from './ground-maker.ts';
+import type { Colourer, FarGround } from './FarGround.ts';
+import { COLOURS_LATE_MS, LAND_BEYOND_M, blocksOf, landIn, landOfTiles, largeGround } from './ground-size.ts';
+import { landBeyond } from './land-beyond.ts';
+import { loadAlone } from './quietly.ts';
 /** #6812: a thing's yaw axis. */
 const UP = new THREE.Vector3(0, 1, 0);
 /** #8444: how far (m) a seat may be from a moving part, as built, and still ride it (a see-saw's seat is 2 cm over its plank). */
 const SEAT_ON_PART_M = 0.15;
+/** #11201: and how far (m) it is over that part's underside at the least: what hangs above a seat (a furled sail) or lies over a sleeper (a cover) carries nobody. */
+const SEAT_OVER_UNDERSIDE_M = 0.02;
 
 export type EntitySnapshot = { contract: string; worldId: string; seq: number; counter?: number; seed?: string; constants: WorldModel['constants']; state: WorldModel['state']; ground: Ground; defs: StoredDef[]; entities: Entity[]; tiles: Record<string, string>; assetBytes?: Record<string, number>; builds?: PublicSite[]; buildsRev?: number; now?: number };
 /** #8364 `handed`: the things this diff takes into a hand or sets down from one, drawn there and gone at once (no drop or
- *  rise): the hand has them the moment the layer has not, and the other way round (#8850: on the frame itself, `hands`). */
-type DiffMsg = { type: 'edge'; kind: 'world-diff'; seq: number; handed?: string[]; inPlace?: string[]; diff: { upserts: Entity[]; removes: string[]; defs: StoredDef[]; tiles: string[]; world?: Partial<WorldModel['state']> }; ground?: Ground; defs?: StoredDef[] };
+ *  rise): the hand has them the moment the layer has not, and the other way round (#8850: on the frame itself, `hands`).
+ *  `glides`: what the world itself moves (on a load that is carried), which goes to its new place until the next look.
+ *  `at`: when the page made it (ms, its own clock). */
+type DiffMsg = { type: 'edge'; kind: 'world-diff'; seq: number; at?: number; handed?: string[]; inPlace?: string[]; glides?: string[]; diff: { upserts: Entity[]; removes: string[]; defs: StoredDef[]; tiles: string[]; world?: Partial<WorldModel['state']> }; ground?: Ground; defs?: StoredDef[] };
 
 const SECTOR_TILES = 4;              // 4×4 tiles (256 m) per terrain mesh
 const TERRAIN_STEP = 2;              // metres between terrain vertices in the picture
 const WATER_SINK_M = 0.03;          // still water drawn this far below its level (no z-fighting with a rim at the level)
-const EASE_IN_S = 2.5, EASE_OUT_S = 0.6, DROP_M = 40;
-/** #6519: the things one edit places drop in one after another, in the order it lists them: STEP apart, all started
- *  within SPREAD. Drawing only: each is in the world (solid, usable) from the diff on. */
-export const ARRIVAL_STEP_S = 0.1, ARRIVAL_SPREAD_S = 1;   // #8151: 1 s (was 2), so a sentence is seen built within 5 s
+/** One thing placed on its own drops in from DROP_M over its place, at DROP_SCALE of its size: seen near its place from the
+ *  first picture, and standing after EASE_IN_S. Whatever else an edit changes (a move, another colour, many things at
+ *  once) is as the world has it in the first picture. Drawing only: a thing is in the world from the diff on. */
+const EASE_IN_S = 0.6, EASE_OUT_S = 0.6, DROP_M = 3, DROP_SCALE = 0.5;
+/** What the world itself moves comes to the page's looks place by place: it goes on at an even pace until the next one, a
+ *  little longer than the longer of the last two times between looks (ms), so that it does not stand still when one is late. */
+const GLIDE_FIRST = 250, GLIDE_MOST = 400, GLIDE_OVER = 1.15;
 const easeOut = (t: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
 /** P1 phones: motion that only changes a light's glow (lamps: ~790 on Eden 2026); no part of the thing moves. */
 const glowOnly = (def: StoredDef) => !!(def.components.light || def.components.lights) && !hasMotion({ ...def, components: { ...def.components, light: undefined, lights: undefined } } as StoredDef);
@@ -100,22 +130,45 @@ type Drawn = { cut?: boolean; opening?: OpeningMotion; interior?: Interior; inst
   /** PERF-EVENTLOOP: a steady lamp whose glow was not re-synced at the last level step (hidden or off screen then): synced when seen. */
   glowStale?: boolean;
   /** PERF-PASSES: a motion thing's view sphere (offset from its position, radius; measured once it has settled) for the view test. */
-  mo?: { ox: number; oy: number; oz: number; r: number }; settled?: boolean; frozen?: THREE.Object3D[]; thaw?: boolean; noFreeze?: boolean; sphere?: THREE.Sphere; offscreen?: boolean; shown?: boolean; obj: THREE.Object3D; from: { p: THREE.Vector3; s: number }; to: { p: THREE.Vector3; s: number }; t0: number; dur: number; removing?: boolean; defHash: string; world?: boolean; motion?: { entity: Entity; def: StoredDef; yaw: number; glowOnly: boolean } };
+  mo?: { ox: number; oy: number; oz: number; r: number }; settled?: boolean; frozen?: THREE.Object3D[]; thaw?: boolean; noFreeze?: boolean; sphere?: THREE.Sphere; offscreen?: boolean; shown?: boolean; obj: THREE.Object3D; from: { p: THREE.Vector3; s: number }; to: { p: THREE.Vector3; s: number }; t0: number; dur: number; glides?: number; removing?: boolean; defHash: string; world?: boolean; motion?: { entity: Entity; def: StoredDef; yaw: number; glowOnly: boolean } };
 
+let farGround: typeof import('./FarGround.ts') | null = null;
+const EVERY = { has: () => true };
+/** So long a real square waits for its neighbour where something lies on both; after that it is shown alone. */
+const TOGETHER_MS = 2000;
+/** Real ground so near the camera waits for nothing but a wide field on it (`SMALL_M2`): it is shown as soon as it is made, and what lies on it is laid
+ *  on it in that frame as far as `AT_ONCE_MS` go, small things first; the rest follows, a share of each frame (`followMs`). A field shown on other
+ *  ground than it lies on hung 0.8 m over a shore for up to 5 s on a slowed phone, so a square under one that the simple ground
+ *  misses by more than `HOLD_M` is held until the field is laid too, `HOLD_MS` at most: after that the ground comes and the field follows. */
+const NEAR_M = 100, AT_ONCE_MS = 30, FOLLOW_MS = 12, FOLLOW_MOST_MS = 30, FOLLOW_SHARE = 0.3, SMALL_M2 = 2500, HOLD_MS = 8000, HOLD_M = 0.1;
+const squareOf = (tile: string) => tile.split(',').map((v) => Math.floor(Number(v) / SECTOR_TILES)).join(',');
+/** How long the first picture waits for the full ground near its camera; what is late is drawn simply until it comes. */
+const LAND_FIRST_MS = 1500;
+/** #10191: the simple ground's own file, which only a large world's page loads; null where it does not come (the ground is
+ *  then drawn whole, and the next change of the ground asks again). */
+export async function loadFarGround() { return farGround ??= await loadAlone(() => import('./FarGround.ts')).catch(() => null); }
+
+const NONE: ReadonlySet<string> = new Set();
 export class WorldEntityLayer {
   readonly group = new THREE.Group();
   active = false;
+  /** The view the page opens on: the address's own, else worked out when things placed since the world began come (#10759). */
+  private opening: { eye: readonly number[]; target: readonly number[] } | null = null;
+  /** How the page frames the world it opens on (arrival-shot.ts). LiveWorld hands it over before it hands on the first change: the page's first part
+   *  does not carry that file. A layer nobody gives it to plans nothing for the view. */
+  opensOn: typeof worldArrivalPose | null = null;
+  /** The address names only a point to look at (place-link.ts): the page opens there, and nothing is planned for the view above. */
+  private elsewhere = false;
   /** The first build is under way (start): nothing to draw or diff yet. */
   building = false;
   /** P1 phones: the first build drew what is near the arrival and start() returned; the rest is drawn now, nearest first,
-   *  in small slices between frames. Edge diffs still wait for it (applyEdge). */
+   *  in small slices between frames. Of the edge diffs, those that bring something new wait for it (applyEdge). */
   filling = false;
   private model: WorldModel | null = null;
   /** Experimental distance streaming (StreamRing.ts): with
    *  a ring, start() draws only the things within `inner` m of the arrival camera, and every frame (streamFrom + update)
    *  streams in what the camera approaches and unloads what it left beyond `outer` (removed from its batch, pool or
-   *  instance slot at once; built again when it comes back). Terrain sectors stream the same way (full within `inner`,
-   *  coarse to `outer` + a sector, none beyond). Opt in with `?stream=<m>`; off by default at every world size.
+   *  instance slot at once; built again when it comes back). The ground is then drawn as a large world's is (`far`). Opt in with `?stream=<m>`; off by default at every world size.
    *  Distance alone is not a visibility bound: far geometry, shadows and offset children can still be visible. */
   streaming: { inner: number; outer: number } | null = null;
   private ring: StreamRing | null = null;
@@ -123,7 +176,6 @@ export class WorldEntityLayer {
   private streamQueue: string[] = []; private readonly streamQueued = new Set<string>();
   private unloadQueue: string[] = [];
   private readonly streamPending = new Map<string, Promise<void>>();
-  private sectorWork: { key: string; tiles: [number, number][]; full: boolean } | null = null;
   /** Probes and tests: what streaming did. */
   readonly streamStats = { built: 0, unloaded: 0, queued: 0, sectors: 0, sectorsDropped: 0, stepMs: 0, maxStepMs: 0, updates: 0 };
   /** The camera this frame (LiveWorld, before update): what the ring is evaluated around. */
@@ -162,15 +214,15 @@ export class WorldEntityLayer {
     const d = this.drawn.get(id); if (!d) return;
     this.forget(id);
     if (d.inst) this.instancer.remove(d.inst, id);
-    else { if (d.frozen) this.thaw(d); this.motionInstancer.untrack(d.obj); this.thingsGroup.remove(d.obj); disposeObject(d.obj); this.releaseGeometry(d.obj); }
+    else this.takeDown(d);
     this.drawn.delete(id); this.left(id); this.staticRevision++; this.streamStats.unloaded++;
   }
   /** Distinct picture/pool owners of geometry, including children attached after a lazy asset arrives. Pool prototypes
    * remain owners even when their last instance unloads. A replacement is retained before the previous owner leaves. */
   private readonly geoRefs = new Map<THREE.BufferGeometry, number>();
   private readonly geometryOwners = new Map<THREE.Object3D, { geometries: Set<THREE.BufferGeometry>; nodes: Set<THREE.Object3D>; added: () => void }>();
-  private retainGeometry(o: THREE.Object3D) {
-    if (!this.ring) return;
+  private retainGeometry(o: THREE.Object3D, laid = false) {
+    if (!this.ring && !laid && !this.geometryOwners.has(o)) return;
     const owner = this.geometryOwners.get(o) ?? { geometries: new Set<THREE.BufferGeometry>(), nodes: new Set<THREE.Object3D>(), added: () => this.retainGeometry(o) };
     this.geometryOwners.set(o, owner);
     o.traverse(c => {
@@ -195,8 +247,8 @@ export class WorldEntityLayer {
   private readonly onPoolGeometryAdded = (event: { target: THREE.Object3D }) => {
     if (!this.geometryOwners.has(event.target)) this.retainGeometry(event.target);
   };
-  /** Per frame under streaming: re-evaluate the ring when the camera moved, unload what left, draw what entered (nearest
-   *  first) and step the terrain sectors, all within STREAM_SLICE_MS so no frame grows a long task. */
+  /** Per frame under streaming: re-evaluate the ring when the camera moved, unload what left and draw what entered (nearest
+   *  first), within STREAM_SLICE_MS so no frame grows a long task. */
   private streamStep() {
     const ring = this.ring, m = this.model; if (!ring || !m || !this.streamEyeSet) return;
     const t0 = performance.now(), until = t0 + STREAM_SLICE_MS, x = this.streamEye.x, z = this.streamEye.z;
@@ -208,13 +260,10 @@ export class WorldEntityLayer {
       for (const id of enter) if (!this.streamQueued.has(id)) { this.streamQueued.add(id); this.streamQueue.push(id); const e = m.entities.get(id); if (e) fresh.push(e); }
       this.prefetchBuildings(m, fresh, this.streamPending);   // their geometry starts in the building workers now
     }
-    if (ring.centre) this.streamSectors(ring.centre.x, ring.centre.z);
-    // unloads first (they free what the builds need), then the terrain's own slice (a tile bake or a sector mesh: each is
-    // longer than a thing), then builds to their own budget; a frame never spends more than the two slices here
+    // unloads first (they free what the builds need), then builds to their own budget
     let k = 0;
     while (k < this.unloadQueue.length && performance.now() < until) { const id = this.unloadQueue[k++]; if (!ring.isWanted(id)) this.unload(id); }
     if (k) this.unloadQueue.splice(0, k);
-    this.sectorStep(performance.now() + STREAM_SECTOR_MS);
     if (this.streamQueue.length) {
       const until = performance.now() + STREAM_SLICE_MS;
       let i = 0, deferred = 0; const n = this.streamQueue.length;
@@ -224,7 +273,8 @@ export class WorldEntityLayer {
           if (!ring.isWanted(id)) { this.streamQueued.delete(id); continue; }
           const e = m.entities.get(id); if (!e) { this.streamQueued.delete(id); continue; }
           if (this.streamPending.has(id)) { this.streamQueue.push(id); if (++deferred >= n) break; continue; }   // its workers are not done: later
-          this.streamQueued.delete(id); this.draw(e, false); this.streamStats.built++;
+          if (!this.groundReady(e, until) || !this.partsReady(e, until, 'streamParts')) { i--; break; }   // goes on with it in the next frame
+          this.streamQueued.delete(id); this.draw(e, false); this.dropParts('streamParts'); this.streamStats.built++;
         }
       });
       if (i) this.streamQueue.splice(0, i);
@@ -232,32 +282,172 @@ export class WorldEntityLayer {
     this.streamStats.queued = this.streamQueue.length;
     const ms = performance.now() - t0; this.streamStats.stepMs = ms; if (ms > this.streamStats.maxStepMs) this.streamStats.maxStepMs = ms;
   }
-  /** Which terrain sectors the camera needs: full within `inner`, coarse to `outer` + one sector, dropped beyond `outer` +
-   *  two. One sector's work per frame (sectorStep): a coarse sector is one step; a full one bakes its tiles a few per frame
-   *  first, then draws (a 16-tile sector baked in one go was a 100 ms+ task). */
-  private streamSectors(x: number, z: number) {
-    const m = this.model!, ring = this.ring!; if (this.sectorWork) return;
-    const sectorM = SECTOR_TILES * TILE_M, extent = m.ground().extent;
-    for (const [key, mesh] of this.sectors) if (sectorDistance(key, x, z, sectorM) > ring.outer + 2 * sectorM) { this.terrainGroup.remove(mesh); mesh.geometry.dispose(); this.sectors.delete(key); this.coarse.delete(key); this.streamStats.sectorsDropped++; }
-    for (const key of sectorsWithin(x, z, ring.inner, sectorM, extent)) if (!this.sectors.has(key) || this.coarse.has(key)) { this.sectorWork = { key, tiles: this.sectorTiles(key), full: true }; return; }
-    for (const key of sectorsWithin(x, z, ring.outer + sectorM, sectorM, extent)) if (!this.sectors.has(key)) { this.sectorWork = { key, tiles: [], full: false }; return; }
+  /** #10191: the simple ground of a large world (FarGround.ts); its real ground is drawn near the camera only. Null where the
+   *  ground is drawn whole: nothing here runs then. */
+  private far: FarGround | null = null;
+  /** #10191: where the page holds only the near ground's tiles, what it holds (sheet-ground.ts); and the tiles whose drawn
+   *  ground is to be laid anew, once nothing else is being built. */
+  private land: SheetGround | null = null;
+  private landChanged = new Set<string>();
+  /** How far the camera must see (m): in a large world from one corner over the land drawn past the other; 0 where the usual
+   *  view is enough (`seeTo`). */
+  viewEnd = 0;
+  private groundWork: { key: string; steps: Generator<void, THREE.Mesh>; mesh: THREE.Mesh | null; ready: boolean; made?: number; lay?: Generator<void>; laid?: boolean; wide?: boolean; heldFrom?: number } | null = null;
+  /** Points of the screen that a metre fills at a metre's distance, from the last picture. */
+  private perM = 1300;
+  /** Whether this world's ground is drawn by distance: a large one, or any under `?stream=<m>`; `?stream=0` never. */
+  private farGroundOn(): boolean {
+    const q = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('stream');
+    // a ground that comes in sheets has no other full tiles than those near the camera, whatever its size
+    return !!this.land || !this.immutable && q !== '0' && q !== 'off' && (!!this.ring || largeGround(this.model!.ground().extent));
   }
-  private sectorTiles(key: string): [number, number][] {
-    const m = this.model!, [bx0, bz0, bx1, bz1] = m.ground().extent, [sx, sz] = key.split(',').map(Number);
-    const tx0 = Math.max(Math.floor(bx0 / TILE_M), sx * SECTOR_TILES), tz0 = Math.max(Math.floor(bz0 / TILE_M), sz * SECTOR_TILES);
-    const tx1 = Math.min(Math.ceil(bx1 / TILE_M) - 1, sx * SECTOR_TILES + SECTOR_TILES - 1), tz1 = Math.min(Math.ceil(bz1 / TILE_M) - 1, sz * SECTOR_TILES + SECTOR_TILES - 1);
-    const out: [number, number][] = []; for (let tz = tz0; tz <= tz1; tz++) for (let tx = tx0; tx <= tx1; tx++) out.push([tx, tz]);
+  /** Until `until`: gives back the real ground of squares the camera left, then goes on with the nearest one missing. */
+  private groundStep(until: number) {
+    const far = this.far; if (!far || !this.streamEyeSet) return;
+    if (this.landChanged.size) { const tiles = this.landChanged; this.landChanged = new Set(); this.rebuildTerrain(tiles); this.groundChanges.count++; return; }
+    // the tiles are asked for before the square is drawn from them, and kept as long as it can be drawn
+    if (this.land) this.land.want(far.wanted(this.streamEye, this.perM, EVERY));
+    const made = this.groundMade, wanted = far.wanted(this.streamEye, this.perM, made.size ? { has: (k) => this.sectors.has(k) || made.has(k) } : this.sectors), want = new Set(wanted);
+    for (const key of [...this.sectors.keys()]) if (!want.has(key)) { this.dropSector(key); this.streamStats.sectorsDropped++; }
+    for (const key of [...made.keys()]) if (!want.has(key)) this.dropMade(key);
+    const more = this.followMs(until);
+    // however long the next one takes; near the camera only for one that is near too: what is further off hangs where nobody is close to it
+    if (made.size) { const t0 = performance.now(), near = [...made.keys()].some((k) => this.underEye(k)), due = near ? this.alsoUnder(wanted) : undefined; if (near ? !due || !this.underEye(due) || t0 - this.heldSince > HOLD_MS : t0 - this.madeSince > TOGETHER_MS) { this.showMade(); return; } }
+    const here = wanted.find((k) => !this.sectors.has(k) && !made.has(k) && (!this.land || this.land.held(k)) && this.underEye(k)); let w = this.groundWork;
+    if (w && (!want.has(w.key) || here && !this.underEye(w.key))) { this.dropWork(); w = null; }
+    // the fields follow once every square near the camera is made: that one comes first, with all its time; then what is far
+    if (this.following && !(here && !w?.mesh)) { const t = performance.now(); this.follow(t + more); if (!here) return; until += performance.now() - t; }
+    if (!w) {
+      const next = here ?? (made.size ? this.alsoUnder(wanted) : undefined); if (made.size && !next) { this.showMade(); return; }
+      const key = next ?? wanted.find((k) => !this.sectors.has(k) && (!this.land || this.land.held(k))); if (!key) { if (this.ahead.size) this.dropAhead(); far.sharpen(this.streamEye, this.farColours()); return; } // all there: a square's finer colours
+      const [sx, sz] = key.split(',').map(Number), work: NonNullable<typeof this.groundWork> = { key, mesh: null, ready: false, steps: this.sectorMeshSteps(sx, sz, this.tileRange(), true, TERRAIN_STEP, false, () => { work.ready = true; }) };
+      w = this.groundWork = work;
+    }
+    while (!w.mesh && performance.now() < until) { const r = w.steps.next(); if (r.done) w.mesh = r.value; }
+    // what lies on the square is laid on its real ground beside what is seen, a few ms a frame; both change in one frame
+    const lies = !!w.mesh && !!this.land?.rough(w.key), eye = this.underEye(w.key), held = eye && lies && this.holds(w), near = eye && !held; if (held) until = Math.max(until, performance.now() + more);
+    if (lies && !w.laid && !(near && w.ready)) { w.lay ??= this.layAhead(w.key); while (!w.laid && performance.now() < until) w.laid = !!w.lay.next().done; if (!w.laid && !near) return; }
+    // a worker finishes its colours: it takes the simple form's place once it looks as it will stay
+    if (w.mesh && !w.ready && performance.now() - (w.made ??= performance.now()) > COLOURS_LATE_MS) (w.mesh.userData.finish as () => void)();   // no answer: the colours it has; the finer ones may still come
+    if (!w.mesh || !w.ready) return;
+    if (near) { w.lay?.return(undefined); this.groundWork = null; this.placeSector(w.key, w.mesh); this.streamStats.sectors++; if (lies) { this.following = this.layNext(w.key, this.following); this.follow(performance.now() + AT_ONCE_MS); } return; }
+    if (lies) { const lay = this.layAhead(w.key); if (!lay.next().done) { w.lay = lay; w.laid = false; return; } }   // other tiles under them came meanwhile
+    made.set(w.key, w.mesh); this.groundWork = null; if (made.size === 1) this.madeSince = performance.now();
+    // a road over two squares lies on the real ground of both: they are shown together, or it would hang over the second one
+    if (!lies || !this.alsoUnder(wanted)) this.showMade();
+  }
+  /** Real squares that wait for the one beside them (`alsoUnder`). */
+  private readonly groundMade = new Map<string, THREE.Mesh>(); private madeSince = 0;
+  /** Since when ground near the camera has been held for a field, 0: none is; and when the last step was. */
+  private heldSince = 0; private steppedAt = 0;
+  /** Whether this near square waits for a wide field that is drawn on it and lies on other ground. */
+  private holds(w: NonNullable<typeof this.groundWork>): boolean {
+    if (!(w.wide ??= this.far!.missOf(w.key) > HOLD_M && [...this.offOn(w.key)].some(([, , , size]) => size > SMALL_M2))) return false;
+    const now = performance.now(); this.heldSince = w.heldFrom ??= this.groundMade.size && this.heldSince || now; return now - w.heldFrom <= HOLD_MS;
+  }
+  /** So much of this frame goes into what is laid near the camera: a slow device gets as big a part of its longer frames, or it would wait four times as long (`until` moves on by a frame each frame). */
+  private followMs(until: number): number { const dt = until - this.steppedAt; this.steppedAt = until; return Math.min(FOLLOW_MOST_MS, Math.max(FOLLOW_MS, dt * FOLLOW_SHARE)); }
+  private showMade() {
+    this.heldSince = 0;
+    const now = new Set(this.groundMade.keys()); for (const [key, mesh] of this.groundMade) { this.placeSector(key, mesh); this.streamStats.sectors++; } this.groundMade.clear();
+    // what lies only on a square still under way waits for that one
+    const later = [...this.ahead].filter(([, p]) => !this.squaresUnder(p.e, p.builder)?.some((k) => now.has(k))); for (const [id] of later) this.ahead.delete(id);
+    for (const [id, p] of [...this.ahead]) if (this.drawn.get(id)?.world && this.model!.entities.get(id) === p.e) this.draw(p.e, false, true);
+    this.dropAhead(); for (const [id, p] of later) this.ahead.set(id, p);
+  }
+  private underEye(key: string): boolean { const { blocks: b } = this.far!, [x, z] = key.split(',').map(Number), e = this.streamEye; return this.far!.distance((z - b.z) * b.nx + x - b.x, e.x, e.y, e.z) <= NEAR_M; }
+  /** What lies on near squares that were shown, but not on their real ground yet: laid on it one after another (`NEAR_M`). */
+  private following: Generator<void> | null = null;
+  private follow(until: number) { const f = this.following; while (f && this.following === f && performance.now() < until) if (f.next().done) this.following = null; }
+  /** A new square's small things first (`SMALL_M2`, whatever builds them); then what was under way goes on, a half-built field too; then its wide fields. */
+  private *layNext(square: string, before: Generator<void> | null): Generator<void> { yield* this.layBehind(square, true); if (before) yield* before; yield* this.layBehind(square); }
+  /** What is drawn on this square and lies on other ground than its real one, with its size on the ground (m²; no shape: without end). */
+  private *offOn(square: string): Generator<[Entity, StoredDef, MeshBuilder, number]> {
+    const m = this.model!, tiles = new Set(this.sectorTiles(square).map(([x, z]) => `${x},${z}`));
+    for (const e of m.entities.values()) {
+      if (e.in.parent !== 'world' || !this.drawn.get(e.id)?.world || !this.reaches(e, tiles)) continue; const def = m.resolvedDef(e.def), builder = def && this.builderFor(e, def); if (!def || !builder) continue;
+      const b = shapeBounds(e); if (!this.rightHere(this.drawn.get(e.id)!.obj.userData.laidOn, e, builder, square)) yield [e, def, builder, b ? (b[2] - b[0]) * (b[3] - b[1]) : Infinity];
+    }
+  }
+  private *layBehind(square: string, small = false): Generator<void> {
+    const m = this.model!, off = [...this.offOn(square)].filter((q) => !(small && q[3] > SMALL_M2)), right = (e: Entity, builder: MeshBuilder) => this.rightHere(this.drawn.get(e.id)?.obj.userData.laidOn, e, builder);
+    for (const [e, def, builder] of off.sort((a, b) => a[3] < b[3] ? -1 : +(a[3] > b[3]))) {
+      const there = () => m.entities.get(e.id) === e && !!this.drawn.get(e.id)?.world && !right(e, builder);
+      while (there()) { // begun again when other tiles came under it meanwhile
+        const had = this.ahead.get(e.id); if (had?.e !== e || !this.rightHere(had.laidOn, e, builder)) { yield* this.layOne(e, def, builder); const p = this.ahead.get(e.id); if (p && p.laidOn !== undefined && !this.rightHere(p.laidOn, e, builder)) continue; }
+        if (there()) this.draw(e, false, true); break;
+      }
+      yield;
+    }
+  }
+  /** Lays one thing on the ground that is here now, in steps where its builder has some, for `build` to take. */
+  private *layOne(e: Entity, def: StoredDef, builder: MeshBuilder): Generator<void> {
+    const p = this.partOf(e, def, builder), had = this.ahead.get(e.id); if (had) { dropPart(had); this.ahead.delete(e.id); } if (!p) return;
+    try { p.obj = p.steps ? yield* p.steps : builder.build(p.ctx); } catch (error) { p.error = error ?? Error('build failed'); }
+    p.done = true; this.ahead.set(e.id, p);
+  }
+  private dropMade(key: string) { const mesh = this.groundMade.get(key); if (mesh) { disposeSector(mesh); this.groundMade.delete(key); } }
+  /** The nearest square whose tiles are here, not made yet, on which something lies that was laid for the squares made. */
+  private alsoUnder(wanted: string[]): string | undefined {
+    const land = this.land; if (!land || !this.ahead.size) return undefined;
+    const under = new Set<string>(); for (const p of this.ahead.values()) for (const k of this.squaresUnder(p.e, p.builder) ?? []) under.add(k);
+    return wanted.find((k) => under.has(k) && !this.sectors.has(k) && !this.groundMade.has(k) && land.held(k) && land.rough(k));
+  }
+  /** Pictures laid on the ground of the square that is being made, until it is shown (`layAhead`). */
+  private readonly ahead = new Map<string, Part>();
+  private *layAhead(square: string): Generator<void> {
+    const m = this.model!, tiles = new Set([square, ...this.groundMade.keys()].flatMap((k) => this.sectorTiles(k).map(([x, z]) => `${x},${z}`)));
+    for (const e of [...m.entities.values()]) {
+      if (e.in.parent !== 'world' || !this.drawn.get(e.id)?.world || m.entities.get(e.id) !== e || !this.reaches(e, tiles)) continue;
+      const def = m.resolvedDef(e.def), builder = def && this.builderFor(e, def); if (!def || !builder) continue;
+      const had = this.ahead.get(e.id); if (this.rightHere(this.drawn.get(e.id)!.obj.userData.laidOn, e, builder, square) || had?.e === e && this.rightHere(had.laidOn, e, builder, square)) continue;   // it lies on this ground already
+      yield* this.layOne(e, def, builder); yield;
+    }
+  }
+  private dropAhead() { for (const p of this.ahead.values()) dropPart(p); this.ahead.clear(); }
+  /** How often each square's tiles, or its simple form, came. */
+  private readonly landCame = new Map<string, number>();
+  /** Which ground object it is: after a new connection another one counts from nothing. */
+  private lands = 0;
+  /** The ground a picture is laid on, where it comes in sheets: which squares under it are real, and which of their tiles. As
+   *  long as this is the same, the picture would be the same: one that spans many squares is not built again for each. */
+  private laidOn(e: Entity, builder: MeshBuilder): string | undefined {
+    const land = this.land, m = this.model!; if (!land || !builder.world) return undefined;
+    const squares = this.squaresUnder(e, builder); if (!squares) return landOf(m.ground());
+    let on = `${this.lands} ${landOf(m.ground())}`;
+    for (const k of squares) { const what = land.held(k) ? 'square' : 'sheet'; on += ` ${what[1]}${this.landCame.get(`${what} ${k}`) ?? 0}`; }
+    return on;
+  }
+  /** Whether a picture laid on `was` lies right wherever real ground is seen or about to be: on the squares shown, made and `making`. */
+  private rightHere(was: string | undefined, e: Entity, builder: MeshBuilder, making?: string): boolean {
+    const on = this.laidOn(e, builder); if (was === undefined || on === undefined) return false; if (was === on) return true;
+    const squares = this.squaresUnder(e, builder); if (!squares) return false;
+    const a = was.split(' '), b = on.split(' '), head = b.length - squares.length; if (a.length !== b.length) return false;
+    return b.every((v, i) => a[i] === v || i >= head && squares[i - head] !== making && !this.sectors.has(squares[i - head]) && !this.groundMade.has(squares[i - head]));
+  }
+  /** The squares whose ground a thing's picture is laid on; null: it reads none. */
+  private squaresUnder(e: Entity, builder: MeshBuilder): string[] | null {
+    const b = shapeBounds(e), side = SECTOR_TILES * TILE_M, [x0, z0, x1, z1] = this.model!.ground().extent, end = (v: number) => Math.ceil(v / side) - 1, out: string[] = [];
+    if (!b && builder.ground === 'none') return null;
+    const X0 = Math.floor(Math.max(x0, b?.[0] ?? x0) / side), X1 = Math.min(end(x1), b ? Math.floor(b[2] / side) : Infinity), Z0 = Math.floor(Math.max(z0, b?.[1] ?? z0) / side), Z1 = Math.min(end(z1), b ? Math.floor(b[3] / side) : Infinity);
+    for (let z = Z0; z <= Z1; z++) for (let x = X0; x <= X1; x++) if (b || builder.ground !== 'edge' || x === X0 || x === X1 || z === Z0 || z === Z1) out.push(`${x},${z}`);
     return out;
   }
-  private sectorStep(until: number) {
-    const w = this.sectorWork, m = this.model; if (!w || !m) return;
-    while (w.tiles.length && performance.now() < until) { const [tx, tz] = w.tiles.pop()!; m.terrain.tile(tx, tz); }   // bakes what is not baked yet
-    if (w.tiles.length) return;
-    const [bx0, bz0, bx1, bz1] = m.ground().extent, [sx, sz] = w.key.split(',').map(Number);
-    const t: [number, number, number, number] = [Math.floor(bx0 / TILE_M), Math.floor(bz0 / TILE_M), Math.ceil(bx1 / TILE_M) - 1, Math.ceil(bz1 / TILE_M) - 1];
-    this.placeSector(w.key, this.sectorMesh(sx, sz, t, true, w.full ? TERRAIN_STEP : COARSE_STEP, !w.full));
-    if (w.full) this.coarse.delete(w.key); else this.coarse.add(w.key);
-    this.sectorWork = null; this.streamStats.sectors++;
+  /** Draws from what the page holds of a large world's ground, and hears of what comes. */
+  private landFrom(land: SheetGround | null) {
+    if (this.land) this.land.on = null; this.land = land; this.landChanged.clear(); this.landCame.clear(); this.lands++; if (!land) return;
+    // a square that is not drawn from its tiles yet is made by groundStep; one it is making is begun again, not finished from two grounds
+    land.on = (tiles, what) => {
+      for (const square of new Set([...tiles].map(squareOf))) { const k = `${what} ${square}`; this.landCame.set(k, (this.landCame.get(k) ?? 0) + 1); if (this.groundWork?.key === square) this.dropWork(); this.dropMade(square); }
+      for (const k of tiles) if (what === 'sheet' || this.sectors.has(squareOf(k))) this.landChanged.add(k);
+    };
+  }
+  private tileRange([x0, z0, x1, z1]: readonly number[] = this.model!.ground().extent): [number, number, number, number] { return [Math.floor(x0 / TILE_M), Math.floor(z0 / TILE_M), Math.ceil(x1 / TILE_M) - 1, Math.ceil(z1 / TILE_M) - 1]; }
+  private sectorTiles(key: string): [number, number][] {
+    const [bx0, bz0, bx1, bz1] = this.tileRange(), [sx, sz] = key.split(',').map(Number);
+    const tx0 = Math.max(bx0, sx * SECTOR_TILES), tz0 = Math.max(bz0, sz * SECTOR_TILES), tx1 = Math.min(bx1, sx * SECTOR_TILES + SECTOR_TILES - 1), tz1 = Math.min(bz1, sz * SECTOR_TILES + SECTOR_TILES - 1);
+    const out: [number, number][] = []; for (let tz = tz0; tz <= tz1; tz++) for (let tx = tx0; tx <= tx1; tx++) out.push([tx, tz]);
+    return out;
   }
   private readonly stairContacts=new WorldEntityStairs();
   clearSupplementalStairs(){this.stairContacts.clearObservation();}
@@ -398,6 +588,7 @@ export class WorldEntityLayer {
       for(const o of leaf.parts)o.rotation.y=angle;d.obj.updateMatrixWorld(true);
       this.stats.leafWrites++;
     }
+    this.swingRopes(tick*dt*1e6);
     // entry 42: this runs after update(), which saw last frame's moving containers: a drawer whose hand just let go shows
     // what is in it where it is now (shut: hidden; open: at its place), never one frame back at the open place
     for(const [id,box] of this.keptIn){
@@ -411,6 +602,21 @@ export class WorldEntityLayer {
     this.peeled=peeled;
   }
   private peeled=new Set<THREE.Object3D>();
+  /** #11231: a rung thing's rope swings from the stroke that is heard, at the world time shown (gen-mesh/struck-swing.ts). While it
+   *  swings the thing is not at rest, so it is not frozen; the next call puts the rope back as it hung (`tugged`). Looking back, a
+   *  thing whose state was another then is drawn by a picture of then (`past`), today's own hidden: the one that is shown swings. */
+  private swingRopes(now:number){
+    const swung=new Set<THREE.Object3D>(),rope=(o:THREE.Object3D)=>o.getObjectByName('role:rope'); // rung again while it swings, it swings by both
+    for(const s of swinging(now)){
+      let near:Drawn|null=null,best=1,hangs:THREE.Object3D|undefined;const far=(p:THREE.Vector3)=>Math.hypot(p.x-s.place[0],p.y-s.place[1],p.z-s.place[2]);
+      for(const{made}of this.past.values()){const o=made?.object,m=o?.visible?far(o.position):1,r=m<best&&rope(o!);if(r){best=m;hangs=r;}}
+      if(hangs)best-=.01; // today's own hangs hidden at the same place
+      for(const d of this.drawn.values()){const m=far(d.to.p);if(m>=best||d.removing)continue;const r=rope(d.obj);if(r){best=m;near=d;hangs=r;}}
+      if(!hangs)continue;
+      if(near){if(near.frozen)this.thaw(near);near.settled=false;if(near.id!==undefined)this.live.add(near.id);}
+      hangs.rotation.x=(swung.has(hangs)?hangs.rotation.x:0)+ropeSwing((now-s.at)/1e6);swung.add(hangs);this.tugged.add(hangs);
+    }
+  }
   private readonly leaves=new WeakMap<THREE.Object3D,{parts:THREE.Object3D[];angle:number}>();
   private readonly lockParts=new WeakMap<THREE.Object3D,{o:THREE.Object3D;role:string}[]>();
   /** Entry 32: a lock turning under a hand. Until the turn's end the world still has the old state, so the drawn lock
@@ -446,8 +652,9 @@ export class WorldEntityLayer {
   redrawTagged(tag:string){const m=this.model;if(!m)return;for(const id of [...this.drawn.keys()]){   // a copy: draw() deletes and re-adds the key (a live Map iterator would visit it again, forever)
     const e=m.entities.get(id),def=e&&m.resolvedDef(e.def);if(e&&def?.tags.includes(tag))this.draw(e,false,true);}}
   /** Does this placed thing publish a lamp pool or a lighthouse beam (world-env's scan)? */
-  private lit(id:string){const e=this.model?.entities.get(id),def=e&&this.model!.resolvedDef(e.def);return !!def&&(defLights(def.components).length>0||!!def.tags?.includes('lighthouse'));}
-  /** M01: bumped only by a diff that can change a lamp pool (world-env's immediate repaint); other diffs keep its 2 Hz gate. */
+  private lit(id:string){const e=this.model?.entities.get(id);return !!e&&this.shines(e);}
+  private shines(e:Entity){const def=this.model?.resolvedDef(e.def);return !!def&&(defLights(def.components).length>0||!!def.tags?.includes('lighthouse'));}
+  /** M01: bumped only by a diff, or a moment of the past (`pastThings`), that can change a lamp pool (world-env's immediate repaint); other diffs keep its 2 Hz gate. */
   lightSeq = 0;
   /** Entry 42: show or hide a stored thing where its drawn object is now (instanced or not). */
   private showKept(id:string,k:Drawn,shown:boolean){
@@ -485,8 +692,12 @@ export class WorldEntityLayer {
   private now = 0;
   /** #6519: the viewer asked for reduced motion (prefers-reduced-motion, live): things appear and go without the drop. */
   reducedMotion: () => boolean = (() => { const q = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null; return () => q?.matches ?? false; })();
-  /** #6519: while a diff is drawn, the things that drop in, in the order it lists them (applyDiff staggers their starts). */
-  private arriving: Drawn[] | null = null;
+  /** The thing that drops in while a diff is drawn, with what is in or on it; nearly always none (`placedAlone`). */
+  private dropping: ReadonlySet<string> = NONE;
+  /** What glides to its place while a diff is drawn (DiffMsg `glides`), with what is in or on it. */
+  private gliding: ReadonlySet<string> = NONE;
+  /** What this diff sets down from a hand, with all that is on it: it was seen there until now. */
+  private fromHand: ReadonlySet<string> = NONE;
   private readonly api: (p: string) => string;
   constructor(api: (p: string) => string) {
     for (const pool of [this.instancer, this.scatterPools, this.motionInstancer]) pool.group.addEventListener('childadded', this.onPoolGeometryAdded);
@@ -573,7 +784,7 @@ export class WorldEntityLayer {
     if (typeof delta.counter === 'number') m.seq = delta.counter;
     this.seq = delta.seq;
     this.sites.reset((delta.builds ?? []) as PublicSite[], delta.buildsRev ?? 0, delta.now);
-    // entities: a record that differs from ours is replaced and drawn again (eased only when it is new to the picture)
+    // entities: a record that differs from ours is replaced and drawn again (a building site's own easing only when it is new to the picture)
     const existingParents = new Set(delta.upserts.map(e => e.in.parent).filter(id => m.entities.has(id)));
     const queue: { id: string; ease: boolean }[] = [], upserted = new Set<string>();
     for (const e of delta.upserts as unknown as Entity[]) {
@@ -618,13 +829,17 @@ export class WorldEntityLayer {
       ageNow(snap, r); }}} catch { onSnapshot?.(); return; }
     if (signal.aborted || snap.contract !== 'world/1') return;
     noteUploadSizes(snap.assetBytes);   // CDN4
+    if (snap.ground && largeGround(snap.ground.extent)) void loadFarGround();
     // Keep the old model visible until all new records exist; aborting a sliced load cannot publish half a world.
     try { this.model = await snapshotModel({ constants: snap.constants, state: snap.state, seed: snap.seed ?? 'viewer', seq: snap.counter ?? 0, editSeq: snap.seq, defs: snap.defs, entities: snap.entities, ground: snap.ground }, signal, nextTask); } catch (error) { if (signal.aborted) return; throw error; }
-    if (this.fromStream) fixTerrain(this.model.terrain, (snap as unknown as StreamSnapshot).heights);
+    // the ground: all of it at once, followed by ground-maker.ts; or a large world's, which says itself what changed (landFrom)
+    if (this.fromStream) { const { heights } = snap as unknown as StreamSnapshot, land = 'want' in heights ? heights : null; fixTerrain(this.model.terrain, heights); this.groundShown = land ? null : heights as Heights; this.landFrom(land); this.boxTaken = null; this.formNext = null; }
     arrivalMark('snapshot-model-ready');
+    { const m = this.model; this.instancer.coming = () => [...new Set([...m.entities.values()].map((e) => e.def))].map((ref) => m.resolvedDef(ref)); }
     // PERF-STREAM: by distance from here on (a frozen context capture is never streamed: it draws the whole world once)
     this.streaming = this.immutable ? null : this.streamOption();
     this.ring = this.streaming ? new StreamRing(this.streaming) : null;
+    if (this.farGroundOn()) { await loadFarGround(); if (signal.aborted) return; }   // #10191: under way since the snapshot came
     // lane PERF-SNAPSHOT: the snapshot's arrival used to be one main-thread task of ~0.4 s on Eden 2026 (parse, model, the
     // eager plan, the building prefetch and the whole terrain bake); it is now a few, with the main thread free between
     // them like the build slices below, and the terrain bake takes the same slices. `building` from here (LiveWorld draws
@@ -635,17 +850,19 @@ export class WorldEntityLayer {
     // the loading bar's total: VOCAB-MECH lazy GLBs (gen-mesh/lazy-assets.ts) — only the eager set, nearest the arrival
     // lane PERF: nearest the arrival target (entity-arrival.ts frames the centre of what was built; ?at= for shots), not the origin
     const m0 = this.model, q = new URLSearchParams(location.search), at = q.get('at')?.split(',').map(Number), eyeQ = q.get('eye')?.split(',').map(Number);
-    const pose = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : entityArrivalPose(this.viewBounds(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
+    const pose = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : entityArrivalPose(this.arrivalBox(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
+    this.opening = pose.target === at ? pose : null; this.elsewhere = !this.opening && q.has('at');
     // t4-phone-new: on a phone, what the arrival camera sees (arrival-view.ts): the poster waits only for the GLBs in view
     const view = progressiveNearM() === null ? null : arrivalViewWedge(pose), byId0 = view ? new Map(snap.entities.flatMap((e) => e.name ? [[e.name, e], [e.id, e]] as [string, Entity][] : [[e.id, e]] as [string, Entity][])) : null;
     // the poster waits for the models whose bodies it shows; the first build also draws what casts a shadow into view
     const keyOf0 = byId0 && nearKeyOf(byId0), seen = view && keyOf0 && byId0 ? arrivalSeen(m0, view, keyOf0, byId0, false) : undefined;
     const eagerSizes = m0.readPass(() => planEager(snap, (r) => m0.resolvedDef(r), (e) => { try { const p = m0.worldPose(e); return [p.x, p.z]; } catch { return null; } }, [pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]], seen));   // t4-phone: slots remembered per parent
-    assetBytes.expect(Object.fromEntries(Object.entries(eagerSizes).map(([sha, n]) => [assetUrl(sha), n])));
+    const wait = waitingThings(), waits = new Set(wait.length ? snap.entities.flatMap((e) => { const d = m0.resolvedDef(e.def); return d?.make.kind === 'mesh' && wait.includes(d.name) ? [d.make.asset] : []; }) : []);   // #10653: mesh.mesh.ts asks for these, if need be; the loading bar does not count on them
+    assetBytes.expect(Object.fromEntries(Object.entries(eagerSizes).filter(([sha]) => !waits.has(sha)).map(([sha, n]) => [assetUrl(sha), n])));
     // Phone arrival (lane d3): start the eager GLBs now, nearest first, so they download while the terrain and every
     // thing's holder are built (~2 s of main thread on a 4x phone) instead of after; each thing's own loadAsset(sha)
     // then joins the same cached promise. The arrival card still waits for them to be drawn.
-    for (const sha of eagerShas()) void loadAsset(sha).catch(() => {});
+    for (const sha of eagerShas()) if (!waits.has(sha)) void loadAsset(sha).catch(() => {});
     await nextTask(); if (signal.aborted || this.model !== m0) return;
     this.seq = snap.seq;
     this.sites.reset(snap.builds ?? [], snap.buildsRev ?? 0, snap.now);
@@ -665,9 +882,9 @@ export class WorldEntityLayer {
       // P7 (phone): only the sectors near the arrival are baked at full detail before the card; the rest are drawn from a
       // coarse direct sample (no tile bakes, ~1/16 of the height samples) and refined during the fill
       // lane L3: the first build's playa mottling runs in a worker (terrain-mottle.ts); PERF-SNAPSHOT: a sector per step, in slices
+      if (this.land) { await this.land.first([[pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]], farGround?.REAL_WITHIN_M ?? 0, LAND_FIRST_MS); if (signal.aborted || this.model !== m) return; }   // #10191
       let until = performance.now() + buildSliceMs(0);
-      const ringAt: [number, number][] = [[pose.eye[0], pose.eye[2]], [pose.target[0], pose.target[2]]];
-      for (const _ of this.terrainSteps(undefined, true, this.ring ? { at: ringAt, r: this.ring.inner } : progressiveNearM() === null ? undefined : { at: [[pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]], r: COARSE_BEYOND_M, view }, this.ring ? { at: ringAt, r: this.ring.outer + SECTOR_TILES * TILE_M } : undefined)) {
+      for (const _ of this.terrainSteps(undefined, true, progressiveNearM() === null ? undefined : { at: [[pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]], r: COARSE_BEYOND_M, view }, [pose.eye, pose.target])) {
         if (performance.now() < until) continue;
         const waited = await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + buildSliceMs(waited);
       }
@@ -719,10 +936,15 @@ export class WorldEntityLayer {
   }
   /** The fill after a progressive first build (resolves when it is done or given up). */
   fill: Promise<void> = Promise.resolve();
+  /** The things whose turn in the fill is still to come: a diff changes their record, and the fill draws them from that. */
+  private toFill = new Set<string>();
+  /** What a change has taken out since the fill began (into a hand, away): when it comes back it is nothing new. */
+  private readonly wentInFill = new Set<string>();
   /** #7047: `inView` = the things up to it are in the arrival camera's view (viewFirst's shown and next): the fill draws
    *  them first, before it refines coarse ground, in longer slices (VIEW_FILL_SLICE_MS), so what the visitor looks at
    *  is not held back by the parts the big things are now built in. */
   private async fillRest(m: WorldModel, all: readonly Entity[], from: number, pending: Map<string, Promise<void>>, signal: AbortSignal, workersNow: boolean, inView = from) {
+    const left = this.toFill = new Set(all.slice(from).map((e) => e.id)); this.wentInFill.clear();
     try {
       // the arrival's own last steps (first frame, shaders, the card, the Live pill's preparation) go first: the fill starts
       // at the first live frame, not when the card goes (it took the 4x phone's main thread from Live's preparation)
@@ -736,41 +958,54 @@ export class WorldEntityLayer {
         if (!viewing && this.refineCoarseSector(arrival, performance.now() + FILL_SLICE_MS)) { await nextTask('user-visible'); if (signal.aborted || this.model !== m) return; }
         if (i >= all.length) continue;
         const until = performance.now() + (viewing ? VIEW_FILL_SLICE_MS : FILL_SLICE_MS);
-        m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) { if (!this.groundReady(all[i], until) || !this.partsReady(all[i], until)) break; this.draw(all[i++], false); this.dropParts(); if (performance.now() >= until) break; } });
+        m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) {
+          const { id } = all[i], e = left.has(id) ? m.entities.get(id) : undefined;   // as the world has it by now: gone, or drawn already
+          if (e) { if (!this.groundReady(e, until) || !this.partsReady(e, until)) break; this.tryDraw(e, false); this.dropParts(); }
+          left.delete(id); i++; if (performance.now() >= until) break;
+        } });
         const wait = i < all.length ? pending.get(all[i].id) : undefined;
         if (wait) await Promise.race([wait, new Promise((r) => setTimeout(r, 3000))]).then(() => pending.delete(all[i].id));
       }
-    } finally { this.filling = false; clearBuildingPrefetch(); try { performance.mark('sim:entity-filled'); } catch { /* no User Timing */ } }
+    } finally { this.filling = false; left.clear(); clearBuildingPrefetch(); try { performance.mark('sim:entity-filled'); } catch { /* no User Timing */ } }
   }
 
   /** Consume hub messages (the viewer keeps the last 300 edge messages; we only act on newer diffs). */
   readonly stats = { edgeSeen: 0, applied: 0, resyncs: 0, leafWrites: 0, lastError: null as string | null };
   applyEdge(msgs: readonly { type: string; kind?: string; seq?: unknown; rev?: unknown }[], depictedTick=Infinity) {
     this.depictedTick = depictedTick;
-    if (this.immutable || !this.model || this.building || this.filling) return;
+    if (this.immutable || !this.model || this.building) return;
     for(const m of msgs)if(m.kind==='world-diff'&&typeof m.seq==='number')this.bufferedSeq=Math.max(this.bufferedSeq,m.seq);
     this.hands(depictedTick);
     for (const m of msgs) {
       // CE8: attention hints keep the current rev; the sites layer parses each message once.
       if (m.kind === 'world-build') { if ((m as { event?: unknown }).event === 'attention' || (typeof m.rev === 'number' && m.rev > this.sites.maxRev)) this.sites.apply(m); continue; }
       if (m.kind !== 'world-diff' || typeof m.seq !== 'number' || m.seq <= this.seq) continue;
-      if (lightDiffAhead(this.model,m,depictedTick)||wateringDiffAhead(this.model,m,depictedTick)||itemDiffAhead(this.model,m,depictedTick)) return;
+      // #11064: looking back, the moment shown never reaches today's time: a change waits for the work on the past alone, which draws what was another then
+      const reached = this.pastUpTo === Infinity ? depictedTick : Infinity;
+      if (lightDiffAhead(this.model,m,reached)||wateringDiffAhead(this.model,m,reached)||itemDiffAhead(this.model,m,reached)||((m as DiffMsg).at??-Infinity)>=this.pastUpTo) return;
+      if (this.filling && (m.seq > this.seq + 1 || this.afterFill(m as unknown as DiffMsg))) return;
       this.stats.edgeSeen++;
       if (m.seq > this.seq + 1) { void this.resync(); return; }  // a gap: something was missed; take the whole picture again
       try { this.applyDiff(m as unknown as DiffMsg); this.stats.applied++; this.hands(depictedTick, true); } catch (e) { this.stats.lastError = String(e); this.seq = m.seq; }
     }
+    if (this.pastUpTo === Infinity) this.lookedBack = false;
   }
+  /** Whether a diff waits, with all behind it, until the fill is done: one that brings a thing the layer does not have, or
+   *  another ground. What it says of things the layer has is right at once, or the page would show them as they were saved. */
+  private afterFill(d: DiffMsg): boolean { return !!d.ground || 'ground' in (d.diff.world ?? {}) || d.diff.upserts.some((e) => !this.model!.entities.has(e.id) && !this.wentInFill.has(e.id)); }
   /** #8364, #8850: a thing into or out of a hand changes on the tick the hand does: what the stream has for the frame about to
    *  be drawn, outside the log of diffs, so it waits for none (picture-hands.ts). */
   private hands(tick: number, again = false) {
     for (const d of handStep(this as unknown as LayerLike, tick, again)) try { this.applyDiff({ ...d, seq: this.seq } as unknown as DiffMsg); } catch (e) { this.stats.lastError = String(e); }
   }
   onContextChanged?:()=>void;
-  /** #6519: one edit's drop-ins start one after another in the order it lists them, ARRIVAL_STEP_S apart and all within
-   *  ARRIVAL_SPREAD_S; the first starts at once (a single thing arrives as it always has). Each is hidden until it starts. */
-  private stagger(arriving: Drawn[]) {
-    const step = arriving.length > 1 ? Math.min(ARRIVAL_STEP_S, ARRIVAL_SPREAD_S / (arriving.length - 1)) : 0;
-    arriving.forEach((d, i) => { d.t0 += i * step * 1000; });
+  /** What drops in of a diff's things: the one new thing it places in the world, with all that came in or on it. None when it
+   *  places more than one, or none; `stand`: those that come out of a hand, or in the place of a thing already there. */
+  private placedAlone(upserts: readonly Entity[], stand: (id: string) => boolean): ReadonlySet<string> {
+    const fresh = new Set(upserts.filter((e) => !this.model!.entities.has(e.id) && !stand(e.id)).map((e) => e.id));
+    let own = 0;
+    for (const e of upserts) if (fresh.has(e.id) && !fresh.has(e.in.parent) && ++own > 1) return NONE;
+    return own ? fresh : NONE;
   }
   private applyDiff(d: DiffMsg) {
     if (!this.model) return;
@@ -785,11 +1020,16 @@ export class WorldEntityLayer {
       this.sites.apply(d);
       if(contextChanged&&(d as DiffMsg&{by?:string}).by!=='engine')this.onContextChanged?.();
       for (const def of [...(d.defs ?? []), ...d.diff.defs]) { this.model.defs.set('sha:' + def.hash, def); this.model.defs.set(def.ref, def); if (def.ref.startsWith('core-')) this.model.defs.set('core/' + def.ref.slice(5), def); }
+      const planning = !this.elsewhere && !!(this.opening ?? this.opensOn) && lateModels() && d.diff.upserts.some((e) => this.model!.resolvedDef(e.def)?.make.kind === 'mesh');
+      if (planning) this.opening ??= this.opensOn!(this, innerWidth / Math.max(1, innerHeight));   // before they count in what was built, as LiveWorld framed it
       const handed = new Set(d.handed ?? []), inPlace = new Set(d.inPlace ?? []); // #8653: `inPlace` things appear where they are, with no drop
-      for (const id of d.diff.removes) { this.touched.add(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
+      const met = this.shapesThatChange(d.diff);   // before the model forgets what was there
+      for (const id of d.diff.removes) { this.touched.add(id); if (this.filling) this.wentInFill.add(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
+      const alone = covered() || this.lookedBack ? NONE : this.placedAlone(d.diff.upserts, (id) => handed.has(id) || inPlace.has(id));   // #10759: nobody sees a thing fall into place behind the cover, but they would see it hang there when the cover goes
       const existingParents = new Set(d.diff.upserts.map(e => e.in.parent).filter(id => this.model!.entities.has(id)));
       for (const e of d.diff.upserts) this.touched.add(e.id);
       if (d.ground || d.diff.world) this.groundTouched = true;
+      if (this.fromStream) this.touched.clear();   // for `resync`, which a page on the stream never asks for: there it would only grow
       for (const e of d.diff.upserts) { if (this.model.entities.has(e.id)) this.model.delete(e.id); this.model.insert(e); }
       for (const e of d.diff.upserts) { const def = this.model.resolvedDef(e.def); if (def?.layer === 'solid') { try { this.model.index(e.id, this.model.footprint(e, def)); } catch { /* best effort */ } } }
       // a moved parent carries its lamps (their pools move with it)
@@ -797,24 +1037,62 @@ export class WorldEntityLayer {
       if (lit) this.lightSeq++;
       if ((d.diff as { constants?: WorldModel['constants'] }).constants) this.model.constants = (d.diff as { constants?: WorldModel['constants'] }).constants!;   // GOD-ENV: the world grew
       if (d.ground) { const grew = JSON.stringify(d.ground.extent) !== JSON.stringify(this.model.ground().extent); this.model.terrain = sameBase(this.model.ground(), d.ground) ? this.model.terrain.retile(d.ground, d.diff.tiles) : new Terrain(d.ground); this.rebuildTerrain(new Set(d.diff.tiles)); this.rebuildWater(); if (grew) this.buildHorizon(); }
-      if (d.diff.world) { const before = JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null); this.model.state = { ...this.model.state, ...d.diff.world } as WorldModel['state']; if (JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null) !== before) { this.rebuildTerrain(); this.buildHorizon(); } }   // #8148: a creator's palette, live
+      if (d.diff.world) { const before = JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null); this.model.state = { ...this.model.state, ...d.diff.world } as WorldModel['state']; if (JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null) !== before) { this.rebuildTerrain(); this.buildHorizon(); this.repaintLaid(); } }   // #8148: a creator's palette, live
       if (d.ground) this.sites.refreshAll(true); else this.sites.refitDiff(d);
-      this.arriving = [];
-      try { for (const e of d.diff.upserts) this.draw(e, !handed.has(e.id) && !inPlace.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.stagger(this.arriving); this.arriving = null; }
-      // children ride with a moved parent: refresh their targets without easing
+      if (d.diff.removes.length) dropLate(() => [...this.model!.entities.values()].map((e) => this.model!.resolvedDef(e.def)));   // first: their places are for what comes in this diff
+      if (planning) planLate(d.diff.upserts.flatMap((e) => { const def = this.model!.resolvedDef(e.def); if (def?.make.kind !== 'mesh') return []; try { const p = this.model!.worldPose(e); return [{ def, at: [p.x, p.y, p.z] as const, scale: p.s }]; } catch { return []; } }), this.opening!.eye, this.opening!.target, innerWidth / Math.max(1, innerHeight));   // #10759: before they are drawn
+      this.dropping = alone; if (handed.size) this.fromHand = new Set([...handed].flatMap((id) => (this.model!.entities.has(id) ? this.model!.subtree(id) : [])));
+      if (d.glides?.length) this.gliding = new Set(d.glides.flatMap((id) => (this.model!.entities.has(id) ? this.model!.subtree(id) : [])));
       const upserted = new Set(d.diff.upserts.map(e => e.id));
-      for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid)) this.draw(c, false); }
+      for (const id of handed) this.toFill.delete(id);   // out of a hand: drawn now
+      const drawNow = (e: Entity) => !this.toFill.has(e.id) || this.drawn.has(e.id);   // the others on their turn, from this record
+      try {
+        try { for (const e of d.diff.upserts) if (drawNow(e)) this.tryDraw(e, !handed.has(e.id) && !inPlace.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.dropping = NONE; }
+        // children ride with a moved parent: refresh their targets without easing
+        for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid) && drawNow(c)) this.tryDraw(c, this.gliding.has(cid)); }
+      } finally { this.gliding = this.fromHand = NONE; }
+      for (const [joined, things] of met) for (const e of joined(this.model, things)) if (!things.some((t) => t.id === e.id)) { this.dropLaidAhead(e.id); if (drawNow(e)) this.joins.add(e.id); }
       // a deck's rail opens where another thing's stair lands on it (gen-mesh deck/1): redraw decks when such a thing came or went
       const links = (e: Entity) => { const def = this.model!.resolvedDef(e.def); try { return !!def && !!this.model!.bake(def, e.params ?? {}, e.seed ?? 0, e.shape).links?.length; } catch { return false; } };
-      if (d.diff.removes.length || d.diff.upserts.some(links)) for (const e of this.model.entities.values()) { const def = this.model.resolvedDef(e.def); if (!upserted.has(e.id) && def?.make.kind === 'gen' && def.make.gen === 'deck/1') this.draw(e, false, true); }
+      if (d.diff.removes.length || d.diff.upserts.some(links)) for (const e of this.model.entities.values()) { const def = this.model.resolvedDef(e.def); if (!upserted.has(e.id) && drawNow(e) && def?.make.kind === 'gen' && def.make.gen === 'deck/1') this.tryDraw(e, false, true); }
     }
   }
+  /** What a diff changes of the things whose pictures show where they meet others (MeshBuilder `joined`), as they were and as
+   *  they will be, by who can say what meets them. */
+  private shapesThatChange(diff: DiffMsg['diff']) {
+    const out = new Map<NonNullable<MeshBuilder['joined']>, Entity[]>(), m = this.model!;
+    const add = (e: Entity | undefined) => { const def = e && m.resolvedDef(e.def), joined = def && meshFor(def)?.joined; if (joined) { const l = out.get(joined); if (l) l.push(e); else out.set(joined, [e]); } };
+    for (const id of diff.removes) add(m.entities.get(id));
+    for (const e of diff.upserts) { const was = m.entities.get(e.id); if (was && was.def === e.def && JSON.stringify([was.params, was.shape]) === JSON.stringify([e.params, e.shape])) continue; add(was); add(e); }
+    return out;
+  }
+  /** Things that meet one that changed: each is drawn again, one a picture, as a long one takes a while. One without a
+   *  picture is among them: it may have lain wholly under the one that moved. */
+  private readonly joins = new Set<string>();
+  private drawJoin() { for (const id of this.joins) { this.joins.delete(id); const e = this.model?.entities.get(id); if (e) { this.tryDraw(e, false, true); return; } } }
+  /** A picture made ahead of its turn is out of date: another thing changed what it shows. */
+  private dropLaidAhead(id: string) { const p = this.ahead.get(id); if (p) { dropPart(p); this.ahead.delete(id); } }
+  /** #11023: the things of a diff whose drawing failed, by how often, and when each is tried again. */
+  private readonly undrawn = new Map<string, { n: number; at: number }>();
+  /** One thing of a diff: if it cannot be drawn the others still are, and it is tried again a few times. */
+  private tryDraw(e: Entity, ease: boolean, force = false, existingParent = false) {
+    try { this.draw(e, ease, force, existingParent); this.undrawn.delete(e.id); } catch (error) {
+      this.stats.lastError = `${e.id}: ${String(error)}`; const n = (this.undrawn.get(e.id)?.n ?? 0) + 1;
+      this.undrawn.set(e.id, { n, at: n < 5 ? this.now + 500 * 2 ** (n - 1) : Infinity });
+    }
+  }
+  private drawAgain() { for (const [id, u] of this.undrawn) { const e = this.model?.entities.get(id); if (!e) this.undrawn.delete(id); else if (this.now >= u.at) this.tryDraw(e, false, true); } }
 
   /** E-life B7: god things that follow a native engine entity of the same name (a god balloon flying as its native ride,
    *  server god/rides.ts): world position from the recording, or none (back at its own pose). */
   private overrides = new Map<string, THREE.Vector3>();
   /** BALLOON-BODY: the native twin's yaw (Core convention: rotation.y = -yaw), so the drawn cabin's door is Core's door. */
   private overrideYaw = new Map<string, number>();
+  /** #10758, a listed stand-in (docs/architecture/camera-and-page.md): how far a thing had drifted from its place, on the page alone, when the
+   *  world began to move it, and since when it glides onto the world's course. */
+  private setOff = new Map<string, { x: number; z: number; yaw: number; t: number }>();
+  /** #4932: how far each thing that rolls has gone (gen-mesh/rolling.ts); kept by id, so a thing drawn anew goes on from there. */
+  private readonly rolled = new Map<string, Rolled>();
   /** PC13 (#692): a loose part a crew raises turns about its own z; the recording owns that too, while their hands are on it. */
   private overrideRoll = new Map<string, number>();
   private nativeEuler=new THREE.Euler(0,0,0,'YXZ');
@@ -826,18 +1104,59 @@ export class WorldEntityLayer {
   }
   /** #9849: looking back, what is in a hand at some time in the window shown (history-feed.ts thingsHeld), where it was then.
    *  What the layer draws today is moved there; what it does not (in a hand today, or gone since) is made from its record. */
-  private past=new Map<string,{pose:PastThings[string]['pose'];made?:HeldPicture|null}>();
-  pastThings(things:PastThings={}){
-    for(const[id,was]of this.past)if(!things[id]){was.made?.dispose();this.past.delete(id);
+  /** In a world with no ring nothing counts who has a geometry: those of pictures let go of, until it is seen what is still drawn. */
+  private readonly loose=new Set<THREE.BufferGeometry>();
+  private letGo(){const g=this.loose;this.group.traverse(o=>{const x=(o as THREE.Mesh).geometry;if(x)g.delete(x);});for(const x of g)x.dispose();g.clear();}
+  private lampMoves=false;private lampMovedAt=-Infinity;
+  private past=new Map<string,{pose:PastThings[string]['pose'];made?:Made|null;lent?:boolean;e?:Entity}>();
+  /** A picture made here goes; one that is lent (things-then.ts keeps it) only leaves the scene. */
+  private noPast(p:{made?:Made|null;lent?:boolean}){if(p.lent){p.made!.object.removeFromParent();this.staticRevision++;}else p.made?.dispose();p.made=undefined;p.lent=false;}
+  /** `upTo`: looking back, today's changes that `things` was worked out with (when they were made, Date.now): a later one waits
+   *  for the next working out, or it would be seen as it is now. None of them drops in, also when one is back in the present. */
+  private pastUpTo=Infinity;private lookedBack=false;
+  pastThings(things:PastThings={},upTo=Infinity){
+    this.pastUpTo=upTo;if(upTo!==Infinity)this.lookedBack=true;
+    // the lamps of the past light the ground where they stood (world-env.ts scans anew): at once when one comes or goes, twice a
+    // second while one is moving
+    let lamps=false;const lamp=(id:string,e?:Entity)=>(e?this.shines(e):this.lit(id));
+    for(const[id,was]of this.past)if(!things[id]){lamps||=lamp(id,was.e);this.noPast(was);this.past.delete(id);
       // back in the present it lies as it does now, turned as it is
       const d=this.drawn.get(id),e=this.model?.entities.get(id);if(d&&e){d.obj.rotation.set(0,this.model!.worldPose(e).yaw,0);applyTilt(d.obj,e);d.settled=false;this.live.add(id);}}
-    for(const[id,{entry,pose}]of Object.entries(things)){
-      let p=this.past.get(id);if(p)p.pose=pose;else this.past.set(id,p={pose});
+    for(const[id,{entry,pose,made,e,inPlaceOf}]of Object.entries(things)){
+      let p=this.past.get(id);const at=p?.pose;if(!p||p.e!==e||!at!==!pose)lamps||=lamp(id,p?.e)||lamp(id,e);
+      else if(at&&pose&&at!==pose&&Math.hypot(at.p[0]-pose.p[0],at.p[1]-pose.p[1],at.p[2]-pose.p[2])>.01&&lamp(id,e))this.lampMoves=true;
+      if(p)p.pose=pose;else this.past.set(id,p={pose});p.e=e;
       const d=this.drawn.get(id);
-      if(d){p.made?.dispose();p.made=undefined;this.nativeTransports.set(id,pose??this.nativeTransports.get(id)??{p:d.to.p.toArray(),q:[1,0,0,0]});this.live.add(id);continue;}
-      if(p.made===undefined&&pose&&heldKindOf(entry)&&(p.made=this.heldPicture(entry)))this.thingsGroup.add(p.made.object);
-      if(p.made){const o=p.made.object;o.visible=!!pose;if(pose){o.position.fromArray(pose.p);o.quaternion.set(pose.q[1],pose.q[2],pose.q[3],pose.q[0]);}}
+      if(d){this.noPast(p);this.nativeTransports.set(id,pose??this.nativeTransports.get(id)??{p:d.to.p.toArray(),q:[1,0,0,0]});this.live.add(id);continue;}
+      if(made){if(p.made!==made){this.noPast(p);p.made=made;p.lent=true;this.thingsGroup.add(made.object);this.staticRevision++;}}
+      else if(entry&&this.model&&p.made===undefined&&pose&&this.heldKind(entry)&&(p.made=this.heldPicture(entry)))this.thingsGroup.add(p.made.object); // (one asked for before there is a world is no refusal)
+      if(p.made){const o=p.made.object,there=inPlaceOf===undefined?undefined:this.drawn.get(inPlaceOf);o.visible=!!pose&&(!there||this.storeySeen(inPlaceOf!,there));if(pose){o.position.fromArray(pose.p);o.quaternion.set(pose.q[1],pose.q[2],pose.q[3],pose.q[0]);p.made.step?.(this.now/1000);}}
     }
+    if(this.loose.size)this.letGo();
+    if(lamps||(this.lampMoves&&this.now-this.lampMovedAt>=500)){this.lampMoves=false;this.lampMovedAt=this.now;this.lightSeq++;}
+  }
+  /** For things-then.ts: what it asks of the page's picture, and one picture of a thing as it was, made as today's are. */
+  worldNow(){return this.model;}
+  draws(id:string){return this.drawn.has(id);}
+  near(x:number,z:number){const c=this.ring?.centre;return !c||Math.hypot(x-c.x,z-c.z)<=this.ring!.inner;}
+  /** It comes on a stand of its own, and only the stand enters and leaves the scene: what a builder lets go of when its picture
+   *  is `removed` (a loaded model, a fire, a tube) stays until the picture itself is let go of, shown before or not. */
+  pictureThen({e,defs}:{e:Entity;defs:StoredDef[]}):Made|null{
+    const m=this.model;if(!m)return null;
+    for(const d of defs)if(!m.defs.has(d.ref)){m.defs.set('sha:'+d.hash,d);m.defs.set(d.ref,d);}
+    const def=m.resolvedDef(e.def),object=def&&this.build(e,def,true);if(!object)return null;
+    if(e.s!==undefined)object.scale.setScalar(e.s);
+    // what `draw` adds by a thing's state: running water, plants, and each frame its glow, its flame and what turns while it runs
+    {const jets=waterJets(def as never,e.state,e.params??{});if(jets)object.add(jets);}
+    if(isGrowingDef(def as never)||object.userData.lookGrowth!==undefined){const look=this.plantsNow(object,e,def);object.add(plantGroup(seedOf(e.id),look));setPatch(object,look.m);}
+    const c=def.components,runs=hasMotion(def)&&(hasFlames(def)||!hasMotion({...def,components:{...c,light:undefined,lights:undefined,spin:undefined}} as StoredDef));
+    // of one that moves otherwise (a car) its lamps alone: lit as they were then (#11079)
+    const step=runs?(t:number)=>animate(object,e,def,t,{y:0,yaw:0}):c.light||c.lights?(t:number)=>syncLightGlow(object,e,def,m,t):undefined;step?.(this.now/1000);
+    this.retainGeometry(object);
+    const stand=new THREE.Group();stand.name=object.name;stand.userData.laid=!!meshFor(def)?.world;stand.add(object);
+    return{object:stand,...(step?{step}:{}),dispose:()=>{stand.removeFromParent();disposeObject(object);
+      if(!this.ring)object.traverse(o=>{const g=(o as THREE.Mesh).geometry;if(g)this.loose.add(g);});
+      stand.remove(object);this.releaseGeometry(object);}};
   }
   private recordedItems = new Set<string>();
   private missingItemAt = new Map<string,number>();
@@ -874,11 +1193,13 @@ export class WorldEntityLayer {
     }
   }
   /** Names of world-level god things with a native ride twin: the god's balloons (def carrier + tag balloon). One with no
-   *  name (a new-engine world's balloon, recorded under its thing's id) goes by its id. */
+   *  name (a new-engine world's balloon, recorded under its thing's id) goes by its id. #4932: and the things driven over
+   *  the ground, by their ids: a name may be another thing's too. */
   rideNames(): string[] {
     if (!this.model) return [];
     const out: string[] = [];
     for (const e of this.model.entities.values()) { if (e.in.parent !== 'world') continue; const def = this.model.resolvedDef(e.def) as (StoredDef & { components: Record<string, unknown> }) | undefined; if (def && isRideBalloonDef(def)) out.push(e.name || e.id); }
+    for (const id of drivenThings()) if (this.model.entities.get(id)?.in.parent === 'world') out.push(id);   // #4932
     return out;
   }
   /** D1: native carrier ids of world-level god rides that are not balloons (a ferris wheel, a carousel): the thing stays
@@ -912,6 +1233,9 @@ export class WorldEntityLayer {
   private readonly carriers = new Map<string, THREE.Matrix4 | null>();
   private readonly restMatrix = new THREE.Matrix4();
   private readonly restTurn = new THREE.Quaternion();
+  private readonly givenTurn = new THREE.Quaternion();
+  /** #11074: how far each boat whose exact place is given is let go to the water. */
+  private readonly afloat = new Map<string, LetGo>();
   /** #6812: the things bodies are in; a thing nobody is in any more is forgotten. */
   carrying(ids: ReadonlySet<string>) { for (const id of this.carriers.keys()) if (!ids.has(id)) this.carriers.delete(id); for (const id of ids) if (!this.carriers.has(id)) this.carriers.set(id, null); }
   /** #6812: the move thing `id`'s drawing makes from where it rests (world frame), as of its last frame; null when it is
@@ -920,19 +1244,24 @@ export class WorldEntityLayer {
   /** #8444: the move for a body seated at `seat` (world metres) in thing `id`: the thing's own drawn move, then that of
    *  the part its looks table moves (gen-mesh/vocab-look.ts: a see-saw's plank) when the seat lies on that part as it
    *  was built, so a rider goes up and down with the end it sits on. No kind is named: any part a looks row moves
-   *  carries what sits on it. Null when neither moves. */
+   *  carries what sits on it. Null when neither moves. #11206: looking back, that is the picture of the thing as it was then
+   *  (`pastThings`), where one stands in its place: today's is hidden, and its parts are where they are now. */
   drawnMoveAt(id: string, seat: readonly number[]): THREE.Matrix4 | null {
-    const whole = this.carriers.get(id) ?? null, obj = this.drawn.get(id)?.obj;
+    const then = this.past.get(`${id}@then`), whole = this.carriers.get(id) ?? null, obj = then?.pose && then.made ? then.made.object : this.drawn.get(id)?.obj;
     if (!obj) return whole;
     const p = this.seatPoint.set(seat[0], seat[1], seat[2]);
-    if (whole) p.applyMatrix4(this.invMove.copy(whole).invert());   // where the seat is on the thing as it rests
+    if (whole) p.applyMatrix4(whole);   // where the seat is on the thing as it is drawn now, like its parts below
+    p.applyMatrix4(this.thingInv.copy(obj.matrixWorld).invert());   // #11201: in the thing's own frame, where a part's box is the same however the thing is turned or rolls on the water
     let part: THREE.Object3D | null = null;
     obj.traverse((o) => {
       if (part || !o.userData.looksRest || !o.parent) return;
+      o.updateWorldMatrix(true, true);   // the frame has moved the thing, not yet its parts
       const r = o.userData.looksRest as { rot: number[]; pos: number[]; scale: number[] };
       this.partRest.compose(this.restPos.fromArray(r.pos), this.restQuat.setFromEuler(this.restEuler.set(r.rot[0], r.rot[1], r.rot[2], o.rotation.order)), this.restScale.fromArray(r.scale)).premultiply(o.parent.matrixWorld);
-      this.partBox.setFromObject(o, true);   // drawn now; brought back to how it was built below
-      this.partBox.applyMatrix4(this.invMove.copy(o.matrixWorld).invert()).applyMatrix4(this.partRest).expandByScalar(SEAT_ON_PART_M);
+      this.partBox.makeEmpty();   // drawn now; brought back to how it was built below
+      o.traverse((m) => { const at = (m as THREE.Mesh).geometry?.getAttribute('position'); if (!at) return; this.partMove.multiplyMatrices(this.thingInv, m.matrixWorld); for (let i = 0; i < at.count; i++) this.partBox.expandByPoint(this.restPos.fromBufferAttribute(at, i).applyMatrix4(this.partMove)); });
+      if (this.partBox.isEmpty()) return;
+      this.partBox.applyMatrix4(this.invMove.multiplyMatrices(this.thingInv, o.matrixWorld).invert()).applyMatrix4(this.partMove.multiplyMatrices(this.thingInv, this.partRest)).expandByScalar(SEAT_ON_PART_M); this.partBox.min.y += SEAT_ON_PART_M + SEAT_OVER_UNDERSIDE_M;
       if (this.partBox.containsPoint(p)) part = o;
     });
     if (!part) return whole;
@@ -940,7 +1269,7 @@ export class WorldEntityLayer {
     if (still(move)) return whole;
     return whole ? move.multiply(whole) : move;
   }
-  private readonly seatPoint = new THREE.Vector3(); private readonly invMove = new THREE.Matrix4(); private readonly partRest = new THREE.Matrix4();
+  private readonly thingInv = new THREE.Matrix4(); private readonly seatPoint = new THREE.Vector3(); private readonly invMove = new THREE.Matrix4(); private readonly partRest = new THREE.Matrix4();
   private readonly partMove = new THREE.Matrix4(); private readonly partBox = new THREE.Box3(); private readonly restPos = new THREE.Vector3();
   private readonly restQuat = new THREE.Quaternion(); private readonly restEuler = new THREE.Euler(); private readonly restScale = new THREE.Vector3();
   /** PERF-STREAM: top-level things by name, rebuilt when the world's records change (poseOverride ran a find over every
@@ -954,28 +1283,42 @@ export class WorldEntityLayer {
       for (const e of m.entities.values()) if (e.name && e.in.parent === 'world' && !map.has(e.name)) map.set(e.name, e);
       this.names = { key, size: m.entities.size, map };
     }
-    const top = m.entities.get(name);   // a ride with no name goes by its id (rideNames)
-    return this.names.map.get(name) ?? (top && !top.name && top.in.parent === 'world' ? top : undefined);
+    const top = m.entities.get(name);   // a ride with no name goes by its id, and a driven thing (rideNames)
+    return this.names.map.get(name) ?? (top?.in.parent === 'world' ? top : undefined);
   }
   /** K4 (0.135): the id of the top-level thing named `name` (a new-engine world records a ride under its thing's id). */
   idNamed(name: string): string | undefined { return this.entityNamed(name)?.id; }
   /** PERF-STREAM: the records a scan of the world's lights should visit: under streaming only the drawn things (a lamp beyond
-   *  the ring lights nothing anyone sees); else null (every record, as before). world-env.ts. */
+   *  the ring lights nothing anyone sees); else null (every record, as before). world-env.ts. #10372: looking back, what is not as it
+   *  is today is read as it was then: in its state, where it stood, or not at all. */
   lightCandidates(): Iterable<Entity> | null {
-    const m = this.model; if (!this.ring || !m) return null;
-    const out: Entity[] = []; for (const id of this.drawn.keys()) { const e = m.entities.get(id); if (e) out.push(e); }
+    const m = this.model; if (!m || (!this.ring && !this.past.size)) return null;
+    const out: Entity[] = [], then = (e: Entity, { p, q: [w, x, y, z] }: NonNullable<PastThings[string]['pose']>): Entity => e.shape ? e
+      : { ...e, in: { parent: 'world' }, p: [...p], r: Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)), s: e.in.parent === 'world' ? e.s : m.worldPose(e).s } as Entity;
+    for (const id of (this.ring ? this.drawn : m.entities).keys()) {
+      const e = m.entities.get(id), past = this.past.get(id);
+      if (e && past?.pose !== null) out.push(past ? then(e, past.pose) : e);
+    }
+    for (const [id, { made, e, pose }] of this.past) if (made && e && pose) out.push({ ...then(e, pose), id });
     return out;
   }
   /** Draw the god thing named `name` where its native twin is (`p`: the recorded engine position), or at its own pose (null).
    *  A thing moored aloft keeps its own height above the ground (drawn y = recorded y + its lift); one standing on the ground
-   *  (lift < 0.5 m) draws at the recorded y, so the cabin floor is where Core stands the riders. */
+   *  (lift < 0.5 m) draws at the recorded y, so the cabin floor is where Core stands the riders. A driven thing always does:
+   *  what is under a boat is the bed of its water (#10758). */
   poseOverride(name: string, p: readonly [number, number, number] | null, yaw?: number) {
     const e = this.entityNamed(name);
     if (!e) return;
-    if (!p) { this.overrideYaw.delete(e.id); if (this.overrides.delete(e.id)) { const d = this.drawn.get(e.id); if (d) d.settled = false; } return; }
+    if (!p) { this.setOff.delete(e.id); this.overrideYaw.delete(e.id); if (this.overrides.delete(e.id)) { const d = this.drawn.get(e.id); if (d) d.settled = false; } return; }
     const d = this.drawn.get(e.id); if (!d) return;
     const g = this.groundAt(d.to.p.x, d.to.p.z) ?? 0;
-    const v = this.overrides.get(e.id) ?? new THREE.Vector3(); const lift = d.to.p.y - g; v.set(p[0], (lift < 0.5 ? 0 : lift) + p[1], p[2]); this.overrides.set(e.id, v); this.live.add(e.id);  // BALLOON-BODY: a basket standing on the ground draws its floor at the twin's floor (its riders' feet)
+    // Only a drift: where it sets off from its place, drawn beside it (it drifts 6 m at most). A page that opens in the middle of its way, or
+    // jumps to its setting off from a time when it lay on another shore, draws it there at once.
+    if (d.motion && !this.overrides.has(e.id) && Math.hypot(p[0] - d.to.p.x, p[2] - d.to.p.z) < 3) {
+      const x = d.obj.position.x - d.to.p.x, z = d.obj.position.z - d.to.p.z, turned = d.obj.rotation.y - d.motion.yaw;
+      if (Math.hypot(x, z) < 7) this.setOff.set(e.id, { x, z, yaw: Math.atan2(Math.sin(turned), Math.cos(turned)), t: 0 }); // turned back the short way round
+    }
+    const v = this.overrides.get(e.id) ?? new THREE.Vector3(); const lift = d.to.p.y - g; v.set(p[0], (lift < 0.5 || drivenThings().has(e.id) ? 0 : lift) + p[1], p[2]); this.overrides.set(e.id, v); this.live.add(e.id);  // BALLOON-BODY: a basket standing on the ground draws its floor at the twin's floor (its riders' feet)
     if (yaw === undefined) this.overrideYaw.delete(e.id); else this.overrideYaw.set(e.id, yaw);
   }
 
@@ -1008,6 +1351,9 @@ export class WorldEntityLayer {
     this.now = nowMs;
     if (!this.active) return;
     this.sites.update(nowMs);
+    if (this.undrawn.size) this.drawAgain();
+    if (this.joins.size) this.drawJoin();
+    if (this.far && !this.building) this.groundStep(performance.now() + STREAM_SECTOR_MS);   // #10191
     if (this.ring && !this.building) this.streamStep();   // PERF-STREAM
     const moving = !this.immutable && arrivalOver();
     // W2b: fill old Eden's generated surface patterns (brick, ashlar, clapboard, tile, slate, turf blades) a few rows a
@@ -1062,7 +1408,8 @@ export class WorldEntityLayer {
       if (stillInst || (d.settled && !d.inst && (!d.motion || (this.freezeSettled && d.motion.glowOnly)) && !d.removing && !this.overrides.has(id) && !this.nativeTransports.has(id) && !this.held.has(id))) { this.stillPass(id, d, nowMs); this.lies(id, d); this.live.delete(id); continue; }
       if (this.lain.has(id) && (this.held.has(id) || this.overrides.has(id) || this.nativeTransports.has(id))) this.left(id);
       if (d.frozen) this.thaw(d);
-      const t = easeOut((nowMs - d.t0) / 1000 / d.dur);
+      const past = (nowMs - d.t0) / 1000 / d.dur, t = d.glides ? Math.min(1, Math.max(0, past)) : easeOut(past);
+      const drawnAt = d.motion ? this.drawnAt.copy(d.obj.position) : null;
       d.obj.position.lerpVectors(d.from.p, d.to.p, t);
       // entry 44: a mug being drunk from or rinsed follows the drawn hand (its figure's cup pose), not the recorded item pose:
       // the engine's mug is the same timeline resolved on a 1.75 m body, the drawn one on this rig's own lips
@@ -1083,7 +1430,7 @@ export class WorldEntityLayer {
       }
       d.obj.visible = shown;
       if (d.removing && t >= 1) { this.motionInstancer.untrack(d.obj); this.thingsGroup.remove(d.obj); disposeObject(d.obj); this.releaseGeometry(d.obj); this.drawn.delete(id); this.left(id); continue; }
-      if (t >= 1 && (!d.motion || (this.freezeSettled && d.motion.glowOnly)) && !d.removing && !ride && !inHand) d.settled = true;
+      if (t >= 1 && (!d.motion || (this.freezeSettled && d.motion.glowOnly)) && !d.removing && !ride && !inHand && !d.opening) d.settled = true;   // #11023: a door still swinging is not at rest: frozen now, it was drawn as good as shut from then on
       else if (t >= 1 && !d.removing && !ride && !inHand && this.lain.get(id)?.t0 !== d.t0) this.lies(id, d);   // it keeps moving about its place: told once, when it has come there
       // P1: a hidden thing (a storey its building hides, or far furniture on a phone) is not animated: nobody sees it
       // P7b: things stay at their stored pose under the arrival card (the creatures' first route search was ~0.09 s of a 4x
@@ -1092,12 +1439,23 @@ export class WorldEntityLayer {
       // 2nd frame when it moves about (a route, a creature's rig), every 4th otherwise: motion is a function of world time,
       // so it is exactly where it would be when it comes into view. In view, held or ridden: every frame, as before.
       // #6812: a thing someone is in keeps the move its drawing makes from where it rests (v2-engine/drawn-frame.ts)
-      const restYaw = d.motion ? (ride && this.overrideYaw.has(id) ? -this.overrideYaw.get(id)! : d.motion.yaw) : d.obj.rotation.y;
-      const carrying = this.carriers.has(id) && !native;
+      // #11074: a boat the world has at rest, level, lies in the water there as any other (one that is carried is held as it is)
+      // it goes to the water, and out of it, softly (gen-mesh/afloat.ts letGo)
+      const boat = native && d.motion && isBoat(d.motion.def) && !d.removing ? letGo(this.afloat, id, Math.abs(native.q[1]) + Math.abs(native.q[3]) < 1e-3 && atWater(d.obj, native.p, nowMs / 1000), native.p[1], dt) : null, afloat = !!boat?.k;
+      if (!boat && this.afloat.size) this.afloat.delete(id);
+      const restYaw = afloat ? 2 * Math.atan2(native!.q[2], native!.q[0]) : d.motion ? (ride && this.overrideYaw.has(id) ? -this.overrideYaw.get(id)! : d.motion.yaw) : d.obj.rotation.y;
+      // #11469: out of view it skips frames, and stays where its motion had it last. Drawn at its resting place in those, it
+      // flashed there, before whoever looked at that place. Asked before a carrier's matrix is set to where it rests.
+      const moves = (!native || afloat) && !!d.motion && t >= 1 && !inHand && shown && moving, skips = moves && !!view && !ride && !afloat && !this.motionInView(d, view, d.k! + frame);
+      const carrying = this.carriers.has(id) && (!native || afloat); if (boat && !afloat && this.carriers.get(id)) this.carriers.set(id, null);
       // where it rests: its place before its animation, turned by its yaw alone (the animation keeps none of its own)
-      if (carrying) { d.obj.updateWorldMatrix(true, false); this.restMatrix.compose(d.obj.position, this.restTurn.setFromAxisAngle(UP, restYaw), d.obj.scale); if (d.obj.parent) this.restMatrix.premultiply(d.obj.parent.matrixWorld); }
-      if (!native && d.motion && t >= 1 && !inHand && shown && moving && (!view || ride || this.motionInView(d, view, d.k! + frame))) animate(d.obj, d.motion.entity, d.motion.def, nowMs / 1000, { y: ride ? ride.y : d.to.p.y, yaw: restYaw });
-      if (ride&&!native) { d.obj.position.x = ride.x; d.obj.position.z = ride.z; }
+      if (carrying) { d.obj.updateWorldMatrix(true, false); this.restMatrix.compose(d.obj.position, afloat ? this.restTurn.copy(d.obj.quaternion) : this.restTurn.setFromAxisAngle(UP, restYaw), d.obj.scale); if (d.obj.parent) this.restMatrix.premultiply(d.obj.parent.matrixWorld); }
+      if (skips) d.obj.position.copy(drawnAt!);
+      else if (moves) animate(d.obj, d.motion!.entity, d.motion!.def, nowMs / 1000, { y: boat ? boat.y : ride ? ride.y : d.to.p.y, yaw: restYaw });
+      if (afloat && boat && (boat.k < 1 || boat.y !== native!.p[1])) { const drawn = this.givenTurn.copy(d.obj.quaternion), k = boat.k, p = d.obj.position, [x, y, z] = native!.p, q = native!.q; p.set(x + (p.x - x) * k, y + (p.y - boat.y) * k, z + (p.z - z) * k); d.obj.quaternion.set(q[1], q[2], q[3], q[0]).slerp(drawn, k); }
+      if (ride&&!native) { d.obj.position.x = ride.x; d.obj.position.z = ride.z;
+        const o = this.setOff.get(id); if (o) { o.t ||= nowMs; const u = (nowMs - o.t) / Math.max(2000, 1000 * Math.hypot(o.x, o.z)), k = 1 - u * u * (3 - 2 * u); if (u >= 1) this.setOff.delete(id); else { d.obj.position.x += o.x * k; d.obj.position.z += o.z * k; d.obj.rotation.y = restYaw + o.yaw * k + (d.obj.rotation.y - restYaw) * (1 - k); /* its animation's own swing comes in as the glide goes out */ } } }
+      if ((ride || native || inHand) && !d.motion?.def.components.spin) { const r = roll(d.obj, this.rolled.get(id) ?? null); if (r) { this.rolled.set(id, r); drawnWays.set(id, r); } }   // #4932: its wheels turn by the way it goes
       if (carrying) { d.obj.updateWorldMatrix(true, false); const m = drawnMove(this.restMatrix, d.obj.matrixWorld, this.carriers.get(id) ?? new THREE.Matrix4()); this.carriers.set(id, still(m) ? null : m); }
     }
     // #7084: the pools' culling spheres are measured after this frame's instances are placed, not before: a thing redrawn
@@ -1368,6 +1726,7 @@ export class WorldEntityLayer {
    *  pixels of radius, is not drawn, so three.js neither walks nor projects its subtree. Frames that redraw the shadow map keep
    *  off-screen things (they may cast shadows into view). Call `uncull` right after rendering. */
   cull(camera: THREE.PerspectiveCamera, viewHeight: number, shadowPass: boolean, shadowCamera: THREE.Camera | null = null) {
+    this.perM = viewHeight / (2 * Math.tan(camera.fov * Math.PI / 360)) * (camera.zoom || 1);
     if (!this.freezeSettled || !this.active) return;
     camera.updateMatrixWorld();
     const frustum = this.frustum.setFromProjectionMatrix(_projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -1433,6 +1792,7 @@ export class WorldEntityLayer {
   private hostState = new Map<Drawn, { far: boolean; cut: number } | null>();
   private culled: THREE.Object3D[] = [];
   private frustum = new THREE.Frustum();
+  private readonly drawnAt = new THREE.Vector3();
   /** P1 phones: when set (the phone tier), things inside a building further than `interiorRange` metres from this point
    *  are not drawn (a phone shows a building's furniture through its windows as a few pixels; ~1,300 meshes on Eden 2026). */
   interiorFrom: THREE.Vector3 | null = null;
@@ -1500,6 +1860,10 @@ export class WorldEntityLayer {
     const past = this.past.get(id); if (past?.pose === null) return false;   // #9849: looking back, in a hand then
     // entry 42: a thing kept in a shut drawer or locker is not seen, unless a hand is opening or closing it right now
     const box = this.keptIn.get(id); if (box && !past && !(this.movingBoxes.has(box) && this.now - this.movingAt < 200) && this.model.entities.get(box)?.state?.open !== true) return false;
+    return this.storeySeen(id, d);
+  }
+  /** Whether the storey a thing is on is drawn now. */
+  private storeySeen(id: string, d: Drawn): boolean {
     // PERF-EVENTLOOP: which building (if any) holds a thing, and on which slot, is resolved once and again only when an ancestor
     // it walked through is drawn, redrawn or removed (touchDependents), or its host's object left the scene (redrawn since)
     let c = d.interior;
@@ -1551,6 +1915,10 @@ export class WorldEntityLayer {
     return [x0, z0, x1, z1];
   }
 
+  /** #10979: what a page without a view of its own opens on: `viewBounds`, or one settlement of several. The whole still on a page
+   *  that fills in after its first picture: over a town, the first real ground (`settle`) builds all that is missing in one go. */
+  arrivalBox(): [number, number, number, number] { return progressiveNearM() !== null ? this.viewBounds() : placeBox(this.viewBounds(), this.model ? standing(this.model) : []); }
+
   /** The world's own arrival spot: a top-level thing named `arrival` (Little Martians' flag at the Ceramic Commons), or null. */
   arrivalAt(): [number, number] | null {
     if (!this.model) return null;
@@ -1559,7 +1927,7 @@ export class WorldEntityLayer {
   }
 
   /** Terrain meshes, for picking a ground point with a ray (flags). */
-  terrainMeshes(): THREE.Object3D[] { return [...this.sectors.values()]; }
+  terrainMeshes(): THREE.Object3D[] { return this.far ? [...this.sectors.values(), this.far.mesh] : [...this.sectors.values()]; }
 
   /** C1: the world's ground rectangle [x0, z0, x1, z1] (camera zoom limit and bounds), or null before the model. */
   groundExtent(): readonly [number, number, number, number] | null { return this.model ? this.model.ground().extent : null; }
@@ -1580,6 +1948,8 @@ export class WorldEntityLayer {
     const w = waterLevel(this.model.ground(), x, z);
     return w !== null && w > y ? w : y;
   };
+  /** What `read` makes of that ground and of the world's things on it (creatures/laid-ground.ts); null before the first world. */
+  readGround = <T>(read: (terrain: (x: number, z: number) => number | null, model: WorldModel) => T): T | null => this.model && read(this.groundAt, this.model);
   /** groundAt's exact height without baking a terrain tile that is not baked yet (Terrain.peek): for scans of far points
    *  (world-env's lamp pools), which otherwise bake the whole world's terrain in one frame before a phone's card. */
   groundPeek = (x: number, z: number): number | null => {
@@ -1592,24 +1962,26 @@ export class WorldEntityLayer {
   };
 
   dispose() {
-    this.dropParts();
+    this.dropParts(); this.dropParts('streamParts'); for (const id of this.rolled.keys()) drawnWays.delete(id);
     this.decoderDisposed = true; this.decoder?.dispose();
     this.sites.dispose();
     for (const pool of [this.instancer, this.scatterPools, this.motionInstancer]) pool.group.removeEventListener('childadded', this.onPoolGeometryAdded);
     this.instancer.dispose(); this.scatterPools.dispose(); this.motionInstancer.dispose();
     this.cover.dispose();
-    for (const m of this.sectors.values()) { m.geometry.dispose(); }
+    for (const m of this.sectors.values()) disposeSector(m);
     this.sectors.clear();
+    for (const id of [...this.stays.keys()]) this.goes(id);
     for (const d of this.drawn.values()) disposeObject(d.obj);
     for (const owner of this.geometryOwners.keys()) this.releaseGeometry(owner);
-    for(const p of this.past.values())p.made?.dispose();this.past.clear();
+    for(const p of this.past.values())this.noPast(p);this.past.clear();
     this.drawn.clear();this.lain.clear();this.tugged.clear();this.live.clear();this.visDirty.clear();this.openings.clear();this.dependents.clear();this.interiors.clear();this.hostState.clear();this.glowSteady.clear();this.glowAnim.clear();
-    this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.sectorWork = null;
+    this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.dropFar(); this.landFrom(null);
     this.recordedItems.clear();this.missingItemAt.clear();this.lightMoves.clear();this.keptIn.clear();this.movingBoxes.clear();
     for (const m of this.materials.values()) m.dispose();
     this.materials.clear();
+    for (const o of this.waterGroup.children) (o as THREE.Mesh).geometry.dispose(); this.watersShown = null;
     this.waterGroup.clear(); this.terrainGroup.clear(); this.thingsGroup.clear();
-    if (this.horizon) { this.horizon.geometry.dispose(); (this.horizon.material as THREE.Material).dispose(); this.horizon = null; }
+    if (this.horizon) { this.horizon.traverse((o) => { (o as THREE.Mesh).geometry.dispose(); ((o as THREE.Mesh).material as THREE.Material).dispose(); }); this.horizon = null; }
     this.active = false; this.model = null;
   }
 
@@ -1618,19 +1990,22 @@ export class WorldEntityLayer {
   /** P7: sectors drawn coarse at the arrival, still to be refined (keys `sx,sz`). */
   private coarse = new Set<string>();
   private rebuildTerrain(onlyTiles?: Set<string>, deferMottle = false, fineNear?: { at: [number, number][]; r: number; view?: ViewWedge | null }) {
-    this.dropParts();   // #7047: a thing part-built on the old ground is built again on the new
+    this.dropParts(); this.dropParts('streamParts');   // #7047: a thing part-built on the old ground is built again on the new
     for (const _ of this.terrainSteps(onlyTiles, deferMottle, fineNear)) { /* every sector now */ }
   }
   /** The terrain rebuild one sector per step (lane PERF-SNAPSHOT: the first build takes them in slices, start()); the
    *  steps after the last sector (dropping sectors outside the extent, re-settling things on re-baked tiles) run when the
    *  generator finishes, so always run it to the end. */
-  private *terrainSteps(onlyTiles?: Set<string>, deferMottle = false, fineNear?: { at: [number, number][]; r: number; view?: ViewWedge | null }, within?: { at: [number, number][]; r: number }): Generator<void> {
+  private *terrainSteps(onlyTiles?: Set<string>, deferMottle = false, fineNear?: { at: [number, number][]; r: number; view?: ViewWedge | null }, from: readonly (readonly number[])[] = [this.streamEye.toArray()]): Generator<void> {
+    // #10191: a large world's simple ground first, whole; then the real ground of the squares that need it, seen from `from`
+    const real = yield* this.farSteps(onlyTiles, from); if (real) fineNear = undefined;
     const m = this.model!; const [bx0, bz0, bx1, bz1] = m.ground().extent;   // GOD-ENV: bounds, a rectangle once extended
     const tx0 = Math.floor(bx0 / TILE_M), tx1 = Math.ceil(bx1 / TILE_M) - 1, tz0 = Math.floor(bz0 / TILE_M), tz1 = Math.ceil(bz1 / TILE_M) - 1;
     const sx0 = Math.floor(tx0 / SECTOR_TILES), sx1 = Math.floor(tx1 / SECTOR_TILES), sz0 = Math.floor(tz0 / SECTOR_TILES), sz1 = Math.floor(tz1 / SECTOR_TILES);
     const wanted = new Set<string>();
     for (let sz = sz0; sz <= sz1; sz++) for (let sx = sx0; sx <= sx1; sx++) {
-      const key = `${sx},${sz}`; wanted.add(key);
+      const key = `${sx},${sz}`; if (real && !real.has(key)) continue; wanted.add(key);
+      if (real && onlyTiles && !this.sectors.has(key)) continue;   // groundStep makes it
       if (onlyTiles && this.sectors.has(key)) {
         let touched = false;
         for (const tk of onlyTiles) { const [tx, tz] = tk.split(',').map(Number); if (Math.floor(tx / SECTOR_TILES) === sx && Math.floor(tz / SECTOR_TILES) === sz) { touched = true; break; } }
@@ -1643,8 +2018,6 @@ export class WorldEntityLayer {
       // t4-phone-new: a sector the arrival camera cannot see is not drawn before the poster at all; the fill draws it with
       // the coarse ones (refineCoarseSector), nearest first (Eden 2026: most of a portrait phone's ground lies behind it)
       const X0 = sx * SECTOR_TILES * TILE_M, Z0 = sz * SECTOR_TILES * TILE_M, X1 = X0 + SECTOR_TILES * TILE_M, Z1 = Z0 + SECTOR_TILES * TILE_M;
-      // PERF-STREAM: a sector beyond the ring is not built now (streamSectors draws it when the camera comes near)
-      if (within && !onlyTiles && !this.sectors.has(key) && !within.at.some(([x, z]) => rectDistance(x, z, X0, Z0, X1, Z1) <= within.r)) continue;
       if (fineNear?.view && !onlyTiles && shapeWedgeDistance(fineNear.view, [[X0, Z0], [X1, Z0], [X1, Z1], [X0, Z1]], true) > 0) { const old = this.sectors.get(key); if (old) { this.terrainGroup.remove(old); old.geometry.dispose(); this.sectors.delete(key); } this.coarse.add(key); continue; }
       // #7047: a sector drawn from its tiles bakes them a step each first (16 at once held a desktop ~0.7 s)
       if (!fineNear) yield* this.tileSteps(this.sectorTiles(key));
@@ -1652,20 +2025,53 @@ export class WorldEntityLayer {
       if (coarse || fineNear) this.coarse.add(key); else this.coarse.delete(key);
       yield;
     }
-    for (const [key, mesh] of this.sectors) if (!wanted.has(key)) { this.terrainGroup.remove(mesh); mesh.geometry.dispose(); this.sectors.delete(key); this.coarse.delete(key); }
+    for (const key of [...this.sectors.keys()]) if (!wanted.has(key)) this.dropSector(key);
     // things settle on the new ground: refresh poses of root entities (no easing)
     // lane PERF2: world builders (roads, areas, scatters that drape on the ground) are rebuilt only when their shape reaches a
     // re-baked tile; a hill raised in one corner no longer rebuilds every forest and road in the world
-    if (onlyTiles) for (const e of m.entities.values()) if (e.in.parent === 'world') { const world = !!this.drawn.get(e.id)?.world; this.draw(e, false, world && reachesTiles(e, onlyTiles)); }
+    if (onlyTiles) this.settle(onlyTiles);
   }
+  /** `tiles` null: on the square whose pictures were made beforehand (`layAhead`). What waits for its turn to be drawn (`streamStep`) comes on the new ground by itself. */
+  /** What lies on these tiles is laid on them again. What is not drawn yet comes later, a few ms a frame, on the ground as it is then: from
+   *  the queue (`streamStep`), or, while the page fills in, from the fill, which draws all that its list has before it ends. */
+  private settle(tiles: Set<string>) { for (const e of this.model!.entities.values()) if (e.in.parent === 'world') { const world = this.drawn.get(e.id)?.world; if (world === undefined && (this.filling || this.streamQueued.has(e.id))) continue; this.draw(e, false, !!world && this.reaches(e, tiles)); } }
+  /** The simple ground's colours: the real ground's own rule. */
+  private farColours(): Colourer { const m = this.model!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette, base = m.constants.base; return (at, done) => groundColours(palette, base, at, done); }
+  /** #10191: makes or mends the simple ground and says which squares need their real one; null where the ground is drawn whole. */
+  private *farSteps(onlyTiles: Set<string> | undefined, from: readonly (readonly number[])[]): Generator<void, Set<string> | null> {
+    if (!this.farGroundOn()) { this.dropFar(); return null; }
+    if (!farGround) { // a world that grew large while it was open: whole until the file is here
+      const m = this.model; void loadFarGround().then((got) => { if (got && m && this.model === m && !this.far && !this.building) this.rebuildTerrain(); });
+      return null;
+    }
+    if (!onlyTiles) this.dropGroundWork(); else for (const k of new Set([...onlyTiles].map(squareOf))) { if (this.groundWork?.key === k) this.dropWork(); this.dropMade(k); } // begun on the old ground
+    const m = this.model!, now = blocksOf(m.ground().extent), had = this.far?.blocks;
+    // the same tiles too: land that a creator adds within the outermost squares is not in what was made without it
+    const same = !!had && had.x === now.x && had.z === now.z && had.nx === now.nx && had.nz === now.nz && String(this.far!.tiles) === String(this.tileRange());
+    if (!same) {
+      this.dropFar();
+      this.far = new farGround.FarGround({ extent: m.ground().extent, tile: (tx, tz) => (this.groundNext ?? this.model!.terrain).tile(tx, tz), ...(this.land && { form: this.land.form, point: this.land.point }) }, this.material('terrain-far', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 })) as THREE.MeshStandardMaterial);
+      for (const key of this.sectors.keys()) this.far.hide(key, true);
+      const [x0, z0, x1, z1] = m.ground().extent; if (largeGround(m.ground().extent)) this.viewEnd = Math.ceil(viewPast(Math.hypot(x1 - x0, z1 - z0) + LAND_BEYOND_M));
+      this.terrainGroup.add(this.far.mesh);
+    }
+    const far = this.far!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette;
+    yield* far.lay(this.farColours(), same ? onlyTiles : undefined);
+    if (groundRealismFor(palette)) applyWorldRealism(far.mesh, { classify: () => 'ground' });
+    return new Set(from.flatMap(([x, y, z]) => far.wanted({ x, y, z }, this.perM, this.sectors)).filter((k) => !this.land || this.land.held(k)));
+  }
+  private dropGroundWork() { this.dropWork(); this.dropAhead(); for (const k of [...this.groundMade.keys()]) this.dropMade(k); }
+  private dropWork() { this.groundWork?.lay?.return(undefined); if (this.groundWork?.mesh) disposeSector(this.groundWork.mesh); this.groundWork = null; }
+  private dropFar() { this.dropGroundWork(); this.following = null; if (!this.far) return; this.terrainGroup.remove(this.far.mesh); this.far.dispose(); this.far = null; this.viewEnd = 0; }
+  private dropSector(key: string) { const mesh = this.sectors.get(key); if (!mesh) return; this.far?.hide(key, false); this.terrainGroup.remove(mesh); disposeSector(mesh); this.sectors.delete(key); this.coarse.delete(key); }
   /** A sector inside the ground's extent (t4-phone-new: the fill draws the ones the arrival skipped). */
   private wantedSector(sx: number, sz: number): boolean {
     const [bx0, bz0, bx1, bz1] = this.model!.ground().extent, s = SECTOR_TILES;
     return sx >= Math.floor(Math.floor(bx0 / TILE_M) / s) && sx <= Math.floor((Math.ceil(bx1 / TILE_M) - 1) / s) && sz >= Math.floor(Math.floor(bz0 / TILE_M) / s) && sz <= Math.floor((Math.ceil(bz1 / TILE_M) - 1) / s);
   }
   private placeSector(key: string, mesh: THREE.Mesh) {
-    const old = this.sectors.get(key); if (old) { this.terrainGroup.remove(old); old.geometry.dispose(); }
-    this.sectors.set(key, mesh); this.terrainGroup.add(mesh);
+    const old = this.sectors.get(key); if (old) { this.terrainGroup.remove(old); disposeSector(old); }
+    this.sectors.set(key, mesh); this.terrainGroup.add(mesh); this.far?.hide(key, true);
   }
   /** P7: refine one coarse sector (the nearest to `at` first) at full detail; false when none is left. #7047: its tiles are
    *  baked first, until `until`; a call that runs out of time leaves the sector coarse and the next call goes on with it. */
@@ -1706,104 +2112,189 @@ export class WorldEntityLayer {
     return true;
   }
   private sectorMesh(sx: number, sz: number, t: [number, number, number, number], deferMottle = false, step = TERRAIN_STEP, direct = false): THREE.Mesh {
+    const steps = this.sectorMeshSteps(sx, sz, t, deferMottle, step, direct); for (;;) { const r = steps.next(); if (r.done) return r.value; }
+  }
+  /** For ground-maker.ts: a square on another terrain, beside the one drawn; whether a thing's picture lies on tiles; gives a square back. */
+  private squareSteps(key: string, terrain: Terrain, coloured: () => void) { const [sx, sz] = key.split(',').map(Number); return this.sectorMeshSteps(sx, sz, this.tileRange(terrain.ground.extent), true, TERRAIN_STEP, false, coloured, terrain); }
+  private reaches(e: Entity, tiles: Set<string>): boolean {
+    const m = this.model!, def = m.resolvedDef(e.def), reads = def && !shapeBounds(e) ? meshFor(def)?.ground : undefined;
+    // #10191: the horizon, 28 ms of work: only for the ground it reads, while the land is the one it was built for
+    if (!reads || this.drawn.get(e.id)?.obj.userData.builtOn !== landOf(m.ground())) return reachesTiles(e, tiles);
+    const [x0, z0, x1, z1] = this.tileRange(); return reads === 'edge' && [...tiles].some((k) => { const [x, z] = k.split(',').map(Number); return x <= x0 || x >= x1 || z <= z0 || z >= z1; });
+  }
+  private giveBack(mesh: THREE.Mesh) { disposeSector(mesh); }
+  /** One sector, some rows of it a step (#10191: made while the camera moves, no frame may hold all of it); `coloured`: called
+   *  when its colours are final. */
+  private *sectorMeshSteps(sx: number, sz: number, t: [number, number, number, number], deferMottle: boolean, step: number, direct: boolean, coloured?: () => void, terrain = this.model!.terrain): Generator<void, THREE.Mesh> {
     const m = this.model!;
     const tx0 = Math.max(t[0], sx * SECTOR_TILES), tz0 = Math.max(t[1], sz * SECTOR_TILES);
     const tx1 = Math.min(t[2], sx * SECTOR_TILES + SECTOR_TILES - 1), tz1 = Math.min(t[3], sz * SECTOR_TILES + SECTOR_TILES - 1);
     const x0 = tx0 * TILE_M, z0 = tz0 * TILE_M, w = (tx1 - tx0 + 1) * TILE_M, d = (tz1 - tz0 + 1) * TILE_M;
     const nx = w / step, nz = d / step;
     // P7 coarse (phone arrival, far sectors): heights straight from the ground recipe at `step` m, no tile bakes
-    const coarse = (step !== TERRAIN_STEP || direct) && !fixedTerrain(m.terrain) ? coarseHeights(m.terrain.ground, x0, z0, nx, nz, step) : null;
+    const coarse = (step !== TERRAIN_STEP || direct) && !fixedTerrain(terrain) ? coarseHeights(terrain.ground, x0, z0, nx, nz, step) : null;
     const pos = new Float32Array((nx + 1) * (nz + 1) * 3), col = new Float32Array((nx + 1) * (nz + 1) * 3);
     const c = new THREE.Color();
     const palette = (m.state as { ground?: { palette?: string } }).ground?.palette;
-    const terrainColor = terrainColorFor(palette), deferred = deferMottle ? terrainColorDeferred(palette) : null;
+    const own = groundRealismFor(palette) ? ownShare(palette) : null, ownAt = own && new Float32Array((nx + 1) * (nz + 1));   // #11569: where the turf's shader gives way to a place's own colours
+    const terrainColor = terrainColorFor(palette, !!own), deferred = deferMottle ? terrainColorDeferred(palette) : null;
+    const [ex0, ez0, ex1, ez1] = m.ground().extent, painted = x0 < ex0 || z0 < ez0 || x0 + w > ex1 || z0 + d > ez1 ? edgePaint(m) : null;   // the last metres, past the world's edge, wear the paint that reaches it
     const nv = (nx + 1) * (nz + 1), rgb = deferred ? new Float64Array(nv * 3) : null, xz = deferred ? new Float64Array(nv * 2) : null, mottled: number[] = [];
-    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
+    for (let j = 0; j <= nz; j++) { if (j % 16 === 15) yield; for (let i = 0; i <= nx; i++) {
       const x = x0 + i * step, z = z0 + j * step;
-      const y = coarse ? coarse.h[j * (nx + 1) + i] : m.terrain.sample(Math.min(x, x0 + w - 1e-3), Math.min(z, z0 + d - 1e-3));
+      const y = coarse ? coarse.h[j * (nx + 1) + i] : terrain.sample(Math.min(x, x0 + w - 1e-3), Math.min(z, z0 + d - 1e-3));
       const k = (j * (nx + 1) + i) * 3;
       pos[k] = x; pos[k + 1] = y; pos[k + 2] = z;
-      const slope = coarse ? coarse.slope(i, j) : m.terrain.slope(Math.min(x, x0 + w - 1e-3), Math.min(z, z0 + d - 1e-3));
+      const slope = coarse ? coarse.slope(i, j) : terrain.slope(Math.min(x, x0 + w - 1e-3), Math.min(z, z0 + d - 1e-3));
+      const on = painted && (x < ex0 || z < ez0 || x > ex1 || z > ez1) ? painted(x, z) : null;
       if (deferred) {   // the colour before the mottling now; the mottling (playa-mottle.ts) after, in a worker
-        if (deferred(c, y, slope, m.constants.base)) mottled.push(k / 3);
+        if (on) c.setRGB(...on); else if (deferred(c, y, slope, m.constants.base)) mottled.push(k / 3);
         rgb![k] = c.r; rgb![k + 1] = c.g; rgb![k + 2] = c.b; xz![k / 3 * 2] = x; xz![k / 3 * 2 + 1] = z;
-      } else terrainColor(c, y, slope, m.constants.base, x, z);
-      col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b;
-    }
+      } else if (on) c.setRGB(...on); else terrainColor(c, y, slope, m.constants.base, x, z);
+      col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b; if (ownAt) ownAt[k / 3] = own!(x, z);
+    } }
+    yield;
     const idx: number[] = [];
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + 1, cc = a + nx + 1, dd = cc + 1; idx.push(a, cc, b, b, cc, dd); }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx); if (!computeVertexNormals(g)) g.computeVertexNormals();   // fast-geometry: same normals
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); if (ownAt) g.setAttribute(OWN_GROUND, new THREE.BufferAttribute(ownAt, 1)); g.setIndex(idx); if (!computeVertexNormals(g)) g.computeVertexNormals();   // fast-geometry: same normals
     // Eden's meadow turf also takes the Eden realism ground shader (its own material, so a palette change never leaves it patched)
     const realism = groundRealismFor((m.state as { ground?: { palette?: string } }).ground?.palette);
-    const mesh = new THREE.Mesh(g, this.material(realism ? 'terrain-meadow' : 'terrain', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: realism ? 1 : 0.95, metalness: 0 })));
+    const mesh = new THREE.Mesh(g, this.material(realism ? (own ? 'terrain-meadow-own' : 'terrain-meadow') : 'terrain', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: realism ? 1 : 0.95, metalness: 0 })));
     mesh.name = `entity-terrain ${sx},${sz}`; mesh.receiveShadow = true;
+    const done = mesh.userData.finish = () => { if (this.far) skirt(mesh, this.far.missOf(`${sx},${sz}`), nx, nz); coloured?.(); };
     if (deferred && mottled.length) {
       const key = `${sx},${sz}`, colour = g.attributes.color as THREE.BufferAttribute;
       mottleSector(rgb!, xz!, Uint32Array.from(mottled), col, (out) => {
-        if (this.sectors.get(key) !== mesh && this.sectors.has(key)) return;   // replaced meanwhile: the new sector has its own
+        if (!coloured && this.sectors.get(key) !== mesh && this.sectors.has(key)) return;   // replaced meanwhile: the new sector has its own
         if (out !== colour.array) (colour.array as Float32Array).set(out);
-        colour.needsUpdate = true;
-      });
-    }
-    if (realism) applyWorldRealism(mesh, { classify: () => 'ground' });
+        colour.needsUpdate = true; done();
+      }, palette);
+    } else done();
+    if (realism) { applyWorldRealism(mesh, { classify: () => 'ground' }); if (own) bareOwnGround(mesh.material as THREE.Material); }
     return mesh;
   }
-  private rebuildWater() {
-    this.waterGroup.clear();
-    const g = this.model!.ground();
+  /** The heights drawn now, of a world drawn from its stream; `groundNext`: those being made (ground-maker.ts). */
+  private groundShown: Heights | null = null;
+  private groundNext: Terrain | null = null;
+  private groundMaker: GroundMaker | null = null;
+  private groundAsked = false;
+  /** #11471: things that only go up or down while other ground is on its way, and how high they come to stand: the ground takes them along (ground-maker.ts). */
+  readonly rising = new Map<string, number>();
+  private get groundComes(): boolean { return !this.back && !!this.groundShown && (!!groundTime.named || this.groundShown !== groundTime.now || !!this.groundMaker?.busy); }
+  /** `count` goes up when the ground shown has other heights than before, by an edit or by looking back in time. */
+  readonly groundChanges = { count: 0 };
+  /** The rectangle `[x0, z0, x1, z1]` (m) in which the ground shown has changed since `count` was `since`; all of the ground
+   *  when that is not known any more; null only when nothing has changed. */
+  groundChangedSince(since: number): [number, number, number, number] | null {
+    return since === this.groundChanges.count || !this.model ? null : this.groundMaker?.changedSince(since) ?? [...this.model.ground().extent] as [number, number, number, number];
+  }
+  /** Draws the ground as it was at a moment of the past (µs), or as it is (null); called in each frame. */
+  followGround(us: number | null) {
+    if (!this.model || !this.active || this.building) return;
+    this.followWaters(); this.followForm(us !== null);
+    if (!this.groundShown) return;
+    if (this.groundMaker) this.groundMaker.step(us);
+    else if ((us !== null || groundTime.named) && !this.groundAsked) { this.groundAsked = true; loadAlone(() => import('./ground-maker.ts')).then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
+  }
+  /** The bounds taken last, the ground that is waited for, and whether the page looks back (`followForm`). */
+  private boxTaken: number[] | null = null;
+  private formNext: SheetGround | null = null;
+  private back = false;
+  /** The ground as the stream gives it from some moment on: by sheets once the world has grown large, by tiles again if it is made small
+   *  after that; and a large world's other bounds (a smaller one's: ground-maker.ts). While the page looks back (`back`) the ground
+   *  of then stays, and the other form is taken over on the way to the present. */
+  private followForm(back: boolean) {
+    const { sheets, box } = groundTime, m = this.model!; this.back = back; if (!this.fromStream) return;
+    if (sheets === undefined || sheets === this.land) {
+      if (!this.land || !box || box === this.boxTaken) return;
+      this.boxTaken = box; const extent = landIn(box, groundTime.bounds); if (String(extent) !== String(m.ground().extent)) this.groundOver(this.land, extent); return;
+    }
+    if (back) return;
+    if (!sheets) { const now = groundTime.now!; this.formNext = null; this.groundOver(now, landOfTiles(now.keys(), groundTime.bounds) ?? m.ground().extent); return; }
+    if (this.formNext === sheets) return;
+    // the squares round the camera first: nothing near changes its looks when the ground is taken over
+    this.formNext = sheets; const e = this.streamEye;
+    void loadFarGround().then((got) => sheets.first([[e.x, e.z]], got?.REAL_WITHIN_M ?? 0, LAND_FIRST_MS)).then(() => {
+      if (this.formNext !== sheets) return; this.formNext = null; if (groundTime.sheets !== sheets || this.model !== m || !this.active || this.back) return;
+      this.boxTaken = groundTime.box; const box = groundTime.box ?? sheets.covered(); this.groundOver(sheets, box ? landIn(box, groundTime.bounds) : m.ground().extent);
+    });
+  }
+  /** Draws the world on this ground, with these bounds, from the next picture on. */
+  private groundOver(to: Heights | SheetGround, extent: readonly number[]) {
+    const m = this.model!, had = this.tileRange(), land = 'want' in to ? to : null;
+    if (land !== this.land) { this.groundMaker?.drop(); this.landFrom(land); this.groundShown = land ? null : to as Heights; this.dropFar(); }
+    const next = new Terrain({ ...m.ground(), extent: [...extent] as Ground['extent'] }); fixTerrain(next, to); m.terrain = next;
+    (m.constants as { extent: number }).extent = Math.max(extent[2] - extent[0], extent[3] - extent[1]);
+    this.rebuildTerrain(); this.buildHorizon(); this.rebuildWater(); this.groundChanges.count++;
+    // what was laid where there was no ground yet lies on it now
+    const [x0, z0, x1, z1] = this.tileRange(), fresh = new Set<string>(); for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (x < had[0] || x > had[2] || z < had[1] || z > had[3]) fresh.add(`${x},${z}`);
+    if (fresh.size) this.settle(fresh); this.sites.refreshAll(true);
+  }
+  private watersShown: Ground['waters'] | null = null;
+  /** The waters of the present (v2-engine/waters.ts), as the stream has them, or of the past that is shown: each that is another than drawn is drawn again. */
+  private followWaters() {
+    const waters = groundTime.watersThen ?? groundTime.waters; if (!waters || waters === this.watersShown || !this.fromStream) return;
+    this.watersShown = waters; this.model!.ground().waters = waters; if (this.rebuildWater()) this.cover.dealAgain();
+  }
+  /** The sea drawn past the world's edge, where the far land gives it a colour: water at its level inside the world is the same
+   *  sea and looks the same. */
+  private farSea(): { level: number; c: string; murk: number } | null {
+    const m = this.model!;
+    for (const e of m.entities.values()) {
+      const d = m.resolvedDef(e.def); if (d?.make.kind !== 'gen' || d.make.gen !== 'far-land/1') continue;
+      const s = e.params?.sea as { level?: unknown; c?: unknown; murk?: unknown } | null | undefined;
+      return typeof s?.c === 'string' ? { level: m.constants.base + (typeof s.level === 'number' ? s.level : -1), c: s.c, murk: seaMurk(s) } : null;
+    }
+    return null;
+  }
+  private rebuildWater(): boolean {
+    const g = this.model!.ground(), sea = this.farSea(), had = new Map(this.waterGroup.children.map((o) => [o.userData.water as string, o as THREE.Mesh])), want = new Map<string, () => THREE.Mesh>();
     for (const w of g.waters) {
-      // path water (rivers) is drawn by the river's own mesh half (per-point levels, flow, trimmed at lakes)
-      if (w.path) continue;
-      if (!w.area) continue;
-      const shape = new THREE.Shape(w.area.map(([x, z]) => new THREE.Vector2(x, z)));
-      const geo = new THREE.ShapeGeometry(shape);
-      geo.rotateX(Math.PI / 2); // Shape (x, y) → world (x, z); +y up handled by rotation
+      // a river that is a thing of its own draws its water itself (per-point levels, flow, trimmed at lakes)
+      if (w.path && this.model!.entities.has(w.id)) continue;
       // a hair below the level: where the ground around a pond is exactly at its level (a carve's rim) the water plane
       // was coplanar with the terrain and z-fought into a jagged edge near the camera; now the ground wins there
-      geo.translate(0, w.level - WATER_SINK_M, 0);
-      const mesh = waterMesh(geo, waterMaterial(), 'entity-water');
-      this.waterGroup.add(mesh);
+      const of = sea && w.area && Math.abs(w.level - sea.level) < 0.05 ? { color: sea.c, opacity: sea.murk } : undefined;
+      want.set(JSON.stringify([w, of]), () => waterMesh((w.area ? flatWater(w.area) : ribbon(w.path!, w.w!)).translate(0, w.level - WATER_SINK_M, 0), waterMaterial(of), 'entity-water'));
     }
     if (g.seaLevel !== undefined) {
-      const [bx0, bz0, bx1, bz1] = g.extent, half = Math.max(bx1 - bx0, bz1 - bz0) / 2;
-      const seaGeo = new THREE.PlaneGeometry(half * 8, half * 8); seaGeo.rotateX(-Math.PI / 2); seaGeo.translate((bx0 + bx1) / 2, g.seaLevel - WATER_SINK_M, (bz0 + bz1) / 2);
-      const sea = waterMesh(seaGeo, waterMaterial(), 'entity-sea');
-      this.waterGroup.add(sea);
+      const [bx0, bz0, bx1, bz1] = g.extent, half = Math.max(bx1 - bx0, bz1 - bz0) / 2, level = g.seaLevel;
+      want.set(JSON.stringify(['sea', g.extent, level]), () => waterMesh(new THREE.PlaneGeometry(half * 8, half * 8).rotateX(-Math.PI / 2).translate((bx0 + bx1) / 2, level - WATER_SINK_M, (bz0 + bz1) / 2), waterMaterial(), 'entity-sea'));
     }
+    let changed = false;
+    for (const [key, mesh] of had) if (!want.has(key)) { mesh.removeFromParent(); mesh.geometry.dispose(); changed = true; }
+    for (const [key, make] of want) if (!had.has(key)) { const mesh = make(); mesh.userData.water = key; this.waterGroup.add(mesh); changed = true; }
+    return changed;
   }
   /** A ring of low hills beyond the extent so the edge of the world is a horizon, not a cliff. */
   private buildHorizon() {
-    if (this.horizon) { this.group.remove(this.horizon); this.horizon.geometry.dispose(); }
-    // GOD-ENV: round the world's bounds (a rectangle once extended): each spoke starts at the bounds' edge in its direction
-    const m = this.model!; const [bx0, bz0, bx1, bz1] = m.ground().extent, cx = (bx0 + bx1) / 2, cz = (bz0 + bz1) / 2, hx = (bx1 - bx0) / 2, hz = (bz1 - bz0) / 2, half = Math.max(hx, hz);
-    const edge = (a: number) => Math.min(Math.abs(Math.cos(a)) > 1e-6 ? hx / Math.abs(Math.cos(a)) : Infinity, Math.abs(Math.sin(a)) > 1e-6 ? hz / Math.abs(Math.sin(a)) : Infinity);
-    const segs = 96, rings = 6;
-    const pos: number[] = [], col: number[] = [], idx: number[] = [];
-    const c = new THREE.Color();
-    const seed = hashSeed(m.seed);
+    if (this.horizon) { this.group.remove(this.horizon); this.horizon.traverse((o) => { (o as THREE.Mesh).geometry.dispose(); if (o !== this.horizon) ((o as THREE.Mesh).material as THREE.Material).dispose(); }); }
+    const m = this.model!, c = new THREE.Color();
     // its near colour is the world's ground (a desert world's horizon is desert), fading into the sky's haze
     const near = new THREE.Color(horizonBaseFor((m.state as { ground?: { palette?: string } }).ground?.palette)), haze = new THREE.Color(0x9fb3c8);
-    // t4-phone: the inner ring's heights from the ground recipe at each point (no bake of every tile along the world's edge:
+    // t4-phone: the heights along the edge from the ground recipe at each point (no bake of every tile along the world's edge:
     // ~0.1 s of 4x CPU before a phone's poster); the same heights as the tiles' within their 1 m interpolation
-    const edgeHeight = (x: number, z: number) => fixedTerrain(m.terrain) ? m.terrain.sample(x, z) : heightAt(groundForTile(m.terrain.ground, Math.floor(x / TILE_M), Math.floor(z / TILE_M)), x, z);
-    for (let r = 0; r <= rings; r++) for (let s = 0; s <= segs; s++) {
-      const a = (s / segs) * Math.PI * 2, d = edge(a), inner = d + half * 0.02, outer = d + half * 2.2, radius = inner + (outer - inner) * (r / rings);
-      const f = r / rings, bump = Math.sin(a * 7 + seed) * 0.5 + Math.sin(a * 13 + seed * 1.7) * 0.3 + Math.sin(a * 29 + seed * 0.3) * 0.2;
-      const h = r === 0 ? edgeHeight(cx + Math.cos(a) * (d - 1), cz + Math.sin(a) * (d - 1)) : m.constants.base + Math.max(0, bump) * half * 0.25 * Math.sin(Math.PI * f) + f * 8;
-      pos.push(cx + Math.cos(a) * radius, h, cz + Math.sin(a) * radius);
-      c.set(near).lerp(haze, f * 0.9); col.push(c.r, c.g, c.b);
-    }
-    for (let r = 0; r < rings; r++) for (let s = 0; s < segs; s++) { const a = r * (segs + 1) + s, b = a + 1, cc = a + segs + 1, d = cc + 1; idx.push(a, b, cc, b, d, cc); }
+    const heights = (x: number, z: number) => fixedTerrain(m.terrain) ? m.terrain.sample(x, z) : heightAt(groundForTile(m.terrain.ground, Math.floor(x / TILE_M), Math.floor(z / TILE_M)), x, z);
+    const [tx0, tz0, tx1, tz1] = this.tileRange(), land = [tx0 * TILE_M, tz0 * TILE_M, (tx1 + 1) * TILE_M, (tz1 + 1) * TILE_M] as const; // the land is drawn to its last tile's edge
+    // on a phone the hills are the world's end, a coarse ring gone in the haze; else land goes on behind them (#10677)
+    const goesOn = landGoesOn(), { position, index, far, lump, outer } = landBeyond(land, heights, { base: m.constants.base, seed: hashSeed(m.seed), under: this.land ? 3 : 0.5, goesOn });
+    const col = far.flatMap((f, i) => { c.set(near).lerp(haze, f * (goesOn ? 0.12 : 0.9)).multiplyScalar(1 + 0.07 * lump[i] * Math.min(1, f * 4)); return [c.r, c.g, c.b]; });
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(index); g.computeVertexNormals();
     this.horizon = new THREE.Mesh(g, this.material('horizon', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, fog: true })));
+    const cx = (land[0] + land[2]) / 2, cz = (land[1] + land[3]) / 2;
+    if (goesOn) flatsOn(this.horizon.material as THREE.MeshStandardMaterial, [cx, cz, land[2] - cx, land[3] - cz], near.g > near.r);
     this.horizon.name = 'entity-horizon'; this.horizon.userData.cameraTransparent = true;
+    // #10677: past the hills the land goes on as far as an eye up in the air sees it
+    if (goesOn) this.horizon.add(plainBeyond(this.horizon.material as THREE.MeshStandardMaterial, cx, cz, m.constants.base + 8, c.set(near).lerp(haze, 0.12), (a) => outer(a) * 0.98));
     this.group.add(this.horizon);
   }
 
   // ---------- things ----------
 
+  /** #11569: the lawns and bare grounds laid over an outline, made anew when the ground's colours change: their rims run out into it. */
+  private repaintLaid() { for (const e of [...this.model!.entities.values()]) { const make = this.drawn.has(e.id) && this.model!.resolvedDef(e.def)?.make; if (make && make.kind === 'gen' && make.gen === 'lawn/1') this.draw(e, false, true); } }
   private draw(e: Entity, ease: boolean, force = false, existingParent = false) {
     const m = this.model!; const def = m.resolvedDef(e.def);
     if (!def) return;
@@ -1823,11 +2314,13 @@ export class WorldEntityLayer {
     const isWorld = !!builder?.world;
     const wp = m.worldPose(e);
     const target = isWorld ? new THREE.Vector3(0, 0, 0) : new THREE.Vector3(wp.x, wp.y, wp.z);
-    // Soul Actions entry 33: a fire or neon sign lit by hand in place is redrawn at once (no 2.5 s edit ease, during which
+    // Soul Actions entry 33: a fire or neon sign lit by hand in place is redrawn at once (no edit ease, during which
     // nothing animates), so its catch or strike plays from the contact
     const inPlace = !!existing && !existing.removing && existing.to.p.distanceTo(target) < 1e-6 && existing.to.s === wp.s && def.tags.includes('hand-operated') && (def.tags.includes('neon') || hasFlames(def));
     if (inPlace) ease = false;
     const refinement = ease && !isWorld ? this.sites.refinement(e, m) : null;
+    const glides = !refinement && !!existing && !existing.removing && this.gliding.has(e.id);
+    if (!refinement && !this.dropping.has(e.id) && !glides) ease = false;   // moved, changed, or one of many: as the world has it, at once
     // #1664: a newly admitted surface child is already supported, not an airborne God creation.
     // Preserve construction refinement and all births without a parent that existed before this update.
     if (!existing && existingParent && !refinement && parent && pdef?.slots.some(slot => slot.id === e.in.slot && slot.kind === 'surface')) ease = false;
@@ -1840,12 +2333,15 @@ export class WorldEntityLayer {
       // The parent or slot can change without changing the world pose. Resolve its host again even when no easing is needed.
       if (existing.interior) existing.interior.stale = true;
       this.live.add(e.id); this.touchDependents(e.id);
+      const was = existing.to.p;
+      if (!ease && existing.to.s === wp.s && was.x === target.x && was.z === target.z && (was.y !== target.y || this.rising.has(e.id)) && this.groundComes) { this.rising.set(e.id, target.y); target.y = was.y; } else this.rising.delete(e.id);
       // lane PERF-SNAPSHOT: a settled thing asked to stay where it is (a resync, a parent's children re-posed) is left
       // alone: its pose is not re-eased, so it stays settled (frozen on the phone tier) and nothing flashes
       if (!ease && existing.settled && existing.to.p.equals(target) && existing.to.s === wp.s && existing.obj.rotation.y === wp.yaw && (!Array.isArray(e.r) || (existing.obj.rotation.x === e.r[1] && existing.obj.rotation.z === e.r[2]))) return;
       existing.obj.rotation.set(0, wp.yaw, 0); applyTilt(existing.obj, e);
       existing.from = refinement ? { p: target.clone(), s: wp.s * refinement.scale } : { p: ease ? existing.obj.position.clone() : target.clone(), s: ease ? existing.obj.scale.x : wp.s };
-      existing.to = { p: target, s: wp.s }; existing.t0 = this.now; existing.dur = ease ? refinement?.seconds ?? EASE_IN_S : 0.001; existing.settled = false;
+      const since = this.now - existing.t0, gap = existing.glides && since <= GLIDE_MOST ? since : GLIDE_FIRST;
+      existing.to = { p: target, s: wp.s }; existing.dur = !ease ? 0.001 : glides ? Math.max(gap, existing.glides ?? 0) / 1000 * GLIDE_OVER : refinement?.seconds ?? EASE_IN_S; existing.t0 = this.now; existing.glides = glides ? gap : 0; existing.settled = false;
       return;
     }
     let built = this.build(e, def);
@@ -1857,7 +2353,7 @@ export class WorldEntityLayer {
     // carried by its handle (a `carry` slot) is posed from the hand every frame, so never instanced
     if (isGrowingDef(def as never) || built.userData.lookGrowth !== undefined) {   // SA-D2: or a looks-table grow row
       // a table plant (SA-D2) wilts only by its wilt row and keeps its soil part whole
-      const look = plantLookOf(e.state, def as never); if (built.userData.lookGrowth !== undefined) { look.g = Math.min(4, (built.userData.lookGrowth as number) / 1000); look.w = Math.min(1, ((built.userData.lookWilt as number | undefined) ?? 0) / 1000); look.m = 1; } const shown = this.plantShown.get(e.id) ?? look;
+      const look = this.plantsNow(built, e, def), shown = this.plantShown.get(e.id) ?? look;
       built.add(plantGroup(seedOf(e.id), shown)); delete built.userData.instanceKey; setPatch(built, shown.m); this.growing.add(e.id);
       if (!sameLook(shown, look)) this.plantTweens.set(e.id, { from: shown, to: look, t0: this.now, dur: lookSeconds(shown, look) * 1000 }); else this.plantTweens.delete(e.id);
       this.plantShown.set(e.id, shown);
@@ -1880,25 +2376,31 @@ export class WorldEntityLayer {
     // Waiting for animate()'s settled transform left an OFF bulb glowing for 2.5 s.
     if (def.components.light || def.components.lights) syncLightGlow(built,e,def,m,this.now/1000);
     const opening=existing&&def.tags.includes('hand-operated')?beginOpeningMotion(built,existing.obj,this.now):undefined;
+    // before it goes into a pool: new, unless one stood here or it was seen in a hand, or in a picture of the past
+    const seen = !!existing || this.fromHand.has(e.id) || !!this.past.get(e.id)?.made; if (!seen) comesNew(built);
     // Shared builders can hand back the very geometry the old object owns. Register the new owner first, so replacing
     // the sole drawn copy cannot dispose a buffer the replacement or its pool is about to use.
-    this.retainGeometry(built);
-    if (existing) { if (existing.inst) this.instancer.remove(existing.inst, e.id); else { if (existing.frozen) this.thaw(existing); this.motionInstancer.untrack(existing.obj); this.thingsGroup.remove(existing.obj); disposeObject(existing.obj); this.releaseGeometry(existing.obj); } this.drawn.delete(e.id); }
+    this.retainGeometry(built, isWorld);   // #10275: also in a small world for what is laid on the ground, which each edit of the ground draws again
+    if (builder?.ground) built.userData.builtOn = landOf(m.ground());
+    if (isWorld) built.userData.laidOn = this.builtLaidOn;
+    // a field whose plants come from a worker is empty until they are here: the one that stood there stays until then (#10191)
+    const fills = built.userData.fills as Promise<void> | undefined;
+    if (existing) { if (existing.inst) this.instancer.remove(existing.inst, e.id); else if (fills && !existing.obj.userData.fills) this.stays.set(e.id, existing); else this.takeDown(existing); this.drawn.delete(e.id); }
+    if (fills) void fills.then(() => { if (this.drawn.get(e.id)?.obj === built) this.goes(e.id); }); else this.goes(e.id);
     // a rainbow thing is weather: hidden until the atmosphere shows it after rain (its own meshes, never instanced)
     const rainbow = isRainbowDef(def); if (rainbow) holdRainbow(built);
     // static things with an instance key share one InstancedMesh per part (a few draws for hundreds of props)
     const instKey = !this.immutable && !isWorld && !rainbow && !hasMotion(def) && typeof built.userData.instanceKey === 'string' && instanceable(built) ? built.userData.instanceKey as string : undefined;
-    if (instKey) { this.instancer.ensure(instKey, built); this.releaseGeometry(built); built = new THREE.Object3D(); }
+    if (instKey) { this.instancer.ensure(instKey, built, def); if (seen) this.instancer.takesPlace(instKey); this.releaseGeometry(built); built = new THREE.Object3D(); }
     if (!isWorld) { built.rotation.set(0, wp.yaw, 0); applyTilt(built, e); }
     const fresh = !existing;
-    const from = refinement ? { p: target.clone(), s: wp.s * refinement.scale } : fresh && ease ? { p: target.clone().add(new THREE.Vector3(0, DROP_M, 0)), s: wp.s * 0.2 } : { p: target.clone(), s: wp.s };
+    const from = refinement ? { p: target.clone(), s: wp.s * refinement.scale } : fresh && ease ? { p: target.clone().add(new THREE.Vector3(0, DROP_M, 0)), s: this.dropping.size > 1 ? wp.s : wp.s * DROP_SCALE } : { p: target.clone(), s: wp.s };
     built.position.copy(from.p); built.scale.setScalar(from.s);
     if (!instKey) this.thingsGroup.add(built);
     const to = { p: target, s: isWorld ? 1 : wp.s };
     if (isWorld) { from.s = fresh && ease ? 1 : 1; }
     const mdef = rideMotionDef(def);  // BALLOON-BODY: a ride balloon does not hover; Core's vehicle owns its motion
     this.drawn.set(e.id, { ...(opening ? {opening} : {}), ...(instKey ? { inst: instKey, settled: false } : {}), obj: built, from, to, t0: this.now, dur: ease ? refinement?.seconds ?? EASE_IN_S : 0.001, defHash, world: isWorld, ...(hasMotion(mdef) ? { motion: { entity: e, def: mdef, yaw: wp.yaw, glowOnly: glowOnly(mdef) } } : {}) });
-    if (fresh && ease && !refinement) this.arriving?.push(this.drawn.get(e.id)!);
     if (this.motionInstancing && !instKey && hasMotion(mdef) && !glowOnly(mdef) && !hasFlames(mdef) && !rainbow) this.motionInstancer.track(built);   // PERF-BATCH round 2
     // entry 42: a thing kept in a shut container is hidden from its first frame (a resync can draw before the next update)
     if (this.keptIn.has(e.id)) { const k = this.drawn.get(e.id)!, v = this.interiorVisible(e.id, k); if (k.inst) k.shown = v; else k.obj.visible = v; }
@@ -1907,10 +2409,21 @@ export class WorldEntityLayer {
     this.forget(id);
     if (this.ring && !this.model?.entities.has(id)) this.ring.delete(id);   // PERF-STREAM: gone from the world
     const d = this.drawn.get(id); if (!d || d.removing) return;
-    d.removing = true; d.settled = false; d.from = { p: d.obj.position.clone(), s: d.obj.scale.x }; d.to = { p: d.obj.position.clone().add(new THREE.Vector3(0, 2, 0)), s: 0.01 }; d.t0 = this.now + delaySeconds * 1000; d.dur = atOnce || this.reducedMotion() ? 0.001 : EASE_OUT_S;
+    d.removing = true; d.settled = false; d.glides = 0; d.from = { p: d.obj.position.clone(), s: d.obj.scale.x }; d.to = { p: d.obj.position.clone().add(new THREE.Vector3(0, 2, 0)), s: 0.01 }; d.t0 = this.now + delaySeconds * 1000; d.dur = atOnce || this.reducedMotion() ? 0.001 : EASE_OUT_S;
   }
+  /** How a planter's plants stand, by its state, or by its looks table's growth and wilt rows. */
+  private plantsNow({ userData }: THREE.Object3D, e: Entity, def: StoredDef): PlantLook {
+    const look = plantLookOf(e.state, def as never);
+    if (userData.lookGrowth !== undefined) { look.g = Math.min(4, (userData.lookGrowth as number) / 1000); look.w = Math.min(1, ((userData.lookWilt as number | undefined) ?? 0) / 1000); look.m = 1; }
+    return look;
+  }
+  /** Pictures that stand until the one that replaces them is filled, by thing. */
+  private readonly stays = new Map<string, Drawn>();
+  private goes(id: string) { const d = this.stays.get(id); if (d) { this.stays.delete(id); this.takeDown(d); this.staticRevision++; } }
+  private takeDown(d: Drawn) { if (d.frozen) this.thaw(d); this.motionInstancer.untrack(d.obj); this.thingsGroup.remove(d.obj); disposeObject(d.obj); this.releaseGeometry(d.obj); }
   /** What a thing's picture had around it (jets, steam, growth, where it is kept or held). */
   private forget(id: string) {
+    this.goes(id);
     this.held.delete(id); this.horizonBy.delete(id);
     this.tapJets.delete(id); this.growing.delete(id); this.plantShown.delete(id); this.plantTweens.delete(id);
     { const pour = this.pours.get(id); if (pour) { pour.removeFromParent(); (pour.material as THREE.Material).dispose(); this.pours.delete(id); } }
@@ -1919,7 +2432,7 @@ export class WorldEntityLayer {
   /** The same canonical mesh factory as scenery, detached from world entities while native-held. */
   heldPicture(entry: HeldEntry, mode?:'probe'): HeldPicture | null {
     if (!this.model) return null;
-    const resolved = heldKindOf(entry); if (!resolved) return null;
+    const resolved = this.heldKind(entry); if (!resolved) return null;
     if(mode==='probe'){try{return this.probeHeld(entry,resolved);}catch{return null;}}
     // The stream world layer removes hand children; never draw a second copy during that handoff.
     if ([entityId(entry.id), entry.origin].some((id) => id && this.drawn.has(id) && this.past.get(id)?.pose !== null)) return null;
@@ -1927,16 +2440,28 @@ export class WorldEntityLayer {
       ...(entry.params ? { params: entry.params } : {}) } as Entity;
     const object = this.build(entity, resolved.def); if (!object) return null;
     this.retainGeometry(object);
-    const box = heldMeshBounds(object);
+    const box = modelBox(resolved.def) ?? heldMeshBounds(object);
     if (box.isEmpty()) { disposeObject(object); this.releaseGeometry(object); return null; }
-    let disposed = false;
-    return { object, grip: resolved.grip, bounds: {min:box.min.toArray(),max:box.max.toArray()}, dispose: () => {
+    let disposed = false; const size={min:box.min.toArray(),max:box.max.toArray()};
+    if(this.heldSizes.size>=200)this.heldSizes.clear();this.heldSizes.set(this.heldLook(entry,resolved),size);
+    // one drawn as its box, or before the page knows its kinds' grips, is asked for again: its look can come while it is held
+    const points=Object.keys(resolved.points).length,rough=isBox(resolved.def)||!kindEntriesGeneration();
+    const current=()=>{const now=this.heldKind(entry);return !!now&&now.def.ref===resolved.def.ref&&Object.keys(now.points).length===points;};
+    return { object, ...this.holdOf(resolved,size), bounds: size, ...(rough?{current}:{}), dispose: () => {
       if (disposed) return; disposed = true; object.removeFromParent(); disposeObject(object); this.releaseGeometry(object);
     } };
   }
 
+  private heldKind(entry:HeldEntry){return heldKindOf(entry,ref=>this.model?.resolvedDef(ref));}
+  private holdOf(kind:HeldKind,size:NonNullable<HeldPicture['bounds']>){return holdOf(Object.values(kind.points).filter(p=>p.role==='grip').map(p=>p.at),size);}
+  /** The sizes of the things drawn in hands, by what they were drawn as: a probe of one that is not a kit's recipe needs no more. */
+  private readonly heldSizes=new Map<string,NonNullable<HeldPicture['bounds']>>();
+  private heldLook(entry:HeldEntry,kind:HeldKind){return JSON.stringify([kind.def.hash,kind.state,entry.params??null]);}
+
   /** Same canonical kit recipe, isolated from live prototype/effect/material and geometry-owner caches. */
-  private probeHeld(entry:HeldEntry,resolved:NonNullable<ReturnType<typeof heldKindOf>>):HeldPicture|null {
+  private probeHeld(entry:HeldEntry,resolved:HeldKind):HeldPicture|null {
+    const model=modelBox(resolved.def),known=model?{min:model.min.toArray(),max:model.max.toArray()}:this.heldSizes.get(this.heldLook(entry,resolved));
+    if(known){const object=new THREE.Group();return {object,...this.holdOf(resolved,known),bounds:known,dispose(){object.removeFromParent();}};}
     const def=resolved.def;if(def.make.kind!=='gen'||def.make.gen!=='kit/2')return null;
     const entity={id:entry.id,def:def.ref,in:{parent:'world'},state:resolved.state,...(entry.params?{params:entry.params}:{})} as Entity;
     const params=paramsOf(entity,def),args=def.make.args??{};
@@ -1952,8 +2477,8 @@ export class WorldEntityLayer {
       object=buildKit(args,{materials,tint:ctx.tint,params,state:resolved.state,smokeFx:false});collect(object);
       object=applyLook(object,ctx);if(!object)return null;
       const box=heldMeshBounds(object);if(box.isEmpty())return null;
-      const metadata=new THREE.Group();
-      return {object:metadata,grip:resolved.grip,bounds:{min:box.min.toArray(),max:box.max.toArray()},dispose(){metadata.removeFromParent();}};
+      const metadata=new THREE.Group(),size={min:box.min.toArray(),max:box.max.toArray()};
+      return {object:metadata,...this.holdOf(resolved,size),bounds:size,dispose(){metadata.removeFromParent();}};
     } finally {
       if(object)object.traverse(c=>{const m=c as THREE.Mesh;if(!m.isMesh)return;geometries.add(m.geometry);for(const mat of Array.isArray(m.material)?m.material:[m.material])if(!initialMaterials.has(mat))mat.dispose();});
       for(const geometry of geometries)geometry.dispose();materials.dispose();object?.removeFromParent();
@@ -1961,12 +2486,14 @@ export class WorldEntityLayer {
   }
 
   /** One Object3D for an entity, from its def's mesh half (gen-mesh registry). Null when it has no picture (landforms, prefab roots, bodies). */
-  private build(e: Entity, def: StoredDef): THREE.Object3D | null {
+  private build(e: Entity, def: StoredDef, preview = false): THREE.Object3D | null {
     const builder = this.builderFor(e, def);
     if (!builder) return null;
     // #7047: a picture built in parts between tasks (partsReady) is taken as it was finished
-    const p = this.parts; let made: { obj: THREE.Object3D | null; error?: unknown } | null = null, ctx: MeshCtx;
-    if (p?.done && p.m === this.model && p.e === e) { this.parts = null; made = p; ctx = p.ctx; } else ctx = this.ctxFor(e, def);
+    const fits = (q: Part | null | undefined): q is Part => !!q?.done && q.m === this.model && q.e === e, ahead = this.ahead.get(e.id), p = fits(ahead) && (ahead.laidOn === this.laidOn(e, builder) || this.rightHere(ahead.laidOn, e, builder)) ? ahead : fits(this.parts) ? this.parts : this.streamParts;
+    let made: { obj: THREE.Object3D | null; error?: unknown } | null = null, ctx: MeshCtx;
+    this.builtLaidOn = this.laidOn(e, builder);
+    if (fits(p)) { if (p === ahead) this.ahead.delete(e.id); else if (p === this.parts) this.parts = null; else this.streamParts = null; made = p; ctx = p.ctx; this.builtLaidOn = p.laidOn; } else ctx = { ...this.ctxFor(e, def), ...(preview ? { preview } : {}) };
     try { if (made?.error !== undefined) throw made.error; const obj = made ? made.obj : builder.build(ctx); if (obj) { obj.name ||= `entity ${e.name ?? e.id}`; obj.userData.entity ??= e.id; /* K4: a click on it names its entity (the camera follows one the takes carry) */ const k = builder.instanceKey?.(ctx); if (k) obj.userData.instanceKey = `${def.make.kind === 'gen' ? def.make.gen : def.make.kind}|${k}`; } return obj; } catch (err) { this.stats.lastError = `${def.ref}: ${String(err)}`; return null; }
   }
   /** The builder that draws a thing, or none (landforms, prefab roots, bodies; flags while they are switched off). */
@@ -1986,29 +2513,66 @@ export class WorldEntityLayer {
   }
   /** #7047: the thing being built in parts (a builder with steps), kept across the first build's or the fill's tasks for
    *  that entity record in that model; build() takes it once done. */
-  private parts: { m: WorldModel; e: Entity; ctx: MeshCtx; steps: Generator<void, THREE.Object3D | null>; done: boolean; obj: THREE.Object3D | null; error?: unknown } | null = null;
+  private parts: Part | null = null;
+  /** The same for what comes into the drawn ring (`streamStep`), which goes on while the fill builds. */
+  private streamParts: Part | null = null;
+  /** What the picture built last lies on (`laidOn`), as it was when its building began. */
+  private builtLaidOn: string | undefined;
+  private partOf(e: Entity, def: StoredDef, builder: MeshBuilder): Part | null {
+    let ctx: MeshCtx; try { ctx = this.ctxFor(e, def); } catch { return null; }   // build() meets the same error
+    return { m: this.model!, e, builder, ctx, laidOn: this.laidOn(e, builder), steps: builder.buildSteps?.(ctx) ?? null, done: false, obj: null };
+  }
   /** #7047: builds `e` in parts until `until` when its builder gives steps (a wide draped area was one task of seconds on a
    *  slowed phone); true once it is built (draw() then takes it) or when it has no steps (draw() builds it at once). */
-  private partsReady(e: Entity, until: number): boolean {
+  private partsReady(e: Entity, until: number, at: 'parts' | 'streamParts' = 'parts'): boolean {
     const m = this.model!, def = m.resolvedDef(e.def), builder = def && this.builderFor(e, def);
     if (!def || !builder?.buildSteps) return true;
-    let p = this.parts;
-    if (!p || p.m !== m || p.e !== e) { this.dropParts(); let ctx: MeshCtx; try { ctx = this.ctxFor(e, def); } catch { return true; }   // build() meets the same error
-      p = this.parts = { m, e, ctx, steps: builder.buildSteps(ctx), done: false, obj: null }; }
+    let p = this[at];
+    if (!p || p.m !== m || p.e !== e || p.laidOn !== this.laidOn(e, builder) && !this.rightHere(p.laidOn, e, builder)) { this.dropParts(at); p = this[at] = this.partOf(e, def, builder); if (!p) return true; }
     if (p.done) return true;
-    try { for (;;) { const step = p.steps.next(); if (step.done) { p.done = true; p.obj = step.value; return true; } if (performance.now() >= until) return false; } }
+    try { for (;;) { const step = p.steps!.next(); if (step.done) { p.done = true; p.obj = step.value; return true; } if (performance.now() >= until) return false; } }
     catch (error) { p.done = true; p.error = error ?? Error('build failed'); return true; }
   }
   /** #7047: a part-built picture nobody took (the thing was not drawn after all, or the build moved on): its geometry goes. */
-  private dropParts() {
-    const p = this.parts; if (!p) return; this.parts = null;
-    if (!p.done) { p.steps.return(null); return; }
-    p.obj?.traverse((o) => { (o as THREE.Mesh).geometry?.dispose(); });
-  }
+  private dropParts(at: 'parts' | 'streamParts' = 'parts') { const p = this[at]; this[at] = null; if (p) dropPart(p); }
 
   private material(key: string, make: () => THREE.Material) { let m = this.materials.get(key); if (!m) { m = make(); this.materials.set(key, m); } return m; }
 }
 
+/** #7047: a thing's picture that is built in parts. `laidOn`: the ground it was begun on (`WorldEntityLayer.laidOn`). */
+type Part = { m: WorldModel; e: Entity; builder: MeshBuilder; ctx: MeshCtx; laidOn: string | undefined; steps: Generator<void, THREE.Object3D | null> | null; done: boolean; obj: THREE.Object3D | null; error?: unknown };
+function dropPart(p: Part) {
+  if (!p.done) { p.steps?.return(null); return; }
+  p.obj?.traverse((o) => { (o as THREE.Mesh).geometry?.dispose(); });
+}
+/** #10191: a sector's mesh with what hangs from it. */
+function disposeSector(mesh: THREE.Mesh) { mesh.geometry.dispose(); for (const c of mesh.children) (c as THREE.Mesh).geometry?.dispose(); }
+/** #10191: a wall down from a real square's edge, as deep as the simple form beside it can lie lower between the points where
+ *  both are exact (its `miss`): no gap to see through. The edge's own colours and normals, so that it is not seen itself. */
+function skirt(mesh: THREE.Mesh, miss: number, nx: number, nz: number) {
+  if (miss < 0.005 || mesh.children.length) return;
+  const w = nx + 1, rim: number[] = [];
+  for (let i = 0; i < nx; i++) rim.push(i); for (let j = 0; j < nz; j++) rim.push(j * w + nx); for (let i = nx; i > 0; i--) rim.push(nz * w + i); for (let j = nz; j > 0; j--) rim.push(j * w);
+  const g = new THREE.BufferGeometry(), n = rim.length, idx: number[] = [];
+  for (const name of ['position', 'normal', 'color', OWN_GROUND]) {
+    const at = mesh.geometry.attributes[name]; if (!at) continue;
+    const from = at.array, s = at.itemSize, to = new Float32Array(n * 2 * s);
+    rim.forEach((v, i) => { for (let e = 0; e < s; e++) to[i * s + e] = to[(n + i) * s + e] = from[v * s + e]; if (name === 'position') to[(n + i) * 3 + 1] -= miss + 0.05; });
+    g.setAttribute(name, new THREE.BufferAttribute(to, s));
+  }
+  for (let i = 0; i < n; i++) { const b = (i + 1) % n; idx.push(i, b, n + i, b, n + b, n + i); }
+  g.setIndex(idx); const wall = new THREE.Mesh(g, mesh.material); wall.name = `${mesh.name} edge`; wall.receiveShadow = true; mesh.add(wall);
+}
+/** #10191: the ground's own colours at places (x, height, z, slope of each): at once, and again when a worker has mottled them. */
+function groundColours(palette: string | undefined, base: number, at: Float64Array, done: (rgb: Float32Array) => void) {
+  const n = at.length / 4, c = new THREE.Color(), paint = terrainColorFor(palette), deferred = terrainColorDeferred(palette), out = new Float32Array(n * 3), rgb = deferred && new Float64Array(n * 3), xz = deferred && new Float64Array(n * 2), mottled: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const x = at[i * 4], y = at[i * 4 + 1], z = at[i * 4 + 2], slope = at[i * 4 + 3];
+    if (deferred) { if (deferred(c, y, slope, base)) mottled.push(i); rgb![i * 3] = c.r; rgb![i * 3 + 1] = c.g; rgb![i * 3 + 2] = c.b; xz![i * 2] = x; xz![i * 2 + 1] = z; } else paint(c, y, slope, base, x, z);
+    out[i * 3] = c.r; out[i * 3 + 1] = c.g; out[i * 3 + 2] = c.b;
+  }
+  done(out); if (mottled.length) mottleSector(rgb as Float64Array, xz as Float64Array, Uint32Array.from(mottled), out, done, palette);
+}
 /** Experimental `?stream=<m>` ring hysteresis and per-frame time slices. */
 const STREAM_OUTER_RATIO = 1.3, STREAM_SLICE_MS = 6, STREAM_SECTOR_MS = 4;
 /** A resync's draws run during play: short slices, the main thread free between them (applyDelta). */
@@ -2161,14 +2725,28 @@ function shapeBounds(e: Entity): [number, number, number, number] | null {
   return [x0 - pad, z0 - pad, x1 + pad, z1 + pad];
 }
 function sameBase(a: Ground, b: Ground): boolean {
-  const rest = (g: Ground) => JSON.stringify({ ...g, landforms: undefined, waters: undefined, extent: undefined, _ordered: undefined });
+  const rest = (g: Ground) => landOf({ ...g, extent: undefined } as unknown as Ground);
   return rest(a) === rest(b);
 }
+/** A ground without what lies on its tiles: its base, its noise and its extent. */
+function landOf(g: Ground): string { return JSON.stringify({ ...g, landforms: undefined, waters: undefined, _ordered: undefined }); }
 function applyTilt(obj: THREE.Object3D, e: Entity) { if (Array.isArray(e.r)) { obj.rotation.x = e.r[1]; obj.rotation.z = e.r[2]; } }
+/** The size of a thing that is a loaded model, by its def: the model is empty till its file is in, also one the page has (mesh.mesh.ts), and fills in while it is held. */
+const modelBox = ({ make, size: { box: [w, h, d] } }: StoredDef) => (make.kind === 'mesh' ? new THREE.Box3(new THREE.Vector3(-w / 2, 0, -d / 2), new THREE.Vector3(w / 2, h, d / 2)) : null);
 function disposeObject(o: THREE.Object3D) { o.traverse((c) => { const m = c as THREE.Mesh; if ((m as unknown as THREE.InstancedMesh).isInstancedMesh) (m as unknown as THREE.InstancedMesh).dispose(); }); }
 const num = (v: unknown, d: number) => (typeof v === 'number' ? v : d);
 const frac = (n: number) => { const x = Math.sin(n) * 43758.5453; return x - Math.floor(x); };
 function hashSeed(s: string) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0) % 100000; }
+/** Still water in an outline, and along a line `w` wide (m), at level 0. */
+function flatWater(area: readonly [number, number][]): THREE.BufferGeometry { return new THREE.ShapeGeometry(new THREE.Shape(area.map(([x, z]) => new THREE.Vector2(x, z)))).rotateX(Math.PI / 2); }
+function ribbon(line: readonly [number, number][], w: number): THREE.BufferGeometry {
+  const pos: number[] = [], idx: number[] = [];
+  line.forEach(([x, z], i) => {
+    const [ax, az] = line[Math.max(0, i - 1)], [bx, bz] = line[Math.min(line.length - 1, i + 1)], l = Math.hypot(bx - ax, bz - az) || 1, nx = (az - bz) / l * w / 2, nz = (bx - ax) / l * w / 2, k = i * 2;
+    pos.push(x + nx, 0, z + nz, x - nx, 0, z - nz); if (i) idx.push(k - 2, k, k - 1, k - 1, k, k + 1);
+  });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
 function waterLevel(g: Ground, x: number, z: number): number | null {
   let level: number | null = null;
   let globalLevel: number | null = null, globalRead = false;

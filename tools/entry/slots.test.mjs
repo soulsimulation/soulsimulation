@@ -1,7 +1,7 @@
 // Tests for slots and named points (Soul Actions SA-D3, #2855). Each test is one acceptance item of the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readdirSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import * as F from './format.mjs';
 import {marksOf, shapeInMetres, defOf} from './look.mjs';
@@ -109,7 +109,7 @@ test('#6479: a facing names a point of the entry itself, never an inherited name
 });
 
 test('#7373: a body slot may be reached by a line of holds, rising from the floor to its point at most 600 mm a step', () => {
-  const bunk = load('content/kinds/rest/bunk.json');
+  const bunk = load('content/kinds/rest/bunk.json'); delete bunk.slots.upper.grips_mm;
   const ok = copy(bunk); ok.slots.upper.holds_mm = [[805, 300, 450], [805, 700, 450], [805, 1100, 450]];
   assert.deepEqual(F.validateEntry(ok), []);
   for (const holds of [[], [[805, 700, 450]], [[805, 300, 450], [805, 300, 460], [805, 900, 450]], [[805, 300, 450], [805, 700, 450]], [[805, 300.5, 450]]]) {
@@ -134,7 +134,7 @@ test('#7525: a line may name grips the hands hold, clear of the line the feet ta
   // along the berth's far edge: no rung it is held from within an arm's reach across
   const far = copy(bunk); far.slots.upper.holds_mm = rungs; far.slots.upper.grips_mm = [[0, 1730, -400]];
   refused(far, 'slots.upper.grips_mm', 'out of reach');
-  const none = copy(bunk); none.slots.upper.grips_mm = [[350, 1730, 150]];
+  const none = copy(bunk); delete none.slots.upper.holds_mm; none.slots.upper.grips_mm = [[350, 1730, 150]];
   refused(none, 'slots.upper.grips_mm', "a line of holds' grips only");
   // the limits are the engine's own (replica::kinds::defined)
   const rust = readFileSync(new URL('../../v2/crates/replica/src/kinds/defined.rs', import.meta.url), 'utf8');
@@ -161,4 +161,36 @@ test('#7748: a thing slot of several names a place for each; one point for sever
   refused(bodies, 'slots.line.hang');
   const unsized = copy(line); delete unsized.slots.line.fits_mm;
   refused(unsized, 'slots.line.hang');
+});
+
+test('a kind has at most so many places in a slot, in all its slots for things, and boxes; one more is refused kind.too-many', () => {
+  const rust = readFileSync(new URL('../../v2/crates/replica/src/kinds/defined.rs', import.meta.url), 'utf8');
+  for (const name of ['SLOT_PLACES_MOST', 'PLACES_MOST', 'SOLIDS_MOST']) assert.match(rust, new RegExp(`pub const ${name}: usize = ${F[name]};`));
+  const shelving = load('content/kinds/storage/shop_shelving.json');
+  const slot = n => ({...shelving.slots.shelf_1, most: n, places_mm: Array.from({length: n}, (_, k) => [k * 4 - 126, 120, 50])});
+  const full = n => ({...copy(shelving), slots: Object.fromEntries(Array.from({length: n}, (_, k) => [`shelf_${k + 1}`, slot(F.SLOT_PLACES_MOST)]))});
+  const many = entry => F.validateEntry(entry).filter(e => e.reason.includes('kind.too-many')).map(e => e.path);
+  const most = full(F.PLACES_MOST / F.SLOT_PLACES_MOST);
+  assert.deepEqual(many(most), []);
+  most.slots.one = {admits: 'thing', most: 1, at_mm: [0, 120, 50], stand: shelving.slots.shelf_1.stand};
+  assert.deepEqual(many(most), ['slots']);
+  assert.deepEqual(many({...copy(shelving), slots: {shelf_1: slot(F.SLOT_PLACES_MOST + 1)}}), ['slots.shelf_1.places_mm']);
+  const boxes = n => ({...copy(shelving), geometry: {...shelving.geometry, solids_mm: Array.from({length: n}, () => [0, 0, 20, 20, 0, 0, 700])}});
+  assert.deepEqual(many(boxes(F.SOLIDS_MOST)), []);
+  assert.deepEqual(many(boxes(F.SOLIDS_MOST + 1)), ['geometry.solids_mm']);
+});
+
+test('#11253: no act of the library goes on waiting once its body has its place: a thing\'s other acts wait for an act that runs', () => {
+  const late = [];
+  let seats = 0;
+  for (const dir of ['content/kinds', 'content/activities']) for (const f of readdirSync(root + dir, {recursive: true}).filter(f => f.endsWith('.json')).sort()) {
+    for (const [name, form] of Object.entries(JSON.parse(readFileSync(`${root}${dir}/${f}`, 'utf8')).forms ?? {})) {
+      const steps = form.steps ?? [], seat = steps.findIndex(s => s.step === 'sit' || s.step === 'lie');
+      if (seat < 0) continue;
+      seats++;
+      if (steps.slice(seat + 1).some(s => s.step === 'wait')) late.push(`${f} ${name}`);
+    }
+  }
+  assert.ok(seats > 40, `${seats} acts that seat or lay somebody`);
+  assert.deepEqual(late, []);
 });

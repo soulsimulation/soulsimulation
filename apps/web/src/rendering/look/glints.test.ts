@@ -53,7 +53,7 @@ void test('smooth surfaces glint at night, on full only: not rough ground, not t
     scene.updateMatrixWorld(true);
     const camera = new THREE.PerspectiveCamera(), renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer;
     const look = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer, scene, available: true, worlds: { w: VALUES } });
-    const frame = (night: number) => look.frame({ camera, light: { setLookScale() {} } as never, daylight: 1 - night, night, hour: 22, dt: 0.1, seconds: 0, target: null as never, shot: true });
+    const frame = (night: number) => look.frame({ camera, light: { setLookScale() {} } as never, daylight: 1 - night, night, hour: 22, dt: 0.1, seconds: 0, target: null as never, shot: true, groundHeight: () => null });
     look.scan(scene); frame(1);
     if (tier === 'phone') { assert.ok(!text(stem).fragmentShader.includes('uGlint')); look.dispose(); continue; }
     const shader = text(stem); assert.ok(shader.fragmentShader.includes('#define GLINTS 4') && shader.fragmentShader.includes('uGlintAt')); assert.equal(shader.fragmentShader.match(/sampler/g)?.length, 1, 'the volume alone');

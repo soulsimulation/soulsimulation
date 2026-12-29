@@ -345,7 +345,12 @@ fn run(args: &[String]) -> Result<i32, String> {
                 let record = alarm::Record::load(s, &machine)?;
                 let armed = record.alarms.values().filter(|d| d.is_some()).count();
                 println!("alarms: {armed} armed of {}", record.alarms.len());
-                Daemon::new(record).run(&rx, waker.as_mut(), now_us);
+                for line in &record.unread {
+                    eprintln!("alarms: damaged line {line}");
+                }
+                Daemon::new(record)
+                    .telling(root.clone(), supervisor::archive_fences())
+                    .run(&rx, waker.as_mut(), now_us);
                 Ok::<_, String>(())
             })??;
             Ok(0)
@@ -355,7 +360,14 @@ fn run(args: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         Some("stopped") => {
-            sleep::stopped(&root.join("alarms.sock"), &world_arg(args)?.name())?;
+            let name = world_arg(args)?.name();
+            sleep::stopped(&root.join("alarms.sock"), &name)?;
+            // The daemon has the stop and wrote it: it holds. One missing here is only told later as `no-alarm`.
+            if let Err(e) = health::stopped(&root, &name, now_ms()) {
+                eprintln!(
+                    "supervisor: {name} is stopped, but its restart record was not written and may still say asleep: {e}"
+                );
+            }
             Ok(0)
         }
         Some("hash") => {

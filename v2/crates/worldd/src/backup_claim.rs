@@ -167,7 +167,7 @@ pub fn since(
 /// `claim-unread` and `behind` (the bucket, or a store's own files) are failures, `no-store` a world that ships with no
 /// claim, `off` one with no bucket. No bucket's name, key or path.
 pub fn health(standing: Option<&Standing>, claims: bool) -> String {
-    let Some(Standing(behind)) = standing else {
+    let Some(Standing(behind, _)) = standing else {
         return "{\"state\":\"off\"}".to_owned();
     };
     let has = |name: &str| behind.iter().any(|(n, _)| *n == name);
@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn each_reason_reads_as_its_own_state_and_none_of_them_as_current() {
         let says = |behind: &[(&'static str, u64)], claims| {
-            health(Some(&Standing(behind.to_vec())), claims)
+            health(Some(&Standing(behind.to_vec(), None)), claims)
         };
         assert_eq!(health(None, true), r#"{"state":"off"}"#);
         assert_eq!(says(&[], true), r#"{"state":"current"}"#);

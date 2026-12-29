@@ -3,11 +3,16 @@
 // (a snapshot) and what changed (parts). V1's stream of numbered files is the first; V9 (history) and V13 add theirs
 // by implementing `Source`. Times are world microseconds; positions micrometres in the node's parent frame (T4).
 
+import type { Told, ToldParts } from './told-record.ts';
 import type { CarryChange, CarryGrips, CrewMember } from './carry-record.ts';
 import type { Happened } from './sound-record.ts';
 import type { SkyFields } from './sky-record.ts';
 import type { DefaultFamily } from './family-record.ts';
+import type { SheetName } from './far-ground.ts';
 import type { Fields } from './kinds-state.ts';
+import type { MovedRows, Roam } from './moving.ts';
+import type { WindDown } from './wind-down.ts';
+import type { Change } from './early-rows.ts';
 
 /** One node as the page needs it, read from R1's replica after a part. */
 export type NodeRec = {
@@ -19,15 +24,19 @@ export type NodeRec = {
   pos: [number, number, number];
   /** Orientation `[w, x, y, z]`, each scaled by 2^30. */
   rot: [number, number, number, number];
+  /** #11471: what it stands on (1) or floats in (3), its id, and how high over it, µm. */
+  support?: [number, string, number | null];
   /** The world time of its newest motion sample, when it has moved (a body). */
   at: number | null;
   /** Today's id of an imported thing (import-eden's field 1), the key of V17's model table (V8). */
   origin?: string;
   /** Soul grant from the existing public body-of link; null when missing or ambiguous. */
   soul?: string | null;
+  /** #10989: how far a Soul's body has wound down, as it says itself (wind-down.ts); absent where the world does not say. */
+  windDown?: WindDown;
   /** C05 (#5345): its public links the camera reads (`WORLD_LINKS`), each `[type, other end]`: a body's `souls:member`
-   *  to its activity's node and `souls:reserves` to the thing it is using; and (#6484) its kinds' own links (a band's
-   *  `eden:player`), which the soundscape reads. Absent when it has none. */
+   *  to its activity's node and `souls:reserves` or `souls:moves-at` to the thing it is using; and (#6484) its kinds'
+   *  own links (a band's `eden:player`), which the soundscape reads. Absent when it has none. */
   links?: [string, string][];
   /** Solids `[cx, cz, hx, hz, yaw mdeg, y0, y1, tag, abs]` mm in its own frame (import-eden's field 12). */
   solids?: number[][];
@@ -49,11 +58,19 @@ export type NodeRec = {
   defBodies?: [string, string][];
   /** The open ground's palette (import-eden's field 103, `souls:<palette>`: desert, playa, grass …), when it names one. */
   groundPalette?: string;
+  /** A place's own ground colours (field 177, #11569), rows `[name, rgb]`. */
+  ownColours?: unknown;
   /** R4 (0.134): a creator's tint (replica `tint::F_TINT`, field 145): `[part, rgb]` rows, `tint:whole` for the whole
    *  thing and `part:<name>` for a part; empty once undone. Absent when the thing was never recoloured. */
   tint?: [string, number][];
+  /** #11553: how worn and how overgrown it looks (replica `weathered::F_WORN`, field 175): `[worn, overgrown]`, per
+   *  cent; empty once undone. */
+  weathered?: number[];
   /** A path thing's or a river's line `[x, z]` mm, world (field 16), and its width mm (field 17). */
   line?: number[][];
+  /** #11141: the openings of a thing that stands in the way along its line (field 172, `sim::borders::F_OPENINGS`):
+   *  `[how far along the line its middle lies, how wide]` mm. */
+  openings?: number[][];
   lineWidth?: number;
   /** Doorways it owns `[x, z, yaw mdeg, width, height]` mm in its frame (field 22). */
   doorways?: number[][];
@@ -61,9 +78,17 @@ export type NodeRec = {
   waterLevel?: number;
   /** Scale in parts per million (field 23). */
   scale?: number;
+  /** A place whose outline is the world's bounds, once a creator has added land. */
+  bounds?: true;
   /** The open ground's terrain tiles: side mm (field 24) and `[tx, tz, heights, classes]` (field 25). */
   tileSize?: number;
   tiles?: [number, number, Uint8Array, Uint8Array][];
+  /** Which of them (`tx,tz`) are other than the page was last given; absent where all may be. */
+  tilesChanged?: string[];
+  /** #10197: in a large world, in place of `tiles`, the names of its ground's sheets (far-ground.ts, which reads them). */
+  far?: SheetName[];
+  /** With `far`: the box the ground covers, `[x0, z0, x1, z1]` m, known before any sheet is here. */
+  farBox?: number[];
   /** A body's public name and one-line description (fields 30, 31, by reference; V1b), null while unknown. */
   name?: string | null;
   description?: string | null;
@@ -89,6 +114,10 @@ export type NodeRec = {
   /** A moving node's course (field 80, `replica::schedule::F_COURSE`), its value's canonical bytes, for the replica's
    *  `courseAt` (#3603). */
   course?: Uint8Array;
+  /** #4932: its course says its headings: it is turned as it goes, and whoever sits in it stays seated. */
+  turns?: true;
+  /** #10179: the walk of a thing the world itself moves (fields 112, 113), for the replica's `roamAt` (moving.ts). */
+  roam?: Roam;
   /** N14: the courses of a ride's seats that move with their cabins (field 88, `replica::schedule::F_SEAT_COURSES`), by
    *  slot, each its value's canonical bytes for `courseAt`: the slot's point in the thing's frame. */
   seats?: Record<number, Uint8Array>;
@@ -101,6 +130,8 @@ export type NodeRec = {
   /** Public native activity membership and load-local two-hand records. */
   crewMembers?: CrewMember[];
   carryGrips?: CarryGrips;
+  /** #10147: the build's activity that a crew carries one part for (field 158, carry-fields.ts); that activity stands on what is built. */
+  partOf?: string;
   /** Validated node field presence, distinct from an unknown or undecodable contact record. */
   carryField?: 'absent'|'valid'|'invalid';
   /** A creator's kind (`souls:kind`, #3697): the full name it defines (field 1) and its canonical `souls-entry/1`
@@ -132,7 +163,9 @@ export function wayRows(v: unknown, key: (id: unknown) => string): WayRow[] | un
 /** Where the world is: its newest part's end, world time against wall time, and the world time up to which a still
  * world wrote nothing (V5b, #3460); the worker gives the latest `quietUntil` it found with every part before it
  * played, and keeps it after (it never steps back). */
-export type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null };
+export type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null;
+  /** The world's time by its newest word, played here or not. */
+  worldTo?: number };
 
 /** One motion sample, as the part carried it: node, frame (parent node and slot), world time µs, position µm (V6). */
 export type SampleRec = [string, string, number | null, number, number, number, number, [number, number, number, number]?];
@@ -165,18 +198,28 @@ export type RunEndRec = { body: string; at: number; how: string; run?: string };
 /** What one part changed, in the order played; `samples` is every motion sample in it, in entry order; `said` every
  * utterance in it (V1b). */
 export type PartRec = { number: number; from: number; to: number; nodes: NodeRec[]; removed: string[]; samples: SampleRec[]; hash: boolean | null; said?: SaidRec[]; happened?: Happened[]; moves?: MoveRec[]; runEnds?: RunEndRec[]; carryChanges?: CarryChange[];
+  /** #10941: when things started and ended, and what was announced, in the order told (told-record.ts). Only the camera reads it. */
+  told?: Told[];
   carryError?: string;
   /** #5584: the samples, in this part, of the drawn nodes it removed (`samples` has none of theirs), in entry order; absent
    *  when there are none. Only the carry recording reads them: a load's way down with a crew that goes as it lands. */
   removedSamples?: SampleRec[];
+  /** What is drawn over it of the newest edit of this page's own creator, whose part has not come (early-rows.ts). */
+  early?: Change;
   /** K4 (0.135): where each node on a course is over the part (../course-samples.ts). */
   courses?: Record<string, number[]>;
   /** First-day round 4: when each still node on a course moves on, world µs (../course-samples.ts `courseLeaves`). */
-  leaves?: Record<string, number> };
+  leaves?: Record<string, number>;
+  /** #10179: where each thing the world itself moves is over the part, and a little past it (moving.ts). */
+  moved?: MovedRows };
 
 /** The COMPLETE currently drawable public state, including no opaque-frame descendants. A new source/worker
  * cannot know the caller's previous nodes. No invented part time, effects, events or motion. */
-export type SnapshotRec = { nodes: NodeRec[]; removed: string[] };
+export type SnapshotRec = { nodes: NodeRec[]; removed: string[]; early?: Change;
+  /** What the parts it stands for told beside their nodes, as far as it still holds (passed-parts.ts). */
+  passed?: Pick<PartRec, 'said' | 'happened' | 'moves' | 'runEnds'>;
+  /** #10941: and when things started and ended in them (`PartRec.told`), each part's once. Only the camera reads it. */
+  told?: NonNullable<ReturnType<ToldParts['take']>> };
 
 /** Reconcile a full snapshot against the actual caller's retained state, including a history/live/source restart. */
 export function reconcileSnapshot(previous: Iterable<string>, snapshot: SnapshotRec): SnapshotRec {
@@ -216,8 +259,11 @@ export function publicSoul(links: unknown): string | null {
   return souls.size === 1 ? [...souls][0] : null;
 }
 
+/** The links from a body to the thing it is on its way to or using: the second is of an act that only moves there and
+ *  takes no place of it (a push of a swing, #11327). A body has one of them at a time. */
+export const USES = new Set(['souls:reserves', 'souls:moves-at']);
 /** C05 (#5345): the link types a node's record keeps for the page (`camera/world-facts.ts`). */
-export const WORLD_LINKS = new Set(['souls:member', 'souls:reserves']);
+export const WORLD_LINKS = new Set(['souls:member', ...USES]);
 
 /** C05: the public links of `WORLD_LINKS` types and (#6484) of kinds' own (`<namespace>:<link>`, a band's `player`) in a
  *  query node's key 9, `[type, other end]` (the other end as `key` names a node); undefined when there are none. A row not

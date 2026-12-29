@@ -201,6 +201,7 @@ try {
   const lineless = relayed.pass && relayed.seen.some((s) => s.startsWith('agents: relayed, the front door has no line for later'));
   console.log(relayed.seen.filter((s) => s.startsWith('agents: relayed')).map((s) => `  ${s}`).join('\n'));
   await L.close();
+  rmSync(join(dataDir, 'cutover-binding.json.kept'), { force: true });   // #9991: else the last good binding stays in force
   L = await openLauncher({ ...launcherCfg, cutoverBindingFile: undefined });
   const noRelay = await run("the same with the launcher's relay off (must fail by name)", { points: ['agents'], worlds: ['eden', 'later'] }, true);
   const named = lineless && !noRelay.pass && noRelay.problems.length === 8 && noRelay.problems.every((p) => p.startsWith('agents: /w/later/v2/'));

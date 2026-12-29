@@ -3,7 +3,7 @@
 // pure functions of the entity id and the *sampled tick*, never wall time, so replaying a take — or
 // scrubbing it — draws the same head at the same tick.
 //
-//   const floaters = new FloaterView(scene, { baseUrl: '/worlds/littlemartians/characters/', dracoDecoderPath: '/draco/' });
+//   const floaters = new FloaterView(scene, { baseUrl: '/worlds/littlemartians/characters/', loader });
 //   for (const [id, body] of floaterBodiesOfTake(take)) floaters.add(id, body);
 //   // each redraw, with the frame TakePeople/sampleTake produced:
 //   floaters.update(frame.entities, take.startTick + frame.tick, take.dt);
@@ -11,12 +11,12 @@
 // Hierarchy per floater: holder (hover position, travel yaw) → tilt (nose dip, sideways lean) →
 // turn (+π/2: the archive's face-forward +Z onto the engine's yaw-0 direction +X) → orient (the
 // model's ORIENT facing offset) → the glTF scene, centred and scaled so its largest extent = 2 × radius.
-// Until a model has loaded (or when a body names no known model) a glazed sphere of the same radius
-// stands in, so placement and selection work from the first frame.
+// Until a model has loaded (or when a body names no known model) a clay sphere of the same radius
+// stands in, so placement and selection work from the first frame. Where the view is given a `change`,
+// a sphere somebody has seen gives way softly: the body grows out of it while it fades.
 import * as THREE from 'three';
 import {admittedBodyUrl} from './recorded-body.ts';
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import type { GLTFLoader, GLTF } from 'three/addons/loaders/GLTFLoader.js';
 // direct modules, not the bodies index (its float.ts movement brings the spatial service onto a page's first frame)
 import { creatureOf } from '../../engine/bodies/creatures.ts';
 import { floaterBody, type FloaterBody } from '../../engine/bodies/body.ts';
@@ -30,24 +30,36 @@ export type FloaterViewOpts = {
   /** URL of worlds/littlemartians/characters/ as served (trailing slash optional). */
   baseUrl: string;
   /** A configured loader (it must decode KHR_draco_mesh_compression and EXT_texture_webp). */
-  loader?: GLTFLoader;
+  loader: GLTFLoader;
   /** Prepare each cached model once, before clones become ready (e.g. fit textures to the client budget). */
   prepareModel?: (g: GLTF) => Promise<void>;
-  /** Where three's draco decoder files (three/examples/jsm/libs/draco/gltf/) are served; used when no loader is given. */
-  dracoDecoderPath?: string;
   /** Tick length (s) when update() is not given one. Mars engine DT is 0.05. */
   dt?: number;
+  /** Seconds the stand-in and the body that takes its place share, asked when the body is there; none or 0: at once. */
+  change?: () => number;
 };
 
-type Floater = { id: string; body: FloaterBody; holder: THREE.Group; tilt: THREE.Group; orient: THREE.Group; stand: THREE.Mesh | null; model: THREE.Object3D | null;
+type Floater = { id: string; body: FloaterBody; holder: THREE.Group; tilt: THREE.Group; orient: THREE.Group; stand: THREE.Mesh<THREE.SphereGeometry, THREE.MeshStandardMaterial> | null; model: THREE.Object3D | null;
+  /** The stand-in has been in a picture. */
+  seen?: boolean;
+  /** The page waits for this body, or for the one it was made anew from, before it shows the world: no change to watch. */
+  awaited?: boolean;
+  /** The body is taking the stand-in's place: seconds so far and in all, and the body's own size and its size inside the sphere. */
+  change?: { at: number; long: number; full: number; from: number };
   /** A creature body (duck, snail, dog): built and animated procedurally (creatures.ts) instead of a loaded head. */
   creature?: { rig: CreatureRig; tick: number | null };
   /** #5979: what the view keeps of the body's seat between frames (seatedHover). */
-  seat: SeatMemory };
+  seat: SeatMemory;
+  /** #11440: from its model's middle to the model's lowest point, m. */
+  half?: number };
 
 const TURN = Math.PI / 2;
+/** The longest step (s) a change takes in one picture: the first picture with a new body in it can be a long one, and the change is to be seen. */
+const CHANGE_STEP = 0.05;
 
-/** Centre a loaded scene on the origin and scale its largest extent to `size`. Returns a wrapper. */
+/** Centre a loaded scene on the origin and scale its largest extent to `size`. Returns a wrapper; `userData.reach` is how
+ *  far a corner of its box lies from the middle, in halves of `size`: at 1 / reach of its size all of it is inside the sphere; `half`, how
+ *  far its lowest point is under the middle, m. */
 function normalized(scene: THREE.Object3D, size: number): THREE.Object3D {
   const box = new THREE.Box3().setFromObject(scene);
   const dim = box.getSize(new THREE.Vector3());
@@ -57,6 +69,8 @@ function normalized(scene: THREE.Object3D, size: number): THREE.Object3D {
   scene.position.sub(centre);
   wrap.add(scene);
   wrap.scale.setScalar(s);
+  wrap.userData.reach = dim.length() * s / size;
+  wrap.userData.half = dim.y * s / 2;
   return wrap;
 }
 
@@ -70,21 +84,22 @@ export class FloaterView {
   private readonly floaters = new Map<string, Floater>();
   private readonly pending = new Set<Promise<unknown>>();
   private readonly byId = new Map<string,Promise<unknown>>();
-  private readonly standIn = new THREE.MeshStandardMaterial({ color: 0x6fae9a, roughness: 0.35, metalness: 0.1 });
-  private draco: DRACOLoader | null = null;
+  /** Quiet clay: a body's record says nothing of its colour. Transparent from the start: turning that on for the fade would make a new shader then. */
+  private readonly standIn = new THREE.MeshStandardMaterial({ name: 'body stand-in', color: 0xb9a793, roughness: 0.7, metalness: 0, transparent: true });
+  /** Copies of it, one for each sphere shown, so that each fades by itself; used again and again. */
+  private readonly spare: THREE.MeshStandardMaterial[] = [];
+  private readonly change: () => number;
+  private last = 0;
   private disposed = false;
 
   constructor(parent: THREE.Object3D, opts: FloaterViewOpts) {
     this.root.name = 'floaters';
     parent.add(this.root);
-    this.base = opts.baseUrl.endsWith('/') ? opts.baseUrl : `${opts.baseUrl}/`;
+    this.base = opts.baseUrl.replace(/\/?$/, '/');
     this.dt = opts.dt ?? 0.05;
     this.prepareModel = opts.prepareModel;
-    if (opts.loader) this.loader = opts.loader;
-    else {
-      this.draco = new DRACOLoader().setDecoderPath(opts.dracoDecoderPath ?? '/draco/');
-      this.loader = new GLTFLoader().setDRACOLoader(this.draco);
-    }
+    this.loader = opts.loader;
+    this.change = opts.change ?? (() => 0);
   }
 
   has(id: string) {
@@ -132,9 +147,11 @@ export class FloaterView {
       this.root.add(holder);
       return;
     }
-    const stand = new THREE.Mesh(new THREE.SphereGeometry(fb.radius, 24, 16), this.standIn);
+    const stand = new THREE.Mesh(new THREE.SphereGeometry(fb.radius, 24, 16), this.spare.pop() ?? this.standIn.clone());
+    stand.userData.bodyModel = 'stand-in'; // what is asked of the body's surface is not asked of it
     tilt.add(stand);
-    const f: Floater = { id, body: fb, holder, tilt, orient, stand, model: null, seat: {} };
+    const f: Floater = { id, body: fb, holder, tilt, orient, stand, model: null, awaited: prev && !prev.model ? prev.awaited : undefined, seat: {} };
+    stand.onBeforeRender = () => { f.seen = true; };
     this.floaters.set(id, f);
     this.root.add(holder);
     const m = floaterModel(fb.model);
@@ -146,12 +163,13 @@ export class FloaterView {
         model.traverse((o) => (o.userData.entity = id));
         orient.add(model);
         f.model = model;
+        f.half = model.userData.half as number;
         holder.userData.bodyModel=fb.model??'uploaded';
-        if (f.stand) {
-          tilt.remove(f.stand);
-          f.stand.geometry.dispose();
-          f.stand = null;
-        }
+        const long = f.seen && !f.awaited ? this.change() : 0;
+        if (!(long > 0) || !f.stand) return this.settle(f);
+        const full = model.scale.x;
+        f.change = { at: 0, long, full, from: Math.min(1, 1 / model.userData.reach) * full };
+        this.show(f);
       },
       (err) => console.warn(`floater ${id}: model ${modelUrl??m?.file} failed to load; keeping the stand-in`, err),
     );
@@ -159,12 +177,30 @@ export class FloaterView {
     void p.finally(() => this.pending.delete(p));
   }
 
+  /** One picture of a change: the body grows from inside the sphere to its size while the sphere fades over it. */
+  private show(f: Floater): void {
+    const c = f.change!, k = smooth(c.at / c.long);
+    f.model!.scale.setScalar(c.from + (c.full - c.from) * k);
+    f.stand!.material.opacity = 1 - k;
+  }
+
+  /** The stand-in's end: the body alone, at its own size. */
+  private settle(f: Floater): void {
+    if (f.change) { f.model?.scale.setScalar(f.change.full); f.change = undefined; }
+    if (!f.stand) return;
+    f.stand.material.opacity = 1;
+    this.spare.push(f.stand.material);
+    f.stand.removeFromParent();
+    f.stand.geometry.dispose();
+    f.stand = null;
+  }
+
   /** Stop drawing `id`. Shared templates stay cached. */
   remove(id: string): void {
     const f = this.floaters.get(id);
     if (!f) return;
     this.root.remove(f.holder);
-    f.stand?.geometry.dispose();
+    this.settle(f);
     f.creature?.rig.dispose();
     this.floaters.delete(id);this.byId.delete(id);
   }
@@ -180,8 +216,16 @@ export class FloaterView {
    * take.startTick + frame.tick). Floaters absent from the frame are hidden; extra entities ignored.
    */
   update(entities: Readonly<Record<string, SampledEntity>>, tick: number, dt = this.dt): void {
+    // the one thing here on the page's own time: a file arrives then, whatever tick is shown
+    const now = performance.now() / 1000, step = Math.min(Math.max(now - this.last, 0), CHANGE_STEP);
+    this.last = now;
     for (const f of this.floaters.values()) {
       const e = entities[f.id];
+      if (f.change) {
+        f.change.at += step;
+        if (!e || f.change.at >= f.change.long) this.settle(f);
+        else this.show(f);
+      }
       if (!e) {
         f.holder.visible = false;
         continue;
@@ -207,8 +251,11 @@ export class FloaterView {
       c.rig.animate({ mode, speed: e.speed ?? 0, t: tick * dt, dt: step });
       return;
     }
-    const body = settled(f.body, e, tick * dt * 1e6, f.seat);
-    const q = floaterPose(f.id, e, body, tick, dt, e.speed ?? 0);
+    const t = tick * dt * 1e6, asleep = asleepShare(e.state?.floatsDown, t);
+    // (while a model grows out of its stand-in, so does what is known of its height)
+    const half = f.half === undefined ? f.body.radius : f.body.radius + (f.half - f.body.radius) * (f.change ? smooth(f.change.at / f.change.long) : 1);
+    const body = settled(asleep ? restsOver(f.body, half, asleep) : f.body, e, t, f.seat);
+    const q = floaterPose(f.id, e, body, tick, dt, e.speed ?? 0, asleep);
     f.holder.visible = true;
     f.holder.position.set(q.p[0], q.p[1], q.p[2]);
     f.holder.rotation.set(0, -q.yaw, 0); // engine yaw 0 faces +x; rotation.y = -yaw (as humans.ts)
@@ -221,10 +268,12 @@ export class FloaterView {
     while (this.pending.size) await Promise.allSettled(this.pending);
   }
 
-  /** Frozen initial IDs only; later bodies never extend this barrier. */
+  /** Frozen initial IDs only; later bodies never extend this barrier. A body that left meanwhile isn't waited for, one made
+   *  anew (another body) is, with its new load, a few times over; one without a model file has its stand-in. */
   async readyInitial(ids:readonly string[]):Promise<void>{
-    const tasks=ids.map(id=>this.byId.get(id));await Promise.all(tasks);
-    for(const id of ids)if(!this.floaters.get(id)?.model)throw Error('Required body '+id+' could not be prepared.');
+    for(const id of ids){const f=this.floaters.get(id);if(f)f.awaited=true;}
+    for(let round=0,tasks:unknown[]=[];round<5&&ids.some((id,i)=>this.byId.get(id)!==tasks[i]);round++)await Promise.all(tasks=ids.map(id=>this.byId.get(id)));
+    for(const id of ids){const task=this.byId.get(id);if(task&&!this.pending.has(task)&&!this.floaters.get(id)!.model)throw Error('Required body '+id+' could not be prepared.');}
   }
   retryInitial(ids:readonly string[]){for(const id of ids){const f=this.floaters.get(id);if(!f||f.model||this.pending.has(this.byId.get(id)!))continue;const body=f.body,file=admittedBodyUrl((body as {modelUrl?:string}).modelUrl)??floaterModel(body.model)?.file;if(file)this.templates.delete(file);this.remove(id);this.add(id,body);}}
 
@@ -233,17 +282,18 @@ export class FloaterView {
     for (const id of this.ids()) this.remove(id);
     this.root.removeFromParent();
     this.standIn.dispose();
+    for (const m of this.spare) m.dispose();
     for (const t of this.templates.values())
       void t.then(disposeModel, () => {});
     this.templates.clear();
-    this.draco?.dispose();
   }
 
   private template(file: string): Promise<THREE.Object3D> {
     let t = this.templates.get(file);
     if (!t) {
+      const normals = import('./scan-normals.ts').catch(() => null); // fetched beside the first model
       t = this.loader.loadAsync(file.startsWith('/')?file:this.base+file).then(async (g) => {
-        try { await this.prepareModel?.(g); }
+        try { (await normals)?.turnScanNormals(g); await this.prepareModel?.(g); }
         catch (error) { disposeModel(g.scene); throw error; }
         return g.scene;
       });
@@ -283,6 +333,19 @@ function seatMoveOf(v: unknown): SeatMoveRec | null {
 }
 const clamp01 = (x: number) => Math.min(Math.max(x, 0), 1);
 const smooth = (x: number) => { const u = clamp01(x); return u * u * (3 - 2 * u); };
+
+/** #11440: how far (m) the lowest point of a floater asleep on open ground is above it, and how long it takes to sink there and to rise, µs. */
+export const REST_CLEARANCE = 0.15;
+const SINKS_US = 2_600_000, RISES_US = 1_600_000;
+/** How far it has sunk at world time `t`, 0 to 1, by the take's `floatsDown` (v2-engine/takes.ts) and the clock only, so a look back draws the
+ *  same. Woken before it is down it goes over from sinking to rising with no jolt: the one runs on under the other. */
+export function asleepShare(record: unknown, t: number): number {
+  const r = record as { from?: number; to?: number } | null | undefined;
+  return typeof r?.from !== 'number' ? 0 : smooth((t - r.from) / SINKS_US) * (typeof r.to === 'number' ? 1 - smooth((t - r.to) / RISES_US) : 1);
+}
+/** Its hover then: from its own down to where its lowest point, `half` under its middle, is REST_CLEARANCE over the ground. */
+const restsOver = (body: FloaterBody, half: number, asleep: number): FloaterBody =>
+  ({ ...body, hoverHeight: body.hoverHeight + (Math.min(half + REST_CLEARANCE, body.hoverHeight) - body.hoverHeight) * asleep });
 
 /**
  * Lower the hover while the engine says the floater is resting (sleep_on_mat: human.sleepPose

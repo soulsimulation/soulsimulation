@@ -3,7 +3,7 @@
 // of flowers from a flowering one (it goes back to leafy). The planter grows again through the daily pass (entry 34).
 // Both use one faculty (apps/server/src/god/harvest.ts); what differs is data: the row of HARVEST below and the def.
 import type { DefInput } from '../schemas.ts';
-import { GROWTH_STAGES } from './watering-can.ts';
+import { GROWTH_STAGES } from './watering-can-facts.ts';
 
 /** A vessel's harvest: the planter stage it picks from and the stage it leaves, its state field, how many one pick takes,
  *  how many it holds, the plain word for what it holds, and where on the planter (def-local, x across the bed, y up) the

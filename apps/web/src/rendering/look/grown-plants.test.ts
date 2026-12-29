@@ -1,0 +1,87 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { EntityInstancer } from '../../EntityInstancer.ts';
+import { partOf, type GrownKind } from './growth/plan.ts';
+import { grownPlants } from './grown-plants.ts';
+import type { LookFrameContext } from './registry.ts';
+
+const kind: GrownKind = { of: 'made-up*', part: 'kit:ceramic:0*', variants: 2, lean: 2, stray: 0, size: 0.1, rules: [{ from: { kind: 'sphere' }, as: 'crown', extra: 0 }, { from: { kind: 'sweep' }, as: 'stem' }] };
+const def = { name: 'made-up', make: { kind: 'gen', args: { v: 2, shapes: [{ kind: 'sphere', at: [0, 2, 0], r: 1, scale: [1, 0.3, 1], color: '#86a271', material: 'ceramic' }, { kind: 'sweep', path: [[0, 0, 0], [0, 1, 0.1], [0, 2, 0]], r: 0.1, color: '#a8b994', material: 'ceramic' }] } } };
+
+/** A scene with one pool of `n` of the kind, 10 m apart; `run` draws a frame from `x` metres. */
+function view(n: number, of: unknown = def) {
+  const scene = new THREE.Scene(), instancer = new EntityInstancer(), proto = new THREE.Group(), camera = new THREE.PerspectiveCamera(45, 1.8, 0.1, 500), look = grownPlants();
+  for (const name of ['kit:ceramic:0 foliage', 'kit:glass:2']) { const m = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshStandardMaterial()); m.name = name; proto.add(m); }
+  scene.add(instancer.group); instancer.ensure('k', proto, of);
+  const stand = (i: number, s = 1) => instancer.set('k', `e_${i}`, new THREE.Vector3(i * 10, 0, 0), 0.3, s); for (let i = 0; i < n; i++) stand(i);
+  const sun = new THREE.DirectionalLight(); sun.position.set(1, 2, 3);
+  const plants = { kinds: [kind], through: 1, relief: 1, wax: 1, dust: 1, dustColour: '#a85f38', dustHigh: 0.5, strayPx: 0.7 }, record = { plants };
+  const ctx = { scene, camera, record, light: { sun }, renderer: { domElement: { clientHeight: 1080 } }, shot: true, changed: true } as unknown as LookFrameContext;
+  const undo = look.start!(ctx) as () => void, run = (x = 0) => { camera.position.set(x, 2, 6); look.frame!(ctx); (ctx as { changed: boolean }).changed = false; };
+  const drawn = () => { const m = instancer.group.children.find((o) => o.name === 'grown forms') as THREE.BatchedMesh | undefined; return m; };
+  const [clay, glass] = instancer.group.children as THREE.InstancedMesh[];
+  return { scene, instancer, stand, run, undo, drawn, clay, glass, ctx };
+}
+const nothing = [null, null, null, null, null, null] as unknown as Parameters<THREE.Object3D['onBeforeRender']>;
+/** How many copies three would draw of a mesh. */
+const copies = (m: THREE.InstancedMesh) => { m.onBeforeRender(...nothing); const n = m.count; m.onAfterRender(...nothing); return n; };
+
+void test('the published part is not drawn any more, the others are, and rays still meet it', () => {
+  const v = view(3), before = v.instancer.revision; assert.equal(copies(v.clay), 3);
+  v.run();
+  assert.ok(v.drawn()); assert.equal(copies(v.clay), 0); assert.equal(copies(v.glass), 3); assert.equal(v.clay.count, 3); assert.ok(v.clay.visible);
+  assert.ok(v.instancer.revision > before, 'the kept sun shadow is drawn again');
+  v.scene.updateMatrixWorld(true);
+  const hits = new THREE.Raycaster(new THREE.Vector3(10, 0, 9), new THREE.Vector3(0, 0, -1)).intersectObject(v.scene, true);
+  assert.equal(hits[0]?.object, v.clay); assert.equal(hits[0]?.instanceId, 1);
+  v.undo(); assert.equal(copies(v.clay), 3); assert.equal(v.drawn(), undefined);
+});
+void test('a pass that runs only one hook of a pair does not lose the published plant', () => {
+  const v = view(3); v.run();
+  v.clay.onAfterRender(...nothing); assert.equal(v.clay.count, 3);   // inside-mirror.ts draws without the first hook
+  v.clay.onBeforeRender(...nothing); v.undo(); assert.equal(v.clay.count, 3); assert.equal(copies(v.clay), 3);
+  assert.ok(!Object.hasOwn(v.clay, 'onBeforeRender') && !Object.hasOwn(v.clay, 'onAfterShadow') && !v.clay.userData.undrawn);
+});
+void test('plants stand where the pool has them, near ones finer; one that goes or hides is not drawn', () => {
+  const v = view(4); v.run();
+  const m = v.drawn()!, at = new THREE.Matrix4(), xs = () => Array.from({ length: m.instanceCount }, (_, i) => { m.getMatrixAt(i, at); return Math.round(at.elements[12]); }).sort((a, b) => a - b);
+  assert.deepEqual(xs(), [0, 0, 10, 10, 20, 20, 30, 30]);
+  const size = (i: number) => m.getGeometryRangeAt(m.getGeometryIdAt(i))!.count;
+  v.run(0); const near = size(0); v.run(400); assert.ok(size(0) < near / 4, `${near} ${size(0)}`);
+  v.instancer.remove('k', 'e_1'); v.stand(2, 0); v.run();
+  assert.equal(m.instanceCount, 6); const shown = [...Array(8).keys()].filter((i) => { try { return m.getVisibleAt(i); } catch { return false; } }); assert.equal(shown.length, 4);
+});
+void test('a pool that grows stays covered, and finds room', () => {
+  const v = view(2); v.run(); for (let i = 2; i < 40; i++) v.stand(i); v.run();
+  const meshes = v.instancer.group.children.filter((o): o is THREE.InstancedMesh => (o as THREE.InstancedMesh).isInstancedMesh), clay = meshes.find((m) => String(m.userData.part).includes('ceramic'))!;
+  assert.notEqual(clay, v.clay); assert.equal(copies(clay), 0); assert.equal(v.drawn()!.instanceCount, 80);
+});
+void test('a kind nobody named, or one whose shapes cannot be read, is left as published', () => {
+  for (const other of [null, { ...def, name: 'other' }, { name: 'made-up', make: { args: { shapes: [{ kind: 'sphere', at: [0, 0, 0], r: '$r' }] } } }]) { const v = view(2, other); v.run(); assert.equal(v.drawn(), undefined); assert.equal(copies(v.clay), 2); }
+});
+void test('shadows are cast by a coarse level, and the picture keeps its own', () => {
+  const v = view(1); v.run(); const m = v.drawn()!, ids = () => [m.getGeometryIdAt(0), m.getGeometryIdAt(1)], size = () => ids().map((i) => m.getGeometryRangeAt(i)!.count), own = ids(), fine = size();
+  const sun = new THREE.OrthographicCamera(-50, 50, 50, -50, 0.1, 100); sun.position.set(0, 40, 0); sun.lookAt(0, 0, 0); sun.updateMatrixWorld();
+  const pass = [{ getContext: () => ({}) }, m, sun, sun, m.geometry, m.material, null] as unknown as Parameters<THREE.Object3D['onBeforeShadow']>;
+  m.onBeforeShadow(...pass); const cast = size();
+  m.onAfterShadow(...pass);
+  assert.ok(cast.every((n, i) => n < fine[i] / 2), `${cast} ${fine}`); assert.deepEqual(ids(), own);
+});
+void test('a ball that is part of the kind is drawn round, in its own material and place, until the look goes', () => {
+  const ball = { kind: 'sphere', at: [0.3, 0.5, 0], r: 0.09, color: '#ffb35c', material: 'glass' }, shapes = [...def.make.args.shapes, ball];
+  const v = view(1, { ...def, make: { ...def.make, args: { v: 2, shapes } } }), old = v.glass.geometry, part = partOf(ball as never); v.glass.userData.part = `instances:${part}`;
+  (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, round: part }];
+  v.run(); const g = v.glass.geometry; assert.notEqual(g, old); g.computeBoundingSphere(); const { center, radius } = g.boundingSphere!;
+  assert.ok(center.distanceTo(new THREE.Vector3(0.3, 0.5, 0)) < 1e-3 && Math.abs(radius - 0.09) < 1e-3); assert.equal(copies(v.glass), 1);
+  v.undo(); assert.equal(v.glass.geometry, old);
+});
+void test('a worker begins on a kind that is to come, before any stands; not on a phone, and not on what nobody named', () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'Worker'); let asked: unknown[] = [];
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class { postMessage(m: { args: unknown }) { asked.push(m.args); } terminate() {} } });
+  try {
+    const at = (tier: string) => { asked = []; const scene = new THREE.Scene(), instancer = new EntityInstancer(), look = grownPlants(); scene.add(instancer.group); instancer.coming = () => [undefined, { name: 'other', make: def.make }, def, { name: 'made-up', make: { kind: 'gen', args: { v: 9 } } }];
+      (look.start!({ scene, tier, shot: false, record: { plants: { kinds: [kind] } } } as unknown as LookFrameContext) as () => void)(); return asked; };
+    assert.deepEqual(at('desktop'), [def.make.args]); assert.deepEqual(at('phone'), []);
+  } finally { if (had) Object.defineProperty(globalThis, 'Worker', had); else delete (globalThis as { Worker?: unknown }).Worker; }
+});

@@ -106,6 +106,9 @@ find "$OUT" -name .DS_Store -type f -delete 2>/dev/null || true
 du -sh "$OUT" | sed 's/^/   size /'
 # Retention is a separate explicit operation, never an automatic side effect of shipping.
 echo "   retained all local releases (no automatic pruning)"
+# one commit, the same bytes on every build: a repeated upload is reused below only when no file differs
+BUILT="$OUT/apps/web/dist/.vite/manifest.json"
+[ ! -f "$BUILT" ] || node "$ROOT/tools/world-launcher/deploy/release-manifest.mjs" order "$BUILT"
 node "$ROOT/tools/world-launcher/deploy/release-manifest.mjs" snapshot "$OUT" > "$OUT/RELEASE-MANIFEST.json"
 if [ -n "$LOCAL" ]; then
   echo "assembled $BUILD in $OUT (run pnpm install --offline --frozen-lockfile --filter @souls/launcher... there)"; exit 0

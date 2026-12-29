@@ -28,14 +28,19 @@
   P.scene = () => (P.main ??= P.scenes.slice().sort((a, b) => size(b) - size(a))[0]);
   P.renderer = () => P.renderers.find((r) => r.domElement.isConnected) ?? P.renderers[0];
   const lens = (c) => ({ p: c.position.toArray(), q: c.quaternion.toArray(), fov: c.fov, aspect: c.aspect, zoom: c.zoom, m: c.projectionMatrix.toArray() });
+  // Pins the page's own camera. The page sets its lens before it chooses its levels of detail, and draws after: a lens changed
+  // only at the draw showed one view with the detail of another, differing from one load to the next. So the lens is ours at once.
+  const own = (camera) => { if (camera && !Object.getOwnPropertyDescriptor(camera, 'fov')?.get) Object.defineProperty(camera, 'fov', { configurable: true, enumerable: true, get: () => P.pin.fov, set() {} }); };
+  P.aim = (pin) => { P.pin = pin; own(window.__soulsEntity?.camera); };
   function watch(r) {
     const orig = r.render.bind(r);
     r.render = (scene, camera) => {
       if (P.main && scene === P.main && camera === window.__soulsEntity?.camera) {   // the page's own camera only: a probe or a mirror draws the scene with another
         const pin = P.pin;
         if (pin) {
+          own(camera);
           camera.position.fromArray(pin.eye); camera.up.set(0, 1, 0); camera.lookAt(pin.at[0], pin.at[1], pin.at[2]);
-          if (camera.fov !== pin.fov || camera.zoom !== 1 || camera.view?.enabled) { camera.fov = pin.fov; camera.zoom = 1; if (camera.view) camera.view.enabled = false; camera.updateProjectionMatrix(); }
+          camera.zoom = 1; if (camera.view) camera.view.enabled = false; camera.updateProjectionMatrix();
           camera.updateMatrixWorld(true);
         }
         P.camera = camera;

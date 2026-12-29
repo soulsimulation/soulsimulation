@@ -48,6 +48,7 @@ fn ride_course() -> Course {
         speed: 3_000_000,
         t0: 0,
         within: 60_000_000,
+        going: Default::default(),
     }
 }
 
@@ -470,6 +471,7 @@ fn boat_line() -> Course {
         speed: 2_000_000,
         t0: 0,
         within: 30_000_000,
+        going: Default::default(),
     }
 }
 

@@ -222,6 +222,10 @@
   "build": {
    "kind": "mars:carry_activity",
    "most": 1
+  },
+  "take_apart": {
+   "kind": "mars:take_apart_activity",
+   "most": 1
   }
  },
  "geometry": {

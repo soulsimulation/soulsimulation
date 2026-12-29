@@ -3,9 +3,10 @@
 // mirrors it from snapshot + stream.
 import { meshFloors, meshFloorLinks } from './mesh-floors.ts';
 import { Terrain, emptyGround, type Ground, type Landform, type Water } from '@souls/ground';
+import { eachCell, ownReach } from '@souls/ground/cells';
 import { CREATION_LIMITS, GENERATORS, mergeKitSlots, type Baked, type LocalOBB } from '@souls/generators';
 import { cacheKeyOfText, hashOf, stableStringify } from './hash.ts';
-import { stretchBaked, stretchOf } from './vocab/index.ts';
+import { stretchBaked, stretchOf } from './vocab/stretch.ts';
 import { defSchema, fieldSchema, type Def, type DefInput, type Entity, type StoredDef, type Value, type WorldConstants, type WorldState, worldConstantsSchema, worldStateSchema } from './schemas.ts';
 
 export type OBB = { c: [number, number]; half: [number, number]; yaw: number; y0: number; y1: number };
@@ -237,8 +238,9 @@ export class WorldModel {
     if (m.kind === 'gen') {
       const g = GENERATORS[m.gen];
       if (!g) throw new Error(`generator ${m.gen} unknown`);
-      // kit/2 shapes may depend on the def's own params (VOCAB-MECH `when`: variants, options): fill the def's defaults too
-      baked = g.physics({ params: { ...defaultsOf(g.params), ...(m.gen === 'kit/2' ? defaultsOf(def.params as never) : {}), ...params }, args: (m.args ?? {}) as Record<string, unknown>, seed, shape: shape as never });
+      // the def's own defaults over the maker's, as the page draws it: a thing that says nothing of its size (a hall a creator
+      // places) has its def's, 14 by 12 m, not the maker's 8 by 6
+      baked = g.physics({ params: { ...defaultsOf(g.params), ...defaultsOf(def.params as never), ...params }, args: (m.args ?? {}) as Record<string, unknown>, seed, shape: shape as never });
     } else if (m.kind === 'mesh') {
       // the def states the size (the viewer fits the model to it); a footprint sidecar gives walls, rooms, openings, links
       const info = this.assets(m.asset), fp = m.footprint ? this.assets(m.footprint)?.baked : undefined;
@@ -390,12 +392,11 @@ export class WorldModel {
 
   // ---------- spatial index (solid footprints) ----------
 
+  /** Both what is entered and what is asked for go by these cells, so they are not cut to the world (a thing beyond its
+   *  edge is still found), only held to a box's own 1 km (packages/ground cells.ts). */
   private cellKeys(o: OBB): string[] {
-    const r = Math.sqrt(o.half[0] ** 2 + o.half[1] ** 2);
-    const size = CREATION_LIMITS.regionSizeM;
-    const x0 = Math.floor((o.c[0] - r) / size), x1 = Math.floor((o.c[0] + r) / size), z0 = Math.floor((o.c[1] - r) / size), z1 = Math.floor((o.c[1] + r) / size);
-    const out: string[] = [];
-    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) out.push(`${x},${z}`);
+    const r = ownReach(Math.sqrt(o.half[0] ** 2 + o.half[1] ** 2)), out: string[] = [];
+    eachCell([o.c[0] - r, o.c[1] - r, o.c[0] + r, o.c[1] + r], CREATION_LIMITS.regionSizeM, null, (x, z) => out.push(`${x},${z}`));
     return out;
   }
   index(id: string, boxes: OBB[]) {
@@ -516,7 +517,7 @@ export function obbOverlap(a: OBB, b: OBB): boolean {
   return true;
 }
 
-/** Generator param defaults (a def's own params already merged into the instance by the compiler). */
+/** What each field is when a thing says nothing: a maker's params, or a def's. */
 function defaultsOf(fields: Record<string, { default?: unknown }>): Record<string, Value> {
   const out: Record<string, Value> = {};
   for (const [k, f] of Object.entries(fields)) if (f.default !== undefined) out[k] = f.default as Value;

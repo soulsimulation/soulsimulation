@@ -21,8 +21,10 @@ function past(seed: number, seconds: number): Past {
     else if (what < .82) { const to = r() * 6; out.turns.push({ at: at + Math.floor(r() * 4e5), from: way, to }); at += 500_000; if (r() < .5) put(); }
     else if (what < .91) { const front = r() * 6; out.standing.push({ at, heading: front, from: way }); at += Math.floor(r() * 2e6) + TICK_US; put(); out.standing.push({ at, heading: null, from: front }); }
     else {
-      const start = at, contact = at + 700_000, seat = { height: 450, lie: false, heading: r() * 6 };
-      if (r() < .8) out.moves.push({ kind: 'sit', start, contact, end: contact + 300_000 });
+      // #11366: or it lies down, the way the page thought or another; or that is broken off before its contact
+      const lie = r() < .5, start = at + (r() < .5 ? 0 : Math.floor(r() * 4e4)), contact = at + 700_000, seat = { height: 450, lie, heading: r() * 6 }, faces = lie ? { faces: r() < .6 ? seat.heading : r() * 6 } : {};
+      if (lie && r() < .4) { const cut = start + Math.floor(r() * 6e5); out.moves.push({ kind: 'lie', start, contact, end: contact + 600_000, cut, ...faces }); put(); at = cut + 50_000; put(); at += Math.floor(r() * 2e6) + TICK_US; put(); continue; }
+      if (r() < .8) out.moves.push({ kind: lie ? 'lie' : 'sit', start, contact, end: contact + 300_000, ...faces });
       at = contact; x += .4; put(seat); at += Math.floor(r() * 3e6) + 400_000; put(seat);
       const rise: SeatMove = { kind: 'rise', start: at, contact: at + 600_000, end: at + 900_000, land: at + 1_200_000 }; if (r() < .8) out.moves.push(rise);
       at += 700_000; put(seat); at += 500_000; z += .5; put();
@@ -48,6 +50,25 @@ test('a plan made from the last settled walk says at every tick what a plan of t
     }
   }
   assert.ok(asked > 200_000 && short > 5_000, `${asked} facings compared, ${short} plans read less than the past`);
+});
+
+test('who walks back nearly the way it came goes round, and is on its way in 0.3 s, also where the way bends on', () => {
+  const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) * 180 / Math.PI;
+  for (const corner of [Math.PI, 2.8]) for (const bend of [0, 1.5, -1.5, 2.5]) for (let first = 0; first < 6; first += .25) {
+    // as the world writes a walk: a place every 0.2 s, and one where the way has turned by more than 7 degrees since the last
+    const samples: WorldSample[] = [], ways: { at: number; way: number }[] = [], CORNER = 60; let x = 0, z = 0, way = first, said = first, last = -Infinity;
+    for (let i = 0; i <= 100; i++) {
+      const at = 1e9 + i * TICK_US;
+      if (i === CORNER) way += corner; else if (i > CORNER) way += bend * TICK_US / 1e6;
+      if (apart(way, said) > 7 || at - last >= 200_000 || i === 100) { samples.push({ at, p: [Math.round(x * 1000) / 1000, 0, Math.round(z * 1000) / 1000] }); said = way; last = at; }
+      ways.push({ at, way }); x += Math.cos(way) * 70; z += Math.sin(way) * 70;
+    }
+    const plan = facingHandoffs(samples, first), faces = ways.map((w) => plan(w.at) ?? w.way);
+    for (let i = CORNER - 5; i < 100; i++) {
+      assert.ok(apart(faces[i], faces[i - 1]) < 50, `bending ${bend} rad/s, ${(i - CORNER) * .05} s from the corner: ${apart(faces[i], faces[i - 1]).toFixed(0)} degrees in one tick`);
+      if (i - CORNER >= 6) assert.ok(apart(faces[i], ways[i].way) < 35, `bending ${bend} rad/s, ${((i - CORNER) * .05).toFixed(2)} s after the corner: ${apart(faces[i], ways[i].way).toFixed(0)} degrees off its way`);
+    }
+  }
 });
 
 test('the work for one chunk does not grow with the length of the past kept', () => {

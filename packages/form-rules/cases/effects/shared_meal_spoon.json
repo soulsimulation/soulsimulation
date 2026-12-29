@@ -1,0 +1,194 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:shared_meal's spoons (#9134): a diner eats with the spoon it took with its place and puts it back on the table's count as it leaves; one that holds none leaves too, and the count stays.",
+ "cases": [
+  {
+   "name": "shared_meal/a_diner_takes_a_spoon_eats_with_it_and_puts_it_back",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "fields": {
+       "served": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "join_diner",
+      "args": {
+       "place": "west_1"
+      }
+     },
+     "receipt": "ms1",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "dine"
+     },
+     "receipt": "ms2",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "leave_diner"
+     },
+     "receipt": "ms3",
+     "expect": {
+      "verdict": "yes"
+     }
+    }
+   ],
+   "after": {
+    "b1": {
+     "hands": {
+      "left": null,
+      "right": null
+     }
+    },
+    "t1": {
+     "kind": "eden:shared_meal",
+     "fields": {
+      "served": true,
+      "spoons": 12
+     },
+     "links": {
+      "diner": []
+     },
+     "slots": {
+      "west_1": []
+     }
+    }
+   }
+  },
+  {
+   "name": "shared_meal/more_spoons_are_laid_out",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "fields": {
+       "spoons": 1
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "lay_out_spoons"
+     },
+     "receipt": "mo_spoons",
+     "expect": {
+      "verdict": "yes"
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:shared_meal",
+     "fields": {
+      "spoons": 6
+     }
+    }
+   }
+  },
+  {
+   "name": "shared_meal/a_diner_with_no_spoon_leaves_and_the_count_stays",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "fields": {
+       "served": true,
+       "spoons": 11
+      },
+      "links": {
+       "diner": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "leave_diner"
+     },
+     "receipt": "mn1",
+     "expect": {
+      "verdict": "yes"
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:shared_meal",
+     "fields": {
+      "served": true,
+      "spoons": 11
+     },
+     "links": {
+      "diner": []
+     }
+    }
+   }
+  }
+ ]
+}

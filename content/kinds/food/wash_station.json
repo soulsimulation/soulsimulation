@@ -108,6 +108,22 @@
           "event": "water_used"
         }
       ]
+    },
+    "change_water": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "clean_water", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [
+        { "change": "set", "field": "clean_water", "to": 1, "event": "clean_water_poured_in" },
+        { "change": "set", "field": "dirt", "to": 0, "event": "dirty_water_poured_out" }
+      ]
     }
   },
   "motion": { "how": "fixed" },
@@ -121,7 +137,8 @@
     "camp": "camp",
     "sink": "sink",
     "washing": "washing",
-    "howto_wash": "Put a dirty camp bowl on the ribbed board and scrub it for ten seconds; the basin's water is used."
+    "howto_wash": "Put a dirty camp bowl on the ribbed board and scrub it for ten seconds; the basin's water is used.",
+    "still_enough": "The water is still clean: wash a bowl in it first."
   },
   "card": {
     "text": "card",

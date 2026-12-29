@@ -469,6 +469,21 @@ test('#5566: a chunk made before its samples came is made again before it plays,
   } finally { performance.now = now; }
 });
 
+test('each part is told of once, when all of it has been taken in: the page looks at it then; never after a stop', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' }), told: (number | null)[] = [];
+  const worker: { onmessage?: (e: { data: unknown }) => void; postMessage(): void; terminate(): void } = { postMessage() {}, terminate() {} };
+  b.onPart = () => told.push(b.view.newestTo);
+  b.start('/s/w/', () => worker as never);
+  const post = (m: unknown) => worker.onmessage!({ data: m }), at = (n: number) => T0 + n * 500_000;
+  post({ t: 'snapshot', s: { nodes: [world, building, floor, body], removed: [] } });
+  assert.deepEqual(told, []);
+  post(part(0, [])); post(part(1, []));
+  post({ t: 'pointer', p: { newest: 1, newestTo: at(2), period: 500_000, anchorWorld: at(2), anchorWallMs: 0, quietUntil: at(2) + 350_000 } });
+  assert.deepEqual(told, [at(1), at(2)], 'a pointer brings no change of the world');
+  b.stop(); b.receive(part(2, []) as never);
+  assert.equal(told.length, 2);
+});
+
 test('#8088: each time the takes are replaced they are handed on once, inside the receive that did it; never after a stop', () => {
   const now = performance.now;
   let clock = 0;
@@ -712,6 +727,14 @@ test('a history bundle standing turn precedes its later bundled motion samples',
     assert.ok(Math.abs(yaw - (moved ? 0 : Math.PI / 2)) < .002,
       moved ? 'the later walking heading wins after the as-at-read turn' : 'the as-at-read standing orientation is not postponed');
   }
+});
+
+test('a body the world has as a thing is marked as nobody\'s; a Soul\'s never is, nor one of a Soul\'s own kind whose link is not read', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' }), kinds = { 'b.7': { kind: 'souls:body@1', soul: 'soul-abc-7' }, 'b.8': { kind: 'eden:humanoid@1' }, 'b.9': { kind: 'eden:humanoid@1', soul: 'soul-abc-9' }, 'b.10': { kind: 'souls:body@1' } };
+  b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, [0, 0, 0], { kind: 'souls:place@1' }), ...Object.entries(kinds).map(([id, k]) => node(id, 'w.0', [0, 0, 0], { ...k, name: id, at: T0 }))], removed: [] } });
+  for (let n = 0; n < 4; n++) b.receive(part(n, Object.keys(kinds).map((id) => [id, 'w.0', null, T0 + n * 500_000, 0, 0, 0])));
+  const people = Object.values((b.view.takes.chunks[0].take as unknown as Take).finalState!.entities).filter((e) => e.kind === 'human') as unknown as { label: string; human: { empty?: true } }[];
+  assert.deepEqual(people.map((e) => [e.label, e.human.empty]).sort(), [['b.10', undefined], ['b.7', undefined], ['b.8', true], ['b.9', undefined]]);
 });
 
 test('a default body takes its hands from the world node\'s default family; with none published it draws as before', async () => {

@@ -195,7 +195,7 @@ async function play(kind: string, more: Change[], { step = 50, things: asked = [
       inner.now = now;
       if ((ms - from) % 200 === 0) {
         const moving = parts.frames(at);
-        state.frames(moving);
+        kinds.borne = state.frames(moving);
         const world1 = state.next(layer as never, 0);
         if (world1) layer.applyEdge([world1 as never]);
         kinds.apply(moving as never, []);
@@ -234,7 +234,7 @@ async function play(kind: string, more: Change[], { step = 50, things: asked = [
 /** The crew's node goes with its last member, `at` (ms). */
 const crewGone = (at: number): Change => ({ at, remove: [CREW], entries: [m({ 2: T0 + at * 1000, 6: idv(CREW), 7: [m({ 1: 2, 2: idv(CREW) })] })] });
 const KINDS = [['mars:stair_flight', false], ['mars:two_by_four', false], ['mars:deck_beam', false], ['mars:rack_upright_6m', true]] as const;
-/** The load's first picture (the world's first snapshot) grows in over 2.5 s: frames are looked at once it has. */
+/** The load's first picture (the world's first snapshot) grows in for 0.6 s: frames are looked at once it has. */
 const FROM = 3500;
 
 /** Every frame from `FROM` to `to` has the load at its whole size, turned as it is, where the world has it then. */
@@ -248,7 +248,7 @@ function lowered(r: Awaited<ReturnType<typeof play>>, flat: boolean, what: strin
     assert.ok(new THREE.Quaternion(...(f.quaternion as [number, number, number, number])).angleTo(q) < 1e-3, `${what}: its turn at ${f.ms} ms`);
   }
 }
-const FIRST = ['0.0 s: drawn new, at 0.2 of its size'];
+const FIRST = ['0.0 s: drawn new, at 0.5 of its size'];
 
 for (const [kind, flat] of KINDS) {
   for (const [when, at] of [['in the tick the load rests', REST], ['in the part after', 5700]] as const) {
@@ -534,13 +534,13 @@ test('a limit, as it is now: the crew\'s node goes with the frame it is in, so t
   const PLATFORM = 10;
   const both: Change = { at: REST, remove: [CREW, PLATFORM] };
   const r = await play('mars:stair_flight', [both], { under: PLATFORM, nodes: [row(PLATFORM, 'test:platform@1', GROUND, [0, 0, 0], UPRIGHT)] });
-  assert.deepEqual(r.events, FIRST, 'never taken out and drawn again');
+  assert.deepEqual(r.events, ['0.0 s: drawn new, at 1 of its size'], 'never taken out and drawn again; it comes with the platform, and of two things none drops in');
   const ys = r.frames.filter((f) => f.ms >= FROM).map((f) => ('gone' in f ? null : [f.ms, +f.y.toFixed(3), f.scale])) as [number, number, number][];
   assert.ok(ys.every((y) => y && y[2] === 1), 'drawn at its whole size in every frame');
   assert.ok(ys.filter(([ms]) => ms < 5000).every(([ms, y]) => Math.abs(y - height(ms)) < 1e-3), 'on its way until the part that removes both');
   assert.ok(ys.filter(([ms]) => ms >= REST).every(([, y]) => y === 0), 'at rest from its rest on');
-  // the layer eases it towards its rest from where it was last placed
-  assert.deepEqual(ys.filter(([ms]) => ms >= 5000 && ms <= REST).map(([ms, y]) => [ms, y]), [[5000, 0.63], [5050, 0.593], [5100, 0.557], [5150, 0.523], [5200, 0.491], [5250, 0.459], [5300, 0]]);
+  // the layer takes it on to its rest from where it was last placed, at an even pace (WorldEntityLayer.ts, `glides`)
+  assert.deepEqual(ys.filter(([ms]) => ms >= 5000 && ms <= REST).map(([ms, y]) => [ms, y]), [[5000, 0.63], [5050, 0.52], [5100, 0.411], [5150, 0.301], [5200, 0.192], [5250, 0.082], [5300, 0]]);
 });
 
 test('a crew\'s node that is only hidden posts no samples: its load stays drawn, waits where they end, and rests on time', async () => {
@@ -689,18 +689,18 @@ const hidden = (): Change => ({ at: REST, set: [row(CREW, 'mars:carry_activity@1
  *  in that time, and after it, here and on base; and, when the world then removes it, when base last draws it. */
 type Limit = { what: string; thing: number; more: () => Change[]; how: () => How; none: [number, number]; before: Measured; meanwhile: Measured; after: Measured; baseAfter: Measured; baseLast: number };
 const LIMITS: Limit[] = [
-  // the one that is further off than base where both draw it: 222 frames, by up to 0.688 m. It eases to its rest; base pops it there.
+  // the one that is further off than base where both draw it: 23 frames, by up to 0.343 m. It glides to its rest; base pops it there.
   { what: 'a thing that is no part, on the load, its crew gone in the part after', thing: RIDER, more: () => [crewGone(5700)], how: () => onLoad(THING_KIND), none: [5000, 5400],
-    before: { drawn: 150, off: '19: 4810-4990', most: [4990, 0.342] }, meanwhile: { drawn: 40, off: '40: 5000-5390', most: [5300, 0.75] }, after: { drawn: 241, off: '222: 5400-7610', most: [5400, 0.688] }, baseAfter: right(241), baseLast: 4990 },
+    before: { drawn: 150, off: '19: 4810-4990', most: [4990, 0.342] }, meanwhile: { drawn: 40, off: '40: 5000-5390', most: [5300, 0.494] }, after: { drawn: 241, off: '23: 5400-5620', most: [5400, 0.343] }, baseAfter: right(241), baseLast: 4990 },
   // base drops it in from 40 m above, and it is still off at the end
   { what: 'a thing that is no part, on the load, its crew gone as it lands', thing: RIDER, more: () => [crewGone(REST)], how: () => onLoad(THING_KIND), none: [4400, 5400],
-    before: right(90), meanwhile: { drawn: 100, off: '59: 4810-5390', most: [5300, 0.75] }, after: { drawn: 241, off: '222: 5400-7610', most: [5400, 0.688] }, baseAfter: { drawn: 241, off: '241: 5400-7800', most: [5400, 40] }, baseLast: 4390 },
+    before: right(90), meanwhile: { drawn: 100, off: '59: 4810-5390', most: [5300, 0.494] }, after: { drawn: 241, off: '23: 5400-5620', most: [5400, 0.343] }, baseAfter: { drawn: 241, off: '241: 5400-7800', most: [5400, 40] }, baseLast: 4390 },
   // 4306eab9d follows the load here, but kept the removed frame for everything in it
   ...[false, true].map((floor): Limit => ({ what: `a part on the load${floor ? "'s floor" : ''}, its crew gone as it lands`, thing: RIDER, more: () => [crewGone(REST)], how: () => onLoad(PART_KIND, floor), none: [4400, 5400],
-    before: right(90), meanwhile: { drawn: 100, off: '30: 5000-5290', most: [5290, 0.497] }, after: right(241), baseAfter: right(241), baseLast: 4390 })),
-  // the test above has it 0.459 m up at 5.25 s, where its real place is 0.09 m: 0.369 m off
+    before: right(90), meanwhile: { drawn: 100, off: '30: 5000-5290', most: [5290, 0.413] }, after: right(241), baseAfter: right(241), baseLast: 4390 })),
+  // it goes on at the pace it was carried at (the test above): a few centimetres off
   { what: 'the load, its crew gone with the frame it is in', thing: LOAD, more: () => [{ at: REST, remove: [CREW, FRAME] }], how: nested, none: [4400, 5400],
-    before: right(90), meanwhile: { drawn: 100, off: '30: 5000-5290', most: [5290, 0.367] }, after: right(241), baseAfter: right(241), baseLast: 4390 },
+    before: right(90), meanwhile: { drawn: 100, off: '29: 5000-5290', most: [5280, 0.021] }, after: right(241), baseAfter: right(241), baseLast: 4390 },
   { what: 'the load, its crew only hidden', thing: LOAD, more: () => [hidden()], how: () => ({}), none: [4400, 5400],
     before: right(90), meanwhile: { drawn: 100, off: '29: 5010-5290', most: [5290, 0.522] }, after: right(241), baseAfter: right(241), baseLast: 4390 },
 ];

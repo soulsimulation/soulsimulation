@@ -12,9 +12,9 @@ import { join } from 'node:path';
  *  Not `tokens` and `tokens.souls`, which the directory writes while a world is archived, nor what a start makes again
  *  (`views`, `history`, `health.json`), nor `uploads`, whose files are named by their own hash. */
 export const PARTS = ['world.json', 'facts.json', 'facts.courses', 'header.kinds', 'world.kinds', 'boot', 'bodies.json', 'births.json', 'entry.json', 'moves.json', 'stock.json',
-  'library', 'entries', 'entries.held', 'hatches', 'header', 'log.text', 'log.cut', 'checkpoints'];
+  'library', 'entries', 'entries.held', 'entries.made', 'entries.shown', 'hatches', 'header', 'log.text', 'log.cut', 'checkpoints'];
 /** The parts a start writes itself; the others stay as they lay. */
-const STARTED = ['world.kinds', 'facts.courses', 'log.text', 'log.cut', 'checkpoints'];
+const STARTED = ['world.kinds', 'facts.courses', 'entries.shown', 'log.text', 'log.cut', 'checkpoints'];
 /** And those it makes only where there is none: a header's file, and the set of entries it last served, put back. */
 const MADE = ['header', 'header.kinds', 'entries'];
 /** `sim::log::HEADER_LEN`. */

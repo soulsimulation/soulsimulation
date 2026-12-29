@@ -108,6 +108,8 @@ pub mod trail;
 pub mod turn;
 mod whole;
 
+pub use whole::Reading;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -120,6 +122,7 @@ use replica::time::Micros;
 use replica::tree::{Handle, Tree};
 use replica::world_model::{Audience, plain};
 
+use crate::ground::grid::{BoxGrid, CELL};
 use crate::ground::scene::{FLOOR, GROUND, Scene, Xform, Xz, carried, xform_to};
 use crate::ground::{BODY_HIGH, BODY_LOW};
 use crate::slots::hands::{Entry, Log};
@@ -347,6 +350,9 @@ struct Detour<'a> {
     corner: &'a mut Corner<'a>,
 }
 
+/// How far beside to look, between which rings if not on them, and which places are wanted by where they are.
+type Among<'a> = (i64, Option<Xz>, Option<&'a dyn Fn(Xz) -> bool>);
+
 /// Longest path that can be timed on a single hoist leg without speeding it up.
 const LEG_LIMIT: i64 = HOIST_PACE * HOIST_TICK * HOIST_MOST / 1_000_000;
 fn leg_distance(x: i64, z: i64) -> i64 {
@@ -412,6 +418,10 @@ pub struct LiftClock {
     // Preserve the admitted height only while its support stays put.
     tilted_top: Option<i64>,
     missing_origin: bool,
+    /// Its landing was refused for somebody in its way, and is asked again (#9665).
+    pub held_off: bool,
+    /// A lift undone: it goes back along its own track to where the load lay (#9665).
+    pub undoes_lift: bool,
 }
 
 /// A lift's or a set-down's track (#5067): the carry's node goes from `from` at `t0` to `to` at `t1` (the open ground's
@@ -454,6 +464,7 @@ impl Hoist {
         let paused = now.checked_sub(last)?.saturating_sub(HOIST_TICK).max(0);
         self.t1 = self.t1.checked_add(paused)?;
         self.clock = LiftClock {
+            undoes_lift: true,
             ground: Some(ground),
             last: Some(last.checked_add(paused)?),
             paused,
@@ -1561,8 +1572,8 @@ pub fn pair_sides(grips: &[i64], sides: &[i64]) -> Vec<Option<usize>> {
     out
 }
 
-/// A grip that lies within this of its load's centre line across the carry is on the line (a beam's): a side carrier
-/// on either side may hold it. One farther off lies at an edge (a sheet's side grip).
+/// A grip that lies within this of its load's centre line (its own long axis, however it lies between its carriers) is
+/// on the line (a beam's): a side carrier on either side may hold it. One farther off lies at an edge (a sheet's side grip).
 pub const ON_LINE: i64 = 10_000;
 
 /// [`pair_sides`] for a load whose grips between its ends may lie off its centre line (a sheet's, one on each long
@@ -1842,9 +1853,6 @@ fn bounds(q: &Quad) -> [i64; 4] {
         })
 }
 
-/// Cells of the index, µm.
-const CELL: i64 = 4_000_000;
-
 /// Preserve the surface used for body-height and overhead boxes. Only a box that
 /// was below every such span needs a new reference height. A nearby higher floor
 /// must never turn an existing lintel into a low support.
@@ -1887,7 +1895,7 @@ pub struct FixedBoxes {
     /// Each outline's height span above the floor or ground under it, µm (0.135 C7: a load carried over a low box
     /// passes it).
     pub heights: Vec<[i64; 2]>,
-    cells: BTreeMap<(i64, i64), Vec<u32>>,
+    cells: BoxGrid,
 }
 
 impl std::ops::Deref for Fixed {
@@ -1915,7 +1923,20 @@ impl Fixed {
     /// The open ground's is kept between readings and only what has changed is read again (#9440, [`whole`]): the
     /// same boxes in the same order as [`Fixed::afresh`].
     pub fn of(tree: &Tree, ground: Id) -> Result<Fixed, String> {
-        whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))
+        if let Some(fixed) = whole::read_already(tree, ground) {
+            return Ok(fixed);
+        }
+        let fixed = whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))?;
+        whole::keep_for_now(tree, ground, &fixed);
+        Ok(fixed)
+    }
+
+    /// Runs `look`, in which [`Fixed::of`] reads each ground of `tree` once: a look at many places beside a load asks
+    /// for the same ground at each, and to see that nothing of it changed is to go over every node on it (#10083).
+    /// `tree` is borrowed all the while, so nothing can write to it. Another tree in it, a copy that is planned on, is
+    /// read as ever.
+    pub fn at_one_time<T>(tree: &Tree, look: impl FnOnce() -> T) -> T {
+        whole::at_one_time(tree, look)
     }
 
     /// [`Fixed::of`] read whole from `tree`, nothing kept.
@@ -2023,6 +2044,24 @@ impl Fixed {
         all
     }
 
+    /// This geometry of `ground`, all but the boxes of `thing` on it: what is in the way of that thing itself as it goes
+    /// into its place there or comes out of it (#9142). Another's with the same outline, over or under it, stays.
+    pub fn without(&self, tree: &Tree, ground: Id, thing: Id) -> Result<Fixed, String> {
+        let own = whole::own(tree, ground, self.level, thing)?;
+        if own.is_empty() {
+            return Ok(self.clone());
+        }
+        let others = |b: &(Quad, [i64; 2])| !own.contains(b);
+        let boxes = self.quads.iter().copied().zip(self.heights.iter().copied());
+        let (quads, heights) = boxes.filter(others).unzip();
+        let under = self.under.iter().copied().filter(others).collect();
+        Ok(Fixed {
+            level: self.level,
+            under,
+            ..Fixed::with_heights(quads, heights)
+        })
+    }
+
     /// Outlines of any height.
     pub fn new(quads: Vec<Quad>) -> Fixed {
         let heights = vec![[i64::MIN, i64::MAX]; quads.len()];
@@ -2052,12 +2091,7 @@ impl Fixed {
             cells,
         } = &mut **self;
         for (q, height) in more {
-            let (k, b) = (quads.len() as u32, bounds(&q));
-            for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
-                for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
-                    cells.entry((i, j)).or_default().push(k);
-                }
-            }
+            cells.enter(quads.len() as u32, bounds(&q));
             quads.push(q);
             heights.push(height);
         }
@@ -2126,25 +2160,18 @@ impl Fixed {
             }
             overlap(q, f)
         };
-        for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
-            for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
-                for &k in self.cells.get(&(i, j)).into_iter().flatten() {
-                    let f = &self.quads[k as usize];
-                    let [lo, hi] = self.heights[k as usize];
-                    let meets = lo < band[1] && hi > band[0];
-                    if !meets {
-                        continue;
-                    }
-                    let hit = meets_plan(f);
-                    #[cfg(test)]
-                    assert_eq!(hit, overlap(q, f));
-                    if hit && !but.contains(f) {
-                        return Some((f, [lo, hi]));
-                    }
-                }
+        let k = self.cells.first(b, |k| {
+            let f = &self.quads[k as usize];
+            let [lo, hi] = self.heights[k as usize];
+            if lo >= band[1] || hi <= band[0] {
+                return false;
             }
-        }
-        None
+            let hit = meets_plan(f);
+            #[cfg(test)]
+            assert_eq!(hit, overlap(q, f));
+            hit && !but.contains(f)
+        })?;
+        Some((&self.quads[k as usize], self.heights[k as usize]))
     }
 
     /// Every fixed outline `q` overlaps, each once.
@@ -2173,21 +2200,42 @@ impl Fixed {
             })
     }
 
+    /// The outlines that may meet the box `b` (`[x0, z0, x1, z1]`, µm: each one's own box does), with their heights, in
+    /// their order.
+    pub fn boxes_in(&self, b: [i64; 4]) -> Vec<(Quad, [i64; 2])> {
+        (self.near(b).into_iter())
+            .map(|k| (self.quads[k], self.heights[k]))
+            .filter(|(q, _)| crate::ground::scene::meets(bounds(q), b))
+            .collect()
+    }
+
     /// The indices of the outlines indexed in the cells that meet the box `b`, each once.
     fn near(&self, b: [i64; 4]) -> BTreeSet<usize> {
-        let mut seen = BTreeSet::new();
-        for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
-            for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
-                seen.extend(
-                    self.cells
-                        .get(&(i, j))
-                        .into_iter()
-                        .flatten()
-                        .map(|k| *k as usize),
-                );
-            }
-        }
-        seen
+        self.cells.near(b)
+    }
+
+    /// Whether this is the very reading `other` is, with nothing read anew between them.
+    pub fn same_reading(&self, other: &Fixed) -> bool {
+        Arc::ptr_eq(&self.boxes, &other.boxes)
+    }
+
+    /// The outlines within about `far` of `q` with their heights, in an order of their own: two readings that give the
+    /// same have the same standing there (#10083).
+    pub fn about(&self, q: &Quad, far: i64) -> Vec<(Quad, [i64; 2])> {
+        let [x0, z0, x1, z1] = bounds(q);
+        let [x0, z0, x1, z1] = [x0 - far, z0 - far, x1 + far, z1 + far];
+        let near = self.near([x0, z0, x1, z1]);
+        // Those under its floor too: a crew that stands lower meets them ([`Fixed::seen_from`]).
+        let under = self.under.iter().copied().filter(|(q, _)| {
+            let [a0, c0, a1, c1] = bounds(q);
+            a0 <= x1 && a1 >= x0 && c0 <= z1 && c1 >= z0
+        });
+        let mut all: Vec<_> = (near.into_iter())
+            .map(|k| (self.quads[k], self.heights[k]))
+            .chain(under)
+            .collect();
+        all.sort_unstable();
+        all
     }
 
     /// The fixed outlines a walking body meets that meet the box `b` (`[x0, z0, x1, z1]`, µm), each once: for
@@ -3316,6 +3364,7 @@ impl Carry {
                 let t1 = at + hoist_time(h.at.0.y - to.0.y);
                 self.hoist = Some(Hoist {
                     clock: LiftClock {
+                        undoes_lift: true,
                         ground: Some(h.to.0.y - self.load.carried),
                         ..LiftClock::default()
                     },
@@ -3832,6 +3881,11 @@ impl Carry {
             .is_some_and(|h| h.phase != Phase::Lift && h.clock.waiting)
     }
 
+    /// Whether somebody keeps the load from coming down: on its way, or where only its landing's check saw them (#9665).
+    pub fn descent_stopped(&self) -> bool {
+        self.descent_waiting() || self.hoist.is_some_and(|h| h.clock.held_off)
+    }
+
     /// Continue the same vertical descent from its last written pose
     /// when a support was added or removed. Time already spent waiting
     /// cannot become motion. Preserve the original request and transfer.
@@ -3855,6 +3909,7 @@ impl Carry {
             self.bend = None;
             h.from = if h.at.1 == h.to.1 { h.at } else { h.to };
             h.clock.changed_rest = true;
+            h.clock.held_off = false;
             h.to.0.y += shift;
             h.rest.1.y += shift;
             h.floor += shift;
@@ -4650,12 +4705,19 @@ impl Carry {
         from.map(|p| self.outline(p)).transpose()
     }
 
+    /// The load's outline on the plan where a lift that goes back rests it: straight under its track, where it was taken up
+    /// (#9242). None for any other carry, which [`Carry::release_landing`] tells of.
+    pub fn back_landing(&self) -> R<Option<Quad>> {
+        let back = (self.hoist).filter(|h| h.phase == Phase::Lift && self.back);
+        back.map(|h| self.outline(h.at)).transpose()
+    }
+
     /// Where breaking the carry off now would set its load down, before any step aside ([`Carry::release`]): the point
     /// on its carriers' floor under the node, and the node's turn. Under its last sample, at the carry's height above
     /// that floor; with none, under `here` (the frame's pose, its second the carriers' floor when known); on a lift's
     /// track, under where the node is, on the floor its last sample or its track's end has. None when it is on a
     /// set-down's track already, goes back along its lift, or has no sample and no `here`.
-    fn release_under(&self, here: Option<((Vec3, Quat), Option<i64>)>) -> Option<(Vec3, Quat)> {
+    pub fn release_under(&self, here: Option<((Vec3, Quat), Option<i64>)>) -> Option<(Vec3, Quat)> {
         match self.hoist {
             Some(h) if h.phase == Phase::Lift && !self.back => {
                 let floor = match (self.track.last(), here) {
@@ -4686,6 +4748,18 @@ impl Carry {
             .or_else(|| self.track.last().map(|p| p.1))
             .or_else(|| here.map(|p| p.0.0));
         at.map_or(self.load, |p| self.load.at_height(p.y, floor))
+    }
+
+    /// How far above its carriers' floor the load comes to rest straight down ([`Carry::release_borne`]). None when that
+    /// is not known, or its landing is chosen already.
+    pub fn release_top(
+        &self,
+        fixed: &Fixed,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+    ) -> Option<i64> {
+        let (under, q) = self.release_under(here)?;
+        let load = self.releasing(here, under.y);
+        top_below(&fixed.seen_from(under.y), &load, (under, q), &[], true).ok()
     }
 
     /// A release straight down can balance on its highest contact. A lowering
@@ -4760,7 +4834,8 @@ impl Carry {
     ) -> R<Vec<Xz>> {
         let far = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
         let rests = |_, q: &Quad, band| rests(q, band);
-        self.search_asides(here, fixed, bodies, rests, most, (far, Some(shift)), None)
+        let among = (far, Some(shift), None);
+        self.search_asides(here, fixed, bodies, rests, most, among, None)
     }
 
     /// As [`Carry::clear_asides`], allowing a caller to check a
@@ -4811,7 +4886,24 @@ impl Carry {
         most: usize,
         far: i64,
     ) -> R<Vec<Xz>> {
-        self.search_asides(here, fixed, bodies, rests, most, (far, None), None)
+        self.search_asides(here, fixed, bodies, rests, most, (far, None, None), None)
+    }
+
+    /// As [`Carry::accepted_asides`], out to `far` and among those places alone that `wanted` takes by where they are:
+    /// that is asked first, before anything of the way there is worked out (#9142).
+    #[allow(clippy::too_many_arguments)]
+    pub fn asides_where(
+        &self,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+        fixed: &Fixed,
+        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
+        most: usize,
+        far: i64,
+        wanted: &dyn Fn(Xz) -> bool,
+    ) -> R<Vec<Xz>> {
+        let among = (far, None, Some(wanted));
+        self.search_asides(here, fixed, bodies, rests, most, among, None)
     }
 
     /// Same plan, with an active holder. Reject impossible offsets before testing
@@ -4836,7 +4928,7 @@ impl Carry {
             bodies,
             rests,
             most,
-            (far, shift),
+            (far, shift, None),
             Some(Detour { reaches, corner }),
         )
     }
@@ -4849,7 +4941,7 @@ impl Carry {
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
         mut rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
         most: usize,
-        (far, shift): (i64, Option<Xz>),
+        (far, shift, wanted): Among<'_>,
         mut detour: Option<Detour<'_>>,
     ) -> R<Vec<Xz>> {
         let (Some(landing), Some((under, turn))) = (
@@ -4946,6 +5038,9 @@ impl Carry {
         for look in looks {
             for (r, toward) in look {
                 let d = toward.map(|v| r * v / 1_000_000);
+                if wanted.is_some_and(|wanted| !wanted(d)) {
+                    continue;
+                }
                 if let Some(extra) = detour.as_ref()
                     && !(extra.reaches)(d)
                 {

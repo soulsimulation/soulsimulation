@@ -33,18 +33,22 @@ import tunesDoc from '../../../../content/tunes/tunes.json' with { type: 'json' 
 import { ambienceAt, condition, danceAudible, danceHits, endsGain, entryPlayers, tableOf, tunesNow, distanceTo, emittersOf, exposureAt, falloff, isDanceTrack, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Published, type Sounder, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
 import { nightOf } from './motion.ts';
 import { linkEnds } from './link-ends.ts';
+import { Strikes, StrikesThen, toldBy, type Struck } from './struck.ts';
+import { playSpeed, v2History } from '../v2-engine/history-now.ts';
 import { sharedCoverProbe, type CoverProbe } from '../world-env.ts';
 import { arrivalOver } from '../arrival-marks.ts';
 import { audible, audioFocus } from '../audio-focus.ts';
-import { takeEarlyContext } from './sound-start.ts';
+import { openPageSound } from './sound-start.ts';
 import { musicGesture, musicLevel, musicTap, musicLog, musicPlaying, musicState, musicTrackSeconds, nextPiece, syncMusic } from './music.ts';
 import type * as THREE from 'three';
+import { loadAlone } from '../quietly.ts';
 
 export { condition, distanceTo, falloff, emittersOf } from './sound-plan.ts';
 export type { SoundKind, SoundSpec } from './sound-plan.ts';
 
 type Cam = { position: { x: number; y: number; z: number }; matrixWorld?: { elements: ArrayLike<number> } };
-type Host = { layer: { model?: WorldModel | null; group?: THREE.Object3D; groundAt?(x: number, z: number): number | null }; camera: Cam; residents?: () => Resident[]; worldSeconds?: number | null };
+type Host = { layer: { model?: WorldModel | null; group?: THREE.Object3D; groundAt?(x: number, z: number): number | null }; camera: Cam; residents?: () => Resident[]; worldSeconds?: number | null;
+  /** The page shows the past: a window of it is kept after "Live", and may reach past now. */ past?: boolean };
 
 const MAX_VOICES = 12, TICK_MS = 100;
 /** A voice no longer heard stays alive (silent) this long before it stops, so a camera move does not restart it. */
@@ -122,6 +126,14 @@ let tuneRows: { id: string; row: number; piece: string; ends: number | null; gai
 const tuneLog: { key: string; onset_us: number; midi: number }[] = [];
 // #6832: a row whose piece is a state field's (`tune_from`) is a tune too; without it a band's row was never heard
 const tuneEmitter = (e: Emitter) => e.spec.kind === 'music' && (e.spec.tune !== undefined || e.spec.mood !== undefined || e.spec.tune_from !== undefined);
+/** What thing `id`, whose state is `state` today, was like at the moment shown: that state, while the page looks back what it had then; null:
+ *  it was not there, and is silent (#11079). */
+function shown<S extends object>(host: Host, id: string, state: S): S | null {
+  const was = host.past ? v2History()?.was(id) : undefined;
+  return was === undefined ? state : was && { ...state, ...was };
+}
+/** An emitter's own state at the moment shown, its thing's read live: the emitter scan can be up to 2 s old after a hand changed it. */
+const stateNow = (host: Host, model: WorldModel, e: Emitter) => shown(host, e.id.split('#')[0], { ...e.state, ...model.entities.get(e.id.split('#')[0])?.state } as Record<string, unknown>);
 function playTunes(host: Host, x: number, y: number, z: number) {
   tuneNear = false; tuneRows = [];
   const nowS = host.worldSeconds, model = host.layer.model; if (typeof nowS !== 'number' || !ctx || !master || !model) return;
@@ -133,9 +145,10 @@ function playTunes(host: Host, x: number, y: number, z: number) {
   for (const e of objects) { const id = e.id.split('#')[0]; if (tuneEmitter(e) && !drawn.has(id)) drawn.set(id, e); }
   const world = (id: string) => { if (!published.has(id)) published.set(id, E?.looks?.(id) ?? null); return published.get(id)!; };
   const sounder = (id: string): Sounder | null => {
-    const w = world(id); if (w) return w;
+    const w = world(id); if (w) { const state = shown(host, id, w.state); return state && (state === w.state ? w : { ...w, state }); }
     const e = drawn.get(id), ent = model.entities.get(id), def = ent && model.resolvedDef(ent.def); if (!e || !ent || !def) return null;
-    return { table: tableOf(def), state: { ...e.state, ...ent.state } as Record<string, boolean | number | string>, values: (f) => (def.state as Record<string, { values?: string[] }> | undefined)?.[f]?.values };
+    const state = shown(host, id, { ...e.state, ...ent.state }); if (!state) return null;
+    return { table: tableOf(def), state: state as Record<string, boolean | number | string>, values: (f) => (def.state as Record<string, { values?: string[] }> | undefined)?.[f]?.values };
   };
   for (const { id, row: i, heard: h, piece } of tunesNow([...drawn.keys(), ...(E?.sounders?.() ?? [])], sounder, E, TUNES, (mood, id) => pickTune(TUNES, mood, id))) {
     const w = world(id), e = drawn.get(id);
@@ -156,6 +169,22 @@ function playTunes(host: Host, x: number, y: number, z: number) {
   for (const o of tuneQueued.settle(audioNow, playing)) o.disconnect();
   for (const [k, t] of tuneDone) if (t < now - 2e6) tuneDone.delete(k);
 }
+// #10095: a sound tied to an event (a wind chime rung) is heard once, when the world time shown reaches it, at its thing.
+// Looking back, it is those of the time shown (#11033), and only at the speed it had.
+const strikes = new Strikes(), strikesThen = new StrikesThen();
+/** The strokes the world tells round the time shown: the past's own while the page looks back, else the live ones. */
+let told: readonly Struck[] = [];
+function playStruck(host: Host, x: number, y: number, z: number) {
+  if (typeof host.worldSeconds !== 'number') { told = []; return; }
+  const now = host.worldSeconds * 1e6, past = host.past ? v2History()?.struck(now) ?? null : null, then = strikesThen.due(past, now, playSpeed());
+  told = past ?? linkEnds()?.struck?.() ?? [];
+  const due = past ? then : strikes.due(told, now);
+  if (!ctx || !master || settings.muted || !audible()) return;
+  for (const s of due) for (const h of s.sounds) {
+    const g = falloff(Math.hypot(s.place[0] - x, s.place[1] - y, s.place[2] - z), h.reach_mm / 1000, h.volume_permille / 1000);
+    if (g > 0.001) oneShot(ctx, h.sound as SoundKind, g);
+  }
+}
 // Entry 20: a jukebox a Soul switched on by hand plays a song from the same score clock as the piano (seeded by the
 // jukebox), with a soft beat, heard where it stands. Jukeboxes are picked out of the emitter scan (`objects`, rebuilt on
 // an edit or every 2 s), never by a per-tick world scan; their generic music loop never plays.
@@ -170,12 +199,11 @@ function playJukeboxes(host: Host, x: number, y: number, z: number) {
   jukeboxNear = false;
   const now = host.worldSeconds, model = host.layer.model; if (typeof now !== 'number' || !ctx || !master || !model || !jukeboxIds.size) return;
   for (const e of objects) {
-    // the switch is read live (a map lookup per jukebox): the emitter scan can be up to 2 s old after a state change
-    if (!jukeboxIds.has(e.id) || !condition(e.spec.when, { ...e.state, ...model.entities.get(e.id)?.state }, night)) continue;
+    const st = jukeboxIds.has(e.id) ? stateNow(host, model, e) : null; if (!st || !condition(e.spec.when, st, night)) continue;
     const g = falloff(distanceTo(e, x, y, z), e.spec.radius, e.spec.volume); if (g <= 0.001) continue;
     jukeboxNear = true;
     // #431: a record player plays the record on its platter (the sleeve's song); a jukebox its own song
-    const st = { ...e.state, ...model.entities.get(e.id)?.state }, ent = model.entities.get(e.id), def = ent && model.resolvedDef(ent.def);
+    const ent = model.entities.get(e.id), def = ent && model.resolvedDef(ent.def);
     const sleeves = (def?.state as Record<string, { values?: unknown[] }> | undefined)?.record?.values, record = typeof st.record === 'string' && Array.isArray(sleeves) ? st.record : null;
     const notes = record !== null ? recordNotes(sleeves!.map(String), record, now - 0.05, now + JUKEBOX_AHEAD) : pianoNotes('jukebox:' + e.id, now - 0.05, now + JUKEBOX_AHEAD);
     for (const n of notes) {
@@ -222,8 +250,7 @@ function playDanceFloors(host: Host, x: number, y: number, z: number) {
   const on = danceAudible({ muted: settings.muted, music: settings.music, webdriver: navigator.webdriver === true, search: location.search });
   if (typeof now === 'number' && ctx && master && model && danceIds.size) for (const e of objects) {
     if (!danceIds.has(e.id)) continue;
-    // the DJ field is read live (a map lookup per floor): the emitter scan can be up to 2 s old after the DJ starts or stops
-    const live = condition(e.spec.when, { ...e.state, ...model.entities.get(e.id)?.state }, night), g = live ? falloff(distanceTo(e, x, y, z), e.spec.radius, e.spec.volume) : 0;
+    const st = stateNow(host, model, e), live = !!st && condition(e.spec.when, st, night), g = live ? falloff(distanceTo(e, x, y, z), e.spec.radius, e.spec.volume) : 0;
     danceFloors.push({ id: e.id, playing: live, gain: +g.toFixed(3) });
     if (!on || g <= 0.001) continue;
     danceNear = true; playing.add(e.id);
@@ -336,8 +363,7 @@ function playRadios(host: Host, x: number, y: number, z: number) {
   const seen = new Set<string>();
   if (radioIds.size) for (const e of objects) {
     if (!radioIds.has(e.id)) continue;
-    // live state (a map lookup per radio): the emitter scan can be up to 2 s old after a hand changed it
-    const st = { ...e.state, ...model.entities.get(e.id)?.state }, on = condition(e.spec.when, st, night), station = String(st.station ?? RADIO_STATIONS[0]);
+    const st = stateNow(host, model, e), on = !!st && condition(e.spec.when, st, night), station = String(st?.station ?? RADIO_STATIONS[0]);
     const g = falloff(distanceTo(e, x, y, z), e.spec.radius, e.spec.volume);
     let r = radios.get(e.id);
     if (!r) { if (!on || g <= 0.001) continue; r = makeRadio(ctx, station, on); radios.set(e.id, r); }
@@ -618,8 +644,8 @@ function unlock() {
   // #1389: a tap also wakes a context the browser suspended or interrupted (iOS after the page was in the background);
   // only a tap may, and the music waits on this one (`unlocked`)
   if (ctx) { if (ctx.state !== 'running' && audible()) void ctx.resume().catch(() => {}); return; }
-  if (typeof AudioContext === 'undefined') return;
-  try { ctx = takeEarlyContext() ?? new AudioContext(); master = ctx.createGain(); applyMaster(); master.connect(ctx.destination); meter = ctx.createAnalyser(); meter.fftSize = 2048; master.connect(meter); noise(ctx).stop(); } catch { ctx = null; }
+  if (!(ctx = openPageSound())) return;
+  try { master = ctx.createGain(); applyMaster(); master.connect(ctx.destination); meter = ctx.createAnalyser(); meter.fftSize = 2048; master.connect(meter); noise(ctx).stop(); } catch { ctx = null; }
 }
 function step(host: Host) {
   const model = host.layer.model; if (!model) return;
@@ -646,6 +672,7 @@ function step(host: Host) {
   // by an old activity's name (piano, drums, flute, a singer's accompanist) hear only the others
   const published = entryPlayers(linkEnds()), scored: Host = published.size ? { ...host, residents: () => (host.residents?.() ?? []).filter((r) => !r.body || !published.has(r.body)) } : host;
   if(ctx&&master&&typeof host.worldSeconds==='number')fluteAudio.update(ctx,master,host.worldSeconds,audioNow,scored.residents?.()??[],[x,y,z],settings.muted);
+  playStruck(host, x, y, z);
   playDanceFloors(host, x, y, z);   // S04: muted, the music switch and automation are its own gate
   if (!settings.muted) { playPianos(scored, x, y, z); playTunes(host, x, y, z); playJukeboxes(host, x, y, z); playDrums(scored, x, y, z); playRadios(host, x, y, z); playSingers(scored, x, y, z); } else { pianoNear = tuneNear = jukeboxNear = drumsNear = radioNear = voiceNear = false; for (const [id, r] of radios) dropRadio(id, r); if (singers.size && ctx) for (const [id, s] of singers) { s.voice.stop(ctx.currentTime); singers.delete(id); } }
   const heard: Heard[] = [], playlist = musicPlaying();
@@ -657,18 +684,20 @@ function step(host: Host) {
     // Soul Actions: a switched sound (a fountain, a tap) follows the hand, not the 2 s emitter scan. Within earshot, its
     // state is read live (one map lookup; the entity's specs share this state object).
     if (e.source === 'object' && e.spec.when && d < e.spec.radius) { const live = model.entities.get(e.id.split('#')[0])?.state; if (live) Object.assign(e.state, live); }
-    // Entry 43: a kettle's sound follows its heat, a pure function of the switch tick and the depicted tick
-    if (e.spec.kind === 'kettle' && d < e.spec.radius) { const k = kettleHeat(e.state, (window as unknown as { __soulsEntity?: { depictedTick?: number } }).__soulsEntity?.depictedTick ?? NaN); e.state.heating = k.on; e.state.kettleTemp = k.temp; e.state.kettlePhase = k.phase; e.state.kettleSwitch = k.on ? 1 : typeof e.state.heatTick === 'number' && e.state.heatTick >= 0 && k.phase !== 'cold' ? 2 : 0; }
     if (e.spec.mode === 'change') {
       // Native diffs advance the layer's depicted state without model.editSeq.
       // Read only already cached change emitters; do not rescan the world.
       if(e.source==='object'){const live=model.entities.get(e.id.replace(/#\d+$/, ''));if(!live)continue;e.state={...e.state,...live.state};}
       const k = (e.spec.when ?? '').replace(/^!/, ''), v = e.state[k], prev = lastValue.get(e.id);
       lastValue.set(e.id, v);
-      if (prev !== undefined && prev !== v && condition(e.spec.when, e.state, night) && ctx) { const g = falloff(d, e.spec.radius, e.spec.volume); if (g > 0.001) oneShot(ctx, e.spec.kind, g); }
+      if (prev !== undefined && prev !== v && condition(e.spec.when, e.state, night) && ctx && !(host.past && v2History()) /* then, a change is heard by its stroke alone: this one is today's */ && !toldBy(told, e.spec.kind, e.pts[0])) { const g = falloff(d, e.spec.radius, e.spec.volume); if (g > 0.001) oneShot(ctx, e.spec.kind, g); }
       continue;
     }
-    if (!condition(e.spec.when, e.state, night)) continue;
+    // Looking back, one within earshot is as it was then (#11079); its own state stays today's, for when the page is live again
+    const st = host.past && e.source === 'object' && !e.cloud && d < e.spec.radius ? shown(host, e.id.split('#')[0], e.state) : e.state; if (!st) continue;
+    // Entry 43: a kettle's sound follows its heat, a pure function of the switch tick and the depicted tick
+    if (e.spec.kind === 'kettle' && d < e.spec.radius) { const k = kettleHeat(st, (window as unknown as { __soulsEntity?: { depictedTick?: number } }).__soulsEntity?.depictedTick ?? NaN); st.heating = e.state.heating = k.on; e.state.kettleTemp = k.temp; e.state.kettlePhase = k.phase; e.state.kettleSwitch = k.on ? 1 : typeof st.heatTick === 'number' && st.heatTick >= 0 && k.phase !== 'cold' ? 2 : 0; }
+    if (!condition(e.spec.when, st, night)) continue;
     // indoors, the outside world is muffled; things in the room are not
     const g = falloff(d, e.spec.radius, e.spec.volume) * (covered && e.source === 'object' && d > 8 ? 0.4 : 1);
     if (g > 0.001) heard.push({ id: e.id, kind: e.spec.kind, variant: e.spec.variant ?? 0, source: e.source, gain: g, d, e });
@@ -682,7 +711,7 @@ function step(host: Host) {
   if (!ctx) return;
   if (!audible()) { applyMaster(); return; }
   if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
-  if (!bedsLoading) { bedsLoading = true; void import('./ambient-beds.ts').then((mod) => { bedsMod = mod; if (ctx && master) beds = mod.createBeds(ctx, master); }, () => {}); }
+  if (!bedsLoading) { bedsLoading = true; void loadAlone(() => import('./ambient-beds.ts')).then((mod) => { bedsMod = mod; if (ctx && master) beds = mod.createBeds(ctx, master); }, () => {}); }
   const tb1 = performance.now();
   if (beds && bedTargets) beds.update(bedsOn ? bedTargets : bedsMod!.bedMix([], { x, z }, { exposure: 0, covered: true, music: false }), now);
   bedsMs += performance.now() - tb1; cost.bedsMs += bedsMs;

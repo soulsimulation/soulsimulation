@@ -279,6 +279,8 @@ async fn i9462_a_world_s_operator_takes_one_library_entry_into_it() {
 /// start puts that back and says so once; with another set there, or none, it runs without its kinds, moves nothing,
 /// and its log and `health.json` say so with what to do, until a start with entries. A thing of a kind it runs without
 /// keeps what the world has of it, and an edit of it is refused.
+///
+/// #10016: with one entry file it can't read, it names the file, counts it, passes it over and serves the rest.
 #[tokio::test(flavor = "multi_thread")]
 async fn i9483_a_world_without_its_entries_gets_the_set_it_last_served_or_says_so() {
     let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -328,6 +330,8 @@ async fn i9483_a_world_without_its_entries_gets_the_set_it_last_served_or_says_s
         let stood = now.tree().to_state().nodes[&bench].clone();
         (bench, stood, got.version)
     };
+    // Of a run: how often it named the bench's file as one it can't read, and how many entries it says it serves.
+    let unread = std::cell::Cell::new((0, 0));
     // A run of the world: what it printed before it listened, and its health once written by this run.
     let run = |n: u32| {
         let _ = std::fs::remove_file(w.dir.join("health.json"));
@@ -352,6 +356,11 @@ async fn i9483_a_world_without_its_entries_gets_the_set_it_last_served_or_says_s
             std::thread::sleep(Duration::from_millis(50));
         };
         let of = |part: &str| said.iter().filter(|l| l.contains(part)).count();
+        let bench = |l: &&String| l.contains("entries.unread: ") && l.contains("eden.bench.json: ");
+        let world = said.iter().find(|l| l.starts_with("world "));
+        let served = world.and_then(|l| l.split(" entries, ").next()?.rsplit(' ').next());
+        let served: usize = served.expect("its entries").parse().expect("a count");
+        unread.set((said.iter().filter(bench).count(), served));
         (of("entries.put-back"), of("entries.missing"), health)
     };
     let state = |h: &json::Value| {
@@ -414,10 +423,35 @@ async fn i9483_a_world_without_its_entries_gets_the_set_it_last_served_or_says_s
     }
     let (back, missing, h) = run(6);
     assert_eq!((back, missing, state(&h)), (0, 0, None));
+    let (_, all) = unread.get();
     let s = serve_with(&w, &d.join("whole"), None);
     s.line("listening ", 120);
     let (now, _) = served_copy(&w);
     assert_eq!(now.tree().to_state().nodes.get(&bench), Some(&stood));
     drop(s);
+
+    // #10016: one of the two files cut in its text, then inside a letter: the other is served, and the bench keeps what
+    // the world has of it. Whole again, nothing is said.
+    let file = live.join("eden.bench.json");
+    let cut = own["eden.bench.json"][..40].to_vec();
+    let letter = [cut.as_slice(), &[0xc3]].concat();
+    for (n, bytes) in [(7, &cut), (8, &letter), (9, &own["eden.bench.json"])] {
+        std::fs::write(&file, bytes).unwrap();
+        let (back, missing, h) = run(n);
+        assert_eq!((back, missing), (0, 0), "run {n}");
+        let files = h.get("entries").and_then(|e| e.get("files"));
+        if n == 9 {
+            assert_eq!((unread.get(), state(&h)), ((0, all), None));
+        } else {
+            assert_eq!(unread.get(), (1, all - 1), "run {n}: named once");
+            assert_eq!(files, Some(&json::Value::Int(1)), "run {n}");
+            let (is, act) = state(&h).expect("in health.json");
+            assert_eq!(is, "unread");
+            assert!(act.contains("entries.unread"), "{act}");
+        }
+        let (now, _) = served_copy(&w);
+        let nodes = now.tree().to_state().nodes;
+        assert_eq!(nodes.get(&bench), Some(&stood), "run {n}");
+    }
     let _ = std::fs::remove_dir_all(&d);
 }

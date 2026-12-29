@@ -22,6 +22,11 @@ const GOAL: (i64, i64) = (18_250_000, 4_816_000);
 /// two walls 3 m long and 40 mm thick, 940 mm apart, slanted 30 degrees off the edge, which the strip between them
 /// crosses about z = 8.7 m. One wall ends just short of the edge; the other runs 1.4 m on into the next square.
 fn passage_world() -> String {
+    passage_world_and(&[])
+}
+
+/// [`passage_world`] with the flat tiles `more` of 32 m besides.
+pub(super) fn passage_world_and(more: &[(i64, i64)]) -> String {
     let tile = |tx: i64, tz: i64| {
         format!(
             r#"{{"tx": {tx}, "tz": {tz}, "heights": "AAAAAAAAAAAAAAAAAAAAAA==", "classes": "AA=="}}"#
@@ -35,7 +40,12 @@ fn passage_world() -> String {
             "solids": [[0, -470, 1500, 20, 0, 0, 1980, 1, 0], [0, 470, 1500, 20, 0, 0, 1980, 1, 0]]}}],
           "doors": [], "places": [], "bake": {{}}, "byRef": {{}},
           "ground": {{"tileM": 32, "tiles": [{}]}}}}"#,
-        [tile(-1, -1), tile(0, -1), tile(-1, 0), tile(0, 0)].join(", ")
+        [(-1, -1), (0, -1), (-1, 0), (0, 0)]
+            .iter()
+            .chain(more)
+            .map(|&(tx, tz)| tile(tx, tz))
+            .collect::<Vec<_>>()
+            .join(", ")
     )
 }
 

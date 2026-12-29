@@ -88,6 +88,8 @@ function page(): void {
         progress.className = 'refused';
         progress.textContent = body.refused === 'world-starting'
           ? 'Your world is starting. Select Create again to check the same request.'
+          : body.refused === 'worlds-paused'
+          ? 'New worlds are paused for some minutes while the site is updated. Select Create again then; it is the same world.'
           : refusalText(r.status, body);
         return;
       }

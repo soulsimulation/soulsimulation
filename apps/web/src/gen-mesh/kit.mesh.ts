@@ -3,13 +3,14 @@
 // Geometry is cached per (def hash, palette) so many instances share one BufferGeometry.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { expandKitProgram, kitArgs, kitWhen, type KitArgs, type KitProgramArgs, type KitShape } from '@souls/generators';
+import { expandKitProgram, KIT_OWN_PIVOT, kitArgs, kitWhen, type KitArgs, type KitProgramArgs, type KitShape } from '@souls/generators';
 import { fallingWaterMaterial, fallingWaterSheets, isSprayShape, rippleMaterial, type Disc } from '../fx/water.ts';
 import { flameClusters, flameHint, isFlameShape, isSmokeShape, mountFlames, smokeSources } from '../fx/flames.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { shapeFaceMeshes } from './faces.ts'; // XP8 hook
 import { kitClassSurface, kitSurfaceAttribute, kitSurfaceSuffix } from './kit-surfaces.ts'; // Y1 / XP7 hook
 import { addShadowProxy } from './shadow-proxy.ts';
+import { isHome, lightHomeWindows } from './home-windows.ts';
 import { recolourOf } from './vocab-look.ts';
 
 const cache = new Map<string, THREE.Object3D>();
@@ -56,7 +57,12 @@ function primitive(sh: KitShape, round: number, v: number): THREE.BufferGeometry
     case 'lathe': return new THREE.LatheGeometry((sh.profile ?? [[0.5, 0], [0.5, 1]]).map(([r, y]) => new THREE.Vector2(Math.max(0, r), y)), seg, 0, v === 2 ? sh.arc ?? Math.PI * 2 : Math.PI * 2);
     case 'extrude': {
       const s = new THREE.Shape((sh.polygon ?? [[0, 0], [1, 0], [0, 1]]).map(([x, z]) => new THREE.Vector2(x, z)));
-      if (v === 2) for (const hole of sh.holes ?? []) s.holes.push(new THREE.Path(hole.map(([x, z]) => new THREE.Vector2(x, z))));
+      // A hole runs against its outline: three turns it only together with the outline, else its walls face into the material.
+      const way = v === 2 && sh.holes ? THREE.ShapeUtils.isClockWise(s.getPoints()) : false;
+      if (v === 2) for (const hole of sh.holes ?? []) {
+        const p = hole.map(([x, z]) => new THREE.Vector2(x, z)); if (THREE.ShapeUtils.isClockWise(p) === way) p.reverse();
+        s.holes.push(new THREE.Path(p));
+      }
       const g = new THREE.ExtrudeGeometry(s, { depth: sh.h ?? 0.2, bevelEnabled: (sh.round ?? round) > 0.005, bevelSize: Math.min(sh.round ?? round, 0.03), bevelThickness: Math.min(sh.round ?? round, 0.03), bevelSegments: 1 });
       g.rotateX(Math.PI / 2); g.translate(0, sh.h ?? 0.2, 0); return g;
     }
@@ -165,20 +171,24 @@ const classOf = (sh: KitShape, v: number, surfaces = false) => v === 2 ? `${sh.m
 export function kitWhenKey(args: KitArgs | KitProgramArgs, params: Record<string, unknown> = {}, state?: Record<string, unknown>): string {
   return args.shapes.some((s) => s.when) ? args.shapes.map((s) => (s.when ? (kitWhen(s.when, params, state ?? {}) ? '1' : '0') : '')).join('') : '';
 }
-export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'> & { params?: Record<string, unknown>; state?: Record<string, unknown>; flameHint?: boolean; smokeFx?: boolean; plant?: 'tree' | 'small' | null }): THREE.Group {
+export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'> & { params?: Record<string, unknown>; state?: Record<string, unknown>; flameHint?: boolean; smokeFx?: boolean; args?: Record<string, unknown>; plant?: 'tree' | 'small' | null }): THREE.Group {
   // K2 hook: the same expansion runs before physics and before mesh construction.
   const args = expandKitProgram(input, ctx.params);
   const root = new THREE.Group();
   const byClass = new Map<string, THREE.BufferGeometry[]>();
   const byRole = new Map<string, KitShape[]>(), smoke: KitShape[] = [], discs: Disc[] = [];
   const color = new THREE.Color(), surfaces = args.v === 2 && args.surfaces === true; // Y1: the kit's surfaces opt-in
+  // a wheel part that names no pivot turns with the first wheel that does, as all did when a role had one pivot
+  const axle = args.shapes.find((s) => s.role === 'wheel' && s.pivot && (!s.when || kitWhen(s.when, ctx.params ?? {}, ctx.state ?? {})))?.pivot;
   for (const sh of args.shapes) {
     if (sh.when && !kitWhen(sh.when, ctx.params ?? {}, ctx.state ?? {})) continue;
     if (ctx.smokeFx && isSmokeShape(sh)) { smoke.push(sh); continue; } // W2: drawn by the atmosphere's moving smoke
     // W2: a glowing flame-tinted shape (or a warm glow in a def that says fire) is a flame, role or not (fx/flames.ts)
     const role = sh.role ?? (isFlameShape(sh, !!ctx.flameHint, ctx.tint(sh.tint, sh.color ?? ctx.materials.colorOf(sh.material))) ? 'flame' : undefined);
-    // E2: each gondola (role `gondola`, pivoted at its own hanger) is a group of its own, so it can hang from the turning wheel
-    if (role) { const key = role === 'gondola' && sh.pivot ? `gondola#${sh.pivot.join(',')}` : role, list = byRole.get(key) ?? []; list.push(sh); byRole.set(key, list); continue; }
+    // E2: each gondola (role `gondola`, pivoted at its own hanger) is a group of its own, so it can hang from the turning wheel;
+    // #4932: so is each wheel, about its own axle
+    const own = role && KIT_OWN_PIVOT.has(role) ? sh.pivot ?? (role === 'wheel' ? axle : undefined) : undefined;
+    if (role) { const key = own ? `${role}#${own.join(',')}` : role, list = byRole.get(key) ?? []; list.push(sh); byRole.set(key, list); continue; }
     color.set(ctx.tint(sh.tint, sh.color ?? ctx.materials.colorOf(sh.material)));
     const k = classOf(sh, args.v, surfaces) + (isSprayShape(sh) ? ' spray' : ctx.plant ? plantPart(sh, ctx.plant) : ''); const list = byClass.get(k) ?? [];
     if (sh.material === 'water' && sh.kind === 'cyl' && !sh.role) discs.push({ x: sh.at[0], y: sh.at[1] + (sh.h ?? 1) / 2 * (sh.scale?.[1] ?? 1), z: sh.at[2], r: (sh.r ?? 0.5) * (sh.scale?.[0] ?? 1) }); list.push(placed(sh, args.round, args.v, color, undefined, args.v === 2 && !!kitClassSurface(k, surfaces))); byClass.set(k, list);
@@ -190,12 +200,13 @@ export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'
     if (k.startsWith('water')) return rippleMaterial(matForBase(k)); // W2: fountain water ripples
     return matForBase(k);
   };
+  const said = (input as { glow_gain?: unknown } | null)?.glow_gain ?? ctx.args?.glow_gain, gain = typeof said === 'number' ? said : 1; // a creator's glow of a dark paint shines stronger (v2-engine/own-lights.ts)
   const matForBase = (k: string): THREE.Material => {
     if (args.v !== 2) return k === 'glass' ? ctx.materials.get('glass', undefined, { vertexColors: true }) : k === 'water' ? ctx.materials.get('water', undefined, { vertexColors: true }) : k === 'glow' ? ctx.materials.get('emissive', undefined, { vertexColors: true, glow: 0.8 }) : ctx.materials.get('paint', undefined, { vertexColors: true });
     const [kind, level] = k.split(':');
-    return ctx.materials.get(kind as KitShape['material'], undefined, { vertexColors: true, glow: [0, 0.2, 0.4, 0.65, 1][Number(level)], vertexGlow: true, ...(kind === 'metal' ? { finish: 'kit-metal' as const } : {}), surface: kitClassSurface(k, surfaces) });
+    return ctx.materials.get(kind as KitShape['material'], undefined, { vertexColors: true, glow: [0, 0.2, 0.4, 0.65, 1][Number(level)] * gain, vertexGlow: true, ...(kind === 'metal' ? { finish: 'kit-metal' as const } : {}), surface: kitClassSurface(k, surfaces) });
   };
-  for (const [k, geos] of byClass) { const mesh = new THREE.Mesh(merge(geos), matFor(k)); mesh.castShadow = args.v === 2 ? !k.startsWith('glass:') && !k.startsWith('water:') : k === 'solid'; mesh.receiveShadow = true; mesh.name = `kit:${k}`; const sway = / (trunk|foliage)$/.exec(k)?.[1]; if (sway) mesh.userData.edenWindMode = sway === 'trunk' ? 'trunk' : 'crown'; root.add(mesh); }
+  for (const [k, geos] of byClass) { const mesh = new THREE.Mesh(merge(geos), matFor(k)); mesh.castShadow = args.v === 2 ? !k.startsWith('glass:') && !k.startsWith('water:') : /^solid( trunk| foliage)?$/.test(k); mesh.receiveShadow = true; mesh.name = `kit:${k}`; const sway = / (trunk|foliage)$/.exec(k)?.[1]; if (sway) mesh.userData.edenWindMode = sway === 'trunk' ? 'trunk' : 'crown'; root.add(mesh); }
   // XP8 hook: faces (text, this world's images, seeded glass/mosaic) sit on their shapes; role faces follow the pivot below.
   if (args.v === 2) for (const sh of args.shapes) if (sh.faces && !sh.role && (!sh.when || kitWhen(sh.when, ctx.params ?? {}, ctx.state ?? {}))) for (const face of shapeFaceMeshes(sh, args.round)) root.add(face);
   for (const [key, shapes] of byRole) {
@@ -203,7 +214,7 @@ export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'
     // pivot: explicit on any shape, else the top centre of the role's parts (legs swing from the hip)
     const explicit = shapes.find((s) => s.pivot)?.pivot;
     const pv = explicit ? new THREE.Vector3(...explicit) : (() => { const b = new THREE.Box3(); for (const s of shapes) b.expandByPoint(new THREE.Vector3(...s.at)); const c = b.getCenter(new THREE.Vector3()); return new THREE.Vector3(c.x, b.max.y + (role.startsWith('leg') || role.startsWith('arm') ? (shapes[0].h ?? shapes[0].size?.[1] ?? 0.2) / 2 : 0), c.z); })();
-    const pivot = new THREE.Group(); pivot.name = `role:${role}`; pivot.position.copy(pv); pivot.userData.role = role; pivot.userData.rest = pivot.quaternion.clone();
+    const pivot = new THREE.Group(); pivot.name = `role:${role}`; pivot.position.copy(pv); pivot.userData.role = role; pivot.userData.rest = pivot.quaternion.clone(); if (explicit) pivot.userData.pivoted = true;
     if (role === 'flame') pivot.userData.flames = flameClusters(shapes, pv); // W2: where the animated fires go
     if (args.v !== 2) {
       const geos = shapes.map((sh) => { color.set(ctx.tint(sh.tint, sh.color ?? ctx.materials.colorOf(sh.material))); return placed(sh, args.round, args.v, color, pv); });
@@ -255,6 +266,7 @@ registerMesh({
     let proto = cache.get(key);
     if (!proto) {
       proto = buildKit(parsed.data, { ...ctx, state: kitState(ctx.def, ctx.entity.state), flameHint: flameHint(ctx.def), plant: isPlantDef(ctx.def), smokeFx: !ctx.def.components.route && !ctx.def.tags.includes('moving') });
+      if (isHome(ctx.def)) lightHomeWindows(proto, expandKitProgram(parsed.data, ctx.params), { params: ctx.params, state: kitState(ctx.def, ctx.entity.state) });
       // lane PERF-MATERIALS: a kit of several static casters casts as one proxy (shadow-proxy.ts); role parts keep their own
       try { addShadowProxy(proto, { generated: true }); } catch (e) { console.warn('kit shadow proxy skipped', e); }
       cache.set(key, proto);
@@ -263,8 +275,8 @@ registerMesh({
     const obj = proto.clone(true); obj.userData = { ...proto.userData };
     // W2: flame parts burn (fx/flames.ts); not on a building site. A fire lit by hand catches (entry 22); entry 33: only
     // when this viewer saw it out before (a fire already burning when a viewer arrives burns at full); a torch smokes.
-    const hand = ctx.def.tags.includes('hand-operated'), lit = ctx.entity.state?.on === true, catchUp = hand && lit && wasOut.get(ctx.entity.id) === true;
-    if (hand) wasOut.set(ctx.entity.id, !lit);
+    const hand = ctx.def.tags.includes('hand-operated'), lit = ctx.entity.state?.on === true, catchUp = hand && lit && !ctx.preview && wasOut.get(ctx.entity.id) === true;
+    if (hand && !ctx.preview) wasOut.set(ctx.entity.id, !lit);
     if (ctx.params.condition !== 'construction') mountFlames(obj, ctx.entity.id, catchUp, ctx.def.tags.includes('torch'));
     return obj;
   },

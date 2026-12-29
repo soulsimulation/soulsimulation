@@ -68,14 +68,19 @@
 #                                  and not started (`MovedAsleep`, counted apart); its next wake runs the build. With no
 #                                  canary named, the canary is the first awake world. The checks after the worlds (the
 #                                  mailbox's, the origin's) ask awake worlds
+#   reads [<sha>]                  whether every world that runs or sleeps, and the directory, could start again: asked in
+#                                  a unit made for it with that unit's own user, settings files and credentials, whether
+#                                  what a start reads is readable. Read only; the move asks the same before it restarts anything, and
+#                                  refuses `release.unreadable`. Which and what: $ETC/reads-check.txt (the log is public).
+#                                  With RELEASE_READS_ANYWAY=<a reason, one line> it says so with the reason and goes on
 #   entries plan|stage <sha> [<world>...]   each world's library entries (<world>/entries, which worldd reads at
 #                                  start and a seed wrote once) brought up to this release's (reseed/kinds: content/kinds
 #                                  at its commit) by this release's `worldd entries`, every world when none is named:
 #                                  plan lists per world which entries change or are added, which is kept (its change
-#                                  would not fit the world's state; the rest still go, #7412) and which world is refused
+#                                  would not fit the world; the rest still go, #7412) and which world is refused
 #                                  and why, changing nothing; stage writes them as <world>/entries.next, never entries/.
-#                                  A refused world and a world with none keep theirs; a fork (its boot pins its entries)
-#                                  takes added kinds only
+#                                  A refused world and a world with none keep theirs; a fork takes a change that keeps
+#                                  the kind's hash, but not of an entry somebody else changed (#10234)
 #   bodies worlds <page.tar> [<world>...]   the page's body catalogue (assets/bodies/bodies.json) into each world's
 #                                  folder (every world when none is named) that has none, or whose own it admits
 #                                  every body of; a fork keeps its own (its boot pins it). worldd reads it at start
@@ -124,7 +129,10 @@
 #                                  on a failed check and puts the file before back on a failed check after the write).
 #                                  Its failure is `warn: release.front-door: <its last line>`, never the release's stop
 #   rollback <to> <from> <world>...   `deploy rollback`: refuses unless each world is pinned to <from>, and a world on
-#                                  a store generation (#4954) unless <to> reads it
+#                                  a store generation (#4954) unless <to> reads it. Exit 3 names those that did not go
+#                                  back whole: still on <from>, on <to> and not serving, or on neither
+#   rollback check <to> <from> <world>...   the same questions, but for whether <to> can read a world, which `deploy
+#                                  rollback` alone asks; says which build each world is pinned to, changes nothing
 #   reseed <sha> check|run [<label>]   Eden fresh on this release's build (reseed/reseed-eden.sh with this release's
 #                                  world-aside and kinds); with <label>, resumes that reseed. check changes nothing
 #   reseed-undo <label> check|run  undoes that reseed, with the undo the release it moved to carried
@@ -173,6 +181,8 @@ ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar w
 EXPORTED=('eden-2026 worlds/templates/eden-2026.json content/worlds/eden/map.json')
 # Templates whose first copy, as the release before #9562 made it, `placement` keeps for good: .aside/<name>.own.
 FIRST_KEPT=(eden-2026)
+# Unit files a release does not lay (install.sh does); units.tar carries them so the move can say which are older here.
+UNITS_COMPARED=(worldd@.service souls-gateway@.service souls-agents.service souls-alarms.service souls-place.service souls-cost.service)
 # The front door's files (#6558): proxy.tar, unpacked to $LIB/proxy by the move; Caddy's folder, whose
 # sites/soul-game.caddy is the live front door; the routes table its world lines are made from.
 FRONT_DOOR_FILES=(soul-game-moved.caddy moved-install.sh frontdoor-install.sh front-paths.json souls-game.caddy)
@@ -307,6 +317,7 @@ bundle() {
     "$(dirname "$0")/../units/souls-watch-look.service" "$(dirname "$0")/../units/souls-mcp.service" \
     "$(dirname "$0")/../units/souls-host.service" "$(dirname "$0")/../units/souls-usage.service" \
     "$(dirname "$0")/../units/souls-usage.timer" "$out/units/"
+  for t in "${UNITS_COMPARED[@]}"; do cp "$(dirname "$0")/../units/$t" "$out/units/"; done
   COPYFILE_DISABLE=1 tar -C "$out/units" -cf "$out/artifacts/units.tar" .
   bash "$(dirname "$0")/../install.sh" watch "$out/watch"
   COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
@@ -516,6 +527,150 @@ directory_env() {
   fi
 }
 
+# A world whose start is refused for a file it cannot read is down on every build: its rehearsal runs without the
+# machine's settings, so it passes, and the way back restarts it into the same refusal. So whether each unit the move
+# restarts could start again is asked first, while all of them still run.
+# START_READS, run in a unit made for the question, prints `reads` or `cannot: <why>`, never a value: with a backup
+# bucket set, the key's file must be there, readable, its first line of 16 bytes or more (directoryd backup.rs). $1: the
+# SOULS_BACKUP_KEY_FILE the unit's start line sets, which wins over its settings; a file in the unit's folder of
+# credentials is `@credentials@/<name>`, since this unit has a folder of its own.
+START_READS='case ${SOULS_BACKUP_URL:-} in *[![:space:]]*) ;; *) echo reads; exit ;; esac
+f=${1:-${SOULS_BACKUP_KEY_FILE:-}}
+case $f in @credentials@/*) f=${CREDENTIALS_DIRECTORY:-/nowhere}/${f#*/} ;; esac
+if [ -z "$f" ]; then echo "cannot: SOULS_BACKUP_URL is set and SOULS_BACKUP_KEY_FILE is not"; exit; fi
+if ! k=$(head -n 1 "$f" 2> /dev/null); then echo "cannot: the file SOULS_BACKUP_KEY_FILE names is not there or not readable by $(id -un)"; exit; fi
+if [ "$(printf %s "$k" | wc -c)" -lt 16 ]; then echo "cannot: the first line of the file SOULS_BACKUP_KEY_FILE names has fewer than 16 bytes"; exit; fi
+echo reads'
+# key_file <text>: the SOULS_BACKUP_KEY_FILE a start line or a list of settings gives, as START_READS takes it.
+key_file() {
+  local f
+  f=$(grep -oE "SOULS_BACKUP_KEY_FILE=[\"']?[^ ;\"']+" <<< "$1" | tail -1) || return 0
+  f=${f#*=} f=${f#[\"\']}
+  case $f in /run/credentials/*/* | *CREDENTIALS_DIRECTORY*/*) f=@credentials@/${f##*/} ;; esac
+  echo "$f"
+}
+# can_read <unit...>: refuses when one of them could not start again. The question is put by a unit of its own with the
+# user, the settings files, the credentials and the start line's own setting that systemd gives the real one, drop-ins
+# and all: never by what a settings file says alone. systemd reads the files, so no value is in a command line. Units
+# alike are asked once. One that cannot be asked is only a warning: this never holds a release on its own fault.
+can_read() {
+  local u i s line f shown with creds key odd last='' heard='' said masked=0 asked=0 unasked=0 cannot=0 note=$ETC/reads-check.txt bad=''
+  # a machine without systemd (a rehearsal's)
+  command -v systemctl > /dev/null || set --
+  for u; do
+    said=
+    shown=$(systemctl show "$u" -p LoadState -p ActiveState -p User -p Group -p SupplementaryGroups -p ProtectHome -p ProtectSystem \
+      -p PrivateTmp -p Environment -p EnvironmentFiles -p ExecStart 2> /dev/null < /dev/null) || true
+    # Only a unit systemd does not know is passed over (a scratch machine, the tests' stand-ins). One it holds as broken
+    # does not start again: two start lines from a drop-in, say, are `bad-setting`.
+    line=$(sed -n 's/^LoadState=//p' <<< "$shown")
+    [ "$line" != not-found ] || continue
+    # A world an operator masked and that does not run: nothing starts it, a release neither (it only pins a sleeper).
+    # One that is masked and runs would not come back from its restart: that is a `cannot` below.
+    if [ "$line" = masked ] && [[ $u = worldd@* ]] && grep -qE '^ActiveState=(inactive|failed)$' <<< "$shown"; then
+      masked=$((masked + 1))
+      continue
+    fi
+    asked=$((asked + 1)) with=() key= odd=
+    case $line in
+      loaded) ;;
+      '') said="systemctl show gave no answer" ;;
+      bad-setting | error | masked) said="cannot: systemd does not start it as its unit stands (LoadState=$line)" ;;
+      *) said="LoadState=$line" ;;
+    esac
+    while IFS= read -r line; do
+      case $line in
+        *=) ;;
+        User=* | Group=* | SupplementaryGroups=* | ProtectHome=* | ProtectSystem=* | PrivateTmp=*) with+=(-p "$line") ;;
+        EnvironmentFiles=*)
+          f=${line#*=}
+          case $f in
+            *'(ignore_errors=no)')
+              f=${f% (ignore_errors=*}
+              with+=(-p "EnvironmentFile=$f")
+              # `ls` of its folder tells a file that is not there from one this user may not look at
+              case $f in
+                *[*?[]*) ;; # a pattern
+                *) [ -e "$f" ] || ! ls "$(dirname "$f")" > /dev/null 2>&1 || said=${said:-"cannot: a settings file its unit requires is not there"} ;;
+              esac
+              ;;
+            *) with+=(-p "EnvironmentFile=-${f% (ignore_errors=*}") ;;
+          esac
+          ;;
+        ExecStart=*) key=$(key_file "$line") ;;
+        Environment=*)
+          f=$(key_file "$line")
+          [ -z "$f" ] || with+=(-p "Environment=SOULS_BACKUP_KEY_FILE=$f")
+          f=$(grep -oE 'SOULS_BACKUP_URL=[^ "]*' <<< "$line" || true)
+          [ -z "$f" ] || with+=(-p "Environment=$f")
+          ;;
+      esac
+    done <<< "$shown"
+    # the credentials from the unit's text, which `systemctl show` prints as [unprintable]; an empty one clears those
+    # before it, as systemd reads them, and %i is its instance. One with another specifier is not carried
+    i=${u%.service} i=${i#*@} creds=()
+    while IFS= read -r line; do
+      if [ -z "${line#*=}" ]; then creds=(); continue; fi
+      line=${line//%i/$i} line=${line//%I/$i}
+      case $line in *%*) ;; *) creds+=(-p "$line") ;; esac
+    done < <(systemctl cat "$u" 2> /dev/null < /dev/null | sed -nE 's/^[[:space:]]*(LoadCredential(Encrypted)?)[[:space:]]*=[[:space:]]*/\1=/p' || true)
+    with+=(${creds[@]+"${creds[@]}"})
+    # a key the unit is given another way (SetCredential, ImportCredential, a folder): its absence here says nothing
+    case $key in
+      @credentials@/*) grep -qE "=${key#*/}(:|\$)" < <(printf '%s\n' ${creds[@]+"${creds[@]}"}) || odd="its key is a credential given in a way this check does not carry" ;;
+    esac
+    if [ -n "$said" ]; then
+      :
+    elif [ -n "$last" ] && [ "${with[*]-} $key$odd" = "$last" ]; then
+      said=$heard
+    else
+      last="${with[*]-} $key$odd" s=0
+      said=$(systemd-run --quiet --wait --pipe --collect -p RuntimeMaxSec=30 ${with[@]+"${with[@]}"} /bin/sh -s -- "$key" <<< "$START_READS" 2>&1) || s=$?
+      # its answer, whatever else was printed beside it
+      line=$(grep -m 1 -E '^(cannot: .*|reads)$' <<< "$said") && said=$line
+      case $said in "cannot: the file "*) said=${odd:-$said} ;; esac
+      # systemd's own exit status for a unit it does not start because a credential cannot be set up
+      [ "$s" != 243 ] || said="cannot: a credential of its unit cannot be set up: its file is not there or not readable"
+      heard=$said
+    fi
+    case $said in
+      reads) ;;
+      "cannot: "*) cannot=$((cannot + 1)) bad+="$u $said"$'\n' ;;
+      *) unasked=$((unasked + 1)) bad+="$u could not be asked: ${said:-no answer}"$'\n' ;;
+    esac
+  done
+  [ "$masked" = 0 ] || echo "reads: $masked masked and not running: not asked, for nothing starts them"
+  if [ -z "$bad" ]; then
+    rm -f "$note"
+    if [ "$asked" = 0 ]; then echo "reads: no unit here to ask"; else echo "reads: all $asked can read the backup's key, where one is set"; fi
+    return 0
+  fi
+  (umask 077; printf %s "$bad" > "$note.new" && mv -f "$note.new" "$note") || true
+  [ "$unasked" = 0 ] || echo "warn: release.reads: $unasked of $asked could not be asked whether they can start again (${note##*/} on the machine names each and why)"
+  [ "$cannot" != 0 ] || return 0
+  [[ ${RELEASE_READS_ANYWAY:-} = *[![:space:]]* ]] || refuse "release.unreadable: $cannot of $asked could not start again: nothing was restarted (${note##*/} on the machine names each and why; if that is wrong, v2/docs/release.md, What a start reads)"
+  echo "warn: release.unreadable: $cannot of $asked could not start again (${note##*/} on the machine names each and why), and the release goes on: $RELEASE_READS_ANYWAY"
+}
+# The units a move restarts whose start reads the backup's settings: these worlds', and the directory's.
+reading_units() {
+  local w
+  for w; do echo "worldd@$w.service"; done
+  if grep -qw directory <<< " $SERVICES "; then echo souls-directory.service; fi
+}
+reads() {
+  local w up=()
+  # with a release's sha its deploy says which rows are archived, as in the move
+  [ $# = 0 ] || RELEASE_DEPLOY=$DATA/releases/$1/bin/deploy
+  directory_env
+  # The worlds the move takes: one that does not run is not started by a release, so it holds none (#7527), and one whose
+  # row is archived or that restarts in a loop is left as it is.
+  for w in $(worlds); do
+    if { asleep "$w" || systemctl is-active --quiet "worldd@$w.service"; } && ! archived_row "$w" && ! looping "$w" > /dev/null; then up+=("$w"); fi
+  done
+  # shellcheck disable=SC2046 # a unit's name is one word
+  can_read $(reading_units ${up[@]+"${up[@]}"})
+}
+
 # Each world's support (what its start reads beside its log, #9580) in the bucket before the template it was made from is
 # replaced (#9562): with it a restore needs no template. A world ships its own when it starts on a build that does; one a
 # release does not start (asleep, held, stopped, left as it is), or whose build is older, ships none, so the release does.
@@ -628,6 +783,27 @@ supported() {
   if [ -n "$known" ]; then echo "warn: release.support-missing: going on without $(reasons "$known"), each named in support-missing"
   elif [ ${#only[@]} != 0 ]; then echo "support: every world made since has a support in the bucket that fits it"
   else echo "support: every world has a support in the bucket that fits it"; fi
+}
+# supports_ahead <rel>: for `placement check`, whether a run would wait for a world's support. It only asks the bucket. What
+# is not there the run ships itself; a copy that does not fit it replaces where the world stands still, and a world that
+# runs ships its own when it starts on this release. Which would hold it: $ETC/support-ahead.txt.
+supports_ahead() {
+  local out s=0 left note=$ETC/support-ahead.txt would="and new worlds would be made as before"
+  if no_support "$1" > /dev/null; then return 0; fi
+  rm -f "$note"
+  out=$(support_ops "$1" --check 2> /dev/null) || s=$?
+  # as `supported` takes it: a `missing` line it cannot read is no answer
+  if grep '^missing' <<< "$out" | grep -qvE '^missing [0-9A-Za-z._-]+: ' || { [ "$s" != 0 ] && { [ "$s" != 1 ] || [ -z "$(missing_of "$out")" ]; }; }; then
+    echo "warn: release.placement-waits: a run now would wait, $would: the bucket could not be asked which worlds have their support (ops support-ship --check exited $s)"
+    return 0
+  fi
+  left=$(but "$(missing_of "$out" | awk '{ why = $0; sub(/^[^ ]* /, "", why) }
+    why ~ /^not in the bucket:/ { next }
+    why ~ /^there but does not fit:/ && (why ~ /; running[;)]/ || (why ~ /; (archived|asleep|held|stopped)[;)]/ && why !~ /; not replaced, for /)) { next }
+    { print }')" "$(named)")
+  if [ -z "$left" ]; then echo "placement: a run would wait for no world's support"; return 0; fi
+  (umask 077; echo "$left" > "$note.new" && mv -f "$note.new" "$note") || true
+  echo "warn: release.placement-waits: a run now would wait, $would: a release cannot ship the support of $(reasons "$left"), named in support-ahead.txt (mend it, or name it in support-missing)"
 }
 # reasons <`<instance> <why>` lines>: how many worlds and why, never which: `3 worlds (2 not in the bucket, 1 there but
 # does not fit)`. The command's why begins with one of its fixed ones and goes on about the world, which is left out
@@ -1056,6 +1232,9 @@ move() {
   order=("$canary")
   while IFS= read -r w; do [ "$w" = "$canary" ] || order+=("$w"); done <<< "$all"
   echo "move: ${sha:0:12}: worldd ${worldd:0:16}…, canary $canary, then ${#order[@]} worlds in all"
+  # before anything is changed: could each of them start again?
+  # shellcheck disable=SC2046 # a unit's name is one word
+  can_read $(reading_units "${order[@]}")
   support_ship "$rel"
   # each world's catalogue before its deploy, which restarts it: worldd reads bodies.json at start
   bodies_worlds "$WORLDS_ROOT/builds/$page/page.tar" "${order[@]}"
@@ -1202,6 +1381,7 @@ move() {
   if grep -qw mcp <<< " $SERVICES "; then mcp_move "$rel"; fi
   # Then the front door (#6558): compared, or installed when the owner said so; a failure only warns.
   front_door_move "$rel"
+  units_differ "$rel"
   echo "moved: ${sha:0:12} is live on ${#order[@]} worlds$([ -z "$slept" ] || echo " ($(wc -l <<< "$slept" | tr -d ' ') of them asleep, at their next wake)"), their gateways, the page, the served client$([ -z "$SERVICES" ] || echo ', the directory and the origin')"
 }
 
@@ -1247,6 +1427,17 @@ answers() {
 # $LIB/origin from origin.tar) and its unit file (from units.tar, then a daemon-reload) go in beside the old ones and
 # are renamed over them, the unit is restarted once, and the request must get <want>. If it does not, the previous
 # program and unit go back, the unit is restarted on them, and the release stops: `release.<name>-unhealthy`.
+# units_differ <release>: names the unit files on this machine that a release does not lay and that are not this one's.
+units_differ() {
+  local d t older=()
+  d=$(mktemp -d)
+  tar --no-same-owner -xf "$WORLDS_ROOT/builds/$(artifact "$1/manifest.json" units.tar)/units.tar" -C "$d" 2> /dev/null || true
+  for t in "${UNITS_COMPARED[@]}"; do
+    if [ -f "$d/$t" ] && [ -f "$UNITS/$t" ] && ! cmp -s "$d/$t" "$UNITS/$t"; then older+=("$t"); fi
+  done
+  rm -rf "$d"
+  [ ${#older[@]} = 0 ] || echo "warn: release.units-differ: this machine's ${older[*]} differ from this release's: a release does not lay them, install.sh does; until then those services run as before"
+}
 # mcp_move <release>: the chat-app connector (souls-mcp.service, mcp.tar; v2/docs/runbook/mcp.md), after everything
 # else has moved. Moved by `service` in a subshell whose failure ends `warn: release.mcp-unhealthy: …` (the connector
 # put back on a previous copy that answers, else stopped), so an unhealthy connector never stops the release: the
@@ -1581,10 +1772,16 @@ service() {
   "$fail" "release.$name-unhealthy: $unit answered $got, not $want, on ${h:0:16}…; back on its previous program it answers $again"
 }
 
+# Each world on its own: one the older build cannot read (`rollback.kept-unread`, `rollback.schema-unread`) is refused by
+# name and stays on the new build, and the others go back. The whole step then ends 3 although they did: its last lines
+# name those that did not, by what their pin says. The pin moves before the restart, so a world whose old build then does
+# not start or answer is on <to> with nothing serving it: it did not stay. Nothing here removes a folder of builds/.
 rollback() {
-  local to=$1 from=$2 w rel status=0
+  local look=
+  [ "${1:-}" != check ] || { look=1; shift; }
+  [ $# -gt 2 ] || die "rollback [check] <to> <from> <world>..."
+  local to=$1 from=$2 w i pin rel stayed=() down=() unknown=() bad=()
   shift 2
-  [ $# -gt 0 ] || die "rollback <to> <from> <world>..."
   [ "$to" != "$from" ] || refuse "rollback.same: to and from are one build"
   # The release that brought <from> carries the deploy tool that knows its schemas.
   rel=$(grep -l "\"name\":\"worldd\",\"hash\":\"$from\"" "$DATA"/releases/*/manifest.json 2> /dev/null | head -1 || true)
@@ -1598,22 +1795,50 @@ rollback() {
   if [ -n "$was" ] && [ -d "$(dirname "$was")/reseed/kinds" ]; then kinds=(--kinds "$(dirname "$was")/reseed/kinds"); fi
   directory_env
   for w in "$@"; do
-    echo "rollback: $w to ${to:0:16}… from ${from:0:16}…"
+    echo "rollback${look:+ check}: $w to ${to:0:16}… from ${from:0:16}…"
     # A world on a store generation (a rebuild's, #4954) runs only a build that reads it: one from before would claim
     # the old world's record, take its shipping over and stop on a restart gap at every start.
     if [ -f "$WORLDS_ROOT/worlds/$w/generation" ] && ! grep -qa 'generation-bad: ' "$WORLDS_ROOT/builds/$to/worldd"; then
       echo "refused: rollback.generation: $w is on store generation g/$(tr -d '[:space:]' < "$WORLDS_ROOT/worlds/$w/generation")/, which ${to:0:16}… cannot read (a build from before #4954)"
-      status=3
+      stayed+=("$w")
+      continue
+    fi
+    if [ -n "$look" ]; then
+      pin=$("$rel/bin/deploy" pinned "$w" 2> /dev/null || true)
+      if [ "$pin" = "$from" ]; then
+        echo "rollback check: $w is pinned to ${from:0:16}…"
+      else
+        echo "refused: rollback.wrong-from: $w is pinned to ${pin:-a build that could not be read}, not ${from:0:16}…"
+        stayed+=("$w")
+      fi
       continue
     fi
     # a sleeper is pinned back and stays asleep (#6586)
     if "$rel/bin/deploy" rollback "$w" "$to" --from "$from" --leave-asleep --entries-within-s "$ENTRIES_WITHIN_S" ${kinds[@]+"${kinds[@]}"}; then
       rm -f "$rel/moved/$w"
     else
-      status=3
+      case $("$rel/bin/deploy" pinned "$w" 2> /dev/null || true) in
+        "$from") stayed+=("$w") ;;
+        "$to")
+          rm -f "$rel/moved/$w"
+          down+=("$w")
+          ;;
+        *) unknown+=("$w") ;;
+      esac
     fi
   done
-  return $status
+  if [ -n "$look" ]; then
+    echo "rollback check: nothing was changed"
+    [ ${#stayed[@]} -eq 0 ] || refuse "rollback.would-stay: ${stayed[*]} would not go back (why is above, at each)"
+    return 0
+  fi
+  [ ${#stayed[@]} -eq 0 ] || bad+=("rollback.stayed: ${stayed[*]} did not go back and stays on ${from:0:16}… (why is above, at each)")
+  [ ${#down[@]} -eq 0 ] || bad+=("rollback.not-serving: ${down[*]} is pinned to ${to:0:16}… and was not seen to serve on it (why is above, at each): it may stand still. On the machine: world-health.sh <world> says whether it runs, deploy <world> $from takes it forward again")
+  [ ${#unknown[@]} -eq 0 ] || bad+=("rollback.pin-unknown: ${unknown[*]} is pinned to neither build, or its pin could not be read: deploy pinned <world> says which")
+  [ ${#bad[@]} -gt 0 ] || return 0
+  echo "rollback: every world the next lines do not name went back"
+  for ((i = 0; i < ${#bad[@]} - 1; i++)); do echo "refused: ${bad[i]}"; done
+  refuse "${bad[i]}"
 }
 
 # 0.133 R13: Eden's reseed as a release step, by the scripts, world-aside and kinds this release staged. The script
@@ -1742,7 +1967,7 @@ halted() {
   for u in $all; do systemctl restart "$u" || true; done
   [ ! -e "$RENAMING" ] || refuse "release.placement-halted: a run was stopped between its renames and not all of them could be put back; .placement.renaming in the library names them"
   [ -z "$names" ] || echo "placement: a run was stopped between its renames: put back what was there before them (${names# }); they are done again below"
-  [ -z "$units" ] || echo "placement: that run had stopped $(paste -sd ' ' - <<< "$units"): started again"
+  [ -z "$units" ] || echo "placement: that run had stopped or paused $(paste -sd ' ' - <<< "$units"): started again"
 }
 # directory_here: whether this machine runs the directory: it is set up here (directory.args), or runs.
 directory_here() {
@@ -1754,6 +1979,9 @@ paused() {
   local u down=
   if ! systemctl is-active --quiet souls-host.service 2> /dev/null; then down=souls-host.service; fi
   if [ -f "$ETC/directory.args" ] && grep -qw directory <<< " $SERVICES " && ! systemctl is-active --quiet souls-directory.service 2> /dev/null; then down+=" souls-directory.service"; fi
+  if [ -z "$down" ] && [ -e "$RENAMING" ]; then
+    echo "warn: release.placement-paused: a run that had paused new worlds was stopped: no new world is made until: release.sh placement $1 run"
+  fi
   for u in $down; do echo "warn: release.placement-paused: $u does not run: no new world is made until: release.sh placement $1 run"; done
 }
 # directory_start: a directory that does not run is started: a run that was killed may have stopped it.
@@ -1770,10 +1998,36 @@ directory_answers() {
   got=$(answers 401 -X POST "$(directory_url)/v1/account/session") \
     || refuse "release.placement-directory-unhealthy: souls-directory.service answered $got, not 401 (journalctl -u souls-directory.service)"
 }
-# placed: waits until souls-place.service places no world, for at most 5 minutes; 1 when it still does.
+# host_placing: how many placements the running host agent holds, and whether it sees new worlds paused, as
+# `<count> <true|false>`; nothing from one that does not say (it does not answer, or is from before #9694). The key goes
+# in on stdin, never on a command line.
+host_placing() { host_ask | sed -n 's/^{"placing":\([0-9]*\),"paused":\([a-z]*\)}.*/\1 \2/p' || true; }
+# host_ask: the host agent's answer to that, whatever it says; fails only when nothing answers.
+host_ask() {
+  curl -s -m 5 -X POST -K - "${RELEASE_HOST_URL:-http://127.0.0.1:7340}/v1/placing" 2> /dev/null \
+    <<< "header = \"authorization: Bearer $(tr -d '[:space:]' < "$ETC/host.key")\""
+}
+# host_again: a host agent that ran through the pause is restarted, once, on the ops/ that is live now, and waited for
+# until it answers (10 s at most): systemd calls it active before it listens, and a click in between finds no agent. Any
+# answer counts: put back on an ops/ from before #9694, it runs and refuses the question.
+KEPT=
+host_again() {
+  local end=$((SECONDS + ${RELEASE_HOST_WAIT_S:-10}))
+  [ -n "$KEPT" ] || return 0
+  systemctl restart souls-host.service || true
+  until host_ask > /dev/null; do
+    if [ "$SECONDS" -ge "$end" ]; then
+      echo "placement: warning: souls-host.service does not answer after its restart: New world is not placing (journalctl -u souls-host.service)"
+      return 0
+    fi
+    sleep 0.2
+  done
+}
+# placed: waits until no world is being placed, by souls-place.service or by a host agent that runs through the pause, for
+# at most 5 minutes; 1 when one still is.
 placed() {
   local end=$((SECONDS + ${RELEASE_PLACE_WAIT_S:-300}))
-  while systemctl is-active --quiet souls-place.service 2> /dev/null; do
+  while systemctl is-active --quiet souls-place.service 2> /dev/null || { [ -n "$KEPT" ] && [ "$(host_placing)" != "0 true" ]; }; do
     [ "$SECONDS" -lt "$end" ] || return 1
     sleep 1
   done
@@ -1781,7 +2035,9 @@ placed() {
 # quiet <unit>: stopped when it runs, and started again by resume. resume: every unit quiet stopped, last first.
 STOPPED=()
 quiet() {
-  systemctl is-active --quiet "$1" 2> /dev/null || return 1
+  # one waiting for its next start (`activating`) would come up in the middle of the renames: it is stopped too. Asked
+  # once: between two questions it could come up.
+  case "$(systemctl is-active "$1" 2> /dev/null)" in active | activating | reloading | deactivating) ;; *) return 1 ;; esac
   # on the list first, so a run killed from here on is known to have stopped it
   printf 'stopped\t%s\n' "$1" >> "$RENAMING" && { sync "$RENAMING" 2> /dev/null || true; }
   systemctl stop "$1" && STOPPED+=("$1")
@@ -1792,7 +2048,8 @@ resume() {
   local i
   for ((i = ${#STOPPED[@]} - 1; i >= 0; i--)); do systemctl start "${STOPPED[i]}" || true; done
   STOPPED=()
-  if [ -n "$REVIVED" ] && ! systemctl is-active --quiet souls-host.service; then
+  # systemd calls it active before it can end: asked after a moment
+  if [ -n "$REVIVED" ] && sleep 3 && ! systemctl is-active --quiet souls-host.service; then
     echo "placement: warning: souls-host.service is not active after its reset: New world is still not placing (journalctl -u souls-host.service)"
   fi
   REVIVED=
@@ -1938,7 +2195,10 @@ placement() {
   for t in $names; do plan+=("$t"); done
   if [ "$act" = check ]; then
     if [ -n "$hold" ]; then echo "placement: run would wait: $hold; check only, nothing changed"
-    else echo "placement: run would rename into place: ${plan[*]:-nothing}; check only, nothing changed"; fi
+    else
+      supports_ahead "$rel"
+      echo "placement: run would rename into place: ${plan[*]:-nothing}; check only, nothing changed"
+    fi
     return 0
   fi
   if [ -n "$hold" ]; then
@@ -1974,8 +2234,9 @@ placement() {
   # Then the renames, back to back, with nothing creating: no placement starts, one already placing finishes (a template
   # renamed under its fork would leave that world half made), and the directory, which takes a create under the lineage
   # it read at its start, is down until it reads the new catalogue (a create under the old lineage is refused for good).
-  # The host agent (#6591) places the directory's creates and runs the library's ops/: stopped for the renames, so it
-  # takes no request meanwhile and starts again on the new ones.
+  # The host agent (#6591) places the directory's creates and runs the library's ops/. While $RENAMING stands it refuses
+  # new placements and goes on with the rest, writing tokens among it (#9694); after the renames it restarts once, on the
+  # new ops/. One from before that does not know the pause is stopped for the renames instead.
   # The release's host agent unit (units.tar) is laid first, so the stop below waits for a placement in flight
   # (KillMode=mixed, TimeoutStopSec) on a machine installed before it; the previous one is kept in the release's prev/.
   mkdir -p "$rel/units" "$rel/prev"
@@ -2003,8 +2264,11 @@ placement() {
     systemctl enable --now --quiet souls-usage.timer && echo "placement: souls-usage.timer enabled and started" \
       || echo "warn: release.usage-timer: souls-usage.timer did not start (journalctl -u souls-usage.timer)"
   fi
+  # One that ends at each start (waiting for its next, or given up by systemd) never stops the release that may mend it.
+  local ends=
+  case "$(systemctl is-active souls-host.service 2> /dev/null)" in failed | activating) ends=1 ;; esac
   # A host agent that was never started is started now; one that does not come up stops the release, nothing renamed.
-  if ! systemctl is-active --quiet souls-host.service 2> /dev/null && ! systemctl is-failed --quiet souls-host.service 2> /dev/null; then
+  if [ -z "$ends" ] && ! systemctl is-active --quiet souls-host.service 2> /dev/null; then
     echo "placement: souls-host.service was not running: enabled and started"
     systemctl enable --now souls-host.service || true
     systemctl is-active --quiet souls-host.service 2> /dev/null \
@@ -2019,7 +2283,16 @@ placement() {
     waits "$sha" "$pin"
     return 0
   fi
-  quiet souls-host.service || true
+  # One that ends at each start may answer in the moment it runs; it would not be there to say that it has finished.
+  if [ -z "$ends" ] && [ -n "$(host_placing)" ]; then
+    # on the list, so a run killed from here on is known to have paused it, and the next restarts it
+    KEPT=1
+    printf 'stopped\tsouls-host.service\n' >> "$RENAMING"
+    sync "$RENAMING" 2> /dev/null || true
+    echo "placement: new worlds are paused; souls-host.service goes on with the rest"
+  else
+    quiet souls-host.service || true
+  fi
   # A host agent failed by systemd's start limit is cleared here and started again with the others, so each release
   # leaves New world placing.
   if systemctl is-failed --quiet souls-host.service 2> /dev/null; then
@@ -2028,11 +2301,14 @@ placement() {
     systemctl reset-failed souls-host.service || true
     STOPPED+=(souls-host.service)
     REVIVED=1
+  elif [ -n "$ends" ]; then
+    echo "placement: souls-host.service ended at each start (New world was not placing): stopped, started again with the others"
+    REVIVED=1
   fi
   if ! placed; then
     resume
     rm -f "$RENAMING"
-    refuse "release.placement-busy: souls-place.service was still placing a world after ${RELEASE_PLACE_WAIT_S:-300} s; nothing renamed"
+    refuse "release.placement-busy: ${KEPT:+the host agent or }souls-place.service was still placing a world after ${RELEASE_PLACE_WAIT_S:-300} s; nothing renamed"
   fi
   # Nothing makes a world now. One made since the list was read has not been asked for: now it is, with little time.
   s=$(but "$(every_world)" "$had")
@@ -2057,6 +2333,7 @@ placement() {
     if [ -f "$next/$t.exported" ]; then put "$next/$t.exported" "$lib/.$t.exported" "$lib/.$t.exported.prev"; fi
   done
   for t in $names; do put "$next/$t/out/$t" "$tpl/$t" "$tpl/.aside/$t"; done
+  host_again
   resume
   echo "placement: renamed into place: ${plan[*]:-nothing}"
   for t in ${keep[@]+"${keep[@]}"}; do echo "placement: $t: the first one is kept for good in .aside/$t.own"; done
@@ -2067,11 +2344,13 @@ placement() {
     echo "placement: no directory runs here: none to restart"
   elif ! s=$(answers 401 -X POST "$(directory_url)/v1/account/session"); then
     echo "placement: souls-directory.service answered $s, not 401: the previous worldd, ops/, pin and templates go back"
-    # nothing creates while they do: both are stopped again, as for the renames
-    quiet souls-host.service || true
-    placed || true
+    # nothing creates while they do: the host agent still refuses to (or is stopped again), and the directory is stopped
+    [ -n "$KEPT" ] || quiet souls-host.service || true
+    # an agent that ran through the pause holds none, and may be down on the new ops/: it is not waited for
+    KEPT='' placed || true
     quiet souls-directory.service || true
     unswap
+    host_again
     resume
     refuse "release.placement-directory-unhealthy: souls-directory.service answered $s, not 401, on the republished catalogue; the previous one is back"
   else
@@ -2227,6 +2506,10 @@ remote() {
           ;;
       esac
     fi
+    # why the release goes on although a unit could not start again (can_read)
+    local why
+    why=$(tr -s '[:space:]' ' ' <<< "${RELEASE_READS_ANYWAY:-}" | sed 's/^ //; s/ $//')
+    [ -z "$why" ] || with+="RELEASE_READS_ANYWAY=$(printf %q "$why") "
     # shellcheck disable=SC2086
     $ssh "$target" "RELEASE_LOG=public ${with}bash -s -- $(printf '%q ' "$@")" < "$0" 2>&1 | public
   fi
@@ -2241,6 +2524,7 @@ remote() {
 # given to no other: a program that outlives the run (one that hangs, a unit it started) can never hold it.
 alone() {
   local me got how=-x
+  [ "$1 ${2:-}" != "rollback check" ] || return 0
   case "$1 ${3:-}" in "move "* | "rollback "* | "placement run" | "reseed run" | "reseed-undo run") ;; "placement check") how=-s ;; *) return 0 ;; esac
   command -v flock > /dev/null || return 0
   mkdir -p "$WORLDS_ROOT"
@@ -2266,12 +2550,12 @@ main() {
   [ $# = 0 ] || alone "$@"
   shift || true
   case $cmd in
-    checks | bundle | stage | verify | move | bodies | appearance | stream | mailbox | inbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
+    checks | bundle | stage | verify | reads | move | bodies | appearance | stream | mailbox | inbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
     reseed-undo) reseed_undo "$@" ;;
     front-door) front_door "$@" ;;
     eden-alias) eden_alias "$@" ;;
     entries) library "$@" ;;
-    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|appearance|stream|mailbox|inbox|eden-alias|front-door|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
+    *) die "checks|bundle|publish|remote|stage|verify|reads|move|bodies|appearance|stream|mailbox|inbox|eden-alias|front-door|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
   esac
 }
 

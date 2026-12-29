@@ -227,6 +227,104 @@ pub fn in_way(w: &sim::forms::InWay, thing: bool, place: bool) -> Effect {
     e
 }
 
+/// #11082: somebody asked aside from where a joined build needs the ground: the event a stalled walk writes for a still
+/// body (`souls:make-way`), on the member who waits: 1 the member, 2 its join, 3 the body asked, 5 until when it is left to
+/// go by itself, world time µs, 6 the place that is needed, 7 where it may step to, when there is such a place a step or two
+/// away (6 and 7 as [`in_way`] writes a place), and 8 the build, which it tells that it stays (`activity:decline`). 9 is 1
+/// where it is asked the second time, being at something still: to finish that, or to let go of what it holds.
+pub struct AsksAside {
+    pub at: Micros,
+    pub waiter: (Id, Id),
+    pub by: Id,
+    pub until: Micros,
+    pub place: (Id, Vec3),
+    pub step_to: Option<(Id, Vec3)>,
+    pub build: Id,
+    pub again: bool,
+}
+
+impl AsksAside {
+    pub fn entry(&self) -> Effect {
+        let (who, order) = self.waiter;
+        let mut e = entry(&Record {
+            at: self.at,
+            who,
+            order,
+            rung: Rung::MakeWay { to: self.by },
+        });
+        let stand = |(on, p): (Id, Vec3)| {
+            let at = [p.x, p.y, p.z];
+            replica::intents::Stand {
+                on,
+                at,
+                again: false,
+                carried: false,
+            }
+            .to_value()
+        };
+        if let Some(ev) = e.events.as_mut().and_then(|v| v.first_mut()) {
+            let until = Value::Uint(u64::try_from(self.until).unwrap_or(0));
+            ev.fields.extend([
+                (5, until),
+                (6, stand(self.place)),
+                (8, self.build.to_value()),
+            ]);
+            ev.fields.extend(self.step_to.map(|p| (7, stand(p))));
+            ev.fields.extend(self.again.then_some((9, Value::Uint(1))));
+        }
+        e
+    }
+}
+
+/// #11082: the entry for one whom build `build` asked aside and who answers, under intent `by.0` of Soul `by.1`, that it
+/// stays: `souls:stays` at its body, 1 the body, 2 the build.
+pub fn stays(at: Micros, by: (Id, Id), (body, build): (Id, Id)) -> Effect {
+    Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at,
+            cause: Cause::Intent(by.0),
+            actor: Actor::Soul(by.1),
+            audience: Audience::Everyone,
+            node: body,
+        },
+        body: Body::Changes(Vec::new()),
+        events: Some(vec![Event {
+            name: Name::new("souls:stays").unwrap_or_else(|| unreachable!("a name")),
+            fields: BTreeMap::from([(1, body.to_value()), (2, build.to_value())]),
+            changes: Vec::new(),
+            rest: Rest::new(),
+        }]),
+        rest: Rest::new(),
+    }
+}
+
+/// #11082: the world's entry for one who was asked aside and is led there: a step aside for `walker` under its join, as
+/// [`entry`] writes it, with 6 why, in one sentence.
+pub fn led_aside(
+    at: Micros,
+    (who, order): (Id, Id),
+    (body, node): (Id, Id),
+    (from, to): (Vec3, Vec3),
+    why: &str,
+) -> Effect {
+    let mut e = entry(&Record {
+        at,
+        who,
+        order,
+        rung: Rung::StepAside {
+            body,
+            node,
+            from,
+            to,
+        },
+    });
+    if let Some(ev) = e.events.as_mut().and_then(|v| v.first_mut()) {
+        ev.fields.insert(6, text(why));
+    }
+    e
+}
+
 /// #8853: what the one who waits is told in its receipt: the thing, who stands in its way (`None`: one it may not
 /// see, or who may not see it, so "somebody", no id), and the bound.
 pub fn way_waits(thing: Id, by: Option<Id>) -> String {
@@ -240,32 +338,38 @@ pub fn way_waits(thing: Id, by: Option<Id>) -> String {
 }
 
 /// #8941: whether a waiting sit's make-way (and a queue head's, #8995) may name its thing (field 4), which is public
-/// and logged: not when the thing is a closed container or in one ([`crate::closed::Closed::holds`]), as for field 6
-/// ([`place_shown`]).
+/// and logged: what goes to everyone names only what everyone may see (#3915). Not when the thing is a closed container or
+/// in one ([`crate::closed::Closed::holds`]), nor when it is not shown to everyone, as for field 6 ([`place_shown`]).
 pub(crate) fn thing_shown(
     closed: &crate::closed::Closed,
     tree: &replica::tree::Tree,
     thing: Id,
 ) -> bool {
-    !closed.holds(tree, thing)
+    !closed.holds(tree, thing) && crate::closed::shown_to_all(tree, thing)
 }
 
 /// #8941: whether a waiting sit's make-way (and a queue head's, #8995) may carry the place its line runs to (field 6),
-/// which is public and logged: it is known, and neither its floor nor the thing is a closed container or in one ([`crate::closed::Closed::holds`]: a floor that
-/// is itself one counts, and so does a thing whose own places are inside it, which a sit from an open floor reaches).
+/// which is public and logged: it is known, and its floor and the thing may both be named ([`thing_shown`]: a floor that
+/// is itself a closed container may not, nor a thing whose own places are inside it, which a sit from an open floor
+/// reaches).
 pub(crate) fn place_shown(
     closed: &crate::closed::Closed,
     tree: &replica::tree::Tree,
     thing: Id,
     to: Option<(Id, Vec3)>,
 ) -> bool {
-    to.is_some_and(|(floor, _)| !closed.holds(tree, floor) && !closed.holds(tree, thing))
+    to.is_some_and(|(floor, _)| [floor, thing].iter().all(|n| thing_shown(closed, tree, *n)))
 }
 
 /// #8941: `words` with the body `by` they name said as "somebody": for one kept from the reader by the closed kinds'
 /// rule, as the wait's own words say it ([`way_waits`]). Only the whole id is replaced: `2b:12` in `2b:123`, or in a
 /// longer word, is another id, and stays.
 pub fn unnamed(words: &str, by: Id) -> String {
+    said_as(words, by, "somebody")
+}
+
+/// `words` with `called` wherever they name `by`, by its short id or as `Soul` and that.
+pub fn said_as(words: &str, by: Id, called: &str) -> String {
     let name = replica::world_model::show(by);
     let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
     let mut out = String::with_capacity(words.len());
@@ -275,8 +379,9 @@ pub fn unnamed(words: &str, by: Id) -> String {
         if word(words[..k].chars().next_back()) || word(words[end..].chars().next()) {
             continue;
         }
-        out.push_str(&words[from..k]);
-        out.push_str("somebody");
+        let before = &words[from..k];
+        out.push_str(before.strip_suffix("Soul ").unwrap_or(before));
+        out.push_str(called);
         from = end;
     }
     out.push_str(&words[from..]);

@@ -28,8 +28,9 @@
 //                                                 line instead: a real run (DRY_RUN=false) stops, exit 1, when the pin
 //                                                 is behind and holds no reason; a dry run prints and goes on
 //
-// A release comes from soulsimulation/soul's GitHub release `v<version>` (`gh release download`, so GH_TOKEN or gh's
-// sign-in when that repository is not public), cached by hash in .local/soul-releases/. SOUL_RELEASE_FROM=<file or
+// A release comes from soulsimulation/soul's GitHub release `v<version>`: by `gh release download` with GH_TOKEN or gh's
+// sign-in when there is one, else over plain https from the release's public address (#10183), and cached by hash in
+// .local/soul-releases/. SOUL_RELEASE_FROM=<file or
 // http(s) address> takes the pinned release from there instead (a local build of soul's release workflow); its hash
 // must still be the pin's. Nothing here builds the client from this tree.
 
@@ -89,8 +90,7 @@ export function checkProtocol(pin, protocol = worldProtocol()) {
 export const DOWNLOAD_TIMEOUT_MS = 120_000, DOWNLOAD_TRIES = 2;
 
 /**
- * The release file from the `soul` release, by `gh` (GH_TOKEN, when set, authenticates it; without one the anonymous
- * rate limit applies). Each try is bounded by `timeout` ms; a failed or timed-out try is tried once more, then refused
+ * The release file from the `soul` release, by `gh`, for somebody it is signed in for (GH_TOKEN, or its own sign-in). Each try is bounded by `timeout` ms; a failed or timed-out try is tried once more, then refused
  * `pin.unreachable` with the last try's reason, never left hanging.
  */
 export const download = (r, to, { run = spawnSync, timeout = DOWNLOAD_TIMEOUT_MS, tries = DOWNLOAD_TRIES } = {}) => {
@@ -104,11 +104,41 @@ export const download = (r, to, { run = spawnSync, timeout = DOWNLOAD_TIMEOUT_MS
   refuse('pin.unreachable', `gh release download v${r.version} --repo ${REPOSITORY} (${tries} tries${process.env.GH_TOKEN ? '' : ', no GH_TOKEN'}): ${why}`);
 };
 
+/** Whether `gh` is here and has a sign-in: a token in the environment, or its own. The token itself is never read. */
+export const signedIn = ({ run = spawnSync, env = process.env } = {}) => {
+  const g = run('gh', env.GH_TOKEN || env.GITHUB_TOKEN ? ['--version'] : ['auth', 'token'], { stdio: 'ignore', timeout: 10_000 });
+  return !g.error && g.status === 0;
+};
+
+/** The public address of the release file `r` names. */
+export const addressOf = (r) => `https://github.com/${REPOSITORY}/releases/download/v${r.version}/soul-client-${r.version}.tar`;
+
+/**
+ * The release file over plain https, which needs neither `gh` nor a sign-in (#10183: signed out, `gh` asks GitHub's API,
+ * whose hourly limit an address shares with everybody behind it). Bounded and tried again as `download` is.
+ */
+export const downloadPublic = async (r, to, { get = fetch, timeout = DOWNLOAD_TIMEOUT_MS, tries = DOWNLOAD_TRIES } = {}) => {
+  const address = addressOf(r);
+  let why = '';
+  for (let i = 1; i <= tries; i++) {
+    try {
+      const res = await get(address, { signal: AbortSignal.timeout(timeout) });
+      if (res.ok) return writeFileSync(to, Buffer.from(await res.arrayBuffer()));
+      why = `it answered ${res.status}`;
+    } catch (e) { why = e.name === 'TimeoutError' ? `no answer in ${timeout / 1000} s` : (e.cause?.code ?? e.message); }
+  }
+  refuse('pin.unreachable', `the Soul client could not be downloaded from ${address} (${tries} tries): ${why}. Check the connection and run it again; `
+    + 'behind a proxy set NODE_USE_ENV_PROXY=1 (Node 22.21 or newer); or download that file yourself and name it in SOUL_RELEASE_FROM');
+};
+
+/** The release file: by `gh` when it is signed in, else over plain https. */
+export const fetchFromRelease = (r, to, { signed = signedIn, gh = download, open = downloadPublic } = {}) => (signed() ? gh(r, to) : open(r, to));
+
 /**
  * The release file `r` names, as a path in `cache` (by its hash), fetched once: from `from` (a file or an http(s)
  * address) when given, else from the `soul` release. Bytes that are not the pin's are refused and never cached.
  */
-export async function fetchRelease(r, { cache = CACHE, from, get = fetch, fetchFile = download } = {}) {
+export async function fetchRelease(r, { cache = CACHE, from, get = fetch, fetchFile = fetchFromRelease } = {}) {
   const file = join(cache, `soul-client-${r.version}-${r.sha256}.tar`);
   if (existsSync(file) && sha(readFileSync(file)) === r.sha256) return file;
   mkdirSync(cache, { recursive: true });
@@ -124,7 +154,7 @@ export async function fetchRelease(r, { cache = CACHE, from, get = fetch, fetchF
       if (!existsSync(from)) refuse('pin.unreachable', `${from}: no such file`);
       writeFileSync(part, readFileSync(from));
     } else {
-      fetchFile(r, part);
+      await fetchFile(r, part);
     }
     const b = readFileSync(part), hash = sha(b);
     if (hash !== r.sha256 || b.length !== r.bytes) {

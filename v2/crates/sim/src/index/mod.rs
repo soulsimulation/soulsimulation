@@ -374,8 +374,8 @@ struct Node {
 pub struct Index {
     split: bool,
     nodes: BTreeMap<Id, Node>,
-    /// Where each body is entered: node and position.
-    bodies: BTreeMap<Id, (Id, [i64; 2])>,
+    /// Where each body is entered: node and position, and how high it stands there (µm) where the mover left it.
+    bodies: BTreeMap<Id, (Id, [i64; 2], Option<i64>)>,
     /// How many bodies each node holds, for the nodes that hold any (#6719: a walker near a node's edge sees the
     /// bodies on the nodes beside it).
     peopled: BTreeMap<Id, usize>,
@@ -463,8 +463,12 @@ impl Index {
 
     /// Enters body `id` on `node` at `at`, or moves it there.
     pub fn put_body(&mut self, id: Id, node: Id, at: [i64; 2]) {
-        let from = self.bodies.insert(id, (node, at));
-        self.grid_put(id, from, node, at);
+        self.enter(id, node, at, None);
+    }
+
+    fn enter(&mut self, id: Id, node: Id, at: [i64; 2], high: Option<i64>) {
+        let from = self.bodies.insert(id, (node, at, high));
+        self.grid_put(id, from.map(|(n, p, _)| (n, p)), node, at);
     }
 
     /// The grids' part of [`Index::put_body`]: the body was entered at `from`, if anywhere.
@@ -498,7 +502,7 @@ impl Index {
     /// Enters a body where the mover left it.
     pub fn put_moved(&mut self, b: &Body) {
         let (node, at) = place_of(b);
-        self.put_body(b.id, node, at);
+        self.enter(b.id, node, at, Some(b.pose.position.y));
     }
 
     /// [`Index::put_moved`] for each of `bodies`, in id order, in that order (N17b): where each was entered is found
@@ -509,27 +513,28 @@ impl Index {
         let mut missing = Vec::new();
         for b in bodies {
             let (node, at) = place_of(b);
+            let high = Some(b.pose.position.y);
             while walk.next_if(|(id, _)| **id < b.id).is_some() {}
             match walk.peek_mut() {
                 Some((id, e)) if **id == b.id => {
-                    let from = std::mem::replace(*e, (node, at));
-                    self.grid_put(b.id, Some(from), node, at);
+                    let (was, from, _) = std::mem::replace(*e, (node, at, high));
+                    self.grid_put(b.id, Some((was, from)), node, at);
                 }
                 _ => {
                     // Not entered yet: entered now, in its turn (the grids see the same order).
-                    missing.push((b.id, node, at));
+                    missing.push((b.id, (node, at, high)));
                     self.grid_put(b.id, None, node, at);
                 }
             }
         }
         drop(walk);
-        entered.extend(missing.into_iter().map(|(id, node, at)| (id, (node, at))));
+        entered.extend(missing);
         self.bodies = entered;
     }
 
     /// Takes body `id` out; whether it was in.
     pub fn remove_body(&mut self, id: Id) -> bool {
-        let Some((node, at)) = self.bodies.remove(&id) else {
+        let Some((node, at, _)) = self.bodies.remove(&id) else {
             return false;
         };
         unpeople(&mut self.peopled, node);
@@ -541,7 +546,12 @@ impl Index {
 
     /// Where body `id` is entered: node and position.
     pub fn body(&self, id: Id) -> Option<(Id, [i64; 2])> {
-        self.bodies.get(&id).copied()
+        self.bodies.get(&id).map(|&(node, at, _)| (node, at))
+    }
+
+    /// How high body `id` stands on its node, µm; None for one entered by its place alone, as one held in a slot is.
+    pub fn height_of(&self, id: Id) -> Option<i64> {
+        self.bodies.get(&id)?.2
     }
 
     /// The nodes that hold a body now, in id order (#6719).

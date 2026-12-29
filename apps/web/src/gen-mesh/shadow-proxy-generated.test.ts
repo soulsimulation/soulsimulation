@@ -52,6 +52,14 @@ test('a generated thing casts as one position-only proxy; role parts and texture
   assert.equal(rayHits(p, new THREE.Vector3(0, 0.5, -5)), 0);
 });
 
+test('panes of thick glass keep casting themselves, so that the look can let the sun through them', () => {
+  const root = new THREE.Group(), box = (material: THREE.Material, name: string) => { const m = new THREE.Mesh(new THREE.BoxGeometry(), material); m.castShadow = true; m.name = name; root.add(m); return m; };
+  box(new THREE.MeshStandardMaterial(), 'rib'); box(new THREE.MeshStandardMaterial(), 'foot');
+  const pane = box(new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.5 }), 'pane'); pane.geometry.setAttribute('_pane', new THREE.BufferAttribute(new Float32Array(72), 3));
+  assert.equal(addShadowProxy(root), 2); assert.deepEqual(casters(root).map((m) => m.name).sort(), ['pane', 'shadow-proxy']);
+  assert.equal(proxies(root).reduce((n, p) => n + tris(p.geometry), 0), 24, 'two boxes');
+});
+
 test('a clone keeps the proxy class and registers itself with the scene when first drawn; the hub shows it only to the shadow pass', () => {
   const { root } = thing(); addShadowProxy(root, { generated: true });
   const copy = root.clone(true), scene = new THREE.Scene(); scene.add(copy);
@@ -89,6 +97,15 @@ function building(name: string, extra: Record<string, unknown> = {}, canonicalCo
   const ctx = { canonicalContext, def, entity: e, params, args: def.make.kind === 'gen' ? def.make.args ?? {} : {}, baked: w.bake(def, params as Record<string, Value>, 7), model: w, materials: new MaterialLib(), tint: (_k: string, f: string) => f } as unknown as MeshCtx;
   return meshFor(def)!.build(ctx)!;
 }
+
+test('a building tells the space inside its outer walls, in its own measure, on every copy', () => {
+  for (const [name, extra] of [['cottage', { floors: 2 }], ['cottage', { floors: 2 }], ['cottage', { w: 14, d: 9 }]] as const) {
+    const g = building(name, extra), inner = g.children[0], [x0, y0, z0, x1, y1, z1] = inner.userData.innerBox as number[], walls = new THREE.Box3();
+    inner.getObjectByName('level-0')!.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && /wall$/.test(m.name)) { m.geometry.computeBoundingBox(); walls.union(m.geometry.boundingBox!); } });
+    assert.equal(y0, 0); assert.ok(y1 > 2.4);
+    for (const [box, drawn] of [[x1 - x0, walls.max.x - walls.min.x], [z1 - z0, walls.max.z - walls.min.z]]) assert.ok(drawn - box > -0.01 && drawn - box < 0.5, `${name}: ${box} inside walls of ${drawn}`);
+  }
+});
 
 test('a building casts as one proxy, cut back to its own casters by the interior view', () => {
   const g = building('cottage', { floors: 2 });

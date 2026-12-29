@@ -38,15 +38,18 @@ export function buildingBuffers(job: BuildingJob): BuildingBuffers {
 }
 function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: unknown, paint: string, seed: number, detail: number): Builder {
   const b = new Builder(), r = rng(seed);
-  const mat = L.material in FACADE ? L.material : 'plaster', F = FACADE[mat];
-  const trim = col(p.trim, F.trim === '#f4eee2' ? '#6b4a2b' : F.trim), roofCol = col(p.roofColor, '#8a3b2a');
+  const mat = L.material in FACADE ? L.material : 'plaster', P0 = FACADE[mat];
+  // `wear`: sun, sand and no upkeep. Sand lies on the floor, and paint and woodwork fade; the authored wall colour stays.
+  const wear = Math.max(0, Math.min(1, Number(p.wear) || 0)), worn = (c: string, to = '#b5a996', by = 0.75) => (wear ? mix(c, to, wear * by) : c);
+  const F = { ...P0, quoin: worn(P0.quoin), shutters: P0.shutters.map((c) => worn(c)), hood: worn(P0.hood) };
+  const trim = worn(col(p.trim, F.trim === '#f4eee2' ? '#6b4a2b' : F.trim)), roofCol = col(p.roofColor, '#8a3b2a');
   // Keep the library's original sill palette at its preset trim; an authored trim change dresses
   // sills and lintels too, instead of leaving cream stone on Gothic/Japanese facades.
   const sillTrim = p.trim !== undefined && p.trim !== presetTrim ? trim : F.quoin;
   const glassWalls = mat === 'glass';
   const lighthouse = !!L.args.lantern;
   const extOf = (floor: number) => (lighthouse && floor % 2 === 1 ? trim : paint);
-  const roomPaint = (id: string | null) => { if (!id) return paint; const room = L.rooms.find((x) => x.id === id); return ROOM_PAINT[room?.kind ?? ''] ?? PAINTS[hashStr(id) % PAINTS.length]; };
+  const roomPaint = (id: string | null) => { if (!id) return paint; const room = L.rooms.find((x) => x.id === id); return worn(ROOM_PAINT[room?.kind ?? ''] ?? PAINTS[hashStr(id) % PAINTS.length]); };
   const shutter = F.shutters.length ? F.shutters[Math.floor(r() * F.shutters.length)] : trim;
   const fy = (k: number) => k * L.fh + FLOOR0;
   const at = (k: number) => `level-${k}`;
@@ -59,7 +62,7 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
     b.group = at(lv.floor);
     for (const q of lv.polys) {
       const kind = L.rooms.find((x) => x.id === q.room)?.kind ?? '';
-      const finish = FLOOR_FINISH[kind] ?? mix('#a77c52', '#c49a63', (hashStr(q.room) % 100) / 200);
+      const finish = worn(FLOOR_FINISH[kind] ?? mix('#a77c52', '#c49a63', (hashStr(q.room) % 100) / 200), '#c6bba9', 0.95);
       if (lv.floor === 0) b.slab(q.poly, FLOOR0 - 0.02, 0.02, finish, 'floor');
       else { b.group = `slab-${lv.floor}`; b.slab(q.poly, lv.y - SLAB, SLAB, finish, 'floor'); b.slab(q.poly, lv.y - SLAB - 0.005, 0.006, '#f4efe6', 'wall'); b.group = at(lv.floor); }
     }
@@ -71,7 +74,7 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
   }
 
   // ---- walls with openings
-  L.walls.forEach((w, wi) => drawWall(b, L, w, L.openings.filter((o) => o.wall === wi), { ext: extOf(w.floor), trim, sillTrim, quoin: F.quoin, roomPaint, glassWalls, shutter, r, detail, mat, F, fy }));
+  L.walls.forEach((w, wi) => drawWall(b, L, w, L.openings.filter((o) => o.wall === wi), { ext: extOf(w.floor), trim, sillTrim, quoin: F.quoin, roomPaint, glassWalls, shutter, plant: (c) => worn(c, '#8f7f62', 1), r, detail, mat, F, fy }));
 
   // ---- facade details: plinth band, string courses, cornice, corners
   if (!L.open) facade(b, L, { trim, quoin: F.quoin, base: F.base, mat, r, detail, ext: paint, lighthouse });
@@ -138,7 +141,7 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
   return b;
 }
 
-type WallOpts = { ext: string; trim: string; sillTrim: string; quoin: string; roomPaint: (id: string | null) => string; glassWalls: boolean; shutter: string; r: () => number; detail: number; mat: string; F: (typeof FACADE)[string]; fy: (k: number) => number };
+type WallOpts = { ext: string; trim: string; sillTrim: string; quoin: string; roomPaint: (id: string | null) => string; glassWalls: boolean; shutter: string; plant: (c: string) => string; r: () => number; detail: number; mat: string; F: (typeof FACADE)[string]; fy: (k: number) => number };
 
 /** One wall run: two skins (outside / inside colours, or room paints either side), cut at its openings, then dressed. */
 function drawWall(b: Builder, L: BuildingLayout, w: Wall, ops: Opening[], o: WallOpts) {
@@ -156,10 +159,11 @@ function drawWall(b: Builder, L: BuildingLayout, w: Wall, ops: Opening[], o: Wal
   const T = w.thick, H = w.y1 - w.y0, base = FLOOR0 + w.floor * L.fh - w.y0;
   b.push(w.a[0], w.y0, w.a[1], yaw);
   const reveal = w.exterior ? o.ext : plusCol;
+  const past = w.exterior && w.axis === 'z' && !o.glassWalls ? [toCorner(L, w, w.a), toCorner(L, w, w.b)] : [0, 0];
   const seg = (s0: number, s1: number, y0: number, y1: number) => {
     if (s1 - s0 < 1e-3 || y1 - y0 < 1e-3) return;
     if (o.glassWalls && w.exterior) { b.face([s0, y0, 0], [s1, y0, 0], [s1, y1, 0], [s0, y1, 0], '#dff0ec', 'glass'); return; }
-    b.wallSlab(s0, s1, y0, y1, -T / 2, T / 2, plusCol, minusCol, { outer: w.exterior ? outSign : 0, top: y1 < H - 1e-3 || w.floor === L.floors - 1 ? reveal : undefined, bottom: y0 > 1e-3 ? reveal : undefined, ends: reveal, endL: s0 > 1e-3, endR: s1 < len - 1e-3 });
+    b.wallSlab(s0, s1, y0, y1, -T / 2, T / 2, plusCol, minusCol, { outer: w.exterior ? outSign : 0, past: [s0 > 1e-3 ? 0 : past[0], s1 < len - 1e-3 ? 0 : past[1]], top: y1 < H - 1e-3 || w.floor === L.floors - 1 ? reveal : undefined, bottom: y0 > 1e-3 ? reveal : undefined, ends: reveal, endL: s0 > 1e-3, endR: s1 < len - 1e-3 });
   };
   const sorted = [...ops].sort((a, c) => a.s - c.s);
   let x = 0;
@@ -177,6 +181,19 @@ function drawWall(b: Builder, L: BuildingLayout, w: Wall, ops: Opening[], o: Wal
   }
   for (const op of sorted) dressOpening(b, L, w, op, { ...o, outSign, base });
   b.pop();
+}
+
+/**
+ * How far the outer face of an outside wall along z goes past this end to close the house's corner. The wall along x reaches past this
+ * one, which stops at its centre line: the outer half of that wall's end lies in the plane of this wall's outer face and is drawn with it.
+ * 0 where no such end stands free: another wall goes on there, or no wall along x ends here.
+ */
+function toCorner(L: BuildingLayout, w: Wall, end: V2): number {
+  const side = w.out?.[0] ?? 0, away = Math.sign(end[1] - (end === w.a ? w.b : w.a)[1]), near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
+  const past = (z: number) => away * (z - end[1]), floor = L.walls.filter((q) => q.floor === w.floor && q !== w);
+  if (floor.some((q) => q.axis === 'z' && near(q.a[0], end[0]) && Math.max(past(q.a[1]), past(q.b[1])) > 1e-3 && Math.min(past(q.a[1]), past(q.b[1])) < 1e-3)) return 0;
+  const face = end[0] + side * (w.thick / 2);
+  return floor.some((q) => q.exterior && q.axis === 'x' && Math.sign(q.out?.[1] ?? 0) === away && near(q.thick, w.thick) && near(q.a[1], end[1]) && near(side * Math.max(side * q.a[0], side * q.b[0]), face)) ? w.thick / 2 : 0;
 }
 
 /** Frames, glass, sills, lintels, shutters, flower boxes (windows); jambs, a leaf, hood and step (doors). Wall-local frame. */
@@ -214,16 +231,16 @@ function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: Wa
     b.optional(L.params.flowerBoxes !== false, () => {
       if (o.detail >= 2 && w.floor === 0 && op.sill > 0.4 && op.sill < 1.4 && r() < 0.5) {
         b.box(cx, sill - 0.3, sOut * (T / 2 + 0.13), op.width + 0.06, 0.18, 0.2, '#6e4a30');
-        for (let k = 0; k < 4; k++) { const fx = cx - hw + 0.1 + ((op.width - 0.2) * (k + 0.5)) / 4; b.ball(fx, sill - 0.08 + r() * 0.04, sOut * (T / 2 + 0.13), 0.075, 0.06, 0.07, k % 2 ? LEAVES[k % LEAVES.length] : FLOWERS[Math.floor(r() * FLOWERS.length)]); }
+        for (let k = 0; k < 4; k++) { const fx = cx - hw + 0.1 + ((op.width - 0.2) * (k + 0.5)) / 4; b.ball(fx, sill - 0.08 + r() * 0.04, sOut * (T / 2 + 0.13), 0.075, 0.06, 0.07, o.plant(k % 2 ? LEAVES[k % LEAVES.length] : FLOWERS[Math.floor(r() * FLOWERS.length)])); }
       }
     });
     return;
   }
   if (op.kind !== 'door') return;
-  // jambs and head on both faces
-  const jc = w.exterior ? o.trim : '#d8cbb1';
-  for (const sd of [-1, 1]) b.box(cx + sd * (hw + 0.035), o.base, 0, 0.07, op.height + 0.07, T + 0.04, jc);
-  b.box(cx, o.base + op.height, 0, op.width + 0.14, 0.08, T + 0.04, jc);
+  // jambs and head on both faces; they stand a little into the opening: in the plane of the wall's own edge the two flicker
+  const jc = w.exterior ? o.trim : '#d8cbb1', into = 0.004;
+  for (const sd of [-1, 1]) b.box(cx + sd * (hw + 0.035 - into), o.base, 0, 0.07, op.height + 0.07, T + 0.04, jc);
+  b.box(cx, o.base + op.height - into, 0, op.width + 0.14, 0.08, T + 0.04, jc);
   // the leaf, standing open into the room (hinged on the left jamb); a bare doorway (op.leaf false) has none: a door
   // thing set in it is the door (#2282)
   if (op.leaf !== false) {
@@ -245,7 +262,7 @@ function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: Wa
 function facade(b: Builder, L: BuildingLayout, o: { trim: string; quoin: string; base: string; mat: string; r: () => number; detail: number; ext: string; lighthouse: boolean }) {
   if (L.round) {
     const R = L.round.R + L.t / 2;
-    b.group = 'level-0'; b.cyl(0, 0, 0, R + 0.06, R + 0.08, 0.45, o.base, 'wall', L.round.sides);
+    b.group = 'level-0'; b.cyl(0, 0, 0, R + 0.06, R + 0.08, 0.45, o.base, 'wall', L.round.sides); /* plain paint: its normals turn along it, and blocks are laid out along a flat wall */
     for (let k = 1; k <= L.floors; k++) { b.group = k === L.floors ? `slab-${L.floors}` : `level-${k}`; /* capped bands: the top one hides with the ceiling (interior view), the others with the storey above */ b.cyl(0, k * L.fh - 0.12, 0, R + 0.07, R + 0.07, 0.14, k === L.floors ? o.base : o.quoin, 'trim', L.round.sides); }
     return;
   }
@@ -260,7 +277,7 @@ function facade(b: Builder, L: BuildingLayout, o: { trim: string; quoin: string;
     b.group = 'level-0';
     const cuts = doorsOn(s.out, 0).map((d) => (d[0] - s.a[0]) * ux + (d[1] - s.a[1]) * uz).sort((a, c) => a - c);
     let t0 = -0.05;
-    for (const c of [...cuts.map((c) => [c - 0.62, c + 0.62]), [len + 0.05, len + 0.05]]) { if (c[0] - t0 > 0.05) { const m = P((t0 + c[0]) / 2, 0.035); b.box(m[0], 0, m[1], c[0] - t0, 0.42, 0.07, o.base, 'wall', yaw); } t0 = c[1]; }
+    for (const c of [...cuts.map((c) => [c - 0.62, c + 0.62]), [len + 0.05, len + 0.05]]) { if (c[0] - t0 > 0.05) { const m = P((t0 + c[0]) / 2, 0.035), w = c[0] - t0; b.foot(() => b.box(m[0], 0, m[1], w, 0.42, 0.07, o.base, 'wall', yaw)); } t0 = c[1]; }
     // string courses and the cornice
     for (let k = 1; k < L.floors; k++) { b.group = `level-${k}`; const m = P(len / 2, 0.03); b.box(m[0], k * L.fh - 0.06, m[1], len + 0.08, 0.12, 0.06, o.trim, 'trim', yaw); }
     b.group = `level-${L.floors - 1}`;

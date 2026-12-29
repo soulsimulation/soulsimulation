@@ -25,7 +25,8 @@ import { agentPaired } from './god-ui/god-agent-state.ts';
 import { ConstitutionBody } from './god-ui/Constitution.tsx';
 import { ForsakeWorld } from './god-ui/WorldOwnerOps.tsx';
 import { PrayersWaiting, soulIdOf, type PrayerSource } from './god-ui/Prayers.tsx';
-import { godFeature } from './god-ui/features.ts';
+import { godFeature, groundTool } from './god-ui/features.ts';
+import { refusedPlainly } from './god-ui/refused-plainly.ts';
 import { approvalFromHash, landingHash } from './god-ui/join-api.ts';
 import { closeApproval, closedApprovals, pickWindowApproval, useWindowApprovals } from './god-ui/window-approvals.ts';
 import { OfferCard, offerFromHash } from './god-ui/OfferCard.tsx';
@@ -81,7 +82,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [ghost, setGhost] = useState<GhostSummary | null>(null);
-  const [build, setBuild] = useState<'place' | 'select' | null>(null);
+  const [build, setBuild] = useState<'place' | 'select' | 'ground' | null>(null);
   const endBuild = useCallback(() => setBuild(null), []);
   const owner = status?.you === 'owner' || status?.you === 'god';
   const seq = status?.seq;
@@ -186,11 +187,12 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   // named as the page names its Soul
   const nameRef = useRef(soulName); nameRef.current = soulName;
   const prayerSource = useMemo<PrayerSource | undefined>(() => v2 ? {
-    waiting: async () => (await v2).prayers(),
+    waiting: async (after) => (await v2).prayers(after),
     answer: async (id, text) => (await v2).answerPrayer(id, text),
+    setAside: async (id, aside) => (await v2).setPrayerAside(id, aside),
     nameOf: (grant) => nameRef.current?.(soulIdOf(grant)) ?? null,
   } : undefined, [v2]);
-  const undoRedo = (which: 'undo' | 'redo') => v2 ? run(which, async () => (await v2).undo(which), (r) => r as string) : run(which, () => (which === 'undo' ? G.undo() : G.redo()), (r) => { const x = r as G.UndoResult; return x.accepted ? `${which === 'undo' ? 'Undid' : 'Redid'} edit ${x.reverted}.` : (x.failures?.[0]?.detail ?? `nothing to ${which}`); });
+  const undoRedo = (which: 'undo' | 'redo') => v2 ? run(which, () => v2.then((c) => c.undo(which)).catch((e: Error) => { throw new Error(refusedPlainly(e.message)); }), (r) => r as string) : run(which, () => (which === 'undo' ? G.undo() : G.redo()), (r) => { const x = r as G.UndoResult; return x.accepted ? `${which === 'undo' ? 'Undid' : 'Redid'} edit ${x.reverted}.` : (x.failures?.[0]?.detail ?? `nothing to ${which}`); });
 
   const signedIn = session.authed && !!status && status.you !== 'anonymous';
   // Lane HF (Gene 2026-10-20): the approval stays on screen and on top for everyone, the god included, whatever loads or
@@ -329,6 +331,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     {v2 && <div className="gm-tool-group" role="group" aria-label="Build" data-build="1" title="Place, move and remove things yourself: each change is one edit">
       <button type="button" className="gm-tool" data-build-open="place" onClick={() => { setBuild('place'); closeGod(); }}>Place</button>
       <button type="button" className="gm-tool" data-build-open="select" onClick={() => { setBuild('select'); closeGod(); }}>Move or remove</button>
+      {groundTool() && <button type="button" className="gm-tool" data-build-open="ground" onClick={() => { setBuild('ground'); closeGod(); }}>Ground</button>}
     </div>}
   </>;
   // switched off by default (god-ui/features.ts); shown under the log when turned back on
@@ -366,7 +369,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     {ghostBar}
     {build && v2 && !god.open && <Suspense fallback={null}><BuildBar creator={v2} start={build} onClose={endBuild} /></Suspense>}
       {god.open && <OwnerGod key="god-mode" banner={banner} connectUrl={connectUrl} grant={status.creatorGrant ?? null} paired={agentsPaired} tools={tools} ownTools={!!v2} prayers={<PrayersWaiting source={prayerSource} />} more={more}
-        edits={v2 ? <Suspense fallback={null}><EditLog grant={status.creatorGrant ?? null} kept={async (from) => (await v2).kept(from)} /></Suspense> : null}
+        edits={v2 ? <Suspense fallback={null}><EditLog grant={status.creatorGrant ?? null} kept={async (from) => (await v2).kept(from)} undo={async (first) => (await v2).undo('undo', first)} /></Suspense> : null}
         forsake={v2 ? <Suspense fallback={null}><V2ForsakeWorld name={name} /></Suspense> : <ForsakeWorld name={name} />} />}
   </>;
 }

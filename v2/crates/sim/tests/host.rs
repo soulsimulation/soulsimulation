@@ -198,3 +198,66 @@ fn a5_an_emit_is_not_visible_to_another_skill_in_the_same_tick() {
     );
     assert!(runs.is_empty());
 }
+
+/// Asks for each node both ways: whole, and for its place alone.
+struct Asker {
+    nodes: Vec<Id>,
+    log: Log,
+}
+
+impl Skill for Asker {
+    fn shape(&self) -> SkillShape {
+        shape()
+    }
+    fn step(&mut self, host: &mut dyn Host) -> Progress {
+        for n in &self.nodes {
+            let whole = host.read(*n).map(|s| (s.parent, s.position));
+            let placed = host.placed(*n);
+            assert_eq!(placed, whole, "{n:?}");
+            let known = placed.map(|(stands_in, _)| stands_in.is_some());
+            self.log.borrow_mut().push(format!("{known:?}"));
+        }
+        Progress::Done
+    }
+}
+
+/// A body at 7, 8, 9 as the world holds it outside the tree, every other node as the tree has it.
+struct Moving(Id);
+
+impl Geometry for Moving {
+    fn ask(&self, _body: Id, _q: &Ask) -> Option<Answer> {
+        None
+    }
+    fn read(&self, node: Id) -> Option<replica::host::Seen> {
+        (node == self.0).then(|| replica::host::Seen {
+            id: node,
+            kind: name("souls:body"),
+            parent: Some(node),
+            position: Vec3::new(7, 8, 9),
+            fields: Default::default(),
+        })
+    }
+}
+
+/// #10197: where a node stands, asked alone, is what the whole node says: the world's own, one the world holds outside
+/// the tree, the root, and none for one that is not there.
+#[test]
+fn where_a_node_stands_is_the_same_asked_alone() {
+    let (tree, [a, b]) = world();
+    let gone = Id::new(Scope([1; 16]), 99).expect("an id");
+    let root = tree.node(tree.root()).expect("the root").id();
+    let log: Log = Rc::default();
+    let mut runs = vec![Run {
+        body: a,
+        driver: 1,
+        skill: Box::new(Asker {
+            nodes: vec![root, a, b, gone],
+            log: log.clone(),
+        }),
+    }];
+    step(&tree, &Moving(b), 50_000, 7, &mut minter(), &mut runs);
+    assert_eq!(
+        *log.borrow(),
+        ["Some(false)", "Some(true)", "Some(true)", "None"]
+    );
+}

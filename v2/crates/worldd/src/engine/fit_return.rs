@@ -5,7 +5,7 @@ use super::*;
 use crate::assembly::{Assembly, STALLED_CLEARABLE, Setting, Stated as Wait};
 use sim::walk::town::Town;
 
-const HELD: &str = "souls:way-back-held";
+pub(super) const HELD: &str = "souls:way-back-held";
 fn egress() -> Refusal {
     wait("the landing would block a way out. Clear the landing or the way back")
 }
@@ -43,9 +43,42 @@ pub(super) fn walk(
     Ok(())
 }
 
+/// What a look for a place beside a load asks once for all its places (#8109): neither the world nor who is in the
+/// controller changes in it. Of one ground, one tree and one time.
+#[derive(Default)]
+pub(super) struct Around {
+    missing: std::cell::OnceCell<bool>,
+    standing: std::cell::OnceCell<Option<Vec<crate::setdown::Standing>>>,
+}
+
+impl Around {
+    /// [`Engine::body_missing`].
+    fn missing(&self, e: &Engine, tree: &Tree, c: &Controller, ground: Id) -> bool {
+        let of = |t: &Tree| e.body_missing(t, c, ground);
+        let missing = *self.missing.get_or_init(|| of(tree));
+        debug_assert_eq!(missing, of(&tree.frozen()));
+        missing
+    }
+
+    /// [`crate::setdown::bodies_on`], none where it cannot be said.
+    pub(super) fn standing(
+        &self,
+        tree: &Tree,
+        with: (&replica::rules::json::Value, Micros),
+        c: &Controller,
+        ground: Id,
+    ) -> Option<&[crate::setdown::Standing]> {
+        let of = || crate::setdown::bodies_on(tree, with, c, ground).ok();
+        let standing = self.standing.get_or_init(of);
+        debug_assert!(*standing == of());
+        standing.as_deref()
+    }
+}
+
 impl Engine {
     /// Check the return of an explicit fit and a level offset with
-    /// one remaining carrier, including the live pose at commit.
+    /// one remaining carrier, or with everybody's hands off it however
+    /// many held it (#9142), including the live pose at commit.
     pub(super) fn release_descent_clear(
         &self,
         live: &Tree,
@@ -78,7 +111,8 @@ impl Engine {
             && h.from.1 == h.to.1
             && matches!(h.at.1.parts(), [_, 0, _, 0])
             && holds_on(live, carry.activity).is_some_and(|v| {
-                v.load == carry.board && v.phase == grips::CARRY && v.holds.len() == 1
+                v.load == carry.board
+                    && (v.phase == grips::RELEASED || v.phase == grips::CARRY && v.holds.len() == 1)
             })
         {
             let blocked = || {
@@ -261,6 +295,7 @@ impl Engine {
                 return Err(missing_grip());
             }
             hand.feet = stands_on(live, c, carry.ground, id)?;
+            hand.more = reach_more(c, id);
             let actual = if hand.hands.is_some() {
                 held.hands
             } else {
@@ -283,7 +318,7 @@ impl Engine {
         Ok(blocked)
     }
 
-    fn physical_blockers(
+    pub(super) fn physical_blockers(
         &self,
         live: &Tree,
         carry: &Carry,
@@ -291,8 +326,21 @@ impl Engine {
         now: Micros,
         shift: i64,
     ) -> R<Vec<Id>> {
+        self.blockers_about(&Around::default(), live, carry, c, now, shift)
+    }
+
+    /// [`Engine::physical_blockers`], where `around` is of the carry's ground, `live`, `c` and `now`.
+    pub(super) fn blockers_about(
+        &self,
+        around: &Around,
+        live: &Tree,
+        carry: &Carry,
+        c: &Controller,
+        now: Micros,
+        shift: i64,
+    ) -> R<Vec<Id>> {
         let h = carry.hoist.ok_or_else(missing_position)?;
-        if h.rest.0 != carry.ground || self.retirement_checks(live, c, carry, None).1 {
+        if h.rest.0 != carry.ground || around.missing(self, live, c, carry.ground) {
             return Err(missing_position());
         }
         let (ring, [y0, y1]) = carry.lowering_outline(h.to, 0)?;
@@ -313,8 +361,10 @@ impl Engine {
         // All boxes translate together. Read each body at this instant
         // once, then test it against every physical box and the load.
         let rise = (h.at.0.y - h.to.0.y - shift).max(0);
-        crate::setdown::descent_blockers(live, (&self.entries, now), c, carry.ground, &solids, rise)
-            .map_err(|_| missing_position())
+        around
+            .standing(live, (&self.entries, now), c, carry.ground)
+            .and_then(|standing| crate::setdown::blockers_among(standing, &solids, rise).ok())
+            .ok_or_else(missing_position)
     }
 
     /// A body can enter while a checked landing is in flight. Drop
@@ -395,7 +445,19 @@ impl Engine {
                     return None;
                 }
                 stale.remove(&a);
-                let check = elapsed >= STALLED_CLEARABLE;
+                // A part put back by its crew, or handed between levels, is rested where it is, and so is one that the
+                // world moves for a build, put together or taken apart: its crew asked for nothing and is not to hold it
+                // for as long as somebody stands there (#9142).
+                let ends = s.explicit || s.handed() || steps::member_parent(tree, a).is_some();
+                // #11082: one who was asked aside and is there still had its time.
+                let stays = || {
+                    let build = steps::member_parent(tree, a)?;
+                    let Some(sim::activity::Tested::Body(by)) = why.tested else {
+                        return None;
+                    };
+                    Some(self.asked_aside.does_without(build, by, now))
+                };
+                let check = ends && (elapsed >= STALLED_CLEARABLE || stays() == Some(true));
                 if check && now < s.retry_rest {
                     return None;
                 }
@@ -411,6 +473,26 @@ impl Engine {
         }
         for (a, mut why, s) in due {
             if let Some(s) = s {
+                // #9142: handed between levels, the part can be stopped where its crew does not reach it: nobody can
+                // rest it there by hand, and it ends as one that nobody holds.
+                if !(s.explicit && (!s.handed() || self.crew_has_it(tree, c, slots, a, &s))) {
+                    self.way_let_down(tree, c, a, now);
+                    // Down on the ground it is taken up once more and carried to where it lay: near the build it is in
+                    // the others' way. Not while whoever stopped it is still there, and where it fails too it stays:
+                    // it is held over nobody.
+                    let stopped = s.refused_return.as_ref().and_then(|(_, w)| w.tested);
+                    let by = match stopped {
+                        Some(sim::activity::Tested::Body(who)) => {
+                            steps::stands_at(tree, &self.entries, c, who, now).map(|at| (who, at))
+                        }
+                        _ => None,
+                    };
+                    let tries = self.lay_tries.entry(a).or_default();
+                    tries.taken_on = tries.taken_on.max(steps::TAKEN_ON - 1);
+                    tries.kept_by = by;
+                    self.return_notice(tree, a, now, None);
+                    continue;
+                }
                 match self.rest_return(tree, c, slots, town, now, a, &s) {
                     Ok(true) => {
                         self.return_notice(tree, a, now, None);
@@ -503,7 +585,13 @@ impl Engine {
                     self.return_said.remove(&a);
                 }
             }
-            Err(r) => eprintln!("worldd: a return wait could not be said: {r}"),
+            Err(r) => {
+                eprintln!("worldd: a return wait could not be said: {r}");
+                // #9142: that it is over is not tried again at every tick.
+                if why.is_none() {
+                    self.return_said.remove(&a);
+                }
+            }
         }
     }
 
@@ -670,6 +758,11 @@ impl Engine {
             Judged::Refused(_) => {
                 return Err(egress());
             }
+            Judged::Failed => {
+                return Err(wait(
+                    "the landing could not be worked out, and is tried again. Clear the way back",
+                ));
+            }
             Judged::Clear => {}
         }
         // Stage the handoff and release together. A failed effect must not
@@ -683,7 +776,7 @@ impl Engine {
             .map_err(|_| changed())?;
         let start = self.activities.stream.len();
         if self
-            .broke_off(&mut carry, &mut staged, now, here, HELD, Some(s.by))
+            .broke_off(c, &mut carry, &mut staged, now, here, HELD, Some(s.by))
             .is_err()
         {
             self.activities.stream.truncate(start);
@@ -712,6 +805,7 @@ impl Engine {
 mod tests {
     use super::super::turning::support_tests::fixture;
     use super::*;
+    use sim::walk::town::Town;
 
     #[test]
     fn i9398_the_former_return_pose_still_refuses_a_direct_rest() {
@@ -732,6 +826,7 @@ mod tests {
                 feet: Vec3::new(63_174_151, 0, -23_152_029),
                 grip: Vec3::new(1_057_182, 51_000, -561_404),
                 hands: None,
+                more: 0,
                 reach: 2_060_000,
             },
             Carrier {
@@ -739,6 +834,7 @@ mod tests {
                 feet: Vec3::new(63_909_824, 0, -24_839_888),
                 grip: Vec3::new(-1_057_182, 51_000, 561_404),
                 hands: None,
+                more: 0,
                 reach: 2_060_000,
             },
         ];
@@ -939,6 +1035,42 @@ mod tests {
         }
     }
 
+    /// #11174: a build's lift that also drew its load in to its carriers has no straight way back. Ended, it comes down
+    /// from where it is, and is not held for as long as they stand there.
+    #[test]
+    fn a_held_lift_that_drew_its_load_in_comes_down_from_where_it_is() {
+        for off in [0, 1, 250_000] {
+            let (mut e, mut tree, c, _, mut carry) = interrupted_pickup();
+            let a = carry.activity;
+            let mut now = 6_000_000;
+            e.judges = true;
+            let h = carry.hoist.as_mut().unwrap();
+            h.from.0.x += off;
+            h.rest.1.x += off;
+            h.at.0.x += off / 2;
+            let held = h.at.0;
+            e.carries.insert(a, carry);
+            for _ in 0..4 {
+                e.end_lift(&c, &mut tree, a, now);
+                if e.carries[&a].lowering() {
+                    break;
+                }
+                let kept = e.kept.get(&a).map(|k| k.0);
+                let asked = e.assembled().0.pop();
+                let asked = asked.unwrap_or_else(|| panic!("{off}: held for good, {kept:?}"));
+                now += 50_000;
+                e.probe_answered(&asked, Some(Ok(())), None, now);
+            }
+            let k = &e.carries[&a];
+            assert!(k.lowering(), "{off}: {:?}", e.kept.get(&a));
+            let h = k.hoist.unwrap();
+            assert_eq!(h.at.0, held, "{off}: from where it is");
+            let back = matches!(h.phase, sim::activity::carry::Phase::Release(LIFT_RETURN));
+            assert_eq!(back, off == 0, "{off}: {:?}", h.phase);
+            assert!(apart(h.to.0, held) <= 1_000_000, "{off}: {:?}", h.to);
+        }
+    }
+
     #[test]
     fn i9419_a_changed_hand_invalidates_the_old_release() {
         let (mut e, mut tree, c, _, mut carry) = interrupted_pickup();
@@ -962,6 +1094,25 @@ mod tests {
         let fresh = e.assembled().0.pop().unwrap();
         assert_eq!(release_hands(&fresh.effects, a).unwrap().holds, hands.holds);
         assert!(!e.fit_landing_occupied(&tree, &fresh, Some(&c), end + 50_000));
+    }
+
+    /// #10427: a leave that waits for a lift going back down runs again when that is not looked at again yet, too.
+    #[test]
+    fn i10427_a_leave_runs_again_though_the_way_back_down_is_not_looked_at_yet() {
+        let (mut e, tree, _, act, mut carry) = interrupted_pickup();
+        let a = carry.activity;
+        let (_, end) = carry
+            .release(&tree, 6_000_000, carry.ground, None, LIFT_RETURN)
+            .unwrap()
+            .unwrap();
+        e.prepare_landing(&tree, a, carry, end).unwrap();
+        let ready = e.assembled().0.pop().unwrap();
+        e.hold(a, &act);
+        assert!(e.reruns().is_empty(), "it waits for the landing");
+        assert!(e.goes_back_later(&ready));
+        assert!(e.carries.contains_key(&a), "the crew holds on");
+        let again: Vec<Id> = e.reruns().iter().map(|a| a.id).collect();
+        assert_eq!(again, [act.id]);
     }
 
     #[test]
@@ -1058,52 +1209,183 @@ mod tests {
             .unwrap();
     }
 
+    /// When the load of [`going_down_over`] sets off, world µs.
+    const SETS_OFF: Micros = 6_000_000;
+
+    /// A crew's load on its way down from [`SETS_OFF`] on, over one body outside the crew, private to a Soul when
+    /// `hidden`: with the crew and that body.
+    fn going_down_over(hidden: bool) -> (Engine, Tree, Controller, Town, Id, Id) {
+        use super::super::turning::support_tests::{board_fixture, town};
+        let under = Some(Vec3::new(0, 0, 0));
+        let (mut e, mut tree, c, act) = board_fixture(under, 400_000, 0, 0, true, false);
+        let a = act.target.unwrap();
+        let who = c.ids().find(|b| !e.member(a, *b)).expect("SETUP: a third");
+        if hidden {
+            for (field, to) in [
+                (replica::who_may::F_ACCESS, Value::Uint(2)),
+                (replica::who_may::F_OWNER, act.soul.to_value()),
+            ] {
+                mark(&e, &mut tree, who, field, to);
+            }
+        }
+        let town = town(&e, &tree, &act);
+        let mut carry = e.carries.remove(&a).unwrap();
+        let ground = carry.ground;
+        // As thick as its box says ([`i9397_a_low_footprint_is_checked_again_on_reuse_and_at_commit`]).
+        carry.load.middle.y = 20_000;
+        carry.load.half.y = 20_000;
+        carry.held = Some((Vec3::ZERO, replica::pose::Quat::IDENTITY));
+        carry.load = carry
+            .load
+            .held_at(Vec3::ZERO, replica::pose::Quat::IDENTITY)
+            .unwrap();
+        carry.release(&tree, SETS_OFF, ground, None, HELD).unwrap();
+        e.carries.insert(a, carry);
+        e.activities.next = tree.next();
+        e.activities.stream.clear();
+        (e, tree, c, town, a, who)
+    }
+
+    /// Each `souls:set-down-waiting` that `e` wrote: its reason (field 3) and who is in the way (field 5).
+    fn waits_said(e: &Engine) -> Vec<(Value, Value)> {
+        e.out
+            .iter()
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|e| e.name.as_str() == "souls:set-down-waiting")
+            .map(|e| (e.fields[&3].clone(), e.fields[&5].clone()))
+            .collect()
+    }
+
+    /// #9914: a load that stops and goes on again as somebody passes under it says so once, not at each stop; and one
+    /// that stays stopped says who is in its way when that is somebody else for three seconds.
+    #[test]
+    fn i9914_a_lowering_that_stops_again_is_not_said_each_time_and_another_in_its_way_is() {
+        use super::super::turning::support_tests::humanoid;
+        use sim::activity::carry::HOIST_TICK;
+        let (mut e, tree, mut c, town, a, who) = going_down_over(false);
+        let mut slots = sim::slots::Slots::new();
+        let mut now = SETS_OFF;
+        let mut ticks = |e: &mut Engine, c: &mut Controller, n: u32| {
+            for _ in 0..n {
+                now += HOIST_TICK;
+                e.tick(&tree, c, &mut slots, &town, now);
+            }
+        };
+        let build = c.build(who).unwrap();
+        let stood = *c.body(who).unwrap();
+        let away = Vec3::new(8_000_000, 0, 0);
+        let put = |c: &mut Controller, id: Id, at: Vec3| {
+            let mut body = stood;
+            (body.id, body.pose.position) = (id, at);
+            c.remove(id);
+            c.add_built(humanoid(), body, build).unwrap();
+        };
+        for k in 0..6 {
+            put(&mut c, who, stood.pose.position);
+            ticks(&mut e, &mut c, 2);
+            assert!(e.carries[&a].descent_waiting(), "stop {k}");
+            put(&mut c, who, away);
+            ticks(&mut e, &mut c, 1);
+            assert!(
+                !e.carries[&a].descent_waiting(),
+                "it goes on after stop {k}"
+            );
+        }
+        let said = waits_said(&e);
+        println!("K9914 six stops: {} words", said.len());
+        let named = |v: Value| Value::Array(vec![v]);
+        let way: Vec<_> = said.iter().map(|w| w.1.clone()).collect();
+        assert_eq!(way, [named(who.to_value())], "the first of six stops");
+        // It stops for the same one. Another, that the crew may not see, comes under it, and the first one goes.
+        put(&mut c, who, stood.pose.position);
+        ticks(&mut e, &mut c, 2);
+        let other = Id::new(who.scope(), 90_000).unwrap();
+        put(&mut c, other, stood.pose.position);
+        put(&mut c, who, away);
+        ticks(&mut e, &mut c, 40);
+        assert_eq!(waits_said(&e).len(), 1, "two seconds");
+        ticks(&mut e, &mut c, 40);
+        assert!(
+            e.carries[&a].descent_waiting(),
+            "it waits for the other one"
+        );
+        let way: Vec<_> = waits_said(&e).into_iter().map(|w| w.1).collect();
+        let somebody = Value::Text(replica::encode::Name::new("souls:somebody").unwrap());
+        assert_eq!(
+            way,
+            [named(who.to_value()), named(somebody)],
+            "four seconds"
+        );
+    }
+
+    /// #9914: what a crew was told ends with its load's way down, though nothing else is carried in the world: its next
+    /// load, stopped by the same body, is said as the first was.
+    #[test]
+    fn i9914_the_same_crews_next_load_is_told_anew() {
+        let (mut e, tree, mut c, town, a, who) = going_down_over(false);
+        let mut slots = sim::slots::Slots::new();
+        let mut now = SETS_OFF;
+        let mut ticks = |e: &mut Engine, n: u32| {
+            for _ in 0..n {
+                now += sim::activity::carry::HOIST_TICK;
+                e.tick(&tree, &mut c, &mut slots, &town, now);
+            }
+        };
+        let next = e.carries[&a].planning_copy();
+        ticks(&mut e, 2);
+        assert!(e.carries[&a].descent_waiting(), "it stops");
+        assert_eq!(waits_said(&e).len(), 1);
+        // It lies, and nothing is carried.
+        e.carries.remove(&a);
+        ticks(&mut e, 1);
+        e.carries.insert(a, next);
+        ticks(&mut e, 2);
+        assert!(e.carries[&a].descent_waiting(), "the next one stops");
+        let named = Value::Array(vec![who.to_value()]);
+        let way: Vec<_> = waits_said(&e).into_iter().map(|w| w.1).collect();
+        assert_eq!(way, [named.clone(), named], "each of them is said");
+    }
+
+    /// #9914: a kept load whose reason changes with the same bodies in its way, or none, says so; who stands there now
+    /// is kept for the engine while the word on it is held back; and one who asks then is told.
+    #[test]
+    fn i9914_a_kept_load_says_another_reason_and_holds_back_who_only_passes() {
+        let (mut e, mut tree, c, act) = fixture(Some(Vec3::new(0, 0, 4_000_000)), 400_000);
+        let a = act.target.unwrap();
+        let load = holds_on(&tree, a).unwrap().load;
+        let passer = c.ids().find(|b| !e.member(a, *b)).expect("SETUP: a third");
+        let start = e.activities.stream.len();
+        let mut say = |e: &mut Engine, rule, who: &[Id], at: Micros| {
+            let by = (at, Actor::World, Cause::World);
+            let who = who.iter().copied().collect();
+            e.say_waiting(&mut tree, (a, load), (rule, HELD), (None, None), who, by);
+            e.activities.stream.len() - start
+        };
+        let (one, two) = (replica::edit::BURIES, replica::edit::CUTS_OFF);
+        assert_eq!(say(&mut e, one, &[], 5_000_000), 1);
+        assert_eq!(say(&mut e, one, &[], 5_050_000), 1, "said once");
+        assert_eq!(say(&mut e, two, &[], 5_100_000), 2, "another reason");
+        assert_eq!(say(&mut e, two, &[passer], 5_150_000), 2, "held back");
+        assert_eq!(e.waiting_said[&a], BTreeSet::from([passer]), "it is there");
+        e.load_wait_asked(a);
+        assert_eq!(say(&mut e, two, &[passer], 5_200_000), 3, "asked");
+        assert_eq!(say(&mut e, two, &[], 5_250_000), 3, "it has gone");
+        assert!(e.waiting_said[&a].is_empty(), "nobody is there");
+    }
+
     /// #9563: a load going down that stops for somebody under it says who that is: "somebody" for one its crew may not
     /// see.
     #[test]
     fn a_lowering_that_waits_for_somebody_under_it_says_who() {
-        use super::super::turning::support_tests::{board_fixture, town};
         for hidden in [false, true] {
-            let under = Some(Vec3::new(0, 0, 0));
-            let (mut e, mut tree, mut c, act) = board_fixture(under, 400_000, 0, 0, true, false);
-            let a = act.target.unwrap();
-            let who = c.ids().find(|b| !e.member(a, *b)).expect("SETUP: a third");
-            if hidden {
-                for (field, to) in [
-                    (replica::who_may::F_ACCESS, Value::Uint(2)),
-                    (replica::who_may::F_OWNER, act.soul.to_value()),
-                ] {
-                    mark(&e, &mut tree, who, field, to);
-                }
-            }
-            let town = town(&e, &tree, &act);
-            let mut carry = e.carries.remove(&a).unwrap();
-            let (now, ground) = (6_000_000, carry.ground);
-            // As thick as its box says ([`i9397_a_low_footprint_is_checked_again_on_reuse_and_at_commit`]).
-            carry.load.middle.y = 20_000;
-            carry.load.half.y = 20_000;
-            carry.held = Some((Vec3::ZERO, replica::pose::Quat::IDENTITY));
-            carry.load = carry
-                .load
-                .held_at(Vec3::ZERO, replica::pose::Quat::IDENTITY)
-                .unwrap();
-            carry.release(&tree, now, ground, None, HELD).unwrap();
-            e.carries.insert(a, carry);
-            e.activities.next = tree.next();
-            e.activities.stream.clear();
+            let (mut e, tree, mut c, town, a, who) = going_down_over(hidden);
             let mut slots = sim::slots::Slots::new();
             for n in 1..4 {
-                let at = now + n * sim::activity::carry::HOIST_TICK;
+                let at = SETS_OFF + n * sim::activity::carry::HOIST_TICK;
                 e.tick(&tree, &mut c, &mut slots, &town, at);
                 assert!(e.carries[&a].descent_waiting(), "it waits for that one");
             }
-            let said: Vec<_> = e
-                .out
-                .iter()
-                .flat_map(|e| e.events.iter().flatten())
-                .filter(|e| e.name.as_str() == "souls:set-down-waiting")
-                .map(|e| (e.fields[&3].clone(), e.fields[&5].clone()))
-                .collect();
+            let said = waits_said(&e);
             let why = Value::Bytes(b"part.way-back-held".to_vec());
             let named = match hidden {
                 true => Value::Text(replica::encode::Name::new("souls:somebody").unwrap()),
@@ -1288,6 +1570,158 @@ mod tests {
         let container = tree.node(tree.handle(parent).unwrap()).unwrap();
         e.closed.insert(plain(container.kind().as_str()).to_owned());
         assert_eq!(e.return_blocker(&tree, a, &named), hidden);
+    }
+
+    /// #9142: a way back that stays blocked holds for a minute and then ends, also where the crew does not reach its
+    /// part: handed between levels and stopped 3 m up, it comes down. One its crew reaches, and one nobody apart took
+    /// hold of on its way, are the crew's to rest: they do not end so.
+    #[test]
+    fn i9142_a_way_back_that_stays_blocked_out_of_its_crews_reach_comes_down() {
+        use super::super::turning::support_tests::town;
+        use replica::pose::Quat;
+        const SINCE: Micros = 6_000_000;
+        for (handed, high, ends) in [
+            (true, 3_000_000, true),
+            (true, 1_050_000, false),
+            (false, 3_000_000, false),
+        ] {
+            let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+            let a = act.target.unwrap();
+            let third = c.ids().find(|b| !e.member(a, *b));
+            let ask = Ask {
+                soul: act.soul,
+                intent: act.id,
+                at: 5_000_000,
+            };
+            e.activities.next = tree.next();
+            e.activities.start(&mut tree, &mut c, ask, a).unwrap();
+            let town = town(&e, &tree, &act);
+            let carry = e.carries.remove(&a).unwrap();
+            let mut asm = Assembly::new(e.header.clone(), e.rules.clone(), Default::default());
+            asm.stopped_on_its_way_back(
+                (a, carry.board, carry.ground),
+                third.filter(|_| handed),
+                (Vec3::new(0, high, 0), Quat::IDENTITY),
+                (SINCE, wait("somebody is there").into()),
+            );
+            e.asm = Some(asm);
+            e.fed_holds.insert(a, holds_on(&tree, a).unwrap());
+            let slots = Slots::new();
+            for (s, stands) in [(59, true), (60, !ends)] {
+                e.blocked_returns(&mut tree, &mut c, &slots, &town, SINCE + s * 1_000_000);
+                let still = e.asm.as_ref().unwrap().paused_fit(a).is_some();
+                assert_eq!(still, stands, "{s} s, {high} µm up, handed {handed}");
+                let down = e.carries.get(&a).is_some_and(Carry::lowering);
+                assert_eq!(down, !stands, "kept: {:?}", e.kept.get(&a));
+            }
+        }
+    }
+
+    /// #9142: a part on its way out of its place that a body stands under says so once it has waited ten seconds, naming
+    /// that body. Two who take it out by themselves go on holding it. Of a build it comes down after a minute, beside
+    /// that body, and its crew is free.
+    #[test]
+    fn i9142_a_way_out_that_somebody_stands_under_is_told_and_a_builds_ends() {
+        for build in [false, true] {
+            way_out_over_somebody(build);
+        }
+    }
+
+    /// #9142: a part laid down on its way is left there once its crew was refused it for a minute with no way given in
+    /// between, a way anew each time, or for three minutes in all.
+    #[test]
+    fn i9142_a_part_on_its_way_is_left_lying_after_a_minute_without_a_way() {
+        const S: Micros = 1_000_000;
+        let mut tries = super::super::LayTries::default();
+        let mut at = |goes, s: Micros| tries.left_lying(goes, s * S);
+        assert!(!at(false, 0) && !at(false, 59));
+        // A walk of a minute and a half, and refused once more: that is a new minute.
+        assert!(!at(true, 59) && !at(false, 150) && !at(false, 179));
+        assert!(at(false, 180), "three minutes in all");
+        tries.took_up_again();
+        let mut at = |goes, s: Micros| tries.left_lying(goes, s * S);
+        assert!(!at(false, 500) && !at(false, 559) && at(false, 560));
+    }
+
+    fn way_out_over_somebody(build: bool) {
+        use super::super::turning::support_tests::{crews_fixture, town};
+        use replica::pose::Quat;
+        use sim::activity::Tested;
+        const SINCE: Micros = 6_000_000;
+        // As a rail: a load without a thickness is judged nowhere.
+        let rail = r#"{"format": "souls-entry/1", "kind": "souls:board", "owner": "thing",
+            "points": {"a": {"role": "grip", "at_mm": [-1200, 50, 0]},
+                       "b": {"role": "grip", "at_mm": [1200, 50, 0]}},
+            "geometry": {"bounds_mm": [2500, 100, 100]}}"#;
+        let rail = replica::rules::json::parse(rail).unwrap();
+        let (mut e, mut tree, mut c, mut acts) =
+            crews_fixture(None, 300_000, 0, &[0], false, false, Some(&rail), None);
+        let act = acts.remove(0);
+        let a = act.target.unwrap();
+        let under = c.ids().find(|b| !e.member(a, *b)).expect("SETUP: a third");
+        let ask = Ask {
+            soul: act.soul,
+            intent: act.id,
+            at: 5_000_000,
+        };
+        e.activities.next = tree.next();
+        e.activities.start(&mut tree, &mut c, ask, a).unwrap();
+        let town = town(&e, &tree, &act);
+        let carry = e.carries.remove(&a).unwrap();
+        if build {
+            let of = vec![(steps::F_MEMBER_ACTIVITY, carry.ground.to_value())];
+            e.activities.next = tree.next();
+            e.set_goal(&mut tree, 5_500_000, a, of).unwrap();
+        }
+        let (mut body, size) = (*c.body(under).unwrap(), c.build(under).unwrap());
+        body.pose.position = Vec3::ZERO;
+        assert!(c.remove(under));
+        c.add_built(super::super::turning::support_tests::humanoid(), body, size)
+            .unwrap();
+        let mut asm = Assembly::new(e.header.clone(), e.rules.clone(), Default::default());
+        let why = Wait {
+            refusal: wait("somebody is there"),
+            tested: Some(Tested::Body(under)),
+        };
+        asm.stopped_on_its_way_back(
+            (a, carry.board, carry.ground),
+            None,
+            (Vec3::new(0, 1_756_000, 0), Quat::IDENTITY),
+            (SINCE, why),
+        );
+        asm.explicit_return(a).unwrap().explicit = false;
+        assert_eq!(asm.held_up(a).map(|h| h.by), Some(under));
+        e.asm = Some(asm);
+        e.fed_holds.insert(a, holds_on(&tree, a).unwrap());
+        let start = e.activities.stream.len();
+        for (s, times) in [(9, 0), (10, 1), (59, 1), (60, 1), (300, 1)] {
+            if build && s >= 60 {
+                let slots = Slots::new();
+                e.blocked_returns(&mut tree, &mut c, &slots, &town, SINCE + s * 1_000_000);
+                assert!(e.asm.as_ref().unwrap().held_up(a).is_none(), "{s} s");
+                let carry = e.carries.get(&a).expect("it comes down");
+                assert!(carry.lowering(), "kept: {:?}", e.kept.get(&a));
+                let to = carry.hoist.unwrap().to.0;
+                assert!(apart(to, Vec3::ZERO) > 280_000, "not onto them: {to:?}");
+                return;
+            }
+            let slots = Slots::new();
+            e.blocked_returns(&mut tree, &mut c, &slots, &town, SINCE + s * 1_000_000);
+            let said: Vec<_> = e.activities.stream[start..]
+                .iter()
+                .flat_map(|w| w.events.iter().flatten())
+                .filter(|v| v.name.as_str() == "souls:member-waiting")
+                .collect();
+            assert_eq!(said.len(), times, "{s} s: {said:?}");
+            let named = format!("{} is in the way", show(under));
+            let told = |v: &Value| match v {
+                Value::Bytes(b) => String::from_utf8_lossy(b).contains(&named),
+                _ => false,
+            };
+            let all = said.iter().all(|w| w.fields.values().any(told));
+            assert!(all, "{said:?}");
+            assert!(e.asm.as_ref().unwrap().held_up(a).is_some(), "{s} s");
+        }
     }
 
     /// #9552: whose leave waits, who leaves a load held and who is walked clear after its leave are named by the one

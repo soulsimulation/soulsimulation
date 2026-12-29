@@ -3,6 +3,7 @@
 //! basket picked into from a planter, and the planter's own soil, which takes four portions of compost, and its weeds.
 //! Before, nothing emptied any of them, and the act was refused for the rest of the thing's life.
 //! And what runs out is filled again (#9884): the blank notices of a notice board and a pin board, and a camp soup pot.
+//! And a ripe planter is picked by hand when there is no basket (#9893).
 //!
 //! `cargo test -p worldd --test acts amounts_empty -- --nocapture`.
 use super::*;
@@ -38,6 +39,9 @@ fn entry_of(kind: &str) -> Json {
             include_str!("../../../../../content/kinds/together/harvest_together.json")
         }
         "eden:basket" => include_str!("../../../../../content/kinds/garden/basket.json"),
+        "eden:harvest_basket" => {
+            include_str!("../../../../../content/kinds/garden/harvest_basket.json")
+        }
         "eden:tomato" => include_str!("../../../../../content/kinds/garden/tomato.json"),
         "eden:compost_bin" => include_str!("../../../../../content/kinds/garden/compost_bin.json"),
         "eden:weed_bundle" => include_str!("../../../../../content/kinds/garden/weed_bundle.json"),
@@ -46,6 +50,7 @@ fn entry_of(kind: &str) -> Json {
         }
         "eden:workbench" => include_str!("../../../../../content/kinds/furniture/workbench.json"),
         "eden:pot" => include_str!("../../../../../content/kinds/kitchen/pot.json"),
+        "eden:hand_spindle" => include_str!("../../../../../content/kinds/fibre/hand_spindle.json"),
         ask_first::POST => ask_first::POST_ENTRY,
         "eden:notice_board" => {
             include_str!("../../../../../content/kinds/calendar/notice_board.json")
@@ -55,8 +60,21 @@ fn entry_of(kind: &str) -> Json {
         "eden:camp_soup_pot" => {
             include_str!("../../../../../content/kinds/food/camp_soup_pot.json")
         }
+        "eden:wardrobe" => include_str!("../../../../../content/kinds/storage/wardrobe.json"),
         "eden:soup_bowl" => include_str!("../../../../../content/kinds/food/soup_bowl.json"),
-        _ => panic!("no entry of {kind}"),
+        "eden:dumbbell_kit" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_kit.json")
+        }
+        "eden:dumbbell_2kg" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_2kg.json")
+        }
+        "eden:dumbbell_6kg" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_6kg.json")
+        }
+        "eden:dumbbell_10kg" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_10kg.json")
+        }
+        _ => benches_refilled::text_of(kind),
     };
     // The planter's three days until its weeds are back are three seconds here, and a board's hour is thirty.
     let mut text = text
@@ -72,7 +90,15 @@ fn entry_of(kind: &str) -> Json {
 }
 
 /// What the acts here make.
-const MADE: [&str; 3] = ["eden:tomato", "eden:weed_bundle", "eden:calendar_entry"];
+const MADE: [&str; 7] = [
+    "eden:tomato",
+    "eden:weed_bundle",
+    "eden:calendar_entry",
+    "eden:clay_vase",
+    "eden:dumbbell_2kg",
+    "eden:dumbbell_6kg",
+    "eden:dumbbell_10kg",
+];
 
 /// The kinds of `things`, and those their acts make.
 fn kinds_of(things: &[Thing]) -> Vec<&'static str> {
@@ -230,10 +256,8 @@ impl Round {
         let mut loaded = Vec::new();
         for kind in kinds_of(&things) {
             let entry = entry_of(kind);
-            let slots = match kind {
-                "eden:ash_hearth" | "eden:planter" | "eden:school_desk" | "eden:camp_soup_pot" => 1,
-                _ => 0,
-            };
+            // No round here uses more than one place of a thing, its slot 1.
+            let slots = u64::from(entry.get("slots").is_some());
             rules.kinds.insert(
                 pinned(kind),
                 Kind {
@@ -317,7 +341,9 @@ impl Round {
     /// The act that the last refusal names as the next one, as a Soul reads it.
     fn way(&self) -> String {
         let (_, next) = self.why.rsplit_once("; next: ").expect("a next act named");
-        next.to_owned()
+        // (or to wait, where a refill is on its way)
+        let act = next.split_once(", or ").map_or(next, |(act, _)| act);
+        act.to_owned()
     }
 
     /// `seconds` more, in which nobody acts.
@@ -429,6 +455,32 @@ fn a_full_ash_bucket_is_taken_off_the_hearth_emptied_and_set_back() {
     r.world.stop();
 }
 
+/// #10154: the spindle's `amount` states that it is 1 when the act leaves it out. One said is as it is said.
+#[test]
+fn i10154_a_portion_is_spun_with_no_amount_said() {
+    println!("a hand spindle with three portions of fibre");
+    let mut r = Round::new(vec![(
+        it(),
+        "eden:hand_spindle",
+        it_at(),
+        count(28, 3),
+        None,
+    )]);
+    r.act(it(), "spin_soft", &[], 20);
+    assert_eq!(r.ends(), ["spin_soft: yes"]);
+    assert_eq!(r.field(it(), 28), Some(Value::Uint(2)), "one portion less");
+    assert_eq!(r.field(it(), 29), Some(Value::Uint(1)), "one more spun");
+    r.act(it(), "spin_soft", &[("amount", Value::Uint(2))], 20)
+        .act(it(), "spin_soft", &[], 20);
+    assert_eq!(
+        r.ends(),
+        ["spin_soft: yes", "spin_soft: yes", "spin_soft: not_enough"]
+    );
+    assert_eq!(r.field(it(), 28), Some(Value::Uint(0)), "two as said");
+    assert_eq!(r.field(it(), 29), Some(Value::Uint(3)));
+    r.world.stop();
+}
+
 #[test]
 fn a_dosed_mug_is_emptied() {
     println!("a mug with a dose of grounds");
@@ -500,6 +552,74 @@ fn a_full_basket_gives_up_a_tomato_and_is_picked_into_again() {
     assert_eq!(r.ends(), ["pick: no_room", "take_out: yes", "pick: yes"]);
     assert_eq!(r.field(basket, 28), Some(Value::Uint(6)));
     assert_eq!(r.held().len(), 1, "the tomato in the hand");
+    r.world.stop();
+}
+
+#[test]
+fn ripe_tomatoes_are_picked_by_hand_and_eaten() {
+    println!("a planter with two ripe tomatoes, a harvest basket beside it");
+    let mut two = planter("fruiting", 0);
+    two.3.insert(31, Value::Uint(2));
+    let mut r = Round::new(vec![
+        two,
+        (
+            beside(),
+            "eden:harvest_basket",
+            beside_at(),
+            count(28, 0),
+            None,
+        ),
+    ]);
+    r.act(it(), "pick", &[], 10);
+    assert!(r.why.contains("pick_one"), "it says by hand: {}", r.why);
+    r.act(it(), "pick_last", &[], 10);
+    let way = r.way();
+    r.act(it(), &way, &[], 10);
+    let held = r.held();
+    let [tomato] = held[..] else {
+        panic!("a tomato in the hand: {held:?}")
+    };
+    r.act(tomato, "eat", &[], 10).act(it(), "pick_one", &[], 10);
+    assert!(r.why.contains("pick_last"), "it says the last: {}", r.why);
+    r.act(it(), "pick_last", &[], 10);
+    assert_eq!(
+        r.ends(),
+        [
+            "pick: field_differs",
+            "pick_last: field_differs",
+            "pick_one: yes",
+            "eat: yes",
+            "pick_one: field_differs",
+            "pick_last: yes"
+        ]
+    );
+    assert_eq!(r.field(tomato, 28), Some(Value::Uint(0)), "eaten");
+    assert_eq!(r.held().len(), 2, "the second one in the other hand");
+    assert_eq!(r.field(it(), 31), Some(Value::Uint(0)));
+    assert_eq!(
+        r.field(it(), 29),
+        Some(Value::Text(name("eden:flowering"))),
+        "it flowers again"
+    );
+    r.world.stop();
+}
+
+#[test]
+fn a_planter_is_picked_into_a_harvest_basket() {
+    println!("a fruiting planter, an empty harvest basket beside it");
+    let mut r = Round::new(vec![
+        planter("fruiting", 0),
+        (
+            beside(),
+            "eden:harvest_basket",
+            beside_at(),
+            count(28, 0),
+            None,
+        ),
+    ]);
+    r.act(it(), "pick", &[], 10);
+    assert_eq!(r.ends(), ["pick: yes"]);
+    assert_eq!(r.field(beside(), 28), Some(Value::Uint(3)));
     r.world.stop();
 }
 
@@ -585,7 +705,10 @@ fn posted_from_an_empty_board(kind: &'static str) {
             "post: yes".to_owned()
         ]
     );
-    assert_eq!(r.field(it(), 28), Some(Value::Uint(23)), "of 24 new ones");
+    // (the world's own refill, on its way since the board was empty, may have filled it again by now)
+    let sets: Vec<Value> = r.sets(it(), 28).into_iter().map(|(_, to)| to).collect();
+    let new = [Value::Uint(24), Value::Uint(23)];
+    assert!(sets.starts_with(&new), "of 24 new ones: {sets:?}");
     assert!(r.field(notice, 30).is_some(), "its words are on it");
     let now = replay(&r.initial, &r.store);
     assert_eq!(linked(&now, notice, "poster"), 1, "posted by the walker");
@@ -600,6 +723,53 @@ fn an_event_is_posted_from_a_notice_board_with_no_blanks_left() {
 #[test]
 fn an_event_is_posted_from_a_pin_board_with_no_blanks_left() {
     posted_from_an_empty_board("eden:pin_board");
+}
+
+/// A notice that is blank goes back on a board, also on a full one, and is out of the world; with words on it, it does
+/// not (#9927).
+#[test]
+fn a_notice_taken_down_is_put_back_on_the_board() {
+    println!("a full notice board");
+    let mut r = Round::new(vec![(
+        it(),
+        "eden:notice_board",
+        it_at(),
+        count(28, 24),
+        None,
+    )]);
+    r.act(it(), "take_notice", &[], 10);
+    let held = r.held();
+    let [notice] = held[..] else {
+        panic!("a notice in the hand: {held:?}")
+    };
+    let words = Value::Map([(worldd::words::WORDS, Value::Bytes(b"Tea at four".to_vec()))].into());
+    let posted = [
+        ("words", words),
+        ("start", Value::Uint(3_600_000_000)),
+        ("end", Value::Uint(7_200_000_000)),
+    ];
+    r.act(notice, "post", &posted, 10)
+        .act(notice, "put_back", &[], 10);
+    let way = r.way();
+    // The board is full again before the notice comes back.
+    r.wait(30);
+    assert_eq!(r.field(it(), 28), Some(Value::Uint(24)));
+    r.act(notice, &way, &[], 10)
+        .act(notice, "put_back", &[], 10);
+    assert_eq!(
+        r.ends(),
+        [
+            "take_notice: yes",
+            "post: yes",
+            "put_back: field_differs",
+            "take_down: yes",
+            "put_back: yes"
+        ]
+    );
+    assert!(r.held().is_empty(), "the hand is free");
+    let now = replay(&r.initial, &r.store);
+    assert!(now.tree().handle(notice).is_none(), "out of the world");
+    r.world.stop();
 }
 
 #[test]
@@ -625,6 +795,29 @@ fn a_board_is_full_again_an_hour_after_the_first_notice_taken() {
         assert!((30_000_000..30_200_000).contains(&after), "{after} µs");
         r.world.stop();
     }
+}
+
+/// A stock begun low on purpose stays as it was set for as long as nobody takes from it, longer than its refill takes; one
+/// that holds none is filled (#10483).
+#[test]
+fn i10483_a_wardrobe_begun_with_three_keeps_three_and_an_empty_one_is_filled() {
+    let empty = beside();
+    let further = Vec3::new(it_at().x + 2_000_000, 0, it_at().z);
+    let mut r = Round::new(vec![
+        (it(), "eden:wardrobe", it_at(), count(29, 3), None),
+        (empty, "eden:wardrobe", further, count(29, 0), None),
+    ]);
+    r.wait(620);
+    let (three, none) = (r.sets(it(), 29), r.sets(empty, 29));
+    println!("#10483 {three:?}, {none:?}");
+    assert_eq!(r.field(it(), 29), Some(Value::Uint(3)));
+    assert!(three.is_empty(), "nothing was written of it: {three:?}");
+    let [(at, full)] = &none[..] else {
+        panic!("filled once: {none:?}")
+    };
+    assert_eq!(full, &Value::Uint(6));
+    assert!((600_000_000..601_000_000).contains(at), "{at} µs");
+    r.world.stop();
 }
 
 #[test]
@@ -661,5 +854,34 @@ fn a_soup_pot_that_is_served_out_is_filled_and_cooked_again() {
     r.world.stop();
 }
 
+/// #11555: each of the kit's three dumbbells is taken apart from the hand that built it, and the kit has all its parts
+/// again. Before, the act took one that lay on the ground, which the world lets nobody take away (`not-held`).
+#[test]
+fn a_dumbbell_is_built_taken_apart_and_the_next_one_built() {
+    let kit = BTreeMap::from([(28, Value::Uint(1)), (29, Value::Uint(4))]);
+    let mut r = Round::new(vec![(it(), "eden:dumbbell_kit", it_at(), kit, None)]);
+    for kg in ["2kg", "6kg", "10kg"] {
+        r.act(it(), &format!("assemble_{kg}"), &[], 20);
+        assert_eq!(r.field(it(), 28), Some(Value::Uint(0)), "{kg}: its handle");
+        assert_eq!(r.held().len(), 1, "{kg}: in the hand");
+        r.act(it(), &format!("take_apart_{kg}"), &[], 20);
+        assert_eq!(r.held(), [], "{kg}: taken apart");
+        assert_eq!(r.field(it(), 28), Some(Value::Uint(1)), "{kg}: the handle");
+        assert_eq!(r.field(it(), 29), Some(Value::Uint(4)), "{kg}: the plates");
+    }
+    assert!(r.said.iter().all(|(_, end)| end.is_ok()), "{:?}", r.ends());
+    // With none in the hand it says so.
+    r.act(it(), "take_apart_2kg", &[], 20);
+    assert_eq!(
+        r.ends().last().map(String::as_str),
+        Some("take_apart_2kg: thing.none-selected")
+    );
+    r.world.stop();
+}
+
 #[path = "ask_first.rs"]
 mod ask_first;
+
+/// A bench whose supply is used up is filled again by hand (#9918).
+#[path = "benches_refilled.rs"]
+mod benches_refilled;

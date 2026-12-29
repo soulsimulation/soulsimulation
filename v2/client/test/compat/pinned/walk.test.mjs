@@ -251,34 +251,43 @@ for (const r of [pin, ...pin.supported].filter((_, i) => i % parts === part)) {
     const A = await aClient(r, set, w, origin, alder, `alder-${r.version}`);
     const B = await aClient(r, set, w, origin, named('Birch', r), `birch-${r.version}`);
     await looked(A.run); await looked(B.run);
-    const inbox = async (x) => (await x.run(['pending'])).d?.inbox?.items ?? [];
+    // the word among the kept ones, or, by a client that was away under a minute (0.6.39 on), among what was just heard
+    const given = async (x, text) => {
+      const d = (await x.run(['pending'])).d, heard = (d?.events ?? []).find((e) => e.kind === 'heard' && (e.words ?? e.quoted) === text);
+      return heard ? { heard, note: d.note } : (d?.inbox?.items ?? []).find((i) => i.words === text);
+    };
 
-    // The gateway keeps words for A once A's body is in the world (it looks every 2 s): it does when a word B
-    // whispers while A is here reaches A's client through the kept inbox.
-    const warm = `warm-up whisper while Alder is here (${r.version})`;
-    await waitFor("the gateway keeping words for Alder", async () => {
-      const said = await B.run(['whisper', alder, warm]);
-      assert.equal(said.d?.ok, true, said.said);
-      for (const until = Date.now() + 3000; Date.now() < until; await new Promise((ok) => setTimeout(ok, 200))) {
-        if ((await inbox(A)).some((i) => i.words === warm)) return true;
-      }
-      return false;
-    }, 40_000);
-
-    // A's owner's computer goes away: its client stops. B whispers to A; the gateway keeps it.
+    // A's owner's computer goes away: its client stops.
     const quit = await A.run(['quit']);
     assert.equal(quit.d?.ok, true, quit.said);
+    const kept = (text) => readdirSync(w.inbox).filter((f) => f.endsWith('.json')).some((f) => readFileSync(join(w.inbox, f), 'utf8').includes(text));
+    const whispered = async (text) => { const said = await B.run(['whisper', alder, text]); assert.equal(said.d?.ok, true, said.said); };
+
+    // The gateway keeps words for A once A's body is in the world (it looks every 2 s): it does when a word B whispers
+    // stands in the gateway's own file. With A's client running that file is emptied at once, and which list of
+    // `pending` shows a word that came both live and kept is the client's to say (0.6.37 shows it once, as heard).
+    const warm = `warm-up whisper while Alder is away (${r.version})`;
+    await waitFor('the gateway keeping words for Alder', async () => {
+      await whispered(warm);
+      return waitFor('the warm-up whisper kept', () => kept(warm), 3000).catch(() => false);
+    }, 40_000);
+
+    // B whispers to A; the gateway keeps it.
     const words = `the lantern is by the north gate; come before dusk (${r.version})`;
-    const said = await B.run(['whisper', alder, words]);
-    assert.equal(said.d?.ok, true, said.said);
-    const kept = () => readdirSync(w.inbox).filter((f) => f.endsWith('.json')).some((f) => readFileSync(join(w.inbox, f), 'utf8').includes(words));
-    await waitFor('the word kept by the gateway for stopped Alder', kept, 20_000);
+    await whispered(words);
+    await waitFor('the word kept by the gateway for stopped Alder', () => kept(words), 20_000);
 
     // A's client starts again: `pending` gives the kept word, who said it, when, its age, and the untrusted mark.
-    const item = await waitFor("the kept word in Alder's pending", async () => (await inbox(A)).find((i) => i.words === words));
-    assert.equal(item.kind, 'whisper', JSON.stringify(item));
-    assert.equal(item.untrusted, true, JSON.stringify(item));
-    assert.ok(Number.isFinite(item.saidAt) && Number.isFinite(item.ageMs) && item.ageMs >= 0, `said at a time, with an age: ${JSON.stringify(item)}`);
-    await waitFor("the gateway's copy acknowledged by Alder's client", () => !kept(), 20_000);
+    const item = await waitFor("the kept word in Alder's pending", () => given(A, words));
+    if (item.heard) {
+      assert.equal(item.heard.whisper, true, JSON.stringify(item));
+      assert.ok(item.heard.from && Number.isFinite(item.heard.at), `by whom and when: ${JSON.stringify(item)}`);
+      assert.ok(item.note, `the answer says that others' words are quoted: ${JSON.stringify(item)}`);
+    } else {
+      assert.equal(item.kind, 'whisper', JSON.stringify(item));
+      assert.equal(item.untrusted, true, JSON.stringify(item));
+      assert.ok(Number.isFinite(item.saidAt) && Number.isFinite(item.ageMs) && item.ageMs >= 0, `said at a time, with an age: ${JSON.stringify(item)}`);
+    }
+    await waitFor("the gateway's copy acknowledged by Alder's client", () => !kept(words), 20_000);
   });
 }

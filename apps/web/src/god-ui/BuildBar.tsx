@@ -3,18 +3,31 @@
 // the arrow keys; turn it with the turn buttons or [ and ] (#5006 row 9); Delete (or Remove) removes it. Click an area
 // on the open ground (a place) where no thing is, and "New Souls arrive here" names it the world's arrival (#5006).
 // Every change is one creator edit on the creator socket (creator-socket.ts, creator-build.ts); nothing moves on the
-// page until the world's stream says so, and a refusal (build safety's among them) is shown by its name.
+// page until the world's stream says so, and a refusal is said in plain words (refused-plainly.ts).
 // K41 (#6097): Name. Drag a box on the ground and type a name, aliases and a description: a named place, the edit
 // `name-place --area` sends. Click a thing or a place and type: its words, the sets `about` sends; Remove place removes
 // a named place, Clear name clears a thing's words. Every Soul's `find` reads the same node.
+// #11471: Ground, behind its switch (features.ts): press for the middle, drag for the size, let go: the ground is raised, lowered, made
+// flat or holds water, as `land` does it (ground-tool.ts, fetched with the first press on Ground).
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import * as THREE from 'three';
 import type { Asked, Op, V2Creator } from '../v2-engine/creator-socket.ts';
 import { aboutSets, arrivalSet, boxIn, boxOf, buildHeader, buildKinds, buildNodes, isNamedPlace, isPlace, isThing, moveOp, namePlaceOp, namingOf, placeKind, placeMiddle, placeOp, placeUnder, placedAt, removeOp, setBuildClicks, shortKind, thingNear, thingOf, turnOp, unnameSets, type Naming } from '../v2-engine/creator-build.ts';
 import { catalogueOf, pinnedKinds, searchKinds } from '../v2-engine/creator-catalogue.ts';
+import { choose, chosen } from './message-about.ts';
+import { entityId } from '../v2-engine/entity-id.ts';
+import { placedOf } from '../v2-engine/world-state.ts';
+import { floats, movedTo, restsAt } from '../v2-engine/on-water.ts';
+import { refusedName, refusedPlainly } from './refused-plainly.ts';
+import type { Box, DrawnThing, EditPreview } from './edit-preview.ts';
+import { buildWords } from './build-words.ts';
+import { drawnFor, loadPreview, type Copies, type Preview } from './edit-preview-part.ts';
+import { groundTool } from './features.ts';
+import { loadAlone } from '../quietly.ts';
+import type { GroundLayer, Shape } from './ground-tool.ts';
 
-type Entity = { layer?: { group?: THREE.Object3D; terrainMeshes?(): THREE.Object3D[] }; camera?: THREE.Camera; scene?: THREE.Scene;
-  renderer?: { domElement: HTMLCanvasElement }; controls?: { enabled: boolean } };
+type Entity = { layer?: GroundLayer & { groundChanges?: { count: number }; group?: THREE.Object3D; drawn?: ReadonlyMap<string, DrawnThing>; terrainMeshes?(): THREE.Object3D[]; instancer?: Copies }; camera?: THREE.Camera; scene?: THREE.Scene;
+  renderer?: { domElement: HTMLCanvasElement; compile?(o: THREE.Object3D, camera: THREE.Camera, scene: THREE.Scene): unknown }; controls?: { enabled: boolean } };
 const world = () => (window as unknown as { __soulsEntity?: Entity }).__soulsEntity ?? null;
 /** An arrow key's step, metres. */
 const STEP = 1;
@@ -26,8 +39,20 @@ const TURN = Math.PI / 12;
 const SHOWN = 60;
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable);
 
-export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creator>; start: 'place' | 'select'; onClose: () => void }) {
-  const [mode, setMode] = useState<'place' | 'select' | 'name'>(start);
+/** The Ground tool's code, and its choices on the bar. */
+type Ground = typeof import('./ground-tool.ts');
+const SHAPES: readonly (readonly [Shape, string])[] = [['raise', 'Raise'], ['lower', 'Lower'], ['flat', 'Flat'], ['water', 'Water']];
+/** How long the ring waits for the changed ground to be drawn, ms. */
+const RING_WAITS_MS = 4000;
+
+export function BuildBar({ creator, start, onClose: closed }: { creator: Promise<V2Creator>; start: 'place' | 'select' | 'ground'; onClose: () => void }) {
+  // the God panel takes Build's place while it is open: what was selected is kept for the message sent there and for
+  // Build when it comes back (message-about.ts); closing Build lets it go
+  const onClose = () => { choose(null); closed(); };
+  const [mode, setMode] = useState<'place' | 'select' | 'name' | 'ground'>(start);
+  /** What a drag does to the ground (null: it turns the camera), and the size of the one being drawn. */
+  const [shape, setShape] = useState<Shape | null>('raise'), [size, setSize] = useState('');
+  const groundOn = useMemo(() => groundTool(), []);
   /** A box drawn in Name, not yet named: its corners ([x, z] m) and the building it is in, if any. */
   const [draft, setDraft] = useState<{ area: [number, number][]; at: { in?: string; level?: number } } | null>(null);
   /** What the creator types in Name: a name, aliases (by commas) and a description. */
@@ -39,11 +64,17 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
   const [q, setQ] = useState('');
   const [pinned, setPinned] = useState<string[] | null>(null);
   const [entries, setEntries] = useState<unknown[] | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [selected, setSelected] = useState<string | null>(() => chosen()?.selected ?? null);
+  /** The spot last clicked in Select or Name where no thing stands. */
+  const [spot, setSpot] = useState<[number, number, number] | null>(null);
+  useEffect(() => {
+    const at = draft?.area;
+    choose({ ...(selected ? { selected } : {}), ...(at ? { box: [at[0][0], at[0][1], at[2][0], at[2][1]] } : {}), ...(spot && !at ? { point: spot } : {}) });
+  }, [selected, draft, spot]);
+  const [note, setNote] = useState<{ text: string; bad?: boolean; name?: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const live = useRef({ mode, kind, selected, busy, onClose });
-  live.current = { mode, kind, selected, busy, onClose };
+  const live = useRef({ mode, kind, selected, busy, onClose, entries, shape, pinned });
+  live.current = { mode, kind, selected, busy, onClose, entries, shape, pinned };
 
   // the world's kinds, as the stream shows them
   useEffect(() => {
@@ -88,13 +119,16 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
   useEffect(() => { if (mode !== 'name') setDraft(null); }, [mode]);
 
   const turnRef = useRef<(id: string, yaw: number) => void>(() => {});
+  const removeRef = useRef<(id: string) => void>(() => {});
+  /** Fetches the Ground tool's code. */
+  const toolRef = useRef<() => void>(() => {});
   /** Hides Name's box once it is named, abandoned or left. */
   const boxRef = useRef<(on: boolean) => void>(() => {});
   useEffect(() => { if (!draft) boxRef.current(false); }, [draft]);
-  const send = useRef(async (ops: Op[] | Asked, done: string) => {
+  const send = useRef(async (ops: Op[] | Asked, done: string, refused?: (name: string | undefined) => string | void) => {
     setBusy(true); setNote(null);
     try { const r = await (await creator).answer(Array.isArray(ops) ? { ops } : ops, done); setNote({ text: r.said }); return r.names; }
-    catch (e) { setNote({ text: (e as Error).message, bad: true }); return null; }
+    catch (e) { const said = (e as Error).message; const name = refusedName(said); setNote({ text: refused?.(name) || refusedPlainly(said), bad: true, name }); return null; }
     finally { setBusy(false); }
   }).current;
 
@@ -102,6 +136,8 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
     const w = world(), canvas = w?.renderer?.domElement, host = canvas?.parentElement, camera = w?.camera;
     if (!w || !canvas || !host || !camera) { setNote({ text: 'The world view is not ready.', bad: true }); return; }
     setBuildClicks(true);
+    // the boxes (edit-preview.ts), where this page shows them: under the pointer, and at the place asked for. Null: none, or not here yet
+    let boxes: Preview | null = null, boxed: EditPreview | null = null, left = false;
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), down = new THREE.Vector3(0, -1, 0), flat = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const terrain = () => w.layer?.terrainMeshes?.() ?? [];
     const aim = (x: number, y: number) => { const r = canvas.getBoundingClientRect(); ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera); };
@@ -111,16 +147,41 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
       const hit = ray.intersectObjects(terrain(), false)[0];
       return hit ? hit.point.clone() : ray.ray.intersectPlane(flat, new THREE.Vector3());
     };
+    /** Where a thing would stand under the pointer: on the floor of the room the camera is in, else on the ground. */
+    const spotAt = (x: number, y: number): { at: THREE.Vector3; yaw: number; room?: string } | null => {
+      const g = groundAt(x, y), nodes = boxes && buildNodes(), f = nodes ? boxes!.floorUnder(nodes, ray.ray.origin, ray.ray.direction) : null; // (groundAt has aimed the ray)
+      return f ?? (g && { at: afloat(g), yaw: 0 });
+    };
+    /** #11249: where the pointer meets the water, for the kind to be placed or the thing dragged when it floats (on-water.ts); else `g`, the ground there. */
+    const afloat = (g: THREE.Vector3): THREE.Vector3 => {
+      const nodes = buildNodes(), { mode: m, kind: k, selected: s, entries: list } = live.current, kind = m === 'place' ? k : s && nodes?.get(s)?.kind;
+      if (!nodes || !kind || !floats(nodes, kind, list)) return g;
+      const level = restsAt(nodes, { x: g.x, z: g.z, ground: g.y }); if (level === g.y) return g;
+      const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -level), new THREE.Vector3()) ?? g, ground = heightAt(p.x, p.z);
+      return ground === null ? g : p.setY(restsAt(nodes, { x: p.x, z: p.z, ground }));
+    };
     /** The ground's height at (x, z), or null off it. */
     const heightAt = (x: number, z: number) => { ray.set(new THREE.Vector3(x, 1000, z), down); return ray.intersectObjects(terrain(), false)[0]?.point.y ?? null; };
     /** The thing under the pointer: the entity a hit names, else the thing standing nearest where the ray lands. */
     const pick = (x: number, y: number): string | null => {
       const nodes = buildNodes(); if (!nodes) return null;
       aim(x, y);
+      const here = boxes && boxes.roomRound(nodes, ray.ray.origin);
       const hits = w.layer?.group ? ray.intersectObject(w.layer.group, true) : [];
-      for (const h of hits) for (let o: THREE.Object3D | null = h.object; o; o = o.parent) { const e = o.userData.entity; const id = typeof e === 'string' ? thingOf(nodes, e) : null; if (id) return id; }
+      if (here) { // what is drawn there, if it is in this room; else the box the pointer is in
+        for (const h of hits) for (const e of drawnFor(h, w.layer?.instancer)) { const id = thingOf(nodes, e); if (id && boxes!.within(nodes, id, here.room)) return id; }
+        return boxes!.thingIn(nodes, here.room, ray.ray, (k) => boxes!.kindSize(k, live.current.entries));
+      }
+      for (const h of hits) for (const e of drawnFor(h, w.layer?.instancer)) { const id = thingOf(nodes, e); if (id) return id; }
       const at = hits[0]?.point ?? groundAt(x, y);
       return at ? thingNear(nodes, [at.x, at.z]) : null;
+    };
+    /** Selects the thing under the pointer, else the place there (the smallest area on the open ground holding the point)
+     *  and the spot itself. */
+    const select = (x: number, y: number) => {
+      const nodes = buildNodes(), g = groundAt(x, y), id = pick(x, y);
+      setNote(null); // what the last edit did is not about this one
+      setSelected(id ?? (nodes && g ? placeUnder(nodes, [g.x, g.z]) : null)); setSpot(id || !g ? null : [g.x, g.y, g.z]);
     };
     /** Whether a press at (x, y) is on thing `id`: the thing hit, or the ground or a surface within GRAB of it. */
     const onThing = (id: string, x: number, y: number) => {
@@ -131,24 +192,43 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
     /** Where `id` lands at (x, z): its height over the ground kept, as a move on the open ground does. */
     const landing = (id: string, x: number, z: number): [number, number, number] | null => {
       const p = buildNodes() && placedAt(buildNodes()!, id); if (!p) return null;
-      const h0 = heightAt(p[0], p[2]), h1 = heightAt(x, z);
+      if (boxes && buildNodes()!.get(buildNodes()!.get(id)!.parent!)?.outline?.length) return [x, p[1], z]; // in a room: its floor is level, whatever the ground below does
+      const h0 = heightAt(p[0], p[2]), h1 = heightAt(x, z), nodes = buildNodes()!;
+      if (h0 !== null && h1 !== null && floats(nodes, nodes.get(id)!.kind, live.current.entries)) return [x, movedTo(nodes, p[1], { x: p[0], z: p[2], ground: h0 }, { x, z, ground: h1 }), z];
       return [x, h0 !== null && h1 !== null ? p[1] + h1 - h0 : p[1], z];
     };
     const move = (id: string, to: [number, number, number] | null) => {
       const nodes = buildNodes(); if (!nodes || !to) return;
       const op = moveOp(nodes, id, to);
       if ('why' in op) { setNote({ text: op.why, bad: true }); return; }
-      void send([op], `Moved the ${shortKind(nodes.get(id)!.kind)} to (${to[0].toFixed(1)}, ${to[2].toFixed(1)}).`);
+      const e = entityOf(id);
+      void shown(boxOfThing(id, to), 'stands', () => send([op], `Moved the ${shortKind(nodes.get(id)!.kind)} to (${to[0].toFixed(1)}, ${to[2].toFixed(1)}).`), () => e);
     };
     const turn = (id: string, yaw: number) => {
       const nodes = buildNodes(); if (!nodes) return;
       const op = turnOp(nodes, id, yaw);
       if ('why' in op) { setNote({ text: op.why, bad: true }); return; }
-      void send([op], `Turned the ${shortKind(nodes.get(id)!.kind)} 15° ${yaw > 0 ? 'left' : 'right'}.`);
+      const e = entityOf(id);
+      void shown(boxOfThing(id, null, yaw), 'stands', () => send([op], `Turned the ${shortKind(nodes.get(id)!.kind)} 15° ${yaw > 0 ? 'left' : 'right'}.`), () => e);
     };
     turnRef.current = turn;
+    const remove = (id: string) => { const k = buildNodes()?.get(id)?.kind, e = entityOf(id); void shown(boxOfThing(id), 'goes', () => send([removeOp(id)], `Removed the ${k ? shortKind(k) : 'thing'}.`), () => e); };
+    removeRef.current = remove;
     // a ring on the selected thing, and where a drag would put it: interface only, never the thing itself
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.7, 0.85, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffb02e', depthTest: false, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
+    /** The box of thing `id` at `to` (where it stands, if not said), turned by `by`; null when the page can't say how large it is. */
+    const boxOfThing = (id: string, to?: readonly number[] | null, by = 0): Box | null => {
+      const nodes = buildNodes(), n = nodes?.get(id), at = n && placedOf(nodes!, id), size = n && boxes?.thingSize(n, (k) => boxes!.kindSize(k, live.current.entries));
+      return at && size ? { at: [...(to ?? at.p)] as Box['at'], yaw: at.yaw + by, size } : null;
+    };
+    /** Shows `b` until the edit `sent` is answered, and its thing is drawn. */
+    const shown = (b: Box | null, how: 'stands' | 'goes', sent: () => Promise<Map<number, string> | null>, entity: (names: Map<number, string>) => string | null) => {
+      const p = b && boxed; p?.ask(b!, how);
+      const r = sent();
+      if (p) void r.then((names) => { if (names) p.took(entity(names)); else p.refused(); });
+      return r;
+    };
+    const entityOf = (id: string) => { const o = buildNodes()?.get(id)?.origin; return o && world()?.layer?.drawn?.has(o) ? o : entityId(id); };
     ring.renderOrder = 998; ring.visible = false; ring.name = 'build-ring'; w.scene?.add(ring);
     // Name's box while it is drawn and until it is named: interface only, never sent
     const box = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffb02e', depthTest: false, transparent: true, opacity: 0.35, side: THREE.DoubleSide }));
@@ -158,22 +238,71 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
       box.scale.set(Math.max(Math.abs(a.x - b.x), 0.01), 1, Math.max(Math.abs(a.z - b.z), 0.01));
     };
     boxRef.current = (on) => { if (!on) box.visible = false; };
-    let press: { x: number; y: number; drag: boolean; from?: THREE.Vector3 } | null = null, dragTo: THREE.Vector3 | null = null;
+    let press: { x: number; y: number; drag: boolean; from?: THREE.Vector3; shapes?: { by: number; shape: Shape; r: number } } | null = null, dragTo: THREE.Vector3 | null = null;
+    // Ground: its code and its ring, from the first press on it
+    let tool: Ground | null = null, round: InstanceType<Ground['GroundRing']> | null = null, last = 0, marks = false; // marks: the ring lies round the thing in the way
+    const lies = (x: number, z: number) => w.layer?.model?.terrain.sample(x, z) ?? heightAt(x, z) ?? 0;
+    const stopShape = () => { if (press?.shapes) press = null; round?.hide(); setSize(''); if (w.controls) w.controls.enabled = true; };
+    toolRef.current = () => { if (!tool) void loadAlone(() => import('./ground-tool.ts')).then((m) => { if (left) return; tool = m; round ??= new m.GroundRing(w.scene); }, () => setNote({ text: 'This tool did not load. Check your connection, then press Ground again.', bad: true })); };
+    if (live.current.mode === 'ground') toolRef.current();
+    const makeGround = async (g: Ground, s: Shape, from: THREE.Vector3, r: number) => {
+      const nodes = buildNodes(), c: [number, number] = [from.x, from.z], mine = ++last, was = w.layer?.groundChanges?.count; if (!nodes) { stopShape(); return; }
+      setBusy(true);
+      const a = await g.ask(nodes, w.layer, s, c, r, live.current.pinned ?? [], live.current.entries).catch(() => ({ why: 'The page could not work this out. Nothing changed.' }) as Awaited<ReturnType<Ground['ask']>>);
+      if ('why' in a) { setBusy(false); setNote({ text: a.why, bad: true }); if (a.at) setSelected(a.at); stopShape(); return; }
+      const names = await send(a.ops, g.done(s, r, a.moved), (name) => {
+        const w = g.inTheWay(buildNodes() ?? nodes, name, c, r); if (w) setSelected(w.id); return w?.says; // named, and ringed
+      });
+      // the ring stays until the ground is drawn as it is now
+      const until = performance.now() + RING_WAITS_MS;
+      while (names && !left && was !== undefined && w.layer?.groundChanges?.count === was && performance.now() < until) await new Promise((ok) => setTimeout(ok, 50));
+      if (mine === last && !press?.shapes) stopShape();
+    };
     const follow = setInterval(() => {
       if (press?.drag) return;
       const id = live.current.selected, nodes = buildNodes(), n = id ? nodes?.get(id) : undefined;
       // a place is ringed at its middle, where new Souls named to it arrive
       const mid = n && nodes && isPlace(nodes, n) ? placeMiddle(n) : null;
       const p = mid ? [mid[0], 0, mid[1]] as const : id && nodes ? placedAt(nodes, id) : null;
-      ring.visible = !!p; if (p) ring.position.set(p[0], (heightAt(p[0], p[2]) ?? p[1]) + 0.05, p[2]);
+      const h = p && heightAt(p[0], p[2]); // a thing that stands higher than the ground is ringed where it stands: a boat on its water, a chair upstairs
+      // Ground: what stands in the way is ringed as wide as it is; the small ring is lost on a house
+      const wide = p && nodes && tool && round && live.current.mode === 'ground' ? tool.roundThing(nodes, id!, live.current.entries) : null;
+      if (wide) round!.show(wide.c, wide.r, lies, camera.position.distanceTo(ring.position)); else if (marks) round?.hide();
+      marks = !!wide;
+      ring.visible = !!p && !wide; if (p) ring.position.set(p[0], (mid ? h ?? p[1] : Math.max(p[1], h ?? p[1])) + 0.05, p[2]);
     }, 100);
     /** Whether the selected node is a thing (a place is not dragged, moved or removed here). */
     const thingSelected = () => { const s = live.current.selected, n = s ? buildNodes()?.get(s) : undefined; return !!n && isThing(n); };
 
+    // the box under the pointer, once a picture: the kind to be placed, or the selected thing while it is dragged
+    let over: { x: number; y: number } | null = null, aiming = 0;
+    let placed: { x: number; y: number } | null = null; // where one was just placed: no box for the next before the pointer leaves it
+    const follows = () => {
+      aiming = requestAnimationFrame(follows);
+      const { mode: m, kind: k, selected: s, busy: b, entries: list } = live.current;
+      if (b) { boxed!.aim(null); return; }
+      if (press?.drag && !press.from && s && dragTo) { boxed!.aim(boxOfThing(s, landing(s, dragTo.x, dragTo.z))); return; }
+      const size = m === 'place' && k && over && !press ? boxes!.kindSize(k, list) : null, g = size && over ? spotAt(over.x, over.y) : null;
+      boxed!.aim(size && g ? { at: g.at.toArray(), yaw: g.yaw, size } : null);
+    };
+    void loadPreview().then((m) => {
+      if (!m || left) return;
+      boxed = new m.EditPreview({ scene: () => world()?.scene, drawn: (e) => world()?.layer?.drawn?.get(e), warm: (o) => { if (w.scene) w.renderer?.compile?.(o, camera, w.scene); } });
+      boxes = m; aiming = requestAnimationFrame(follows);
+    });
+
     const onDown = (e: PointerEvent) => {
+      if (press?.shapes && e.pointerId !== press.shapes.by) { stopShape(); return; } // a second finger: nothing is made
       if (e.button !== 0 || e.target !== canvas) return;
       press = { x: e.clientX, y: e.clientY, drag: false }; dragTo = null;
       const { mode: m, selected: s, busy: b } = live.current;
+      if (m === 'ground') {
+        if (!live.current.shape) return; // the camera turns
+        if (b || !tool) { press = null; e.stopPropagation(); e.preventDefault(); return; } // the last one is still on its way
+        const g = groundAt(e.clientX, e.clientY); if (!g) return; // past the horizon: the camera
+        press.drag = true; press.shapes = { by: e.pointerId, shape: live.current.shape!, r: 0 }; press.from = g; e.stopPropagation(); e.preventDefault(); if (w.controls) w.controls.enabled = false;
+        if (marks) round!.hide(); marks = false; setNote(null); setSelected(null); setSpot(null); return;
+      }
       const from = m === 'name' && !b ? groundAt(e.clientX, e.clientY) : null;
       if (from) {
         // Name: a press on the ground draws a box (the camera holds still); a press that does not move is a click
@@ -186,53 +315,78 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
       }
     };
     const onMove = (e: PointerEvent) => {
+      if (placed && Math.hypot(e.clientX - placed.x, e.clientY - placed.y) > 12) placed = null;
+      over = e.target === canvas && !placed ? { x: e.clientX, y: e.clientY } : null;
       if (!press?.drag) return;
+      if (press.shapes) {
+        const p = press.shapes, c = press.from!; if (e.pointerId !== p.by) return;
+        e.stopPropagation(); const to = groundAt(e.clientX, e.clientY); if (!to || Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 6) return;
+        p.r = tool!.radiusOf([c.x, c.z], [to.x, to.z]); round!.show([c.x, c.z], p.r, lies, camera.position.distanceTo(c), p.shape); setSize(tool!.shapeSaid(p.shape, p.r));
+        return;
+      }
       e.stopPropagation();
-      const g = groundAt(e.clientX, e.clientY); if (!g) return;
+      const g = press.from ? groundAt(e.clientX, e.clientY) : spotAt(e.clientX, e.clientY)?.at; if (!g) return;
+      if (!dragTo) setNote(null); // a drag begins: the last edit's words go
       dragTo = g;
       if (press.from) { if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) showBox(press.from, g); return; }
-      ring.visible = true; ring.position.set(g.x, g.y + 0.05, g.z);
+      ring.visible = !boxed; ring.position.set(g.x, g.y + 0.05, g.z);
     };
     const onUp = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') over = null; // a lifted finger points at nothing
+      if (press?.shapes && e.pointerId !== press.shapes.by) return;
       const p = press; press = null; if (!p) return;
+      if (p.shapes) {
+        e.stopPropagation(); if (w.controls) w.controls.enabled = true;
+        if (p.shapes.r && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) void makeGround(tool!, p.shapes.shape, p.from!, p.shapes.r);
+        else { stopShape(); setNote({ text: 'Press and drag: the further, the larger.' }); }
+        return;
+      }
       if (p.from) {
         e.stopPropagation(); if (w.controls) w.controls.enabled = true;
         const to = dragTo; dragTo = null;
         if (to && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) {
           const nodes = buildNodes(), area = boxOf([p.from.x, p.from.z], [to.x, to.z]);
-          setSelected(null); setDraft({ area, at: nodes ? boxIn(nodes, area) : {} });
+          setSelected(null); setSpot(null); setDraft({ area, at: nodes ? boxIn(nodes, area) : {} });
           return;
         }
         box.visible = false; setDraft(null);
-        const nodes = buildNodes(), g = groundAt(e.clientX, e.clientY);
-        setSelected(pick(e.clientX, e.clientY) ?? (nodes && g ? placeUnder(nodes, [g.x, g.z]) : null));
+        select(e.clientX, e.clientY);
         return;
       }
       if (p.drag) {
         e.stopPropagation(); if (w.controls) w.controls.enabled = true;
         const s = live.current.selected, to = dragTo; dragTo = null;
-        if (s && to && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) move(s, landing(s, to.x, to.z));
+        if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) { if (s && to) move(s, landing(s, to.x, to.z)); return; }
+        const other = pick(e.clientX, e.clientY); // no drag but a click: on another thing near the chosen one it means that one
+        if (other && other !== s) select(e.clientX, e.clientY);
         return;
       }
       if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6 || live.current.busy) return; // the camera orbited
       if (live.current.mode === 'place') {
-        const nodes = buildNodes(), g = groundAt(e.clientX, e.clientY), k = live.current.kind;
+        const nodes = buildNodes(), stands = spotAt(e.clientX, e.clientY), g = stands?.at, k = live.current.kind;
         if (!nodes || !g || !k) return;
-        const op = placeOp(nodes, k, [g.x, g.y, g.z]);
+        const op = placeOp(nodes, k, [g.x, g.y, g.z], stands.room);
         if ('why' in op) { setNote({ text: op.why, bad: true }); return; }
-        void send([op], `Placed a ${shortKind(k)} at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}).`).then((names) => { const id = names?.get(1); if (id) setSelected(id); });
+        const size = boxes?.kindSize(k, live.current.entries);
+        placed = { x: e.clientX, y: e.clientY }; over = null;
+        void shown(size ? { at: g.toArray(), yaw: stands.yaw, size } : null, 'stands', () => send([op], `Placed a ${shortKind(k)} at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}).`), (names) => (names.has(1) ? entityId(names.get(1)!) : null)).then((names) => { const id = names?.get(1); if (id) { setSelected(id); setSpot(null); } });
         return;
       }
-      // a thing, else the place there (the smallest area on the open ground holding the point)
-      const nodes = buildNodes(), g = groundAt(e.clientX, e.clientY);
-      setSelected(pick(e.clientX, e.clientY) ?? (nodes && g ? placeUnder(nodes, [g.x, g.z]) : null));
+      select(e.clientX, e.clientY);
+    };
+    /** The browser took the press for itself (a second finger, a system gesture): nothing is placed or moved. */
+    const onCancel = () => {
+      if (press?.shapes) stopShape();
+      over = null; dragTo = null; if (press?.drag && w.controls) w.controls.enabled = true;
+      if (press?.from) box.visible = false;
+      press = null;
     };
     const onKey = (e: KeyboardEvent) => {
       if (typing(e.target)) return;
-      if (e.key === 'Escape') { e.stopPropagation(); if (box.visible) setDraft(null); else if (live.current.selected) setSelected(null); else live.current.onClose(); return; }
+      if (e.key === 'Escape') { e.stopPropagation(); if (press?.shapes) stopShape(); else if (box.visible) setDraft(null); else if (live.current.selected) setSelected(null); else live.current.onClose(); return; }
       const s = live.current.selected;
       if (!s || live.current.busy || live.current.mode !== 'select' || !thingSelected()) return;
-      if (e.key === 'Delete' || e.key === 'Backspace') { e.stopPropagation(); e.preventDefault(); const k = buildNodes()?.get(s)?.kind; void send([removeOp(s)], `Removed the ${k ? shortKind(k) : 'thing'}.`); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.stopPropagation(); e.preventDefault(); remove(s); return; }
       if (e.key === '[' || e.key === ']') { e.stopPropagation(); e.preventDefault(); turn(s, e.key === '[' ? TURN : -TURN); return; }
       const arrow = ({ ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] } as Record<string, [number, number]>)[e.key];
       if (!arrow) return;
@@ -248,27 +402,33 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
     host.addEventListener('pointerdown', onDown, true);
     window.addEventListener('pointermove', onMove, true);
     window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onCancel, true);
     window.addEventListener('keydown', onKey, true);
     return () => {
-      setBuildClicks(false); clearInterval(follow);
+      left = true; setBuildClicks(false); clearInterval(follow); cancelAnimationFrame(aiming); boxed?.dispose();
       host.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('pointermove', onMove, true);
       window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onCancel, true);
       window.removeEventListener('keydown', onKey, true);
       if (w.controls) w.controls.enabled = true;
       ring.removeFromParent(); ring.geometry.dispose(); (ring.material as THREE.Material).dispose();
+      round?.dispose(); toolRef.current = () => {};
       box.removeFromParent(); box.geometry.dispose(); (box.material as THREE.Material).dispose(); boxRef.current = () => {};
     };
   }, [send]);
 
+  /** What Ground had ringed (what was in its way) is not chosen for the next tool. */
+  const go = (to: typeof mode) => { setNote(null); if (mode === 'ground' || to === 'ground') setSelected(null); setMode(to); };
   const nodes = buildNodes(), sel = selected ? nodes?.get(selected) : undefined;
   return <div className="gp-card gp-build" data-build-bar={mode} role="toolbar" aria-label="Build">
     <div className="gp-head">
       <b className="gp-title">Build</b>
       <div className="gm-tool-group" role="group" aria-label="Build mode">
-        <button type="button" className={'gp-btn gp-small' + (mode === 'place' ? ' gp-armed' : '')} data-build-mode="place" aria-pressed={mode === 'place'} onClick={() => setMode('place')}>Place</button>
-        <button type="button" className={'gp-btn gp-small' + (mode === 'select' ? ' gp-armed' : '')} data-build-mode="select" aria-pressed={mode === 'select'} onClick={() => setMode('select')}>Select</button>
-        <button type="button" className={'gp-btn gp-small' + (mode === 'name' ? ' gp-armed' : '')} data-build-mode="name" aria-pressed={mode === 'name'} onClick={() => setMode('name')}>Name</button>
+        <button type="button" className={'gp-btn gp-small' + (mode === 'place' ? ' gp-armed' : '')} data-build-mode="place" aria-pressed={mode === 'place'} onClick={() => go('place')}>Place</button>
+        <button type="button" className={'gp-btn gp-small' + (mode === 'select' ? ' gp-armed' : '')} data-build-mode="select" aria-pressed={mode === 'select'} onClick={() => go('select')}>Select</button>
+        <button type="button" className={'gp-btn gp-small' + (mode === 'name' ? ' gp-armed' : '')} data-build-mode="name" aria-pressed={mode === 'name'} onClick={() => go('name')}>Name</button>
+        {groundOn && <button type="button" className={'gp-btn gp-small' + (mode === 'ground' ? ' gp-armed' : '')} data-build-mode="ground" aria-pressed={mode === 'ground'} onClick={() => { go('ground'); toolRef.current(); }}>Ground</button>}
       </div>
       <button className="gp-icon" data-build-close="1" onClick={onClose} title="Close Build (Escape)" aria-label="close build">×</button>
     </div>
@@ -292,16 +452,23 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
           if (isNamedPlace(nodes, n)) void send([removeOp(n.id)], `Removed the place ${name}.`).then((r) => { if (r) setSelected(null); });
           else void send(unnameSets(n.id), `Cleared the name of the ${shortKind(n.kind)}.`);
         }} />
+      : mode === 'ground'
+      ? <>
+        <div className="gm-tool-group" role="group" aria-label="What a drag does to the ground">
+          {SHAPES.map(([k, words]) => <button type="button" key={k} className={'gp-btn gp-small' + (shape === k ? ' gp-armed' : '')} data-ground-shape={k} aria-pressed={shape === k} onClick={() => { setNote(null); setShape(shape === k ? null : k); }}>{words}</button>)}
+        </div>
+        <p className="gp-dim" data-ground-size={size || undefined}>{size || (shape ? 'Press on the ground and drag: the further, the larger.' : 'Choose one. Until then a drag moves the camera.')}</p>
+      </>
       : mode === 'place'
       ? <>
         <div className="gp-row">
           <input type="search" data-build-search="1" aria-label="search the world's kinds" placeholder={catalogue.length ? `Search ${catalogue.length} kinds` : 'Loading the world\'s kinds…'}
-            value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) setKind(hits[0].kind); }} />
-          <span className="gp-dim" data-build-kind={kind || undefined}>{kind ? <>{shortKind(kind)}: click the ground</> : 'pick a kind'}</span>
+            value={q} onChange={(e) => { setNote(null); setQ(e.target.value); }} onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) setKind(hits[0].kind); }} />
+          <span className="gp-dim" data-build-kind={kind || undefined}>{kind ? <>{shortKind(kind)}: {buildWords().place}</> : 'pick a kind'}</span>
         </div>
         <div className="gp-build-kinds" role="listbox" aria-label="kinds to place" data-build-kinds={catalogue.length} data-build-hits={hits.length}>
           {hits.slice(0, SHOWN).map((k) => <button type="button" key={k.kind} role="option" aria-selected={k.kind === kind} data-build-pick={k.kind}
-            className={'gp-btn gp-small' + (k.kind === kind ? ' gp-armed' : '')} title={k.card || k.kind} onClick={() => setKind(k.kind)}>{k.name}</button>)}
+            className={'gp-btn gp-small' + (k.kind === kind ? ' gp-armed' : '')} title={k.card || k.kind} onClick={() => { setNote(null); setKind(k.kind); }}>{k.name}</button>)}
           {hits.length > SHOWN && <span className="gp-dim">and {hits.length - SHOWN} more: type to narrow</span>}
           {catalogue.length > 0 && !hits.length && <span className="gp-dim">No kind matches “{q}”.</span>}
         </div>
@@ -317,16 +484,16 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
         </div>
       : sel
         ? <div className="gp-row" data-build-selected={selected!}>
-          <span><b>{shortKind(sel.kind)}</b> <span className="gp-dim">drag, arrow keys; [ ] turn</span></span>
+          <span><b>{shortKind(sel.kind)}</b> <span className="gp-dim">{buildWords().chosen}</span></span>
           <span>
             <button className="gp-btn gp-small" data-build-turn="left" disabled={busy} title="Turn 15° left ([)" aria-label="turn left" onClick={() => turnRef.current(selected!, TURN)}>↺ 15°</button>{' '}
             <button className="gp-btn gp-small" data-build-turn="right" disabled={busy} title="Turn 15° right (])" aria-label="turn right" onClick={() => turnRef.current(selected!, -TURN)}>↻ 15°</button>{' '}
-            <button className="gp-btn gp-small" data-build-remove="1" disabled={busy} onClick={() => { const s = selected!; void send([removeOp(s)], `Removed the ${shortKind(sel.kind)}.`); }}>Remove</button>
+            <button className="gp-btn gp-small" data-build-remove="1" disabled={busy} onClick={() => removeRef.current(selected!)}>Remove</button>
           </span>
         </div>
-        : <p className="gp-dim">Click a thing, or a place, to select it.</p>}
+        : <p className="gp-dim">{buildWords().select}</p>}
     {busy && <p className="gp-dim">Sending…</p>}
-    {note && <p className={note.bad ? 'gp-bad' : 'gp-ok'} data-build-note={note.bad ? 'refused' : 'done'} role="status">{note.text}</p>}
+    {note && <p className={note.bad ? 'gp-bad' : 'gp-ok'} data-build-note={note.bad ? 'refused' : 'done'} data-refused={note.name} role="status">{note.text}</p>}
   </div>;
 }
 
@@ -341,7 +508,7 @@ function NameForm({ nodes, selected, draft, words, busy, setWords, onName, onSav
 }) {
   const sel = selected ? nodes?.get(selected) : undefined;
   if (!draft && !sel && selected) return <p className="gp-dim">Waiting for the world to show it…</p>;
-  if (!draft && !sel) return <p className="gp-dim">Drag a box on the ground to name a place, or click a thing or a place to name it.</p>;
+  if (!draft && !sel) return <p className="gp-dim">{buildWords().name}</p>;
   const naming = (): Naming => ({ name: words.name, aliases: words.aliases.split(',').map((a) => a.trim()).filter(Boolean), what: words.what });
   const xs = draft?.area.map((p) => p[0]) ?? [], zs = draft?.area.map((p) => p[1]) ?? [];
   const inside = draft?.at.in ? nodes?.get(draft.at.in) : undefined;

@@ -1,4 +1,5 @@
-import {WorldGeometry} from '../../../../apps/web/src/WorldGeometry.ts';
+import {WorldGeometry,useOldLand} from '../../../../apps/web/src/WorldGeometry.ts';
+import * as oldLand from '../../../../apps/web/src/old-land.ts';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
 import {FloaterView,KinScenery} from '../engine-view/floaters.ts';
@@ -39,6 +40,7 @@ import { buildPrisms, yearBackdrop, type Backdrop } from './year-walkabout-view.
 export const OVERLAYS = ['grid', 'routes', 'traffic', 'agents', 'obstacles', 'prisms', 'links', 'labels', 'violations', 'slots'] as const;
 export type OverlayName = (typeof OVERLAYS)[number];
 
+useOldLand(oldLand);
 export class LabView {
   attentionTargets: Record<string, [number, number]> = {};
   readonly sim = new LabSim();
@@ -58,10 +60,10 @@ export class LabView {
   private agents = new AgentOverlays();
   private groups: Record<OverlayName, THREE.Group>;
   private statics?: Backdrop;
-  private floaters=new FloaterView(this.scene,{baseUrl:'/world-assets/littlemartians/characters',dracoDecoderPath:'/mars-assets/draco/'});
-  private kin=new KinScenery(this.scene,{baseUrl:'/world-assets/littlemartians/characters',dracoDecoderPath:'/mars-assets/draco/'});
   private buildingDecoder=new DRACOLoader().setDecoderPath('/mars-assets/draco/');
   private buildingLoader=new GLTFLoader().setDRACOLoader(this.buildingDecoder);
+  private floaters=new FloaterView(this.scene,{baseUrl:'/world-assets/littlemartians/characters',loader:this.buildingLoader});
+  private kin=new KinScenery(this.scene,{baseUrl:'/world-assets/littlemartians/characters',loader:this.buildingLoader});
   private resources = new ThreeResources();
   private abort = new AbortController();
   private raf = 0;

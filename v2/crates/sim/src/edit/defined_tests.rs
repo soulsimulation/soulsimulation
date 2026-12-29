@@ -391,11 +391,14 @@ fn each_check_at_commit_refuses_by_name() {
     );
 }
 
+/// What a form does that changes nothing: a form with nothing to do is refused (#11112).
+const WAITS: &str = r#""steps":[{"step":"wait","us":1000000}]"#;
+
 /// A record whose `tray` slot admits `admits` (a JSON list's items) and whose `sprout` form creates `makes` into it and
-/// starts `leaf` by timer after `after_us`; `leaf` starts `sprout` again after `back_us`, or nothing when `None`.
+/// starts `leaf` by timer after `after_us`; `leaf` starts `sprout` again after `back_us`, or only waits when `None`.
 fn pod(admits: &str, makes: &str, after_us: u64, back_us: Option<u64>) -> String {
-    let leaf = back_us.map_or(String::new(), |us| {
-        format!(r#"{{"change":"timer","form":"sprout","after_us":{us}}}"#)
+    let leaf = back_us.map_or(WAITS.to_owned(), |us| {
+        format!(r#""effects":[{{"change":"timer","form":"sprout","after_us":{us}}}]"#)
     });
     format!(
         r#"{{"format":"souls-entry/1","kind":"gene:pod","owner":"thing",
@@ -403,7 +406,7 @@ fn pod(admits: &str, makes: &str, after_us: u64, back_us: Option<u64>) -> String
   "forms":{{"sprout":{{"who":"anyone","effects":[
     {{"change":"create","kind":"{makes}","into":"tray"}},
     {{"change":"timer","form":"leaf","after_us":{after_us}}}]}},
-   "leaf":{{"who":"anyone","effects":[{leaf}]}}}}}}"#
+   "leaf":{{"who":"anyone",{leaf}}}}}}}"#
     )
 }
 
@@ -505,10 +508,11 @@ fn chain(forms: usize, timers: usize, ring: bool) -> String {
         } else {
             ring.then_some(0)
         };
-        let effects = next.map_or(String::new(), |n| {
-            vec![format!(r#"{{"change":"timer","form":"f{n}","after_us":1}}"#); timers].join(",")
+        let does = next.map_or(WAITS.to_owned(), |n| {
+            let timer = format!(r#"{{"change":"timer","form":"f{n}","after_us":1}}"#);
+            format!(r#""effects":[{}]"#, vec![timer; timers].join(","))
         });
-        format!(r#""f{i}":{{"who":"anyone","effects":[{effects}]}}"#)
+        format!(r#""f{i}":{{"who":"anyone",{does}}}"#)
     };
     let forms = (0..forms).map(form).collect::<Vec<_>>().join(",");
     format!(
@@ -580,70 +584,59 @@ fn a_made_thing_of_a_creators_kind_has_its_solids() {
     assert!(crate::forms::amounts::made_fields(w.live.tree(), &room).is_empty());
 }
 
-/// #3697 re-review: an undo or a redo that would remove a creator's definition while a thing of its kind is left (one
-/// a Soul's form made since, outside the creator's batches) is refused `kind.in-use`, as an edit's removal is: in the
-/// preview the checker plans on and at the tick. Without a thing left, the same undo goes through.
+/// #3697 re-review: an undo or a redo leaves a creator's definition where it is while a thing of its kind is left (one a
+/// Soul's form made since, outside the creator's batches), and says so: in the preview the checker plans on and at the
+/// tick. Without a thing left, the same undo takes it away.
 #[test]
-fn an_undo_or_redo_that_removes_a_kind_a_thing_still_has_is_refused() {
-    let mut w = W::new();
-    let (def, name) = w.define(1, BIRDBATH).expect("defined");
-    let removal = vec![Op::Remove {
-        node: Ref::Node(def),
-    }];
-    w.edit(removal).expect("removed, nothing uses it");
-    let creator = Actor::Creator(w.world.creator);
-    let next = |w: &mut W| {
-        w.at += 1_000;
-        w.at
-    };
-    let at = next(&mut w);
-    w.history
-        .undo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
-        .expect("the removal undone, the definition back");
-    // A thing of the kind made outside the history, as a Soul's form makes one.
-    let history = std::mem::take(&mut w.history);
-    let room = w.room;
-    let thing = w
-        .edit(vec![place(
-            1,
-            &full(&name),
-            Ref::Node(room),
-            BTreeMap::new(),
-        )])
-        .expect("a birdbath made")[&1];
-    w.history = history;
-    let at = next(&mut w);
-    let preview = w
-        .history
-        .preview(true, &w.live, &w.world, creator, at)
-        .expect_err("refused");
-    println!("redo of the removal while {thing:?} is a birdbath: {preview:?}");
-    assert_eq!(preview.name, "kind.in-use");
-    let redo = w
-        .history
-        .redo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
-        .expect_err("refused at the tick");
-    assert_eq!(redo.name, "kind.in-use");
-    // Undo, past the redo: the definition's own batch, which would remove it from under the birdbath.
-    let undo = w
-        .history
-        .undo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
-        .expect_err("refused");
-    println!("undo of the definition while {thing:?} is a birdbath: {undo:?}");
-    assert_eq!(undo.name, "kind.in-use");
-    assert!(w.live.tree().handle(def).is_some(), "the definition stays");
-    // With the thing gone (outside the history again), the undo goes through.
-    let history = std::mem::take(&mut w.history);
-    w.edit(vec![Op::Remove {
-        node: Ref::Node(thing),
-    }])
-    .expect("the birdbath removed");
-    w.history = history;
-    let at = next(&mut w);
-    w.history
-        .undo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
-        .expect("nothing has the kind now");
-    assert!(w.live.tree().handle(def).is_none(), "the definition undone");
+fn an_undo_or_redo_leaves_a_kind_a_thing_still_has() {
+    for gone in [false, true] {
+        let mut w = W::new();
+        let (def, name) = w.define(1, BIRDBATH).expect("defined");
+        let remove = |node: Id| {
+            vec![Op::Remove {
+                node: Ref::Node(node),
+            }]
+        };
+        w.edit(remove(def)).expect("removed, nothing uses it");
+        let creator = Actor::Creator(w.world.creator);
+        let turn = |w: &mut W, redo: bool| {
+            w.at += 1_000;
+            let (live, world, rule) = (&mut w.live, &w.world, &mut |_: &_, _: &_| Ok(()));
+            let r = match redo {
+                true => w.history.redo(live, world, creator, w.at, rule),
+                false => w.history.undo(live, world, creator, w.at, rule),
+            };
+            r.expect("undone or redone")
+        };
+        turn(&mut w, false);
+        assert!(w.live.tree().handle(def).is_some(), "the definition back");
+        // A thing of the kind made outside the history, as a Soul's form makes one.
+        let history = std::mem::take(&mut w.history);
+        let at = Ref::Node(w.room);
+        let made = w.edit(vec![place(1, &full(&name), at, BTreeMap::new())]);
+        let thing = made.expect("a birdbath made")[&1];
+        if gone {
+            w.edit(remove(thing)).expect("the birdbath removed");
+        }
+        w.history = history;
+        let preview = w
+            .history
+            .preview(true, None, &w.live, &w.world, creator, w.at + 1_000)
+            .expect("told");
+        assert_eq!(preview.effects.is_empty(), !gone);
+        let left = |r: &undo::Reversed| -> Vec<_> {
+            let left = r.stays.iter();
+            left.map(|s| (s.thing, s.fact, s.why)).collect()
+        };
+        let stays = [(def, undo::Fact::There, undo::Why::InUse)];
+        let stays = if gone { &stays[..0] } else { &stays[..] };
+        // The removal done again, that taken back, and the definition's own batch.
+        assert_eq!(left(&turn(&mut w, true)), stays);
+        assert_eq!(w.live.tree().handle(def).is_none(), gone);
+        assert_eq!(left(&turn(&mut w, false)), []);
+        assert_eq!(left(&turn(&mut w, false)), stays);
+        assert_eq!(w.live.tree().handle(def).is_none(), gone);
+    }
 }
 
 /// #9876: the first value of a state of a creator's kind is undone to the default of the revision the thing was placed
@@ -1619,4 +1612,28 @@ fn a_thing_made_into_a_slot_of_places_stands_at_a_free_place() {
     out.extend(second);
     let no = make(&written_now(&out), &mut minter).expect_err("every place taken");
     assert_eq!(no.name, "slot-occupied", "{}", no.detail);
+}
+
+/// #10175: a thing of a creator's kind that borrows an entry has the tops its own record states, never the lent ones.
+#[test]
+fn i10175_a_creators_thing_that_borrows_an_entry_keeps_its_own_tops() {
+    use replica::rules::json::parse;
+    use replica::tree::{F_BORROWS, Rules, Sizes};
+    let mut w = W::new();
+    let stand = r#"{"format":"souls-entry/1","kind":"gene:stand","owner":"thing","geometry":
+        {"bounds_mm":[900,700,500],"tops":[{"top_mm":700,"size_mm":[880,480]}]}}"#;
+    let (_, name) = w.define(1, stand).expect("defined");
+    let lent = Value::Text(Name::new("test:lent").expect("a name"));
+    let fields = BTreeMap::from([(F_BORROWS, lent)]);
+    let placed = place(1, &full(&name), Ref::Node(w.room), fields);
+    let thing = w.edit(vec![placed]).expect("placed")[&1];
+    let lent =
+        r#"{"geometry":{"bounds_mm":[400,300,400],"tops":[{"top_mm":300,"size_mm":[380,380]}]}}"#;
+    let mut rules = Rules::default();
+    let sizes = Sizes::of(&parse(lent).expect("json"));
+    rules.sizes.insert("test:lent".to_owned(), sizes);
+    let sizes = rules.sizes_of(w.live.tree(), thing).expect("its sizes");
+    assert_eq!(sizes.thing, Some([400, 300, 400]), "the lent entry's size");
+    let tops: Vec<_> = sizes.tops.iter().map(|t| (t.top, t.size)).collect();
+    assert_eq!(tops, [(700, [880, 480])], "its own tops");
 }

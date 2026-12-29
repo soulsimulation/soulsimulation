@@ -4,6 +4,9 @@
 //! timber shade's two bents (not a rack) and on a rack bay's two frames, each needing two holders here.
 use super::*;
 
+#[path = "laid_alone.rs"]
+mod laid_alone;
+
 /// Soul 1 has gone for good and walked off, Soul 2 holds the first part with the share kept for it. Soul 3 comes to
 /// help; Soul 4 stands aside.
 struct Kept {
@@ -22,6 +25,11 @@ struct Kept {
 
 impl Kept {
     fn new(tag: &str, shade: bool) -> Kept {
+        Kept::with(tag, shade, |_, _| ())
+    }
+
+    /// [`Kept::new`] in a world whose facts and entries' folder `more` adds to.
+    fn with(tag: &str, shade: bool, more: impl Fn(&mut json::Value, &Path)) -> Kept {
         let d = scratch(tag);
         let (facts, slots) = match shade {
             true => crate::shade::shade_world(&d, true),
@@ -62,9 +70,10 @@ impl Kept {
                     .iter()
                     .any(|p| id.starts_with(p))
         });
-        let facts = facts.to_json();
         // Each part needs two to hold it.
         let entries = d.join("entries");
+        more(&mut facts, &entries);
+        let facts = facts.to_json();
         let path = entries.join(entry);
         let mut kind = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let mut state = kind.get("state").unwrap().clone();
@@ -126,6 +135,22 @@ impl Kept {
 
     fn body(&self, k: usize) -> Id {
         body_of(&self.y.w, self.y.w.souls[k])
+    }
+
+    /// The crew's members and the shares it keeps, whether it holds a part or not.
+    fn in_crew(&self) -> (std::collections::BTreeSet<Id>, u64) {
+        let (copy, _) = served_copy(&self.y.w);
+        let t = copy.tree();
+        let fields = t.node(t.handle(self.crew).expect("the crew")).unwrap();
+        let kept = match fields.fields().get(&sim::structure::F_KEPT) {
+            Some(Value::Uint(k)) => *k,
+            _ => 0,
+        };
+        let links = t.links_at(self.crew);
+        let members = links
+            .iter()
+            .filter(|e| t.ty(e).as_str() == replica::activity::MEMBER);
+        (members.map(|e| e.other).collect(), kept)
     }
 
     /// Whether part `n` is in its place.
@@ -312,10 +337,64 @@ fn i9776_a_part_laid_down_alone_has_no_share_kept() {
     let part = Yard::part(first);
     k.y.ok(1, "part:unseat", crew, part, "Soul 2 lays it down");
     assert_eq!(where_is(&k.y.w, first).0, Some(k.y.w.ground), "it lies");
-    let left = hold(&k.y.w, crew).expect("Soul 2 is in its crew");
-    assert_eq!(left.linked, [k.body(1)].into(), "Soul 2 alone");
-    assert_eq!(left.kept, 0, "the share ended with the hold it was of");
+    let (members, kept) = k.in_crew();
+    assert_eq!(members, [k.body(1)].into(), "Soul 2 alone is in its crew");
+    assert_eq!(kept, 0, "the share ended with the hold it was of");
     k.nobody_missing();
+}
+
+/// #10926: the one who holds a part alone is at it still after a restart in the middle of it, though its client has been
+/// away for longer than the time by then, counted from before the restart: when it is back in time, nothing is said of
+/// it. When it is not, it holds on as it would have without the restart, and that is said once.
+// The waits are real: a world started again so runs on the machine's clock.
+#[allow(clippy::disallowed_methods)]
+fn alone_over_a_restart(tag: &str, back: bool) {
+    let mut k = Kept::new(tag, true);
+    k.client(1, false, 100);
+    let holds = |k: &Kept| {
+        let h = hold(&k.y.w, k.crew).expect("the crew holds it");
+        (h.linked, h.part, h.kept, k.stands(0))
+    };
+    let (before, said) = (holds(&k), k.words());
+    let feet = body_at(&k.y.w, k.body(1));
+    assert_eq!(before.0, [k.body(1)].into(), "SETUP: alone");
+    let tick = world_tick(&k.y.w);
+    k.y._s.child.kill().unwrap();
+    k.y._s.child.wait().unwrap();
+    CLOCKS.lock().unwrap().remove(&k.y.w.dir);
+    let soon = [("WORLDD_GONE_AFTER_MS", "6000")];
+    k.y._s = super::super::super::member_part::restart_on_time_as(&k.y.w, tick, &soon);
+    k.y._s.line("listening ", 120);
+    k.gateway = connect_socket(&k.y.w.dir.with_file_name("r"));
+    let rows = [(0, false), (1, false), (2, true), (3, true)];
+    here(&k.y.w, &mut k.gateway, &rows, true);
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!((holds(&k), k.words()), (before.clone(), said.clone()));
+    if back {
+        k.client(1, true, 0);
+    }
+    std::thread::sleep(Duration::from_secs(12));
+    println!("#10926 {tag}: {:?} {:?}", holds(&k), k.words());
+    assert_eq!(holds(&k), before, "it holds on and the part stands");
+    let off = body_at(&k.y.w, k.body(1));
+    let off = ((off.x - feet.x).pow(2) + (off.z - feet.z).pow(2)).isqrt();
+    assert!(off < 50_000, "nobody was moved: {off} µm");
+    let mut now = said;
+    if !back {
+        let why = Value::Text(Name::new(replica::activity::MEMBER_GONE).unwrap());
+        now.push((why, k.y.w.souls[1].to_value()));
+    }
+    assert_eq!(k.words(), now, "said once, and only of one who is gone");
+}
+
+#[test]
+fn i10926_one_who_holds_a_part_alone_over_a_restart_is_back_in_time() {
+    alone_over_a_restart("k10926-b", true);
+}
+
+#[test]
+fn i10926_one_who_holds_a_part_alone_over_a_restart_and_stays_away_holds_on() {
+    alone_over_a_restart("k10926-g", false);
 }
 
 /// The crew takes the part out and puts it back, and then Soul 3 goes for good too: it is missing from this hold, Soul 1

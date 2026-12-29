@@ -2591,7 +2591,7 @@ mod each_step {
 mod turning {
     use replica::rules::json::parse;
 
-    use super::super::turn::{BUDGET, Ends, STEP, search, turn_way};
+    use super::super::turn::{self, BUDGET, Ends, STEP, search, turn_way};
     use super::super::{Fixed, Load, Quad, len, outline, step_way, sweep_load};
 
     const M: i64 = 1_000_000;
@@ -2682,6 +2682,101 @@ mod turning {
             "R2: the beam turned through the 1.2 m door in {poses} poses, from 0 to {} degrees",
             heading(end)
         );
+    }
+
+    /// #7793: a crew with a beam on one side of two standing frames carries it to the other side, a body beside each
+    /// frame on its straight line there: a way round the frames, its last pose the one it lays the beam from (both
+    /// ends, turned as asked). With nothing between, none is needed.
+    #[test]
+    fn i7793_a_crew_carries_a_beam_round_the_frames_it_stood_between() {
+        let mut load = beam();
+        load.carried = M;
+        let post = |z: i64| wall(-610_000, z - 38_000, 610_000, z + 38_000);
+        let body = |z: i64| wall(-580_000, z - 230_000, -120_000, z + 230_000);
+        let quads = vec![
+            post(-1_448_000),
+            post(1_448_000),
+            body(-1_836_000),
+            body(1_836_000),
+        ];
+        let fixed = Fixed::with_heights(
+            quads,
+            vec![
+                [0, 3_658_000],
+                [0, 3_658_000],
+                [0, 1_800_000],
+                [0, 1_800_000],
+            ],
+        );
+        let at = |x: i64| ([x, 1_832_000], [x, -1_832_000]);
+        let (from, to) = (at(-972_000), at(2_400_000));
+        let way = turn::way_between(&load, &fixed, from, to, 20_000)
+            .expect("a way")
+            .expect("not straight");
+        let poses = walked(&fixed, &load, &way);
+        let end = *way.last().unwrap();
+        for (p, q) in [(end.0, to.0), (end.1, to.1)] {
+            assert!(len([p[0] - q[0], p[1] - q[1]]) <= STEP, "{end:?}");
+        }
+        println!(
+            "round the frames in {} walks, {poses} poses: {way:?}",
+            way.len()
+        );
+        let open = Fixed::new(Vec::new());
+        assert_eq!(turn::way_between(&load, &open, from, to, 1), Ok(None));
+        // #7794: a pose less than a step from where the crew stands, with a carrier in a frame, is no place to go to:
+        // refused at once. Straight away from the frame there is a way, and one from the other side ends where the rest
+        // of it is free.
+        let z = load.places()[1];
+        let at = |x: i64| ([x, z], [x, -z]);
+        let from = at(972_000);
+        let why = turn::way_between(&load, &fixed, from, at(800_000), 1).unwrap_err();
+        assert!(why.detail.starts_with("where it is to be laid"), "{why:?}");
+        assert_eq!(
+            turn::way_between(&load, &fixed, from, at(1_050_000), 1),
+            Ok(None)
+        );
+        // Held up at the frame's post, nearer to it than the search keeps a carrier: its first step leads out of there.
+        // With a carrier's own body in the post there is none.
+        let (from, to) = (at(900_000), at(1_050_000));
+        let way = turn::way_between(&load, &fixed, from, to, 100)
+            .expect("a way")
+            .expect("not straight from there");
+        assert_eq!(way[0], from);
+        assert_eq!(
+            turn::way_between(&load, &fixed, *way.last().unwrap(), to, 1),
+            Ok(None)
+        );
+        assert!(turn::way_between(&load, &fixed, at(850_000), to, 100).is_err());
+        let (from, to) = (at(-972_000), at(1_050_000));
+        let way = turn::way_between(&load, &fixed, from, to, 20_000)
+            .expect("a way")
+            .expect("not straight");
+        let end = *way.last().unwrap();
+        assert_eq!(turn::way_between(&load, &fixed, end, to, 1), Ok(None));
+    }
+
+    /// #7794: a part that rests on two posts is held between them by nobody who stands on its own line: only from as far
+    /// beside it as leaves room for the search to begin.
+    #[test]
+    fn i7794_a_crew_stands_beside_the_posts_its_part_rests_on() {
+        let mut load = beam();
+        load.carried = M;
+        let post = |z: i64| wall(-50_000, z - 50_000, 50_000, z + 50_000);
+        let quads = vec![post(-1_400_000), post(1_400_000)];
+        let fixed = Fixed::with_heights(quads, vec![[0, 1_800_000]; 2]);
+        let at = |x: i64| ([x, 1_940_000], [x, -1_940_000]);
+        let clear = |x| turn::stands_clear(&load, &fixed, at(x));
+        assert_eq!(
+            [0, 100_000, 300_000, -300_000].map(clear),
+            [false, false, true, true]
+        );
+        // One of them askew brings it back to a post.
+        assert!(!turn::stands_clear(
+            &load,
+            &fixed,
+            ([0, 1_940_000], [300_000, -1_940_000])
+        ));
     }
 
     /// #2814 A2: twenty starts along the wall (moved along it and away from it, either end first), each carried into
@@ -4132,6 +4227,47 @@ mod on_its_own_floor {
     }
 
     const BLOCKED: &str = "carry-load-blocked";
+
+    /// #9142: what is in the way of a thing that comes out of its place is not that thing, and is another with the same
+    /// outline over it or under it: on the open ground, and on a floor of its building.
+    #[test]
+    fn i9142_a_thing_is_not_in_its_own_way_and_one_over_it_is() {
+        // The box upstairs right over the one downstairs, and two alike one over the other out on the ground.
+        let apart = r#""pose": [3000, 0, 3000, 0], "world": [3000, 3000, 3000, 0]"#;
+        let over = r#""pose": [-3000, 0, -3000, 0], "world": [-3000, 3000, -3000, 0]"#;
+        let out = |id: &str, y: i64, high: i64| {
+            format!(
+                r#"{{"id": "{id}", "def": "core-crate@1", "ref": "core-crate@1", "parent": null,
+                    "pose": [-9000, {y}, -9000, 0], "world": [-9000, {y}, -9000, 0], "scale_ppm": 1000000,
+                    "name": "{id}", "solids": [[0, 0, 150, 150, 0, 0, {high}, 0, 0]]}}, "#
+            )
+        };
+        let first = r#"{"id": "e_hall""#;
+        let both = out("e_out_low", 0, 200) + &out("e_out_high", 3000, 300) + first;
+        assert!(TWO_FLOORS.contains(apart) && TWO_FLOORS.contains(first));
+        let text = TWO_FLOORS.replace(apart, over).replace(first, &both);
+        let im = import_eden::load(&text).unwrap();
+        // The heights of the boxes about (`m`, `m`) m.
+        let there = |f: &Fixed, m: i64| -> BTreeSet<[i64; 2]> {
+            let boxes = f.quads.iter().copied().zip(f.heights.iter().copied());
+            let about = |q: &Quad| (0..2).all(|i| q.iter().map(|p| p[i]).sum::<i64>() == 4 * m * M);
+            let all = boxes.chain(f.under.iter().copied());
+            all.filter(|(q, _)| about(q)).map(|(_, h)| h).collect()
+        };
+        let (low, high) = ([0, 200_000], [UP, UP + 300_000]);
+        let from_high = [low, high].map(|h| h.map(|y| y - UP));
+        for (ground, m, both, thing, left) in [
+            ("ground", -9, [low, high], "e_out_low", high),
+            ("ground", -9, [low, high], "e_out_high", low),
+            (HIGH, -3, from_high, "e_high", from_high[0]),
+        ] {
+            let ground = im.nodes[ground];
+            let fixed = Fixed::of(&im.tree, ground).unwrap();
+            assert_eq!(there(&fixed, m), BTreeSet::from(both), "{thing}");
+            let rest = fixed.without(&im.tree, ground, im.nodes[thing]).unwrap();
+            assert_eq!(there(&rest, m), BTreeSet::from([left]), "{thing}");
+        }
+    }
 
     #[test]
     fn i9355_half_angles_stay_within_the_original_visit_count() {

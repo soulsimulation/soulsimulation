@@ -15,7 +15,7 @@
     "side_b_1": { "admits": "body", "most": 1, "at_mm": [12500, 0, -2500], "stand": "by_side_b_1" },
     "side_b_2": { "admits": "body", "most": 1, "at_mm": [12500, 0, 2500], "stand": "by_side_b_2" }
   },
-  "geometry": { "bounds_mm": [36000, 3000, 18000] },
+  "geometry": { "bounds_mm": [36000, 3000, 18000], "solids_mm": [[0, 0, 50, 6435, 0, 0, 1070]] },
   "forms": {
     "play": {
       "who": "anyone",
@@ -59,6 +59,7 @@
   },
   "text": {
     "card": "A hard tennis court with a net: two or four players, one or two a side.",
+    "sports_court": "sports court",
     "sport": "sport",
     "tennis": "tennis",
     "court": "court",
@@ -67,5 +68,5 @@
     "side_b_first": "side B first",
     "side_b_second": "side B second"
   },
-  "card": { "text": "card", "category": "sport", "synonyms": ["tennis", "court"], "parts": [{ "name": "side_a_first", "at": "side_a_1" }, { "name": "side_a_second", "at": "side_a_2" }, { "name": "side_b_first", "at": "side_b_1" }, { "name": "side_b_second", "at": "side_b_2" }] }
+  "card": { "text": "card", "category": "sport", "synonyms": ["sports_court", "tennis", "court"], "parts": [{ "name": "side_a_first", "at": "side_a_1" }, { "name": "side_a_second", "at": "side_a_2" }, { "name": "side_b_first", "at": "side_b_1" }, { "name": "side_b_second", "at": "side_b_2" }] }
 }

@@ -41,8 +41,8 @@ when you change `tools/body-authoring/robot/` or the humanoid renderer it fits.
 
 Web unit tests (`apps/web/src`, `apps/web/test`) run in CI through `tools/test-harness/web-suite.sh`, all of them, with
 the web loader: it gives the page a `location` and stands in for Vite's `import.meta.glob`. Without it, some layer tests
-fail at import under a bare `node --test`; that is not a failure of the code. CI runs the suite in three parallel legs,
-`web-0` to `web-2` (`web-suite.sh <leg>`), split by measured seconds per file as the launcher legs are
+fail at import under a bare `node --test`; that is not a failure of the code. CI runs the suite in four parallel legs,
+`web-0` to `web-3` (`web-suite.sh <leg>`), split by measured seconds per file as the launcher legs are
 (`.github/scripts/test-legs.mjs`, #8363); with no leg the script runs everything, as the remote gate does.
 
 `pretest` checks that the media the tests read is in place (`pnpm assets:pull` fixes it). Server tests run with
@@ -80,7 +80,7 @@ world's entry, the seats and beds it places, the body classes that can take each
 reaches. Height admission uses the standard build's standing reach and the same `sim::slots::check_place_reach`
 predicate as a real slot take; a possible line of holds is judged by its lowest hold, so success does not assert
 that the whole climb is usable. Moving slots are judged at their engine-defined boarding stops. Per place (a root
-thing: a building, a bench on the lawn) it counts things sealed off from the entry, forms with no place to stand, things no walk can end at, floating root things, and seats and beds no body can use; one-way
+thing: a building, a bench on the lawn) it counts things sealed off from the entry, forms with no place to stand, things no walk can end at, floating root things, seats and beds no body can use, and ones more than 1 m below the ground they are taken from (a boat under a high deck); one-way
 places are counted too, and are 0 by construction (the walk map crosses every link both ways). The gate fails when any
 place is worse than `v2/tools/walk-gate/baseline/`, naming the place and what is new.
 
@@ -91,9 +91,12 @@ node v2/tools/walk-gate/walk.mjs --write                    # accept a deliberat
 node --test v2/tools/walk-gate/walk-gate.test.mjs           # the gate, and the faults it plants (V3-walk, nightly)
 ```
 
-It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on the nightly's
-`facts-sim-1` leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
-worse, is in the same pull request as the change that moves it, with one line saying why.
+It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on a pull
+request that changes a file under `worlds/templates/` (job `v2-walk`, about 7 minutes), on the nightly's `facts-sim-2`
+leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
+worse, is in the same pull request as the change that moves it, with one line saying why. A change of Eden's own template
+also runs two of its facts tests (job `v2-eden-uses`, about 10 minutes): each water has its punt at its landing, and a medium body
+can use what a standard one can.
 
 ## Crowd gate
 
@@ -120,6 +123,18 @@ depend on the machine, and nothing judges it.
 - A walking or crowd pull request quotes the gate's table before and after the change.
 - A walking issue is filed only for a gate FAIL, or for a Soul stuck on a real or served world.
 
+## Going back to the live release
+
+A release that goes wrong is taken back by putting the engine before it back; the worlds stay as the new one wrote them.
+So every night `v2-goes-back-0` to `-3` (`v2/tools/ci.sh goes-back-<k>`, #11651) run the served tests and keep each world
+they leave, and start every one of them on the live release's engine, from its world kit (`v2/tools/live-worldd.sh`: the
+repository's latest release, no version in the code). A world has to start, run on for two seconds and let somebody walk
+0.4 m, or get up where everybody sits or lies. One that engine refuses and this build goes on with is red, by the name of
+the test that made it, with the engine's last words (`v2/crates/worldd/tests/edit_served/goes_back.rs`); so is a run in
+which nobody walks anywhere. A change that writes something new into a world needs nothing here but the served test it
+has anyway. What no served test does is not seen, and a value the live engine reads as something else is seen only where
+the world then stops or nobody can walk.
+
 ## The stair under load
 
 Every night (on `v2-worldd-nightly`) `i9251_a_hundred_seeds_of_the_stair` (`v2/crates/sim/tests/turns.rs`) has a hundred
@@ -141,6 +156,15 @@ node tools/test-harness/bundle-budget/budget.mjs --build --write     # accept a 
 
 The gate never writes the baseline; only a reviewed commit does.
 
+When the baseline follows a change:
+
+- A pull request that changes the size of a file noticeably updates that file's line itself, and says why in one line.
+- The total moves together with the lines. A total left behind says nothing about the page.
+- A saving lowers the baseline at once, so that nobody uses up the room unseen.
+- A line or the total goes up only to what the joined page measures, with a maintainer's yes. It is never raised as room
+  to fill.
+- When two branches clash in the baseline, build the joined page and measure again. Adding up the two is wrong.
+
 The comparison runs in two places: the CI job `types-web`, on the build it already makes, so growth fails `ci-ok` on the
 PR that causes it; and V3-bundle in the release gate. A PR that changes only the baseline or the budget tool also selects
 `types-web`.
@@ -150,18 +174,24 @@ PR that causes it; and V3-bundle in the release gate. A PR that changes only the
 `tools/test-harness/e2e-controls/controls.mjs` opens every moved world's page (`/w/<slug>/` whose config carries
 `v2Stream`) in headless Chromium and clicks each main header control. Time: the header's one time control is the pill
 (it must read "Live", with no other time control beside it); every time control is pressed in the panel it opens: Pause
-(the pill reads "Recorded · <clock>" and the clock holds), Play (it runs), Back 1 min (it must land about 60 s earlier
+(the pill reads "Earlier · <clock>" and the clock holds), Play (it runs), Back 1 min (it must land about 60 s earlier
 on the same page, never "could not be loaded"), Back again, From the start, Link to this moment (the button says
 "Copied"; the link opened in a new tab must show that moment) and Return to live (the pill reads "Live"). Then the
 Broadcast menu, the sound switch, Explore, its places, following a Soul from
 Explore (a world whose Explore lists no Soul passes that step with "no Soul listed in Explore: nothing to follow"),
 New Soul (the dialog opens; nothing is submitted) and Sign in (a sign-in form must appear). A world fails on a
-failed step, any console error, or any 4xx/5xx answered by the page's own origin; the `ALLOW` list in the script is the
-only exception and is empty. A world still for days has no history index for those days, and the page's walk asks for each on its way back to
+failed step, any console error, or any 4xx/5xx answered by the page's own origin; the `ALLOW` list in the script is
+empty. Two kinds of 404 pass. One is a file of the world's own (`/w/<slug>/v2/uploads/1220…`) that its creator took away:
+a moment of the past still asks for it. The world as it is now is asked who names the file, on a page of its own opened
+live, 170 s at most in all. Nobody names it: a note. Somebody does, or nobody could be asked: the step fails
+(`settleUploads`). The other 404 that passes: a world still for days has no history index for those days, and the page's walk asks for each on its way back to
 the newest day that has one (v2/docs/archive.md rule 8): such a 404 passes when the page found an index on the nearest
 day it read below it with every day between read, the day is not after the world's own today, and the world had no
 public event that day (its `history/everyone/events/<day>` is not there). A day index missing for a day with public
-events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`). A world whose `load` step fails has nothing to click: its remaining steps are not run and
+events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`).
+A moment of the past that comes only after the old limit (25 s, 45 s in the link's tab), while the page
+said it was loading, passes with a note too. Notes are in the log, in `summary.json` (`notes`) and in the run's warnings.
+A world whose `load` step fails has nothing to click: its remaining steps are not run and
 are reported as `skipped-after-load-failure`, which fails the world as a failed step does. A page that loses its WebGL
 context (`webglcontextlost` on a connected canvas) that the page did not release itself (a page's own
 `WEBGL_lose_context.loseContext()`, as when the arrival light ends, is not a loss; #7106) fails its world with one line, "the GPU runner lost the WebGL
@@ -255,9 +285,10 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   its head, so a `merge_group` run of `ci` skips `scope`, `repo`, `qualify` and `smoke`. Two PRs green alone can still
   combine into code that does not build, so `group-check` compiles the combined code: `cargo check --workspace
   --all-targets --locked` of `v2/` and `tsc --noEmit -p apps/web`, each only when the group changed what it builds
-  from (`groupChecks` in `.github/scripts/ci-scope.mjs`). It runs on the self-hosted pool with its toolchain and cargo
-  target kept per runner, and `ci-ok` waits for it. The push to main that lands it runs its paths' light set; that,
-  the daily full run and the remote gate are the net after merging.
+  from (`groupChecks` in `.github/scripts/ci-scope.mjs`). It runs on the runner the repository variable
+  `GROUP_CHECK_RUNNER` names, with its toolchain and cargo target kept there, else on a hosted one, and `ci-ok` waits for
+  it. The push to main that lands it runs its paths' light set; that, the daily full run and the remote gate are the net
+  after merging.
 - **`tools/playtest`'s own unit tests** run in the light `playtest` leg when a file under `tools/playtest`, a kind
   (`content/kinds`) or an activity's short file (`content/activities`) changes, and in the daily full run; the few over a minute each run in `playtest-nightly`, daily only. Every `*.test.mjs` there is
   in one of the two, or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669).
@@ -308,7 +339,8 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
 `content/asks/`, `content/moves/`, `packages/form-rules/`, `docs/`, `changes/`, or is a root `*.md` other than
 `AGENTS.md` and `CLAUDE.md`, CI skips the server shards, `latency`, the smoke, `packages` (the walk) and `types-web` (the
 bundle). It runs `repo`, `soul-tools` (the one launcher test that reads `content/kinds`, among others), `kinds` (the
-entry tests and the form-rules tests). A change under `packages/form-rules/src/` also
+entry tests and the form-rules tests). A change under `content/kinds/` also runs `client-cli`, which pins a hash of
+Eden's exported facts (#11205). A change under `packages/form-rules/src/` also
 keeps `types-web` and the `web-*` legs, because `apps/web` imports it. One file outside the list, or an empty or unreadable diff,
 and the usual path map decides; a changelog fragment beside other files selects nothing itself (since 21 Nov; before,
 it read as an unmapped path and every PR with a fragment ran every job). `content/kinds` and `content/moves` also run
@@ -353,8 +385,9 @@ measured on one hosted run (`test-leg-durations.json`); a missing or stale entry
 or repeats a file. The old engine's Soul Action test legs were retired in #2839.
 
 **Soul runtime and trace tests.** `tools/soul-runtime/*.test.mjs` and `tools/soul-trace/*.test.mjs` run as the CI job
-`soul-tools`, about 17 s measured on a loaded laptop. It is picked by its own paths (`tools/soul-runtime`,
-`tools/soul-trace`, `tools/world-launcher/soul`, `content`, `packages/form-rules`) and by every full-scope run, and a failure blocks through
+`soul-tools`, with the tools' own tests one and a half to two minutes hosted. It is picked by its own paths (`tools/soul-runtime`,
+`tools/soul-trace`, `tools/world-launcher/soul`, `content`, `packages/form-rules`, and the page's code, `apps/web/src` and
+`apps/web/test`, which the tools' tests import or read, #11205) and by every full-scope run, and a failure blocks through
 `ci-ok`.
 
 **Every test file runs in some job** (#8840). `.github/scripts/tool-tests.test.mjs`, in the `repo` job, reads the commands
@@ -378,14 +411,16 @@ log. The tests that fill a disk are
 runs them by that reason, each on a 64 MiB file system `ci.yml` mounts for it, and fails if one is missing or any of
 them did not run (#8759). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
-on a leg of its own, `v2-worldd-nightly`, which only those runs have): the joined build of a bay
+on two legs of their own, `v2-worldd-nightly` and `v2-worldd-nightly-storeys`, which only those runs have and which
+share them, each test on one): on the first, among others, the joined build of a bay
 in seven variants and the shade (`edit_served/member_variants.rs`, #6503), each of which writes a row (places, joints,
 leaves, longest stop with no reason published, ticks with a body over loose stock) to the run's summary and, on a red
 run, to the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and
 does not run; it has a row there too, NOT PROVED with the issue's number, so a green leg is not every build proved. No test
 only reports: a leg that runs a test fails with it, and a red full run comments on the "Nightly battery" issue, naming each
-job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Ten more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
-each every second or seventh chosen test) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
+job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Thirteen more legs only those runs have, `v2-facts-sim-0` to `-4`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
+sim's each every fifth chosen test, worldd's first five each every fifth of `tests/eden.rs`, its last two the other test programs; each builds only the
+programs it runs, #11154) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
 #6365), export Eden's (with Eden's map for worldd's, so each thing names its entry), the Mars camp's and the Mars campus's facts files with
 `v2/tools/import-eden/export/export.ts` (so they run the pnpm install) and run every test whose ignore reason starts
 `needs … facts`, chosen by that reason and checked by count; a measure starts its reason `a measure:` and stays out, and
@@ -435,7 +470,9 @@ loaded shared host misses (#1162). One runner instance takes one job at a time, 
 instances online; a leg moves between pools by its flag, and `ci-scope.test.mjs` pins the split. `tools/ci/setup-runners.sh` sets them up on one Linux host, run there as root: N instances, each a
 systemd service under one dedicated unprivileged user, with the label, and Playwright's Chromium system packages when
 the OS has them (not Ubuntu 20.04). It is idempotent, takes the registration token as an argument and names no host;
-its header shows the one-line invocation from a workstation. The steward sets and clears `CI_HEAVY_RUNNER`.
+its header shows the one-line invocation from a workstation. The steward sets and clears `CI_HEAVY_RUNNER`. These jobs
+run a change from a fork on hosted machines, whatever the variables say (`workflow-pipes.test.mjs` holds every workflow
+to that). What it changes in the workflows themselves is read before its checks are approved.
 
 **Wide runner (D5).** One more timed instance, `souls-wide-1` with the label `souls-wide`, runs on the timed-runner host.
 Its service is pinned (systemd `CPUAffinity=`) to the union of the CPUs of `souls-timed-3` to `souls-timed-6`: 12
@@ -554,8 +591,9 @@ scripted Souls around it.
 walking in a local Eden, seeded and served as soul.game serves one (fake minds). It opens the page as a desktop, as a
 laptop (the processor slowed twice) and as a phone (slowed four times), with the free view and with the live director
 (`--cameras free,follow` adds one Soul's own link), and writes when the loading card lifts, how long bodies stand as
-plain figures after it, frame times, long tasks, draws, triangles, memory, the time until the first Soul moves and a processor
-profile by source file, with the owner's bars marked. It needs a graphics card: a software renderer ends the run.
+plain figures after it, how many bodies a frame poses, frame times, long tasks, draws, triangles, memory, the time until the
+first Soul moves and a processor profile by source file, with the owner's bars marked. It needs a graphics card: a software
+renderer ends the run.
 
 The Souls first walk in from where they are seeded, for up to `--gather-sec` (900). `--hour` (12:00) is the time of day
 the page shows: lamps cost at night. A page that does not arrive in five minutes is a result: its row says so, with a
@@ -594,6 +632,12 @@ the document and every file the build holds come from the local build, through t
 world's config and clock are taken from the page the site sent; the stream, the replica and the models come from the
 real servers, as for any visitor. There is no local world, server or port. Each page is a fresh browser context with no
 stored state, so nobody is signed in. `--dist-before` compares two builds.
+
+**One moment, many runs.** `--keep <dir>` saves what the page loads (its document, the world's state, kinds, models) into a
+folder while a run goes on as usual; `--kept <dir>` answers later runs from there. Every clock of the page and its workers
+then stands at the moment that was kept, so each run shows the same world, on any machine, and the live world is visited
+once. Model files that the folder lacks still come from their real address; anything else it lacks is answered "not
+there" and named. Nothing is sent and no socket is opened. It works with `--dist` as well as with the page as released.
 
 **One page, both sides.** Where the page can flip the look (`window.__soulsLookNext`), both frames and all timings come
 from one page load, off and on in turn. `--reload` loads a page for each side: slower, and the only way to see what the
@@ -653,7 +697,11 @@ into a checkout's `v2/target` (`release/`, `wasm-load/pkg/`), where every tool l
 change `v2/` builds nothing; one that does builds once, through `sccache` (one cache, `.local/sccache`, 20 GB; without
 sccache it says so and builds plainly), and shares the result. Cargo judges a source file by its time alone, so before
 it compiles, engine-build gives the time now to every file whose content differs from what the build folder was last
-compiled from (`engine-build.compiled`): a file put back with an old time is still built (#7626). Run `node v2/tools/dev/engine-build.mjs` alone to
+compiled from (`engine-build.compiled`): a file put back with an old time is still built (#7626). `run.sh` first looks for a published kit
+of the same version and puts its programs into that folder (`v2/tools/dev/ready.mjs`,
+[a first copy without a build](development.md#a-first-copy-without-a-build)); the kit's WASM package lacks the `vectors`
+exports. `v2/tools/ci.sh` builds its own; `v2/tools/encoding-vectors/run.mjs`, `v2/tools/bench/replica-equal` and
+`v2/tools/import-body/refresh-metadata.mjs`, run by hand, stop with an error without them and need a build. Run `node v2/tools/dev/engine-build.mjs` alone to
 fetch a checkout's build for a tool that does not start a world (a bench). V2_BIN and V2_REPLICA_PKG still name
 other builds; in CI (`CI` set) nothing is shared and the builds are as before.
 

@@ -3,8 +3,18 @@
 //! machine (O3, #2732), and the thread that answers sync requests (C16, #3450). The binary is `main.rs`.
 #![forbid(unsafe_code)]
 
+/// `eprintln!` in this library: a line the clock says never holds it up (#6395, [`said::line`]).
+macro_rules! eprintln {
+    ($($line:tt)*) => { $crate::said::line($crate::said::To::Err, format!($($line)*)) };
+}
+/// `println!` in this library, as `eprintln!`.
+macro_rules! println {
+    ($($line:tt)*) => { $crate::said::line($crate::said::To::Out, format!($($line)*)) };
+}
+
 pub mod activity_kinds;
 pub mod acts;
+pub mod addons;
 pub mod answers;
 pub mod assembly;
 pub mod away;
@@ -18,37 +28,57 @@ pub mod climbs;
 pub mod clock_end;
 pub mod closed;
 pub mod courses;
+pub mod decks;
 pub mod directory;
 mod edit_joins;
 mod edit_places;
 pub mod engine;
 pub mod entry_ends;
 pub mod follow_walks;
+pub mod follows;
 pub mod handover;
 pub mod held_way;
+pub mod kept_ways;
+pub mod lines;
+mod locks;
 pub mod loose;
+mod made_things;
 pub mod measures;
+mod memory_room;
 pub mod moves;
 pub mod needs;
 pub mod no_reach;
 pub mod orders;
+pub mod paces;
 pub mod parts;
+pub mod passing;
 pub mod place_classes;
 pub mod places;
+pub mod reacts;
+pub mod refill;
 pub mod removal;
-pub mod said;
+pub mod roam;
+pub use sim::said;
+pub mod seed_parts;
 pub mod setdown;
 pub mod shipping;
+pub mod shuts;
 pub mod slides;
+mod slot_room;
 pub mod stalled;
 pub mod start;
+mod state_values;
 pub mod stock;
+pub mod stream_pause;
 pub mod swing;
 mod syncs;
+mod taking_part;
 pub use syncs::{SEAL_EVERY, SealClock};
 pub mod testbodies;
+pub mod town_compare;
 pub mod undo;
 pub mod unstick;
 pub mod view_out;
 pub mod views;
 pub mod words;
+pub mod worn;

@@ -730,8 +730,12 @@ fn h5731_a_store_that_never_answers_does_not_hold_the_stop() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// How many records `dir`'s log holds, and how many of them a restore finds in the store `spec` names.
-fn records_and_shipped(dir: &Path, store: &impl directoryd::directory::store::Store) -> (u64, u64) {
+/// How many records `dir`'s log holds, how many of them a restore finds in the store `spec` names, and how many are under
+/// the mark there.
+fn records_and_shipped(
+    dir: &Path,
+    store: &impl directoryd::directory::store::Store,
+) -> (u64, u64, u64) {
     let log = sim::log::recover(&std::fs::read(dir.join("log")).expect("the log")).expect("reads");
     let header =
         replica::effects::Header::read(&std::fs::read(dir.join("header")).expect("the header"))
@@ -741,6 +745,7 @@ fn records_and_shipped(dir: &Path, store: &impl directoryd::directory::store::St
     (
         log.records.len() as u64,
         end.map_or(0, |p| p.first + p.records.len() as u64),
+        there.record.mark.map_or(0, |m| m + 1),
     )
 }
 
@@ -765,16 +770,16 @@ fn i9732_a_stopped_worlds_last_records_are_in_its_store() {
         1,
         "the walk ends done"
     );
-    let (had, before) = records_and_shipped(&dir, &store);
+    let (had, before, _) = records_and_shipped(&dir, &store);
     let walked_for = from.elapsed();
     let sent = Instant::now();
     world.signal(libc::SIGTERM);
     let (status, took) = world.ended(sent).expect("it ends within STOP_WITHIN");
     let said: Vec<String> = lines.try_iter().collect();
-    let (has, shipped) = records_and_shipped(&dir, &store);
+    let (has, shipped, marked) = records_and_shipped(&dir, &store);
     println!(
         "#9732 measure: {} ms after the walk began the log had {had} records, {before} of them in the store; stopped in \
-         {} ms it has {has}, {shipped} in the store; {said:?}",
+         {} ms it has {has}, {shipped} in the store and {marked} under its mark; {said:?}",
         walked_for.as_millis(),
         took.as_millis()
     );
@@ -783,6 +788,10 @@ fn i9732_a_stopped_worlds_last_records_are_in_its_store() {
     assert!(
         shipped >= had,
         "every record from before the stop is in the store"
+    );
+    assert!(
+        marked >= had,
+        "the next start sends none of them again (#10474): {marked} of {had}"
     );
     assert!(
         said.iter()

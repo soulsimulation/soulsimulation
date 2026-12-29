@@ -7,11 +7,13 @@ use archive::{
     Archiver, Segment, fetch, rebuild_bundles, restore, state_hash, stored_bundles, words,
     words_in_bundle, words_in_object,
 };
-use directoryd::directory::store::{Memory, Store};
-use replica::effects::{Header, schema_hash};
+use directoryd::directory::store::{Memory, Object, Store, Tag, When, md5};
+use replica::effects::{Header, Refusal, schema_hash};
 use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::history::Bundle;
-use std::cell::RefCell;
+use replica::history::timeline::Timeline;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 const PREFIX: &str = "worlds/test/";
@@ -557,7 +559,6 @@ fn w3c_initial_fork_base_matches_newest_checkpoint_and_complete_source() {
 
 #[test]
 fn w3c_actual_fork_base_physical_inputs_restart_store_only_and_rolling_seek() {
-    use directoryd::directory::store::When;
     use replica::encode::{Value, encode};
     use replica::history::{DAY, public_snapshot};
     use replica::views::Redactions;
@@ -2065,6 +2066,418 @@ fn b15_an_idle_fresh_world_publishes_its_open_window() {
     assert_eq!(closed[0].0, first[0].0);
 }
 
+/// Each bundle in the store, by key, and the rows of its days' indexes, each a start and the bundle it names.
+fn bundles_and_rows(store: &Memory) -> (BTreeSet<String>, Vec<(i64, String)>) {
+    let (indexes, bundles): (Vec<String>, Vec<String>) = store
+        .keys()
+        .into_iter()
+        .filter(|k| k.contains("/bundles/"))
+        .partition(|k| k.ends_with("/index"));
+    let rows = indexes
+        .iter()
+        .flat_map(|k| {
+            let o = store.get(k).expect("get").expect("listed");
+            replica::history::DayIndex::read(&o.bytes)
+                .expect("index")
+                .bundles
+        })
+        .map(|(start, key, _)| (start, key))
+        .collect();
+    (bundles.into_iter().collect(), rows)
+}
+
+/// #10267: a busy hour, its open minute published every five seconds. The store keeps the bundle of each finished minute
+/// and, of the open one, the newest and those younger than the grace; a reader reads what the index it holds names for
+/// as long as the grace.
+#[test]
+#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
+fn i10267_a_busy_hour_keeps_each_minute_once_and_a_few_copies_of_the_open_one() {
+    let grace = std::time::Duration::from_secs(60);
+    let began = std::time::Instant::now();
+    let store = Memory::default();
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        1,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let (mut n, mut gone, mut readers) = (0u64, 0, std::collections::VecDeque::new());
+    for five in 0..720u64 {
+        for t in five * 5..five * 5 + 5 {
+            script::tick(&mut w, t * 20, 2, 0);
+        }
+        for p in queue.borrow_mut().drain(..) {
+            a.push(n, p).expect("archives");
+            n += 1;
+        }
+        a.publish_open().expect("publishes");
+        let now = std::time::Duration::from_secs(five * 5);
+        gone += a
+            .shelf
+            .let_go(began + now, grace, |_| BTreeSet::new(), |_| Ok(()))
+            .expect("lets go");
+        let (bundles, rows) = bundles_and_rows(&store);
+        assert_eq!(rows.len() as u64, five / 12 + 1, "a row for each minute");
+        assert!(
+            bundles.len() <= rows.len() + 12,
+            "after {now:?}: {} bundles of {} minutes",
+            bundles.len(),
+            rows.len()
+        );
+        readers.push_back((now, rows));
+        while readers.front().is_some_and(|(at, _)| *at + grace < now) {
+            readers.pop_front();
+        }
+        for (at, rows) in &readers {
+            for (_, key) in rows {
+                assert!(bundles.contains(key), "{key}, by the index of {at:?}");
+            }
+        }
+    }
+    assert!(gone > 600, "{gone} older copies went");
+    // The world stands still: the last ones go too, and each minute is there once, as the index names it.
+    let still = began + std::time::Duration::from_secs(3600) + grace;
+    a.shelf
+        .let_go(still, grace, |_| BTreeSet::new(), |_| Ok(()))
+        .expect("lets go");
+    let (bundles, rows) = bundles_and_rows(&store);
+    assert_eq!(bundles, rows.into_iter().map(|(_, k)| k).collect());
+    assert_eq!(bundles.len(), 60);
+}
+
+/// #10267: a store that refused for a while has many copies due at once: each call removes sixteen, and one that another
+/// index names stays as long as it does.
+#[test]
+#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
+fn many_older_copies_go_a_few_at_a_time_and_none_another_index_names() {
+    let grace = std::time::Duration::from_secs(60);
+    let began = std::time::Instant::now();
+    let store = Memory::default();
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        1,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let mut n = 0u64;
+    for second in 0..40u64 {
+        script::tick(&mut w, second * 20, 2, 0);
+        for p in queue.borrow_mut().drain(..) {
+            a.push(n, p).expect("archives");
+            n += 1;
+        }
+        a.publish_open().expect("publishes");
+    }
+    let (all, rows) = bundles_and_rows(&store);
+    let named: BTreeSet<String> = rows.into_iter().map(|(_, k)| k).collect();
+    let older: Vec<&String> = all.difference(&named).collect();
+    assert!(older.len() > 2 * archive::LET_GO_MOST, "{}", older.len());
+    let elsewhere = BTreeSet::from([older[0].clone()]);
+    let mut go = |s: u64, named: &BTreeSet<String>| {
+        let at = began + std::time::Duration::from_secs(s);
+        a.shelf
+            .let_go(at, grace, |_| named.clone(), |_| Ok(()))
+            .expect("goes")
+    };
+    assert_eq!(go(0, &elsewhere), 0);
+    let mut went = Vec::new();
+    while let Some(k) = Some(go(60, &elsewhere)).filter(|k| *k > 0) {
+        went.push(k);
+    }
+    assert_eq!(went.iter().sum::<usize>(), older.len() - 1);
+    let (last, full) = went.split_last().expect("some went");
+    assert!(full.iter().all(|k| *k == archive::LET_GO_MOST), "{went:?}");
+    assert!(*last <= archive::LET_GO_MOST);
+    let mut left = named.clone();
+    left.extend(elsewhere);
+    assert_eq!(bundles_and_rows(&store).0, left);
+    // The other index named it until now: a reader who has that one may still come for it.
+    assert_eq!(go(119, &BTreeSet::new()), 0, "a grace once more");
+    assert_eq!(go(120, &BTreeSet::new()), 1, "nobody names it any more");
+    assert_eq!(bundles_and_rows(&store).0, named);
+}
+
+/// A stored bundle, read.
+fn bundle_of(stored: &[u8]) -> Bundle {
+    let bytes = archive::bundle_body(stored).expect("inflates");
+    Bundle::read(&bytes).expect("a bundle")
+}
+
+/// #10267: a minute, once begun, is never opened again. Two busy minutes, and on the second one's first tick a record a
+/// tick older than the one before it (#10251): it stands in the second, and the first is what it was.
+#[test]
+fn i10267_a_record_a_tick_back_over_a_minutes_border_leaves_both_minutes_whole() {
+    const SECOND: i64 = 1_000_000;
+    let two_minutes = |a: &mut Archiver<&Memory>,
+                       store: &Memory,
+                       header: &Header,
+                       mut n: u64,
+                       part: &mut dyn FnMut(i64, u64) -> Vec<u8>| {
+        let minutes = || -> Vec<(i64, Bundle)> {
+            let (_, rows) = bundles_and_rows(store);
+            let read = |key: &str| store.get(key).expect("get").expect("stored").bytes;
+            rows.iter()
+                .map(|(start, key)| (*start, bundle_of(&read(key))))
+                .collect()
+        };
+        let mut push = |a: &mut Archiver<&Memory>, at| {
+            a.push(n, part(at, n)).expect("archives");
+            a.publish_open().expect("publishes");
+            n += 1;
+        };
+        push(a, 60 * SECOND);
+        let start = minutes()[0].0;
+        for at in (1..60)
+            .map(|s| start + s * SECOND)
+            .filter(|at| *at > 60 * SECOND)
+        {
+            push(a, at);
+        }
+        let before = minutes();
+        let [(_, first)] = before.as_slice() else {
+            panic!("one minute")
+        };
+        let next = start + 60 * SECOND;
+        push(a, next);
+        push(a, next - 50_000);
+        for s in 1..60 {
+            push(a, next + s * SECOND);
+        }
+        a.flush().expect("flushes");
+        let after = minutes();
+        let starts: Vec<i64> = after.iter().map(|(start, _)| *start).collect();
+        assert_eq!(starts, [start, next]);
+        assert!(first.records() > 50);
+        assert_eq!(after[0].1.hash(), first.hash(), "the first is what it was");
+        assert_eq!(
+            after[1].1.records(),
+            61,
+            "and the second holds every record"
+        );
+        // Both play as a page plays them, the late record at the second one's start.
+        for ((start, b), late) in after.iter().zip([0, 1]) {
+            let to = start + 60 * SECOND - 1;
+            let played = Timeline::read(header.stored(), b.bytes(), &b.hash(), *start, to);
+            assert_eq!(played.expect("plays").stats.late.count, late);
+        }
+    };
+
+    let mut w = script::World::new();
+    let node = w.tree.node(w.tree.root()).expect("root");
+    let (root, kind) = (node.id(), node.kind().clone());
+    let store = Memory::default();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let header = w.header.clone();
+    two_minutes(&mut a, &store, &header, 0, &mut |at, value| {
+        w3c_set(&header, &mut w.tree, at, value)
+    });
+
+    let (_scratch, mut fork, base) = w3c_fork("i10267");
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).expect("opens");
+    a.push(0, fork.head.clone()).expect("archives");
+    let header = fork.header.clone();
+    two_minutes(&mut a, &store, &header, 1, &mut |at, value| {
+        let raw = w3c_set(&header, &mut fork.tree, at, value);
+        w3c_append(&mut fork, &raw);
+        raw
+    });
+}
+
+/// A running world's store at a start, over what the last run left: a finished minute or a day's index that is there
+/// already is written over, as `worldd` writes it.
+#[derive(Clone, Copy)]
+struct Restarted<'a>(&'a Memory);
+
+impl Store for Restarted<'_> {
+    fn get(&self, key: &str) -> Result<Option<Object>, Refusal> {
+        self.0.get(key)
+    }
+
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> Result<String, Refusal> {
+        match (when, self.0.get(key)?) {
+            (When::Absent, Some(old)) => self.0.put(key, bytes, When::Is(&old.etag)),
+            _ => self.0.put(key, bytes, when),
+        }
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<String>, Refusal> {
+        self.0.list(prefix)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), Refusal> {
+        self.0.delete(key)
+    }
+}
+
+/// #10267: what is refused stays and goes later; nothing goes while another holds the claim; the last minute of a day
+/// goes like any other; and what a stop leaves goes with the next start.
+#[test]
+#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
+fn i10267_an_older_copy_that_stays_goes_later_or_with_the_next_start() {
+    let began = std::time::Instant::now();
+    let store = Memory::default();
+    let go = |a: &mut Archiver<&Memory>, s: u64, ours: bool| {
+        let (at, grace) = (
+            began + std::time::Duration::from_secs(s),
+            std::time::Duration::from_secs(60),
+        );
+        a.shelf.let_go(
+            at,
+            grace,
+            |_| BTreeSet::new(),
+            |_| match ours {
+                true => Ok(()),
+                false => Err(Refusal {
+                    name: "claim-taken",
+                    detail: String::new(),
+                }),
+            },
+        )
+    };
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        1,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let mut parts = Vec::new();
+    let mut run = |a: &mut Archiver<&Memory>, seconds: std::ops::Range<u64>| {
+        for t in seconds {
+            script::tick(&mut w, t * 20, 2, 0);
+        }
+        for p in queue.borrow_mut().drain(..) {
+            a.push(parts.len() as u64, p.clone()).expect("archives");
+            parts.push(p);
+        }
+        a.publish_open().expect("publishes");
+        bundles_and_rows(&store)
+    };
+    // The world began in its first minute, which has its own bundle. Midnight falls between the second run and the third.
+    run(&mut a, 86_390..86_394);
+    let (two, before) = run(&mut a, 86_394..86_398);
+    assert_eq!((two.len(), before.len()), (3, 2), "one of them older");
+    let (five, rows) = run(&mut a, 86_400..86_404);
+    assert_eq!((five.len(), rows.len()), (5, 3), "two of them older");
+    let named: BTreeSet<String> = rows.into_iter().map(|(_, k)| k).collect();
+    let held = || bundles_and_rows(&store).0;
+    assert_eq!(go(&mut a, 0, true).expect("looks"), 0);
+    assert_eq!(go(&mut a, 59, true).expect("looks"), 0);
+    let e = go(&mut a, 60, false).expect_err("another holds the claim");
+    assert_eq!(e.name, "claim-taken");
+    store.set_reachable(false);
+    assert_eq!(go(&mut a, 119, true).expect("not due again yet"), 0);
+    let e = go(&mut a, 120, true).expect_err("the store does not answer");
+    assert_eq!(e.name, "store-unreachable");
+    store.set_reachable(true);
+    assert_eq!(held(), five, "nothing went");
+    assert_eq!(go(&mut a, 179, true).expect("not due again yet"), 0);
+    assert_eq!(go(&mut a, 180, true).expect("they go"), 2);
+    assert_eq!(held(), named);
+    // Two more, and the world stops before they go: the next start removes them once their minute is over.
+    run(&mut a, 86_404..86_406);
+    let (left, _) = run(&mut a, 86_406..86_408);
+    assert_eq!(left.len(), 5, "two of them older");
+    drop(a);
+    let mut a = Archiver::open(Restarted(&store), PREFIX, &w.header, root, kind).expect("opens");
+    a.packer.set_target(20_000);
+    for t in 86_460..86_462u64 {
+        script::tick(&mut w, t * 20, 2, 0);
+    }
+    parts.append(&mut queue.borrow_mut());
+    for (n, p) in parts.iter().enumerate() {
+        a.push(n as u64, p.clone()).expect("archives again");
+    }
+    a.publish_open().expect("publishes");
+    let (bundles, rows) = bundles_and_rows(&store);
+    assert_eq!(rows.len(), 4, "four minutes");
+    assert_eq!(bundles, rows.into_iter().map(|(_, k)| k).collect());
+}
+
+/// #10197: a ground that is not large stands in its history as it did before any ground was named by files, in a world
+/// that keeps tiles in blocks and in one from before: these sums are the ones of the archive as it was then.
+#[test]
+fn i10197_a_small_grounds_history_is_the_bytes_it_was() {
+    use replica::effects::{Body, Change, ChangeRec};
+    const SIZE: u64 = 24;
+    const TILES: u64 = 25;
+    let tile = |x: i64, z: i64, up: i32| {
+        let heights = (0..25).flat_map(|p| (p * 10 * (x as i32 + 1) + up).to_le_bytes());
+        Value::Array(vec![
+            Value::Uint(x as u64),
+            Value::Uint(z as u64),
+            Value::Bytes(heights.collect()),
+            Value::Bytes(vec![(z % 2) as u8; 16]),
+        ])
+    };
+    // 49 squares of 4 by 4 tiles, a tile in each: as many as a ground told whole has.
+    let rows = (0..7).flat_map(|z| (0..7).map(move |x| (x * 4, z * 4)));
+    let rows: Vec<Value> = rows.map(|(x, z)| tile(x, z, 0)).collect();
+    let sums = [false, true].map(|blocks| {
+        let mut w = script::World::new();
+        if blocks {
+            w.header = w.header.beginning(1).expect("a header");
+        }
+        let (header, zone) = (w.header.clone(), w.header.zone);
+        let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+        let store = Memory::default();
+        let mut a = opened(&store, &header, zone, &kind);
+        let set = |field, to| Change::Set {
+            node: zone,
+            field,
+            to,
+            by: None,
+        };
+        let put = |rows| Change::Rows {
+            node: zone,
+            field: TILES,
+            rows,
+            len: None,
+        };
+        let entries = [
+            vec![
+                set(SIZE, Value::Uint(64_000)),
+                set(TILES, Value::Array(rows.clone())),
+            ],
+            vec![put(vec![tile(4, 8, 500)])],
+            vec![put(vec![tile(4, 8, 0), tile(24, 24, 9)])],
+            vec![set(SIZE, Value::Uint(32_000)), put(vec![tile(0, 0, 3)])],
+            vec![set(77, Value::Uint(1))],
+        ];
+        for (n, changes) in entries.into_iter().enumerate() {
+            let rec = |change| ChangeRec {
+                change,
+                rest: Default::default(),
+            };
+            let body = Body::Changes(changes.into_iter().map(rec).collect());
+            let part = w3c_change(&header, &mut w.tree, n as i64 * 60_000_000, body);
+            a.push(n as u64, part).expect("archives");
+            a.publish_open().expect("publishes");
+        }
+        a.flush().expect("flushes");
+        assert!(!store.keys().iter().any(|k| k.contains("/f/")));
+        m20_store_sum(&store)
+    });
+    println!("a small ground's history: {sums:?}");
+    let was = [
+        "b7258babdbaf6944500a0590c256148aeda7e88a6f834b44cdbf83260fa934de",
+        "77957202107da60389d7fe48d9160b2aa9a66eb30d4cedc07dfadd665732b5d2",
+    ];
+    assert_eq!(sums, was);
+}
+
 /// Every object the archive wrote, its keys and bytes, as one SHA-256: what M20 (#5554) pins, so the based bundler
 /// writes the same bytes after it stopped copying the whole world per record and per effect.
 fn m20_store_sum(store: &Memory) -> String {
@@ -2392,6 +2805,66 @@ fn m20_recorded_fork_archived_and_made_again() {
     );
 }
 
+/// #9833: an archive that is no fork's checks the records a start sends again as well: those its closed objects hold are
+/// taken, and the first that differs is refused by its number, with nothing added.
+#[test]
+fn records_sent_again_to_an_unbased_archive_are_checked_against_the_store() {
+    // Twelve ticks of one world; from the eighth on, `movers` bodies step in each.
+    let life = |movers: usize| {
+        let made = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Vec<u8>>::new()));
+        let logged = std::rc::Rc::clone(&made);
+        let logger = Box::new(move |b: &[u8]| logged.borrow_mut().push(b.to_vec()));
+        let mut w = script::world(1, 2, Some(logger));
+        for t in 0..12u64 {
+            script::tick(&mut w, t * 20, if t < 8 { 2 } else { movers }, 0);
+        }
+        let parts = made.borrow().clone();
+        (w, parts)
+    };
+    let ((w, one), (_, other)) = (life(2), life(3));
+    let shared = one.iter().zip(&other).take_while(|(a, b)| a == b).count();
+    assert!(shared > 3 && shared < one.len(), "{shared} shared");
+    let node = w.tree.node(w.tree.root()).unwrap();
+    let store = Memory::default();
+    let open = || {
+        let (root, kind) = (node.id(), node.kind().clone());
+        let mut a = Archiver::open(&store, PREFIX, &w.header, root, kind).unwrap();
+        a.packer.set_target(1);
+        a
+    };
+    let private = || {
+        let keys = store.keys().into_iter();
+        keys.filter(|k| k.contains("archive/"))
+            .map(|k| (store.get(&k).unwrap().unwrap().bytes, k))
+            .collect::<Vec<_>>()
+    };
+    let mut a = open();
+    for (n, raw) in one.iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    let held = private();
+    // A start whose log is the archived one, and one whose log was cut.
+    let mut a = open();
+    for (n, raw) in one.iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    let mut a = open();
+    a.resume_public(3).unwrap();
+    for (n, raw) in one.iter().enumerate().skip(3) {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    assert_eq!(private(), held);
+    let mut a = open();
+    for (n, raw) in other[..shared].iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    let e = a.push(shared as u64, other[shared].clone()).unwrap_err();
+    let want = format!("record {shared} is archived with other bytes");
+    assert_eq!((e.name, e.detail), ("archive-source-mismatch", want));
+    assert_eq!(private(), held);
+}
+
 /// M20 (#5554): a start sends again the records since the log's last cut. Reopened, a based archive takes each one
 /// spread over several closed objects (read back from the store, not kept in memory) and refuses one that differs.
 #[test]
@@ -2542,4 +3015,299 @@ fn a_forks_bundles_tell_nothing_of_a_kept_field() {
         without("kept-as-made") > 0 && without("kept-when-set") > 0,
         "as a build from before makes them"
     );
+}
+
+/// A store that keeps what was asked of it, each call's name and key, and whose list says of each object what `tags`
+/// makes of its bytes.
+struct Asked {
+    store: Memory,
+    tags: fn(&[u8]) -> Tag,
+    calls: RefCell<Vec<(&'static str, String)>>,
+    /// Whether the answer to a delete is lost once it is done.
+    lost: Cell<bool>,
+}
+
+impl Asked {
+    fn note(&self, call: &'static str, key: &str) {
+        self.calls.borrow_mut().push((call, key.to_owned()));
+    }
+
+    /// The calls for a bundle, no day's index, since the last time this was asked.
+    fn for_bundles(&self) -> Vec<(&'static str, String)> {
+        let calls = self.calls.take().into_iter();
+        calls
+            .filter(|(call, k)| {
+                *call != "list" && k.contains("/bundles/") && !k.ends_with("/index")
+            })
+            .collect()
+    }
+
+    /// Every public object, by its key.
+    fn public(&self) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let keys = self.store.keys().into_iter();
+        keys.filter(|k| !k.contains("/archive/"))
+            .map(|k| {
+                let bytes = self.store.get(&k).unwrap().unwrap().bytes;
+                (k, bytes)
+            })
+            .collect()
+    }
+
+    /// `bytes` at `key`, whatever is there.
+    fn lay(&self, key: &str, bytes: &[u8]) {
+        self.store.delete(key).unwrap();
+        self.store.put(key, bytes, When::Absent).unwrap();
+    }
+}
+
+impl Store for Asked {
+    fn get(&self, key: &str) -> archive::R<Option<directoryd::directory::store::Object>> {
+        self.note("get", key);
+        self.store.get(key)
+    }
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> archive::R<String> {
+        self.note("put", key);
+        match self.store.put(key, bytes, when) {
+            // As a served world's store does: a public object that has no hash in its key is written over.
+            Err(e)
+                if e.name == "precondition-failed"
+                    && when == When::Absent
+                    && !key.contains("/archive/")
+                    && !key.contains('-') =>
+            {
+                let there = self.get(key)?.expect("it is there");
+                if there.bytes == bytes {
+                    return Ok(there.etag);
+                }
+                self.store.put(key, bytes, When::Is(&there.etag))
+            }
+            done => done,
+        }
+    }
+    fn list(&self, prefix: &str) -> archive::R<Vec<String>> {
+        self.note("list", prefix);
+        self.store.list(prefix)
+    }
+    fn listed(&self, prefix: &str) -> archive::R<Vec<(String, Tag)>> {
+        let one = |k: String| {
+            let tag = (self.tags)(&self.store.get(&k)?.expect("listed").bytes);
+            Ok((k, tag))
+        };
+        self.list(prefix)?.into_iter().map(one).collect()
+    }
+    fn delete(&self, key: &str) -> archive::R<()> {
+        self.note("delete", key);
+        self.store.delete(key)?;
+        match self.lost.get() {
+            true => Err(Refusal {
+                name: "store-unreachable",
+                detail: "staged: the answer is lost".into(),
+            }),
+            false => Ok(()),
+        }
+    }
+}
+
+/// What a store's list says of an object: its MD5, as R2's does; nothing, as a folder's; or something of its own.
+const TAGS: [fn(&[u8]) -> Tag; 3] = [
+    |b| Tag(Some((b.len() as u64, md5(b)))),
+    |_| Tag::default(),
+    |b| Tag(Some((b.len() as u64, to_hex(&replica::ids::sha256(b))))),
+];
+
+/// #10008: `run` archives the same world over again, as a start does, on a store whose list says `tags`. Whatever that
+/// is, what the store lacks is sent, a minute that no index names is named again, and the public history ends as the
+/// first run left it. Where the list says each object's MD5, no minute is sent that is there, nor read back, but for the
+/// newest: a fork's is still open, and is published as it stands.
+fn i10008_a_run_over_again_sends_what_is_not_there(tags: fn(&[u8]) -> Tag, run: impl Fn(&Asked)) {
+    use replica::history::DayIndex;
+    let store = Asked {
+        store: Memory::default(),
+        tags,
+        calls: RefCell::default(),
+        lost: Cell::default(),
+    };
+    let says = tags(b"a") == TAGS[0](b"a");
+    let nothing: [(&str, String); 0] = [];
+    run(&store);
+    let whole = store.public();
+    let is_bundle = |k: &&String| k.contains("/bundles/") && !k.ends_with("/index");
+    let bundles: Vec<String> = whole.keys().filter(is_bundle).cloned().collect();
+    assert!(bundles.len() >= 4, "several minutes: {bundles:?}");
+    let newest = bundles.last().unwrap();
+    let closed = || {
+        let calls = store.for_bundles().into_iter();
+        calls.filter(|(_, k)| k != newest).collect::<Vec<_>>()
+    };
+    closed();
+
+    run(&store);
+    match says {
+        true => assert_eq!(closed(), nothing, "no closed minute again"),
+        false => assert_eq!(closed().len(), 2 * (bundles.len() - 1), "each compared"),
+    }
+    assert!(store.public() == whole, "and the same history");
+
+    let lost = [&bundles[0], &bundles[2]];
+    for key in lost {
+        store.store.delete(key).unwrap();
+    }
+    run(&store);
+    if says {
+        let sent = lost.map(|k| ("put", k.clone()));
+        assert_eq!(closed(), sent, "what the store lacks");
+    }
+    assert!(store.public() == whole, "and the same history");
+
+    let day = format!("{}index", &bundles[0][..bundles[0].rfind('/').unwrap() + 1]);
+    let mut index = DayIndex::read(&whole[&day]).unwrap();
+    index.bundles.truncate(1);
+    store.lay(&day, &index.to_bytes().unwrap());
+    closed();
+    run(&store);
+    if says {
+        assert_eq!(closed(), nothing, "they are there");
+    }
+    assert!(store.public() == whole, "and the index names them again");
+
+    // A minute that is another's by one bit, which only a key without a hash can be: it is written over.
+    if !bundles[1].contains('-') {
+        let mut bad = whole[&bundles[1]].clone();
+        bad[9] ^= 1;
+        store.lay(&bundles[1], &bad);
+        run(&store);
+        assert!(store.public() == whole, "the minute is as it was made");
+    }
+}
+
+#[test]
+fn i10008_a_world_started_again_sends_only_the_minutes_that_are_not_there() {
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        3,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    for t in (0..360u64).chain(86_400..86_430) {
+        script::tick(&mut w, t * 20, 5, 7 * 20);
+    }
+    let parts = queue.borrow_mut().drain(..).collect::<Vec<_>>();
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    // From its log's first part, and from a cut: the parts before it come from the archive's closed objects.
+    let cut = parts.len() - 20;
+    for (cut, tags) in [(0, TAGS[0]), (cut, TAGS[0]), (cut, TAGS[1]), (cut, TAGS[2])] {
+        i10008_a_run_over_again_sends_what_is_not_there(tags, |store| {
+            let mut a = Archiver::open(store, PREFIX, &w.header, root, kind.clone()).unwrap();
+            a.packer.set_target(20_000);
+            let from = if a.durable_cursor() == 0 { 0 } else { cut };
+            a.resume_public(from as u64).unwrap();
+            for (n, p) in parts.iter().enumerate().skip(from) {
+                a.push(n as u64, p.clone()).unwrap();
+            }
+            a.flush().unwrap();
+        });
+    }
+}
+
+#[test]
+fn i10008_a_fork_started_again_sends_only_the_minutes_that_are_not_there() {
+    use replica::effects::{Body, Change, ChangeRec};
+    use replica::world_model::Audience;
+    let (_scratch, mut fork, base) = w3c_fork("again");
+    let zone = fork.header.zone;
+    let mut raws = vec![fork.head.clone()];
+    for minute in 1..=6u64 {
+        let change = Change::Set {
+            node: zone,
+            field: 77,
+            to: Value::Uint(minute),
+            by: None,
+        };
+        let body = Body::Changes(vec![ChangeRec {
+            change,
+            rest: Default::default(),
+        }]);
+        let at = minute as i64 * 60_000_000;
+        raws.push(w3c_fork_effect(
+            &mut fork,
+            at,
+            zone,
+            Audience::Everyone,
+            body,
+        ));
+    }
+    for tags in TAGS {
+        i10008_a_run_over_again_sends_what_is_not_there(tags, |store| {
+            let mut a = Archiver::open_based(store, PREFIX, &base).unwrap();
+            for (n, raw) in raws.iter().enumerate().skip(a.source_cursor() as usize) {
+                a.push(n as u64, raw.clone()).unwrap();
+            }
+            a.flush().unwrap();
+        });
+    }
+}
+
+/// #10008 with #10267: a fork is started again while a minute is open. The minute's last copy, which the start found in
+/// the store, gives way to one with less in it and is let go. Once the minute holds as much as before, that copy is sent
+/// again: what the index names is there, also when the store let the copy go and its answer was `lost`.
+#[test]
+fn a_copy_let_go_since_the_start_is_sent_again_when_it_is_made_again() {
+    for lost in [false, true] {
+        a_copy_let_go_is_sent_again(lost);
+    }
+}
+
+#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
+fn a_copy_let_go_is_sent_again(lost: bool) {
+    let tag = if lost { "let-go-lost" } else { "let-go" };
+    let (_scratch, mut fork, base) = w3c_fork(tag);
+    let mut raws = vec![fork.head.clone()];
+    for second in 1..=3u64 {
+        let at = 60_000_000 + second as i64 * 1_000_000;
+        let raw = w3c_set(&fork.header, &mut fork.tree, at, second);
+        w3c_append(&mut fork, &raw);
+        raws.push(raw);
+    }
+    let store = Asked {
+        store: Memory::default(),
+        tags: TAGS[0],
+        calls: RefCell::default(),
+        lost: Cell::new(lost),
+    };
+    let start = || {
+        let a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+        assert_eq!(a.source_cursor(), 0, "its closed objects hold none of it");
+        a
+    };
+    let push = |a: &mut Archiver<&Asked>, parts: std::ops::Range<usize>| {
+        for n in parts {
+            a.push(n as u64, raws[n].clone()).unwrap();
+        }
+        a.publish_open().unwrap();
+        let (bundles, rows) = bundles_and_rows(&store.store);
+        let newest = rows.last().unwrap().1.clone();
+        assert!(bundles.contains(&newest), "{newest} is named and there");
+        newest
+    };
+    let last = push(&mut start(), 0..4);
+
+    let mut a = start();
+    assert_ne!(push(&mut a, 0..2), last, "less is in it");
+    let began = std::time::Instant::now();
+    let grace = std::time::Duration::from_secs(60);
+    let go = |a: &mut Archiver<&Asked>, at| {
+        let gone = a.shelf.let_go(at, grace, |_| BTreeSet::new(), |_| Ok(()));
+        gone.map_err(|e| e.name)
+    };
+    assert_eq!(go(&mut a, began), Ok(0));
+    let answer = if lost {
+        Err("store-unreachable")
+    } else {
+        Ok(1)
+    };
+    assert_eq!(go(&mut a, began + grace), answer);
+    assert!(!bundles_and_rows(&store.store).0.contains(&last), "it went");
+    assert_eq!(push(&mut a, 2..4), last, "and is made again");
 }

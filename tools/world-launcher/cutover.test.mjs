@@ -344,12 +344,41 @@ test('W1: one binding file, two worlds: each switches and turns back alone, its 
   assert.deepEqual([table.eden.canonical, table.mars.canonical], [false, true]);
 });
 
+test('#10497: a page that lists worlds waits for the directory to say which are listed, also when it is the first ask', async () => {
+  const { createServer } = await import('node:http');
+  const all = mkdtempSync(new URL('told-', scratch)), route = (s) => ({ canonical: true, gateway: 'http://127.0.0.1:1', stream: `/s/${s}/`, history: `/s/h-${s}/` });
+  let n = 0;
+  // with `old`, the registry has a listed world of its own: then a short list is shown, never an empty one that looks right
+  for (const says of ['late', 'nothing']) for (const [first, old] of [['/llms.txt'], ['/sitemap.xml'], ['/'], ['/__sim/worlds.json'], ['/__sim/worlds.json', true], ['/w/fresh/llms.txt'], ['/w/quiet/llms.txt']]) {
+    const dir = join(all, String(n++)), data = join(dir, 'data'), web = join(dir, 'web'), routes = join(dir, 'routes.json'), file = join(dir, 'binding.json');
+    for (const d of [data, web]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(web, 'index.html'), '<!doctype html><html><head><title>Souls</title></head><body></body></html>'); writeFileSync(join(web, 'llms.txt'), '# Souls\n');
+    if (old) writeFileSync(join(data, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', legacyBases: [], worlds: [{ slug: 'meadow', name: 'Meadow', template: 'empty', createdAt: 1, owner: 'synthetic-owner' }] }));
+    writeFileSync(routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: route('eden'), fresh: route('fresh'), quiet: route('quiet') } }));
+    writeFileSync(file, JSON.stringify({ oldWorldId: 'eden-1', canonicalSlug: 'eden', routesFile: routes, clientDir: web }));
+    // quiet is unlisted, so the directory's public list leaves it out
+    const rows = JSON.stringify({ worlds: [{ name: 'fresh', label: 'Fresh Fields' }] });
+    const directory = createServer((req, res) => setTimeout(() => (says === 'late' ? res.writeHead(200, { 'content-type': 'application/json' }).end(rows) : res.writeHead(503).end()), 400));
+    const D = await testPort(1); await new Promise(r => directory.listen(D, '127.0.0.1', r));
+    const P = await testPort(3), launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, eager: 0, base: '/', log: () => {}, cutoverBindingFile: file, webDir: web, v2DirectoryUrl: `http://127.0.0.1:${D}`, thingsAboutMs: 50 });
+    try {
+      const r = await fetch(`http://127.0.0.1:${P}${first}`, { headers: { accept: first === '/' ? 'text/markdown' : '*/*' } }), text = await r.text(), at = `${first}, the directory says ${says}: ${r.status} ${text}`;
+      if (first === '/__sim/worlds.json' && says === 'nothing' && !old) { assert.equal(r.status, 503, at); assert.equal(JSON.parse(text).code, 'cutover.activation-unavailable'); continue; }
+      if (old) assert.match(text, /"slug":"meadow"/, at);
+      // a world's own address goes on answering while the directory is silent
+      if (first.startsWith('/w/')) assert.equal(r.status, says === 'late' && first.includes('quiet') ? 404 : 200, at);
+      else { assert.equal(r.status, 200, at); assert.doesNotMatch(text, /quiet/, at); assert.equal(/w\/fresh\//.test(text), says === 'late', at); }
+    } finally { await launcher.close(); directory.closeAllConnections(); directory.close(); }
+  }
+});
+
 test('D2: a world with only a new-engine route is served at /w/<slug>/ by the old page, with no old process, and listed', async t => {
   const dir = mkdtempSync(new URL('d2-route-only-', scratch)), data = join(dir, 'data'), file = join(dir, 'binding.json'), routes = join(dir, 'routes.json');
   const client = join(dir, 'client'), bodies = join(dir, 'bodies'), web = join(dir, 'web');
   for (const d of [data, client, bodies, web]) mkdirSync(d, { recursive: true });
   const described = (name, text) => { const bytes = Buffer.from(text); writeFileSync(join(client, name), bytes); return { name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }; };
   const files = [described('replica.js', 'test module'), described('replica_bg.wasm', 'test wasm')];
+  writeFileSync(join(web, 'llms.txt'), '# Souls\n');
   writeFileSync(join(client, 'soul-client.json'), JSON.stringify(listing(described, files)));
   // #6398: the pin's copy the release lays beside the set (v2/client/pin.mjs `served`)
   writeFileSync(join(client, 'release.json'), JSON.stringify({ version: '3.0.0', sha256: 'a'.repeat(64), bytes: 1, kit: { version: '2.2', protocol: 2 }, minVersion: '2.9.0',
@@ -393,6 +422,9 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   const fresh = list.worlds.find(w => w.slug === 'fresh');
   assert.equal(fresh?.name, 'Fresh Fields', 'listed under its directory label'); assert.equal(fresh.engine, 'new'); assert.equal(fresh.url, '/w/fresh/?dev=1');
   assert.deepEqual(list.worlds.map(w => w.slug).sort(), ['eden', 'fresh'], 'the unlisted, previewed and archived routes are not listed');
+  const told = await (await get('/llms.txt')).text(), map = await (await get('/sitemap.xml')).text();
+  assert.ok(told.includes('[Fresh Fields]') && map.includes('/w/fresh/'), '#10497: an agent and a crawler are told of it too');
+  for (const text of [told, map]) assert.doesNotMatch(text, /w\/(quiet|draft|gone)\//, 'and of no unlisted, previewed or archived one');
   assert.equal(fresh.souls, 3, '26 Nov: the Souls in it now, from the directory\'s row');
   assert.equal(fresh.activities, 1, '#6808: its started joint activities, from the directory\'s row');
 
@@ -594,6 +626,8 @@ test('D2b: a moved world never gets an old process: page, views, reads, Explore,
 });
 
 test('#6381: a new-engine world is listed running only while its gateway answers; its seq is never the old engine\'s', async t => {
+  // Its own clock (#9548): the time between two looks passes when the test says so, not while a slow machine works.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const dir = mkdtempSync(new URL('6381-status-', scratch)), data = join(dir, 'data'), clientDir = join(dir, 'served'), routesFile = join(dir, 'routes.json'), webDir = join(dir, 'web');
   mkdirSync(data); mkdirSync(clientDir); mkdirSync(webDir);
   writeFileSync(join(webDir, 'index.html'), '<!doctype html><html><head><title>Souls</title></head><body></body></html>');
@@ -610,7 +644,7 @@ test('#6381: a new-engine world is listed running only while its gateway answers
     fresh: { gateway: `http://127.0.0.1:${fresh.port}`, stream: '/s/fresh/', canonical: true } } }));
   const directory = createServer((req, res) => res.writeHead(req.url.split('?')[0] === '/v1/worlds' ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify({ worlds: [{ name: 'eden', label: 'Eden' }, { name: 'fresh', label: 'Fresh' }] })));
   const D = await testPort(1); await new Promise(r => directory.listen(D, '127.0.0.1', r));
-  const P = await testPort(3), base = `http://127.0.0.1:${P}`, lookMs = 100;
+  const P = await testPort(3), base = `http://127.0.0.1:${P}`, lookMs = 10_000;
   const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, webDir, base: '/', log: () => {}, eager: 0, prewarm: false, gatewayLookMs: lookMs,
     cutoverBinding: { oldWorldId: 'eden-1', canonicalSlug: 'eden', routesFile, clientDir }, v2DirectoryUrl: `http://127.0.0.1:${D}`,
     command: () => { throw Error('no old world is started here'); } });
@@ -618,20 +652,25 @@ test('#6381: a new-engine world is listed running only while its gateway answers
   const list = async () => Object.fromEntries((await (await fetch(`${base}/__sim/worlds.json`)).json()).worlds.map(w => [w.slug, w]));
   const one = async (slug) => (await (await fetch(`${base}/__sim/worlds/${slug}`)).json()).world;
   const row = (w) => [w?.status, w?.state, w?.engine];
-  // a due look runs behind the last answer: the list says what it found once it has answered
-  const until = async (ok) => { let l; for (let i = 0; i < 50 && !ok(l = await list()); i++) await new Promise(r => setTimeout(r, 10)); return l; };
+  // a due look runs behind the last answer: the list says what it found once it has answered. A look still out when
+  // its gateway stopped may bring the answer from before: the next is due at the next list.
+  const until = async (ok) => { let l; for (let i = 0; i < 50 && !ok(l = await list()); i++) { await new Promise(r => setTimeout(r, 10)); t.mock.timers.tick(lookMs); } return l; };
 
   let l = await list();
   assert.deepEqual([row(l.eden), row(l.fresh)], [['running', 'running', 'new'], ['running', 'running', 'new']], 'both gateways answer: running');
   assert.equal(l.eden.seq, null, 'A3: the registry\'s 14540 is the old engine\'s seq, not this world\'s');
   assert.equal(l.fresh.seq, null);
   // the gateway is asked at most once a look, whatever the page asks
+  t.mock.timers.tick(lookMs - 1);
   for (let i = 0; i < 10; i++) await list();
   assert.equal(asked.eden, 1, 'ten more lists within a look: no more asks of the gateway');
 
   // eden's gatewayd stops: once the look is due, the list (and the world's own row) says so
   await new Promise(r => eden.s.close(r)); eden.s.closeAllConnections?.();
-  await new Promise(r => setTimeout(r, lookMs + 20));
+  t.mock.timers.tick(1);
+  await list();
+  for (let i = 0; i < 200 && asked.fresh < 2; i++) await new Promise(r => setTimeout(r, 5));
+  assert.equal(asked.fresh, 2, 'a look later the gateway is asked again');
   l = await until((l) => l.eden.status !== 'running');
   assert.deepEqual(row(l.eden), ['not-answering', 'not-answering', 'new'], 'A2: a moved world whose gateway is stopped is not listed running');
   assert.deepEqual(row(await one('eden')), ['not-answering', 'not-answering', 'new']);
@@ -640,7 +679,7 @@ test('#6381: a new-engine world is listed running only while its gateway answers
   // fresh's too, then eden's comes back
   await new Promise(r => fresh.s.close(r)); fresh.s.closeAllConnections?.();
   const back = createServer((req, res) => res.writeHead(404).end()); await new Promise(r => back.listen(eden.port, '127.0.0.1', r)); t.after(() => back.close());
-  await new Promise(r => setTimeout(r, lookMs + 20));
+  t.mock.timers.tick(lookMs);
   l = await until((l) => l.eden.status === 'running' && l.fresh.status !== 'running');
   assert.deepEqual([row(l.eden), row(l.fresh)], [['running', 'running', 'new'], ['not-answering', 'not-answering', 'new']], 'a world without an old twin, stopped: not running; eden back: running');
   assert.deepEqual(row(await one('fresh')), ['not-answering', 'not-answering', 'new']);

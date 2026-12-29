@@ -34,10 +34,10 @@ test('a pick row\'s parts are the table\'s too', () => {
 
 test('#8444: a row with over_us goes from the state the thing last drew to the new one over that time, from when the page has it', async () => {
   const table = [{ part: 'boom', field: 'low_end', do: 'rotate', axis: 'x', at: { end_1: -9000, end_2: 9000 }, over_us: 300000 }];
-  const draw = (low_end: string) => {
+  const draw = (low_end: string, preview = false) => {
     const root = new THREE.Group(), boom = part('boom'), base = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial()); root.add(boom, base);
     applyLook(root, { def: { params: {}, state: { low_end: { type: 'enum', values: ['end_1', 'end_2'], default: 'end_1' } }, components: {} }, params: {},
-      entity: { id: 'see-saw-8444', state: { low_end } }, args: { looks_table: table }, baked: { box: [1, 1, 1] } } as unknown as MeshCtx);
+      entity: { id: 'see-saw-8444', state: { low_end } }, args: { looks_table: table }, baked: { box: [1, 1, 1] }, preview } as unknown as MeshCtx);
     return { boom, base, frame: () => base.onBeforeRender(null as never, null as never, null as never, null as never, null as never, null as never) };
   };
   assert.equal(deg(draw('end_1').boom.rotation.x), -9, 'first drawn: where the state has it');
@@ -47,4 +47,7 @@ test('#8444: a row with over_us goes from the state the thing last drew to the n
   next.frame();
   assert.equal(deg(next.boom.rotation.x), 9, 'and is at the new state once over_us has passed');
   assert.equal(deg(draw('end_2').boom.rotation.x), 9, 'the same state drawn again is not eased');
+  // #10372: a picture of it at another moment stands in its own state at once, and today's does not ease from it
+  assert.equal(deg(draw('end_1', true).boom.rotation.x), -9);
+  assert.equal(deg(draw('end_2').boom.rotation.x), 9, 'nor from a picture of the past');
 });

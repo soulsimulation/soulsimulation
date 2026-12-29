@@ -4,7 +4,8 @@
  * is part of arriving, and a quick drop-and-reconnect (the browser was busy, the network blinked) is invisible
  * because playback runs a moment behind the server on frames it already holds. */
 import type { InitialWorldProgress } from './InitialWorldReadiness.ts';
-import { STREAM_CATCHING, STREAM_NOTICE, STREAM_OUT_OF_STEP, STREAM_RELOADING } from './v2-engine/stream-health.ts';
+import { VIEW_COVERED } from './WorldViewport.ts';
+import { STREAM_CATCHING, STREAM_NOTICE, STREAM_OUT_OF_STEP, STREAM_RELOADING, STREAM_WAITING } from './v2-engine/stream-health.ts';
 
 export const RECONNECT_GRACE_MS = 3000;
 
@@ -35,12 +36,12 @@ export function heldLabel(reason: string | null | undefined): string {
   if (!reason) return 'Live';
   if (/reconnect/i.test(reason)) return 'Reconnecting…';
   if (/graphics|3D/i.test(reason)) return 'View paused';
-  if (/covered by controls/i.test(reason)) return 'View hidden';
+  if (reason === VIEW_COVERED) return 'View hidden';
   return 'Catching up';
 }
 
 /** #8082: the stream's own notices (stream-health.ts streamNotice). */
-const STREAM_NOTICES: ReadonlySet<string> = new Set([STREAM_NOTICE, STREAM_RELOADING, STREAM_CATCHING, STREAM_OUT_OF_STEP]);
+const STREAM_NOTICES: ReadonlySet<string> = new Set([STREAM_NOTICE, STREAM_RELOADING, STREAM_CATCHING, STREAM_OUT_OF_STEP, STREAM_WAITING]);
 
 /** #8082 (decided 13 Dec): what the status row shows, the pill and the settled reason beside it. While a stream notice
  *  shows, the pill shows nothing: the notice is the one message (no "Catching up" or "View unavailable" run into it).
@@ -52,10 +53,12 @@ export function statusMessages(pill: string, reason: string | null, lost: boolea
 
 /** How long a reason must last before the status line shows it: at once for one that blocks the view, the controls
  *  covering it, or (#4691) a reader catching up while the line says the stream is not available (the notice is then
- *  wrong); otherwise 4 s, so a passing gap never flashes. */
+ *  wrong, and so is (#11186) that it waits for the world); that it waits, after 1 s, as it has waited for some seconds;
+ *  otherwise 4 s, so a passing gap never flashes. */
 export function reasonDelayMs(reason: string, shown: string | null, blocked: boolean): number {
-  if (blocked || /covered by controls/.test(reason)) return 0;
-  return reason === STREAM_CATCHING && shown === STREAM_NOTICE ? 0 : 4000;
+  if (blocked || reason === VIEW_COVERED) return 0;
+  if (reason === STREAM_CATCHING && (shown === STREAM_NOTICE || shown === STREAM_WAITING)) return 0;
+  return reason === STREAM_WAITING ? 1000 : 4000;
 }
 
 /** True while the viewer's initial-assets gate still hides the world (a failure shows its own Retry instead). */

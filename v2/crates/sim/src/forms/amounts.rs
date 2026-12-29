@@ -46,7 +46,9 @@
 //! where there is no slot (E4).
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use replica::effects::{
     Body, Change, ChangeRec, Effect, Header, Refusal, Rest, TimerRec, TransferRec,
@@ -54,6 +56,7 @@ use replica::effects::{
 use replica::encode::{Name, Value};
 use replica::host::Made;
 use replica::ids::{Id, Minter};
+use replica::kinds::solid::Solid;
 use replica::kinds::{Field, Kinds, Type};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::Value as Json;
@@ -62,8 +65,9 @@ use replica::time::Micros;
 use replica::timed::Timed;
 use replica::tree::Tree;
 use replica::world_model::{Audience, plain, show};
-use skills::form_runner::{Amount, Effect as Bound, Init, Of, Place, Step};
+use skills::form_runner::{Amount, Effect as Bound, Init, Of, Outcome, Place, Step, Weight};
 
+use crate::compare::{Boxes, Pairs};
 use crate::slots::{Entry, gone, in_slot, transfer, transfer_at};
 
 type R<T> = Result<T, Refusal>;
@@ -185,6 +189,9 @@ pub fn defs(kinds: &Kinds) -> Defs {
 /// (the import's field 27, `import_eden::F_ENTRY`: a Mars sink borrows `eden:sink`).
 pub const F_ENTRY: u64 = 27;
 
+/// The field of a thing's scale in parts per million, when it is not 1 (the import's field 23, `import_eden::F_SCALE`).
+const F_SCALE: u64 = 23;
+
 /// `kind`'s entry in `by_kind`: by its full name, or, for a kind written without its hash, the one revision loaded of
 /// that `namespace:name`.
 pub(super) fn of_kind<'m, T>(by_kind: &'m BTreeMap<String, T>, kind: &str) -> Option<&'m T> {
@@ -201,6 +208,12 @@ pub(super) fn of_kind<'m, T>(by_kind: &'m BTreeMap<String, T>, kind: &str) -> Op
 /// put there, and not since moved or removed. What a need of the hands is decided on, as the effects themselves are.
 pub fn in_slot_now(tree: &Tree, out: &[Effect], parent: Id, slot: u64) -> Option<Id> {
     View { tree, out }.occupant(parent, slot)
+}
+
+/// Whether `node` is in the world no more, or never was, as the tree and the entries `out` written since leave it (#9211).
+pub fn gone_now(tree: &Tree, out: &[Effect], node: Id) -> bool {
+    let view = View { tree, out };
+    view.kind(node).is_none() || view.removed(node)
 }
 
 /// The kind of `node`, one made by the entries `out` included.
@@ -223,7 +236,13 @@ pub fn ends_now(tree: &Tree, out: &[Effect], node: Id, ty: &str) -> Vec<Id> {
     View { tree, out }.ends(node, ty)
 }
 
+/// Of [`ends_now`]'s, those of the links `node` made itself, which it owns (#9211).
+pub fn made_now(tree: &Tree, out: &[Effect], node: Id, ty: &Name) -> Vec<Id> {
+    super::links::made(&View { tree, out }, node, ty)
+}
+
 /// The tree as of the tick's start, and the entries written since, latest last.
+#[derive(Clone, Copy)]
 pub(crate) struct View<'a> {
     pub tree: &'a Tree,
     pub out: &'a [Effect],
@@ -451,18 +470,23 @@ impl View<'_> {
 
     /// Field `field` of `node` as written: the last value written this tick, else the tree's (C24).
     pub fn field(&self, node: Id, field: u64) -> Option<Value> {
+        self.read(node, field).cloned()
+    }
+
+    /// [`View::field`] as it stands, not copied.
+    fn read(&self, node: Id, field: u64) -> Option<&Value> {
         let written = self.changes().find_map(|c| match c {
             Change::Set {
                 node: n,
                 field: f,
                 to,
                 ..
-            } if *n == node && *f == field => Some(to.clone()),
+            } if *n == node && *f == field => Some(to),
             _ => None,
         });
         written.or_else(|| {
             let n = self.tree.node(self.tree.handle(node)?)?;
-            n.fields().get(&field).cloned()
+            n.fields().get(&field)
         })
     }
 
@@ -587,6 +611,8 @@ fn things(e: &Bound, this: Id) -> Vec<Id> {
     match e {
         Bound::Set { .. }
         | Bound::Add { .. }
+        | Bound::AddWithin { .. }
+        | Bound::Draw { .. }
         | Bound::Link { .. }
         | Bound::Unlink { .. }
         | Bound::Timer { .. }
@@ -594,7 +620,9 @@ fn things(e: &Bound, this: Id) -> Vec<Id> {
         | Bound::End { .. }
         | Bound::RemoveHeld { .. }
         | Bound::TransferHeld { .. }
+        | Bound::Offer { .. }
         | Bound::Here => Vec::new(),
+        Bound::Tie { to, .. } => vec![*to],
         Bound::Transfer { from, into, .. } => vec![of(from), of(into)],
         Bound::Make { .. } => vec![this],
         Bound::Remove { what } | Bound::Take { what } => vec![of(what)],
@@ -801,9 +829,12 @@ impl Cx<'_> {
             e,
             Bound::Set { .. }
                 | Bound::Add { .. }
+                | Bound::AddWithin { .. }
+                | Bound::Draw { .. }
                 | Bound::Timed { .. }
                 | Bound::Timer { .. }
                 | Bound::Link { .. }
+                | Bound::Tie { .. }
                 | Bound::TransferHeld { .. }
         ) || things(e, self.node).contains(&self.node)
     }
@@ -826,19 +857,26 @@ impl Cx<'_> {
     /// Field `name` of a thing of kind `kind` made with it set to `to` (#4104), read against that kind's own field
     /// of the name: its number and the value written. A whole number within its least and capacity (`out-of-range`),
     /// a flag, or one of its enum's values, written as a name in the made kind's namespace as a set writes one
-    /// (`not-allowed`). Refused `field-unknown` when the kind has no such field, or its fields are not loaded here (a
-    /// creator's kind, or a kind loaded only for its places, areas, stocks or rides), `value-type` for a value of
-    /// another type.
+    /// (`not-allowed`). A kind the world defines after its start (a creator's) is read from its record in the tree, as
+    /// its amounts are (#11041). Refused `field-unknown` when the kind has no such field, or its fields are not loaded
+    /// here (a kind loaded only for its places, areas, stocks or rides), `value-type` for a value of another type.
     fn init(&self, kind: &Name, name: &Name, to: &Init) -> R<(u64, Value)> {
-        let Some(fields) = of_kind(self.defs, kind.as_str()) else {
-            return refuse(
-                "field-unknown",
-                format!(
-                    "field {} of {}: kind not loaded",
-                    name.as_str(),
-                    kind.as_str()
-                ),
-            );
+        let own;
+        let fields = if let Some(fields) = of_kind(self.defs, kind.as_str()) {
+            fields
+        } else {
+            own = replica::kinds::defined::defined_named(self.view.tree, kind.as_str());
+            let Some(d) = &own else {
+                return refuse(
+                    "field-unknown",
+                    format!(
+                        "field {} of {}: kind not loaded",
+                        name.as_str(),
+                        kind.as_str()
+                    ),
+                );
+            };
+            &d.state
         };
         let (n, f) = fields
             .iter()
@@ -955,6 +993,14 @@ impl Cx<'_> {
         })
     }
 
+    /// The one this act is for, as [`Around::clear`] asks.
+    fn asks(&self) -> Asks {
+        Asks {
+            hands: self.hands.len(),
+            soul: self.soul,
+        }
+    }
+
     /// The first of the body's free hands, when it has the `need` free that a thing going into a hand takes:
     /// `take-needs-hands` with none, `hands-full` with too few free. Free by the one rule
     /// ([`crate::slots::hands::free_hands`], #8899): a two-handed thing held takes the other hand too, and a crew's load
@@ -1041,21 +1087,25 @@ impl Cx<'_> {
     }
 
     /// Where a thing goes in slot `slot` of `into`, for a put and a make alike (#7748, #7898): a slot whose row names
-    /// places or hangs what it holds takes it at its first free place (`slot_spot`), with its pose there; every place
-    /// taken is `slot-occupied`. Any other slot takes it at its point while it holds fewer than its `most`
+    /// places or hangs what it holds takes it at a free place ([`Around::spot`]), with its pose there; every place taken
+    /// is `slot-occupied`. Any other slot takes it at its point while it holds fewer than its `most`
     /// ([`Cx::free_slot`]), with no pose of its own (`None`).
-    fn slot_place(&self, into: Id, slot: u64) -> R<(Frame, Option<(Vec3, Quat)>)> {
+    fn slot_place(&self, around: &Around, into: Id, slot: u64) -> R<(Frame, Option<(Vec3, Quat)>)> {
         let slots = self.view.field(into, crate::ground::scene::F_SLOTS);
         let Some(v) = slots.filter(|v| crate::ground::scene::slot_has_places(v, slot)) else {
             return Ok((self.free_slot(into, slot)?, None));
         };
-        let taken = self.view.taken_in(into, slot);
-        let room = crate::ground::scene::slot_spots(&v, slot).map_or(0, |(spots, _)| spots.len());
-        let spot = (taken.len() < room)
-            .then(|| crate::ground::scene::slot_spot(&v, slot, &taken))
-            .flatten();
+        let taken = self.view.taken_in(into, slot).len();
+        let places = crate::ground::scene::slot_places(&v, slot);
+        let spot = (taken < places).then(|| around.spot(into, slot)).flatten();
         let Some(spot) = spot else {
-            return Err(crate::slots::slot_taken(into, slot, room));
+            // Of very many places the first ones are looked at: with those taken it holds what it holds.
+            let read = crate::ground::scene::slot_spots(&v, slot).map_or(0, |(s, _)| s.len());
+            return Err(crate::slots::slot_taken(
+                into,
+                slot,
+                places.min(taken.max(read)),
+            ));
         };
         Ok((
             Frame {
@@ -1099,6 +1149,7 @@ impl Cx<'_> {
             .iter()
             .map(|(name, to)| self.init(kind, name, to))
             .collect::<R<Vec<_>>>()?;
+        self.stands_as_made(kind, &inits)?;
         let mut fields = made_fields(self.view.tree, kind);
         fields.extend(place.fields);
         fields.extend(inits);
@@ -1116,6 +1167,20 @@ impl Cx<'_> {
                 rest: Rest::new(),
             }]),
         )])
+    }
+
+    /// Refused when a make gives a thing of `kind` a state that its boxes follow (#11564): the thing was judged where it
+    /// goes with the boxes it is made with. Its own forms change that state once it is there.
+    fn stands_as_made(&self, kind: &Name, inits: &[(u64, Value)]) -> R<()> {
+        let own = replica::kinds::defined::defined_named(self.view.tree, kind.as_str());
+        let followed = own.map_or_else(Vec::new, |d| replica::kinds::follows::fields(&d.entry));
+        match inits.iter().any(|(f, _)| followed.contains(f)) {
+            true => refuse(
+                "effect-not-built",
+                "what is made can't be given a state that its walk boxes follow (geometry.while); next: make it without, then set the state by a form of its own",
+            ),
+            false => Ok(()),
+        }
     }
 
     /// The entries effect `e` writes, in order, as one part: refused by name when it cannot be done. A thing it names
@@ -1153,6 +1218,64 @@ impl Cx<'_> {
                     rest: Rest::new(),
                 }]),
             )]),
+            // One of its outcomes, by weight (#2785): what it sets, all in one part, also when that is nothing.
+            Bound::Draw { outcomes } => {
+                let weighs = |o: &Outcome| -> R<u64> {
+                    let field = match o.weight {
+                        Weight::Is(n) => return Ok(n),
+                        Weight::Held(field) => field,
+                    };
+                    let l = self.limit(self.node, field)?;
+                    let has = self.view.amount(self.node, field).unwrap_or(l.default);
+                    Ok(u64::try_from(has).unwrap_or(0))
+                };
+                let weights = outcomes.iter().map(weighs).collect::<R<Vec<_>>>()?;
+                let total = weights.iter().fold(0u64, |t, w| t.saturating_add(*w));
+                if total == 0 {
+                    return refuse(
+                        "nothing-to-draw",
+                        "none of its outcomes weighs anything now",
+                    );
+                }
+                let r = super::chance::below(mint(m)?, self.now, total);
+                let drawn = super::chance::pick(&weights, r).and_then(|i| outcomes.get(i));
+                let sets = drawn
+                    .into_iter()
+                    .flat_map(|o| &o.sets)
+                    .map(|(field, to)| ChangeRec {
+                        change: Change::Set {
+                            node: self.node,
+                            field: *field,
+                            to: to.clone(),
+                            by: None,
+                        },
+                        rest: Rest::new(),
+                    });
+                Ok(vec![(
+                    self.node,
+                    Audience::Everyone,
+                    Body::Changes(sets.collect()),
+                )])
+            }
+            // One moved as far as its least and its capacity let it (#2853).
+            Bound::AddWithin { field, by } => {
+                let l = self.limit(self.node, *field)?;
+                let has = self.view.amount(self.node, *field).unwrap_or(l.default);
+                let to = has.saturating_add(*by).max(l.min.unwrap_or(0));
+                Ok(vec![(
+                    self.node,
+                    Audience::Everyone,
+                    Body::Changes(vec![ChangeRec {
+                        change: Change::Set {
+                            node: self.node,
+                            field: *field,
+                            to: value(l.max.map_or(to, |m| to.min(m))),
+                            by: None,
+                        },
+                        rest: Rest::new(),
+                    }]),
+                )])
+            }
             // A count moved by a whole number (C22): its value now (or its default) plus `by`, within its least and
             // its capacity, written as a plain set, as today's engine writes it; nothing balances it.
             Bound::Add { field, by } => {
@@ -1298,8 +1421,23 @@ impl Cx<'_> {
                                         r.detail
                                     ),
                                 })?;
+                            point_there(&self.view, self.rules, self.node, *s)?;
+                            // (nor one it has no room for)
+                            room_there(&self.view, self.rules, (None, kind), self.node, *s)
+                                .map_err(|r| Refusal {
+                                    name: r.name,
+                                    detail: format!(
+                                        "slot {s} of {} does not take a {}; {}",
+                                        show(self.node),
+                                        plain(kind.as_str()),
+                                        r.detail
+                                    ),
+                                })?;
                         }
-                        self.slot_place(self.node, *s)?
+                        let around = Around::of(self.view, self.rules, (None, kind));
+                        let to = self.slot_place(&around, self.node, *s)?;
+                        around.clear(self.asks(), self.node, *s)?;
+                        to
                     }
                     // Placed by the world off the clock ([`Cx::made_here`]): never worked out here.
                     Place::Here => return refuse("effect-not-built", "create here with no place"),
@@ -1311,6 +1449,7 @@ impl Cx<'_> {
                     .iter()
                     .map(|(name, to)| self.init(kind, name, to))
                     .collect::<R<Vec<_>>>()?;
+                self.stands_as_made(kind, &inits)?;
                 let node = mint(m)?;
                 let mut fields = made_fields(self.view.tree, kind);
                 // A stock's take (#4837): the made thing carries the row at the top of the container's pile.
@@ -1350,16 +1489,12 @@ impl Cx<'_> {
             }
             Bound::Remove { what } => {
                 let thing = self.of(*what);
+                self.no_body(thing)?;
                 // #8725: nor one a body uses a place of, wherever it is held (a thing parked in this one's slot).
                 self.not_in_use(thing)?;
-                // The node the form is done at may remove itself (#6520: a loaf portioned where it lies), never with a
-                // body on or in it: its subtree goes with it.
-                if thing == self.node
-                    && let Some(b) = self
-                        .controller
-                        .ids()
-                        .find(|b| *b != thing && self.view.within(*b, thing))
-                {
+                // The node the form is done at may remove itself (#6520: a loaf portioned where it lies). It, or a
+                // thing in it or in the hand, never goes with a body on or in it: its subtree goes with it.
+                if let Some(b) = self.controller.ids().find(|b| self.view.within(*b, thing)) {
                     return refuse(
                         crate::slots::THING_IN_USE,
                         format!("{} is on or in {}", show(b), show(thing)),
@@ -1405,8 +1540,10 @@ impl Cx<'_> {
             // #8219: what the body holds of the kind, every one, each removed with what it holds. One another run of
             // the body's holds (reserved) stays in its hand. None held is refused `not-held` (#8880), as a transfer
             // out of what is held, but never in a leave: there it writes nothing, so a leave stays always accepted.
-            // One that still holds some of what the form moves out of it is kept (#8854).
+            // One that still holds some of what the form moves out of it is kept (#8854), while the thing that takes it
+            // back is there: once that is gone nothing ever will, and what it lent goes with it (#10068).
             Bound::RemoveHeld { kind, moved, leave } => {
+                let back = !self.left();
                 let held: Vec<Id> = self
                     .view
                     .held_by(self.body)
@@ -1430,7 +1567,7 @@ impl Cx<'_> {
                 }
                 Ok(held
                     .into_iter()
-                    .filter(|t| !still_holds(&self.view, self.limits, *t, moved))
+                    .filter(|t| !(back && still_holds(&self.view, self.limits, *t, moved)))
                     .map(|thing| {
                         (
                             thing,
@@ -1445,6 +1582,7 @@ impl Cx<'_> {
             }
             Bound::Take { what } => {
                 let thing = self.of(*what);
+                self.no_body(thing)?;
                 crate::slots::hands::not_held_by_another(
                     self.controller,
                     self.view.at(thing),
@@ -1462,6 +1600,7 @@ impl Cx<'_> {
             }
             Bound::Put { what, slot, on } => {
                 let thing = self.of(*what);
+                self.no_body(thing)?;
                 let into = on.unwrap_or(self.node);
                 // Held by the body, or standing loose beside it, on what the body stands on (a thing wheeled or
                 // pushed into the slot, C12). Beside is measured at the put (#7235): within the form's reach of where
@@ -1491,9 +1630,15 @@ impl Cx<'_> {
                 }
                 self.not_in_use(thing)?;
                 takes_there(&self.view, self.rules, thing, into, *slot)?;
-                // #7748: at the slot's first free place when its row names places or hangs what it holds, else at
-                // its point while it holds fewer than its `most` (`slot_place`).
-                match self.slot_place(into, *slot)? {
+                // #7748: at a free place of the slot when its row names places or hangs what it holds, else at its
+                // point while it holds fewer than its `most` (`slot_place`).
+                let Some(kind) = self.view.kind(thing) else {
+                    return self.gone(thing);
+                };
+                let around = Around::of(self.view, self.rules, (Some(thing), &kind));
+                let to = self.slot_place(&around, into, *slot)?;
+                around.clear(self.asks(), into, *slot)?;
+                match to {
                     (frame, Some((position, orientation))) => {
                         let Some(header) = self.header else {
                             return refuse("zone-unknown", "a transfer needs the zone's header");
@@ -1518,12 +1663,21 @@ impl Cx<'_> {
                 most,
                 next,
             } => super::links::link(self, m, ty, *soul, *most, next.as_ref()),
+            Bound::Tie {
+                ty,
+                to,
+                most,
+                clears,
+            } => super::links::tie(self, m, ty, *to, *most, clears),
             Bound::Unlink { ty, soul, all, to } => {
                 // Every end freed changes what those bodies use (BUILDSAFE, C24): not while another run holds it.
                 if *all && self.reserved.contains(&self.node) {
                     return refuse(
                         "thing-reserved",
-                        format!("{} is held by another run", show(self.node)),
+                        format!(
+                            "{} is held by another run; next: wait until it is free, then ask again",
+                            show(self.node)
+                        ),
                     );
                 }
                 super::links::unlink(self, m, ty, *soul, *all, to.as_ref())
@@ -1591,6 +1745,11 @@ impl Cx<'_> {
                 Audience::Everyone,
                 Body::Changes(Vec::new()),
             )]),
+            // The world makes the give itself (`Forms::emit`, #10932): here it is only asked whether there is one to make.
+            Bound::Offer { kind, to, .. } => self.offered(kind, to).map(|_| {
+                let nothing = Body::Changes(Vec::new());
+                vec![(self.node, Audience::Everyone, nothing)]
+            }),
             Bound::Here => match self.view.at(self.body) {
                 Some(f) if f.node == self.node && f.slot.is_some() => refuse(
                     "body-seated",
@@ -1605,6 +1764,55 @@ impl Cx<'_> {
         }
     }
 
+    /// What an `offer` of kind `kind` to the holders of role link `to` offers, and whom it asks (#10932): the first thing
+    /// of the kind in the body's hands that everybody sees and no other run has in use, and every holder of that role
+    /// but the body itself. `not-held`, `offer-not-for-all` (each it holds is shown to some alone), `offer-to-nobody`.
+    pub fn offered(&self, kind: &Name, to: &Name) -> R<(Id, BTreeSet<Id>)> {
+        let mut held: Vec<Id> = self.view.held_by(self.body);
+        held.retain(|t| {
+            let of = self.view.kind(*t);
+            of.is_some_and(|k| plain(k.as_str()) == plain(kind.as_str()))
+                && !self.reserved.iter().any(|r| self.view.within(*r, *t))
+        });
+        if held.is_empty() {
+            return refuse(
+                "not-held",
+                format!(
+                    "{} holds no {}; next: take one in hand, then ask again",
+                    show(self.body),
+                    plain(kind.as_str())
+                ),
+            );
+        }
+        let Some(thing) = (held.into_iter()).find(|t| self.view.audience(*t) == Audience::Everyone)
+        else {
+            return refuse(
+                "offer-not-for-all",
+                format!(
+                    "the {} {} holds is not shown to everybody; next: give it yourself",
+                    plain(kind.as_str()),
+                    show(self.body)
+                ),
+            );
+        };
+        let mut asked: BTreeSet<Id> =
+            super::links::holders(&self.view, self.node, std::slice::from_ref(to))
+                .into_iter()
+                .collect();
+        asked.remove(&self.body);
+        if asked.is_empty() {
+            return refuse(
+                "offer-to-nobody",
+                format!(
+                    "nobody else holds {} at {}; next: wait until somebody joins there, or keep it",
+                    to.as_str(),
+                    show(self.node)
+                ),
+            );
+        }
+        Ok((thing, asked))
+    }
+
     /// BUILDSAFE for a take, a put or a removal (C24): a thing another run reserves, or one holding such a thing (a seat a body
     /// uses, a bed it lies in), is refused `thing-reserved`, never moved from under it.
     ///
@@ -1614,7 +1822,10 @@ impl Cx<'_> {
         if let Some(t) = self.reserved.iter().find(|t| self.view.within(**t, thing)) {
             return refuse(
                 "thing-reserved",
-                format!("{} is held by another run", show(*t)),
+                format!(
+                    "{} is held by another run; next: wait until it is free, then ask again",
+                    show(*t)
+                ),
             );
         }
         match self.used.iter().find(|(t, _)| self.view.within(*t, thing)) {
@@ -1622,21 +1833,43 @@ impl Cx<'_> {
             None => Ok(()),
         }
     }
+
+    /// `not-a-thing` for a body, by the controller or by its Soul's link: it goes where its own acts take it, never into
+    /// a hand or a place, or out of the world, by another's.
+    fn no_body(&self, thing: Id) -> R<()> {
+        let links = self.view.tree.links_at(thing);
+        let a_body = self.controller.body(thing).is_some()
+            || (links.iter()).any(|e| self.view.tree.ty(e).as_str() == super::BODY_OF);
+        if a_body {
+            return refuse(
+                "not-a-thing",
+                format!(
+                    "{} is a body; next: name a thing; a Soul goes only by its own acts",
+                    show(thing)
+                ),
+            );
+        }
+        Ok(())
+    }
 }
 
 /// #8809: whether place `slot` of `into` takes `thing`, one question for every asker: the put where it is judged
 /// ([`Cx`]'s `Bound::Put`, the run alone refused and the thing left in the hand) and the act before any walk, for a
 /// named place and for each place the world may choose ([`place_takes`]), so a place chosen is never one the put
-/// refuses. Two answers, in this order:
+/// refuses. Three answers, in this order:
 /// - **kind**: the slot's list, or the list of the entry `into` borrows (field 27), holds the thing's kind or category
 ///   ([`replica::tree::Rules::takes_in`]), else `child-not-admitted`, saying what the slot takes and never what is in
 ///   it. A body is not asked: its place is the seats' matter.
+/// - **room**: a place that states its room and names no kinds takes what stands in it ([`room_there`]), else
+///   `child-not-admitted` too, saying both sizes.
+/// - **a point to stand at**: a place its entry gives a point, on a thing that lists none for it, is refused
+///   `slot-unknown` ([`no_point`]): what went there would stand at the thing's own origin.
 /// - **judged where fixed**: a thing of a creator's kind with solids goes where it is fixed geometry (a slot its holder
 ///   gives a point, N19) only by an edit or a set-down, which judge what it would bury or cut off (BUILDSAFE). A form's
 ///   put or reparent judges nothing, so it is refused `solid-into-slot` (#3697 re-review); a boot thing keeps today's
 ///   behaviour (C12).
 ///
-/// Room (the slot's `most`, its places) is not asked here: it changes with time, and is `slot-occupied` or
+/// Whether a place is free (the slot's `most`, its places) is not asked here: it changes with time, and is `slot-occupied` or
 /// `place.none-free`. Cost: two kind lookups, one list scan and two field reads; a holder that borrows an entry adds one
 /// lookup in the rules' plain-name index, and only rules with no index read every kind's name for it (#8951).
 pub(crate) fn takes_there(
@@ -1662,10 +1895,19 @@ pub(crate) fn takes_there(
                 ),
             })?;
     }
+    point_there(view, rules, into, slot)?;
+    room_there(view, rules, (Some(thing), &kind), into, slot).map_err(|r| Refusal {
+        name: r.name,
+        detail: format!(
+            "slot {slot} does not take {}; {}; next: name a place with room for it, or put it somewhere else",
+            show(thing),
+            r.detail
+        ),
+    })?;
     if replica::kinds::defined::defined_named(tree, kind.as_str()).is_none() {
         return Ok(());
     }
-    let solid = view.field(thing, crate::ground::scene::F_SOLIDS).is_some()
+    let solid = view.read(thing, crate::ground::scene::F_SOLIDS).is_some()
         || !made_fields(tree, &kind).is_empty();
     let pointed = matches!(
         view.field(into, crate::ground::scene::F_SLOTS),
@@ -1687,6 +1929,400 @@ pub(crate) fn takes_there(
     Ok(())
 }
 
+/// Whether `into` has a point for slot `slot`, where its entry gives that place one ([`no_point`]): a put or a make asks.
+fn point_there(view: &View, rules: &replica::tree::Rules, into: Id, slot: u64) -> R<()> {
+    let Some(of) = view.kind(into) else {
+        return Ok(());
+    };
+    let Some(holder) = sizes(view, rules, Some(into), &of) else {
+        return Ok(());
+    };
+    let listed = view.field(into, crate::ground::scene::F_SLOTS);
+    match no_point(&holder, listed.as_ref(), slot) {
+        Some(why) => refuse(
+            "slot-unknown",
+            format!("slot {slot} of {}: {why}", show(into)),
+        ),
+        None => Ok(()),
+    }
+}
+
+/// Why a thing goes in no slot `slot` of one whose entry states `holder` and whose slots field is `listed`: the entry
+/// gives the place a point and this thing lists none for it (a smaller one of its kind), so what went there would stand
+/// at the thing's own origin; or it lists, under the place's number, another point, which what stands there keeps (its
+/// row holds 0). None where the entry gives the slot no point (a hand, a carry), and none for a thing with no
+/// slots field at all: the world gives it every point with the next thing taken (`worldd`'s resting geometry), or it goes
+/// by another kind's entry, whose places it has without a point.
+pub fn no_point(
+    holder: &replica::tree::Sizes,
+    listed: Option<&Value>,
+    slot: u64,
+) -> Option<String> {
+    use crate::ground::scene::slot_most;
+    let listed = listed?;
+    let has = |n: u64| slot_most(listed, n).is_some_and(|most| most > 0);
+    if !holder.pointed.contains(&slot) || has(slot) {
+        return None;
+    }
+    let others: Vec<String> = (holder.pointed.iter().filter(|n| has(**n)).take(5))
+        .map(u64::to_string)
+        .collect();
+    let why = match slot_most(listed, slot) {
+        Some(_) => "what is there now stands at a point of this one that is no place for things",
+        None => "this one has no point for it",
+    };
+    Some(format!(
+        "others of its kind have this place, {why}; next: {}put it somewhere else",
+        match others.is_empty() {
+            true => String::new(),
+            false => format!("name a place it has ({}), or ", others.join(", ")),
+        }
+    ))
+}
+
+/// Whether slot `slot` of `into` has room for a thing of `kind` ([`replica::tree::Rules::room_in`]), each scaled as it is
+/// placed: `thing`, or one about to be made. Each one's sizes are its entry's: the one it borrows, else its kind's, else a
+/// creator's definition in the tree. Asked as a thing is put, so one that stands there already stays, and can be taken out.
+fn room_there(
+    view: &View,
+    rules: &replica::tree::Rules,
+    (thing, kind): (Option<Id>, &Name),
+    into: Id,
+    slot: u64,
+) -> R<()> {
+    let Some(holder) = view
+        .kind(into)
+        .and_then(|of| sizes(view, rules, Some(into), &of))
+    else {
+        return Ok(());
+    };
+    if !holder.places.contains_key(&slot) {
+        return Ok(());
+    }
+    let size = sizes(view, rules, thing, kind).and_then(|s| s.thing);
+    replica::tree::Rules::room_in(&holder, size, slot)
+}
+
+/// The sizes of a thing of `kind`, as [`room_there`] reads them: `node`, or one about to be made.
+fn sizes(
+    view: &View,
+    rules: &replica::tree::Rules,
+    node: Option<Id>,
+    kind: &Name,
+) -> Option<replica::tree::Sizes> {
+    let entry = match node.and_then(|n| view.field(n, F_ENTRY)) {
+        Some(Value::Text(t)) => t,
+        _ => kind.clone(),
+    };
+    let sizes = match rules.sizes.get(plain(entry.as_str())) {
+        Some(s) => s.clone(),
+        None => {
+            let own = replica::kinds::defined::defined_named(view.tree, kind.as_str())?;
+            replica::tree::Sizes::of(&own.entry)
+        }
+    };
+    Some(match node.and_then(|n| view.field(n, F_SCALE)) {
+        Some(Value::Uint(ppm)) => sizes.scaled(ppm),
+        _ => sizes,
+    })
+}
+
+/// Who asks for a put: how many hands its body has, and its Soul (the body, with none).
+#[derive(Clone, Copy, Debug)]
+pub struct Asks {
+    pub hands: usize,
+    pub soul: Id,
+}
+
+/// Whether the one who asks could pick `thing` up, once its hands are free: it is carried in the hand, in no more hands
+/// than the body has, and is neither private to another nor kept from some.
+fn can_take(view: &View, rules: &replica::tree::Rules, by: Asks, thing: Id) -> bool {
+    let hands = rules.hands_of(view.tree, thing).map(usize::from);
+    hands.is_some_and(|n| n <= by.hands)
+        && view.audience(thing) == Audience::Everyone
+        && replica::who_may::private_to(view.tree, thing, by.soul).is_none()
+}
+
+/// A thing on its way into a place and its kind; no thing for one about to be made.
+type What<'a> = (Option<Id>, &'a Name);
+
+/// Things that lie loose in one frame, each with its boxes there.
+type Lying = Vec<(Id, Boxes<Solid>)>;
+
+/// What lies loose on one thing ([`loose_on`]): for each thing that holds some of it, the nearest first, the way from the
+/// frame of what it lies on to that thing's, and those it holds.
+type Loose = Vec<(crate::ground::scene::Xform, Lying)>;
+
+/// What lies loose about the places that one thing may go to. A thing with places is looked round once, the first time a
+/// place of it is asked of ([`loose_on`]), however many of its places are asked of after that; what goes there is read
+/// once too. So a choice among many slots, each with many places, costs one look round each thing that has them. Each
+/// place asked of holds each thing there against each of its spots once, and no more than so many pairs of boxes
+/// ([`Pairs`]).
+///
+/// It is asked of the world as it stood when it was made: one act's look, never kept past it.
+pub struct Around<'a> {
+    view: View<'a>,
+    rules: &'a replica::tree::Rules,
+    /// What goes there: the thing, none for one about to be made, and its kind.
+    thing: Option<Id>,
+    kind: Name,
+    /// Its boxes ([`shape`]).
+    own: OnceCell<BTreeMap<u64, Value>>,
+    seen: RefCell<BTreeMap<Id, Rc<Loose>>>,
+}
+
+impl<'a> Around<'a> {
+    fn of(view: View<'a>, rules: &'a replica::tree::Rules, (thing, kind): What) -> Around<'a> {
+        Around {
+            view,
+            rules,
+            thing,
+            kind: kind.clone(),
+            own: OnceCell::new(),
+            seen: RefCell::default(),
+        }
+    }
+
+    /// For `thing` on `tree` as it stands, for an act before anybody walks (`worldd`'s acts); none for no thing.
+    pub fn thing(tree: &'a Tree, rules: &'a replica::tree::Rules, thing: Id) -> Option<Around<'a>> {
+        let view = View { tree, out: &[] };
+        let kind = view.kind(thing)?;
+        Some(Around::of(view, rules, (Some(thing), &kind)))
+    }
+
+    /// [`takes_there`]: `None` when slot `slot` of `into` takes the thing.
+    pub fn refused(&self, into: Id, slot: u64) -> Option<Refusal> {
+        takes_there(&self.view, self.rules, self.thing?, into, slot).err()
+    }
+
+    /// Whether slot `slot` of `into` names places and a put finds none of them free: it holds as many things as it has
+    /// places, wherever in it they stand, or all that are looked at are taken ([`crate::ground::scene::slot_spots`]).
+    pub fn full(&self, into: Id, slot: u64) -> bool {
+        use crate::ground::scene;
+        let slots = self.view.read(into, scene::F_SLOTS);
+        let Some(v) = slots.filter(|v| scene::slot_has_places(v, slot)) else {
+            return false;
+        };
+        let free = self.free(into, slot);
+        self.view.taken_in(into, slot).len() >= scene::slot_places(v, slot)
+            || free.is_some_and(|(free, _)| free.is_empty())
+    }
+
+    /// [`Around::clear`]: `None` when nothing `by` could take away is in the way there now.
+    pub fn blocked(&self, by: Asks, into: Id, slot: u64) -> Option<Refusal> {
+        self.clear(by, into, slot).err()
+    }
+
+    /// The places of slot `slot` of `into` that nothing stands at, as the offsets from the slot's point, with the turn
+    /// what goes there is given; the point itself of a slot that names none.
+    fn free(&self, into: Id, slot: u64) -> Option<(Vec<Vec3>, Quat)> {
+        use crate::ground::scene;
+        let slots = self.view.read(into, scene::F_SLOTS)?;
+        let taken = self.view.taken_in(into, slot);
+        let (mut spots, turn) = scene::slot_spots(slots, slot)?;
+        spots.retain(|o| !taken.iter().any(|t| scene::same_spot(*t, *o)));
+        Some((spots, turn))
+    }
+
+    /// Where in slot `slot` of `into`, a slot of places, the thing goes now, as its own pose there: the first of its free
+    /// places where nothing loose on `into` would stand in it, whoever could take that away ([`Around::met`]). Where
+    /// something does at each, the first free one, which [`Around::clear`] then judges. None with none free. The one
+    /// choice of a put, a make and the walk and the reach before them.
+    fn spot(&self, into: Id, slot: u64) -> Option<(Vec3, Quat)> {
+        let (spots, turn) = self.free(into, slot)?;
+        let first = *spots.first()?;
+        // One place alone is no choice.
+        let clear = (spots.len() > 1).then(|| {
+            let tree = self.view.tree;
+            let point = crate::ground::scene::slot_point(tree, tree.handle(into)?, slot)?;
+            let pairs = Pairs::default();
+            let free = |at: Vec3| self.met(into, (at, turn), &pairs, &|_| true).is_none();
+            spots.into_iter().find(|o| point.plus(*o).is_ok_and(free))
+        });
+        Some((clear.flatten().unwrap_or(first), turn))
+    }
+
+    /// Whether the spot of slot `slot` of `into` the thing goes to now is clear of what lies loose on `into`: refused
+    /// `place-blocked` when the two would stand in each other ([`Around::in_the_way`]), naming what is there and what to
+    /// do. Both the put and the make ask it once the slot is known to have a free place.
+    fn clear(&self, by: Asks, into: Id, slot: u64) -> R<()> {
+        let Some(there) = self.in_the_way(by, into, slot) else {
+            return Ok(());
+        };
+        refuse(
+            "place-blocked",
+            format!(
+                "{} lies on {} where slot {slot} puts a {}; next: take it away, then ask again",
+                show(there),
+                show(into),
+                plain(self.kind.as_str())
+            ),
+        )
+    }
+
+    /// The thing resting loose on `into` that the thing would stand in at its spot in slot `slot` ([`Around::spot`],
+    /// [`Around::met`]). None when the slot gives no point, or has no free place. Nor is one that `by` could not take away
+    /// ([`can_take`]): the refusal would ask what cannot be done, and the place would stay shut for good.
+    fn in_the_way(&self, by: Asks, into: Id, slot: u64) -> Option<Id> {
+        use crate::ground::scene;
+        let tree = self.view.tree;
+        let point = scene::slot_point(tree, tree.handle(into)?, slot)?;
+        let places = scene::slot_has_places(self.view.read(into, scene::F_SLOTS)?, slot);
+        let (offset, turn) = match places {
+            true => self.spot(into, slot)?,
+            false => (Vec3::ZERO, Quat::IDENTITY),
+        };
+        let at = point.plus(offset).ok()?;
+        let could = |id: Id| can_take(&self.view, self.rules, by, id);
+        self.met(into, (at, turn), &Pairs::default(), &could)
+    }
+
+    /// The first of what lies loose on `into` that `counts` and that the thing would stand in at `at` turned `turn` (in
+    /// `into`'s frame): the two's boxes overlap by more than what only touches ([`crate::edit::safety::TOUCH`]).
+    fn met(
+        &self,
+        into: Id,
+        (at, turn): (Vec3, Quat),
+        pairs: &Pairs,
+        counts: &dyn Fn(Id) -> bool,
+    ) -> Option<Id> {
+        let read = || shape(&self.view, self.rules, self.thing, &self.kind);
+        let own = self.own.get_or_init(read);
+        self.loose(into).iter().find_map(|(x, things)| {
+            let own = stood(own, x.point(at).ok()?, x.rot.then(turn).ok()?);
+            let own = Boxes::solids(own)?;
+            let through = |a: &Solid, b: &Solid| crate::edit::safety::through(a, b).is_some();
+            things
+                .iter()
+                .find(|(id, theirs)| pairs.meet(&own, theirs, through) && counts(*id))
+                .map(|(id, _)| *id)
+        })
+    }
+
+    /// What lies loose on `into`, looked for the first time it is asked.
+    fn loose(&self, into: Id) -> Rc<Loose> {
+        let look = || Rc::new(loose_on(&self.view, self.rules, self.thing, into));
+        Rc::clone(self.seen.borrow_mut().entry(into).or_insert_with(look))
+    }
+}
+
+/// [`Around::spot`] on `tree` as it stands, for `thing`: its offset from the slot's point, µm.
+pub(crate) fn spot_now(
+    tree: &Tree,
+    rules: &replica::tree::Rules,
+    thing: Id,
+    into: Id,
+    slot: u64,
+) -> Option<Vec3> {
+    Around::thing(tree, rules, thing)?
+        .spot(into, slot)
+        .map(|(o, _)| o)
+}
+
+/// What rests loose on `into`, for `thing` to be compared with.
+///
+/// Only a thing in no slot, resting on `into` itself, is asked of. What the entry gives a place (a lid on its pot, a book
+/// in its rest, the things of one shelf) stands where its author put it, and never bars another place. A thing with no
+/// boxes and no size stated bars nothing.
+fn loose_on(view: &View, rules: &replica::tree::Rules, thing: Option<Id>, into: Id) -> Loose {
+    let tree = view.tree;
+    let holder = tree.handle(into);
+    let mut lies = Vec::new();
+    let mut up = holder;
+    while let (Some(holder), Some(frame)) = (holder, up) {
+        let Some(n) = tree.node(frame) else { break };
+        up = n.parent().and_then(|p| tree.handle(p));
+        // What rests on it is a child of the nearest thing over it that holds things: itself, its room, the ground.
+        let mut things = Vec::new();
+        for c in tree.children(frame).unwrap_or(&[]) {
+            let Some(other) = tree.node(*c) else { continue };
+            let (id, Some(place)) = (other.id(), other.place()) else {
+                continue;
+            };
+            let rests =
+                matches!(place.support, Support::Surface { surface, .. } if surface == into);
+            let loose = Some(Frame {
+                node: n.id(),
+                slot: None,
+            });
+            if !rests || Some(id) == thing || view.at(id) != loose {
+                continue;
+            }
+            let theirs = boxes(
+                view,
+                rules,
+                Some(id),
+                other.kind(),
+                place.position,
+                place.orientation,
+            );
+            if let Some(theirs) = Boxes::solids(theirs) {
+                things.push((id, theirs));
+            }
+        }
+        if !things.is_empty()
+            && let Ok(x) = crate::ground::scene::xform_to(tree, holder, frame)
+        {
+            lies.push((x, things));
+        }
+    }
+    lies
+}
+
+/// The boxes of a thing of `kind` (`node`, or one about to be made) standing at `at` turned `turn` ([`shape`]).
+pub(crate) fn boxes(
+    view: &View,
+    rules: &replica::tree::Rules,
+    node: Option<Id>,
+    kind: &Name,
+    at: Vec3,
+    turn: Quat,
+) -> Vec<Solid> {
+    stood(&shape(view, rules, node, kind), at, turn)
+}
+
+/// The boxes `shape` states, standing at `at` turned `turn`.
+fn stood(shape: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Vec<Solid> {
+    replica::kinds::solid::now(shape, at, turn).unwrap_or_default()
+}
+
+/// The field with the boxes of a thing of `kind` (`node`, or one about to be made): its own, else one box as large as its
+/// entry says it is ([`sizes`]). None for what is no thing (a body), and for one that states neither. More boxes than
+/// are compared one by one are the one round them ([`crate::compare::few`]).
+fn shape(
+    view: &View,
+    rules: &replica::tree::Rules,
+    node: Option<Id>,
+    kind: &Name,
+) -> BTreeMap<u64, Value> {
+    #[cfg(test)]
+    SHAPES.set(SHAPES.get() + 1);
+    let of = rules.kinds.get(kind.as_str());
+    if of.is_some_and(|k| k.owner != "thing") {
+        return BTreeMap::new();
+    }
+    let own = match node {
+        Some(n) => view.field(n, crate::ground::scene::F_SOLIDS),
+        None => made_fields(view.tree, kind).remove(&crate::ground::scene::F_SOLIDS),
+    };
+    let rows = own.or_else(|| {
+        let [w, h, d] = sizes(view, rules, node, kind)?.thing?;
+        let row = [0, 0, w / 2, d / 2, 0, 0, h].map(|mm| u64::try_from(mm).ok().map(Value::Uint));
+        let row = row.into_iter().collect::<Option<Vec<_>>>()?;
+        Some(Value::Array(vec![Value::Array(row)]))
+    });
+    rows.and_then(crate::compare::few)
+        .map(|v| (crate::ground::scene::F_SOLIDS, v))
+        .into_iter()
+        .collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many things' boxes were read on this thread ([`shape`]).
+    pub(crate) static SHAPES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// No kinds: a [`Cx`] given these asks no slot what it takes (a bench without a world's kinds).
 #[cfg(test)]
 pub(crate) static NO_RULES: replica::tree::Rules = replica::tree::Rules {
@@ -1695,6 +2331,7 @@ pub(crate) static NO_RULES: replica::tree::Rules = replica::tree::Rules {
     audiences: BTreeMap::new(),
     plain: BTreeMap::new(),
     lends: BTreeMap::new(),
+    sizes: BTreeMap::new(),
 };
 
 /// [`takes_there`] on `tree` as it stands, for an act before anybody walks (`worldd`'s acts): `None` when the place
@@ -1707,6 +2344,18 @@ pub fn place_takes(
     slot: u64,
 ) -> Option<Refusal> {
     takes_there(&View { tree, out: &[] }, rules, thing, into, slot).err()
+}
+
+/// [`Around::blocked`] of one place alone, for the same act.
+pub fn place_blocked(
+    tree: &Tree,
+    rules: &replica::tree::Rules,
+    by: Asks,
+    thing: Id,
+    into: Id,
+    slot: u64,
+) -> Option<Refusal> {
+    Around::thing(tree, rules, thing)?.blocked(by, into, slot)
 }
 
 /// The fields a made thing starts with: a creator's kind's solids (N1's field 12, from its record's bounds), as the

@@ -11,7 +11,8 @@
 //!   millimetres/millidegrees in the owning building's frame.
 //!
 //! An undo or a redo (G4) is the same verb with `{5: 1}` (undo) or `{5: 2}` (redo) and nothing else (not 2: an edit
-//! that carries `{2: ...}` and no batch stays refused, `edit-not-a-batch`); a batch may carry
+//! that carries `{2: ...}` and no batch stays refused, `edit-not-a-batch`), or with [`OF`], `{9: first}`, the edit it
+//! means: then that one is turned or none is; a batch may carry
 //! its build's name and its step's (`{3: build, 4: step}`, both UTF-8 bytes, 1 to [`STEP_NAME_MOST`] each: words are
 //! bytes, T8) so the world keeps it as that build's step.
 //!
@@ -23,7 +24,7 @@
 //! A node is an id (`[scope, counter]`) or, for one placed earlier in the batch, its temporary name (an integer). A
 //! spot is `{1: position, 2: orientation, 3: support, 4: slot}` as T4's pose writes them, 4 left out when none.
 
-use super::{Edit, OPS_MOST, Op, Ref, Spot};
+use super::{Edit, OPS_MOST, Op, Ref, Spot, Stood};
 use crate::effects::{Actor, read_id};
 use crate::encode::{Name, Value, from_hex, to_hex};
 use crate::ids::{Id, Scope};
@@ -58,6 +59,19 @@ pub const CHECK: u64 = 7;
 /// for it.
 pub const KEPT: u64 = 8;
 
+/// The parameter that names the edit an undo or a redo means (#10541), by its number in the list of those kept
+/// ([`super::kept::Edit`]'s `first`), as `{5: 1, 9: first}`. That one is turned wherever it is among those kept, and
+/// when it is not there to turn, none is (`undo.not-kept`): one sent twice, or after somebody else's edit, never reaches
+/// a second edit. Left out, the next one is meant.
+pub const OF: u64 = 9;
+
+/// The parameter that marks a batch as bringing things in as they stood in another world (#11065), left out when none:
+/// `{10: [[id, n], ...]}`, the things of the same file that stand in this world already, `n` ids from `id` on
+/// ([`super::Stood`]). A batch only, and only of the world's own creator ([`super::Checked::with_stood`]).
+pub const STOOD: u64 = 10;
+/// The most rows of [`STOOD`].
+pub const STOOD_MOST: usize = 4096;
+
 /// What an edit intent asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Asked {
@@ -65,6 +79,10 @@ pub enum Asked {
     Batch(Vec<Op>, Option<(String, String)>),
     Undo,
     Redo,
+    /// An undo of the edit of this `first`, wherever it is among those that stand ([`OF`]).
+    UndoOf(u64),
+    /// A redo of the undone edit of this `first`, wherever it is among those undone ([`OF`]).
+    RedoOf(u64),
     /// The edits kept for undo, before this one's `first` (none: the newest).
     Kept(Option<u64>),
 }
@@ -253,6 +271,16 @@ fn op(o: &Op) -> Value {
             (3, Value::Uint(*field)),
             (4, Value::Array(rows.clone())),
         ]),
+        Op::RowsOut {
+            node: n,
+            field,
+            rows,
+        } => map(vec![
+            (1, Value::Uint(8)),
+            (2, node(*n)),
+            (3, Value::Uint(*field)),
+            (4, Value::Array(rows.clone())),
+        ]),
     }
 }
 
@@ -377,19 +405,22 @@ fn read_op(v: &Value) -> R<Op> {
                 },
             })
         }
-        7 => {
+        kind @ (7 | 8) => {
             only(&[1, 2, 3, 4], "rows")?;
             let Some(Value::Array(rows)) = m.get(&4) else {
                 return Err("rows are an array".into());
             };
-            Ok(Op::Rows {
-                node: read_node(m.get(&2))?,
-                field: uint(m.get(&3), "the rows' field")?,
-                rows: rows.clone(),
+            let rows = rows.clone();
+            let node = read_node(m.get(&2))?;
+            let field = uint(m.get(&3), "the rows' field")?;
+            Ok(match kind {
+                7 => Op::Rows { node, field, rows },
+                _ => Op::RowsOut { node, field, rows },
             })
         }
         n => Err(format!(
-            "operation kind {n}: 1 place, 2 move, 3 set, 4 remove, 5 doorway, 6 link, 7 rows"
+            "operation kind {n}: 1 place, 2 move, 3 set, 4 remove, 5 doorway, 6 link, 7 rows, \
+             8 rows out"
         )),
     }
 }
@@ -420,6 +451,8 @@ pub fn parameters_of(asked: &Asked) -> BTreeMap<u64, Value> {
     match asked {
         Asked::Undo => BTreeMap::from([(UNDO, Value::Uint(UNDO_ONE))]),
         Asked::Redo => BTreeMap::from([(UNDO, Value::Uint(REDO_ONE))]),
+        Asked::UndoOf(f) => BTreeMap::from([(UNDO, Value::Uint(UNDO_ONE)), (OF, Value::Uint(*f))]),
+        Asked::RedoOf(f) => BTreeMap::from([(UNDO, Value::Uint(REDO_ONE)), (OF, Value::Uint(*f))]),
         Asked::Kept(before) => BTreeMap::from([(
             KEPT,
             Value::Array(before.iter().map(|f| Value::Uint(*f)).collect()),
@@ -468,6 +501,40 @@ pub fn check_only(parameters: &BTreeMap<u64, Value>) -> R<bool> {
     }
 }
 
+/// `parameters` marked as bringing things in as they stood ([`STOOD`]), when `stood` is given.
+pub fn with_stood(
+    mut parameters: BTreeMap<u64, Value>,
+    stood: Option<&Stood>,
+) -> BTreeMap<u64, Value> {
+    if let Some(Stood(rows)) = stood {
+        let row = |(id, n): &(Id, u64)| Value::Array(vec![id.to_value(), Value::Uint(*n)]);
+        parameters.insert(STOOD, Value::Array(rows.iter().map(row).collect()));
+    }
+    parameters
+}
+
+/// The things a batch says stand here already of the file it brings in ([`STOOD`]), none for a batch without the mark;
+/// `Err` when parameter 10 is of another form.
+pub fn stood(parameters: &BTreeMap<u64, Value>) -> R<Option<Stood>> {
+    let not = || format!("an edit's things as they stood are up to {STOOD_MOST} of [id, how many]");
+    let Some(v) = parameters.get(&STOOD) else {
+        return Ok(None);
+    };
+    let rows = match v {
+        Value::Array(rows) if rows.len() <= STOOD_MOST => rows,
+        _ => return Err(not()),
+    };
+    let row = |v: &Value| match v {
+        Value::Array(a) => match a.as_slice() {
+            [id, Value::Uint(n @ 1..)] => Some((read_id(id).ok()?, *n)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let rows = rows.iter().map(row).collect::<Option<Vec<_>>>();
+    rows.map(|r| Some(Stood(r))).ok_or_else(not)
+}
+
 /// The page of kept edits the parameters ask for, when they ask that ([`KEPT`]): before which edit's `first`, or none
 /// for the newest.
 pub fn kept_asked(parameters: &BTreeMap<u64, Value>) -> Option<Option<u64>> {
@@ -506,9 +573,9 @@ fn step_name(b: &[u8]) -> Option<String> {
         .flatten()
 }
 
-/// Reads what an edit intent's parameters ask for: `{5: 1}` an undo, `{5: 2}` a redo, `{8: []}` or `{8: [first]}` the
-/// kept edits, else a batch
-/// (`{1: [...]}`, with `{3: build, 4: step}` both or neither).
+/// Reads what an edit intent's parameters ask for: `{5: 1}` an undo, `{5: 2}` a redo, either with `{9: first}` of that
+/// edit alone, `{8: []}` or `{8: [first]}` the kept edits, else a batch (`{1: [...]}`, with `{3: build, 4: step}` both
+/// or neither).
 pub fn asked(parameters: &BTreeMap<u64, Value>) -> R<Asked> {
     if let Some(v) = parameters.get(&KEPT) {
         return match (v, parameters.len()) {
@@ -527,10 +594,16 @@ pub fn asked(parameters: &BTreeMap<u64, Value>) -> R<Asked> {
         if check {
             return Err("a check only is a batch's, never an undo's or a redo's".into());
         }
-        return match (u, parameters.len() - extra) {
-            (Value::Uint(UNDO_ONE), 1) => Ok(Asked::Undo),
-            (Value::Uint(REDO_ONE), 1) => Ok(Asked::Redo),
-            _ => Err("an undo is {5: 1} and a redo {5: 2}, alone but for a claim".into()),
+        return match (u, parameters.get(&OF), parameters.len() - extra) {
+            (Value::Uint(UNDO_ONE), None, 1) => Ok(Asked::Undo),
+            (Value::Uint(REDO_ONE), None, 1) => Ok(Asked::Redo),
+            (Value::Uint(UNDO_ONE), Some(Value::Uint(f)), 2) => Ok(Asked::UndoOf(*f)),
+            (Value::Uint(REDO_ONE), Some(Value::Uint(f)), 2) => Ok(Asked::RedoOf(*f)),
+            _ => Err(
+                "an undo is {5: 1} and a redo {5: 2}, alone but for the edit it means, {9: first}, \
+                 and a claim"
+                    .into(),
+            ),
         };
     }
     let step = match (parameters.get(&BUILD), parameters.get(&STEP)) {
@@ -546,10 +619,13 @@ pub fn asked(parameters: &BTreeMap<u64, Value>) -> R<Asked> {
         _ => return Err("a build's step is {3: build, 4: step}, both bytes".into()),
     };
     let named = if step.is_some() { 3 } else { 1 };
-    let extra = extra + usize::from(check);
+    let extra = extra + usize::from(check) + usize::from(stood(parameters)?.is_some());
     let (Some(Value::Array(a)), true) = (parameters.get(&OPS), parameters.len() == named + extra)
     else {
-        return Err("an edit's parameters are {1: [operation, ...], 6: claim?, 7: check?}".into());
+        return Err(
+            "an edit's parameters are {1: [operation, ...], 6: claim?, 7: check?, 10: stood?}"
+                .into(),
+        );
     };
     if a.is_empty() || a.len() > OPS_MOST {
         return Err(format!("1 to {OPS_MOST} operations, not {}", a.len()));
@@ -618,6 +694,94 @@ mod tests {
         ] {
             assert!(asked(&BTreeMap::from([(KEPT, bad)])).is_err());
         }
+    }
+
+    /// #10541: rows put in and rows taken out are two operations, each read back as it was written.
+    #[test]
+    fn rows_out_read_as_they_were_written() {
+        let node = Ref::Node(Id::new(crate::ids::Scope([7; 16]), 3).unwrap());
+        let rows = vec![Value::Array(vec![
+            Value::Uint(1),
+            Value::Nint(4),
+            Value::Bytes(vec![9; 32]),
+        ])];
+        let field = 25;
+        let put = Op::Rows {
+            node,
+            field,
+            rows: rows.clone(),
+        };
+        let out = Op::RowsOut { node, field, rows };
+        let batch = Asked::Batch(vec![put, out], None);
+        assert_eq!(asked(&parameters_of(&batch)), Ok(batch));
+    }
+
+    /// #10541: an undo or a redo that names its edit reads as that and as nothing else; a batch names none.
+    #[test]
+    fn an_undo_may_name_the_edit_it_means() {
+        for (of, plain) in [
+            (Asked::UndoOf(0), Asked::Undo),
+            (Asked::UndoOf(41), Asked::Undo),
+            (Asked::RedoOf(41), Asked::Redo),
+        ] {
+            let p = parameters_of(&of);
+            assert_eq!(asked(&p), Ok(of));
+            let claimed = with_claim(p.clone(), Name::new("c:house").as_ref());
+            assert_eq!(asked(&claimed), asked(&p));
+            assert!(asked(&with_check(p.clone(), true)).is_err());
+            let mut unnamed = p.clone();
+            unnamed.remove(&OF);
+            assert_eq!(asked(&unnamed), Ok(plain));
+            let mut wrong = p;
+            wrong.insert(OF, Value::Array(vec![Value::Uint(41)]));
+            assert!(asked(&wrong).is_err(), "an edit's number is a whole number");
+        }
+        let mut batch = parameters(&[Op::Remove { node: Ref::New(1) }]);
+        batch.insert(OF, Value::Uint(41));
+        assert!(asked(&batch).is_err(), "a batch turns no edit");
+        let mut kept = parameters_of(&Asked::Kept(None));
+        kept.insert(OF, Value::Uint(41));
+        assert!(asked(&kept).is_err(), "nor does the question");
+    }
+
+    /// #11065: a batch marked as it stood reads as the batch it marks, with a claim or a check beside it; what stands
+    /// here is `[id, how many]`, and it never goes with an undo.
+    #[test]
+    fn a_batch_as_it_stood_reads_as_its_batch() {
+        let ops = vec![Op::Remove { node: Ref::New(1) }];
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let plain = parameters(&ops);
+        assert_eq!(stood(&plain), Ok(None));
+        assert_eq!(with_stood(plain.clone(), None), plain);
+        for rows in [vec![], vec![(id(3), 1), (id(9), 40)]] {
+            let here = Stood(rows);
+            let p = with_stood(plain.clone(), Some(&here));
+            assert_eq!(asked(&p), Ok(Asked::Batch(ops.clone(), None)));
+            assert_eq!(stood(&p), Ok(Some(here)));
+            let p = with_check(with_claim(p, Name::new("c:house").as_ref()), true);
+            assert_eq!(asked(&p), Ok(Asked::Batch(ops.clone(), None)));
+        }
+        let here = Stood(vec![(id(3), 2), (id(9), 1)]);
+        for (n, there) in [(2, false), (3, true), (4, true), (5, false), (9, true)] {
+            assert_eq!(here.holds(id(n)), there, "{n}");
+        }
+        assert!(
+            !here.holds(Id::new(Scope([8; 16]), 3).unwrap()),
+            "another scope"
+        );
+        let row = |n| Value::Array(vec![id(3).to_value(), Value::Uint(n)]);
+        for bad in [
+            Value::Uint(1),
+            Value::Array(vec![id(3).to_value()]),
+            Value::Array(vec![row(0)]),
+            Value::Array(vec![row(1); STOOD_MOST + 1]),
+        ] {
+            let mut p = plain.clone();
+            p.insert(STOOD, bad);
+            assert!(asked(&p).is_err());
+        }
+        let undo = with_stood(parameters_of(&Asked::Undo), Some(&here));
+        assert!(asked(&undo).is_err(), "an undo brings nothing in");
     }
 
     /// #8271: a batch marked check only reads as the batch it marks, with or without a claim; parameter 7 is `{7: 1}`

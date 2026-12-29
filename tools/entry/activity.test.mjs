@@ -26,6 +26,11 @@ test('A1: each short file expands to its hand-written entry, apart from form nam
   assert.ok(lines.findIndex((l) => l.startsWith('  "looks"')) <= 30);
 });
 
+test('every short file says all its entry says, so writing an entry anew loses nothing', () => {
+  // A generated entry changed by hand (a quiz's solid parts, #11449) differs from its short file, and is lost when written again.
+  assert.deepEqual(check().filter((r) => r.differences.length), []);
+});
+
 test('A1: the forms written for a role', () => {
   const e = expand(party());
   assert.deepEqual(Object.keys(e.forms), ['join_host', 'leave_host', 'join_guest', 'leave_guest']);
@@ -42,6 +47,20 @@ test('A1: the forms written for a role', () => {
   const d = expand(s);
   assert.deepEqual(d.forms.join_guest.effects.map((x) => x.event), ['joined_as_guest', 'sat_down']);
   assert.deepEqual(d.forms.leave_host.effects.map((x) => x.event), ['left_as_host', 'left_place']);
+});
+
+test('#10933: a short file may bring movements of its own, and a role\'s move may be one', () => {
+  const s = party();
+  s.moves = {sway: {claims: ['locomotion'], blocks: ['locomotion'], cancels_on: ['claim_taken'], effector: 'hand', reach_mm: 600,
+    phases: {start_up_us: 1000000, recovery_us: 1000000}, seated: true,
+    draw: {keys: [{at_permille: 0, hands: null}, {at_permille: 500, hands: null, side_mrad: 200}, {at_permille: 1000, hands: null}]}}};
+  s.roles.guest.move = 'sway';
+  const e = expand(s);
+  assert.deepEqual(e.moves, s.moves);
+  assert.equal(e.roles.guest.move, 'sway');
+  assert.deepEqual(validateEntry(e), []);
+  s.moves.sway.draw.keys[1].side_mrad = 5000;
+  assert.match(validateEntry(expand(s)).map((x) => x.path).join(), /^moves\.sway/);
 });
 
 test('A3: an unknown key, or a role with no link count, is refused by name', () => {
@@ -83,8 +102,8 @@ test('A2: the cases written for each of the four pass the rules', () => {
     writeFileSync(join(dir, `${local}.json`), JSON.stringify(rules));
     writeFileSync(join(dir, 'effects', `${local}.json`), JSON.stringify(effects));
   }
-  // the forms whose cases the tool cannot write (the meal's bread, #8301) bring their own, written by hand
-  for (const f of ['shared_meal_bread.json', 'effects/shared_meal_bread.json']) writeFileSync(join(dir, f), readFileSync(join(CASES_DIR, f)));
+  // the forms whose cases the tool cannot write (the meal's bread, #8301, its ladle and its spoons, #9134) bring their own, written by hand
+  for (const f of ['shared_meal_bread.json', 'effects/shared_meal_bread.json', 'shared_meal_ladle.json', 'effects/shared_meal_ladle.json', 'shared_meal_spoon.json', 'effects/shared_meal_spoon.json']) writeFileSync(join(dir, f), readFileSync(join(CASES_DIR, f)));
   const v = provenCases(entries, {cases: dir});
   assert.deepEqual(v.findings, []);
   assert.ok(v.ok && v.rule_cases >= 20 && v.effect_cases >= 16);
@@ -202,9 +221,9 @@ test('#8301: the activity\'s own seats: a sitting slot facing its way, got onto 
   assert.deepEqual(e.points.by_west_1, {role: 'stand', at_mm: [-1300, 0, -400], yaw_mdeg: 90000});
   assert.deepEqual(e.forms.join_diner.takes.place.select, {of: 'free_slots', in: 'this', anchor: 'me', order: 'nearest', rank: 1});
   assert.deepEqual(e.forms.join_diner.steps.map((x) => x.step), ['walk_to', 'sit']);
-  assert.deepEqual(e.forms.join_diner.effects.map((x) => x.event), ['sat_down_to_eat', 'sat_down']);
+  assert.deepEqual(e.forms.join_diner.effects.map((x) => x.event), ['sat_down_to_eat', 'sat_down', 'took_a_spoon', 'took_a_spoon', 'spoons_due']);
   assert.deepEqual(e.forms.leave_diner.steps.map((x) => x.step), ['rise']);
-  assert.deepEqual(e.forms.leave_diner.effects.map((x) => x.event), ['left_the_table', 'stood_up']);
+  assert.deepEqual(e.forms.leave_diner.effects.map((x) => x.event), ['left_the_table', 'stood_up', 'put_the_spoon_back', 'put_the_spoon_back']);
   assert.deepEqual(validateEntry(e), []);
   // what a place's hands work at is a contact of the kind; a part on this kind gives it to an argument of type part
   const paths = (x) => validateEntry(x).map((f) => f.path);
@@ -226,7 +245,7 @@ test('#8301: the activity\'s own seats: a sitting slot facing its way, got onto 
   assert.deepEqual(e.forms.pass_bread.steps, [{step: 'put', slot: {arg: 'place'}}]);
   assert.deepEqual(e.forms.pass_bread.effects, [{change: 'reparent', what: {arg: 'bread'}, into: {arg: 'place'}, event: 'bread_passed'}]);
   // the world moves the bread only in a hand: the meal's end leaves it where it is, and nothing slides it
-  assert.deepEqual(e.forms.finish.effects.map((x) => x.field), ['served']);
+  assert.deepEqual(e.forms.finish.effects.map((x) => [x.change, x.field]), [['set', 'served'], ['set', 'eaten']]);
   assert.ok(!e.looks.table.some((r) => r.do === 'slide'));
   assert.ok(!('passed' in e.state));
   // a slot of the short file's own never takes a role's place by its name
@@ -320,12 +339,22 @@ test('#8533: a form another file names only in a refusal (the meal\'s world-time
   const dir = mkdtempSync(join(tmpdir(), 'activity-written-'));
   const out = join(dir, 'kinds'), cases = join(dir, 'cases');
   mkdirSync(join(cases, 'effects'), {recursive: true});
-  // the bread's hand file gives every-need-met and effect cases: left to it; #8183's file only refuses finish
-  for (const f of ['shared_meal_bread.json', 'effects/shared_meal_bread.json', 'fix_sets_state.json']) writeFileSync(join(cases, f), readFileSync(join(CASES_DIR, f)));
+  // the bread's, the ladle's and the spoons' hand files give every-need-met and effect cases: left to them; #8183's file only refuses finish
+  for (const f of ['shared_meal_bread.json', 'effects/shared_meal_bread.json', 'shared_meal_ladle.json', 'effects/shared_meal_ladle.json', 'shared_meal_spoon.json', 'effects/shared_meal_spoon.json', 'fix_sets_state.json']) writeFileSync(join(cases, f), readFileSync(join(CASES_DIR, f)));
   const r = write(join(ACTIVITIES_DIR, 'shared_meal.json'), {out, cases});
   assert.ok(r.ok, JSON.stringify(r));
   const rules = JSON.parse(readFileSync(join(cases, 'shared_meal.json'), 'utf8')).cases.map((c) => c.name);
   assert.ok(rules.includes('shared_meal/finish_every_need_met') && !rules.some((n) => n.includes('pass_bread')), rules.join(', '));
   const v = provenCases([JSON.parse(readFileSync(join(out, 'shared_meal.json'), 'utf8'))], {cases});
   assert.deepEqual(v.findings, []);
+});
+
+test('#10932: who stands at a place of the activity faces as it says there; places in the open, and one that faces as the thing does, stay as they were', () => {
+  const role = (x, yaw, where = 'this') => ({need: 'required', most: 1, places: {in: where, ...(where === 'here' && {within_mm: 3000}), slots: {[x < 0 ? 'left' : 'right']: {at_mm: [x, 0, 0], ...(yaw !== undefined && {yaw_mdeg: yaw})}}}});
+  const said = (left, right) => ({format: 'souls-activity/1', kind: 'fixture:hello', category: 'ceremony', synonyms: ['greeting'], card: 'Two greet.', geometry: {bounds_mm: [2400, 40, 900]}, roles: {left, right}});
+  const e = expand(said(role(-700, 90000), role(700, 270000)));
+  assert.equal(e.slots.left.yaw_mdeg, 90000); assert.equal(e.slots.right.yaw_mdeg, 270000); assert.equal(e.points.by_left.yaw_mdeg, 90000);
+  assert.ok(!('yaw_mdeg' in expand(said(role(-700, 90000, 'here'), role(700, 270000, 'here'))).slots.left));
+  const plain = expand(said(role(-700, 0), role(700)));
+  assert.ok(!('yaw_mdeg' in plain.slots.left) && !('yaw_mdeg' in plain.slots.right));
 });

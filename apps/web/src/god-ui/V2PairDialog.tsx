@@ -18,7 +18,7 @@ import { closeApproval, closedApprovals, WINDOW_POLL_MS } from './window-approva
 import { countPairing } from '../visitor-counts.ts';
 import { accountSoulsOf, v2Approved, v2WorldName } from '../v2-engine/owner-mailbox.ts';
 import { v2Creator } from './god-api.ts';
-import { nameRefusedLine } from './pair-name.ts';
+import { approvePair, keepNewName, nameAgainLine, newSoulName } from './pair-name.ts';
 import { alreadyLine, answeredLine, GOD_APPROVED, godHeading, refusedLine, type Answered } from '../pairing/words.ts';
 import { worldTitle } from '../world-title.ts';
 
@@ -205,23 +205,18 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
     answering.current = true;
     setBusy(true); setSaid(null);
     try {
-      const r = await directoryPost(place, '/v1/pair/approve', { code: request.code, confirm: true });
-      const body = await r?.json().catch(() => ({})) as { approved?: boolean; soul?: string; refused?: string; device?: string } | undefined;
-      if (r?.ok && body?.approved === true && creator) setBuilt(true);   // no Soul to wait for: the agent builds
-      else if (r?.ok && body?.approved === true && typeof body.soul === 'string') {
+      const post = (path: string, body: Record<string, unknown>) => directoryPost(place, path, body);
+      // #10314: a new Soul's name goes with the approval; a refused one leaves the card open for another
+      const { ok, status, body } = await approvePair(post, request, name);
+      if (ok && body.approved === true && creator) setBuilt(true);   // no Soul to wait for: the agent builds
+      else if (ok && body.approved === true && typeof body.soul === 'string') {
         countPairing('pair:' + request.code);
         setSoul(soulIdOf(body.soul));
         v2Approved(soulIdOf(body.soul));   // the navbar lists it as arriving at once; its card's box starts now
-        // the name the person gave: written beside the arrival, never before it (first day, 28 Nov)
-        const given = name.trim();
-        if (given && !request.soul && !request.former) {
-          void directoryPost(place, '/v1/account/souls/profile', { soul: body.soul, name: given })
-            .then(async (n) => { if (n?.ok) return; const why = await n?.json().catch(() => null) as { refused?: string } | null | undefined; setSaid(nameRefusedLine(why?.refused)); })
-            .catch(() => setSaid(nameRefusedLine(null)));
-        }
-      } else if (alreadyLine(body?.refused)) setOver(alreadyLine(body?.refused));
+        void keepNewName(post, request, body.soul, name).then((line) => { if (line) setSaid(line); });
+      } else if (alreadyLine(body.refused)) setOver(alreadyLine(body.refused));
       // #6304 A2: in plain words, with what fixes it; the device's name is never shown here (first day, 25 Nov)
-      else setSaid(!r ? 'Sign in first.' : refusedLine(body?.refused ?? r.status));
+      else setSaid(!status ? 'Sign in first.' : nameAgainLine(body.refused, newSoulName(request, name)) ?? refusedLine(body.refused ?? status));
     } catch { setSaid('The directory could not be reached. Try again.'); } finally { setBusy(false); answering.current = false; }
   };
   // first day (28 Nov): Decline tells the directory, so the agent's `start` ends now instead of waiting out its 90 s
@@ -279,7 +274,7 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
         <p className="ap-ask ap-code" data-pair-code={request.code}>Code <b>{request.code}</b>: check it matches the one your terminal shows.</p>
         <p className="ap-ask"><b>{agentWords(request.label)}</b> asks to {what}.</p>
         <p className="ap-warn">Approve only if you started it yourself, just now.</p>
-        {fresh && <label className="ap-ask">Name (optional) <input type="text" data-pair-name="1" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} placeholder="its agent can name it later" /></label>}
+        {fresh && <label className="ap-ask">Name (optional) <input type="text" data-pair-name="1" maxLength={40} disabled={busy} value={name} onChange={(e) => setName(e.target.value)} placeholder="its agent can name it later" /></label>}
         <div className="ap-actions">
           <button type="button" className="ap-btn ap-primary" data-pair-approve={request.code} disabled={busy} onClick={() => void approve()}>Approve</button>
           <button type="button" className="ap-btn" data-pair-decline={request.code} disabled={busy} onClick={() => void decline()}>Decline</button>

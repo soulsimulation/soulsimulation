@@ -41,7 +41,7 @@ fn touched(dir: &Path) -> [Option<Files>; 5] {
 
 /// An old build at `at`: this one, which says of every entry whose `from` section is a newer release's what a build
 /// that does not read a section says at its start, and has no `entries unread`. With `serves` false its start never serves.
-fn old_build(at: &Path, serves: bool) -> PathBuf {
+pub(super) fn old_build(at: &Path, serves: bool) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let exe = env!("CARGO_BIN_EXE_worldd").replace('\'', "'\\''");
     let serve = match serves {
@@ -70,7 +70,7 @@ fn old_build(at: &Path, serves: bool) -> PathBuf {
 const OLD: &[u8] = b"the old build";
 const NEW: &[u8] = b"the build being left";
 
-fn back(dir: &Path, old: &Path, scratch: &Path) -> Command {
+pub(super) fn back(dir: &Path, old: &Path, scratch: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_worldd"));
     c.args(["entries", "back", "--dir"])
         .arg(dir)
@@ -83,7 +83,7 @@ fn back(dir: &Path, old: &Path, scratch: &Path) -> Command {
     c
 }
 
-fn done(mut c: Command) -> (i32, String) {
+pub(super) fn done(mut c: Command) -> (i32, String) {
     let out = c.output().expect("worldd entries back runs");
     let said = format!(
         "{}{}",

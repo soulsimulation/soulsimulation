@@ -5,13 +5,15 @@ use std::sync::Arc;
 
 use replica::apply::Replica;
 use replica::edit::{Op, Ref, Refused};
+use replica::effects::{Body, Change};
 use replica::ids::{Id, Minter};
 use replica::pose::{Quat, Vec3};
 use replica::rules::json::Value as Json;
-use replica::tree::Tree;
+use replica::tree::{Handle, Tree};
 use replica::world_model::plain;
 use sim::edit::Planned;
-use sim::ground::scene::FLOOR;
+use sim::ground::scene::{F_SURFACES, FLOOR};
+use sim::ground::stands::{Deck, Floors, deck_among, deck_under};
 use sim::slots::{PlaceAt, Slots};
 
 /// #7820 A4: a god edit that places or moves a seat whose stand point lies in a doorway's or a stair's clearance and
@@ -34,18 +36,19 @@ pub fn seat_reach(library: &[replica::moves::Move]) -> i64 {
 }
 
 /// Micrometres as metres to the centimetre.
-fn metres(v: i64) -> String {
+pub(crate) fn metres(v: i64) -> String {
     let sign = if v < 0 { "-" } else { "" };
     let a = v.unsigned_abs();
     format!("{sign}{}.{:02}", a / 1_000_000, a % 1_000_000 / 10_000)
 }
 
-/// One affected thing: its places, each with its floor, its own boxes (E11d), the runs of those that move with
-/// their cabins (N14), and what its trip's end sets back when it is a ride that flies a loop from its stop (a balloon:
-/// its seats do not move, the thing does), and each of its places' line of holds (#7373) and that line's grips (#7525).
+/// One affected thing: its places, each with its floor and its slot's boarding reach, its own boxes (E11d), the runs of
+/// those that move with their cabins (N14), and what its trip's end sets back when it is a ride that flies a loop from
+/// its stop (a balloon: its seats do not move, the thing does), and each of its places' line of holds (#7373) and that
+/// line's grips (#7525).
 type Delta = (
     Ref,
-    Vec<(PlaceAt, Ref)>,
+    Vec<(PlaceAt, Ref, i64)>,
     sim::slots::Footprint,
     Vec<sim::courses::rides::SeatRun>,
     Vec<(u64, replica::encode::Value)>,
@@ -58,10 +61,62 @@ type Delta = (
 ///
 /// And the free places near the edit (#8544): the planned guard, and each thing near the boxes it newly stands that the
 /// edit does not itself register again, with its kind's plain name; [`Projection::check`] judges their stand points.
-pub struct Projection(Vec<Delta>, Vec<(Id, sim::slots::Footprint)>, Option<Near>);
+///
+/// And, once their stand points are found on the ground the edit leaves ([`Projection::stands_after`]), the places that
+/// have to be boarded and have no ground to board them from (#10384), and the things farther from it than a step (#11181).
+///
+/// And the course of its own that each boat or balloon has where the edit leaves it ([`courses`], #11169).
+pub struct Projection(
+    Vec<Delta>,
+    Vec<(Id, sim::slots::Footprint)>,
+    Option<Near>,
+    Option<Boarded>,
+    Vec<(Ref, Option<sim::courses::Course>)>,
+);
+
+/// What was found out about the ground the affected places are boarded from ([`Projection::stands_after`]).
+#[derive(Default)]
+struct Boarded {
+    /// The places that have none in reach (#10384).
+    none: BTreeSet<(Ref, u64)>,
+    /// The things of which every place lies farther from its floor's edge than a step (#11181).
+    apart: BTreeMap<Ref, Apart>,
+}
+
+/// A thing farther from the floor it is boarded from than a body steps (#11181), as a receipt says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Apart {
+    /// Its kind in words.
+    kind: String,
+    /// The open gap, µm.
+    gap: i64,
+    /// Where on its floor it would lie right beside the edge, µm (x and z).
+    to: [i64; 2],
+}
+
+/// What an edit or an undo tells its asker of the things it leaves in their places ([`Projection::install`]): the places
+/// nobody can board ([`nobody_boards`]) and the things farther off than a step ([`far_to_board`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Filed {
+    pub nobody: BTreeSet<(Id, u64)>,
+    pub apart: BTreeMap<Id, Apart>,
+}
 
 /// The planned guard, and each thing near the edit with its kind in words (#8544).
 type Near = (Arc<sim::edit::safety::Guard>, Vec<(Id, String)>);
+
+/// The fields a thing's places are read by ([`declared`]), beside its pose: the entry it borrows, its own slots and its
+/// outline. A creator's edit that changes one has the thing's places read again, as a move of it has (#4932).
+const PLACES_BY: [u64; 3] = [
+    import_eden::F_ENTRY,
+    import_eden::F_SLOTS,
+    import_eden::F_OUTLINE,
+];
+
+fn is_floor(tree: &Tree, h: Handle) -> bool {
+    let n = tree.node(h);
+    n.is_some_and(|n| plain(n.kind().as_str()) == FLOOR)
+}
 
 fn subtree(tree: &Tree, id: Id, out: &mut BTreeSet<Id>) {
     let mut next: Vec<_> = tree.handle(id).into_iter().collect();
@@ -73,30 +128,125 @@ fn subtree(tree: &Tree, id: Id, out: &mut BTreeSet<Id>) {
     }
 }
 
+/// What the open ground holds and stands on a deck of one of `changed`, a floor or a thing that has one, before or after
+/// the change (`trees`), with all it holds: its places are on that deck, though the deck is not above it in the tree
+/// ([`sim::ground::stands`], #11484).
+pub(crate) fn on_decks_of(
+    trees: [&Tree; 2],
+    ground: Option<Id>,
+    changed: &BTreeSet<Id>,
+) -> BTreeSet<Id> {
+    let mut out = BTreeSet::new();
+    let Some(ground) = ground else { return out };
+    for tree in trees {
+        let Some(g) = tree.handle(ground) else {
+            continue;
+        };
+        let mut decks = BTreeSet::new();
+        for h in changed.iter().filter_map(|id| tree.handle(*id)) {
+            let kids = tree.children(h).unwrap_or(&[]).iter();
+            let floors = kids.chain([&h]).filter(|f| is_floor(tree, **f));
+            decks.extend(floors.filter_map(|f| Some(tree.node(*f)?.id())));
+        }
+        if decks.is_empty() {
+            continue;
+        }
+        for c in tree.children(g).unwrap_or(&[]) {
+            let Some(thing) = tree.node(*c).map(|n| n.id()) else {
+                continue;
+            };
+            // Near one of them at all, before every other floor is asked.
+            let near = decks.iter().copied();
+            let stands = deck_among(tree, ground, thing, near).is_some()
+                && deck_under(tree, ground, thing).is_some_and(|d| decks.contains(&d.floor));
+            if stands {
+                subtree(tree, thing, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// Point `at` of node `node`'s frame carried up `tree` to the floor or the open ground it is over, with the turn there, as
+/// [`sim::walk::town::View::on_floor`] reads it from a town: a deck's floor for what the ground holds and stands on it.
 pub(crate) fn on_floor(
     tree: &Tree,
     ground: Option<Id>,
-    mut node: Id,
-    mut at: Vec3,
+    node: Id,
+    at: Vec3,
+) -> Option<(Id, Vec3, Quat)> {
+    on_floor_with(tree, ground, (node, at), |thing| {
+        deck_under(tree, ground?, thing)
+    })
+}
+
+/// [`on_floor`] where `deck` says which deck a thing the ground holds stands on: a town that has read the land already
+/// answers for less than the tree does ([`sim::walk::town::View::deck_under`]).
+pub(crate) fn on_floor_with(
+    tree: &Tree,
+    ground: Option<Id>,
+    (mut node, mut at): (Id, Vec3),
+    deck: impl Fn(Id) -> Option<Deck>,
 ) -> Option<(Id, Vec3, Quat)> {
     let mut turn = Quat::IDENTITY;
+    let mut below = None;
     for _ in 0..64 {
         let n = tree.node(tree.handle(node)?)?;
         if Some(node) == ground || plain(n.kind().as_str()) == FLOOR {
-            return Some((node, at, turn));
+            let on_deck = below
+                .and_then(&deck)
+                .and_then(|d| d.carry(at, turn).map(|(p, t)| (d.floor, p, t)));
+            return on_deck.or(Some((node, at, turn)));
         }
         let p = n.place()?;
         at = p.position.plus(p.orientation.rotate(at).ok()?).ok()?;
         turn = p.orientation.then(turn).ok()?;
+        below = Some(node);
         node = n.parent()?;
     }
     None
 }
 
+/// A tree, and which deck a thing that its ground holds stands on: for whoever asks [`on_floor`] of many things of it.
+pub(crate) struct Decks<'a> {
+    tree: &'a Tree,
+    ground: Option<Id>,
+    deck: Box<dyn Fn(Id) -> Option<Deck> + 'a>,
+}
+
+impl<'a> Decks<'a> {
+    /// By the tree alone: its floors are read once, by the first that needs them.
+    pub(crate) fn of(tree: &'a Tree, ground: Option<Id>) -> Decks<'a> {
+        let floors = std::cell::OnceCell::new();
+        let deck = move |thing| {
+            let read = || Floors::of(tree, ground?);
+            floors.get_or_init(read).as_ref()?.under(thing)
+        };
+        Decks {
+            tree,
+            ground,
+            deck: Box::new(deck),
+        }
+    }
+
+    /// By the town `view` is of, which has the land and the floors read already: for a tick, where one thing moved.
+    fn in_town(tree: &'a Tree, ground: Id, view: sim::walk::town::View<'a>) -> Decks<'a> {
+        Decks {
+            tree,
+            ground: Some(ground),
+            deck: Box::new(move |thing| view.deck_under(tree, thing)),
+        }
+    }
+
+    pub(crate) fn on_floor(&self, node: Id, at: Vec3) -> Option<(Id, Vec3, Quat)> {
+        on_floor_with(self.tree, self.ground, (node, at), &self.deck)
+    }
+}
+
 /// The entry a thing of `kind` with `fields` reads its places from: the one it names in field 27 (a Mars seat borrows
 /// `eden:chair`), else its kind's, so a moved seat keeps its places as start-up gave them, at its own slots. A
 /// creator's kind (#6877), defined in `tree`, gives its record's, as start-up reads it ([`crate::places::register`]).
-fn entry_of<'a>(
+pub(crate) fn entry_of<'a>(
     tree: &Tree,
     entries: &'a Json,
     kind: &str,
@@ -113,17 +263,130 @@ fn entry_of<'a>(
 /// held at there, whether or not the thing itself lists one (#8827), and the one it gets on and off at. None for a slot
 /// that holds no body.
 pub fn point_of(tree: &Tree, entries: &Json, thing: Id, slot: u64) -> Option<sim::setdown::Given> {
-    let n = tree.node(tree.handle(thing)?)?;
-    let (kind, fields) = (n.kind().as_str(), n.fields());
-    let entry = entry_of(tree, entries, kind, fields)?.into_owned();
-    let name = import_eden::entry_name(kind, fields).to_owned();
-    import_eden::body_slots_of(thing, kind, fields, &[(name, entry)])
+    let (_, slots) = entry_and_slots(tree, entries, thing)?;
+    slots
         .into_iter()
         .find(|s| s.slot == slot)
         .map(|s| sim::setdown::Given {
             at: s.at,
             stand: s.stand,
         })
+}
+
+/// What a thing's entry says of one of its slots that holds a body, in the thing's own axes.
+pub(crate) struct Held {
+    pub given: sim::setdown::Given,
+    /// Each place of it: how far that is from the slot's point, and its turn.
+    faces: Vec<(Vec3, i64)>,
+}
+
+impl Held {
+    /// The way out of the place a body is held in, `at` from the slot's point, 1 m long: the slot's front
+    /// ([`sim::slots::slot_front`]), or of several places in it that place's own.
+    pub(crate) fn front(&self, at: Vec3) -> Option<Vec3> {
+        let off = |p: Vec3| (p.x - at.x).abs() + (p.z - at.z).abs();
+        let own = self.faces.iter().min_by_key(|(p, _)| off(*p))?;
+        sim::slots::slot_front(own.1).ok()
+    }
+}
+
+/// Slot `slot` of `thing` as its entry gives it ([`point_of`]), with the way out of each place in it.
+pub(crate) fn held_of(tree: &Tree, entries: &Json, (thing, slot): (Id, u64)) -> Option<Held> {
+    let (_, slots) = entry_and_slots(tree, entries, thing)?;
+    let s = slots.into_iter().find(|s| s.slot == slot)?;
+    let faces = if s.facings.is_empty() {
+        vec![(Vec3::ZERO, s.yaw)]
+    } else {
+        let places = std::iter::once(Vec3::ZERO).chain(s.more);
+        places.zip(s.facings).collect()
+    };
+    let given = sim::setdown::Given {
+        at: s.at,
+        stand: s.stand,
+    };
+    Some(Held { given, faces })
+}
+
+/// Whether the form `form` of an entry puts whoever asks for it into the place `slot`, which it names itself.
+fn puts_into(form: &Json, slot: &str) -> bool {
+    let puts = |e: &Json| {
+        let is = |k: &str, v: &str| e.get(k).and_then(Json::str) == Some(v);
+        is("change", "reparent") && is("what", "actor") && is("into", slot)
+    };
+    let effects = form.get("effects").and_then(Json::arr);
+    effects.unwrap_or(&[]).iter().any(puts)
+}
+
+/// The place of `thing` that its form `form` names itself and puts whoever asks for it into, where the world gives nobody
+/// that place unasked: who asks for this form asks for the place.
+pub(crate) fn named_by(tree: &Tree, entries: &Json, thing: Id, form: &str) -> Option<u64> {
+    let n = tree.node(tree.handle(thing)?)?;
+    let entry = entry_of(tree, entries, n.kind().as_str(), n.fields())?;
+    let form = entry.get("forms")?.get(form)?;
+    let mut own = (1u64..).zip(entry.get("slots")?.obj()?);
+    let by_name = |s: &Json| matches!(s.get("by_name"), Some(Json::Bool(true)));
+    own.find(|(_, (slot, s))| by_name(s) && puts_into(form, slot))
+        .map(|(n, _)| n)
+}
+
+/// How the place `slot` of a thing with this entry is asked for, and that it is free, in words: by the first of its forms
+/// that puts whoever asks for it there, else by its name.
+fn ask_for(entry: &Json, slot: &str) -> String {
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    let form = forms.iter().find(|(_, f)| puts_into(f, slot));
+    match form {
+        Some((form, _)) => format!("{slot} is free, and the act {form} takes it"),
+        None => format!("{slot} is free, asked for by that name"),
+    }
+}
+
+/// Place `place` of `thing` as [`ask_for`] says it, by the entry it reads its places from.
+pub(crate) fn asked_by(tree: &Tree, entries: &Json, thing: Id, place: u64) -> Option<String> {
+    let n = tree.node(tree.handle(thing)?)?;
+    let entry = entry_of(tree, entries, n.kind().as_str(), n.fields())?;
+    let own = entry.get("slots")?.obj()?;
+    let (slot, _) = own.get(usize::try_from(place).ok()?.checked_sub(1)?)?;
+    Some(ask_for(&entry, slot))
+}
+
+/// Tells the slots which places of `things` the world chooses for nobody (#10926): those whose entry says `by_name`, each
+/// with how it is asked for.
+pub(crate) fn set_by_name(
+    slots: &mut Slots,
+    tree: &Tree,
+    entries: &Json,
+    things: impl IntoIterator<Item = Id>,
+) {
+    for thing in things {
+        let entry = (tree.handle(thing).and_then(|h| tree.node(h)))
+            .and_then(|n| entry_of(tree, entries, n.kind().as_str(), n.fields()));
+        let own = entry
+            .as_deref()
+            .and_then(|e| Some((e, e.get("slots")?.obj()?)));
+        let Some((entry, own)) = own else { continue };
+        let named = (1u64..)
+            .zip(own)
+            .filter(|(_, (_, s))| matches!(s.get("by_name"), Some(Json::Bool(true))));
+        let all: Vec<_> = named
+            .map(|(place, (slot, _))| (place, ask_for(entry, slot)))
+            .collect();
+        slots.set_by_name(thing, all);
+    }
+}
+
+/// The entry `thing` reads its places from, and the slots of its that hold a body, in the thing's own axes.
+pub(crate) fn entry_and_slots(
+    tree: &Tree,
+    entries: &Json,
+    thing: Id,
+) -> Option<(Json, Vec<import_eden::BodySlot>)> {
+    let n = tree.node(tree.handle(thing)?)?;
+    let (kind, fields) = (n.kind().as_str(), n.fields());
+    let entry = entry_of(tree, entries, kind, fields)?.into_owned();
+    let named = [(import_eden::entry_name(kind, fields).to_owned(), entry)];
+    let slots = import_eden::body_slots_of(thing, kind, fields, &named);
+    let [(_, entry)] = named;
+    Some((entry, slots))
 }
 
 /// #9283: supply only a missing holds field. A saved list, even an empty one, can be an
@@ -204,15 +467,15 @@ type Lines = Vec<(u64, Vec<Vec3>, Vec<Vec3>)>;
 /// The places `thing` (of `kind`, with `fields`) declares by `entry`, each where it is now on the floor above the
 /// thing in `tree` (its point, its facing and that floor), with the thing's own boxes on that floor (E11d) and each
 /// place's line of holds and grips. A place under no floor is left out. The one reading of a thing's pose into its
-/// places: a creator's edit ([`Projection::prepare`]) and an ordinary move ([`follow`]) both ask it.
+/// places: a creator's edit ([`Projection::prepare`]), their undo ([`Projection::of_undo`]) and an ordinary move
+/// ([`follow`]) all ask it.
 fn declared(
-    tree: &Tree,
-    ground: Option<Id>,
+    on: &Decks<'_>,
     thing: Id,
     kind: &str,
     fields: &BTreeMap<u64, replica::encode::Value>,
     entry: &Json,
-) -> (Vec<PlaceAt>, sim::slots::Footprint, Lines) {
+) -> (Vec<(PlaceAt, i64)>, sim::slots::Footprint, Lines) {
     let entry_kind = import_eden::entry_name(kind, fields);
     let slots = import_eden::body_slots_of(
         thing,
@@ -222,14 +485,14 @@ fn declared(
     );
     let (mut places, mut own, mut holds) = (Vec::new(), Vec::new(), Vec::new());
     for slot in slots {
-        let Some((floor, point, facing)) = on_floor(tree, ground, thing, slot.at) else {
+        let Some((floor, point, facing)) = on.on_floor(thing, slot.at) else {
             continue;
         };
         if own.is_empty() {
-            own = crate::places::footprint(tree, thing, floor);
+            own = crate::places::footprint(on.tree, thing, floor);
         }
         holds.push((slot.slot, slot.holds.clone(), slot.grips.clone()));
-        places.push(PlaceAt {
+        let place = PlaceAt {
             turns: slot.turns,
             yaw: slot.yaw,
             thing,
@@ -242,9 +505,24 @@ fn declared(
             facing,
             floor,
             more: slot.more,
-        });
+        };
+        places.push((place, slot.board));
     }
     (places, own, holds)
+}
+
+/// The places of `thing` as it stands in `tree` ([`declared`]), each with its slot's boarding reach; none for one not
+/// there or with none.
+pub(crate) fn places_of(on: &Decks<'_>, thing: Id, entries: &Json) -> Vec<(PlaceAt, i64)> {
+    let tree = on.tree;
+    let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+        return Vec::new();
+    };
+    let (kind, fields) = (n.kind().as_str(), n.fields());
+    let entry = entry_of(tree, entries, kind, fields);
+    entry.map_or_else(Vec::new, |entry| {
+        declared(on, thing, kind, fields, entry.as_ref()).0
+    })
 }
 
 /// Whether `thing` rests under a floor in `tree` (`true`) or is carried (`false`): it, or a node between it and the floor
@@ -258,7 +536,8 @@ fn rests(tree: &Tree, ground: Id, mut node: Id) -> Option<bool> {
         if node == ground || plain(n.kind().as_str()) == FLOOR {
             return Some(true);
         }
-        if sim::ground::scene::carried(tree, h) {
+        // #4932: one that is driven has its riders in its places all along.
+        if sim::ground::scene::carried(tree, h) && !sim::ground::scene::under_way(n.fields()) {
             return Some(false);
         }
         n.place()?;
@@ -290,38 +569,61 @@ pub fn withhold_carried(slots: &mut Slots, tree: &Tree, ground: Id) {
 /// again or not ([`Slots::read_again`]). Left as they are too: one that moves on a course or whose seats run with
 /// their cabin (a creator's edit registers its runs; [`Slots::follow`] passes both over), and one whose entry now
 /// places none of its slots under a floor. Returns the things registered again.
+///
+/// The things in `filed` are those whose places this tick's edit or undo filed: what it moves, and all that rests on
+/// it. Each place of theirs that rests where it was filed keeps its stand point: that was found off the clock
+/// ([`Projection::stands_after`]), and looking again for each would hold the world (#10384: 200 chairs in one building
+/// held it for up to 1.7 s).
 pub fn follow(
     slots: &mut Slots,
     town: &mut sim::walk::town::Town,
     c: &sim::controller::Controller,
     tree: &Tree,
     entries: &Json,
-    moved: &BTreeSet<Id>,
+    (moved, filed): (&BTreeSet<Id>, &BTreeSet<Id>),
 ) -> BTreeSet<Id> {
     // What rests on a moved thing moved with it: every node under each, with its own places.
     let mut all: BTreeSet<Id> = slots.read_again(c).into_iter().collect();
     for &node in moved {
         subtree(tree, node, &mut all);
     }
+    // And what stands on a deck of one of them, though the ground holds it (#11484). Most have none.
+    let of = |floor: Id| tree.node(tree.handle(floor)?)?.parent();
+    let on_moved = |p: &&PlaceAt| of(p.floor).is_some_and(|thing| moved.contains(&thing));
+    let decked = |id: &Id| {
+        let kids = tree.handle(*id).and_then(|h| tree.children(h));
+        kids.unwrap_or(&[]).iter().any(|f| is_floor(tree, *f))
+    };
+    if moved.iter().any(decked) {
+        all.extend(slots.every_place().filter(on_moved).map(|p| p.thing));
+    }
     let mut boxes = crate::places::Boxes::default();
-    read_where_they_rest(slots, town, c, tree, entries, all, &mut boxes)
+    let done = read_where_they_rest(slots, town, c, tree, entries, (all, filed), &mut boxes);
+    slots.followed(|thing| !on_its_way(tree, thing));
+    done
 }
 
-/// Each of `things` that has places and rests under a floor has them registered again where it rests ([`follow`]).
-/// Returns those registered again.
+/// Whether `thing` is on its way as `tree` has it (#4932): one that is put down is, until that is written.
+fn on_its_way(tree: &Tree, thing: Id) -> bool {
+    let n = tree.handle(thing).and_then(|h| tree.node(h));
+    n.is_some_and(|n| sim::ground::scene::under_way(n.fields()))
+}
+
+/// Each of `things` that has places and rests under a floor has them registered again where it rests, those of one in
+/// `edited` with the stand points they were filed with ([`follow`]). Returns those registered again.
 fn read_where_they_rest(
     slots: &mut Slots,
     town: &mut sim::walk::town::Town,
     c: &sim::controller::Controller,
     tree: &Tree,
     entries: &Json,
-    things: BTreeSet<Id>,
+    (things, edited): (BTreeSet<Id>, &BTreeSet<Id>),
     boxes: &mut crate::places::Boxes,
 ) -> BTreeSet<Id> {
-    let ground = Some(town.ground);
     let mut done = BTreeSet::new();
     for thing in things {
-        if slots.place(thing).is_none() {
+        // One that is put down is read where it stands then, once that is written.
+        if slots.place(thing).is_none() || slots.is_put_down(thing) && on_its_way(tree, thing) {
             continue;
         }
         let rests = rests(tree, town.ground, thing);
@@ -337,21 +639,61 @@ fn read_where_they_rest(
             continue;
         };
         let (kind, fields) = (n.kind().as_str(), n.fields());
-        let Some(entry) = entry_of(tree, entries, kind, fields) else {
+        let (mut places, mut own, holds, past) = {
+            let on = Decks::in_town(tree, town.ground, town.view());
+            let (places, own, holds) = entry_of(tree, entries, kind, fields)
+                .map(|e| declared(&on, thing, kind, fields, e.as_ref()))
+                .unwrap_or_default();
+            let past = given_no_more(slots, &on, (thing, fields), &places);
+            (places, own, holds, past)
+        };
+        places.retain(|(p, _)| past.iter().all(|q| q.place.slot != p.place.slot));
+        places.extend(past.iter().map(|p| (p.clone(), 0)));
+        let Some(floor) = places.first().map(|(p, _)| p.floor) else {
+            // It gives none, and whoever it kept one for has left it.
+            if slots.keeping(thing) && slots.replace(thing, Vec::new()).is_ok() {
+                done.insert(thing);
+            }
             continue;
         };
-        let (mut places, own, holds) = declared(tree, ground, thing, kind, fields, entry.as_ref());
-        if places.is_empty() {
-            continue;
+        if own.is_empty() && !past.is_empty() {
+            own = crate::places::footprint(tree, thing, floor);
         }
         let on = town.ground;
         let view = town.view();
-        for p in &mut places {
+        let mut unboarded = Vec::new();
+        for (p, reach) in &mut places {
+            // #10384: one with a boarding reach, or of a thing this tick's edit filed, that rests where it was filed keeps
+            // the ground it is taken from, or that there is none: that was looked for off the clock
+            // ([`Projection::stands_after`]) or at the start.
+            let filed = slots.place_in(thing, p.place.slot).filter(|was| {
+                (was.floor, was.point, was.facing, was.yaw) == (p.floor, p.point, p.facing, p.yaw)
+            });
+            if (*reach > 0 || edited.contains(&thing))
+                && let Some(was) = filed
+            {
+                if slots.no_ground(thing, p.place.slot) {
+                    unboarded.push(p.place.slot);
+                }
+                *p = was.clone();
+                continue;
+            }
             let floor_y = p.point.y - p.place.height;
             crate::places::stand_clear(&view, on, p, floor_y, boxes);
         }
-        if !slots.follow(thing, places) {
+        if !slots.follow(thing, places.into_iter().map(|(p, _)| p).collect()) {
             continue;
+        }
+        for slot in unboarded {
+            slots.set_ground(thing, slot, false);
+        }
+        for p in past {
+            slots.keeps(thing, p.place.slot);
+            eprintln!(
+                "worldd: {} gives its place {} no more: it goes with the thing until whoever is in it leaves it",
+                replica::world_model::show(thing),
+                p.place.slot
+            );
         }
         slots.footprint(thing, own);
         for (slot, line, grips) in holds {
@@ -361,6 +703,40 @@ fn read_where_they_rest(
         done.insert(thing);
     }
     done
+}
+
+/// The places of `thing` that bodies are settled in and `given`, what its entry gives now, has no more: each where the
+/// thing's own slot of that number is (with none, over the thing's middle), so whoever is in it gets off beside the
+/// thing, and is neither kept there nor put where it stood before (#4932). No edit brings this about, since none changes
+/// a place somebody is in ([`Projection::check`]).
+fn given_no_more(
+    slots: &Slots,
+    on: &Decks<'_>,
+    (thing, fields): (Id, &BTreeMap<u64, replica::encode::Value>),
+    given: &[(PlaceAt, i64)],
+) -> Vec<PlaceAt> {
+    let has = |slot, k| {
+        let its = given.iter().find(|(p, _)| p.place.slot == slot);
+        its.is_some_and(|(p, _)| k < p.most())
+    };
+    let past = slots.settled_on(thing).into_iter();
+    let past: BTreeSet<u64> = past
+        .filter(|&(slot, k)| !has(slot, k))
+        .map(|(slot, _)| slot)
+        .collect();
+    let now = |slot| {
+        let was = slots.place_in(thing, slot)?;
+        let own = import_eden::slot_point(fields, slot);
+        let at = own.unwrap_or(Vec3::new(0, was.place.height, 0));
+        let (floor, point, facing) = on.on_floor(thing, at)?;
+        Some(PlaceAt {
+            point,
+            facing,
+            floor,
+            ..was.clone()
+        })
+    };
+    past.into_iter().filter_map(now).collect()
 }
 
 /// #8871: how many walk map lookups ([`crate::places::ground_looked`]) judging places may make in one tick, a place
@@ -550,9 +926,10 @@ impl GroundDue {
 /// A place by changed ground that nobody can stand at, or could not before, or whose step from there something solid now
 /// stands across (#8852), has its thing's places read again first, as a start reads them, so it is taken from wherever it
 /// now can be; one that still has its ground costs its lookups alone. Clear ground to board a place from is looked for at
-/// a start only ([`crate::places::register`]), so one with a boarding reach keeps its stand point and is offered or not
-/// as it was, until somebody can stand there. Nothing here is stored: a start works the same out from the same ground. Returns the things registered again or no longer offered as
-/// they were.
+/// a start ([`crate::places::register`]) and where a creator's edit or an undo is checked
+/// ([`Projection::stands_after`]), so one with a boarding reach keeps its stand point and is offered or not as it was,
+/// until somebody can stand there. Nothing here is stored: a start works the same out from the same ground. Returns the
+/// things registered again or no longer offered as they were.
 ///
 /// #8871: the places are put in `due` and judged from it, in the order they came, until the tick's walk map lookups are
 /// spent ([`GroundDue::at_tick`], [`GROUND_LOOKS`]); the last judged may go past it by its own looks, and a thing's
@@ -726,7 +1103,7 @@ impl Judging<'_> {
                 self.c,
                 self.tree,
                 self.entries,
-                BTreeSet::from([thing]),
+                (BTreeSet::from([thing]), &BTreeSet::new()),
                 &mut self.due.boxes,
             );
             *self.spent = self.spent.saturating_add(cost);
@@ -777,6 +1154,47 @@ fn boards(tree: &Tree, entries: &Json, thing: Id, slot: Option<u64>) -> bool {
     })
 }
 
+/// The course of its own that each of `things` has where it stands on the open ground `ground` of `tree`
+/// ([`crate::courses::own_at`]), `None` for a boat on dry ground, and for one that an edit took off the open ground (into a
+/// stand, onto a floor) with the course it had there; things of kinds that have none are left out. The ground's waters and
+/// heights are read once, and only for a kind that has one.
+fn courses(
+    tree: &Tree,
+    ground: Id,
+    entries: &Json,
+    things: impl IntoIterator<Item = Id>,
+) -> Vec<(Id, Option<sim::courses::Course>)> {
+    let mut waters = None;
+    let mut out = Vec::new();
+    for thing in things {
+        let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+            continue;
+        };
+        let (on, had) = (
+            n.parent() == Some(ground),
+            crate::carrier::home_of(n.fields()),
+        );
+        let Some(at) = n.place().filter(|_| on || had.is_some()) else {
+            continue;
+        };
+        let Some(entry) = entry_of(tree, entries, n.kind().as_str(), n.fields()) else {
+            continue;
+        };
+        if !crate::courses::has_own(&entry) {
+            continue;
+        }
+        if !on {
+            out.push((thing, None));
+            continue;
+        }
+        let read = || sim::courses::punts::waters_of(tree, ground).unwrap_or_default();
+        let waters = waters.get_or_insert_with(read);
+        let course = crate::courses::own_at(&entry, at.position, waters);
+        out.push((thing, course));
+    }
+    out
+}
+
 impl Projection {
     /// Only changed subtrees are visited. Canonical slot parsing sees one affected thing, never the whole world.
     pub fn prepare(
@@ -795,23 +1213,123 @@ impl Projection {
                 .find(|(_, v)| **v == id)
                 .map_or(Ref::Node(id), |(n, _)| Ref::New(*n))
         };
-        let mut affected = BTreeSet::new();
-        let mut edited = Vec::new();
+        let (mut edited, mut set) = (Vec::new(), BTreeSet::new());
+        let id = |r: &Ref| match r {
+            Ref::Node(id) => *id,
+            Ref::New(n) => committed.names[n],
+        };
         for op in &plan.checked.edit.ops {
-            let id = match op {
-                Op::Place { name, .. } => committed.names[name],
-                Op::Move { node, .. } | Op::Remove { node } => match node {
-                    Ref::Node(id) => *id,
-                    Ref::New(n) => committed.names[n],
-                },
-                // These do not change immutable declared slots or ancestor poses.
-                Op::Set { .. } | Op::Rows { .. } | Op::Doorway { .. } | Op::Link { .. } => continue,
-            };
+            match op {
+                Op::Place { name, .. } => edited.push(committed.names[name]),
+                Op::Move { node, .. } | Op::Remove { node } => edited.push(id(node)),
+                Op::Set { node, field, .. }
+                | Op::Rows { node, field, .. }
+                | Op::RowsOut { node, field, .. } => {
+                    if PLACES_BY.contains(field) || *field == F_SURFACES {
+                        set.insert(id(node));
+                    }
+                }
+                // These change neither a thing's places nor a pose above them.
+                Op::Doorway { .. } | Op::Link { .. } => {}
+            }
+        }
+        let guard = Some(plan.guard());
+        let read = Self::between(copy, &preview, (edited, set), guard, &named, entries);
+        Ok((read, committed.part))
+    }
+
+    /// The same for an undo or a redo that writes `part` on `copy` (#10360): the places of what it brings back, takes
+    /// away or puts back where it was, and of a thing whose places it changes by a field ([`PLACES_BY`]). All of it has
+    /// its id already: an undo mints none. The free places near it are not judged: it stands again what stood there.
+    pub fn of_undo(
+        copy: &Replica,
+        part: &replica::effects::Part,
+        entries: &Json,
+    ) -> Result<Self, Refused> {
+        sim::commit::off_clock();
+        let mut preview = copy.frozen();
+        preview.apply(part).map_err(|r| Refused {
+            op: None,
+            name: r.name,
+            detail: r.detail,
+        })?;
+        let changes = part.effects.iter().flat_map(|e| match &e.body {
+            Body::Changes(cs) => cs.as_slice(),
+            _ => &[],
+        });
+        let (mut edited, mut set) = (Vec::new(), BTreeSet::new());
+        for c in changes {
+            match &c.change {
+                Change::Create { node, .. }
+                | Change::Remove { node }
+                | Change::Reparent { node, .. } => edited.push(*node),
+                Change::Set { node, field, .. } | Change::Rows { node, field, .. }
+                    if PLACES_BY.contains(field) || *field == F_SURFACES =>
+                {
+                    set.insert(*node);
+                }
+                _ => {}
+            }
+        }
+        let touched = (edited, set);
+        Ok(Self::between(
+            copy,
+            &preview,
+            touched,
+            None,
+            &Ref::Node,
+            entries,
+        ))
+    }
+
+    /// The places of the things `edited`, and of what is in them, as `preview` has them, which is `copy` with the batch
+    /// written; none for one that is not there any more. Of each of `set`, whose fields alone changed, its own places,
+    /// when they are others than before or another entry's (#4932). `named`: how the batch names one, `guard`: its guard
+    /// when the free places near it are to be judged (#8544).
+    fn between(
+        copy: &Replica,
+        preview: &Replica,
+        (edited, set): (Vec<Id>, BTreeSet<Id>),
+        guard: Option<Arc<sim::edit::safety::Guard>>,
+        named: &dyn Fn(Id) -> Ref,
+        entries: &Json,
+    ) -> Self {
+        let mut affected = BTreeSet::new();
+        for &id in &edited {
             subtree(copy.tree(), id, &mut affected);
             subtree(preview.tree(), id, &mut affected);
-            edited.push(id);
         }
-        let ground = crate::buildsafe::open_ground(&preview);
+        let ground = crate::buildsafe::open_ground(preview);
+        let [was, is] = [copy, preview].map(|r| Decks::of(r.tree(), ground));
+        let gives = |on: &Decks<'_>, thing: Id| {
+            let tree = on.tree;
+            let n = tree.node(tree.handle(thing)?)?;
+            let (kind, fields) = (n.kind().as_str(), n.fields());
+            let entry = entry_of(tree, entries, kind, fields)?;
+            let found = declared(on, thing, kind, fields, entry.as_ref());
+            let by = import_eden::entry_name(kind, fields).to_owned();
+            (!found.0.is_empty()).then_some((by, found))
+        };
+        let others = |id: &Id| gives(&was, *id) != gives(&is, *id);
+        let changed = edited.iter().chain(&set).copied().collect();
+        let on_them = on_decks_of([copy.tree(), preview.tree()], ground, &changed);
+        affected.extend(on_them.into_iter().filter(others));
+        affected.extend(set.into_iter().filter(others));
+        // #11169: with a water laid, moved or taken away, every boat on the ground is looked at.
+        let tree = preview.tree();
+        let water = |id: &Id| {
+            [copy.tree(), tree].into_iter().any(|t| {
+                let n = t.handle(*id).and_then(|h| t.node(h));
+                n.is_some_and(|n| sim::courses::punts::is_water(n.fields()))
+            })
+        };
+        let mut lie = affected.clone();
+        if edited.iter().any(water) {
+            let on = ground.and_then(|g| tree.children(tree.handle(g)?));
+            let ids = on.unwrap_or(&[]).iter();
+            lie.extend(ids.filter_map(|&h| tree.node(h).map(|n| n.id())));
+        }
+        let given = ground.map_or_else(Vec::new, |g| courses(tree, g, entries, lie));
         let mut above = BTreeSet::new();
         for id in edited {
             for tree in [copy.tree(), preview.tree()] {
@@ -832,24 +1350,22 @@ impl Projection {
             .into_iter()
             .filter(|a| !affected.contains(a))
             .filter_map(|a| {
-                let (floor, ..) = on_floor(preview.tree(), ground, a, Vec3::ZERO)?;
+                let (floor, ..) = is.on_floor(a, Vec3::ZERO)?;
                 (floor != a).then(|| (a, crate::places::footprint(preview.tree(), a, floor)))
             })
             .collect();
         // #8544: the things near what the edit newly stands, whose free places' stand points the commit tick judges.
-        let guard = plan.guard();
-        let near: Vec<(Id, String)> = guard
-            .near()
-            .filter(|t| !affected.contains(t))
-            .filter_map(|t| {
-                let n = copy.tree().handle(t).and_then(|h| copy.tree().node(h))?;
-                // Its kind in words: `eden:chess_table@3` as `chess table`.
-                let kind = plain(n.kind().as_str());
-                let kind = kind.rsplit(':').next().unwrap_or(kind).replace('_', " ");
-                Some((t, kind))
-            })
-            .collect();
-        let near = (!near.is_empty()).then_some((guard, near));
+        let near = guard.and_then(|guard| {
+            let near: Vec<(Id, String)> = guard
+                .near()
+                .filter(|t| !affected.contains(t))
+                .filter_map(|t| {
+                    let n = copy.tree().handle(t).and_then(|h| copy.tree().node(h))?;
+                    Some((t, kind_in_words(n.kind().as_str())))
+                })
+                .collect();
+            (!near.is_empty()).then_some((guard, near))
+        });
         // The open ground's heights, read once and only for an edit that touches a ride (N14).
         let mut terrain: Option<Option<sim::ground::Terrain>> = None;
         let mut deltas = Vec::new();
@@ -867,20 +1383,23 @@ impl Projection {
                 let (kind, fields) = (n.kind().as_str(), n.fields());
                 if let Some(entry) = entry_of(preview.tree(), entries, kind, fields) {
                     let entry = entry.as_ref();
-                    let found = declared(preview.tree(), ground, thing, kind, fields, entry);
+                    let found = declared(&is, thing, kind, fields, entry);
                     own = found.1;
                     holds = found.2;
                     places = found
                         .0
                         .into_iter()
-                        .map(|p| {
+                        .map(|(p, reach)| {
                             let floor = named(p.floor);
-                            (p, floor)
+                            (p, floor, reach)
                         })
                         .collect();
-                    // A balloon on its course ends its trips at home again (`places::ride_trips`, as at start-up).
+                    // A balloon on its course ends its trips at home again (`places::ride_trips`, as at start-up), and
+                    // so does one that is given its course here.
+                    let flies = n.fields().contains_key(&replica::schedule::F_COURSE)
+                        || given.iter().any(|(id, c)| *id == thing && c.is_some());
                     if !places.is_empty()
-                        && n.fields().contains_key(&replica::schedule::F_COURSE)
+                        && flies
                         && sim::courses::rides::Ride::of(entry).is_some_and(|r| r.loops_aloft())
                     {
                         trips = sim::courses::rides::trip_ends(entry);
@@ -896,10 +1415,10 @@ impl Projection {
                         let floor = places[0].0.floor;
                         let registered = places
                             .iter()
-                            .map(|(p, _)| (p.place.slot, p.clone()))
+                            .map(|(p, ..)| (p.place.slot, p.clone()))
                             .collect();
                         let to_floor = |p: Vec3| {
-                            on_floor(tree, ground, thing, p)
+                            is.on_floor(thing, p)
                                 .filter(|(f, ..)| *f == floor)
                                 .map(|(_, p, _)| p)
                         };
@@ -919,7 +1438,8 @@ impl Projection {
             }
             deltas.push((named(thing), places, own, runs, trips, holds));
         }
-        Ok((Self(deltas, refresh, near), committed.part))
+        let given = given.into_iter().map(|(id, c)| (named(id), c)).collect();
+        Self(deltas, refresh, near, None, given)
     }
 
     /// Rechecked on the commit tick, before any replica or slot mutation. A thing a body is in, or climbs down the
@@ -986,18 +1506,13 @@ impl Projection {
         Ok(())
     }
 
-    /// Judge on the same post-edit geometry that installation uses. A private town shares the prepared geometry;
-    /// it never advances the checker's committed town. With no map worker, build this preview off the clock.
-    pub fn passages_after(
-        &mut self,
+    /// The ground the edit's commit installs, off the clock: a private town that shares the prepared geometry and never
+    /// advances the checker's committed one, `before`. With no map worker, it is built here.
+    pub fn ground_after(
         before: &sim::walk::town::Town,
         part: &replica::effects::Part,
         maps: Option<&sim::walk::town::Rebuilt>,
-        reach: i64,
-    ) -> Result<(), Refused> {
-        if self.0.iter().all(|d| d.1.is_empty()) {
-            return Ok(());
-        }
+    ) -> Result<sim::walk::town::Town, Refused> {
         let bad = |detail| Refused {
             op: None,
             name: "edit.map-unchecked",
@@ -1017,7 +1532,105 @@ impl Projection {
         };
         let mut after = before.duplicate();
         after.install(maps, part).map_err(|r| bad(r.detail))?;
-        self.passages(&after.view(), reach)
+        Ok(after)
+    }
+
+    /// Finds each place's stand point on the very ground the edit's commit installs ([`Projection::ground_after`]), off
+    /// the clock ([`Projection::stands_on`]).
+    pub fn stands_after(
+        &mut self,
+        before: &sim::walk::town::Town,
+        part: &replica::effects::Part,
+        maps: Option<&sim::walk::town::Rebuilt>,
+        entry: Option<(Id, Vec3)>,
+        reach: Option<i64>,
+        awaited: &dyn Fn() -> bool,
+    ) -> Result<(), Refused> {
+        if self.no_places() {
+            return Ok(());
+        }
+        let mut after = Self::ground_after(before, part, maps)?;
+        self.stands_on(&mut after, entry, reach, awaited)
+    }
+
+    /// [`Projection::stands_after`] on `after`, that ground made already ([`Projection::stand`]); with the actor's
+    /// `reach`, places by a passage are judged first ([`Projection::passages`]): an undo's are not, since what it brings
+    /// back stood there. `entry`: the world's ([`sim::walk::town::Town::entry`]), which the checker's town does not know.
+    /// `awaited`: whether its asker still waits for it, asked place by place ([`ended`]).
+    pub fn stands_on(
+        &mut self,
+        after: &mut sim::walk::town::Town,
+        entry: Option<(Id, Vec3)>,
+        reach: Option<i64>,
+        awaited: &dyn Fn() -> bool,
+    ) -> Result<(), Refused> {
+        if self.no_places() {
+            return Ok(());
+        }
+        if let Some(reach) = reach {
+            self.passages(&after.view(), reach)?;
+        }
+        after.enter(entry);
+        self.stand(&after.view(), true, awaited)
+    }
+
+    /// Whether the edit registers no place again: then none has a stand point to find.
+    pub fn no_places(&self) -> bool {
+        self.0.iter().all(|d| d.1.is_empty())
+    }
+
+    /// Each place taken from where a start has it taken from on the ground of `view` ([`crate::places::file`]): its stand
+    /// point moved where a body can stand on it, or to the ground it is boarded from; and the stops of its run that stand
+    /// a rider there. So a god-placed table's place whose stand point lies in its own box is walked to and risen from as
+    /// the same table's is in a world seeded with it. Ground to board from is searched for only with `boards`: never on
+    /// the clock.
+    fn stand(
+        &mut self,
+        view: &sim::walk::town::View<'_>,
+        boards: bool,
+        awaited: &dyn Fn() -> bool,
+    ) -> Result<(), Refused> {
+        let ground = view.ground();
+        let mut boxes = crate::places::Boxes::default();
+        let mut floors = boards.then(crate::places::Floors::default);
+        let mut found = Boarded::default();
+        for (thing, places, own, runs, ..) in &mut self.0 {
+            // The nearest of its places that lies too far off, while none lies near enough. A ride's is where it stops.
+            let mut far: Option<(Id, sim::slots::Apart)> = None;
+            let mut near = !boards || !runs.is_empty();
+            for (p, _, reach) in places {
+                if !awaited() {
+                    return Err(ended());
+                }
+                if !crate::places::file(view, ground, p, *reach, (&mut boxes, floors.as_mut())) {
+                    found.none.insert((*thing, p.place.slot));
+                } else if *reach > 0 && !near {
+                    match sim::slots::apart(view, p, own) {
+                        Some(a) if far.is_none_or(|(_, f)| a.gap < f.gap) => {
+                            far = Some((p.thing, a))
+                        }
+                        Some(_) => {}
+                        None => near = true,
+                    }
+                }
+                for r in runs.iter_mut().filter(|r| r.slot == p.place.slot) {
+                    r.stands_at(p);
+                }
+            }
+            if let Some((id, a)) = far.filter(|_| !near)
+                && let Some(n) = view.tree.handle(id).and_then(|h| view.tree.node(h))
+                && let Some((_, at, _)) = on_floor(view.tree, Some(ground), id, Vec3::ZERO)
+            {
+                let apart = Apart {
+                    kind: kind_in_words(n.kind().as_str()),
+                    gap: a.gap,
+                    to: [at.x + a.by[0], at.z + a.by[1]],
+                };
+                found.apart.insert(*thing, apart);
+            }
+        }
+        self.3 = Some(found);
+        Ok(())
     }
 
     /// A passage may displace a declared stand point. First apply the same adjustment as installation, then ask
@@ -1032,7 +1645,7 @@ impl Projection {
         let ground = view.ground();
         let mut boxes = crate::places::Boxes::default();
         for (thing, places, ..) in &mut self.0 {
-            for (p, _) in places {
+            for (p, ..) in places {
                 let Ok(s) = p.stand() else { continue };
                 let floor_y = p.point.y - p.place.height;
                 let at = Vec3::new(s.x, floor_y, s.z);
@@ -1072,9 +1685,6 @@ impl Projection {
         Ok(())
     }
 
-    /// `town`: the walkers' town with this edit installed. Each place's stand point is moved where a body can stand
-    /// on it, as start-up's are (`places::stand_clear`): a god-placed table's seat whose stand point lies in its own
-    /// box is walked to and risen from, as the same table's is in a world seeded with it.
     /// The things whose places this edit registers again (made, moved or removed), as the commit names them (#7688).
     pub fn things(&self, names: &BTreeMap<u64, Id>) -> BTreeSet<Id> {
         self.0
@@ -1086,12 +1696,18 @@ impl Projection {
             .collect()
     }
 
+    /// Files the places as they were read, their stand points as they were found off the clock
+    /// ([`Projection::stands_after`]). `town`: the walkers' town with this edit installed, on which they are found here
+    /// when they were not, all but ground to board one from.
+    ///
+    /// Returns the places that have a boarding reach and no ground to board them from (#10384), and the things farther
+    /// from it than a step (#11181), for the receipt's words.
     pub fn install(
-        self,
+        mut self,
         slots: &mut Slots,
         names: &BTreeMap<u64, Id>,
-        mut town: Option<&mut sim::walk::town::Town>,
-    ) -> Result<(), replica::effects::Refusal> {
+        town: Option<&mut sim::walk::town::Town>,
+    ) -> Result<Filed, replica::effects::Refusal> {
         // Canonical slots have unique numbers, names come from this exact commit, and check() just confirmed
         // occupancy on this tick. No body step interleaves commit and install, so legal prepared input cannot
         // fail replacement after the replica has committed.
@@ -1099,35 +1715,36 @@ impl Projection {
             Ref::Node(id) => id,
             Ref::New(n) => names[&n],
         };
+        for (thing, places, ..) in &mut self.0 {
+            for (p, floor, _) in places {
+                p.thing = id(*thing);
+                p.floor = id(*floor);
+            }
+        }
+        if let (None, Some(t)) = (&self.3, town) {
+            let _ = self.stand(&t.view(), false, &|| true);
+        }
         for (thing, own) in self.1 {
             if slots.place(thing).is_some() {
                 slots.footprint(thing, own);
             }
         }
-        let mut boxes = crate::places::Boxes::default();
-        for (thing, places, own, runs, trips, holds) in self.0 {
-            let thing = id(thing);
+        let found = self.3.unwrap_or_default();
+        let unboarded = found.none;
+        let filed = Filed {
+            nobody: unboarded.iter().map(|&(r, slot)| (id(r), slot)).collect(),
+            apart: found.apart.into_iter().map(|(r, a)| (id(r), a)).collect(),
+        };
+        for (named, places, own, runs, trips, holds) in self.0 {
+            let thing = id(named);
             slots.footprint(thing, own);
-            let floor = places.first().map(|(_, f)| id(*f));
-            let mut places: Vec<PlaceAt> = places
-                .into_iter()
-                .map(|(mut p, floor)| {
-                    p.thing = thing;
-                    p.floor = id(floor);
-                    p
-                })
-                .collect();
-            if let Some(t) = town.as_deref_mut()
-                && !places.is_empty()
-            {
-                let ground = t.ground;
-                let view = t.view();
-                for p in &mut places {
-                    let floor_y = p.point.y - p.place.height;
-                    crate::places::stand_clear(&view, ground, p, floor_y, &mut boxes);
-                }
+            let floor = places.first().map(|(p, ..)| p.floor);
+            let boarded = places.iter().filter(|(.., reach)| *reach > 0);
+            let boarded: Vec<u64> = boarded.map(|(p, ..)| p.place.slot).collect();
+            slots.replace(thing, places.into_iter().map(|(p, ..)| p).collect())?;
+            for slot in boarded {
+                slots.set_ground(thing, slot, !unboarded.contains(&(named, slot)));
             }
-            slots.replace(thing, places)?;
             for (slot, line, grips) in holds {
                 slots.set_holds(thing, slot, line);
                 slots.set_grips(thing, slot, grips);
@@ -1152,8 +1769,113 @@ impl Projection {
                 slots.run(thing, r.slot, &r.course, stops, &r.own)?;
             }
         }
-        Ok(())
+        for (named, course) in self.4 {
+            slots.give_course(id(named), course);
+        }
+        Ok(filed)
     }
+
+    /// What a check-only edit answers of the things farther off than a step (#11181), as its commit would: one it would
+    /// place has no id to go by yet. `hidden`: what its asker is not told of.
+    pub fn far_to_board(&self, hidden: &dyn Fn(Id) -> bool) -> Option<(&'static str, String)> {
+        let found = self.3.as_ref()?;
+        far_words(found.apart.iter().filter_map(|(r, a)| match r {
+            Ref::Node(id) => (!hidden(*id)).then_some((Some(*id), a)),
+            Ref::New(_) => Some((None, a)),
+        }))
+    }
+}
+
+/// #10418: an edit or an undo that is looked at no further: its asker was answered meanwhile, so nobody reads this.
+pub fn ended() -> Refused {
+    Refused {
+        op: None,
+        name: crate::answers::TIMED_OUT,
+        detail: "its time was up while it was looked at".into(),
+    }
+}
+
+/// What a receipt names beside its words when nobody can board what the edit or undo put down where it lies.
+pub const NO_GROUND: &str = "souls:no-ground";
+/// The most things that a receipt's words name so; the rest are counted.
+const NO_GROUND_SAID: usize = 3;
+
+/// #10384: `places`, by thing and slot, that nobody can board where they lie ([`Projection::install`]), in words for whoever
+/// asked for the edit or undo, and the name they go by ([`NO_GROUND`]): it is done as asked, and nobody gets in until the
+/// thing is moved. None for none.
+pub fn nobody_boards(tree: &Tree, places: &BTreeSet<(Id, u64)>) -> Option<(&'static str, String)> {
+    let mut by: BTreeMap<Id, usize> = BTreeMap::new();
+    for (thing, _) in places {
+        *by.entry(*thing).or_default() += 1;
+    }
+    let named = |(thing, n): (&Id, &usize)| {
+        let kind = tree.handle(*thing).and_then(|h| tree.node(h));
+        let kind = kind.map_or("thing".to_owned(), |n| kind_in_words(n.kind().as_str()));
+        let id = replica::world_model::show(*thing);
+        let s = if *n == 1 { "" } else { "s" };
+        format!("the {kind} {id} ({n} place{s})")
+    };
+    let mut said: Vec<String> = by.iter().take(NO_GROUND_SAID).map(named).collect();
+    if by.len() > NO_GROUND_SAID {
+        said.push(format!("{} more", by.len() - NO_GROUND_SAID));
+    }
+    (!said.is_empty()).then(|| {
+        let words = format!(
+            "it is done, but with no clear ground near enough nobody can board: {}; next: move each nearer to a place \
+             to stand on",
+            said.join(", ")
+        );
+        (NO_GROUND, words)
+    })
+}
+
+/// What a receipt names beside its words when a thing lies farther from the floor it is boarded from than a step.
+pub const FAR_TO_BOARD: &str = "souls:far-to-board";
+
+/// #11181: `apart`, the things of an edit or an undo that lie farther from the floor they are boarded from than a body steps
+/// ([`Projection::install`]), in words for whoever asked for it, each with the place where it would lie right, and the
+/// name they go by ([`FAR_TO_BOARD`]). They are boarded all the same. None for none.
+pub fn far_to_board(apart: &BTreeMap<Id, Apart>) -> Option<(&'static str, String)> {
+    far_words(apart.iter().map(|(id, a)| (Some(*id), a)))
+}
+
+fn far_words<'a>(
+    apart: impl Iterator<Item = (Option<Id>, &'a Apart)>,
+) -> Option<(&'static str, String)> {
+    let mut said: Vec<String> = apart
+        .map(|(id, a)| {
+            let id = id.map_or_else(String::new, |id| {
+                format!(" {}", replica::world_model::show(id))
+            });
+            format!(
+                "the {}{id}, {} m from the edge one boards it from (right beside it: x {}, z {})",
+                a.kind,
+                metres(a.gap),
+                metres(a.to[0]),
+                metres(a.to[1])
+            )
+        })
+        .collect();
+    let more = said.len().saturating_sub(NO_GROUND_SAID);
+    if more > 0 {
+        said.truncate(NO_GROUND_SAID);
+        said.push(format!("{more} more"));
+    }
+    (!said.is_empty()).then(|| {
+        let words = format!(
+            "farther off than a step of {} m, so whoever gets in or out crosses the gap on nothing: {}; next: move each \
+             right beside its edge",
+            metres(sim::slots::STEP_ACROSS),
+            said.join(", ")
+        );
+        (FAR_TO_BOARD, words)
+    })
+}
+
+/// A kind's name in words: `eden:chess_table@3` as `chess table`.
+pub(crate) fn kind_in_words(kind: &str) -> String {
+    let kind = plain(kind);
+    kind.rsplit(':').next().unwrap_or(kind).replace('_', " ")
 }
 
 #[cfg(test)]
@@ -1292,7 +2014,7 @@ mod tests {
             Projection(
                 vec![(
                     Ref::Node(thing),
-                    vec![(place.clone(), Ref::Node(ground))],
+                    vec![(place.clone(), Ref::Node(ground), 0)],
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
@@ -1300,6 +2022,8 @@ mod tests {
                 )],
                 Vec::new(),
                 None,
+                None,
+                Vec::new(),
             )
         };
         // With no town (a world without walkers) the stand point is kept as the entry gives it.
@@ -1382,6 +2106,7 @@ mod tests {
                             yaw: 0,
                         },
                         Ref::Node(ground),
+                        0,
                     )],
                     Vec::new(),
                     Vec::new(),
@@ -1390,6 +2115,8 @@ mod tests {
                 )],
                 Vec::new(),
                 None,
+                None,
+                Vec::new(),
             )
         };
         let reach = seat_reach(&crate::moves::library().unwrap());
@@ -1586,6 +2313,7 @@ mod tests {
                             yaw: 0,
                         },
                         Ref::Node(ground),
+                        0,
                     )],
                     Vec::new(),
                     Vec::new(),
@@ -1594,6 +2322,8 @@ mod tests {
                 )],
                 Vec::new(),
                 None,
+                None,
+                Vec::new(),
             )
         };
         let part = apply(
@@ -1641,7 +2371,7 @@ mod tests {
         for maps in [None, Some(&rebuilt)] {
             let mut projected = make_place();
             projected
-                .passages_after(&before, &part, maps, reach)
+                .stands_after(&before, &part, maps, None, Some(reach), &|| true)
                 .unwrap();
             let checked = projected.0[0].1[0].0.stand().unwrap();
             assert_ne!(checked, at, "new doorway changed the stand before commit");
@@ -1674,7 +2404,7 @@ mod tests {
         );
         let mut projected = make_place();
         projected
-            .passages_after(&before, &removed, None, reach)
+            .stands_after(&before, &removed, None, None, Some(reach), &|| true)
             .unwrap();
         assert_eq!(
             projected.0[0].1[0].0.stand().unwrap(),
@@ -1810,7 +2540,7 @@ mod tests {
             Projection(
                 vec![(
                     Ref::Node(lift),
-                    vec![(place, Ref::Node(ground))],
+                    vec![(place, Ref::Node(ground), 0)],
                     Vec::new(),
                     runs,
                     Vec::new(),
@@ -1818,6 +2548,8 @@ mod tests {
                 )],
                 Vec::new(),
                 None,
+                None,
+                Vec::new(),
             )
         };
         let mut slots = Slots::new();
@@ -1844,6 +2576,95 @@ mod tests {
             1,
             "the trip ends at the far stop"
         );
+    }
+
+    /// #10360: an undo that brings a ride back files its places and their runs, as a creator's placing of it does, and one
+    /// that takes it away leaves none.
+    #[test]
+    fn i10360_a_ride_an_undo_brings_back_runs_again() {
+        use replica::effects::{Actor, Cause, ChangeRec, Effect, Envelope, Rest};
+        use replica::encode::Name;
+        use replica::ids::Scope;
+        use replica::pose::{Frame, Pose, Support};
+        use replica::rules::json;
+        use replica::world_model::Audience;
+        // The cable car's own entry (content, read as data).
+        let entry = json::parse(include_str!(
+            "../../../../content/kinds/rides/cable_car.json"
+        ));
+        let entries = Json::Obj(vec![("eden:cable_car".into(), entry.unwrap())]);
+        let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let Json::Obj(top) = &mut f else {
+            panic!("facts")
+        };
+        let row = format!(
+            r#"{{"ref":"core-cable-car@1","hash":"{}","name":"core:cable_car","form":"point"}}"#,
+            "14".repeat(32)
+        );
+        let kinds = top.iter_mut().find(|(k, _)| k == "kinds");
+        let Some((_, Json::Arr(kinds))) = kinds else {
+            panic!("kinds")
+        };
+        kinds.push(json::parse(&row).unwrap());
+        let im = import_eden::load(&f.to_json()).expect("the world loads");
+        let ground = im.nodes["ground"];
+        let kind = im.rules.kinds.keys().find(|k| plain(k) == "eden:cable_car");
+        let kind = Name::new(kind.expect("its kind")).unwrap();
+        let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let mut copy = Replica::restored(header, im.tree.frozen(), next);
+        let id = |n| Id::new(Scope([0x10; 16]), n).unwrap();
+        let lift = id(1);
+        let place = || Change::Create {
+            node: lift,
+            kind: kind.clone(),
+            pose: Pose {
+                frame: Frame {
+                    node: ground,
+                    slot: None,
+                },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: ground,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let mut slots = Slots::new();
+        // One undo that writes `change` by `node`, and how many places the ride has after it, each of which runs.
+        let mut undo = |node: Id, change: Change| {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 0,
+                    cause: Cause::Intent(id(3)),
+                    actor: Actor::Creator(id(4)),
+                    audience: Audience::Everyone,
+                    node,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            let part = crate::undo::part_on(&copy, vec![effect]).unwrap();
+            let read = Projection::of_undo(&copy, &part, &entries).unwrap();
+            copy.apply(&part).unwrap();
+            assert_eq!(read.things(&BTreeMap::new()), BTreeSet::from([lift]));
+            read.install(&mut slots, &BTreeMap::new(), None).unwrap();
+            assert_eq!(slots.runs_changed(), BTreeSet::from([lift]));
+            let own: Vec<u64> = slots.places_of(lift).map(|p| p.place.slot).collect();
+            assert!(own.iter().all(|&slot| slots.runs(lift, slot)));
+            own.len()
+        };
+        assert_eq!(undo(ground, place()), 2, "its two cabins");
+        assert_eq!(undo(lift, Change::Remove { node: lift }), 0);
+        assert_eq!(undo(ground, place()), 2, "both again");
     }
 
     /// #8544: a crate a god places on a free place's stand point (the rehearsal's notice on a game table's second
@@ -2098,8 +2919,8 @@ mod tests {
         }
         let c = sim::controller::Controller::new();
         let entries = Json::Obj(kinds.to_vec());
-        let asked = BTreeSet::from([moved, held]);
-        let again = follow(&mut slots, &mut town, &c, &live, &entries, &asked);
+        let (asked, none) = (BTreeSet::from([moved, held]), BTreeSet::new());
+        let again = follow(&mut slots, &mut town, &c, &live, &entries, (&asked, &none));
         assert_eq!(again, BTreeSet::from([moved]), "the one set down");
         let now = slots.place(moved).expect("its place").clone();
         assert_eq!(now.floor, hall, "on the floor it rests on now");
@@ -2112,7 +2933,7 @@ mod tests {
         );
         // Moved while in use, then taken up: read once, not again each tick; setting it down asks again.
         slots.moved_in_use(held);
-        follow(&mut slots, &mut town, &c, &live, &entries, &BTreeSet::new());
+        follow(&mut slots, &mut town, &c, &live, &entries, (&none, &none));
         assert!(slots.to_read_again(&c).is_empty() && slots.withheld(held));
         // Opened again with the chair still held, the world offers the same places.
         let mut opened = Slots::new();
@@ -2125,7 +2946,7 @@ mod tests {
         assert_eq!(slots.place(still), Some(&fresh(still)), "not moved");
         assert_eq!(slots.places(), 3);
         // Asked again, nothing changes: the places already follow the tree.
-        let again = follow(&mut slots, &mut town, &c, &live, &entries, &asked);
+        let again = follow(&mut slots, &mut town, &c, &live, &entries, (&asked, &none));
         assert_eq!(again, BTreeSet::from([moved]));
         assert_eq!(slots.place(moved), Some(&now));
     }
@@ -2240,7 +3061,7 @@ mod tests {
             &c,
             &live,
             &entries,
-            &BTreeSet::from([put, sat]),
+            (&BTreeSet::from([put, sat]), &BTreeSet::new()),
         );
         if !used {
             assert_eq!(
@@ -2253,7 +3074,8 @@ mod tests {
         assert_eq!(slots.holder(sat), Some(body), "still in it");
         slots.release_body(body);
         // The next tick: nothing moved.
-        follow(&mut slots, &mut town, &c, &live, &entries, &BTreeSet::new());
+        let none = BTreeSet::new();
+        follow(&mut slots, &mut town, &c, &live, &entries, (&none, &none));
         assert_eq!(
             slots.place(sat),
             Some(now(sat)),

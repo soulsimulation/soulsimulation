@@ -1,0 +1,237 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:shared_meal's ladle (#9134): the cook ladles with the ladle it took with the pot and puts it back as it steps away.",
+ "cases": [
+  {
+   "name": "shared_meal/the_cook_takes_the_ladle_serves_ladles_and_puts_it_back",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "join_cook",
+      "args": {
+       "place": "at_the_pot"
+      }
+     },
+     "receipt": "mc1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "cook",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "t1",
+         "slot": "at_the_pot"
+        }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "eaten",
+        "n": 31,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "ladles",
+        "n": 32,
+        "to": 5
+       },
+       {
+        "change": "create",
+        "node": "mc1.0",
+        "kind": "eden:ladle",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:took_the_pot",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:stood_at_the_pot",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:table_set_again",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_the_ladle",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:took_the_ladle",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       },
+       {
+        "event": "eden:ladles_due",
+        "node": "t1",
+        "changes": []
+       }
+      ],
+      "timers": [
+       {
+        "node": "t1",
+        "form": "lay_out_ladles",
+        "after_us": 120000000,
+        "event": 5
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "serve"
+     },
+     "receipt": "mc2",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "ladle"
+     },
+     "receipt": "mc3",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "leave_cook"
+     },
+     "receipt": "mc4",
+     "expect": {
+      "verdict": "yes"
+     }
+    }
+   ],
+   "after": {
+    "b1": {
+     "hands": {
+      "left": null,
+      "right": null
+     }
+    },
+    "t1": {
+     "kind": "eden:shared_meal",
+     "fields": {
+      "served": 1,
+      "eaten": 0,
+      "bread_to_lay": 1,
+      "ladles": 6
+     },
+     "links": {
+      "cook": []
+     },
+     "slots": {
+      "at_the_pot": []
+     }
+    }
+   }
+  },
+  {
+   "name": "shared_meal/more_ladles_are_laid_out",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "fields": {
+       "ladles": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "lay_out_ladles"
+     },
+     "receipt": "mo_ladles",
+     "expect": {
+      "verdict": "yes"
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:shared_meal",
+     "fields": {
+      "ladles": 4
+     }
+    }
+   }
+  }
+ ]
+}

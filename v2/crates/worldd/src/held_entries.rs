@@ -17,8 +17,11 @@
 //! so none outlives the restart that reads the new entries. A stock's things not yet taken are made from the entries. A
 //! template's worlds have folders of their own.
 //!
-//! What a thing is given between the plan and that restart stays on it, read by nothing. A later entry that gives its
-//! number to a new field is held for it (`entries.state-number-held`).
+//! The same is so of a place gone, renumbered or taking less, of a role gone and of a value gone: only who uses it, now,
+//! holds the entry ([`User`], [`Things::users`], [`Things::members`], [`Things::values`]).
+//!
+//! What a thing is given between the plan and that restart is looked for once more at that start
+//! (`entries_upgrade::again`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -27,21 +30,69 @@ use replica::effects::{LinkState, NodeState};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::defined;
+use replica::pose::Pose;
 use replica::rules::json::{self, Value as Json};
-use replica::world_model::plain;
+use replica::world_model::{plain, show};
 use supervisor::deploy::write_whole;
 
 use crate::serve;
 
+/// How a slot of a thing is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Use {
+    /// It is in it: somebody seated or asleep there, a thing lying or held there.
+    In,
+    /// An open crew carries its load there (`sim::activity::carry::F_GOAL`).
+    Goal,
+    /// A part taken from there is laid back there (`sim::activity::carry::F_ORIGIN`).
+    Origin,
+    /// It stands with a list of its own places, by number (`sim::ground::scene::F_SLOTS`).
+    Listed,
+}
+
+/// How a thing uses a slot of its own ([`Use::Listed`]), for the log.
+pub(crate) const OWN_LIST: &str = "stands with a list of its own places";
+
+/// One that uses a slot by its number.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct User {
+    pub who: Id,
+    /// The kinds it counts for ([`Things::names`]).
+    pub kinds: BTreeSet<String>,
+    /// The thing whose slot it is.
+    pub on: Id,
+    pub how: Use,
+}
+
+impl User {
+    /// Who it is and where, for the log.
+    pub fn said(&self) -> String {
+        let kind = self.kinds.iter().next().map_or("", String::as_str);
+        let (who, on) = (show(self.who), show(self.on));
+        match self.how {
+            Use::In => format!("{who} ({kind}) is in it at {on}"),
+            Use::Goal => format!("the crew {who} carries its load to it at {on}"),
+            Use::Origin => format!("{who} ({kind}) goes back to it at {on}"),
+            Use::Listed => format!("{who} ({kind}) {OWN_LIST}"),
+        }
+    }
+}
+
 /// The world's things, as far as the entries go.
 #[derive(Default)]
 pub(crate) struct Things {
-    /// How many nodes carry each field, by the kind (and the entry) they are of.
-    carry: BTreeMap<String, BTreeMap<u64, usize>>,
-    /// How many links of each type are at them, by the same kinds.
+    /// How many links of each type are at them, by the kind (and the entry) they are of.
     linked: BTreeMap<String, BTreeMap<String, usize>>,
-    /// How many nodes are in each of their slots, by the same kinds and the slot's number.
-    filled: BTreeMap<String, BTreeMap<u64, usize>>,
+    /// Who uses each of their slots, by the same kinds and the slot's number.
+    users: BTreeMap<String, BTreeMap<u64, Vec<User>>>,
+    /// The members of their open activities, by the same kinds: the activity, the member's body and its role.
+    members: BTreeMap<String, Vec<(Id, Option<Id>, String)>>,
+    /// Their open activities, by the same kinds.
+    opened: BTreeMap<String, Vec<Id>>,
+    /// The words and numbers they carry, by the same kinds and the field.
+    values: BTreeMap<String, BTreeMap<u64, Vec<(Id, Value)>>>,
+    /// The nodes of each of the same kinds.
+    of: BTreeMap<String, Vec<Id>>,
     /// Each creator's kind defined in the world, and its record.
     made: Vec<(String, Json)>,
 }
@@ -53,9 +104,9 @@ impl Things {
         let world = serve::on_disk(dir).or_else(|_| serve::on_disk(dir))?;
         let state = world.tree().to_state();
         let mut out = Things::default();
-        out.add_all(&state.nodes, state.links.values());
+        out.add_all(&state.nodes, &state.nodes, state.links.values());
         for f in state.in_flight.values() {
-            out.add_all(&f.nodes, f.links.values());
+            out.add_all(&f.nodes, &state.nodes, f.links.values());
         }
         for (_, full, bytes) in defined::nodes(world.tree()) {
             if let Some(d) = defined::stored(&full, &bytes) {
@@ -65,23 +116,55 @@ impl Things {
         Ok(out)
     }
 
-    /// Some of the world's nodes and their links: what each carries, the links at it and what is in its slots.
+    /// Some of the world's nodes and their links: what each carries, the links at it and who uses its slots. `around`
+    /// are the nodes these may name besides themselves (something on its way goes back to a place outside it).
     pub fn add_all<'a>(
         &mut self,
         nodes: &BTreeMap<Id, NodeState>,
+        around: &BTreeMap<Id, NodeState>,
         links: impl Iterator<Item = &'a LinkState>,
     ) {
         let names = |n: &NodeState| Self::names(n.kind.as_str(), &n.fields);
-        for n in nodes.values() {
-            self.add(n.kind.as_str(), &n.fields);
-            if let (Some(on), Some(slot)) = (n.parent.and_then(|p| nodes.get(&p)), n.slot) {
-                for name in names(on) {
-                    *self
-                        .filled
-                        .entry(name)
-                        .or_default()
-                        .entry(slot)
-                        .or_default() += 1;
+        for (id, n) in nodes {
+            self.add(*id, n.kind.as_str(), &n.fields);
+            let mut uses = Vec::new();
+            if let (Some(on), Some(slot)) = (n.parent, n.slot) {
+                uses.push((on, slot, Use::In));
+            }
+            if let Some(Value::Array(goal)) = n.fields.get(&sim::activity::carry::F_GOAL)
+                && let [on, Value::Uint(slot)] = goal.as_slice()
+                && let Ok(on) = replica::effects::read_id(on)
+            {
+                uses.push((on, *slot, Use::Goal));
+            }
+            if let Some(Value::Array(origin)) = n.fields.get(&sim::activity::carry::F_ORIGIN)
+                && let [pose] = origin.as_slice()
+                && let Ok(pose) = Pose::from_value(pose)
+                && let Some(slot) = pose.frame.slot
+            {
+                uses.push((pose.frame.node, slot, Use::Origin));
+            }
+            if let Some(Value::Array(rows)) = n.fields.get(&sim::ground::scene::F_SLOTS) {
+                for row in rows {
+                    if let Value::Array(row) = row
+                        && let Some(Value::Uint(slot)) = row.first()
+                    {
+                        uses.push((*id, *slot, Use::Listed));
+                    }
+                }
+            }
+            for (on, slot, how) in uses {
+                let Some(at) = nodes.get(&on).or_else(|| around.get(&on)) else {
+                    continue;
+                };
+                for name in names(at) {
+                    let slots = self.users.entry(name).or_default();
+                    slots.entry(slot).or_default().push(User {
+                        who: *id,
+                        kinds: names(n),
+                        on,
+                        how,
+                    });
                 }
             }
         }
@@ -108,20 +191,38 @@ impl Things {
         names
     }
 
-    /// One node and the fields it carries.
-    pub fn add(&mut self, kind: &str, fields: &BTreeMap<u64, Value>) {
+    /// One node by its id: its kind, what it carries, and who takes part in it when it is an activity.
+    pub fn add(&mut self, id: Id, kind: &str, fields: &BTreeMap<u64, Value>) {
+        let kind = plain(kind);
         for name in Self::names(kind, fields) {
-            let carry = self.carry.entry(name).or_default();
-            for n in fields.keys() {
-                *carry.entry(*n).or_default() += 1;
+            let values = self.values.entry(name.clone()).or_default();
+            for (field, v) in fields {
+                values.entry(*field).or_default().push((id, v.clone()));
             }
+            if kind.ends_with("_activity") {
+                self.opened.entry(name.clone()).or_default().push(id);
+                let rows = fields.get(&replica::activity::F_MEMBERS);
+                let rows = match rows {
+                    Some(Value::Array(rows)) => rows.as_slice(),
+                    _ => &[],
+                };
+                for row in rows {
+                    let Value::Array(row) = row else { continue };
+                    if let Some(Value::Text(role)) = row.first() {
+                        let body = row.get(1).and_then(|b| replica::effects::read_id(b).ok());
+                        let of = self.members.entry(name.clone()).or_default();
+                        of.push((id, body, role.as_str().to_owned()));
+                    }
+                }
+                continue;
+            }
+            self.of.entry(name).or_default().push(id);
         }
     }
 
     /// How many things of `kind` carry field `n`.
     pub fn carrying(&self, kind: &str, n: u64) -> usize {
-        let of = self.carry.get(kind).and_then(|c| c.get(&n));
-        of.copied().unwrap_or(0)
+        self.values(kind, n).len()
     }
 
     /// How many links of the tree's type `ty` are at things of `kind`.
@@ -132,8 +233,35 @@ impl Things {
 
     /// How many nodes are in slot number `slot` of things of `kind`.
     pub fn filling(&self, kind: &str, slot: u64) -> usize {
-        let of = self.filled.get(kind).and_then(|c| c.get(&slot));
-        of.copied().unwrap_or(0)
+        let users = self.users(kind, slot).iter();
+        users.filter(|u| u.how == Use::In).count()
+    }
+
+    /// Who uses slot number `slot` of things of `kind`.
+    pub fn users(&self, kind: &str, slot: u64) -> &[User] {
+        let of = self.users.get(kind).and_then(|c| c.get(&slot));
+        of.map_or(&[], Vec::as_slice)
+    }
+
+    /// The members of the open activities of `kind`: the activity, the member's body and its role.
+    pub fn members(&self, kind: &str) -> &[(Id, Option<Id>, String)] {
+        self.members.get(kind).map_or(&[], Vec::as_slice)
+    }
+
+    /// The open activities of `kind`.
+    pub fn opened(&self, kind: &str) -> &[Id] {
+        self.opened.get(kind).map_or(&[], Vec::as_slice)
+    }
+
+    /// What things of `kind` carry in field `n`.
+    pub fn values(&self, kind: &str, n: u64) -> &[(Id, Value)] {
+        let of = self.values.get(kind).and_then(|c| c.get(&n));
+        of.map_or(&[], Vec::as_slice)
+    }
+
+    /// The things of `kind`, its activities left out.
+    pub fn of(&self, kind: &str) -> &[Id] {
+        self.of.get(kind).map_or(&[], Vec::as_slice)
     }
 
     /// The creators' kinds, by plain name, and their records.
@@ -181,13 +309,12 @@ pub(crate) fn reads(entry: &Json, field: &str) -> bool {
     })
 }
 
-/// Which entries a world keeps of its own though the release has others, and how many a fork's start pins: kept in the
+/// Which entries a world keeps of its own though the release has others: kept in the
 /// world's folder by each stage and take, read by its next start for `health.json` ([`tell`]).
 #[derive(Default)]
 pub(crate) struct Kept {
     /// Each kind and why.
     held: Vec<(String, String)>,
-    pinned: usize,
 }
 
 impl Kept {
@@ -195,7 +322,7 @@ impl Kept {
 
     /// From a plan's lines, `entries.<name>: <kind>: <why>` each: a kind held for more than one reason is listed once,
     /// with the first and how many more (one of 31 places gone has 31).
-    pub fn of(lines: &[String], pinned: usize) -> Kept {
+    pub fn of(lines: &[String]) -> Kept {
         let mut reasons: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for line in lines {
             if let Some((name, rest)) = line.split_once(": ")
@@ -216,7 +343,6 @@ impl Kept {
         });
         Kept {
             held: held.collect(),
-            pinned,
         }
     }
 
@@ -230,10 +356,6 @@ impl Kept {
             held: rows
                 .filter_map(|r| Some((word(r, "kind")?, word(r, "why")?)))
                 .collect(),
-            pinned: match v.get("pinned") {
-                Some(Json::Int(n)) => usize::try_from(*n).unwrap_or(0),
-                _ => 0,
-            },
         }
     }
 
@@ -242,7 +364,6 @@ impl Kept {
         self.held.retain(|(kind, _)| !offered.contains(kind));
         self.held.extend(now.held);
         self.held.sort();
-        self.pinned = self.pinned.max(now.pinned);
         self
     }
 
@@ -257,13 +378,13 @@ impl Kept {
     /// Kept in the world's folder, whole or not at all; no file when nothing is kept. A list that cannot be written is
     /// said and stops nothing: the plan's lines name the same.
     pub fn write(&self, dir: &Path) {
-        let done = if self.held.is_empty() && self.pinned == 0 {
+        let done = if self.held.is_empty() {
             match std::fs::remove_file(dir.join(Self::FILE)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
                 _ => Ok(()),
             }
         } else {
-            let text = format!("{{\"held\":{},\"pinned\":{}}}\n", self.rows(), self.pinned);
+            let text = format!("{{\"held\":{}}}\n", self.rows());
             write_whole(dir, Self::FILE, &text)
         };
         if let Err(e) = done {
@@ -275,17 +396,16 @@ impl Kept {
 /// The start of the world at `dir`: which library entries it keeps of its own, in its log and in `health.json`.
 pub(crate) fn tell(dir: &Path) {
     let kept = Kept::read(dir);
-    if kept.held.is_empty() && kept.pinned == 0 {
+    if kept.held.is_empty() {
         return;
     }
     let kinds: Vec<&str> = kept.held.iter().map(|(k, _)| k.as_str()).collect();
     eprintln!(
-        "worldd: entries.held: {} kinds on the world's own entry, not the release's (health.json says why): {}; {} pinned",
+        "worldd: entries.held: {} kinds on the world's own entry, not the release's (health.json says why): {}",
         kinds.len(),
-        kinds.join(" "),
-        kept.pinned
+        kinds.join(" ")
     );
-    let _ = worldd::measures::ENTRIES_HELD.set((kept.rows(), kept.pinned));
+    let _ = worldd::measures::ENTRIES_HELD.set(kept.rows());
 }
 
 #[cfg(test)]
@@ -302,7 +422,7 @@ mod tests {
             |kind: &str| format!("entries.state-removed: {kind}: state field a is gone, and \"b\"");
         let kinds =
             |d: &Path| -> Vec<String> { Kept::read(d).held.into_iter().map(|(k, _)| k).collect() };
-        Kept::of(&[line("x:a"), line("x:b")], 0).write(&d);
+        Kept::of(&[line("x:a"), line("x:b")]).write(&d);
         assert_eq!(kinds(&d), ["x:a", "x:b"]);
         assert_eq!(
             Kept::read(&d).held[0].1,
@@ -310,14 +430,12 @@ mod tests {
         );
         let offered = BTreeSet::from(["x:b".to_owned(), "x:c".to_owned()]);
         Kept::read(&d)
-            .with(Kept::of(&[line("x:c")], 0), &offered)
+            .with(Kept::of(&[line("x:c")]), &offered)
             .write(&d);
         assert_eq!(kinds(&d), ["x:a", "x:c"], "x:b taken, x:a not offered");
-        let twice = Kept::of(&[line("x:a"), line("x:a"), line("x:a")], 0);
+        let twice = Kept::of(&[line("x:a"), line("x:a"), line("x:a")]);
         assert_eq!(twice.held.len(), 1);
         assert!(twice.held[0].1.ends_with(" (and 2 more)"));
-        Kept::of(&[], 3).write(&d);
-        assert_eq!((kinds(&d).len(), Kept::read(&d).pinned), (0, 3));
         Kept::default().write(&d);
         assert!(!d.join("entries.held").exists());
         std::fs::remove_dir_all(&d).unwrap();
@@ -327,13 +445,19 @@ mod tests {
     #[test]
     fn i7412_a_thing_counts_for_its_kind_and_for_the_entry_it_borrows() {
         let mut t = Things::default();
+        let id = |n: u64| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
         let entry = Value::Text(Name::new("test:stool").unwrap());
         t.add(
+            id(1),
             "test:sofa@00",
             &BTreeMap::from([(import_eden::F_ENTRY, entry), (62, Value::Uint(0))]),
         );
-        t.add("test:stool@11", &BTreeMap::from([(62, Value::Uint(5))]));
-        t.add("test:stool_activity@22", &BTreeMap::new());
+        t.add(
+            id(2),
+            "test:stool@11",
+            &BTreeMap::from([(62, Value::Uint(5))]),
+        );
+        t.add(id(3), "test:stool_activity@22", &BTreeMap::new());
         assert_eq!(t.carrying("test:stool", 62), 2);
         assert_eq!(t.carrying("test:sofa", 62), 1);
         assert_eq!(t.carrying("test:stool", 63), 0);
@@ -366,7 +490,7 @@ mod tests {
             audience: replica::world_model::Audience::Everyone,
         };
         let mut t = Things::default();
-        t.add_all(&nodes, [link(4, 1), link(2, 3)].iter());
+        t.add_all(&nodes, &nodes, [link(4, 1), link(2, 3)].iter());
         assert_eq!(t.linked("test:box", "test:user"), 1);
         assert_eq!(t.linked("test:dot", "test:user"), 1, "both ends: once");
         assert_eq!(t.linked("test:box", "test:other"), 0);

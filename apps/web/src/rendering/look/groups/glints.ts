@@ -9,6 +9,7 @@ import type { LookRecord } from '../record.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { isFilm } from '../glass-film.ts';
 import type { LookTier } from '../tiered.ts';
+import { lookMatches } from './subjects.ts';
 import { volumeLamps } from './volume.ts';
 
 export const glints = {
@@ -19,7 +20,8 @@ export const glints = {
   strength: 6,
   /** No glint gets brighter than this (linear, before the exposure): along the edges of a stem it would burn to a white line. */
   brightest: 0.25,
-  /** Only on surfaces of at most this roughness (the material's own number; its map may lower it). */
+  /** Only on surfaces of at most this roughness (the material's own number; its map may lower it), and on glazed ceramic
+   *  (#9607) whatever its body's. */
   roughest: 0.6,
   /** Share of it on clear panes; 0: none. A glint there stands alone in front of the sky and reads as a smudge unless the
    *  pane mirrors the rest of the room too. Round glass bodies never glint: they are the lamps. */
@@ -67,10 +69,20 @@ if ( uGlintLight.a > 0.0 ) {
 				float glintWide = min( 1.0, glintAlpha + uGlintLamp.y * glintNear );
 				float glintSeen = V_GGX_SmithCorrelated( glintWide, glintNL, glintNV ) * D_GGX( glintWide, saturate( dot( glintN, glintH ) ) )
 					* glintNL * uGlintAt[ i ].w * glintWindow * glintWindow / ( glintD2 + 4.0 ) * uGlintLight.a;
+#ifdef GLINT_PEAK
+				// the lamp dimmed until the middle of its image is this bright, and a faint sheen four times as wide around it: all of
+				// it fades outward, where the cut below would leave a patch with an edge
+				float glintMiddle = V_GGX_SmithCorrelated( glintWide, glintNV, glintNV ) * glintNV * uGlintAt[ i ].w * glintWindow * glintWindow / ( glintD2 + 4.0 ) * uGlintLight.a, glintNH = saturate( dot( glintN, glintH ) );
+				float glintCore = D_GGX( glintWide, 1.0 ), glintSheen = min( 1.0, 4.0 * glintWide );
+				glintSeen = ( glintSeen + 0.15 * smoothstep( 0.0, 0.5, glintNL ) * glintMiddle * glintCore * D_GGX( glintSheen, glintNH ) / D_GGX( glintSheen, 1.0 ) )
+					* GLINT_PEAK / ( GLINT_PEAK + glintMiddle * glintCore * F_Schlick( material.specularColorBlended, material.specularF90, glintNV ).g );
+#endif
 				glintSum += F_Schlick( material.specularColorBlended, material.specularF90, saturate( dot( glintV, glintH ) ) ) * glintSeen;
 			}
 		}
+#ifndef GLINT_PEAK
 		glintSum *= uGlintLamp.z / ( uGlintLamp.z + max( glintSum.r, max( glintSum.g, glintSum.b ) ) );
+#endif
 		reflectedLight.directSpecular += glintSum * uGlintLight.rgb${share};
 	}
 }
@@ -82,7 +94,7 @@ for (const pane of [false, true]) registerLookPatch({
   variant: (record) => String(count(record, 'full')),
   applies: (material, object, record, tier) => {
     const m = material as THREE.MeshStandardMaterial;
-    return count(record, tier) > 0 && m.isMeshStandardMaterial === true && m.roughness <= record.glints.roughest
+    return count(record, tier) > 0 && m.isMeshStandardMaterial === true && (m.roughness <= record.glints.roughest || lookMatches(record.ceramic.of, m, object))
       && isFilm('glass', m, object, record) === pane && (!pane || record.glints.onGlass > 0) && !isFilm('orbs', m, object, record);
   },
   patch: (shader, { record, tier }) => THREE.ShaderChunk.common.includes('varying vec3 vEdenNightWorld;')

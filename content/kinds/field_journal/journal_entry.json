@@ -77,12 +77,7 @@
           "says": "written_fixed"
         },
         {
-          "need": "state",
-          "of": {
-            "arg": "desk"
-          },
-          "field": "ink",
-          "at_least": 1,
+          "need": "enough",
           "says": "no_ink"
         },
         {
@@ -138,6 +133,9 @@
   },
   "text": {
     "card": "One signed entry in a field journal, in a desk's ink; it stays as written.",
+    "diary_entry": "diary entry",
+    "note": "note",
+    "page": "page",
     "written_fixed": "Earlier entries remain unchanged; write the next entry instead.",
     "no_ink": "Appending needs one unused ink charge.",
     "put_down": "Put down what you are holding before writing.",
@@ -148,8 +146,10 @@
   "card": {
     "text": "card",
     "category": "writing",
-    "synonyms": [
-      "entry"
+    "synonyms": ["diary_entry", 
+      "entry",
+      "note",
+      "page"
     ]
   },
   "howtos": {

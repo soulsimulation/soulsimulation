@@ -7,14 +7,15 @@ import { bounds2, boxOfBounds, n, segmentColliders } from './geom.ts';
 import { BRIDGE_GENERATORS } from './bridge.ts';
 import { LANDFORM_GENERATORS } from './landforms.ts';
 import { RIVER_GENERATORS } from './river.ts';
-import { footpathGen, roadGen } from './road.ts';
+import { footpathGen, railwayGen, roadGen } from './road.ts';
 import { pointAlong } from './geom.ts';
 import type { Generator, Opening, Shape, Vec2 } from './types.ts';
 
 const pathOf = (shape: Shape | undefined): Vec2[] => shape?.path ?? [[-5, 0], [5, 0]];
 export { roadGen, footpathGen };
 
-type Gate = { at: number; width: number; state?: 'open' | 'closed' };
+/** `leaf: false`: a gap with nothing hung in it, which a wall's pillars alone mark. */
+type Gate = { at: number; width: number; state?: 'open' | 'closed'; leaf?: false };
 export function gatesOf(v: unknown): Gate[] { return Array.isArray(v) ? (v as Gate[]).filter((g) => g && typeof g.at === 'number' && typeof g.width === 'number' && g.width > 0) : []; }
 /** Gates as openings at their arc-length positions. A gate is an open gap unless it says `state: 'closed'` (SEALED
  *  2026-10-21: doorblock made a bare gate 'closed' by default, so every god-built wall or fence with gates trapped
@@ -53,4 +54,4 @@ export const powerLineGen: Generator = {
   physics({ params, shape }) { const path = pathOf(shape); return { box: boxOfBounds(bounds2(path, 0.3), n(params.height, 8)), colliders: [], slots: [], tris: path.length * 30 }; },
 };
 
-export const PATH_GENERATORS = [roadGen, footpathGen, wallGen, fenceGen, hedgeGen, powerLineGen, ...RIVER_GENERATORS, ...BRIDGE_GENERATORS, ...LANDFORM_GENERATORS];
+export const PATH_GENERATORS = [roadGen, footpathGen, railwayGen, wallGen, fenceGen, hedgeGen, powerLineGen, ...RIVER_GENERATORS, ...BRIDGE_GENERATORS, ...LANDFORM_GENERATORS];

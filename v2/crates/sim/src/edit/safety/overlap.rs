@@ -21,6 +21,8 @@
 //!   - a low thing: one whose own boxes, from the lowest foot to the highest top as it stands, are under [`LOW`] tall
 //!     (an area marked on the ground, a sheet lying flat) is no solid here, whichever of the two is new. A thing
 //!     with one low box and a tall one is not low;
+//!   - the boxes the world laid along a thing's line (a fence, a hedge: [`crate::borders`]), whichever of the two is new:
+//!     one ends at a house's wall and meets another's end there. A box of a thing's own is judged as ever;
 //!   - a pair that stood through each other before the change: it made no new overlap, so either may be moved, also to
 //!     where they still overlap;
 //!   - parts joined in one assembly: two things in slots of the same parent (an assembly's places) linked to each
@@ -40,12 +42,15 @@
 //! - **One pass.** The other things are read in one walk down from the open ground carrying each node's place; a node
 //!   whose rows cannot reach the new boxes' bounds (a tilted row's height counted as plan reach) has its own boxes
 //!   left unread, though what it holds is still walked. A box whose plan bounds miss the new boxes' is not tested.
-//!   Carried things (in a slot with no point) are left out with what they hold.
+//!   Carried things (in a slot with no point) are left out with what they hold, and so are things that are driven
+//!   ([`under_way`]): where one was put last is not where it is.
 //! - **A set-down** is judged by the same rule: it is refused only where the thing would rest inside another's box.
 //!
 //! Not here: a body (the safety rule's bury), the ground itself, or overlaps that stood before the change.
 
-use crate::ground::scene::{F_SOLIDS, F_TILES, Xform, carried, slot_point, under_top, xform_to};
+use crate::ground::scene::{
+    F_SOLIDS, F_TILES, Xform, carried, slot_point, under_top, under_way, xform_to,
+};
 use replica::effects::{Body, Change, Header, Part, TransferRec};
 use replica::encode::Value;
 use replica::ids::Id;
@@ -53,7 +58,13 @@ use replica::kinds::solid::{self, Solid};
 use replica::pose::{Quat, Vec3};
 use replica::tree::{Handle, Tree};
 use replica::world_model::{plain, show};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+
+mod spot;
+mod stood;
+pub use spot::{Search, spot_near};
+pub use stood::{Stood, from_under, stood};
 
 /// The refusal of a change that stands a thing's solid through another thing's solid.
 pub const OVERLAPS: &str = "edit.overlaps-thing";
@@ -130,7 +141,7 @@ impl Overlap {
     }
 
     /// The pair and its links come from the same final-state preview, before the commit tick.
-    pub(crate) fn joined_in(&self, structure: &crate::structure::Structure) -> bool {
+    pub fn joined_in(&self, structure: &crate::structure::Structure) -> bool {
         self.kinds
             .as_ref()
             .is_some_and(|[a, b]| self.joined(|ty| structure.declares(a, b, ty)))
@@ -158,17 +169,27 @@ pub fn overlaps(
     ground: Id,
     part: &Part,
 ) -> Result<Vec<Overlap>, String> {
-    overlaps_read(before, header, ground, part, true)
+    overlaps_read(before, header, ground, part, (true, true))
+}
+
+/// [`overlaps`], with no free spot looked for.
+pub fn overlaps_only(
+    before: &Tree,
+    header: &Header,
+    ground: Id,
+    part: &Part,
+) -> Result<Vec<Overlap>, String> {
+    overlaps_read(before, header, ground, part, (true, false))
 }
 
 /// [`overlaps`], with `skip` false reading every node under a ground the change names again, as before #8463: the
-/// slow path its tests compare it with.
+/// slow path its tests compare it with. With `spots` false no free spot is looked for.
 pub(crate) fn overlaps_read(
     before: &Tree,
     header: &Header,
     ground: Id,
     part: &Part,
-    skip: bool,
+    (skip, spots): (bool, bool),
 ) -> Result<Vec<Overlap>, String> {
     let changed = crate::ground::changed(before, part);
     if changed.is_empty() {
@@ -184,9 +205,9 @@ pub(crate) fn overlaps_read(
     // The new boxes, each with its node, and each node of a moved subtree with the subtree's root: a changed node
     // under another changed node is of that one's subtree.
     let roots: BTreeSet<Id> = changed.iter().copied().collect();
-    // #8463: a ground the change names only for its tiles moves nothing under it. Under it, only what the change names
-    // (with its subtree after it) and their ancestors can have boxes or a top on legs other than they had: the rest is
-    // still walked, each with its subtree's root, but its boxes are not read again.
+    // #8463: a ground the change names only for its tiles, or as a link's end, moves nothing under it. Under it, only
+    // what the change names (with its subtree after it) and their ancestors can have boxes or a top on legs other than
+    // they had: the rest is still walked, each with its subtree's root, but its boxes are not read again.
     let read = match skip && roots.contains(&ground) {
         true => untouched(before, &after, ground, part),
         false => None,
@@ -338,6 +359,9 @@ pub(crate) fn overlaps_read(
             }
         }
     });
+    if !spots {
+        return Ok(found.into_values().collect());
+    }
     // Only the first pair in each group could be the first refusal. The same link type can
     // join one pair of kinds and leave another unrelated.
     let mut sets = BTreeSet::new();
@@ -346,7 +370,7 @@ pub(crate) fn overlaps_read(
         .filter(|(_, o)| sets.insert((&o.kinds, &o.links)))
         .map(|(k, _)| *k)
         .collect();
-    let mut budget = SEARCH_TESTS;
+    let budget = Cell::new(SEARCH_TESTS);
     for k in firsts {
         let (thing, other) = (found[&k].thing, found[&k].other);
         // What the change places or moves that holds the thing (or is it); where that holds both, the other's.
@@ -364,7 +388,7 @@ pub(crate) fn overlaps_read(
         if who == other || holds(&after, who, other) {
             who = mover(other);
         }
-        let free = free_spot(&after, ga, who, &mut budget);
+        let free = free_spot(&after, ga, who, &budget, |_, _| Ok(Some(0)));
         if let Some(o) = found.get_mut(&k) {
             o.stopped = free.is_err();
             o.free = free.unwrap_or(None);
@@ -380,10 +404,11 @@ pub(crate) fn reads_in_part(before: &Tree, header: &Header, ground: Id, part: &P
     after.apply(header, part).is_ok() && untouched(before, &after, ground, part).is_some()
 }
 
-/// What a change names under an open ground it changes only in its tiles ([`untouched`]): the nodes it makes, moves,
-/// removes or sets a field of (`named`), read with their subtrees after it; and the frames it puts them in or takes
-/// them from, with each named node's and each frame's ancestors up to the ground in the tree before it and after it
-/// (`above`), read themselves: a top on legs is read from its node's children (a floor under it makes it a building's).
+/// What a change names under an open ground it changes only in its tiles, or names only as a link's end
+/// ([`untouched`]): the nodes it makes, moves, removes or sets a field of (`named`), read with their subtrees after it;
+/// and the frames it puts them in or takes them from, with each named node's and each frame's ancestors up to the
+/// ground in the tree before it and after it (`above`), read themselves: a top on legs is read from its node's children
+/// (a floor under it makes it a building's).
 pub(crate) struct Named {
     pub(crate) named: BTreeSet<Id>,
     above: BTreeSet<Id>,
@@ -391,21 +416,24 @@ pub(crate) struct Named {
 
 /// The nodes under `ground` whose boxes or top on legs the change `part` could make other than they were (#8463), when
 /// it changes the ground's own node only in its tiles (a set or rows of [`F_TILES`], no other field, and it does not
-/// make, remove or move it): none of the others, nor what holds them below the ground, changes, so each reads as it
-/// did. None when it changes the ground otherwise, or holds an effect this cannot name the nodes of (a transfer that
-/// settles or returns): then every node is read again. The guard's new boxes are found the same way ([`super::filled`]).
+/// make, remove or move it) or not at all (it is a doorway's end, #10130): none of the others, nor what holds them below
+/// the ground, changes, so each reads as it did. None when it changes the ground otherwise, or holds an effect this
+/// cannot name the nodes of (a transfer that settles or returns): then every node is read again. The guard's new boxes
+/// are found the same way ([`super::filled`]).
 pub(crate) fn untouched(before: &Tree, after: &Tree, ground: Id, part: &Part) -> Option<Named> {
-    let (mut named, mut frames) = (BTreeSet::new(), BTreeSet::new());
-    let mut tiles = false;
-    let mut change = |c: &Change, named: &mut BTreeSet<Id>, frames: &mut BTreeSet<Id>| -> bool {
+    // What the change names as its own ground reads it too: a link's ends, and a standing place beside a part it moves.
+    let mut named: BTreeSet<Id> = crate::ground::changed(before, part).into_iter().collect();
+    named.remove(&ground);
+    let mut frames = BTreeSet::new();
+    let change = |c: &Change, named: &mut BTreeSet<Id>, frames: &mut BTreeSet<Id>| -> bool {
         let (node, frame) = match c {
             Change::Set { node, field, .. } | Change::Rows { node, field, .. }
                 if *node == ground =>
             {
-                tiles |= *field == F_TILES;
                 return *field == F_TILES;
             }
-            // A link holds no box: its ends' boxes and tops are read from their own fields and places.
+            // A link holds no box: its ends' boxes and tops are read from their own fields and places. The ground as an
+            // end (a doorway's) changes nothing of it, so it is read as one changed only in its tiles (#10130).
             Change::Link { .. } | Change::Unlink { .. } => return true,
             Change::Create { node, pose, .. } => (*node, [Some(pose.frame.node), None]),
             Change::Reparent { node, from, pose } => {
@@ -440,9 +468,6 @@ pub(crate) fn untouched(before: &Tree, after: &Tree, ground: Id, part: &Part) ->
             return None;
         }
     }
-    if !tiles {
-        return None;
-    }
     let mut above = BTreeSet::from([ground]);
     for tree in [before, after] {
         let parent = |n: Id| {
@@ -467,7 +492,7 @@ pub(crate) fn untouched(before: &Tree, after: &Tree, ground: Id, part: &Part) ->
 }
 
 /// Each node whose boxes may reach the plan `bb` (`[x0, z0, x1, z1]`) in the frame of the open ground `ga`, with its
-/// own boxes there (none for a low thing, [`solid_boxes`]) and its top on legs ([`top_of`]), in one pass down from the
+/// own boxes there (none for a low thing or a laid one, [`solid_boxes`]) and its top on legs ([`top_of`]), in one pass down from the
 /// ground carrying each node's place. A node whose boxes cannot reach `bb` (its origin farther off than its rows'
 /// extent) is not read, and a carried thing (in a slot with no point, a hand's) is left out with what it holds.
 fn near(
@@ -497,6 +522,7 @@ fn near(
                     Some(v) => v,
                     None => continue,
                 },
+                None if under_way(cn.fields()) => continue,
                 None => Vec3::ZERO,
             };
             let Some(cpos) = point.plus(p.position).ok().and_then(|l| x.point(l).ok()) else {
@@ -505,7 +531,10 @@ fn near(
             stack.push((c, cpos, rot, p.orientation));
         }
         if near {
-            let own = unless_low(solid::now(n.fields(), x.pos, x.rot).unwrap_or_default());
+            let own = match crate::borders::laid(&n) {
+                true => Vec::new(),
+                false => unless_low(solid::now(n.fields(), x.pos, x.rot).unwrap_or_default()),
+            };
             each(n.id(), &own, top_of(tree, at, &x).as_ref());
         }
     }
@@ -531,12 +560,27 @@ const WAYS: [[i64; 2]; 16] = [
     [924, -383],
 ];
 
+/// Spends `tests` of `budget`, or refuses where so many are not left: none is then.
+fn spends(budget: &Cell<u64>, tests: u64) -> Result<(), ()> {
+    let left = budget.get().checked_sub(tests);
+    budget.set(left.unwrap_or(0));
+    left.map(|_| ()).ok_or(())
+}
+
 /// The nearest spot found for the origin of node `id` (with all it holds, turned as it is, at its own height) where
 /// its boxes and tops on legs stand through no other thing's: in its parent's frame, on whole centimetres (as the
 /// refusal prints it), tried [`WAYS`] round at every 100 mm to 1 m, then every 250 mm to [`SPOT_REACH`]. What
 /// holds it counts too (the spot is never in a wall of its room), but for the parts of those it stands in as it is.
-/// None when there is none, or it has no box; refused (`Err`) when the box tests left in `budget` ran out first.
-fn free_spot(tree: &Tree, ga: Handle, id: Id, budget: &mut u64) -> Result<Option<Free>, ()> {
+/// None when there is none, or it has no box; refused (`Err`) when the box tests left in `budget` ran out first. `lift`:
+/// how much higher it stands so far along x and z, in the open ground's frame, none where it can't stand; it spends of
+/// the same budget.
+fn free_spot(
+    tree: &Tree,
+    ga: Handle,
+    id: Id,
+    budget: &Cell<u64>,
+    lift: impl Fn(i64, i64) -> Result<Option<i64>, ()>,
+) -> Result<Option<Free>, ()> {
     let Some(h) = tree.handle(id) else {
         return Ok(None);
     };
@@ -555,25 +599,7 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id, budget: &mut u64) -> Result<Option
     else {
         return Ok(None);
     };
-    let (mut own, mut tops) = (Vec::new(), Vec::new());
-    let mut mine = BTreeSet::new();
-    let mut stack = vec![h];
-    while let Some(at) = stack.pop() {
-        stack.extend(tree.children(at).unwrap_or(&[]).iter().copied());
-        let Some(n) = tree.node(at) else {
-            return Ok(None);
-        };
-        mine.insert(n.id());
-        if carried(tree, at) && at != h {
-            continue;
-        }
-        own.extend(solid_boxes(tree, at, ga));
-        tops.extend(
-            xform_to(tree, at, ga)
-                .ok()
-                .and_then(|x| top_of(tree, at, &x)),
-        );
-    }
+    let Whole { ids, own, tops } = whole(tree, h, ga);
     if own.is_empty() && tops.is_empty() {
         return Ok(None);
     }
@@ -586,7 +612,7 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id, budget: &mut u64) -> Result<Option
     ];
     let (mut others, mut other_tops) = (Vec::new(), Vec::new());
     near(tree, ga, wide, |other, boxes, top| {
-        if mine.contains(&other) {
+        if ids.contains(&other) {
             return;
         }
         let above = holds(tree, id, other);
@@ -599,17 +625,12 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id, budget: &mut u64) -> Result<Option
         }
     });
     // Each box test spends one of `budget`; one with none left stops the search.
-    let mut spend = || match budget.checked_sub(1) {
-        Some(b) => {
-            *budget = b;
-            Ok(())
-        }
-        None => Err(()),
-    };
-    let mut clear = |dx: i64, dz: i64| -> Result<bool, ()> {
+    let spend = || spends(budget, 1);
+    let clear = |[dx, dy, dz]: [i64; 3]| -> Result<bool, ()> {
         let at = |s: &Solid| Solid {
             ring: s.ring.map(|p| [p[0] + dx, p[1] + dz]),
-            ..s.clone()
+            y0: s.y0 + dy,
+            y1: s.y1 + dy,
         };
         for s in own.iter().map(at) {
             for o in &others {
@@ -629,7 +650,7 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id, budget: &mut u64) -> Result<Option
             let u = at(u);
             for o in &others {
                 spend()?;
-                if crosses(o, &u, *y).is_some() {
+                if crosses(o, &u, *y + dy).is_some() {
                     return Ok(false);
                 }
             }
@@ -645,11 +666,13 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id, budget: &mut u64) -> Result<Option
             let Ok(to) = frame.point(Vec3::new(x, local.y, z)) else {
                 return Ok(None);
             };
-            if clear(to.x - origin.x, to.z - origin.z)? {
+            let [dx, dz] = [to.x - origin.x, to.z - origin.z];
+            let Some(dy) = lift(dx, dz)? else { continue };
+            if clear([dx, dy, dz])? {
                 return Ok(Some(Free {
                     node: id,
                     parent: (up != ga).then(|| tree.node(up).map(|n| n.id())).flatten(),
-                    at: [x, local.y, z],
+                    at: [x, local.y + dy, z],
                 }));
             }
         }
@@ -724,9 +747,12 @@ fn boxes(tree: &Tree, h: Handle, frame: Handle) -> Vec<Solid> {
     solid::now(n.fields(), x.pos, x.rot).unwrap_or_default()
 }
 
-/// [`boxes`], none for a low thing.
+/// [`boxes`], none for a low thing or one whose boxes the world laid along its line.
 fn solid_boxes(tree: &Tree, h: Handle, frame: Handle) -> Vec<Solid> {
-    unless_low(boxes(tree, h, frame))
+    match tree.node(h) {
+        Some(n) if !crate::borders::laid(&n) => unless_low(boxes(tree, h, frame)),
+        _ => Vec::new(),
+    }
 }
 
 /// A thing's own boxes, or none when all of them together span less than [`LOW`] in height: it is no solid here.
@@ -752,26 +778,58 @@ fn bounds<'a>(solids: impl Iterator<Item = &'a Solid>) -> [i64; 4] {
     })
 }
 
+/// A node's own boxes, none for a low thing, and its top on its legs.
+type Shape = (Vec<Solid>, Option<(Solid, i64)>);
+
+fn shape(tree: &Tree, h: Handle, ground: Handle) -> Shape {
+    let x = xform_to(tree, h, ground).ok();
+    let top = x.and_then(|x| top_of(tree, h, &x));
+    (solid_boxes(tree, h, ground), top)
+}
+
+/// Node `h` with all it holds: their ids, and the boxes and tops on legs of those that are not carried in it.
+struct Whole {
+    ids: BTreeSet<Id>,
+    own: Vec<Solid>,
+    tops: Vec<(Solid, i64)>,
+}
+
+fn whole(tree: &Tree, h: Handle, ground: Handle) -> Whole {
+    let (mut ids, mut own, mut tops) = (BTreeSet::new(), Vec::new(), Vec::new());
+    let mut stack = vec![h];
+    while let Some(at) = stack.pop() {
+        stack.extend(tree.children(at).unwrap_or(&[]));
+        ids.extend(tree.node(at).map(|n| n.id()));
+        if at == h || !carried(tree, at) {
+            let (boxes, top) = shape(tree, at, ground);
+            own.extend(boxes);
+            tops.extend(top);
+        }
+    }
+    Whole { ids, own, tops }
+}
+
 /// Whether things `a` and `b` stood through each other on `tree` (the world before the change).
 fn stood_through(tree: &Tree, ground: Handle, a: Id, b: Id) -> bool {
     let (Some(a), Some(b)) = (tree.handle(a), tree.handle(b)) else {
         return false;
     };
-    let read = |h| {
-        let top = xform_to(tree, h, ground)
-            .ok()
-            .and_then(|x| top_of(tree, h, &x));
-        (solid_boxes(tree, h, ground), top)
-    };
-    let ((sa, ta), (sb, tb)) = (read(a), read(b));
-    let over = |s: &[Solid], top: &Option<(Solid, i64)>| {
-        top.as_ref()
-            .is_some_and(|(u, y)| s.iter().any(|s| crosses(s, u, *y).is_some()))
+    let [a, b] = [a, b].map(|h| shape(tree, h, ground));
+    cross((&a.0, a.1.as_ref()), (&b.0, b.1.as_ref()))
+}
+
+/// Whether one of two shapes goes through the other.
+fn cross(
+    (sa, ta): (&[Solid], Option<&(Solid, i64)>),
+    (sb, tb): (&[Solid], Option<&(Solid, i64)>),
+) -> bool {
+    let over = |s: &[Solid], top: Option<&(Solid, i64)>| {
+        top.is_some_and(|(u, y)| s.iter().any(|s| crosses(s, u, *y).is_some()))
     };
     sa.iter()
         .any(|s| sb.iter().any(|o| through(s, o).is_some()))
-        || over(&sa, &tb)
-        || over(&sb, &ta)
+        || over(sa, tb)
+        || over(sb, ta)
 }
 
 /// Whether plan bounds `a` and `b` (`[x0, z0, x1, z1]`) overlap.
@@ -794,7 +852,7 @@ fn plan_bounds(ring: &[[i64; 2]; 4]) -> [i64; 4] {
 
 /// Where boxes `a` and `b` overlap by more than [`TOUCH`] in height and in plan (the separating axes of their two
 /// rings), the middle of the overlap's bounds; None when they only touch or are apart.
-fn through(a: &Solid, b: &Solid) -> Option<[i64; 3]> {
+pub(crate) fn through(a: &Solid, b: &Solid) -> Option<[i64; 3]> {
     let (y0, y1) = (a.y0.max(b.y0), a.y1.min(b.y1));
     if y1 - y0 <= TOUCH {
         return None;
@@ -1081,6 +1139,7 @@ mod tests {
             reads: Vec::new(),
             parents: Vec::new(),
             geometry: BTreeMap::new(),
+            stood: None,
         }
     }
 
@@ -1677,7 +1736,8 @@ mod tests {
         );
     }
 
-    /// A part of `changes` by the world, each in an effect of its own node's (the ground's for a node it makes).
+    /// A part of `changes` by the world, each in an effect of its own node's (the ground's for a node it makes, a link's
+    /// first end's for a link).
     fn part_of(copy: &Replica, ground: Id, changes: Vec<Change>) -> Part {
         let next = copy.tree().to_state().next;
         let effects = changes
@@ -1686,6 +1746,7 @@ mod tests {
             .map(|(i, change)| {
                 let node = match &change {
                     Change::Reparent { node, .. } => *node,
+                    Change::Link { ends, .. } => ends[0],
                     _ => ground,
                 };
                 Effect {
@@ -1717,7 +1778,8 @@ mod tests {
 
     /// #8463: a change the open ground takes only in its tiles reads again under it only what the change names, and
     /// finds what reading every thing again finds: a crate moved through the table with the tiles, a thing made
-    /// through it, a thing made far off, and the tiles alone. A ground changed in another field is read whole.
+    /// through it, a thing made far off, and the tiles alone. So of a change that names the ground as the end of a
+    /// doorway, with its tiles or without (#10130). A ground changed in another field is read whole.
     #[test]
     fn a_ground_changed_only_in_its_tiles_finds_what_reading_every_thing_finds() {
         let (copy, ground, table, crate_, kind) = world();
@@ -1751,8 +1813,30 @@ mod tests {
             },
             pose: on_ground(-30 * M + 200_000),
         };
+        let doorway = || Change::Link {
+            link: Id::new(Scope([0xd1; 16]), 9).unwrap(),
+            ty: Name::new("test:doorway").unwrap(),
+            ends: [crate_, ground],
+            owner: End::First,
+            audience: Audience::Everyone,
+        };
         let cases: Vec<(&str, Vec<Change>, usize)> = vec![
-            ("the crate moved through the table", vec![tiles(), moved], 1),
+            (
+                "the crate moved through the table",
+                vec![tiles(), moved.clone()],
+                1,
+            ),
+            (
+                "the crate moved, with a doorway of its own",
+                vec![moved.clone(), doorway()],
+                1,
+            ),
+            (
+                "the crate moved, with a doorway and the tiles",
+                vec![tiles(), moved, doorway()],
+                1,
+            ),
+            ("a doorway alone", vec![doorway()], 0),
             (
                 "a thing made through the table",
                 vec![tiles(), made(1, -30 * M)],
@@ -1770,7 +1854,8 @@ mod tests {
                 "{what}: read in part"
             );
             let fast = overlaps(copy.tree(), copy.header(), ground, &part).unwrap();
-            let whole = overlaps_read(copy.tree(), copy.header(), ground, &part, false).unwrap();
+            let whole =
+                overlaps_read(copy.tree(), copy.header(), ground, &part, (false, true)).unwrap();
             assert_eq!(fast, whole, "{what}: the same overlaps");
             assert_eq!(fast.len(), n, "{what}: {fast:?}");
             if n > 0 {
@@ -1781,15 +1866,17 @@ mod tests {
             }
         }
         // A ground changed in another field than its tiles is read whole.
-        let outline = Change::Set {
+        let outline = || Change::Set {
             node: ground,
             field: crate::ground::scene::F_OUTLINE,
             to: Value::Array(Vec::new()),
             by: None,
         };
-        let part = part_of(&copy, ground, vec![tiles(), outline]);
-        let mut after = copy.tree().frozen();
-        after.apply(copy.header(), &part).unwrap();
-        assert!(untouched(copy.tree(), &after, ground, &part).is_none());
+        for changes in [vec![tiles(), outline()], vec![doorway(), outline()]] {
+            let part = part_of(&copy, ground, changes);
+            let mut after = copy.tree().frozen();
+            after.apply(copy.header(), &part).unwrap();
+            assert!(untouched(copy.tree(), &after, ground, &part).is_none());
+        }
     }
 }

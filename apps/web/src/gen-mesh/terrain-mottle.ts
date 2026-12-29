@@ -19,10 +19,10 @@ function worker(): Worker | null {
   return w;
 }
 /** Mottle `idx` of a sector's colours: `apply(colours)` gets the finished array (now, or when the worker answers). */
-export function mottleSector(rgb: Float64Array, xz: Float64Array, idx: Uint32Array, colours: Float32Array, apply: (out: Float32Array) => void) {
-  const now = () => { mottleColors(rgb, xz, colours, idx); apply(colours); };
+export function mottleSector(rgb: Float64Array, xz: Float64Array, idx: Uint32Array, colours: Float32Array, apply: (out: Float32Array) => void, palette?: string) {
+  const now = () => { mottleColors(rgb, xz, colours, idx, palette); apply(colours); };
   const ww = worker(); if (!ww) { now(); return; }
   const id = ++next, copy = colours.slice();
   waits.set(id, (out) => { if (out) apply(out); else now(); });
-  try { ww.postMessage({ id, rgb, xz, idx, base: copy }, [rgb.buffer, xz.buffer, idx.buffer, copy.buffer]); } catch { waits.delete(id); now(); }
+  try { ww.postMessage({ id, rgb, xz, idx, base: copy, palette }, [rgb.buffer, xz.buffer, idx.buffer, copy.buffer]); } catch { waits.delete(id); now(); }
 }

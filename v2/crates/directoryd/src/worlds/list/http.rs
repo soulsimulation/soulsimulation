@@ -306,7 +306,7 @@ pub fn route(req: &Request, app: &App) -> Answer {
         }
         Err(e) => {
             let status = match e.name {
-                "start-failed" | "world-starting" => 503,
+                "start-failed" | "world-starting" | super::PAUSED | super::NO_ANSWER => 503,
                 "time-zone-invalid" => 400,
                 name => fault(name).unwrap_or(409),
             };

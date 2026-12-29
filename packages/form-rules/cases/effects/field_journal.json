@@ -224,7 +224,7 @@
           "receipt": "r9",
           "expect": {
             "verdict": "no",
-            "reason": "field_differs",
+            "reason": "not_enough",
             "need": 1
           }
         },

@@ -18,6 +18,8 @@
 //!   [`BOUNDS_MOST_MM`];
 //! - `kind.floor-outside`: a record that declares floors, stairs or ladders with no `geometry.bounds_mm`, or a floor
 //!   that reaches outside them (#6859);
+//! - `kind.building`: a `building` section that can't be built as it stands ([`super::building`], #11540), named by the
+//!   row; one with too many rows is `kind.too-many`, and one whose floors span too much `kind.too-large`;
 //! - `kind.place-outside`: a record with a slot that admits a body and no `geometry.bounds_mm`, or such a slot whose
 //!   point, or the space its other bodies take (`fits_mm`), reaches outside them (#6877); a length of such a place
 //!   past [`BOUNDS_MOST_MM`] is `kind.too-large`;
@@ -32,17 +34,24 @@
 //! - `kind.slot-one-point`, `kind.slot-places`, `kind.slot-hang` (#7748): a thing slot of several at one point with no
 //!   `places_mm`; `places_mm` not one distinct place for each thing a thing slot of several admits; `hang` on a slot
 //!   that does not admit things, or without `fits_mm` ([`slot_places_within`], a new definition only: [`read_new`]);
+//! - `kind.too-many`: over [`SLOT_PLACES_MOST`] places in one slot for things, over [`PLACES_MOST`] in all such slots, or
+//!   over [`SOLIDS_MOST`] rows in `geometry.solids_mm` (a new definition only: [`read_new`]); a building has at most
+//!   [`super::building::SOLIDS_MOST`];
+//! - `kind.invalid`, a new definition only ([`read_new`]): a number anywhere in it past [`NUMBER_MOST`], or a length,
+//!   a speed or a time past what a world can hold ([`most_of`]);
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
 //! - `kind.field-reserved`: a state field numbered like a field the engine keeps on things ([`crate::fields`]: the
 //!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
 //!   one of the import's 1 to 27 (27 names the entry a thing borrows);
 //! - `kind.collision`: the same full name is already defined (by a node with other bytes, or already the same);
-//! - `kind.in-use`: removing a kind that placed things still use, or that another definition's form creates (in
+//! - `kind.in-use`: removing a kind that placed things still use, or that another definition's form creates, or one of
+//!   whose own movements another definition names (#10933) (in
 //!   `edit::check`, and again on the live copy in `edit::confirm`);
 //! - `kind.effects`: a form's effect the world would refuse every time it ran ([`effects_checked`]): a `create` of a
 //!   kind the world neither pins nor defines, or into a slot that does not admit it, or of a kind with solids into a
 //!   slot (a made thing is not judged for what it would bury, so only one made into a hand has solids), or forms that
-//!   start each other by timer sooner than [`TIMER_LEAST_US`] in a ring.
+//!   start each other by timer sooner than [`TIMER_LEAST_US`] in a ring; or, by the world's edit checker, that sets a
+//!   made thing a field its kind has not or a value the field does not take ([`super::state::made`], #11041).
 //!
 //! The record's `forms` are checked by the same entry checker content entries pass (the form runner's, which runs in
 //! the world's edit checker); the client's checker checks the rest.
@@ -54,6 +63,7 @@ use crate::ids::{Hash, Purpose};
 use crate::rules::json::{self, Value as Json};
 use crate::tree::Tree;
 use crate::world_model::{Kind, parse_kinds, plain};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -77,10 +87,35 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
-const SECTIONS: [&str; 20] = [
-    "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
-    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew",
+const SECTIONS: [&str; 24] = [
+    "from",
+    "format",
+    "kind",
+    "owner",
+    "state",
+    "links",
+    "points",
+    "slots",
+    "children",
+    "geometry",
+    "motion",
+    "loose",
+    "forms",
+    "roles",
+    "looks",
+    "text",
+    "card",
+    "howtos",
+    "ground",
+    "crew",
+    "roams",
+    "moves",
+    "reactions",
+    "building",
 ];
+/// What is said of a `vehicle` section, also where a file brings the record along.
+const OWN_VEHICLE: &str = "nothing a creator makes can be driven or steered yet: leave the vehicle section out and it \
+     stands where it is put; to drive, place a vehicle of the world's library";
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];
 
@@ -114,9 +149,11 @@ pub struct Defined {
     /// What the kind is as ground cover, when its record says (`ground`, section 25, #8371), checked as a boot kind's
     /// is ([`crate::world_model::cover_of`]).
     pub cover: Option<crate::world_model::Cover>,
+    /// Its own movements (#10933, `moves`), each named `<full>/<movement>`, as `entry` names them in its steps and roles.
+    pub moves: Vec<crate::moves::Move>,
 }
 
-type Why = (&'static str, String);
+pub(super) type Why = (&'static str, String);
 
 fn invalid<T>(why: impl Into<String>) -> Result<T, Why> {
     Err(("kind.invalid", why.into()))
@@ -158,13 +195,20 @@ fn timed_checked(entry: &Json) -> Result<(), Why> {
 /// A state field of the record and one of its values, `{"field", "is"}`: a role part's `while` and a role's `turn`
 /// (souls#7921). `is` names a value of a bool, enum or int field; left out only where `own` is given (a role's name)
 /// and the field is an enum one of whose values is that name.
-fn field_is(w: &Json, state: Option<&Json>, own: Option<&str>, p: &str) -> Result<(), Why> {
+/// A key it doesn't hold is told to `odd`.
+fn field_is(
+    w: &Json,
+    state: Option<&Json>,
+    own: Option<&str>,
+    p: &str,
+    odd: &dyn Fn(String) -> Result<(), Why>,
+) -> Result<(), Why> {
     let at = |path: String, why: &str| invalid(format!("{path}: {why}"));
     let Some(o) = w.obj() else {
         return at(p.to_owned(), "an object: {\"field\", \"is\"}");
     };
     if let Some((k, _)) = o.iter().find(|(k, _)| k != "field" && k != "is") {
-        return at(format!("{p}.{k}"), "not a key it holds");
+        odd(format!("{p}.{k}"))?;
     }
     let Some(fd) = w
         .get("field")
@@ -199,8 +243,18 @@ fn field_is(w: &Json, state: Option<&Json>, own: Option<&str>, p: &str) -> Resul
 /// with its `now` line and `lasts_s`, `howtos`), each failure refused `kind.invalid` naming its path (#7307). A role is
 /// a link of the kind to a body or a Soul, needed `required`, `replaceable` or `optional`, its members at the kind's
 /// own body slots (`this`) or near it (`here`, `within_mm`, with slots of its own or a shape).
-fn activity_checked(entry: &Json) -> Result<(), Why> {
+///
+/// A key none of them holds is refused in a new record (`newer` none); one a world holds may be of a newer version
+/// (#11180), so there it is written down in `newer`, by where it stands, and the rest is checked as ever.
+fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Result<(), Why> {
     let at = |path: String, why: &str| invalid(format!("{path}: {why}"));
+    let odd = |path: String| match newer {
+        Some(words) => {
+            words.borrow_mut().push(path);
+            Ok(())
+        }
+        None => at(path, "not a key it holds"),
+    };
     let name = |v: Option<&Json>| {
         v.and_then(Json::str).is_some_and(|n| {
             let mut c = n.chars();
@@ -209,12 +263,9 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
         })
     };
     let whole = |v: Option<&Json>, least: i128| matches!(v, Some(Json::Int(n)) if *n >= least);
-    let only = |o: &[(String, Json)], keys: &[&str], p: &str| match o
-        .iter()
-        .find(|(k, _)| !keys.contains(&k.as_str()))
-    {
-        Some((k, _)) => at(format!("{p}.{k}"), "not a key it holds"),
-        None => Ok(()),
+    let only = |o: &[(String, Json)], keys: &[&str], p: &str| {
+        (o.iter().filter(|(k, _)| !keys.contains(&k.as_str())))
+            .try_for_each(|(k, _)| odd(format!("{p}.{k}")))
     };
     if let Some(f) = entry.get("from") {
         let ok = f
@@ -308,6 +359,11 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
                 _ => {}
             }
             let link = links.and_then(|l| l.get(role));
+            // No link of that name: no role, but a line of a newer version, as `now` and `lasts_s` once were.
+            if link.is_none() && newer.is_some() {
+                odd(p)?;
+                continue;
+            }
             if !matches!(
                 link.and_then(|l| l.get("from")).and_then(Json::str),
                 Some("body" | "soul")
@@ -323,11 +379,25 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
             only(
                 o,
                 &[
-                    "need", "least", "turns", "crew", "places", "move", "on_beat", "follows",
-                    "open", "part", "turn", "leads",
+                    "need", "least", "turns", "crew", "places", "move", "moves", "on_beat",
+                    "follows", "open", "part", "turn", "leads", "handed",
                 ],
                 &p,
             )?;
+            // #10932: what an act's step may offer whoever holds it, and whose. A word of it this version doesn't know
+            // is one of the role's (#11180).
+            if let Some(h) = v.get("handed") {
+                let mut h = h.clone();
+                if newer.is_some()
+                    && let Json::Obj(words) = &mut h
+                {
+                    only(words, &super::handed::WORDS, &format!("{p}.handed"))?;
+                    words.retain(|(k, _)| super::handed::WORDS.contains(&k.as_str()));
+                }
+                if let Err((under, why)) = super::handed::role_checked(entry, &h) {
+                    return at(format!("{p}.handed{under}"), &why);
+                }
+            }
             // #5434: a role whose members are apart from the activity's crew says `crew: false`.
             if v.get("crew").is_some_and(|c| *c != Json::Bool(false)) {
                 return at(format!("{p}.crew"), "false, or left out");
@@ -372,8 +442,17 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
                     "one of required, replaceable, optional",
                 );
             }
-            if v.get("move").is_some() && !name(v.get("move")) {
-                return at(format!("{p}.move"), "a move of content/moves, by name");
+            let of_a_kind = |m: &Json| {
+                m.str()
+                    .is_some_and(|m| super::own_moves::parts(m).is_some())
+            };
+            if v.get("move")
+                .is_some_and(|m| !name(Some(m)) && !of_a_kind(m))
+            {
+                return at(
+                    format!("{p}.move"),
+                    "a movement by its name, or one of another kind by its full name",
+                );
             }
             if let Some(part) = v.get("part") {
                 let pp = format!("{p}.part");
@@ -407,14 +486,14 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
                     return at(format!("{pp}.on_beat"), "true, or left out");
                 }
                 if let Some(w) = part.get("while") {
-                    field_is(w, state, None, &format!("{pp}.while"))?;
+                    field_is(w, state, None, &format!("{pp}.while"), &odd)?;
                 }
             }
             // souls#7921: when it is this role's turn: a state field and its value, the shape a part's `while` has;
             // `is` left out, an enum field one of whose values is the role's own name. Only its shape is checked here:
             // the world publishes the field, and a member's client reads the turn from it.
             if let Some(t) = v.get("turn") {
-                field_is(t, state, Some(role), &format!("{p}.turn"))?;
+                field_is(t, state, Some(role), &format!("{p}.turn"), &odd)?;
             }
             // souls#7922: the other roles this one leads (a deck's player leads the dancers): the roles whose part or play
             // waits on its holder. Only the names are checked: a member's client names the lead when nobody holds it.
@@ -575,7 +654,7 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
 }
 
 /// The record with its objects' keys in order, recursively; a number that is not whole is refused.
-fn canonical(v: &Json) -> Result<Json, Why> {
+pub(super) fn canonical(v: &Json) -> Result<Json, Why> {
     Ok(match v {
         Json::Num(t) => return invalid(format!("{t}: numbers are whole (mm, mdeg, permille)")),
         Json::Arr(a) => Json::Arr(a.iter().map(canonical).collect::<Result<_, _>>()?),
@@ -597,8 +676,32 @@ pub fn full_name(kind: &str, bytes: &[u8]) -> String {
 }
 
 /// Reads a record as sent (JSON text, any key order), checks it and gives its canonical form (see the module's notes).
-/// `boot` holds the namespaces the world's boot kinds use.
+/// `boot` holds the namespaces the world's boot kinds use. Its entry's amounts are each within the most of its
+/// kind ([`most_of`]): one past it, in a record a world holds from before, is read as that; its bytes, its full name
+/// and the numbers its fields and links go by stay as they are. A word this version doesn't know is no reason to drop
+/// it either (#11180, [`super::newer`]): its entry says which acts and roles are refused for one.
 pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
+    read_as(sent, boot, Whose::Held)
+}
+
+/// [`read`] of a record somebody brings in a file: a word this version doesn't know is refused, as in a new one.
+pub fn read_given(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
+    read_as(sent, boot, Whose::Given)
+}
+
+/// Where a record comes from: a world holds it, a file brings it, or somebody defines it now.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    Held,
+    Given,
+    New,
+}
+
+/// [`read`]; a `new` record's numbers are asked for too ([`numbers_within`]), after the numbers with a rule of
+/// their own (a state field's `n`, the bounds, a body's place), which are refused by that rule's name, and its movements
+/// ([`super::own_moves::check`]), while it still names its own as it was sent.
+fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Defined, Why> {
+    let (new, held) = (whose == Whose::New, whose == Whose::Held);
     if sent.len() > ENTRY_MOST {
         return Err((
             "kind.too-large",
@@ -606,20 +709,33 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
         ));
     }
     let text = std::str::from_utf8(sent).or_else(|_| invalid("a record is UTF-8 JSON"))?;
-    let entry = canonical(&json::parse(text).or_else(|e| invalid(format!("not JSON: {e}")))?)?;
+    let mut entry = canonical(&json::parse(text).or_else(|e| invalid(format!("not JSON: {e}")))?)?;
     if entry.get("format").and_then(Json::str) != Some("souls-entry/1") {
         return invalid("format is souls-entry/1");
     }
+    // What a record is known by is all of it, the words nobody knows here too.
+    let bytes = entry.to_json().into_bytes();
+    let newer = RefCell::new(match held {
+        true => super::newer::sections_out(&mut entry, &SECTIONS),
+        false => Vec::new(),
+    });
     if let Some((key, _)) = entry
         .obj()
         .unwrap_or(&[])
         .iter()
         .find(|(k, _)| !SECTIONS.contains(&k.as_str()))
     {
+        // #11169: whoever makes a cart or a boat to drive it is told what is so, and what to do.
+        if key == "vehicle" {
+            return invalid(OWN_VEHICLE);
+        }
         return invalid(format!("a creator's kind has no {key} section"));
     }
     // #9006: where its crew stands, as a boot kind's entry says it.
     super::crew::Crew::read(&entry).or_else(invalid)?;
+    super::roams::Roams::read(&entry).or_else(invalid)?;
+    // What it begins by itself, each as an act of the world's (#2853).
+    super::reactions::read_in(&mut entry, held.then_some(&newer)).or_else(invalid)?;
     let name = entry.get("kind").and_then(Json::str).unwrap_or("");
     let Some((ns, _)) = name.split_once(':') else {
         return invalid("kind is namespace:name");
@@ -693,18 +809,47 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
             format!("geometry.bounds_mm {big:?} is over {BOUNDS_MOST_MM} mm"),
         ));
     }
-    if let Some(v) = entry.get("geometry").and_then(|g| g.get("solids_mm")) {
+    // What follows a state of the thing (#11564): with it, no box at all may be what always stands.
+    super::follows::fits(&entry).or_else(invalid)?;
+    let none = |v: &Json| super::follows::any(&entry) && v.arr().is_some_and(<[Json]>::is_empty);
+    if let Some(v) = entry
+        .get("geometry")
+        .and_then(|g| g.get("solids_mm"))
+        .filter(|v| !none(v))
+    {
         own_solids(v)?;
     }
-    activity_checked(&entry)?;
+    activity_checked(&entry, held.then_some(&newer))?;
     timed_checked(&entry)?;
-    let bytes = entry.to_json().into_bytes();
     if bytes.len() > ENTRY_MOST {
         return Err((
             "kind.too-large",
             format!("{} bytes, over {ENTRY_MOST}", bytes.len()),
         ));
     }
+    // Each place a body takes (a slot that admits a body: a seat, a bed's side) lies within its bounds, and every
+    // length the world reads for it is bounded ([`places_within`]), so a god's chair gets its seat as a boot chair does.
+    places_within(&entry)?;
+    let full = full_name(name, &bytes);
+    let name = name.to_owned();
+    let name = name.as_str();
+    // #11540: what a building of it holds. A record the world has from before that this version would refuse keeps its
+    // place, without its storeys, as one with a section nobody knows.
+    if let Err(why) = super::building::check(&entry, bounds_of(&entry)) {
+        if !held {
+            return Err(why);
+        }
+        if let Json::Obj(all) = &mut entry {
+            all.retain(|(k, _)| k != super::building::KEY);
+        }
+        newer.borrow_mut().push(super::building::KEY.to_owned());
+    }
+    // From here on every amount is within its most, so the kind and the entry say the same.
+    if new {
+        numbers_within(&entry, "", TOP)?;
+        super::own_moves::check(&entry).or_else(invalid)?;
+    }
+    within_most(&mut entry);
     // The meaning the kind loader reads: the record less its forms, its roles and what sits beside it.
     let meaning = Json::Obj(
         entry
@@ -712,7 +857,17 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
             .unwrap_or(&[])
             .iter()
             .filter(|(k, _)| {
-                !["forms", "roles", "looks", "text", "card", "ground"].contains(&k.as_str())
+                ![
+                    "forms",
+                    "roles",
+                    "looks",
+                    "text",
+                    "card",
+                    "ground",
+                    "moves",
+                    "reactions",
+                ]
+                .contains(&k.as_str())
             })
             .map(|(k, v)| {
                 // The parts a page draws sit beside the bounds the loader reads.
@@ -765,17 +920,34 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
         floors_within(&entry, &ways)?;
         kind.children.insert(super::ways::FLOOR.to_owned());
     }
-    // Each place a body takes (a slot that admits a body: a seat, a bed's side) lies within its bounds, and every
-    // length the world reads for it is bounded ([`places_within`]), so a god's chair gets its seat as a boot chair does.
-    places_within(&entry)?;
+    // One that says what a building of it holds (#11540) admits its floors and its doors, as a house of the library.
+    if super::building::has(&entry) {
+        let holds = [super::ways::FLOOR, "thing"].map(str::to_owned);
+        kind.children.extend(holds);
+    }
+    // One walked along its line gets its floor from the world (#11070).
+    if super::ways::Deck::read(&entry).or_else(invalid)?.is_some() {
+        kind.children.insert(super::ways::FLOOR.to_owned());
+    }
+    // One that stands up along its line has its boxes from the world (#11141): a word that can't be read is refused.
+    super::ways::Border::read(&entry).or_else(invalid)?;
+    // And one that is a doorway by itself, a gate.
+    super::ways::Gateway::read(&entry).or_else(invalid)?;
     let cover = cover_in(&entry, name)?;
+    // #10933: from here on a movement of its own is known by its full name, wherever the record names it.
+    let moves = super::own_moves::moves(&entry, &full);
+    super::own_moves::resolve(&mut entry, &full);
+    if held {
+        super::newer::mark(&mut entry, newer.into_inner());
+    }
     Ok(Defined {
-        full: full_name(name, &bytes),
+        full,
         bytes,
         kind,
         entry,
         state,
         cover,
+        moves,
     })
 }
 
@@ -803,12 +975,424 @@ fn cover_in(entry: &Json, name: &str) -> Result<Option<crate::world_model::Cover
 
 /// A new definition as a creator sends it (an edit's define, a form's make of one): [`read`], then the rules that came
 /// after records were first stored, which only a new definition meets (#7748, [`slot_places_within`]: a thing slot of
-/// several names a place for each). A stored record is read by [`read`] alone, so a revision kept before keeps its bytes
-/// and is still found (`stored`, [`kinds_in`], [`entry_named`]).
+/// several names a place for each; #10175, [`tops_within`]: its tops read, and lie within it; #10391,
+/// [`not_too_many`]: no more places and boxes than a kind may have; #10434, #10440,
+/// [`numbers_within`]: no number past the most of its kind; [`acts_spelled`]: its acts and their arguments by names an
+/// act is sent with; [`texts_plain`]: every other text of it is a plain word;
+/// [`super::act_words`]: each made of words the world reads, and doing something; #10933,
+/// [`super::own_moves::check`]: its own movements within their limits, and every movement it names one there is). A
+/// stored record is read by [`read`] alone, so a revision kept before keeps its bytes and is still found (`stored`,
+/// [`kinds_in`], [`entry_named`]).
 pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
-    let d = read(sent, boot)?;
+    let d = read_as(sent, boot, Whose::New)?;
+    acts_spelled(&d.entry)?;
+    texts_plain(&d.entry)?;
+    super::act_words::acts_worded(&d.entry)?;
+    effect_words_checked(&d.entry)?;
+    super::newer::acts_known(&d.entry)?;
+    super::reactions::no_ring(&[(&d.full, &d.entry)], &d.full)?;
+    not_too_many(&d.entry)?;
     slot_places_within(&d.entry)?;
+    tops_within(&d.entry)?;
     Ok(d)
+}
+
+/// The most a number of a kind's record is, either way from 0 (#10434): the whole numbers every reader of a record,
+/// a page's as well as the world's, holds exactly.
+pub const NUMBER_MOST: i128 = 9_007_199_254_740_991;
+
+/// The most a length of a record is (#10440), mm, a number named `..._mm`: 100 km, farther than a world reaches across.
+pub const LENGTH_MOST_MM: i128 = 100_000_000;
+/// The most a length of the thing itself is, mm: 1 km, as its bounds ([`BOUNDS_MOST_MM`]).
+pub const OWN_LENGTH_MOST_MM: i128 = BOUNDS_MOST_MM as i128;
+/// The sections that say how a thing itself is laid out, whose lengths are its own: its body, and where on it its points,
+/// slots, areas and crew are. A length anywhere else is how far off somebody or something may be.
+pub const OWN_SECTIONS: [&str; 5] = ["geometry", "points", "slots", "areas", "crew"];
+/// The most a speed is, mm a second (`..._mm_s`): 100 m/s.
+pub const SPEED_MOST_MM_S: i128 = 100_000;
+/// The most a time is, µs (`us`, `..._us`): a year. A point in time (`set_us`, `from_us`, `to_us`) isn't one.
+pub const TIME_MOST_US: i128 = 365 * DAY_S * 1_000_000;
+/// The most a step of an act waits (`us` in a step), and what a record says in ms or s (`..._ms`, `lasts_s`, `for_s`): a
+/// day.
+const DAY_S: i128 = 24 * 60 * 60;
+
+/// The names of the lengths of a drawn shape (`looks.shape`, #10471), whole mm that don't say so: the page's own list
+/// (`creator-kinds.ts`, `SHAPE_LENGTH`: also an outline's openings and top, and the width `w` of a face), and the cells
+/// of what is laid out.
+pub const DRAWN_LENGTHS: [&str; 20] = [
+    "at", "size", "r", "r2", "h", "round", "profile", "path", "polygon", "holes", "top", "p",
+    "pivot", "width", "height", "depth", "first", "column", "row", "w",
+];
+/// The most a drawn shape's stretch (`scale`) is, permille: ten times.
+pub const DRAWN_SCALE_MOST: i128 = 10_000;
+
+/// The part of a record a number is in, as far as its most goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The record itself, outside every section.
+    Whole,
+    /// One of [`OWN_SECTIONS`].
+    Own,
+    /// `looks`, outside its shape.
+    Looks,
+    /// `looks.shape`.
+    Drawn,
+    Other,
+}
+
+/// Where a number of a record stands: the name it, or the list it is in, is under; whether that is in a step of an act;
+/// and the part of the record.
+#[derive(Clone, Copy, Debug)]
+pub struct Under<'a> {
+    pub key: &'a str,
+    pub step: bool,
+    pub part: Part,
+}
+
+/// A whole record, under no name.
+pub const TOP: Under<'static> = Under {
+    key: "",
+    step: false,
+    part: Part::Whole,
+};
+
+impl Under<'_> {
+    /// Where what is named `key` in the object here stands; `step`: the object is a step of an act.
+    pub fn named<'a>(&self, key: &'a str, step: bool) -> Under<'a> {
+        let part = match (self.part, key) {
+            (Part::Whole, k) if OWN_SECTIONS.contains(&k) => Part::Own,
+            (Part::Whole, "looks") => Part::Looks,
+            (Part::Whole, _) => Part::Other,
+            (Part::Looks, "shape") => Part::Drawn,
+            (Part::Looks, _) => Part::Other,
+            (part, _) => part,
+        };
+        Under { key, step, part }
+    }
+}
+
+/// The most a number of a record is, either way from 0, and what it is, by where it stands: its unit is in its name
+/// (#10440).
+pub fn most_of(at: Under) -> (i128, &'static str) {
+    let Under { key, step, part } = at;
+    match key {
+        "set_us" | "from_us" | "to_us" => (NUMBER_MOST, "a whole number"),
+        "us" if step => (DAY_S * 1_000_000, "a wait of a day at most"),
+        "lasts_s" | "for_s" => (DAY_S, "a time of a day at most"),
+        k if k.ends_with("_mm_s") => (SPEED_MOST_MM_S, "a speed of 100 m/s at most"),
+        "scale" if part == Part::Drawn => (DRAWN_SCALE_MOST, "a stretch of ten times at most"),
+        k if part == Part::Own && k.ends_with("_mm")
+            || part == Part::Drawn && DRAWN_LENGTHS.contains(&k) =>
+        {
+            (OWN_LENGTH_MOST_MM, "a length of 1 km at most")
+        }
+        k if k.ends_with("_mm") => (LENGTH_MOST_MM, "a length of 100 km at most"),
+        k if k == "us" || k.ends_with("_us") => (TIME_MOST_US, "a time of a year at most"),
+        k if k.ends_with("_ms") => (DAY_S * 1_000, "a time of a day at most"),
+        _ => (NUMBER_MOST, "a whole number"),
+    }
+}
+
+/// The least such a number of a new record is: as far below 0 as its most is above, but for how far off somebody or
+/// something may be (`within_mm`), which is 1 mm or more.
+pub fn least_of(at: Under) -> i128 {
+    match at.key {
+        "within_mm" => 1,
+        _ => -most_of(at).0,
+    }
+}
+
+/// `kind.invalid` (#10434, #10440): every number of a record is within the range of its kind ([`least_of`],
+/// [`most_of`]); one that is not is named by where it stands (`forms.pour.needs.0.at_least`). `on` is [`Under`].
+fn numbers_within(v: &Json, at: &str, on: Under) -> Result<(), Why> {
+    let under = |k: &str| match at {
+        "" => k.to_owned(),
+        _ => format!("{at}.{k}"),
+    };
+    match v {
+        Json::Int(n) => {
+            let ((most, what), least) = (most_of(on), least_of(on));
+            if (least..=most).contains(n) {
+                return Ok(());
+            }
+            invalid(format!(
+                "{at}: {n} is not {what}, from {least} to {most}; next: write a number in that \
+                 range"
+            ))
+        }
+        Json::Arr(a) => {
+            for (i, v) in a.iter().enumerate() {
+                numbers_within(v, &under(&i.to_string()), on)?;
+            }
+            Ok(())
+        }
+        Json::Obj(o) => {
+            let step = v.get("step").is_some();
+            o.iter()
+                .try_for_each(|(k, v)| numbers_within(v, &under(k), on.named(k, step)))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The sections that number what is in them: the `n` of a state field and of a link type is what the world knows it by,
+/// no amount, so a stored record's stays as it is.
+const NUMBERED: [&str; 2] = ["state", "links"];
+
+/// Each number of a record past the most of its kind ([`most_of`]) as that ([`read`]), but for the numbers its fields
+/// and links go by ([`NUMBERED`]).
+fn within_most(entry: &mut Json) {
+    let Json::Obj(sections) = entry else { return };
+    for (section, v) in sections {
+        let on = TOP.named(section, false);
+        match v {
+            Json::Obj(all) if NUMBERED.contains(&section.as_str()) => {
+                for (name, v) in all {
+                    at_most(v, on.named(name, false), Some("n"));
+                }
+            }
+            _ => at_most(v, on, None),
+        }
+    }
+}
+
+/// [`within_most`] of `v`, which stands at `on`, but for the number `but` of it.
+fn at_most(v: &mut Json, on: Under, but: Option<&str>) {
+    let step = v.get("step").is_some();
+    match v {
+        Json::Int(n) => {
+            let (most, _) = most_of(on);
+            *n = (*n).clamp(-most, most);
+        }
+        Json::Arr(a) => a.iter_mut().for_each(|v| at_most(v, on, None)),
+        Json::Obj(o) => {
+            for (k, v) in o.iter_mut().filter(|(k, _)| Some(k.as_str()) != but) {
+                at_most(v, on.named(k, step), None);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The most places one slot for things has (#10391): the library's most is 20, a wardrobe's rail.
+pub const SLOT_PLACES_MOST: usize = 64;
+/// The most places all the slots for things of a kind have together (#10391), one with no `places_mm` counted as one:
+/// the library's most is 43, a deck's.
+pub const PLACES_MOST: usize = 256;
+/// The most walk boxes a kind lists (#10391, `geometry.solids_mm`): the library's most is 7.
+pub const SOLIDS_MOST: usize = 64;
+/// The most roles an activity has (#10932): the library's most is 5, a band's.
+pub const ROLES_MOST: usize = 12;
+/// The most letters of a role's name (#10932): the library's longest has 13.
+pub const ROLE_NAME_MOST: usize = 32;
+
+/// A form and each argument it takes is asked for by its name, in one word (`fill:<thing> amount=2`): a small letter,
+/// then small letters, digits and `_`, as every kind of the library spells them. A name spelled otherwise is one no act
+/// can be sent with.
+fn acts_spelled(entry: &Json) -> Result<(), Why> {
+    let spelled = |name: &str| {
+        name.starts_with(|c: char| c.is_ascii_lowercase())
+            && (name.chars()).all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    let names = |v: Option<&Json>| -> Vec<String> {
+        let all = v.and_then(Json::obj).unwrap_or(&[]).iter();
+        all.map(|(k, _)| k.clone()).collect()
+    };
+    let no = |what: &str, name: &str| {
+        // A long one is shown by its start, so the rule is still in the words however they are cut.
+        let mut shown: String = name.chars().take(40).collect();
+        if shown.len() < name.len() {
+            shown.push('…');
+        }
+        invalid(format!(
+            "{what} {shown:?} is no name an act is sent with: a small letter first, then small letters, digits and _"
+        ))
+    };
+    for form in names(entry.get("forms")) {
+        if !spelled(&form) {
+            return no("the form", &form);
+        }
+        let takes = entry.get("forms").and_then(|f| f.get(&form)?.get("takes"));
+        if let Some(arg) = names(takes).iter().find(|a| !spelled(a)) {
+            return no(&format!("{form}'s argument"), arg);
+        }
+    }
+    Ok(())
+}
+
+/// The signs that no plain word holds, wherever they stand, the curly quotes with the
+/// straight ones.
+const SIGNS: &str = "!\"$&'()*;<=>?[\\]`{|}‘’‚‛“”„‟";
+
+/// The first sign in `text` that no plain word holds: one of [`SIGNS`], a line's end or another
+/// control sign, or at a word's start `#`, `~` and `-`. A number below zero is none, nor is a `-` by
+/// itself.
+fn sign_in(text: &str) -> Option<char> {
+    let starts = |word: &str| {
+        let first = word.chars().next()?;
+        let rest = &word[first.len_utf8()..];
+        let number = rest.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+        (matches!(first, '#' | '~') || matches!(first, '-' | '–' | '—' | '―') && !number)
+            .then_some(first)
+    };
+    let sign = |c: &char| SIGNS.contains(*c) || c.is_control();
+    (text.chars().find(sign)).or_else(|| text.split(char::is_whitespace).find_map(starts))
+}
+
+/// `text` as it could be written instead: `_` where such signs stand, and none before a word.
+fn without_signs(text: &str) -> String {
+    let odd = |c: char| SIGNS.contains(c) || c.is_control();
+    let words = text.split(' ').map(|word| {
+        let word = word.trim_start_matches(['#', '~', '-', '–', '—', '―']);
+        let parts: Vec<&str> = word.split(odd).filter(|p| !p.is_empty()).collect();
+        parts.join("_")
+    });
+    let words: Vec<String> = words.filter(|w| !w.is_empty()).collect();
+    words.join(" ").chars().take(40).collect()
+}
+
+/// `text`, at `at` of a record, is a plain word, or several ([`sign_in`]).
+fn text_plain(text: &str, at: &str) -> Result<(), Why> {
+    let Some(sign) = sign_in(text) else {
+        return Ok(());
+    };
+    // A long one is shown by its start, so the rule is still in the words however they are cut.
+    let mut shown: String = text.chars().take(40).collect();
+    if shown.len() < text.len() {
+        shown.push('…');
+    }
+    let instead = match without_signs(text) {
+        w if sign_in(&w).is_some() || w.is_empty() => "write a word of letters".to_owned(),
+        w => format!("{w:?} would do"),
+    };
+    invalid(format!(
+        "{at}: {shown:?} has {sign:?}, which no name or value may hold there; {instead}"
+    ))
+}
+
+/// The names and values of a kind are plain words: a slot, a choice, a default, a value a need asks
+/// for. So is each key of a new record and each text in it ([`text_plain`]). Free are the texts only
+/// people or the page read: `text`, `looks`, a card's tags and a list of drawn parts, whose `when` is written with such
+/// signs. A colour's value in `geometry` is `#` and its digits. It asks the whole record, so a section or a word that
+/// comes later is under it too. The operator's own import ([`read_given`]) isn't asked.
+fn texts_plain(entry: &Json) -> Result<(), Why> {
+    fn walk(v: &Json, at: &str, free: bool) -> Result<(), Why> {
+        let colour = |s: &str| {
+            let hex = s.strip_prefix('#').filter(|_| at.starts_with("geometry."));
+            hex.is_some_and(|h| h.len() <= 8 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        };
+        match v {
+            Json::Str(s) if !free && !colour(s) => text_plain(s, at),
+            Json::Arr(a) => {
+                let free = free || matches!(at, "card.tags" | "geometry.parts");
+                let mut rows = a.iter().enumerate();
+                rows.try_for_each(|(i, v)| walk(v, &format!("{at}.{i}"), free))
+            }
+            Json::Obj(o) => o.iter().try_for_each(|(k, v)| {
+                text_plain(k, at)?;
+                walk(v, &format!("{at}.{k}"), free)
+            }),
+            _ => Ok(()),
+        }
+    }
+    let sections = entry.obj().unwrap_or(&[]);
+    (sections.iter()).try_for_each(|(k, v)| walk(v, k, matches!(k.as_str(), "text" | "looks")))
+}
+
+/// `kind.too-many` (#10391): a kind has at most [`SLOT_PLACES_MOST`] places in a slot for things, [`PLACES_MOST`] in all
+/// of them, [`SOLIDS_MOST`] boxes and [`ROLES_MOST`] roles (#10932), each role by a name of at most [`ROLE_NAME_MOST`]
+/// letters.
+fn not_too_many(entry: &Json) -> Result<(), Why> {
+    let no = |why: String| Err(("kind.too-many", why));
+    let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+    let mut all = 0;
+    for (name, d) in slots {
+        if d.get("admits").and_then(Json::str) != Some("thing") {
+            continue;
+        }
+        let places = d.get("places_mm").and_then(Json::arr);
+        let n = places.map_or(1, <[Json]>::len);
+        if n > SLOT_PLACES_MOST {
+            return no(format!(
+                "slots.{name}.places_mm has {n} places; a slot has at most {SLOT_PLACES_MOST}"
+            ));
+        }
+        all += n;
+    }
+    if all > PLACES_MOST {
+        return no(format!(
+            "its slots for things have {all} places in all; a kind has at most {PLACES_MOST}"
+        ));
+    }
+    let boxes = entry.get("geometry").and_then(|g| g.get("solids_mm"));
+    let boxes = boxes.and_then(Json::arr).map_or(0, <[Json]>::len);
+    let of_states = super::follows::read(entry).unwrap_or_default();
+    let boxes = boxes + of_states.iter().map(|w| w.solids.len()).sum::<usize>();
+    // A building's walls have a limit of their own (#11540).
+    if boxes > SOLIDS_MOST && !super::building::has(entry) {
+        return no(format!(
+            "geometry.solids_mm has {boxes} boxes; a kind has at most {SOLIDS_MOST}"
+        ));
+    }
+    let roles = entry.get("roles").and_then(Json::obj).unwrap_or(&[]).iter();
+    let named = roles.map(|(n, _)| n.as_str());
+    let roles: Vec<&str> = named.filter(|n| *n != "now" && *n != "lasts_s").collect();
+    if roles.len() > ROLES_MOST {
+        return no(format!(
+            "roles has {} roles; an activity has at most {ROLES_MOST}",
+            roles.len()
+        ));
+    }
+    if let Some(long) = roles.iter().find(|n| n.len() > ROLE_NAME_MOST) {
+        let start: String = long.chars().take(ROLE_NAME_MOST).collect();
+        return invalid(format!(
+            "roles.{start}…: a role's name is a short plain word, {ROLE_NAME_MOST} letters at most"
+        ));
+    }
+    Ok(())
+}
+
+/// The most tops an entry states (#10175).
+const TOPS_MOST: usize = 16;
+/// How far a stated top may reach past `geometry.bounds_mm`, mm: a drawn edge a little past a rounded size.
+const TOP_PAST_MM: i64 = 50;
+
+/// #10175: `geometry.tops`, where a record states it, is a list of 1 to [`TOPS_MOST`] tops that read
+/// ([`super::ways::Top::all`]), each within the record's `geometry.bounds_mm` but for [`TOP_PAST_MM`]: tops lie within
+/// their thing. Every length here is within [`BOUNDS_MOST_MM`], so no sum overflows.
+fn tops_within(entry: &Json) -> Result<(), Why> {
+    let Some(stated) = entry.get("geometry").and_then(|g| g.get("tops")) else {
+        return Ok(());
+    };
+    if !stated
+        .arr()
+        .is_some_and(|rows| (1..=TOPS_MOST).contains(&rows.len()))
+    {
+        return invalid(format!(
+            "geometry.tops is a list of 1 to {TOPS_MOST} tops, each of top_mm, size_mm and at_mm, or left out"
+        ));
+    }
+    let tops = super::ways::Top::all(entry).or_else(invalid)?;
+    let Some([w, h, d]) = bounds_of(entry) else {
+        return invalid(
+            "a record that states geometry.tops states geometry.bounds_mm [x, y, z] in whole mm"
+                .to_owned(),
+        );
+    };
+    for (k, t) in tops.iter().enumerate() {
+        let within = |at: i64, size: i64, span: i64| 2 * at.abs() + size <= span + 2 * TOP_PAST_MM;
+        if !within(t.at[0], t.size[0], w)
+            || !within(t.at[1], t.size[1], d)
+            || t.top > h + TOP_PAST_MM
+        {
+            return invalid(format!(
+                "geometry.tops row {k}: top {} mm, size {:?} mm at {:?} mm reaches outside geometry.bounds_mm \
+                 [{w}, {h}, {d}]; a top lies within the thing's bounds",
+                t.top, t.size, t.at
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `kind.floor-outside` (#6859): a record that declares ways states its `geometry.bounds_mm` `[x, y, z]`, and each of
@@ -1199,8 +1783,23 @@ pub fn creates(entry: &Json) -> Vec<&str> {
 /// holds, `x[].y` of each object in the list `x`. `change` and `event` belong to every effect ([`ANY_EFFECT_WORDS`]).
 /// The entry check (`tools/entry/format.mjs`) takes the same words and says which of them go together: both are tested
 /// against `packages/form-rules/cases/words/effects.json`, so a word added on one side alone fails.
-pub const EFFECT_WORDS: [(&str, &[&str]); 8] = [
+pub const EFFECT_WORDS: [(&str, &[&str]); 11] = [
     ("set", &["field", "field.arg", "to", "to.arg", "by", "rate"]),
+    ("add", &["field", "by"]),
+    (
+        "draw",
+        &[
+            "outcomes",
+            "outcomes[].name",
+            "outcomes[].weight",
+            "outcomes[].weight.field",
+            "outcomes[].event",
+            "outcomes[].set",
+            "outcomes[].set[].field",
+            "outcomes[].set[].to",
+            "outcomes[].set[].to.arg",
+        ],
+    ),
     ("reparent", &["what", "what.arg", "into", "into.arg"]),
     ("link", &["link", "from", "from.next"]),
     ("unlink", &["link", "from", "to", "to.next"]),
@@ -1216,7 +1815,11 @@ pub const EFFECT_WORDS: [(&str, &[&str]); 8] = [
         ],
     ),
     ("remove", &["what", "what.arg", "what.held"]),
-    ("timer", &["form", "after_us", "keep_pending"]),
+    (
+        "timer",
+        &["form", "after_us", "after_us.arg", "keep_pending"],
+    ),
+    ("offer", &["what", "what.held", "to", "to.link"]),
     (
         "transfer",
         &[
@@ -1266,7 +1869,7 @@ pub fn effect_words_checked(entry: &Json) -> Result<(), Why> {
                     format!("{at}.change: {what}; it knows {}", changes.join(", ")),
                 ));
             };
-            words_known(e, words, "", &at)?;
+            words_known(e, &ANY_EFFECT_WORDS, words, "", &at)?;
         }
         Ok(())
     };
@@ -1286,15 +1889,17 @@ pub fn effect_words_checked(entry: &Json) -> Result<(), Why> {
     Ok(())
 }
 
-/// Each word of `v`, an object at `under` (`""`, `"from."`, `"set[]."`) of an effect whose words are `words`, is one of
-/// them, and so in each object it holds; `at` is where `v` stands in the record. A list with no words of its own in
-/// `words` (a list field's whole value) holds the author's own names and is not asked.
-fn words_known(v: &Json, words: &[&str], under: &str, at: &str) -> Result<(), Why> {
-    let any: &[&str] = if under.is_empty() {
-        &ANY_EFFECT_WORDS
-    } else {
-        &[]
-    };
+/// Each word of `v`, an object at `under` (`""`, `"from."`, `"set[]."`) of an effect, a need, a step or the like whose
+/// words are `any` and, by their path, `words`, is one of them, and so in each object it holds; `at` is where `v` stands in
+/// the record. A list with no words of its own in `words` (a list field's whole value) holds the author's own names and is
+/// not asked.
+pub(super) fn words_known(
+    v: &Json,
+    any: &[&str],
+    words: &[&str],
+    under: &str,
+    at: &str,
+) -> Result<(), Why> {
     let known = || {
         let own = words
             .iter()
@@ -1317,12 +1922,12 @@ fn words_known(v: &Json, words: &[&str], under: &str, at: &str) -> Result<(), Wh
             ));
         }
         match held {
-            Json::Obj(_) => words_known(held, words, &format!("{under}{word}."), &here)?,
+            Json::Obj(_) => words_known(held, &[], words, &format!("{under}{word}."), &here)?,
             Json::Arr(items) => {
                 let under = format!("{under}{word}[].");
                 if words.iter().any(|w| w.starts_with(&under)) {
                     for (i, item) in items.iter().enumerate() {
-                        words_known(item, words, &under, &format!("{here}.{i}"))?;
+                        words_known(item, &[], words, &under, &format!("{here}.{i}"))?;
                     }
                 }
             }
@@ -1330,6 +1935,97 @@ fn words_known(v: &Json, words: &[&str], under: &str, at: &str) -> Result<(), Wh
         }
     }
     Ok(())
+}
+
+/// The most full names said for a kind that a `create` names without its hash, or with another's.
+const FITS_SAID: usize = 3;
+
+/// Which forms start which sooner than the least, and how soon, µs.
+type Quick<'a> = BTreeMap<&'a str, BTreeMap<&'a str, i128>>;
+
+/// What form `f` writes on its thing: each field, and the value where it is always the same one.
+fn written(f: &Json) -> Vec<(&str, Option<Json>)> {
+    fn list<'a>(v: &'a Json, key: &str) -> &'a [Json] {
+        v.get(key).and_then(Json::arr).unwrap_or(&[])
+    }
+    fn field(v: &Json) -> Option<&str> {
+        v.get("field").and_then(Json::str)
+    }
+    let mut out = Vec::new();
+    for e in list(f, "effects") {
+        match e.get("change").and_then(Json::str) {
+            Some("set" | "add") => {
+                let to = e.get("to").filter(|v| v.obj().is_none());
+                let to = to.map(|v| super::reactions::held(None, Some(v)));
+                out.extend(field(e).map(|n| (n, to)));
+            }
+            // Any of its outcomes may be the one.
+            Some("draw") => {
+                let sets = list(e, "outcomes").iter().flat_map(|o| list(o, "set"));
+                out.extend(sets.filter_map(|s| Some((field(s)?, None))));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The reactions of `entry` to a change of its own that its forms begin, each at once: `(form, reaction)`. A form that
+/// writes one same value begins one only where the world by itself (a reaction, a timer of `quick`) writes another too:
+/// a gate that only shuts itself again comes to rest.
+fn begun<'a>(entry: &'a Json, quick: &Quick<'a>) -> Vec<(&'a str, &'a str)> {
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    let mut reacts = super::reactions::of(entry);
+    reacts.retain(|r| r.on == super::reactions::On::Changed);
+    let forms: Vec<_> = (forms.iter())
+        .map(|(name, f)| (name.as_str(), written(f)))
+        .collect();
+    let by_itself = |name: &str| {
+        reacts.iter().any(|r| r.name == name) || quick.values().any(|to| to.contains_key(name))
+    };
+    let own: Vec<_> = (forms.iter())
+        .filter(|(name, _)| by_itself(name))
+        .flat_map(|(_, writes)| writes)
+        .collect();
+    let mut out = Vec::new();
+    for (form, writes) in &forms {
+        for r in &reacts {
+            let begins = writes.iter().any(|(field, to)| {
+                let other = || own.iter().any(|(f, v)| f == field && v != to);
+                let taken = to.as_ref().is_none_or(|v| r.takes(v) && other());
+                r.field.as_deref() == Some(*field) && taken
+            });
+            if begins {
+                let act = forms.iter().find(|(name, _)| *name == r.name);
+                out.extend(act.map(|(name, _)| (*form, *name)));
+            }
+        }
+    }
+    out
+}
+
+/// The forms of `entry` that change what stands of it, by a state `followed` names, or start one that does by `quick`.
+fn lays<'a>(
+    entry: &'a Json,
+    followed: &[super::follows::While],
+    quick: &Quick<'a>,
+) -> Vec<&'a str> {
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    let stands = |field: &str| followed.iter().any(|w| w.field == field);
+    let mut lays: Vec<&str> = (forms.iter())
+        .filter(|(_, f)| written(f).iter().any(|(field, _)| stands(field)))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    loop {
+        let more: Vec<&str> = (quick.iter())
+            .filter(|(form, to)| !lays.contains(form) && to.keys().any(|t| lays.contains(t)))
+            .map(|(form, _)| *form)
+            .collect();
+        if more.is_empty() {
+            return lays;
+        }
+        lays.extend(more);
+    }
 }
 
 /// A new record's forms' effects: one with a word the world does not know is refused `kind.invalid`
@@ -1351,16 +2047,50 @@ pub fn effects_checked(
     let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
     // The quick timers: form to the forms it starts sooner than the least, and how soon.
     // Parallel timers between two forms count once, at the soonest (a negative one, refused when it runs, as 0).
-    let mut quick: BTreeMap<&str, BTreeMap<&str, i128>> = BTreeMap::new();
+    let mut quick = Quick::new();
+    let offers = |e: &Json| e.get("change").and_then(Json::str) == Some("offer");
+    // A state that boxes follow (#11564) makes the walkers a new map each time: what changes one comes round again no
+    // sooner than [`super::follows::LEAST_US`].
+    let followed = super::follows::read(entry).unwrap_or_default();
+    let most = match followed.is_empty() {
+        true => TIMER_LEAST_US,
+        false => super::follows::LEAST_US,
+    };
     for (form, f) in forms {
+        // #10932: a stage is a form without its kind's roles, so there is nobody it could offer to.
+        for stage in f.get("stages").and_then(Json::arr).unwrap_or(&[]) {
+            let effects = stage.get("effects").and_then(Json::arr).unwrap_or(&[]);
+            if effects.iter().any(offers) {
+                return no(format!(
+                    "{form}: offers in a stage; next: offer in a form of its own"
+                ));
+            }
+        }
         for e in f.get("effects").and_then(Json::arr).unwrap_or(&[]) {
             match e.get("change").and_then(Json::str) {
+                Some("offer") => {
+                    if let Err((under, why)) = super::handed::offered(entry, f, e) {
+                        return no(format!("{form}: offer.{under}: {why}"));
+                    }
+                }
                 Some("create") => {
                     let made = e.get("kind").and_then(Json::str).unwrap_or("");
                     let Some(k) = kinds.get(made) else {
-                        return no(format!(
-                            "{form}: creates {made}, a kind this world neither pins nor defines (its full name)"
-                        ));
+                        // The kinds of that name here, each by the full name to write (#11041).
+                        let fits: Vec<&str> = (kinds.keys().map(String::as_str))
+                            .filter(|k| plain(k) == plain(made))
+                            .take(FITS_SAID)
+                            .collect();
+                        return no(if fits.is_empty() {
+                            format!(
+                                "{form}: creates {made}, a kind this world neither pins nor defines (its full name)"
+                            )
+                        } else {
+                            format!(
+                                "{form}: creates {made}: write the full name, {}",
+                                fits.join(" or ")
+                            )
+                        });
                     };
                     let into = e.get("into").and_then(Json::str).unwrap_or("");
                     if matches!(into, "actor_hand" | "here") {
@@ -1387,9 +2117,14 @@ pub fn effects_checked(
                     }
                 }
                 Some("timer") => {
-                    if let (Some(to), Some(Json::Int(us))) =
-                        (e.get("form").and_then(Json::str), e.get("after_us"))
-                        && *us < i128::from(TIMER_LEAST_US)
+                    // One given with the act may be the shortest there is.
+                    let us = match e.get("after_us") {
+                        Some(Json::Int(us)) => Some(us),
+                        Some(Json::Obj(_)) => Some(&1),
+                        _ => None,
+                    };
+                    if let (Some(to), Some(us)) = (e.get("form").and_then(Json::str), us)
+                        && *us < i128::from(most)
                     {
                         let soonest = quick
                             .entry(form.as_str())
@@ -1403,9 +2138,20 @@ pub fn effects_checked(
             }
         }
     }
+    let mut laying = Vec::new();
+    if !followed.is_empty() {
+        for (form, reaction) in begun(entry, &quick) {
+            quick.entry(form).or_default().insert(reaction, 0);
+        }
+        laying = lays(entry, &followed, &quick);
+    }
     // A ring of quick timers: the shortest way back to each form (Dijkstra over the forms), so the search is
     // polynomial in the record however many timers it has.
     for start in quick.keys() {
+        let least = match laying.contains(start) {
+            true => super::follows::LEAST_US,
+            false => TIMER_LEAST_US,
+        };
         let mut best: BTreeMap<&str, i128> = BTreeMap::from([(*start, 0)]);
         let mut due = std::collections::BinaryHeap::from([std::cmp::Reverse((0i128, *start))]);
         while let Some(std::cmp::Reverse((spent, at))) = due.pop() {
@@ -1414,12 +2160,16 @@ pub fn effects_checked(
             }
             for (to, us) in quick.get(at).into_iter().flatten() {
                 let spent = spent + (*us).max(0);
-                if spent >= i128::from(TIMER_LEAST_US) {
+                if spent >= i128::from(least) {
                     continue;
                 }
                 if to == start {
                     return no(format!(
-                        "{start}: starts itself again by timer within {spent} µs, under {TIMER_LEAST_US}"
+                        "{start}: starts itself again by timer within {spent} µs, under {least}{}",
+                        match least == TIMER_LEAST_US {
+                            true => "",
+                            false => ", the least for one that sets a state geometry.while names",
+                        }
                     ));
                 }
                 if best.get(to).is_none_or(|b| spent < *b) {
@@ -1452,7 +2202,7 @@ pub fn under_open(entry: &Json) -> bool {
 /// as a boot kind's section 7 gives one ([`super::place::Geometry`]), so walkers go round it and the safety rule
 /// judges it. `None` for a record with no bounds.
 ///
-/// A thing lower than [`super::place::FLAT`] (#5916) gets a box as high as what it draws ([`drawn_top_mm`]) when it
+/// A thing lower than [`super::place::FLAT`] (#5916) gets boxes as high as what it draws ([`low_boxes`]) when it
 /// can't be carried ([`carried_kind`]): the ground stands a body on its top when it is wide enough, and walks it round
 /// when it is not (`sim::ground::scene::box_tops`), so a low platform from the kit is stood on and a body is never
 /// inside it. One that can be carried (a plate, a sheet of paper), or that draws nothing measured (a place an activity
@@ -1462,8 +2212,18 @@ pub fn under_open(entry: &Json) -> bool {
 /// frame: field 12's rows, as the import writes a seeded thing's from its model) gives those instead, so a thing with
 /// gaps (a rack frame's two posts) is walked through where a seeded one is. A list [`read`] would refuse gives none:
 /// a creator's record with one is never committed, and a content entry's are checked by its tests.
+///
+/// Boxes that stand only while a state of the thing says so (#11564, [`super::follows`]) are given as at its defaults.
+///
+/// A thing the world itself moves (`roams`, #10179) has none: it goes out of everybody's way and is in nobody's.
 pub fn solids_of(entry: &Json) -> Option<Value> {
+    if entry.get("roams").is_some() {
+        return None;
+    }
     let g = entry.get("geometry")?;
+    if super::follows::any(entry) {
+        return Some(super::follows::Now::of(entry, &|_| None, 1_000_000)?.solids);
+    }
     if let Some(v) = g.get("solids_mm") {
         return own_solids(v).ok();
     }
@@ -1488,12 +2248,103 @@ pub fn solids_of(entry: &Json) -> Option<Value> {
             b[1] = b[1].max(super::place::FLAT + 1);
         }
     } else if o.walk.is_none() {
-        o.walk = drawn_top_mm(entry)
-            .map(|top| top.min(h))
-            .filter(|top| *top > 0)
-            .map(|top| [w / 2, top, d / 2]);
+        return low_boxes(entry, [w, h, d]);
     }
     o.solids()
+}
+
+/// The least width of a part that a body stands on, mm: a body's footprint, as the ground has it
+/// (`sim::ground::scene::FOOTPRINT`).
+pub const FOOTPRINT_MM: i64 = 360;
+/// The most boxes a low thing gets for its higher parts; one with more keeps the one box, at its highest.
+const LOW_PARTS: usize = 16;
+/// How far a part must rise over the rest to be a step of its own, mm: less is walked as the rest
+/// (`sim::ground::scene::SUNK`).
+const LOW_RISE: i64 = 10;
+
+/// The boxes of a thing of `bounds` mm lower than [`super::place::FLAT`] that can't be carried, as field 12's rows
+/// (#5916, #11395): one over all of it, as high as most of its outline is drawn ([`drawn_parts`], from the highest
+/// down until they cover half of the bounds), and one of its own for each higher part wide enough to be stood on. So
+/// a small part that stands up (a pillow on a mat, a kerb along a street) lifts nobody off the rest, and nobody's
+/// foot is in a part it could stand on. Where the shapes never cover half, or nothing rises more than [`LOW_RISE`] over
+/// the rest, the one box is as high as the highest. A thing with floors of its own (`geometry.floors`) gets the first box
+/// alone: the import cuts one box, and no more, away where they are.
+fn low_boxes(entry: &Json, [w, h, d]: [i64; 3]) -> Option<Value> {
+    let parts = drawn_parts(entry)?;
+    let highest = parts.first()?.top.min(h);
+    let half = w.saturating_mul(d) / 2;
+    let mut covered = 0i64;
+    let most = parts
+        .iter()
+        .find(|p| {
+            covered = covered.saturating_add(p.area);
+            covered >= half
+        })
+        .map_or(highest, |p| p.top.min(h));
+    let most = if highest <= most + LOW_RISE {
+        highest
+    } else {
+        most
+    };
+    let mut rows = vec![[0, 0, w / 2, d / 2, 0, 0, most]];
+    let foot = FOOTPRINT_MM / 2;
+    rows.extend(
+        parts
+            .iter()
+            .filter(|p| p.top.min(h) > most + LOW_RISE && p.half.iter().all(|x| *x >= foot))
+            .map(|p| {
+                [
+                    p.at[0],
+                    p.at[1],
+                    p.half[0],
+                    p.half[1],
+                    p.yaw,
+                    0,
+                    p.top.min(h),
+                ]
+            }),
+    );
+    if rows.len() > 1 + LOW_PARTS {
+        rows = vec![[0, 0, w / 2, d / 2, 0, 0, highest]];
+    }
+    if entry
+        .get("geometry")
+        .and_then(|g| g.get("floors"))
+        .is_some()
+    {
+        rows.truncate(1);
+    }
+    rows.retain(|r| r[6] > 0);
+    let int = |n: &i64| match u64::try_from(*n) {
+        Ok(u) => Value::Uint(u),
+        Err(_) => Value::Nint(n.unsigned_abs() - 1),
+    };
+    (!rows.is_empty()).then(|| {
+        let row = |r: &[i64; 7]| Value::Array(r.iter().map(int).collect());
+        Value::Array(rows.iter().map(row).collect())
+    })
+}
+
+/// The one box that a low thing of this record was given before a small high part stopped lifting all of it (#11397):
+/// over all of it, as high as the highest it draws. `None` for a thing that is not low, or gets no box as one
+/// ([`solids_of`]).
+pub fn low_box_at_its_highest(entry: &Json) -> Option<Value> {
+    let g = entry.get("geometry")?;
+    if g.get("solids_mm").is_some() || carried_kind(entry) {
+        return None;
+    }
+    let mut mm = g.get("bounds_mm")?.arr()?.iter().map(|v| match v {
+        Json::Int(n) => i64::try_from(*n).ok(),
+        _ => None,
+    });
+    let [w, h, d] = [mm.next()??, mm.next()??, mm.next()??];
+    if h >= super::place::FLAT {
+        return None;
+    }
+    let top = drawn_parts(entry)?.first()?.top.min(h);
+    let row = [0, 0, w / 2, d / 2, 0, 0, top].map(|n| u64::try_from(n).ok().map(Value::Uint));
+    let row: Option<Vec<Value>> = row.into_iter().collect();
+    (top > 0).then_some(Value::Array(vec![Value::Array(row?)]))
 }
 
 /// Whether a thing of this record can be carried (#5916): it has a `grip` point, a `take` form, or a crew to carry or
@@ -1543,12 +2394,22 @@ pub fn carried_kinds<'a>(entries: impl IntoIterator<Item = &'a Json>) -> BTreeMa
         .collect()
 }
 
-/// The top of what a thing of this record draws, mm above its origin (#5916): the highest of its shapes, a kit's
-/// `geometry.parts` or a drawn look's `looks.shape.shapes`. A box or a rounded box is centred on its `at` (its top
-/// half its `size` above it), a cylinder or a cone stands on it (its top its `h` above it), as the kit measures its
-/// bounds. `None` when it draws no shapes, or any shape is of another kind, turned off the level (`pitch`, `roll`) or
-/// scaled: a top not measured is never guessed.
-pub fn drawn_top_mm(entry: &Json) -> Option<i64> {
+/// One level shape a thing draws: its top over the thing's origin, the ground it covers (mm²), its middle, its half
+/// sizes and its turn about the upright, mm and mdeg.
+struct LevelShape {
+    top: i64,
+    area: i64,
+    at: [i64; 2],
+    half: [i64; 2],
+    yaw: i64,
+}
+
+/// The shapes a thing of this record draws, the highest first (#5916): a kit's `geometry.parts` or a drawn look's
+/// `looks.shape.shapes`. A box or a rounded box is centred on its `at` (its top half its `size` above it), a cylinder
+/// or a cone stands on it (its top its `h` above it), as the kit measures its bounds. `None` when it draws no shapes,
+/// or any shape is of another kind, turned off the level (`pitch`, `roll`) or scaled: a top not measured is never
+/// guessed.
+fn drawn_parts(entry: &Json) -> Option<Vec<LevelShape>> {
     let shapes = entry
         .get("geometry")
         .and_then(|g| g.get("parts"))
@@ -1563,7 +2424,7 @@ pub fn drawn_top_mm(entry: &Json) -> Option<i64> {
         Json::Int(n) => i64::try_from(*n).ok(),
         _ => None,
     };
-    let mut top: Option<i64> = None;
+    let mut parts = Vec::with_capacity(shapes.len());
     for sh in shapes {
         let level = ["pitch", "roll"]
             .iter()
@@ -1571,15 +2432,38 @@ pub fn drawn_top_mm(entry: &Json) -> Option<i64> {
         if !level || sh.get("scale").is_some() {
             return None;
         }
-        let y = int(sh.get("at")?.arr()?.get(1)?)?;
-        let t = match sh.get("kind")?.str()? {
-            "box" | "rbox" => y + int(sh.get("size")?.arr()?.get(1)?)? / 2,
-            "cyl" | "cone" => y + int(sh.get("h")?)?,
+        let three = |k: &str| {
+            let v = sh.get(k)?.arr()?;
+            Some([int(v.first()?)?, int(v.get(1)?)?, int(v.get(2)?)?])
+        };
+        let [x, y, z] = three("at")?;
+        let (top, area, half) = match sh.get("kind")?.str()? {
+            "box" | "rbox" => {
+                let [w, h, d] = three("size")?;
+                (y + h / 2, w.saturating_mul(d), [w / 2, d / 2])
+            }
+            "cyl" | "cone" => {
+                // (by its wider end; a disc covers 3.14 of the square on its radius)
+                let r = ["r", "r2"]
+                    .iter()
+                    .filter_map(|k| sh.get(k).and_then(int))
+                    .max()?;
+                let area = r.saturating_mul(r).saturating_mul(314) / 100;
+                (y + int(sh.get("h")?)?, area, [r, r])
+            }
             _ => return None,
         };
-        top = Some(top.map_or(t, |m| m.max(t)));
+        let yaw = sh.get("yaw").and_then(int).unwrap_or(0).rem_euclid(360_000);
+        parts.push(LevelShape {
+            top,
+            area,
+            at: [x, z],
+            half,
+            yaw,
+        });
     }
-    top
+    parts.sort_by_key(|p| std::cmp::Reverse(p.top));
+    Some(parts)
 }
 
 /// `geometry.solids_mm` as field 12's rows. Each row is seven whole mm, `[cx, cz, hx, hz, yaw mdeg, y0, y1]`, its half
@@ -1587,15 +2471,20 @@ pub fn drawn_top_mm(entry: &Json) -> Option<i64> {
 /// a seeded thing's nine (the import's tag and `abs` after them) are refused by name, not read as seven. A value
 /// past [`BOUNDS_MOST_MM`] either way is `kind.too-large`, as a bound past it is, so the µm arithmetic stays in `i64`.
 fn own_solids(v: &Json) -> Result<Value, Why> {
+    solid_rows(v, "geometry.solids_mm")
+}
+
+/// [`own_solids`] of rows that stand elsewhere in the record, at `named`.
+pub(super) fn solid_rows(v: &Json, named: &str) -> Result<Value, Why> {
     let int = |n: i64| match u64::try_from(n) {
         Ok(u) => Value::Uint(u),
         Err(_) => Value::Nint(n.unsigned_abs() - 1),
     };
     const ROW: &str = "[cx, cz, hx, hz, yaw_mdeg, y0, y1]";
-    let rows = v.arr().filter(|a| !a.is_empty()).ok_or((
-        "kind.invalid",
-        format!("geometry.solids_mm is a list of rows {ROW}"),
-    ))?;
+    let rows = v
+        .arr()
+        .filter(|a| !a.is_empty())
+        .ok_or(("kind.invalid", format!("{named} is a list of rows {ROW}")))?;
     let mut out = Vec::with_capacity(rows.len());
     for (k, r) in rows.iter().enumerate() {
         let n: Vec<i128> = r
@@ -1608,28 +2497,26 @@ fn own_solids(v: &Json) -> Result<Value, Why> {
                     })
                     .collect()
             })
-            .ok_or((
-                "kind.invalid",
-                format!("geometry.solids_mm row {k} is whole mm {ROW}"),
-            ))?;
+            .ok_or(("kind.invalid", format!("{named} row {k} is whole mm {ROW}")))?;
         if n.len() == 9 {
             return invalid(format!(
-                "geometry.solids_mm row {k} has nine values, a seeded thing's (its tag and abs): a kind's row is {ROW}"
+                "{named} row {k} has nine values, a seeded thing's (its tag and abs): a kind's row is {ROW}"
             ));
         }
         let Ok([cx, cz, hx, hz, yaw, y0, y1]) = <[i128; 7]>::try_from(n) else {
-            return invalid(format!("geometry.solids_mm row {k} is seven values {ROW}"));
+            return invalid(format!("{named} row {k} is seven values {ROW}"));
         };
         let row = [cx, cz, hx, hz, yaw, y0, y1];
-        if let Some(big) = row.iter().find(|v| v.abs() > i128::from(BOUNDS_MOST_MM)) {
+        let most = i128::from(BOUNDS_MOST_MM);
+        if let Some(big) = row.iter().find(|v| !(-most..=most).contains(*v)) {
             return Err((
                 "kind.too-large",
-                format!("geometry.solids_mm row {k}: {big} is over {BOUNDS_MOST_MM} mm"),
+                format!("{named} row {k}: {big} is over {BOUNDS_MOST_MM} mm"),
             ));
         }
         if hx < 0 || hz < 0 || y0 < 0 || y1 <= y0 {
             return invalid(format!(
-                "geometry.solids_mm row {k}: half sizes and heights none below 0, the top above the bottom"
+                "{named} row {k}: half sizes and heights none below 0, the top above the bottom"
             ));
         }
         // Each is within ±BOUNDS_MOST_MM, so an i64.
@@ -1883,12 +2770,207 @@ mod tests {
         )
     }
 
+    /// A kind with a word in each place that holds a name or a value.
+    const BENCH: &str = r##"{"format": "souls-entry/1", "kind": "yard:bench", "owner": "thing",
+      "state": {"on": {"n": 28, "type": "bool", "default": false, "audience": {"rule": "everyone"}},
+        "way": {"n": 29, "type": "enum", "values": ["up", "low"], "default": "low", "audience": {"rule": "everyone"}},
+        "over": {"n": 30, "type": "timed", "default": {"value": 0, "per_s": 0, "set_us": 0}, "audience": {"rule": "everyone"}},
+        "rows": {"n": 31, "type": "list", "most": 4, "of": {"lane": {"type": "int"}}, "default": [], "audience": {"rule": "everyone"}},
+        "note": {"n": 32, "type": "text", "default": "blank", "audience": {"rule": "everyone"}}},
+      "links": {"holder": {"n": 1, "from": "body", "most": 1}},
+      "points": {"front": {"role": "stand", "at_mm": [0, 0, 700]}},
+      "slots": {"left": {"admits": "body", "posture": "sit", "at_mm": [0, 450, 0], "stand": "front"}},
+      "children": {"mat": {"kind": "yard:mat", "most": 1}},
+      "geometry": {"bounds_mm": [1200, 900, 1200],
+        "parts": {"lid": {"field": "on", "axis": "x", "pivot_mm": [0, 0, 0], "turn_mdeg": {"true": 9000, "false": 0}}}},
+      "forms": {"play": {"who": "anyone", "starts": "act", "steps": [{"step": "wait", "us": 1}],
+        "needs": [{"need": "state", "field": "way", "not": "gone", "says": "busy"},
+          {"need": "state", "field": "note", "is": "written"}],
+        "takes": {"tune": {"type": "value", "of": ["waltz", "jig"], "default": "reel"},
+          "times": {"type": "count", "default": 2}, "long": {"type": "duration", "default": 3},
+          "which": {"type": "field", "of": ["on"], "default": "that"},
+          "whom": {"type": "thing", "default": "me",
+            "select": {"of": "things", "in": "here", "anchor": "me", "order": "nearest", "rank": 1}}}}},
+      "text": {"busy": "It's busy; wait!"},
+      "looks": {"shape": {"palette": {"oak": "#8c6849"}, "shapes": [{"kind": "box", "when": "@on=1&!@way"}]}}}"##;
+
+    /// Each name and each value of a new record is a plain word, whichever it is; the
+    /// refusal names the place, the sign and a word that would do. A record stored before is read as it was.
+    #[test]
+    fn a_name_or_value_that_is_no_plain_word_is_refused() {
+        let asked = |sent: &str| read_new(sent.as_bytes(), &|_| false).map(|_| ());
+        assert_eq!(asked(BENCH), Ok(()));
+        // (what stands there, its place)
+        for (word, at) in [
+            (r#""over""#, "state"),
+            (r#""lane""#, "state.rows.of"),
+            (r#""blank""#, "state.note.default"),
+            (r#""holder""#, "links"),
+            (r#""front""#, "points"),
+            (r#""left""#, "slots"),
+            (r#""mat""#, "children"),
+            (r#""lid""#, "geometry.parts"),
+            (r#""jig""#, "forms.play.takes.tune.of.1"),
+            (r#""reel""#, "forms.play.takes.tune.default"),
+            (" 2}", "forms.play.takes.times.default"),
+            (" 3}", "forms.play.takes.long.default"),
+            (r#""that""#, "forms.play.takes.which.default"),
+            (r#""default": "me""#, "forms.play.takes.whom.default"),
+            (r#""gone""#, "forms.play.needs.0.not"),
+            (r#""written""#, "forms.play.needs.1.is"),
+            (r#""busy""#, "forms.play.needs.0.says"),
+            (r#""oak""#, "looks.shape.palette"),
+        ] {
+            for (odd, sign, instead) in [
+                ("a$b", '$', "a_b"),
+                ("a`b", '`', "a_b"),
+                ("a;b", ';', "a_b"),
+                ("a'b", '\'', "a_b"),
+                ("a’b", '’', "a_b"),
+                ("a\\nb", '\n', "a_b"),
+                ("-a", '-', "a"),
+                ("a -b", '-', "a b"),
+                ("#a", '#', "a"),
+            ] {
+                let there = match word {
+                    " 2}" | " 3}" => format!(" \"{odd}\"}}"),
+                    r#""default": "me""# => format!("\"default\": \"{odd}\""),
+                    _ => format!("\"{odd}\""),
+                };
+                let sent = BENCH.replace(word, &there);
+                assert_ne!(sent, BENCH, "{word}");
+                let (code, why) = asked(&sent).expect_err(&sent);
+                assert_eq!(code, "kind.invalid", "{word} as {odd}: {why}");
+                // Some are refused by the kind's loader already, which knows no such character there.
+                if !why.contains("is not a name") {
+                    let has = format!("has {sign:?}, ");
+                    let ends = format!("; {instead:?} would do");
+                    assert!(
+                        why.starts_with(&format!("{at}: ")),
+                        "{word} as {odd}: {why}"
+                    );
+                    assert!(why.contains(&has) && why.ends_with(&ends), "{why}");
+                }
+                let kept = read(sent.as_bytes(), &|_| false);
+                let old = kept.err().map(|(_, why)| why);
+                let known = old.as_ref().is_none_or(|why| why.contains("is not a name"));
+                assert!(known, "a stored one, {word} as {odd}: {old:?}");
+            }
+        }
+    }
+
+    /// What creators write today stays right: names in any spelling, a space, nothing at all,
+    /// and in a kit as the client sends it its tags, its colours, its parts' names and when each is drawn.
+    #[test]
+    fn a_harmless_text_is_taken() {
+        let asked = |sent: &str| read_new(sent.as_bytes(), &|_| false).map(|_| ());
+        // By this rule: another refuses some of them, as a space in a link's name, as it did before.
+        let plain = |sent: &str| texts_plain(&json::parse(sent).unwrap());
+        for word in ["over", "holder", "front", "left", "mat", "lid"] {
+            for other in ["top-shelf", "topShelf", "isOn", "2nd", "top shelf"] {
+                let sent = BENCH.replace(&format!("\"{word}\""), &format!("\"{other}\""));
+                assert_eq!(plain(&sent), Ok(()), "{word} as {other}");
+            }
+        }
+        for word in ["reel", "that", "gone"] {
+            for other in ["", "slow jig", "-5", "-0.5", "a - b"] {
+                let sent = BENCH.replace(&format!("\"{word}\""), &format!("\"{other}\""));
+                assert_eq!(plain(&sent), Ok(()), "{word} as {other:?}");
+            }
+        }
+        for word in ["blank", "written"] {
+            let sent = BENCH.replace(&format!("\"{word}\""), "\"\"");
+            assert_eq!(plain(&sent), Ok(()), "{word} as nothing");
+        }
+        let kit = |colour: &str| {
+            format!(
+                r##"{{"format": "souls-entry/1", "kind": "kit:chair", "owner": "thing",
+                  "geometry": {{"bounds_mm": [500, 900, 500], "palette": {{"{colour}": "#8c6849"}},
+                    "parts": [{{"kind": "box", "at_mm": [0, 400, 0], "size_mm": [500, 80, 500], "tint": "{colour}",
+                      "role": "back rest", "when": "!@lit"}},
+                      {{"kind": "box", "at_mm": [0, 800, 0], "size_mm": [500, 80, 500], "when": "@n>=2&@side=front"}}]}},
+                  "text": {{"name": "Chair"}}, "card": {{"tags": ["garden furniture", "children's"]}}}}"##
+            )
+        };
+        assert_eq!(asked(&kit("dark oak")), Ok(()));
+        let (_, why) = asked(&kit("oak!")).unwrap_err();
+        assert_eq!(
+            why,
+            "geometry.palette: \"oak!\" has '!', which no name or value may hold there; \"oak\" would do"
+        );
+    }
+
+    /// Every kind of the library may be defined anew as far as its texts go.
+    #[test]
+    fn the_librarys_texts_are_plain() {
+        let content = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content");
+        let (mut dirs, mut kinds) = (vec![content.join("kinds")], 0);
+        while let Some(dir) = dirs.pop() {
+            for at in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
+                if at.is_dir() {
+                    dirs.push(at);
+                } else if at.extension().is_some_and(|x| x == "json") {
+                    let mut entry = json::parse(&std::fs::read_to_string(&at).unwrap()).unwrap();
+                    if let Json::Obj(sections) = &mut entry {
+                        // What a creator's kind may have. A building's doors hold numbers for the page as one text
+                        // here (`params`), which a creator's can't.
+                        sections.retain(|(k, _)| {
+                            SECTIONS.contains(&k.as_str()) && k.as_str() != "building"
+                        });
+                    }
+                    texts_plain(&entry).unwrap_or_else(|e| panic!("{}: {e:?}", at.display()));
+                    kinds += 1;
+                }
+            }
+        }
+        assert!(kinds > 400, "{kinds} kinds read");
+    }
+
+    /// A form or an argument no act can be sent with is refused when the kind is defined, by its name; a record stored
+    /// before is read as it was.
+    #[test]
+    fn a_form_or_an_argument_no_act_can_name_is_refused() {
+        let sent = |form: &str, arg: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:glow", "owner": "thing",
+                    "forms": {{"{form}": {{"who": "anyone", "starts": "act", "steps": [{{"step": "wait", "us": 1}}],
+                        "takes": {{"{arg}": {{"type": "value", "of": ["low", "high"]}}}}}}}}}}"#
+            )
+        };
+        assert!(read_new(sent("light_2", "how").as_bytes(), &|_| false).is_ok());
+        for (form, arg, says) in [
+            ("light it", "how", "the form \"light it\" is no name"),
+            ("Light", "how", "the form \"Light\" is no name"),
+            ("2_light", "how", "the form \"2_light\" is no name"),
+            ("", "how", "the form \"\" is no name"),
+            (
+                "rest by the gate and wait a while until somebody comes",
+                "how",
+                "the form \"rest by the gate and wait a while until …\" is no name",
+            ),
+            (
+                "light",
+                "how much",
+                "light's argument \"how much\" is no name",
+            ),
+            ("light", "how=", "light's argument \"how=\" is no name"),
+        ] {
+            let (name, detail) = read_new(sent(form, arg).as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.invalid", "{form} {arg}");
+            assert!(detail.starts_with(says), "{detail}");
+            assert!(
+                read(sent(form, arg).as_bytes(), &|_| false).is_ok(),
+                "a stored one"
+            );
+        }
+    }
+
     /// #9535: a word the world does not know in an effect is refused when the kind is defined, with the word, where it
     /// stands and the words that would be right there; every word it knows passes.
     #[test]
     fn i9535_a_word_the_world_does_not_know_in_an_effect_is_refused_by_name() {
         let asked = |effects: &str| {
-            let d = read_new(sent_with(effects).as_bytes(), &|_| false).expect("a record");
+            let d = read_new(sent_with(effects).as_bytes(), &|_| false)?;
             effects_checked(&d.entry, &d.kind, &BTreeMap::new(), &BTreeMap::new())
         };
         for good in [
@@ -1920,13 +3002,13 @@ mod tests {
                 "forms.light.effects.0.set.0.too: this world does not know the word \"too\"; here it knows field, to",
             ),
             (
-                r#"{"change": "timer", "form": "light", "after_us": {"arg": "long"}, "event": "armed"}"#,
-                "forms.light.effects.0.after_us.arg: this world does not know the word \"arg\"; \
+                r#"{"change": "timer", "form": {"arg": "which"}, "after_us": 5, "event": "armed"}"#,
+                "forms.light.effects.0.form.arg: this world does not know the word \"arg\"; \
                  a plain value stands here, not an object",
             ),
             (
                 r#"{"change": "sett", "field": "lit", "to": true, "event": "lit"}"#,
-                "forms.light.effects.0.change: this world does not know the change \"sett\"; it knows set, reparent,",
+                "forms.light.effects.0.change: this world does not know the change \"sett\"; it knows set, add, draw,",
             ),
             (
                 r#"{"chnage": "set", "field": "lit", "to": true, "event": "lit"}"#,
@@ -1961,6 +3043,514 @@ mod tests {
         assert!(effect_words_checked(&d.entry).is_err(), "refused when new");
         let kept = stored(&d.full, &d.bytes).expect("found by its full name");
         assert_eq!((&kept.bytes, &kept.entry), (&d.bytes, &d.entry));
+    }
+
+    /// #10175: a new definition whose tops do not read, are none, are too many or lie outside its thing is refused by
+    /// name; one a world holds from before is read as it did, so what is placed of it keeps its kind. A top a little past
+    /// a rounded size passes.
+    #[test]
+    fn i10175_only_a_new_definition_is_asked_for_its_tops() {
+        let sent = |tops: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:table", "owner": "thing", "geometry": {{"bounds_mm": [1200, 735, 800], "tops": {tops}}}}}"#
+            )
+        };
+        let row = r#"{"top_mm": 750, "size_mm": [1200, 800], "at_mm": [5, -5]}"#;
+        let many = |n: usize| format!("[{}]", vec![row; n].join(", "));
+        for good in [many(1), many(TOPS_MOST)] {
+            assert!(read_new(sent(&good).as_bytes(), &|_| false).is_ok());
+        }
+        for (bad, why) in [
+            (r#"{"top_mm": 750, "size_mm": [900, 600]}"#, "is a list of"),
+            ("[]", "is a list of"),
+            (many(TOPS_MOST + 1).as_str(), "is a list of"),
+            (
+                r#"[{"height": 750, "size_mm": [900, 600]}]"#,
+                "row 0: top_mm",
+            ),
+            (r#"[{"top_mm": 0, "size_mm": [900, 600]}]"#, "row 0: top_mm"),
+            (r#"[{"top_mm": 800, "size_mm": [900, 600]}]"#, "outside"),
+            (r#"[{"top_mm": 700, "size_mm": [1400, 600]}]"#, "outside"),
+            (
+                r#"[{"top_mm": 700, "size_mm": [900, 600]}, {"top_mm": 700, "size_mm": [200, 200], "at_mm": [0, -400]}]"#,
+                "row 1",
+            ),
+        ] {
+            let (name, detail) = read_new(sent(bad).as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.invalid", "{bad}");
+            assert!(detail.contains(why), "{bad}: {detail}");
+            let old = read(sent(bad).as_bytes(), &|_| false).expect("a stored record is read");
+            let kept = stored(&old.full, &old.bytes).expect("found by its full name");
+            assert_eq!(kept.bytes, old.bytes, "{bad}");
+        }
+    }
+
+    /// #10391: a new definition has at most so many places in a slot, in all its slots for things, and boxes; one more of
+    /// any is refused by name. One a world holds from before is read as it did, so a world with it starts and what is
+    /// placed of it keeps its kind. No kind of the library comes near.
+    #[test]
+    fn a_new_definition_has_a_most_of_places_and_of_boxes() {
+        let slot = |name: usize, n: usize| {
+            let at: Vec<String> = (0..n).map(|k| format!("[{k}, 700, 0]")).collect();
+            let places = match n {
+                1 => String::new(),
+                _ => format!(r#", "places_mm": [{}]"#, at.join(", ")),
+            };
+            format!(
+                r#""s{name}": {{"admits": "thing", "most": {n}, "at_mm": [0, 700, 0]{places}}}"#
+            )
+        };
+        let sent = |slots: &[usize], boxes: usize| {
+            let slots: Vec<String> = slots.iter().zip(1..).map(|(n, k)| slot(k, *n)).collect();
+            let rows = vec!["[0, 0, 20, 20, 0, 0, 700]"; boxes].join(", ");
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:rail", "owner": "thing", "geometry": {{"bounds_mm": [1200, 1000, 600], "solids_mm": [{rows}]}}, "slots": {{{}}}}}"#,
+                slots.join(", ")
+            )
+        };
+        let most = [SLOT_PLACES_MOST; PLACES_MOST / SLOT_PLACES_MOST];
+        let full = sent(&most, SOLIDS_MOST);
+        assert!(read_new(full.as_bytes(), &|_| false).is_ok());
+        let over = [&most[..], &[1]].concat();
+        for (bad, why) in [
+            (
+                sent(&[SLOT_PLACES_MOST + 1], 1),
+                "slots.s1.places_mm has 65",
+            ),
+            (sent(&over, 1), "have 257 places in all"),
+            (sent(&[2], SOLIDS_MOST + 1), "solids_mm has 65 boxes"),
+        ] {
+            let (name, detail) = read_new(bad.as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.too-many", "{detail}");
+            assert!(detail.contains(why), "{detail}");
+            let old = read(bad.as_bytes(), &|_| false).expect("a stored record is read");
+            let kept = stored(&old.full, &old.bytes).expect("found by its full name");
+            assert_eq!(kept.bytes, old.bytes, "{why}");
+        }
+    }
+
+    /// #10932: a new activity has at most so many roles, each by a short name; one more, or a longer one, is refused by
+    /// name. One a world holds from before is read as it did.
+    #[test]
+    fn a_new_activity_has_a_most_of_roles_and_short_names_for_them() {
+        let sent = |names: &[String]| {
+            let links: Vec<String> = (names.iter().zip(1..))
+                .map(|(n, k)| format!(r#""{n}": {{"n": {k}, "from": "body", "most": 1, "audience": {{"rule": "everyone"}}}}"#))
+                .collect();
+            let roles: Vec<String> = (names.iter())
+                .map(|n| format!(r#""{n}": {{"need": "optional", "places": {{"in": "here", "within_mm": 3000}}}}"#))
+                .collect();
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:choir", "owner": "thing", "geometry": {{"bounds_mm": [300, 300, 300]}}, "links": {{{}}}, "roles": {{{}, "lasts_s": 90}}}}"#,
+                links.join(", "),
+                roles.join(", ")
+            )
+        };
+        let many = |n: usize| (0..n).map(|k| format!("singer_{k}")).collect::<Vec<_>>();
+        let long = |n: usize| vec!["a".repeat(n), "other".to_owned()];
+        for good in [many(ROLES_MOST), long(ROLE_NAME_MOST)] {
+            let made = read_new(sent(&good).as_bytes(), &|_| false);
+            assert!(made.is_ok(), "{:?}", made.err());
+        }
+        for (bad, name, why) in [
+            (many(ROLES_MOST + 1), "kind.too-many", "roles has 13 roles"),
+            (
+                long(ROLE_NAME_MOST + 1),
+                "kind.invalid",
+                "32 letters at most",
+            ),
+        ] {
+            let (said, detail) = read_new(sent(&bad).as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(said, name, "{detail}");
+            assert!(detail.contains(why), "{detail}");
+            let old = read(sent(&bad).as_bytes(), &|_| false).expect("a stored record is read");
+            let kept = stored(&old.full, &old.bytes).expect("found by its full name");
+            assert_eq!(kept.bytes, old.bytes, "{why}");
+        }
+    }
+
+    /// #10434: a new definition's numbers are whole numbers within one range, wherever they stand; one past it is refused
+    /// by where it stands. One a world holds from before keeps its bytes and its name, and is read with the most.
+    #[test]
+    fn a_new_definitions_numbers_are_within_a_range() {
+        let sent = |need: &str, by: &str, to: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", "state": {{"left": {{"n": 28, "type": "int", "min": 0, "max": 9, "default": 9, "audience": {{"rule": "everyone"}}}}}}, "forms": {{"pour": {{"who": "anyone", "starts": "act", "needs": [{{"need": "state", "field": "left", {need}}}], "effects": [{{"change": "set", "field": "left", {by}, "event": "poured"}}]}}, "fill": {{"who": "anyone", "starts": "act", "effects": [{{"change": "set", "field": "left", {to}, "event": "filled"}}]}}}}}}"#
+            )
+        };
+        let least = |n: i128| format!(r#""at_least": {n}"#);
+        let most = |n: i128| format!(r#""at_most": {n}"#);
+        let by = |n: i128| format!(r#""by": {n}"#);
+        let to = |n: i128| format!(r#""to": {n}"#);
+        for n in [-NUMBER_MOST, -1, 0, 1, NUMBER_MOST] {
+            for need in [least(n), most(n)] {
+                let text = sent(&need, &by(n), &to(n));
+                let d = read_new(text.as_bytes(), &|_| false).expect("within the range");
+                assert_eq!(d.entry.to_json().as_bytes(), d.bytes, "read as it is");
+            }
+        }
+        let past = [NUMBER_MOST + 1, i64::MAX.into(), i128::MAX];
+        for n in past.into_iter().flat_map(|n| [n, -n]).chain([i128::MIN]) {
+            for (bad, at) in [
+                (
+                    sent(&least(n), &by(1), &to(1)),
+                    "forms.pour.needs.0.at_least",
+                ),
+                (sent(&most(n), &by(1), &to(1)), "forms.pour.needs.0.at_most"),
+                (sent(&least(1), &by(n), &to(1)), "forms.pour.effects.0.by"),
+                (sent(&least(1), &by(1), &to(n)), "forms.fill.effects.0.to"),
+            ] {
+                let (name, detail) = read_new(bad.as_bytes(), &|_| false).unwrap_err();
+                assert_eq!(name, "kind.invalid", "{detail}");
+                assert!(detail.starts_with(&format!("{at}: {n} ")), "{detail}");
+                let old = read(bad.as_bytes(), &|_| false).expect("a stored record is read");
+                let text = std::str::from_utf8(&old.bytes).unwrap();
+                assert!(text.contains(&n.to_string()), "its bytes stay");
+                let kept = stored(&old.full, &old.bytes).expect("found by its full name");
+                assert_eq!((&kept.bytes, &kept.entry), (&old.bytes, &old.entry));
+                let read_to = n.clamp(-NUMBER_MOST, NUMBER_MOST);
+                let mut v = &old.entry;
+                for k in at.split('.') {
+                    v = match k.parse::<usize>() {
+                        Ok(i) => &v.arr().unwrap()[i],
+                        Err(_) => v.get(k).unwrap(),
+                    };
+                }
+                assert_eq!(v, &Json::Int(read_to), "{at}");
+            }
+        }
+    }
+
+    /// #11548: a timer's wait may be given with the act; as it may be the shortest there is, no two acts that start each
+    /// other may both wait so.
+    #[test]
+    fn i11548_a_wait_given_with_the_act_makes_no_quick_ring() {
+        let asked = |back: &str| {
+            let after = r#"{"arg": "wait"}"#;
+            let act = |to: &str, after: &str| {
+                format!(
+                    r#"{{"who": "anyone", "starts": "act", "takes": {{"wait": {{"type": "duration"}}}}, "steps": [], "effects": [{{"change": "timer", "form": "{to}", "after_us": {after}, "event": "set"}}]}}"#
+                )
+            };
+            let sent = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:stall", "owner": "thing", "forms": {{"open": {}, "shut": {}}}}}"#,
+                act("shut", after),
+                act("open", back)
+            );
+            let d = read_new(sent.as_bytes(), &|_| false)?;
+            effects_checked(&d.entry, &d.kind, &BTreeMap::new(), &BTreeMap::new())
+        };
+        assert_eq!(asked("60000000"), Ok(()));
+        let (name, why) = asked(r#"{"arg": "wait"}"#).unwrap_err();
+        assert_eq!(name, "kind.effects");
+        assert!(why.contains("starts itself again by timer"), "{why}");
+    }
+
+    /// #11564: what the world by itself changes of what stands comes round no sooner than every 2 s, whatever writes the
+    /// state: a set, a draw, a reaction to what a clock counts, or two reactions that answer each other.
+    #[test]
+    fn i11564_what_stands_changes_by_itself_no_sooner_than_every_two_seconds() {
+        let judged = |forms: &str, reactions: &str| {
+            let sent = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:gate", "owner": "thing",
+                "geometry": {{"bounds_mm": [3000, 3000, 3000], "solids_mm": [], "while": [
+                  {{"field": "shut", "is": ["true"], "solids_mm": [[0, 0, 1000, 60, 0, 0, 3000]]}}]}},
+                "state": {{"shut": {{"n": 28, "type": "bool", "default": false, "audience": {{"rule": "everyone"}}}},
+                  "beats": {{"n": 29, "type": "int", "min": 0, "max": 9, "default": 0, "audience": {{"rule": "everyone"}}}}}},
+                "forms": {{{forms}}}, "reactions": {{{reactions}}}}}"#
+            );
+            let d = read_new(sent.as_bytes(), &|_| false)?;
+            effects_checked(&d.entry, &d.kind, &BTreeMap::new(), &BTreeMap::new())
+        };
+        let refused = |forms: &str, reactions: &str| {
+            let (name, why) = judged(forms, reactions).unwrap_err();
+            assert_eq!(name, "kind.effects", "{why}");
+            assert!(why.contains("under 2000000, the least for one"), "{why}");
+        };
+        let form = |name: &str, who: &str, does: &str| {
+            format!(r#""{name}": {{{who}, "steps": [], "effects": [{does}]}}"#)
+        };
+        let timer = |form: &str, after: i64| {
+            format!(
+                r#"{{"change": "timer", "form": "{form}", "after_us": {after}, "event": "due"}}"#
+            )
+        };
+        let world = r#""who": "world", "starts": "timer""#;
+        // A clock and what it does at each round.
+        let clock = |does: &str, after: i64| {
+            form("tick", world, &format!("{does}, {}", timer("tick", after)))
+        };
+        let count = r#"{"change": "add", "field": "beats", "by": 1, "event": "beat"}"#;
+        let shut = r#"{"change": "set", "field": "shut", "to": true, "event": "shuts"}"#;
+        let open = r#"{"change": "set", "field": "shut", "to": false, "event": "opens"}"#;
+        let draw = r#"{"change": "draw", "outcomes": [{"name": "a", "weight": 1, "event": "shuts",
+            "set": [{"field": "shut", "to": true}]}], "event": "drawn"}"#;
+        let at_five = r#""shuts": {"when": {"on": "changed", "field": "beats", "is": 5},
+            "do": [{"change": "set", "field": "shut", "to": true}]}"#;
+        assert_eq!(judged(&clock(count, 100_000), ""), Ok(()), "it only counts");
+        for (does, reactions) in [(shut, ""), (draw, ""), (count, at_five)] {
+            assert_eq!(judged(&clock(does, 2_000_000), reactions), Ok(()), "{does}");
+            refused(&clock(does, 1_999_999), reactions);
+        }
+        // The clock starts another that shuts it.
+        let begins = format!("{count}, {}", timer("close", 60_000));
+        let close = form("close", world, shut);
+        refused(&format!("{}, {close}", clock(&begins, 100_000)), "");
+        // Shut, it opens again; open, it shuts again.
+        let both = format!("{close}, {}", form("open", world, open));
+        let when = |name: &str, begins: &str, does: &str| {
+            format!(
+                r#""{name}": {{"when": {{"on": "changed", "field": "shut"{begins}}}, "do": [{does}]}}"#
+            )
+        };
+        let (is, not) = (r#", "is": true"#, r#", "is": false"#);
+        let pair = |after: i64| {
+            let shuts = when("shuts_again", not, &timer("close", after));
+            let opens = when("opens_again", is, &timer("open", after));
+            format!("{shuts}, {opens}")
+        };
+        refused(&both, &pair(50_000));
+        refused(&both, &pair(999_999));
+        assert_eq!(judged(&both, &pair(1_000_000)), Ok(()), "2 s round");
+        // One that somebody opens and that only shuts itself again comes to rest.
+        let by_hand = form("unbolt", r#""who": "anyone", "starts": "act""#, open);
+        for begins in [not, ""] {
+            let shuts = when("shuts_again", begins, &timer("close", 500_000));
+            let forms = format!("{close}, {by_hand}");
+            assert_eq!(judged(&forms, &shuts), Ok(()), "{begins}");
+        }
+    }
+
+    /// #10440: a length, a speed, a wait and a time each have a most of their own; one past it is refused by where it
+    /// stands and what it is, and in a record from before read as the most. A point in time is none of them.
+    #[test]
+    fn a_new_definitions_lengths_speeds_and_times_have_a_most() {
+        let sent = |roles: &str, us: i128, after: i128| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", "forms": {{"pour": {{"who": "anyone", "starts": "act", "steps": [{{"step": "wait", "us": {us}}}], "effects": [{{"change": "timer", "form": "pour", "after_us": {after}, "event": "poured"}}]}}}}, "links": {{"guest": {{"n": 1, "from": "body", "most": 4, "audience": {{"rule": "everyone"}}, "within_mm": {roles}}}}}}}"#
+            )
+        };
+        let mm = |n: i128| n.to_string();
+        let day = DAY_S * 1_000_000;
+        let full = sent(&mm(LENGTH_MOST_MM), day, TIME_MOST_US);
+        assert!(read_new(full.as_bytes(), &|_| false).is_ok());
+        for (bad, at, what) in [
+            (
+                sent(&mm(LENGTH_MOST_MM + 1), 1, 1),
+                "links.guest.within_mm: 100000001 ",
+                "a length of 100 km",
+            ),
+            (
+                sent("1", day + 1, 1),
+                "forms.pour.steps.0.us: 86400000001 ",
+                "a wait of a day",
+            ),
+            (
+                sent("1", 1, TIME_MOST_US + 1),
+                "forms.pour.effects.0.after_us: 31536000000001 ",
+                "a time of a year",
+            ),
+        ] {
+            let (name, detail) = read_new(bad.as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.invalid", "{detail}");
+            assert!(detail.starts_with(at) && detail.contains(what), "{detail}");
+            let old = read(bad.as_bytes(), &|_| false).expect("a stored record is read");
+            assert_ne!(old.entry.to_json().into_bytes(), old.bytes, "at the most");
+            assert!(numbers_within(&old.entry, "", TOP).is_ok());
+        }
+        let most = |key: &str| most_of(TOP.named(key, false)).0;
+        assert_eq!(most("speed_mm_s"), SPEED_MOST_MM_S);
+        for at in ["set_us", "from_us", "to_us"] {
+            assert_eq!(most(at), NUMBER_MOST, "{at} is a point in time");
+        }
+    }
+
+    /// #10440: the kind the engine loads from a record and the entry its rules read say the same number, a stored one's
+    /// too; and one the kind loader can't take is refused by where it stands and what it may be, as any other.
+    #[test]
+    fn a_records_kind_and_its_entry_have_the_same_numbers() {
+        let sent = |most: i128, at: i128| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", "state": {{"left": {{"n": 28, "type": "int", "min": 0, "max": {most}, "default": 9, "audience": {{"rule": "everyone"}}}}}}, "points": {{"grip": {{"role": "grip", "at_mm": [{at}, 0, 0]}}}}}}"#
+            )
+        };
+        let old = read(sent(100_000_000_000_000_000, 0).as_bytes(), &|_| false).unwrap();
+        let left = old.entry.get("state").and_then(|s| s.get("left")).unwrap();
+        assert_eq!(left.get("max"), Some(&Json::Int(NUMBER_MOST)));
+        assert_eq!(old.state[&28].max.map(i128::from), Some(NUMBER_MOST));
+        let past = i128::from(i64::MAX) + 1;
+        for (bad, at, most) in [
+            (sent(past, 0), "state.left.max", NUMBER_MOST),
+            (sent(9, past), "points.grip.at_mm.0", OWN_LENGTH_MOST_MM),
+            (
+                sent(9, i128::MAX),
+                "points.grip.at_mm.0",
+                OWN_LENGTH_MOST_MM,
+            ),
+        ] {
+            let (name, detail) = read_new(bad.as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.invalid", "{detail}");
+            assert!(detail.starts_with(&format!("{at}: ")), "{detail}");
+            let says = format!(", from -{most} to {most}; next: ");
+            assert!(detail.contains(&says), "{detail}");
+        }
+    }
+
+    /// The number a field and a link go by is no amount: a stored record's is read as it is, and the amounts beside it as
+    /// the most. A new record's has its range, as any number.
+    #[test]
+    fn a_stored_records_fields_and_links_keep_their_numbers() {
+        let of = |n: i128, more: i128| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", "state": {{"left": {{"n": {n}, "type": "int", "min": 0, "max": {n}, "default": 9, "audience": {{"rule": "owner"}}}}, "right": {{"n": {more}, "type": "int", "min": 0, "max": 9, "default": 9, "audience": {{"rule": "everyone"}}}}}}, "links": {{"guest": {{"n": {n}, "from": "body", "most": 4, "audience": {{"rule": "everyone"}}}}, "host": {{"n": {more}, "from": "body", "most": 1, "audience": {{"rule": "everyone"}}}}}}}}"#
+            )
+        };
+        let past = NUMBER_MOST + 1;
+        for (n, more) in [(past + 1, 28), (past, past + 1), (28, past)] {
+            let sent = of(n, more);
+            let d = read(sent.as_bytes(), &|_| false).expect("a stored record is read");
+            let numbers = [n, more].map(|n| u64::try_from(n).unwrap());
+            for section in ["state", "links"] {
+                let all = d.entry.get(section).and_then(Json::obj).unwrap();
+                let read = all.iter().map(|(_, v)| v.get("n").cloned());
+                let same = [n, more].map(|n| Some(Json::Int(n)));
+                assert_eq!(read.collect::<Vec<_>>(), same);
+            }
+            let kept = crate::unnamed::kept_fields(&d.entry);
+            assert_eq!(kept, [numbers[0]].into(), "the owner's field alone");
+            let left = &d.state[&numbers[0]];
+            assert_eq!(left.max.map(i128::from), Some(n.min(NUMBER_MOST)));
+            assert!(d.state.contains_key(&numbers[1]));
+            let (name, detail) = read_new(sent.as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.invalid", "{detail}");
+            assert!(detail.contains(".n: "), "{detail}");
+        }
+    }
+
+    /// #10440: which numbers have which range, by name and place, is one list, and the entry check's test reads it too
+    /// (`tools/entry/format.test.mjs`).
+    #[test]
+    fn each_number_has_the_range_the_entry_check_gives_it() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let at = root.join("packages/form-rules/cases/words/numbers.json");
+        let doc = json::parse(&std::fs::read_to_string(at).unwrap()).unwrap();
+        let rows = doc.get("numbers").and_then(Json::arr).expect("numbers");
+        assert!(rows.len() > 20);
+        for row in rows {
+            let is = |k: &str| matches!(row.get(k), Some(Json::Bool(true)));
+            let at = Under {
+                key: row.get("name").and_then(Json::str).expect("a name"),
+                step: is("step"),
+                part: match (is("own"), is("drawn")) {
+                    (true, _) => Part::Own,
+                    (_, true) => Part::Drawn,
+                    _ => Part::Other,
+                },
+            };
+            let (most, what) = most_of(at);
+            let listed = |k: &str| row.get(k).cloned();
+            assert_eq!(listed("least"), Some(Json::Int(least_of(at))), "{at:?}");
+            assert_eq!(listed("most"), Some(Json::Int(most)), "{at:?}");
+            assert_eq!(row.get("what").and_then(Json::str), Some(what), "{at:?}");
+        }
+        let own = doc.get("own").and_then(Json::arr).expect("own");
+        let own: Vec<&str> = own.iter().filter_map(Json::str).collect();
+        assert_eq!(own, OWN_SECTIONS);
+    }
+
+    /// #10440: a length of a thing itself is at most 1 km, wherever in its own sections it stands: more is refused by where
+    /// it stands in a new definition and read as the most in a stored one, whose name and bytes stay. How far off somebody
+    /// may be isn't one of them.
+    #[test]
+    fn a_things_own_lengths_are_a_kilometre_at_most() {
+        type Own<'a> = &'a dyn Fn(i128) -> String;
+        let sent = |own: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", {own}, "links": {{"guest": {{"n": 1, "from": "body", "most": 4, "audience": {{"rule": "everyone"}}, "within_mm": {LENGTH_MOST_MM}}}}}}}"#
+            )
+        };
+        let point =
+            |n: i128| format!(r#""points": {{"grip": {{"role": "grip", "at_mm": [0, 0, {n}]}}}}"#);
+        let slot = |n: i128| {
+            format!(
+                r#""slots": {{"on": {{"admits": "thing", "most": 2, "places_mm": [[0, 0, 0], [{n}, 0, 0]], "fits_mm": [90, 90, 90]}}}}"#
+            )
+        };
+        let most = OWN_LENGTH_MOST_MM;
+        for (own, at) in [
+            (&point as Own, "points.grip.at_mm.2"),
+            (&slot as Own, "slots.on.places_mm.1.0"),
+        ] {
+            for n in [most, -most] {
+                read_new(sent(&own(n)).as_bytes(), &|_| false).unwrap();
+            }
+            for (n, held) in [(most + 1, most), (-LENGTH_MOST_MM, -most)] {
+                let bad = sent(&own(n));
+                let (name, detail) = read_new(bad.as_bytes(), &|_| false).unwrap_err();
+                assert_eq!(name, "kind.invalid", "{detail}");
+                let said = format!("{at}: {n} is not a length of 1 km at most, ");
+                assert!(detail.starts_with(&said), "{detail}");
+                let old = read(bad.as_bytes(), &|_| false).expect("a stored record is read");
+                let now = read(sent(&own(held)).as_bytes(), &|_| false).unwrap();
+                assert_eq!(old.entry, now.entry);
+                assert_ne!(old.full, now.full);
+            }
+        }
+        for section in OWN_SECTIONS {
+            let on = TOP.named(section, false).named("deep", false);
+            assert_eq!(most_of(on.named("at_mm", false)).0, most, "{section}");
+        }
+        for section in ["links", "roles", "looks", "ride", "forms"] {
+            let on = TOP.named(section, false).named("slots", false);
+            let far = most_of(on.named("within_mm", false)).0;
+            assert_eq!(far, LENGTH_MOST_MM, "{section}");
+        }
+    }
+
+    /// #10471: a drawn shape's lengths are at most 1 km and its stretch ten times, whichever of its parts they are in; in
+    /// a stored record they are read as that. A look's other numbers are none of them.
+    #[test]
+    fn i10471_a_drawn_shapes_lengths_are_a_kilometre_at_most() {
+        let sent = |shape: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", "looks": {{"shape": {shape}, "table": [{{"part": "lid", "field": "open", "do": "rotate", "at": {{"true": 90000000}}}}]}}}}"#
+            )
+        };
+        let most = OWN_LENGTH_MOST_MM;
+        let size = |n: i128| {
+            format!(r#"{{"shapes": [{{"kind": "box", "at": [0, 9, 0], "size": [{n}, 9, 9]}}]}}"#)
+        };
+        let path = |n: i128| {
+            format!(
+                r#"{{"shapes": [{{"kind": "sweep", "path": [[0, 9, 0], [0, 9, {n}]], "r": 9}}]}}"#
+            )
+        };
+        let scale = |n: i128| {
+            format!(r#"{{"shapes": [{{"kind": "sphere", "r": {most}, "scale": [{n}, 9, 9]}}]}}"#)
+        };
+        type Shape<'a> = &'a dyn Fn(i128) -> String;
+        for (shape, most, at) in [
+            (&size as Shape, most, "looks.shape.shapes.0.size.0"),
+            (&path as Shape, most, "looks.shape.shapes.0.path.1.2"),
+            (&scale as Shape, 10_000, "looks.shape.shapes.0.scale.0"),
+        ] {
+            read_new(sent(&shape(most)).as_bytes(), &|_| false).unwrap();
+            let over = sent(&shape(most + 1));
+            let (name, detail) = read_new(over.as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.invalid", "{detail}");
+            assert!(detail.starts_with(&format!("{at}: ")), "{detail}");
+            let old = read(over.as_bytes(), &|_| false).expect("a stored record is read");
+            let now = read(sent(&shape(most)).as_bytes(), &|_| false).unwrap();
+            assert_eq!(old.entry, now.entry);
+            assert_ne!(old.full, now.full, "its name and its bytes stay");
+        }
+        let shape = TOP.named("looks", false).named("shape", false);
+        for key in DRAWN_LENGTHS {
+            assert_eq!(most_of(shape.named(key, false)).0, most, "{key}");
+        }
+        for key in ["yaw", "arc", "columns", "segments"] {
+            assert_eq!(most_of(shape.named(key, false)).0, NUMBER_MOST, "{key}");
+        }
     }
 
     /// #9535: the words are those the entry check takes: `effects.json` is the one list each side is tested against (the
@@ -2073,6 +3663,86 @@ mod tests {
         let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(solids_of(&entry), Some(Value::Array(expected)));
         assert!(record("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").is_ok());
+    }
+
+    /// #11397: the box a low thing had before: as high as its highest part. One as high as a block is none, and never had it.
+    #[test]
+    fn the_old_box_of_a_low_thing_is_as_high_as_its_highest_part() {
+        let of = |high: i64| {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:low", "owner": "thing", "geometry": {{"bounds_mm": [1000, {high}, 2000]}}, "looks": {{"shape": {{"shapes": [{{"kind": "box", "at": [0, 20, 0], "size": [1000, 40, 2000]}}, {{"kind": "box", "at": [450, 50, 0], "size": [100, 100, 2000]}}]}}}}}}"#
+            );
+            low_box_at_its_highest(&json::parse(&text).unwrap())
+        };
+        let flat = crate::kinds::place::FLAT;
+        let old = solids("[[0, 0, 500, 1000, 0, 0, 100]]").ok();
+        assert!(old.is_some());
+        assert_eq!(of(flat - 1), old);
+        assert_eq!(of(flat), None);
+    }
+
+    /// #11395: a low thing is stood on where most of it is drawn, not at the top of a small high part: the shipped
+    /// sleeping mat at its mattress, not its pillow. A higher part wide enough for a body has a box of its own; one
+    /// whose shapes cover less than half of its bounds is as high as its highest.
+    #[test]
+    fn a_low_things_box_is_as_high_as_most_of_it_is_drawn() {
+        let kinds = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds/");
+        let mat = std::fs::read_to_string(format!("{kinds}rest/sleeping_mat.json")).unwrap();
+        assert_eq!(
+            solids_of(&json::parse(&mat).unwrap()),
+            Some(solids("[[0, 0, 410, 1000, 0, 0, 70]]").unwrap())
+        );
+        let slab = r#"{"kind": "box", "at": [0, 20, 0], "size": [1000, 40, 2000]}"#;
+        let kerb = r#"{"kind": "box", "at": [450, 50, 0], "size": [100, 100, 2000]}"#;
+        let step =
+            r#"{"kind": "box", "at": [-250, 50, 700], "size": [400, 100, 600], "yaw": 90000}"#;
+        let lip = r#"{"kind": "box", "at": [0, 25, 0], "size": [800, 50, 800]}"#;
+        let disc = r#"{"kind": "cyl", "at": [0, 0, 0], "r": 450, "h": 60}"#;
+        let low = "[0, 0, 500, 1000, 0, 0, 40]";
+        let boxes = |shapes: &str, more: &str| {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:low", "owner": "thing", "geometry": {{"bounds_mm": [1000, 100, 2000]{more}}}, "looks": {{"shape": {{"shapes": [{shapes}]}}}}}}"#
+            );
+            solids_of(&json::parse(&text).unwrap())
+        };
+        for (shapes, rows) in [
+            ([slab, kerb].join(","), low.to_owned()),
+            ([kerb, slab].join(","), low.to_owned()),
+            (
+                [slab, step].join(","),
+                format!("{low}, [-250, 700, 200, 300, 90000, 0, 100]"),
+            ),
+            (
+                [slab, lip].join(","),
+                "[0, 0, 500, 1000, 0, 0, 50]".to_owned(),
+            ),
+            (
+                [slab, disc].join(","),
+                format!("{low}, [0, 0, 450, 450, 0, 0, 60]"),
+            ),
+            (kerb.to_owned(), "[0, 0, 500, 1000, 0, 0, 100]".to_owned()),
+            (
+                vec![slab]
+                    .into_iter()
+                    .chain([step; 17])
+                    .collect::<Vec<_>>()
+                    .join(","),
+                "[0, 0, 500, 1000, 0, 0, 100]".to_owned(),
+            ),
+        ] {
+            assert_eq!(
+                boxes(&shapes, ""),
+                Some(solids(&format!("[{rows}]")).unwrap()),
+                "{shapes}"
+            );
+        }
+        // With floors of its own it keeps one box, which the import cuts away where they are.
+        let floors =
+            r#", "floors": [{"top_mm": 100, "size_mm": [400, 600], "at_mm": [-250, 700]}]"#;
+        assert_eq!(
+            boxes(&[slab, step].join(","), floors),
+            Some(solids(&format!("[{low}]")).unwrap())
+        );
     }
 
     /// #8371: a creator's kind says what it is as ground cover as a boot kind's entry does, checked the same way;
@@ -2266,10 +3936,33 @@ mod tests {
         let unknown =
             r#"{"format": "souls-entry/1", "kind": "yard:x", "owner": "thing", "stock": {}}"#;
         assert_eq!(
-            read(unknown.as_bytes(), &|_| false).err().map(|e| e.0),
+            read_given(unknown.as_bytes(), &|_| false)
+                .err()
+                .map(|e| e.0),
             Some("kind.invalid"),
             "a section a creator's kind cannot hold is still refused"
         );
+    }
+
+    /// #11169: a thing of one's own to drive is refused in words that say what to do, defined by hand or brought by a
+    /// file; without the section it is taken, and what is no such record is refused as before.
+    #[test]
+    fn a_creators_own_vehicle_is_told_what_to_do() {
+        let cart = |vehicle: &str| {
+            format!(
+                r#"{{"format":"souls-entry/1","kind":"yard:cart","owner":"thing",{vehicle}"geometry":{{"bounds_mm":[900,1000,2000]}}}}"#
+            )
+        };
+        let driven = cart(r#""vehicle":{"drive":"driver","ground":"level"},"#);
+        for read in [read_given, read_new] {
+            assert_eq!(
+                read(driven.as_bytes(), &|_| false).err(),
+                Some(("kind.invalid", OWN_VEHICLE.to_owned()))
+            );
+            assert!(read(cart("").as_bytes(), &|_| false).is_ok());
+            let bare = read(b"eden:cart@12200000000000aa", &|_| false).unwrap_err();
+            assert!(bare.1.starts_with("not JSON"), "{bare:?}");
+        }
     }
 
     /// souls#7921: a role's `turn` is a state field and its value, as a part's `while`, or an enum field one of whose
@@ -2309,7 +4002,8 @@ mod tests {
                 "roles.north.turn.when",
             ),
         ] {
-            let why = read(board(turn).as_bytes(), &|_| false)
+            // As somebody brings it: a world that holds one keeps a word it doesn't know (`super::newer`).
+            let why = read_given(board(turn).as_bytes(), &|_| false)
                 .err()
                 .map(|(n, why)| (n, why.split(':').next().unwrap_or("").to_owned()));
             assert_eq!(why, Some(("kind.invalid", path.to_owned())), "{turn}");
@@ -2376,8 +4070,9 @@ mod tests {
                 "{floor}"
             );
         }
+        // As somebody brings it: a world that holds one keeps a word it doesn't know (`super::newer`).
         let refused = |text: String| {
-            read(text.as_bytes(), &|_| false)
+            read_given(text.as_bytes(), &|_| false)
                 .err()
                 .map(|(n, why)| (n, why.split(':').next().unwrap_or("").to_owned()))
         };
@@ -2502,7 +4197,7 @@ mod tests {
                 }
                 let entry = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
                 if entry.get("roles").is_some() || entry.get("howtos").is_some() {
-                    activity_checked(&entry)
+                    activity_checked(&entry, None)
                         .unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
                     seen += 1;
                 }

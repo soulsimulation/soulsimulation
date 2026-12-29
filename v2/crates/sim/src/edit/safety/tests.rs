@@ -10,6 +10,7 @@ use super::{Guard, Known, Who, check, check_on, guard, guard_on};
 use crate::ground::exits;
 use crate::ground::scene::{F_SLOTS, F_SOLIDS, F_TILES};
 use crate::ground::{HUMAN_RADIUS, Scene, Turn, cut_floor};
+use crate::links::locks::{Lock, Locks};
 use crate::links::{Building, Doors, F_STAIRS, Kind};
 use crate::routes::{CLIMB, HANDS};
 use crate::walk::town::Town;
@@ -24,7 +25,7 @@ use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::tree::{Rules, Tree};
 use replica::world_model::Audience;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 const MM: i64 = 1_000;
@@ -464,6 +465,16 @@ fn a2_what_a_body_uses_is_refused_by_name() {
         &all,
     );
     assert_eq!(v, vec![], "a tint");
+    // How weathered a thing is (#11553): how it looks, too.
+    let old = Value::Array(vec![Value::Uint(60), Value::Uint(20)]);
+    let (_, v) = w.check(
+        creator(),
+        [chair, counter, held]
+            .map(|x| set(x, replica::weathered::F_WORN, &old))
+            .to_vec(),
+        &all,
+    );
+    assert_eq!(v, vec![], "worn and overgrown");
     let shape = Value::Array(vec![Value::Array(
         solid(0, 0, 200, 200, 400).iter().map(|&v| int(v)).collect(),
     )]);
@@ -536,6 +547,7 @@ fn a_rows_edit_on_a_seat_in_use_is_refused_in_use() {
             node: chair,
             field: F_SOLIDS,
             rows: vec![row],
+            len: None,
         }],
         std::slice::from_ref(&sitter),
     );
@@ -1055,8 +1067,9 @@ fn class_guard_and_atomic_install_preserve_each_actual_footprint() {
     )
     .unwrap();
     let (rejected, accepted) = rebuilt.into_pair();
+    let mut rejected = Some(rejected);
     assert_eq!(
-        town.install_then(rejected, &part, || Err::<(), _>(
+        town.install_then(&mut rejected, &part, || Err::<(), _>(
             replica::effects::Refusal {
                 name: "paired-refusal",
                 detail: String::new()
@@ -1065,6 +1078,10 @@ fn class_guard_and_atomic_install_preserve_each_actual_footprint() {
         .unwrap_err()
         .name,
         "paired-refusal"
+    );
+    assert!(
+        rejected.is_some(),
+        "a refusal leaves the ground with its caller"
     );
     assert_eq!(town.tree.to_state(), before);
     assert_eq!(town.versions, versions);
@@ -1135,6 +1152,109 @@ fn a_box_moved_far_off_the_open_ground_is_off_it() {
     let why = off(&w, 100_000 * M).expect("100 km east is off the ground");
     println!("{why}");
     assert_eq!(off(&w, 30 * M), None, "10 m east stays on it");
+}
+
+/// #10471: the first things on a ground with no terrain and nothing on it may be as large as a kind may, and not farther
+/// apart than [`crate::ground::open::FIRST_SPAN`]; that is said by name as for a ground with something on it.
+#[test]
+fn i10471_the_first_things_on_an_empty_ground_have_a_span_at_most() {
+    let mut w = world();
+    let (empty, place) = w.new_box(on(w.ground, Vec3::ZERO, surface(w.ground)), &[]);
+    w.setup(vec![place]);
+    let off = |w: &mut W, at: &[i64], half: i64| {
+        let row = solid(0, 0, half, half, 100);
+        let to = |x: i64| on(empty, Vec3::new(x, 0, 0), Support::None);
+        let made = at.iter().map(|&x| w.new_box(to(x), &[row]));
+        let (things, places): (Vec<Id>, Vec<Change>) = made.collect();
+        let p = w.part(creator(), places);
+        let mut after = w.tree.frozen();
+        after.apply(&w.header, &p).expect("the places apply");
+        crate::ground::open::off_ground(&w.tree, &after, empty, &things).expect("read")
+    };
+    assert_eq!(off(&mut w, &[0], 1_000_000), None, "2 km across");
+    assert_eq!(off(&mut w, &[50_000 * M], 500), None, "wherever it is");
+    assert_eq!(off(&mut w, &[0, 3_000 * M], 500), None, "3 km apart");
+    for (at, half, span) in [
+        (&[0][..], 2_000_001, "4001 m by 4001 m"),
+        (&[0, 4_000 * M][..], 500, "4001 m by 1 m"),
+    ] {
+        let why = off(&mut w, at, half).expect("too far across");
+        let said = format!("the first things on the open ground span {span}; ");
+        assert!(why.starts_with(&said), "{why}");
+        assert!(
+            why.contains("at most 4000 m; next: place them nearer"),
+            "{why}"
+        );
+    }
+}
+
+/// #10490: a path or a planted area is drawn on the ground it belongs to or up to 1 km past it, wherever its own place
+/// is; one drawn farther off before may change there.
+#[test]
+fn i10490_a_line_is_drawn_near_the_ground_it_belongs_to() {
+    use crate::ground::scene::{F_LINE, F_OUTLINE};
+    let mut w = world();
+    let g = w.ground;
+    let ring = |x: i64| {
+        let at = [[0, 0], [x, 0], [x, 9_000]];
+        let points = at.map(|p| Value::Array(p.into_iter().map(int).collect()));
+        Value::Array(points.to_vec())
+    };
+    let (path, place) = w.new_box(on(g, Vec3::ZERO, Support::None), &[]);
+    w.setup(vec![place]);
+    let set = |field, x| Change::Set {
+        node: path,
+        field,
+        to: ring(x),
+        by: None,
+    };
+    let off = |w: &W, change| {
+        let p = w.part(creator(), vec![change]);
+        let mut after = w.tree.frozen();
+        after.apply(&w.header, &p).expect("the set applies");
+        crate::ground::open::off_ground(&w.tree, &after, g, &[path]).expect("read")
+    };
+    for field in [F_LINE, F_OUTLINE] {
+        for x in [900_000, -900_000] {
+            assert_eq!(off(&w, set(field, x)), None, "900 m off");
+        }
+        for x in [16_000_000, -16_000_000] {
+            let why = off(&w, set(field, x)).expect("too far off");
+            let [from, to] = [x.min(0), x.max(0)];
+            let drawn = format!("is drawn over x {from} to {to} mm, z 0 to 9000 mm");
+            assert!(why.contains(&drawn), "{why}");
+            assert!(why.contains("; it may be drawn from x "), "{why}");
+            assert!(why.contains("; next: "), "{why}");
+        }
+        for x in [2_000_000_000, i64::MAX, i64::MIN] {
+            let why = off(&w, set(field, x)).expect("no place in the world");
+            assert!(why.contains("whole mm within the world"), "{why}");
+        }
+    }
+    w.setup(vec![set(F_LINE, 16_000_000)]);
+    assert_eq!(off(&w, set(F_LINE, 15_000_000)), None, "it was there");
+    assert!(off(&w, set(F_LINE, 17_000_000)).is_some());
+}
+
+/// #10471: a world that holds boxes larger than an edit may write now is read and built, and they are met where they are.
+#[test]
+fn i10471_a_world_with_larger_boxes_from_before_is_built() {
+    let mut w = world();
+    let far = Vec3::new(1_800 * M, 0, 0);
+    let boxes = [solid(0, 0, 1_500_000, 1_500_000, 1_000); 64];
+    let (_, wide) = w.new_box(on(w.ground, far, surface(w.ground)), &boxes);
+    w.setup(vec![wide]);
+    let fixed = crate::activity::carry::Fixed::of(&w.tree, w.ground).expect("read");
+    let at = |x: i64| {
+        let r = 200_000;
+        [[x - r, -r], [x + r, -r], [x + r, r], [x - r, r]]
+    };
+    assert!(fixed.hit(&at(1_800 * M)).is_some());
+    assert!(fixed.hit(&at(3_400 * M)).is_none());
+    assert_eq!(fixed.within([1_000 * M, -M, 1_001 * M, M]).len(), 64);
+    let town = w.town();
+    assert!(town.surfaces[&w.ground].holds([20 * M, 20 * M]));
+    assert!(!town.surfaces[&w.ground].holds([1_800 * M, 0]));
 }
 
 /// #6708: the after side's exact lookup and the mover agree on the open ground, on and beside every square's line,
@@ -1699,4 +1819,58 @@ fn a_box_onto_an_identical_box_fills_at_least_the_seats_reading_every_box_fills(
             "{what}: the chair's slot is filled"
         );
     }
+}
+
+/// #11564: who is asked whether it walks to a place counts no door that is locked to it, nor a place that it could leave by
+/// such a door and not come back to; who has the key does. Asked again with other locks, there is something new to find.
+#[test]
+fn i11564_who_walks_to_a_place_goes_through_no_door_locked_to_it() {
+    let mut w = world();
+    let f = w.floor1;
+    // The narrow door to the landing blocked: the corridor and the south room above are all that is left to them.
+    let (_, c) = w.crate_on_floor1([-2_000, 0], 300, 600);
+    let p = w.part(creator(), vec![c]);
+    let g = guard(&w.tree, &w.header, Some(w.ground), &p).expect("checked");
+    let b = Building::read(&w.tree, w.building).expect("the building's links");
+    let to_b = w.link_near(Kind::Doorway, [1_000, -550]);
+    let door = b.links.iter().find(|l| l.id == to_b).and_then(|l| l.door);
+    let door = door.expect("a door in its doorway");
+    let at = |x: i64, z: i64| Vec3::new(x * MM, FLOOR_1, z * MM);
+    let (room, corridor) = (at(5_000, -3_000), at(2_500, 0));
+    let [inside, outside] = [(1, room), (2, corridor)].map(|(n, p)| standing(n, f, p));
+    let locked = |keys: &[Id]| {
+        let lock = Lock {
+            keys: keys.iter().copied().collect::<BTreeSet<Id>>(),
+            says: None,
+        };
+        Arc::new(Locks(BTreeMap::from([(door, lock)])))
+    };
+    let none = Arc::new(Locks::default());
+    let (shut, theirs) = (locked(&[]), locked(&[inside.body, outside.body]));
+    // Asked in the open ground's frame.
+    let map = &g.sides.as_ref().unwrap().after.map;
+    let gets = |who: &Who, to: Vec3, locks: &Arc<Locks>| {
+        let q = map.spot_near(f, to, 20).expect("on the floor").piece;
+        let to = map.world(q, [to.x / MM, to.y / MM, to.z / MM]);
+        let to = Vec3::new(to[0] * MM, to[1] * MM, to[2] * MM);
+        g.walks_to(who, to, 400, locks)
+    };
+    for who in [&inside, &outside] {
+        for to in [room, corridor] {
+            assert!(gets(who, to, &none), "no door is locked");
+            assert!(gets(who, to, &theirs), "they have its key");
+        }
+    }
+    // It lets out one way: from one side the other is reached, and that one's own place is sure to nobody from there.
+    let across = [(&inside, corridor), (&outside, room)].map(|(w, to)| gets(w, to, &shut));
+    let own = [(&inside, room), (&outside, corridor)].map(|(w, to)| gets(w, to, &shut));
+    assert_ne!(across[0], across[1]);
+    assert_eq!(own, [across[1], across[0]]);
+
+    let g = guard(&w.tree, &w.header, Some(w.ground), &p).expect("checked");
+    assert!(!g.has_ways(&inside, &shut), "nobody asked yet");
+    g.finds_ways(&inside, &shut);
+    assert!(g.has_ways(&inside, &shut) && g.has_ways(&outside, &shut));
+    assert!(!g.has_ways(&inside, &none), "it was undone since");
+    assert!(!g.has_ways(&inside, &theirs), "they have its key since");
 }

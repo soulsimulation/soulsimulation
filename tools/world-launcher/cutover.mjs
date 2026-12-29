@@ -2,7 +2,7 @@
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
-import { worldIdOf } from './registry.mjs';
+import { worldIdOf, writeWhole } from './registry.mjs';
 import { scriptJson } from './page-meta.mjs';
 import { dialOf, keptRoutes, machinesOrProblem } from './world-machines.mjs';
 
@@ -247,12 +247,21 @@ const bodyType = (name) => ({ json: 'application/json', glb: 'model/gltf-binary'
  *  for that world's own binding. Given `binding`, that binding; otherwise the binding file (`SOULS_CUTOVER_BINDING`, else
  *  /etc/souls/cutover-binding.json), read again when it changes (looked at once a second), so the switch command
  *  (v2-switch.mjs) takes effect without a restart. No file: an ordinary old launcher until one is written. An invalid
- *  file refuses startup; written invalid later, the last valid binding stays and `log` says so. */
-export function cutoverFence({ binding, file = process.env.SOULS_CUTOVER_BINDING || '/etc/souls/cutover-binding.json', log = () => {}, now = () => Date.now(), fetcher = globalThis.fetch, appSet = () => null } = {}) {
+ *  file refuses startup; written invalid later, the last valid binding stays and `log` says so. #9991: `keep` names where
+ *  the launcher keeps a copy of the last valid one, in its own data (it may not write the file itself). With it a damaged
+ *  or lost file is answered from that copy, at the start too, until the file is good again (`kept`). To run with no
+ *  binding again, remove both and restart. */
+export function cutoverFence({ keep = null, binding, file = process.env.SOULS_CUTOVER_BINDING || '/etc/souls/cutover-binding.json', log = () => {}, now = () => Date.now(), fetcher = globalThis.fetch, appSet = () => null } = {}) {
   // #4986: one memory of what the CDN holds, kept across binding reloads; `appSet()` names the web build's files (app-files.mjs)
   const edge = { seen: edgeLook({ fetcher, now }), appSet, tables: new Map(), log };
   if (binding !== undefined) return fenceOf(binding, edge);
-  let seen, current = null, checked = -Infinity;
+  let seen, current = null, checked = -Infinity, onKept = false;
+  const good = (path) => { const text = readFileSync(path, 'utf8'); return { text, fence: fenceOf(JSON.parse(text), edge) }; };
+  const keepCopy = (text) => {
+    if (!keep) return;
+    try { if (!existsSync(keep) || readFileSync(keep, 'utf8') !== text) writeWhole(keep, text); }
+    catch (e) { log(`cutover: no copy of the binding was kept (${e.code ?? e.message})`); }
+  };
   const load = (first = false) => {
     if (!first && now() - checked < 1000) return current;
     checked = now();
@@ -260,14 +269,22 @@ export function cutoverFence({ binding, file = process.env.SOULS_CUTOVER_BINDING
     const key = st ? `${st.ino}:${st.size}:${st.mtimeMs}` : null;
     if (key === seen) return current;
     seen = key;
-    if (!st) return (current = null);
-    try { current = fenceOf(JSON.parse(readFileSync(file, 'utf8')), edge); }
-    catch { if (first) throw Error('cutover.binding-invalid'); log(`cutover: ${file} is not a valid binding; the last valid one stays`); }
+    if (!st && !keep) return (current = null);
+    let read = null; if (st) try { read = good(file); } catch { /* damaged */ }
+    if (read) {
+      if (onKept) log(`cutover: ${file} is a valid binding again`);
+      onKept = false; keepCopy(read.text); return (current = read.fence);
+    }
+    if (first && keep && existsSync(keep)) { try { current = good(keep).fence; } catch { throw Error('cutover.binding-invalid'); } }
+    if (first && st && !current) throw Error('cutover.binding-invalid');
+    if (st || current) log(`cutover: ${file} is ${st ? 'not a valid binding' : 'missing'}; the last valid one stays${keep && current ? ` (its copy is ${keep}: put it back there, or remove both and restart to run with none)` : ''}`);
+    onKept = !!current;
     return current;
   };
   load(true);
   return {
     bound: () => !!load(),
+    kept: () => { load(); return onKept; },
     routeOnly: () => load()?.routeOnly() ?? [],
     archived: () => load()?.archived() ?? [],
     unread: () => load()?.unread() ?? false,

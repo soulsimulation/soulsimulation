@@ -12,9 +12,9 @@
   "forms": {
     "fill": {
       "who": "anyone", "starts": "act",
-      "takes": { "waste": { "type": "thing", "select": { "of": "things", "kind": "eden:weed_bundle", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } } },
+      "takes": { "waste": { "type": "thing", "select": { "of": "things", "kind": "eden:weed_bundle", "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } } },
       "needs": [
-        { "need": "hand", "holds": "eden:weed_bundle", "says": "hold_waste_first" },
+        { "need": "held_by_actor", "thing": { "arg": "waste" }, "says": "hold_waste_first" },
         { "need": "state", "field": "compost", "at_most": 2, "says": "full" }
       ],
       "steps": [{ "step": "walk_to", "point": "stand" }, { "step": "wait", "us": 3000000 }],
@@ -45,6 +45,8 @@
   },
   "text": {
     "card": "A compost bin: add weeds to make compost, three portions to feed planters.",
+    "composter": "composter",
+    "compost_heap": "compost heap",
     "garden": "garden",
     "compost": "compost",
     "hold_waste_first": "Hold a bundle of weeds to add it to the compost.",
@@ -55,5 +57,5 @@
   "howtos": {
     "compost": { "text": "howto_compost", "steps": [{ "form": "fill" }] }
   },
-  "card": { "text": "card", "category": "garden", "synonyms": ["compost"] }
+  "card": { "text": "card", "category": "garden", "synonyms": ["compost", "composter", "compost_heap"] }
 }

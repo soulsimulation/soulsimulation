@@ -29,6 +29,15 @@ A single response proves reachability only; repeat a world's healthz after a sho
 `hostOk: false` comes with short `hostCodes`; the details are in `<data>/host-health.json` and `host-health.log`.
 A world's own health is the new engine's: `bash v2/tools/ops/world-health.sh <world>`.
 
+**A damaged or lost file.** The launcher keeps a copy of the two files it starts from, in the stage's data folder:
+
+- `worlds.json`, its list of worlds, is mended from `worlds.json.kept` at the start. The log says so (`registry: ... mended
+  from its copy`), and the damaged list stays beside it as `worlds.json.damaged-<ms>`.
+- The binding file (`/etc/souls/cutover-binding.json`) is not the launcher's to write. While it is damaged or lost, the last
+  good one stays in force, also over a restart: the log says `cutover: ... the last valid one stays`, and `hostCodes` holds
+  `binding-kept`. Put it back with `cp <data>/cutover-binding.json.kept /etc/souls/cutover-binding.json`; the launcher reads
+  it within a second. To run with no binding on purpose, remove both and restart.
+
 ## Logs
 
 ```sh
@@ -57,7 +66,7 @@ refused). Every call is an audit row.
 | `create-world --name <n> --template <t> (--owner <account> \| --owner-of <slug>) [--slug] [--unlisted]` | A world born owned by an existing account |
 | `set-unlisted --slug <s> --unlisted true\|false` | Hide from or show in the public list (still served at its URL) |
 | `set-claimable --slug <s> --claimable false` | A world without a god that nobody may claim |
-| `archive-world --slug <s> [--reason]` / `list-archive` / `restore-world --id <id>` | Stop and move a world to `<data>/archive/`, or put it back; nothing is deleted |
+| `archive-world --slug <s> [--reason]` / `list-archive` / `restore-world --id <id>` | Stop and move a world to `<data>/archive/`, or put it back; nothing is deleted. `unreadable: true` in the list: its record (`archived.json`) can't be read, and its data and name are kept |
 
 All take `--port <port>` and `--base /`.
 
@@ -65,6 +74,16 @@ A moved world's static views (`v2-switch.mjs --static`) go in `/srv/sim-worlds-d
 one folder the launcher unit lets it write; the switch refuses any other system folder (`v2-switch.static-not-writable`).
 The log line `cutover: <slug>'s static views held in memory ... cutover.static-unwritable` means a binding names a folder
 the launcher cannot write: the page still works from memory; switch again with the right `--static`.
+
+### A world's new look, on or off
+
+`sudo node /srv/sim-worlds/production/tools/world-launcher/look-switch.mjs <world> off` gives one world's page today's look
+back, from its next load on, without a release or a restart; `on` turns the new one on where the page has values for the
+world, `default` follows the page's own again, and with no argument it prints what is set. It writes
+`/etc/souls/look-switch.json` (root only), which the launcher reads again within a second. A missing, empty or damaged file
+means every page's own default, and a damaged one is one line in the log (`look switch: ... cannot be used`).
+`off` and `default` work even when the server's lists of worlds are damaged, with a warning; `on` needs a world that is there.
+Run one command at a time. A damaged file is kept beside it as `look-switch.json.damaged` when the command writes a new one.
 
 ### New worlds on the new engine
 

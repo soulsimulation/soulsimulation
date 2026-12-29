@@ -2570,6 +2570,152 @@ fn i7820_solid_effects_wait_for_commit_and_cancel_without_transferring() {
     }
 }
 
+/// An act that takes a solid thing and also moves a count waits for the walkers' maps. What another changes of the count
+/// meanwhile stands: the act's own change is worked out again as it lands, and is refused when there is no room for it.
+#[test]
+fn i10484_a_count_held_back_is_worked_out_as_it_is_written() {
+    use skills::form_runner::{Effect as Fx, Of};
+    for (meanwhile, lands) in [(5, Some(6)), (9, Some(10)), (MAX as u64, None)] {
+        let mut b = Bench::new(1, 2, &[5, 0]);
+        let (body, stand, load) = (id(2), id(100), id(101));
+        let set = |node: Id, field: u64, to: Value| {
+            let mut e = world_set(node, 0);
+            let Body::Changes(cs) = &mut e.body else {
+                unreachable!()
+            };
+            let by = None;
+            cs[0].change = Change::Set {
+                node,
+                field,
+                to,
+                by,
+            };
+            e
+        };
+        let row = [0, 0, 100, 100, 0, 0, 200].map(Value::Uint).to_vec();
+        let solids = Value::Array(vec![Value::Array(row)]);
+        b.commit(vec![set(load, crate::ground::scene::F_SOLIDS, solids)]);
+        b.p.forms.defer_solids = true;
+        let it = intent(body, 930);
+        let steps = bind(&b.entry, "lift_other").unwrap();
+        let what = Of::Node(load);
+        let field = AMOUNT;
+        let does = vec![Fx::Take { what }, Fx::Add { field, by: 1 }];
+        let now = b.now;
+        {
+            let (mut w, forms) = b.world();
+            let limits = Limits::default();
+            forms
+                .start(&mut w, body, stand, it, steps, does, limits, now)
+                .expect("started");
+        }
+        for _ in 0..100 {
+            b.flush();
+            if b.p.forms.committing(it.id) {
+                break;
+            }
+            b.tick();
+        }
+        let [(held, effects)] = std::mem::take(&mut b.p.forms.map_effects)
+            .try_into()
+            .unwrap();
+        assert_eq!(held, it.id);
+        b.commit(vec![set(stand, AMOUNT, Value::Uint(meanwhile))]);
+        let got = {
+            let (w, forms) = b.world();
+            forms.landing(&w, it.id, &effects)
+        };
+        let counts = |effects: &[Effect]| -> Vec<Value> {
+            (effects.iter().flat_map(Effect::changes))
+                .filter_map(|c| match &c.change {
+                    Change::Set { node, to, .. } if *node == stand => Some(to.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let got = got.map(|effects| counts(&effects));
+        println!("#10484 meanwhile {meanwhile}: {got:?}");
+        match lands {
+            Some(n) => assert_eq!(got, Ok(vec![Value::Uint(n)])),
+            None => assert_eq!(got.expect_err("no room").name, "out-of-range"),
+        }
+    }
+}
+
+/// #10484: 5 paid out of a hand (`pays` and one more effect beside it) whose vessel another's change of the same tick
+/// empties. A refusal among a tick's acts has the rest counted more than once: each count gives the same, the payment
+/// moves nothing and the other effect stays.
+fn paid_from_an_emptied_hand(pays_last: bool) {
+    let mut b = Bench::new(1, 1, &[0]);
+    let mut does = [
+        r#"{"change":"transfer","field":"amount","from":{"held":"f4:vessel"},"into":"this","amount":5,"event":"paid"}"#,
+        r#"{"change":"set","field":"mood","to":"sad","event":"saddened"}"#,
+    ];
+    if pays_last {
+        does.reverse();
+    }
+    let form = format!(
+        r#""forms":{{"pay":{{"who":"anyone","steps":[{{"step":"wait","us":50000}}],"effects":[{}]}},"#,
+        does.join(",")
+    );
+    let text = b.entry.to_json().replacen(r#""forms":{"#, &form, 1);
+    let entry = parse(&text).expect("JSON");
+    let (body, node) = (id(2), id(100));
+    let start = |b: &mut Bench, form: &str, n: u64| {
+        let asked = b.ask(&entry, body, node, form, None, intent(body, n));
+        assert!(matches!(asked, Ok(Asked::Started(_))), "{form}");
+    };
+    start(&mut b, "make_held", 1);
+    while !b.p.forms.is_empty() {
+        b.tick();
+        b.flush();
+    }
+    let held = b.things().into_keys().find(|t| *t != node).expect("made");
+    b.commit(vec![world_set(held, 5)]);
+
+    start(&mut b, "pay", 2);
+    let sets = |e: &Effect| {
+        let mut all = e.changes().iter();
+        all.any(|c| matches!(c.change, Change::Set { .. }))
+    };
+    for _ in 0..100 {
+        b.tick();
+        if b.p.forms.out.iter().any(sets) {
+            break;
+        }
+        b.flush();
+    }
+    let mut emitted = std::mem::take(&mut b.p.forms.out);
+    // (the link that says who is at the thing while a form runs comes and goes beside them)
+    emitted.retain(sets);
+    assert_eq!(emitted.len(), 3, "out of the vessel, into the thing, mood");
+    b.commit(vec![world_set(held, 0)]);
+    let moods = |effects: &[Effect]| {
+        let changes = effects.iter().flat_map(Effect::changes);
+        let set = |c: &Change| matches!(c, Change::Set { field: 2, .. });
+        let sets: Vec<bool> = changes.map(|c| set(&c.change)).collect();
+        (effects.len(), sets)
+    };
+    for time in 1..=3 {
+        let counted = b.p.forms.recount(&b.tree, &emitted).expect("counted");
+        println!("#10484 count {time}: {:?}", moods(&counted));
+        assert_eq!(moods(&counted), (2, vec![true]), "count {time}");
+    }
+    let counted = b.p.forms.recount(&b.tree, &emitted).expect("counted");
+    b.commit(counted);
+    assert_eq!(b.things(), BTreeMap::from([(node, 0), (held, 0)]));
+}
+
+#[test]
+fn i10484_a_payment_that_shrank_counted_again_keeps_the_effect_after_it() {
+    paid_from_an_emptied_hand(false);
+}
+
+#[test]
+fn i10484_a_payment_that_shrank_counted_again_ends_where_the_effects_end() {
+    paid_from_an_emptied_hand(true);
+}
+
 /// Two body-owned forms can start before either reaches contact. Holding every map callback must not hide the
 /// first form's argument from the second. Both arrival orders and cancellation/replacement release the reservation.
 #[test]
@@ -3202,6 +3348,64 @@ fn i8725_a_removal_of_a_thing_in_use_is_refused_wherever_it_is_held() {
     let why = remove(parked, &[(parked, user)]).expect_err("in use");
     assert_eq!(why.name, crate::slots::THING_IN_USE, "{}", why.detail);
     assert_eq!(remove(a, &[(a, user)]).expect("the parked one is free"), 1);
+}
+
+/// A body is never removed by a form, nor does one go with what is: named itself, standing on the thing the form is
+/// done at, it is `not-a-thing`; the thing in that one's place that it stands on is `thing-in-use`, and is removed once
+/// nobody is on it.
+#[test]
+fn a_removal_takes_no_body_and_nothing_a_body_stands_on() {
+    let b = Bench::new(3, 1, &[0]);
+    let (deck, upper) = (id(100), id(101));
+    let kinds = "{1: \"f4:ground\", 2: \"place\", 11: [\"body\", \"thing\"]}\n\
+         {1: \"f4:walker\", 2: \"family\"}\n\
+         {1: \"f4:deck\", 2: \"thing\", 6: {1: [\"thing\"]}, 11: [\"body\"]}";
+    let tree = |third_on: u64| {
+        let world = format!(
+            "{{1: [], 2: {{}}, 3: [{{1: 1, 2: \"f4:ground\"}}, {{1: 2, 2: \"f4:walker\", 3: 1}}, \
+             {{1: 100, 2: \"f4:deck\", 3: 1}}, {{1: 101, 2: \"f4:deck\", 3: 100, 4: 1}}, \
+             {{1: 3, 2: \"f4:walker\", 3: 100}}, {{1: 4, 2: \"f4:walker\", 3: {third_on}}}], 4: []}}"
+        );
+        Tree::load(&parse_world(&parse_kinds(kinds).expect("kinds"), &world).expect("a world"))
+            .expect("loads")
+            .0
+    };
+    let limits = super::amounts::limits(&b.kinds);
+    let remove = |tree: &Tree, other: Id| {
+        let args = BTreeMap::from([("other".to_owned(), other)]);
+        let effect = bind_effects_with(&b.entry, "remove", &args).expect("bound")[0].clone();
+        let cx = super::amounts::Cx {
+            view: View { tree, out: &[] },
+            limits: &limits,
+            defs: &Default::default(),
+            header: Some(&b.header),
+            body: id(2),
+            soul: id(2),
+            hands: &[],
+            controller: &b.p.c,
+            node: deck,
+            reserved: &[],
+            used: &[],
+            now: 0,
+            stocks: &crate::forms::Stocks::new(),
+            timed: &Default::default(),
+            within_reach: &|_| None,
+            pushed: &|_, _| None,
+            pushes: &std::collections::BTreeSet::new(),
+            body_place: &|_, _| false,
+            kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
+        };
+        cx.entries(&mut Minter::new(Scope([0xe5; 16])), &effect)
+            .map(|out| out.len())
+    };
+    let on_it = tree(101);
+    let why = remove(&on_it, id(3)).expect_err("a body");
+    assert_eq!(why.name, "not-a-thing", "{}", why.detail);
+    assert!(why.detail.contains("next: name a thing"), "{}", why.detail);
+    let why = remove(&on_it, upper).expect_err("a body stands on it");
+    assert_eq!(why.name, crate::slots::THING_IN_USE, "{}", why.detail);
+    assert_eq!(remove(&tree(1), upper).expect("nobody is on it"), 1);
 }
 
 /// #8899: a thing made into a hand is put there by the one rule of free hands (`slots::hands::free_hands`). The kind is

@@ -1,0 +1,18 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:family_car",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "geometry": {"bounds_mm": [1890, 1445, 4500]},
+  "looks": { "model": "look:family_car" },
+  "text": {
+    "card": "A family car, parked.",
+    "sedan": "sedan",
+    "vehicle": "vehicle",
+    "car": "car",
+    "automobile": "automobile",
+    "parked_car": "parked car"
+  },
+  "card": { "text": "card", "category": "vehicle", "synonyms": ["car", "automobile", "parked_car", "sedan"] }
+}

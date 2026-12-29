@@ -26,12 +26,14 @@ export type Turn = [number, number, number, number];
  *  receipt maps it; a move keeps the thing's facing and slot when given them. */
 export type Op =
   | { op: 'place'; name: number; kind: string; parent: string; at: Spot; on?: boolean; fields?: Map<number, unknown> }
-  | { op: 'move'; node: string; at: Spot; rot?: Turn; slot?: number | null }
+  | { op: 'move'; node: string; at: Spot; rot?: Turn; slot?: number | null; /** What it goes on standing on or floating in (#11471). */ support?: [number, string, number | null] }
+  /** Rows into a node's array field, each in place of the one with its first two values (a tile of the ground, #11471). */
+  | { op: 'rows'; node: string; field: number; rows: unknown[] }
   | { op: 'remove'; node: string };
-/** What an edit asks: a batch of sets (weather and a lightning strike; an id or [] for where new Souls arrive, #5006), a build batch, or an undo or a redo of the newest edit (G4).
+/** What an edit asks: a batch of sets (weather and a lightning strike; an id or [] for where new Souls arrive, #5006), a build batch, or an undo or a redo of this creator's newest edit (G4), or of the one whose `first` is `of` (#10541).
  *  `kept` asks and changes nothing: the edits the world keeps for undo, the newest (null) or those before that `first` (#8862;
  *  a `first` may be 0, so 0 never means the newest: #8936). */
-export type Asked = { undo: 'undo' | 'redo' } | { kept: number | null } | { sets: { node: string; field: number; value: string | number | number[] | IdValue | [] | Map<number, Uint8Array> }[] } | { ops: Op[] };
+export type Asked = { undo: 'undo' | 'redo'; of?: number } | { kept: number | null } | { sets: { node: string; field: number; value: string | number | number[] | IdValue | [] | Map<number, Uint8Array> }[] } | { ops: Op[] };
 /** An answer, as the panel reads it: a receipt lists the log entries that carried the edit out, and maps a place's batch name
  *  to its new id (`<scope hex>.<counter>`); an undo's says in `left` what it left as it is, when it did (#9771). */
 export type Frame =
@@ -49,8 +51,11 @@ const AGAIN = new Set(['edit.stale', 'intent.seq-in-use']);
 /** The gateway's protocol version (v2/web/src/source/socket.ts `PROTOCOL`). */
 const PROTOCOL = 2;
 const EXPIRY = 9223372036854775807n;
-/** G4's undo parameter (`replica::edit::wire`): `{5: 1}` undoes the newest edit, `{5: 2}` redoes. */
-const UNDO = 5;
+/** The most bytes the socket takes in a frame (`replica`'s intent_limits.txt `frame_bytes`); a larger edit is posted. */
+export const FRAME_MOST = 4096;
+/** G4's undo parameter (`replica::edit::wire`): `{5: 1}` undoes the newest edit, `{5: 2}` redoes; `{5: 1, 9: first}` the one
+ *  of that `first` in the kept edits (#10541). */
+const UNDO = 5, WHICH = 9;
 /** #8862: `{8: []}` asks for the newest kept edits, `{8: [first]}` for those before that edit (#8936); a world before it
  *  refuses the bytes unread, under no sequence. */
 const KEPT = 8, UNREAD = 'intent.edit-not-a-batch';
@@ -83,18 +88,20 @@ const IDENTITY: Turn = [1 << 30, 0, 0, 0];
 const whole = (v: number) => Math.round(v) || 0;
 /** A spot `{1: position, 2: orientation, 3: support, 4: slot}`: held by its slot when it has one, else on nothing (as a
  *  place `--at` and a move `--at` are). */
-function spotValue(s: Spot, rot: Turn = IDENTITY, slot: number | null = null, on: IdValue | null = null): Map<number, unknown> {
-  const support = on ? new Map<number, unknown>([[1, 1], [2, on], [3, 0]]) : new Map([[1, slot === null ? 0 : 2]]); // K41: on a surface, as a shape
+function spotValue(s: Spot, rot: Turn = IDENTITY, slot: number | null = null, on: IdValue | null = null, held?: [number, string, number | null]): Map<number, unknown> {
+  const support = held && slot === null ? new Map<number, unknown>([[1, held[0]], [2, idOf(held[1])], ...(held[2] === null ? [] : [[3, held[2]] as [number, unknown]])])
+    : on ? new Map<number, unknown>([[1, 1], [2, on], [3, 0]]) : new Map([[1, slot === null ? 0 : 2]]); // K41: on a surface, as a shape
   const m = new Map<number, unknown>([[1, [s.x, s.y, s.z].map(whole)], [2, rot.map(whole)], [3, support]]);
   if (slot !== null) m.set(4, slot);
   return m;
 }
 
 /** One build operation's value (`replica::edit::wire`): place `{1: 1, 2: name, 3: kind, 4: kind's hash, 5: parent, 6:
- *  spot, 8: fields}`, move `{1: 2, 2: node, 3: spot}`, remove `{1: 4, 2: node}`. */
+ *  spot, 8: fields}`, move `{1: 2, 2: node, 3: spot}`, remove `{1: 4, 2: node}`, rows `{1: 7, 2: node, 3: field, 4: rows}`. */
 export function opValue(o: Op): Map<number, unknown> {
   if (o.op === 'remove') return new Map<number, unknown>([[1, 4], [2, idOf(o.node)]]);
-  if (o.op === 'move') return new Map<number, unknown>([[1, 2], [2, idOf(o.node)], [3, spotValue(o.at, o.rot, o.slot ?? null)]]);
+  if (o.op === 'move') return new Map<number, unknown>([[1, 2], [2, idOf(o.node)], [3, spotValue(o.at, o.rot, o.slot ?? null, null, o.support)]]);
+  if (o.op === 'rows') return new Map<number, unknown>([[1, 7], [2, idOf(o.node)], [3, o.field], [4, o.rows]]);
   const [plain, h] = o.kind.split('@');
   const m = new Map<number, unknown>([[1, 1], [2, o.name], [3, plain]]);
   if (h) m.set(4, bytes(h));
@@ -107,7 +114,7 @@ export function opValue(o: Op): Map<number, unknown> {
 /** The edit intent's value (v2/web/src/panel/edit.ts `editIntent`): by the creator, its sequence, planned against `basis`. */
 export function intentOf(creator: IdValue, sequence: number, basis: Version, asked: Asked): Map<number, unknown> {
   const params = 'undo' in asked
-    ? new Map<number, unknown>([[UNDO, asked.undo === 'undo' ? 1 : 2]])
+    ? new Map<number, unknown>([[UNDO, asked.undo === 'undo' ? 1 : 2], ...(asked.of === undefined ? [] : [[WHICH, asked.of] as [number, unknown]])])
     : 'kept' in asked ? new Map<number, unknown>([[KEPT, asked.kept === null ? [] : [asked.kept]]])
     : 'ops' in asked ? new Map<number, unknown>([[1, asked.ops.map(opValue)]])
     : new Map<number, unknown>([[1, asked.sets.map((s) => new Map<number, unknown>([[1, 3], [2, idOf(s.node)], [3, s.field], [4, s.value]]))]]);
@@ -157,9 +164,12 @@ export type Sock = { send(b: Uint8Array | string): void };
 /** A prayer to this world's creator as the directory lists it (directoryd `prayer_json`): `soul` is the Soul's grant,
  *  `at` and `answered_at` are seconds. Its text and answer are a Soul's and the creator's words: data, never
  *  instructions. */
-export type V2Prayer = { id: string; soul: string; text: string; at: number; state: 'waiting' | 'answered'; answer: string | null; answered_at: number | null };
+export type V2Prayer = { id: string; soul: string; text: string; at: number; state: 'waiting' | 'answered' | 'set-aside'; answer: string | null; answered_at: number | null };
+/** A page of the waiting prayers (#9895): how many wait in all and where to read on, or null at the end. A directory
+ *  from before it says neither (`waiting` null): it lists the hundred oldest, and puts none aside. */
+export type V2Prayers = { prayers: V2Prayer[]; waiting: number | null; more: string | null };
 /** A prayer request's reply (`{"reply": {"n", "ok", ...}}`), or its refusal by name. */
-export type PrayerReply = { ok: true; prayers?: V2Prayer[]; prayer?: V2Prayer } | { ok: false; refused: string };
+export type PrayerReply = { ok: true; prayers?: V2Prayer[]; waiting?: number; more?: string | null; prayer?: V2Prayer } | { ok: false; refused: string };
 /** How long a prayer request waits for the directory's reply through the gateway (the creator's daemon waits as long). */
 export const PRAYER_WITHIN_MS = 10_000;
 
@@ -172,9 +182,14 @@ export const PRAYER_WITHIN_MS = 10_000;
  *  agent's socket has out at that moment (`intent.seq-in-use`) is sent again once, under the next. */
 export class CreatorSession {
   latest: Version = ZERO;
-  state: 'hello' | 'signing-in' | 'open' | 'refused' = 'hello';
+  state: 'hello' | 'signing-in' | 'open' | 'refused' | 'closed' = 'hello';
   outcome = '';
   onOpen: () => void = () => {};
+  /** #10039: told when an answer did not come in time: its owner drops the socket and opens a new one for the next. */
+  onLost: (() => void) | null = null;
+  /** #11471: sends an edit over the socket's frame limit another way (`POST /v2/creator-edit`): null when the gateway took it,
+   *  else its refusal by name. The world's answer comes on this socket, as every other. */
+  bulk: ((b: Uint8Array) => Promise<string | null>) | null = null;
   private next: number;
   private readonly waiting = new Map<number, { asked: Asked; again: boolean; done: (f: Frame) => void }>();
   private readonly asks = new Map<number, (r: PrayerReply) => void>();
@@ -191,6 +206,7 @@ export class CreatorSession {
   }
 
   frame(b: Uint8Array): void {
+    if (this.state === 'closed') return;
     if (this.state === 'hello') {
       this.state = 'signing-in';
       this.sock.send(this.cbor.encode(new Map([[1, this.token]])));
@@ -219,15 +235,24 @@ export class CreatorSession {
     w.done(f);
   }
 
-  /** Sends one edit; its answer, when the world gives it. */
+  /** Sends one edit; its answer, when the world gives it. #10039: with none in `ANSWER_WITHIN_MS` the socket counts as
+   *  dead (a browser can take minutes to notice), whatever waits on it is answered as `closed` answers it, and nothing is
+   *  sent again. Not for the question about the kept edits: a world may not know it, and its asker waits less. */
   edit(asked: Asked): Promise<Frame> {
+    if (this.state === 'closed') return Promise.resolve({ t: 'refused', sequence: 0, version: null, reason: CLOSED });
     if (this.state !== 'open') return Promise.reject(new Error('the creator is not signed in'));
-    return new Promise((done) => this.send(asked, true, done));
+    return new Promise((ok) => {
+      const t = this.onLost && !('kept' in asked) ? setTimeout(() => this.lost(), ANSWER_WITHIN_MS) : undefined;
+      this.send(asked, true, (f) => { clearTimeout(t); ok(f); });
+    });
   }
+
+  private lost(): void { this.closed(); this.onLost?.(); }
 
   /** The socket closed: every edit still waiting is answered `creator.closed`, so no press waits for ever (the edit may
    *  still have been made: its answer is the world's, kept for a resume this page does not make). */
   closed(): void {
+    this.state = 'closed';
     for (const [sequence, w] of this.waiting) w.done({ t: 'refused', sequence, version: null, reason: CLOSED });
     this.waiting.clear();
     for (const done of [...this.asks.values()]) done({ ok: false, refused: CLOSED });
@@ -235,7 +260,8 @@ export class CreatorSession {
 
   /** G11 (#3335; #5006 row 15): a prayer request as a text frame (`{"prayers": {"n", "all"}}`, `{"answer": {"n", "id",
    *  "text"}}`), which the gateway passes to the directory with this socket's grant; the directory's reply comes back
-   *  on this socket alone, matched by `n`. A reply not come within `within` ms is refused `prayer.unanswered`. */
+   *  on this socket alone, matched by `n`. A reply not come within `within` ms is refused `prayer.unanswered`; that alone
+   *  drops no socket (#10039): the gateway is silent too while the directory is out of reach. */
   ask(kind: 'prayers' | 'answer', body: Record<string, unknown>, within = PRAYER_WITHIN_MS): Promise<PrayerReply> {
     if (this.state !== 'open') return Promise.reject(new Error('the creator is not signed in'));
     const n = ++this.askN;
@@ -263,7 +289,9 @@ export class CreatorSession {
     const sequence = Math.max(this.next, Math.floor(this.clock()));
     this.next = sequence + 1;
     this.waiting.set(sequence, { asked, again, done });
-    this.sock.send(this.cbor.encode(intentOf(this.creator, sequence, this.latest, asked)));
+    const b = this.cbor.encode(intentOf(this.creator, sequence, this.latest, asked));
+    if (b.length <= FRAME_MOST || !this.bulk) { this.sock.send(b); return; }
+    void this.bulk(b).then((reason) => { if (reason && this.waiting.delete(sequence)) done({ t: 'refused', sequence, version: null, reason }); });
   }
 }
 
@@ -299,6 +327,16 @@ const placeNow = (stream: string) => (stream === v2World() ? v2MailboxPlace() : 
 
 /** The world as the page's stream reader has it (use-v2-souls.ts `__soulsV2`): its own node and its time now. */
 const worldNow = () => (window as unknown as { __soulsV2?: { world?: string | null; newestTo?: number | null } }).__soulsV2 ?? null;
+
+/** #11471: an edit over the socket's frame limit, to `/v2/creator-edit` beside it (gatewayd `bulk.rs`), which reads only such
+ *  ones: null when it was handed to the world, whose answer comes on the socket; else the refusal's name. */
+export async function postEdit(place: Pick<MailboxPlace, 'gateway'>, token: string, b: Uint8Array, post: typeof fetch = fetch): Promise<string | null> {
+  try {
+    const r = await post(new URL('creator-edit', place.gateway.replace(/^ws/, 'http')).href, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: b as Uint8Array<ArrayBuffer>, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (r.ok) return null;
+    return (await r.json().catch(() => ({})) as { refused?: string }).refused ?? CLOSED;
+  } catch { return CLOSED; }
+}
 
 /** Whether the exchange is worth asking: the directory's view token lists a creator grant for this account. A person
  *  with none (a visitor, an owner of Souls only) is not asked for, so a world with no creator (Eden: the gateway's
@@ -356,26 +394,35 @@ export class V2Creator {
   private saidNow(): ({ at: number } & AgentNow) | null { return this.agentNow && Date.now() - this.agentNow.at < AGENT_NOW_MS ? this.agentNow : null; }
 
   private open(): Promise<CreatorSession> {
-    this.session ??= (async () => {
+    if (this.session) return this.session;
+    let ws: WebSocket | undefined, late: ReturnType<typeof setTimeout> | undefined, over = false;
+    // only its own: a dead socket's close can come long after the next one was opened
+    const forget = () => { if (this.session === mine) this.session = null; };
+    const opening = (async () => {
       const place = placeNow(this.stream);
       if (!place) throw new Error('This world\'s gateway is not reachable from this page.');
       const fresh = this.exchanged && Date.now() - this.exchanged.at < 30_000 ? this.exchanged.got : null;
       this.exchanged = null;
       const [{ token, grant }, cborg] = await Promise.all([fresh ?? creatorToken(place), import('cborg')]);
-      const ws = new WebSocket(place.gateway);
-      ws.binaryType = 'arraybuffer';
+      if (over) throw new Error(UNREACHED);
+      const sock = ws = new WebSocket(place.gateway);
+      sock.binaryType = 'arraybuffer';
       return await new Promise<CreatorSession>((ok, fail) => {
-        ws.onopen = () => {
-          const s = new CreatorSession({ send: (b) => ws.send(b as Uint8Array<ArrayBuffer> | string) }, cborg as unknown as Cbor, idOf(grant.replace(/^creator-/, '')), token, Date.now() * 1000, () => Date.now() * 1000);
+        sock.onopen = () => {
+          const s = new CreatorSession({ send: (b) => sock.send(b as Uint8Array<ArrayBuffer> | string) }, cborg as unknown as Cbor, idOf(grant.replace(/^creator-/, '')), token, Date.now() * 1000, () => Date.now() * 1000);
           s.onOpen = () => ok(s);
-          ws.onmessage = (e) => { if (typeof e.data === 'string') s.text(e.data); else s.frame(new Uint8Array(e.data as ArrayBuffer)); };
-          ws.onclose = () => { this.session = null; s.closed(); if (s.state !== 'open') fail(new Error(s.outcome || 'the creator socket closed')); };
+          s.bulk = (b) => postEdit(place, token, b);
+          s.onLost = () => { forget(); sock.close(); };
+          sock.onmessage = (e) => { if (typeof e.data === 'string') s.text(e.data); else s.frame(new Uint8Array(e.data as ArrayBuffer)); };
+          sock.onclose = () => { forget(); s.closed(); fail(new Error(s.outcome || 'the creator socket closed')); };
         };
-        ws.onerror = () => fail(new Error('the creator socket could not open'));
+        sock.onerror = () => fail(new Error('the creator socket could not open'));
       });
     })();
-    this.session.catch(() => { this.session = null; });
-    return this.session;
+    const unreached = new Promise<never>((_, fail) => { late = setTimeout(() => { over = true; fail(new Error(UNREACHED)); ws?.close(); }, ANSWER_WITHIN_MS); });
+    const mine: Promise<CreatorSession> = this.session = Promise.race([opening, unreached]).finally(() => clearTimeout(late));
+    mine.catch(forget);
+    return mine;
   }
 
   /** One edit; the words the panel's note shows: what was done, or the refusal by name (and what it means, for one of
@@ -407,10 +454,12 @@ export class V2Creator {
   }
   private entriesAsked: Promise<unknown[] | null> | null = null;
 
-  /** The newest edit undone, or the newest undo redone, and what that took back or brought back, by name (#8862); the
-   *  general words when the world does not tell it. Then what it left as it is, in the world's words (#9771). */
-  async undo(which: 'undo' | 'redo'): Promise<string> {
-    const s = await this.open(), f = await s.edit({ undo: which }), done = which === 'undo' ? 'Undid the newest edit.' : 'Redid the newest undone edit.';
+  /** This creator's newest edit undone, or newest undo redone, and what that took back or brought back, by name (#8862);
+   *  the general words when the world does not tell it. Then what it left as it is, in the world's words (#9771). `of`: the
+   *  kept edit of that `first` instead, whoever made it: an operator's of the site is turned only so. */
+  async undo(which: 'undo' | 'redo', of?: number): Promise<string> {
+    const s = await this.open(), f = await s.edit({ undo: which, ...(of === undefined ? {} : { of }) });
+    const done = of !== undefined ? `${which === 'undo' ? 'Undid' : 'Redid'} that edit.` : which === 'undo' ? 'Undid the newest edit.' : 'Redid the newest undone edit.';
     if (f.t !== 'receipt') throw new Error(f.t === 'refused' ? refusalText(f.reason) : 'The world did not answer.');
     const a = f.entries.length ? await keptPage(s, null) : null, e = a ? turnedBy(a.edits, which, f.entries) : null;
     const left = f.left ? ` ${f.left[0]!.toUpperCase()}${f.left.slice(1)}.` : '';
@@ -446,12 +495,12 @@ export class V2Creator {
     return this.edit(lightningSets(w.world, at, w.newestTo), 'Lightning.');
   }
 
-  /** The prayers to this world's creator (G11): waiting ones first, oldest first; with `all`, the answered ones after.
-   *  The directory lists only the worlds this creator's grant is the creator of. */
-  async prayers(all = false): Promise<V2Prayer[]> {
-    const r = await (await this.open()).ask('prayers', { all });
+  /** The prayers waiting for this world's creator (G11), a page from the newest on, or from `after`, a place an earlier
+   *  page gave (#9895). The directory lists only the worlds this creator's grant is the creator of. */
+  async prayers(after: string | null = null): Promise<V2Prayers> {
+    const r = await (await this.open()).ask('prayers', { all: false, ...(after ? { after } : {}) });
     if (!r.ok) throw new Error(prayerRefusal(r.refused));
-    return r.prayers ?? [];
+    return { prayers: r.prayers ?? [], waiting: r.waiting ?? null, more: r.more ?? null };
   }
 
   /** The creator's answer to prayer `id` (again, if answered before): it reaches the Soul's agent (its `wait`). */
@@ -459,6 +508,12 @@ export class V2Creator {
     const r = await (await this.open()).ask('answer', { id, text });
     if (!r.ok) throw new Error(prayerRefusal(r.refused));
     return r.prayer ?? null;
+  }
+
+  /** Puts prayer `id` aside without an answer, or back among the waiting ones (#9895). Its Soul is told nothing. */
+  async setPrayerAside(id: string, aside: boolean): Promise<void> {
+    const r = await (await this.open()).ask('answer', { id, aside });
+    if (!r.ok) throw new Error(prayerRefusal(r.refused));
   }
 
   /** The old command box's inbox (god-store.ts `GodInbox`) from the creator's mailbox: `text` sent first when given.
@@ -529,15 +584,25 @@ export const BUILDSAFE: Record<string, string> = {
 };
 /** What a press answered when the creator's socket closed before the world answered it (`CreatorSession.closed`). */
 export const CLOSED = 'creator.closed';
+/** The world's refusal of an undo or a redo by a creator whose edits are all from before its start (#10099). */
+const BEFORE_START = 'undo.before-start';
+/** #10039: how long a press waits for the world's answer, and for its connection to open. */
+export const ANSWER_WITHIN_MS = 15_000;
+/** What a press says when no connection could be opened for it. */
+export const UNREACHED = 'The world could not be reached, so nothing was sent. Try again.';
 export const refusalText = (reason: string) => reason === CLOSED
   ? 'The world\'s answer did not reach this page (its connection closed): look at the world before you press again.'
-  : `Refused: ${reason}${BUILDSAFE[reason] ? ` (${BUILDSAFE[reason]})` : ''}`;
+  : reason === BEFORE_START
+    ? 'The world has started again, and Undo and Redo reach only edits made since then. What you built before stands: move or remove it by hand.'
+    : `Refused: ${reason}${BUILDSAFE[reason] ? ` (${BUILDSAFE[reason]})` : ''}`;
 
 /** A prayer request's refusal in the panel's words (directoryd `prayers.rs`; the gateway's when it has no directory). */
 export const prayerRefusal = (name: string) => ({
   'prayer.not-found': 'That prayer is not one of this world\'s.',
   'prayer.not-the-creator': 'Only this world\'s creator answers its prayers.',
   'prayer.unanswered': 'The world did not answer in time. Try again.',
+  'prayer.answered': 'That prayer is answered already.',
+  'store': 'The world could not reach its prayers just now. Try again.',
   'answer.empty': 'Write an answer first.',
   'answer.too-long': 'An answer is at most 4,000 characters.',
 } as Record<string, string>)[name] ?? (name === CLOSED ? refusalText(CLOSED) : `Refused: ${name}`);

@@ -6,7 +6,8 @@
 //!    store alone ([`sim::text::Store::written_by`]). With `--from` and `--to` (world time, µs, `from` included), only
 //!    those an entry of the log carries in that time ([`in_range`]): a said event, a name or description set, or an
 //!    intent logged in a part with an entry then. The log is read from its cut, so words logged before a compaction
-//!    are found without a range only.
+//!    are found without a range only. The places of words lost to damage are listed too, unless they were surely
+//!    another's: what is put back there from the backup is then removed as asked, or not put back when erased.
 //! 2. **What stays.** A body's current name and description ([`profile`]) are its Soul's profile: the directory saves
 //!    them, and a start sets them again under new references when the body's no longer read as the saved words
 //!    (`answers`' directory notices), so they are kept and counted, to be changed or cleared in the directory (the
@@ -184,13 +185,14 @@ pub fn remove(store: &Store, views: &Path, ask: &Ask, ranged: Option<&BTreeSet<I
     let all: Vec<Written> = store
         .written_by(&ask.authors)
         .into_iter()
-        .filter(|w| ranged.is_none_or(|r| r.contains(&w.reference)))
+        // Words lost to damage have no time any more, so no range leaves them out.
+        .filter(|w| w.lost || ranged.is_none_or(|r| r.contains(&w.reference)))
         .collect();
     let kept = |w: &Written| w.upload || ask.keep.contains(&w.reference);
     let written: Vec<&Written> = all.iter().filter(|w| !kept(w)).collect();
     let changing: Vec<Id> = written
         .iter()
-        .filter(|w| due(ask.grade, w.removed))
+        .filter(|w| due(ask.grade, w.removed) || (w.held && ask.grade == Grade::Hidden))
         .map(|w| w.reference)
         .collect();
     let mut t = Tally {

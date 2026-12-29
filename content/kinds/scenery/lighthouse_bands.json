@@ -1,0 +1,13 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:lighthouse_bands",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "The red bands painted round a lighthouse.",
+    "building": "building",
+    "red_stripes": "red stripes"
+  },
+  "card": { "text": "card", "category": "building", "synonyms": [ "red_stripes"] }
+}

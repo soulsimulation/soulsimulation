@@ -50,6 +50,19 @@
         { "change": "timer", "form": "boiled", "after_us": 150000000, "event": "will_boil" }
       ]
     },
+    "switch_off": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "heating", "is": true },
+        { "need": "within_reach", "point": "button" }
+      ],
+      "steps": [{ "step": "move", "move": "press", "at": "button" }],
+      "effects": [
+        { "change": "set", "field": "heating", "to": false, "event": "switched_off" },
+        { "change": "set", "field": "heat", "rate": -50, "event": "cooling" }
+      ]
+    },
     "boiled": {
       "who": "world",
       "starts": "timer",
@@ -90,6 +103,8 @@
   },
   "text": {
     "card": "A kettle: fill it, switch it on, and it boils water for tea.",
+    "boil_water": "boil water",
+    "tea_maker": "tea maker",
     "kitchen": "kitchen",
     "heat": "heat",
     "brew": "brew",
@@ -98,7 +113,7 @@
     "switch": "switch",
     "spout": "spout"
   },
-  "card": { "text": "card", "category": "kitchen", "synonyms": ["heat", "brew"], "parts": [{ "name": "button", "aka": ["switch"], "at": "button" }, { "name": "spout", "at": "spout" }] },
+  "card": { "text": "card", "category": "kitchen", "synonyms": ["heat", "brew", "boil_water", "tea_maker"], "parts": [{ "name": "button", "aka": ["switch"], "at": "button" }, { "name": "spout", "at": "spout" }] },
   "howtos": {
     "tea": { "text": "howto_tea", "steps": [{ "form": "fill" }, { "form": "switch_on" }, { "form": "pour" }] }
   }

@@ -24,5 +24,5 @@ export function listingOrder(souls = (w) => w.souls) {
   return (a, b) => feat(a) - feat(b) || (Number(souls(b)) || 0) - (Number(souls(a)) || 0) || b.createdAt - a.createdAt;
 }
 
-/** The public list: listed worlds only, in listing order. */
-export function publicWorlds(worlds, souls) { return worlds.filter((w) => !isUnlisted(w)).sort(listingOrder(souls)); }
+/** The public list: listed worlds only, in listing order. One whose listing is not known yet waits until it is. */
+export function publicWorlds(worlds, souls) { return worlds.filter((w) => !w.listingUnknown && !isUnlisted(w)).sort(listingOrder(souls)); }

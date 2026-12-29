@@ -22,12 +22,16 @@
 //! Not here: steering a frame freely (E12), the frame's slots (B3), the timetable an agent reads
 //! (`replica::schedule::stops`, E7), a frame that turns (N14), drawing.
 
+pub mod driven;
+pub mod lines;
 pub mod punts;
 pub mod rides;
 
 use replica::group::{Belonging, Group, Leave, Member, Outline};
 use replica::ids::Id;
-pub use replica::schedule::course::{Course, Leg, Shape, Station, Stop, Stopped, Table};
+pub use replica::schedule::course::{
+    Course, Going, Leg, Shape, Station, Stop, Stopped, Table, Way,
+};
 
 /// The moving node `node` and the bodies on it as E23's group: its track steers, each body is a rider (its child,
 /// owned by its slot), the outline is rigid, and a body leaves at a stop, which the loaded table promises within its

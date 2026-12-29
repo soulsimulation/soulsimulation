@@ -136,6 +136,9 @@
   },
   "text": {
     "card": "A piece of red, blue or gold collage paper: mount it on a collage board.",
+    "coloured_paper": "coloured paper",
+    "scraps": "scraps",
+    "art_paper": "art paper",
     "board_full": "Choose an empty patch on the board; take a piece off when all six are full.",
     "art": "art",
     "collage": "collage",
@@ -147,7 +150,10 @@
     "category": "art",
     "synonyms": [
       "collage",
-      "paper"
+      "paper",
+      "coloured_paper",
+      "scraps",
+      "art_paper"
     ]
   },
   "howtos": {

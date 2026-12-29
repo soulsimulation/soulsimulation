@@ -538,5 +538,8 @@ test('#9704 the parts measured are all that a backup, a rehearsal and a restore 
   const named=word=>word.startsWith('"')?word.slice(1,-1):new RegExp(`const ${word}: &str = "([^"]+)"`).exec(backup)[1];
   const list=(source,name)=>new RegExp(`const ${name}[^=]*= \\[([^\\]]*)\\]`).exec(source)[1].replace(/\/\/.*/g,'').split(',').map(w=>w.trim().split('::').at(-1)).filter(Boolean).map(named);
   assert.ok(list(restore,'SUPPORT').includes('entries.held'));
+  // A restore copies what a backup ships, and the two files that are stores of their own (#7797); neither has a name more.
+  const restored=[...list(restore,'SUPPORT'),...list(restore,'SUPPORT_DIRS')].sort();
+  assert.deepEqual(restored,[...list(backup,'SUPPORT'),'world.json','facts.json'].sort());
   for(const name of [...list(restore,'SUPPORT'),...list(restore,'SUPPORT_DIRS'),...list(backup,'SUPPORT')])assert.ok(PARTS.includes(name),name);
 });

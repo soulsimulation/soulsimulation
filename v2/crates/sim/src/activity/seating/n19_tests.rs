@@ -10,7 +10,7 @@ use std::rc::Rc;
 use replica::effects::{Change, Part, Refusal};
 use replica::encode::Value;
 use replica::ids::{Id, Minter, Scope};
-use replica::pose::{Frame, Quat, Vec3};
+use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, Kind};
@@ -19,7 +19,7 @@ use super::{
     AREA, BEAM_HANDS, FRAME_HANDS, REACH, SITE, W, WALKER, add, beam_at, effect, family, int, n,
     named, part, pose, v, world,
 };
-use crate::ground::scene::{F_OUTLINE, Scene, Solid, within};
+use crate::ground::scene::{F_OUTLINE, Scene, Solid, site_boxes, stands_in, within};
 use crate::ground::{BODY_HIGH, BODY_LOW, HUMAN_RADIUS};
 use crate::host::Runner;
 use crate::links::Doors;
@@ -367,10 +367,16 @@ fn n19_a3_seating_a_part_where_a_body_stands_is_refused_before_the_lift() {
         w.hold(act, frame, crate::activity::carry::grips::CARRY);
         let before = (w.tree.to_state(), w.seating.parts.len());
         let mut m = w.mint.clone();
-        let r = named(
-            w.seating
-                .check(&w.tree, &w.acts, &mut m, act, frame, &target, REACH, &[]),
-        );
+        let r = named(w.seating.check(
+            &w.tree,
+            &w.acts,
+            &mut m,
+            act,
+            frame,
+            &target,
+            (0, REACH),
+            &[],
+        ));
         assert_eq!(
             (w.tree.to_state(), w.seating.parts.len()),
             before,
@@ -393,6 +399,58 @@ fn n19_a3_seating_a_part_where_a_body_stands_is_refused_before_the_lift() {
                 at.x / 1000,
                 at.z / 1000
             );
+        }
+    }
+}
+
+/// #8145: a floating body stands under a part above its head as one on its feet does, and in the way of one near the
+/// ground: both are counted from the ground, however high the body floats.
+#[test]
+fn n19_a_floating_body_is_counted_from_the_ground_it_floats_over() {
+    for height in [0, 1_191_000] {
+        let mut w = world();
+        let ground = w.ground;
+        let beam = w.beams[0];
+        let to = w.in_bay("beam_low_l", vec![], false).to;
+        let g = w.tree.handle(ground).expect("the ground");
+        let turn = Quat::IDENTITY;
+        let boxes = site_boxes(&w.tree, g, beam, to, Vec3::ZERO, turn).expect("its boxes");
+        let under = boxes.iter().map(|s| s.y0).min().expect("a box");
+        let [a, _, b, _] = boxes[0].ring;
+        let at = v((a[0] + b[0]) / 2, height, (a[1] + b[1]) / 2);
+        let who = w.mint.mint().expect("an id");
+        let cs = vec![Change::Create {
+            node: who,
+            kind: n(WALKER),
+            pose: Pose {
+                support: Support::Surface {
+                    surface: ground,
+                    height,
+                },
+                ..pose(ground, None, at)
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }];
+        let p = part(&w.header, &[effect(w.tree.next(), ground, cs)]);
+        w.tree
+            .commit(&w.header, &p, &w.seating.rules)
+            .expect("a body under the beam's place");
+        let body = |k: &str| {
+            let kind = w.seating.rules.kinds.get(k);
+            kind.is_some_and(|d| d.owner == "family")
+        };
+        // The beam with its underside this high over the ground, mm.
+        let found = |mm: i64| {
+            let place = v(0, mm * 1000 - under, 0);
+            stands_in(&w.tree, ground, beam, to, place, turn, HUMAN_RADIUS, &body).expect("read")
+        };
+        for (mm, in_way) in [
+            (BODY_HIGH, None),
+            (BODY_HIGH - 1, Some(who)),
+            (BODY_LOW, Some(who)),
+        ] {
+            assert_eq!(found(mm), in_way, "{mm} mm up, floating {height} µm");
         }
     }
 }
