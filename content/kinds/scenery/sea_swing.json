@@ -6,6 +6,10 @@
   "points": {
     "by_swing_1": {"role": "stand", "at_mm": [-800, 0, 700]},
     "by_swing_2": {"role": "stand", "at_mm": [800, 0, 700]},
+    "behind_1": {"role": "stand", "at_mm": [-800, 0, -1550], "yaw_mdeg": 0},
+    "behind_2": {"role": "stand", "at_mm": [800, 0, -1550], "yaw_mdeg": 0},
+    "back_1": {"role": "contact", "at_mm": [-800, 1130, -980]},
+    "back_2": {"role": "contact", "at_mm": [800, 1130, -980]},
     "ropes_1_left": {"role": "contact", "at_mm": [-560, 1340, 0]},
     "ropes_1_right": {"role": "contact", "at_mm": [-1040, 1340, 0]},
     "feet_1": {"role": "contact", "at_mm": [-800, 90, 380]},
@@ -19,9 +23,10 @@
   },
   "geometry": {"bounds_mm": [3900, 2990, 2600]},
   "forms": {
-    "swing": {"who": "anyone", "starts": "act", "takes": {"place": {"type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "slot_free", "slot": {"arg": "place"}}], "steps": [{"step": "walk_to", "point": {"arg": "place"}}, {"step": "sit", "slot": {"arg": "place"}}, {"step": "wait", "us": 30000000}], "effects": [{"change": "link", "link": "swinger", "from": "actor", "event": "began_to_swing"}, {"change": "reparent", "what": "actor", "into": {"arg": "place"}, "event": "sat_down"}]},
+    "swing": {"who": "anyone", "starts": "act", "takes": {"place": {"type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "slot_free", "slot": {"arg": "place"}}], "steps": [{"step": "walk_to", "point": {"arg": "place"}}, {"step": "sit", "slot": {"arg": "place"}}], "effects": [{"change": "link", "link": "swinger", "from": "actor", "event": "began_to_swing"}, {"change": "reparent", "what": "actor", "into": {"arg": "place"}, "event": "sat_down"}]},
     "get_off": {"who": {"link": "swinger"}, "starts": "act", "needs": [], "steps": [{"step": "rise"}], "effects": [{"change": "unlink", "link": "swinger", "from": "actor", "event": "got_off_the_swing"}, {"change": "reparent", "what": "actor", "into": "here", "event": "stood_up"}]},
-    "push": {"who": "anyone", "starts": "act", "takes": {"swing": {"type": "slot", "of": ["swing_1", "swing_2"]}}, "needs": [{"need": "linked", "link": "swinger"}, {"need": "hand", "free": true}], "steps": [{"step": "walk_to", "point": {"arg": "swing"}}, {"step": "move", "move": "press", "at": {"arg": "swing"}}], "effects": []}
+    "push_left": {"who": "anyone", "starts": "act", "needs": [{"need": "linked", "link": "swinger"}, {"need": "hand", "free": true}], "steps": [{"step": "walk_to", "point": "behind_2"}, {"step": "move", "move": "push_along", "at": "back_2"}], "effects": []},
+    "push_right": {"who": "anyone", "starts": "act", "needs": [{"need": "linked", "link": "swinger"}, {"need": "hand", "free": true}], "steps": [{"step": "walk_to", "point": "behind_1"}, {"step": "move", "move": "push_along", "at": "back_1"}], "effects": []}
   },
   "motion": {"how": "fixed"},
   "loose": {"ever": true},

@@ -71,6 +71,8 @@ const UPLOAD = /^upload:(1220([0-9a-f]{64}))$/;
 const isBody = (n: NodeLike) => !!n.soul || /:(humanoid|body)$/.test(plain(n.kind));
 /** A kind's plain name: `ns:name`, without its revision. */
 const plain = (k: string) => k.split('@')[0];
+/** Whether a def's picture has a part that hangs and goes to and fro with whoever is in it (gen-mesh/hanging.ts). */
+const hangs = (def: unknown): boolean => { const shapes = obj(obj(obj(def)?.make)?.args)?.shapes; return Array.isArray(shapes) && shapes.some((s) => obj(s)?.role === 'hang'); };
 /** The namespaces of the library's own kinds (content/kinds): they keep the look they were made with. */
 const LIBRARY: ReadonlySet<string> = new Set(['eden', 'mars']);
 
@@ -597,11 +599,13 @@ export class CreatorKinds {
       if (!obj(e)) continue;
       const f = followKind(e as Json);
       this.looked.set(kind, f);
-      if (f.laid || textFaces(e as Json).some((x) => x.shows !== 'board')) this.showing.set(kind, new TextEncoder().encode(JSON.stringify(e)));
+      if (f.laid || textFaces(e as Json).some((x) => x.shows !== 'board') || hangs({ make: { args: obj(obj((e as Json).looks)?.shape) } })) this.showing.set(kind, new TextEncoder().encode(JSON.stringify(e)));
     }
   }
   /** A laid list, or (#9330) a face that shows words, needs the entry's own shape in preference to a matching library
-   *  model, which has no such list or face: an act that wrote the words would change nothing a viewer sees. */
+   *  model, which has no such list or face: an act that wrote the words would change nothing a viewer sees.
+   *  #11612: and so does a part that hangs, where the older model has none (a town's swing of plain boxes): whoever sits in it
+   *  goes to and fro, and its ropes would stand still. */
   private readonly showing = new Map<string, Uint8Array>();
   private readonly selfs = new Map<string, Drawn | null>();
   private readonly replaced = new Map<string, { original: string; state?: Json; shown: string }>();
@@ -675,7 +679,7 @@ export class CreatorKinds {
   }
   private selfDrawn(kind: string): Drawn | undefined {
     const d = this.defined(kind);
-    if (d) return d.follow?.laid || hasTextFaces(d.def as SignDef) ? d : undefined;
+    if (d) return d.follow?.laid || hasTextFaces(d.def as SignDef) || hangs(d.def) ? d : undefined;
     const entry = this.showing.get(plain(kind));
     if (!entry) return undefined;
     if (!this.selfs.has(kind)) this.selfs.set(kind, lit(kindDef(kind, entry), placedDef(kind)?.components));
@@ -787,6 +791,11 @@ export class CreatorKinds {
       if (n.gone) return; // #8850: out of the world for now (take-parts.ts)
       if (n.roam) return; // #10179: the world itself moves it, and the page draws it where it goes (WorldMovedBodies.ts)
       let self = this.selfDrawn(n.kind);
+      // #11612: a model that has a part that hangs itself is kept
+      if (self && !self.follow?.laid && !hasTextFaces(self.def as SignDef)) {
+        const eid = layerDraws(n) ? n.origin : undefined, ref = eid ? this.replaced.get(eid)?.original ?? m.entities.get(eid)?.def : this.oldDefs.get(plain(n.kind));
+        if (hangs((ref ? m.resolvedDef?.(ref) : undefined) ?? placedDef(n.kind))) self = undefined;
+      }
       if (layerDraws(n)) { // the world's own scene: the layer has it, and world-state.ts moves it
         const eid = n.origin, e = eid ? m.entities.get(eid) : undefined;
         if (!eid || !e?.def) return;
