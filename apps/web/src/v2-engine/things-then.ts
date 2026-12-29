@@ -122,8 +122,9 @@ export function* thingsThen(then: Nodes, now: Nodes, drawn: (eid: string) => Ent
 }
 
 /** The pictures of these records of another moment, by the layer's id, made as the page makes today's: the world's own things
- *  as its first scene has them, a creator's by their kinds. `now`: today's nodes, which hold what the kinds say. */
-export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, model: NonNullable<ReturnType<ThenHost['worldNow']>>, stateOf: StateOf = () => null): Map<string, Picture> {
+ *  as its first scene has them, a creator's by their kinds. `now`: today's nodes, which hold what the kinds say. `shapeOf`: the
+ *  build's own word for a kind none of them defines, as when the last thing of it is gone (#11865). */
+export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, model: NonNullable<ReturnType<ThenHost['worldNow']>>, stateOf: StateOf = () => null, shapeOf?: (kind: string) => unknown): Map<string, Picture> {
   const as = (n: NodeRec) => told(n, there(now.get(n.id)));
   const out = new Map<string, Picture>(), own = new Set<string>(), made = new Set<string>(), frames = new Set<string>(), kinds = new Set<string>();
   for (const id of ids) {
@@ -153,6 +154,7 @@ export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, mo
     for (const nodes of [then, now]) for (const n of nodes.values()) {
       if (n.defines) { if (kinds.has(plain(n.defines))) defines.push(n); } else if (nodes === now && n.origin && !n.origin.includes('/') && kinds.has(plain(n.kind)) && model.entities.has(n.origin)) like.set(plain(n.kind), n);
     }
+    if (shapeOf) for (const kind of new Set([...made].map((id) => then.get(id)!.kind))) if (!defines.some((n) => plain(n.defines!) === plain(kind))) { const d = shapeOf(kind) as NodeRec | null; if (d) defines.push(d); }
     reader.apply([...defines, ...like.values(), ...[...frames, ...made].flatMap((id) => { const n = then.get(id); return n ? as(n) : []; })] as never, []);
     const d = reader.next({ seq: 0, model: { entities: new Map([...like.values()].map((n) => [n.origin!, model.entities.get(n.origin!)!])), defs: { has: () => false }, resolvedDef: (ref: string) => model.resolvedDef(ref) } } as never, 0, undefined, made);
     const defs = new Map(((d?.diff.defs ?? []) as StoredDef[]).map((x) => [x.ref, x]));
@@ -188,7 +190,7 @@ function watersThen(then: Nodes): Water[] {
 type Kept = { made: Made | null; e?: Entity };
 type Shown = { waters: Water[] | null; things: Map<string, Differs>; then: Map<string, NodeRec>; from: PastWindow; asOf: number; pictures: Map<string, Picture>; made: Map<string, Kept> };
 /** A past window (history.ts): its records, and the times (world µs) at which a thing in it changes. */
-export type PastWindow = { parts: { recorded: RecordedCarry }; changes: readonly number[];
+export type PastWindow = { parts: { recorded: RecordedCarry; shapeOf?(kind: string): unknown }; changes: readonly number[];
   /** Where a thing's course had it at a time, in its parent's frame (µm, and its yaw where the course says one); null: on none. */
   way?: (node: string, us: number) => { p: readonly number[]; yaw: number | null } | null };
 /** The times in one bundle at which anything but a body changes. */
@@ -288,7 +290,7 @@ export class ThingsPast {
       s.pictures.set(id, { e: { ...e, ...away, ...(e.shape ? {} : { p: [...t.pose!.p], r: Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)) }), state: { ...e.state, ...t.state } } as Entity, defs: [] });
       ask.splice(i, 1);
     }
-    if (ask.length) for (const [id, p] of picturesOf(new Set(ask.map(([, n]) => n.id)), s.then, now, m, this.stateOf(host))) s.pictures.set(id, p);
+    if (ask.length) for (const [id, p] of picturesOf(new Set(ask.map(([, n]) => n.id)), s.then, now, m, this.stateOf(host), (kind) => s.from.parts.shapeOf?.(kind) ?? null)) s.pictures.set(id, p);
     let all = true;
     for (const [id, n, record] of need) {
       const p = s.pictures.get(id), key = looks(id, n, p?.e.state), had = this.kept.get(key); // by what is drawn of its state
