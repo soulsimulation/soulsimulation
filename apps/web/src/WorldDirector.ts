@@ -525,7 +525,7 @@ export class WorldDirector {
     const now = input.now;
     if (input.behind) { this.started = now - OPENING; this.lastCut = this.screenCut = -Infinity; }
     // #10945: while somebody awake is at something, a view with none of those who are near it is no scene (once the opening is over)
-    // (but nobody holds the camera: once a picture has stood HOLD_LIMIT s without a cut, who only stands about counts again, and after CARRY_HOLD s any view)
+    // (but nobody holds the camera: once a picture has stood HOLD_LIMIT s without a cut, who only stands beside them counts again, and after CARRY_HOLD s any view)
     let aside = false; const views = input.landmarks, busy = this.atIt(input), stood = this.cast && this.current?.kind === 'subjects' ? now - Math.max(this.lastCut, this.freshAt, this.shownAt) : 0; this.overdue = busy && stood >= CARRY_HOLD;
     if (busy && stood < CARRY_HOLD && this.started !== null && now - this.started >= OPENING) { const who = input.bodies.filter(b => this.atItAt.has(b.id)); aside = views.length > 0; input = { ...input, landmarks: views.filter(l => nearView(l, who)) }; }
     // The opening starts when the town views are available (the Eden scenery may arrive a moment after people).
@@ -564,7 +564,10 @@ export class WorldDirector {
     if (this.cast) this.share(input, all);
     // (nor, with no view left, one who only stands about somewhere, in place of whoever is at it: the camera stays, from another side. Asked
     // once a ride whose share is used up is out: that one makes room for them)
-    if (aside && stood < HOLD_LIMIT && !input.landmarks.length && all.some(c => c.score >= LANDMARK_SCORE)) all.splice(0, all.length, ...all.filter(c => c.score >= LANDMARK_SCORE));
+    if (busy && views.length && (aside ? !input.landmarks.length : this.overdue) && all.some(c => c.score >= LANDMARK_SCORE)) {
+      const who = input.bodies.filter(b => this.atItAt.has(b.id)), beside = (id: string) => { const p = input.bodies.find(b => b.id === id)?.p; return !!p && who.some(w => flat(w.p, p) <= VIEW_NEAR); };
+      all.splice(0, all.length, ...all.filter(c => c.score >= LANDMARK_SCORE || stood >= HOLD_LIMIT && (this.stories || beside(c.focus)))); // (#6513: with stories no view comes while Souls act)
+    }
     // (and with nobody but such a ride there, the views are back)
     if (aside && !all.length) input = { ...input, landmarks: views };
     this.count(input);

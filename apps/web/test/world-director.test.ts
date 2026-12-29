@@ -538,14 +538,15 @@ test('#10945, #11098: one reads where no shot of it is good and both views are f
 test('#10945: in a world with views nobody holds the camera: a ride makes room when its share is used up, and no one, whatever they do, is on screen over 60 s without a cut while anything else can be shown', () => {
   const at = (x: number, z: number): Landmark => ({ id: `v${x}`, label: 'V', p: [x + 10, 20, z + 10], target: [x, 1, z] }), views = [at(20, 20), at(-80, 20), at(0, -120)];
   const rests: [string, DirectorInput['bodies']][] = [['three stand', [body('a', 0, 0), body('b', 30, 5), body('c', -20, 9)]], ['one sleeps', [body('a', 0, 0, 'sleep')]], ['nobody else', []]];
-  for (const what of ['ride', 'carry', 'dance', 'read', 'operate', 'talk']) for (const [rest, others] of rests) for (const [cx, r] of [[300, 60], [0, 90], [20, 15]]) for (let seed = 1; seed <= 3; seed++) {
-    const d = new WorldDirector(seed, { cast: true }); let key = '', since = 0, longest = 0, on = 0, n = 0, anew = false;
+  // (with stories, #6513, no view comes while Souls act, and a fresh picture of the same ones is the planner's: a ride has none)
+  for (const stories of [false, true]) for (const what of stories ? ['ride'] : ['ride', 'carry', 'dance', 'read', 'operate', 'talk']) for (const [rest, others] of stories ? rests.slice(0, 1) : rests) for (const [cx, r] of [[300, 60], [0, 90], [20, 15]]) for (let seed = 1; seed <= 3; seed++) {
+    const d = new WorldDirector(seed, { cast: true, stories }); let key = '', since = 0, longest = 0, on = 0, n = 0, anew = false;
     for (let t = 0; t < 600; t += .25) {
       const a = t * 2 / r, still = what === 'read' || what === 'dance' || what === 'talk' ? 0 : a, me = { ...body('r', cx + r * Math.cos(still), r * Math.sin(still), what === 'ride' ? 'sit' : what === 'carry' ? 'walk' : what === 'talk' ? 'idle' : what), ...(what === 'ride' ? { riding: true } : {}), ...(what === 'carry' ? { carries: 'x' } : {}) };
       const c = d.choose({ bodies: [me, ...others] as DirectorInput['bodies'], speaking: what === 'talk' ? new Map([['r', { thread: 'x', at: Math.floor(t / 4) * 4 }]]) as never : new Map(), now: t, landmarks: views, daylight: .8, stories: [] }), mine = c?.kind === 'subjects' && c.focus === 'r'; n++;
       if (mine) on++; if ((c?.key ?? '-') !== key || d.anew && !anew) { d.noteCut(t); key = c?.key ?? '-'; since = t; } else if (mine) longest = Math.max(longest, t - since); anew = d.anew;
     }
-    const say = `${what}, ${rest}, round ${cx} at ${r} m, seed ${seed}: at most ${longest} s, ${Math.round(100 * on / n)} % of the time`;
+    const say = `${stories ? 'stories, ' : ''}${what}, ${rest}, round ${cx} at ${r} m, seed ${seed}: at most ${longest} s, ${Math.round(100 * on / n)} % of the time`;
     assert.ok(longest <= 60, say); if (what === 'ride') assert.ok(longest <= 30 && on / n < .75, say); else assert.ok(on / n > .4, `shown for what it does: ${say}`);
   }
 });
