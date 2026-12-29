@@ -5376,6 +5376,10 @@ impl Forms {
                         return;
                     }
                 }
+                // #11884: others keep off the ground its body takes, for as long as it is there.
+                if let Some(down) = free_ground::Down::of(&found).filter(|_| !in_slot) {
+                    free_ground::takes(w.controller, body, Some(down));
+                }
                 let Some(fr) = self.runs.get_mut(&run) else {
                     return;
                 };
@@ -5741,6 +5745,8 @@ impl Forms {
         let Some(fr) = self.runs.remove(&run) else {
             return;
         };
+        let down = self.stays_down(w, &fr, how.as_str() == "done");
+        free_ground::takes(w.controller, fr.body, down);
         self.by_body.remove(&fr.body);
         self.by_intent.remove(&fr.intent.id);
         let mine: Vec<Id> = self

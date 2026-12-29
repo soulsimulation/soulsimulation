@@ -25,7 +25,7 @@ use skills::form_runner::{self, Step};
 
 use super::amounts::of_kind;
 use super::{FormRun, Forms, World, name, plain};
-use crate::controller::Stance;
+use crate::controller::{Controller, Stance};
 use crate::moves::Reach;
 
 /// The refusal of an act that goes down on the ground where there is no room for it.
@@ -116,18 +116,48 @@ pub(super) enum Before {
     Refused(Refusal),
 }
 
+/// Tells the others where `body` is down from now on (#11884, [`Controller::goes_down`]): as `down` where it stands, or
+/// nowhere.
+pub(super) fn takes(controller: &mut Controller, body: Id, down: Option<Down>) {
+    let line = down
+        .zip(controller.build(body))
+        .map(|(down, b)| down.along(b.height_mm * 1000, b.size.radius_mm() * 1000));
+    controller.goes_down(body, line);
+}
+
 impl Forms {
     /// The posture on the ground that the act of `fr` puts its own body in as it is done.
     pub(super) fn ends_down<G, R>(&self, w: &World<'_, G, R>, fr: &FormRun) -> Option<Down> {
+        Down::posture(self.leaves_it(w, fr)?)
+    }
+
+    /// The posture that the act of `fr` writes on its own body as it is done.
+    fn leaves_it<'f, G, R>(&self, w: &World<'_, G, R>, fr: &'f FormRun) -> Option<&'f Value> {
         if fr.node != fr.body || fr.long.is_some() {
             return None;
         }
         let node = w.tree.node(w.tree.handle(fr.body)?)?;
         let field = of_kind(&self.postures, node.kind().as_str())?;
         fr.effects.iter().find_map(|e| match e {
-            form_runner::Effect::Set { field: f, to } if f == field => Down::posture(to),
+            form_runner::Effect::Set { field: f, to } if f == field => Some(to),
             _ => None,
         })
+    }
+
+    /// How the body of `fr` is down once its act has ended, `done` or not (#11884): in the posture the act leaves it in,
+    /// else in the one it was in.
+    pub(super) fn stays_down<G, R>(
+        &self,
+        w: &World<'_, G, R>,
+        fr: &FormRun,
+        done: bool,
+    ) -> Option<Down> {
+        if let Some(word) = self.leaves_it(w, fr).filter(|_| done) {
+            return Down::posture(word);
+        }
+        let node = w.tree.node(w.tree.handle(fr.body)?)?;
+        let field = of_kind(&self.postures, node.kind().as_str())?;
+        Down::posture(node.fields().get(field)?)
     }
 
     /// Every other body that is down, or on its way to a place to go down.

@@ -4530,6 +4530,8 @@ mod roams;
 mod set_clear;
 #[path = "edit_served/sleepers.rs"]
 mod sleepers;
+#[path = "edit_served/stand_beside.rs"]
+mod stand_beside;
 #[path = "edit_served/stands_back.rs"]
 mod stands_back;
 #[path = "edit_served/stands_still.rs"]
