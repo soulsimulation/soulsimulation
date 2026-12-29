@@ -56,6 +56,8 @@ export class UsedPlaces implements Shows {
     // (somebody who walks about in the room comes by every place in it: filmed as without this rule, from its edges)
     if (this.walked) return;
     s.score -= (this.beside(e) ? 6 * OLD : 0) + (this.inVain(e) ? 3 * OLD : 0) + (ago < P.just ? 2 * OLD : ago < P.again ? OLD * 0.4 : 0) + (!faces.length ? OLD * (this.hides ? 1.1 : 0.8) : this.out && !inRing(this.out, e[0], e[2]) ? -OLD * 0.2 : 0) + P.cost * (uses.length + (was && Math.max(was / d, d / was) < P.size ? 1 : 0)) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
+    // (a back over somebody's face counts as a Soul that fills the picture: after every other place, however few of those hold)
+    if (!faces.length && this.hides) s.share = Math.max(s.share, 1);
   }
   /** Who is drawn near the shot's first Soul: gathered once a frame, when a place is looked for. */
   private around: { drawn: Drawn; by: { p: readonly number[]; walks: boolean }[] } | null = null;
