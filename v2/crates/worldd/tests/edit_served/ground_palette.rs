@@ -158,7 +158,8 @@ async fn a_creator_sets_the_grounds_palette_in_one_edit_and_an_undo_takes_it_bac
 }
 
 /// A creator gives the world a mood and one ground its own colours, beside its palette, each in one edit that an undo
-/// takes back; a colour too dark to see by, a mood on another node and rows into it are refused by name.
+/// takes back, a mood with a moon and northern lights too; a colour too dark to see by, a moon too small, a mood on
+/// another node and rows into it are refused by name.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_creator_gives_the_world_a_mood_and_an_undo_takes_it_back() {
     use replica::mood::{F_GROUND_COLOURS, F_MOOD, MALFORMED};
@@ -199,11 +200,21 @@ async fn a_creator_gives_the_world_a_mood_and_an_undo_takes_it_back() {
         }
     };
     let evening = rows(&[("mood:horizon", 0xff_9ab0), ("mood:sight", 400)]);
+    let night = rows(&[
+        ("mood:zenith", 0x2a_1150),
+        ("mood:moon", 0xf4_efe2),
+        ("mood:moon-size", 600),
+        ("mood:stars", 150),
+        ("mood:aurora", 0x39_ff9c),
+        ("mood:aurora-top", 0x7a_4dff),
+        ("mood:aurora-strength", 120),
+    ]);
     let red = rows(&[("ground:base", 0x9c_3b22)]);
     let mut version = 0;
     let mut seq = 0;
     for op in [
         set(w.root, F_MOOD, rows(&[("mood:horizon", 0)])),
+        set(w.root, F_MOOD, rows(&[("mood:moon-size", 6)])),
         set(w.ground, F_MOOD, evening.clone()),
         set(w.root, F_GROUND_COLOURS, red.clone()),
         Op::Rows {
@@ -217,7 +228,11 @@ async fn a_creator_gives_the_world_a_mood_and_an_undo_takes_it_back() {
         assert_eq!((got.kind, got.reason.as_str()), (2, MALFORMED), "{got:?}");
         version = got.version;
     }
-    for (node, field, to) in [(w.root, F_MOOD, evening), (w.ground, F_GROUND_COLOURS, red)] {
+    for (node, field, to) in [
+        (w.root, F_MOOD, evening),
+        (w.root, F_MOOD, night),
+        (w.ground, F_GROUND_COLOURS, red),
+    ] {
         seq += 1;
         let op = set(node, field, to.clone());
         let (got, _) = send(&mut ws, edit_intent(&w, creator, seq, version, op)).await;
