@@ -53,7 +53,8 @@ This is the default. What `?director=stories` adds stands below it.
 - **A load in hand.** Who carries, lifts or places a load, by the world's record of the holds (`holding`), does something,
   on foot too, and is not left in the middle of it (`CARRY_HOLD` 45 s of one carry).
 - **Nobody there.** While somebody awake does something or speaks, and up to `SOMEBODY_AT_IT` (40 s) after, a Soul asleep
-  alone and a view with nobody awake near it (`VIEW_NEAR`) are no scenes. With everybody asleep or idle they are, as before.
+  alone and a view with none of those near it (`VIEW_NEAR`) are no scenes. With everybody asleep or idle they are, as before,
+  and so is any view where nothing else can be filmed (#11098).
 - **Draw.** A seeded draw among those within `BAND` (20 %) of the best; who, where and how was shown in the last `NOVELTY`
   (90 s) weighs less.
 - **Holds.** `MIN_HOLD` 8 s to `MAX_HOLD` 24 s, a conversation 12 to 36 s, a view `LANDMARK_HOLD` 14 s; a first framing at
