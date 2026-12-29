@@ -4568,6 +4568,9 @@ struct AboutLink {
     /// may end a little off it, beside whoever is in the way ([`HELD_BESIDE_MM`]), and be done: that body is not
     /// dropped where it was let in, however near the thing `within_mm` is (#10978).
     began: Option<(Id, Vec3)>,
+    /// The body had the thing in its hands then: it walked to nothing, so nothing beyond `within_mm` is let pass once
+    /// it has set the thing down or handed it on (#11939).
+    in_hand: bool,
 }
 
 /// How far beyond its link's reach a walk to the thing may still end and be done, beside whoever stands in its way, µm.
@@ -4666,6 +4669,7 @@ fn about_links(entry: &Json, form: &str, node: Id, body: Id) -> Vec<AboutLink> {
                 node,
                 ty: replica::audience::link_type(kind, name),
                 began: None,
+                in_hand: false,
             })
         })
         .collect()
@@ -7604,6 +7608,7 @@ impl Acts {
                     node: target,
                     ty: ty.as_str().to_owned(),
                     began: None,
+                    in_hand: false,
                 };
                 let known = |a: &AboutLink| (a.body, a.node, &a.ty) == (body, target, &link.ty);
                 if link.current(&self.kinds, tree).is_some() && !self.about.iter().any(known) {
@@ -7638,6 +7643,7 @@ impl Acts {
                     node,
                     ty: tree.ty(l).as_str().to_owned(),
                     began: None,
+                    in_hand: false,
                 };
                 if soul == l.other && link.current(&self.kinds, tree).is_some() {
                     out.push(link);
@@ -7663,13 +7669,18 @@ impl Acts {
             let Some((within,membership))=a.current(&self.kinds,tree) else {return false};
             let now = b.pose(a.body);
             let near = |reach| crate::parts::placed_near(tree, now, a.body, a.node, reach);
+            if a.began.is_none() {
+                let thing = tree.handle(a.node).and_then(|h| tree.node(h));
+                a.in_hand = thing.and_then(|n| n.parent()) == Some(a.body);
+            }
             let stood = a.began.or(now);
             a.began = stood;
             let stands = stood.zip(now).is_some_and(|((from, was), (on, at))| {
                 let gap = |x: i64, y: i64| i128::from(x - y).pow(2);
                 from == on && gap(was.x, at.x) + gap(was.z, at.z) <= i128::from(STOOD).pow(2)
             });
-            let far = !(near(within) || stands && near(within.saturating_add(LET_IN_BESIDE)));
+            let beside = stands && !a.in_hand && near(within.saturating_add(LET_IN_BESIDE));
+            let far = !(near(within) || beside);
             let why = if far {
                 OUT_OF_REACH
             } else if away.contains(&a.body) {
@@ -7950,6 +7961,7 @@ impl Acts {
                 node: l.other,
                 ty: ty.as_str().to_owned(),
                 began: None,
+                in_hand: false,
             };
             if !matches!(about.current(&self.kinds, tree), Some((_, None))) || !gone.insert(l.link)
             {
