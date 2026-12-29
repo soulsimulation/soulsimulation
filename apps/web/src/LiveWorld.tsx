@@ -154,7 +154,7 @@ import {WorldGames} from './WorldGames.ts';
 import {parsePlatformFloors,platformFloorOffset,type PlatformFloor} from '../../../mars/viewer/lib/platform-floor.ts';
 import {WorldPlatforms} from './WorldPlatforms.ts';
 import {cameraGround,cameraGroundSampler,clearShotEye} from './WorldCameraGround.ts';
-import {setDepthFitView} from '../../../mars/viewer/lib/depth-fit.ts';
+import {setDepthFitCut,setDepthFitView} from '../../../mars/viewer/lib/depth-fit.ts';
 import {WorldRenderedVisibility} from './WorldRenderedVisibility.ts';
 import {WorldFollowMotion} from './WorldFollowMotion.ts';
 import {FollowGap} from './follow-gap.ts';
@@ -253,7 +253,7 @@ function cardsAt(plays: readonly PlayView[], tick: number): Map<string, PlayView
 const cardText = (p: PlayView | undefined) => (p ? `“${p.card}”${p.targetName ? ` → ${p.targetName}` : ''}` : '');
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 /** lookrace: the camera a `god look` pinned on this ?shot=1 page (eye already lifted clear of the ground). */
-type ShotPin = { eye: number[]; at: number[]; lifted: number; closer: number; raised: number };
+type ShotPin = { eye: number[]; at: number[]; lifted: number; closer: number; raised: number; fov?: number; cut?: number };
 const shotPin = (): ShotPin | null => { const p = (window as unknown as { __shotCamera?: ShotPin }).__shotCamera; return p && p.eye?.length === 3 && p.at?.length === 3 && [...p.eye, ...p.at].every(Number.isFinite) ? p : null; };
 
 export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onViewerHandle, onViewerState, onInitialProgress, hideControls = false, embedded = false, hideSoulInfo = false, publishSpeechAnchors = false, humanPresets = false, viewportInsets, depictionBeatAt, edenExpansion = false, edenExpected = false, localClassroomPresentation, bootWorldId, ownedIds, mySoulIds }: {
@@ -629,7 +629,8 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     const shotCapture=shotMode&&newWorld?installCapture(window as unknown as {v2?:unknown},{ready:()=>!!(window as unknown as {__shotReady?:boolean}).__shotReady,t:()=>{const dt=shown.current.take?.dt;return dt?Math.round(shown.current.tick*dt*1e6):null;},nodes:buildNodes,
       body:captureBody,ground:captureGround,
       pin:(eye,at,clear)=>{let e:readonly number[]=eye;if(clear){const o=new THREE.Vector3(...at),d=new THREE.Vector3(...eye).sub(o),len=d.length();d.normalize();const ray=new THREE.Raycaster(o,d,.5,len),hit=ray.intersectObjects(visualObstructionRoots() as THREE.Object3D[],true)[0];if(hit)e=o.addScaledVector(d,Math.max(.8,hit.distance-.3)).toArray();}  // a thing indoors: the eye in front of the wall between
-        const p=shotCamera(e,at);return{eye:[p.eye[0],p.eye[1],p.eye[2]],target:[p.at[0],p.at[1],p.at[2]]};}}):null;
+        const p=shotCamera(e,at);return{eye:[p.eye[0],p.eye[1],p.eye[2]],target:[p.at[0],p.at[1],p.at[2]]};},
+      rooms:()=>loadAlone(()=>import('./shot-rooms.ts')).then(m=>m.shotRooms({camera,controls,roots:()=>visualObstructionRoots(),model:()=>entityLayer.worldNow(),nodes:buildNodes,lens:v=>{logicalFov=v;}}))}):null;
     const games=new WorldGames();scene.add(games.group);
     const platformDraw=new WorldPlatforms();scene.add(platformDraw.group);
     let placeActivity:WorldPlaceActivity|null=null;  // the old Eden town's (old-eden.ts), made with it
@@ -1450,7 +1451,8 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if(raised>0&&!rts.raised(raised)){if(viewing==='manual'&&context.current.manualNavigation==='free')controls.target.y+=raised;else camera.lookAt(controls.target);}  // your camera: the pivot rises with the eye, the view does not turn
       if(context.current.cameraMode==='manual'&&expansion?.group.visible)constrainOfficeGuardCamera(camera,controls.target,officeGuardFrom,expansion.officeGuards);
       authoredBoundaries.bind(publication);if(context.current.cameraMode==='manual')authoredBoundaries.constrain(camera,controls.target,officeGuardFrom,at.tick);
-      if(shotMode){const pin=shotPin();if(pin){controls.target.fromArray(pin.at);camera.position.fromArray(pin.eye);camera.up.set(0,1,0);camera.lookAt(controls.target);}}  // lookrace: a look's camera is held exactly until the capture
+      if(shotMode){const pin=shotPin();if(pin){controls.target.fromArray(pin.at);camera.position.fromArray(pin.eye);camera.up.set(0,1,0);camera.lookAt(controls.target);if(pin.fov)logicalFov=pin.fov;}
+        const cut=pin?.cut??null;setDepthFitCut(camera,cut);for(const l of [light.sun,light.baked])if(l)l.shadow.intensity=cut===null?1:0;}  // lookrace: a look's camera is held exactly until the capture; #11663: a house cut open is lit as it stands open
       setDepthFitView(camera,cameraGround.heightAt(scene,camera.position.x,camera.position.z),eyes?0:viewing==='manual'&&context.current.manualNavigation==='free'?undefined:camera.position.distanceTo(controls.target));  // #10677: where the picture begins (daylight.ts fits it as it draws)
       composeVisibleViewport(camera, host.clientWidth, host.clientHeight, entityLayer.active ? undefined : context.current.viewportInsets, newFollowed ? newFollow?.pose?.fov ?? logicalFov : logicalFov);  // new worlds: a centred projection (no inset view offset: it skews the view and moves the pivot off the screen centre)
       // #8118: the camera of this picture is final: whom it has brought into view is posed now, not a picture late
