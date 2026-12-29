@@ -155,7 +155,7 @@ export type Shows = { faces: readonly number[]; used: readonly { eye: Vec3; dx: 
 /** #10945: a place from which a face shows (turned to the lens within `turn`, in the picture, nobody before it) comes before any other, one a picture was taken
  *  from within `again` s (`near` m from it or less, looking the same way within `like`) after all others; each time it was in the last `long` s costs
  *  `cost`, and as much again a place about as far off (`size` times) as the last. */
-export const PLACES = { turn: 75 * DEG, again: 60, long: 300, near: 1, like: 30 * DEG, cost: 0.8, size: 1.4, in: 0.85, wide: 0.3, some: 0.5 };
+export const PLACES = { turn: 75 * DEG, again: 60, long: 300, near: 0.8, like: 30 * DEG, cost: 0.8, size: 1.4, in: 0.85, wide: 0.3, some: 0.5 };
 
 /** The room table, its lookup and its cells (space-map.ts SpaceMap has them all). */
 export type RoomMap = Space & {
@@ -376,11 +376,13 @@ export class RoomPlans {
   *bodyView(i: number, bodies: readonly Vec3[], entry: Vec3 | null, front: number | null, avoid: Direct['avoid'], others: readonly number[], out: { best: Vantage | null }, from: Vec3 | null = null, clear: readonly number[] | null = null, aspect = 1.78, side: Side | null = null, shows: Shows | null = null): Generator<undefined, void, unknown> {
     const p = this.of(i), I = INTERIOR, D = I.direct, lead = bodies[0], all = [...bodies.flat(), ...others];
     if (!p) return;
-    const least = p.size === 'tiny' ? I.nearMin : I.leastSmall, spots: [number, number, number][] = p.spots.filter((s) => s.kind === 'corner').map((s) => [s.x, s.z, 0.25]);
+    const least = p.size === 'tiny' ? I.nearMin : I.leastSmall, spots: [number, number, number][] = p.spots.filter((s) => s.kind === 'corner').map((s) => [s.x, s.z, 0.25]), inside = (x: number, z: number) => inRing(p.ring, x, z);
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
     for (let k = 0; k < p.ring.length; k += 2) { x0 = Math.min(x0, p.ring[k]); x1 = Math.max(x1, p.ring[k]); z0 = Math.min(z0, p.ring[k + 1]); z1 = Math.max(z1, p.ring[k + 1]); }
     const step = Math.max(0.4, Math.sqrt(p.area / 200)), S = D.size, tall = sizeFor(bodies.length), fill = tall + S.fill;
     for (let x = x0 + step / 2; x < x1; x += step) for (let z = z0 + step / 2; z < z1; z += step) spots.push([x, z, 0]);
+    // (#10945: and through its doors, once a place in it was used a short while ago)
+    if (shows?.used.some((u) => u.ago < PLACES.again && inside(u.eye[0], u.eye[2]))) for (const o of p.spots) if (o.kind === 'door') spots.push([o.x, o.z, 0]);
     for (const [eye, any] of [...D.eyes.map((h) => [h, false] as const), ...(from ? D.eyes.map((h) => [h, true] as const) : [])]) {
       const y = Math.min(p.y0 + eye, p.y1 - I.under), nearest = any ? I.nearMin : least;
       if (any) {
@@ -391,7 +393,7 @@ export class RoomPlans {
       const list: { e: Vec3; score: number; share: number; old: boolean; face: number[] }[] = [];
       for (const [x, z, bonus] of spots) {
         const d = Math.hypot(x - lead[0], z - lead[2]);
-        if (d < nearest || bodies.some((b) => Math.hypot(x - b[0], z - b[2]) < nearest) || !this.stands(p, x, y, z)) continue;
+        if (d < nearest || bodies.some((b) => Math.hypot(x - b[0], z - b[2]) < nearest) || (inside(x, z) ? !this.stands(p, x, y, z) : any)) continue;
         if (from && Math.hypot(x - from[0], z - from[2]) < (any ? D.aside : 1.01)) continue;
         if (!any && avoid.some((a) => Math.hypot(x - a.x, y - a.y, z - a.z) < a.r)) continue;
         if (side && !side.round(x, z)) continue;
@@ -438,12 +440,12 @@ export class RoomPlans {
         for (const [k, b] of bodies.entries()) {
           while (this.spent + (k ? D.body : D.lead) > this.most) yield;
           if (this.open(p, e, b, EMPTY.clear, !k && !any)) n++; else if (!k) break;
-          if (n > most) { most = n; out.best = p.size === 'tiny' ? hold(e, lead, I.fill, 'near', I.nearFov) : hold(e, lead, fill, 'corner'); }
+          if (n > most) { most = n; out.best = !inside(e[0], e[2]) ? hold(e, lead, I.doorFill, 'doorway') : p.size === 'tiny' ? hold(e, lead, I.fill, 'near', I.nearFov) : hold(e, lead, fill, 'corner'); }
         }
         // (a face the map or the drawn scene hides is none: the next place, and the first of these only when none shows any)
         let shown = !face.length;
         for (let k = 0; k < face.length && !shown && n === bodies.length; k += 2) { while (this.spent + 1 > this.most) yield; shown = this.line(e, e[0] + (face[k] - e[0]) * 0.85, y + (p.y0 + 1.5 - y) * 0.85, e[2] + (face[k + 1] - e[2]) * 0.85); }
-        if (n === bodies.length && shown) { if (face.length) out.best = p.size === 'tiny' ? hold(e, lead, I.fill, 'near', I.nearFov) : hold(e, lead, fill, 'corner'); return; }
+        if (n === bodies.length && shown) { if (face.length) out.best = !inside(e[0], e[2]) ? hold(e, lead, I.doorFill, 'doorway') : p.size === 'tiny' ? hold(e, lead, I.fill, 'near', I.nearFov) : hold(e, lead, fill, 'corner'); return; }
         failed.push(e);
       }
       if (most) return;

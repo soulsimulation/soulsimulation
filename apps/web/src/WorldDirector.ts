@@ -1153,7 +1153,7 @@ export class WorldDirector {
       this.breath = null; if (on?.kind !== 'subjects' || on.key !== b.from) return null;
       const p = input.bodies.find(x => x.id === on.focus)?.p, near = (q: { p: readonly number[] }) => !!p && flat(q.p, p) <= ELSEWHERE;
       // (nor while somebody there carries)
-      const busy = input.speaking.size > 0 || input.bodies.some(x => x.carries && near(x)) || offered.some(c => c.members.some(m => b.of.includes(m)) && this.fresh(c, now));
+      const busy = [...input.speaking.values()].some(x => now - x.at < SPEECH_RECENT) || input.bodies.some(x => x.carries && near(x)) || offered.some(c => c.members.some(m => b.of.includes(m)) && this.fresh(c, now));
       const v = busy || !p || now - this.lastCut < MIN_CUT ? null : this.elsewhere(input, offered, p, b.of);
       if (v) { this.breath = { ...b, view: v.key, at: p }; this.breathAt = now; return v; }
       if (b.look) return null;
