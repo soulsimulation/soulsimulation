@@ -928,7 +928,7 @@ mod tests {
         use replica::effects::{Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
         use replica::world_model::{Audience, End};
         let generated = testworld::generate(1, 8).expect("the synthetic world");
-        let mut im = import_eden::load(&generated.text).expect("the imported world");
+        let im = import_eden::load(&generated.text).expect("the imported world");
         let building = im.nodes["building"];
         let root = im.tree.node(im.tree.root()).unwrap().id();
         let header = import_eden::header(root, &im.rules).unwrap();
