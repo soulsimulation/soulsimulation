@@ -656,7 +656,10 @@ export class WorldBroadcast {
     // from elsewhere)
     if (why !== 'none' && framing.path === 'planner' && id) this.stage?.screen?.(id, [pose.position[0], pose.position[1], pose.position[2]], now + EMPTY.rest);
     if (this.stay?.staying && key === this.stay.staying.id) { broadcastLog('empty', `${key} ${why}`); this.stay.unseen(now); this.empty.reset(); return; }
-    broadcastLog('empty', `${key} ${why}`); this.picker.reject(key, now, true); if (why === 'none') this.picker.restViews(now); this.lastPick = -Infinity; this.refused = key; this.stage?.leave(); this.empty.reset();
+    broadcastLog('empty', `${key} ${why}`);
+    // (#10945: something in the way of one who is busy: another place first, the same Soul)
+    if (why !== 'none' && this.choice && this.picker.goesOn(this.choice, now)) { broadcastLog('goes-on', key); this.lastPick = -Infinity; this.stage?.leave(); this.empty.reset(); return; }
+    this.picker.reject(key, now, true); if (why === 'none') this.picker.restViews(now); this.lastPick = -Infinity; this.refused = key; this.stage?.leave(); this.empty.reset();
   }
   /** Whether something stands right before the lens in a picture not shown yet. */
   private blocked(q: { eye: Vec3; look: Vec3; fov: number }, of: readonly string[], frame: Record<string, SampledEntity>, aspect: number, now: number, roots: readonly THREE.Object3D[]): boolean {
@@ -754,7 +757,7 @@ export class WorldBroadcast {
       const once = !!this.overview?.since && !this.chosen && wallSeconds - this.overview.since >= 1; if (once) { this.chosen = true; this.picker.reset(); }
       if (!stay && wallSeconds < this.stays && this.choice?.kind === 'subjects' && frame[this.choice.focus] && this.refused !== this.choice.key) { /* it stays */ } else if (to && !once && this.choice?.kind === 'subjects' && (this.leaving || to.has(this.choice.focus))) this.picker.arrived(wallSeconds); else this.choice = pick(to ? [] : landmarks);
       if (go) { this.owed = -Infinity; if (this.choice?.kind === 'landmark') { this.picker.reject(this.choice.key, wallSeconds, true); this.choice = pick([]) ?? pick(landmarks); } }
-      if (this.choice?.key !== this.refused) this.refused = null;
+      if (this.choice?.key !== this.refused || this.choice && this.picker.free(this.choice, wallSeconds)) this.refused = null; // (#10945: or its refusal is over, as they have begun something)
       if (this.choice?.key !== before) { const cuts = ((globalThis as unknown as { __soulsBroadcastCuts?: { t: number; key: string; label: string }[] }).__soulsBroadcastCuts ??= []); cuts.push({ t: Date.now() / 1000, key: this.choice?.key ?? '', label: this.choice?.label ?? '' }); if (cuts.length > 400) cuts.shift(); }
     }
     const choice = this.choice;
@@ -813,7 +816,8 @@ export class WorldBroadcast {
       // (#10939: a shot that goes on from another framing is begun again on the stage as a return, which opens on one)
       // (#10946: and one stayed on that has stood its longest, with nothing new from the planner)
       if (scenes?.stoodLong(wallSeconds)) this.begunAnew = false;
-      if (this.picker.turns !== this.turnsSeen) { this.turnsSeen = this.picker.turns; this.begunAnew = false; }
+      // (#10945: another side is another place, for everybody in the picture)
+      if (this.picker.turns !== this.turnsSeen) { this.turnsSeen = this.picker.turns; this.begunAnew = false; const p = view?.position; if (p && this.framing?.path === 'planner') for (const id of new Set([choice.focus, ...this.framing.souls ?? []])) this.stage.screen(id, [p[0], p[1], p[2]], wallSeconds + EMPTY.rest / 2); }
       const anew = on() ? on()!.anew > -Infinity : this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice;
       if (anew && !this.begunAnew) this.stage.leave(); this.begunAnew = anew;
       if (this.over && !this.stage.arriving) this.stage.arriving = 'choosing'; // (#11377: from its first picture on, or that one sets a lens of its own)
@@ -834,9 +838,10 @@ export class WorldBroadcast {
         broadcastLog('blocked', choice.key); was = [q.eye[0], q.eye[1], q.eye[2]]; this.stage.screen(choice.focus, was, wallSeconds + EMPTY.rest); this.stage.leave(); out = film();
       }
       if (out === 'reject' && on()) { broadcastLog('reject', choice.key); scenes!.elsewhere(wallSeconds); }
-      // (#10945: still at work, and only silence besides: from another side, as `picker.turns` says in the next frame)
-      else if (out === 'reject' && this.picker.goesOn(choice, wallSeconds)) { broadcastLog('goes-on', choice.key); this.lastPick = -Infinity; const p = this.onScreen?.position; if (p) this.stage.screen(choice.focus, [p[0], p[1], p[2]], wallSeconds + BREATH_EVERY); }
-      else if (out === 'reject') { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.refused = choice.key; }
+      // (#10945: still busy: from another side, as `picker.turns` says in the next frame)
+      // (and from this place none of those in the picture for a while, whoever of them comes next)
+      else if (out === 'reject') { const p = this.onScreen?.position, goes = this.picker.goesOn(choice, wallSeconds); if (p && view) for (const id of new Set([choice.focus, ...this.framing?.souls ?? []])) this.stage.screen(id, [p[0], p[1], p[2]], wallSeconds + EMPTY.rest / 2);
+        if (goes) { broadcastLog('goes-on', choice.key); this.lastPick = -Infinity; } else { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.refused = choice.key; } }
       else if (out && !('round' in out)) {
         { const s = on(); if (s && wallSeconds < s.plain) { s.plain = -Infinity; s.settled = true; } }
         if (this.round) { this.round = null; this.tracker.reset(); }
