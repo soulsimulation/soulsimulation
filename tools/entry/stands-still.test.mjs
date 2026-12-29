@@ -36,5 +36,5 @@ test('the library: every listed act does stand still, no other does, and the lis
     for (const w of C.checkText(JSON.stringify({...e, kind: `${kind}_unlisted`})).warnings) if (w.rule === 'stands-still') found.push(`${kind} ${w.form}`);
   }
   assert.deepEqual(found.sort(), listed.sort());
-  assert.ok(Object.keys(write).length <= 37, `${Object.keys(write).length} acts of the library still to write, over 37: give the new one its moves`);
+  assert.ok(Object.keys(write).length <= 36, `${Object.keys(write).length} acts of the library still to write, over 36: give the new one its moves`);
 });
