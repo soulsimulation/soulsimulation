@@ -18,6 +18,17 @@ export class StreamRing {
   private readonly entries = new Map<string, RingEntry>();
   private readonly cells = new Map<string, Cell>();
   private readonly wantedSet = new Set<string>();
+  /** #8120: places round which everything within `aroundM` is wanted too, wherever the camera is (each Soul: a cut to one finds its
+   *  scene built). A new list is looked at with the next `update`. */
+  private around: readonly (readonly [number, number])[] = []; private aroundM = 0; private aroundKey = '';
+  keepAround(places: readonly (readonly [number, number])[], m: number): void {
+    const key = places.map(([x, z]) => `${Math.round(x / 4)},${Math.round(z / 4)}`).sort().join(' ');
+    if (key === this.aroundKey && m === this.aroundM) return;
+    this.around = places; this.aroundM = m; this.aroundKey = key; this.stale = true;
+  }
+  private stale = false;
+  /** Within `slack` times the distance of one of those places? */
+  private kept(e: RingEntry, slack = 1): boolean { return this.around.some(([x, z]) => this.distance(e, x, z) <= this.aroundM * slack); }
   /** The last centre `update` evaluated around (null before the first). */
   centre: { x: number; z: number } | null = null;
   constructor(opts: RingOptions) {
@@ -56,7 +67,7 @@ export class StreamRing {
     const e = this.entries.get(id); if (!e) return false;
     if (e.wanted) return true;
     if (!this.centre) return false;
-    if (e.pinned || this.distance(e, this.centre.x, this.centre.z) <= e.inner) { e.wanted = true; this.wantedSet.add(id); return true; }
+    if (e.pinned || this.distance(e, this.centre.x, this.centre.z) <= e.inner || this.kept(e)) { e.wanted = true; this.wantedSet.add(id); return true; }
     return false;
   }
   /** Things within `distance` of a point, nearest first (diagnostics, tests). */
@@ -74,19 +85,20 @@ export class StreamRing {
    *  camera has moved less than `step` since the last evaluation, unless `force`. */
   update(x: number, z: number, force = false): { enter: string[]; leave: string[] } {
     const enter: [number, string][] = [], leave: string[] = [];
-    if (!force && this.centre && Math.hypot(x - this.centre.x, z - this.centre.z) < this.step) return { enter: [], leave };
-    this.centre = { x, z };
+    if (!force && !this.stale && this.centre && Math.hypot(x - this.centre.x, z - this.centre.z) < this.step) return { enter: [], leave };
+    this.centre = { x, z }; this.stale = false;
+    const slack = this.outer / this.inner;
     for (const cell of this.cells.values()) {
       const near = rectDistance(x, z, cell.x0, cell.z0, cell.x1, cell.z1) - cell.maxR;
-      if (near > this.outer) {   // the whole cell is out: drop what it had
+      if (near > this.outer && !this.around.some(([ax, az]) => rectDistance(ax, az, cell.x0, cell.z0, cell.x1, cell.z1) - cell.maxR <= this.aroundM * slack)) {   // the whole cell is out: drop what it had
         for (const e of cell.entries) { if (e.pinned) { if (!e.wanted) { e.wanted = true; this.wantedSet.add(e.id); enter.push([0, e.id]); } } else if (e.wanted) { e.wanted = false; this.wantedSet.delete(e.id); leave.push(e.id); } }
         continue;
       }
       for (const e of cell.entries) {
         if (e.pinned) { if (!e.wanted) { e.wanted = true; this.wantedSet.add(e.id); enter.push([0, e.id]); } continue; }
         const d = this.distance(e, x, z);
-        if (e.wanted) { if (d > e.inner * this.outer / this.inner) { e.wanted = false; this.wantedSet.delete(e.id); leave.push(e.id); } }
-        else if (d <= e.inner) { e.wanted = true; this.wantedSet.add(e.id); enter.push([d, e.id]); }
+        if (e.wanted) { if (d > e.inner * slack && !this.kept(e, slack)) { e.wanted = false; this.wantedSet.delete(e.id); leave.push(e.id); } }
+        else if (d <= e.inner || this.kept(e)) { e.wanted = true; this.wantedSet.add(e.id); enter.push([d, e.id]); }
       }
     }
     enter.sort((a, b) => a[0] - b[0]);

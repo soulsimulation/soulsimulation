@@ -179,7 +179,12 @@ export class WorldEntityLayer {
   /** Probes and tests: what streaming did. */
   readonly streamStats = { built: 0, unloaded: 0, queued: 0, sectors: 0, sectorsDropped: 0, stepMs: 0, maxStepMs: 0, updates: 0 };
   /** The camera this frame (LiveWorld, before update): what the ring is evaluated around. */
-  streamFrom(eye: THREE.Vector3) { this.streamEye.copy(eye); this.streamEyeSet = true; }
+  streamFrom(eye: THREE.Vector3, souls?: () => readonly (readonly number[])[]) {
+    this.streamEye.copy(eye); this.streamEyeSet = true;
+    if (!souls || !this.ring || !this.streaming?.phone || performance.now() - this.soulsAt < SOULS_EVERY_MS) return;
+    this.soulsAt = performance.now(); this.ring.keepAround(souls().map((p) => [p[0]!, p[2]!] as const), this.streaming.phone.soulM);   // #8120
+  }
+  private soulsAt = -Infinity;
   /** What the ring decided for a thing (tests, probes): wanted, queued, drawn. */
   streamState(id: string) { return this.ring ? { wanted: this.ring.isWanted(id), queued: this.streamQueued.has(id), drawn: this.drawn.has(id), ringed: this.ring.has(id) } : null; }
   private streamOption(things = 0): WorldEntityLayer['streaming'] {
@@ -2579,6 +2584,8 @@ function groundColours(palette: string | undefined, base: number, at: Float64Arr
   done(out); if (mottled.length) mottleSector(rgb as Float64Array, xz as Float64Array, Uint32Array.from(mottled), out, done, palette);
 }
 /** Experimental `?stream=<m>` ring hysteresis and per-frame time slices. */
+/** #8120: how often a phone looks where the Souls are, to keep what is round them built. */
+const SOULS_EVERY_MS = 1000;
 const STREAM_OUTER_RATIO = 1.3, STREAM_SLICE_MS = 6, STREAM_SECTOR_MS = 4;
 /** A resync's draws run during play: short slices, the main thread free between them (applyDelta). */
 const RESYNC_SLICE_MS = 6;
