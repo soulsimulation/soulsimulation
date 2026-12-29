@@ -392,7 +392,8 @@ impl Run {
         Run::sized(tag, text, "0,14", None)
     }
 
-    /// [`Run::of`], its Souls born at `at` (`x,z`, m), with a catalogue of one body of the size class `class` to wear.
+    /// [`Run::of`], its Souls born at `at` (`x,z`, m), with a catalogue of a body of the size class `class` and a
+    /// standard one to wear.
     fn sized(tag: &str, text: String, at: &str, class: Option<&str>) -> Run {
         let im = import_eden::load(&text).expect("the facts load");
         let lineage = im.nodes["world"].scope();
@@ -416,11 +417,14 @@ impl Run {
         let said = String::from_utf8_lossy(&seeded.stderr);
         assert!(seeded.status.success(), "seed: {said}");
         if let Some(class) = class {
-            let body = format!(
-                r#"{{"preset":"{class}","hash":"{}","size":"{class}","height":1750,"hover":0}}"#,
-                "66".repeat(32)
-            );
-            let all = format!(r#"{{"format":"souls/bodies/1","bodies":[{body}]}}"#);
+            let body = |class: &str, hash: &str| {
+                format!(
+                    r#"{{"preset":"{class}","hash":"{}","size":"{class}","height":1750,"hover":0}}"#,
+                    hash.repeat(32)
+                )
+            };
+            let both = [body(class, "66"), body("standard", "67")].join(",");
+            let all = format!(r#"{{"format":"souls/bodies/1","bodies":[{both}]}}"#);
             std::fs::write(dir.join("bodies.json"), all).unwrap();
         }
         let served = serve(&dir);
@@ -1465,9 +1469,6 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
     let outside = ("ground", [x, 0, z]);
     let mut wrong = Vec::new();
     for class in ["standard", "medium"] {
-        if class == "medium" {
-            r.wear_in_the_open(class, outside.1);
-        }
         for (what, from, point, want, moved) in [
             ("outside the building", outside, outer, "ground", true),
             ("in a room, from outside", outside, wall, low, true),
@@ -1500,6 +1501,14 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
                 true,
             ),
         ] {
+            if class == "medium" {
+                // Up the stairs and the ladder as a standard body (they are too narrow for the larger one), and
+                // changed there, in the middle of the floor.
+                r.wear("standard");
+                let on = r.id(from.0);
+                r.souls[1].0.walk(on, from.1);
+                r.wear(class);
+            }
             let (on, off, end, why) = r.walk_to_point(from, point);
             println!(
                 "#11757 | {class}, {what} | on {}, {off} mm from it | refused: {why:?} | end {end:?} |",

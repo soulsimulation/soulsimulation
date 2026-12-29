@@ -34,7 +34,9 @@ use replica::tree::Handle;
 pub const OUT: i64 = 1_500_000;
 /// How far apart two storeys lie at the least, µm: less, and the two heights are one storey's (a stage on a floor, a
 /// house's floor and the ground outside).
-const APART: i64 = 1_500_000;
+pub(super) const APART: i64 = 1_500_000;
+/// How far from the nearest place on a floor its edge may lie, µm: what keeps the widest walker off it, and a little.
+pub(super) const BY_EDGE: i64 = 750_000;
 /// A thing higher over the floor than this parts one side from the other, µm: a fence, a wardrobe; not the chairs about
 /// a table. What is a building's own parts them at any height that stops a body: a wall is cut at each opening, and
 /// under a window only its sill is left.
