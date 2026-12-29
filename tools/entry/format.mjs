@@ -501,7 +501,7 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'approach_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm', 'places_mm', 'hang', 'hands_at', 'by_name'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'approach_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm', 'places_mm', 'hang', 'hands_at', 'by_name', 'edge_mm', 'length_mm', 'slope_mdeg'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // #8301: the point a body in a sitting place works at with its hands (a diner's bowl), a contact of this kind
     if (s.hands_at !== undefined && !(s.admits === 'body' && s.posture === 'sit' && typeof s.hands_at === 'string' && points[s.hands_at]?.role === 'contact')) err(`${p}.hands_at`, "a sitting place's only: names a point whose role is contact, the one a body in it works at with its hands");
@@ -523,6 +523,12 @@ export function validateEntry(entry) {
     if (s.fits_mm !== undefined) vec(s.fits_mm, `${p}.fits_mm`, err, true);
     if (s.stand !== undefined && points[s.stand]?.role !== 'stand') err(`${p}.stand`, 'names a point whose role is stand');
     if (s.board_mm !== undefined && !(s.admits === 'body' && s.stand !== undefined && isInt(s.board_mm) && s.board_mm > 0)) err(`${p}.board_mm`, "a body's slot with a stand point only: how far from the slot, in whole millimetres above zero, the clear ground it is got onto from may be when no body can stand at its stand point (a boat afloat)");
+    // #11741: a place to lie in, not only on: over how high an edge one gets in, how far it goes on from its point to the feet and to the head, and how
+    // steeply it rises under the back. Drawn by the page; the world reads none of them
+    const lies = s.admits === 'body' && s.posture === 'lie';
+    if (s.edge_mm !== undefined && !(lies && s.stand !== undefined && isInt(s.edge_mm) && Array.isArray(s.at_mm) && s.edge_mm > s.at_mm[1] && s.edge_mm <= 1100)) err(`${p}.edge_mm`, "a lying place with a stand point only: how high the edge is one gets in over, in whole millimetres in the thing's frame, above the place's own point and at most 1100");
+    if (s.length_mm !== undefined && !(lies && Array.isArray(s.length_mm) && s.length_mm.length === 2 && s.length_mm.every(n => isInt(n) && n >= 300 && n <= 3000))) err(`${p}.length_mm`, 'a lying place only: how far it goes on from its point, [to the end at the feet, to the end at the head], each 300 to 3000 whole millimetres');
+    if (s.slope_mdeg !== undefined && !(lies && s.length_mm !== undefined && isInt(s.slope_mdeg) && s.slope_mdeg >= 0 && s.slope_mdeg <= 60000)) err(`${p}.slope_mdeg`, 'a lying place that says its length only: how steeply it rises from its point to the end at the head, 0 to 60000 millidegrees');
     // #5883: how far apart a body slot's places are, when it holds several (E16's grid, a body's clearance at least)
     if (s.apart_mm !== undefined && !(s.admits === 'body' && isInt(s.most) && s.most > 1 && isInt(s.apart_mm) && s.apart_mm > 0)) err(`${p}.apart_mm`, "a body's slot of several places only: how far apart its places are, in whole millimetres above zero");
     if (s.arrange !== undefined) arrange(s, points, `${p}.arrange`, err);

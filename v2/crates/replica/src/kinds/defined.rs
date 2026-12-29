@@ -2585,6 +2585,9 @@ pub fn slots_of(entry: &Json) -> Option<Value> {
 /// How slot `n` of a thing with `fields` is turned in the thing's axes, millidegrees about +y: as the thing's own slots
 /// field ([`slots_of`]) has it, else its `yaw_mdeg` in the `entry` it reads its slots from, else 0. The page faces a body
 /// in a slot by the same row, so a thing keeps the turn it was placed with when its entry changes.
+///
+/// A place to lie on whose row says 0 is one from before its kind said which way one lies there (#11741): the entry says
+/// it, as it says where the place is. A row laid on an outline, or borrowed with a definition, is that thing's own.
 pub fn slot_yaw(fields: &BTreeMap<u64, Value>, entry: &Json, n: u64) -> i64 {
     let int = |v: &Value| match v {
         Value::Uint(u) => i64::try_from(*u).ok(),
@@ -2600,14 +2603,21 @@ pub fn slot_yaw(fields: &BTreeMap<u64, Value>, entry: &Json, n: u64) -> i64 {
         }),
         _ => None,
     };
-    let written = || {
+    let slot = || {
         let k = usize::try_from(n).ok()?.checked_sub(1)?;
-        match entry.get("slots")?.obj()?.get(k)?.1.get("yaw_mdeg")? {
-            Json::Int(m) => i64::try_from(*m).ok(),
-            _ => None,
-        }
+        Some(&entry.get("slots")?.obj()?.get(k)?.1)
     };
-    own.or_else(written).unwrap_or(0)
+    let written = || match slot()?.get("yaw_mdeg")? {
+        Json::Int(m) => i64::try_from(*m).ok(),
+        _ => None,
+    };
+    let laid = [crate::select::F_OUTLINE, crate::tree::F_BORROWS];
+    let unsaid = |yaw: &i64| {
+        *yaw == 0
+            && !laid.iter().any(|f| fields.contains_key(f))
+            && slot().and_then(|s| s.get("posture")).and_then(Json::str) == Some("lie")
+    };
+    own.filter(|yaw| !unsaid(yaw)).or_else(written).unwrap_or(0)
 }
 
 /// The places of slot `n` (numbered 1, 2, ... in the entry's order, as [`slots_of`] numbers them) of an entry, `[x, y, z]`
@@ -3807,6 +3817,30 @@ mod tests {
         // Placed before its entry turned the far one; and a row turned the other way round.
         let old = Value::Array(vec![row(2, Value::Uint(0)), row(1, Value::Nint(89_999))]);
         assert_eq!(turns(&with(Some(old))), [-90_000, 0, 0]);
+    }
+
+    /// #11741: a place to lie on that was put down before its kind said which way one lies there is turned as the entry
+    /// says; one turned by its own row, laid on an outline or borrowed with a definition keeps its own.
+    #[test]
+    fn i11741_a_lying_place_from_before_its_turn_was_said_is_turned_as_the_entry_says() {
+        let entry = json::parse(
+            r#"{"slots": {"soak": {"at_mm": [0, 100, 230], "posture": "lie", "yaw_mdeg": 180000}, "sit": {"at_mm": [0, 460, 620], "posture": "sit", "yaw_mdeg": 180000}}}"#,
+        )
+        .unwrap();
+        let rows = |yaw: u64| {
+            let row = |n: u64| Value::Array([n, 0, 350, 0, yaw, 1].map(Value::Uint).to_vec());
+            Value::Array(vec![row(1), row(2)])
+        };
+        let mut f = BTreeMap::from([(crate::select::F_SLOTS, rows(0))]);
+        let turns = |f: &BTreeMap<u64, Value>| [1, 2].map(|n| slot_yaw(f, &entry, n));
+        assert_eq!(turns(&f), [180_000, 0]);
+        for own in [crate::select::F_OUTLINE, crate::tree::F_BORROWS] {
+            let mut f = f.clone();
+            f.insert(own, Value::Uint(1));
+            assert_eq!(turns(&f), [0, 0]);
+        }
+        f.insert(crate::select::F_SLOTS, rows(90_000));
+        assert_eq!(turns(&f), [90_000, 90_000]);
     }
 
     /// #7748 (review): the engine's definition check refuses what the entry check does: a thing slot of several at one
