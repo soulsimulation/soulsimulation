@@ -153,6 +153,10 @@ if ( uEdenDetail.x > 0.0 ) {
 	float edenRough = 1.0;
 	#endif
 	float edenGlow = max( totalEmissiveRadiance.r, max( totalEmissiveRadiance.g, totalEmissiveRadiance.b ) );
+	// the bump below ends where a grain of it gets finer than a pixel: there each pixel would get one by chance, and what the sun only grazes would
+	// glitter (#11530). Asked before the branches: inside one a derivative has no value
+	float edenGrains = 2.7 * max( length( dFdx( vEdenNightWorld ) ), length( dFdy( vEdenNightWorld ) ) );
+	float edenBump = 1.0 - smoothstep( 0.5, 1.0, edenGrains );
 	float edenAmt = uEdenDetail.x * smoothstep( 0.3, 0.7, edenRough ) * step( 0.98, diffuseColor.a ) * ( 1.0 - smoothstep( 0.15, 0.6, edenGlow ) );
 	if ( edenAmt > 0.0 ) {
 		vec3 edenP = vEdenNightWorld;
@@ -165,10 +169,12 @@ if ( uEdenDetail.x > 0.0 ) {
 		// ground patches drift a touch warmer/cooler, as dry and lush ground do
 		diffuseColor.rgb *= 1.0 + edenAmt * edenUp * edenPatch * vec3( 0.06, 0.0, -0.06 );
 		// a faint bump from the fine noise's gradient (finite differences, world space, tangent to the face)
-		vec3 edenG = vec3( edenNoise( ( edenP + vec3( 0.07, 0.0, 0.0 ) ) * 2.7 ), edenNoise( ( edenP + vec3( 0.0, 0.07, 0.0 ) ) * 2.7 ), edenNoise( ( edenP + vec3( 0.0, 0.0, 0.07 ) ) * 2.7 ) ) - edenFine;
-		edenG -= dot( edenG, edenN ) * edenN;
-		vec3 edenBent = normalize( edenN - edenAmt * uEdenDetail.w * edenG );
-		normal = normalize( ( viewMatrix * vec4( edenBent, 0.0 ) ).xyz );
+		if ( edenBump > 0.0 ) {
+			vec3 edenG = vec3( edenNoise( ( edenP + vec3( 0.07, 0.0, 0.0 ) ) * 2.7 ), edenNoise( ( edenP + vec3( 0.0, 0.07, 0.0 ) ) * 2.7 ), edenNoise( ( edenP + vec3( 0.0, 0.0, 0.07 ) ) * 2.7 ) ) - edenFine;
+			edenG -= dot( edenG, edenN ) * edenN;
+			vec3 edenBent = normalize( edenN - edenAmt * edenBump * uEdenDetail.w * edenG );
+			normal = normalize( ( viewMatrix * vec4( edenBent, 0.0 ) ).xyz );
+		}
 	}
 }
 #endif
