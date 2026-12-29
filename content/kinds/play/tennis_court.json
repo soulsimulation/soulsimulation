@@ -74,7 +74,9 @@
       "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
       "effects": [
         { "change": "link", "link": "side_a", "from": "actor", "event": "joined_the_rally" },
-        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" }
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" },
+        { "change": "set", "field": "strokes", "to": 0, "event": "new_rally" },
+        { "change": "set", "field": "turn", "to": "side_a", "event": "side_a_to_serve" }
       ]
     },
     "leave_side_a": {
@@ -138,7 +140,9 @@
       "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
       "effects": [
         { "change": "link", "link": "side_b", "from": "actor", "event": "joined_the_rally" },
-        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" }
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" },
+        { "change": "set", "field": "strokes", "to": 0, "event": "new_rally" },
+        { "change": "set", "field": "turn", "to": "side_a", "event": "side_a_to_serve" }
       ]
     },
     "leave_side_b": {
