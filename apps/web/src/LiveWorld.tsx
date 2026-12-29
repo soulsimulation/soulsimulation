@@ -122,7 +122,7 @@ import { clockEaser } from './clock-ease.ts';
 import { SunShadowCache } from './rendering/SunShadowCache.ts';
 import { ShadowTurns } from './rendering/ShadowTurns.ts';
 import { GodWorldLiving, calendarClock, entityWorldState, godTourViews, momentCuts, parseShotHour, shotClockAt, skyDrawn, stagedHours, whenShotClock } from './world-env.ts';
-import { setFleeSources, AFLOAT } from './gen-mesh/motion.ts';
+import { setFleeSources, AFLOAT } from './gen-mesh/motion.ts';import { placeGoing, setLooksClock } from './gen-mesh/vocab-look.ts';
 import { WorldLightning } from './WorldLightning.ts';
 import { worldArrivalPose } from './arrival-shot.ts';
 import { anyPersonInView } from './people-in-view.ts';
@@ -547,6 +547,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     const early=newWorld?takeEarlyLayer():null;if(early)abort.signal.addEventListener('abort',()=>early.abort.abort());const entityLayer=early?.layer??new WorldEntityLayer(apiPath);entityLayer.opensOn=worldArrivalPose;entityLayerRef.current=entityLayer;{const q=new URLSearchParams(location.search);entityLayer.scatterPooling=q.get('scatterPools')!=='0';entityLayer.motionInstancing=q.get('motionPools')!=='0';entityLayer.scatterPools.cellSize=Number(q.get('scatterCell'))||(quality.tier==='phone'?192:Infinity);}  // P7b: a phone's layer may have started before this page's code was in (early-layer.ts)
     scene.add(entityLayer.group);entityLayer.cover.bindScene(scene);let entityWorldFramed=false,rideNames:string[]|null=null,rideNamesAt=0,rideCarriers:CarrierPose[]=[],rideCars:string[]=[],rideCarWheels=new Map<string,[number,number]>(),rideWheels=new Map<string,string>(),carrierIds:string[]=[],carrierRecords:object|null=null;
     // E2 #3: shy animals in a god world run from where the Souls' figures are now; ANI: every animal (god worlds and old Eden) gives way to them
+    setLooksClock(()=>shown.current.take?Math.round(shown.current.tick*TICK_US):null,()=>hourOfDay(light.clock)); // the moment this picture is made from: live, still or looking back; the hour is the sun's
     setFleeSources(()=>{const out:[number,number][]=[];for(const soul of context.current.sim.conn.replica.souls.values()){const e=shown.current.entities[soul.entityId];if(e?.p)out.push([e.p[0],e.p[2]]);}return out;});
     const godLiving=newWorld?new GodWorldLiving(entityLayer,renderer,{radius:look.enabled?1.45:1,gain:look.poolGain}):null;if(godLiving){scene.add(godLiving.group);(window as unknown as {__soulsLiving?:unknown}).__soulsLiving={get lights(){return godLiving.lights;},lightFrame:()=>godLiving.lightFrame(),atmosphere:()=>atmosphere.inspect(),broadcastViews:()=>godTourViews(entityLayer,entityLayer.groundPeek).length,lightning:()=>godLightning?.inspect()??null,holdLightning:(ms:number)=>{if(godLightning)godLightning.holdUntil=performance.now()+ms;}};}  // R4-LIVE: lamps at dusk, the god's weather, rain kept out of rooms
     const godLightning=newWorld?new WorldLightning(entityLayer):null;if(godLightning)scene.add(godLightning.group);for(const o of adopted?.standIns??[])o.removeFromParent();  // GOD-ENV: bolts, flash, thunder (new worlds only)
@@ -641,7 +642,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     const lightEase=clockEaser(),skyEase=clockEaser(),cutClock=()=>!!past.current||shotMode||!!reducedMotionQuery?.matches,momentCut=momentCuts(),staged=stagedHours(),stagedClock=(clock:string|null)=>shotClockAt(clock,past.current?v2History()?.pinnedHour(past.current.tick*dtOf(context.current.sim)*1e6)??null:staged(buildNodes()));let skyCut=false;  // #10225: a jump in time cuts the sky
     const light = (adopted?.light as Daylight|undefined) ?? new Daylight(scene,{bakedShadow:quality.bakedShadows&&!softGl});if(quality.shadowMapSize!==light.sun.shadow.mapSize.x)light.sun.shadow.mapSize.set(quality.shadowMapSize,quality.shadowMapSize);
     // PERF-BAKED-SHADOWS: still things cast into the sun's cached map (redrawn when the sun turns, the view steps or a still thing changes); the per-frame map draws what moves
-    const sunCache=light.baked?new SunShadowCache(renderer,scene,light.sun,light.baked,{enabled:()=>look.enabled&&look.follow&&entityLayer.active&&!expansion&&!eyes&&entityLayer.freezeSettled,statics:()=>{const out=entityLayer.shadowStatics([]);out.push(entityBatches.group,staticBatches.group);return out;},revision:()=>entityLayer.shadowRevision}):null;
+    const sunCache=light.baked?new SunShadowCache(renderer,scene,light.sun,light.baked,{enabled:()=>look.enabled&&look.follow&&entityLayer.active&&!expansion&&!eyes&&entityLayer.freezeSettled,statics:()=>{const out=entityLayer.shadowStatics([]);out.push(entityBatches.group,staticBatches.group);return out;},revision:()=>entityLayer.shadowRevision+dressing.count}):null;
     let broadcast = new WorldBroadcast();if(earlyWanted)broadcast.openingShown();  // phone arrival: the card lifted over the opening view seconds ago; the live world opens on its Souls
     let broadcastChunks:readonly Chunk[]=[];  // C21: the chunks shown this frame, for Broadcast's planner (?broadcast=new)
     const soulEntity=(id:string)=>context.current.sim.conn.replica.souls.get(id)?.entityId??null,mineStandIn=broadcastMineStandIn();
@@ -1188,7 +1189,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           // Soul Actions entry 38: posters age by the world day shown (redrawn only when that day changes); #430 chalk fades by it too
           if(dayTicks&&dayOrigin!==null&&setPosterDay(Math.floor(Math.max(0,depictedTick-dayOrigin)/dayTicks))){entityLayer.redrawTagged('posters');entityLayer.redrawTagged('fades');}
           const godLit=!!godLiving&&entityLayer.active;light.setNightLighting(!!expansion||godLit);if(!godLit)setNightLightStrength(expansion?light.daylight:1);houseWindows?.setNight(nightLightStrength());
-          shown.current = { tick: depictedTick, datetime, take, entities: sampled.entities };
+          shown.current = { tick: depictedTick, datetime, take, entities: sampled.entities };placeGoing();
           brokenTake = null;
         } catch (e) {
           entityLayer.clearSupplementalStairs();
@@ -1214,7 +1215,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if (entityLayer.active && !expansion) entityLayer.transportPoses(at.entities, souls.map(soul => soul.entityId));
       // E-life B7: a god's balloon flies with its native ride (the recorded carrier entity of the same name)
       rideCarriers=expansion?[{p:balloonRide.basket.p,yaw:balloonRide.basket.yaw}]:[];  // V1: Broadcast frames a rider with its carrier
-      if(entityLayer.active&&!expansion){if(refresh||!rideNames||(!rideNames.length&&performance.now()-rideNamesAt>2000)){rideNames=entityLayer.rideNames();rideNamesAt=performance.now();}/* BALLOON-BODY: an empty list (asked before the world's things arrived) is asked again */for(const n of rideNames){const k=at.entities[n]?n:entityLayer.idNamed(n)??'',e=at.entities[k]/* K4: a new-engine world's balloon is recorded under its thing's id */ as {p?:readonly[number,number,number];yaw?:number}|undefined;entityLayer.poseOverride(n,e?.p??null,e?.yaw);if(e?.p&&isRecordedCarrier(records[k]))rideCarriers.push({p:e.p,yaw:e.yaw??0});}}
+      if(entityLayer.active&&!expansion){if(refresh||!rideNames||(!rideNames.length&&performance.now()-rideNamesAt>2000)){rideNames=entityLayer.rideNames();rideNamesAt=performance.now();}/* BALLOON-BODY: an empty list (asked before the world's things arrived) is asked again */for(const n of rideNames){const k=at.entities[n]?n:entityLayer.idNamed(n)??'',e=at.entities[k]/* K4: a new-engine world's balloon is recorded under its thing's id */ as {p?:readonly[number,number,number];yaw?:number}|undefined;entityLayer.poseOverride(n,e?.p??null,e?.yaw);if(e?.p&&isRecordedCarrier(records[k]))rideCarriers.push({p:e.p,yaw:e.yaw??0,id:k});}}
       // D1: every native carrier is a ride (a god's ferris wheel or carousel, Eden's punt), not only balloons: framed with its
       // rider, and a god attraction's carrier gets a car drawn at its twin, unless the thing has its own cars (#2198, below)
       if(refresh){if(records!==carrierRecords){carrierRecords=records;carrierIds=recordedCarriers(records);}/* #1574: records is a fresh object per take, never edited in place */rideCars=entityLayer.active&&!expansion?entityLayer.rideCars():[];rideCarWheels=entityLayer.active&&!expansion?entityLayer.rideCarWheels():new Map();rideWheels=entityLayer.active&&!expansion?entityLayer.rideWheels():new Map();}
@@ -1665,7 +1666,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       labels.clear();
       people?.dispose();
       if(entityWorldFramed)entityView.current={eye:camera.position.toArray(),target:controls.target.toArray(),pending:!!arrivalPending,broadcast:context.current.cameraMode==='broadcast'};  // entity worlds only: the camera survives the scene re-mount
-      edgeItems.dispose();entityLayer.dispose();retireEntityWorld(entityLayer);shotCapture?.retire();setFleeSources(null);
+      edgeItems.dispose();entityLayer.dispose();retireEntityWorld(entityLayer);shotCapture?.retire();setFleeSources(null);setLooksClock(()=>null);
       initialGate?.cancel();retryInitial.current=null;staticBatches.dispose();entityBatches.dispose();distanceDetail?.dispose();meshLod?.dispose();farStandIns?.dispose();diagnostics.dispose();placePreviews.dispose();bodyModels.dispose();
       floaters.dispose();
       kin.dispose();

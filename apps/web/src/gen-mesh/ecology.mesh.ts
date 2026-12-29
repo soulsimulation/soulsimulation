@@ -243,14 +243,46 @@ function instanceDef(group: THREE.Group, ctx: MeshCtx, ref: string, pts: { x: nu
 
 function ground(ctx: MeshCtx) { return (x: number, z: number) => ctx.model.terrain.sample(x, z); }
 
+/** #11851: what each wood was dealt. An edit that lays ground over a wood (`makeRoom`) takes the plants it covers and moves no
+ *  other: a new deal would, as it fills up the places it lost. `cut`: its next picture is drawn from `pts`, not from a new
+ *  deal, as long as the wood's own words and the ground under its plants are the same. */
+type Deal = { of: string; pts: ScatterPoint[]; y: number[]; cut: boolean };
+const deals = new WeakMap<WorldModel, Map<string, Deal>>();
+function dealOf(ctx: MeshCtx, area: [number, number][], g: (x: number, z: number) => number): Deal {
+  const e = ctx.entity; let all = deals.get(ctx.model); if (!all) deals.set(ctx.model, all = new Map());
+  const of = JSON.stringify([e.def, area, ctx.params, e.seed ?? null]), had = all.get(e.id);
+  if (had?.cut && had.of === of && had.pts.every((p, i) => g(p.x, p.z) === had.y[i])) return had;
+  const pts = scatter2Points(area, ctx.params, e.seed ?? hashSeed(e.id), queryOf(ctx.model), blockedBy(ctx.model, e)), deal = { of, pts, y: pts.map((p) => g(p.x, p.z)), cut: false };
+  all.set(e.id, deal); return deal;
+}
+const FLOOR_HALF = 1;   // m: a flat shape at least this far to each side of its middle is a floor, not a mat or a basket
+/** Whether a thing lies on the ground as a path, an area, a building or a floor does. A small thing set down is none: whoever puts
+ *  a basket beside a trunk does not fell the tree. */
+function laysGround(model: WorldModel, e: Entity): boolean {
+  if (e.in.parent !== 'world') return false;
+  if (e.shape) return true;
+  const d = model.resolvedDef(e.def); if (!d || d.make.kind !== 'gen') return false;
+  return d.make.gen === 'building/1' || d.make.gen === 'kit/2' && groundShapes(model, e, d.make.args).some((o) => !o.low && Math.min(o.half[0], o.half[1]) >= FLOOR_HALF);
+}
+/** The woods that lose plants to `things`, as they lie in the model now: each is to be drawn again. */
+export function makeRoom(model: WorldModel, things: readonly Entity[]): Entity[] {
+  const all = deals.get(model), out: Entity[] = [], cells: BlockCells = new Map(); if (!all?.size) return out;
+  model.readPass(() => { for (const e of things) if (laysGround(model, e)) addBlocks(model, e, 0.6, cells); });
+  if (cells.size) for (const [id, deal] of all) {
+    const e = model.get(id); if (!e) { all.delete(id); continue; }
+    const under = blockTest(cells, BLOCK_CELL, id), stays = deal.pts.map((p) => !under(p.x, p.z)); if (stays.every(Boolean)) continue;
+    all.set(id, { of: deal.of, pts: deal.pts.filter((_, i) => stays[i]), y: deal.y.filter((_, i) => stays[i]), cut: true }); out.push(e);
+  }
+  return out;
+}
+
 registerMesh({
   gen: 'scatter/2', world: true,
   build(ctx) {
     const e = ctx.entity; if (!e.shape || !('area' in e.shape)) return null;
     const pal = paletteOf(ctx.params);
-    const pts: ScatterPoint[] = scatter2Points(e.shape.area as [number, number][], ctx.params, e.seed ?? hashSeed(e.id), queryOf(ctx.model), blockedBy(ctx.model, e));
     const group = new THREE.Group(); group.name = `scatter ${e.name ?? e.id}`;
-    const g = ground(ctx), byK = new Map<number, { x: number; y: number; z: number; s: number; yaw: number; tone: number; sink?: number }[]>();
+    const g = ground(ctx), { pts } = dealOf(ctx, e.shape.area as [number, number][], g), byK = new Map<number, { x: number; y: number; z: number; s: number; yaw: number; tone: number; sink?: number }[]>();
     for (const p of pts) { const l = byK.get(p.k) ?? []; const kind = pal[p.k].kind; const y = g(p.x, p.z); l.push({ x: p.x, y, z: p.z, s: p.s, yaw: p.yaw, tone: p.tone, sink: pal[p.k].def ? 0 : kind === 'rock' || kind === 'boulder' ? 0.15 : 0.05 }); byK.set(p.k, l); }
     for (const [k, list] of byK) {
       const entry = pal[k];
