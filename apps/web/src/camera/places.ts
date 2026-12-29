@@ -78,15 +78,15 @@ function together(spots: readonly Spot[]): number[] {
   return out;
 }
 
-/** The world's settlements: what depends on what is built alone, worked out once for each state of it (broadcast-views.ts). */
-export function settle(spots: readonly Spot[]): Settlement[] {
+/** The world's settlements, of `least` things or more: what depends on what is built alone, worked out once for each state of it (broadcast-views.ts). */
+export function settle(spots: readonly Spot[], least = PLACE_LEAST): Settlement[] {
   const cells = byCell(spots, PLACE_GAP, together(spots)), seen = new Set<number>(), out: Settlement[] = [];
   for (const first of cells.keys()) {
     if (seen.has(first)) continue;
     const mine = [first], things: number[] = [], near = new Set<number>(); seen.add(first);
     for (let i = 0; i < mine.length; i++) { for (const t of cells.get(mine[i])!) things.push(t); for (const d of ROUND) { const k = mine[i] + d; near.add(k); if (cells.has(k) && !seen.has(k)) { seen.add(k); mine.push(k); } } }
     const heart = heartOf(spots, things), box = boxOf(spots, heart), all = boxOf(spots, things), whole = Math.max(all[2] - all[0], all[3] - all[1]) <= WHOLE;
-    if ((whole ? things : heart).length < PLACE_LEAST) continue;
+    if ((whole ? things : heart).length < least) continue;
     const x = (box[0] + box[2]) / 2, z = (box[1] + box[3]) / 2;
     out.push({ cell: `${Math.floor(x / PLACE_GAP)},${Math.floor(z / PLACE_GAP)}`, things, near, full: heart.length, lit: heart.filter(i => spots[i].lit).length, box: whole ? all : box });
   }

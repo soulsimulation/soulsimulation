@@ -157,6 +157,10 @@ export class WorldEntityLayer {
   /** How the page frames the world it opens on (arrival-shot.ts). LiveWorld hands it over before it hands on the first change: the page's first part
    *  does not carry that file. A layer nobody gives it to plans nothing for the view. */
   opensOn: typeof worldArrivalPose | null = null;
+  /** Where whoever could be the page's first scene is, by the world's records (LiveWorld hands it over: camera/first-souls.ts); null: not known. */
+  awake: (() => readonly (readonly [number, number])[] | null) | null = null;
+  /** Asked once the world's records are here and nothing is built yet: does the page open on the heart of its world (arrival-shot.ts `travels`)? LiveWorld's; with none, no. */
+  travels: (() => boolean) | null = null;
   /** The address names only a point to look at (place-link.ts): the page opens there, and nothing is planned for the view above. */
   private elsewhere = false;
   /** The first build is under way (start): nothing to draw or diff yet. */
@@ -850,10 +854,12 @@ export class WorldEntityLayer {
     // the loading bar's total: VOCAB-MECH lazy GLBs (gen-mesh/lazy-assets.ts) — only the eager set, nearest the arrival
     // lane PERF: nearest the arrival target (entity-arrival.ts frames the centre of what was built; ?at= for shots), not the origin
     const m0 = this.model, q = new URLSearchParams(location.search), at = q.get('at')?.split(',').map(Number), eyeQ = q.get('eye')?.split(',').map(Number);
-    const pose = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : entityArrivalPose(this.arrivalBox(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
+    // #11376: a page that opens on the heart of its world builds and asks for what stands in that picture first; any other, for the framing of all of it
+    const own = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : null, first = !own && this.travels?.() ? this.opensOn?.(this, innerWidth / Math.max(1, innerHeight)) : null, heart = first?.opening && !('tour' in first.opening) ? first : null;
+    const pose = own ?? heart ?? entityArrivalPose(this.arrivalBox(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
     this.opening = pose.target === at ? pose : null; this.elsewhere = !this.opening && q.has('at');
     // t4-phone-new: on a phone, what the arrival camera sees (arrival-view.ts): the poster waits only for the GLBs in view
-    const view = progressiveNearM() === null ? null : arrivalViewWedge(pose), byId0 = view ? new Map(snap.entities.flatMap((e) => e.name ? [[e.name, e], [e.id, e]] as [string, Entity][] : [[e.id, e]] as [string, Entity][])) : null;
+    const view = progressiveNearM() === null ? null : arrivalViewWedge(pose, !!heart), byId0 = view ? new Map(snap.entities.flatMap((e) => e.name ? [[e.name, e], [e.id, e]] as [string, Entity][] : [[e.id, e]] as [string, Entity][])) : null;
     // the poster waits for the models whose bodies it shows; the first build also draws what casts a shadow into view
     const keyOf0 = byId0 && nearKeyOf(byId0), seen = view && keyOf0 && byId0 ? arrivalSeen(m0, view, keyOf0, byId0, false) : undefined;
     const eagerSizes = m0.readPass(() => planEager(snap, (r) => m0.resolvedDef(r), (e) => { try { const p = m0.worldPose(e); return [p.x, p.z]; } catch { return null; } }, [pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]], seen));   // t4-phone: slots remembered per parent
@@ -2635,11 +2641,11 @@ export function nearKeyOf(byId: ReadonlyMap<string, Entity>): (e: Entity) => Nea
     return Array.isArray(p) && p.length >= 3 && Number.isFinite(p[0]) && Number.isFinite(p[2]) ? [p[0] as number, p[2] as number] : null;
   };
 }
-/** t4-phone-new: the arrival camera's ground wedge (arrival-view.ts), when the poster frames this pose: a world with Souls
- *  opens on its tour's first view instead (arrival-shot.ts worldArrivalPose), so there every near thing still counts. */
-function arrivalViewWedge(pose: { target: readonly number[]; eye: readonly number[] }): ViewWedge | null {
+/** t4-phone-new: the arrival camera's ground wedge (arrival-view.ts), when the poster frames this pose: a world with Souls opens on its tour's
+ *  first view instead (arrival-shot.ts worldArrivalPose), so there every near thing still counts, but where the page opens on the world's `heart`. */
+function arrivalViewWedge(pose: { target: readonly number[]; eye: readonly number[] }, heart: boolean): ViewWedge | null {
   const souls = (window as unknown as { __simWorldSouls?: unknown }).__simWorldSouls;
-  if (typeof souls === 'number' && souls > 0) return null;
+  if (!heart && typeof souls === 'number' && souls > 0) return null;
   return viewWedge(pose.eye, pose.target, 45, innerWidth / Math.max(1, innerHeight));
 }
 /** t4-phone-new: does the arrival camera see a thing (by its root: a building's furniture goes with it)? Its body: its
