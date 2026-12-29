@@ -1626,7 +1626,13 @@ const isArg = v => isObj(v) && Object.keys(v).length === 1 && typeof v.arg === '
 
 function form(f, path, ctx, err) {
   if (!isObj(f)) { err(path, 'a form is an object'); return; }
-  only(f, ['who', 'starts', 'takes', 'needs', 'steps', 'effects', 'hatch', 'ends'], path, err);
+  only(f, ['who', 'starts', 'takes', 'needs', 'steps', 'effects', 'hatch', 'ends', 'either_way'], path, err);
+  // #11808: a way with two ends (a bridge) is walked from the end its walker comes to, out at the other.
+  if (f.either_way !== undefined) {
+    const ends = Array.isArray(f.steps) ? f.steps : [], walk = (s) => isObj(s) && s.step === 'walk_to' && typeof s.point === 'string';
+    if (f.either_way !== true) err(`${path}.either_way`, 'true, or left out');
+    else if (ends.length !== 2 || !ends.every(walk) || ends[0].point === ends[1].point) err(`${path}.either_way`, 'only an act of two walks, to one end of the thing and to the other');
+  }
   if (f.hatch !== undefined) hatch(f, path, ctx, err);
   // #6929: `ends` says this form ends the thing's activity: the world tells every holder of a role why (these words, by
   // key) and that its next command is its leave. Only an entry whose roles are its links has members to tell.

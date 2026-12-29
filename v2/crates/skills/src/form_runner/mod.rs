@@ -2967,6 +2967,11 @@ impl Runner {
         }
     }
 
+    /// Makes the step in progress the run's last: what was to follow it is done already (#11808).
+    pub fn last_is_this(&mut self) {
+        self.steps.truncate(self.at + 1);
+    }
+
     /// The step after the one in progress, if the run has not ended and there is one.
     pub fn next_step(&self) -> Option<&Step> {
         self.step()?;
