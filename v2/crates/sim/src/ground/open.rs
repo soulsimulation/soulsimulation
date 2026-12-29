@@ -263,6 +263,12 @@ impl Index {
         built
     }
 
+    /// The children of the ground whose part of the scene, their floors with it, meets `bb` (as [`Self::solids_near`]).
+    pub fn near(&self, bb: [i64; 4]) -> impl Iterator<Item = Id> {
+        let near = move |(k, p): (&Id, &Part)| p.bb.is_some_and(|b| meets(&b, &bb)).then_some(*k);
+        self.parts.iter().filter_map(near)
+    }
+
     /// The child of the ground whose part of the scene holds the doorway `link` (a step off one of its floors, a
     /// doorway it places), if one does (#8213).
     pub fn holder(&self, link: Id) -> Option<Id> {
