@@ -327,6 +327,55 @@ function clears(l, p, state, err) {
   });
 }
 
+/** `looks.gives_off`: steam, smoke, sparks or drops that come off the thing, a row each. The page draws them and leaves out a
+ *  row it can't read (packages/form-rules/src/gives-off.ts has the same rules), so what is wrong is said here, by row. */
+const GIVEN = {like: ['steam', 'smoke', 'sparks', 'drops'], most: 8,
+  numbers: {amount: [0, 1000], glow: [0, 1000], size_mm: [1, 5000], spread_mm: [0, 20000], rise_mm_s: [-20000, 20000], lasts_ms: [100, 30000]},
+  lists: {from: [3, -1e6, 1e6, 'the spot on the thing, [x, y, z] in whole mm'], over: [2, 0, 50000, '[x, z] in whole mm, 0 to 50000 each'],
+    out_mm_s: [3, -20000, 20000, '[x, y, z] in whole mm a second, 20000 at most each way']},
+  // how far outside the thing's size a spot may be, and how far one may go by its own speed, mm; how fast, how thrown and how long as usual
+  near: 3000, far: 60000, usual: {steam: [260, 0, 2400], smoke: [420, 0, 10000], sparks: [0, 1800, 1100], drops: [0, 0, 1200]}};
+function givesOff(entry, state, err) {
+  const list = entry.looks?.gives_off, whole = (v, lo, hi) => Number.isSafeInteger(v) && v >= lo && v <= hi;
+  if (list === undefined) return;
+  if (!Array.isArray(list)) return err('looks.gives_off', 'a list of rows, each {"like", "from"} and what else is not as usual');
+  if (list.length > GIVEN.most) err('looks.gives_off', `at most ${GIVEN.most} rows`);
+  list.forEach((r, i) => {
+    const p = `looks.gives_off.${i}`;
+    if (!isObj(r)) return err(p, 'a row is an object');
+    only(r, ['like', 'part', 'color', 'field', 'at', 'range', 'to', ...Object.keys(GIVEN.numbers), ...Object.keys(GIVEN.lists)], p, err);
+    if (!GIVEN.like.includes(r.like)) err(`${p}.like`, `one of ${GIVEN.like.join(', ')}`);
+    for (const [k, [n, lo, hi, what]] of Object.entries(GIVEN.lists)) if ((k === 'from' || r[k] !== undefined) && !(Array.isArray(r[k]) && r[k].length === n && r[k].every(v => whole(v, lo, hi)))) err(`${p}.${k}`, what);
+    for (const [k, [lo, hi]] of Object.entries(GIVEN.numbers)) if (r[k] !== undefined && !whole(r[k], lo, hi)) err(`${p}.${k}`, `a whole number, ${lo} to ${hi}`);
+    const wrongSoFar = () => !GIVEN.like.includes(r.like) || Object.entries(GIVEN.lists).some(([k, [n, lo, hi]]) => (k === 'from' || r[k] !== undefined) && !(Array.isArray(r[k]) && r[k].length === n && r[k].every(v => whole(v, lo, hi)))) || Object.entries(GIVEN.numbers).some(([k, [lo, hi]]) => r[k] !== undefined && !whole(r[k], lo, hi));
+    if (!wrongSoFar()) {
+      const [x, y, z] = r.from, [ox, oz] = r.over ?? [0, 0], size = entry.geometry?.bounds_mm, [rise, thrown, lasts] = GIVEN.usual[r.like];
+      if (Array.isArray(size) && size.length === 3 && size.every(v => whole(v, 0, 1e9)) && (Math.abs(x) + ox / 2 > size[0] / 2 + GIVEN.near || Math.abs(z) + oz / 2 > size[2] / 2 + GIVEN.near || y < -GIVEN.near || y > size[1] + GIVEN.near)) err(`${p}.from`, `at most ${GIVEN.near} mm outside the thing's own size (geometry.bounds_mm), with what it comes off ("over")`);
+      const secs = (r.lasts_ms ?? lasts) / 1000, goes = Math.abs(r.rise_mm_s ?? rise) * secs + (r.out_mm_s ? Math.hypot(...r.out_mm_s) : thrown) * (['sparks', 'drops'].includes(r.like) ? secs : Math.min(secs, 1 / 3));
+      if (goes > GIVEN.far) err(`${p}.lasts_ms`, `one would go ${Math.round(goes / 1000)} m, ${GIVEN.far / 1000} at most: a shorter time, or less rise_mm_s or out_mm_s`);
+    }
+    if (r.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(r.color)) err(`${p}.color`, 'a colour, "#rrggbb"');
+    if (r.part !== undefined && !(entry.looks.shape?.shapes ?? [{role: r.part}]).some(s => s?.role === r.part)) err(`${p}.part`, 'the role of one of the thing\'s shapes');
+    if (r.field === undefined) { for (const k of ['at', 'range', 'to']) if (r[k] !== undefined) err(`${p}.${k}`, 'only with a field'); return; }
+    const f = typeof r.field === 'string' && isObj(state[r.field]) ? state[r.field] : null;
+    if (!f) return err(`${p}.field`, 'names a field of this entry\'s state');
+    if (isObj(f.audience) && f.audience.rule !== 'everyone') err(`${p}.field`, `"${r.field}" is kept to some; what everyone sees follows a field for everyone`);
+    if (r.amount !== undefined) err(`${p}.amount`, 'always the same, or by a field, not both');
+    if ((r.at !== undefined) === (r.range !== undefined)) return err(p, 'a field needs "at" (an amount per value) or "range" and "to" (along a number), one of the two');
+    if (r.at !== undefined) {
+      const names = f.type === 'bool' ? ['true', 'false'] : f.type === 'enum' ? f.values ?? [] : null;
+      if (!names) return err(`${p}.at`, `"${r.field}" is ${f.type}: a number goes by "range" and "to"`);
+      if (!isObj(r.at)) return err(`${p}.at`, 'an amount per value, 0 to 1000');
+      for (const [k, v] of Object.entries(r.at)) if (!names.includes(k) || !whole(v, 0, 1000)) err(`${p}.at.${k}`, names.includes(k) ? 'a whole number, 0 to 1000' : `one of ${names.join(', ')}`);
+    } else {
+      if (['bool', 'enum'].includes(f.type)) return err(`${p}.range`, `"${r.field}" is ${f.type}: an amount per value goes by "at"`);
+      const pair = v => Array.isArray(v) && v.length === 2 && v.every(Number.isSafeInteger);
+      if (!pair(r.range) || r.range[0] >= r.range[1]) err(`${p}.range`, 'two whole numbers of the field, the smaller first');
+      if (!pair(r.to) || !r.to.every(v => whole(v, 0, 1000))) err(`${p}.to`, 'the amounts at both ends, 0 to 1000 each');
+    }
+  });
+}
+
 /** #9293: `looks.shape.laid`: the records of one of the entry's list fields, each drawn in a cell of a grid as its value says
  *  (a game's pieces on their board). `cell` and `look` name number fields of a record; the field is for everyone. */
 function laid(entry, state, err) {
@@ -606,6 +655,7 @@ export function validateEntry(entry) {
   if (entry.looks !== undefined && !isObj(entry.looks)) err('looks', 'an object (its table is SA-D1a\'s)');
   faces(entry, state, links, forms, err);
   laid(entry, state, err);
+  givesOff(entry, state, err);
   if (entry.card !== undefined) card(entry.card, text, points, slots, err);
   crew(entry, err);
   // #10933: its own movements, and every movement it names, as the world checks them (own-moves.mjs).
