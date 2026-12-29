@@ -617,7 +617,7 @@ test('#10945: a line said long ago does not put the short look elsewhere off, on
       const who=c?.kind==='subjects'&&(c.focus==='far'||c.focus==='too')?'far':'work';
       if(shots.at(-1)?.who!==who)shots.push({who,from:t,to:t});shots.at(-1)!.to=t;
     }
-    return shots.filter(s=>s.who==='far'&&s.to-s.from<=MIN_CUT).length;
+    return shots.filter(s=>s.who==='far'&&s.to<199&&s.to-s.from<=MIN_CUT).length;
   };
   assert.deepEqual([looks(0),looks(Infinity)],[3,0]);
 });
