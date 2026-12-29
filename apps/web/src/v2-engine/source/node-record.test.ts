@@ -27,3 +27,9 @@ test('neither reader reads a field of a node beside the one they share', () => {
     const body = src.slice(at, src.indexOf('\n\n', at)); assert.match(body, /nodeRecord\(v/); assert.doesNotMatch(body, /v\.get\(6\)|\bf\.(get|has)\(/, `${file}: a field of a node is read in node-record.ts`);
   }
 });
+
+test("a thing whose numbers an undo took back is read as one that never had any (#11801)", () => {
+  const having = (text: string) => { const all = raw(FULL); (all.get(6) as Map<number, unknown>).set(19, new TextEncoder().encode(text)); return nodeRecord(all) as { params?: unknown }; };
+  assert.deepEqual(having('{"sx":1.35}').params, { sx: 1.35 });
+  assert.equal('params' in having('{}'), false);
+});

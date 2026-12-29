@@ -41,8 +41,8 @@ const READ = {
   made: (rec, f) => {
     const o = f.get(1), d = f.get(2), p = f.get(19);
     if (typeof o === 'string' && bytes(d)) (rec.defines = o), (rec.entry = d); // #3697: a creator's kind
-    // W3: its def's params (import-eden's field 19, today's JSON text); #11801: a placed thing's too, which has no origin
-    if (bytes(p)) try { const v = JSON.parse(text.decode(p)); if (v && typeof v === 'object' && !Array.isArray(v)) rec.params = v; } catch { /* drawn with the def's defaults */ }
+    // W3: its def's params (import-eden's field 19, today's JSON text); #11801: a placed thing's too, which has no origin. An undo leaves `{}` where none were: as none
+    if (bytes(p)) try { const v = JSON.parse(text.decode(p)); if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length) rec.params = v; } catch { /* drawn with the def's defaults */ }
     if (!bytes(o)) return;
     rec.origin = text.decode(o);
     // W2 (0.135): the def it was imported from (import-eden's field 2), which the old page draws it by
