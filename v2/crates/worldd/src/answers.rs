@@ -3809,11 +3809,9 @@ fn passage_word(kind: sim::links::Kind) -> &'static str {
 pub const ACT_DEADLINE: &str = "souls:act-deadline";
 /// A leave waits: every exit spot of the body's standing place is taken (#7472). Field 8 says what is in the way.
 pub const WAY_OUT_BLOCKED: &str = "souls:way-out-blocked";
-/// A sit waits: a body stands still in its way and is told so (#8853). Field 8 names it and says how long.
+/// A sit waits: a body stands still in its way and is told so (#8853), or its cabin is not at the ride's platform yet
+/// (#11813). Field 8 names what it waits for and says how long.
 pub const WAY_WAITS: &str = "souls:place-way-waits";
-/// #11813: a sit that waits at a ride's platform for its cabin, with when it comes in field 8
-/// ([`sim::forms::CABIN_WAITS`]).
-pub const CABIN_WAITS: &str = "souls:cabin-waits";
 
 /// A progress answer waiting for its tick's end: its act, to whom, its actor and sequence, µs left and µs expected.
 type Progress = (Id, Vec<Reply>, Actor, u64, Micros, Option<Micros>);
@@ -11960,8 +11958,7 @@ impl Clock {
             }
             self.words_next = Some(words);
             let event = match why {
-                sim::forms::WAY_WAITS => WAY_WAITS,
-                sim::forms::CABIN_WAITS => CABIN_WAITS,
+                sim::forms::WAY_WAITS | sim::forms::CABIN_WAITS => WAY_WAITS,
                 _ => WAY_OUT_BLOCKED,
             };
             self.note(id, event, None, now);

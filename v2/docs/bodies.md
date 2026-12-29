@@ -414,7 +414,8 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   The sit, lie or standing slot then waits (#8853): it is held and asked again each tick, nothing reserved and nothing
   moved, for at most 60 s from the first tick the way was found so taken (`forms::WAY_WAIT`), whatever that body does
   next. The one who waits is told once in its receipt (`souls:place-way-waits`; field 8 names the thing and the body
-  and says the sit starts by itself), and again only when the body in the way changes. Each body the wait names is
+  and says the sit starts by itself), and again only when the body in the way changes. A sit whose cabin is not at a
+  ride's platform yet waits there and is told the same way, once, with the seconds until it comes (#11813). Each body the wait names is
   told once by `souls:make-way`, written on the one who waits: 1 who waits, 2 its intent, 3 the still body, 4 the
   thing, 5 until (world time, µs), 6 the place the line runs to (#8941: `{1: floor, 2: [x, y, z] µm in its frame}`,
   a place to stand's value without `again`; left out when that floor or the thing is a closed container or in

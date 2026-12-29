@@ -148,6 +148,27 @@ fn sits(run: &Run, from: &[[i64; 2]], k: usize) -> Option<u64> {
     (on == Some(ride())).then_some(slot).flatten()
 }
 
+/// The words of each wait a Soul was told of in its receipt so far (`souls:place-way-waits`, field 8).
+fn told(run: &Run) -> Vec<String> {
+    let log = run.store.0.lock().unwrap().bytes.clone();
+    let mut all = Vec::new();
+    for rec in recover(&log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in &Part::read(&rec).unwrap().effects {
+            for v in e.events.iter().flatten() {
+                if v.name.as_str() == answers::WAY_WAITS
+                    && let Some(Value::Bytes(b)) = v.fields.get(&8)
+                {
+                    all.push(String::from_utf8(b.clone()).unwrap());
+                }
+            }
+        }
+    }
+    all
+}
+
 /// Whenever one asks, from beside the platform and from 30 m off, one is in a gondola half a minute after one could be at
 /// the platform: with the wheel standing, and with it on its way between two stops, when it was refused.
 #[test]
@@ -206,23 +227,10 @@ fn i11813_a_gondola_asked_for_by_name_is_waited_for() {
     // Gondola 9 is at the top as the world begins.
     let rx = asks(&run, 0, "eden:ride", Some("gondola_9"), 1);
     run_to(&run, 10 * S);
-    let told: Vec<String> = (rx.try_iter())
-        .filter_map(|f| match decode(&f).unwrap().value {
-            Value::Map(m) => match m.get(&2) {
-                Some(Value::Map(a)) => match a.get(&8) {
-                    Some(Value::Bytes(b)) => Some(String::from_utf8(b.clone()).unwrap()),
-                    _ => None,
-                },
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect();
+    let told = told(&run);
     println!("#11813 told: {told:?}");
-    assert!(
-        told.iter().any(|t| t.contains("is at the platform in")),
-        "{told:?}"
-    );
+    assert_eq!(told.len(), 1, "told once: {told:?}");
+    assert!(told[0].contains("is at the platform in"), "{told:?}");
     assert_eq!(sits(&run, &from, 0), None, "it stands at the platform");
     let got = answered(&run, &rx, 10 * S, 240 * S);
     println!("#11813 by name: {got:?}, in {:?}", sits(&run, &from, 0));
