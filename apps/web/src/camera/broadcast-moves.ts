@@ -78,6 +78,8 @@ export type MoveIn = {
   shown?: number;
   /** Where the picture on screen looks, when there is one: a stage taken up again turns from there. */
   on?: Vec3;
+  /** #11377: the picture on screen is another one, whose lens this shot takes over: no cut of its own meanwhile. */
+  still?: boolean;
   /** #11216: on a cut, the share of its distance that the first Soul will come near to the camera. */
   nearer?: number;
 };
