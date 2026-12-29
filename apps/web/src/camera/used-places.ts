@@ -55,7 +55,7 @@ export class UsedPlaces implements Shows {
     const ago = this.now - Math.max(-Infinity, ...uses.map((u) => u.at));
     // (somebody who walks about in the room comes by every place in it: filmed as without this rule, from its edges)
     if (this.walked) return;
-    s.score -= (this.beside(e) ? 6 * OLD : 0) + (this.inVain(e) ? 3 * OLD : 0) + (ago < P.just ? 2 * OLD : ago < P.again ? OLD * 0.4 : 0) + (!faces.length ? OLD * 0.8 : this.out && !inRing(this.out, e[0], e[2]) ? -OLD * 0.2 : 0) + P.cost * (uses.length + (was && Math.max(was / d, d / was) < P.size ? 1 : 0)) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
+    s.score -= (this.beside(e) ? 6 * OLD : 0) + (this.inVain(e) ? 3 * OLD : 0) + (ago < P.just ? 2 * OLD : ago < P.again ? OLD * 0.4 : 0) + (!faces.length ? OLD * (this.hides ? 1.1 : 0.8) : this.out && !inRing(this.out, e[0], e[2]) ? -OLD * 0.2 : 0) + P.cost * (uses.length + (was && Math.max(was / d, d / was) < P.size ? 1 : 0)) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
   }
   /** Who is drawn near the shot's first Soul: gathered once a frame, when a place is looked for. */
   private around: { drawn: Drawn; by: { p: readonly number[]; walks: boolean }[] } | null = null;
@@ -67,16 +67,18 @@ export class UsedPlaces implements Shows {
   }
   /** Whether somebody stands where the camera would. */
   private beside(e: Vec3): boolean { return this.near().by.some(({ p }) => Math.hypot(p[0] - e[0], p[2] - e[2]) < P.body && e[1] - p[1] > 0 && e[1] - p[1] < 2.5); }
+  /** Whether somebody stands before a face that is turned to the camera last asked about: a back over it, the worst of the places without a face. */
+  private hides = false;
   /** The faces (x, z) a camera at `e` that looks at `lead` through `lens` degrees shows, of whoever does something near the shot's first Soul, or is what it is about. */
   private faces(e: Vec3, lead: Vec3, lens: number, aspect: number, all: readonly number[]): [number, number][] {
-    const to = Math.atan2(lead[2] - e[2], lead[0] - e[0]), half = Math.atan(Math.tan((lens * DEG) / 2) * aspect * P.in), out: [number, number][] = [], [x, y, z] = this.lead;
+    const to = Math.atan2(lead[2] - e[2], lead[0] - e[0]), half = Math.atan(Math.tan((lens * DEG) / 2) * aspect * P.in), out: [number, number][] = [], [x, y, z] = this.lead; this.hides = false;
     for (const id in this.drawn) {
       const b = this.drawn[id], p = b?.p, a = b?.activity; if (!p || typeof b.yaw !== 'number' || typeof a !== 'string' || a === 'sleep' || Math.hypot(p[0] - x, p[2] - z) > P.by || Math.abs(p[1] - y) > P.floor || (NOTHING.test(a) && !this.about(id))) continue;
       const dx = p[0] - e[0], dz = p[2] - e[2], d = Math.hypot(dx, dz) || 1, way = Math.atan2(dz, dx);
       if (Math.cos(way - to) < Math.cos(half) || Math.cos(way + Math.PI - b.yaw) < Math.cos(P.turn)) continue;
       let free = true;
       for (let i = 0; i < all.length && free; i += 3) { const u = ((all[i] - e[0]) * dx + (all[i + 2] - e[2]) * dz) / (d * d); if (u > 0.05 && u < 1 - 0.25 / d && Math.hypot(e[0] + dx * u - all[i], e[2] + dz * u - all[i + 2]) < P.wide) free = false; }
-      if (free) out.push([p[0], p[2]]);
+      if (free) out.push([p[0], p[2]]); else this.hides = true;
     }
     return out;
   }

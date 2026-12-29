@@ -502,6 +502,12 @@ test('#10945: after four pictures in a row from inside a small room one is taken
   assert.equal(less(), false);
 });
 
+test('#10945: where no face shows, a place that shows a back over somebody else\'s face comes last', () => {
+  const lead: Vec3 = [3, 0, 2.5], places = new UsedPlaces(), two = { a: { p: lead, yaw: 0, activity: 'play-music' }, b: { p: [3.4, 0, 2.5], yaw: Math.PI, activity: 'play-music' } };
+  const rated = (e: Vec3) => { const s: Spotted = { e, score: 0, share: 0 }; places.at(1, two, lead, () => true).rate(s, lead, 58, 16 / 9, [...lead, 3.4, 0, 2.5]); return s.score; };
+  const over = rated([5.6, 1.55, 2.5]), beside = rated([3.2, 1.55, 0.4]); assert.ok(over < beside - 10, `${over}, ${beside}`);
+});
+
 test('#10945: no place is taken where somebody stands', () => {
   const lead: Vec3 = [3, 0, 2.5], e: Vec3 = [5.2, 1.55, 2.9], score = (c: Vec3) => { const s: Spotted = { e, score: 0, share: 0 }, places = new UsedPlaces(); places.at(1, { a: { p: lead, yaw: 0, activity: 'idle' }, c: { p: c, yaw: 0, activity: 'idle' } }, lead, () => true); places.rate(s, lead, 58, 16 / 9, []); return s.score; };
   assert.ok(score([5.3, 0, 2.8]) < score([9, 0, 9]) - 2 * 50);
