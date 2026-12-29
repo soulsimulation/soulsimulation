@@ -54,8 +54,10 @@ const INTRO_KEY = `sim.godIntro:${worldKey}`;
 const OTHER_MODAL = 'dialog[open]:not([data-god-modal]), [role="dialog"][aria-modal="true"]:not([data-god-modal]), [data-pair-dialog]';
 /** How long God's own opening waits for the first word of whether a request waits here (#7772). */
 const WORD_MS = 6000;
-/** God Mode is open because it opened by itself. */
+/** God Mode is open because it opened by itself, and the person has not touched it yet. */
 let byItself = false;
+/** What makes it the person's own (#11983); a screen reader or a voice presses with a click alone. */
+const TOUCHES = ['pointerdown', 'click', 'keydown', 'wheel', 'copy'] as const;
 /** Lane HF: the approval link's dialog was closed on this page (the panel can remount; it must not come back). */
 let approvalClosed = false;   // G4: God opens by itself once, for a new owner whose agent is not connected
 type Souls = { controls?: { target: { x: number; z: number } } };
@@ -222,8 +224,15 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   const approvalModal = shownId && !inCard && <ApprovalDialog id={shownId} signedIn={signedIn} onDone={approvalDone} signIn={!signedIn && <>{signInButton}{signInForm}</>} />;
   const canUndo = !!v2 || (edits ?? []).some((e) => !e.undone && e.kind !== 'undo' && e.ops.length > 0);
   // A request that is a line on the page (#11909) lies under God Mode, a modal: one that opened by itself makes way, and
-  // has its one time again at the next visit; one the person opened stays, and the line is there when they close it.
+  // has its one time again at the next visit; one the person opened, or has touched since, stays, and the line is there
+  // when they close it.
   const asks = useRequestsHere();
+  useEffect(() => {
+    if (!god.open) return;
+    const theirs = (e: Event) => { if (!(e as KeyboardEvent).repeat) byItself = false; };   // a key held from before is not one
+    for (const t of TOUCHES) addEventListener(t, theirs, { capture: true, passive: true });
+    return () => { for (const t of TOUCHES) removeEventListener(t, theirs, { capture: true }); };
+  }, [god.open]);
   useEffect(() => {
     if (!god.open) byItself = false;
     else if (byItself && asks.line) { closeGod(); try { local()?.removeItem(INTRO_KEY); } catch { /* storage off */ } }
