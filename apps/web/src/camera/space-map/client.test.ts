@@ -59,11 +59,6 @@ test('no body and nothing the map does not read is copied to the worker', () => 
   }
 });
 
-test('#8120: a record goes to the worker with the fields the map reads and no others', () => {
-  const m = forMap({ t: 'snapshot', s: { nodes: [{ ...node('house', 'eden:house', [1, 0, 1], box), name: 'x', texts: { 30: 'y' }, look: 'z', origin: undefined }], removed: [] } }) as Extract<SpaceIn, { t: 'snapshot' }>;
-  assert.deepEqual(m.s.nodes, [node('house', 'eden:house', [1, 0, 1], box)]);
-});
-
 test('#8120: where a map is drawn once, its worker goes after the first tiles, a small world keeps it, and a new snapshot starts it again', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const run = (once: number | null) => {
@@ -82,5 +77,8 @@ test('#8120: where a map is drawn once, its worker goes after the first tiles, a
   assert.equal(made[0]!.ended, false); t.mock.timers.tick(ONCE_REST_MS); assert.equal(made[0]!.ended, true);
   space.feed(STREAM[5]!); assert.equal(made.length, 1); assert.equal(made[0]!.posted.length, 2); assert.ok(space.map.tiles.size > 0, 'the map stays');
   space.feed(STREAM[0]!); assert.equal(made.length, 2); assert.equal(made[1]!.posted.length, 1);
+  const twice = run(3); twice.space.feed(STREAM[0]!); twice.space.feed(STREAM[0]!);   // the second comes while the first is drawn
+  assert.deepEqual(twice.made.map((w) => w.ended), [true, false]); twice.made[0]!.answer(); t.mock.timers.tick(ONCE_REST_MS); assert.equal(twice.made[1]!.ended, false);
+  twice.made[1]!.answer(); assert.ok(twice.space.map.tiles.size > 0); t.mock.timers.tick(ONCE_REST_MS); assert.equal(twice.made[1]!.ended, true);
   for (const once of [null, 99]) { const kept = run(once); kept.space.feed(STREAM[0]!); kept.made[0]!.answer(); t.mock.timers.tick(ONCE_REST_MS * 9); assert.equal(kept.made[0]!.ended, false); }
 });
