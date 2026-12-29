@@ -39,7 +39,7 @@ use sim::ground::Piece;
 use sim::ground::scene::Scene;
 use sim::ground::sizes::needs_mm;
 use sim::links::last_way::{KEPT, kept_ways};
-use sim::links::{Building, Kind};
+use sim::links::Building;
 use sim::routes::ALL;
 use sim::walk::World;
 use sim::walk::town::Town;
