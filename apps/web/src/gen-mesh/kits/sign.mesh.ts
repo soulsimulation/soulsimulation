@@ -21,7 +21,16 @@ import { laidGroup } from './laid.mesh.ts';
 type Face = { at: [number, number, number]; w: number; h: number; yaw?: number; pitch?: number; bg?: string; ink?: string; font?: string; line?: number; media?: boolean; slot?: number; fadeDays?: number;
   /** #5766: a slide face (creator-kinds.ts `textFaces`): it shows the thing's text field `shows`, lit while it has words */
   slide?: boolean; shows?: string; lit?: boolean; off?: string };
-const texCache = new Map<string, THREE.Texture>();
+/** Pictures by what they show, one for all the boards that show it. */
+class Pictures extends Map<string, THREE.Texture> { readonly keyOf = new WeakMap<THREE.Texture, string>(); override set(key: string, t: THREE.Texture) { this.keyOf.set(t, key); return super.set(key, t); } }
+const texCache = new Pictures();
+/** A board is gone or drawn anew: its picture leaves the graphics card. A painted one is forgotten too and painted again when somebody needs it; one
+ *  that was loaded is kept, so that it is not loaded again. Another board that still shows it sends it up again as it is next drawn. */
+function givePictureBack(face: THREE.Mesh): void {
+  const map = (face.material as THREE.MeshBasicMaterial).map, key = map ? texCache.keyOf.get(map) : undefined; if (!map || key === undefined) return; // a video or a work's own canvas: each has its own end
+  if ((map as THREE.CanvasTexture).isCanvasTexture && texCache.get(key) === map) texCache.delete(key);
+  map.dispose();
+}
 const loader = typeof document !== 'undefined' ? new THREE.TextureLoader() : null;
 
 /** What a media line loads: an http(s) URL as is, this world's `/assets/<sha>` under its world path, other same-site
@@ -421,7 +430,7 @@ registerMesh({
       plane.material = faceMaterialFor(map, !!art);
       // #430: fainter by a share of its fade per world day (its own material: the shared one may serve a fresher copy)
       if (art && age !== null && age > 0) plane.material = new THREE.MeshBasicMaterial({ map, toneMapped: false, transparent: true, depthWrite: false, opacity: Math.max(0.1, 1 - age / f.fadeDays!) });
-      plane.position.set(...f.at); plane.rotation.set(f.pitch ?? 0, f.yaw ?? 0, 0, 'YXZ'); plane.name = 'sign-face';
+      plane.position.set(...f.at); plane.rotation.set(f.pitch ?? 0, f.yaw ?? 0, 0, 'YXZ'); plane.name = 'sign-face'; plane.userData.giveBack = () => givePictureBack(plane);
       if (art) { plane.userData.art = art; coverWhenReady(map, plane.geometry as THREE.PlaneGeometry, f.w / f.h); }
       root.add(plane);
       const back = f.media ? null : clothBack(ctx.def.tags, parsed.data.shapes, f);
