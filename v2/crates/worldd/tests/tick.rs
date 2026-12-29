@@ -734,6 +734,116 @@ fn k18b_a2_a_route_search_on_the_clock_thread_fails() {
     let _ = t.line(&body, Vec3::new(88_000_000, 0, -5_000_000));
 }
 
+/// Time as the test last set it, µs.
+struct Set(Arc<std::sync::atomic::AtomicI64>);
+
+impl sim::clock::Clock for Set {
+    fn now(&mut self) -> i64 {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn sleep_until(&mut self, _: i64) {}
+}
+
+/// #11928: a free-running world's log holds the world's state once a second, not every tick. A world that falls quiet
+/// gets it in one part more, then writes nothing, and only then may sleep; one killed between two loses nothing but that
+/// word; one stopped between two has it in its last part.
+#[test]
+fn i11928_the_log_holds_the_state_once_a_second_and_in_the_last_part() {
+    let time = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let store = Mem::with(Vec::new());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.clock = Some(Box::new(Set(time.clone())));
+    cfg.bodies = Some(Box::new(|p: &Placed| bodies(p, false)));
+    let w = answers::start(lamp_world().replica, toggles::rules(), store.clone(), cfg).unwrap();
+    // The world run to `tick`, where it stands then, and its log so far.
+    let go = |tick: i64| {
+        time.store(tick * 50_000, std::sync::atomic::Ordering::Release);
+        for _ in 0..6_000 {
+            if w.beat.read().0 >= tick {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let ran = run_to(&w, tick);
+        assert_eq!(ran.tick, tick, "within 30 s");
+        for _ in 0..6_000 {
+            let d = store.0.lock().unwrap();
+            if d.durable == d.bytes.len() {
+                return (ran, d.bytes.clone());
+            }
+            drop(d);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the log durable within 30 s")
+    };
+    // Each part's tick, and the state it holds.
+    let parts = |log: &[u8]| -> Vec<(i64, Option<Vec<u8>>)> {
+        (recover(log).unwrap().records.iter())
+            .filter(|r| !recorder::is_input(r))
+            .map(|r| {
+                let rest = Part::read(r).unwrap().rest;
+                let Some(Value::Uint(tick)) = rest.get(&answers::TICK) else {
+                    panic!("a part with a tick")
+                };
+                let state = match rest.get(&STATE) {
+                    Some(Value::Bytes(b)) => Some(b.clone()),
+                    _ => None,
+                };
+                (*tick as i64, state)
+            })
+            .collect()
+    };
+    let walker = pairs()[0].0;
+    let walk = at(&w, 2, intent(walker, 1, "eden:walk", Some(chair()), None));
+
+    // Killed mid-walk, ticks after the newest state: a restart stands where the world stood.
+    let (ran, killed) = go(35);
+    let p = parts(&killed);
+    assert_eq!(p.last().unwrap(), &(35, None), "between two states");
+    let back = start(Mem::with(killed), false);
+    assert_eq!(run_to(&back, 0).state, ran.state, "nothing is lost");
+    back.stop();
+
+    // The walk done and the world quiet: a state a second while it wrote, and one in a last part.
+    let (ran, log) = go(600);
+    answer(&walk).expect("the walk lands");
+    let p = parts(&log);
+    let stated: Vec<i64> = p
+        .iter()
+        .filter(|(_, s)| s.is_some())
+        .map(|(t, _)| *t)
+        .collect();
+    println!("{} parts, the state in those of ticks {stated:?}", p.len());
+    assert!(stated.windows(2).all(|t| t[1] - t[0] >= 20), "{stated:?}");
+    for (tick, _) in &p {
+        let next = stated.iter().find(|t| *t >= tick);
+        assert!(
+            next.is_some_and(|t| t - tick < 20),
+            "tick {tick}: {stated:?}"
+        );
+    }
+    assert_eq!(p.last().unwrap().1, Some(ran.state.to_vec()));
+    assert!(w.quiet.read().0, "it may sleep");
+    let (_, later) = go(6_000);
+    assert_eq!(later.len(), log.len(), "and nothing more is written");
+
+    // Stopped between two states.
+    let point = Some(Vec3::new(-44_000_000, 0, 34_000_000));
+    let (_, ground) = town();
+    let _walk = at(
+        &w,
+        6_002,
+        intent(pairs()[2].0, 1, "eden:walk", Some(ground), point),
+    );
+    let (ran, log) = go(6_015);
+    assert_eq!(parts(&log).last().unwrap(), &(6_015, None));
+    assert!(!w.quiet.read().0);
+    w.stop();
+    let p = parts(&bytes(&store));
+    assert_eq!(p.last().unwrap(), &(6_015, Some(ran.state.to_vec())));
+}
+
 /// Held at one tick until the scheduled arrivals are acknowledged; then real time since release, so a world's first
 /// tick is tick 1, next to lockstep's first. Construction time cannot run past the arrivals' fixed ticks.
 struct FromZero(Arc<OnceLock<std::time::Instant>>, i64);
@@ -796,6 +906,7 @@ fn k18b_a_free_running_world_with_its_planner_replays_in_lockstep() {
     let config = |planned: BTreeMap<u64, u64>| {
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.tick = Duration::from_micros(tick_us as u64);
+        cfg.state_every = 0; // its log is held against a replay's, every tick's state (#11928)
         cfg.planner_wait = Some(Duration::ZERO);
         cfg.planned = planned;
         cfg.bodies = Some(Box::new(move |p: &Placed| bodies_ticked(p, false, tick_us)));
@@ -1048,6 +1159,7 @@ fn late(log: &[u8]) -> BTreeMap<u64, u64> {
 fn late_config(open: i64, planned: BTreeMap<u64, u64>, late: BTreeMap<u64, u64>) -> Config {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.tick = Duration::from_micros(LATE_TICK as u64);
+    cfg.state_every = 0; // its log is held against a replay's, every tick's state (#11928)
     cfg.deadline = open;
     cfg.planner_wait = Some(Duration::from_secs(20));
     cfg.planned = planned;
@@ -1926,6 +2038,7 @@ fn a_stuck_disk_keeps_the_clock_and_every_tick() {
     let config = |planned: BTreeMap<u64, u64>| {
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.tick = Duration::from_micros(tick_us as u64);
+        cfg.state_every = 0; // its log is held against a replay's, every tick's state (#11928)
         cfg.planner_wait = Some(Duration::ZERO);
         cfg.planned = planned;
         cfg.batch_bytes = 1;

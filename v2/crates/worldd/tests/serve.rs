@@ -94,6 +94,8 @@ fn serve_env(dir: &Path, socket: &Path, more: &[&std::ffi::OsStr], env: &[(&str,
         .args(more)
         .env_remove("SOULS_BACKUP_URL")
         .env_remove("SOULS_BACKUP_KEY_FILE")
+        // The restarts here are held against the state of the log's last tick (#11928).
+        .env("WORLDD_STATE_EVERY_TICK", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     for (k, v) in env {
