@@ -2231,7 +2231,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                         Ref::Node(id) => nodes.get(&id).and_then(|h| h.fields.get(field)),
                         Ref::New(_) => None,
                     });
-                    let to = openings::taken_out((*link, &o.ty), now, door)?;
+                    let to = openings::taken_out((*link, &o.ty), *field, now, door)?;
                     written =
                         crate::edit::write_size(None, written, crate::encode::encoded_len(&to))
                             .map_err(|r| (r.name, r.detail))?;

@@ -55,7 +55,7 @@
 //! - **Partway across a link** (#3280): a body crossing a doorway, stair, ramp or ladder ([`Who::crossing`]) runs the
 //!   crossing to an end. A change that removes the link or newly blocks it (its passage filled, an end covered)
 //!   buries the body in it, and so does one that sets the link elsewhere, by more than half its width (#11801: a
-//!   doorway moved along its wall); one that leaves neither end's piece with a way out cuts it off.
+//!   doorway moved along its wall, or with its whole building); one that leaves neither end's piece with a way out cuts it off.
 //!   A last way that is as it was and counts as shut only because a better one went (above) buries nobody on it.
 //! - **A zone with no open ground** (`ground` none): no ground is cut, so only what a body uses is judged.
 //!

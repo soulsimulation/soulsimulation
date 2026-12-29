@@ -1522,7 +1522,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 let door = hanging(hung.get_or_init(|| hung_in(tree)), &fields, &gone, *link);
                 let door = door.map(|d| (ref_text(d), d == Ref::Node(at)));
                 let now = value(Ref::Node(at), *field);
-                let to = match openings::taken_out((*link, ty.as_str()), now.as_ref(), door) {
+                let to = match openings::taken_out((*link, ty.as_str()), *field, now.as_ref(), door) {
                     Ok(to) => to,
                     Err((name, why)) => return refuse(here, name, why),
                 };
@@ -1741,6 +1741,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if parent.is_none() {
                     return refuse(here, "edit.root", "the zone's root is not removed");
                 }
+                // The link a door hangs in, as the batch has left it: one it was taken out of before stays.
+                let hangs = value(*node, openings::F_HANGS);
                 if defined::is_definition(&rk) {
                     let full = match node {
                         Ref::Node(id) => tree
@@ -1824,12 +1826,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     changed.insert(wall);
                 }
                 // A door's removal also changes its passage's owner; concurrent edits to its rows must be stale.
-                if let Ref::Node(id) = node
-                    && let Some(link) = tree.handle(*id).and_then(|h| tree.node(h)).and_then(|n| {
-                        n.fields()
-                            .get(&7)
-                            .and_then(|v| crate::effects::read_id(v).ok())
-                    })
+                if let Some(link) = hangs.and_then(|v| crate::effects::read_id(&v).ok())
                     && let Some((ty, ends, owner, _)) = tree.link(link)
                 {
                     let at = ends[usize::from(owner == crate::world_model::End::Second)];

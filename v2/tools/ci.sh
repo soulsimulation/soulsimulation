@@ -676,7 +676,7 @@ step edit-check-openings node --input-type=module -e '
   r.initSync({ module: readFileSync("target/wasm-load/pkg/replica_bg.wasm") });
   const rows = r.editCheckOpenings().trim().split("\n"), wrong = rows.filter((l) => !/ ok$/.test(l));
   console.log(`edit-check-openings: WASM in Node ${process.version}, ${rows.length} checks, ${wrong.length} wrong`, wrong);
-  if (wrong.length || rows.length !== 17) process.exit(1);'
+  if (wrong.length || rows.length !== 19) process.exit(1);'
 # #9078: the browser's edit check on a fork's kinds text as the start serves it (a kept entry read as this build's
 # revision) takes and refuses as the world's judges do, and on the text a fork served before reads the kept reading.
 step edit-check-forked node --input-type=module -e '

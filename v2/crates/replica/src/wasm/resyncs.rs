@@ -452,6 +452,7 @@ pub fn edit_check_openings() -> String {
     );
     let gone = format!(r#"{{"op":"remove","node":"{two}"}}"#);
     let moved = format!(r#"{{"op":"move","node":"{two}","at":[1000,0,0]}}"#);
+    let unhung = format!(r#"{{"op":"set","node":"{two}","field":7,"value":0}}"#);
     let (both, name) = (format!("{},{}", row(11, 0, 900), row(12, 5000, 900)), "ok");
     let (lost, bad, door) = ("edit.link-missing", "edit.doorway-row", "edit.door-in-it");
     let cases: Vec<(&str, Vec<String>, &str)> = vec![
@@ -483,7 +484,22 @@ pub fn edit_check_openings() -> String {
             vec![gone.clone(), rows(&row(11, 700, 900))],
             name,
         ),
-        ("gone-with-its-door-and-again", vec![gone, out(12)], lost),
+        (
+            "gone-with-its-door-and-again",
+            vec![gone.clone(), out(12)],
+            lost,
+        ),
+        // The door taken out of it first: the opening stays, to be moved or taken away.
+        (
+            "left-by-its-door-and-moved",
+            vec![unhung.clone(), gone.clone(), rows(&row(12, 6000, 900))],
+            name,
+        ),
+        (
+            "left-by-its-door-and-taken-away",
+            vec![unhung, gone, out(12)],
+            name,
+        ),
     ];
     let code = |v: &str| {
         let at = v.find(r#""code":""#).map(|i| i + 8);

@@ -66,10 +66,11 @@ fn hangs(door: &str, itself: bool, wish: &str) -> Why {
     (DOOR, words)
 }
 
-/// The owner's field `now` once `link`, of type `ty`, is taken away with its row; or why it is not. `door`: what hangs in
-/// it, and whether that is the owner itself.
+/// The owner's field number `field`, `now`, once `link`, of type `ty`, is taken away with its row; or why it is not.
+/// `door`: what hangs in it, and whether that is the owner itself.
 pub fn taken_out(
     (link, ty): (Id, &str),
+    field: u64,
     now: Option<&Value>,
     door: Option<(String, bool)>,
 ) -> Result<Value, Why> {
@@ -79,6 +80,10 @@ pub fn taken_out(
     }
     if let Some((door, itself)) = door {
         return Err(hangs(&door, itself, "take away"));
+    }
+    if ty == DOORWAY && field != F_DOORWAYS {
+        let words = format!("an opening's row is in field {F_DOORWAYS} of its owner");
+        return Err((ROW, words));
     }
     let id = link.to_value();
     if row_of(now, &id).is_none() {
@@ -195,19 +200,21 @@ mod tests {
     #[test]
     fn an_opening_goes_with_its_row_and_the_others_keep_their_order() {
         let now = field(&[row(1, 0, 900), row(2, 5, 900), row(3, 9, 900)]);
-        let left = taken_out((id(2), DOORWAY), Some(&now), None).unwrap();
+        let left = taken_out((id(2), DOORWAY), F_DOORWAYS, Some(&now), None).unwrap();
         assert_eq!(left, field(&[row(1, 0, 900), row(3, 9, 900)]));
         // Without a row, the engine's own, and one a door hangs in.
         assert_eq!(
-            name(taken_out((id(4), DOORWAY), Some(&now), None)),
+            name(taken_out((id(4), DOORWAY), F_DOORWAYS, Some(&now), None)),
             Some(ROW)
         );
-        assert_eq!(name(taken_out((id(4), DOORWAY), None, None)), Some(ROW));
-        let own = taken_out((id(2), "souls:member"), Some(&now), None);
+        assert_eq!(name(taken_out((id(4), DOORWAY), F_DOORWAYS, None, None)), Some(ROW));
+        let other = taken_out((id(2), DOORWAY), 21, Some(&now), None);
+        assert_eq!(name(other), Some(ROW));
+        let own = taken_out((id(2), "souls:member"), F_DOORWAYS, Some(&now), None);
         assert_eq!(name(own), Some("edit.link"));
         let door = Some(("a door".to_owned(), false));
         assert_eq!(
-            name(taken_out((id(2), DOORWAY), Some(&now), door)),
+            name(taken_out((id(2), DOORWAY), F_DOORWAYS, Some(&now), door)),
             Some(DOOR)
         );
     }
