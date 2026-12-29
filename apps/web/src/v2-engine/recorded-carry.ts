@@ -98,7 +98,9 @@ export class RecordedCarry{
   for(const id of s.removed){this.breakDrawing(id,time);this.nodes.delete(id);const r=this.records.get(id)??[];put(r,time,null);this.records.set(id,r);}
   for(const n of s.nodes){const old=this.nodes.get(n.id),r=this.records.get(n.id)??[];this.nodes.set(n.id,n);
    // Snapshot/as-at state is never dated at a future bundle motion. Live changes with exact transfers below override it.
-   const effective=old?(p?.to??time):p?time:n.at??time;
+   // #11169: one that sets off on a course goes by it from its part's start: the course itself says when it leaves.
+   const setsOff=!!old&&!!n.course&&!old.course&&JSON.stringify([old.parent,old.slot,old.pos,old.rot])===JSON.stringify([n.parent,n.slot,n.pos,n.rot]);
+   const effective=old?(setsOff?time:p?.to??time):p?time:n.at??time;
    if(p&&(!old&&this.records.has(n.id)||old&&(old.kind!==n.kind||old.soul!==n.soul)))this.breakDrawing(n.id,effective);
    if(this.grips.has(n.id)&&(n.carryField==='absent'||n.carryField==='invalid'))this.breakDrawing(n.id,effective);
    if(!old){const epochs=this.drawingEpochs.get(n.id)??[];put(epochs,effective,++this.drawingSerial);this.drawingEpochs.set(n.id,epochs);}

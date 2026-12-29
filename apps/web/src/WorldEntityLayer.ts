@@ -1097,9 +1097,12 @@ export class WorldEntityLayer {
   private overrideRoll = new Map<string, number>();
   private nativeEuler=new THREE.Euler(0,0,0,'YXZ');
   private nativeTransports=new Map<string,{p:readonly number[];q:readonly number[]}>();
+  /** #11169: a thing that sets off from where its whole pose was given is turned by its yaw alone from then on: what is left of
+   *  that pose's turn is read as one, or a car that faced the other way drives off backwards. */
+  private level(d:{obj:THREE.Object3D}){d.obj.rotation.set(0,this.nativeEuler.setFromQuaternion(d.obj.quaternion,'YXZ').y,0);}
   /** Complete native world poses, sampled on the same clock as bodies; no world-edit easing. */
   nativeTransportPoses(poses:Record<string,{p:readonly number[];q:readonly number[]}>){
-    for(const id of this.nativeTransports.keys())if(!poses[id]){this.live.add(id);const d=this.drawn.get(id);if(d)d.settled=false;}
+    for(const id of this.nativeTransports.keys())if(!poses[id]){this.live.add(id);const d=this.drawn.get(id);if(d){d.settled=false;if(drivenThings().has(id))this.level(d);}}
     this.nativeTransports=new Map(Object.entries(poses));for(const id of this.nativeTransports.keys())this.live.add(id);
   }
   /** #9849: looking back, what is in a hand at some time in the window shown (history-feed.ts thingsHeld), where it was then.
@@ -1311,10 +1314,11 @@ export class WorldEntityLayer {
     if (!e) return;
     if (!p) { this.setOff.delete(e.id); this.overrideYaw.delete(e.id); if (this.overrides.delete(e.id)) { const d = this.drawn.get(e.id); if (d) d.settled = false; } return; }
     const d = this.drawn.get(e.id); if (!d) return;
+    if (this.nativeTransports.has(e.id)) this.level(d);
     const g = this.groundAt(d.to.p.x, d.to.p.z) ?? 0;
     // Only a drift: where it sets off from its place, drawn beside it (it drifts 6 m at most). A page that opens in the middle of its way, or
-    // jumps to its setting off from a time when it lay on another shore, draws it there at once.
-    if (d.motion && !this.overrides.has(e.id) && Math.hypot(p[0] - d.to.p.x, p[2] - d.to.p.z) < 3) {
+    // jumps to its setting off from a time when it lay on another shore, draws it there at once; so does one it is not seen in yet.
+    if (d.motion && d.obj.visible && !this.overrides.has(e.id) && Math.hypot(p[0] - d.to.p.x, p[2] - d.to.p.z) < 3) {
       const x = d.obj.position.x - d.to.p.x, z = d.obj.position.z - d.to.p.z, turned = d.obj.rotation.y - d.motion.yaw;
       if (Math.hypot(x, z) < 7) this.setOff.set(e.id, { x, z, yaw: Math.atan2(Math.sin(turned), Math.cos(turned)), t: 0 }); // turned back the short way round
     }

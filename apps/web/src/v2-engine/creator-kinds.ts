@@ -18,7 +18,7 @@ import {entityId} from './entity-id.ts';
 // gatewayd #3930). A record with neither draws its bounds as one box, so the thing is never invisible; so does a thing
 // of a kind the page has no entry for at all (#7242: a content kind newer than the page's build), from its solids.
 import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-compiler';
-import { KIT_PART_NAME, KIT_ROLES } from '@souls/generators';
+import { KIT_OWN_PIVOT, KIT_PART_NAME, KIT_ROLES } from '@souls/generators';
 import { same as sameRecord } from './source/same-record.ts';
 import { earlyIn } from './source/early-rows.ts';
 import { alike, drawnState, inHand, kindFieldsNow, paintState, placedOf, thingState, turnOf, within, type LayerLike, type WorldDiff } from './world-state.ts';
@@ -189,6 +189,13 @@ export function followKind(entry: Json): FollowKind {
 }
 /** What a look's tags (`looks.shape.tags`) say the thing is; an entry drawn by an uploaded model or by parts may have them too. */
 const tagsOf = (entry: Json): string[] => { const tags = obj(obj(entry.looks)?.shape)?.tags; return Array.isArray(tags) ? tags.filter((t): t is string => typeof t === 'string') : []; };
+/** #11169: the pieces of an uploaded model its entry says move, in metres (gen-mesh/model-parts.ts): the rows of `looks.shape.shapes`
+ *  that name one (`piece`), with a role that turns about a point of its own, and that point. */
+function piecesOf(entry: Json): { parts?: { name: string; role: string; pivot: number[] }[] } {
+  const shapes = obj(obj(entry.looks)?.shape)?.shapes, rows = (Array.isArray(shapes) ? shapes : []).map(obj);
+  const parts = rows.flatMap((p) => p && typeof p.piece === 'string' && p.piece && p.piece.length <= 200 && KIT_OWN_PIVOT.has(String(p.role)) && point(p.pivot) ? [{ name: p.piece, role: String(p.role), pivot: p.pivot.map(mm) }] : []);
+  return parts.length ? { parts: parts.slice(0, 32) } : {};
+}
 /** The def's make, palette and state from the entry's `looks.shape`, with its looks table; null when it has none. */
 function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; state: Json; tags: string[]; components?: Json } | null {
   const looks = obj(entry.looks), shape = obj(looks?.shape);
@@ -246,7 +253,7 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   const shapes = (Array.isArray(g.parts) ? g.parts : []).map((p) => (obj(p) ? kitShape(p as Json) : null)).filter((s): s is Json => !!s);
   const upload = UPLOAD.exec(String(obj(entry.looks)?.model ?? ''));
   const own = upload || shapes.length ? null : shapeLook(entry), boxed = !upload && !shapes.length && !own;
-  const make = upload ? { kind: 'mesh' as const, asset: upload[2] } : own ? own.make
+  const make = upload ? { kind: 'mesh' as const, asset: upload[2], ...piecesOf(entry) } : own ? own.make
     : { kind: 'gen' as const, gen: 'kit/2', args: { shapes: shapes.length ? shapes : [{ kind: 'box', at: [0, box[1] / 2, 0], size: box, color: '#b8a58a' }] } };
   const colours = own ? { ...palette, ...own.palette } : palette;
   // a creator's own shapes with all the kit can do, and the light their glow throws (full-kit.ts says for which)
