@@ -1,6 +1,6 @@
 {
   "about": "#11180: the words an act may have (`act`), a stage of one (`stage`), its function (`hatch`), each argument it takes by its type (`take`, with those of its `select`), each need and each step by its name; the words of a slot, a link, a state field and an audience; and `values`, the words that take one of a few values. `x.y` is the word `y` of an object `x` holds, `x[].y` of each object in a list. `engine`: what only the engine reads, and the entry check does not take. The engine's lists (v2/crates/replica/src/kinds/newer.rs, act_words.rs) and the entry check's (tools/entry/format.mjs, asked by tools/entry/act-words.test.mjs) are each tested against this file, so a word added to one of them alone fails: an act with a word the engine's lists lack is refused.",
-  "act": ["who", "starts", "takes", "needs", "steps", "effects", "stage", "stages", "hatch", "ends"],
+  "act": ["who", "starts", "takes", "needs", "steps", "effects", "stage", "stages", "hatch", "ends", "either_way"],
   "stage": ["steps", "effects"],
   "hatch": ["module", "reads", "reads[].field", "reads[].arg", "steps_most", "answers", "answers.field", "answers.fields", "why"],
   "select": ["select.of", "select.kind", "select.has", "select.in", "select.anchor", "select.order", "select.rank"],

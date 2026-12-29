@@ -399,7 +399,15 @@ where it stepped off.
     before the world's last start. All of them go or none: `edit.rows-changed` names one that is another by now or not
     there. Of the open ground's tiles none goes from under what is on it: `edit.terrain-stands-on` names each thing and
     the tiles it stands on, a line for each, `edit.terrain-under-soul` each Soul. In the JSON batch its `op` is
-    `rows-out`. A node is an id, or the
+    `rows-out`. Link out `{1: 9, 2: link, 3: field}` (#11801) takes a link that stands away together with its row in
+    its owner's `field`, what a link operation made: an opening of a fence, a kerb or a room's wall (field 22). Refused
+    `edit.link-missing` for a link that is not here, `edit.link` for the engine's own, `edit.doorway-row` for one with no
+    row there, and `edit.door-in-it` while a door hangs in it: the door's removal takes both. It moves no wall: the
+    wall's boxes are written in the same batch, and BUILDSAFE judges both as one. An opening is moved, turned or made
+    wider by writing its row anew under its own link (rows or a set of field 22); a batch that leaves a link without
+    its row or a row without its link is refused `edit.doorway-row`, and one that moves an opening from its door
+    `edit.door-in-it`. In the JSON batch its `op` is `link-out`, with `link` an id's text and `field`; inside a field an
+    id is its two values, `[{"hex": "<32 hex>"}, <counter>]`. A node is an id, or the
     temporary name of one placed earlier in the batch (an integer). A spot is
     `{1: position, 2: orientation, 3: support, 4: slot}` as T4's pose writes them (4 left out when none). The kind is
     split so no text is over the text limit. Any actor's edit reads; the world refuses one from anyone but its

@@ -4385,6 +4385,8 @@ mod named_things;
 mod offered_build;
 #[path = "edit_served/one_place.rs"]
 mod one_place;
+#[path = "edit_served/openings.rs"]
+mod openings;
 #[path = "edit_served/operator.rs"]
 mod operator;
 #[path = "edit_served/room_in_a_place.rs"]
