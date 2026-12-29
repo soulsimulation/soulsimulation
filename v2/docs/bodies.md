@@ -580,6 +580,12 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   held.
   `slots::clear_spot` finds the nearest clear point for a body that walks there. It never appears there.
 
+**A place on a thing that has fallen over is not offered** (#11559). Where a thing is turned so far that its top points
+more to the side, or down, than up (more than 45 degrees off level, `PlaceAt::overturned`), none of its places is offered,
+counted free or chosen; named, it is refused `place-overturned`, and so is a queue for it. A thing that only leans is
+used as it is. Read from the thing's turn as its places are filed, so one set upright again offers them at once; a body
+in such a place keeps it and leaves it as any. A place on a course (a wheel's cabin, a boat) is never judged so.
+
 **A place nobody can stand at is not offered** (#8794). Where no body the world has a walk map for finds ground that a
 walk reaches within a sit's reach of a place's stand point (`places::ground_at`: that point already stepped clear,
 moved to its own side of a doorway or to ground it is boarded from), the place is not offered, not counted free and not
@@ -817,6 +823,10 @@ is one), then that record, then what a new Soul is born in. The join the world r
 never keeps it out: with a body that is no longer among the world's it is born as a new Soul, with one too large for
 where Souls arrive in the usual size with its look, and the join's receipt says so (`souls:worn-gone`). Retiring a Soul
 for good erases its records; a fork reads none of its parent's.
+
+So a Soul gets out of a body it wears by leaving and joining with a look and a body of no bytes (#11615; the client's
+`look set <look> --rejoin`): it is born a person, also where the world names a body for it, and its new body never had
+field 32. A field 32 of no bytes reads as none (`skills::wear::worn`, and on the page); no world writes it yet.
 
 A humanoid look made in today's editor (core/humanoid@2 params: hair, skin, top, ...) rides on the default body as the
 body node's field 33 (`skills::wear::LOOK`, engine-reserved on bodies in `replica::fields`), the params as UTF-8 JSON.

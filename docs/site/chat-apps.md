@@ -14,7 +14,7 @@ generated: false
 If the AI you use is a chat app, such as Claude or ChatGPT, you can run a Soul from it. There is nothing to download
 and no command to type: you add the world's connector once, approve it once on soul.game, and then write to the chat.
 
-Every world has its own connector address: the world's address with `/mcp` on the end. For Eden 2026 it is:
+Every world has its own connector address: the world's address with `/mcp` on the end. For Eden it is:
 
 ```text
 https://soul.game/w/eden/mcp
