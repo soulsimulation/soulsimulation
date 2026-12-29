@@ -99,6 +99,11 @@ test('#11544: on a swing made larger or smaller too the body is on the drawn sea
   }
 });
 
+test('#11544: a sized thing with no rows of its own (a balloon on its course) has its entry\'s places as they are, as the world boards it', () => {
+  const sat = (thing: object) => { const e = page(swings, [{ id: 'b.7', slot: 1, sit: 2 }], { thing })(8)[ent('b.7')]; return [e.p, e.state.seatHeight, (e.state.hangs as { pivot: number[] }).pivot]; };
+  assert.deepEqual(sat({ scale: 1_300_000 }), sat({}));
+});
+
 test('two on it keep a beat each, and a page opened late has the same angles as one that saw them sit down', () => {
   const both = [{ id: 'b.7', slot: 1, sit: 1 }, { id: 'b.8', slot: 2, sit: 3 }], seen = page(swings, both), late = page(swings, both, { from: 13 }), d = drawn(swings), e = drawn(swings);
   const angles = (at: typeof seen, s: number, x: typeof d) => { hangRoles(x.obj, 'e_thing'); draw(x, at(s), new Hanging(), s, ['b.7', 'b.8']); return x.hung.map(turn); };

@@ -1038,9 +1038,10 @@ export class V2Bridge {
   }
 
   private readonly sizedPlaces = new WeakMap<BodyPlace[], Map<number, BodyPlace[]>>();
-  /** The places kind `kind` declares, on thing `n`: at its own size. */
+  /** The places kind `kind` declares, on thing `n`: at its own size where the thing has rows of its own, which are; in one without
+   *  (a balloon on its course) the world takes the entry's places as they are. */
   private kindPlaces(n: NodeRec, kind = n.kind): BodyPlace[] | undefined {
-    const own = this.kindSlots.get(kind) ?? this.kindSlots.get(kind.split('@')[0]), k = timesOf(n); if (!own || k === 1) return own;
+    const own = this.kindSlots.get(kind) ?? this.kindSlots.get(kind.split('@')[0]), k = n.slots?.length ? timesOf(n) : 1; if (!own || k === 1) return own;
     const by = this.sizedPlaces.get(own) ?? this.sizedPlaces.set(own, new Map()).get(own)!;
     return by.get(k) ?? by.set(k, own.map((p) => placeTimes(p, k))).get(k);
   }
