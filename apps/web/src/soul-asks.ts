@@ -33,12 +33,17 @@ const idOf=(v:unknown)=>typeof (v as {soulId?:unknown}|null|undefined)?.soulId==
  *  them, or are in a conversation it said something in. Kept for the page, as the lines themselves roll away. */
 export function metBy(selfId:string,lines:readonly unknown[],others:readonly {id:string;name?:string}[]):ReadonlySet<string>{
  let met=spokenTo.get(selfId);if(!met)spokenTo.set(selfId,met=new Set());
+ const inside=new Map<string,Set<string>>(),said=new Set<string>();
  for(const l of lines as readonly Record<string,unknown>[]){
   if(l?.kind==='speech'&&idOf(l.from)===selfId){
-   const heard=Array.isArray(l.heardBy)?l.heardBy as unknown[]:[],said=typeof l.text==='string'?l.text.toLowerCase():'';
-   for(const o of others){const name=nameOf(o.name).toLowerCase();if(heard.includes(o.id)&&(heard.length===1||(name&&said.includes(name))))met.add(o.id);}
-  }else if(l?.kind==='conversation.turn'&&idOf((l.turn as {from?:unknown}|undefined)?.from)===selfId&&Array.isArray(l.members))for(const m of l.members){const id=idOf(m);if(id&&id!==selfId)met.add(id);}
+   const heard=Array.isArray(l.heardBy)?l.heardBy as unknown[]:[],words=` ${typeof l.text==='string'?l.text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' '):''} `;
+   for(const o of others){const name=nameOf(o.name).toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();if(heard.includes(o.id)&&(heard.length===1||(name&&words.includes(` ${name} `))))met.add(o.id);}
+  }else if(typeof l?.conversation==='string'){   // its members and its turns come as lines of their own (take-talk.ts)
+   if(l.kind==='conversation.member'&&l.change==='joined'){const ids=inside.get(l.conversation)??new Set<string>();ids.add(idOf(l.soul));inside.set(l.conversation,ids);}
+   else if(idOf(l.kind==='conversation.talking'?l.from:l.kind==='conversation.turn'?(l.turn as {from?:unknown}|undefined)?.from:null)===selfId)said.add(l.conversation);
+  }
  }
+ for(const c of said)for(const id of inside.get(c)??[])if(id&&id!==selfId)met.add(id);
  return met;
 }
 
