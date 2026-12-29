@@ -23,7 +23,7 @@ export class ModelLoads {
 /** The largest side is the one texture-budget.ts keeps a colour map at. */
 export const PHONE_MODEL_LOADS = Object.freeze({ most: 3, cap: 1024 });
 /** In a world with very many things. */
-export const PHONE_TIGHT_LOADS = Object.freeze({ most: 1, cap: 256 });
+export const PHONE_TIGHT_LOADS = Object.freeze({ most: 1, cap: 512 });
 export function modelLoadsOf(search: string, phone: boolean): ModelLoads {
   const asked = new URLSearchParams(search).get('modelLoads')?.split(',').map(Number);
   if (asked?.length && asked.every((n) => Number.isFinite(n) && n >= 0)) return new ModelLoads(asked[0]!, asked[1] ?? 0, true);

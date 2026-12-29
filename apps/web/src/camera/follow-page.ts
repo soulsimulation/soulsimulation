@@ -23,6 +23,7 @@ import { WorldRenderedVisibility } from '../WorldRenderedVisibility.ts';
 import { entityOf } from '../v2-engine/bridge.ts';
 import type { PartRec, SnapshotRec } from '../v2-engine/source/source.ts';
 import { startSpaceMap, type SpaceMapClient } from './space-map/client.ts';
+import { browserNearBuild } from '../quality-tier.ts';
 import { takeCameraStream } from './stream-tap.ts';
 import { WorldFacts } from './world-facts.ts';
 import { setLinkEnds } from '../gen-mesh/link-ends.ts';
@@ -121,7 +122,7 @@ export type Shared = { facts: WorldFacts; space: SpaceMapClient; nodeOf: Map<str
 let shared: Shared | null = null;
 function world(): Shared {
   if (shared) return shared;
-  const w: Shared = shared = { facts: new WorldFacts(), space: startSpaceMap(), nodeOf: new Map(), places: new RidePlaces() };
+  const w: Shared = shared = { facts: new WorldFacts(), space: startSpaceMap(undefined, browserNearBuild()?.things ?? null), nodeOf: new Map(), places: new RidePlaces() };
   // #6484: the soundscape hears a tune row that names a link at that link's ends (sound.ts playTunes)
   setLinkEnds({ ends: (thing, link) => w.facts.ends(thing, link), holders: (thing) => w.facts.holders(thing), at: (body) => w.facts.at(body), sounders: () => w.facts.sounders(), looks: (thing) => w.facts.looks(thing), struck: () => w.facts.struck(), entity: (body) => entityOf(body) });
   takeCameraStream((m, fresh) => {
