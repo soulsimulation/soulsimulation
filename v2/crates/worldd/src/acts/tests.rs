@@ -6348,34 +6348,6 @@ fn a_thing_the_world_moves_upstairs_is_found_where_its_walk_has_it() {
     assert!(far > M, "it goes somewhere: {far}");
 }
 
-/// #10423: a walk ended with nobody in its way who could step aside names a next step, whoever or whatever stopped it.
-#[test]
-fn i10423_a_walk_stopped_by_no_walker_says_what_to_do_next() {
-    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
-    let (a, b) = (id(5), id(6));
-    let show = replica::world_model::show;
-    let one = stopped_by(&[Some(a)], "a post");
-    assert!(
-        one.starts_with(&format!("{} is in the way, in its place", show(a))),
-        "{one}"
-    );
-    let two = stopped_by(&[Some(a), Some(b)], "a post");
-    assert!(
-        two.starts_with(&format!("{} and {} are in the way", show(a), show(b))),
-        "{two}"
-    );
-    let hidden = stopped_by(&[None], "a post");
-    assert!(hidden.starts_with("somebody is in the way"), "{hidden}");
-    let thing = stopped_by(&[], "a post");
-    assert!(thing.starts_with("a post; "), "{thing}");
-    for words in [one, two, hidden, thing] {
-        assert!(
-            words.contains("; next: walk to another point first"),
-            "{words}"
-        );
-    }
-}
-
 /// #11276: a vehicle steered to a thing is asked to a place beside it: short of a road's nearest point and not of where
 /// the road's node stands (its parent's origin), and of a pier's end and not only of its middle; over a lake or a pier
 /// already, to the middle; as near as that already, to where it is.
@@ -6469,6 +6441,34 @@ fn i11276_a_steer_to_a_thing_goes_beside_it_as_wide_as_it_is() {
     assert_eq!(goes("boat-off-the-pier", "pier"), [42_600, 0]);
     assert_eq!(goes("boat-over-the-pier", "pier"), [32_600, 0]);
     assert_eq!(goes("boat-on-the-lake", "lake"), [147_400, 150_000]);
+}
+
+/// #10423: a walk ended with nobody in its way who could step aside names a next step, whoever or whatever stopped it.
+#[test]
+fn i10423_a_walk_stopped_by_no_walker_says_what_to_do_next() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let (a, b) = (id(5), id(6));
+    let show = replica::world_model::show;
+    let one = stopped_by(&[Some(a)], "a post");
+    assert!(
+        one.starts_with(&format!("{} is in the way, in its place", show(a))),
+        "{one}"
+    );
+    let two = stopped_by(&[Some(a), Some(b)], "a post");
+    assert!(
+        two.starts_with(&format!("{} and {} are in the way", show(a), show(b))),
+        "{two}"
+    );
+    let hidden = stopped_by(&[None], "a post");
+    assert!(hidden.starts_with("somebody is in the way"), "{hidden}");
+    let thing = stopped_by(&[], "a post");
+    assert!(thing.starts_with("a post; "), "{thing}");
+    for words in [one, two, hidden, thing] {
+        assert!(
+            words.contains("; next: walk to another point first"),
+            "{words}"
+        );
+    }
 }
 
 /// #11715: how far a Soul is from what stands on another floor is measured with both in the zone's one frame, however
