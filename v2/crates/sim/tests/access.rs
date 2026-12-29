@@ -88,22 +88,17 @@ const READINGS: [Reading; 2] = [Reading::Ends, Reading::Room];
 /// A flat roof, which nobody is meant to reach.
 const ROOF: &str = "a flat roof: it holds no room, and no flight leads to it";
 const LANDING: &str = "a flight's landing 500 mm deep, less than a body and its clearance: its top lands on the floor it meets";
-// A medium body needs 900 mm of width and of depth: twice its radius, 390 mm, and the clearance, 60 mm.
-const TOWER: &str = "flights 821 mm wide, and landings as little as 780 mm: a medium body needs 900 mm (#9188, and #8772 for the stair)";
 
 /// The floors cut off today. Take an entry off when its floors are reached; never add one without its reason.
 #[rustfmt::skip]
 const ALLOWED: &[Allowed] = &[
     allowed("the library", "mars-stair_flight", &[1], Cut::NoPlace, 1, &SIZES, &READINGS, LANDING),
-    allowed("the library", "eden-tower", &[1, 2], Cut::Shut, 2, &[Size::Medium], &READINGS, TOWER),
     allowed("Eden", "core-cottage", &[1, 2, 3], Cut::NoWay, 29, &SIZES, &READINGS, ROOF),
     allowed("Eden", "core-hall", &[1, 2, 3], Cut::NoWay, 19, &SIZES, &READINGS, ROOF),
     allowed("Eden", "core-shop", &[1, 2], Cut::NoWay, 3, &SIZES, &READINGS, ROOF),
     allowed("Eden", "core-townhouse", &[3, 4], Cut::NoWay, 6, &SIZES, &READINGS, ROOF),
     allowed("Eden", "core-stair-flight", &[1], Cut::NoPlace, 5, &SIZES, &READINGS, LANDING),
     allowed("Eden", "core-mars-tool-library-stair", &[1], Cut::NoPlace, 2, &SIZES, &READINGS, LANDING),
-    allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 25, &[Size::Medium], &READINGS, TOWER),
-    allowed("Eden", "core-townhouse", &[1, 2, 3], Cut::Shut, 58, &[Size::Medium], &READINGS, "flights 790 mm wide: a medium body needs 900 mm (#9188)"),
     allowed("the Mars campus", "core-mars-tool-library-stair", &[1], Cut::NoPlace, 1, &SIZES, &READINGS, LANDING),
     allowed("the Mars campus", "core-mars-tool-camp", &[0], Cut::Shut, 1, &[Size::Medium], &READINGS, "the workshop's low deck: all of its steps but one are narrower than 900 mm, and that one does not lead up from the ground (#9188)"),
     allowed("the Mars campus", "core-mars-tool-camp", &[2], Cut::NoWay, 1, &[Size::Medium], &READINGS, "the tool library's loft and terrace: the open ground between the foot of its flight and the workshop deck's entrance tread is room for a standard body, 680 mm, and not for a medium one, 900 mm (#9188)"),
@@ -904,7 +899,10 @@ fn i11952_a_medium_body_gets_into_the_rooms_of_eden() {
 fn i11952_a_medium_body_walks_the_narrow_ways_of_eden() {
     let each: usize = std::env::var("WAYS").map_or(2, |n| n.parse().unwrap());
     let mut t = eden();
-    let size = Size::Medium;
+    let size = match std::env::var("AS").as_deref() {
+        Ok("standard") => Size::Standard,
+        _ => Size::Medium,
+    };
     let kinds: BTreeMap<Id, String> = (floors(&t).into_iter())
         .map(|(_, thing, kind, ..)| (thing, kind))
         .collect();
@@ -964,15 +962,34 @@ fn i11952_a_medium_body_walks_the_narrow_ways_of_eden() {
                 })
                 .map(|(_, p)| *p)
                 .collect();
-            let near = |keep: i64| met(&floor, &solids, (size.radius_mm() + keep) * 1_000);
-            let least = (0..=MARGIN).rev().step_by(5).find(|&k| near(k).is_empty());
-            let close: BTreeSet<usize> = near(MARGIN - 5).iter().map(|m| m.stretch).collect();
+            let clear = |p: Vec3, keep: i64| {
+                met(&[p], &solids, (size.radius_mm() + keep) * 1_000).is_empty()
+            };
+            let keeps = MARGIN - 5;
+            let least = (0..=MARGIN)
+                .rev()
+                .find(|&k| floor.iter().all(|p| clear(*p, k)));
+            let close: Vec<Vec3> = (floor.iter().copied())
+                .filter(|p| !clear(*p, keeps))
+                .collect();
+            // Within a hand's breadth of there it could have kept its distance: the way is not what brings it so near.
+            let beside = |p: &&Vec3| {
+                (0..64).any(|k| {
+                    let (d, turn) = (25_000.0 * f64::from(k / 16 + 1), f64::from(k % 16) / 8.0);
+                    let (dz, dx) = (turn * std::f64::consts::PI).sin_cos();
+                    clear(
+                        Vec3::new(p.x + (dx * d) as i64, p.y, p.z + (dz * d) as i64),
+                        keeps,
+                    )
+                })
+            };
             println!(
-                "i11952 | {what} | {ticks} ticks | least clear {} mm | nearer than {} mm for {} of {} ticks on the floors",
+                "i11952 | {} {what} | {ticks} ticks | least clear {} mm | nearer than {keeps} mm for {} of {} ticks on the floors, with room beside for {}",
+                size.name(),
                 least.map_or("none".into(), |k| k.to_string()),
-                MARGIN - 5,
                 close.len(),
-                floor.len()
+                floor.len(),
+                close.iter().filter(beside).count(),
             );
             if least.is_none() {
                 wrong.push(format!("{what}: it went into something"));
