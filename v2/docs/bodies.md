@@ -794,7 +794,8 @@ ghost (315) each became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` 
 older classes in its `size` enum and keeps those bytes; a body whose class Medium does not change keeps its kind.
 
 A Soul uses `wear <preset-or-hash>`. Successful native admission records field32's content hash; refused fit keeps
-the previous body. Both live and history workers carry that field to the same crowd renderer. Only an absent hash
+the previous body, and so does a change that would shut its wearer in: `size-no-way-out` where the old body walks to the
+open ground and the new one has no way there (#11969). Both live and history workers carry that field to the same crowd renderer. Only an absent hash
 selects the default person. A requested model is hidden while loading, then becomes ready or named unavailable;
 it never substitutes another preset. Materials, maps and UV seams remain model-specific instanced batches.
 

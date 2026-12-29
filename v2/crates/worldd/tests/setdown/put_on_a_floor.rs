@@ -1260,6 +1260,12 @@ impl Run {
 
     /// The second Soul puts on the catalogue's body of the size class `class`.
     fn wear(&mut self, class: &str) {
+        self.ask_wear(class)
+            .unwrap_or_else(|e| panic!("wear {class}: {e}"));
+    }
+
+    /// As [`Run::wear`]: refused in the world's words.
+    fn ask_wear(&mut self, class: &str) -> Result<(), String> {
         let words = Value::Bytes(class.as_bytes().to_vec());
         let words = BTreeMap::from([(worldd::words::WORDS, words)]);
         let ask = BTreeMap::from([(1, Value::Map(words))]);
@@ -1273,7 +1279,7 @@ impl Run {
             }
             std::thread::sleep(Duration::from_secs(1));
         }
-        worn.unwrap_or_else(|e| panic!("wear {class}: {e}"));
+        worn
     }
 
     /// The same, once it has walked to `at` of the open ground, mm: where a smaller body ended close to a wall or an edge
@@ -1572,6 +1578,25 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+    let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
+}
+
+/// #11969, served: upstairs, where a large body has no way down (the stairs are 1,000 mm wide), a standard one is not
+/// changed into it: it is told so and stays as it is, and walks down. Outside it changes. Before, the room's doorway or
+/// the ladder to the roof was way out enough, and it could not leave the floor any more.
+#[test]
+fn i11969_a_change_of_body_that_would_shut_its_wearer_in_is_refused() {
+    let mut r = Run::sized("shut-in", with_ledge(), "-30,14", Some("large"));
+    let (up, ground) = (r.id("building/floor-1"), r.id("ground"));
+    r.souls[1].0.walk(up, [5_000, STOREY, 4_700]);
+    let told = r.ask_wear("large").expect_err("it would be shut in");
+    println!("#11969 | {told}");
+    assert!(
+        told.starts_with("size-no-way-out") && told.contains("Walk out first"),
+        "{told}"
+    );
+    r.souls[1].0.walk(ground, [-30_000, 0, 14_000]);
+    r.wear("large");
     let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
 }
 

@@ -3110,6 +3110,28 @@ impl WearRequest {
     }
 }
 
+/// Refuses a change of body that would shut its wearer in: from where it stands the body it has walks to the open ground,
+/// and the one asked for finds a way too narrow for it somewhere before that. The fit check before asks only for a way out
+/// of the room. Whoever is shut in already, or whose ground is not known, is not held to it.
+fn shut_in(town: &sim::walk::town::Town, w: &WearRequest) -> R<()> {
+    use sim::mover::Floors;
+    let at = &w.basis.moved.pose;
+    let sealed = |build| town.sealed(at.frame.node, at.position, build);
+    if w.preset.build.size == w.basis.build.size || !sealed(w.preset.build) || sealed(w.basis.build)
+    {
+        return Ok(());
+    }
+    Err(Refusal {
+        name: "size-no-way-out",
+        detail: format!(
+            "as {} ({} mm wide) you would be shut in here: every way to the open ground from this place is too narrow \
+             for that body somewhere. You stay as you are. Walk out first, then wear it there",
+            w.preset.build.size.name(),
+            2 * w.preset.build.size.radius_mm()
+        ),
+    })
+}
+
 /// An edit planned off the clock, and the Souls' bodies its commit is judged against (G2's rule, G1c).
 type Checked = (
     Planned,
@@ -8372,6 +8394,7 @@ impl Clock {
                     return Err(error("body-change-stale"));
                 }
                 bodies.wear_basis(request.basis.moved.id)?;
+                shut_in(&bodies.town, &request)?;
                 let effect = Effect {
                     envelope: words::envelope(
                         self.replica.version(),
