@@ -65,7 +65,7 @@ import { applyWorldRealism } from './WorldEdenRealism.ts';
 import { stepSurfaceKit } from './WorldEdenSurfaceKit.ts';
 import { seaMurk, waterMaterial, waterMesh } from './gen-mesh/water.ts';
 import { assetUrl, loadAsset } from './gen-mesh/gltf-assets.ts';
-import { FAR_HALF_M, farGeometry, farMaterials, together, type Stands } from './far-forms.ts';
+import { FAR_HALF_M, corners, farGeometry, farMaterials, LIGHT_CORNERS, together, type Stands } from './far-forms.ts';
 import { modelLoads, PHONE_TIGHT_LOADS } from './gen-mesh/model-loads.ts';
 import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
@@ -313,6 +313,7 @@ export class WorldEntityLayer {
         let built: THREE.Object3D | null = null; try { built = this.build(e, def); } catch { /* it has no simple form: drawn when the camera comes */ } this.dropParts('streamParts');
         if (!built) { this.farForms.set(e.id, { e, mesh: null }); this.farStats.none++; (this.farStats.kinds[def.ref ?? e.def] ??= 0); this.farStats.kinds[def.ref ?? e.def]!++; continue; }
         if (typeof built.userData.instanceKey === 'string' && instanceable(built)) { this.retainGeometry(built); disposeObject(built); this.releaseGeometry(built); this.keepWhole(e); continue; }
+        const n = corners(built); if (n > 0 && n < LIGHT_CORNERS) { this.retainGeometry(built); disposeObject(built); this.releaseGeometry(built); this.keepWhole(e, 'light'); continue; }
         const wp = m.worldPose(e), mesh = new THREE.Mesh(NO_SHAPE, farMaterials()); mesh.name = 'far form'; mesh.position.set(wp.x, wp.y, wp.z); mesh.rotation.set(0, wp.yaw, 0); applyTilt(mesh, e); mesh.scale.setScalar(wp.s); mesh.updateMatrix(); mesh.matrixAutoUpdate = false; mesh.raycast = () => {};
         this.retainGeometry(built); const g = farGeometry(built, mesh.matrix); disposeObject(built); this.releaseGeometry(built);
         if (!g) { this.keepWhole(e, 'empty'); continue; }

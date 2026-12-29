@@ -450,7 +450,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // changes of the layer's staticRevision; a changed revision re-prepares (incrementally) once things have been still
     // for a moment. `?entityBatches=0` turns it off, `?entityCell=<m>` sets the cell size (default 48 m).
     const entityBatchQuery=new URLSearchParams(location.search),entityBatchEnabled=entityBatchQuery.get('entityBatches')!=='0',plain=()=>!!entityLayer.streaming?.phone,entityCell=Number(entityBatchQuery.get('entityCell'))||96;
-    const entityBatches=new StaticBatchOwner(scene,{cellSize:entityCell,maxMeshes:32768,maxNodes:262144,maxRootInputs:32768,maxMergedBytes:(quality.tier==='phone'?64:160)*1024*1024,maxWorkingBytes:(quality.tier==='phone'?96:320)*1024*1024,maxMeshesPerBatch:1024});  // #8120: a merged copy lies beside its sources: a phone has no room for so much of it, and one in a world with very many things (`plain`) for none: no merging there, no simpler copies, no cards
+    const entityBatches=new StaticBatchOwner(scene,{cellSize:entityCell,maxMeshes:32768,maxNodes:262144,maxRootInputs:32768,maxMergedBytes:160*1024*1024,maxWorkingBytes:320*1024*1024,maxMeshesPerBatch:1024});  // #8120: a merged copy lies beside its sources: a phone in a world with very many things (`plain`) has no room for it: no merging there, no simpler copies, no cards
     // PERF-HEAP (#1473): batches drop their CPU geometry after upload, so a lost context's buffers cannot be re-uploaded from
     // them. Both owners retire their batches while the context is lost (disposal on a lost context is a silent no-op; after a
     // restore it would delete old-context objects) and prepare nothing until it is restored; then they rebuild from sources.

@@ -119,3 +119,7 @@ export function together(things: readonly Stands[], most = 25): Map<string, { x:
   for (const [id, g] of of) if (g.ids.length > 1) out.set(id, { x: (g.x0 + g.x1) / 2, z: (g.z0 + g.z1) / 2, r: Math.hypot(g.x1 - g.x0, g.z1 - g.z0) / 2 });
   return out;
 }
+
+/** Corners of a picture's shapes: what is light already gains nothing from a simple form, and may carry writing. */
+export function corners(root: THREE.Object3D): number { let n = 0; root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) n += (m.geometry?.attributes.position?.count ?? 0) * ((m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : 1); }); return n; }
+export const LIGHT_CORNERS = 400;
