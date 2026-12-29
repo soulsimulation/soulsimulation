@@ -598,6 +598,8 @@ pub struct Scratch {
     /// Straight walks tested and search steps taken by lines inside pieces, counted for [`Map::line_probe`].
     walks: u32,
     pops: u32,
+    /// The links a search leaves out ([`Map::keep_off`]).
+    off: Vec<u32>,
 }
 
 impl Scratch {
@@ -3061,7 +3063,7 @@ impl Map {
             // Never straight back across the link just crossed: that lands on another portal of the end the body
             // went in by, a doorway used as a bridge between two squares' pieces of the open ground, which no walk
             // follows (#3187). Ground there is reached across the pieces.
-            if cross && l != NONE && sc.seen[u as usize].3 != LINK | l {
+            if cross && l != NONE && sc.seen[u as usize].3 != LINK | l && !sc.off.contains(&l) {
                 if let Some(why) = self
                     .refuse(tree, l, side as usize, by)
                     .filter(|_| !self.ashore(l, side))
@@ -3105,6 +3107,13 @@ impl Map {
         }
         chain.reverse();
         chain
+    }
+
+    /// This map's own searches ([`Map::route`]) leave out the links `ids`, whose ways are shut for whoever asks, until
+    /// told otherwise (#11528).
+    pub fn keep_off<'a>(&mut self, ids: impl IntoIterator<Item = &'a Id>) {
+        let at = |id: &Id| self.links.iter().position(|l| l.id == *id && !l.gone);
+        self.scratch.off = ids.into_iter().filter_map(at).map(|l| l as u32).collect();
     }
 
     /// The route for a body with abilities `has` from `from` to `to`, door states read from `tree`. A search never

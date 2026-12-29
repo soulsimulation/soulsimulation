@@ -3,7 +3,7 @@
 //! same structure. T2 says what a node and a link are (`v2/docs/world-model.md`), T6 what a change is
 //! (`v2/docs/effects.md`); this is how they are held so that no question is answered by scanning.
 //!
-//! - **Nodes** sit in one growable array. A [`Handle`] is a slot and the slot's generation, bumped each time the slot
+//! - **Nodes** sit in one growable array, in pages that a frozen copy shares (`shared`). A [`Handle`] is a slot and the slot's generation, bumped each time the slot
 //!   is freed, so a handle to a reused slot fails. A map from T3 id to slot serves lookup only and is never walked.
 //! - **Children** are listed in id order, so the order never depends on what was tried and refused.
 //! - **Links** are kept by id. The index at each end (T2 rule 8) carries the link's id, type, other end and audience,
@@ -29,6 +29,7 @@ mod check;
 mod orphan_tests;
 mod rowed;
 mod seal;
+mod shared;
 
 pub(crate) use blocks::number;
 pub use blocks::{
@@ -46,6 +47,7 @@ use crate::ids::{Hash, Id, Scope, Sha256};
 use crate::pose::{Frame, Owner, Pose, Quat, Support, Vec3};
 use crate::time::{Micros, TimeEffect};
 use crate::world_model::{Audience, DEPTH_LIMIT, End};
+use shared::{Paged, Shared};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -165,6 +167,28 @@ struct NodeRec {
     /// The same hash as the state hash last worked it out (K20, `seal`): marked with `hash`, kept apart from it so a
     /// tick's state hash never takes a node's record from the next checkpoint. Set whenever `hash` is.
     state: Option<Hash>,
+}
+
+impl NodeRec {
+    /// What fills a page of nodes where none is yet ([`Paged::push`]): it is never read.
+    fn blank(id: Id) -> NodeRec {
+        NodeRec {
+            generation: 0,
+            life: Life::Free,
+            id,
+            kind: 0,
+            parent: NONE,
+            slot: None,
+            audience: Audience::Everyone,
+            depth: 0,
+            children: Vec::new(),
+            links: Vec::new(),
+            fields: Arc::default(),
+            at: Where::Root,
+            hash: None,
+            state: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -294,25 +318,25 @@ impl<'a> NodeRef<'a> {
 /// [`Tree::frozen`] copies it for readers.
 pub struct Tree {
     root: u32,
-    nodes: Vec<NodeRec>,
+    nodes: Paged<NodeRec>,
     free: Vec<u32>,
     /// Live and flying nodes by id. Lookup only: never walked, so its order reaches nothing.
-    by_id: HashMap<Id, u32>,
+    by_id: Shared<HashMap<Id, u32>>,
     /// Links by id. Lookup only.
-    links: HashMap<Id, LinkRec>,
+    links: Shared<HashMap<Id, LinkRec>>,
     /// The index at ends that are not nodes here: Souls, and nodes of other zones. Lookup only.
-    elsewhere: HashMap<Id, Vec<Entry>>,
+    elsewhere: Shared<HashMap<Id, Vec<Entry>>>,
     moving: Vec<Option<Moving>>,
     moving_free: Vec<u32>,
-    names: Vec<Name>,
-    name_ix: HashMap<Name, u32>,
+    names: Shared<Vec<Name>>,
+    name_ix: Shared<HashMap<Name, u32>>,
     next: u64,
-    in_flight: BTreeMap<Id, Away>,
-    arrived: BTreeSet<Id>,
-    timers: BTreeMap<Id, TimerState>,
+    in_flight: Shared<BTreeMap<Id, Away>>,
+    arrived: Shared<BTreeSet<Id>>,
+    timers: Shared<BTreeMap<Id, TimerState>>,
     /// Pending timer ids by their node, so a remove drops its subtree's timers without walking them all. Lookup only.
-    timers_of: HashMap<Id, BTreeSet<Id>>,
-    time: Vec<TimeEffect>,
+    timers_of: Shared<HashMap<Id, BTreeSet<Id>>>,
+    time: Shared<Vec<TimeEffect>>,
     undo: Vec<Undo>,
     dead: Vec<u32>,
     /// The gaps a view declared for the part being applied ([`Tree::apply_gaps`]), each `(first, count)`, and how many
@@ -378,21 +402,21 @@ impl Tree {
     pub fn start(root: Id, kind: Name) -> Tree {
         let mut t = Tree {
             root: 0,
-            nodes: Vec::new(),
+            nodes: Paged::new(),
             free: Vec::new(),
-            by_id: HashMap::new(),
-            links: HashMap::new(),
-            elsewhere: HashMap::new(),
+            by_id: Shared::default(),
+            links: Shared::default(),
+            elsewhere: Shared::default(),
             moving: Vec::new(),
             moving_free: Vec::new(),
-            names: Vec::new(),
-            name_ix: HashMap::new(),
+            names: Shared::default(),
+            name_ix: Shared::default(),
             next: 0,
-            in_flight: BTreeMap::new(),
-            arrived: BTreeSet::new(),
-            timers: BTreeMap::new(),
-            timers_of: HashMap::new(),
-            time: Vec::new(),
+            in_flight: Shared::default(),
+            arrived: Shared::default(),
+            timers: Shared::default(),
+            timers_of: Shared::default(),
+            time: Shared::default(),
             undo: Vec::new(),
             dead: Vec::new(),
             gaps: Vec::new(),
@@ -415,7 +439,7 @@ impl Tree {
             held_fields: [0; 4],
         };
         let kind = t.intern(&kind);
-        t.nodes.push(NodeRec {
+        let first = NodeRec {
             generation: 0,
             life: Life::Live,
             id: root,
@@ -430,7 +454,8 @@ impl Tree {
             at: Where::Root,
             hash: None,
             state: None,
-        });
+        };
+        t.nodes.push(first, || NodeRec::blank(root));
         t.by_id.insert(root, 0);
         t
     }
@@ -511,8 +536,9 @@ impl Tree {
     }
 
     /// A whole copy for readers on other threads (K8, #2671; `sim::frozen`): everything but the undo of a part being
-    /// applied (none between parts) and the read counters, which a copy does not keep. The nodes' fields are shared
-    /// with it, not copied (#5513): a node's are copied when one side writes them while the other still holds them.
+    /// applied (none between parts) and the read counters, which a copy does not keep. The tables are shared with it,
+    /// not copied (#8109, `shared`), and so are the nodes' fields (#5513): what one side writes while the other still
+    /// holds it is copied then.
     pub fn frozen(&self) -> Tree {
         rowed::forget();
         Tree {
@@ -913,7 +939,9 @@ impl Tree {
         squares: Option<BTreeSet<blocks::At>>,
     ) {
         // Fields a copy of the tree holds too are written to a copy, without the value this one replaces.
-        let fields = &self.nodes[slot as usize].fields;
+        // Its page is made this tree's first, so that who else holds the fields can be counted.
+        let rec: &NodeRec = &mut self.nodes[slot as usize];
+        let fields = &rec.fields;
         if !rowed::alone(fields) {
             let to = rowed::fields_but(fields, field, to);
             return self.set_fields(slot, field, to, squares);
@@ -1031,7 +1059,7 @@ impl Tree {
                 s
             }
             None => {
-                self.nodes.push(rec);
+                self.nodes.push(rec, || NodeRec::blank(id));
                 u32::try_from(self.nodes.len() - 1).unwrap_or_else(|_| unreachable!("fits 32 bits"))
             }
         };
@@ -1530,7 +1558,8 @@ impl Tree {
                 own.check(*node)?;
                 let slot = self.live(*node)?;
                 own.audience(self.nodes[slot as usize].audience, *node)?;
-                let rec = &self.nodes[slot as usize];
+                // Its page is made this tree's first, so that who else holds the fields can be counted.
+                let rec: &NodeRec = &mut self.nodes[slot as usize];
                 let of = self.cut.then(|| seal::of(rec, *field));
                 let fields = &rec.fields;
                 match rowed::fields_with(fields, *field, rows, *len, of)? {
@@ -1939,7 +1968,7 @@ impl Tree {
     /// another zone is refused the same way (#8955).
     fn no_flight_from(&self, gone: &[u32], but: Option<Id>) -> R<()> {
         let gone: HashSet<u32> = gone.iter().copied().collect();
-        for (id, f) in &self.in_flight {
+        for (id, f) in self.in_flight.iter() {
             if Some(*id) != but && self.by_id.get(&f.from).is_some_and(|s| gone.contains(s)) {
                 return refuse(
                     "flight-open",
@@ -2155,9 +2184,9 @@ impl Tree {
             nodes,
             links,
             in_flight,
-            arrived: self.arrived.clone(),
-            timers: self.timers.clone(),
-            time: self.time.clone(),
+            arrived: (*self.arrived).clone(),
+            timers: (*self.timers).clone(),
+            time: (*self.time).clone(),
         }
     }
 }

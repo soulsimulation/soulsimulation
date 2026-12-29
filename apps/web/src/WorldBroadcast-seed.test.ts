@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { afterEach, beforeEach, test } from 'node:test';
 import { WorldBroadcast, openGroundScene } from './WorldBroadcast.ts';
+
+// The page thinks for a few milliseconds a picture. Here each look at the clock is 0.05 ms later: every picture does the same share on a fast machine and on a busy one.
+const machine = performance.now; let ms = 0;
+beforeEach(() => { ms = 0; performance.now = () => ms += .05; }); afterEach(() => { performance.now = machine; });
 
 type Cut = { key: string; label: string };
 const cutLog = () => ((globalThis as unknown as { __soulsBroadcastCuts?: Cut[] }).__soulsBroadcastCuts ??= []);

@@ -5,7 +5,7 @@ import {clockAt,reportAgentPresence,withLink} from './agent-presence.ts';
 import {readLink} from './soul-state.ts';
 import {pollInbox} from './inbox-poll.ts';
 import {BROKE_SEND,v2OwnerMailbox,watchV2OwnerMailbox} from './v2-engine/owner-mailbox.ts';
-import {ASK_SENDS,asksClosed,asksSent,closeAsks,countAskSend} from './soul-asks.ts';
+import {ASK_SENDS,askSaid,asksClosed,asksLeft,asksSent,closeAsks,countAskSend} from './soul-asks.ts';
 import './AgentMessageBox.css';
 
 export type AgentInbox = {
@@ -246,7 +246,7 @@ export function useSoulInbox(api: Api, soulId: string) {
   }, [request]);
   return {inbox, send};
 }
-/** The Connected card's box: the form and the latest receipt; under an empty form, `asks` (#6518) until three sends or "×". */
+/** The Connected card's box: the form and the latest receipt; under an empty form, `asks` (#6518), each until it was sent, all until three sends or "×". */
 export function SoulMessageBox({name, inbox, send, draftKey, asks = []}: {name?: string; inbox: AgentInbox | null; send(text: string): Promise<unknown>; draftKey: string; asks?: readonly string[]}) {
   const [text, setText] = useDraft(draftKey), [sending, setSending] = useState(false), [error, setError] = useState('');
   const [sends, setSends] = useState(() => asksSent(draftKey)), [closed, setClosed] = useState(() => asksClosed(draftKey));
@@ -258,12 +258,12 @@ export function SoulMessageBox({name, inbox, send, draftKey, asks = []}: {name?:
   const deliver = async (message: string) => {
     if (sending || inbox?.unavailable || !message.trim()) return;
     setSending(true); setError('');
-    try {await send(message.trim()); writeDraft(draftKey, ''); const n = countAskSend(draftKey); if (mounted.current) {setText(''); setSends(n);}}
+    try {await send(message.trim()); writeDraft(draftKey, ''); askSaid(draftKey, message.trim()); const n = countAskSend(draftKey); if (mounted.current) {setText(''); setSends(n);}}
     catch (e) {if (mounted.current) setError(e instanceof Error ? e.message : 'Message could not be sent. Try again.');}
     finally {if (mounted.current) setSending(false);}
   };
   const onSend = (event: React.FormEvent) => {event.preventDefault(); return deliver(text);};
-  const shown = !closed && sends < ASK_SENDS && !sending && !inbox?.unavailable && !text.trim() ? asks : [];
+  const shown = !closed && sends < ASK_SENDS && !sending && !inbox?.unavailable && !text.trim() ? asksLeft(draftKey, asks) : [];
   return <AgentMessageBoxView kind="soul" name={name} inbox={inbox} text={text} sending={sending} error={error} onText={setText} onSend={onSend}
     asks={shown} onAsk={message => void deliver(message)} onAsksClose={() => {closeAsks(draftKey); setClosed(true);}}/>;
 }

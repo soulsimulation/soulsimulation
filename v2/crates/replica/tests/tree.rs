@@ -255,6 +255,40 @@ fn a4_a_handle_to_a_reused_slot_fails_and_a_remove_takes_its_links_from_the_far_
     assert_eq!(t.node(new).unwrap().id(), ee(30));
 }
 
+/// #8109: a copy holds the tree's tables until one of the two writes them. Every change T6's fixtures have, on the tree
+/// and then on the copy: the other reads as before, whole and by its hashes, and both come to the same.
+#[test]
+fn a_tree_and_its_copy_never_see_each_others_changes() {
+    let h = header();
+    let mut applied = 0;
+    for (name, _) in FIXTURES.iter().filter(|(n, _)| *n != "0-base") {
+        let p = part(name);
+        let (_, mut tree) = base();
+        let hashes = tree.state_hashes().unwrap();
+        let before = tree.to_state();
+        let mut copy = tree.frozen();
+        tree.apply(&h, &p).unwrap();
+        applied += usize::from(tree.to_state() != before);
+        assert_eq!(
+            copy.to_state(),
+            before,
+            "{name}: the copy, the tree written"
+        );
+        assert_eq!(copy.state_hashes_whole().unwrap(), hashes, "{name}");
+
+        let (after, made) = (tree.to_state(), tree.state_hashes().unwrap());
+        assert_eq!(made, tree.state_hashes_whole().unwrap(), "{name}");
+        let kept = tree.frozen();
+        copy.apply(&h, &p).unwrap();
+        assert_eq!(copy.to_state(), after, "{name}: the copy comes to the same");
+        assert_eq!(copy.state_hashes().unwrap(), made, "{name}");
+        assert_eq!(tree.to_state(), after, "{name}: the tree, the copy written");
+        drop(tree);
+        assert_eq!(kept.to_state(), after, "{name}: a copy outlives its tree");
+    }
+    assert!(applied > 5, "{applied} fixtures changed something");
+}
+
 #[test]
 fn a3_listing_reads_one_node_and_no_link() {
     let (_, t) = base();

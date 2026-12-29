@@ -31,11 +31,8 @@ impl Unstick for Town {
     }
 
     fn far_end(&self, link: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)> {
-        let l = self.buildings.iter().find_map(|b| b.link(link))?;
-        let near = (0..2)
-            .filter(|&k| l.ends[k].is_some_and(|e| e.floor == node))
-            .min_by_key(|&k| l.ends[k].map_or(i128::MAX, |e| dist2(at, e.middle())))?;
-        l.ends[1 - near].map(|e| (e.floor, e.middle()))
+        self.far_side(link, node, at)
+            .map(|(_, floor, middle)| (floor, middle))
     }
 
     fn nearest(&self, node: Id, at: Vec3) -> Option<Vec3> {

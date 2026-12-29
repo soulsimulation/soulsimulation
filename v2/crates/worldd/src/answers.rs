@@ -2109,6 +2109,9 @@ struct Open {
     check: bool,
     /// #9568: a set-down's deadline, until its asker is told that the world has begun on it (once, [`progress`]).
     untold: Option<Micros>,
+    /// #11967: a walk, a sit, a lie or a rise whose asker has heard nothing of it yet (one to a described spot, from
+    /// the tick that binds the spot).
+    unheard: bool,
 }
 
 /// How long an accepted leave of the world waits at most, in world time, for the load the Soul holds alone to come down
@@ -3852,7 +3855,8 @@ pub const EXPECTED: u64 = 6;
 /// deadline and, for a walk, how long it is expected to take ([`EXPECTED`]). It is not the
 /// act's answer: that follows, by the deadline, and a repeat is never given this one. Sent, with no block, with the
 /// answers of the tick in which a form's run, a gateway walk's route or a gateway sit's, lie's or rise's move gets its
-/// deadline (W11, #4087), or in which the world begins on a crew's set-down (#9568): it may still be refused.
+/// deadline (W11, #4087), or in which the world begins on a crew's set-down (#9568): it may still be refused. A move sent
+/// to a body on a stair is told so at once, with no expected time, and again when its way is known (#11967).
 pub fn progress(
     version: &Value,
     actor: Actor,
@@ -5869,6 +5873,7 @@ impl Clock {
         self.reopening = None;
         let untold =
             matches!(&taken, Taken::Engine(a) if a.verb == engine::Verb::SetDown).then_some(due);
+        let unheard = matches!(&taken, Taken::Move(_));
         if let Some((build, name)) = named_step {
             self.steps.insert(id, sim::edit::undo::Step { build, name });
         }
@@ -5886,6 +5891,7 @@ impl Clock {
                 stamps,
                 check,
                 untold,
+                unheard,
             },
         );
         // #5373: a loaded carrier's walk that names its crew is kept until it starts, to lead the crew.
@@ -8311,6 +8317,7 @@ impl Clock {
                 stamps,
                 check: false,
                 untold: None,
+                unheard: false,
             },
         );
         if let Some(tx) = &self.edits
@@ -11011,6 +11018,7 @@ impl Clock {
         for (id, how) in ended {
             self.settle(id, how, now);
         }
+        self.told_while_carried(now);
         let tick = u64::try_from(self.tick).unwrap_or(0);
         // The places back from the checker (#6520), judged by the forms as the bodies stand now.
         for (key, checked) in std::mem::take(&mut self.made) {
@@ -12454,9 +12462,10 @@ impl Clock {
     /// that goes on to its next alternative says so again as that one's run starts (#8276), with the new deadline. A walk
     /// also says when it is expected to end (#6621: its route at its gait, [`EXPECTED`]), beside its deadline.
     fn run_started(&mut self, id: Id, due: Micros, expected: Option<Micros>, now: Micros) {
-        let Some(o) = self.open.get(&id) else {
+        let Some(o) = self.open.get_mut(&id) else {
             return;
         };
+        o.unheard = false;
         let due = due.min(o.expiry);
         let body = o.body;
         let answer = (
@@ -12472,6 +12481,24 @@ impl Clock {
         self.deadlines.close(body, id);
         self.deadlines.open(body, id, due);
         self.note_with(id, ACT_DEADLINE, None, Some(due), now);
+    }
+
+    /// #11967: a move sent to a body the world carries over a link (a stair, a ladder) gets its place once the body has
+    /// landed (#4171), up to 8 s later on Eden's longest stairs. Its asker hears at once that it is taken, as a
+    /// set-down's does (#9568): its deadline stays and nothing is logged; how long it takes is told when its way is known
+    /// ([`Clock::run_started`]).
+    fn told_while_carried(&mut self, now: Micros) {
+        let Some(b) = &self.bodies else { return };
+        for (id, o) in self.open.iter_mut().filter(|(_, o)| o.unheard) {
+            if b.runner.controller.carrying(o.body).is_some()
+                && let Some(due) = self.deadlines.of(*id)
+            {
+                o.unheard = false;
+                let left = due.saturating_sub(now);
+                self.progress
+                    .push((*id, o.waiters.clone(), o.actor, o.sequence, left, None));
+            }
+        }
     }
 
     /// That nobody drives what `body` sits in, one that goes from stop to stop only while somebody does (#10926), in words
@@ -14206,7 +14233,12 @@ impl Clock {
             // A described spot is bound here, once; the move then starts with this tick's moves.
             if let Some(s) = act.spot.take() {
                 match bind_spot(s, act.body, actor) {
-                    Ok(asked) => self.moving.push((id, asked)),
+                    Ok(asked) => {
+                        if let Some(o) = self.open.get_mut(&id) {
+                            o.unheard = true;
+                        }
+                        self.moving.push((id, asked));
+                    }
                     Err(reason) => self.end(id, |c| c.refusal(actor, sequence, &reason)),
                 }
                 continue;
@@ -15820,6 +15852,7 @@ pub fn start<S: Storage + 'static>(
                 stamps: Stamps::default(),
                 check: false,
                 untold: None,
+                unheard: false,
             },
         );
     }
