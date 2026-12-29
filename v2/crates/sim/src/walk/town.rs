@@ -4971,8 +4971,9 @@ impl Levels<'_> {
     }
 
     /// Whether a walk to point `p` of the open ground's plan goes to a floor by it, though the body may stand on the ground
-    /// there (`gap` µm off its own height): at the edge of a floor nearer its own height it stays up there
-    /// ([`View::beside_thing`], #11757). By where the map has that floor's places, so a little past its edge counts too.
+    /// there (`gap` µm off its own height): at the edge of a floor of its own storey, in the building it is in, it stays up
+    /// there ([`View::beside_thing`], #11757). By where the map has that floor's places, so a little past its edge counts
+    /// too.
     fn over_edge(&self, from: (Id, Vec3), gap: i64, p: Vec3) -> bool {
         if gap < beside::APART / 2 {
             return false;
@@ -4980,10 +4981,12 @@ impl Levels<'_> {
         let Some(own) = self.stood(from).map(|s| s.own) else {
             return false;
         };
+        let near = gap.min(beside::APART);
         self.floors_near(p, beside::BY_EDGE).into_iter().any(|n| {
-            plan_in(self.tree, self.ground, n, p)
-                .and_then(|at| self.map.floor_spot(n, at, beside::BY_EDGE / 1_000))
-                .is_some_and(|s| (self.map.world(s.piece, s.at)[1] * 1_000 - own).abs() < gap)
+            beside::one_building(self.tree, self.ground, from.0, n)
+                && plan_in(self.tree, self.ground, n, p)
+                    .and_then(|at| self.map.floor_spot(n, at, beside::BY_EDGE / 1_000))
+                    .is_some_and(|s| (self.map.world(s.piece, s.at)[1] * 1_000 - own).abs() < near)
         })
     }
 

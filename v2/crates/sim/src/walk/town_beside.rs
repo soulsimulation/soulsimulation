@@ -101,6 +101,19 @@ impl About {
     }
 }
 
+/// Whether two nodes are, or are in, the same thing on the ground `ground`: two floors of a house, a chair on its porch.
+pub(super) fn one_building(tree: &Tree, ground: Id, a: Id, b: Id) -> bool {
+    let top = |of: Id| {
+        let up = std::iter::successors(Some(of), |&n| {
+            tree.node(tree.handle(n)?)?
+                .parent()
+                .filter(|&p| p != ground)
+        });
+        up.last()
+    };
+    top(a) == top(b)
+}
+
 impl View<'_> {
     /// Where a walk of `body`, of `radius` mm, to the point `p` of the open ground's plan (µm; its height is not read)
     /// goes when no body of that size may stand there: the module's rule, `near` (µm) a walker's goal tolerance.
@@ -172,19 +185,11 @@ impl View<'_> {
         }
         // An edge or a wall of a floor that is not the walker's own storey, over or under a place to stand at the very point:
         // that place. From a roof, the street under a balcony's edge, not the balcony.
-        if let (None, Some(on), Some((false, _, node, _))) = (thing, on, found) {
-            let top = |of: Id| {
-                let up = std::iter::successors(Some(of), |&n| {
-                    let n = self.tree.node(self.tree.handle(n)?)?;
-                    n.parent().filter(|&p| p != self.ground)
-                });
-                up.last()
-            };
-            let own =
-                (y - stood.y).abs() < APART && (node != self.ground || top(from.0) == top(on));
-            if !own {
-                return None;
-            }
+        if let (None, Some(on), Some((false, _, node, _))) = (thing, on, found)
+            && !((y - stood.y).abs() < APART
+                && (node != self.ground || one_building(self.tree, self.ground, from.0, on)))
+        {
+            return None;
         }
         let apart = match (thing, on) {
             (None, Some(_)) => STEP * 1_000 + 1,
