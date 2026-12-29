@@ -11,7 +11,7 @@ import { scenesPiece } from './scenes-load.ts';
 import { WorldDirector, BREATH_EVERY, MIN_CUT, MAX_HOLD, activityScore, candidates, placeOf, landmarkPose, type DirectorBody, type DirectorChoice, type Landmark } from './WorldDirector.ts';
 import { WORLD_PLACE_VIEWS, REGION_PLACE_VIEWS } from './WorldPlaces.ts';
 import { WorldTour, openingMove, type TourView } from './WorldTour.ts';
-import { speakingNow, speaksNow } from './dialogue-speaking.ts';
+import { popupMs, speakingNow, speaksNow } from './dialogue-speaking.ts';
 import { BALLOON } from './WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { sequencesOn, storiesFirst } from './camera/stream-tap.ts';
@@ -735,8 +735,8 @@ export class WorldBroadcast {
     if (wallSeconds - this.lastPick >= .25 || !this.choice || scenes?.turned) {
       this.lastPick = wallSeconds;
       // DIRECTOR2: speakingNow.since is on the performance.now() clock; the director's `now` is wall seconds.
-      const hints = this.hints?.(), speaking = new Map<string, { thread: string; at: number }>(), perfNow = performance.now();
-      if (hints) for (const [soulId, sp] of speakingNow) { const id = hints.soulEntity(soulId); if (id && frame[id]) speaking.set(id, { thread: sp.thread, at: wallSeconds - (perfNow - sp.since) / 1000 }); }
+      const hints = this.hints?.(), speaking = new Map<string, { thread: string; at: number; until: number }>(), perfNow = performance.now();
+      if (hints) for (const [soulId, sp] of speakingNow) { const id = hints.soulEntity(soulId); if (id && frame[id]) { const at = wallSeconds - (perfNow - sp.since) / 1000; speaking.set(id, { thread: sp.thread, at, until: at + popupMs(sp.text ?? '') / 1000 }); } }
       const before = this.choice?.key;
       const carriers = hints?.carriers ?? [];
       // (#7010: the stage is told who speaks now, a line whose pop-up is still up; the last line of each Soul is kept for

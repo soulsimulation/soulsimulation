@@ -41,8 +41,8 @@ export type DirectorBody = { id: string; p: readonly number[]; activity?: string
 export type Landmark = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; rank?: number };
 export type DirectorInput = {
   bodies: readonly DirectorBody[];
-  /** entity id → conversation thread and when it last spoke (seconds, same clock as `now`). */
-  speaking: ReadonlyMap<string, { thread: string; at: number }>;
+  /** entity id → conversation thread and when it last spoke, and until when that line can be read over its head (seconds, same clock as `now`). */
+  speaking: ReadonlyMap<string, { thread: string; at: number; until?: number }>;
   /** Who is in the middle of a spoken line, and since when: nobody is left in it for less than twice what they are worth. */
   saying?: ReadonlyMap<string, number>;
   now: number;
@@ -1067,7 +1067,8 @@ export class WorldDirector {
     if (!this.cast || now - this.lastView >= VIEW_AGAIN) return null;
     const busy = bodies.filter(b => !b.riding && this.atItAt.has(b.id) && doing(b).score >= ACTING), beside = (id: string) => { const p = bodies.find(b => b.id === id)?.p; return !!p && busy.some(b => flat(b.p, p) <= BESIDE); };
     const free = (this.offered ?? []).filter(c => c.tier == null && c.key === 'soul:' + c.focus && !/sleeping|swimming/.test(c.label) && now - (this.refusedFrom.get(c.focus) ?? -Infinity) >= REFUSED_AGAIN && beside(c.focus));
-    const c = free.sort((a, b) => +(b.score >= ACTING) - +(a.score >= ACTING) || this.refusedUntil(a) - this.refusedUntil(b) || a.key.localeCompare(b.key))[0];
+    const shown = (c: SubjectChoice) => this.shown.focus.get(c.focus) ?? -1e9; // (of neighbours alike the one shown longest ago)
+    const c = free.sort((a, b) => +(b.score >= ACTING) - +(a.score >= ACTING) || this.refusedUntil(a) - this.refusedUntil(b) || shown(a) - shown(b) || a.key.localeCompare(b.key))[0];
     if (!c) return null;
     for (const id of c.members) { this.banned.delete('soul:' + id); this.refusedSoul.delete(id); } this.banned.delete(c.key); this.cooling.delete(c.key);
     if (c.key === this.current?.key && now - this.turnedAt >= MIN_HOLD) { this.turns++; this.turnedAt = now; } return c;
@@ -1153,7 +1154,7 @@ export class WorldDirector {
       this.breath = null; if (on?.kind !== 'subjects' || on.key !== b.from) return null;
       const p = input.bodies.find(x => x.id === on.focus)?.p, near = (q: { p: readonly number[] }) => !!p && flat(q.p, p) <= ELSEWHERE;
       // (nor while somebody there carries)
-      const busy = [...input.speaking.values()].some(x => now - x.at < SPEECH_RECENT) || input.bodies.some(x => x.carries && near(x)) || offered.some(c => c.members.some(m => b.of.includes(m)) && this.fresh(c, now));
+      const busy = [...input.speaking.values()].some(x => now < (x.until ?? x.at + SPEECH_RECENT)) || input.bodies.some(x => x.carries && near(x)) || offered.some(c => c.members.some(m => b.of.includes(m)) && this.fresh(c, now));
       const v = busy || !p || now - this.lastCut < MIN_CUT ? null : this.elsewhere(input, offered, p, b.of);
       if (v) { this.breath = { ...b, view: v.key, at: p }; this.breathAt = now; return v; }
       if (b.look) return null;

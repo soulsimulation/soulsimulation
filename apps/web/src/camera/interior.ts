@@ -148,6 +148,11 @@ export const INTERIOR = {
  *  lens on screen (degrees tall) with the frame's width over its height. */
 export type Direct = { bodies: readonly Vec3[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number; /** #11216: the picture from this place has gone bad (planner.ts `KEEP`). */ stray?: boolean;
   /** #10945: how long the picture has stood, where several are at something; and which way they face (flat x, z, yaw, weight). */ stood?: number; faces?: readonly number[] };
+/** #10945: Broadcast's word on places in a room (used-places.ts): how much worse one is (over `OLD`: a picture was taken there a short while ago) and the
+ *  faces it shows (x, z); the places outside a room's doors, once one in it was used; whether nothing stands before one of its faces, if it has any; and hears which place showed nobody. */
+export type Spotted = { e: Vec3; score: number; share: number; faces?: [number, number][] };
+export type Shows = { rate(s: Spotted, lead: Vec3, lens: number, aspect: number, all: readonly number[]): void; doors(p: RoomPlan): [number, number, number][]; sees(P: RoomPlans, s: Spotted, y: number): boolean; missed(e: Vec3): void };
+export const OLD = 50;
 
 /** The room table, its lookup and its cells (space-map.ts SpaceMap has them all). */
 export type RoomMap = Space & {
@@ -208,6 +213,8 @@ const sees = (m: Space, p: Vec3, x: number, y: number, z: number) => m.sight(p[0
 
 /** Planned rooms, cached by room index; a room's plan is dropped when the tiles under it are rebuilt. */
 export class RoomPlans {
+  /** Broadcast (#10945); null for Follow. */
+  lately: Shows | null = null;
   private readonly cache = new Map<number, RoomPlan | null>();
   readonly map: RoomMap;
   /** The drawn scene's word on a line of sight, where the page gives one (the planner hands its probe over). */
@@ -359,6 +366,9 @@ export class RoomPlans {
     for (let k = 0; k < p.ring.length; k += 2) { x0 = Math.min(x0, p.ring[k]); x1 = Math.max(x1, p.ring[k]); z0 = Math.min(z0, p.ring[k + 1]); z1 = Math.max(z1, p.ring[k + 1]); }
     const step = Math.max(0.4, Math.sqrt(p.area / 200)), S = D.size, tall = sizeFor(bodies.length), fill = tall + S.fill;
     for (let x = x0 + step / 2; x < x1; x += step) for (let z = z0 + step / 2; z < z1; z += step) spots.push([x, z, 0]);
+    const held = (e: Vec3) => p.size === 'tiny' ? hold(e, lead, I.fill, 'near', I.nearFov) : hold(e, lead, fill, 'corner');
+    // (#10945: and through its doors, once a place in it was used a short while ago)
+    spots.push(...this.lately?.doors(p) ?? []);
     for (const [eye, any] of [...D.eyes.map((h) => [h, false] as const), ...(from ? D.eyes.map((h) => [h, true] as const) : [])]) {
       const y = Math.min(p.y0 + eye, p.y1 - I.under), nearest = any ? I.nearMin : least;
       if (any) {
@@ -366,10 +376,10 @@ export class RoomPlans {
         while (this.spent + D.lead > this.most) yield;
         if (this.open(p, from!, lead, EMPTY.clear, false)) return;
       }
-      const list: { e: Vec3; score: number; share: number }[] = [];
+      const list: Spotted[] = [];
       for (const [x, z, bonus] of spots) {
         const d = Math.hypot(x - lead[0], z - lead[2]);
-        if (d < nearest || bodies.some((b) => Math.hypot(x - b[0], z - b[2]) < nearest) || !this.stands(p, x, y, z)) continue;
+        if (d < nearest || bodies.some((b) => Math.hypot(x - b[0], z - b[2]) < nearest) || (inRing(p.ring, x, z) ? !this.stands(p, x, y, z) : any)) continue;
         if (from && Math.hypot(x - from[0], z - from[2]) < (any ? D.aside : 1.01)) continue;
         if (!any && avoid.some((a) => Math.hypot(x - a.x, y - a.y, z - a.z) < a.r)) continue;
         if (side && !side.round(x, z)) continue;
@@ -399,24 +409,26 @@ export class RoomPlans {
         }
         if (p.doors.some((o) => Math.hypot(o.x - x, o.z - z) < I.leaf)) score -= 0.6;
         if (this.map.clearance(x, p.y0 + 0.9, z, 1) < I.room) score -= 0.3;
-        list.push({ e, score, share });
+        const s: Spotted = { e, score, share }; this.lately?.rate(s, lead, lens, aspect, all); list.push(s);
       }
       list.sort((a, b) => a.share - b.share || b.score - a.score);
       let failed: Vec3[] = [], most = 0, last = 0;
       if (side) { const e = yield* side.pick(list, lead, bodies, fill, aspect); if (e) { out.best = hold(e, lead, fill, 'corner'); return; } continue; }
-      for (const { e, share } of list) {
+      for (const s of list) {
+        const { e, share, score } = s;
         // (the places a Soul fills come last, with tries of their own)
-        if (share && !last) { if (most) break; failed = []; last = share; }
+        const tier = share ? 2 : score < -OLD ? 1 : 0; if (tier > last) { if (most) break; failed = []; last = tier; }
         if (!any && failed.length >= D.tries) { if (share) break; continue; }
         if (failed.some((f) => Math.hypot(f[0] - e[0], f[2] - e[2]) < (any ? D.aside : D.apart))) continue;
         let n = 0;
         for (const [k, b] of bodies.entries()) {
           while (this.spent + (k ? D.body : D.lead) > this.most) yield;
           if (this.open(p, e, b, EMPTY.clear, !k && !any)) n++; else if (!k) break;
-          if (n > most) { most = n; out.best = p.size === 'tiny' ? hold(e, lead, I.fill, 'near', I.nearFov) : hold(e, lead, fill, 'corner'); }
+          if (n > most) { most = n; out.best = held(e); }
         }
-        if (n === bodies.length) return;
-        failed.push(e);
+        // (a face the map or the drawn scene hides is none: the next place, and the first of these only when none shows any)
+        if (n === bodies.length && this.lately?.sees(this, s, p.y0) !== false) { out.best = held(e); return; }
+        failed.push(e); this.lately?.missed(e);
       }
       if (most) return;
     }
