@@ -908,7 +908,8 @@ from -width/2 to width/2, y from 0 to height, z from -depth/2 to depth/2. A thin
 that has no walk box is kept clear of others by this size when things are set down, unless it is 50 mm high or less or
 is there to sit or lie on (#9948): state it as large as the thing is drawn. A point is a name, a `role` (`grip`, `contact`
 for a button or switch, `outlet` for a spout, `stand` for where a body stands, `joint` for a connector), a position and
-an optional `yaw_mdeg`. A `joint` point is where a part joins another (Engine v2 B17,
+an optional `yaw_mdeg`: at a `stand` point the way a body faces there, 0 too; at one that says none it faces the thing
+(#11930). A `joint` point is where a part joins another (Engine v2 B17,
 [#3338](https://github.com/soulsimulation/soulsimulation/issues/3338)): it names its `connector` kind and the kind it `mates`
 with (a rack beam's `beam_end` mates with an upright's `beam_seat`); no other point names either. The joint itself is a
 link (section 4), never a parent: a beam seated between two uprights is a child of its bay
