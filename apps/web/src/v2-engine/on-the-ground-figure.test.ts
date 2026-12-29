@@ -95,6 +95,16 @@ const WAYS: [string, [number, Says][], number, number[]?, number?][] = [
   ['it sits, lies down, sits up again with a thing in the right hand', [[2, { posture: 'souls:sit' }], [5, { posture: 'souls:lie' }], [8, { posture: 'souls:sit' }]], 10, undefined, 2],
   ['it is told to go while it lies with a thing in the right hand', [[2, { posture: 'souls:lie' }], [6, { walks: true, posture: 'souls:stand' }]], 9, undefined, 2],
   ['it is told to go as it gets up', [[2, { posture: 'souls:sit' }], [6, { posture: 'souls:stand' }], [7, { walks: true }]], 10],
+  ['it kneels, nods and gets up', [[2, { posture: 'souls:kneel' }], [6, { nods: true }], [9, { posture: 'souls:stand' }]], 12],
+  ['it kneels, and stands up before it is down', [[2, { posture: 'souls:kneel' }], [2.5, { posture: 'souls:stand' }]], 6],
+  ['it is told to go while it kneels', [[2, { posture: 'souls:kneel' }], [6, { walks: true, posture: 'souls:stand' }]], 9],
+  ['it walks up and kneels at once', [[1, { walks: true }], [3, { stops: true, posture: 'souls:kneel' }]], 7],
+  ['it kneels, sits down, kneels again', [[2, { posture: 'souls:kneel' }], [5, { posture: 'souls:sit' }], [9, { posture: 'souls:kneel' }]], 13],
+  ['it kneels, lies down, kneels again', [[2, { posture: 'souls:kneel' }], [5, { posture: 'souls:lie' }], [9, { posture: 'souls:kneel' }]], 13],
+  ['it falls asleep as it kneels, and wakes', [[2, { posture: 'souls:kneel' }], [5, { word: 'asleep' }], [10, { word: 'awake' }]], 14],
+  ['it kneels and gets up with a thing in the right hand', [[2, { posture: 'souls:kneel' }], [6, { posture: 'souls:stand' }]], 9, undefined, 2],
+  ['it kneels and gets up with a thing in the left hand', [[2, { posture: 'souls:kneel' }], [6, { posture: 'souls:stand' }]], 9, undefined, 1],
+  ['it kneels and nods before it is down with a thing in the left hand', [[2, { posture: 'souls:kneel' }], [3, { nods: true }]], 7, undefined, 1],
 ];
 /** MOST=1: every figure, from three points of its idle turns, with the numbers. */
 const MOST = !!process.env.MOST;
@@ -119,9 +129,32 @@ test('#11275, #11290: sitting or lying down on the ground, a gesture there, fall
           });
           if (MOST) console.log(name, what, phase, (most * 100).toFixed(1), [...hips].map(([a, y]) => `${a} ${y.toFixed(2)}`).join(' '));
           assert.deepEqual(far, [], `${phase} s into the idle turns`);
-          for (const [a, y] of hips) if (['sit-ground', 'lie-ground', 'nod', 'sleep'].includes(a) && !what.includes('right after')) assert.ok(y < (a === 'lie-ground' ? .17 : .12), `${a}: its hips ${y.toFixed(2)} m up`);
+          if (what.startsWith('it kneels')) for (const [a, y] of hips) if (['kneel-ground', 'nod'].includes(a) && !what.includes('before')) assert.ok(y > .3 && y < .5, `${a}: its hips ${y.toFixed(2)} m up`);
+          for (const [a, y] of hips) if (['sit-ground', 'lie-ground', 'nod', 'sleep'].includes(a) && !what.includes('right after') && !(a === 'nod' && what.startsWith('it kneels'))) assert.ok(y < (a === 'lie-ground' ? .17 : .12), `${a}: its hips ${y.toFixed(2)} m up`);
         }
       });
+    }
+  } finally { setHumanGround(null); }
+});
+
+test('one that kneels has a knee on the ground and the other foot planted, and its hands lie still on its thighs; a hand that holds a thing keeps it', async () => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of ['casual', 'woman'] as (keyof typeof CHARACTER_WIRE)[]) for (const holds of [undefined, 2]) {
+      const first = new Map<string, THREE.Vector3>(), far: string[] = []; let seen = 0;
+      play(await template(name), [[2, { posture: 'souls:kneel' }]], 9, 5, holds, (s, activity, views, id) => {
+        if (s < 5 || Math.round(s * 60) % 12) return;
+        seen++; assert.equal(activity, 'kneel-ground'); const now = bones(views, id), at = (n: string) => now.get(n)!;
+        const [down, up] = at('LowerLegL').y < at('LowerLegR').y ? ['L', 'R'] : ['R', 'L'];
+        assert.ok(at(`LowerLeg${down}`).y < .1 && at(`LowerLeg${up}`).y > .35, `${name}: its knees ${at(`LowerLeg${down}`).y.toFixed(2)} and ${at(`LowerLeg${up}`).y.toFixed(2)} m up`);
+        assert.ok(feet(views, id)[up === 'L' ? 0 : 1].low < .03, `${name}: the foot before it on the ground`);
+        for (const side of ['L', 'R']) {
+          const wrist = at(`Wrist${side}`), hip = at(`UpperLeg${side}`), thigh = new THREE.Line3(hip, at(`LowerLeg${side}`)), off = thigh.closestPointToPoint(wrist, true, new THREE.Vector3()).distanceTo(wrist);
+          if (!(holds === 2 && side === 'R') && off > .2) far.push(`${name}: a hand ${(off * 100).toFixed(0)} cm from its thigh`);
+          const was = first.get(side) ?? wrist; first.set(side, was); if (was.distanceTo(wrist) > .03) far.push(`${name}: a hand moved ${(was.distanceTo(wrist) * 100).toFixed(1)} cm`);
+        }
+      });
+      assert.ok(seen > 10); assert.deepEqual(far, [], holds ? 'with a thing in the right hand' : 'with empty hands');
     }
   } finally { setHumanGround(null); }
 });

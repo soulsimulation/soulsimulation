@@ -65,7 +65,7 @@ import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armWay, armsOf, byTheFront, 
 import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, loadPosture, farIn, reachBend, reachDown, reachFar, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
-import { handsOnLap } from './hands-on-lap.ts';
+import { handsOnLap, handsShown, kneelingHands } from './hands-on-lap.ts';
 import { lowestOf } from './lowest-point.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
 import {measureStairRigContact,stairContactEnvelope,stairBearingRotation,type StairRigContact} from './stair-rig-contact.ts';
@@ -85,6 +85,7 @@ import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SE
 import type { HeldSet, ConsumeMove } from './held-entry.ts';
 import { seatTurn, type SeatTurn } from './seat-turn.ts';
 import { accompanistOf } from './piano-score.ts';
+import { handsShare, kneelShare } from './kneels.ts';
 import { ASLEEP, GETS_DOWN, GETS_UP, LIES, LIES_DOWN, LIES_UP, LAYS, ONCE_DOWN, asleepPose, asleepWeight, groundedWeight, settle, solesWeight, tipped, type AsleepPart } from './asleep-pose.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import {posePianoHand} from './piano-hands.ts';
@@ -1237,6 +1238,7 @@ export class HumanViews {
   private postureGoal(v: View, e: Entity, world: WorldState, walking: boolean): Posture {
     const d = v.dims;
     if (!d || SEATED.has(v.base) || v.frame?.kind === 'ladder') return NEUTRAL;
+    const down = kneelShare(v); if (down > 0) return { drop: kneelDrop(d) * down, bend: 0, rise: 0, kneel: down };
     // (#9788: and out of a squat for a thing that lies low, no higher than that one still is)
     if (v.stoop) { const p = stoopPosture(d, v.stoop); return p.drop > 1e-4 || p.bend > 1e-4 ? { ...p, drop: Math.max(p.drop, hipsDown(v)) } : p; }
     // on a stance with a load the body turns on the rod toward it (frame-gait.ts): solve in that frame
@@ -1949,7 +1951,18 @@ export class HumanViews {
     const seatClip = this.libraryBody(v, lib, curW, prevW, talkW, yaw);
     const seatHands = seatClip || !!v.seatSample && (lib.cur?.pick.body === 'seat' || lib.prev?.pick.body === 'seat');
     h.updateMatrixWorld(true);
-    if (seatClip) handsOnLap(v.arms, v.legs, v.surf.leg, v.seatShare ?? 0, h);
+    const talks = Math.min(1, talkW + ([[lib.cur, curW], [lib.prev, prevW]] as const).reduce((sum, [one, share]) => one?.clip === 'Sitting_Talking_Loop' ? sum + share : sum, 0));
+    // (#11419: by how much each hand has nothing to do: one that talks, holds, reaches, presses or has its place in what the body does is not laid down first)
+    // (and not at all where nobody can see its fingers: laying it down is most of what one who sits costs)
+    const shown = !seatClip || !this.viewer || v.speaking ? 1 : handsShown(this.viewer, _bodyAt.set(v.cur.p[0], v.cur.p[1] + 0.9, v.cur.p[2]), (v.out ?? 0) > BODY_R);
+    const idleHand = (arm: Arm) => {
+      if (!shown) return 0;
+      const side = armSide(v, v.arms.indexOf(arm)), k = side === 'left' ? 0 : 1;
+      if (gripping || hands[side] || canonicalHeld && [...this.heldPictures.get(h.name) ?? []].some(([id, current]) => current.hand === side && heldAs(v, id, current))) return 0;
+      const goal = act?.hands?.[k] || act?.rootHands?.[k] ? (act.handWeights?.[k] ?? 1) * (act.handW?.[k] ?? 1) : 0;
+      return shown * (1 - talks) * (1 - Math.max(goal, carried && !canonicalHeld && side === (namedHand ?? carrySide(wantProp!)) ? carryW : 0, ...(v.formPress ?? []).map((press) => press.hand === side ? pressWeight(press, tSec) : 0)));
+    };
+    if (seatClip) handsOnLap(v.arms, v.legs, v.surf.leg, v.seatShare ?? 0, h, v.surf.hand, idleHand);
     let waterStart:{p:THREE.Vector3;q:THREE.Quaternion}[]|null=null;
     if(waterFrom){
       let total=0;const poses=new Map<string,{p:THREE.Vector3;q:THREE.Quaternion}[]>();
@@ -1978,7 +1991,7 @@ export class HumanViews {
       else if (sitW > 0) sitPose(v, sitW, h.position.y);
       else if (gait) stairLegs(v, gait.g, gait.f, h);
       else if (fp?.feet && fw > 0) frameLegs(v, fp, pz, fw);
-      else if (posed) postureLegs(v, pz);
+      else if (posed) postureLegs(v, pz, kneelShare(v) > 0 ? v.legs.map(kneeWay) : undefined);
       else if (runFallback && v.dims && v.spine && !hasHands && !gripping) {
         place(v.spine.body,v.spine.body.getWorldPosition(V()).addScaledVector(UP,runFallback.bob*w));
         bendTorso(v.spine,runFallback.lean*w);h.updateMatrixWorld(true);
@@ -2618,6 +2631,9 @@ export class HumanViews {
       const age = v.since ?? Infinity, deep = asleep ? asleepWeight(age) : woken ? asleepWeight(age, true) * asleepWeight(v.prevDuration ?? Infinity) : 0, floor = v.cur.p[1];
       asleepPose({ spine: v.spine, legs: v.legs, arms: v.arms, holder: h, facing: new THREE.Quaternion().setFromAxisAngle(UP, -yaw), flat: v.footRest, ankle: v.dims.ankleH, shins: v.ankle, ground: (x, z) => groundUnder(x, z, floor), made: v.made!, tall: v.rig.template.bodyScale ?? 1 }, h.name, tSec, deep, v.groundSeat || asleep && onGround(v.prevAct ?? '', v.prevBase) ? 1 : lib.up !== undefined ? 1 - lib.up : groundedWeight(v.activity, age), (part) => groundNeed(v, floor, part, deep >= 1 || !!v.groundSeat && age > 1, LAYS.has(v.activity) || LAYS.has(v.prevAct ?? '')), solesWeight(v.activity, age), laidBy(lib, curW, prevW));
     }
+    // one that kneels: its hands on its thighs, those that have nothing to do
+    const rests = freeBody ? handsShare(v) : 0;
+    if (rests > 1e-3) { h.updateMatrixWorld(true); kneelingHands(v.arms, v.legs, v.surf.leg, v.surf.hand, _fwd, v.rig.template.bodyScale ?? 1, h, (arm) => rests * idleHand(arm)); }
     // #8856: after a reach at the world's place both arms go from it to what comes next, whatever that draws them with
     const afterReach=!!v.heldArmOrigin&&!act?.lying&&[v.heldArmOrigin,...v.heldArmOrigin.history??[]].some(o=>o.sample.activity==='reach'&&o.sample.stood);
     // (what the hands take or give while a wave or a grasp is drawn by its clip changes nothing: the clip has the arms. #9684: they do go over into it as it begins)
@@ -4041,6 +4057,8 @@ function expressionLegs(v:View,expression:Expression) {
   v.legs.forEach((leg,i)=>legTo(leg,v.ankle[i],feet[i].p,V().copy(_fwd).addScaledVector(UP,.2).addScaledVector(_right,-leg.side*.25),.999,feet[i].q));
 }
 
+/** The way a leg's knee points as it is drawn now (ahead, where it is straight). */
+const kneeWay = (l: Leg) => l.lower.getWorldPosition(V()).sub(l.upper.getWorldPosition(V()).add(l.foot.getWorldPosition(_tmp)).multiplyScalar(0.5)).addScaledVector(_fwd, 0.01).normalize();
 /**
  * Posture legs: pelvis down by `drop` (and back to balance a standing hip bend, up by `rise`), feet stay
  * planted (leg IK, knees forward). Kneeling (`kneel` → 1): one knee on the floor straight under its hip
@@ -4079,13 +4097,14 @@ function postureLegs(v: View, pz: Posture, knees?: readonly (THREE.Vector3 | nul
         ankle.y = ankleY;
         goal.lerp(ankle, kn);
         kp = kp.lerp(V().copy(_fwd).addScaledVector(UP, -0.3), kn);
-        q = footPitch(v, i, -1.1 * kn);
+        q = l.foot.getWorldQuaternion(new THREE.Quaternion()).slerp(footPitch(v, i, -1.1), kn); // (from how a step has it, too)
       } else {
         // up-knee: foot planted out to its side, a little forward; the knee points forward and out
         const spot = V().copy(centre).addScaledVector(_right, -l.side * KNEEL_SIDE).addScaledVector(_fwd, 0.12);
         spot.y = floor + d.ankleH;
         goal.lerp(spot, kn);
         kp = kp.lerp(V().copy(_fwd).addScaledVector(UP, 0.4).addScaledVector(_right, -l.side * 0.6), kn);
+        q = l.foot.getWorldQuaternion(new THREE.Quaternion()).slerp(footPitch(v, i, 0), kn);
       }
     }
     legTo(l, v.ankle[i], goal, kp, 0.999, q);

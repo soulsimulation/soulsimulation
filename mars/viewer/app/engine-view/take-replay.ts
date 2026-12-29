@@ -7,6 +7,7 @@ import {WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 // and whether the engine camera is on can never change what is shown at a
 // given t (spec §18: the take plays identically with any camera).
 import { LIES, ONCE_DOWN } from './asleep-pose.ts';
+import { KNEELS } from './kneels.ts';
 import {CLIP_BODY,CLIP_FADE} from './clip-library.ts';
 import {LYING,PIANO_FADE,RETURNS,activityFrame,formPresses} from './activity-poses.ts';
 import {ACT_BLEND,lastPostureChange,postureKind,type PostureChange} from './posture-transition.ts';
@@ -500,7 +501,7 @@ export class TakePeople {
     // #9684: and of a clip of the whole body a reach cuts short: it fades from as far as it had come
     // #11275: and of the clip that takes a body down to the ground or up from it
     // and of one way of lying that goes over into another: broken off halfway it goes back from as far as it had come
-    if(history.prevActivity==='reach'||a.v[k-2]==='reach'||act==='reach'&&k>1&&CLIP_BODY.has(a.v[k-1])||ONCE_DOWN.has(a.v[k-1])||LYING.has(act)&&LYING.has(a.v[k-1])){
+    if(history.prevActivity==='reach'||a.v[k-2]==='reach'||act==='reach'&&k>1&&CLIP_BODY.has(a.v[k-1])||ONCE_DOWN.has(a.v[k-1])||LYING.has(act)&&LYING.has(a.v[k-1])||a.v[k-1]===KNEELS){
       history.prevActivityDuration=(a.t[k]-a.t[k-1])*this.take.dt;if(k>1)history.prevActivityFrom=a.v[k-2];
     }
     // #10503: a move drawn with one arm goes out on the arm that made it
@@ -730,7 +731,7 @@ export class TakePeople {
     // #8856: a reach that ends, or that a walk or another move cuts short, gives up both arms, full or empty
     // #9684: and so does a gesture of the whole standing body (a cheer, a nod) that begins or ends on one that holds something, and a wave of its
     // free hand that goes over into another act (#11203): no crossfade of the body has that hand
-    const holding=heldArmHands(before,after),gesture=holding.length>0&&before.activity!==after.activity&&([before,after].some(s=>CLIP_BODY.has(s.activity??'idle'))||before.activity==='wave'&&!wavesOn(after.activity??'idle'))&&before.seatHeight===undefined;
+    const holding=heldArmHands(before,after),gesture=holding.length>0&&before.activity!==after.activity&&([before,after].some(s=>CLIP_BODY.has(s.activity??'idle')||s.activity===KNEELS)||before.activity==='wave'&&!wavesOn(after.activity??'idle'))&&before.seatHeight===undefined;
     // (a seated body's other arm stays the seat's own)
     const reached=before.activity==='reach'&&before.stood&&(after.activity!=='reach'||moved),sits=before.seatHeight!==undefined;
     const hands=(['left','right'] as const).filter(hand=>gesture||holding.includes(hand)||reached&&(!sits||!!reachOf(before,hand)))

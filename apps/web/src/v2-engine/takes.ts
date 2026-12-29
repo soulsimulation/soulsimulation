@@ -258,8 +258,9 @@ export function positionAt(s: readonly WorldSample[], t: number): [number, numbe
   return [a.p[0] + (b.p[0] - a.p[0]) * f, a.p[1] + (b.p[1] - a.p[1]) * f, a.p[2] + (b.p[2] - a.p[2]) * f];
 }
 
-import { groundAt, restAt, type OnGround, type Rest } from './asleep-ground.ts';
+import { downThere, groundAt, restAt, type OnGround, type Rest } from './asleep-ground.ts';
 import { DOING } from './doing.ts';
+import { KNEELS } from '../../../../mars/viewer/app/engine-view/kneels.ts';
 import { carryHeadings, type CarryHeading } from './carry-heading.ts'; // a native carry's facing; here, beside its one use
 
 /** Ground speed (m/s) and heading at t: of the segment around t; heading of the last segment that moved before it.
@@ -333,11 +334,13 @@ export function activityAt(b: Body, t: number): string {
 }
 
 /** #11075, #11275: what a body in no slot does on the ground: it sleeps there, sits or lies, or gets up from it. */
-const groundRest = (b: Body, t: number, seated: boolean) => { if (seated || atSlotAt(b.samples, t)) return null; const r = restAt(b.rests, t), on = groundAt(b.onGround, t); return r === 'sleep' && on !== 'lie-ground' && on !== 'lay-down' ? r : on ?? r; }; // (#11290: who lies there sleeps as it lies)
+const groundRest = (b: Body, t: number, seated: boolean) => { if (seated || atSlotAt(b.samples, t)) return null; const r = restAt(b.rests, t), on = groundAt(b.onGround, t); return r && (r === 'sleep' ? on !== 'lie-ground' && on !== 'lay-down' : on !== null && !downThere(on)) ? r : on ?? r; }; // (#11290: who lies there sleeps as it lies)
 /** The posture that is; who gets up is in none. */
 const restPosture = (r: ReturnType<typeof groundRest>) => (r === 'get-up' || r === 'lay-up' ? null : r);
-/** What a body in `posture` is drawn doing: seated, on the ground too, a gesture made for it plays; lying, one made lying on the back (sit-ups on a bench); standing, any; as it sits down there, none. */
-const inPosture = (posture: string | null, gesture: string | null | undefined) => (posture === 'sit' || posture === 'sit-ground' ? gesture && SEATED_GESTURES.has(gesture) ? gesture : posture : posture === 'lie' && gesture && LYING.has(gesture) ? gesture : posture ?? gesture);
+/** The postures in which the arms are free: a gesture made for one who sits plays over them. */
+const ARMS_FREE: ReadonlySet<string> = new Set(['sit', 'sit-ground', KNEELS]);
+/** What a body in `posture` is drawn doing: seated or kneeling, on the ground too, a gesture made for it plays; lying, one made lying on the back (sit-ups on a bench); standing, any; as it sits down there, none. */
+const inPosture = (posture: string | null, gesture: string | null | undefined) => (posture !== null && ARMS_FREE.has(posture) ? gesture && SEATED_GESTURES.has(gesture) ? gesture : posture : posture === 'lie' && gesture && LYING.has(gesture) ? gesture : posture ?? gesture);
 
 /** The heading of the last step that moved before t, and when that step ended (µs; -Infinity: none, `fallback`). */
 function lastHeading(s: readonly WorldSample[], upTo: number, t: number, fallback: number, glides: readonly [number, number][] = []): { heading: number; at: number } {
@@ -832,7 +835,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (k < ticks && nextHeldSet !== heldSet) { changes.push([k, b.entity, 'heldEntries', nextHeldSet]); heldSet = nextHeldSet; }
       // A gesture plays where the body stands; seated or lying it keeps its posture (the old poses are standing ones).
       const rest = walking ? null : groundRest(b, t, !!seatHere), posture = postureOf(seat) ?? restPosture(rest);
-      const nextBase = posture === 'sit' || posture === 'sit-ground' ? posture : null;
+      const nextBase = posture !== null && ARMS_FREE.has(posture) ? posture : null;
       if (k < ticks && nextBase !== baseActivity) { changes.push([k, b.entity, 'baseActivity', nextBase]); baseActivity = nextBase; }
       // #4932: the hands of whoever drives a thing are on what it is steered by once the body sits; a move of its own or a
       // thing in a hand takes them from it, until that is over
