@@ -248,7 +248,7 @@ for (const daylight of [0, .8]) for (const stories of [false, true]) test(`an id
 });
 
 test('a Soul who begins something late in its turn at night stays, but not on one framing past 28 s after the last cut', async () => {
-  // it stands idle on screen from 14 s and paints from 27.5 s: shown to 51.5 s, 37.5 s in all
+  // it stands idle on screen from 14 s, is shown from another side at 26 s (STILL_HOLD) and paints from 27.5 s: shown to 51.5 s, 37.5 s in all
   const g = globalThis as unknown as { Worker?: unknown; location?: unknown; window?: unknown }, was = g.location; g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} }; g.window ??= globalThis;
   g.location = { search: '?shots=timetable', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' };
   const { PROGRAMME } = await import('../src/camera/broadcast-programme.ts'), hold = PROGRAMME.hold;
@@ -264,10 +264,11 @@ test('a Soul who begins something late in its turn at night stays, but not on on
       for (; now < 60; now += .1) { film = now;
         const shot = c.sample({ v2_b_1: at([0, 0, 0], now >= 27.5 ? 'paint' : 'idle') }, records, scene, 100 + now * 20, .05, 16 / 9, now, .1), k = (c as unknown as { choice: { kind: string } | null }).choice;
         if (k?.kind !== 'subjects' || !shot?.pose) { if (from > 0 && !(to > 0)) to = now; continue; } if (!(from > 0)) from = now; if (to > 0) continue;
-        const a = Math.atan2(shot.pose.position[2], shot.pose.position[0]); if (now < from + 24) side = a; else turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(a - side), Math.cos(a - side))));
+        // (how far it turns at a cut)
+        const a = Math.atan2(shot.pose.position[2], shot.pose.position[0]); if (side === side) turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(a - side), Math.cos(a - side)))); side = a;
       }
       const say = `${own ? 'as it is' : 'no angle of its own'}: on screen ${from.toFixed(1)} to ${to.toFixed(1)} s, fresh angles asked at ${asked.map((t) => t.toFixed(1))}, turned ${turned.toFixed(2)}`;
-      assert.ok(from < 14.3 && to > 51 && to < 52, say); assert.ok(asked.some((t) => t > 27.5 && t <= from + 28.4), say); assert.ok(turned > .3, say);
+      assert.ok(from < 14.3 && to > 51 && to < 52, say); const cuts = [from, ...asked, to]; assert.ok(cuts.every((t, i) => !i || t - cuts[i - 1] <= 28.4), say); assert.ok(asked.length && turned > .3, say);
     }
   } finally { (PROGRAMME as { hold: number }).hold = hold; g.location = was; }
 });

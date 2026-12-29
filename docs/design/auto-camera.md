@@ -52,7 +52,8 @@ This is the default. What `?director=stories` adds stands below it.
   nothing is going on, and views and turns begin.
 - **Draw.** A seeded draw among those within `BAND` (20 %) of the best; who, where and how was shown in the last `NOVELTY`
   (90 s) weighs less.
-- **Holds.** `MIN_HOLD` 8 s to `MAX_HOLD` 24 s, a conversation 12 to 36 s, a view `LANDMARK_HOLD` 14 s; a first framing at
+- **Holds.** `MIN_HOLD` 8 s to `MAX_HOLD` 24 s, one Soul who only stands there `STILL_HOLD` 12 s
+  from one side, then from another, a conversation 12 to 36 s, a view `LANDMARK_HOLD` 14 s; a first framing at
   most `HOLD_LIMIT` 28 s. No cut within `MIN_CUT` (6 s) of the last, whatever made it.
 - **No repeats.** No return to the same Souls within `RETURN` (120 s; the viewer's own 60 s) unless something new
   happened, no third shot in one 20 m place (`PLACE_RUN`). A bound gives way only when nothing else is left (`allowed`).

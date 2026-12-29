@@ -95,6 +95,9 @@ export const LANDMARK_SCORE = 2.5;
 /** C21 (`cast` option): a walking Soul's turn between town views lasts at most CAST_HOLD seconds; a walker moves at
  *  least CAST_SPEED m/s. */
 export const CAST_HOLD = 18, CAST_SPEED = .6;
+/** One Soul who only stands (or sits) there is shown this long from one side (s); while the choice stays with them, the shot then
+ *  begins again from another. Whom the camera shows, and for how long in all, doesn't change by it. */
+export const STILL_HOLD = 12;
 /** #5708 (`cast` option; the owner): nothing is on screen longer than 30 s without a cut: a choice still on its first
  *  framing HOLD_LIMIT seconds after the last cut gives way to something else (the planner's own 25 s fresh angle comes
  *  first). A ride takes at most RIDE_SHARE of any RIDE_WINDOW seconds of air time (so of any 10 minutes too), and is
@@ -400,7 +403,10 @@ export class WorldDirector {
   /** The choice `idleTurn` gave last. */
   private idler: SubjectChoice | null = null;
   /** #10939: the shot on screen goes on, from a clearly different framing. */
-  get anew(): boolean { return this.turn === 'anew'; }
+  get anew(): boolean { return this.turn === 'anew' || this.turns > 0; }
+  /** How often the shot on screen has been asked to begin again, from another side, because its Soul only stands there (STILL_HOLD); when last. */
+  turns = 0;
+  private turnedAt = -Infinity;
   /** DIRECTOR2: a paired gesture lasts 2.5-5 s; when it starts inside the cut window of an unrelated cut it would be over
    *  before the camera may move. It stays a candidate for PAIR_LINGER s after it ends (the two are still face to face). */
   private pairs = new Map<string, { c: SubjectChoice; until: number }>();
@@ -548,6 +554,7 @@ export class WorldDirector {
     // (#11098: several of the rules keep the choice on screen; a Soul or scene the page has refused is none. A view's refusal only means: leave it now)
     const found = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), choice = found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always(input, raw);
     if (choice) this.soulFirst = false;
+    if (choice?.kind === 'subjects' && choice.key === this.current?.key && now - Math.max(this.turnedAt, this.lastCut, this.screenCut, this.since) >= STILL_HOLD && this.stands(input, choice)) { this.turns++; this.turnedAt = now; }
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
     if (choice && choice.key !== this.current?.key) {
@@ -555,7 +562,7 @@ export class WorldDirector {
       if (this.current && now - (choice.kind === 'subjects' && this.refusedUntil(choice) > now ? Math.max(this.lastCut, this.shownAt) : this.lastCut) < MIN_CUT) { this.mark(this.current, input); this.rememberTalk(); return this.current; }
       this.lastCut = now; this.noise.clear();
     }
-    if (choice && choice !== this.current) { if (choice.key !== this.current?.key) { this.since = this.shownAt = now; this.turn = choice.kind === 'subjects' && (choice === this.idler || (choice.score < LANDMARK_SCORE && idleTurns(input))) ? 'idle' : null; this.dozer = this.turn && !night(input) && allAsleep(input) ? choice.key : null; } this.current = choice; }
+    if (choice && choice !== this.current) { if (choice.key !== this.current?.key) { this.since = this.shownAt = now; this.turns = 0; this.turn = choice.kind === 'subjects' && (choice === this.idler || (choice.score < LANDMARK_SCORE && idleTurns(input))) ? 'idle' : null; this.dozer = this.turn && !night(input) && allAsleep(input) ? choice.key : null; } this.current = choice; }
     if (choice?.kind !== 'subjects' || choice.tier !== 1) this.waited = false;
     if (choice) this.mark(choice, input);
     this.rememberTalk();
@@ -579,7 +586,7 @@ export class WorldDirector {
   private staying(stay: SubjectChoice, input: DirectorInput): SubjectChoice {
     const now = input.now;
     if (this.current?.key !== stay.key) { this.since = this.shownAt = this.lastCut = now; this.noise.clear(); }
-    this.turn = this.dozer = null; this.waited = this.away = this.soulFirst = false;
+    this.turn = this.dozer = null; this.turns = 0; this.waited = this.away = this.soulFirst = false;
     this.started = Math.min(this.started ?? now, now - OPENING); // (the opening view is over)
     this.current = stay; this.mark(stay, input); this.rememberTalk();
     return stay;
@@ -944,6 +951,10 @@ export class WorldDirector {
     if (c.story) return c.story.base + freshness(c.story, now) - Math.min(SHOWN_MOST, Math.floor(this.aired(c.key, now - SHOWN_WINDOW) / SHOWN_STEP)) - cooling + BUSY_LEAN * Math.max(0, c.members.length - 1);
     return c.score - cooling + (this.fresh(c, now) ? 4 : 0);
   }
+  /** Whether this is one Soul who only stands (or sits) there, and nothing more (STILL_HOLD). */
+  private stands(input: DirectorInput, c: SubjectChoice): boolean {
+    return this.cast && c.members.length === 1 && c.tier == null && c.score < LANDMARK_SCORE && !this.walker(input, c.focus);
+  }
   private decide(input: DirectorInput, all: SubjectChoice[], floor: 'only' | 'away' | null = null, mine: { ids: string[]; share: number; on: boolean } | null = null): DirectorChoice | null {
     const now = input.now;
     const cur = this.current;
@@ -1028,6 +1039,8 @@ export class WorldDirector {
     // #11185: by day another Soul who begins to walk takes over from one who stands idle, as soon as a cut may come
     if (this.cast && this.turn === 'idle' && !night(input) && cur?.kind === 'subjects' && held >= MIN_CUT && !worth.length) { const walks = this.castTurn(input, floor); if (walks) return walks; }
     if (cur?.kind === 'subjects') {
+      // (a new side of one who only stands is a shot too: nobody who only stands takes it over sooner than that)
+      if (curNow && this.turns && now - this.turnedAt < MIN_HOLD && !worth.length) return this.keep(curNow);
       if (curNow && !this.isCooling(cur.key)) {
         // (#6510: a Soul and a thing take Souls on screen only by the rule above: at TIER2_AFTER s, never before a close)
         if (best?.tier === 2 && held < TIER2_AFTER) return this.keep(curNow);

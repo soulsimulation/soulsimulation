@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldDirector,MIN_CUT,FLOOR_LOW,FLOOR_HIGH,HOLD_LIMIT,type DirectorInput,type DirectorChoice,type Landmark} from '../src/WorldDirector.ts';
+import {WorldDirector,MIN_CUT,FLOOR_LOW,FLOOR_HIGH,HOLD_LIMIT,STILL_HOLD,type DirectorInput,type DirectorChoice,type Landmark} from '../src/WorldDirector.ts';
 import {stories,type Story,type StoryActivity} from '../src/camera/broadcast-interest.ts';
 
 // #6506: the live director's social stories (camera/broadcast-interest.ts) in the director.
@@ -136,5 +136,21 @@ test('#7069: with nobody else worth a shot, no walker and views waiting their tu
       const w=shot.filter(x=>x.t>=end-120&&x.t<end),share=w.filter(x=>tier1(x.c)).length/w.length;
       assert.ok(share>=FLOOR_LOW&&share<=FLOOR_HIGH+.01,`seed ${seed}: ${(share*100).toFixed(1)}% in the 2 minutes to ${end} s: ${keys(shot).join(' ')}`);
     }
+  }
+});
+
+test('one who only stands is shown twelve seconds from one side, then from another; whom the camera shows doesn\'t change by it, and one who dances keeps their side', () => {
+  for(const stories of [false,true])for(const n of [1,3]){
+    const longest=(activity:string)=>{
+      const d=new WorldDirector(3,{cast:true,stories}),shots:number[]=[];let begun=0,key='',turns=0;
+      for(let t=0;t<240;t+=.25){
+        const c=d.choose({bodies:[body('a',0,0,activity),body('b',30,5,activity),body('c',-20,9,activity)].slice(0,n),speaking:new Map(),now:t,landmarks:[],...(stories?{stories:[]}:{})} as DirectorInput),k=c?.key??'';
+        if(k!==key||d.turns!==turns){if(key)shots.push(t-begun);key=k;turns=d.turns;begun=t;}
+      }
+      return {shots,turns};
+    };
+    const still=longest('idle').shots,say=`${stories?'stories, ':''}${n}: ${still.join()}`;
+    assert.ok(still.length>15&&Math.max(...still)<=STILL_HOLD+1&&Math.min(...still)>=MIN_CUT,say);
+    assert.equal(longest('dance').turns,0,say);
   }
 });
