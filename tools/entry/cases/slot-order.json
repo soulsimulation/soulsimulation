@@ -153,6 +153,7 @@
     "eden:toolbox": ["inside"],
     "eden:trail_sign_site": ["out"],
     "eden:tram_stop": ["bench_1", "bench_2"],
+    "eden:wall_lean_chairs": ["left", "right"],
     "eden:wall_niche": ["inside"],
     "eden:wardrobe": ["rail", "inside"],
     "eden:wash_station": ["board"],

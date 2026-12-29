@@ -18,7 +18,11 @@
   "points": {
     "stand": {
       "role": "stand",
-      "at_mm": [0, 0, 1100]
+      "at_mm": [0, 0, 700]
+    },
+    "dough": {
+      "role": "contact",
+      "at_mm": [-20, 1000, 60]
     }
   },
   "slots": {
@@ -60,10 +64,8 @@
           "step": "walk_to",
           "point": "stand"
         },
-        {
-          "step": "wait",
-          "us": 10000000
-        }
+        { "step": "move", "move": "craft", "at": "dough", "for_s": 9 },
+        { "step": "wait", "us": 400000 }
       ],
       "effects": [
         {
@@ -89,7 +91,8 @@
       ],
       "steps": [
         { "step": "walk_to", "point": "stand" },
-        { "step": "wait", "us": 10000000 }
+        { "step": "move", "move": "craft", "at": "dough", "for_s": 9 },
+        { "step": "wait", "us": 400000 }
       ],
       "effects": [
         { "change": "set", "field": "dough", "by": -1, "event": "dough_used" },

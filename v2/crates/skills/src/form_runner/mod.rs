@@ -3387,6 +3387,7 @@ impl Runner {
         }
         let step = self.steps.get(self.at).cloned();
         // A move is left at its next phase boundary; anything else at once. A run left has no effect from then on.
+        // (A hand move repeated for a while is left at once by the world itself: `sim::forms::Forms::leave`.)
         if why == Woke::Leave {
             if matches!(
                 step,

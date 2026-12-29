@@ -14,7 +14,7 @@
 // What the picture is drawn from: `looks.shape` of the entry, the parts of a thing (round, shapes, palette, tags) written in whole millimetres
 // (the format has no floating-point number and names nothing of today's engine, #2855). look.mjs wraps it for today's studio
 // and converts it to metres when it is
-// drawn: a length (at, size, r, r2, h, round, the points of a profile, a path or a polygon) is divided by 1000, an angle
+// drawn: a length (at, size, r, r2, h, round, the points of a profile, a path, a polygon, a hole or a top) is divided by 1000, an angle
 // (roll, arc, yaw, pitch) is whole millidegrees and becomes radians, a part's stretch (scale) and its own glow are permille
 // and become fractions, a count (segments) stays. A number under any other key is refused by name, so a unit is never
 // guessed. A text, list or schedule field changes no part, so it is neither a frame nor a state of the drawn def. A state value the entry holds as a whole number reaches the picture as the number
@@ -67,9 +67,9 @@ export function framesOf(entry) {
 }
 
 const metres = v => v.map(x => x / 1000);
-const LENGTH_KEYS = new Set(['at', 'size', 'r', 'r2', 'h', 'round', 'profile', 'path', 'polygon', 'p', 'pivot', 'width', 'height', 'depth']);
+const LENGTH_KEYS = new Set(['at', 'size', 'r', 'r2', 'h', 'round', 'profile', 'path', 'polygon', 'holes', 'top', 'p', 'pivot', 'w', 'width', 'height', 'depth']);
 const ANGLE_KEYS = new Set(['roll', 'arc', 'yaw', 'pitch']);
-const COUNT_KEYS = new Set(['segments']);
+const COUNT_KEYS = new Set(['segments', 'seed', 'cells']);
 /** A part's stretch (scale, 1000 is as drawn) and its own glow (1000 is full), in permille, as the fraction the viewer draws with. */
 const PERMILLE_KEYS = new Set(['scale', 'glow']);
 

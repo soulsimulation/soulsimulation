@@ -731,7 +731,10 @@ pub fn with_buildings(
 /// no box onto a Soul: there is none, and one set later is judged where it stands.
 ///
 /// A path or area thing on the open ground (one carrying a line or an outline, fields 16 and 11) is judged by that
-/// shape in the world's frame instead (#6732): its node stands at the frame's origin, wherever its shape runs.
+/// shape in the world's frame instead (#6732): its node stands at the frame's origin, wherever its shape runs. One no
+/// higher than a step ([`sim::ground::STEP`]: a path, a painted patch, a lawn) is walked on and buries nobody (#11240).
+/// Any other thing no higher than a step (a mat, a low platform) buries nobody of whom `free` says that they stand or walk
+/// freely on their feet (#11410): the ground as it comes out there has the last word, and raises them, or refuses.
 ///
 /// A set of a thing's part field that would turn the part through a Soul is refused `edit.in-the-swing` first
 /// (#8354, [`crate::swing::edit_clear`]).
@@ -740,6 +743,7 @@ pub fn bounds_clear(
     planned: &sim::edit::Planned,
     entries: &Json,
     souls: &[Who],
+    free: &dyn Fn(replica::ids::Id) -> bool,
     names: replica::ids::Minter,
 ) -> Result<(), replica::edit::Refused> {
     use replica::edit::{Op, Ref, Unsafe};
@@ -889,6 +893,9 @@ pub fn bounds_clear(
             .filter(|n| n.parent() == ground)
             .and_then(|n| Shape::of(n.fields()));
         if let Some(shape) = shape {
+            if h <= sim::ground::STEP {
+                continue;
+            }
             for (who, at) in &feet {
                 if (0..=h * 1000).contains(&at.y) && shape.holds([at.x, at.z]) {
                     let u = Unsafe {
@@ -926,7 +933,7 @@ pub fn bounds_clear(
             let inside = p.x.abs() * 2 <= w * 1000
                 && p.z.abs() * 2 <= d * 1000
                 && (0..=h * 1000).contains(&p.y);
-            if inside {
+            if inside && !(h <= sim::ground::STEP && free(who.body)) {
                 let u = Unsafe {
                     name: replica::edit::BURIES,
                     soul: who.soul,

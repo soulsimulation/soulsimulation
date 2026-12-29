@@ -32,6 +32,9 @@ use worldd::answers::{self, JOIN};
 mod world_child;
 use world_child::SpawnWorld;
 
+#[path = "eden/shelf_books.rs"]
+mod shelf_books;
+
 fn name(s: &str) -> Name {
     Name::new(s).unwrap()
 }
