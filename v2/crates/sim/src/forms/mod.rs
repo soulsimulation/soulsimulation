@@ -2093,6 +2093,16 @@ impl Forms {
             .collect()
     }
 
+    /// The bodies that go out at the far end of a way they cross ([`either_way`], #11970): the last walk of the act.
+    pub fn walks_over(&self) -> BTreeSet<Id> {
+        let over = |fr: &&FormRun| {
+            fr.noted.either_way
+                && matches!(fr.runner.step(), Some(Step::WalkTo { .. }))
+                && fr.runner.next_step().is_none()
+        };
+        self.runs.values().filter(over).map(|fr| fr.body).collect()
+    }
+
     /// Each body whose step in progress is a walk right before a `move`: the move's name, the thing it is made at and
     /// the point of it, if it names one, so the world can end the walk within that move's own reach of the thing
     /// (#4072: a `touch` on a long bench).

@@ -5,6 +5,7 @@
   "state": {
     "music": {"n":28,"type":"enum","values":["silent","calm","happy","sad"],"default":"silent","audience":{"rule":"everyone"}}
   },
+  "links": {"player":{"n":1,"from":"soul","most":1,"within_mm":1,"audience":{"rule":"everyone"}}},
   "points": {"neck":{"role":"grip","at_mm":[0,800,0]}},
   "geometry": {"bounds_mm":[400,1100,100]},
   "forms": {
@@ -12,30 +13,30 @@
     "play": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{"need":"held_by_actor"},{"need":"hand","free":true},{"need":"state","field":"music","is":"silent"}],
+      "needs": [{"need":"held_by_actor"},{"need":"hand","free":true},{"need":"unlinked","link":"player"}],
       "steps": [],
-      "effects": [{"change":"set","field":"music","to":"calm","event":"played_calm"}]
+      "effects": [{"change":"link","link":"player","from":"actor","event":"took_up_playing"},{"change":"set","field":"music","to":"calm","event":"played_calm"}]
     },
     "play_happy": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{"need":"held_by_actor"},{"need":"hand","free":true},{"need":"state","field":"music","is":"silent"}],
+      "needs": [{"need":"held_by_actor"},{"need":"hand","free":true},{"need":"unlinked","link":"player"}],
       "steps": [],
-      "effects": [{"change":"set","field":"music","to":"happy","event":"played_happy"}]
+      "effects": [{"change":"link","link":"player","from":"actor","event":"took_up_playing"},{"change":"set","field":"music","to":"happy","event":"played_happy"}]
     },
     "play_sad": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{"need":"held_by_actor"},{"need":"hand","free":true},{"need":"state","field":"music","is":"silent"}],
+      "needs": [{"need":"held_by_actor"},{"need":"hand","free":true},{"need":"unlinked","link":"player"}],
       "steps": [],
-      "effects": [{"change":"set","field":"music","to":"sad","event":"played_sad"}]
+      "effects": [{"change":"link","link":"player","from":"actor","event":"took_up_playing"},{"change":"set","field":"music","to":"sad","event":"played_sad"}]
     },
     "stop": {
-      "who": "anyone",
+      "who": {"link":"player"},
       "starts": "act",
-      "needs": [{"need":"held_by_actor"},{"need":"state","field":"music","not":"silent"}],
+      "needs": [{"need":"state","field":"music","not":"silent"}],
       "steps": [],
-      "effects": [{"change":"set","field":"music","to":"silent","event":"stopped_playing"}]
+      "effects": [{"change":"set","field":"music","to":"silent","event":"stopped_playing"},{"change":"unlink","link":"player","from":"actor","event":"stepped_away"}]
     }
   },
   "motion": {"how":"one_hand"},

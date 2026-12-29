@@ -1485,6 +1485,8 @@ struct Sight<'a> {
     sit_walks: BTreeMap<Id, SeatApproach>,
     /// The bodies whose walk in progress is to be there, not to act from there ([`Forms::goal_walks`]).
     goals: BTreeSet<Id>,
+    /// Of those, the ones going out at the far end of a way they cross ([`Forms::walks_over`], #11970).
+    over: BTreeSet<Id>,
     /// The move each walk in progress comes right before ([`Forms::walk_moves`]).
     walk_moves: BTreeMap<Id, MoveNext>,
     planning: &'a RefCell<Planning>,
@@ -2038,6 +2040,67 @@ impl Sight<'_> {
             Json::Int(mm) => i64::try_from(*mm).ok()?.checked_mul(1000),
             _ => None,
         }
+    }
+
+    /// Where a walk that goes out at the far end `end` of a way ends (#11970): on the ground a metre past it, straight on
+    /// from the way's middle, where that end is an area. Before, it ended as every walk into an area does, on its near side:
+    /// 1.6 m before the end, on the planks. The nearest such place to the line on, with nothing between it and the end that
+    /// stops a body on a straight line; no route is searched, for this runs on the clock. `None` for any other walk, and
+    /// where there is no such place: it ends as before.
+    fn past_the_end(&self, body: Id, step: usize, node: Id, end: Vec3) -> Option<Vec3> {
+        // From how far out, µm, and between the places tried there; how far to either side.
+        const OUT: i64 = 1_000_000;
+        const PITCH: i64 = 100_000;
+        const SIDE: i64 = 300_000;
+        let &(at_step, thing, _) = self.walks.get(&body)?;
+        if at_step != step || !self.over.contains(&body) {
+            return None;
+        }
+        self.area_radius(body, step)?;
+        let n = self.tree.node(self.tree.handle(thing)?)?;
+        if n.parent() != Some(node) {
+            return None;
+        }
+        let entry = entry_in(self.kinds, self.tree, &n)?;
+        let middle = match laid_on_drawn_shape(&n, &entry, Vec3::ZERO) {
+            Some(p) => p,
+            None => n.place()?.position,
+        };
+        let [dx, dz] = [end.x - middle.x, end.z - middle.z].map(i128::from);
+        let long = (dx * dx + dz * dz).isqrt().max(1);
+        let spot = |out: i64, side: i64| {
+            let [out, side] = [out, side].map(i128::from);
+            let on = |d: i128| i64::try_from(d / long).ok();
+            let [x, z] = [on(dx * out - dz * side)?, on(dz * out + dx * side)?];
+            Some(Vec3::new(end.x + x, end.y, end.z + z))
+        };
+        let me = self.bodies.get(&body)?.pose;
+        let build = *self.builds.get(&body)?;
+        let radius = build.size.radius_mm() * 1000;
+        self.with_view(body, |v| {
+            // Where the way's own end covers the ground there, nobody stands on the end's point: what stands beside it says
+            // whether the line on is free.
+            let stood = v.on_map(node, end);
+            let round = OUT + 6 * PITCH + SIDE + radius;
+            let bb = [end.x - round, end.z - round, end.x + round, end.z + round];
+            let solids = match stood {
+                true => Vec::new(),
+                false if node == v.ground() => v.ground_solids_near(bb, thing),
+                false => return None,
+            };
+            (0..=5)
+                .flat_map(|k| [0, SIDE, -SIDE].map(|side| (OUT + k * PITCH, side)))
+                .filter_map(|(out, side)| spot(out, side))
+                .find_map(|p| {
+                    let p = v.stand_reached(node, p, (me.frame.node, me.position))?;
+                    let free = match stood {
+                        true => v.straight_on(node, end, p, build),
+                        false => sim::links::swept::clear(&[end, p], &solids, radius),
+                    };
+                    free.then_some(p)
+                })
+        })
+        .flatten()
     }
 
     /// What a form's own walk of `body` at step `step` to the stand point `at` of `node` is planned with for the move
@@ -2611,17 +2674,25 @@ impl Geometry for Sight<'_> {
             Some((floor, ring, middle, on, near)) => (floor, middle, Some((ring, on)), near),
             None => (node, at, None, reach),
         };
-        // A walk to be in an area ends within reach of the area's circle, not of its middle.
-        let reach = reach.saturating_add(self.area_radius(body, step).unwrap_or(0));
+        // A walk to be in an area ends within reach of the area's circle, not of its middle; one over a way, on the
+        // other side of it.
+        let past = self.past_the_end(body, step, node, at);
+        let reach = match past {
+            Some(_) => reach,
+            None => reach.saturating_add(self.area_radius(body, step).unwrap_or(0)),
+        };
         // A walk before a sit goes to the seat's own stand point, the one its sit is measured from.
         let sat = matches!(self.sit_walks.get(&body), Some(&(at_step, ..)) if at_step == step);
         let (node, at, held) = match self.sit_walks.get(&body) {
             Some(&(at_step, floor, stand, held)) if at_step == step => (floor, stand, held),
             _ => (node, at, None),
         };
-        let (node, at) = self
-            .area_floor(body, step, node, at, reach, shape.is_some())
-            .unwrap_or((node, at));
+        let (node, at) = match past {
+            Some(p) => (node, p),
+            None => self
+                .area_floor(body, step, node, at, reach, shape.is_some())
+                .unwrap_or((node, at)),
+        };
         // A point of a thing placed in or on another thing, or held, is resolved through that host to the floor the
         // host stands on (#8529). An approach's point is left as it is: with no way to it, its move is tried from
         // where the body stands.
@@ -4568,6 +4639,9 @@ struct AboutLink {
     /// may end a little off it, beside whoever is in the way ([`HELD_BESIDE_MM`]), and be done: that body is not
     /// dropped where it was let in, however near the thing `within_mm` is (#10978).
     began: Option<(Id, Vec3)>,
+    /// The body had the thing in its hands then: it walked to nothing, so nothing beyond `within_mm` is let pass once
+    /// it has set the thing down or handed it on (#11939).
+    in_hand: bool,
 }
 
 /// How far beyond its link's reach a walk to the thing may still end and be done, beside whoever stands in its way, µm.
@@ -4666,6 +4740,7 @@ fn about_links(entry: &Json, form: &str, node: Id, body: Id) -> Vec<AboutLink> {
                 node,
                 ty: replica::audience::link_type(kind, name),
                 began: None,
+                in_hand: false,
             })
         })
         .collect()
@@ -7640,6 +7715,7 @@ impl Acts {
                     node: target,
                     ty: ty.as_str().to_owned(),
                     began: None,
+                    in_hand: false,
                 };
                 let known = |a: &AboutLink| (a.body, a.node, &a.ty) == (body, target, &link.ty);
                 if link.current(&self.kinds, tree).is_some() && !self.about.iter().any(known) {
@@ -7674,6 +7750,7 @@ impl Acts {
                     node,
                     ty: tree.ty(l).as_str().to_owned(),
                     began: None,
+                    in_hand: false,
                 };
                 if soul == l.other && link.current(&self.kinds, tree).is_some() {
                     out.push(link);
@@ -7699,13 +7776,18 @@ impl Acts {
             let Some((within,membership))=a.current(&self.kinds,tree) else {return false};
             let now = b.pose(a.body);
             let near = |reach| crate::parts::placed_near(tree, now, a.body, a.node, reach);
+            if a.began.is_none() {
+                let thing = tree.handle(a.node).and_then(|h| tree.node(h));
+                a.in_hand = thing.and_then(|n| n.parent()) == Some(a.body);
+            }
             let stood = a.began.or(now);
             a.began = stood;
             let stands = stood.zip(now).is_some_and(|((from, was), (on, at))| {
                 let gap = |x: i64, y: i64| i128::from(x - y).pow(2);
                 from == on && gap(was.x, at.x) + gap(was.z, at.z) <= i128::from(STOOD).pow(2)
             });
-            let far = !(near(within) || stands && near(within.saturating_add(LET_IN_BESIDE)));
+            let beside = stands && !a.in_hand && near(within.saturating_add(LET_IN_BESIDE));
+            let far = !(near(within) || beside);
             let why = if far {
                 OUT_OF_REACH
             } else if away.contains(&a.body) {
@@ -7986,6 +8068,7 @@ impl Acts {
                 node: l.other,
                 ty: ty.as_str().to_owned(),
                 began: None,
+                in_hand: false,
             };
             if !matches!(about.current(&self.kinds, tree), Some((_, None))) || !gone.insert(l.link)
             {
@@ -8470,6 +8553,7 @@ impl Acts {
             swing_sets,
             sit_walks,
             goals: self.forms.goal_walks(),
+            over: self.forms.walks_over(),
             walk_moves: next
                 .into_iter()
                 .filter_map(|(b, (mv, thing, point))| {

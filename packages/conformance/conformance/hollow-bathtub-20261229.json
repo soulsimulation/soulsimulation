@@ -1,0 +1,17 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-29 (#11741). core-bathtub@1 is hollow and takes its parts from its kind's entry, so it has a new hash. Its known overrun is named again with the same numbers: 6 draws instead of 4 under construction and in one random sample, as before. No budget, sample or gap check is relaxed.",
+  "findings": [
+    {
+      "def": "core-bathtub@1",
+      "hash": "0ed56dad359d73764163d7a14b4a2523df212c94ed77d75e35733261abb93e96",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "6 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[1]"
+      ]
+    }
+  ]
+}

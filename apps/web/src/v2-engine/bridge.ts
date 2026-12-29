@@ -10,6 +10,7 @@ import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { overAnEdge } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, newestAt, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
+import type { PlayedAt } from './played-at.ts';
 import { heldEntriesAt, bodySlotsOf, placeTimes, propOf, seatOf, seededLooksReady, SEAT_REACH, Players, type BodyPlace, type CatalogueBody, type Held, type Plays, type Seat } from './take-bodies.ts';
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
@@ -598,8 +599,15 @@ export class V2Bridge {
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
     if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, hands.filter((h) => !removed.includes(h.node)));
-    this.players.observe(observedAt, this.nodes, this.tracks, thingState);
+    this.players.observe(observedAt, this.nodes, this.tracks, thingState, (id, t) => this.playedAt(id, t));
     return moved;
+  }
+
+  /** #12026: where thing `id` is touched, at `t`: the places its entry names for that, at its own size. */
+  private playedAt(id: string, t: number): PlayedAt[] {
+    const n = this.nodes.get(id); if (!n) return [];
+    const size = timesOf(n), k = 1000 * size, w = this.world(id, 0, t), x = w && rotate(w.q, [1, 0, 0]), along = x ? Math.atan2(x[2], x[0]) : 0;
+    return [...this.pointsOf(n.kind).values()].flatMap((p) => { const at = p.role === 'contact' ? this.worldMm(id, [p.at[0] * k, p.at[1] * k, p.at[2] * k], t) : null; return at ? [{ at: [at[0], at[2], at[1]] as const, size, along }] : []; });
   }
 
   /** #11931: who plays what, by the things' own links. */
@@ -1059,9 +1067,10 @@ export class V2Bridge {
 
   /** The world's own row of a place, else its entry's, laid on the outline a thing is placed on (as the world lays it). */
   private slotRow(n: NodeRec | undefined, slot: number | null): number[] | undefined {
-    const own = n?.slots?.find((s) => s[0] === slot);
-    if (own) return own;
-    const row = this.declaredSlot(n, slot)?.row;
+    const own = n?.slots?.find((s) => s[0] === slot), declared = own && (own[4] || n!.outline || n!.fields?.[27]) ? undefined : this.declaredSlot(n, slot);
+    // #11741: a place to lie on from before its kind said which way one lies there is turned as the entry says, as the world has it (`slot_yaw`)
+    if (own) return declared?.posture === 'lie' && declared.row[4] ? [own[0], ...declared.row.slice(1, 5), ...own.slice(5)] : own;
+    const row = declared?.row;
     return row && n?.outline ? rowOnOutline(row, n.outline, this.placesOf(n)[1]) : row;
   }
 
@@ -1250,9 +1259,9 @@ export class V2Bridge {
       const [a, b] = [stand && out(stand), other && out(other)];
       const along = a && b ? (a[0] * b[0] + a[1] * b[1]) / (Math.hypot(...a) * Math.hypot(...b)) : 1;
       // set down farther off than an edge can be: out by the place's own point, if that is on the same side
-      const h = seat!.height / 1000, far = m.kind === 'rise' && !!b && overAnEdge(h, 0) && !overAnEdge(h, Math.hypot(...b)), sameSide = along > (far ? 0 : .7);
+      const h = (seat!.edge ?? seat!.height) / 1000, far = m.kind === 'rise' && !!b && overAnEdge(h, 0) && !overAnEdge(h, Math.hypot(...b)), sameSide = along > (far ? 0 : .7);
       const by = rung ? rung.top.map((v) => v / 1000) as [number, number, number] : a && sameSide ? stand : other; if (!by) continue;
-      best = off; m.by = by; faces = seat!.heading; goes = overAnEdge(rung ? (p[1] + seat!.height - rung.top[1]) / 1000 : seat!.height / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
+      best = off; m.by = by; faces = seat!.heading; goes = overAnEdge(rung ? (p[1] + seat!.height - rung.top[1]) / 1000 : (seat!.edge ?? seat!.height) / 1000, Math.hypot(...out(by))) ? m.goes : undefined;
     }
     if (rung && !goes) delete m.by;
     if (rung && goes) { // (what is drawn changes hands a tick after the contact, getting out; and getting in, the world hands them the place then)

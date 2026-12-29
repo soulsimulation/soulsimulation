@@ -203,8 +203,8 @@ test('daySummary over a day of lines', () => {
     lines.push({ at, ok, step: ok ? null : 'act', refusal: ok ? null : 'timeout', signin_s: 2, receipt_s: ok ? 1 + (i % 4) : null, ...(i % 24 === 0 ? { woke: true } : {}) });
   }
   lines.push({ at: '2026-12-08T00:00:10.000Z', ok: true, receipt_s: 99 });
-  assert.deepEqual(daySummary(lines, '2026-12-07'), { day: '2026-12-07', runs: 288, failures: 6, receipt_median_s: 2, receipt_worst_s: 4, woke_share: 0.04 });
-  assert.deepEqual(daySummary(lines, '2026-12-01'), { day: '2026-12-01', runs: 0, failures: 0, receipt_median_s: null, receipt_worst_s: null, woke_share: null });
+  assert.deepEqual(daySummary(lines, '2026-12-07'), { day: '2026-12-07', runs: 288, failures: 6, first_acts_refused: 0, receipt_median_s: 2, receipt_worst_s: 4, woke_share: 0.04 });
+  assert.deepEqual(daySummary(lines, '2026-12-01'), { day: '2026-12-01', runs: 0, failures: 0, first_acts_refused: 0, receipt_median_s: null, receipt_worst_s: null, woke_share: null });
 });
 
 test('--day prints the day\'s summary from canary.jsonl; lines older than eight days are dropped on reading', () => {
@@ -214,11 +214,11 @@ test('--day prints the day\'s summary from canary.jsonl; lines older than eight 
     { at: '2026-11-20T10:00:00.000Z', ok: true, receipt_s: 9 },
     { at: '2026-12-06T10:00:00.000Z', ok: true, receipt_s: 1.5 },
     { at: '2026-12-06T10:05:00.000Z', ok: false, step: 'status', refusal: 'not-connected', receipt_s: null },
-    { at: '2026-12-06T10:10:00.000Z', ok: true, receipt_s: 2.5, woke: true },
+    { at: '2026-12-06T10:10:00.000Z', ok: true, first: 'intent.stale-seq', receipt_s: 2.5, woke: true },
   ].map((l) => JSON.stringify(l)).join('\n') + '\nnot json\n');
   const r = spawnSync(process.execPath, [CANARY, '--day', '2026-12-06', '--out', out], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(JSON.parse(r.stdout), { day: '2026-12-06', runs: 3, failures: 1, receipt_median_s: 2, receipt_worst_s: 2.5, woke_share: 0.33 });
+  assert.deepEqual(JSON.parse(r.stdout), { day: '2026-12-06', runs: 3, failures: 1, first_acts_refused: 1, receipt_median_s: 2, receipt_worst_s: 2.5, woke_share: 0.33 });
   assert.equal(readLines(out, Date.parse('2026-12-07T00:00:00Z')).length, 3);
 });
 
