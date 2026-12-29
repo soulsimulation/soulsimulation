@@ -24,10 +24,11 @@ const PLACE = 0, BODY = 1, THING = 2;
 const thing = (kind: string, music: string) => raw(THING, kind, PLACE, [0, 0, 0], music), body = () => raw(BODY, 'souls:body@1', PLACE, [0, 0, 900_000]);
 const link = (type = 'eden:player@1', audience: unknown = everyone) => new Map<number, unknown>([[1, type], [2, [id(BODY), id(THING)]], [3, 0], [4, audience]]);
 const entity = entityOf(name(BODY));
-type Drawn = { activity?: string; state?: { instrument?: string } };
+type Drawn = { activity?: string; state?: { instrument?: string; heardAtThing?: boolean } };
 const shown = (chunks: readonly { take: unknown; fromTick: number; toTick: number }[], at: number) => {
   const tick = at / TICK_US, c = [...chunks].reverse().find((x) => x.fromTick <= tick && tick < x.toTick)!; assert.ok(c, `a take holds ${(at - T0) / S} s`);
   const e = sampleTake(c.take as Take, (at - c.fromTick * TICK_US) / S).entities, [drawn] = Object.entries(e).flatMap(([k, x]) => (k.startsWith(entity) ? [x as unknown as Drawn] : [])); assert.ok(drawn);
+  assert.equal(drawn.state?.heardAtThing ?? false, drawn.activity === 'play-music', 'drawn playing: heard at the thing');
   return [drawn.activity, drawn.state?.instrument ?? null];
 };
 
@@ -71,6 +72,8 @@ test('who plays is read from a bundle\'s public links, as the live page reads a 
   assert.deepEqual(playersIn(bundle(true)), [[0, name(THING), [name(BODY)]], [T0 + 6 * S, name(THING), []]]);
   for (const l of [link('eden:listener@1'), link('souls:player@1'), link('eden:player@1', new Map([[1, 2]]))]) assert.deepEqual(playersIn(bundle(true, 6, l)), []);
   assert.deepEqual(publicLinks([[null, 'eden:player@1', id(BODY), everyone]], nativeId), [['eden:player', name(BODY)]]);
+  const gone = bundle(true), change = ((gone.get(6) as Map<number, unknown[]>).get(8)![0] as Map<number, unknown[]>).get(7)![0] as Map<number, unknown>; change.set(1, 2); change.set(2, id(BODY));
+  assert.deepEqual(playersIn(gone), [[0, name(THING), [name(BODY)]], [T0 + 6 * S, name(THING), []]], 'a body taken away');
   assert.deepEqual([playersIn(null), playersIn(new Map())], [[], []]);
 });
 

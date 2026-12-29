@@ -57,7 +57,9 @@ export function playersIn(bundle: unknown): [number, string, string[]][] {
   const written = (at: number, v: unknown) => { for (const r of list(v)) { const l = Array.isArray(r) ? r[1] : null; if (isMap(l)) add(at, (r as unknown[])[0], l.get(1), l.get(2), l.get(4)); } };
   const changed = (at: number, v: unknown) => { for (const c of list(v)) { if (!isMap(c)) continue;
     if (c.get(1) === 5) add(at, c.get(2), c.get(3), c.get(4), c.get(6));
-    else if (c.get(1) === 6) { const link = name(c.get(2)), was = link && on.get(link); if (link && was) { on.delete(link); say(at, was[0]); } } } };
+    else if (c.get(1) === 6) { const link = name(c.get(2)), was = link && on.get(link); if (link && was) { on.delete(link); say(at, was[0]); } }
+    // (a body taken away plays no more, with no word of its link)
+    else if (c.get(1) === 2) { const gone = name(c.get(2)); for (const [link, [thing, body]] of [...on]) if (gone === body || gone === thing) { on.delete(link); say(at, thing); } } } };
   const state = b.get(5), view = b.get(6); written(0, isMap(state) && state.get(2));
   for (const e of list(isMap(view) && view.get(8))) { if (!isMap(e)) continue;
     const at = num(e.get(2)), flying = e.get(0), came = e.get(9); written(at, isMap(flying) && flying.get(3)); changed(at, e.get(7)); changed(at, isMap(came) && came.get(1) === 2 && came.get(3)); }
