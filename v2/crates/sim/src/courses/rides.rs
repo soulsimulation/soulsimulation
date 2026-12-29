@@ -628,7 +628,10 @@ mod tests {
         let brief = ride(
             r#"{"ride":{"stops":["door","door"],"returns":false,"speed_mm_s":3000,"stands_ms":15000,"ground":"air"}}"#,
         );
-        let b = course(&brief, home, |_, _| Some(0), 0).expect("a loop").load().unwrap();
+        let b = course(&brief, home, |_, _| Some(0), 0)
+            .expect("a loop")
+            .load()
+            .unwrap();
         assert_eq!(b.stopped(0).unwrap().map(|s| s.left), Some(15_000_000));
         assert_eq!(b.period, t.period - BOARDING + 15_000_000);
         // Two stops, a line back, the ground: each makes a ride that is not a loop aloft.
@@ -778,7 +781,11 @@ mod tests {
         // #11813: whoever gets in is at the platform again within a few minutes (it took 45).
         for r in &runs {
             let t = r.course.load().unwrap();
-            assert!(t.period < 5 * 60_000_000, "once round in {} s", t.period / 1_000_000);
+            assert!(
+                t.period < 5 * 60_000_000,
+                "once round in {} s",
+                t.period / 1_000_000
+            );
         }
         // Each gondola comes round to the platform in its turn: gondola 9, at the top, after the wheel has turned half
         // way.

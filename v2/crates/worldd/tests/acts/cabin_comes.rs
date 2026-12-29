@@ -35,7 +35,12 @@ fn mm(v: Option<&Json>) -> Vec3 {
 fn gondolas(ground: Id) -> Vec<(sim::slots::PlaceAt, sim::courses::rides::SeatRun)> {
     let (entry, at) = (shipped(), ride_at());
     let slots = entry.get("slots").and_then(Json::obj).unwrap();
-    let stand = mm(entry.get("points").unwrap().get("boarding").unwrap().get("at_mm"));
+    let stand = mm(entry
+        .get("points")
+        .unwrap()
+        .get("boarding")
+        .unwrap()
+        .get("at_mm"));
     let places: BTreeMap<u64, sim::slots::PlaceAt> = (1..)
         .zip(slots)
         .map(|(n, (_, slot))| {
@@ -114,12 +119,20 @@ fn asks(run: &Run, k: usize, form: &str, seat: Option<&str>, tick: i64) -> super
 }
 
 /// Runs on until `rx` is answered or tick `until`: the tick (to a second), the answer, its words.
-fn answered(run: &Run, rx: &super::listed::Frames, from: i64, until: i64) -> Option<(i64, Result<(), String>, String)> {
+fn answered(
+    run: &Run,
+    rx: &super::listed::Frames,
+    from: i64,
+    until: i64,
+) -> Option<(i64, Result<(), String>, String)> {
     let mut got = Vec::new();
     for t in (from / S + 1)..=(until / S) {
         run_to(run, t * S);
         got.extend(rx.try_iter());
-        if got.last().is_some_and(|f| answers::progress_of(f).is_none()) {
+        if got
+            .last()
+            .is_some_and(|f| answers::progress_of(f).is_none())
+        {
             let (again, all) = std::sync::mpsc::channel();
             got.into_iter().for_each(|f| again.send(f).unwrap());
             drop(again);
@@ -147,12 +160,20 @@ fn i11813_whoever_asks_gets_into_the_gondola_that_is_there_when_they_are() {
             run_to(&run, asked - 1);
             let rx = asks(&run, 0, "eden:ride", None, asked);
             let got = answered(&run, &rx, asked, asked + 120 * S);
-            println!("#11813 from {from:?}, asked at {} s: {got:?}, in {:?}", asked / S, sits(&run, &only, 0));
+            println!(
+                "#11813 from {from:?}, asked at {} s: {got:?}, in {:?}",
+                asked / S,
+                sits(&run, &only, 0)
+            );
             let (at, how, words) = got.expect("answered");
             assert_eq!(how, Ok(()), "{words}");
             assert!(sits(&run, &only, 0).is_some());
             let walk = (from[1] - 2_400) / 1_000;
-            assert!(at - asked / S <= walk + 35, "{} s, of a walk of {walk} m", at - asked / S);
+            assert!(
+                at - asked / S <= walk + 35,
+                "{} s, of a walk of {walk} m",
+                at - asked / S
+            );
             run.stop();
         }
     }
@@ -198,7 +219,10 @@ fn i11813_a_gondola_asked_for_by_name_is_waited_for() {
         })
         .collect();
     println!("#11813 told: {told:?}");
-    assert!(told.iter().any(|t| t.contains("is at the platform in")), "{told:?}");
+    assert!(
+        told.iter().any(|t| t.contains("is at the platform in")),
+        "{told:?}"
+    );
     assert_eq!(sits(&run, &from, 0), None, "it stands at the platform");
     let got = answered(&run, &rx, 10 * S, 240 * S);
     println!("#11813 by name: {got:?}, in {:?}", sits(&run, &from, 0));
