@@ -1048,13 +1048,7 @@ fn i11935_an_empty_cup_says_when_nothing_fills_it() {
 /// #11935, a thing that is no drink: a grill with no charcoal names its own act, as before.
 #[test]
 fn i11935_a_grill_with_no_charcoal_names_its_own_act() {
-    let mut r = Round::new(vec![(
-        it(),
-        "eden:camp_grill",
-        it_at(),
-        BTreeMap::new(),
-        None,
-    )]);
+    let mut r = Round::new(vec![(it(), "eden:camp_grill", it_at(), count(28, 0), None)]);
     let took = by_refusals_only(&mut r, it(), "light");
     assert_eq!(
         took,
