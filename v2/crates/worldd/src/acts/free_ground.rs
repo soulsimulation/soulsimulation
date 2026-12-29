@@ -22,6 +22,8 @@ const EDGE_STEP: i64 = 40_000;
 /// How far off another body may stand and still reach into a stretch looked at, µm: the farthest place, and two bodies'
 /// lengths.
 const NEAR: i64 = FAR + 4_500_000;
+/// How much higher or lower another surface lies at most for a body on it to lie beside one on this, µm.
+const LEVEL: i64 = 300_000;
 /// The turns looked at, in sixteenths, nearest first: all of them where the body stands, a few at each place farther off.
 const TURNS: [usize; 16] = [0, 1, 15, 2, 14, 3, 13, 4, 12, 5, 11, 6, 10, 7, 9, 8];
 const FEW: [usize; 5] = [0, 4, 12, 2, 14];
@@ -113,6 +115,22 @@ impl Sight<'_> {
         }
         let (node, at) = (sim::walk::node_of(me), me.pose.position);
         let stands = at;
+        // On a surface shorter than the body every way (one sheet of a deck of several) its map says nothing of what the
+        // body lies across: there only the bodies count, those on the surfaces beside it with them.
+        let [feet, head] =
+            self.line_of(mine.body, mine.down, Vec3::ZERO, Vec3::new(1_000_000, 0, 0));
+        let long = head.x - feet.x + 2 * self.radius_of(mine.body);
+        let small = self
+            .with_view(mine.body, |view| {
+                let ring = &view.surfaces().get(&node)?.ring;
+                let reach = |of: fn(&[i64; 2]) -> i64| {
+                    let (least, most) = (ring.iter().map(of).min()?, ring.iter().map(of).max()?);
+                    Some(most - least)
+                };
+                Some(reach(|c| c[0])?.max(reach(|c| c[1])?) < long)
+            })
+            .flatten()
+            .unwrap_or(false);
         let metre = |q: replica::pose::Quat| q.rotate(Vec3::new(1_000_000, 0, 0)).ok();
         let ahead = metre(mine.faces)?;
         let mut near: Vec<Other> = Vec::new();
@@ -126,18 +144,50 @@ impl Sight<'_> {
                 }
                 None => self.body_on_floor(*id, b),
             };
-            if on != node || flat(p, at) > NEAR {
+            if on != node && !small {
                 continue;
             }
-            let line = lain
+            let mut line = lain
                 .and_then(|l| Some(self.line_of(*id, l.down, p, metre(l.faces)?)))
                 .unwrap_or([p, p]);
+            if on != node {
+                let here = line.map(|q| crate::swing::into_frame(self.tree, on, q, node));
+                let [Some(a), Some(b)] = here else { continue };
+                if (a.y - at.y).abs() > LEVEL {
+                    continue;
+                }
+                line = [a, b];
+            }
+            if flat(line[0], at) > NEAR {
+                continue;
+            }
             near.push((*id, line, self.radius_of(*id)));
         }
         let radius = self.radius_of(mine.body);
         let line = |p: Vec3, ahead: Vec3| self.line_of(mine.body, mine.down, p, ahead);
         let gap = |l: Line, (_, other, r): &Other| apart(l, *other) - radius - r;
         let free = |l: Line, spare: i64| near.iter().all(|o| gap(l, o) >= spare);
+        let overlapped = |here: Line| {
+            let mut by: Vec<(i64, Id)> = (near.iter())
+                .filter(|o| gap(here, o) < 0)
+                .map(|o| (gap(here, o), o.0))
+                .collect();
+            by.sort_unstable();
+            Free::Nowhere(by.into_iter().map(|(_, id)| id).collect())
+        };
+        if small {
+            let here = line(at, ahead);
+            if free(here, 0) {
+                return Some(Free::Here);
+            }
+            let mut ways = TURNS.iter().map(|&k| turned(ahead, k));
+            let way = ways.find(|f| free(line(at, *f), SPARE));
+            let turned = |faces| Free::There {
+                by: Vec3::ZERO,
+                faces,
+            };
+            return Some(way.map_or_else(|| overlapped(here), turned));
+        }
         self.with_view(mine.body, |view| {
             // The map ends a hand's width from what stands on the ground: one who stands nearer to it than that is judged
             // from the ground beside it. With none so near, the world does not know the ground there.
@@ -179,12 +229,7 @@ impl Sight<'_> {
                     }
                 }
             }
-            let mut by: Vec<(i64, Id)> = (near.iter())
-                .filter(|o| gap(here, o) < 0)
-                .map(|o| (gap(here, o), o.0))
-                .collect();
-            by.sort_unstable();
-            Some(Free::Nowhere(by.into_iter().map(|(_, id)| id).collect()))
+            Some(overlapped(here))
         })
         .flatten()
     }
