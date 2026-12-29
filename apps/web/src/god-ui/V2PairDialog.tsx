@@ -21,6 +21,7 @@ import { useEffect, useRef, useState } from 'react';
 import { userAuthHeaders } from '../auth-session.ts';
 import { worldKey, worldPath } from '../world-path.ts';
 import { requestFollowSoul, soulPresent } from '../follow-soul-request.ts';
+import { loadAlone } from '../quietly.ts';
 import { closeApproval, closedApprovals, newSoulAwaited, newSoulCame, safeLocal, WINDOW_POLL_MS } from './window-approvals.ts';
 import { countPairing } from '../visitor-counts.ts';
 import { accountSoulsOf, v2Approved, v2WorldName } from '../v2-engine/owner-mailbox.ts';
@@ -355,7 +356,7 @@ export function V2PairApprovals({ place }: { place: Directory }) {
   const { mine, asking, again } = useV2WaitingPair(place, true, creator);
   const { card, lines, large } = pairView({ mine, asking }, newSoulAwaited());
   const [Lines, setLines] = useState<typeof PairLines | null>(null), some = lines.length > 0;
-  useEffect(() => { if (some && !Lines) void import('./PairLines.tsx').then((m) => setLines(() => m.PairLines), () => { /* the page is older than the site: no lines */ }); }, [some, Lines]);
+  useEffect(() => { if (some && !Lines) void loadAlone(() => import('./PairLines.tsx')).then((m) => setLines(() => m.PairLines), () => { /* the page is older than the site: no lines */ }); }, [some, Lines]);
   useEffect(() => {
     if (!active) { if (card && !closedHere().has(card.code)) setActive({ request: card, chosen: false }); return; }
     if (held.current) return;
