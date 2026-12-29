@@ -21,8 +21,45 @@ fn i12027_nobody_comes_to_stand_in_one_who_lay_down() {
     beside_one_who("downbeside", "eden:lie_down", [-570, 570]);
 }
 
-/// `verb` is what they do, who lie from `ends[0]` to `ends[1]` mm along the way they face.
-fn beside_one_who(tag: &str, verb: &str, [from, till]: [i64; 2]) {
+/// Whoever lay, walked off and came back to the same spot stands there: another comes as near as to anybody who stands.
+#[test]
+fn i12027_who_got_up_and_came_back_lies_there_no_more() {
+    let (w, socket) = lawn_of_two("upagain");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
+    let to = |hand: &mut Hand, at: Vec3| {
+        hand.walk_to(w.ground, at);
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "to {at:?}: {got:?}");
+    };
+    let lawn = v3(-37 * M, 0, 30 * M);
+    to(&mut hands[0], lawn);
+    to(&mut hands[1], v3(lawn.x + 4 * M, 0, lawn.z + 3 * M));
+    let got = hands[0].act("eden:lie_down", bodies[0], BTreeMap::new());
+    assert_eq!(got.kind, 1, "lies: {got:?}");
+    let lay = body_at(&w, bodies[0]);
+    to(&mut hands[0], v3(lay.x - 3 * M, 0, lay.z));
+    to(&mut hands[0], lay);
+    let stands = free_ground::pose_now(&w, bodies[0]);
+    let by = sim::spots::flat(stands.position, lay);
+    assert!(by < 200_000, "back where they lay: {stands:?}");
+    let ahead = stands.orientation.rotate(v3(570_000, 0, 0)).unwrap();
+    let before = v3(stands.position.x + ahead.x, 0, stands.position.z + ahead.z);
+    to(&mut hands[1], before);
+    let ends = body_at(&w, bodies[1]);
+    println!(
+        "#12027 | who lay at {lay:?} stands there: {stands:?}; another, sent to {before:?}, is at {ends:?}"
+    );
+    let said = walk_end(&w, bodies[1]);
+    assert_ne!(said.as_deref(), Some(answers::DONE_SHORT), "at {ends:?}");
+    let off = sim::spots::flat(ends, before);
+    assert!(off < 100_000, "right before them: {ends:?}");
+}
+
+/// The test world with the shipped body and two Souls by its lawn, and the socket to serve it at.
+pub(super) fn lawn_of_two(tag: &str) -> (Seeded, PathBuf) {
     let d = scratch(tag);
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
@@ -34,7 +71,12 @@ fn beside_one_who(tag: &str, verb: &str, [from, till]: [i64; 2]) {
     .unwrap();
     let text = testworld::generate(1, 0).unwrap().text;
     let w = seed_entries(&d, &text, 2, (-40, 30), Some(&entries));
-    let socket = d.join("s");
+    (w, d.join("s"))
+}
+
+/// `verb` is what they do, who lie from `ends[0]` to `ends[1]` mm along the way they face.
+fn beside_one_who(tag: &str, verb: &str, [from, till]: [i64; 2]) {
+    let (w, socket) = lawn_of_two(tag);
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 120);
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();

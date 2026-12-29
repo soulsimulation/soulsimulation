@@ -4207,6 +4207,8 @@ impl Bodies {
                             && c.input(id).is_some_and(|i| i.velocity != Vec3::ZERO)))
                 {
                     self.stepped.insert(id);
+                    // #12027: nor does it lie there any more for those who come by, wherever it stops next.
+                    self.runner.controller.goes_down(id, None);
                 }
                 if b.pose.frame != pose.frame || b.pose.support != pose.support {
                     self.motion_starts.remove(&id);

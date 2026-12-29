@@ -6,7 +6,7 @@
 use super::*;
 
 /// `body`'s last body row: its whole pose.
-fn pose_now(w: &Seeded, body: Id) -> replica::pose::Pose {
+pub(super) fn pose_now(w: &Seeded, body: Id) -> replica::pose::Pose {
     let mut at = None;
     for p in logged_all(w) {
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
@@ -84,15 +84,7 @@ fn i11864_two_sit_on_the_lawn_and_a_third_lies_clear_of_them() {
 /// them, and lies down there: neither of the two is in the other. Asked where they stand, they would lie with their feet
 /// in the first.
 fn lies_down_before_one_who(tag: &str, verb: &str) {
-    let d = scratch(tag);
-    let entries = d.join("entries");
-    std::fs::create_dir_all(&entries).unwrap();
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/body/humanoid.json");
-    std::fs::copy(root, entries.join("humanoid.json")).unwrap();
-    let text = testworld::generate(1, 0).unwrap().text;
-    let w = seed_entries(&d, &text, 2, (-40, 30), Some(&entries));
-    let socket = d.join("s");
+    let (w, socket) = stand_beside::lawn_of_two(tag);
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 120);
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
