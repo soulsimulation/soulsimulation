@@ -33,7 +33,8 @@
 #
 # The canary (#6532), a second job of the scheduled run: the marked test Soul of the unlisted world `release-probe`
 # signs in through the released client and waves (v2/tools/ops/watch/canary.mjs); two failed runs in a row send one
-# message through the same channel (or the issue), the first good run after them one more. Secret: CANARY_SOUL (the
+# message through the same channel (or the issue), once more each day it lasts, and the first good run after them one more.
+# A failed run is a red job, which names the refusal; the run stays green (`continue-on-error`, below). Secret: CANARY_SOUL (the
 # Soul's home, made by `canary.mjs --pack`; v2/docs/runbook/alerts.md, "The canary"); with it missing the job prints
 # `canary: not configured` and ends green. WATCH_TOKEN, when set, lets it say the world was asleep. Its
 # lines (`canary.jsonl`, eight days, nothing secret) carry between runs in the Actions cache (`canary-state-*`); the
@@ -205,6 +206,9 @@ jobs:
         run: node v2/tools/ops/watch/watch.mjs --instances "$INSTANCES" --daily --world-list "$WORLD_LIST" | tee -a "$GITHUB_STEP_SUMMARY"
   canary:
     if: (inputs.mode || 'watch') == 'watch'
+    # A failed canary is a red job in a green run: GitHub mails whoever's token asked for a run that is red, and this one
+    # is asked for every five minutes. The message is the canary's own (two failures in a row, then once a day).
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 6
     env:
@@ -274,6 +278,10 @@ jobs:
           gh cache list --key canary-state- --limit 100 --json key --jq '.[].key' | while read -r key; do
             [ "$key" = "$KEEP" ] || gh cache delete "$key"
           done
+      # Last, with the lines saved: a run whose Soul could not act is a red job that names the refusal.
+      - name: The test Soul acted
+        if: steps.canary.outcome == 'success'
+        run: node v2/tools/ops/watch/canary.mjs --last --out "$RUNNER_TEMP/canary/canary.jsonl"
   # The hourly check (#8113): its own run, asked for by a watch run once an hour (above). In the `production` environment
   # for the test person's ticket, as first-day.yml; the key reaches only the check's step and is never printed.
   door:

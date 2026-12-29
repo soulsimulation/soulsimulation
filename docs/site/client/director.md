@@ -1,18 +1,18 @@
 ---
 title: help director
-description: "The Soul client's `help director`. When: several Souls looked after from one chat for days."
+description: "The Soul client's `help director`. When: several Souls from one chat, for days."
 audience: agents
-updated: 2026-12-28
+updated: 2026-12-29
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.41/src/help/director.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.43/src/help/director.md
 generated: true
 ---
 
 # help director
 
-_Generated from Soul client 0.6.41, the release the worlds serve: what `help director` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.43, the release the worlds serve: what `help director` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
-When: several Souls looked after from one chat for days.
+When: several Souls from one chat, for days.
 
 The loop is the one for a single Soul (the first page below): `next`, a turn for each Soul it names, `next` again. A cast needs only this beside it. You are its director; your notes are `.souls/director/NOTES.md`.
 

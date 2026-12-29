@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldDirector,MIN_CUT,FLOOR_LOW,FLOOR_HIGH,HOLD_LIMIT,type DirectorInput,type DirectorChoice,type Landmark} from '../src/WorldDirector.ts';
+import {WorldDirector,MIN_CUT,FLOOR_LOW,FLOOR_HIGH,HOLD_LIMIT,STILL_HOLD,type DirectorInput,type DirectorChoice,type Landmark} from '../src/WorldDirector.ts';
 import {stories,type Story,type StoryActivity} from '../src/camera/broadcast-interest.ts';
 
 // #6506: the live director's social stories (camera/broadcast-interest.ts) in the director.
@@ -91,7 +91,8 @@ test('#6506 A3: one story live for 4 minutes among other candidates: tier-1 shot
 });
 
 test('#6506 A4: no stories and nobody talking, or the switch off, gives exactly main\'s choices for a fixed seed', () => {
-  const main=["landmark:commons@|0","soul:g1@g1|7","landmark:farm@|31","soul:r@r|37","group:w2@w2|50","soul:g2@g2|56","landmark:market@|80","soul:g1@g1|86","landmark:farm@|110","soul:d@d|116","landmark:market@|140","soul:g1@g1|146","landmark:commons@|170","soul:r@r|180","landmark:farm@|204","soul:s2@s2|218","soul:g1@g1|226","landmark:market@|250","soul:s2@s2|264","soul:r@r|272","landmark:commons@|296"];
+  // (#10945: none of the views has near it one of those who read, wave, clap and dance, so after the opening none is a scene while they do)
+  const main=["landmark:commons@|0","soul:g1@g1|7","soul:r@r|31","soul:s2@s2|50","soul:g1@g1|66.25","soul:r@r|90.25","soul:d@d|114.25","group:w2@w2|138.25","soul:g1@g1|144.25","soul:s1@s1|168.25","soul:g2@g2|176.25","soul:r@r|200.25","soul:g1@g1|224.25","soul:s2@s2|248.25","soul:g2@g2|256.25","soul:r@r|280.25"];
   const L3=L;
   const scene=(t:number):DirectorInput=>({bodies:[
     body('w1',10+Math.sin(t/20)*15,t%40,'walk'),body('w2',-20+t%30,5,'walk'),body('r',70,-5,t%90<50?'read':'idle'),
@@ -136,5 +137,21 @@ test('#7069: with nobody else worth a shot, no walker and views waiting their tu
       const w=shot.filter(x=>x.t>=end-120&&x.t<end),share=w.filter(x=>tier1(x.c)).length/w.length;
       assert.ok(share>=FLOOR_LOW&&share<=FLOOR_HIGH+.01,`seed ${seed}: ${(share*100).toFixed(1)}% in the 2 minutes to ${end} s: ${keys(shot).join(' ')}`);
     }
+  }
+});
+
+test('one who only stands is shown twelve seconds from one side, then from another; whom the camera shows doesn\'t change by it, and one who dances keeps their side', () => {
+  for(const stories of [false,true])for(const n of [1,3]){
+    const longest=(activity:string)=>{
+      const d=new WorldDirector(3,{cast:true,stories}),shots:number[]=[];let begun=0,key='',turns=0;
+      for(let t=0;t<240;t+=.25){
+        const c=d.choose({bodies:[body('a',0,0,activity),body('b',30,5,activity),body('c',-20,9,activity)].slice(0,n),speaking:new Map(),now:t,landmarks:[],...(stories?{stories:[]}:{})} as DirectorInput),k=c?.key??'';
+        if(k!==key||d.turns!==turns){if(key)shots.push(t-begun);key=k;turns=d.turns;begun=t;}
+      }
+      return {shots,turns};
+    };
+    const still=longest('idle').shots,say=`${stories?'stories, ':''}${n}: ${still.join()}`;
+    assert.ok(still.length>15&&Math.max(...still)<=STILL_HOLD+1&&Math.min(...still)>=MIN_CUT,say);
+    assert.equal(longest('dance').turns,0,say);
   }
 });

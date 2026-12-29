@@ -48,7 +48,6 @@ test('a kind that is offered is drawn: by its own shape, its model, or a picture
 test('a kind the library draws at a point is offered, but for those named here with why', () => {
   const HIDDEN: Record<string, string> = {
     'eden:far_land': 'the land beyond a world\'s edge, not a thing in it',
-    'eden:lost_and_found': 'drawn as a shelf 1.7 m high; its entry is a box of 0.6 m, so what is handed in would hang in the air',
   };
   assert.deepEqual(all.filter((e) => !e.looks && !HIDDEN[e.kind] && drawn(e.kind) > 0).map((e) => e.kind), [], 'drawn, and `find` hides it: give its entry `looks`');
   for (const k of Object.keys(HIDDEN)) assert.ok(all.some((e) => e.kind === k && !e.looks) && libraryDef(k), `${k} is off this list by now`);

@@ -8,7 +8,9 @@
 //! 12 m by 18 m is placed in the square 15 m from the origin, as Eden's are exported (kind `core:tennis_court`, the
 //! entry Eden's map names, its outline and its surface). A Soul born 4 m north of it asks to play. Its own walk ends at
 //! rest inside the court, half a metre or more from its edge, at least 900 mm from where it was born, and it takes its
-//! place in the court's slot. Before the fix its walk ended outside, by the origin.
+//! place in the court's slot. Before the fix its walk ended outside, by the origin. It then leaves and asks for each of
+//! the four places by the court's id and the place's number, as the look lists them (#11452): it gets that place.
+//! Before, each was refused `effect-malformed`.
 //!
 //! `cargo test -p worldd --test court_spots -- --nocapture` from `v2/` (`COURT_SPOTS_DIR` keeps the world's folder there).
 
@@ -23,7 +25,7 @@ use replica::effects::{Actor, Part};
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
-use replica::pose::Vec3;
+use replica::pose::{Frame, Vec3};
 use replica::rules::json;
 use worldd::answers::{self, JOIN};
 
@@ -40,12 +42,21 @@ struct Client(UnixStream, Id, u64, Scope);
 
 impl Client {
     fn act(&mut self, verb: &str, target: Option<Id>) -> Result<Vec<u64>, String> {
+        self.act_with(verb, target, BTreeMap::new())
+    }
+
+    fn act_with(
+        &mut self,
+        verb: &str,
+        target: Option<Id>,
+        parameters: BTreeMap<u64, Value>,
+    ) -> Result<Vec<u64>, String> {
         self.2 += 1;
         let i = Intent {
             actor: Actor::Soul(self.1),
             verb: Name::new(verb).unwrap(),
             target: target.map(Target::Node),
-            parameters: BTreeMap::new(),
+            parameters,
             sequence: self.2,
             basis: Version {
                 lineage: self.3,
@@ -187,9 +198,9 @@ fn serve(text: &str, at: &str) -> Served {
     served
 }
 
-/// The first body's rows in the world's log, in order: the node of the frame it stood in and where in that frame. Not
+/// The first body's rows in the world's log, in order: the frame it stood in (a node, or a slot of it) and where there. Not
 /// `body_at`: that reads `logged`, which leaves out records with no effects (#5620).
-fn rows(dir: &Path) -> Vec<(Id, Vec3)> {
+fn rows(dir: &Path) -> Vec<(Frame, Vec3)> {
     let mut first: Option<Id> = None;
     let mut out = Vec::new();
     for r in sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
@@ -203,7 +214,7 @@ fn rows(dir: &Path) -> Vec<(Id, Vec3)> {
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                 if *first.get_or_insert(b) == b {
-                    out.push((pose.frame.node, pose.position));
+                    out.push((pose.frame, pose.position));
                 }
             }
         }
@@ -212,7 +223,7 @@ fn rows(dir: &Path) -> Vec<(Id, Vec3)> {
 }
 
 /// The body's rows once at rest: two reads of the log a second apart that agree.
-fn at_rest(dir: &Path) -> Vec<(Id, Vec3)> {
+fn at_rest(dir: &Path) -> Vec<(Frame, Vec3)> {
     for _ in 0..60 {
         let a = rows(dir);
         std::thread::sleep(Duration::from_secs(1));
@@ -265,8 +276,8 @@ fn a_soul_asked_to_play_walks_onto_the_court_far_from_the_origin() {
     soul.act(JOIN, None).expect("born by the entry");
     // A row's place in the world: its frame's (the ground, the square's or the court's floor, none turned) and its
     // place in it.
-    let world = |(f, p): (Id, Vec3)| {
-        let o = import_eden::world_of(&im, f).expect("a frame of the world");
+    let world = |(f, p): (Frame, Vec3)| {
+        let o = import_eden::world_of(&im, f.node).expect("a frame of the world");
         m(Vec3::new(o.x + p.x, 0, o.z + p.z))
     };
     let born = at_rest(&dir);
@@ -280,14 +291,14 @@ fn a_soul_asked_to_play_walks_onto_the_court_far_from_the_origin() {
     let play = soul.act("eden:play", Some(court));
     let after = at_rest(&dir);
     // Where its own walk ended: its last row on a floor, before it took its place in the court's slot.
-    let walked = world(*after.iter().rev().find(|(f, _)| *f != court).unwrap());
+    let walked = world(*after.iter().rev().find(|(f, _)| f.node != court).unwrap());
     let (last_frame, last_at) = *after.last().unwrap();
     let gone = ((walked.0 - start.0).powi(2) + (walked.1 - start.1).powi(2)).sqrt();
     println!(
         "play answered {play:?}; its walk ended at rest at {walked:?} ({gone:.3} m from its birth), in the court: {}; \
          then in the frame of the court: {}, at {:?}",
         in_court(walked, 0.5),
-        last_frame == court,
+        last_frame.node == court,
         m(last_at)
     );
     assert!(play.is_ok(), "play answered {play:?}");
@@ -295,6 +306,27 @@ fn a_soul_asked_to_play_walks_onto_the_court_far_from_the_origin() {
         in_court(walked, 0.5) && gone >= 0.9,
         "its walk ends inside the court, half a metre from its edge, and moved 900 mm or more: at {walked:?}, {gone:.3} m"
     );
-    assert_eq!(last_frame, court, "it took its place in the court's slot");
+    assert_eq!(
+        last_frame.node, court,
+        "it took its place in the court's slot"
+    );
+
+    let mut by_number = Vec::new();
+    for (slot, _, _) in &spots {
+        soul.act("eden:leave", Some(court)).expect("leaves");
+        let place = Value::Array(vec![court.to_value(), Value::Uint(*slot)]);
+        let args = Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"place".to_vec()),
+            place,
+        ])]);
+        let got = soul.act_with("eden:play", Some(court), BTreeMap::from([(1, args)]));
+        let (frame, at) = *at_rest(&dir).last().unwrap();
+        println!(
+            "place {slot} by the court's id: {got:?}, in {frame:?} at {:?}",
+            m(at)
+        );
+        by_number.push(got.is_ok() && frame.node == court && frame.slot == Some(*slot));
+    }
+    assert_eq!(by_number, [true; 4], "each place by the court's id");
     drop(served);
 }
