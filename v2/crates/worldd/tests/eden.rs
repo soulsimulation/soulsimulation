@@ -6115,7 +6115,7 @@ fn l42_water_and_the_garden_from_outside() {
         ],
     );
     wrong.extend(served_steps(
-        "19.0,96.0",
+        "23.0,96.0",
         "l42park",
         &[
             ("e_b729d948", "turn_on", &[], "done"),
@@ -7819,14 +7819,14 @@ const SEATS: &[(&str, &str, &str, &str, &str)] = &[
     ("sofa", "178.8,39.2", "e_fa425262", "eden:sit", "eden:rise"),
     (
         "see-saw",
-        "19.0,106.0",
+        "23.0,106.0",
         "e_a75004f7",
         "eden:ride",
         "eden:get_off",
     ),
     (
         "swing after",
-        "18.0,99.0",
+        "22.0,99.0",
         "e_7dacb4f7",
         "eden:swing",
         "eden:get_off",
@@ -7878,8 +7878,8 @@ fn every_eden_seat_is_taken_and_left_from_outside() {
     // The swing is sent and not waited for: `after` s on, its get_off follows on the same socket; then both answers.
     // Born 4 m off, 12 s on it swings; born 10 m off, 2 s on it is still walking there.
     for (what, at, after) in [
-        ("swing during", "18.0,99.0", 12),
-        ("swing walking", "24.0,99.0", 2),
+        ("swing during", "22.0,99.0", 12),
+        ("swing walking", "28.0,99.0", 2),
     ] {
         if !wanted(what) {
             continue;
@@ -9033,7 +9033,7 @@ fn eden_outdoor_things_do_what_a_person_asks() {
             out
         });
         let park = s.spawn(|| {
-            let (served, first, dir) = serve(&facts, "18.0,99.0", "outdoor-park", lineage);
+            let (served, first, dir) = serve(&facts, "22.0,99.0", "outdoor-park", lineage);
             drop(first);
             let out = ask_all(&dir, AT_THE_PARK, PARK_HERE, false, &ids, lineage);
             drop(served);
