@@ -903,7 +903,7 @@ pub(crate) struct Redaction {
 
 /// What a redaction leaves out, all that it goes by: the things its asker is not told of, each with all it holds, and
 /// by node the fields kept from the asker.
-type Unseen = (BTreeSet<Id>, BTreeMap<Id, Vec<u64>>);
+type KeptFrom = (BTreeSet<Id>, BTreeMap<Id, Vec<u64>>);
 
 /// The sync thread's side: the closed kinds, who put each thing in, and the records rewritten for askers.
 #[derive(Default)]
@@ -920,7 +920,7 @@ pub(crate) struct Withhold {
     redactions: BTreeMap<Option<Id>, (u64, Arc<Redaction>)>,
     /// The redactions made at the newest version asked for, by what they leave out: Souls from whom the same is kept
     /// read one (#8109).
-    shared: (u64, BTreeMap<Unseen, Arc<Redaction>>),
+    shared: (u64, BTreeMap<KeptFrom, Arc<Redaction>>),
     /// Rewritten records by their hash, as made for any asker (a record with less in it shows no one more), and the
     /// order they were made in.
     made: BTreeMap<Vec<u8>, Arc<Vec<u8>>>,
@@ -1273,7 +1273,7 @@ impl Withhold {
         // Souls from whom the same is kept read one redaction: a busy world is sealed four times a second, and each
         // made its own, the ground's record of megabytes in it (#8109).
         let ids = hidden.iter().filter_map(|h| Some(tree.node(*h)?.id()));
-        let unseen: Unseen = (ids.collect(), unkept);
+        let unseen: KeptFrom = (ids.collect(), unkept);
         if self.shared.0 != version {
             self.shared = (version, BTreeMap::new());
         }
