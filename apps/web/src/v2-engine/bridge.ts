@@ -251,7 +251,7 @@ export class V2Bridge {
   private readonly kindDrives = new Map<string, boolean>();
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
-  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** #11275: how it was on the ground, by its own posture. */ onGround?: OnGround[]; /** The posture a place held it in, until its record says another. */ placed?: unknown; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
+  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** A rally's hits, as its court's record says them. */ exchanges?: Body['exchanges']; /** #11275: how it was on the ground, by its own posture. */ onGround?: OnGround[]; /** The posture a place held it in, until its record says another. */ placed?: unknown; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
   /** Each held thing's holder (a body node id). */
   private readonly heldBy = new Map<string, string>();
   /** Saids kept (saidKey, with when each was said: the last SAID_KEEP_US only, so a part played again is said once), and
@@ -586,6 +586,7 @@ export class V2Bridge {
       const as = own && groundPosture(n.slot, own.placed === undefined ? says : undefined);
       if (own && as !== undefined && own.onGround?.at(-1)?.as !== as) inTime(own.onGround ??= [], { at: observedAt, as });
     }
+    this.observeExchanges(observedAt);
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
     if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, hands.filter((h) => !removed.includes(h.node)));
@@ -815,6 +816,62 @@ export class V2Bridge {
     if (m.run?.includes('.') || (m.run !== undefined && before.some((g) => g.run === m.run && g.onBeat))) return true;
     const n = this.nodes.get(m.body);
     return !!n?.parent && !!n.links?.some(([type, thing]) => thing === n.parent && !type.startsWith('souls:'));
+  }
+
+  /** The side of a rally a place belongs to, by the entry the thing borrows (field 27) or its own: also where the world has the places' own rows. */
+  private exchangePlace(n: NodeRec, slot: number) {
+    for (const kind of [n.fields?.[27], n.kind]) {
+      const places = typeof kind === 'string' ? this.kindSlots.get(kind) ?? this.kindSlots.get(kind.split('@')[0]) : undefined;
+      if (places) return (places as BodyPlace[]).find((s) => s.row[0] === slot)?.exchange;
+    }
+    return undefined;
+  }
+
+  // Public roles bind the two ends. Never infer a shot from occupying a place.
+  private observeExchanges(at: number) {
+    const pairs = new Map<string, { id: string; role: string; turn: number; count: number }[]>();
+    for (const [id, track] of this.tracks) {
+      const body = track.node;
+      if (!body?.parent || body.slot == null || track.gone != null) continue;
+      const host = this.nodes.get(body.parent), slot = host && this.exchangePlace(host, body.slot);
+      if (!slot || !host?.fields || typeof host.fields[slot.turn] !== 'string') continue;
+      // Others may stand on the same court without a ball: whoever holds a role there that is not this place's own is not in the rally.
+      const roles = body.links?.filter(([, thing]) => thing === body.parent).map(([type]) => type.split('@')[0].split(':').pop());
+      if (roles?.length && !roles.includes(slot.role)) continue;
+      const pair = pairs.get(body.parent) ?? [];
+      pair.push({ id, ...slot });
+      pairs.set(body.parent, pair);
+    }
+    const seen = new Set<string>();
+    for (const [host, pair] of pairs) {
+      if (pair.length !== 2 || pair[0].role === pair[1].role) continue;
+      const fields = this.nodes.get(host)?.fields;
+      const current = fields?.[pair[0].turn], count = fields?.[pair[0].count] ?? 0;
+      if (typeof current !== 'string' || (typeof count !== 'number' && typeof count !== 'bigint')) continue;
+      const state = { turn: current.split('@')[0].split(':').pop(), strokes: Number(count) };
+      if (!Number.isSafeInteger(state.strokes) || state.strokes < 0 || !pair.some(p => p.role === state.turn)) continue;
+      for (const [i, {id, role}] of pair.entries()) {
+        const t = this.tracks.get(id)!, other = pair[1-i].id, a = this.world(id), b = this.world(other);
+        if (!a || !b) continue;
+        seen.add(id);
+        const log = t.exchanges ??= [];
+        let cursor = log.length;
+        while (cursor > 0 && log[cursor - 1].at >= at) cursor--;
+        const prev = log[cursor - 1], ready = role === state.turn;
+        if (log[cursor]?.at === at) log.splice(cursor, 1);
+        if (prev?.other === other && prev.host === host && prev.count === state.strokes && prev.ready === ready) continue;
+        const same = prev && prev.other === other && prev.host === host && prev.at < at;
+        const hit = same && prev.ready && !ready && prev.count + 1 === state.strokes;
+        // The last flight is still arriving during the next player's backswing.
+        // Retain its time only across two consecutive certified strokes.
+        const arriving = same && !prev.ready && ready && prev.count + 1 === state.strokes ? prev.contact : undefined;
+        inTime(log, { at, host, other, count: state.strokes, ready,
+          yaw: Math.atan2(b.p[2] - a.p[2], b.p[0] - a.p[0]), ...(hit ? { contact: at + 550_000 } : {}),
+          ...(arriving !== undefined ? { arriving } : {}) });
+      }
+    }
+    for (const [id,t] of this.tracks) if (!seen.has(id) && t.exchanges?.at(-1)?.other)
+      inTime(t.exchanges, { at, other: '', host: '', count: 0, ready: false, yaw: 0 });
   }
 
   /** `t` (world time µs): a node on a course is where its course has it then (K4); without, where it was placed. */
@@ -1279,7 +1336,7 @@ export class V2Bridge {
       }
       // (nobody's body is one the world has as a thing; a Soul's own kind of body is a Soul's, also while its link is not read)
       out.push({ node: id, entity, soul, ...(n.soul || /:body$/.test(n.kind.split('@')[0]) ? {} : { empty: true as const }), name: nameOf(id, n), description: n.description ?? '', samples: toItsLanding(offTheLine(t.samples, t.seatMoves), t.seatMoves), heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
-        ...(t.standing ? { standing: t.standing } : {}), ...(t.onGround ? { onGround: t.onGround } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });
+        ...(t.standing ? { standing: t.standing } : {}), ...(t.onGround ? { onGround: t.onGround } : {}), ...(t.exchanges ? { exchanges: t.exchanges } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });
     }
     this.sitDown(out);
     this.nativeBodies=new Map(out.map(b=>[b.node,b.entity]));
@@ -1454,6 +1511,7 @@ export class V2Bridge {
       let o = 0;
       while (t.onGround && o + 1 < t.onGround.length && t.onGround[o + 1].at < cut) o++;
       if (o) t.onGround!.splice(0, o);
+      while (t.exchanges && t.exchanges.length > 1 && t.exchanges[1].at < cut) t.exchanges.shift();
       t.said = t.said.filter((l) => l.tick >= first);
       t.gestures = t.gestures.filter((g) => g.end >= cut);
       if (t.seatMoves) t.seatMoves = t.seatMoves.filter((m) => Math.max(m.end, glideOf(m)?.[1] ?? -Infinity, m.kind === 'rise' ? riseLand(m) : -Infinity) >= cut);
