@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { GENERATORS, type Value } from '@souls/generators';
 import { buildingFacadeSlots, type BuildingLayout } from '../../../../packages/generators/src/building.ts';
-import { Builder, hashStr, type Finish } from './building-kit.ts';
+import { Builder, hashStr, type Finish, capSharedGeometries } from './building-kit.ts';
 import { buildingBuffers, beam, col, FACADE, FLOOR0, SLAB, type BuildingJob, type BuildingBuffers } from './building-buffers.ts';
 export { buildingBuffers, type BuildingJob, type BuildingBuffers } from './building-buffers.ts';
 import { groundRealismFor } from './ground-palette.ts';
@@ -51,7 +51,7 @@ registerMesh({
       // the oldest template leaves the map past the cap; its soups' geometry belongs to the shared geometry cache
       // (building-kit.ts, which releases by its own cap), so a clone still drawing it is not disturbed. Decals are the
       // template's own: released here (a clone still drawing one uploads it again, as before).
-      if (templates.size >= TEMPLATE_CAP) { const [k, old] = templates.entries().next().value!; templates.delete(k); disposeOwnGeometry(old); }
+      while (templates.size >= templateCap) { const [k, old] = templates.entries().next().value!; templates.delete(k); disposeOwnGeometry(old); }
       templates.set(key, tpl);
     }
     const g = tpl.clone(true);
@@ -137,6 +137,9 @@ const templateKey = (ctx: Pick<MeshCtx, 'def' | 'params' | 'args'>, paint: strin
 
 /** Templates kept (Eden 2026 has 233 distinct ones; the old cap of 64 disposed every live building's geometry three times during its build). */
 const TEMPLATE_CAP = 512;
+let templateCap = TEMPLATE_CAP;
+/** #8120: keep only a few houses' shapes beside those that stand in the picture (a phone in a world with very many things). */
+export function keepFewBuildings(few: boolean): void { templateCap = few ? 4 : TEMPLATE_CAP; capSharedGeometries(few ? 96 : undefined); }
 function disposeOwnGeometry(g: THREE.Object3D) { g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.geometry.userData.sharedKey) m.geometry.dispose(); }); }
 
 // ---------------------------------------------------------------- the drawing
