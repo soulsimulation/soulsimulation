@@ -18,12 +18,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildingDoorFits } from '../../../../packages/generators/src/index.ts';
+import { DOOR_NARROWEST } from '../../../../packages/generators/src/door-frame.ts';
 import { coreLibrary } from '../../../../packages/world-compiler/src/index.ts';
 
 const CHECK = process.argv.includes('--check');
 const OUT = '.local/import-eden/buildings';
-/** The narrowest doorway a core/door@2 fits (door-fit.ts NARROWEST): a narrower one stays bare. */
-const NARROWEST = 0.96;
 /** Apart enough that no building's bake reaches another's (the largest core building is about 40 m). */
 const SPACING = 120;
 
@@ -65,7 +64,7 @@ targets.forEach(({ d }, k) => {
   const tmp = `$b${k}`;
   ops.push({ op: 'place', tmp, def: d.ref.replace(/^core-/, 'core/'), name: `b${k}`, p: [((k % 8) - 4) * SPACING, (Math.floor(k / 8) - 4) * SPACING] });
   for (const f of buildingDoorFits(defaults(d), d.make.args ?? {}, { p: [0, 0], r: 0 })) {
-    if (f.width < NARROWEST) continue;
+    if (f.width < DOOR_NARROWEST) continue;
     ops.push({ op: 'place', def: 'core/door@2', in: { parent: tmp }, name: `b${k}-door-${f.opening}`, p: [f.p[0], f.y ?? 0, f.p[1]], r: f.r, params: { sx: f.sx, sy: f.sy }, state: { open: true } });
   }
 });
