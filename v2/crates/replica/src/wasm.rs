@@ -1866,7 +1866,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         for (id, h) in &nodes {
             owners.extend(h.owned.iter().map(|o| (o.link, (*id, Rc::clone(o)))));
         }
-        for op in ops {
+        for op in &ops {
             match op {
                 Op::LinkOut { link, field } => {
                     wanted.extend(owners.get(link).map(|(at, _)| (*at, *field)));
