@@ -28,7 +28,7 @@ export class StreamPlayer {
   played(b) {
     const k = Number(text(b));
     this.n++; this.last = k;
-    return JSON.stringify({ number: k, from: k * ${PERIOD_US}, to: (k + 1) * ${PERIOD_US}, version: k + 1, hash: true });
+    return JSON.stringify({ number: k, from: k * ${PERIOD_US}, to: (k + 1) * ${PERIOD_US}, version: k + 2, hash: true });
   }
   play(b) { return this.played(b); }
   playDeferred(b) { return this.played(b); }
@@ -55,14 +55,15 @@ const words = (rows: [[Uint8Array, number], string][]) => encode(rows.map(([r, w
 test('a creator\'s name, aliases and description reach the page, and a new name comes with its part', async () => {
   const g = globalThis as unknown as Record<string, unknown>;
   g.__snapshot = encode([new Map<number, unknown>([[1, ROOT], [2, 'world']]), place(NAME), part]);
-  // Part 0 renames the place: it is the one node the part changed.
-  g.__query = (q: Uint8Array) => {
-    const m = decode(q, { useMaps: true }) as Map<number, unknown>;
-    if (m.get(1) === 5) return encode([[PLACE, 0]]);
-    if (m.get(1) === 7) return encode([place(RENAMED)]);
-    return encode(place(RENAMED));
+  // The baseline gives every node version 1; part 0 (version 2) renames the place: it is the one node the part changed.
+  const world = new Map<number, unknown>([[1, ROOT], [2, 'world']]);
+  g.__query = (q: Uint8Array, last: number) => {
+    const m = decode(q, { useMaps: true }) as Map<number, unknown>, now = place(last >= 0 ? RENAMED : NAME);
+    if (m.get(1) === 5) return encode(m.get(2) === 0 ? [[ROOT, 1], [PART, 1], [PLACE, last >= 0 ? 2 : 1]] : [[PLACE, 2]]);
+    if (m.get(1) === 7) return encode((m.get(2) as [Uint8Array, number][]).map(([, n]) => (n === ROOT[1] ? world : n === PART[1] ? part : now)));
+    return encode(now);
   };
-  const baseline = encode(new Map([[3, new Map([[1, 0]])]]));
+  const baseline = encode(new Map([[3, new Map([[1, 1]])]]));
   const generation = createHash('sha256').update(baseline).digest('hex');
   let newest: number | null = null;
   const pointer = () => JSON.stringify({ newest, newestTo: newest === null ? null : (newest + 1) * PERIOD_US, period: PERIOD_US, anchorWorld: 0, anchorWallMs: Date.now(), header: 'h', baseline: generation, generation });

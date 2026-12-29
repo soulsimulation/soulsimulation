@@ -43,7 +43,7 @@ export class StreamPlayer {
   static fromBaseline() { return new StreamPlayer(); }
   n = w().start;
   next() { return BigInt(this.n); }
-  play() { const k = this.n++; w().play(k); return JSON.stringify({ number: k, from: w().t0 + k * w().period, to: w().t0 + (k + 1) * w().period, version: k + 1, hash: true }); }
+  play() { const k = this.n++; w().play(k); return JSON.stringify({ number: k, from: w().t0 + k * w().period, to: w().t0 + (k + 1) * w().period, version: k + 2, hash: true }); }
   playDeferred(b) { return this.play(b); }
   verify() {}
   query(q) { return w().query(q); }
@@ -114,13 +114,14 @@ async function play(kind: string, more: Change[], { step = 50, things: asked = [
     entries: [m({ 2: T0 + REST * 1000, 9: m({ 1: 1, 3: idv(LOAD), 6: m({ 1: [idv(GROUND)], 2: [X, 0, Z], 3: turn }) }) })] },
     { at: released, entries: [said('souls:released', released, releasedHolds)] }, ...more].sort((a, b) => a.at - b.at);
   const inPart = (at: number, k: number) => at > k * 500 && at <= (k + 1) * 500;
-  const changed = new Map<number, number>(), raw: unknown[][][] = [], drawable: Set<string>[] = [];
+  // as the engine's: the baseline gives every node its version (1), part k the ones it changes k + 2
+  const changed = new Map<number, number>([...nodes.keys()].map((n) => [n, 1])), raw: unknown[][][] = [], drawable: Set<string>[] = [];
   const world = {
     t0: T0, period: PERIOD_US, samples: [] as unknown[][], start: 0,
     play(k: number) {
       for (const c of changes.filter((c) => inPart(c.at, k))) {
-        for (const r of c.set ?? []) { const n = (r.get(1) as [Uint8Array, number])[1]; nodes.set(n, r); changed.set(n, k + 1); }
-        for (const n of c.remove ?? []) { nodes.delete(n); changed.set(n, k + 1); }
+        for (const r of c.set ?? []) { const n = (r.get(1) as [Uint8Array, number])[1]; nodes.set(n, r); changed.set(n, k + 2); }
+        for (const n of c.remove ?? []) { nodes.delete(n); changed.set(n, k + 2); }
       }
       this.samples = Array.from({ length: 10 }, (_, i) => k * 500 + (i + 1) * 50).filter((ms) => ms <= REST)
         .map((ms) => [key(CREW), key(under), null, T0 + ms * 1000, X, Math.round(height(ms) * 1e6), Z, UPRIGHT]);
@@ -158,7 +159,7 @@ async function play(kind: string, more: Change[], { step = 50, things: asked = [
   inner.model = model; inner.seq = 0; layer.active = true;
 
   const id = entityId(key(LOAD)), events: string[] = [], frames: Frame[] = [];
-  const generationAt = (k: number) => { const baseline = encode(m({ 3: m({ 1: k }) })); return { baseline, generation: createHash('sha256').update(baseline).digest('hex') }; };
+  const generationAt = (k: number) => { const baseline = encode(m({ 3: m({ 1: k + 1 }) })); return { baseline, generation: createHash('sha256').update(baseline).digest('hex') }; };
   let { baseline, generation } = generationAt(0), newest = -1, drawnNow = from;
   const due = (ms: number) => Math.min(PARTS - 1, Math.floor((ms + 1100) / 500) - 1);
   newest = from ? due(from) : -1;
