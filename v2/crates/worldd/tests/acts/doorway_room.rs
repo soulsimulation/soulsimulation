@@ -170,21 +170,23 @@ fn i11875_who_stands_idle_at_a_way_through_makes_room() {
     }
 }
 
-/// One who is to stay in the doorway is not moved: whoever wants through gets past, or is told that there is no way, and
-/// who is in it.
+/// One who is to stay in the doorway or where the stairs land is not moved: whoever wants through gets past, or is told
+/// that there is no way, and who is in it.
 #[test]
 fn i11875_who_is_to_stay_in_a_doorway_stays() {
     use Who::{Nobody, Stays};
     let mut refused = 0;
-    for (back, at) in [
-        (true, [Stays, Nobody]),
-        (false, [Nobody, Stays]),
-        (true, [Stays, Stays]),
-        (false, [Stays, Stays]),
+    for (stairs, back, at) in [
+        (false, true, [Stays, Nobody]),
+        (false, false, [Nobody, Stays]),
+        (false, true, [Stays, Stays]),
+        (false, false, [Stays, Stays]),
+        (true, true, [Stays, Nobody]),
+        (true, false, [Nobody, Stays]),
     ] {
-        let (how, took, by) = through(false, back, at);
+        let (how, took, by) = through(stairs, back, at);
         println!(
-            "#11875 back {back}, {at:?}: {how:?} after {} ms by {by:?}",
+            "#11875 stairs {stairs}, back {back}, {at:?}: {how:?} after {} ms by {by:?}",
             took / 1000
         );
         if how.is_err() {
@@ -195,5 +197,5 @@ fn i11875_who_is_to_stay_in_a_doorway_stays() {
             assert!(by.contains(&stays), "back {back}, {at:?}: {by:?} are named");
         }
     }
-    assert!(refused > 0, "one of them closes the door");
+    assert!(refused > 0, "one of them closes the way");
 }
