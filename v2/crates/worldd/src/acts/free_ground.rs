@@ -15,6 +15,10 @@ const SPARE: i64 = 150_000;
 /// How far off a place is looked for at most, and how far one ring is from the next, µm.
 const FAR: i64 = 3_000_000;
 const RING: i64 = 500_000;
+/// How far off its own place a body that stands beyond the map's edge is judged from, and in what steps it is looked for,
+/// µm: the map ends 60 mm short of where a body would touch what stands there.
+const EDGE: i64 = 120_000;
+const EDGE_STEP: i64 = 40_000;
 /// How far off another body may stand and still reach into a stretch looked at, µm: the farthest place, and two bodies'
 /// lengths.
 const NEAR: i64 = FAR + 4_500_000;
@@ -108,6 +112,7 @@ impl Sight<'_> {
             return None;
         }
         let (node, at) = (sim::walk::node_of(me), me.pose.position);
+        let stands = at;
         let metre = |q: replica::pose::Quat| q.rotate(Vec3::new(1_000_000, 0, 0)).ok();
         let ahead = metre(mine.faces)?;
         let mut near: Vec<Other> = Vec::new();
@@ -134,9 +139,14 @@ impl Sight<'_> {
         let gap = |l: Line, (_, other, r): &Other| apart(l, *other) - radius - r;
         let free = |l: Line, spare: i64| near.iter().all(|o| gap(l, o) >= spare);
         self.with_view(mine.body, |view| {
-            if !view.on_map(node, at) {
-                return None;
-            }
+            // The map ends a hand's width from what stands on the ground: one who stands nearer to it than that is judged
+            // from the ground beside it. With none so near, the world does not know the ground there.
+            let near_by = || {
+                let ways = (1..=EDGE / EDGE_STEP).flat_map(|k| TURNS.map(|t| (k, t)));
+                ways.map(|(k, t)| along(at, turned(ahead, t), k * EDGE_STEP))
+                    .find(|p| view.on_map(node, *p))
+            };
+            let at = Some(at).filter(|p| view.on_map(node, *p)).or_else(near_by)?;
             let here = line(at, ahead);
             if free(here, 0) && (again || clear(view, node, here)) {
                 return Some(Free::Here);
@@ -146,7 +156,7 @@ impl Sight<'_> {
                 free(l, SPARE) && clear(view, node, l)
             };
             let there = |p: Vec3, faces: Vec3| Free::There {
-                by: Vec3::new(p.x - at.x, 0, p.z - at.z),
+                by: Vec3::new(p.x - stands.x, 0, p.z - stands.z),
                 faces,
             };
             let ways = |turns: &'static [usize]| turns.iter().map(move |&k| turned(ahead, k));

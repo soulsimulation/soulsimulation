@@ -4468,6 +4468,30 @@ impl Forms {
         self.handle(w, run, next, now);
     }
 
+    /// Whether run `run`'s body goes down as `down` where it stands, for the step it is at (#11864); else it was sent to
+    /// free ground close by first, or its act is refused.
+    fn goes_down<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        run: RunId,
+        down: free_ground::Down,
+        now: Micros,
+    ) -> bool {
+        let at = self.runs.get(&run).and_then(|fr| fr.runner.at());
+        let Some(step) = at.filter(|step| !self.is_down_for(run, *step)) else {
+            return true;
+        };
+        match self.before_down(w, run, (step, down)) {
+            free_ground::Before::Down => return true,
+            free_ground::Before::Refused(r) => self.refused(w, run, r, now),
+            free_ground::Before::Walk(walk) => {
+                self.wake(w, run, Woke::First(walk), now);
+                self.due_again(run, now);
+            }
+        }
+        false
+    }
+
     /// Run `run` was given a walk it had not when its act was due: due again by all it has ahead.
     fn due_again(&mut self, run: RunId, now: Micros) {
         if let Some(fr) = self.runs.get_mut(&run) {
@@ -4950,6 +4974,10 @@ impl Forms {
             }
             // A ground posture where the body stands (C25, SA-G3): its legs held in that stance until a rise or a walk.
             Next::Settle { lie } => {
+                // #11864: a body lies down on free ground, as for a move on it.
+                if lie && !self.goes_down(w, run, free_ground::Down::Lies, now) {
+                    return;
+                }
                 let stance = if lie {
                     crate::controller::Stance::Lie
                 } else {
@@ -5188,23 +5216,12 @@ impl Forms {
                 }
                 // #11864: nor is it made where another body or a thing takes the ground its body needs: the body walks to
                 // free ground close by first.
-                if node == body
-                    && let Some(step) = fr.runner.at()
-                {
+                if node == body {
                     fr.goes = fr.goes.filter(|_| found.ground);
                     if let Some(down) = free_ground::Down::of(&found).filter(|_| !in_slot)
-                        && !self.is_down_for(run, step)
+                        && !self.goes_down(w, run, down, now)
                     {
-                        match self.before_down(w, run, (step, down)) {
-                            free_ground::Before::Down => {}
-                            free_ground::Before::Refused(r) => {
-                                return self.refused(w, run, r, now);
-                            }
-                            free_ground::Before::Walk(walk) => {
-                                self.wake(w, run, Woke::First(walk), now);
-                                return self.due_again(run, now);
-                            }
-                        }
+                        return;
                     }
                 }
                 let Some(fr) = self.runs.get_mut(&run) else {

@@ -2,7 +2,8 @@
 //! ground it stands on is only as wide as its feet. Three who watched the stars half a metre apart lay down through each
 //! other, with their feet in a fire.
 //!
-//! - **When.** Before a move that is made on the ground (`Move::ground`) starts, and before an act of the body's own that
+//! - **When.** Before a move that is made on the ground (`Move::ground`) starts, before a body lies down where it stands
+//!   (`Step::Settle`), and before an act of the body's own that
 //!   ends in a posture on the ground is done. Asked once for each: a move that repeats finds its body where it lies.
 //! - **What it needs.** The stretch its body takes there ([`Down::along`]), as wide as the body, clear of what stands on
 //!   the ground, of doorways and of every other body: one that stands or goes by takes its own round, one that is down, or
@@ -24,6 +25,7 @@ use skills::form_runner::{self, Step};
 
 use super::amounts::of_kind;
 use super::{FormRun, Forms, World, name, plain};
+use crate::controller::Stance;
 use crate::moves::Reach;
 
 /// The refusal of an act that goes down on the ground where there is no room for it.
@@ -137,6 +139,11 @@ impl Forms {
                 continue;
             }
             let read = || {
+                // One that settled in a posture (`Step::Settle`) has it for its stance; its fields say nothing of it.
+                if self.settled.contains_key(&b.id) {
+                    let lies = w.controller.input(b.id)?.stance == Stance::Lie;
+                    return Some(if lies { Down::Lies } else { Down::Sits });
+                }
                 let node = w.tree.node(w.tree.handle(b.id)?)?;
                 let field = of_kind(&self.postures, node.kind().as_str())?;
                 Down::posture(node.fields().get(field)?)

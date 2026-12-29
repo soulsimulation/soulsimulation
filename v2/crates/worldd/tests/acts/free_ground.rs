@@ -20,18 +20,20 @@ fn at(x: i64, z: i64) -> Vec3 {
     Vec3::new(mid().x + x * 1000, 0, mid().z + z * 1000)
 }
 
-/// One act on the back, one face down, each half a minute.
+/// One act on the back, one face down, one that lies down where the body stands, each half a minute.
 fn walker() -> Json {
-    let act = |form: &str, mv: &str| {
+    let act = |form: &str, steps: &str| {
         format!(
-            r#""{form}": {{ "who": "anyone", "starts": "act", "needs": [],
-              "steps": [{{ "step": "move", "move": "{mv}", "for_s": 30 }}], "effects": [] }}"#
+            r#""{form}": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [{steps}], "effects": [] }}"#
         )
     };
+    let made = |mv: &str| format!(r#"{{ "step": "move", "move": "{mv}", "for_s": 30 }}"#);
+    let lies = r#"{ "step": "settle", "posture": "lie" }, { "step": "wait", "us": 30000000 }"#;
     parse(&format!(
-        r#"{{ "format": "souls-entry/1", "kind": "{WALKER}", "owner": "thing", "forms": {{ {}, {} }} }}"#,
-        act("gaze", "stargaze"),
-        act("press", "push_ups")
+        r#"{{ "format": "souls-entry/1", "kind": "{WALKER}", "owner": "thing", "forms": {{ {}, {}, {} }} }}"#,
+        act("gaze", &made("stargaze")),
+        act("press", &made("push_ups")),
+        act("nap", lies)
     ))
     .unwrap()
 }
@@ -116,7 +118,11 @@ fn along(p: &Pose, ends: [i64; 2]) -> Vec<Vec3> {
         .collect()
 }
 
-const FORMS: [(&str, [i64; 2]); 2] = [("gaze", [-HALF, HALF]), ("press", [0, 2 * HALF])];
+const FORMS: [(&str, [i64; 2]); 3] = [
+    ("gaze", [-HALF, HALF]),
+    ("press", [0, 2 * HALF]),
+    ("nap", [-HALF, HALF]),
+];
 
 /// Three who stand 0.45 m apart lie side by side, no body through another, and so do three at push-ups.
 #[test]
@@ -146,19 +152,22 @@ fn i11864_three_who_stand_close_lie_beside_each_other() {
 /// One whose legs or head would lie in what stands before it doesn't lie in it.
 #[test]
 fn i11864_nobody_lies_down_in_what_stands_there() {
-    // 0.6 m square, its near side 0.7 m before the body.
-    let fire = [1_000, 0, 300, 300];
-    for (form, ends) in FORMS {
+    // 0.6 m square, its near side 0.7 m before the body; and 0.3 m, nearer than a walk ends.
+    for (form, ends, middle) in FORMS
+        .into_iter()
+        .flat_map(|(form, ends)| [1_000, 600].map(|middle| (form, ends, middle)))
+    {
+        let fire = [middle, 0, 300, 300];
         let got = did(form, &[fire], &[at(0, 0)]);
         let (how, p) = &got[0];
         println!(
-            "#11864 | {form}, by a fire | {how:?} at {:?} facing {:?} |",
+            "#11864 | {form}, by a fire {middle} mm off | {how:?} at {:?} facing {:?} |",
             p.position, p.orientation
         );
         assert!(how.is_ok(), "{form}: {how:?}");
         for q in along(p, ends) {
             let off = |v: i64, m: i64| (v - m).abs() - 300_000;
-            let gap = off(q.x, at(1_000, 0).x).max(off(q.z, at(0, 0).z));
+            let gap = off(q.x, at(middle, 0).x).max(off(q.z, at(0, 0).z));
             assert!(gap >= RADIUS - 10_000, "{form}: {gap} µm from it at {q:?}");
         }
     }

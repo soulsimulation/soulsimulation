@@ -2612,7 +2612,7 @@ pub enum Woke {
     /// Others keep the body from the place it walks to (#10315): that walk is planned again from where it stands
     /// ([`Runner::place_walk`]).
     Crowded,
-    /// The body walks this step first, then makes the move the runner asked for (#11864).
+    /// The body walks this step first, then makes the move, or takes the posture, the runner asked for (#11864).
     First(Step),
     /// The Soul leaves the run.
     Leave,
@@ -3433,8 +3433,8 @@ impl Runner {
         match (why, step) {
             (Woke::Planning, Some(Step::WalkTo { .. }) | None) if self.planning => self.begin(host),
             (Woke::Start, _) if self.at == 0 && self.timer.is_none() => self.begin(host),
-            // The world has the body walk to free ground before the move it asked for (#11864).
-            (Woke::First(walk), Some(Step::Move { .. })) => {
+            // The world has the body walk to free ground before the step it asked for (#11864).
+            (Woke::First(walk), Some(Step::Move { .. } | Step::Settle { .. })) => {
                 self.steps.insert(self.at, walk);
                 self.hand = self.hand.map(|h| h + usize::from(h >= self.at));
                 if let Some(t) = self.timer.take() {
