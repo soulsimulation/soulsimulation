@@ -51,7 +51,7 @@ export type BootSocket = { url: string; ws: WebSocket; queue: unknown[]; hello: 
  *  exact anonymous hello the page's Connection would send) open the world's socket and say hello, so the page's first
  *  round trips to the server all leave at once instead of one after another (research B, 2026-10-19). */
 export function entryPrefetchScript(base: string, oldKeys: readonly string[] = OLD_WORLD_KEYS, hello?: string): string {
-  return `(function(){try{var b=${JSON.stringify(base)},k=(${worldKeyFrom.toString()})(location.pathname,b);`
+  return `(function(){try{if(window.__soulsHeld)return;var b=${JSON.stringify(base)},k=(${worldKeyFrom.toString()})(location.pathname,b);`
     // page arrival: a page the new engine runs reads its stream through the replica (WASM, immutable by version), which
     // its stream worker fetched only once the page's code had run (~1.8 s in, then the WASM after the glue); fetched
     // now, both are in the HTTP cache when the worker asks for them. Same URLs and defaults as the worker's own requests.
