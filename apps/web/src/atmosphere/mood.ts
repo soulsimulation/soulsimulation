@@ -11,8 +11,8 @@ export type Mood = {
   sunStrength: number; lightStrength: number;
   /** Metres one sees in clear air, or null for the page's own. */
   sight: number | null;
-  /** #11978: the moon's colour and its width times the page's own, null for the page's own moon. */
-  moon: { colour: THREE.Color; size: number } | null;
+  /** #11978: the moon's colour, its width times the page's own, and how much of its face is lit (null: as the date has it), null for the page's own moon. */
+  moon: { colour: THREE.Color; size: number; lit: number | null } | null;
   /** Times the page's own stars and Milky Way. */
   stars: number;
   /** Northern lights: their colour, what it fades into upward, and how strong (1: well seen on a clear night). */
@@ -24,7 +24,7 @@ const MOON = new THREE.Color().setRGB(.96, .94, .88), LOW = 0x3dff9a, TOP = 0x7a
 /** The mood the rows say, or null for none. A row the page does not know is left out: the world checks what is written. */
 export function moodOf(rows: unknown): Mood | null {
   const m: Mood = { zenith: null, horizon: null, haze: null, sun: null, light: null, sunStrength: 1, lightStrength: 1, sight: null, moon: null, stars: 1, aurora: null };
-  const moon = () => (m.moon ??= { colour: MOON.clone(), size: 1 }), aurora = () => (m.aurora ??= { low: new THREE.Color(LOW), top: new THREE.Color(TOP), strength: 1 });
+  const moon = () => (m.moon ??= { colour: MOON.clone(), size: 1, lit: null }), aurora = () => (m.aurora ??= { low: new THREE.Color(LOW), top: new THREE.Color(TOP), strength: 1 });
   let any = false;
   for (const row of Array.isArray(rows) ? rows : []) {
     if (!Array.isArray(row) || typeof row[1] !== 'number' || !Number.isFinite(row[1])) continue;
@@ -36,6 +36,7 @@ export function moodOf(rows: unknown): Mood | null {
     else if (name === 'mood:sight' && x > 0) m.sight = x;
     else if (name === 'mood:moon') moon().colour = rgb();
     else if (name === 'mood:moon-size' && x > 0) moon().size = x / 100;
+    else if (name === 'mood:moon-lit') moon().lit = Math.max(0, Math.min(1, x / 100));
     else if (name === 'mood:stars') m.stars = Math.max(0, x / 100);
     else if (name === 'mood:aurora') aurora().low = rgb();
     else if (name === 'mood:aurora-top') aurora().top = rgb();
@@ -59,9 +60,9 @@ const luma = (c: THREE.Color) => .2126 * c.r + .7152 * c.g + .0722 * c.b;
 /** The colour given as it is drawn over `own`, the page's: dimmed with the day, but a dark one no further than to what the page's own sky
  * has there, or a deep violet would be black long before the sky is (#11978). */
 const given = (c: THREE.Color, own: THREE.Color, day: number) => { const l = luma(c); return t.copy(c).multiplyScalar(Math.max(lit(day), Math.min(1, luma(own) / Math.max(l, 1e-5)))); };
-/** Mixed as the eye sees it, by steps of brightness and not by amounts of light: a tenth of a pale sky is a tenth paler, where the same
- * tenth of its light alone made a deep violet grey (#11978). */
-const seen = (a: number, b: number, k: number) => (Math.sqrt(a) * (1 - k) + Math.sqrt(b) * k) ** 2;
+/** Toward the darker, mixed as the eye sees it, by steps of brightness and not by amounts of light: a tenth of a pale sky is a tenth paler,
+ * where the same tenth of its light alone made a deep violet grey (#11978). Toward the lighter by light, which there comes nearer. */
+const seen = (a: number, b: number, k: number) => (b < a ? (Math.sqrt(a) * (1 - k) + Math.sqrt(b) * k) ** 2 : a + (b - a) * k);
 const mix = (into: THREE.Color, to: THREE.Color, k: number) => { into.setRGB(seen(into.r, to.r, k), seen(into.g, to.g, k), seen(into.b, to.b, k)); };
 /** The sky's and the air's colours, over what the weather made of them: clouds grey a sky of one's own as any other, and a
  * thick fog hides it, but the haze keeps its colour in both (a yellow fog is yellow). */
@@ -113,6 +114,20 @@ export class MoodLight {
 }
 
 const TURN = Math.PI * 2, smooth = (a: number, b: number, x: number) => { const k = Math.max(0, Math.min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+const side = new THREE.Vector3(), DEG = 180 / Math.PI;
+/** A moon of a creator's own as the sky's program reads it. It is seen from when its upper rim is, however wide it is, and not from when
+ * its middle is up. Where its phase is given, the light still falls from the sun's side, only from as far round as that phase wants. */
+export function ownMoon(a: NonNullable<Mood['moon']>, usual: number, b: { moon: THREE.Vector3; sun: THREE.Vector3; illumination: number }, seen: number, u: { uMoonOwn: { value: THREE.Vector4 }; uMoonSun: { value: THREE.Vector4 }; uMoonUp: { value: number } }): void {
+  const r = usual * a.size, up = Math.asin(Math.max(-1, Math.min(1, b.moon.y))) * DEG + Math.max(0, r - usual) * DEG;
+  u.uMoonOwn.value.set(a.colour.r, a.colour.g, a.colour.b, r); u.uMoonUp.value = smooth(-1.5, 1.5, up) * seen;
+  side.copy(b.sun).normalize();
+  if (a.lit !== null) {
+    const facing = 2 * a.lit - 1; side.addScaledVector(b.moon, -side.dot(b.moon));
+    if (side.lengthSq() < 1e-6) side.set(b.moon.z, 0, -b.moon.x);
+    side.normalize().multiplyScalar(Math.sqrt(1 - facing * facing)).addScaledVector(b.moon, -facing);
+  }
+  u.uMoonSun.value.set(side.x, side.y, side.z, a.lit ?? b.illumination);
+}
 /** Northern lights as the sky's program reads them (sky.ts): from dusk to dawn, by day only what is asked over 1 and faintly, thin
  * under cloud and fog. A curtain takes minutes to go its way; each turn starts again where it began, so nothing ever jumps. */
 export function northernLights(a: NonNullable<Mood['aurora']>, u: { uAurora: { value: THREE.Vector4 }; uAuroraTop: { value: THREE.Color }; uAuroraAt: { value: THREE.Vector4 } }, day: number, cloud: number, fog: number, seconds: number): void {

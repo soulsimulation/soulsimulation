@@ -204,6 +204,7 @@ async fn a_creator_gives_the_world_a_mood_and_an_undo_takes_it_back() {
         ("mood:zenith", 0x2a_1150),
         ("mood:moon", 0xf4_efe2),
         ("mood:moon-size", 600),
+        ("mood:moon-lit", 100),
         ("mood:stars", 150),
         ("mood:aurora", 0x39_ff9c),
         ("mood:aurora-top", 0x7a_4dff),
