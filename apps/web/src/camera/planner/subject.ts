@@ -71,6 +71,8 @@ export type SubjectIn = {
   first?: { p: readonly number[]; share: number; /** Another Soul of the shot has its head out of the picture, or one who dances its feet. */ out?: true;
     /** Something goes on there: one of the scene's Souls speaks, tells or listens, or moves with the whole body. */ busy?: true;
     /** #11329: the drawn scene stands before the picture, or before one of its Souls. */ bad?: true };
+  /** #10945: with `direct`: who is near and how they face, and where pictures were taken from lately (interior.ts `Shows`). */
+  shows?: { faces: readonly number[]; used: readonly { eye: Vec3; dx: number; dz: number; far: number; ago: number }[] };
   /** C21 fix round: with `direct`, every Soul of this subject is in the picture already (Broadcast's stage looks): it
    *  is what is on screen, so a new lead is never cut to (#5771: a cut is for a new subject or scene); the camera moves
    *  to its shot from the view in hand. */

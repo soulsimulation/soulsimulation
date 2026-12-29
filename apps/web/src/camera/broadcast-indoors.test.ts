@@ -463,6 +463,26 @@ test('a place left because somebody came too near (#11164): not for one where an
   }
 });
 
+test('#10945: a place in a room is one that shows a face: of the other of two, when the lead looks at the wall; with that face hidden the lead is filmed all the same', () => {
+  const plans = new RoomPlans(room(6, 5)), lead: Vec3 = [0.6, 0, 2.5], other: Vec3 = [1.6, 0, 3.2], i = plans.map.roomAt(3, 1, 2.5);
+  const faces = [lead[0], lead[2], Math.PI, 1, other[0], other[2], 0, 1], turned = (e: Vec3) => Math.cos(Math.atan2(e[2] - other[2], e[0] - other[0]));
+  const place = (look: ReturnType<typeof drawn>) => { plans.look = look; plans.most = Infinity; const out: { best: Vantage | null } = { best: null }; for (const _ of plans.bodyView(i, [lead], null, Math.PI, [], other, out, null, null, 16 / 9, null, { faces, used: [] })) { /* all in one go */ } return out.best!.shot.anchor! as Vec3; };
+  const e = place(drawn([])); assert.ok(turned(e) > Math.cos(75 * Math.PI / 180), `${e}`);
+  assert.ok(place(drawn([[other[0] + 0.35, 1.2, other[2] - 0.4, other[0] + 0.4, 1.9, other[2] + 0.4]])));
+});
+test('#10945: of two who go on for five minutes in a small room no place comes again within half a minute, and none over and over', () => {
+  const plans = new RoomPlans(room(6, 5)), lead: Vec3 = [3, 0, 2.5], other: Vec3 = [3.8, 0, 2.9], i = plans.map.roomAt(3, 1, 2.5), taken: { eye: Vec3; dx: number; dz: number; far: number; t: number }[] = []; plans.look = drawn([]); plans.most = Infinity;
+  for (let t = 0; t < 300; t += 7.5) {
+    const out: { best: Vantage | null } = { best: null };
+    for (const _ of plans.bodyView(i, [lead], null, 0, [], other, out, null, null, 16 / 9, null, { faces: [lead[0], lead[2], 0, 1, other[0], other[2], 1, 1], used: taken.map((u) => ({ ...u, ago: t - u.t })) })) { /* all in one go */ }
+    const eye = out.best!.shot.anchor! as Vec3, x = lead[0] - eye[0], z = lead[2] - eye[2], far = Math.hypot(x, z);
+    taken.push({ eye, dx: x / far, dz: z / far, far, t: t + 7.5 });
+  }
+  const like = (a: typeof taken[0], b: typeof taken[0]) => Math.hypot(a.eye[0] - b.eye[0], a.eye[2] - b.eye[2]) < 0.8, times = taken.map((a) => taken.filter((b) => like(a, b)).length);
+  taken.forEach((a, k) => taken.slice(k + 1).forEach((b) => { if (b.t - 7.5 - a.t < 30) assert.ok(!like(a, b), `${a.eye} at ${a.t} and ${b.t} s`); }));
+  assert.ok(Math.max(...times) <= 6, `${times}`);
+});
+
 test('the one who sat down by the camera is in the next picture too (#11164): both whole while both fit, the lead alone when the other has gone, and no jump then', async () => {
   // (the lead stays; the other walks in, sits down 1.45 m from the lens, and 11 s after the camera has left goes out along the wall)
   let both = 0, frames = 0, left = 0; const bad: string[] = [];
@@ -547,7 +567,8 @@ test('the whole stage in a room: every scale under the cap at eye height, and a 
     }
     assert.ok(timetable || scales.size >= 2, `${[...scales]}`);
     assert.ok(Math.hypot(eye[0] - from![0], eye[2] - from![2]) > 1, `still behind the loudspeaker: ${eye}`);
-    assert.equal(after.length, 1, `cuts at ${after}`);
+    // (#10945: when a wide is asked and the Soul fills the picture from the place in hand, it is left for one not used lately; it was looked for before too, and the same one taken)
+    assert.ok(after.length === 1 || (after.length === 2 && after[1] - after[0] > 30), `cuts at ${after}`);
   }
 });
 
