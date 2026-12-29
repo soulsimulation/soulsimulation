@@ -801,7 +801,9 @@ this kind under one parent, not across the world: one signature per Soul per gue
 from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 100000000 mm (100 km).
 Once the body is farther away, or its client has been away for two minutes, the world takes the link down (a body whose
 walk to the thing ended a little farther off, beside whoever stood in its way, keeps it while it stands there) and
-keeps the words on the stand. When exactly one form lets go of that link without a step (its `who` is the link, its
+keeps the words on the stand. A thing in the body's own hands is always near it, and whoever had it in hand when the link
+was made is given nothing beyond the distance: with `"within_mm": 1` the link lasts as long as the thing is held, so a
+guitar set down, handed on or put in its stand is nobody's ([#11939](https://github.com/soulsimulation/soulsimulation/issues/11939)). When exactly one form lets go of that link without a step (its `who` is the link, its
 `steps` are empty and it unlinks it: a music stand's `stop`), the fields that form sets are set too, so a stand whose
 player has gone is silent and free. That form may do nothing else: one that also pays, makes or links something is not
 done by half, and nothing is set. With two such forms (a question is withdrawn, or marked answered) none is. A role with a place has its own distance rule.
@@ -1241,7 +1243,8 @@ entries.slot-narrowed`), and gets the release's other entries.
   sends next, its `leave` of the thing. It releases no one: each member leaves by its own leave, as ever. Only an
   entry whose roles are its links may say it.
 - **either_way** (#11808, optional): `true` on an act of two walks, to one end of the thing and to the other (a bridge's
-  `cross`): it is walked from the end the walker comes to and ends at the other, so asked again it goes back. Without it
+  `cross`): it is walked from the end the walker comes to and ends at the other, so asked again it goes back. Where the
+  far end is an area it ends on the ground past it (#11970), or by that end where nobody can stand there. Without it
   the two walks keep their written order, as a round or a procession wants.
 - **takes**: named arguments, typed `slot`, `part`, `thing`, `text`, `duration`, `count` or `placement` (one of the
   placement words below, chosen when the form is done; a `put` step's `place.at` may be such an argument). A `slot` or `thing` may

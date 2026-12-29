@@ -393,9 +393,48 @@ const reads = (d: Drawn, k: string): boolean => {
  *  body (`inHand`), and the layer's thing it is (`entityOf`). */
 const UNDER = ['parent', 'slot', 'slots', 'pos', 'rot', 'kind', 'soul', 'origin'] as const satisfies readonly (keyof NodeLike)[];
 
+/** Older kits can picture a holder and its contents together. Only split a literal copy:
+ *  every shape of the frame, then every shape of the item at one common vertical offset. */
+function picturesBoth(whole: StoredDef | undefined, frame: StoredDef, item: StoredDef): boolean {
+  const kit = (d?: StoredDef): unknown[] => {
+    const m = d?.make;
+    const shapes = m?.kind === 'gen' && m.gen === 'kit/2' ? obj(m.args)?.shapes : null;
+    return Array.isArray(shapes) ? shapes : [];
+  };
+  const a = kit(whole), b = kit(frame), c = kit(item);
+  if (!b.length || !c.length || a.length !== b.length + c.length || !sameRecord(a.slice(0, b.length), b)) return false;
+  let offset: number | undefined;
+  return c.every((part, i) => {
+    const p = obj(part), q = obj(a[b.length + i]);
+    if (!p || !q || !point(p.at) || !point(q.at)) return false;
+    const dy = q.at[1] - p.at[1];
+    offset ??= dy;
+    const { role: _role, ...shape } = p;
+    // An imported radian angle and one converted from millidegrees can differ in the last bit.
+    if (typeof shape.pitch === 'number' && typeof q.pitch === 'number' && Math.abs(shape.pitch - q.pitch) < 1e-12) shape.pitch = q.pitch;
+    return Math.abs(dy - offset) < 1e-6 && sameRecord({ ...shape, at: [p.at[0], q.at[1], p.at[2]] }, q);
+  });
+}
+
 /** What the stream says of the creator's kinds and the things of them, kept as parts arrive; `next` makes the diff. */
 export class CreatorKinds {
   private nodes = new Map<string, NodeLike>();
+  /** import-eden's first companion keeps this origin in a hand and after being put down. */
+  private readonly companions = new Map<string, string>();
+  private companion(was?: NodeLike, now?: NodeLike): void {
+    if (was?.origin === now?.origin && was?.gone === now?.gone && was?.kind === now?.kind && was?.def === now?.def) return;
+    if (was?.origin?.endsWith('-with-1')) { this.companions.delete(was.origin); this.due = null; }
+    if (now?.origin?.endsWith('-with-1') && !now.gone) { this.companions.set(now.origin, now.id); this.due = null; }
+  }
+  private frameOnly(n: NodeLike, original: string, model: NonNullable<LayerLike['model']>): Drawn | undefined {
+    if (!n.origin || n.def !== original || n.slots?.length !== 1 || n.slots[0][0] !== 1 || this.defs.has(n.kind)) return;
+    const id = this.companions.get(n.origin + '-with-1'), child = id && this.nodes.get(id);
+    if (!child || child.def !== plain(child.kind) || this.defs.has(child.kind)) return;
+    const item = this.shapes.get(child.kind), bytes = kindEntry(plain(n.kind));
+    if (!item || !bytes || isBox(item.def)) return;
+    const frame = this.shapes.get(n.kind) ?? kindDef(n.kind, bytes, true);
+    if (frame && picturesBoth(model.resolvedDef?.(original) as StoredDef | undefined, frame.def, item.def)) return frame;
+  }
   /** Defs by the full kind name they draw, and each definition node's full name. */
   private defs = new Map<string, Drawn>();
   private definers = new Map<string, string>();
@@ -658,6 +697,7 @@ export class CreatorKinds {
     const was = this.nodes.get(n.id);
     this.nodes.set(n.id, n);
     if (alike(was, n) || sameRecord(was, n)) return;
+    this.companion(was, n);
     if (!was) this.order.set(n.id, this.count++);
     if (was?.parent !== n.parent) {
       this.leave(was?.parent, n.id);
@@ -676,6 +716,7 @@ export class CreatorKinds {
     const eid = entityId(id);
     if (this.sent.has(eid)) this.loose.set(eid, id);
     this.leave(n.parent, id);
+    this.companion(n);
     this.nodes.delete(id); this.order.delete(id); this.settled.delete(id); this.unnamed.delete(id); this.due?.delete(id);
   }
   /** #9330: a thing of the scene in another of its model's looks (a blackboard, not the whiteboard) is drawn by that
@@ -815,6 +856,7 @@ export class CreatorKinds {
         const eid = n.origin, e = eid ? m.entities.get(eid) : undefined;
         if (!eid || !e?.def) return;
         const prior = this.replaced.get(eid);
+        self ??= this.frameOnly(n, prior?.original ?? e.def, m);
         // one of the creator's own kind (it says where it came from once it has a size of its own): by its definition, in its state
         const mine = this.defs.get(by);
         if (!self && mine && !('plan' in mine) && !n.def && e.def.startsWith('v2-')) self = mine;

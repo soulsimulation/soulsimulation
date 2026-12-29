@@ -10,9 +10,9 @@ const repo = (file: string) => readFileSync(new URL(`../../../${file}`, import.m
 const fenced = (md: string) => [...md.matchAll(/```text\n([^\n]*instructions\.md[^\n]*)\n```/g)].map((m) => m[1]);
 
 test('#6565: the home page, the New Soul dialog, /docs and the README give Eden the same line', () => {
-  const eden = { slug: 'eden', name: 'Eden 2026', basePath: '/w/eden' };
+  const eden = { slug: 'eden', name: 'Eden', basePath: '/w/eden' };
   const dialog = agentOnboarding('https://soul.game/w/eden/', eden.name).text;
-  assert.equal(dialog, 'Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026.');
+  assert.equal(dialog, 'Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden.');
   const home = heroWorld([{ slug: 'mars', name: 'Mars', url: '/w/mars/', basePath: '/w/mars' }, { ...eden, url: '/w/eden/' }]);
   assert.equal(home && agentOnboarding('https://soul.game' + home.basePath, home.name).text, dialog, 'the home page\'s dialog: Eden, wherever it is listed');
   assert.deepEqual(fenced(repo('README.md')), [dialog], 'the README');
@@ -27,7 +27,7 @@ test('#6565: with no Eden the home page\'s dialog is for the first listed world'
 });
 
 test('#7784: New Soul\'s line never asks about looks; a look is something an owner finds later (`help looks`)', () => {
-  for (const line of [agentOnboarding('https://soul.game/w/eden/', 'Eden 2026').text, agentOnboarding('https://soul.game/w/eden/', 'Eden 2026', null, 'Juniper').text])
+  for (const line of [agentOnboarding('https://soul.game/w/eden/', 'Eden').text, agentOnboarding('https://soul.game/w/eden/', 'Eden', null, 'Juniper').text])
     assert.doesNotMatch(line, /\blooks?\b|photo|appearance|`look set`/i, line);
 });
 

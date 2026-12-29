@@ -36,7 +36,7 @@ import {recordedSleepPose} from './recorded-sleep-pose.ts';
 import {itemPoseOf} from '../../engine/items/presentation.ts';
 import { FixtureViews } from './fixtures.ts';
 import type { Unders } from './plate-thing.ts';
-import { GAIT_ACTS, GESTURE_FADE, HumanViews, IDLE_VARIETY_ONSET, REACH_LEAN_OUT, REACH_TURN, REST_ACTS, pointAimOf, reachAlong, type Hands, type Place, type ReachLeft, type SampledHuman, type SeatGlide, type LayGlide, LAY_END, type HumanViewer, type RigCreationBudget } from './humans.ts';
+import { GAIT_ACTS, GESTURE_FADE, HumanViews, IDLE_VARIETY_ONSET, REACH_LEAN_OUT, REACH_TURN, REST_ACTS, pointAimOf, reachAlong, type Hands, type Place, type ReachLeft, type SampledHuman, type SeatGlide, type LayGlide, LAY_END, strumWith, type HumanViewer, type RigCreationBudget } from './humans.ts';
 import { stoopsOf, type Stoop } from './stoop.ts';
 import { takeLog, type LogLine, type TakeStep } from './take-log.ts';
 import type { Template } from './people.ts';
@@ -52,6 +52,10 @@ import { juggledHands, pedallingFeet, steeringHands } from './recorded-games.ts'
 import { lieInOf, type LieIn } from './lie-in.ts';
 import {matchedStairFlights,type SupplementalStair} from './stair-frame.ts';
 import type {NativeBoatViews} from './native-boat.ts';
+
+/** #11483: how a held guitar or bass is played is in a file of its own (held-strum.ts), fetched once a body has one in its hand. */
+let strums: typeof import('./held-strum.ts') | undefined, strumsAsked: Promise<void> | undefined;
+export const strumReady = (): Promise<void> => strumsAsked ??= import('./held-strum.ts').then((m) => { strumWith(strums = m); }, () => {});
 
 const HAND_RECORDS = [['handActuator', 'handActuator'], ['handTransferV1', 'transfer'], ['wateringV1', 'watering'],
   ['letGoV1', 'letGo'], ['cupV1', 'cup']] as const;
@@ -1182,6 +1186,14 @@ export class TakePeople {
       const juggled=juggledHands(e.state,this.take.startTick+frame.tick,e.p,e.yaw);if(juggled)person.hands=juggled; // #5064: both hand targets from the juggle's record and the clock
       else {const us=(this.take.startTick+frame.tick)*this.take.dt*1e6;Object.assign(person,leverHands(e.state,us,e.p,e.yaw)??steeringHands(e.state,us,e.p,e.yaw));} // #4932, #11068
       const pedals=pedallingFeet(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6,e.p,e.yaw);if(pedals)person.pedals=pedals; // #10414
+      if (person.prop === 'guitar' || person.prop === 'bass') void strumReady(); // #11483: fetched with the instrument in the hand
+      if (strums && heldEntries?.entries.length && (e.activity === 'idle' || e.activity === 'sit')) {
+        person.strum = strums.strumAt(heldEntries, nativeHands, person.prop, (this.take.startTick + frame.tick) * dt * 1e6, (at) => {
+          const prior = Math.ceil(at / (dt * 1e6)) - 1 - this.take.startTick;
+          const w = this.heldWindows.find(([take, off]) => off <= prior && prior < off + take.ticks);
+          return w && recordedHeldSet(this.pastOne(w[0], id, (prior - w[1]) * dt)?.state.heldEntries);
+        });
+      }
       Object.assign(person,this.heldOrigin(id,frame.tick,person));
       delete e.state.nativeCarryIdentity;
       delete e.state.nativeCarry; // sampled frames may be reused: ownership must end on release/seek.
