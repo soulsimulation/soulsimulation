@@ -1,8 +1,8 @@
 // #11801: the openings of one standing house that its creator changed: a door made wider, a window put in, one closed.
 // The plan makes a house's openings (building-layout.ts); a house may say what is otherwise on it alone, as its param
 // `openings`, a list in its own frame (metres, x and z from its middle, as its solids are):
-//   { id: 'window-1', shut: true }                                             the plan's own opening, closed
-//   { id: 'front-door', width: 1.45, height: 2.4 }                             the plan's own opening, changed
+//   { of: [x, z], floor: 0, shut: true }                                       the opening the plan has there, closed
+//   { of: [x, z], floor: 0, width: 1.45, height: 2.4 }                         the opening the plan has there, changed
 //   { kind: 'window', at: [x, z], floor: 0, width: 1, height: 1.25, sill: .9 } one more, in the wall that runs there
 // What has no room is left as it was: an opening keeps END from its wall's ends and GAP from its neighbours and stays
 // under the storey's ceiling. A house that says nothing is as its plan makes it.
@@ -11,11 +11,11 @@ import type { LOpening, LWall, Layout } from './building-layout.ts';
 import type { Vec2 } from './types.ts';
 
 /** How far an opening keeps from its wall's ends (beyond half the wall's thickness) and from another opening, and how
- *  near a wall's middle line a new one is named, metres. */
+ *  near an opening's middle, or a wall's middle line, a spot names it, metres. */
 export const END = 0.1, GAP = 0.1, NEAR = 0.3;
 const MOST = 64, LEAST = 0.3;
 
-type Change = { id?: unknown; shut?: unknown; kind?: unknown; at?: unknown; floor?: unknown; width?: unknown; height?: unknown; sill?: unknown };
+type Change = { of?: unknown; shut?: unknown; kind?: unknown; at?: unknown; floor?: unknown; width?: unknown; height?: unknown; sill?: unknown };
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const point = (v: unknown): Vec2 | undefined => (Array.isArray(v) && v.length === 2 && v.every((x) => num(x) !== undefined) ? [v[0], v[1]] : undefined);
 
@@ -41,9 +41,12 @@ export function changedOpenings(L: Layout, list: unknown, toPlan: (p: Vec2) => V
   let out = L.openings;
   for (const c of list.slice(0, MOST) as Change[]) {
     if (!c || typeof c !== 'object') continue;
-    const at = point(c.at), here = at && toPlan(at);
-    if (typeof c.id === 'string') {
-      const o = out.find((x) => x.id === c.id && x.wall >= 0); if (!o) continue;
+    const at = point(c.at), here = at && toPlan(at), floor = num(c.floor) ?? 0;
+    if (c.of !== undefined) {
+      const p = point(c.of), q = p && toPlan(p); if (!q) continue;
+      const far = (x: LOpening) => Math.hypot(x.at[0] - q[0], x.at[1] - q[1]);
+      const own = L.openings.filter((x) => x.wall >= 0 && x.floor === floor && far(x) <= NEAR).sort((a, b) => far(a) - far(b))[0];
+      const o = own && out.find((x) => x.id === own.id); if (!o) continue;
       if (c.shut === true) { out = out.filter((x) => x !== o); continue; }
       const w = L.walls[o.wall], s = here ? onWall(w, here).s : o.s;
       const next: LOpening = { ...o, s, at: here ? along(w, s) : o.at, width: num(c.width) ?? o.width, height: num(c.height) ?? o.height, sill: o.kind === 'window' ? num(c.sill) ?? o.sill : 0 };
@@ -51,7 +54,6 @@ export function changedOpenings(L: Layout, list: unknown, toPlan: (p: Vec2) => V
       continue;
     }
     if (!here || (c.kind !== 'window' && c.kind !== 'door')) continue;
-    const floor = num(c.floor) ?? 0;
     const wall = L.walls.map((w, i) => ({ w, i, ...onWall(w, here) })).filter((x) => x.w.floor === floor && x.off <= NEAR && x.s >= 0 && x.s <= x.len).sort((a, b) => a.off - b.off)[0];
     if (!wall) continue;
     const { w, i, s } = wall, door = c.kind === 'door', mm = (v: number) => Math.round(v * 1000);

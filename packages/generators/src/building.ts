@@ -38,7 +38,7 @@ export const buildingParams = {
   wear: { type: 'number', min: 0, max: 1, doc: 'how neglected it looks: sand on the floor, faded rooms and woodwork (0 = kept up)' },
   plan: { type: 'json', doc: 'optional explicit plan: {floors:[{rooms:[{id,name,rect:[x0,z0,x1,z1]}],doors:[…],exterior:[…]}],stairs:[…]}' },
   wallThickness: { type: 'number', min: 0.1, max: 0.6, default: 0.22 },
-  openings: { type: 'json', doc: 'optional changes to this one house: [{id, shut}|{id, width, height, sill, at}|{kind: window|door, at: [x, z], floor, width, height, sill}] (building-openings.ts)' },
+  openings: { type: 'json', doc: 'optional changes to this one house: [{of: [x, z], floor, shut}|{of, floor, width, height, sill, at}|{kind: window|door, at: [x, z], floor, width, height, sill}] (building-openings.ts)' },
   // XP8 hook: drawn only by the viewer (no physics); world-compiler/src/faces.ts checks slots and images.
   decals: { type: 'json', doc: 'optional wall decals: [{slot (a wall slot: facade-*, opening-*, gable-*, wall-*), w, h, at?:[right,up], text|image|pattern, …face fields}]' },
 } as const;

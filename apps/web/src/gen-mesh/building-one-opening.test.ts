@@ -27,7 +27,7 @@ test('one window wider, or closed: all the rest of the house is drawn as it was,
     // the whole wall it is in is cut anew: what lies on the other sides is compared
     const far = (list: unknown) => drawn(list, seed, at, 0).filter((t) => { const p = t.split(' ').slice(1, 10).map(Number); return [2, 5, 8].every((k) => p[k] > win.at[1] + 1); });
     const was = far(undefined); assert.ok(was.length > 1000, `${was.length} triangles`);
-    assert.deepEqual(far([{ id: 'window-1', width: 1.7, height: 1.5, sill: 0.65 }]), was, `wider, seed ${seed}`);
-    assert.deepEqual(far([{ id: 'window-1', shut: true }]), was, `closed, seed ${seed}`);
+    assert.deepEqual(far([{ of: [...at], width: 1.7, height: 1.5, sill: 0.65 }]), was, `wider, seed ${seed}`);
+    assert.deepEqual(far([{ of: [...at], shut: true }]), was, `closed, seed ${seed}`);
   }
 });
