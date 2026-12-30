@@ -19,17 +19,19 @@ test('a roof over a lamp keeps none of its light; floors, tables, walls and ceil
 });
 test('the shader asks it with the way the surface faces in the world, and only where the rule is on', () => {
   installNightLighting(); const end = THREE.ShaderChunk.lights_fragment_end;
-  assert.equal(end.match(/edenUnderRoof\(/g)?.length, 2, 'the ground\'s lamps, and the upper share of small ones (#12091)'); assert.match(end, /if\(uEdenLightMap\.roofs>0\.5\)edenUpper\.rgb\*=edenUnderRoof\(edenRise,/);
+  assert.equal(end.match(/edenUnderRoof\(/g)?.length, 2, 'the ground\'s lamps, and the upper share of small ones (#12091)'); assert.match(end, /if\(uEdenLightMap\.roofs>0\.5\)edenFrom\*=edenUnderRoof\(edenRise,/);
   assert.match(end, /if\(uEdenLightMap\.roofs>0\.5\)edenSum\*=edenUnderRoof\(vEdenNightWorld\.y-edenLight\.a,dot\(geometryNormal,viewMatrix\[1\]\.xyz\)\);/);
   assert.match(THREE.ShaderChunk.lights_pars_begin, /float edenUnderRoof\(/); assert.match(THREE.ShaderChunk.lights_fragment_begin, /vec3 geometryNormal = /);
 });
-test('#12091: the upper share of a small lamp grows from the ground to its foot; a floor\'s light still ends at the floor', () => {
-  const line = /edenUpper\.rgb\*=(edenFoot<[^;]+);/.exec(THREE.ShaderChunk.lights_fragment_end)![1], on = new Function('clamp', 'max', 'edenRise', 'edenFoot', `return ${line}`) as (c: typeof THREE.MathUtils.clamp, m: typeof Math.max, rise: number, foot: number) => number;
-  const lit = (y: number, foot: number) => on(THREE.MathUtils.clamp, Math.max, y - foot, foot);
-  assert.deepEqual([0, 0.4, 0.8, 1.4].map((y) => +lit(y, 0.8).toFixed(2)), [0, 0.5, 1, 1], 'the grass, half way up, the table, a face');
-  assert.deepEqual([0, 2.8, 3, 4].map((y) => lit(y, 3)), [0, 0, 1, 1], 'a floor 3 m up');
-  const floors = [3, 6].map((base) => ({ x: 0, z: 0, radius: 3, intensity: 1, color: '#ffffff', base })), low = (x: number): NightSource => ({ x, z: 0, radius: 1, intensity: 1, color: '#ffffff', base: 0.8, over: true }), near = low(1), far = low(40);
-  storeyLayers(floors, undefined, [near, far]); assert.deepEqual([near.intensity, near.layer, far.intensity, far.layer], [0, undefined, 1, 1], 'under two lit storeys there is no room for it: its ground pool stays');
+test("#12091: a small lamp's upper share has a layer of its own, told by a uniform and never by a height; a floor's light still ends at the floor", () => {
+  const end = THREE.ShaderChunk.lights_fragment_end, clamp = THREE.MathUtils.clamp;
+  const floor = new Function("clamp", "edenRise", `return ${/edenFrom=(clamp\(\(edenRise[^;]+);/.exec(end)![1]}`) as (c: typeof clamp, rise: number) => number, small = new Function("clamp", "edenRise", `return ${/edenFrom=(clamp\(1\.0\+edenRise[^;]+);/.exec(end)![1]}`) as typeof floor;
+  assert.match(end, /if\(float\(edenI\)>=uEdenLightMap\.over\)\{\s*edenFrom=clamp\(1\.0\+edenRise/); assert.ok(!/edenFoot|edenUpper\.a-edenLight\.a/.test(end), "the ground's layer, which a street lamp on higher ground also fills, has no say in it");
+  assert.deepEqual([0, 2.8, 3, 4].map((y) => floor(clamp, y - 3)), [0, 0, 1, 1], "a floor 3 m up");
+  assert.deepEqual([0, 0.5, 0.8, 1.4].map((y) => +small(clamp, y - 0.8).toFixed(2)), [0, 0.5, 1, 1], "a lamp on a table: the grass, half way up, the table, a face");
+  const at = (base: number, over = false): NightSource => ({ x: 0, z: 0, radius: 3, intensity: 1, color: "#ffffff", base, ...(over ? { over } : {}) });
+  for (const [floors, own] of [[[], 1], [[3], 2], [[3, 6], 3]] as const) { const up = floors.map((b) => at(b)), low = at(0.8, true); storeyLayers(up, undefined, [low]); assert.deepEqual([up.map((s) => s.layer), low.layer, low.intensity], [floors.map((_, i) => i + 1), own, 1]); }
+  assert.ok(end.includes("edenI<=3;"), "two storeys and the small lamps");
 });
 test('ground stays lit on a hill however steep; on ground that climbs little a pool keeps its height', () => {
   assert.equal(poolBase(() => 0, 0, 0, 0, 3.2), 0); assert.equal(poolBase((x) => x * 0.2, 0, 0, 0, 3.2), 0, 'a gentle slope as before');

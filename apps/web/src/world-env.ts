@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { SetWeather } from './WorldAtmosphere.ts';
 import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
 import { nightOf, setClockNight, setSkyPalette, worldSeconds } from './gen-mesh/motion.ts';
-import { bulbSpacing, defLights, flickers, isStrand, lightPhase, nightLightStrength, PatternNightMap, OVER_MOST, poolBase, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, setUnderRoofs, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
+import { bulbSpacing, defLights, flickers, isStrand, lightPhase, nightLightStrength, PatternNightMap, OVER_FADE, poolBase, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, setUnderRoofs, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
 import type { HaloSource } from './atmosphere/halos.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 import { isWorldNode, pinnedHour } from './v2-engine/pinned-hour.ts';
@@ -213,7 +213,7 @@ const UPPER_STOREY = 2;
 /** #12091: a small lamp lights the table it stands on and who sits there. The ground under it gets BELOW of that, and all of
  *  them together at most BELOW_MOST of a street lamp there: less than a metre from a campfire. */
 const BELOW = 0.35, BELOW_MOST = 0.17;
-const overBase = (foot: number, ground: number) => ground + Math.min(OVER_MOST, Math.max(0.4, foot - ground));
+const overBase = (foot: number, ground: number) => ground + Math.min(1.2, Math.max(OVER_FADE, foot - ground));
 /** #6678: the floor is the lowest surface this far under where a light stands (a desk lamp's desk stands on it). */
 const FLOOR_REACH = 1.2;
 const STOREY_PROBE = new THREE.Raycaster(), DOWN = new THREE.Vector3(0, -1, 0);

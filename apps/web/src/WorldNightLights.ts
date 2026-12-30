@@ -49,31 +49,29 @@ export type NightSource={x:number;z:number;radius:number;intensity:number;color:
  base?:number;pattern?:LightPattern;phase?:number;
  /** The map layer: 0 (default) the ground's, 1..STOREY_LAYERS an upper storey's. */
  layer?:number;
- /** #12091: the upper share of a small lamp's light, for what is as high as its foot (`base`, at most OVER_MOST over the ground) or
-  *  higher. It lies in a storey's layer over the lamp's ground pool and grows from the ground up to the foot. */
+ /** #12091: the upper share of a small lamp's light, for what is as high as its foot (`base`) or higher; it fades out over
+  *  OVER_FADE below that. All of these lie in one layer of their own, above the storeys'. */
  over?:boolean;
  /** Indoors on an upper storey: the outline of that storey's rooms, where the pool ends (middle, half sizes, the house's turn). */
  room?:{x:number;z:number;hx:number;hz:number;yaw:number}};
 /** #6678: upper-storey map layers. Two keep three stacked storeys (ground and two above) apart; a fourth stacked storey
  *  shares a layer with one of them, and where their pools overlap the layer holds their mean floor. */
 export const STOREY_LAYERS=2;
-/** #12091: less than this over the ground's layer (metres) an upper layer holds a small lamp's height, not a floor. */
-export const OVER_MOST=1.2;const OVER_FLOOR=1.3;
+/** #12091: how far below its foot a small lamp's upper share fades out (metres): `base` is at least this over the ground. */
+export const OVER_FADE=.6;const NO_LAYER=99;
 /** #6678: give each upper-storey source (base = its floor) a layer, 1..STOREY_LAYERS: sources whose pools overlap at
  *  floors more than half a metre apart go to different layers where they can; otherwise to the layer they share least. */
 export function storeyLayers(upper:readonly NightSource[],layers=STOREY_LAYERS,over:readonly NightSource[]=[]){
  const placed:NightSource[][]=Array.from({length:layers},()=>[]);
  const reach=(s:NightSource)=>1.5*Math.max(s.radius,s.halo??s.radius*2.5);
- const clash=(t:NightSource,s:NightSource)=>Math.abs((t.base??0)-(s.base??0))>.5&&Math.hypot(t.x-s.x,t.z-s.z)<reach(s)+reach(t);
  for(const s of [...upper].sort((a,b)=>(a.base??0)-(b.base??0))){
   let best=0,least=Infinity;
   for(let l=0;l<layers;l++){let clashes=0;
-   for(const t of placed[l])if(clash(t,s))clashes++;
+   for(const t of placed[l])if(Math.abs((t.base??0)-(s.base??0))>.5&&Math.hypot(t.x-s.x,t.z-s.z)<reach(s)+reach(t))clashes++;
    if(clashes<least){least=clashes;best=l;}if(!clashes)break;}
   placed[best].push(s);s.layer=best+1;
  }
- // small lamps come after the storeys: where every layer holds a floor already, their ground pool is all they give
- for(const s of over){const l=placed.findIndex(p=>!p.some(t=>clash(t,s)));if(l<0)s.intensity=0;else s.layer=l+1;}
+ const own=1+upper.reduce((n,s)=>Math.max(n,s.layer!),0);for(const s of over)s.layer=own;
 }
 export type LightPattern='steady'|'blink'|'twinkle'|'chase'|'pulse'|'flicker';
 /** Shader index of each pattern. W2: 'flicker' is the viewer's own (fires and lanterns), not an authored pattern. */
@@ -231,11 +229,11 @@ export function paintNightMap(sources:readonly NightSource[],paths:readonly (rea
 const NIGHT_PARAMS={x:0,y:0,z:0,w:0};
 // A plain struct survives UniformsUtils cloning by reference, including its replaceable sampler.
 // layers: the map's rows of layers (1: the ground's only; #6678).
-const NIGHT_MAP={map:null as THREE.Texture|null,bounds:{x:0,y:0,z:1,w:1},raw:0,layers:1,roofs:0};
+const NIGHT_MAP={map:null as THREE.Texture|null,bounds:{x:0,y:0,z:1,w:1},raw:0,layers:1,over:NO_LAYER,roofs:0};
 /** The roof rule on or off, for every material at once. */
 export function setUnderRoofs(on:boolean){NIGHT_MAP.roofs=on?1:0;}
 export function underRoofs(){return NIGHT_MAP.roofs===1;}
-function useMap(map:THREE.Texture,bounds:NightBounds,raw=0,layers=1){NIGHT_MAP.map=map;Object.assign(NIGHT_MAP.bounds,{x:bounds.x0,y:bounds.z0,z:bounds.x1-bounds.x0,w:bounds.z1-bounds.z0});NIGHT_MAP.raw=raw;NIGHT_MAP.layers=layers;}
+function useMap(map:THREE.Texture,bounds:NightBounds,raw=0,layers=1,over=NO_LAYER){NIGHT_MAP.map=map;Object.assign(NIGHT_MAP.bounds,{x:bounds.x0,y:bounds.z0,z:bounds.x1-bounds.x0,w:bounds.z1-bounds.z0});NIGHT_MAP.raw=raw;NIGHT_MAP.layers=layers;NIGHT_MAP.over=over;}
 /** Lit windows (eden-window-interiors): x fraction of rooms lit now, y time (s) for the slow silhouettes. */
 const WINDOW_PARAMS={x:.75,y:0,z:0,w:0};
 let installed=false,installedTexture:WorldMapTexture|null=null;
@@ -259,7 +257,7 @@ vEdenNightWorld=(modelMatrix*edenNightWorld).xyz;
  // #6678: the map holds `layers` layers stacked in v (the ground's first); an upper storey's layer lights only surfaces at
  // or above its floor (alpha), so its pools never reach the rooms below through their ceilings.
  THREE.ShaderChunk.lights_pars_begin+=`
-struct EdenNightMap { sampler2D map; vec4 bounds; float raw; float layers; float roofs; };
+struct EdenNightMap { sampler2D map; vec4 bounds; float raw; float layers; float over; float roofs; };
 uniform EdenNightMap uEdenLightMap;
 uniform vec4 uEdenNight;
 vec4 edenNightLayer(vec2 uv,float layer){
@@ -283,13 +281,15 @@ if(uEdenNight.x>0.0){
   vec3 edenSum=edenLight.rgb*clamp(1.0-max(0.0,vEdenNightWorld.y-edenLight.a-1.0)/7.0,0.2,1.0);
   if(uEdenLightMap.roofs>0.5)edenSum*=edenUnderRoof(vEdenNightWorld.y-edenLight.a,dot(geometryNormal,viewMatrix[1].xyz));
   vec2 edenAhead=${f(AHEAD)}*vec2(dot(nonPerturbedNormal,viewMatrix[0].xyz),dot(nonPerturbedNormal,viewMatrix[2].xyz))/uEdenLightMap.bounds.zw;
-  for(int edenI=1;edenI<=${STOREY_LAYERS};edenI++){
+  for(int edenI=1;edenI<=${STOREY_LAYERS+1};edenI++){
    if(float(edenI)>=uEdenLightMap.layers)break;
    vec4 edenUpper=edenNightLayer(edenUv+edenAhead,float(edenI));
-   float edenRise=vEdenNightWorld.y-edenUpper.a,edenFoot=edenUpper.a-edenLight.a;
-   edenUpper.rgb*=edenFoot<${f(OVER_FLOOR)}?clamp((edenRise+edenFoot)/max(edenFoot,0.1),0.0,1.0):clamp((edenRise+0.1)/0.06,0.0,1.0);
-   if(uEdenLightMap.roofs>0.5)edenUpper.rgb*=edenUnderRoof(edenRise,dot(geometryNormal,viewMatrix[1].xyz));
-   edenSum+=edenUpper.rgb*clamp(1.0-max(0.0,edenRise-1.0)/7.0,0.2,1.0);
+   float edenRise=vEdenNightWorld.y-edenUpper.a,edenFrom=clamp((edenRise+0.1)/0.06,0.0,1.0);
+   if(float(edenI)>=uEdenLightMap.over){
+    edenFrom=clamp(1.0+edenRise/${f(OVER_FADE)},0.0,1.0);
+    if(uEdenLightMap.roofs>0.5)edenFrom*=edenUnderRoof(edenRise,dot(geometryNormal,viewMatrix[1].xyz));
+   }
+   edenSum+=edenUpper.rgb*edenFrom*clamp(1.0-max(0.0,edenRise-1.0)/7.0,0.2,1.0);
   }
   reflectedLight.indirectDiffuse+=diffuseColor.rgb*edenSum*uEdenNight.x;
  }
@@ -390,13 +390,13 @@ export class PatternNightMap {
  private readonly viewport=new THREE.Vector4();private readonly scissor=new THREE.Vector4();private readonly clearColor=new THREE.Color();
  private bounds:NightBounds=NIGHT_MAP_BOUNDS;
  /** #6678: the target's layers (1 + the highest source layer), stacked in v. */
- private layers=1;
+ private layers=1;private over=NO_LAYER;
  constructor(){this.target.texture.generateMipmaps=false;this.target.texture.minFilter=THREE.LinearFilter;this.mesh.frustumCulled=false;this.scene.add(this.mesh);}
  setSources(sources:readonly NightSource[],bounds:NightBounds){
-  this.bounds=bounds;this.material.uniforms.bounds.value.set(bounds.x0,bounds.z0,bounds.x1-bounds.x0,bounds.z1-bounds.z0);
+  this.bounds=bounds;this.over=sources.find(s=>s.over)?.layer??NO_LAYER;this.material.uniforms.bounds.value.set(bounds.x0,bounds.z0,bounds.x1-bounds.x0,bounds.z1-bounds.z0);
   const g=new THREE.InstancedBufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0,1,-1,0,1,1,0,-1,-1,0,1,1,0,-1,1,0],3));
   const centers:number[]=[],shapes:number[]=[],colors:number[]=[],kinds:number[]=[],rows:number[]=[],rooms:number[]=[],turns:number[]=[],c=new THREE.Color();
-  for(const s of sources){centers.push(s.x,s.z);shapes.push(s.radius,s.halo??s.radius*2.5,s.intensity,s.phase??0);c.set(s.color);colors.push(c.r,c.g,c.b,Math.max(0,Math.min(1,((s.base??0)-BASE_MIN)/BASE_RANGE)));kinds.push(LIGHT_PATTERNS.indexOf(s.pattern??'steady'));rows.push(Math.max(0,Math.min(STOREY_LAYERS,s.layer??0)));rooms.push(s.room?.x??s.x,s.room?.z??s.z,s.room?.hx??1e4,s.room?.hz??1e4);turns.push(Math.cos(s.room?.yaw??0),Math.sin(s.room?.yaw??0));}
+  for(const s of sources){centers.push(s.x,s.z);shapes.push(s.radius,s.halo??s.radius*2.5,s.intensity,s.phase??0);c.set(s.color);colors.push(c.r,c.g,c.b,Math.max(0,Math.min(1,((s.base??0)-BASE_MIN)/BASE_RANGE)));kinds.push(LIGHT_PATTERNS.indexOf(s.pattern??'steady'));rows.push(Math.max(0,Math.min(STOREY_LAYERS+1,s.layer??0)));rooms.push(s.room?.x??s.x,s.room?.z??s.z,s.room?.hx??1e4,s.room?.hz??1e4);turns.push(Math.cos(s.room?.yaw??0),Math.sin(s.room?.yaw??0));}
   for(const [key,data,size] of [['center',centers,2],['shape',shapes,4],['tint',colors,4],['kind',kinds,1],['layer',rows,1],['room',rooms,4],['turn',turns,2]] as const)g.setAttribute(key,new THREE.InstancedBufferAttribute(new Float32Array(data),size));
   let layers=1;for(const r of rows)layers=Math.max(layers,r+1);if(layers!==this.layers){this.layers=layers;this.target.setSize(SIZE[0],SIZE[1]*layers);}this.material.uniforms.layers.value=layers;
   g.instanceCount=sources.length;this.geometry.dispose();this.geometry=g;this.mesh.geometry=g;
@@ -415,7 +415,7 @@ export class PatternNightMap {
   this.material.uniforms.seconds.value=seconds%600;this.material.uniforms.reduced.value=reducedMotion?1:0;
   const target=renderer.getRenderTarget(),face=renderer.getActiveCubeFace(),mip=renderer.getActiveMipmapLevel(),auto=renderer.autoClear,shadow=renderer.shadowMap.autoUpdate,xr=renderer.xr.enabled;
   renderer.getViewport(this.viewport);renderer.getScissor(this.scissor);const scissorTest=renderer.getScissorTest(),alpha=renderer.getClearAlpha();renderer.getClearColor(this.clearColor);
-  try{renderer.xr.enabled=false;renderer.shadowMap.autoUpdate=false;renderer.autoClear=false;renderer.setRenderTarget(this.target);renderer.setScissorTest(false);renderer.setClearColor(0,0);renderer.clear();renderer.render(this.scene,this.camera);useMap(this.target.texture,this.bounds,1,this.layers);}
+  try{renderer.xr.enabled=false;renderer.shadowMap.autoUpdate=false;renderer.autoClear=false;renderer.setRenderTarget(this.target);renderer.setScissorTest(false);renderer.setClearColor(0,0);renderer.clear();renderer.render(this.scene,this.camera);useMap(this.target.texture,this.bounds,1,this.layers,this.over);}
   finally{renderer.setRenderTarget(target,face,mip);renderer.setViewport(this.viewport);renderer.setScissor(this.scissor);renderer.setScissorTest(scissorTest);renderer.setClearColor(this.clearColor,alpha);renderer.autoClear=auto;renderer.shadowMap.autoUpdate=shadow;renderer.xr.enabled=xr;}
  }
  dispose(){if(NIGHT_MAP.map===this.target.texture&&installedTexture)useMap(installedTexture,NIGHT_MAP_BOUNDS);this.geometry.dispose();this.material.dispose();this.target.dispose();}
