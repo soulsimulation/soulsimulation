@@ -322,20 +322,32 @@ fn corner() -> Vec3 {
 fn off(x: i64, z: i64) -> Vec3 {
     Vec3::new(corner().x + x * 1000, 0, corner().z + z * 1000)
 }
-fn cornered() -> Bodies {
-    // Each face 345 mm (a body's radius and the ground's margin) beyond where it may stand: the line it stands on, and
-    // 450 mm east and 300 mm west.
-    let walls = [
-        [0, 716, 3_000, 50],
-        [845, 1_800, 50, 1_100],
-        [-695, 1_800, 50, 1_100],
-    ];
-    let who = [
+/// Each face 345 mm (a body's radius and the ground's margin) beyond where it may stand: the line it stands on, and
+/// 450 mm east and 300 mm west.
+const CORNER: [[i64; 4]; 3] = [
+    [0, 716, 3_000, 50],
+    [845, 1_800, 50, 1_100],
+    [-695, 1_800, 50, 1_100],
+];
+fn in_corner() -> [(Id, Vec3); 3] {
+    [
         (w1(), off(24, 1_111)),
         (w2(), off(78, 1_344)),
         (id(60), off(-194, 1_296)),
-    ];
-    standing(town_walled(corner(), &walls), &who, &[w2(), id(60)]).expect("they stand")
+    ]
+}
+/// The way the listener had come, oldest first.
+fn way_in() -> [Vec3; 3] {
+    [off(414, 1_805), off(256, 1_111), off(93, 1_111)]
+}
+fn cornered_by(
+    walls: &[[i64; 4]],
+    who: &[(Id, Vec3)],
+) -> Result<Bodies, replica::effects::Refusal> {
+    standing(town_walled(corner(), walls), who, &[w2(), id(60)])
+}
+fn cornered() -> Bodies {
+    cornered_by(&CORNER, &in_corner()).expect("they stand")
 }
 fn place(b: &Bodies, who: Id) -> Vec3 {
     b.runner.controller.body(who).expect("a body").pose.position
@@ -380,7 +392,7 @@ fn i9248_a_walk_ended_round_a_corner_goes_back_the_way_it_came() {
     let goal = off(-1_500, 1_111);
     // As before: no straight way out has both bodies' room at its end.
     assert_eq!(b.step_out_blocked(w1(), goal, &[]), None);
-    let way = [off(414, 1_805), off(256, 1_111), off(93, 1_111)];
+    let way = way_in();
     let (_, to) = b.step_out_blocked(w1(), goal, &way).expect("a way back");
     assert_eq!(to, way[0], "the last point of its way with room");
     walk_out(&mut b);
@@ -388,6 +400,337 @@ fn i9248_a_walk_ended_round_a_corner_goes_back_the_way_it_came() {
     let least = nearest(&at, &[w1()]);
     println!("#9248 back at {:?}, {least} um from the nearest", at[&w1()]);
     assert!(least >= ROOM - 1_000, "{least} um");
+}
+
+/// #12038: in a blind lane 0.84 m wide between two walls on open ground, one Soul stopped at its end inside the room of
+/// another that came in behind it. It has no way out, straight or back. The other has, and steps out instead; with an
+/// order of its own to stay, or sitting or lying on the ground, it does not, and both stay.
+#[test]
+fn i12038_who_shuts_another_in_at_a_blind_end_steps_out_instead() {
+    let lane = [
+        [2_000, 470, 2_500, 50],
+        [2_000, -470, 2_500, 50],
+        [-470, 0, 50, 520],
+    ];
+    let who = [(w1(), off(0, 0)), (w2(), off(300, 0))];
+    let down = [None, Some([0, 0]), Some([-ROOM, ROOM])];
+    let cases = down.map(|down| (false, down)).into_iter();
+    for (told, down) in cases.chain([(true, None)]) {
+        let stays = told || down.is_some();
+        let staying: &[Id] = if told { &[w2()] } else { &[] };
+        let town = town_walled(corner(), &lane);
+        let mut b = standing(town, &who, staying).expect("they stand");
+        b.runner.controller.goes_down(w2(), down);
+        let way = [off(4_000, 0), off(1_000, 0), off(0, 0)];
+        assert_eq!(b.step_out_blocked(w1(), off(-1_000, 0), &way), None);
+        walk_out(&mut b);
+        assert!(!b.runner.controller.carried(w2()), "it stands");
+        let (p, q) = (place(&b, w1()), place(&b, w2()));
+        println!(
+            "#12038 told to stay {told}, down {down:?}: {} um apart, the other at {q:?}",
+            apart(p, q)
+        );
+        assert_eq!(p, off(0, 0), "the one shut in stays");
+        if stays {
+            assert_eq!(q, off(300, 0));
+            continue;
+        }
+        assert!(apart(p, q) >= ROOM - 1_000, "{} um", apart(p, q));
+        assert!(q.x > p.x && (q.z - p.z).abs() < 80_000, "along the lane");
+    }
+}
+
+/// Forty-nine Souls close together on open ground: those in the middle have no way out.
+fn crowd() -> Vec<(Id, Vec3)> {
+    let p = circle_at();
+    (0..49)
+        .map(|k| {
+            let (x, z) = (k % 7 - 3, k / 7 - 3);
+            let at = Vec3::new(p.x + 12_000_000 + 400_000 * x, 0, p.z + 400_000 * z);
+            (id(200 + k as u64), at)
+        })
+        .collect()
+}
+
+/// The crowd's world on `store` ([`kept_on`]), at its start each refused on its way 6 m east.
+fn crowd_on(store: Mem, checkpoints: Option<std::path::PathBuf>) -> Run {
+    let scene = Scene {
+        who: crowd(),
+        stand: |who| standing(town(), who, &[]),
+        first: |b| {
+            for (body, p) in crowd() {
+                let _ = b.step_out_blocked(body, Vec3::new(p.x + 6_000_000, 0, p.z), &[]);
+            }
+        },
+    };
+    kept_on(store, checkpoints, scene)
+}
+
+/// The ground of a world and those who stand on it.
+type Stand = fn(&[(Id, Vec3)]) -> Result<Bodies, replica::effects::Refusal>;
+
+/// Who stands in a world, on what ground, and what happens to them as it starts for the first time.
+struct Scene {
+    who: Vec<(Id, Vec3)>,
+    stand: Stand,
+    first: fn(&mut Bodies),
+}
+
+/// A scene's world on `store`: a new one, or the one its log and `checkpoints` hold, each body where they had it.
+fn kept_on(store: Mem, checkpoints: Option<std::path::PathBuf>, scene: Scene) -> Run {
+    let Scene { who, stand, first } = scene;
+    let mut built = vec![create(ground(), OPEN_GROUND, zone_place(), Vec3::ZERO)];
+    built.extend((who.iter()).map(|&(b, p)| create(b, WALKER, ground(), p)));
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.checkpoints = checkpoints.map(|d| (d, 1));
+    cfg.bodies = Some(Box::new(move |placed: &worldd::bodies::Placed| {
+        let at = |(b, p)| (b, placed.get(&b).map_or(p, |(pose, _)| pose.position));
+        let who: Vec<_> = who.iter().copied().map(at).collect();
+        let mut b = stand(&who)?;
+        if placed.is_empty() {
+            first(&mut b);
+        }
+        Ok(b)
+    }));
+    let rules = Rules {
+        kinds: entries().into(),
+        moves: Json::Obj(Vec::new()),
+    };
+    let built = world_of(zone_place(), built);
+    let world = answers::start(built, rules, store.clone(), cfg).expect("the world starts");
+    Run {
+        world,
+        store,
+        path: std::path::PathBuf::new(),
+    }
+}
+
+/// Who was asked to step out of another's room, or on the way, by the log's field 9 (`answers::ASKS`), after each tick
+/// that changed it.
+fn asks_by_tick(store: &Mem) -> BTreeMap<u64, sim::unstick::Asks> {
+    let bytes = store.0.lock().unwrap().bytes.clone();
+    let (mut asks, mut by) = (sim::unstick::Asks::new(), BTreeMap::new());
+    for record in recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&record) {
+            continue;
+        }
+        let part = Part::read(&record).unwrap();
+        if let (Some(Value::Uint(tick)), Some(change)) =
+            (part.rest.get(&answers::TICK), part.rest.get(&9))
+        {
+            worldd::unstick::asks_read(&mut asks, change);
+            by.insert(*tick, asks.clone());
+        }
+    }
+    by
+}
+fn asks_at(store: &Mem, tick: u64) -> sim::unstick::Asks {
+    let by = asks_by_tick(store);
+    let last = by.range(..=tick).next_back();
+    last.map(|(_, a)| a.clone()).unwrap_or_default()
+}
+
+/// #12038: the walks of forty-nine who stand crowded are all refused at once, and those asked to step out of a
+/// neighbour's room look over the ticks after. The world stops in the middle of that, by a kill (nothing but its log) and
+/// with checkpoints: after its next start all come to stand exactly where they do when it never stops.
+#[test]
+fn i12038_who_was_still_asked_when_the_world_stopped_steps_after_its_next_start() {
+    let run = crowd_on(Mem::with(Vec::new()), None);
+    run_to(&run, 400);
+    let (asks, stands) = (asks_by_tick(&run.store), stood(&run.store));
+    run.stop();
+    let by: Vec<_> = asks.iter().map(|(tick, a)| (tick, a.len())).collect();
+    println!("#12038 asked or on their way, by tick: {by:?}");
+    let (last, open) = asks.iter().next_back().expect("somebody is asked");
+    assert!(
+        open.is_empty() && *last >= 20,
+        "over many ticks, and all are done"
+    );
+    let moved = (crowd().into_iter()).filter(|(b, p)| stands.get(b).is_some_and(|at| at != p));
+    assert!(moved.count() >= 24, "those round the edge step");
+    let stops = [0, 1, 4, 9, 14, 21];
+    for (stop, kept) in stops.into_iter().flat_map(|k| [(k, false), (k, true)]) {
+        let dir = std::env::temp_dir().join(format!("i12038-{stop}-{}", std::process::id()));
+        let checkpoints = kept.then(|| dir.clone());
+        let run = crowd_on(Mem::with(Vec::new()), checkpoints.clone());
+        run_to(&run, stop);
+        // A kill leaves what the log had by then; a stop also the last checkpoint.
+        let bytes = run.store.0.lock().unwrap().bytes.clone();
+        let store = if kept {
+            run.store.clone()
+        } else {
+            Mem::with(bytes)
+        };
+        let waiting = asks_at(&store, 400).len();
+        run.stop();
+        let again = crowd_on(store, checkpoints);
+        let from = again.world.restart.clone();
+        assert_eq!(from.checkpoint.is_some(), kept, "{from:?}");
+        run_to(&again, 400);
+        let at = stood(&again.store);
+        again.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+        let other: Vec<_> = (stands.iter())
+            .filter(|(b, p)| at.get(b) != Some(p))
+            .map(|(b, p)| (b.counter(), *p, at.get(b).copied()))
+            .collect();
+        println!(
+            "#12038 stopped in tick {stop} with {waiting} asked or on their way, {from:?}: {} stand elsewhere {other:?}",
+            other.len()
+        );
+        assert!(waiting > 0, "somebody still is");
+        assert!(
+            other.is_empty(),
+            "stopped in tick {stop}, checkpoints {kept}"
+        );
+    }
+}
+
+/// The listener in its corner, refused at the world's first start and on its way back round it, on the ground `stand` has.
+fn corner_on(store: Mem, checkpoints: Option<std::path::PathBuf>, stand: Stand) -> Run {
+    let scene = Scene {
+        who: in_corner().to_vec(),
+        stand,
+        first: |b| {
+            let _ = b.step_out_blocked(w1(), off(-1_500, 1_111), &way_in());
+        },
+    };
+    kept_on(store, checkpoints, scene)
+}
+
+/// Where `who` was after tick `after`, each place once, in order.
+fn places_after(store: &Mem, who: Id, after: u64) -> Vec<Vec3> {
+    let bytes = store.0.lock().unwrap().bytes.clone();
+    let mut places = Vec::new();
+    for record in recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&record) {
+            continue;
+        }
+        let part = Part::read(&record).unwrap();
+        let (Some(Value::Uint(tick)), Some(Value::Array(rows))) = (
+            part.rest.get(&answers::TICK),
+            part.rest.get(&answers::BODIES),
+        ) else {
+            continue;
+        };
+        let rows = rows.iter().filter_map(worldd::bodies::read_row);
+        places.extend(
+            rows.filter(|(b, _, _)| *b == who && *tick > after)
+                .map(|(_, pose, _)| pose.position),
+        );
+    }
+    places.dedup();
+    places
+}
+
+/// #12038: a Soul on its way back round a corner as the world stops, by a kill and with checkpoints: after the next start
+/// it goes on round it, over the very places it goes over when the world never stops, never straight to the end. Where a
+/// wall has come to stand across the rest of its way meanwhile it stays where it is.
+#[test]
+fn i12038_who_was_on_its_way_round_a_corner_goes_on_round_it_after_a_start() {
+    let as_it_was = |who: &[(Id, Vec3)]| cornered_by(&CORNER, who);
+    let walled = |who: &[(Id, Vec3)]| {
+        let [a, b, c] = CORNER;
+        cornered_by(&[a, b, c, [622, 1_600, 172, 50]], who)
+    };
+    let run = corner_on(Mem::with(Vec::new()), None, as_it_was);
+    run_to(&run, 200);
+    let asks = asks_by_tick(&run.store);
+    let round = |a: &sim::unstick::Asks| a.values().any(|a| a.way.len() > 1);
+    let before: Vec<u64> = (0..200)
+        .filter(|&t| round(&asks_at(&run.store, t)))
+        .collect();
+    let whole = run.store.clone();
+    run.stop();
+    println!(
+        "#12038 before the corner in ticks {before:?}, {} changes",
+        asks.len()
+    );
+    assert!(before.len() >= 3, "{before:?}");
+    let stops = [
+        before[0],
+        before[before.len() / 2],
+        before[before.len() - 1],
+    ];
+    for (stop, kept, wall) in stops
+        .into_iter()
+        .flat_map(|k| [(k, false, false), (k, true, false), (k, false, true)])
+    {
+        let dir = std::env::temp_dir().join(format!("i12038-round-{stop}-{}", std::process::id()));
+        let checkpoints = kept.then(|| dir.clone());
+        let run = corner_on(Mem::with(Vec::new()), checkpoints.clone(), as_it_was);
+        run_to(&run, stop as i64);
+        let bytes = run.store.0.lock().unwrap().bytes.clone();
+        let store = if kept {
+            run.store.clone()
+        } else {
+            Mem::with(bytes)
+        };
+        assert!(round(&asks_at(&store, 200)), "stopped before the corner");
+        let from = (stood(&store).get(&w1()).copied()).unwrap_or(in_corner()[0].1);
+        run.stop();
+        let again = if wall {
+            corner_on(store, checkpoints, walled)
+        } else {
+            corner_on(store, checkpoints, as_it_was)
+        };
+        run_to(&again, 200);
+        let mut after = places_after(&again.store, w1(), stop);
+        // A start says again where everybody stands.
+        if after.first() == Some(&from) {
+            after.remove(0);
+        }
+        let end = stood(&again.store)[&w1()];
+        again.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("#12038 stopped in tick {stop}, checkpoints {kept}, a wall {wall}: {after:?}");
+        if wall {
+            assert_eq!(end, from, "it stays");
+            continue;
+        }
+        assert_eq!(after, places_after(&whole, w1(), stop), "round the corner");
+        assert_eq!(end, way_in()[0], "to its end");
+    }
+}
+
+/// #12038: a build from before the field went on with such a log: its parts after tick 4 say nothing of who is asked, and
+/// one who was on its way out of a room then has walked elsewhere since. The next start of this one moves nobody for what
+/// was asked then.
+#[test]
+fn i12038_what_was_asked_before_an_older_build_went_on_is_forgotten() {
+    let run = crowd_on(Mem::with(Vec::new()), None);
+    run_to(&run, 4);
+    let asks = asks_at(&run.store, 4);
+    let ((who, _), _) = (asks.iter())
+        .find(|(_, a)| !a.way.is_empty())
+        .expect("one on its way");
+    let away = Vec3::new(circle_at().x + 6_000_000, 0, circle_at().z);
+    let walk = intent_bytes(*who, 1, "eden:walk", Some(ground()), point(away));
+    let walk = arrive(&run, 200, walk);
+    run_to(&run, 600);
+    assert_eq!(ended(&walk).1, Ok(()));
+    let bytes = run.store.0.lock().unwrap().bytes.clone();
+    let stands = stood(&run.store);
+    run.stop();
+    let (mut log, _) = sim::log::Log::open(Mem::with(Vec::new()), 1).unwrap();
+    for record in recover(&bytes).unwrap().records {
+        let mut v = decode(&record).unwrap().value;
+        if !sim::recorder::is_input(&record)
+            && let Value::Map(m) = &mut v
+            && matches!(m.get(&answers::TICK), Some(Value::Uint(t)) if *t > 4)
+        {
+            m.remove(&9);
+        }
+        log.append(encode(&v).unwrap()).unwrap();
+    }
+    let store = log.close();
+    assert_eq!(asks_at(&store, 600), asks, "as they were in tick 4");
+    let again = crowd_on(store, None);
+    run_to(&again, 1_000);
+    let at = stood(&again.store);
+    again.stop();
+    assert_eq!(at, stands, "nobody moves");
 }
 
 #[test]
