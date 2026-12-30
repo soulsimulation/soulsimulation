@@ -1,7 +1,7 @@
 // #10945: where in a room Broadcast films from. A place from which a face shows (turned to the lens within `turn`, in the picture, nobody before it) comes
 // before any other. Of these, one a picture was taken from in the last `long` s (`near` m from it or less, looking the same way within `like`) comes after the
 // others, one left less than `just` s ago after all; until `long` s are over it costs up to `old` of `OLD`, the less the longer ago, so of those used the one
-// longest ago comes first (#12125); each time it was used in that time costs `cost`, and as much again a place about as far off (`size` times) as the last. Never where somebody stands; while somebody walks about in it only the pictures used count, and those only in a room of `roomy` m² or more; there a place more than `wall` m from every wall costs `midst` of `OLD`: they would come through the lens.
+// longest ago comes first (#12125); a place beside it (within `about` of the room's width, 3 m at the most) that shows much the same costs up to `alike`; each time it was used in that time costs `cost`, and as much again a place about as far off (`size` times) as the last. Never where somebody stands; while somebody walks about in it only the pictures used count, and those only in a room of `roomy` m² or more; there a place more than `wall` m from every wall costs `midst` of `OLD`: they would come through the lens.
 // Interior asks it (`Interior.direct`); only Broadcast's sequences hold one, so Follow never downloads it.
 import type { RoomPlan, RoomPlans, Shows, Spotted } from './interior.ts';
 import { OLD, toEdge } from './interior-numbers.ts';
@@ -12,7 +12,7 @@ import { inRing } from './space-map/space-map.ts';
 export { OtherSides } from './other-side.ts';
 
 /** (`again`: how long a room counts as just filmed, so that its doors are looked from too.) */
-export const PLACES = { turn: 75 * DEG, again: 60, just: 20, within: 4, long: 300, most: 40, near: 1, like: 30 * DEG, cost: 1.5, size: 1.4, old: 0.6, roomy: 60, wall: 1, midst: 1.5, in: 0.85, wide: 0.3, some: 0.5, by: 5, floor: 1.5, body: 0.9, round: 12 };
+export const PLACES = { turn: 75 * DEG, again: 60, just: 20, within: 4, long: 300, most: 40, near: 1, like: 30 * DEG, cost: 1.5, size: 1.4, old: 0.5, about: 0.2, alike: 0.3, roomy: 60, wall: 1, midst: 1.5, in: 0.85, wide: 0.3, some: 0.5, by: 5, floor: 1.5, body: 0.9, round: 12 };
 const P = PLACES;
 const WALKS = /^(walk|jog|run)/;
 /** Drawn doing nothing, or at rest on a seat. */
@@ -37,8 +37,9 @@ export class UsedPlaces implements Shows {
   /** The room filmed last, once `within` pictures in a row were taken in it: then one from outside through a door that shows a face comes first. */
   private out: RoomPlan['ring'] | null = null;
   /** Whether somebody walks in the room a place is looked for in. */
-  private walked = false; private ring: RoomPlan['ring'] | null = null;
+  private walked = false; private aside = 0; private ring: RoomPlan['ring'] | null = null;
   doors(p: RoomPlan): [number, number, number][] {
+    this.aside = Math.min(3, P.about * Math.sqrt(p.area));
     this.walked = this.near().by.some((b) => b.walks && Math.abs(b.p[1] - p.y0) < P.floor && inRing(p.ring, b.p[0], b.p[2]));
     if (this.walked) { this.out = null; this.ring = p.area < P.roomy ? null : p.ring; return []; }
     const last = this.uses.slice(-P.within); this.out = last.length === P.within && last.every((u) => inRing(p.ring, u.eye[0], u.eye[2])) ? p.ring : null;
@@ -55,7 +56,9 @@ export class UsedPlaces implements Shows {
     const e = s.e, d = Math.hypot(e[0] - lead[0], e[2] - lead[2]) || 1, was = this.uses.at(-1)?.far, faces = this.faces(e, lead, lens, aspect, all);
     const uses = this.uses.filter((u) => Math.hypot(u.eye[0] - e[0], u.eye[2] - e[2]) <= P.near && ((lead[0] - e[0]) * u.dx + (lead[2] - e[2]) * u.dz) / d > Math.cos(P.like));
     const ago = this.now - Math.max(-Infinity, ...uses.map((u) => u.at));
-    const back = (ago < P.just ? 2 * OLD : ago < P.long ? OLD * P.old * (1 - ago / P.long) : 0) + P.cost * uses.length;
+    // (and a place beside it, from which the picture is much the same: about as far off, the same way)
+    let like = Infinity; for (const u of this.uses) if (Math.hypot(u.eye[0] - e[0], u.eye[2] - e[2]) <= this.aside && ((lead[0] - e[0]) * u.dx + (lead[2] - e[2]) * u.dz) / d > Math.cos(P.like) && Math.max(u.far / d, d / u.far) < P.size) like = Math.min(like, this.now - u.at);
+    const back = (ago < P.just ? 2 * OLD : ago < P.long ? OLD * P.old * (1 - ago / P.long) : 0) + (like < P.long ? OLD * P.alike * (1 - like / P.long) : 0) + P.cost * uses.length;
     // (somebody who walks about in the room comes by every place in it: filmed as without this rule, from its edges; in a large one not in the same picture again, #12125)
     if (this.walked) { if (this.ring && this.uses.length) s.score -= Math.min(back, OLD) + (toEdge(this.ring, e[0], e[2]).d > P.wall ? OLD * P.midst : 0); return; }
     s.score -= (this.beside(e) ? 6 * OLD : 0) + (this.inVain(e) ? 3 * OLD : 0) + back + (!faces.length ? OLD * (this.hides ? 1.1 : 0.8) : this.out && !inRing(this.out, e[0], e[2]) ? -OLD * 0.2 : 0) + (was && Math.max(was / d, d / was) < P.size ? P.cost : 0) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
