@@ -4371,6 +4371,8 @@ mod follows;
 mod fork_start;
 #[path = "edit_served/free_ground.rs"]
 mod free_ground;
+#[path = "edit_served/gets_up.rs"]
+mod gets_up;
 #[path = "edit_served/ground_palette.rs"]
 mod ground_palette;
 #[path = "edit_served/hand_up.rs"]

@@ -4086,8 +4086,8 @@ impl Bodies {
         self.step_jointly(now, &mut sim::controller::Alone)
     }
 
-    /// The bodies that moved on their own legs since this was last asked (#11000): none of them sits or lies any more
-    /// ([`sim::forms::Forms::stood_by_step`]).
+    /// The bodies that moved on their own legs since this was last asked (#11000), or made way for somebody: none of them
+    /// sits or lies any more ([`sim::forms::Forms::stood_by_step`]).
     pub fn stepped(&mut self) -> BTreeSet<Id> {
         std::mem::take(&mut self.stepped)
     }
@@ -4252,10 +4252,13 @@ impl Bodies {
                     self.motion_starts.remove(&id);
                     continue;
                 };
-                // never one the world or another carries: a passenger, a body stepped aside, a step off a seat
+                // Never one the world or another carries: a passenger, a step off a seat. But whoever is asked to make way
+                // gets up for it: nobody is slid along the ground as they sit or lie.
                 let c = &self.runner.controller;
+                let makes_way = c.carried(id) && self.unstuck.ladder.stepping_aside(id);
                 if b.linear != Vec3::ZERO
                     && (c.crossing(id).is_some()
+                        || makes_way
                         || (!c.carried(id)
                             && c.input(id).is_some_and(|i| i.velocity != Vec3::ZERO)))
                 {
