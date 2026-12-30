@@ -152,9 +152,9 @@ test('#8120: a page that says its least ratio never gets softer, however slow it
 });
 
 test('#8120: a phone steers for 24 to 30 a second: it keeps its size while that holds, and goes softer only below', () => {
-  const at = (ms: (r: number) => number, pace?: typeof PHONE_PACE) => { const a = worldResolution(fakeRenderer() as never, 1.5, true, false, false, pace)!; stretches(a, [300, () => ms(a.pixelRatio)]); return a; };
+  const at = (ms: (r: number) => number, pace?: typeof PHONE_PACE) => { const a = worldResolution(fakeRenderer() as never, 1.5, true, false)!; if (pace) a.pace = pace; stretches(a, [300, () => ms(a.pixelRatio)]); return a; };
   // an iPhone 12 in Eden: some 33 ms, of which the pixels take a tenth
   const eden = (r: number) => 33.3 + (r > 1.2 ? 4 : 0); assert.deepEqual(at(eden, PHONE_PACE).log, []); assert.ok(Math.min(...at(eden).log.map((e) => e.ratio)) < 1.3, 'as it was, it went down for a pace it never reached');
   const heavy = (r: number) => 10 + 45 * (r / 1.5) ** 2, soft = at(heavy, PHONE_PACE); assert.ok(heavy(soft.pixelRatio) < 1000 / 24 && soft.pixelRatio > 1.1, `${soft.pixelRatio}`);
-  const relieved = worldResolution(fakeRenderer() as never, 1.5, true, false, false, PHONE_PACE)!; stretches(relieved, [60, () => heavy(relieved.pixelRatio)], [150, () => 25]); assert.equal(relieved.pixelRatio, 1.5, 'and back up where there is room');
+  const relieved = worldResolution(fakeRenderer() as never, 1.5, true, false)!; relieved.pace = PHONE_PACE; stretches(relieved, [60, () => heavy(relieved.pixelRatio)], [150, () => 25]); assert.equal(relieved.pixelRatio, 1.5, 'and back up where there is room');
 });

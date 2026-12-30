@@ -2,7 +2,7 @@
 // ~8.5 ms a frame (4.4 M triangles, ~460 textures); a small laptop's GPU is several times slower, so the same scene
 // would run well under 60 fps at full retina resolution. Rendering at 1 instead of 2 drawing-buffer pixels per CSS
 // pixel cut that GPU time by a third (8.6 → 5.8 ms), so the pixel ratio is the dial:
-//   - every 2 s window the median rAF interval is compared with 60 frames a second, on any display (a phone: 24 to 30, PHONE_PACE). The best pace ever
+//   - every 2 s window the median rAF interval is compared with 60 frames a second, on any display (a phone in a world with very many things: 24 to 30, PHONE_PACE). The best pace ever
 //     seen is not the goal: on a 120 Hz display it made 60 frames a second count as slow (#10205);
 //   - two slow windows in a row (median > 1.3× that) step the pixel ratio down by 15%, never below 0.5;
 //   - a step that does not make frames faster (CPU-bound) is undone, and no step down is tried for 2 min. Below 30 frames a
@@ -32,7 +32,7 @@ export type Pace = { slow: number; good: number; holds: number };
 const GOAL = 1000 / 60;
 /** Steady 60 a second is good enough on any display. */
 const STEADY_60: Pace = { slow: GOAL * 1.3, good: GOAL * 1.15, holds: 1000 / 30 * 1.1 };
-/** A phone steers for 24 to 30 a second (#8120): an iPhone 12 draws Eden at some 25 to 30 and never at 60, so with the pace of a computer the
+/** In a world with very many things a phone steers for 24 to 30 a second (#8120): an iPhone 12 draws Eden at some 25 to 30 and never at 60, so with the pace of a computer the
  *  picture went down to its floor, 195 pixels across, for the 4 ms of 41 that pixels cost there. */
 export const PHONE_PACE: Pace = { slow: 1000 / 24, good: 1000 / 28, holds: 1000 / 24 * 1.1 };
 const UP = Math.SQRT2, HOLD = 60_000, HOLD_MOST = 480_000;
@@ -52,10 +52,10 @@ export function rendererName(renderer: THREE.WebGLRenderer): string | null {
 
 /** W2b: screenshots use one drawing-buffer pixel per requested viewport pixel, even on slow GPUs. A software renderer
  *  (not in shot mode) starts at MIN_PIXEL_RATIO. */
-export function worldResolution(renderer: THREE.WebGLRenderer, deviceRatio: number, entityWorld: boolean, shotMode: boolean, software = false, pace?: Pace) {
+export function worldResolution(renderer: THREE.WebGLRenderer, deviceRatio: number, entityWorld: boolean, shotMode: boolean, software = false) {
   const start = shotMode ? 1 : software ? Math.min(deviceRatio, MIN_PIXEL_RATIO) : Math.min(deviceRatio, 2);
   renderer.setPixelRatio(start);
-  return entityWorld && !shotMode ? new AdaptiveResolution(renderer, deviceRatio, start, pace) : null;
+  return entityWorld && !shotMode ? new AdaptiveResolution(renderer, deviceRatio, start) : null;
 }
 
 export class AdaptiveResolution {
@@ -77,10 +77,11 @@ export class AdaptiveResolution {
   readonly log: { t: number; ratio: number; median: number }[] = [];
   // An explicit field, not a parameter property, so Node's strip-only TypeScript loader can run the tests.
   private readonly renderer: THREE.WebGLRenderer;
-  private readonly pace: Pace;
+  /** What it steers for; the page sets a phone's own where that holds. */
+  pace = STEADY_60;
 
-  constructor(renderer: THREE.WebGLRenderer, deviceRatio: number, start?: number, pace = STEADY_60) {
-    this.renderer = renderer; this.pace = pace;
+  constructor(renderer: THREE.WebGLRenderer, deviceRatio: number, start?: number) {
+    this.renderer = renderer;
     this.max = Math.min(deviceRatio, 2);
     const pinned = MODE && Number.isFinite(Number(MODE)) ? Math.max(0.5, Math.min(2, Number(MODE))) : null;
     this.ratio = pinned ?? start ?? this.max;
