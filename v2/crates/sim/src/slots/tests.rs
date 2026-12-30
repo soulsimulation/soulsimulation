@@ -2704,9 +2704,14 @@ fn e16_a_restart_seats_a_body_at_its_own_place() {
 /// N14: the chair as a cabin on a run along the floor, across and back between its own stop and one 3 m on (z), each
 /// a stop of 10 s, at 1 m/s; the far stop's stand point is in front of the seat there as at its own.
 fn cabin(w: &mut World) -> crate::courses::Table {
+    cabin_to(w, [0, 3_000_000])
+}
+
+/// [`cabin`], its far stop `up` above and `on` beyond (z) its own.
+fn cabin_to(w: &mut World, [up, on]: [i64; 2]) -> crate::courses::Table {
     use crate::courses::{Course, Shape, Station};
     let at = w.slots.place(w.chair).expect("the chair").clone();
-    let far = Vec3::new(at.point.x, at.point.y, at.point.z + 3_000_000);
+    let far = Vec3::new(at.point.x, at.point.y + up, at.point.z + on);
     let course = Course {
         stations: vec![
             Station {
@@ -2964,6 +2969,23 @@ fn i12107_a_cabin_is_boarded_at_the_stop_one_is_by() {
     assert_eq!(asked.map(|s| on(Some(near), s)), [0, 15, 12, 1, 0]);
     assert_eq!(asked.map(|s| on(Some(far), s)), [13, 2, 0, 14, 13]);
     assert_eq!(asked.map(|s| on(None, s)), [0, 2, 0, 1, 0]);
+}
+
+/// #12107: a lift's stops stand above each other: one on the ground is by the lower, one upstairs by the upper.
+#[test]
+fn i12107_a_lift_is_boarded_on_the_floor_one_is_on() {
+    let mut w = world(chair());
+    cabin_to(&mut w, [3_000_000, 0]);
+    let slot = w.slots.place(w.chair).expect("the chair").place.slot;
+    let low = by_it(&w).expect("a stand point");
+    let high = Vec3::new(low.x, low.y + 3_000_000, low.z);
+    // Below from 0 s to 10 s, above from 13 s to 23 s.
+    for (at, there) in [(low, [true, false]), (high, [false, true])] {
+        let is = [0, 14].map(|s| w.slots.at_stop(w.chair, slot, Some(at), s * 1_000_000));
+        assert_eq!(is, there, "asked from {at:?}");
+        let p = w.slots.place_by(w.chair, slot, Some(at)).expect("a place");
+        assert_eq!(p.stand().expect("a stand point"), at);
+    }
 }
 
 #[test]
