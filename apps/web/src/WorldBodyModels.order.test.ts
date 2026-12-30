@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { LOOKS_AT_ONCE, LOOK_HOLDS_MS, WorldBodyModels } from './WorldBodyModels.ts';
 import { humanoidKit } from './humanoid/compose.ts';
+import { comesSoon } from './rendering/newly-come.ts';
 import { seededLookOf, seededLooksReady } from './v2-engine/take-bodies.ts';
 
 // #8116: a crowd's looks are composed a few at a time, the followed Soul's alone and first, then the nearest in view.
@@ -51,4 +52,13 @@ test('without a viewer (a shot) every look starts at once', async (t) => {
   const c = crowd(30), k = kit(t, c.who), m = new WorldBodyModels(k.loader, () => {});
   m.sync(c.records, c.entities); await settle();
   assert.equal(k.started.length, 30);
+});
+
+test('a composed Soul keeps its marker until the page can draw a body; the others are composed meanwhile, and the followed one comes first', async (t) => {
+  let there = () => {}; const soon = new Promise<void>((r) => { there = r; }); comesSoon.ready = () => soon; t.after(() => { comesSoon.ready = null; });
+  const c = crowd(3), k = kit(t, c.who), m = new WorldBodyModels(k.loader, () => assert.fail('no look failed')), order: string[] = []; m.viewer = viewer('s2');
+  t.mock.method(m.templates, 'set', function (this: Map<string, unknown>, key: string, v: { name: string }) { order.push(v.name); return Map.prototype.set.call(this, key, v); });
+  const frame = async () => { m.sync(c.records, c.entities); await settle(); };
+  await frame(); assert.deepEqual(k.started, ['s2']); k.done.get('s2')!(); await settle(); await frame(); assert.deepEqual([m.templates.size, m.unresolved.size], [0, 3], 'its marker stays'); assert.deepEqual(k.started, ['s2', 's0', 's1'], 'and holds nobody back');
+  k.done.get('s0')!(); k.done.get('s1')!(); await settle(); await frame(); assert.equal(m.templates.size, 0); assert.equal(k.started.length, 3, 'each once'); there(); await settle(); await frame(); assert.deepEqual([order, m.unresolved.size], [['s2', 's0', 's1'], 0]);
 });

@@ -23,3 +23,7 @@ export function isNew(o: THREE.Object3D, now: number, ms: number): boolean {
 }
 /** It was in a picture nobody had to leave it out of: what comes in its place later is not new. */
 export const wasDrawn = (o: THREE.Object3D) => { const root = marked(o); if (root && come.get(root) === 0) come.set(root, OLD); };
+/** Whoever has a thing that will take the place of something seen asks here before it is put there, by one mesh drawn as it will be, and waits for
+ *  the answer: then its programs are there and no picture waits for one (look/coming.ts). No answer to wait for, or nobody to ask: put it there now.
+ *  `on`: a model many share, by what it hangs on. */
+export const comesSoon: { ready: ((mesh: THREE.Mesh, on?: THREE.Object3D | null) => Promise<void> | null) | null } = { ready: null };

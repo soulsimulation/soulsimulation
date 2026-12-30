@@ -99,7 +99,7 @@ export class FirstPicture {
       if (this.out || (shade ? !this.waiting && !dim : !this.kept && !later && !fresh && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) { this.shade.drawn++; this.threw.add(object); } if (first) this.comes(object); return; }
       if (this.rough && !(renderer as unknown as { properties: { get(m: object): { currentProgram?: Program } } }).properties.get(material).currentProgram) return;
       this.inside = true; this.lacks = false;
-      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) { this.shade.drawn++; this.threw.add(object); } if (later) this.shown.add(material); if (first) this.comes(object); } catch (e) { if (e !== NOT_YET) throw e; if (this.rough && this.lacks) return; if (later || fresh || dim) this.left = true; if (first && this.there.get(object) === this.turn) this.there.delete(object); if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
+      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) { this.shade.drawn++; this.threw.add(object); } if (later) this.shown.add(material); if (first) this.comes(object); } catch (e) { if (e !== NOT_YET) throw e; if (this.rough && this.lacks) return; if (later || fresh || dim) this.left = true; if (first && this.there.get(object) === this.turn) this.there.delete(object); if (!shade) this.missed++; else if (!object.userData.toCome) this.shade.missed++; } finally { this.inside = false; }
     };
     renderer.renderBufferDirect = patient; this.renderer = renderer;
     const gl = renderer.getContext() as WebGL2RenderingContext; let fence: WebGLSync | null = null;
@@ -111,6 +111,10 @@ export class FirstPicture {
     };
     return true;
   }
+  /** The first picture is over, and what comes new is left out until its program is there. */
+  get leavesOut(): boolean { return this.shows && !this.waiting; }
+  /** After a picture that held it and was drawn with new shadows: does it still lack a program? Its shadow counts where a light throws one. */
+  owes(o: THREE.Object3D): boolean { return !this.there.has(o) || this.cutShade.has(o) && !this.threw.has(o); }
   /** Was it there before this picture? What is drawn in two halves can lack the second. */
   private stands(what: object): boolean { const at = this.there.get(what); return at !== undefined && at !== this.turn; }
   private comes(o: THREE.Object3D) { if (!this.there.has(o)) this.there.set(o, this.turn); wasDrawn(o); }
