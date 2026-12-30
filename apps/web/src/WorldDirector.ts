@@ -865,11 +865,16 @@ export class WorldDirector {
     const turn = this.cast ? this.castTurn(input, floor) : null; if (turn) return turn;
     const cur = this.current; if (cur?.kind === 'landmark' && cur.key.startsWith('landmark:') && (now - this.since < (cur.landmark.dull ? DULL_HOLD : longestView(input)) || input.landmarks.length < 2)) return cur;
     // (#5182: at night one with a Soul near, when any has)
-    let l: Landmark | null = null, at = Infinity; const near = nightViews(input);
-    for (const x of near.length ? near : input.landmarks) { const t = cur?.kind === 'landmark' && cur.landmark.id === x.id ? Infinity : this.viewAt.get(x.id) ?? -Infinity; if (t < at) { at = t; l = x; } }
+    const near = nightViews(input), l = this.longestAgo(near.length ? near : input.landmarks);
     if (!l || (cur && now - this.lastCut < MIN_CUT)) return cur;
     this.recentLandmarks = [...this.recentLandmarks, l.id].slice(-6); this.viewAt.set(l.id, now); this.lastView = now;
     return { kind: 'landmark', key: 'landmark:' + l.id, label: l.label, score: LANDMARK_SCORE, landmark: l, since: now };
+  }
+  /** The view shown longest ago, never the one on screen. */
+  private longestAgo(of: readonly Landmark[]): Landmark | null {
+    let l: Landmark | null = null, at = Infinity; const cur = this.current;
+    for (const x of of) { const t = cur?.kind === 'landmark' && cur.landmark.id === x.id ? Infinity : this.viewAt.get(x.id) ?? -Infinity; if (t < at) { at = t; l = x; } }
+    return l;
   }
   /** #11098: until when a Soul filmed alone is refused, under whatever name it was (its walk, its arrival, a look at the viewer's own). */
   private refusedSoul = new Map<string, number>();
@@ -1468,9 +1473,10 @@ export class WorldDirector {
     // #6511: while a story is live every view is a bridge (the floor's turn away too)
     next ??= !opening && this.stories && this.wasLive ? this.nextStory(input) : null;
     // (#6511: in the quiet world no view repeats within MEMORY: the views put on screen here count, and the one on it)
-    const quiet = !opening && this.quiet(now), shown = new Set(this.memory.list.filter(r => r.view && r.t1 > now - MEMORY).map(r => r.view!));
+    // (#12235: nor in a day nobody is awake in, which the page's director without stories shows too: then the one shown longest ago)
+    const alone = !opening && dayAlone(input), quiet = !opening && this.quiet(now) || alone, shown = new Set(this.memory.list.filter(r => r.view && r.t1 > now - MEMORY).map(r => r.view!));
     if (quiet) { for (const [id, t] of this.viewAt) if (t > now - MEMORY) shown.add(id); if (cur?.kind === 'landmark') shown.add(cur.landmark.id); }
-    const l = opening ? input.landmarks[0] : drawLandmark(input, this.recentLandmarks, this.random, shown, next, quiet);
+    const l = opening ? input.landmarks[0] : drawLandmark(input, this.recentLandmarks, this.random, shown, next, quiet) ?? (alone ? this.longestAgo(input.landmarks) : null);
     if (!l) return null;
     if (cur && now - this.lastCut < MIN_CUT) return cur;
     this.recentLandmarks = [...this.recentLandmarks, l.id].slice(-6); this.viewAt.set(l.id, now);
