@@ -18,9 +18,9 @@ const BULB = 0.12;
 /** A light that would reach less than this (metres) lights nothing worth a pool; none reaches further than a tall lamp's. */
 const LEAST = 2.5, FURTHEST = 14;
 /** A flame lights what stands round it however small it is: one on a wick reaches this far (metres) and half as far again as
- *  its size alone says, is this strong (a street lamp is 1), and of the tone of the library's lantern: paler than a fire's, or
- *  the wood and the skin beside it are orange. A larger one's size says more. */
-const WICK = 2.2, WICK_STRENGTH = 0.65, WICK_TONE = [255, 217, 154];
+ *  its size alone says, is this strong (a street lamp is 1), and paler than a fire: with a fire's
+ *  tone the wood and the skin beside it are orange, with a street lamp's the grass is lime. A larger one's size says more. */
+const WICK = 2.2, WICK_STRENGTH = 0.65, WICK_TONE = [255, 207, 146];
 /** A flame's light, whatever the logs under it are painted; and how much of the shape it plays in shines, so that a fire
  *  reaches as far as the library's do. */
 const FIRE = '#ff9448', FLAMES = 0.25;
@@ -91,7 +91,7 @@ export function ownLights(shapes: readonly unknown[], palette: Readonly<Record<s
   return { gain, lights: lights.map(({ parts: _p, ...l }) => l), parts: [...new Set(lights.flatMap((l) => l.parts))] };
 }
 
-/** #12091: many small lamps give one spot no more than `most`, a street lamp's peak: however many stand on a table they light
+/** #12091: many small lamps give one spot no more than `most`, less than a street lamp's peak: however many stand on a table they light
  *  the table, not the street. Each gives way by the fullest spot among its own and its near neighbours', on its own storey. */
 export function shareSpots(pools: readonly { x: number; z: number; base?: number; radius: number; intensity: number; color: string }[], most: number): void {
   const by = [...pools].sort((a, b) => a.x - b.x), wide = 2 * Math.max(0, ...by.map((p) => p.radius)), c = new THREE.Color();

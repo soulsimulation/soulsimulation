@@ -522,7 +522,7 @@ export class GodWorldLiving {
     if (m.readPass) m.readPass(read); else read();
     if (waiting) this.waiting = waiting;
     for (const key of this.floors.keys()) if (!usedFloors.has(key)) { this.floors.delete(key); this.floorSpots.delete(key); this.floorQueue.delete(key); }
-    storeyLayers(upperPools); shareSpots(few, POOL_LAMP);
+    storeyLayers(upperPools); shareSpots(few, 0.75 * POOL_LAMP); // #12091: a heap of lanterns is no floodlight
     const bounds = worldNightBounds(m.constants?.extent, m.ground?.().extent);
     const sig = JSON.stringify([sources, marks, bounds, beacons]);
     this.portable=portable;
