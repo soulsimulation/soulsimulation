@@ -154,7 +154,9 @@ export class BroadcastStage {
     if (this.planned && this.moved && ((same(eye, this.moved.eye) && same(look, this.moved.look)) || this.rounded)) { eye = this.planned.eye; look = this.planned.look; }
     if (this.away) { this.follow.release(); this.programme.reset(); this.away = false; }
     this.screens = this.screens.filter((x) => x.until > now);
-    this.follow.avoiding(this.screens.filter((x) => x.subject === choice.focus).map((x) => x.eye));
+    const who = f.entities[choice.focus]?.p, places = 'facts' in this.programme ? this.programme.places : null, open = (p: readonly number[]) => this.follow.world.space.map.roomAt(p[0], p[1], p[2]) === 0;
+    // (#12125: in the open, the places it was filmed from a short while ago too; in a room the search for a place knows them; with no other place to choose they count again)
+    this.follow.avoiding([...this.screens.filter((x) => x.subject === choice.focus).map((x) => x.eye)], places && who && this.stuckSince === null && open([who[0], who[1] + 1, who[2]]) ? places.left(who, eye, now) : []);
     // every cut on screen counts in the planner's own limiter too (a start after a change of lead is not counted there)
     if (lastCutAt > this.noted) { this.noted = lastCutAt; this.follow.noteCut(now - lastCutAt); }
     // (#6577: asked again in the same frame, after a move round a story was refused: the frame is not played twice)
