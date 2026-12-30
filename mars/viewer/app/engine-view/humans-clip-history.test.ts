@@ -176,13 +176,12 @@ test('recorded instrument context is sampled at its boundary, never inherited fr
   }finally{people.dispose();}
 });
 
-test('dedicated seats, floor, locomotion, paired and held owners ignore upright clip history',async()=>{
+test('dedicated seats, floor, paired and held owners ignore upright clip history',async()=>{
   const source=await template('woman'),id='clip-owner-control';setHumanGround(()=>0);
   const controls:Partial<SampledHuman>[]=[
     {activity:'nod',baseActivity:'sit',seatHeight:.45},
     {activity:'stargaze',activityAge:2},
     {activity:'pushups',activityAge:1.2},
-    {activity:'walk',walk:1,walkDist:1.3,speed:1},
     {activity:'handshake',activityAge:.7,partner:'partner'},
     {activity:'idle',prop:'cup'},
     {activity:'idle',instrument:'guitar'},
@@ -198,11 +197,19 @@ test('dedicated seats, floor, locomotion, paired and held owners ignore upright 
       if(history)sample.clipOrigin={age:.1,sample:{id,p:[0,0,0],yaw:.25,walk:0,walkDist:0,activity:from,activityAge:.6}};
       views.setFrame([sample,{id:'partner',p:[.85,0,0],yaw:Math.PI,walk:0,walkDist:0,activity:'handshake',activityAge:.7,partner:id}],.3);
       if(speaking)views.setSpeaking(new Set([id]));views.render(1);
-      return {points:views.meshPoints(id,1),root:views.bodyObject(id)!.position.toArray(),bones:views.bones()[id]};
+      const legs:number[]=[];views.bodyObject(id)!.traverse(o=>{if((o as THREE.Bone).isBone&&/^(UpperLeg|LowerLeg|Foot)[LR]$/.test(o.name)){o.updateWorldMatrix(true,false);legs.push(...o.matrixWorld.elements);}});
+      return {legs,points:views.meshPoints(id,1),root:views.bodyObject(id)!.position.toArray(),bones:views.bones()[id]};
     }finally{views.clear();}
   };
   try{
     for(const control of controls){const a=draw(control,false),b=draw(control,true);assert(distance(a.points,b.points)<1e-5,JSON.stringify(control)+' retains its existing whole pose');assert.deepEqual(a.root,b.root);assert.deepEqual(a.bones,b.bones);}
+    // #12094: who walks off lowers the arm that waved from where it was; the walk keeps the place, the feet and the legs
+    const walk:Partial<SampledHuman>={activity:'walk',walk:1,walkDist:1.3,speed:1},plain=draw(walk,false),off=draw(walk,true),wave=draw({activity:'wave',activityAge:.6},false);
+    assert.deepEqual(off.root,plain.root);assert.deepEqual(off.bones.feet,plain.bones.feet);
+    const palms=(a:typeof plain,b:typeof plain)=>Math.max(...a.bones.arms.map((arm,i)=>Math.hypot(...arm.palm.map((x,j)=>x-b.bones.arms[i].palm[j]))));
+    assert.equal(plain.legs.length,6*16);assert(Math.max(...off.legs.map((x,i)=>Math.abs(x-plain.legs[i])))<1e-6,'the legs stay the walk\'s own');
+    const way=palms(wave,plain),left=palms(off,plain),gone=palms(off,wave);
+    assert(way>.3&&left>.05&&gone>.02&&left<way,`the hand is between the wave and the walk: ${way}, ${left}, ${gone}`);
     assert(distance(draw({},false,true).points,draw({},true,true).points)<1e-5,'live speaking is an explicit unrecorded owner and is not reconstructed from a silent origin');
   }finally{setHumanGround(null);}
 });
