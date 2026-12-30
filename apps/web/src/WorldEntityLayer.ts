@@ -43,7 +43,7 @@ import { letGo, type LetGo } from './gen-mesh/afloat.ts';
 import { hasFlames } from './fx/flames.ts';
 import {lightDiffAhead} from './light-diff-clock.ts';
 import {wateringDiffAhead} from './watering-diff-clock.ts';
-import {defLights} from './WorldNightLights.ts';
+import {defLights} from './WorldNightLights.ts';import {lampLights} from './v2-engine/own-lights.ts';
 import {pourJets, spoutJets, waterJets} from './fx/water-jets.ts';
 import {setSteam, steam} from './fx/steam.ts';
 import {LateGivenOff} from './fx/given-off-late.ts';
@@ -666,7 +666,7 @@ export class WorldEntityLayer {
     const e=m.entities.get(id),def=e&&m.resolvedDef(e.def);if(e&&def?.tags.includes(tag))this.draw(e,false,true);}}
   /** Does this placed thing publish a lamp pool or a lighthouse beam (world-env's scan)? */
   private lit(id:string){const e=this.model?.entities.get(id);return !!e&&this.shines(e);}
-  private shines(e:Entity){const def=this.model?.resolvedDef(e.def);return !!def&&(defLights(def.components).length>0||!!def.tags?.includes('lighthouse'));}
+  private shines(e:Entity,def=this.model?.resolvedDef(e.def)){return !!def&&(defLights(def.components).length>0||!!lampLights(def)||!!def.tags?.includes('lighthouse'));}
   /** M01: bumped only by a diff, or a moment of the past (`pastThings`), that can change a lamp pool (world-env's immediate repaint); other diffs keep its 2 Hz gate. */
   lightSeq = 0;
   /** Entry 42: show or hide a stored thing where its drawn object is now (instanced or not). */
@@ -1196,8 +1196,13 @@ export class WorldEntityLayer {
       if(d.settled&&!this.held.has(id)&&!this.recordedItems.has(id))this.lightMoves.delete(id);
       yield id; // one last final-position update when settling finishes
     }
+    yield* this.lamps.keys();
   }
-  lightObject(id:string) { return this.drawn.get(id)?.obj; }
+  lightObject(id:string) { return this.drawn.get(id)?.obj??this.lamps.get(id)?.obj; }
+  /** #12091: the lamps drawn in hands, by the id they are held by: their light goes along (world-env.ts). A picture made for a
+   *  past moment stands among the things and is told by `lightCandidates`. */
+  private readonly lamps = new Map<string,{e:Entity;def:StoredDef;obj:THREE.Object3D}>();
+  heldLamps() { return [...this.lamps.values()].filter((l) => l.obj.parent !== this.thingsGroup); }
   /** Authoritative small-item poses share the figure's take clock, including
    * approach/grasp/release. Live world diffs may arrive ahead of that clock. */
   itemPoses(entities:Record<string,{p:readonly number[];yaw:number}>) {
@@ -2490,8 +2495,9 @@ export class WorldEntityLayer {
     const points=Object.keys(resolved.points).length,rough=isBox(resolved.def)||!kindEntriesGeneration();
     const current=()=>{const now=this.heldKind(entry);return !!now&&now.def.ref===resolved.def.ref&&Object.keys(now.points).length===points;};
     object.scale.multiplyScalar(timesOf(entry));
+    if (this.shines(entity, resolved.def)) { this.lamps.set(entry.id, { e: entity, def: resolved.def, obj: object }); this.lightSeq++; }
     return { object, ...this.holdOf(resolved,size,entry), ...(rough?{current}:{}), dispose: () => {
-      if (disposed) return; disposed = true; object.removeFromParent(); disposeObject(object); this.releaseGeometry(object);
+      if (disposed) return; disposed = true; if (this.lamps.get(entry.id)?.obj === object) { this.lamps.delete(entry.id); this.lightSeq++; } object.removeFromParent(); disposeObject(object); this.releaseGeometry(object);
     } };
   }
 

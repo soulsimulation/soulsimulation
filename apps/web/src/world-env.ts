@@ -9,6 +9,7 @@ import type { HaloSource } from './atmosphere/halos.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 import { isWorldNode, pinnedHour } from './v2-engine/pinned-hour.ts';
 import { lightOn } from './gen-mesh/light-on.ts';
+import { lampLights, lampLit } from './v2-engine/own-lights.ts';
 
 type WorldStateLike = { weather?: { kind?: string; clouds?: number; rain?: number; wind?: number; fog?: number; intensity?: number; until?: number | null } | null } | null | undefined;
 
@@ -149,7 +150,7 @@ type ModelLike = {
   ground?(): { extent?: readonly number[] };
   editSeq?: number;
 };
-type LayerLike = { active: boolean; groundAt(x: number, z: number): number | null; groundPeek?(x: number, z: number): number | null; lightCandidates?(): Iterable<{ id: string }> | null; group: THREE.Object3D; movingLights?():Iterable<string>; lightObject?(id:string):THREE.Object3D|undefined; coverCandidates?(x: number, z: number): THREE.Object3D[];
+type LayerLike = { active: boolean; groundAt(x: number, z: number): number | null; groundPeek?(x: number, z: number): number | null; lightCandidates?(): Iterable<{ id: string }> | null; group: THREE.Object3D; movingLights?():Iterable<string>; heldLamps?():Iterable<{ e: { id: string; def: string; state?: Record<string, unknown> }; def: object }>; lightObject?(id:string):THREE.Object3D|undefined; coverCandidates?(x: number, z: number): THREE.Object3D[];
   stirred?: { n: number; at: [number, number, number][] } };
 
 type House = { id: string; x: number; y: number; z: number; s: number; yaw: number; reach: number; storeys: { y: number; x: number; z: number; hx: number; hz: number }[] };
@@ -437,20 +438,29 @@ export class GodWorldLiving {
     const portable=new Map<string,{index:number;halo:number;at:readonly number[]}[]>();
     const candidates = (this.layer.lightCandidates?.() as Iterable<ModelLike['entities'] extends Map<string, infer E> ? E : never> | null | undefined) ?? m.entities.values();   // PERF-STREAM: the drawn things only under streaming
     const waiting = this.waiting ? null : new Set<string>(), visited = new Set<string>();
-    const scan = () => { for (const e of candidates) {
+    // #12091: a lit lamp in a hand too; and the small lamps (whose def names no light) last, so that where places are few
+    // (atmosphere/halos.ts) none takes a street lamp's
+    type Lit = ModelLike['entities'] extends Map<string, infer E> ? E : never;
+    const hands = [...this.layer.heldLamps?.() ?? []] as { e: Lit; def: NonNullable<ReturnType<ModelLike['resolvedDef']>> }[], inHand = new Set(hands.map((h) => h.e.id));
+    const inOrder = function* () {
+      const small: [Lit, (typeof hands)[number]['def']][] = [];
+      for (const e of candidates) { const def = m.resolvedDef(e.def); if (def && lampLights(def)) small.push([e, def]); else yield [e, def] as const; }
+      yield* small; for (const { e, def } of hands) yield [e, def] as const;
+    };
+    const scan = () => { for (const [e, def] of inOrder()) {
       if (!lightOn(e.state)) continue; // switched off, or a fire or candle put out
       if (waiting) visited.add(e.id);
-      const def = m.resolvedDef(e.def), components = def?.components, lights = defLights(components);
+      const components = def?.components, lamp = def && lampLights(def), lights = lamp ? lampLit(def, lamp, e.state) ? lamp.lights : [] : defLights(components);
       // W2: any lighthouse sweeps its beams at night from its lantern room (near the top of its box)
       if (def?.tags?.includes('lighthouse')) { const p = m.worldPose(e), h = (def.size?.box?.[1] ?? 16) * (p.s ?? 1); beacons.push([p.x, p.y + h * 0.83, p.z]); }
-      const moving=def?.tags?.includes('recorded-item')===true;
+      const moving=inHand.has(e.id)||def?.tags?.includes('recorded-item')===true;
       // #5904: a strand whose def names no light of its own (a model with glowing bulbs) still lights its bulbs
       const strandDef = !moving && isStrand(e.def, def?.tags), own = lights.length || !strandDef ? lights : [STRAND_LIGHT];
       if (!own.length) continue;
       const p = (moving&&this.portablePose(e.id))||m.worldPose(e), yaw = p.yaw ?? 0, scale = p.s ?? 1, cos = Math.cos(yaw), sin = Math.sin(yaw);
       const fire = /fire|hearth|brazier|campfire|torch/.test(e.def);
       const open = fire && !/hearth|torch/.test(e.def); // #10850: a fire on the ground, out of doors
-      const flame = flickers(e.def); // W2: fire pools and halos flicker (an authored pattern wins)
+      const flame = flickers(e.def) || !!lamp?.parts.includes('flame'); // W2: fire pools and halos flicker (an authored pattern wins)
       // #5904: a strand lights the ground bulb by bulb: one pool under each bulb (the model's, else the def's light points)
       // (its pool is as wide as its bulb hangs high), with the colour, pattern and phase of its nearest light; neighbours merge
       // into one band, normalised by the bulb spacing so a strand peaks like a lamp whatever its bulb count
@@ -502,7 +512,7 @@ export class GodWorldLiving {
     // the first scan also lists the lights it passed over (undrawn or unlit), for the roof rule: once, and never again
     const listRest = () => { for (const e of m.entities.values()) {
       if (visited.has(e.id)) continue;
-      const def = m.resolvedDef(e.def); if (!defLights(def?.components).length || isStrand(e.def, def?.tags) || def?.tags?.includes('recorded-item')) continue;
+      const def = m.resolvedDef(e.def); if ((!defLights(def?.components).length && !(def && lampLights(def))) || isStrand(e.def, def?.tags) || def?.tags?.includes('recorded-item')) continue;
       const p = m.worldPose(e), ground = this.peek(p.x, p.z) ?? 0, holder = e.in && e.in.parent !== 'world' ? m.entities.get(e.in.parent) : undefined;
       if (holder && m.worldPose(holder).y - ground > UPPER_STOREY) { this.storeys = true; return; }
       if (p.y - ground > UPPER_STOREY) waiting!.add(e.id);

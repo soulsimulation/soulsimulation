@@ -17,6 +17,9 @@ const TOGETHER = 1.2;
 const BULB = 0.12;
 /** A light that would reach less than this (metres) lights nothing worth a pool; none reaches further than a tall lamp's. */
 const LEAST = 2.5, FURTHEST = 14;
+/** A flame lights what stands round it however small it is: one on a wick reaches this far (metres) and half as far again as
+ *  its size alone says. A larger one's size says more. */
+const WICK = 3;
 /** A flame's light, whatever the logs under it are painted; and how much of the shape it plays in shines, so that a fire
  *  reaches as far as the library's do. */
 const FIRE = '#ff9448', FLAMES = 0.25;
@@ -45,11 +48,13 @@ function shiningAt(s: Shape, at: number[]): [number, number, number] {
 const bright = (rgb: readonly number[]) => (Math.max(...rgb) / 255) ** 2.2;
 
 export function ownLights(shapes: readonly unknown[], palette: Readonly<Record<string, string>> = {}, table: unknown = null): OwnLights | null {
-  const burns = new Set((Array.isArray(table) ? (table as LookRow[]) : []).filter((r) => r?.do === 'flame').map((r) => r.part));
+  const rows = Array.isArray(table) ? (table as LookRow[]) : [], burns = new Set(rows.filter((r) => r?.do === 'flame').map((r) => r.part));
+  // a lamp whose bulb its table alone makes glow; under a flame it is the embers
+  const lamp = !burns.size && rows.some((r) => r?.do === 'glow' && r.part === 'light');
   const found: { at: [number, number, number]; rgb: number[]; side: number; weight: number; fire: boolean; part: string | null }[] = [];
   for (const s of shapes as readonly Shape[]) {
     const fire = s.role === 'flame' || (typeof s.role === 'string' && burns.has(s.role)), at = nums(s.at);
-    const glow = fire ? 1 : typeof s.glow === 'number' ? s.glow : s.material === 'emissive' ? 1 : 0;
+    const glow = fire ? 1 : typeof s.glow === 'number' ? s.glow : s.material === 'emissive' || (lamp && s.role === 'light') ? 1 : 0;
     if (glow <= 0 || at.length !== 3 || s.when !== undefined) continue;
     const named = typeof s.tint === 'string' ? palette[s.tint] : undefined, own = typeof s.color === 'string' ? s.color : undefined;
     const c = fire ? FIRE : [named, own].find((x) => x && HEX.test(x)) ?? '#ffe9c4';
@@ -72,16 +77,37 @@ export function ownLights(shapes: readonly unknown[], palette: Readonly<Record<s
     if (group) { group.of.push(f); group.sum += f.weight; } else near.push({ of: [f], sum: f.weight });
   }
   const lights = near.flatMap(({ of, sum }): (Light & { parts: (string | null)[] })[] => {
-    const range = reach(sum), mean = (pick: (f: (typeof found)[number]) => number) => of.reduce((n, f) => n + pick(f) * f.weight, 0) / sum;
+    const flame = of.some((f) => f.fire), range = flame ? Math.max(reach(sum), WICK + 0.5 * reach(sum)) : reach(sum), mean = (pick: (f: (typeof found)[number]) => number) => of.reduce((n, f) => n + pick(f) * f.weight, 0) / sum;
     if (range < LEAST) return [];
     // its colour says how strong it is as well: the brightest channel is full for a lamp's bulb and more, less for beads, and
     // less for what shines faintly however large it is
-    const rgb = [0, 1, 2].map((i) => mean((f) => f.rgb[i])), top = Math.max(1, ...rgb), strength = Math.min(1, Math.sqrt(sum / BULB)) * Math.min(1, Math.sqrt(sum / of.reduce((n, f) => n + f.side, 0)));
+    const rgb = [0, 1, 2].map((i) => mean((f) => f.rgb[i])), top = Math.max(1, ...rgb), strength = flame && range > reach(sum) ? 1 : Math.min(1, Math.sqrt(sum / BULB)) * Math.min(1, Math.sqrt(sum / of.reduce((n, f) => n + f.side, 0)));
     // it stands at the shape nearest the middle of them, so that its halo is on something that shines
     const heart = [0, 1, 2].map((i) => mean((f) => f.at[i])), off = (f: (typeof found)[number]) => Math.hypot(...f.at.map((x, i) => x - heart[i])), at = of.reduce((a, f) => (off(f) < off(a) ? f : a)).at;
     return [{ color: `#${rgb.map((v) => Math.round((v / top) * strength * 255).toString(16).padStart(2, '0')).join('')}`, range: Math.round(range * 100) / 100, at: at.map((x) => Math.round(x * 1000) / 1000) as [number, number, number], parts: of.map((f) => f.part) }];
   }).sort((a, b) => b.range - a.range).slice(0, MOST);
   return { gain, lights: lights.map(({ parts: _p, ...l }) => l), parts: [...new Set(lights.flatMap((l) => l.parts))] };
+}
+
+type Def = { components?: { light?: unknown; lights?: unknown }; make?: unknown; palette?: unknown };
+const given = new WeakMap<object, OwnLights | null>();
+/** The light of a thing whose def names none: of its flames and its lamp's bulb (`light`), by its shapes and its looks table.
+ *  Worked out once for each def. What else shines on it, a screen or a button, is seen and lights nothing. */
+export function lampLights(def: Def): OwnLights | null {
+  if (def.components?.light || def.components?.lights) return null;
+  let has = given.get(def);
+  if (has === undefined) {
+    const args = (def.make as { args?: { shapes?: Shape[]; looks_table?: LookRow[] } } | undefined)?.args, table = args?.looks_table;
+    const own = (s: Shape) => s?.role === 'flame' || s?.role === 'light' || !!table?.some((r) => r.do === 'flame' && r.part === s?.role);
+    const all = args?.shapes?.some(own) ? ownLights(args.shapes.filter(own), (def.palette ?? {}) as Record<string, string>, table) : null;
+    given.set(def, has = all?.lights.length ? all : null);
+  }
+  return has;
+}
+/** Whether they shine in a thing's state (what it does not say is as its def has it). */
+export function lampLit(def: Def & { state?: unknown }, { parts }: OwnLights, state: Record<string, unknown> = {}): boolean {
+  const args = (def.make as { args?: { looks_table?: unknown; looks_units?: Record<string, string> } }).args;
+  return shines(parts, args?.looks_table, { ...Object.fromEntries(Object.entries(def.state ?? {}).map(([k, f]) => [k, (f as { default?: unknown }).default])), ...state }, args?.looks_units);
 }
 
 /** Whether any of the parts that shine does in this state, as the kind's looks table draws them. */
