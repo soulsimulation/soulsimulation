@@ -99,7 +99,7 @@ test('a lamp that is out lights nothing: its glow, its flame or the lamp itself 
   assert.deepEqual(logs.parts, ['fire']);
   // #12091: a flame on a wick lights the table it stands on, a glowing pinprick still lights nothing
   const wick = ownLights([{ kind: 'cone', at: [0, 0.1, 0], r: 0.012, h: 0.05, role: 'flame' }])!.lights[0];
-  assert.ok(wick.range > 3 && wick.range < 4 && parseInt(wick.color.slice(1, 3), 16) > 250, JSON.stringify(wick));
+  assert.ok(wick.range > 3 && wick.range < 4 && parseInt(wick.color.slice(1, 3), 16) === Math.round(0.65 * 255), JSON.stringify(wick)); // seen in the dark, and four on a table make no day
 });
 test('an uploaded model lights the ground as its record says; what is malformed is left out', () => {
   const model = `upload:1220${'b'.repeat(64)}`, lit = looked(undefined as never, { looks: { model, lights: [{ at: [0, 2400, 100], reach_mm: 6000, color: '#FFC566' }, { at: [0, 1], reach_mm: 1 }, null] } });

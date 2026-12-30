@@ -18,8 +18,8 @@ const BULB = 0.12;
 /** A light that would reach less than this (metres) lights nothing worth a pool; none reaches further than a tall lamp's. */
 const LEAST = 2.5, FURTHEST = 14;
 /** A flame lights what stands round it however small it is: one on a wick reaches this far (metres) and half as far again as
- *  its size alone says. A larger one's size says more. */
-const WICK = 3;
+ *  its size alone says, and is this strong (a street lamp is 1). A larger one's size says more. */
+const WICK = 3, WICK_STRENGTH = 0.65;
 /** A flame's light, whatever the logs under it are painted; and how much of the shape it plays in shines, so that a fire
  *  reaches as far as the library's do. */
 const FIRE = '#ff9448', FLAMES = 0.25;
@@ -81,7 +81,7 @@ export function ownLights(shapes: readonly unknown[], palette: Readonly<Record<s
     if (range < LEAST) return [];
     // its colour says how strong it is as well: the brightest channel is full for a lamp's bulb and more, less for beads, and
     // less for what shines faintly however large it is
-    const rgb = [0, 1, 2].map((i) => mean((f) => f.rgb[i])), top = Math.max(1, ...rgb), strength = flame && range > reach(sum) ? 1 : Math.min(1, Math.sqrt(sum / BULB)) * Math.min(1, Math.sqrt(sum / of.reduce((n, f) => n + f.side, 0)));
+    const rgb = [0, 1, 2].map((i) => mean((f) => f.rgb[i])), top = Math.max(1, ...rgb), strength = Math.max(flame ? WICK_STRENGTH : 0, Math.min(1, Math.sqrt(sum / BULB)) * Math.min(1, Math.sqrt(sum / of.reduce((n, f) => n + f.side, 0))));
     // it stands at the shape nearest the middle of them, so that its halo is on something that shines
     const heart = [0, 1, 2].map((i) => mean((f) => f.at[i])), off = (f: (typeof found)[number]) => Math.hypot(...f.at.map((x, i) => x - heart[i])), at = of.reduce((a, f) => (off(f) < off(a) ? f : a)).at;
     return [{ color: `#${rgb.map((v) => Math.round((v / top) * strength * 255).toString(16).padStart(2, '0')).join('')}`, range: Math.round(range * 100) / 100, at: at.map((x) => Math.round(x * 1000) / 1000) as [number, number, number], parts: of.map((f) => f.part) }];
