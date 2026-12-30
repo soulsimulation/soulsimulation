@@ -467,9 +467,9 @@ fn crowd_on(store: Mem, checkpoints: Option<std::path::PathBuf>) -> Run {
     }
 }
 
-/// How many were asked to step out of another's room or were on their way after each tick, by the log's field 9
-/// (`answers::ASKS`).
-fn asks_by_tick(store: &Mem) -> BTreeMap<u64, usize> {
+/// Who was asked to step out of another's room, or on the way, by the log's field 9 (`answers::ASKS`), after each tick
+/// that changed it.
+fn asks_by_tick(store: &Mem) -> BTreeMap<u64, sim::unstick::Asks> {
     let bytes = store.0.lock().unwrap().bytes.clone();
     let (mut asks, mut by) = (sim::unstick::Asks::new(), BTreeMap::new());
     for record in recover(&bytes).unwrap().records {
@@ -481,10 +481,15 @@ fn asks_by_tick(store: &Mem) -> BTreeMap<u64, usize> {
             (part.rest.get(&answers::TICK), part.rest.get(&9))
         {
             worldd::unstick::asks_read(&mut asks, change);
-            by.insert(*tick, asks.len());
+            by.insert(*tick, asks.clone());
         }
     }
     by
+}
+fn asks_at(store: &Mem, tick: u64) -> sim::unstick::Asks {
+    let by = asks_by_tick(store);
+    let last = by.range(..=tick).next_back();
+    last.map(|(_, a)| a.clone()).unwrap_or_default()
 }
 
 /// #12038: the walks of forty-nine who stand crowded are all refused at once, and those asked to step out of a
@@ -496,10 +501,11 @@ fn i12038_who_was_still_asked_when_the_world_stopped_steps_after_its_next_start(
     run_to(&run, 400);
     let (asks, stands) = (asks_by_tick(&run.store), stood(&run.store));
     run.stop();
-    println!("#12038 asked or on their way, by tick: {asks:?}");
+    let by: Vec<_> = asks.iter().map(|(tick, a)| (tick, a.len())).collect();
+    println!("#12038 asked or on their way, by tick: {by:?}");
     let (last, open) = asks.iter().next_back().expect("somebody is asked");
     assert!(
-        *open == 0 && *last >= 20,
+        open.is_empty() && *last >= 20,
         "over many ticks, and all are done"
     );
     let moved = (crowd().into_iter()).filter(|(b, p)| stands.get(b).is_some_and(|at| at != p));
@@ -517,7 +523,7 @@ fn i12038_who_was_still_asked_when_the_world_stopped_steps_after_its_next_start(
         } else {
             Mem::with(bytes)
         };
-        let waiting = asks_by_tick(&store).into_values().next_back();
+        let waiting = asks_at(&store, 400).len();
         run.stop();
         let again = crowd_on(store, checkpoints);
         let from = again.world.restart.clone();
@@ -531,10 +537,10 @@ fn i12038_who_was_still_asked_when_the_world_stopped_steps_after_its_next_start(
             .map(|(b, p)| (b.counter(), *p, at.get(b).copied()))
             .collect();
         println!(
-            "#12038 stopped in tick {stop} with {waiting:?} asked or on their way, {from:?}: {} stand elsewhere {other:?}",
+            "#12038 stopped in tick {stop} with {waiting} asked or on their way, {from:?}: {} stand elsewhere {other:?}",
             other.len()
         );
-        assert!(waiting.is_some_and(|n| n > 0), "somebody still is");
+        assert!(waiting > 0, "somebody still is");
         assert!(
             other.is_empty(),
             "stopped in tick {stop}, checkpoints {kept}"
@@ -542,16 +548,24 @@ fn i12038_who_was_still_asked_when_the_world_stopped_steps_after_its_next_start(
     }
 }
 
-/// #12038: a build from before the field went on with such a log: its parts after tick 4 say nothing of who is asked. The
-/// next start of this one, minutes later, moves nobody for what was asked then.
+/// #12038: a build from before the field went on with such a log: its parts after tick 4 say nothing of who is asked, and
+/// one who was on its way out of a room then has walked elsewhere since. The next start of this one moves nobody for what
+/// was asked then.
 #[test]
 fn i12038_what_was_asked_before_an_older_build_went_on_is_forgotten() {
     let run = crowd_on(Mem::with(Vec::new()), None);
-    run_to(&run, 400);
-    let (stands, bytes) = (
-        stood(&run.store),
-        run.store.0.lock().unwrap().bytes.clone(),
-    );
+    run_to(&run, 4);
+    let asks = asks_at(&run.store, 4);
+    let ((who, _), _) = (asks.iter())
+        .find(|(_, a)| a.to.is_some())
+        .expect("one on its way");
+    let away = Vec3::new(circle_at().x + 6_000_000, 0, circle_at().z);
+    let walk = intent_bytes(*who, 1, "eden:walk", Some(ground()), point(away));
+    let walk = arrive(&run, 100, walk);
+    run_to(&run, 600);
+    assert_eq!(ended(&walk).1, Ok(()));
+    let bytes = run.store.0.lock().unwrap().bytes.clone();
+    let stands = stood(&run.store);
     run.stop();
     let (mut log, _) = sim::log::Log::open(Mem::with(Vec::new()), 1).unwrap();
     for record in recover(&bytes).unwrap().records {
@@ -565,9 +579,9 @@ fn i12038_what_was_asked_before_an_older_build_went_on_is_forgotten() {
         log.append(encode(&v).unwrap()).unwrap();
     }
     let store = log.close();
-    assert!(asks_by_tick(&store)[&4] > 0, "somebody was asked then");
+    assert_eq!(asks_at(&store, 600), asks, "as they were in tick 4");
     let again = crowd_on(store, None);
-    run_to(&again, 800);
+    run_to(&again, 1_000);
     let at = stood(&again.store);
     again.stop();
     assert_eq!(at, stands, "nobody moves");
