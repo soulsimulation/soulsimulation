@@ -928,20 +928,26 @@ fn i12211_a_piste_is_new_again_once_the_last_player_has_gone() {
         .map(|from| (from, None))
         .collect();
     let run = begun(&what, &comers, Mem::with(Vec::new()));
-    let mut tick = 0;
-    let mut does = |bytes: Vec<u8>, ticks: i64| {
-        let (reply, rx) = std::sync::mpsc::channel();
+    let tick = std::cell::Cell::new(0);
+    let ran_on = |ticks: i64| {
         let (done, ran) = std::sync::mpsc::channel();
-        let events = &run.world.events;
+        tick.set(tick.get() + ticks);
+        let to = answers::Event::RunTo {
+            tick: tick.get(),
+            done,
+        };
+        run.world.events.send(to).unwrap();
+        ran.recv().unwrap();
+    };
+    let does = |bytes: Vec<u8>, ticks: i64| {
+        let (reply, rx) = std::sync::mpsc::channel();
         let arrival = answers::Event::ArrivalAt {
-            tick: tick + 1,
+            tick: tick.get() + 1,
             bytes,
             reply,
         };
-        events.send(arrival).unwrap();
-        tick += ticks;
-        events.send(answers::Event::RunTo { tick, done }).unwrap();
-        ran.recv().unwrap();
+        run.world.events.send(arrival).unwrap();
+        ran_on(ticks);
         let end = (rx.try_iter()).find(|f| answers::progress_of(f).is_none());
         answer_in(&end.expect("answered")).1.expect("done");
     };
@@ -982,5 +988,12 @@ fn i12211_a_piste_is_new_again_once_the_last_player_has_gone() {
     does(act(2, 2, "test:score_side_a"), 200);
     let (a, b, _) = count();
     assert_eq!((a, b), (1, 0), "a game of its own");
+    // The third is there, and then its client is away: within two minutes nothing is wiped, after them all is new.
+    for (here, whole, ticks, left) in [(true, true, 20, 1), (false, false, 2_300, 1), (false, false, 300, 0)] {
+        let word = answers::Event::Presence(1, vec![(dancer(2), here)], whole);
+        run.world.events.send(word).unwrap();
+        ran_on(ticks);
+        assert_eq!(count().0, left, "here {here}, {ticks} ticks on");
+    }
     run.stop();
 }

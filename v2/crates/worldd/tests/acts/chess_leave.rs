@@ -278,8 +278,6 @@ fn i8315_an_event_tied_to_a_chess_table_ends_a_game_in_play_and_both_players_are
 enum Goes {
     Leaves,
     GetsUp,
-    /// Its Soul's client is away two minutes.
-    Away,
 }
 
 /// How many pieces stand on the table, and its phase.
@@ -297,7 +295,7 @@ fn on_the_table(initial: &Replica, store: &Mem) -> (usize, Option<Value>) {
 #[test]
 fn i12210_the_chess_table_is_cleared_once_both_have_gone_however_they_went() {
     let waiting = Some(Value::Text(name("eden:waiting")));
-    for how in [Goes::Leaves, Goes::GetsUp, Goes::Away] {
+    for how in [Goes::Leaves, Goes::GetsUp] {
         let (world, store, initial) = chess_world(Mem::default());
         tell(&world, vec![(w1(), true), (w2(), true)], true);
         let mut t = 0;
@@ -321,10 +319,6 @@ fn i12210_the_chess_table_is_cleared_once_both_have_gone_however_they_went() {
             match how {
                 Goes::Leaves => act(&format!("eden:leave_{side}"), Some(table())),
                 Goes::GetsUp => act("eden:rise", None),
-                Goes::Away => {
-                    tell(world, vec![(who, false)], false);
-                    run_to(world, t + 2_600, None).1
-                }
             }
         };
         t = goes(&world, w1(), "white", t);

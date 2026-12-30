@@ -739,16 +739,10 @@
           "event": "new_game"
         },
         {
-          "change": "unlink",
-          "link": "voter",
-          "from": "all",
-          "event": "votes_cleared"
-        },
-        {
-          "change": "unlink",
-          "link": "asker",
-          "from": "all",
-          "event": "asker_done"
+          "change": "timer",
+          "form": "clear_the_votes",
+          "after_us": 50000,
+          "event": "new_game"
         }
       ]
     },

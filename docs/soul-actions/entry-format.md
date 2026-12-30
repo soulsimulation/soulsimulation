@@ -1578,7 +1578,7 @@ of its own, and has the same needs and changes as a form:
   |---|---|---|
   | `body_entered` | somebody comes within `within_mm`, once for each who comes; with `at_least`, once as so many are there | `within_mm` 500 to 20000, `at_least` 2 to 100 |
   | `body_left` | the last of those who were that near has gone (0.5 m farther) | `within_mm` |
-  | `unlinked` | the last who was tied to it by one of these links is tied no more, however that came: left, walked off, was away two minutes, is gone from the world | `links`: names of its own links |
+  | `unlinked` | the last who was tied to it by one of these links is tied no more, however that came: left, walked off, was away two minutes (whoever sits in a seat of the thing itself keeps it), is gone from the world | `links`: names of its own links |
   | `gestured` | somebody that near makes this gesture, at it or at nothing | `gesture` (`wave`), `within_mm` |
   | `changed` | a field of its own changes | `field` |
   | `linked_changed` | a field of the thing it is tied to by this link changes, however far that stands | `link`, `field` |
