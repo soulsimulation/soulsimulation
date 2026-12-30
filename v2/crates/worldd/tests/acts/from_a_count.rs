@@ -113,9 +113,14 @@ fn before(k: i64, z: i64) -> Vec3 {
 }
 
 fn left(r: &Replica) -> Option<Value> {
+    count(r, LEFT)
+}
+
+/// Field `n` of the thing.
+fn count(r: &Replica, n: u64) -> Option<Value> {
     let t = r.tree();
     let node = t.handle(band()).and_then(|h| t.node(h))?;
-    node.fields().get(&LEFT).cloned()
+    node.fields().get(&n).cloned()
 }
 
 /// How many things of the kind the counter hands out `k` holds.
@@ -301,11 +306,17 @@ fn i12207_where_the_count_is_not_asked_one_joins_at_a_time() {
 }
 
 /// One leaves the round while another is on its way to it: the leave is done at once, and what the leaver held is back in
-/// the count before the walker is there, who still gets its own.
-fn one_leaves_while_another_walks_up(one: One, [join, leave]: [&str; 2], lent: &str, link: &str) {
+/// the thing's count (`stock`: its field, and what it began with) before the walker is there, who still gets its own.
+fn one_leaves_while_another_walks_up(
+    one: One,
+    [join, leave]: [&str; 2],
+    (lent, link): (&str, &str),
+    (field, stock): (u64, u64),
+) {
     let mut g = Game::with_one(one, vec![before(3, 2), before(4, 9)]);
     let (first, r) = at_once(&mut g, 0..1, join);
     assert!(first[0].is_ok() && held_of(&r, 0, lent) == 1, "{first:?}");
+    assert_eq!(count(&r, field), Some(Value::Uint(stock - 1)), "one lent");
     let walker = g.sent_to(1, join, Some(band()), BTreeMap::new(), 20);
     let sent = vec![(0, leave, Some(band()), BTreeMap::new())];
     let (said, r) = (g.all_said(sent, 10), g.now());
@@ -316,6 +327,7 @@ fn one_leaves_while_another_walks_up(one: One, [join, leave]: [&str; 2], lent: &
         !is_in(&r, 0) && held_of(&r, 0, lent) == 0,
         "and holds nothing"
     );
+    assert_eq!(count(&r, field), Some(Value::Uint(stock)), "it is back");
     assert!(
         walker().is_empty() && !is_in(&r, 1),
         "the other still walks"
@@ -333,7 +345,8 @@ fn one_leaves_while_another_walks_up(one: One, [join, leave]: [&str; 2], lent: &
 #[test]
 fn i12207_one_leaves_while_another_is_on_its_way_to_the_count() {
     let verbs = ["test:join", "test:leave"];
-    one_leaves_while_another_walks_up(counter(2), verbs, "eden:ladle", "in_round");
+    let lent = ("eden:ladle", ":in_round");
+    one_leaves_while_another_walks_up(counter(2), verbs, lent, (LEFT, 2));
     let verbs = ["test:join_guest", "test:leave_guest"];
-    one_leaves_while_another_walks_up(TOAST, verbs, "eden:glass", ":guest");
+    one_leaves_while_another_walks_up(TOAST, verbs, ("eden:glass", ":guest"), (29, 30));
 }
