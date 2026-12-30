@@ -2,7 +2,7 @@
 // ~8.5 ms a frame (4.4 M triangles, ~460 textures); a small laptop's GPU is several times slower, so the same scene
 // would run well under 60 fps at full retina resolution. Rendering at 1 instead of 2 drawing-buffer pixels per CSS
 // pixel cut that GPU time by a third (8.6 → 5.8 ms), so the pixel ratio is the dial:
-//   - every 2 s window the median rAF interval is compared with 60 frames a second, on any display. The best pace ever
+//   - every 2 s window the median rAF interval is compared with 60 frames a second, on any display (a phone: 24 to 30, PHONE_PACE). The best pace ever
 //     seen is not the goal: on a 120 Hz display it made 60 frames a second count as slow (#10205);
 //   - two slow windows in a row (median > 1.3× that) step the pixel ratio down by 15%, never below 0.5;
 //   - a step that does not make frames faster (CPU-bound) is undone, and no step down is tried for 2 min. Below 30 frames a
@@ -26,8 +26,15 @@ const MODE = q.get('dpr');
 /** The lowest pixel ratio adaptive resolution steps down to, and where a software renderer starts. */
 export const MIN_PIXEL_RATIO = 0.5;
 
-/** The pace the page steers for, ms a frame: steady 60 a second is good enough on any display. */
-const GOAL = 1000 / 60, SLOW = GOAL * 1.3, GOOD = GOAL * 1.15, HOLDS_30 = 1000 / 30 * 1.1;
+/** The pace the page steers for, in ms a frame: slower than `slow` it goes softer, quicker than `good` it goes sharper; slower than `holds` a
+ *  second step is tried before one that did not help is undone. */
+export type Pace = { slow: number; good: number; holds: number };
+const GOAL = 1000 / 60;
+/** Steady 60 a second is good enough on any display. */
+const STEADY_60: Pace = { slow: GOAL * 1.3, good: GOAL * 1.15, holds: 1000 / 30 * 1.1 };
+/** A phone steers for 24 to 30 a second (#8120): an iPhone 12 draws Eden at some 25 to 30 and never at 60, so with the pace of a computer the
+ *  picture went down to its floor, 195 pixels across, for the 4 ms of 41 that pixels cost there. */
+export const PHONE_PACE: Pace = { slow: 1000 / 24, good: 1000 / 28, holds: 1000 / 24 * 1.1 };
 const UP = Math.SQRT2, HOLD = 60_000, HOLD_MOST = 480_000;
 
 /** A WebGL renderer string that names a software rasterizer (no GPU): SwiftShader, llvmpipe, softpipe and Windows' own (WARP), which
@@ -45,10 +52,10 @@ export function rendererName(renderer: THREE.WebGLRenderer): string | null {
 
 /** W2b: screenshots use one drawing-buffer pixel per requested viewport pixel, even on slow GPUs. A software renderer
  *  (not in shot mode) starts at MIN_PIXEL_RATIO. */
-export function worldResolution(renderer: THREE.WebGLRenderer, deviceRatio: number, entityWorld: boolean, shotMode: boolean, software = false) {
+export function worldResolution(renderer: THREE.WebGLRenderer, deviceRatio: number, entityWorld: boolean, shotMode: boolean, software = false, pace?: Pace) {
   const start = shotMode ? 1 : software ? Math.min(deviceRatio, MIN_PIXEL_RATIO) : Math.min(deviceRatio, 2);
   renderer.setPixelRatio(start);
-  return entityWorld && !shotMode ? new AdaptiveResolution(renderer, deviceRatio, start) : null;
+  return entityWorld && !shotMode ? new AdaptiveResolution(renderer, deviceRatio, start, pace) : null;
 }
 
 export class AdaptiveResolution {
@@ -70,9 +77,10 @@ export class AdaptiveResolution {
   readonly log: { t: number; ratio: number; median: number }[] = [];
   // An explicit field, not a parameter property, so Node's strip-only TypeScript loader can run the tests.
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly pace: Pace;
 
-  constructor(renderer: THREE.WebGLRenderer, deviceRatio: number, start?: number) {
-    this.renderer = renderer;
+  constructor(renderer: THREE.WebGLRenderer, deviceRatio: number, start?: number, pace = STEADY_60) {
+    this.renderer = renderer; this.pace = pace;
     this.max = Math.min(deviceRatio, 2);
     const pinned = MODE && Number.isFinite(Number(MODE)) ? Math.max(0.5, Math.min(2, Number(MODE))) : null;
     this.ratio = pinned ?? start ?? this.max;
@@ -102,13 +110,13 @@ export class AdaptiveResolution {
     const s = [...iv].sort((a, b) => a - b), median = s[s.length >> 1];
     // a stall (one long frame among quicker ones) says nothing of the renderer; a frame that is slow like the rest does
     if (s[s.length - 1] > Math.max(250, median * 4)) { this.slowRuns = 0; return; }
-    const slow = median > SLOW, good = median < GOOD;
+    const slow = median > this.pace.slow, good = median < this.pace.good;
     // a step down that did not help: the frame is CPU-bound, fewer pixels only blur it; undo and leave it for 2 min
     if (this.lastDown) {
       const d = this.lastDown; this.lastDown = null;
       if (median > d.median * 0.95) {
         this.slowRuns = 0;
-        if (median > HOLDS_30 && !d.again && this.ratio > MIN_PIXEL_RATIO) { this.lastDown = { ...d, again: true }; this.set(Math.max(MIN_PIXEL_RATIO, this.ratio * 0.85), now, median); }
+        if (median > this.pace.holds && !d.again && this.ratio > MIN_PIXEL_RATIO) { this.lastDown = { ...d, again: true }; this.set(Math.max(MIN_PIXEL_RATIO, this.ratio * 0.85), now, median); }
         else { this.noDownUntil = now + 120_000; this.set(d.from, now, median); }
         return;
       }
