@@ -274,6 +274,8 @@ fn i11875_who_stands_on_the_way_on_inside_clears_that_too() {
             least / 1000
         );
         assert_eq!(how, Ok(()), "side {side}");
+        // In passing they keep what every walk keeps from one who stands still ([`sim::unstick::APART`], the walk's own room);
+        // two bodies' whole room is for where they come to rest, below.
         assert!(
             least >= sim::unstick::APART,
             "side {side}: they came to {} mm",
