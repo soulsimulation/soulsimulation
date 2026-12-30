@@ -13,7 +13,7 @@ import type { V2Bridge } from './bridge.ts';
 import { followsConnection, PlayDelay } from '../play-delay.ts';
 import { FurtherBack } from '../further-back.ts';
 import { framesAt, handOver } from './hand-over.ts';
-import { setHandStep } from './hand-step.ts';
+import { setFirstStep, setHandStep } from './hand-step.ts';
 import { wireHands } from './picture-hands.ts';
 import { StreamLife, streamNotice } from './stream-health.ts';
 import { pictureLag } from '../live-target.ts';
@@ -203,7 +203,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const now = [st.takes, said, st.ticker, st.edge, st.streamNotice, lastSouls, lastEntities, st.kernel];
       if (now.some((x, i) => x !== shown[i])) { shown = now; force((n) => n + 1); }
     });
-    return () => { stopped = true; look.stop(); hearEdits(null); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
+    return () => { stopped = true; look.stop(); hearEdits(null); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setFirstStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
   }, [stream]);
   return s.current;
 }
