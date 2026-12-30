@@ -241,7 +241,7 @@ function shapeLook(entry: Json, goes: boolean): { make: Json; palette: Record<st
  *  it (bad-shape.ts). `ours`: an entry of the page's own build, whose shapes its checks have built: not built here again. */
 export function kindDef(full: string, bytes: Uint8Array, ours = false): KindDef | null {
   try { return readKind(full, bytes, ours); }
-  catch (e) { tellBox(full, e); try { return readKind(full, boxOnly(bytes)); } catch { return null; } }
+  catch (e) { let d = null; try { d = readKind(full, boxOnly(bytes)); } catch { /* said below: nothing is drawn */ } tellBox(full, e, !d); return d; }
 }
 type KindDef = { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; border?: Border; points?: Record<string, { role: string; at: [number, number, number] }> ; cover?: CoverFact; /** The parts whose glow is the kind's own light (own-lights.ts). */ shine?: (string | null)[];
   /** #11731: the library thing its record says it was made like, whose doings it has (does-as.ts). */ like?: StoredDef;
@@ -249,12 +249,12 @@ type KindDef = { def: StoredDef; model: string | null; plan?: true; fields?: Rec
 /** The library's definition of the kind a record names, if it is one. */
 const likeOf = (kind: unknown): StoredDef | undefined => (typeof kind === 'string' && LIBRARY.has(kind.split(':')[0]) ? libraryDef(kind) : undefined);
 function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null {
-  let entry: Json | null;
-  try { entry = obj(JSON.parse(new TextDecoder().decode(bytes))); } catch { return null; }
+  const entry = obj(JSON.parse(new TextDecoder().decode(bytes)));
   if (!entry || entry.format !== 'souls-entry/1') return null;
-  const m = /^([a-z0-9_-]+):([a-z0-9_-]+)@([0-9a-f]+)/i.exec(full);
+  const m = /^([^:@]+):([^@]+)@([0-9a-f]+)/i.exec(full);
   if (!m) return null;
-  const name = `v2-${m[1]}-${m[2]}-${m[3].slice(-12)}`.toLowerCase().replace(/_/g, '-');
+  // a def's name has 48 characters at most, `-box` among them; a kind's may be longer: its beginning, then a hash of all of it
+  const long = `v2-${m[1]}-${m[2]}-${m[3].slice(-12)}`.toLowerCase().replace(/[^a-z0-9-]/g, '-'), name = long.length <= 44 ? long : `${long.slice(0, 27)}-${hashOf(full).slice(0, 16)}`;
   const g = obj(entry.geometry) ?? {}, b = Array.isArray(g.bounds_mm) && point(g.bounds_mm) ? g.bounds_mm : [1000, 1000, 1000];
   const box = b.map((x) => Math.max(0.01, mm(x))) as [number, number, number];
   const palette = Object.fromEntries(Object.entries(obj(g.palette) ?? {}).filter(([, v]) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)));
@@ -279,12 +279,9 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   // #11074: a kind whose look's tags say `boat` lies in the water and moves with it as the library's boats do
   // (gen-mesh/motion.ts isBoat), whatever draws it: its shape, its parts or an uploaded model; its box alone does not
   const boat = !boxed && tagsOf(entry).includes('boat'), tags = own?.tags ?? (boat ? ['boat'] : []);
-  let def;
-  try {
-    def = defSchema.parse({ schema: 'def/1', name: named, version: 1, description: typeof card === 'string' ? card.slice(0, 4000) : '', form: 'point', make,
-      size: { box }, ...(Object.keys(colours).length ? { palette: colours } : {}), ...(own && Object.keys(own.state).length ? { state: own.state } : {}),
-      ...(tags.length ? { tags } : {}), ...(boat ? { anchor: 'float' } : {}), ...(own?.components || lights.length ? { components: { ...own?.components, ...(lights.length ? { lights } : {}) } } : {}) });
-  } catch (e) { if (boxed) return null; throw e; }
+  const def = defSchema.parse({ schema: 'def/1', name: named, version: 1, description: typeof card === 'string' ? card.slice(0, 4000) : '', form: 'point', make,
+    size: { box }, ...(Object.keys(colours).length ? { palette: colours } : {}), ...(own && Object.keys(own.state).length ? { state: own.state } : {}),
+    ...(tags.length ? { tags } : {}), ...(boat ? { anchor: 'float' } : {}), ...(own?.components || lights.length ? { components: { ...own?.components, ...(lights.length ? { lights } : {}) } } : {}) });
   // what it gives off (steam, smoke, sparks, drops: fx/given-off.ts), with the state its rows read, for a model of its own too
   const gives = boxed ? [] : drawable(obj(entry.looks)?.gives_off, obj(entry.geometry)?.bounds_mm), told = pictured(entry.state), asked = new Set(gives.map((r) => r.field));
   if (gives.length) Object.assign(def, { gives_off: { rows: gives, units: Object.fromEntries(told.filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit])) } }, own ? {} : { state: Object.fromEntries(told.filter(([k]) => asked.has(k)).map(([k, f]) => [k, { default: drawnValue(f, defaultOf(f)), ...(f.type === 'timed' ? { min: (f as Json).min, max: (f as Json).max } : {}) }])) });
