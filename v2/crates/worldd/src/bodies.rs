@@ -4704,6 +4704,10 @@ impl Bodies {
         if !matches!(how, Err(n) if n != "claim-taken" && n != "goal-unreachable") {
             return;
         }
+        // Where it was going may take a search: asked only for one who has to step.
+        if !self.unstuck.ladder.in_a_room(&self.runner, body) {
+            return;
+        }
         let Some((on, at)) = self.pose(body) else {
             return;
         };

@@ -157,11 +157,12 @@
     },
     "9": {
      "main": [
-      0
+      2
      ],
      "limit": [
       0
      ],
+     "commit": "a8bf9637090654d0f9df10bea95a14a8cff8a105",
      "seeds": 20,
      "why": "nobody is to stay inside another with no order left: 0.203 gave none over seeds 0 to 19; a8bf96370 gave 2 and none with walks refused beside somebody stepping out (#12038)"
     }
