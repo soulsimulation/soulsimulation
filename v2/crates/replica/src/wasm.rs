@@ -1111,7 +1111,7 @@ pub fn wire_try(
     let asked = crate::edit::wire::Asked::Try(acts, again);
     // As the world reads it, so that too many are refused here.
     crate::edit::wire::asked(&crate::edit::wire::parameters_of(&asked)).map_err(js)?;
-    edit_intent(id, true, sequence, basis, &asked, &(None, None), false)
+    edit_intent(id, true, sequence, basis, &asked, &With::default(), false)
 }
 
 /// #11555: what came of tried acts, from an answer frame (kind 7), as JSON: `{"rows": [{"act"?, "answer"?, "from_ms",
