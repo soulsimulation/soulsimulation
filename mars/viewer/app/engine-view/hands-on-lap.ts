@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { UP, armLen, armTo, clamp01, setWorldQuat, smooth, type Arm, type Leg } from './rig.ts';
+import { UP, armLen, armTo, clamp01, setWorldQuat, smooth, turn, type Arm, type Leg } from './rig.ts';
 
 /** Stations along a thigh, hip to knee, and directions round it. */
 const ALONG = 7, ROUND = 16;
@@ -203,6 +203,16 @@ export function handsOnLap(arms: readonly Arm[], legs: readonly Leg[], skin: Rea
   });
 }
 
+/** Turns the palm to what it is laid on (`off`: straight off that), by the share `k`: half in the forearm, half at the wrist. A hanging hand has it at the
+ *  leg's side; laid down as it was found, the hand lay on its back. */
+function palmDown(arm: Arm, off: THREE.Vector3, k: number) {
+  if (!arm.curlAxis) return;
+  const along = world(arm.hand).sub(world(arm.lower)).normalize(), faces = new THREE.Vector3().crossVectors(arm.curlAxis, arm.palmLocal).applyQuaternion(turned(arm.hand)).projectOnPlane(along), to = off.clone().negate().projectOnPlane(along);
+  if (faces.lengthSq() < 1e-8 || to.lengthSq() < 1e-4) return;
+  const angle = Math.atan2(new THREE.Vector3().crossVectors(faces, to).dot(along), faces.dot(to));
+  turn(arm.lower, along, angle * k / 2); turn(arm.hand, along, angle * k / 2); arm.upper.updateMatrixWorld(true);
+}
+
 /** How far along its thigh a hand lies at most, of the way to the knee: on the one that stands up before it, on the one it kneels on; how thick a thigh is there, about, m at 1.75 m; and how far round it a hand goes on its way, m. */
 const REST = { up: 0.8, down: 0.5 }, THICK = 0.085, ROUND_IT = 0.2;
 /** Brings each arm over its own thigh, by the share `w` of each; and lays the hand down on it; `ahead`: the way it faces. (Never lifted off it as in a lap: a thigh that stands has no way up out of it.) */
@@ -219,6 +229,6 @@ export function kneelingHands(arms: readonly Arm[], legs: readonly Leg[], skin: 
     const out = new THREE.Vector3().crossVectors(UP, ahead).multiplyScalar(arm.side > 0 ? 1 : -1);
     goal.addScaledVector(off, ROUND_IT * (1 - k)); // (over the thigh, not through it)
     armTo(arm, goal, k, 0.97, body, out.multiplyScalar(0.7).addScaledVector(ahead, -1).addScaledVector(UP, -0.2));
-    arm.upper.updateMatrixWorld(true); layDown(arm, hand?.get(arm.side), on, k, body);
+    arm.upper.updateMatrixWorld(true); palmDown(arm, off, k); layDown(arm, hand?.get(arm.side), on, k, body);
   }
 }

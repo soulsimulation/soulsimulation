@@ -11,6 +11,7 @@ import { seededLooksReady } from './take-bodies.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
 import { type HumanViews, lapReady, napReady, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import type { Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
 import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
 import { RecordedGaitContinuity } from '../../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
 import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
@@ -142,7 +143,7 @@ test('#11275, #11290: sitting or lying down on the ground, a gesture there, fall
 test('one that kneels has a knee on the ground and the other foot planted, and its hands lie still on its thighs; a hand that holds a thing keeps it', async () => {
   setHumanGround(() => 0);
   try {
-    for (const name of ['casual', 'woman'] as (keyof typeof CHARACTER_WIRE)[]) for (const holds of [undefined, 2]) {
+    for (const name of Object.keys(CHARACTER_WIRE) as (keyof typeof CHARACTER_WIRE)[]) for (const holds of [undefined, 2]) {
       const first = new Map<string, THREE.Vector3>(), far: string[] = []; let seen = 0;
       play(await template(name), [[2, { posture: 'souls:kneel' }]], 9, 5, holds, (s, activity, views, id) => {
         if (s < 5 || Math.round(s * 60) % 12) return;
@@ -154,6 +155,9 @@ test('one that kneels has a knee on the ground and the other foot planted, and i
           const wrist = at(`Wrist${side}`), hip = at(`UpperLeg${side}`), thigh = new THREE.Line3(hip, at(`LowerLeg${side}`)), off = thigh.closestPointToPoint(wrist, true, new THREE.Vector3()).distanceTo(wrist);
           if (!(holds === 2 && side === 'R') && off > .2) far.push(`${name}: a hand ${(off * 100).toFixed(0)} cm from its thigh`);
           const was = first.get(side) ?? wrist; first.set(side, was); if (was.distanceTo(wrist) > .03) far.push(`${name}: a hand moved ${(was.distanceTo(wrist) * 100).toFixed(1)} cm`);
+          // the palm on it, not the back of the hand
+          const arm = (views as unknown as { views: Map<string, { arms: Arm[] }> }).views.get(id)!.arms.find((x) => x.side === (side === 'L' ? 1 : -1))!, faces = new THREE.Vector3().crossVectors(arm.curlAxis!, arm.palmLocal).applyQuaternion(arm.hand.getWorldQuaternion(new THREE.Quaternion())).normalize(), palm = arm.hand.localToWorld(arm.palmLocal.clone()), cloth = palm.clone().sub(thigh.closestPointToPoint(palm, true, new THREE.Vector3())).normalize();
+          if (!(holds === 2 && side === 'R') && faces.dot(cloth) > -.7) far.push(`${name}: a palm turned ${(Math.acos(-faces.dot(cloth)) * 180 / Math.PI).toFixed(0)} degrees off its thigh`);
         }
       });
       assert.ok(seen > 10); assert.deepEqual(far, [], holds ? 'with a thing in the right hand' : 'with empty hands');
