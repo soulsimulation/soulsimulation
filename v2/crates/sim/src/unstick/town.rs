@@ -51,7 +51,7 @@ impl Unstick for Town {
             return false;
         };
         self.seen_from(a.floor, a.middle(), b.floor)
-            .is_some_and(|p| (p.y - b.middle().y).abs() <= crate::ground::STEP)
+            .is_some_and(|p| (p.y - b.middle().y).abs() <= crate::ground::STEP * 1000)
     }
 
     fn nearest(&self, node: Id, at: Vec3) -> Option<Vec3> {

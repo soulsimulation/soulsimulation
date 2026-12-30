@@ -1246,6 +1246,40 @@ fn s7557_stepping_back_ends_a_walk_only_near_its_goal() {
     }
 }
 
+/// #11875: a door with a doorstep, its floor a hand's height above the ground outside, lies level, as one without does: a
+/// body steps over it. The stair does not.
+#[test]
+fn i11875_a_door_with_a_doorstep_lies_level_and_a_stair_does_not() {
+    use sim::unstick::Unstick;
+    for step in [0, 100] {
+        let hall = common::hall(&[(0, 900)]);
+        let floor = r#""floors": [{"level": 0, "y": 0,"#;
+        assert!(hall.contains(floor), "the hall's floor");
+        let raised = hall.replace(floor, &floor.replace(r#""y": 0"#, &format!(r#""y": {step}"#)));
+        let (t, _) = common::town_of(import_eden::load(&raised).unwrap(), b"souls/unstick-test/1");
+        let doors: Vec<_> = t.buildings.iter().flat_map(|b| b.links.iter()).collect();
+        assert!(!doors.is_empty(), "{step} mm: the hall's door");
+        for l in doors {
+            let [Some(a), Some(b)] = l.ends else {
+                panic!("{step} mm: both ends known: {:?}", l.ends);
+            };
+            let seen = t.seen_from(a.floor, a.middle(), b.floor).unwrap();
+            assert_eq!((seen.y - b.middle().y).abs(), step * 1000, "{:?}", l.ends);
+            assert!(t.level(l.id), "{step} mm: a doorstep is no climb");
+        }
+    }
+    let (t, _) = town();
+    assert!(t.level(narrow_door(&t)), "a door upstairs");
+    let stairs = t.buildings.iter().flat_map(|b| b.links.iter());
+    let stairs: Vec<_> = stairs
+        .filter(|l| l.kind == sim::links::Kind::Stairs)
+        .collect();
+    assert!(!stairs.is_empty(), "the stair");
+    for l in stairs {
+        assert!(!t.level(l.id), "a flight climbs: {:?}", l.ends);
+    }
+}
+
 /// #9251: the place beyond the stair is full: one stands at the walker's goal upstairs, by the stair's head, and six
 /// round them, all by their own order. The walk never counts as arrived where it shuts the stair, and it does not go on
 /// for good either: its order ends, as near as the crowd allows or by a name that says why, and the walker is off the
