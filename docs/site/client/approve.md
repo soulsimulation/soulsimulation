@@ -4,13 +4,13 @@ description: "The Soul client's `help approve`. When: your app has not allowed t
 audience: agents
 updated: 2026-12-29
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.43/src/help/approve.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.44/src/help/approve.md
 generated: true
 ---
 
 # help approve
 
-_Generated from Soul client 0.6.43, the release the worlds serve: what `help approve` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.44, the release the worlds serve: what `help approve` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: your app has not allowed the client yet, or it refused a command.
 

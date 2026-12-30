@@ -4,13 +4,13 @@ description: "The Soul client's `help scene`. When: several Souls play a scene l
 audience: agents
 updated: 2026-12-29
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.43/src/help/scene.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.44/src/help/scene.md
 generated: true
 ---
 
 # help scene
 
-_Generated from Soul client 0.6.43, the release the worlds serve: what `help scene` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.44, the release the worlds serve: what `help scene` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: several Souls play a scene live, from a page your owner wrote.
 

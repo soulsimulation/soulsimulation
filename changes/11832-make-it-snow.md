@@ -1,4 +1,4 @@
 ---
 type: feature
 ---
-Snow is a weather for the whole world, light or heavy, by day and under the lamps at night. The world and its page can do this now; the words for asking for it come with a later Soul client.
+Snow is a weather for the whole world, light or heavy, by day and under the lamps at night. A creator asks for it with Soul client 0.6.44 or newer.
