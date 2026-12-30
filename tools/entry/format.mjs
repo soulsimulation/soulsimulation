@@ -1406,8 +1406,8 @@ function played(entry, points, slots, err) {
   const from = [...Object.entries(points).filter(([, q]) => isObj(q) && q.role === 'stand').map(([n, q]) => [`stands at points.${n}`, q.at_mm, SHOULDERS_MM.stand]),
     ...Object.entries(slots).filter(([, s]) => isObj(s) && s.admits === 'body' && s.posture === 'sit').map(([n, s]) => [`sits in slots.${n}`, s.at_mm, SHOULDERS_MM.sit])].filter(([, q]) => vec3(q));
   for (const [name, q] of from.length ? at : []) {
-    const most = PLAYS_WITHIN_MM + (q.plays === 'beat' ? STICK_MM : 0), [who, off] = from.map(([who, f, up]) => [who, Math.round(Math.hypot(q.at_mm[0] - f[0], q.at_mm[1] - f[1] - up, q.at_mm[2] - f[2]))]).sort((a, b) => a[1] - b[1])[0];
-    if (off > most) err(`points.${name}.at_mm`, `out of reach: ${off} mm from the shoulders of whoever ${who}, the nearest place to play it from; a hand gets ${most} mm`);
+    const most = PLAYS_WITHIN_MM + (q.plays === 'beat' ? STICK_MM : 0), [who, off] = from.map(([who, f, up]) => [who, Math.hypot(q.at_mm[0] - f[0], q.at_mm[1] - f[1] - up, q.at_mm[2] - f[2])]).sort((a, b) => a[1] - b[1])[0];
+    if (off > most) err(`points.${name}.at_mm`, `out of reach: ${Math.ceil(off)} mm from the shoulders of whoever ${who}, the nearest place to play it from; a hand gets ${most} mm`);
   }
 }
 const vec3 = q => Array.isArray(q) && q.length === 3 && q.every(isInt);

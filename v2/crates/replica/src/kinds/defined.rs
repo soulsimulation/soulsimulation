@@ -982,7 +982,8 @@ fn cover_in(entry: &Json, name: &str) -> Result<Option<crate::world_model::Cover
 
 /// A new definition as a creator sends it (an edit's define, a form's make of one): [`read`], then the rules that came
 /// after records were first stored, which only a new definition meets (#7748, [`slot_places_within`]: a thing slot of
-/// several names a place for each; #10175, [`tops_within`]: its tops read, and lie within it; #10391,
+/// several names a place for each; #10175, [`tops_within`]: its tops read, and lie within it; #12041,
+/// [`super::played::checked`]: a hand gets to where it says one plays; #10391,
 /// [`not_too_many`]: no more places and boxes than a kind may have; #10434, #10440,
 /// [`numbers_within`]: no number past the most of its kind; [`acts_spelled`]: its acts and their arguments by names an
 /// act is sent with; [`texts_plain`]: every other text of it is a plain word;
@@ -1001,6 +1002,7 @@ pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why
     not_too_many(&d.entry)?;
     slot_places_within(&d.entry)?;
     tops_within(&d.entry)?;
+    super::played::checked(&d.entry).or_else(invalid)?;
     Ok(d)
 }
 
