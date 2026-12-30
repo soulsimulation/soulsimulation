@@ -131,6 +131,8 @@ export type NodeRec = {
   texts?: Record<number, string | null>;
   /** Public native activity membership and load-local two-hand records. */
   crewMembers?: CrewMember[];
+  /** #12191: its members' pairs, where its kind stands them in pairs; null: a free place. */
+  crewPairs?: (string | null)[][];
   carryGrips?: CarryGrips;
   /** #10147: the build's activity that a crew carries one part for (field 158, carry-fields.ts); that activity stands on what is built. */
   partOf?: string;

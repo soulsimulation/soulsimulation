@@ -75,8 +75,8 @@ test('#6508 the close goes to mine: a candidate with several members takes my So
 const lively=(t:number,landmarks:Landmark[]):DirectorInput=>{
   const talk=t>40&&t<160,game=t>120&&t<220;
   return {now:t,landmarks,speaking:new Map(talk?[['a',{thread:'c1',at:Math.floor(t/5)*5}],['b',{thread:'c1',at:Math.floor((t+2)/5)*5}]]:[]),
-    bodies:[body('a',0,0,talk?'sit':'walk'),body('b',1.5,0,'sit'),body('c',60,-10,t<200?'read':'walk'),body('d',-40,30,'dance'),body('e',-41,31,'dance'),body('f',-42,29,'stretch'),
-      body('w',20+((t*1.2)%60),50,'walk'),body('g1',100,100,game?'play-frisbee':'idle'),body('g2',110,100,game?'play-frisbee':'idle'),...(t>90?[body('n',-80,-80,'walk')]:[])]};
+    bodies:[body('a',0,0,talk?'sit':'walk'),body('b',1.5,0,'sit'),body('c',60,-10,t<200?'read':'walk'),{...body('d',-40,30,'dance'),together:'dance'},{...body('e',-41,31,'dance'),together:'dance'},body('f',-42,29,'stretch'),
+      body('w',20+((t*1.2)%60),50,'walk'),...[body('g1',100,100,game?'play-game':'idle'),body('g2',110,100,game?'play-game':'idle')].map(b=>game?{...b,together:'game'}:b),...(t>90?[body('n',-80,-80,'walk')]:[])]};
 };
 const trace=(cast:boolean,landmarks:Landmark[],mine?:ReadonlySet<string>)=>{
   const d=new WorldDirector(7,{cast}),out:string[]=[];
@@ -84,9 +84,10 @@ const trace=(cast:boolean,landmarks:Landmark[],mine?:ReadonlySet<string>)=>{
   return createHash('sha1').update(out.join(';')).digest('hex').slice(0,12);
 };
 test('#6508 A5: no set, an empty set and a set with no body here give exactly main\'s choices for the same seed', () => {
+  // (#12191: recorded anew, the dance and the game are one choice each by the world's word; without them all choices are as before)
   // (#10945: in Broadcast's own mode a short look elsewhere after forty seconds with the same Souls)
-  const main:[boolean,Landmark[],string][]=[[false,L,'fff4363cae4f'],[false,[],'a9be19e2a59a'],[true,L,'70a9b25b50a2'],[true,[],'5fb9cb7fae43']];
+  const main:[boolean,Landmark[],string][]=[[false,L,'0ea899306943'],[false,[],'feabb5538b35'],[true,L,'09f0ddaaf35f'],[true,[],'b009e9df4beb']];
   for(const [cast,l,want] of main)for(const mine of [undefined,new Set<string>(),new Set(['elsewhere'])])
     assert.equal(trace(cast,l,mine),want,`cast ${cast}, ${l.length} views, mine ${mine?`{${[...mine]}}`:'absent'}`);
-  assert.notEqual(trace(true,L,new Set(['c'])),'70a9b25b50a2','a Soul of mine here changes them');
+  assert.notEqual(trace(true,L,new Set(['c'])),'09f0ddaaf35f','a Soul of mine here changes them');
 });

@@ -36,7 +36,8 @@ import { WholeLine } from './camera/whole-line.ts';
  *  `inWater`: in water too deep to wade (WorldBroadcast asks the world's ground and waters); absent where that is not known.
  *  How high a body stands says neither: people live on hills, on upper floors and in valleys. */
 /** `carries` (#10945): it has its hands on a load, as the world's record of the holds says: it carries, lifts or places it. */
-export type DirectorBody = { id: string; p: readonly number[]; activity?: string; riding?: boolean; inWater?: boolean; carries?: boolean; /** #12035: the world has an act under way on it that lasts, and it is drawn */ acts?: boolean };
+export type DirectorBody = { id: string; p: readonly number[]; activity?: string; riding?: boolean; inWater?: boolean; carries?: boolean; /** #12035: the world has an act under way on it that lasts, and it is drawn */ acts?: boolean;
+  /** #12191: what it does together with others, by the world's record: the same word on each of them (on two partners, one of their own). */ together?: string };
 /** `rank` (#6511, camera/broadcast-views.ts): the night order, 0 lit, 1 the rest, 2 water and open ground; absent 1. */
 export type Landmark = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; rank?: number; dull?: true };
 export type DirectorInput = {
@@ -96,6 +97,8 @@ export class Memory {
 export type LandmarkChoice = { kind: 'landmark'; key: string; label: string; score: number; landmark: Landmark; since: number; bridge?: true; near?: true };
 export type DirectorChoice = SubjectChoice | LandmarkChoice;
 
+/** #12191, seconds: a Soul who is here and was not on screen for the first has a turn; the second lies between two such turns. */
+export const PASSED_OVER = 400, PASSED_EVERY = 45;
 /** DIRECTOR2: never two cuts within MIN_CUT seconds; an event is "fresh" (worth a visit) for FRESH seconds; arrivals score for ARRIVAL. */
 export const MIN_CUT = 6, FRESH = 10, ARRIVAL = 12, PAIR_LINGER = MIN_CUT;
 export const MIN_HOLD = 8, CONVERSATION_MIN_HOLD = 12, MAX_HOLD = 24, CONVERSATION_MAX_HOLD = 36, LANDMARK_HOLD = 14, DULL_HOLD = 8, OPENING = 7;
@@ -179,9 +182,12 @@ const nightViews = (input: DirectorInput): Landmark[] => night(input) ? nightSig
 const standsBy = (on: SubjectChoice, all: readonly SubjectChoice[], bodies: readonly DirectorBody[]) => { const b = /^(soul|group|cast):/.test(on.key) ? bodies.find(o => o.id === on.focus) : undefined;
   return !!b && !b.carries && doing(b).score < ACTING && (!all.some(c => c.focus === b.id && c.label === 'group') || bodies.some(o => o.carries && !o.inWater && flat(o.p, b.p) < GROUP)); };
 const WORKING = /dance|paint|garden|plant|eat|read|write|cook|drink|play|craft|yoga|stretch|jump|pushup|situp|browse|piano|game|wave|post-letter|work|bow|clap|cheer|point|nod|shake-head|give|take|sing|fish|feed|swing|seesaw|picnic|tell-story/;
-/** Paired touch gestures (together.ts PAIRED, and a hand-over: the giver poses give, the taker take; both bodies share one
- *  start) and the CN5 choreographed games. */
-const PAIRED = /^(hug|high-five|fist-bump|handshake|dance|give)$/, GAME = /^play-(frisbee|petanque|volleyball)$/;
+/** #12191: whether a body does something in an act it shares: a load, an act that lasts, or any movement drawn that is no standing, walking,
+ *  sitting or lying and no talk (a talk is judged by its lines, below). */
+const TALKS = /talk|listen|convers|present/;
+const atIt = (b: DirectorBody) => { const a = (b.activity ?? '').replace(/^mars:/, ''); return !b.inWater && (!!b.carries || !!b.acts || !!a && !PLAIN.test(a) && !TALKS.test(a)); };
+/** Of an act's Souls those no farther than this (m) from the middle one are one picture (as the planner's groups, ACT_REACH), at most this many. */
+const ACT_WITHIN = 10, ACT_CAST = 6;
 const EVENT = /^(conversation:|game:|pair:|arrival:|ride:|activity:|crowd:|change:|made:)/;
 /** #6506: a story's candidate films at most STORY_CAST of its members (the nearest to its place). Its air time: −1 for
  *  every SHOWN_STEP seconds on screen in the last SHOWN_WINDOW, at most −SHOWN_MOST. The floor: while a story is live,
@@ -268,29 +274,18 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
     const speaker = circle.find(id => /^talk$|convers/.test(byId.get(id)!.activity ?? '')) ?? circle[0];
     out.push({ kind: 'subjects', key: 'talk:' + circle[0], label: 'conversation', score: 9, focus: speaker, members: circle, phase: 'conversing', twoShot: false, tier: 1 });
   }
-  // DIRECTOR2: a game (players of the same CN5 game within a court's reach) is one shot of the whole court.
-  for (const b of bodies) {
-    const a = (b.activity ?? '').replace(/^mars:/, '');
-    if (inConversation.has(b.id) || !GAME.test(a)) continue;
-    const players = bodies.filter(o => !inConversation.has(o.id) && (o.activity ?? '').replace(/^mars:/, '') === a && flat(o.p, b.p) < 25).map(o => o.id).sort().slice(0, 6);
-    players.forEach(id => inConversation.add(id));
-    out.push({ kind: 'subjects', key: 'game:' + a + ':' + players[0], label: players.length > 1 ? 'game' : 'playing', score: players.length > 1 ? 8.5 + .3 * players.length : 6,
-      focus: b.id, members: players, phase: 'working', twoShot: false });
-  }
-  // A paired gesture (a hug, a high five, a handshake, a dance together): brief, so it is the best shot while it lasts.
-  // Two Souls who were just talking still get the gesture's own shot (a high five lasts ~2.5 s; inside the conversation's
-  // framing it was never shown as the event).
-  const paired = new Set<string>();
-  for (const b of bodies) {
-    const a = (b.activity ?? '').replace(/^mars:/, '');
-    if (paired.has(b.id) || !PAIRED.test(a)) continue;
-    const want = a === 'give' ? 'take' : a;
-    const partner = bodies.filter(o => o.id !== b.id && !paired.has(o.id) && (o.activity ?? '').replace(/^mars:/, '') === want && flat(o.p, b.p) < 2.5)
-      .sort((x, y) => flat(x.p, b.p) - flat(y.p, b.p))[0];
-    if (!partner) continue;
-    const pair = [b.id, partner.id].sort(); pair.forEach(id => { inConversation.add(id); paired.add(id); });
-    out.push({ kind: 'subjects', key: 'pair:' + a + ':' + pair.join(':'), label: a === 'dance' ? 'dancing together' : a, score: a === 'dance' ? 8.5 : 10.5,
-      focus: pair[0], members: pair, phase: 'working', twoShot: true, tier: 1 });
+  // #12191: Souls who do something together, by the world's word (`together`), whatever the act is called: one choice, of those who are at
+  // it; with one alone at it (a teller, whose turn it is) of that one and the nearest others. While nobody does anything it is no scene.
+  // Two who were just talking still get the act's own shot (a high five lasts 2.5 s; inside the conversation's framing it was never shown).
+  const acts = new Map<string, DirectorBody[]>(), told = new Set((input.stories ?? []).map(s => s.key));
+  for (const b of bodies) if (b.together && !told.has('activity:' + b.together)) { const l = acts.get(b.together); if (l) l.push(b); else acts.set(b.together, [b]); }
+  for (const [act, all] of acts) {
+    const mid = (k: 0 | 2) => { const v = all.map(b => b.p[k]).sort((x, y) => x - y), h = v.length >> 1; return v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2; };
+    const mx = mid(0), mz = mid(2), here = all.filter(b => Math.hypot(b.p[0] - mx, b.p[2] - mz) <= ACT_WITHIN).sort((a, b) => a.id < b.id ? -1 : 1), busy = here.filter(atIt);
+    if (here.length < 2 || !busy.length) continue;
+    const cast = (busy.length > 1 ? busy : [busy[0], ...here.filter(b => b !== busy[0]).sort((a, b) => flat(a.p, busy[0].p) - flat(b.p, busy[0].p))]).slice(0, ACT_CAST).map(b => b.id), two = cast.length === 2;
+    cast.forEach(id => inConversation.add(id));
+    out.push({ kind: 'subjects', key: (two ? 'pair:' : 'game:') + act, label: 'together', score: 8.5 + .3 * (cast.length - 2), focus: cast[0], members: cast, phase: 'working', twoShot: two, tier: 1 });
   }
   // Someone riding (in a carrier's basket, from boarding) and someone who just arrived are events of their own.
   for (const b of bodies) {
@@ -436,7 +431,7 @@ export class WorldDirector {
   private resting(input: DirectorInput) { return input.now < this.viewsRest && input.bodies.length > 0; }
   /** DIRECTOR2: entity → [first seen, last seen] (an arrival is a body first seen after the opening, or back after a while away);
    *  event key → [first seen, last seen] (a new event is fresh: the camera visits it). */
-  private seen = new Map<string, [number, number]>();
+  private seen = new Map<string, [number, number, number]>();
   private eventSeen = new Map<string, [number, number]>();
   private lastCut = -Infinity;
   /** #7069: the last cut Broadcast showed on screen (`noteCut`), whatever path made it. */
@@ -484,7 +479,7 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.offered = null; this.over = null; this.work.clear(); this.loadedAt.clear(); this.atItAt.clear(); this.refusedFrom.clear(); this.hushed.clear(); this.breath = null; this.breathAt = -Infinity; this.scene = this.sceneOf = null; this.viewOn = -Infinity; this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
+  reset() { this.offered = null; this.passed = { id: '', at: -Infinity }; this.over = null; this.work.clear(); this.loadedAt.clear(); this.atItAt.clear(); this.refusedFrom.clear(); this.hushed.clear(); this.breath = null; this.breathAt = -Infinity; this.scene = this.sceneOf = null; this.viewOn = -Infinity; this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. `atOnce` (#7924): the shot
    *  on screen has had nothing to see for a while: it is left at once, not held to MIN_CUT after its cut. */
   reject(key: string, now: number, atOnce = false) {
@@ -569,7 +564,7 @@ export class WorldDirector {
     const now = input.now, first = this.seen.size === 0, out = new Map<string, number>();
     for (const b of input.bodies) {
       const s = this.seen.get(b.id);
-      if (!s || now - s[1] > 20) this.seen.set(b.id, [first || input.waited?.has(b.id) || (this.started !== null && now - this.started < OPENING) ? -Infinity : now, now]);
+      if (!s || now - s[1] > 20) this.seen.set(b.id, [first || input.waited?.has(b.id) || (this.started !== null && now - this.started < OPENING) ? -Infinity : now, now, now]);
       else s[1] = now;
       const at = this.seen.get(b.id)![0];
       if (Number.isFinite(at)) out.set(b.id, at);
@@ -653,17 +648,17 @@ export class WorldDirector {
     const floor = this.floor(input, all);
     this.act(input, all);
     // (#11098: several of the rules keep the choice on screen; a Soul or scene the page has refused is none. A view's refusal only means: leave it now)
-    const found = this.carrying(input, all) ?? this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), settled = found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always({ ...input, landmarks: views }, raw);
+    const found = this.carrying(input, all) ?? this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), turn = this.passedOver(input, found, floor), settled = turn ? turn : found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always({ ...input, landmarks: views }, raw);
     this.otherSide = false; if (this.cast) this.sceneNow(input);
     // (also in place of the change to somebody beside them)
     { const on = this.current, p = (id: string) => input.bodies.find(b => b.id === id)?.p;
       if (this.cast && !this.stories && !this.breath && on?.kind === 'subjects' && on.tier == null && settled?.kind === 'subjects' && this.refusedUntil(on) <= now && this.lookDue(now, this.sameFor(on, input) >= NEWS && [...this.atItAt.keys()].every(id => on.members.includes(id)) ? 2 * STILL_HOLD : BREATH_EVERY) && now - Math.max(this.lastCut, this.screenCut, this.turnedAt, this.since) >= MIN_HOLD && on.members.some(id => this.atItAt.has(id))
         && (settled.key === on.key || flat(p(settled.focus) ?? [Infinity, 0, 0], p(on.focus) ?? [0, 0, 0]) <= GROUP)) this.breath = { from: on.key, of: on.members, view: null, look: true }; }
-    const begun = this.newer(input, settled, offered), long = !begun.length && this.stoodLong(input, settled), over = begun.length || long ? this.goesOver(input, begun.length ? begun : offered, settled as SubjectChoice) : null, same = long && !over && !this.breath && this.sameFor(settled as SubjectChoice, input) > 0;
+    const begun = turn ? [] : this.newer(input, settled, offered), long = !turn && !begun.length && this.stoodLong(input, settled), over = begun.length || long ? this.goesOver(input, begun.length ? begun : offered, settled as SubjectChoice) : null, same = long && !over && !this.breath && this.sameFor(settled as SubjectChoice, input) > 0;
     // (#12035: nobody else is at anything: from another side, which begins its time on screen anew; the short look that is due now and then stays)
     if (same) { this.turns++; this.turnedAt = this.since = this.lastCut = now; }
     if (!over && !same && !begun.length) this.still(input, settled);
-    const choice = over ?? this.breathe({ ...input, landmarks: input.landmarks.length || this.breath?.look ? input.landmarks : views }, offered) ?? settled;
+    const choice = turn ?? over ?? this.breathe({ ...input, landmarks: input.landmarks.length || this.breath?.look ? input.landmarks : views }, offered) ?? settled;
     if (choice) this.soulFirst = false;
     // (#10945: any town view whoever is at work is left for, with only silence besides, is a short one)
     if (this.quietThere && !this.breath && choice?.kind === 'landmark' && this.current?.kind === 'subjects' && this.atItAt.has(this.current.focus)) this.breath = { from: this.current.key, of: this.current.members, view: choice.key };
@@ -1133,6 +1128,21 @@ export class WorldDirector {
   /** When each was refused last. */
   private refusedFrom = new Map<string, number>();
   /** #6507: a drawn candidate, marked as a waiver of `waived` or as a return of Souls shown in the memory. */
+  /** #12191: of the Souls who are here and were not on screen for PASSED_OVER s, alone or with others, the one it is longest for. */
+  private passed: { id: string; at: number } = { id: '', at: -Infinity };
+  /** That Soul's turn: MIN_HOLD s in place of the next choice, one such turn in PASSED_EVERY s at most; not in the middle of Souls together, nor in place of
+   *  something that has just begun. Also while others are busy, who only stands, sits or walks (the draw leaves those out). */
+  private passedOver(input: DirectorInput, next: DirectorChoice | null, floor: 'only' | 'away' | null): SubjectChoice | null {
+    const now = input.now, cur = this.current, held = now - this.shownAt, cut = now - Math.max(this.lastCut, this.screenCut);
+    if (!this.cast || cur?.kind !== 'subjects' || floor === 'only' || next?.kind === 'subjects' && EVENT.test(next.key) && next.key !== cur.key && this.fresh(next, now)) return null;
+    const here = (this.offered ?? []).filter(c => c.key === 'soul:' + c.focus && !this.banned.has(c.key) && this.refusedUntil(c) <= now);
+    if (cur.focus === this.passed.id && held < MIN_HOLD) return here.find(c => c.key === cur.key) ?? null;
+    if (cur.tier != null && next?.key === cur.key || held < MIN_HOLD || cut < MIN_CUT || now - this.passed.at < PASSED_EVERY) return null;
+    const since = (c: SubjectChoice) => Math.max(this.shown.subject.get(c.focus) ?? -Infinity, this.seen.get(c.focus)?.[2] ?? now);
+    const to = here.filter(c => now - since(c) >= PASSED_OVER && input.bodies.some(b => b.id === c.focus && isUp(b, input))).sort((a, b) => since(a) - since(b) || a.key.localeCompare(b.key))[0] ?? null;
+    if (to) { this.passed = { id: to.focus, at: now }; this.breath = null; }
+    return to;
+  }
   private marked(c: SubjectChoice | null, waived: number, now: number): SubjectChoice | null {
     if (!c || c.key === this.current?.key) return c;
     const back = this.left(c) > now - MEMORY;

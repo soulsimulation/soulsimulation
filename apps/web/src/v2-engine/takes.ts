@@ -8,6 +8,7 @@
 // extrapolation), faces the way it moves (the old take's yaw: atan2(dz, dx)), and walks while it moves.
 
 import { playedAt, soloAt } from './played-at.ts';
+import { joinedAt, type Joined } from './source/acts-together.ts';
 import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Plays, type Seat } from './take-bodies.ts';
 import type { LieIn } from '../../../../mars/viewer/app/engine-view/lie-in.ts';
 import { STAYS, type Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
@@ -64,6 +65,8 @@ export type Body = {
   held?: Held[];
   /** #11931: the thing whose music it makes, in time order. */
   plays?: readonly Plays[];
+  /** #12191: what it does together with others, in time order. */
+  joined?: readonly Joined[];
   /** Actual public held records, independent of the legacy generic prop timeline. */
   heldEntries?: readonly HeldSet[];
   /** Last begun consume observations; independent of activities and contact owners. */
@@ -722,7 +725,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
     let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, reachKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined, loopHand: 'left' | 'right' | null | undefined, moveHand: 'left' | 'right' | null | undefined;
-    let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, hangsKey: string | undefined, juggleKey: string | undefined, acts = false, onBeat: string | null | undefined, instrument: string | null | undefined, heardAtThing = false, playedKey: string | undefined;
+    let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, hangsKey: string | undefined, juggleKey: string | undefined, acts = false, together: string | null = null, onBeat: string | null | undefined, instrument: string | null | undefined, heardAtThing = false, playedKey: string | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, beside: string | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, layIn: LieIn | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined, downKey: string | undefined;
@@ -867,6 +870,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // #12035: whether the world has an act under way on it that lasts and that is drawn: for the camera, whatever the act is called
       const nextActs = !walking && (!!juggle || nextActivity === 'play-music' || !!g?.activity && g.activity === nextActivity && g.end - g.start >= ACT_LASTS);
       if (k < ticks && nextActs !== acts) { changes.push([k, b.entity, 'acts', nextActs]); acts = nextActs; }
+      // #12191: and the act or the thing it shares with others: the same word on each of them
+      const nextTogether = joinedAt(b.joined, t);
+      if (k < ticks && nextTogether !== together) changes.push([k, b.entity, 'together', together = nextTogether]);
       // #9685: a body that reaches with both hands: each hand's own place and start
       const reaches = nextActivity === REACH ? reachesAt(b.gestures, t) : null, nextReach = JSON.stringify(reaches);
       if (k < ticks && nextReach !== (reachKey ?? 'null')) { changes.push([k, b.entity, 'reaches', reaches]); reachKey = nextReach; }

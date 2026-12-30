@@ -3,6 +3,7 @@
 // leaves out is named there with its reason. No DOM, no worker globals, no replica.
 import { courseOf } from '../course-samples.ts';
 import { carryFields, nativeId as key } from './carry-fields.ts';
+import { crewPairs } from './acts-together.ts';
 import { defaultFamilyOf } from './family-record.ts';
 import { fieldsOf } from './kinds-state.ts';
 import { roamOf } from './moving.ts';
@@ -87,7 +88,7 @@ const READ = {
     if (Array.isArray(inside) && Array.isArray(inside[0])) rec.placeIn = { building: key(inside[0] as IdValue), level: inside.length > 1 ? num(inside[1]) : null };
     if (Array.isArray(box) && box.length === 6) rec.partBox = box.map(num);
   },
-  carried: (rec, f) => { carryFields(rec, f); }, // membership, holds and (#5134) where an activity's node holds its slots' riders
+  carried: (rec, f) => { carryFields(rec, f); const pairs = rec.crewMembers && crewPairs(f.get(5)); if (pairs) rec.crewPairs = pairs; }, // membership, holds and (#5134) where an activity's node holds its slots' riders
   state: (rec, f) => { const fields = fieldsOf(f); if (fields) rec.fields = fields; }, // #3871: its kind's state, by field number
   // #5766: its kind's text fields (a board's page) by reference, their words put in beside them (resolveWords); the
   // name and description too (#7902: a kind's text field numbered 30, a calendar entry's words, is shown on its face)
