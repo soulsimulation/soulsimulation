@@ -17,7 +17,7 @@ import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
 import type { Change } from './source/early-rows.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
-import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, turnAtSeat, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove, type Shape } from './take-gestures.ts';
+import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, READ_LONGEST, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, turnAtSeat, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove, type Shape } from './take-gestures.ts';
 import { facingAt, facingKey, goesAt, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { isDriven } from './driven-things.ts';
 import { layerId } from './entity-id.ts';
@@ -33,7 +33,8 @@ import type { MoveRec } from './source/source.ts';
 import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { givenUp, holdClimbFrom, isLadderClimb, recordHoldClimb, toTopHold, type HoldClimb } from './take-holds.ts';
-import { kindEntry } from './kind-entries.ts';
+import { entrySays, kindEntry, pointsIn, type EntryPoint } from './kind-entries.ts';
+import { bookOf, drinkingAt, readsAt, unread, type Choice } from '../../../../mars/viewer/app/engine-view/at-a-thing.ts';
 import { inTheWay, roomAngle, ROCKED, SWUNG, type Alongside } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
 import { holdOf, lentGrips, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
@@ -255,13 +256,13 @@ export class V2Bridge {
   private readonly kindBounds = new Map<string, number[]>(Object.entries(KIND_BOUNDS));
   /** #8301: a creator's kind definitions in the stream, by kind, and each kind's contact points, mm in its frame, once read. */
   private readonly kindEntryBytes = new Map<string, Uint8Array>();
-  private readonly kindContacts = new Map<string, Map<string, { role: string; at: [number, number, number] }>>();
+  private readonly kindContacts = new Map<string, Map<string, EntryPoint>>();
   /** #10093: what each kind's entry says of its ride, once read (null: it has none). */
   private readonly kindRides = new Map<string, RideFacts | null>();
   private readonly kindDrives = new Map<string, boolean>();
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
-  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; plays?: Plays[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** #11275: how it was on the ground, by its own posture. */ onGround?: OnGround[]; /** The posture a place held it in, until its record says another. */ placed?: unknown; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
+  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; plays?: Plays[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; /** #11938: whose books it looks along. */ chose?: Choice; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** #11275: how it was on the ground, by its own posture. */ onGround?: OnGround[]; /** The posture a place held it in, until its record says another. */ placed?: unknown; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
   /** Each held thing's holder (a body node id). */
   private readonly heldBy = new Map<string, string>();
   /** Saids kept (saidKey, with when each was said: the last SAID_KEEP_US only, so a part played again is said once), and
@@ -459,7 +460,10 @@ export class V2Bridge {
     for (const m of p.moves ?? []) {
       const t = this.tracks.get(m.body);
       if (!t) continue;
-      if (isConsume(m.name)) { t.consumes = recordConsume(t.consumes, m); continue; }
+      // #11938: at an outlet of a thing it does not hold the mouth goes to the water, not the hand to the mouth (at-a-thing.ts); a sip begun from the hand
+      // stays one, also when its mug has left the hand as it ends
+      const own = this.heldBy.get(m.target ?? '') === m.body, kind = this.nodes.get(m.target ?? '')?.kind ?? '', sip = isConsume(m.name), outlet = sip && !own && m.contact && !t.consumes?.some((c) => c.start === m.start) ? this.touchOf(m.target!, m.contact, 'outlet') : null;
+      if (sip && !outlet) { t.consumes = recordConsume(t.consumes, m); continue; }
       // #7453: a climb along a line of holds draws each hand and foot on the hold the world names (take-holds.ts)
       let climb: HoldClimb | null = null;
       if (m.holds) { const c = holdClimbFrom(m.start, m.holds, (id) => this.world(id, 0, m.start), isLadderClimb(m.name)); if (c) climb = c; }
@@ -476,10 +480,12 @@ export class V2Bridge {
       if (seat?.kind === 'sit' && m.target) this.seatAhead(m.body, m.target, seat);
       if (climb) recordHoldClimb(t.holdClimbs ??= [], climb);
       if (seat) { recordSeatMove(t.seatMoves ??= [], seat); turnAtSeat(t.turns, seat); continue; }
-      if (m.ended) { endGesture(t.gestures, m.start, m.ended.at, m.run); continue; }
+      if (m.ended) { endGesture(t.gestures, m.start, m.ended.at, m.run); unread(t.chose, t.gestures, m.ended.at, m.run); continue; }
       // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end
-      const heldProp = m.target && this.heldBy.get(m.target) === m.body ? propOf(this.nodes.get(m.target)?.kind ?? '') : null;
-      const g = readingFrom(m, heldProp) ?? gestureFrom(m, m.target === m.body ? null : this.toward(m.target));
+      const g = outlet ? drinkingAt(m, outlet) : readingFrom(m, own ? propOf(kind) : null) ?? gestureFrom(m, m.target === m.body ? null : this.toward(m.target));
+      // #11938: who looks where a thing keeps its books, with nothing in its hands, has one of them out from its next hand there to the one after
+      if (readsAt(m, () => this.entryOf(kind), propOf)) { unread(t.chose, t.gestures, m.start, t.chose?.run); t.chose = [...this.heldBy.values()].includes(m.body) ? undefined : { run: m.run, target: m.target, contact: m.contact }; }
+      const reads = bookOf(t.chose, m, g, READ_LONGEST);
       // #10386: a juggled set is in the hand whose slot the world has it in as the move begins, whichever hand its record names
       if (g?.juggle) {
         const n = this.nodes.get(m.target!), slot = heldEntriesAt(t.heldEntries, m.start)?.entries.find((e) => e.id === m.target)?.slot ?? (n?.parent === m.body ? n.slot : null);
@@ -502,10 +508,11 @@ export class V2Bridge {
       if (g?.press && m.touch) { const w = this.world(m.touch.on, 0, m.start); if (w) { const v = rotate(w.q, m.touch.at); g.press.at = [(w.p[0] + v[0]) / 1e6, (w.p[1] + v[1]) / 1e6, (w.p[2] + v[2]) / 1e6]; } }
       else if (g?.press && touch && !this.tracks.has(this.nodes.get(m.target!)?.parent ?? '') && !this.onCourseFrame(m.target!)) { g.press.at = [touch[0] / 1000, touch[2] / 1000, touch[1] / 1000]; g.press.declared = true; const along = g.press.second !== undefined && this.alongOf(m.target!, m.contact!); if (along) { g.press.along = along; g.toward = [touch[0], touch[1]]; } } // #10973: a contact no part carries is where the thing's kind declares it (`touchOf`), world mm [x, z, y]; none for a thing in a hand or under way: the point would stay behind
       if (g) addGesture(t.gestures, this.memberMove(m, t.gestures) ? heldToBeat(g) : g); // (a reach of this part is in the list already)
+      if (reads) addGesture(t.gestures, reads);
     }
     // #8127: a member's move held to the beat (takes.ts `heldToBeat`) is cut only by a run that ends before its record does
     // #8364: a reach is dated by the world's moment of its take or put, which a run's end (often on that tick) never moves
-    for (const e of p.runEnds ?? []) { const t = this.tracks.get(e.body); if (t) { cutGestures(t.gestures.filter((g) => g.activity !== REACH && !(g.recorded !== undefined && e.at >= g.recorded)), e.at, e.run); if (t.seatMoves) cutSeatMoves(t.seatMoves, e.at, e.run); t.consumes = endConsumes(t.consumes, e); } }
+    for (const e of p.runEnds ?? []) { const t = this.tracks.get(e.body); if (t) { unread(t.chose, t.gestures, e.at, e.run); cutGestures(t.gestures.filter((g) => g.activity !== REACH && !(g.recorded !== undefined && e.at >= g.recorded)), e.at, e.run); if (t.seatMoves) cutSeatMoves(t.seatMoves, e.at, e.run); t.consumes = endConsumes(t.consumes, e); } }
     for (const h of p.happened ?? []) {
       const word = h.name === undefined ? undefined : WOUND.get(h.name);
       if (word) this.winds(h.node, { at: h.at, word });
@@ -680,10 +687,10 @@ export class V2Bridge {
   /** #8301: contact point `contact` of thing `target` where it stands now, world mm `[x, z, y]` (the takes' units), from
    *  the point its kind's entry declares (`points`, role contact: a creator's definition in the stream, else the content
    *  kinds the page has); null when the page has no such point or cannot place the thing. */
-  private touchOf(target: string, contact: string): [number, number, number] | null {
+  private touchOf(target: string, contact: string, role = 'contact'): [number, number, number] | null {
     const n = this.nodes.get(target);
     if (!n) return null;
-    const p = this.pointsOf(n.kind).get(contact), at = p?.role === 'contact' ? p.at : null;
+    const p = this.pointsOf(n.kind).get(contact), at = p?.role === role ? p.at : null;
     const k = 1000 * timesOf(n);
     return at ? this.worldMm(target, [at[0] * k, at[1] * k, at[2] * k]) : null;
   }
@@ -694,41 +701,35 @@ export class V2Bridge {
     return size && k !== 1 ? [size[0] * k, size[1] * k, size[2] * k] : size as [number, number, number] | undefined;
   }
 
-  /** The points a kind's entry declares (a creator's definition in the stream, else the content kinds the page has), mm
-   *  in its frame, by name; none from a malformed entry. */
-  private pointsOf(kind: string): Map<string, { role: string; at: [number, number, number] }> {
+  /** What a kind's entry says: a creator's definition in the stream, else the content kinds' that the page has. Undefined while the page has none
+   *  (the content kinds can come after the first take, #8653: it is asked again till then), empty from a malformed one. */
+  private entryOf(kind: string): Record<string, any> | undefined { return entrySays(this.kindEntryBytes.get(kind) ?? kindEntry(kind.split('@')[0])); }
+
+  /** The points a kind's entry declares, mm in its frame, by name; none from a malformed entry. */
+  private pointsOf(kind: string): Map<string, EntryPoint> {
     let points = this.kindContacts.get(kind);
-    if (points === undefined) {
-      const bytes = this.kindEntryBytes.get(kind) ?? kindEntry(kind.split('@')[0]);
-      points = new Map();
-      try {
-        const e = bytes ? JSON.parse(new TextDecoder().decode(bytes)) as { points?: Record<string, { role?: string; at_mm?: unknown }> } : null;
-        for (const [name, p] of Object.entries(e?.points ?? {})) {
-          if (typeof p?.role === 'string' && Array.isArray(p.at_mm) && p.at_mm.length === 3 && p.at_mm.every(Number.isFinite)) points.set(name, { role: p.role, at: p.at_mm as [number, number, number] });
-        }
-      } catch { /* a malformed entry declares no points */ }
-      if (bytes) this.kindContacts.set(kind, points); // (#8653: the content kinds can come after the first take: asked again till then)
-    }
+    if (points === undefined) { const e = this.entryOf(kind); points = pointsIn(e); if (e) this.kindContacts.set(kind, points); }
     return points;
   }
 
-  /** #10093: what a kind's entry says of its ride (as `pointsOf`: asked again till the page has the entry). */
+  /** #10093: what a kind's entry says of its ride. */
   private rideOf(kind: string): RideFacts | null {
-    const known = this.kindRides.get(kind), bytes = known === undefined ? this.kindEntryBytes.get(kind) ?? kindEntry(kind.split('@')[0]) : undefined;
-    if (known !== undefined || !bytes) return known ?? null;
-    let ride: RideFacts | null = null;
-    try { ride = rideFacts(JSON.parse(new TextDecoder().decode(bytes))); } catch { /* a malformed entry has no ride */ }
-    this.kindRides.set(kind, ride);
+    let ride = this.kindRides.get(kind);
+    if (ride === undefined) {
+      const e = this.entryOf(kind); if (!e) return null;
+      try { ride = rideFacts(e); } catch { ride = null; /* a malformed ride is none */ }
+      this.kindRides.set(kind, ride);
+    }
     return ride;
   }
 
-  /** #10758: whether a kind's entry says that somebody drives it, from which place (as `rideOf`: asked again till the page has it). */
+  /** #10758: whether a kind's entry says that somebody drives it, from which place. */
   private driveOf(kind: string): boolean {
-    const known = this.kindDrives.get(kind), bytes = known === undefined ? this.kindEntryBytes.get(kind) ?? kindEntry(kind.split('@')[0]) : undefined;
-    if (known !== undefined || !bytes) return known ?? false;
-    let drive = false;
-    try { drive = typeof JSON.parse(new TextDecoder().decode(bytes))?.vehicle?.drive === 'string'; } catch { /* a malformed entry is driven by nobody */ }
-    this.kindDrives.set(kind, drive);
+    let drive = this.kindDrives.get(kind);
+    if (drive === undefined) {
+      const e = this.entryOf(kind); if (!e) return false;
+      this.kindDrives.set(kind, drive = typeof e.vehicle?.drive === 'string');
+    }
     return drive;
   }
 
@@ -743,7 +744,7 @@ export class V2Bridge {
     const lent = n.fields?.[27], kind = typeof lent === 'string' && !this.kindEntryBytes.has(n.kind) && !kindEntry(n.kind.split('@')[0]) ? lent : n.kind;
     const m = 1000 / timesOf(n), grips = [...this.pointsOf(kind).values()].filter((p) => p.role === 'grip').map((p): HoldPoint => [p.at[0] / m, p.at[1] / m, p.at[2] / m]);
     const size = this.measured(n, kind), [w, h, d] = (size ?? []).map((v) => v / 1000);
-    const box = size && { min: [-w / 2, 0, -d / 2] as const, max: [w / 2, h, d / 2] as const }, hold = holdOf(kind === n.kind ? grips : lentGrips(grips, box), box), hand = handIn(this.tracks.get(holder)?.drawn?.drawn.look, slot);
+    const box = size && { min: [-w / 2, 0, -d / 2] as const, max: [w / 2, h, d / 2] as const }, hold = holdOf(kind === n.kind ? grips : lentGrips(grips, box), box, timesOf(n)), hand = handIn(this.tracks.get(holder)?.drawn?.drawn.look, slot);
     const g = (hold.pair && hand ? hold.pair[hand === 'left' ? 0 : 1] : hold.grip).map((v) => v * 1000);
     const at = this.worldMm(id, [g[0] * 1000, g[1] * 1000, g[2] * 1000], t), off = rotate(b.q, inHand);
     return at ? [at[0] - off[0] / 1000, at[1] - off[2] / 1000, at[2] - off[1] / 1000] : null;

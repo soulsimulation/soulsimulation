@@ -445,6 +445,9 @@ fn opened(
     rules.push((fullname("eden:ladle"), parse(LADLE).unwrap()));
     const SPOON: &str = include_str!("../../../../../content/kinds/food/spoon.json");
     rules.push((fullname("eden:spoon"), parse(SPOON).unwrap()));
+    // #12207: and what a toast's guests take with their role.
+    const GLASS: &str = include_str!("../../../../../content/kinds/kitchen/glass.json");
+    rules.push((fullname("eden:glass"), parse(GLASS).unwrap()));
     if locker {
         const SHUT: &str = r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
                   "closed": { "audience": { "rule": "owner" }, "fields": [] },
@@ -950,7 +953,9 @@ impl Game {
             built.push(create(question_stand(), PLANTER, locker(), Vec3::ZERO));
         }
         for (k, at) in starts.iter().enumerate() {
-            built.push(create(member(k), WALKER, g, *at));
+            // The band's are Souls' bodies, which a line may be said to by name (#12088).
+            let kind = if more == More::Band { BODY } else { WALKER };
+            built.push(create(member(k), kind, g, *at));
         }
         if more == More::Souls {
             built.extend((0..starts.len()).map(|k| {
