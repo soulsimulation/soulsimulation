@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { GENERATORS, type Value } from '@souls/generators';
 import { buildingFacadeSlots, type BuildingLayout } from '../../../../packages/generators/src/building.ts';
-import { Builder, hashStr, type Finish } from './building-kit.ts';
+import { Builder, hashStr, type Finish, capSharedGeometries, letGo } from './building-kit.ts';
 import { buildingBuffers, beam, col, FACADE, FLOOR0, SLAB, HOUSE_PARTS, type BuildingJob, type BuildingBuffers, type HouseColours } from './building-buffers.ts';
 export { buildingBuffers, type BuildingJob, type BuildingBuffers } from './building-buffers.ts';
 import { recolourOf } from './vocab-look.ts';
@@ -42,7 +42,8 @@ registerMesh({
       const job = buildingJob(ctx, L, paint), mat = L.material in FACADE ? L.material : 'plaster';
       // W2b: old Eden's per-building finish; Eden's own look (the meadow ground) varies painted render
       const finish = buildingFinish(mat, paint, col(ctx.params.roofColor, '#8a3b2a'), job.seed, groundRealismFor((ctx.model.state as { ground?: { palette?: string } }).ground?.palette), houseWear(ctx.params.wear)); // how it is drawn only: its colours fade by its own `wear` alone (building-buffers.ts)
-      const built = emitBuilding(L, takeBuilt(key) ?? buildingBuffers(job), ctx.materials, finish);
+      const soups = takeBuilt(key) ?? buildingBuffers(job), built = emitBuilding(L, soups, ctx.materials, finish);
+      if (templateCap < TEMPLATE_CAP) for (const r of soups.raw) { letGo(r.p); letGo(r.n); letGo(r.c); }   // the shapes hold copies
       tpl = built.group;
       if (job.over) tpl.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.userData.partsMixed = true; }); // #12090: its colours are all in (vocab-look.ts)
       for (const group of decalGroups(ctx.params.decals, ctx.baked?.slots, L.yaw)) tpl.children[0].add(group); // XP8 hook: wall decals
@@ -53,7 +54,7 @@ registerMesh({
       // the oldest template leaves the map past the cap; its soups' geometry belongs to the shared geometry cache
       // (building-kit.ts, which releases by its own cap), so a clone still drawing it is not disturbed. Decals are the
       // template's own: released here (a clone still drawing one uploads it again, as before).
-      if (templates.size >= TEMPLATE_CAP) { const [k, old] = templates.entries().next().value!; templates.delete(k); disposeOwnGeometry(old); }
+      while (templates.size >= templateCap) { const [k, old] = templates.entries().next().value!; templates.delete(k); disposeOwnGeometry(old); }
       templates.set(key, tpl);
     }
     const g = tpl.clone(true);
@@ -71,6 +72,13 @@ registerMesh({
 // finished soups (takeBuilt). Same code, same data, same floats. No Worker (tests), a failed worker or
 // `?buildingWorker=0`: built in place, as before.
 const made = new Map<string, BuildingBuffers>(), waiting = new Map<string, Promise<void>>();
+/** #12105: the bytes of what is made and not taken yet: a page that keeps to a budget counts them with what it holds. */
+let madeBytes = 0;
+export const builtWaiting = (): number => madeBytes;
+const bytesOf = (b: BuildingBuffers): number => { let n = 0; for (const r of b.raw as unknown as Record<string, unknown>[]) for (const v of Object.values(r)) if (ArrayBuffer.isView(v)) n += v.byteLength; return n; };
+function keepMade(key: string, out: BuildingBuffers) { letGoMade(key); made.set(key, out); madeBytes += bytesOf(out); }
+function letGoMade(key: string): BuildingBuffers | null { const m = made.get(key) ?? null; if (m) { made.delete(key); madeBytes -= bytesOf(m); } return m; }
+function letGoAll() { made.clear(); madeBytes = 0; }
 let workers: Worker[] | null | undefined, nextJob = 0;
 const replies = new Map<number, (m: BuildingBuffers | null) => void>();
 let releaseWhenIdle = false;
@@ -78,7 +86,7 @@ function releaseIdleBuildingWorkers() {
   if (!releaseWhenIdle || replies.size) return;
   for (const w of workers ?? []) w.terminate();
   workers = undefined;
-  made.clear();
+  letGoAll();
   releaseWhenIdle = false;
 }
 function buildingReply(id: number, out: BuildingBuffers | null) {
@@ -100,7 +108,9 @@ function buildingWorkers(): Worker[] | null {
   }
   return workers;
 }
-function takeBuilt(key: string): BuildingBuffers | null { const m = made.get(key) ?? null; if (m) made.delete(key); return m; }
+const takeBuilt = letGoMade;
+/** #12105: what was made for a building nobody waits for any more. */
+export function dropBuilt(ctx: Pick<MeshCtx, 'def' | 'entity' | 'params' | 'args'>): void { letGoMade(templateKey(ctx, paintOf(ctx))); }
 /** Start this building's geometry in a worker; the promise settles when build() can take it (or must make it itself).
  *  null: nothing to wait for (already built, not a worker page, or the same building is already on its way). */
 export function prefetchBuilding(ctx: Pick<MeshCtx, 'def' | 'entity' | 'params' | 'args'>): Promise<void> | null {
@@ -113,15 +123,15 @@ export function prefetchBuilding(ctx: Pick<MeshCtx, 'def' | 'entity' | 'params' 
   const pending = waiting.get(key); if (pending) return pending;
   const id = ++nextJob, job = buildingJob(ctx, L, paint);
   const p = new Promise<void>((done) => {
-    replies.set(id, (out) => { if (out) made.set(key, out); waiting.delete(key); done(); });
+    replies.set(id, (out) => { if (out) keepMade(key, out); waiting.delete(key); done(); });
   });
   waiting.set(key, p);
   try { ws[id % ws.length].postMessage({ id, job }); } catch { buildingReply(id, null); }
   return p;
 }
 /** Drop geometry that was made but never taken (a world's first build is over). */
-export function clearBuildingPrefetch() { made.clear(); }
-/** For an isolated context page after layer.start/fill, never a live viewer: retire the
+export function clearBuildingPrefetch() { letGoAll(); }
+/** For an isolated context page after layer.start/fill, and a phone (#8120: two workers' memory), whose later builds start a fresh pool: retire the
  * geometry pool when all replies have arrived. Timed-out jobs may still finish, so do
  * not terminate them or delay capture. Built template geometry stays intact; a later
  * prefetch cancels pending retirement or creates a fresh pool after retirement. */
@@ -147,6 +157,10 @@ const templateKey = (ctx: Pick<MeshCtx, 'def' | 'entity' | 'params' | 'args'>, p
 
 /** Templates kept (Eden 2026 has 233 distinct ones; the old cap of 64 disposed every live building's geometry three times during its build). */
 const TEMPLATE_CAP = 512;
+let templateCap = TEMPLATE_CAP;
+/** #8120: keep only a few houses' shapes beside those that stand in the picture (a phone in a world with very many things). */
+export const keptBuildings = () => templates.size;
+export function keepFewBuildings(few: boolean): void { templateCap = few ? 4 : TEMPLATE_CAP; capSharedGeometries(few ? 96 : undefined); }
 function disposeOwnGeometry(g: THREE.Object3D) { g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.geometry.userData.sharedKey) m.geometry.dispose(); }); }
 
 // ---------------------------------------------------------------- the drawing

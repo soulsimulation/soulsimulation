@@ -16,7 +16,7 @@ const read=async(file:string)=>{const b=await readFile(rigDir+'/'+file);return l
 const mesh=await read(CHARACTER_WIRE.woman.mesh);mesh.animations=(await read(CHARACTER_WIRE.woman.clips)).animations;
 const woman=templateFromGltf('woman',mesh);
 
-type View={diag?:Diag;told?:()=>Diag};
+type View={diag?:Diag;told?:()=>Diag;steps?:unknown};
 type Inside={views:Map<string,View>;pose(v:View,...rest:unknown[]):void};
 const inside=(v:HumanViews)=>v as unknown as Inside;
 /** Fourteen bodies that move, each in its own way; what they do changes every 40 pictures. */
@@ -80,6 +80,8 @@ test('between two pictures: a body the last one left out is told as that picture
   // everything lies behind the camera's back and out of its view: a body is posed now and then only
   some.viewer={eye:new THREE.Vector3(60,2,3),frustum:new THREE.Frustum(...Array.from({length:6},()=>new THREE.Plane(new THREE.Vector3(1,0,0),-50))),nearM:40,farM:90,sun:null} as unknown as HumanViews['viewer'];
   for(let k=0;k<400;k++){
+    // (#12132: far off nobody steps round as they turn; so nobody does in the crowd they are compared with)
+    for(const v of inside(all).views.values())v.steps=undefined;
     draw(all,k);draw(some,k);if(k<30||k%13)continue;
     const out=Object.keys(frame(k)).map(i=>'p'+i).filter(id=>!some.posedOnLastDraw(id)),want=all.bones(),got=some.bones();
     for(const id of out){left++;

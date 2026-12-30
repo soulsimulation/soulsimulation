@@ -193,10 +193,14 @@ const words = new Map<string, string | null>();
 const shown = new Map<string, Shown>();
 const at = (entity: string, field: string) => `${entity}\u0000${field}`;
 
-/** The words a thing's text field shows now (null: empty), as CreatorKinds last handed them. */
-export const wordsOf = (entity: string, field: string): string | null => words.get(at(entity, field)) ?? null;
+/** #12209: while one looks back, what faces showed at that moment: these come before today's, which are kept beside them. */
+let then: ReadonlyMap<string, string | null> = new Map();
+const held = (k: string) => (then.has(k) ? then.get(k) : words.get(k));
+
+/** The words a thing's text field shows now (null: empty), as CreatorKinds last handed them, or at the moment looked back to. */
+export const wordsOf = (entity: string, field: string): string | null => held(at(entity, field)) ?? null;
 /** The same, but undefined when no words were ever handed for it: null is a face that is known to be empty. */
-export const wordsHanded = (entity: string, field: string): string | null | undefined => words.get(at(entity, field));
+export const wordsHanded = (entity: string, field: string): string | null | undefined => held(at(entity, field));
 
 /** A thing's text field as its node holds it (`texts[n]`, #5766): its words, null while they are unknown (the part's
  *  text file did not bring them: what was shown stays), or undefined when the field is empty. Its faces draw them. */
@@ -209,7 +213,17 @@ export function showWords(entity: string, field: string, w: string | null): void
   const k = at(entity, field);
   if (words.has(k) && words.get(k) === w) return;
   words.set(k, w);
-  for (const [key, s] of shown) if (key.startsWith(`${k}\u0000`)) s.redraw(slideOf(w));
+  if (!then.has(k)) redrawn(k);
+}
+const redrawn = (k: string) => { for (const [key, s] of shown) if (key.startsWith(`${k}\u0000`)) s.redraw(slideOf(held(k) ?? null)); };
+
+/** #12209: the words of the moment looked back to, `[thing, field, words]` (null: the face was off); none: the present. Faces
+ *  whose words this changes draw them. */
+export function showThen(said: readonly (readonly [string, string, string | null])[] = []): void {
+  const was = then, next = new Map(said.map(([entity, field, w]) => [at(entity, field), w]));
+  const changed = [...new Set([...was.keys(), ...next.keys()])].map((k) => [k, held(k) ?? null] as const);
+  then = next;
+  for (const [k, w] of changed) if ((held(k) ?? null) !== w) redrawn(k);
 }
 
 /** A face drawn for a thing's field (its `index`th): replaces the one that thing's last build drew there, which lets
@@ -228,6 +242,12 @@ export function faceGone(entity: string, field: string, index: number): void {
   shown.get(key)?.dispose(); shown.delete(key);
 }
 
+/** A thing left the part that is drawn: its faces let go of their pictures; its words stay, and its next build paints them again. */
+export function letGoFaces(entity: string): void {
+  const prefix = `${entity}\u0000`;
+  for (const [k, s] of [...shown]) if (k.startsWith(prefix)) { shown.delete(k); s.dispose(); }
+}
+
 /** A thing left the world (the stream no longer holds it): its words go, and its faces let go of their pictures. */
 export function forgetText(entity: string): void {
   const prefix = `${entity}\u0000`;
@@ -238,7 +258,7 @@ export function forgetText(entity: string): void {
 /** The page left the world (or changed to another): every thing's words and faces go. */
 export function forgetAllText(): void {
   for (const s of shown.values()) s.dispose();
-  shown.clear(); words.clear();
+  shown.clear(); words.clear(); then = new Map();
 }
 
 /** How many words and faces are kept (for tests: nothing outlives its thing or its world). */

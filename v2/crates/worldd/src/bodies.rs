@@ -3559,6 +3559,34 @@ impl Bodies {
                         {
                             r.detail = words;
                         }
+                        // #12048: and a sit or a lie asked of a body in a place, that it is in one already.
+                        let rest = match &ask {
+                            Ask::Sit { thing } => Some((*thing, false)),
+                            Ask::Lie { thing } => Some((*thing, true)),
+                            _ => None,
+                        };
+                        if n == "place-already-held"
+                            && let Some(asked) = rest
+                            && let Some(words) = crate::needs::place_held(
+                                &self.slots,
+                                a.body,
+                                asked,
+                                self.runner.now,
+                            )
+                        {
+                            r.detail = words;
+                        }
+                        // One that somebody else has names who, as the seats word it.
+                        if n == "place-taken"
+                            && let Some((thing, _)) = rest
+                        {
+                            let show = replica::world_model::show;
+                            let by: Vec<_> =
+                                self.slots.holders(thing).into_iter().map(show).collect();
+                            if !by.is_empty() {
+                                r.detail = format!("{}: held by {}", show(thing), by.join(", "));
+                            }
+                        }
                         r
                     }
                 });

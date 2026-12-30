@@ -78,8 +78,8 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 | 2 | `owner` | `thing`, `family` (a body's family) or `place` (a kind of ground or place) (E21, [#2791](https://github.com/soulsimulation/soulsimulation/issues/2791)) |
 | 3 | `state` | Fields: `n` (a stable number), `type` (`bool`, `enum` with `values`, `int` with `unit`, `duration` in µs, `text` by reference, `list`, `schedule`, `timed`), `default`, `audience` (a rule); an `int` or `timed` value may have `min` / `max` (below); a `duration` may say `ends`: the link that names the thing it is tied to (none: it ties nothing), and what is held there (each role on that thing or a thing in it) ends when the world's time reaches it, each holder told and let out by its role's own exit form, or told why not (`souls:not-released`) (#7911) |
 | 4 | `links` | Link types this kind takes part in: `n`, `from` (`soul`, `body`, `thing`, `place` or a kind), `most`, `most_per`, `per`, `audience` (below). A body's family declares `soul`, its link to its Soul |
-| 5 | `points` | Named places in the thing's own frame: `role` (`stand`, `grip`, `contact`, `outlet`, `joint`), `at_mm`, `yaw_mdeg`; a `grip` may name `hand_offsets_mm` (below); a `joint` point's `connector`, `mates` and `brace` (below); `part` (#8300): the moving part (`geometry.parts`) the point rides on, so it is where that part has carried it (below, "Moving parts"). A `contact` point lower than a place to sit and before it, within a leg's reach, is where the page rests that sitter's feet: a car's floor, a footrest (#4932) |
-| 6 | `slots` | The children it admits: `admits` (`body`, `thing`), `kinds` (the kinds a thing slot takes; none listed takes any), `posture` (`sit`, `lie`), `most`, `at_mm`, `yaw_mdeg` (the way a body in it faces, the thing's +z turned by it; a thing placed live gets its slot rows from these), `turn_mdeg` (a part's turn about the vertical in it: a put, a raise into it and a creator's place into it seat the part at the slot's point turned so, the set-in track turning to it; a kind the same either way, `symmetry` `front_back`, at it or a half turn from it, the nearer; none: a put and a raise seat it unturned, a creator's place as the creator turned it), `joins` (the joins a plan's place makes: below, "Plans: joins and braces"), `stand` (a stand point), `board_mm` (a body's slot: when no body can stand at or near its stand point, as by a boat afloat, how far from the slot the clear ground it is got onto from may be; the step onto the slot crosses no other solid), `holds_mm` (a body's slot reached by climbing, #7373: its line of holds, foot to top, each `[x, y, z]` mm in the thing's frame, rising from the floor to the slot's point at most 600 mm a step, inside the bounds. The world climbs a body from the stand point through each hold into the slot and back down, never straight across, and each climb's move record publishes the line and which hold each hand and foot is on: a stepladder's steps, a bunk's ladder, a climbing frame's rungs; the slot's height is then not limited by standing reach, its lowest hold's is), `length_mm` (a lying place with ends, #11741: how far it goes on from its point along the ground, `[to the end at the feet, to the end at the head]`, 300 to 3000 mm each; whoever is longer lies in it with their knees up), `slope_mdeg` (such a place's: how steeply it rises from its point to the end at the head, at most 60000; the back and the head rest on it), `edge_mm` (a lying place one gets into over an edge higher than itself, a tub's rim: how high it is in the thing's frame, at most 1100 mm; the body sits down on it, swings its legs over and comes down inside. The page draws by these three; the world reads none of them, and none is in a pin), `grips_mm` (such a slot's line's grips, #7525: points only the hands hold, `[x, y, z]` mm as a hold, inside the bounds and at least 150 mm from the line the feet take, the stand point, each hold and the slot's point; a ladder's rails above its top rung, a bunk's guard rail. A climbing hand takes the highest free hold or grip in its reach over the feet, so the hands hold on at the top; nearer the feet's line it is refused `kind.grip-in-path`, and with no point the feet take 600 to 1400 mm below it and within 500 mm across, `kind.grip-out-of-reach`), `fits_mm`, `places_mm` (a thing's slot whose `most` is above one, #7748: a place for each thing it admits, `most` of them, each `[x, y, z]` mm in the thing's frame, no two the same; what a creator places into it stands at the first free one, so things held together are drawn apart. A thing slot of several with a point and no places is refused `kind.slot-one-point`; a kind has at most 64 places in one slot for things and 256 in all of them, one with no `places_mm` counted as one, else `kind.too-many`), `hang` (a thing's slot: `true` when what it holds hangs from its place, a cloth on a line: by its shorter side, the longer of the width and depth in `fits_mm` hanging down, its top edge at the place), `apart_mm` (a body's slot whose `most` is above one: how far apart its places are on their grid round its point, never nearer than a body's clearance diameter, 560 mm; a body handed into such a slot standing takes the free place nearest it, and a form's walk to it goes to the walker's own place, #5883), `by_name` (a body's slot: `true` when the world gives it to nobody unasked, #10926: a `sit`, or an act that leaves its place out, takes another, and is told how this one is taken when it alone is free; an argument that picks a free place leaves it out of its `of`), `arrange` (a body's slot whose `most` is above one: how its places stand, `{"shape", "apart_mm", "row_mm", "facing"}`, below), and for a row of places `row`, `place`, `end` (below) |
+| 5 | `points` | Named places in the thing's own frame: `role` (`stand`, `grip`, `contact`, `outlet`, `joint`), `at_mm`, `yaw_mdeg`; a `grip` may name `hand_offsets_mm` (below); a `joint` point's `connector`, `mates` and `brace` (below); `part` (#8300): the moving part (`geometry.parts`) the point rides on, so it is where that part has carried it (below, "Moving parts"). A `contact` point lower than a place to sit and before it, within a leg's reach, is where the page rests that sitter's feet: a car's floor, a footrest (#4932). A `contact` point may say what a hand of whoever plays the thing does there: `plays` (below, "Where the hands go on a thing one plays") |
+| 6 | `slots` | The children it admits: `admits` (`body`, `thing`), `kinds` (the kinds a thing slot takes; none listed takes any), `posture` (`sit`, `lie`), `most`, `at_mm`, `yaw_mdeg` (the way a body in it faces, the thing's +z turned by it; a thing placed live gets its slot rows from these), `turn_mdeg` (a part's turn about the vertical in it: a put, a raise into it and a creator's place into it seat the part at the slot's point turned so, the set-in track turning to it; a kind the same either way, `symmetry` `front_back`, at it or a half turn from it, the nearer; none: a put and a raise seat it unturned, a creator's place as the creator turned it), `joins` (the joins a plan's place makes: below, "Plans: joins and braces"), `stand` (a stand point), `board_mm` (a body's slot: when no body can stand at or near its stand point, as by a boat afloat, how far from the slot the clear ground it is got onto from may be; the step onto the slot crosses no other solid), `holds_mm` (a body's slot reached by climbing, #7373: its line of holds, foot to top, each `[x, y, z]` mm in the thing's frame, rising from the floor to the slot's point at most 600 mm a step, inside the bounds. The world climbs a body from the stand point through each hold into the slot and back down, never straight across, and each climb's move record publishes the line and which hold each hand and foot is on: a stepladder's steps, a bunk's ladder, a climbing frame's rungs; the slot's height is then not limited by standing reach, its lowest hold's is), `length_mm` (a lying place with ends, #11741: how far it goes on from its point along the ground, `[to the end at the feet, to the end at the head]`, 300 to 3000 mm each; whoever is longer lies in it with their knees up), `slope_mdeg` (such a place's: how steeply it rises from its point to the end at the head, at most 60000; the back and the head rest on it), `edge_mm` (a lying place one gets into over an edge higher than itself, a tub's rim: how high it is in the thing's frame, at most 1100 mm; the body sits down on it, swings its legs over and comes down inside. The page draws by these three; the world reads none of them, and none is in a pin), `grips_mm` (such a slot's line's grips, #7525: points only the hands hold, `[x, y, z]` mm as a hold, inside the bounds and at least 150 mm from the line the feet take, the stand point, each hold and the slot's point; a ladder's rails above its top rung, a bunk's guard rail. A climbing hand takes the highest free hold or grip in its reach over the feet, so the hands hold on at the top; nearer the feet's line it is refused `kind.grip-in-path`, and with no point the feet take 600 to 1400 mm below it and within 500 mm across, `kind.grip-out-of-reach`), `fits_mm`, `places_mm` (a thing's slot whose `most` is above one, #7748: a place for each thing it admits, `most` of them, each `[x, y, z]` mm in the thing's frame, no two the same; what a creator places into it stands at the first free one, so things held together are drawn apart. A thing slot of several with a point and no places is refused `kind.slot-one-point`; a kind has at most 64 places in one slot for things and 256 in all of them, one with no `places_mm` counted as one, else `kind.too-many`), `hang` (a thing's slot: `true` when what it holds hangs from its place, a cloth on a line: by its shorter side, the longer of the width and depth in `fits_mm` hanging down, its top edge at the place), `apart_mm` (a body's slot whose `most` is above one: how far apart its places are on their grid round its point, never nearer than a body's clearance diameter, 560 mm; a body handed into such a slot standing takes the free place nearest it, and a form's walk to it goes to the walker's own place, #5883), `by_name` (a body's slot: `true` when the world gives it to nobody unasked, #10926: a `sit`, or an act that leaves its place out, takes another, and is told how this one is taken when it alone is free; an argument that picks a free place leaves it out of its `of`), `arrange` (a body's slot whose `most` is above one: how its places stand, `{"shape", "apart_mm", "row_mm", "facing"}`, below), and for a row of places `row`, `place`, `end` (below). A creator's new record with another word in a place is refused `kind.invalid` by the place's name (#12143): `part` among them, as a place stays where it is when a part of its thing moves, and only a point goes along; a record a world holds already is read past such a word |
 | 7 | `geometry` | `bounds_mm`: [width, height, depth], the box every point and slot lies in (below); `solids_mm` (optional): the thing's own walk boxes, `[[cx, cz, hx, hz, yaw_mdeg, y0, y1]]` in its frame, given to what is placed of it in place of one box its bounds' size, so a thing with gaps (a rack frame's two posts) is walked through as one seeded from a model is; at most 64 of them, else `kind.too-many`; a thing placed before its kind said any gets them at the world's next start, but one that would shut off ground or a home that had a way out stays as it was, walked through, and the start names it (#12015): it gets them once a Soul has taken it up, or, where there is another way by then, from the next start that gives something else its first ones; a thing laid along a line or over an outline gets no box, as its line or outline says where it is; a kind with `stairs` and no `solids_mm` gets no box, as a seeded one has none (its ways are how it is walked); one with `floors` or `ladders` and no stair keeps its bounds box where its floors do not cover it from above; `tops` (optional): the tops things are set down on, as they are drawn (below); `floors`, `stairs`, `ladders` (optional): what a thing of it is walked on and up (below); `deck` (optional): how a thing laid along a line is walked above the ground (below); `border` (optional): how a thing laid along a line stands in the way (below); `doorway` (optional): a gate, the state that says whether it is open (below); `under` (optional, E107): `"boxed"`, the default, gives a thing with a seat, a surface or a bunk slot between a step and a body's height one more walk box, its legs' whole span up to that slot, so nobody stands inside a bench or a table; `"open"` never gives it one, for a thing whose slots hold parts that bodies work among (a rack's bay, frames and beams, a frame stand). The ground reads it from the thing (engine field 105, written where its solids and slots are), never from its kind's name; `clear_mm` (optional, #11864): how far round its middle the ground is no place to sit, kneel or lie down on, 1 to 2500, grown and shrunk with the thing; people still walk and stand there (a campfire's ring of stones, which is no walk box); whoever goes down near it does so a step or two further off; `while` (optional, #11564): boxes and floors that stand only while a state has a value (below); `parts` (optional, #8300): its moving parts, below, "Moving parts" |
 | 8 | `forms` | What can be done with it (below) |
 | 9 | `closed` | The fields and children that take the container's audience until it is opened (SA-F8, [#2849](https://github.com/soulsimulation/soulsimulation/issues/2849)) |
@@ -649,7 +649,8 @@ two places, partners facing across `row_mm` (else `apart_mm`; within the held mo
 from the next, filled from the middle outward;
 on the beat each member's move is aimed at its partner instead of its own body. A held move then lasts while both stay:
 when one leaves, only its partner's hold is let go, the partner keeps its place and waits, and the next to join takes
-the free place facing it (`together/partner_dance.json`).
+the free place facing it (`together/partner_dance.json`, whose move is `dance_hand_in_hand`: it takes the legs as a dance does
+and ends in `hold_us` as `hold_hand` does).
 `"follows": true` (0.135 G2) marks the role whose member follows the other's: once the offer is accepted, the follower's
 own `souls:follow` order (`v2/docs/intents.md` rule 5) walks it along the leader's trail, 1.2 to 2.5 m behind (through a doorway by a planned walk), until either
 leaves, the follower acts on its own, or the order ends (`follow`).
@@ -1199,6 +1200,92 @@ say those), and a kind with more than four. It prints the number of hatches in t
 entries into the world's `hatches/`, loaded by its hash; the chess table's module is `content/kinds/games/chess_move.wasm`,
 whose source and build script are `v2/crates/sim/tests/hatch/chess-move` (#7333). Cases for the two known uses are data
 (`tools/entry/cases/hatch.json`).
+
+### Where the hands go on a thing one plays (`plays`, #12041)
+
+Whoever the link `player` names while the state `music` is not `silent` is drawn playing the thing. Where their hands go, and
+what they do there, the entry says with `contact` points that have a word `plays`:
+
+| `plays` | The hand |
+|---|---|
+| `press` | the fingers come down on it from above: a key, a button |
+| `pluck` | the fingers go into the strings; beside a hand that holds the neck, they go across them |
+| `hold` | the hand is closed round it: a neck, a tube |
+| `strike` | the flat hand comes down on it: the skin of a drum |
+| `beat` | a stick comes down on it, one in each hand: a bar, a gong. The page draws the sticks |
+
+- One such point is for both hands. Of two, the left hand takes the one further to the player's left, and a neck above the
+  strings. Of more, each player's hands take the two nearest to that player.
+- The points are in the thing's own frame and go with its size. Whoever stands before it at +z looks toward −z and has their
+  left at −x; whoever sits in a slot that faces +z has their left at +x.
+- A hand gets 750 mm from the middle between the shoulders, a stick 1000 mm. The shoulders are 1340 mm over the feet of one who
+  stands and 500 mm over the slot of one who sits. A point nobody gets to from a `stand` point or a `sit` slot is refused, and so
+  is `plays` on a kind without `player` and `music`.
+- Whoever stands to play has to get to the `stand` point, or their hands miss: no arm makes up for 300 mm. It takes two things.
+  A body fits there: at least 375 mm from the thing's box, as the library's keyboard has (the harp: 400), and as far from
+  whatever else stands there; nearer, the world puts them on the next free place, to one side (with a bench 200 mm from the
+  harp's place: 200 mm, once 1000). And a `move` follows right after the `walk_to`, at a point straight before them (the
+  harp's `touch`): the walk then ends within 50 mm of the point, without it within 300. Whoever sits is in the slot.
+- A kind without `plays` is drawn as before. The page draws an instrument of its own in the hands only for a kind whose name has
+  a word such as `guitar`; hide the one your shape draws meanwhile (`when`, as the library's guitar stool does), or use another name.
+
+A harp one stands at, whole:
+
+```json
+{
+  "format": "souls-entry/1",
+  "kind": "my:harp",
+  "owner": "thing",
+  "state": {"music": {"n": 28, "type": "enum", "values": ["silent", "calm"], "default": "silent", "audience": {"rule": "everyone"}}},
+  "links": {"player": {"n": 1, "from": "soul", "most": 1, "within_mm": 1000, "audience": {"rule": "everyone"}}},
+  "points": {
+    "player": {"role": "stand", "at_mm": [0, 0, 700]},
+    "strings": {"role": "contact", "at_mm": [0, 1150, 80], "plays": "pluck"}
+  },
+  "geometry": {"bounds_mm": [300, 1700, 600]},
+  "forms": {
+    "play": {
+      "who": "anyone", "starts": "act",
+      "needs": [{"need": "state", "field": "music", "is": "silent"}, {"need": "unlinked", "link": "player"}],
+      "steps": [{"step": "walk_to", "point": "player"}, {"step": "move", "move": "touch", "at": "strings"}],
+      "effects": [
+        {"change": "link", "link": "player", "from": "actor", "event": "took_up_playing"},
+        {"change": "set", "field": "music", "to": "calm", "event": "played_calm"}
+      ]
+    },
+    "stop": {
+      "who": {"link": "player"}, "starts": "act",
+      "needs": [{"need": "state", "field": "music", "not": "silent"}],
+      "steps": [],
+      "effects": [
+        {"change": "set", "field": "music", "to": "silent", "event": "stopped_playing"},
+        {"change": "unlink", "link": "player", "from": "actor", "event": "stepped_away"}
+      ]
+    }
+  },
+  "motion": {"how": "two_souls"},
+  "loose": {"ever": true},
+  "looks": {
+    "model": "look:harp",
+    "table": [{"do": "sound", "sound": "tune", "mood": "calm", "mode": "loop", "field": "music", "at": {"calm": 700}, "reach_mm": 12000}],
+    "shape": {
+      "shapes": [
+        {"kind": "box", "at": [0, 60, 0], "size": [300, 120, 560], "tint": "wood"},
+        {"kind": "box", "at": [0, 890, -240], "size": [70, 1560, 70], "tint": "wood"},
+        {"kind": "box", "at": [0, 1650, -60], "size": [60, 80, 430], "tint": "wood"},
+        {"kind": "box", "at": [0, 870, 80], "size": [5, 1500, 5], "tint": "string"},
+        {"kind": "box", "at": [0, 870, 20], "size": [5, 1500, 5], "tint": "string"},
+        {"kind": "box", "at": [0, 870, -40], "size": [5, 1500, 5], "tint": "string"},
+        {"kind": "box", "at": [0, 870, -100], "size": [5, 1500, 5], "tint": "string"},
+        {"kind": "box", "at": [0, 870, -160], "size": [5, 1500, 5], "tint": "string"}
+      ],
+      "round": 0, "palette": {"wood": "#8a5a33", "string": "#e6d9a8"}, "tags": ["music"]
+    }
+  },
+  "text": {"card": "A harp one stands at.", "music": "music", "strings": "strings"},
+  "card": {"text": "card", "category": "music", "synonyms": ["strings"]}
+}
+```
 
 ### A slot's arrangement (`arrange`, #6479)
 
@@ -1925,7 +2012,8 @@ page data beside the catalog, read by no engine, so it changes without a new mov
   goal for the right hand alone is drawn on the hand the world records. Keys are refused for a move that touches a
   point the world publishes (its `contact`, a `held_point`, or a form that makes it `at` a point of a thing): that
   move is drawn by a pose that goes there;
-- `{"hold": true}`: drawn as a hand hold with the member it reaches (`hold_hand`);
+- `{"hold": true}`: drawn as a hand hold with the member it reaches (`hold_hand`). Beside a `pose` and its flags the body does
+  the pose and the one hand stays with that member's (`dance_hand_in_hand`);
 - `{"clip": "<name>", "mode": "loop" | "once", "fit_us": n, "body": "stand" | "seat"}`
   ([#8128](https://github.com/soulsimulation/soulsimulation/issues/8128)): a library clip the rig carries, a whole-body
   animation as data. `clip` must be one the humanoid kit's manifest lists for every frame
@@ -2050,6 +2138,18 @@ function that turns a table, a state and the time since it changed into each par
 cases are `packages/form-rules/cases/looks/`. Collision shapes never follow looks: what stands in the way in
 one state and not in another is said in `geometry.while` (above). How far a row moves or stretches a
 part has no limit in the format: the page draws it, and the page's own grids are cut at the world's extent.
+
+A `throw` row says that a part goes from hand to hand (#12206): a frisbee, a ball. The state says it all: `field` is a `timed`
+field, the time since the throw; `thrown_by` and `held_by` name two enum fields whose values are places, the one it was thrown
+from and the one it goes to and stays at. `range` is `[leaves, arrives]`: at which values of the field it leaves the hand and is in
+the other's. `lies_mm` gives, for every such place, where it lies while nobody stands there, `[x, y, z]`, within 1.2 m of where a
+player stands; `arc_mm` how high it rises over the straight way (0 when left out). The act that throws sets all three fields: the
+two places, and the time `to` 0 with a `rate` (a `unit` of `us` with 1000000 is real time); it needs the time to have come to the
+end of `range`, or it could be thrown on before it arrives. An act that only takes it up
+from where it lies sets `held_by` alone, once that time has come. The page draws it in the hand of whoever stands at the
+place, in the air between, or on the ground, and moves the arms of those two; it is the same for whoever looks at that
+moment later. The part is built about `[0, 0, 0]`, its shapes' `pivot` too: the page puts it where it is.
+`content/kinds/play/frisbee.json` is one.
 
 A `sound` row says what is heard (SA-D7). `sound` is one of the page's own synthesised set (`sound-plan.ts`: water, bell, hum,
 chime, kettle and the rest) or `tune`; there are no audio files. `mode` is `loop` (default) or `once`. `reach_mm`, how far it

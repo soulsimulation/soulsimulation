@@ -15,7 +15,23 @@ const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[
 export const FACE_TEXTURE_BUDGET = Object.freeze({ bytes: 192 * 2 ** 20, count: 1024 });
 const textures = new Map<string, { t: THREE.Texture; bytes: number }>(); // insertion order = recency
 const materials = new Map<string, THREE.MeshStandardMaterial>();
-let loader: THREE.TextureLoader | undefined, cachedBytes = 0;
+let loader: THREE.TextureLoader | undefined, cachedBytes = 0, most: number = FACE_TEXTURE_BUDGET.bytes;
+/** A phone in a very large world keeps a twelfth of the pictures. */
+export function keepFewFacePictures(few: boolean): void { most = few ? FACE_TEXTURE_BUDGET.bytes / 12 : FACE_TEXTURE_BUDGET.bytes; }
+/** #8120: the longest side of a painted picture on a phone in a very large world: more than its page is wide in pixels there. A street of signs at
+ *  1,024 was 40 MB in one second. */
+const PHONE_PAINTED = 640;
+/** Copies a painted picture onto `to`, no longer than that, and empties the first one. */
+export function copyPainted(from: HTMLCanvasElement, to: HTMLCanvasElement): void {
+  const k = Math.min(1, PHONE_PAINTED / Math.max(from.width, from.height)); to.width = Math.max(1, Math.round(from.width * k)); to.height = Math.max(1, Math.round(from.height * k));
+  const g = to.getContext('2d'); if (g) { g.imageSmoothingQuality = 'high'; g.drawImage(from, 0, 0, to.width, to.height); }
+  from.width = from.height = 0;
+}
+/** Gives a texture whose painted picture is larger than that a smaller one. */
+export function shrinkPainted(t: THREE.Texture): boolean {
+  const c = t.image as HTMLCanvasElement | undefined; if (typeof HTMLCanvasElement === 'undefined' || !(c instanceof HTMLCanvasElement) || Math.max(c.width, c.height) <= PHONE_PAINTED) return false;
+  const small = document.createElement('canvas'); copyPainted(c, small); t.image = small; return true;
+}
 const rgbaBytes = (w: number, h: number) => Math.round(w * h * 4 * 4 / 3);
 /** The face texture cache as it stands (tests and probes). */
 export const faceTextureCache = () => ({ textures: textures.size, bytes: cachedBytes, materials: materials.size });
@@ -26,7 +42,7 @@ function cached(key: string): THREE.Texture | undefined {
 function resize(key: string, bytes: number) { const e = textures.get(key); if (e) { cachedBytes += bytes - e.bytes; e.bytes = bytes; evict(key); } }
 function evict(keep: string) {
   for (const [key, e] of textures) {
-    if (cachedBytes <= FACE_TEXTURE_BUDGET.bytes && textures.size <= FACE_TEXTURE_BUDGET.count) break;
+    if (cachedBytes <= most && textures.size <= FACE_TEXTURE_BUDGET.count) break;
     if (key === keep) continue;
     textures.delete(key); cachedBytes -= e.bytes;
     for (const [k, m] of materials) if (m.map === e.t) { m.dispose(); materials.delete(k); }
@@ -34,6 +50,7 @@ function evict(keep: string) {
   }
 }
 function remember(key: string, t: THREE.Texture, bytes: number): THREE.Texture {
+  if (most < FACE_TEXTURE_BUDGET.bytes && shrinkPainted(t)) { const c = t.image as HTMLCanvasElement; bytes = rgbaBytes(c.width, c.height); }
   textures.set(key, { t, bytes }); cachedBytes += bytes; evict(key); return t;
 }
 

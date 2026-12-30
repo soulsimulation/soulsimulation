@@ -2,7 +2,15 @@
   "format": "souls-entry/1",
   "kind": "eden:tennis_court",
   "owner": "thing",
-  "links": { "player": { "n": 1, "from": "body", "most": 4, "audience": { "rule": "everyone" } } },
+  "state": {
+    "turn": { "n": 28, "type": "enum", "values": ["side_a", "side_b"], "default": "side_a", "audience": { "rule": "everyone" } },
+    "strokes": { "n": 29, "type": "int", "unit": "count", "min": 0, "default": 0, "audience": { "rule": "everyone" } }
+  },
+  "links": {
+    "player": { "n": 1, "from": "body", "most": 4, "audience": { "rule": "everyone" } },
+    "side_a": { "n": 2, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
+    "side_b": { "n": 3, "from": "body", "most": 1, "audience": { "rule": "everyone" } }
+  },
   "points": {
     "by_side_a_1": { "role": "stand", "at_mm": [-12500, 0, -2500] },
     "by_side_a_2": { "role": "stand", "at_mm": [-12500, 0, 2500] },
@@ -10,10 +18,10 @@
     "by_side_b_2": { "role": "stand", "at_mm": [12500, 0, 2500] }
   },
   "slots": {
-    "side_a_1": { "admits": "body", "most": 1, "at_mm": [-12500, 0, -2500], "stand": "by_side_a_1" },
-    "side_a_2": { "admits": "body", "most": 1, "at_mm": [-12500, 0, 2500], "stand": "by_side_a_2" },
-    "side_b_1": { "admits": "body", "most": 1, "at_mm": [12500, 0, -2500], "stand": "by_side_b_1" },
-    "side_b_2": { "admits": "body", "most": 1, "at_mm": [12500, 0, 2500], "stand": "by_side_b_2" }
+    "side_a_1": { "admits": "body", "most": 1, "at_mm": [-12500, 0, -2500], "yaw_mdeg": 90000, "stand": "by_side_a_1" },
+    "side_a_2": { "admits": "body", "most": 1, "at_mm": [-12500, 0, 2500], "yaw_mdeg": 90000, "stand": "by_side_a_2" },
+    "side_b_1": { "admits": "body", "most": 1, "at_mm": [12500, 0, -2500], "yaw_mdeg": 270000, "stand": "by_side_b_1" },
+    "side_b_2": { "admits": "body", "most": 1, "at_mm": [12500, 0, 2500], "yaw_mdeg": 270000, "stand": "by_side_b_2" }
   },
   "geometry": { "bounds_mm": [36000, 3000, 18000], "solids_mm": [[0, 0, 50, 6435, 0, 0, 1070]] },
   "forms": {
@@ -26,7 +34,11 @@
           "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
         }
       },
-      "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+      "needs": [
+        { "need": "slot_free", "slot": { "arg": "place" } },
+        { "need": "unlinked", "link": "side_a", "end": "actor", "says": "in_the_rally" },
+        { "need": "unlinked", "link": "side_b", "end": "actor", "says": "in_the_rally" }
+      ],
       "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
       "effects": [
         { "change": "link", "link": "player", "from": "actor", "event": "joined_the_game" },
@@ -42,6 +54,123 @@
         { "change": "unlink", "link": "player", "from": "actor", "event": "left_the_game" },
         { "change": "reparent", "what": "actor", "into": "here", "event": "stepped_away" }
       ]
+    },
+    "join_side_a": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "place": {
+          "type": "slot",
+          "of": ["side_a_1", "side_a_2"],
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [
+        { "need": "unlinked", "link": "side_a", "says": "side_taken" },
+        { "need": "unlinked", "link": "side_b", "end": "actor", "says": "in_the_rally" },
+        { "need": "unlinked", "link": "player", "end": "actor", "says": "in_the_game" },
+        { "need": "slot_free", "slot": { "arg": "place" } }
+      ],
+      "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+      "effects": [
+        { "change": "link", "link": "side_a", "from": "actor", "event": "joined_the_rally" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" },
+        { "change": "set", "field": "strokes", "to": 0, "event": "new_rally" },
+        { "change": "set", "field": "turn", "to": "side_a", "event": "side_a_to_serve" }
+      ]
+    },
+    "leave_side_a": {
+      "who": { "link": "side_a" },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "unlink", "link": "side_a", "from": "actor", "event": "left_the_rally" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stepped_away" },
+        { "change": "set", "field": "strokes", "to": 0, "event": "rally_ended" },
+        { "change": "set", "field": "turn", "to": "side_a", "event": "side_a_to_serve" }
+      ]
+    },
+    "serve_side_a": {
+      "who": { "link": "side_a" },
+      "starts": "act",
+      "needs": [
+        { "need": "linked", "link": "side_b", "says": "nobody_opposite" },
+        { "need": "state", "field": "strokes", "is": 0, "says": "ball_in_play" },
+        { "need": "state", "field": "turn", "is": "side_a", "says": "other_side_hits" },
+        { "need": "hand", "empty": true, "says": "put_down_first" }
+      ],
+      "steps": [{ "step": "move", "move": "swing" }],
+      "effects": [
+        { "change": "set", "field": "strokes", "by": 1, "event": "served" },
+        { "change": "set", "field": "turn", "to": "side_b", "event": "ball_to_side_b" }
+      ]
+    },
+    "return_side_a": {
+      "who": { "link": "side_a" },
+      "starts": "act",
+      "needs": [
+        { "need": "linked", "link": "side_b", "says": "nobody_opposite" },
+        { "need": "state", "field": "strokes", "not": 0, "says": "not_served_yet" },
+        { "need": "state", "field": "turn", "is": "side_a", "says": "other_side_hits" },
+        { "need": "hand", "empty": true, "says": "put_down_first" }
+      ],
+      "steps": [{ "step": "move", "move": "swing" }],
+      "effects": [
+        { "change": "set", "field": "strokes", "by": 1, "event": "returned" },
+        { "change": "set", "field": "turn", "to": "side_b", "event": "ball_to_side_b" }
+      ]
+    },
+    "join_side_b": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "place": {
+          "type": "slot",
+          "of": ["side_b_1", "side_b_2"],
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [
+        { "need": "unlinked", "link": "side_b", "says": "side_taken" },
+        { "need": "unlinked", "link": "side_a", "end": "actor", "says": "in_the_rally" },
+        { "need": "unlinked", "link": "player", "end": "actor", "says": "in_the_game" },
+        { "need": "slot_free", "slot": { "arg": "place" } }
+      ],
+      "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+      "effects": [
+        { "change": "link", "link": "side_b", "from": "actor", "event": "joined_the_rally" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" },
+        { "change": "set", "field": "strokes", "to": 0, "event": "new_rally" },
+        { "change": "set", "field": "turn", "to": "side_a", "event": "side_a_to_serve" }
+      ]
+    },
+    "leave_side_b": {
+      "who": { "link": "side_b" },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "unlink", "link": "side_b", "from": "actor", "event": "left_the_rally" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stepped_away" },
+        { "change": "set", "field": "strokes", "to": 0, "event": "rally_ended" },
+        { "change": "set", "field": "turn", "to": "side_a", "event": "side_a_to_serve" }
+      ]
+    },
+    "return_side_b": {
+      "who": { "link": "side_b" },
+      "starts": "act",
+      "needs": [
+        { "need": "linked", "link": "side_a", "says": "nobody_opposite" },
+        { "need": "state", "field": "strokes", "not": 0, "says": "not_served_yet" },
+        { "need": "state", "field": "turn", "is": "side_b", "says": "other_side_hits" },
+        { "need": "hand", "empty": true, "says": "put_down_first" }
+      ],
+      "steps": [{ "step": "move", "move": "swing" }],
+      "effects": [
+        { "change": "set", "field": "strokes", "by": 1, "event": "returned" },
+        { "change": "set", "field": "turn", "to": "side_a", "event": "ball_to_side_a" }
+      ]
     }
   },
   "roles": {
@@ -49,6 +178,20 @@
       "need": "required",
       "open": true,
       "places": { "in": "this", "slots": ["side_a_1", "side_b_1", "side_a_2", "side_b_2"] }
+    },
+    "side_a": {
+      "need": "optional",
+      "open": false,
+      "leads": ["player"],
+      "turn": { "field": "turn" },
+      "places": { "in": "this", "slots": ["side_a_1", "side_a_2"] }
+    },
+    "side_b": {
+      "need": "optional",
+      "open": false,
+      "leads": ["player"],
+      "turn": { "field": "turn" },
+      "places": { "in": "this", "slots": ["side_b_1", "side_b_2"] }
     }
   },
   "motion": { "how": "fixed" },
@@ -58,7 +201,7 @@
     "shape": {"shapes":[{"kind":"box","at":[0,5,0],"size":[36000,10,18000],"round":0,"tint":"apron"},{"kind":"box","at":[0,8,0],"size":[23770,6,10970],"round":0,"tint":"court"},{"kind":"box","at":[0,12,-5485],"size":[23770,4,50],"round":0,"tint":"line"},{"kind":"box","at":[0,12,5485],"size":[23770,4,50],"round":0,"tint":"line"},{"kind":"box","at":[0,12,-4115],"size":[23770,4,50],"round":0,"tint":"line"},{"kind":"box","at":[0,12,4115],"size":[23770,4,50],"round":0,"tint":"line"},{"kind":"box","at":[-11885,12,0],"size":[50,4,10970],"round":0,"tint":"line"},{"kind":"box","at":[11885,12,0],"size":[50,4,10970],"round":0,"tint":"line"},{"kind":"box","at":[-6400,12,0],"size":[50,4,8230],"round":0,"tint":"line"},{"kind":"box","at":[6400,12,0],"size":[50,4,8230],"round":0,"tint":"line"},{"kind":"box","at":[0,12,0],"size":[12800,4,50],"round":0,"tint":"line"},{"kind":"cyl","at":[0,535,-6385],"r":50,"h":1070,"segments":8,"tint":"post"},{"kind":"cyl","at":[0,535,6385],"r":50,"h":1070,"segments":8,"tint":"post"},{"kind":"box","at":[0,550,0],"size":[12,900,12770],"round":0,"tint":"net"},{"kind":"box","at":[0,980,0],"size":[40,40,12770],"round":0,"tint":"line"}],"palette":{"apron":"#3f7a5a","court":"#3b6aa0","line":"#f2efe6","post":"#3a3d40","net":"#2a2d30"},"tags":["pitch","sport","place"]}
   },
   "text": {
-    "card": "A hard tennis court with a net: two or four players, one or two a side.",
+    "card": "A tennis court, one or two a side. To hit a ball: join side_a and side_b.",
     "sports_court": "sports court",
     "sport": "sport",
     "tennis": "tennis",
@@ -66,7 +209,22 @@
     "side_a_first": "side A first",
     "side_a_second": "side A second",
     "side_b_first": "side B first",
-    "side_b_second": "side B second"
+    "side_b_second": "side B second",
+    "howto_rally": "Two play a rally with rackets and a ball. One joins side_a, the other side_b. Side A serves with serve_side_a; then return_side_b and return_side_a in turn. strokes counts the hits and turn says who hits next. leave_side_a or leave_side_b ends the rally and sets the count back to 0. play is a place on the court without a ball, one or two a side.",
+    "side_taken": "That side of the rally has its player. If that is you, hit from there, or stop with leave_side_a or leave_side_b. If not, take the other side, or the other court.",
+    "in_the_rally": "You are in the rally here. Leave it first, with leave_side_a or leave_side_b.",
+    "in_the_game": "You have a place on the court without a ball. Send leave first, then join a side.",
+    "nobody_opposite": "Nobody is on the other side yet: ask a Soul to join it.",
+    "other_side_hits": "It is the other side's turn to hit.",
+    "not_served_yet": "The ball is not in play yet. Side A serves first, with serve_side_a.",
+    "ball_in_play": "The ball is in play already. Hit it back when it is your turn.",
+    "put_down_first": "Put down what you hold first: the racket needs your hand."
+  },
+  "howtos": {
+    "rally": {
+      "text": "howto_rally",
+      "steps": [{ "form": "join_side_a" }, { "form": "serve_side_a" }, { "form": "return_side_a" }, { "form": "leave_side_a" }]
+    }
   },
   "card": { "text": "card", "category": "sport", "synonyms": ["sports_court", "tennis", "court"], "parts": [{ "name": "side_a_first", "at": "side_a_1" }, { "name": "side_a_second", "at": "side_a_2" }, { "name": "side_b_first", "at": "side_b_1" }, { "name": "side_b_second", "at": "side_b_2" }] }
 }

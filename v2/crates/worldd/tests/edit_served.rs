@@ -4484,6 +4484,8 @@ mod lines;
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]
 mod live_ground;
+#[path = "edit_served/made_anew.rs"]
+mod made_anew;
 #[path = "edit_served/member_bay.rs"]
 mod member_bay;
 #[path = "edit_served/member_choice.rs"]

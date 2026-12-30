@@ -8,8 +8,9 @@
 type Exports = { __wbindgen_malloc(bytes: number, align: number): number; __wbindgen_free(at: number, bytes: number, align: number): void };
 
 /** The room a world takes in the replica, from its first file: that file's size and how many records it holds. It covers the second file too,
- *  read while the first world is still held. Four worlds of 0.2 to 11 thousand records lie at 89 to 99 % of it. */
-export const roomFor = (fileBytes: number, records: number) => Math.round(fileBytes * 6.5 + records * 11_000);
+ *  read while the first world is still held. Four worlds of 0.2 to 11 thousand records lie at 89 to 99 % of it. `batched` (#8120): read a few hundred
+ *  records at a time a world never stands there a second time as one picture; Eden: 121.7 MB of 122.9. */
+export const roomFor = (fileBytes: number, records: number, batched = false) => Math.round(fileBytes * 6.5 + records * (batched ? 5_600 : 11_000));
 
 /** Has the replica's memory grow by `bytes` in one step (its allocator takes the room and gives it back to itself, untouched). Refused, or a
  *  replica that cannot be asked: nothing, and the memory grows step by step as it needs. */

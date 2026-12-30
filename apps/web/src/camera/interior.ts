@@ -468,22 +468,23 @@ export class RoomPlans {
 }
 
 /** A close, steady view of a Soul at `feet` in room `i` facing `front`: about 2 m off, at eye level, on its face side,
- *  inside the room with room round it, seeing its head and middle. Null where none stands (a crowded or tiny corner). */
-export function closeView(map: RoomMap, i: number, feet: Vec3, front: number, doors: readonly Door[] = []): Vantage | null {
+ *  inside the room with room round it, seeing its head and middle on the map, and (#12237: `shown`) in the drawn scene, whose door leaves
+ *  and lamps the map does not hold. Null where none stands (a crowded or tiny corner). */
+export function closeView(map: RoomMap, i: number, feet: Vec3, front: number, doors: readonly Door[] = [], shown: (e: Vec3) => boolean = () => true): Vantage | null {
   const I = INTERIOR, ring = map.rooms.rings[i];
   if (!ring || ring.length < 6) return null;
   const y = Math.min(feet[1] + I.closeEye, map.rooms.y1[i] - 0.25);
-  let best: Vantage | null = null, top = -Infinity;
+  const list: { e: Vec3; score: number }[] = [];
   for (const turn of I.closeTurns) for (const d of I.closeDists) {
     const x = feet[0] + Math.cos(front + turn) * d, z = feet[2] + Math.sin(front + turn) * d, e: Vec3 = [x, y, z];
     if (!inRing(ring, x, z) || doors.some((o) => Math.hypot(o.x - x, o.z - z) < I.leaf)) continue;
     const gap = map.clearance(x, y, z, 1);
     if (gap < 0.35 || map.clearance(x, feet[1] + 0.8, z, 1) < 0.25) continue;
     if (!sees(map, e, feet[0], feet[1] + 1.2, feet[2]) || !sees(map, e, feet[0], feet[1] + 0.7, feet[2])) continue;
-    const score = -Math.abs(turn) - 0.5 * Math.abs(d - I.closeDists[0]) + Math.min(gap, 0.6);
-    if (score > top) { top = score; best = hold(e, feet, I.closeFill, 'close'); }
+    list.push({ e, score: -Math.abs(turn) - 0.5 * Math.abs(d - I.closeDists[0]) + Math.min(gap, 0.6) });
   }
-  return best;
+  const best = list.sort((a, b) => b.score - a.score).find((c) => shown(c.e));
+  return best ? hold(best.e, feet, I.closeFill, 'close') : null;
 }
 
 function overlaps(ring: Float64Array, tx: number, tz: number): boolean {
@@ -721,8 +722,10 @@ export class Interior {
       const blocked = !small && (space.sight(e[0], e[1], e[2], c[0], c[1] + 1.5, c[2]) === BLOCKED || P.floorBetween(e, c[0], c[1] + 1.5, c[2]));
       // (Broadcast: the lead's body, and what stands near the lens, whatever the map says, and the stage's word on the
       // place; of a Soul on the move, which walks out from behind a thing, only that some of it shows)
-      if ((small || blocked || D) && P.look && t - this.askedAt >= I.ask) { this.askedAt = t; this.seen = D ? !D.avoid.some((a) => Math.hypot(e[0] - a.x, e[1] - a.y, e[2] - a.z) < a.r) && P.open(P.of(want)!, e, D.bodies[0], s.moving ? I.direct.walker : undefined, !s.moving) : P.shows(e, feet, [uses ? 1.2 : 1.5]); this.shown ||= this.seen; }
-      const hidden = P.look ? (small || blocked || !!D) && !this.seen : blocked;
+      // (#12237: nor does the map hold door leaves and lamps: of a Soul at rest the drawn scene is asked in any room)
+      const asks = small || blocked || !!D || !s.moving, seenAt = [uses ? 1.2 : 1.5], shown = (v: Vec3) => !P.look || P.shows(v, feet, seenAt);
+      if (asks && P.look && t - this.askedAt >= I.ask) { this.askedAt = t; this.seen = D ? !D.avoid.some((a) => Math.hypot(e[0] - a.x, e[1] - a.y, e[2] - a.z) < a.r) && P.open(P.of(want)!, e, D.bodies[0], s.moving ? I.direct.walker : undefined, !s.moving) : P.shows(e, feet, seenAt); this.shown ||= this.seen; }
+      const hidden = P.look ? asks && !this.seen : blocked;
       const b = Math.atan2(e[2] - c[2], e[0] - c[0]) - s.front, face = Math.abs(Math.atan2(Math.sin(b), Math.cos(b)));
       // Broadcast: a Soul that has come so near the lens that it fills the picture, and stays: another place, at once
       if (D) {
@@ -752,7 +755,7 @@ export class Interior {
         // (a hold that is already close on its face side stays: no cut for a like view. A room with a corner vantage
         // gets the close view about 2 m off; where that has no place, the nearer hold)
         // (Broadcast: a clear view of its face stays; else one place that has it)
-        const v = D ? other : small ? (near && !hidden && flat >= I.nearMin && flat <= 2 && face <= 75 * DEG ? null : P.nearView(want, feet, s.front, uses, e)) : closeView(m, want, feet, s.front, P.of(want)?.doors) ?? (P.of(want)?.size === 'tiny' ? P.nearView(want, feet, s.front, uses, e) : null);
+        const v = D ? other : small ? (near && !hidden && flat >= I.nearMin && flat <= 2 && face <= 75 * DEG ? null : P.nearView(want, feet, s.front, uses, e)) : closeView(m, want, feet, s.front, P.of(want)?.doors, shown) ?? (P.of(want)?.size === 'tiny' ? P.nearView(want, feet, s.front, uses, e) : null);
         // (where the near hold would stand beside the camera, at about its height: no cut, the hold in hand is it, and
         // its lens closes)
         const beside = !!v && Math.hypot(v.shot.anchor![0] - e[0], v.shot.anchor![2] - e[2]) <= (small ? 0.4 : 0.8);
@@ -787,10 +790,12 @@ export class Interior {
         // a hall hands over to the ordinary shots (Broadcast: where it has no place left to show a hidden or far Soul from)
         if (P.of(want)?.size === 'hall' && (!D || !other && !tight && !this.leftPlaces.some((a) => a.until > t))) { this.released = want; this.set(null); return null; }
         const front = s.moving ? null : s.front;
-        const again = D ? other : P.choose(want, feet, null, front) ?? (!s.moving ? P.nearView(want, feet, s.front, uses, e) : null) ?? P.small(want, feet, null, s.front, this.small, false, feet);
+        const corner = D ? null : P.choose(want, feet, null, front);
+        // (#12237: a Soul at rest that something hides: the close view from another side at once)
+        const again = D ? other : (hidden && still && !small ? closeView(m, want, feet, s.front, P.of(want)?.doors, shown) : null) ?? (corner && (!hidden || shown(corner.shot.anchor! as Vec3)) ? corner : null) ?? (!s.moving ? P.nearView(want, feet, s.front, uses, e) : null) ?? P.small(want, feet, null, s.front, this.small, false, feet);
         if (again && Math.hypot(again.shot.anchor![0] - e[0], again.shot.anchor![2] - e[2]) > (D && hidden ? I.direct.aside - 0.01 : small ? 0.4 : 1) && (hidden || flat >= I.near || near || off(again.shot.anchor!) >= flat + I.step)) {
           if (D && hidden) { if (this.shown) this.blockedAt = t; this.leftPlaces = this.leftPlaces.filter((a) => a.until > t); this.leftPlaces.push({ x: e[0], y: e[1], z: e[2], r: I.direct.apart, until: t + I.direct.stay }); }
-          this.set(again, true); this.at = t; this.settled = !s.moving && (!!D || again.kind === 'near');
+          this.set(again, true); this.at = t; this.settled = !s.moving && (!!D || again.kind === 'near' || again.kind === 'close');
         }
       }
       return this.held;

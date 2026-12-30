@@ -1,3 +1,4 @@
+import type { WorldSample } from '../../../../apps/web/src/v2-engine/takes.ts';
 import { postureKind, SIT_DOWN, STAND_UP, type PostureChange } from './posture-transition.ts';
 
 /** The same seat clips and durations, retargeted from their attained fraction. */
@@ -56,3 +57,18 @@ function seatPlan(c: PostureChange | undefined, activity: string, base: string |
  *  `off` m from there. Higher than the least there is an edge at, no higher than one sits down on from the ground, and near: a boat's berth
  *  has a door, and is drawn as before. A place climbed into has its top hold for the ground (#11367). */
 export const overAnEdge = (up: number, off: number): boolean => up > 0.15 && up < 1.1 && off <= 1.2;
+
+type Climbs = { kind: string; climbed?: { drawn: readonly { from: number; to: number; p: WorldSample['p'] }[] } };
+/** #11367: a body between a climb's top hold and the lying place it leads to is where it is drawn getting in or out: in the place, or on the hold.
+ *  The world says where a body is every 0.2 s or so: from the first moment of such a while to its last it is there, and before and after where it was. */
+export function offTheLine(samples: WorldSample[], moves: readonly Climbs[] | undefined): WorldSample[] {
+  const ways = moves?.flatMap((m) => m.climbed?.drawn ?? []).filter((x) => x.from < x.to); if (!ways?.length) return samples;
+  const at = (t: number): WorldSample | null => { // where the world has it, between two of its words
+    const i = samples.findIndex((s) => s.at > t), a = samples[i - 1], b = samples[i]; if (!a || !b || b.seat) return null;
+    if (a.seat) return moves!.some((m) => m.kind === 'rise' && m.climbed?.drawn.some((w) => w.from <= t && t <= w.to)) ? { ...b, at: t } : null; // (out of the place from the contact on, whenever the next word comes)
+    const k = (t - a.at) / (b.at - a.at); return { ...a, at: t, p: a.p.map((v, n) => v + (b.p[n] - v) * k) as WorldSample['p'] };
+  };
+  const there = (s: WorldSample): WorldSample => { const w = s.seat ? undefined : ways.find((x) => x.from <= s.at && s.at < x.to); return w ? { ...s, p: [...w.p] } : s; };
+  const ends = [...new Set(ways.flatMap((w) => [w.from - 1, w.from, w.to - 1, w.to]))].filter((t) => !samples.some((s) => s.at === t)).map(at).filter((s) => s !== null);
+  return [...samples, ...ends].sort((a, b) => a.at - b.at).map(there);
+}

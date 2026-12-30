@@ -1734,6 +1734,8 @@ mod from_a_count;
 #[path = "gone_soul.rs"]
 mod gone_soul;
 mod held_after_restart;
+#[path = "lent.rs"]
+mod lent;
 #[path = "line_role.rs"]
 mod line_role;
 #[path = "other_side.rs"]

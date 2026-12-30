@@ -332,6 +332,11 @@ fn tick_at(line: &Timeline, t: Micros) -> Micros {
 /// How far ahead a dance's first beat may be, µs (0.134 T3).
 const BEAT_AHEAD: Micros = 2_000_000;
 
+/// How long after a member was refused for standing too far from its partner the two walk up to each other again, µs
+/// (#12188), and the longest between two such times.
+const WALK_UP_AFTER: Micros = 4_000_000;
+const WALK_UP_MOST: Micros = 30_000_000;
+
 /// Whether move `n` is live and has a phase that holds until released (0.134 T2): its record ends it never.
 fn held(moves: &Moves, n: Instance) -> bool {
     moves
@@ -589,6 +594,12 @@ pub struct Activities {
     /// again.
     beats: BTreeMap<Id, Micros>,
     stalled: BTreeSet<(Id, Id)>,
+    /// #12188: of those, the ones who stood too far from their partner: when they walk up to each other again, and how
+    /// many times in a row that has not been enough ([`Activities::walk_up_again`]).
+    far: BTreeMap<(Id, Id), (Micros, u32)>,
+    /// #12188: the members whose own agent has begun something since they dance with their partner: the two are not
+    /// walked up to each other again ([`Activities::begins_itself`]). After a restart all of them: nobody knows any more.
+    own: BTreeSet<(Id, Id)>,
     /// #11547: the last start of its round each member was given or refused, by the world's beat, and whether it was
     /// refused: a start is tried once, and a row of refusals is told once.
     tried: BTreeMap<(Id, Id), (i64, bool)>,
@@ -816,6 +827,8 @@ impl Activities {
             begun: Vec::new(),
             beats: BTreeMap::new(),
             stalled: BTreeSet::new(),
+            far: BTreeMap::new(),
+            own: BTreeSet::new(),
             tried: BTreeMap::new(),
             next_start: None,
             resumed: false,
@@ -1639,7 +1652,7 @@ impl Activities {
         let k = &self.kinds[&kind];
         let only = (!k.shaped() || k.paired().is_some()).then_some(body);
         if let Some(p) = self.live.get(&activity).and_then(|l| l.node.partner(body)) {
-            self.stalled.remove(&(activity, p));
+            self.unstall(activity, p);
         }
         self.mark_places(activity, only);
         self.to_face.push(activity);
@@ -2344,6 +2357,8 @@ impl Activities {
         self.holding.retain(|_, a| *a != activity);
         self.talking.retain(|_, a| *a != activity);
         self.stalled.retain(|(a, _)| *a != activity);
+        self.far.retain(|(a, _), _| *a != activity);
+        self.own.retain(|(a, _)| *a != activity);
         self.tried.retain(|(a, _), _| *a != activity);
         self.placing.remove(&activity);
         self.again.retain(|(a, _)| *a != activity);
@@ -3089,14 +3104,26 @@ impl Activities {
                         continue;
                     }
                 }
+                let key = (activity, m.body);
                 let n = match aimed {
                     Ok(n) => n,
                     Err(r) => {
-                        self.stalled.insert((activity, m.body));
+                        self.stalled.insert(key);
+                        let own = |b: Id| self.own.contains(&(activity, b));
+                        if r.name == "out-of-reach"
+                            && target != m.body
+                            && !own(m.body)
+                            && !own(target)
+                        {
+                            let times = self.far.get(&key).map_or(0, |(_, n)| n.saturating_add(1));
+                            let wait = (WALK_UP_AFTER << times.min(3)).min(WALK_UP_MOST);
+                            self.far.insert(key, (at.saturating_add(wait), times));
+                        }
                         refused.push((m.body, r));
                         continue;
                     }
                 };
+                self.far.remove(&key);
                 let Some(r) = moves.record(n) else {
                     continue;
                 };
@@ -3173,6 +3200,73 @@ impl Activities {
             }
         }
         refused
+    }
+
+    /// `body`'s move in `activity`, refused before, is tried again with the next [`Activities::begin_moves`], as with a
+    /// new partner.
+    fn unstall(&mut self, activity: Id, body: Id) {
+        self.stalled.remove(&(activity, body));
+        self.far.remove(&(activity, body));
+        self.own.remove(&(activity, body));
+    }
+
+    /// #12188: `body`'s own agent has begun something. In a dance the two of its pair are from now on not walked up to
+    /// each other again ([`Activities::walk_up_again`]), and a walk that does so already ends: whoever sits, lies, does
+    /// an exercise or has gone elsewhere is left to it, and so is its partner.
+    pub fn begins_itself(&mut self, body: Id) {
+        let Some(&activity) = self.holding.get(&body) else {
+            return;
+        };
+        let Some(l) = (self.live.get(&activity)).filter(|l| self.kinds[&l.kind].beat) else {
+            return;
+        };
+        self.own.insert((activity, body));
+        let pair: Vec<Id> = std::iter::once(body).chain(l.node.partner(body)).collect();
+        if !(pair.iter()).any(|b| self.far.contains_key(&(activity, *b))) {
+            return;
+        }
+        let free = pair.iter().filter(|b| !l.moves.contains_key(b));
+        self.stalled.extend(free.map(|b| (activity, *b)));
+        for b in pair {
+            self.far.remove(&(activity, b));
+            self.again.remove(&(activity, b));
+            if let Some(p) = self.placing.get_mut(&activity) {
+                p.remove(&b);
+            }
+        }
+    }
+
+    /// #12188: who was too far from its partner for its move takes its place again, and so does the partner, once
+    /// [`WALK_UP_AFTER`] has gone by, then after twice as long each time, at most [`WALK_UP_MOST`]: whoever stood in
+    /// their way may have left. The move is tried again when both have, as after any walk to a place. While the two are
+    /// alone in it and neither's move runs, the places are laid anew from where they stand, clear of whoever stands
+    /// there now (#11932). It ends when either begins something of its own ([`Activities::begins_itself`]).
+    pub fn walk_up_again(&mut self, now: Micros) {
+        let mut up = BTreeSet::new();
+        for (&(activity, body), _) in self.far.iter().filter(|(_, (when, _))| *when <= now) {
+            if !self.stalled.remove(&(activity, body)) {
+                continue;
+            }
+            let Some(l) = self.live.get(&activity) else {
+                continue;
+            };
+            let placing = self.placing.get(&activity);
+            up.extend(
+                std::iter::once(body)
+                    .chain(l.node.partner(body))
+                    .filter(|b| !l.moves.contains_key(b))
+                    .filter(|b| placing.is_none_or(|p| !p.contains(b)))
+                    .map(|b| (activity, b)),
+            );
+        }
+        for (activity, body) in up {
+            let alone = |l: &Live| l.moves.is_empty() && l.node.members.len() == 2;
+            if self.live.get(&activity).is_some_and(alone) {
+                self.frames.remove(&activity);
+                self.shifted.remove(&activity);
+            }
+            self.mark_places(activity, Some(body));
+        }
     }
 
     /// Whether an activity whose roles name several movements is to begin its next one (#10932).
@@ -3613,7 +3707,7 @@ impl Activities {
         if let Some(out) = self.unclaimed.get_mut(&activity) {
             out.remove(&body);
         }
-        self.stalled.remove(&(activity, body));
+        self.unstall(activity, body);
         self.tried.remove(&(activity, body));
         self.again.remove(&(activity, body));
         if let Some(p) = self.placing.get_mut(&activity) {
@@ -3649,7 +3743,7 @@ impl Activities {
             for b in closed {
                 let partner = self.live.get(&activity).and_then(|l| l.node.partner(b));
                 for x in std::iter::once(b).chain(partner) {
-                    self.stalled.remove(&(activity, x));
+                    self.unstall(activity, x);
                 }
                 self.mark_places(activity, Some(b));
             }
@@ -4211,7 +4305,12 @@ impl Activities {
                 },
             );
         }
-        a.resumed = !a.dancing().is_empty();
+        let dancing = a.dancing();
+        a.resumed = !dancing.is_empty();
+        // #12188: what their members have begun since they dance is not in the log, so none is walked up to its partner.
+        a.own = (dancing.iter())
+            .flat_map(|d| a.live[d].node.members.iter().map(|m| (*d, m.body)))
+            .collect();
         Ok(a)
     }
 

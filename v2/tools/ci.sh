@@ -5,7 +5,7 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
-# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-nightly-storeys, worldd-slots, goes-back-0 to -4, wasm, client, optimised, speed-bars, facts-sim-0 to -4, facts-worldd-0 to -6,
+# worldd-edit-0 to -2, worldd-nightly, worldd-nightly-storeys, worldd-slots, goes-back-0 to -4, wasm, client, optimised, speed-bars, facts-sim-0 to -4, facts-worldd-0 to -6,
 # facts-tools, crowd-gate or walk (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-nightly-storeys, worldd-slots, goes-back, speed-bars, crowd-gate and
 # the facts legs only in the daily and manual full runs, and the facts legs when Eden's template changes too; walk only
 # when a world template changes). No argument
@@ -16,7 +16,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules and hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-nightly-storeys | worldd-slots | goes-back-[0-4] | wasm | client | optimised | speed-bars | facts-sim-[0-4] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[0-2] | worldd-nightly | worldd-nightly-storeys | worldd-slots | goes-back-[0-4] | wasm | client | optimised | speed-bars | facts-sim-[0-4] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 # V2_SKIP: steps the change cannot reach, as ci-scope.mjs says (NOT_SIM): `sim-tests` is the sim crate's tests and the hatch.
 skip=${V2_SKIP:-}
 case "$skip" in '' | sim-tests) ;; *) echo "ci.sh: unknown V2_SKIP '$skip'" >&2; exit 2 ;; esac
@@ -90,14 +90,14 @@ step lints cargo clippy --workspace --all-targets --locked -- -D warnings
 # replica's WASM-only code (the wasm-bindgen export) is linted on its own target too.
 step lints-wasm cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings
 }
-# `cargo test --workspace`, in seven parts that run on seven runners: sim's tests, worldd's tests in five parts, and
-# every other package's. worldd's tests/edit_served.rs runs in two halves on legs of its own (worldd-edit-0, -1): on
+# `cargo test --workspace`, in eight parts that run on eight runners: sim's tests, worldd's tests in six parts, and
+# every other package's. worldd's tests/edit_served.rs runs in three parts on legs of its own (worldd-edit-0 to -2): on
 # 29 Nov it took about 23 of worldd's 38 minutes, and on 21 Dec, alone, 31 to 39, with two runs cancelled at 45 on slow
-# runners and no test failed (#9266). The files in WORLDD_LONG, about 16 minutes of tests on 7 Dec, run on worldd-long: with them
+# runners and no test failed (#9266). In two parts one took 33 to 44 on 29 Dec, and one was cancelled at 45 (#12154). The files in WORLDD_LONG, about 16 minutes of tests on 7 Dec, run on worldd-long: with them
 # the worldd leg's tests took 30 minutes on 7 Dec (three new files since 6 Dec, about 2.5 minutes) and, with the slot
 # exits after them, the job passed its 45-minute limit (#6793). The files in WORLDD_SLOW, about 19 minutes of tests on
 # 20 Dec, run on worldd-slow: with them the worldd job took 42 to 44 minutes of its 45 and one was cancelled at the
-# limit (#8947); without them its tests take about 14. Together the five parts run every target `cargo test -p worldd`
+# limit (#8947); without them its tests take about 14. Together the six parts run every target `cargo test -p worldd`
 # runs: the library, the binary, every file in tests/ (found by name, so a new one runs in the worldd leg with no edit
 # here) and the doc tests. A file moves to a list by its time in the worldd job's log (`finished in`).
 WORLDD_LONG=(carry_served serve acts moves restart_crew_walk)
@@ -201,21 +201,21 @@ tests_worldd_files() {
 }
 tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
 tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
-# The names on standard input that half <0 or 1> runs: every second one, so a new test needs no list and the tests of one
-# file, which lie together, are shared out. The two halves hold each name once.
-half_of() { awk -v k="$1" 'NR % 2 != k'; }
-# Half <0 or 1> of tests/edit_served.rs, by full name as the binary lists them, the ignored ones too (they count as
-# ignored, as in the whole suite). The step fails unless both halves together are the whole list and this one ran as
-# many as it holds. Each half builds the binary itself: about 1.5 minutes from the cache, and neither waits for the other.
+# The names on standard input that part <0 to 2> runs: every third one, so a new test needs no list and the tests of one
+# file, which lie together, are shared out. The three parts hold each name once.
+edit_part() { awk -v k="$1" 'NR % 3 == k'; }
+# Part <0 to 2> of tests/edit_served.rs, by full name as the binary lists them, the ignored ones too (they count as
+# ignored, as in the whole suite). The step fails unless the parts together are the whole list and this one ran as
+# many as it holds. Each part builds the binary itself: about 1.5 minutes from the cache, and none waits for another.
 tests_worldd_edit() {
   local all mine n log
   step build-worldd-edit cargo test -p worldd --locked --test edit_served --no-run
   all=$(cargo test -p worldd --locked --test edit_served -- --list --format terse | sed -n 's/: test$//p')
-  mine=$(half_of "$1" <<<"$all")
+  mine=$(edit_part "$1" <<<"$all")
   n=$(grep -c . <<<"$mine")
   echo "v2: worldd-edit-$1 runs $n of the $(grep -c . <<<"$all") tests of edit_served"
-  [[ $({ half_of 0 <<<"$all"; half_of 1 <<<"$all"; } | sort) == "$(sort <<<"$all")" ]] ||
-    { echo "v2: the halves of edit_served are not the whole of it" >&2; return 1; }
+  [[ $(for k in 0 1 2; do edit_part "$k" <<<"$all"; done | sort) == "$(sort <<<"$all")" ]] ||
+    { echo "v2: the parts of edit_served are not the whole of it" >&2; return 1; }
   log=$(mktemp)
   # shellcheck disable=SC2086 # one filter per name
   step "tests-worldd-edit-$1" env RUST_TEST_THREADS="$WORLDD_THREADS" cargo test -p worldd --locked --test edit_served -- --exact $mine | tee "$log"
@@ -915,7 +915,7 @@ fi
 if on worldd; then tests_worldd; tests_worldd_disk; fi
 if on worldd-long; then tests_worldd_long; fi
 if on worldd-slow; then tests_worldd_slow; fi
-for k in 0 1; do if on "worldd-edit-$k"; then tests_worldd_edit "$k"; fi; done
+for k in 0 1 2; do if on "worldd-edit-$k"; then tests_worldd_edit "$k"; fi; done
 if on worldd-nightly && [[ -n $full ]]; then stair_seeds || stair_failed=1; fi
 if on worldd-nightly && [[ -n $full ]]; then older_worldd; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly 0; fi
