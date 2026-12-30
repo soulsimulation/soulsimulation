@@ -16,7 +16,7 @@
 // port are for good. `store` is the world's past. It is made once, at the world's birth: a second, empty one would know
 // no creator, and every edit would be refused.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isMain } from '../../../tools/lib/is-main.mjs';
@@ -92,10 +92,11 @@ export async function take(dir, pid, other) {
   return () => { if (mine()) rmSync(run, { force: true }); };
 }
 
-/** Takes `dir` for the run.sh `pid`; what it refuses leaves the folder to whoever has it, or to nobody. */
+/** Takes `dir` for the run.sh `pid`; what it refuses leaves the folder to whoever has it, or to nobody. A folder it made
+ *  itself goes again when it refuses. */
 export async function hold(dir, pid, name, port, ports = 4) {
   canTell();
-  mkdirSync(dir, { recursive: true });
+  const made = mkdirSync(dir, { recursive: true }) !== undefined;
   const other = () => new Error(`another start has just taken ${dir}: run it again to see where its world is`), mine = () => owner(dir) === Number(pid), giveBack = await take(dir, pid, other);
   try {
     const was = noted(dir), it = was?.born ? was : { copy: name, port: Number(port) };
@@ -106,7 +107,12 @@ export async function hold(dir, pid, name, port, ports = 4) {
     }
     if (!mine()) throw other();
     for (const f of [...RUNS, ...(it.born ? [] : MADE)]) rmSync(join(dir, f), { recursive: true, force: true });
-  } catch (e) { giveBack(); throw e; }
+  } catch (e) {
+    if (made && mine()) rmSync(join(dir, 'stays'), { force: true });
+    giveBack();
+    if (made) try { rmdirSync(dir); } catch { /* somebody else's by now, or something is in it */ }
+    throw e;
+  }
 }
 
 export const born = (dir) => note(dir, { ...noted(dir), born: new Date().toISOString() });
