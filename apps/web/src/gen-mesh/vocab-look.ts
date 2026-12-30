@@ -10,6 +10,7 @@
 //                               role:fill rises with level (0..1); station: role:needle slides, role:knob turns
 import * as THREE from 'three';
 import type { MeshCtx } from './registry.ts';
+import { slowest } from './slow-parts.ts';
 import { DRAWER_TRAVEL } from '@souls/world-compiler';
 import { foldCanopy } from '../opening-motion.ts';
 import { variantOf } from './material-variants.ts';
@@ -105,12 +106,18 @@ function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   const table = tableOf(ctx); if (!table.length) return;
   const state = declaredState(look.state, (ctx.args?.looks_units ?? {}) as Record<string, string>);
   const fields = (ctx.def.state ?? {}) as Record<string, { min?: number; max?: number }>;
-  const span_ms = Math.max(0, ...table.map((r) => r.over_us ?? 0)) / 1000, key = JSON.stringify(state);
+  const slow = slowest(table), span_ms = slow / 1000, key = JSON.stringify(state);
+  // #11563: in a picture of another moment, how far its slow parts were is said by the world's time of the change and the moment shown, whichever way that
+  // goes; the page's own clock and what the live thing drew last have no say in it
+  const then = slow ? ctx.then : undefined, before = then && declaredState(lookOf({ ...ctx, entity: { ...ctx.entity, state: then.prev as typeof ctx.entity.state } })?.state ?? {}, (ctx.args?.looks_units ?? {}) as Record<string, string>); let gone_us = slow;
   /** While a part is on its way from the state before (`over_us`, below): that state, and how long it has been going. */
-  const onItsWay = (ahead_us: number) => { const l = lastDrawn.get(ctx.entity.id), ms = l?.prev && l.since !== undefined && l.key === key ? performance.now() - l.since : span_ms; return ms < span_ms ? { prev: l!.prev, t_us: Math.round(ms * 1000) + ahead_us } : {}; };
+  const onItsWay = (ahead_us: number) => {
+    if (ctx.preview) return before && gone_us + ahead_us < slow ? { prev: before, t_us: gone_us + ahead_us } : {};
+    const l = lastDrawn.get(ctx.entity.id), ms = l?.prev && l.since !== undefined && l.key === key ? performance.now() - l.since : span_ms; return ms < span_ms ? { prev: l!.prev, t_us: Math.round(ms * 1000) + ahead_us } : {};
+  };
   const placeAt = (now: number | bigint | null, day: number | undefined, ahead_us = 0) => tableLooks({ table, state, fields, ...onItsWay(ahead_us),
     now_us: now === null ? undefined : typeof now === 'bigint' ? now + BigInt(ahead_us) : now + ahead_us, day_s: day === undefined ? undefined : Math.floor(day + ahead_us / 1e6) % 86_400 });
-  const place = () => tableLooks({ table, state, now_us: looksClock() ?? undefined, day_s: looksDay(), fields });
+  const place = () => (ctx.preview ? placeAt(looksClock(), looksDay()) : tableLooks({ table, state, now_us: looksClock() ?? undefined, day_s: looksDay(), fields }));
   let inSteps = (all: Record<string, Placement>) => all;
   // a timed field: placed again each frame the picture is drawn, from the one record, when its placement has changed; the
   // hook rides on a mesh no row moves or hides (a hidden mesh is not drawn, so it would never show again)
@@ -152,7 +159,13 @@ function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
       mesh.onBeforeRender = function (...a) { before.apply(this, a); if (self) going.add(self); step(); };
     }
   }
-  if (ctx.preview) { placeParts(root, place()); return; } // a picture of another moment under a live thing's id: nothing eases from it, nor to it
+  if (ctx.preview) { // a picture of another moment under a live thing's id: nothing eases from it, nor to it
+    if (then) {
+      const moved = new Set(table.filter((r) => r.over_us).map((r) => r.part)); root.traverse((o) => { if (moved.has(o.userData.role as string)) o.userData.animates = true; });
+      then.place.push((us) => { const gone = Math.max(0, Math.min(slow, Math.round(us - then.since))); if (gone !== gone_us) { gone_us = gone; placeParts(root, inSteps(place())); } });
+    }
+    placeParts(root, inSteps(place())); return;
+  }
   // #8444: a row with `over_us` takes that long to go from the state before to this one, counted from when the page has
   // the world's change (the state the picture of this thing drew last); a new picture comes with each change of state
   const was = lastDrawn.get(ctx.entity.id);

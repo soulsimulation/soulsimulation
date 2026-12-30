@@ -12,7 +12,7 @@ import { MovedBodies, type MovedBody } from './moved-bodies.ts';
 import { seededLooksReady, type CatalogueBody } from './take-bodies.ts';
 import { TICK_US, TICKS, type Frame, type RecordedChunk } from './takes.ts';
 import type { HistoryMsg, Seeked } from './history-worker.ts';
-import type { PastWindow, ThingsPast } from './things-then.ts';
+import type { FieldSet, PastWindow, ThingsPast } from './things-then.ts';
 import { facingAt, facingKey, keepPlaces, placeAt, seatKey } from './course-samples.ts';
 import { ringTurn, setPastTurns, type SeatTurn } from './seat-turns.ts';
 import type { GesturesAt } from './history-nodes.ts';
@@ -51,7 +51,7 @@ export class V2History {
   private readonly frame: Omit<Frame, 'datetime'>;
   /** V6 (0.133): `hour=HH:MM`, as the live bridge has it: the past is drawn in that light too, its clock unchanged. */
   private readonly hour: string | undefined;
-  private carryWindows:{from:number;to:number;activity:ReturnType<typeof activitiesOf>;parts:CarriedParts;bodies:ReadonlyMap<string,string>;things:ReturnType<typeof thingsHeld>;weather:ReturnType<typeof weatherIn>;changes:number[];way:PastWindow['way'];struck:()=>readonly Struck[]}[]=[];
+  private carryWindows:{from:number;to:number;activity:ReturnType<typeof activitiesOf>;parts:CarriedParts;bodies:ReadonlyMap<string,string>;things:ReturnType<typeof thingsHeld>;weather:ReturnType<typeof weatherIn>;changes:number[];sets:FieldSet[];way:PastWindow['way'];struck:()=>readonly Struck[]}[]=[];
   carry(at:number){for(let i=this.carryWindows.length-1;i>=0;i--){const w=this.carryWindows[i];if(w.from<=at&&at<=w.to)return w;}return null;}
   /** #10225: the weather at world µs `at` of a past window that is held, as the world had it then; null: its history says none. */
   weather(at: number) { return this.carry(at)?.weather.filter((w) => w[0] <= at).at(-1)?.[1] ?? null; }
@@ -201,7 +201,7 @@ export class V2History {
   async chunks(from: number, to: number, limit: number, signal?: AbortSignal, nowTick?: number | null, holds = from): Promise<RecordedChunk[]> {
     // one-second chunks, as the old /v1/takes gives a past window (B3-4: the live page plays half-second ones)
     // the bundle feed (native carry playback, history-feed.ts) is loaded on the first past window, not with the page
-    const [{ feedBundle, pastCarries, thingsHeld, underWay, weatherIn }, { activitiesOf }, { GroundPast }, { ThingsPast, changesIn }, { strucksIn }] = await this.code(), changes: number[] = [], places = new Map<string, number[]>();
+    const [{ feedBundle, pastCarries, thingsHeld, underWay, weatherIn }, { activitiesOf }, { GroundPast }, { ThingsPast, changesIn, fieldsSet, slowestKind }, { strucksIn }] = await this.code(), changes: number[] = [], sets: FieldSet[] = [], known: Parameters<typeof fieldsSet>[1] = new Map(), places = new Map<string, number[]>();
     groundTime.past = this.ground ??= new GroundPast();
     // #4932: where a thing on a course was, for one the takes have no picture of today to move
     const way: PastWindow['way'] = (node, us) => { const p = placeAt(places.get(node), us); return p && { p, yaw: facingAt(places.get(facingKey(node)), us) }; };
@@ -231,7 +231,12 @@ export class V2History {
       // the bundle's time, and the quiet after it until the next bundle: a world with no records writes no bundle, so
       // past the newest one (no next yet) the world is as that bundle left it, and a minute ago is played from there
       const until = Math.min(s.next ?? Infinity, endUs + 2 * STEP_US);
-      this.met(s); weather.push(...weatherIn(s)); changes.push(...changesIn(s)); keepPlaces(places, s.courses);
+      this.met(s); weather.push(...weatherIn(s)); changes.push(...changesIn(s));
+      // #11563: a slow move that began in the bundle before this window's first is still on its way in it: that one is read for it, not played
+      const lead = first && s.start > 0 && from * TICK_US - s.start < 60e6 ? slowestKind(s.nodes as never) : 0;
+      if (lead && from * TICK_US - lead < s.start) { const b = await this.seek(s.start - 1, now, s.start, signal).catch(() => null); if (b && b.start < s.start) { sets.push(...fieldsSet(b, known, false)); before = b; } }
+      sets.push(...fieldsSet(s, known, !!before && !before.thinned)); if (first) before = null;
+      keepPlaces(places, s.courses);
       // #10286: a window that begins in this bundle has the gestures that began before it, if the one before was played
       const begun = this.begun.get(s.start); if (s.next !== null) { this.begun.set(s.next, underWay(s, begun)); if (this.begun.size > 12) this.begun.delete(this.begun.keys().next().value!); }
       feedBundle(first && begun?.length ? { ...s, gestures: [...begun, ...(s.gestures ?? [])] } : s, bridge, parts, take, first, STEP_US, read, before);
@@ -263,7 +268,7 @@ export class V2History {
       if (this.movedWindows.length > 12) this.movedWindows.shift();
     }
     if(got.size)this.ground.window(Math.min(...got.keys())*TICK_US,Math.max(...[...got.values()].map(c=>c.toTick))*TICK_US,spans);
-    if(parts&&got.size){const values=[...got.values()];this.carryWindows.push({from:Math.min(...values.map(c=>c.fromTick))*TICK_US,to:Math.max(...values.map(c=>c.toTick))*TICK_US,activity:activitiesOf(values),parts,bodies,things:thingsHeld(values,parts,bodies),weather,changes,way,struck:strucksIn(played,parts.recorded)});if(this.carryWindows.length>12)this.carryWindows.shift();}
+    if(parts&&got.size){const values=[...got.values()];this.carryWindows.push({from:Math.min(...values.map(c=>c.fromTick))*TICK_US,to:Math.max(...values.map(c=>c.toTick))*TICK_US,activity:activitiesOf(values),parts,bodies,things:thingsHeld(values,parts,bodies),weather,changes,sets,way,struck:strucksIn(played,parts.recorded)});if(this.carryWindows.length>12)this.carryWindows.shift();}
     return [...got.values()].sort((a, b) => a.fromTick - b.fromTick).slice(0, limit);
   }
 
