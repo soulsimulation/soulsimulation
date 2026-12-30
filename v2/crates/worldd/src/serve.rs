@@ -9056,6 +9056,7 @@ mod tests {
                 .put("header", world.header.stored(), When::Absent)
                 .unwrap();
             let mut a = world.open(again.clone()).unwrap();
+            again.known().unwrap();
             // The bundles there and those the day's indexes name, the same in the store and in the folder.
             let there = || {
                 let stored: std::collections::BTreeSet<String> = again
@@ -9151,6 +9152,7 @@ mod tests {
                 .unwrap();
             let start = |again: &Again| {
                 let mut a = world.open(again.clone()).unwrap();
+                again.known().unwrap();
                 for (n, p) in world.parts.iter().enumerate() {
                     a.push(n as u64, p.clone()).unwrap();
                 }
