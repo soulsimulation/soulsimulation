@@ -1,15 +1,12 @@
 {
   "format": "souls-form-cases/1",
-  "about": "eden:see_saw. Two riders, one at each end (the activity's required role); whoever is down pushes off and the other end goes down.",
+  "about": "eden:see_saw. Two riders, one at each end; only the one whose end is down pushes off, and only while somebody sits opposite.",
   "cases": [
     {
       "name": "ride_a_free_end",
       "act": {
         "this": "t1",
-        "form": "ride",
-        "args": {
-          "place": "end_1"
-        }
+        "form": "ride_end_1"
       },
       "state": {
         "actor": "b1",
@@ -35,13 +32,10 @@
       }
     },
     {
-      "name": "ride_a_taken_end_offers_the_other",
+      "name": "ride_a_taken_end",
       "act": {
         "this": "t1",
-        "form": "ride",
-        "args": {
-          "place": "end_1"
-        }
+        "form": "ride_end_1"
       },
       "state": {
         "actor": "b1",
@@ -50,6 +44,11 @@
             "kind": "eden:see_saw",
             "slots": {
               "end_1": [
+                "b2"
+              ]
+            },
+            "links": {
+              "rider_1": [
                 "b2"
               ]
             }
@@ -69,21 +68,16 @@
       },
       "expect": {
         "verdict": "no",
-        "reason": "slot_taken",
+        "reason": "already_linked",
         "need": 0,
-        "fix": {
-          "form": "ride",
-          "args": {
-            "place": "end_2"
-          }
-        }
+        "fix": null
       }
     },
     {
       "name": "get_off",
       "act": {
         "this": "t1",
-        "form": "get_off"
+        "form": "get_off_end_1"
       },
       "state": {
         "actor": "b1",
@@ -96,7 +90,7 @@
               ]
             },
             "links": {
-              "rider": [
+              "rider_1": [
                 "b1"
               ]
             }
@@ -119,7 +113,7 @@
       }
     },
     {
-      "name": "push_off_from_end_1",
+      "name": "push_off_from_the_end_that_is_down",
       "act": {
         "this": "t1",
         "form": "push_off_end_1"
@@ -130,8 +124,10 @@
           "t1": {
             "kind": "eden:see_saw",
             "links": {
-              "rider": [
-                "b1",
+              "rider_1": [
+                "b1"
+              ],
+              "rider_2": [
                 "b2"
               ]
             }
@@ -154,7 +150,47 @@
       }
     },
     {
-      "name": "push_off_from_end_1_while_it_is_up",
+      "name": "push_off_alone",
+      "act": {
+        "this": "t1",
+        "form": "push_off_end_1"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:see_saw",
+            "links": {
+              "rider_1": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "not_linked",
+        "need": 0,
+        "says": "nobody_opposite",
+        "fix": {
+          "form": "ride_end_2"
+        }
+      }
+    },
+    {
+      "name": "push_off_from_the_end_that_is_up",
       "act": {
         "this": "t1",
         "form": "push_off_end_1"
@@ -168,8 +204,10 @@
               "low_end": "end_2"
             },
             "links": {
-              "rider": [
-                "b1",
+              "rider_1": [
+                "b1"
+              ],
+              "rider_2": [
                 "b2"
               ]
             }
@@ -190,7 +228,8 @@
       "expect": {
         "verdict": "no",
         "reason": "field_differs",
-        "need": 0,
+        "need": 1,
+        "says": "you_are_up",
         "fix": null
       }
     },
@@ -201,7 +240,7 @@
         "form": "push_off_end_2"
       },
       "state": {
-        "actor": "b1",
+        "actor": "b2",
         "nodes": {
           "t1": {
             "kind": "eden:see_saw",
@@ -209,13 +248,15 @@
               "low_end": "end_2"
             },
             "links": {
-              "rider": [
-                "b1",
+              "rider_1": [
+                "b1"
+              ],
+              "rider_2": [
                 "b2"
               ]
             }
           },
-          "b1": {
+          "b2": {
             "hands": {
               "left": null,
               "right": null
@@ -230,44 +271,6 @@
       },
       "expect": {
         "verdict": "yes"
-      }
-    },
-    {
-      "name": "push_off_from_end_2_while_it_is_up",
-      "act": {
-        "this": "t1",
-        "form": "push_off_end_2"
-      },
-      "state": {
-        "actor": "b1",
-        "nodes": {
-          "t1": {
-            "kind": "eden:see_saw",
-            "links": {
-              "rider": [
-                "b1",
-                "b2"
-              ]
-            }
-          },
-          "b1": {
-            "hands": {
-              "left": null,
-              "right": null
-            }
-          }
-        }
-      },
-      "asker": {
-        "sees": [
-          "public"
-        ]
-      },
-      "expect": {
-        "verdict": "no",
-        "reason": "field_differs",
-        "need": 0,
-        "fix": null
       }
     }
   ]

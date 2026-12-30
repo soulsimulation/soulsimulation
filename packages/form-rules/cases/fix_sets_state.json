@@ -1520,7 +1520,7 @@
    }
   },
   {
-   "name": "see_saw_push_off_from_the_end_that_is_up_says_already",
+   "name": "see_saw_push_off_from_the_end_that_is_up_says_who_does",
    "act": {
     "this": "t1",
     "form": "push_off_end_1"
@@ -1534,8 +1534,10 @@
        "low_end": "end_2"
       },
       "links": {
-       "rider": [
-        "b1",
+       "rider_1": [
+        "b1"
+       ],
+       "rider_2": [
         "b2"
        ]
       }
@@ -1570,15 +1572,15 @@
    "expect": {
     "verdict": "no",
     "reason": "field_differs",
-    "need": 0,
+    "need": 1,
     "detail": {
      "field": "low_end",
      "found": "end_2",
      "wanted": {
       "is": "end_1"
-     },
-     "already": true
+     }
     },
+    "says": "you_are_up",
     "fix": null
    }
   },
