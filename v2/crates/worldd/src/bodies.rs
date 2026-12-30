@@ -4194,6 +4194,7 @@ impl Bodies {
             let (mut wants, _) =
                 self.runner
                     .tick_planned_jointly(&mut self.town, &planned, &mut *joint);
+            let mut walked = Vec::new();
             for (id, pose, linear) in before {
                 let Some(b) = self.runner.controller.body(id) else {
                     self.motion_starts.remove(&id);
@@ -4206,7 +4207,7 @@ impl Bodies {
                         || (!c.carried(id)
                             && c.input(id).is_some_and(|i| i.velocity != Vec3::ZERO)))
                 {
-                    self.stepped.insert(id);
+                    walked.push(id);
                 }
                 if b.pose.frame != pose.frame || b.pose.support != pose.support {
                     self.motion_starts.remove(&id);
@@ -4216,6 +4217,11 @@ impl Bodies {
                 {
                     self.motion_starts.entry(id).or_default().push((at, pose));
                 }
+            }
+            for id in walked {
+                self.stepped.insert(id);
+                // #12027: nor does it lie there any more for those who come by, wherever it stops next.
+                self.runner.controller.goes_down(id, None);
             }
             self.sunk_after_tick();
             // A queue's approach whose straight way was not clear asks the same planner batch for its line (B7c), and

@@ -1408,8 +1408,8 @@ impl Controller {
     }
 
     /// `body` went down where it stands, by an act its stance says nothing of (#11884): `line` is from where to where it
-    /// lies along the way it faces, µm, twice 0 for one that sits. `None`: it is up again. It is up, too, once it is
-    /// somewhere else.
+    /// lies along the way it faces, µm, twice 0 for one that sits. `None`: it is up again, as by a step on its own
+    /// legs. It is up, too, once it is somewhere else.
     pub fn goes_down(&mut self, body: Id, line: Option<[i64; 2]>) {
         let at = self
             .body(body)
