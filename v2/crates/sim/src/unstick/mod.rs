@@ -578,11 +578,34 @@ pub fn back_out(
     taken: &[(Vec3, Size)],
     walks: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
-    let how = (BACK_MAX, AS_THEY_ARE);
-    back_out_within(world, node, (at, size), goal, taken, how, |to| {
+    back_out_within(world, node, (at, size), goal, taken, BACK, |to| {
         On::of(walks(to))
     })
 }
+
+/// How a way out is looked for ([`back_out_within`]).
+#[derive(Clone, Copy)]
+struct How {
+    /// The longest step, µm.
+    limit: i64,
+    /// The turns to the side of each of [`BACK_TURNS`].
+    turns: &'static [(i64, i64)],
+    /// Whether a way ends where it leaves legal ground, as a step aside does ([`legal_way`]).
+    legal: bool,
+}
+
+/// How a Soul steps back out of others' room ([`Ladder::step_back`]).
+const BACK: How = How {
+    limit: BACK_MAX,
+    turns: AS_THEY_ARE,
+    legal: false,
+};
+/// How one steps out for another who has no way out ([`Ladder::others_step_back`]).
+const FOR_ANOTHER: How = How {
+    limit: BACK_MAX,
+    turns: EVERY_FIVE,
+    legal: true,
+};
 
 /// Whether the way from `a` to `b` passes `p` no nearer than `least`, which `a` is not nearer than ([`to_segment`]; asked of
 /// many ways, most of which pass it far off or lead away from it, and those take no division).
@@ -617,7 +640,11 @@ fn back_out_within(
     (at, size): (Vec3, Size),
     goal: Vec3,
     taken: &[(Vec3, Size)],
-    (limit, turns): (i64, &[(i64, i64)]),
+    How {
+        limit,
+        turns,
+        legal,
+    }: How,
     on: impl Fn(Vec3) -> On,
 ) -> Option<Vec3> {
     let apart = |other: Size| size.apart_mm(other) * 1000;
@@ -653,6 +680,7 @@ fn back_out_within(
         .collect();
     near.sort_unstable_by_key(|&(d, t, _)| (d, t.x, t.z));
     let room = near.iter().map(|&(.., apart)| apart).max().unwrap_or(0);
+    let legal = legal && world.legal(node, at);
     let look = |to: Vec3| {
         let within = len(at, to) + room + 1;
         let about = || near.iter().take_while(|&&(d, ..)| d <= within);
@@ -663,9 +691,12 @@ fn back_out_within(
         // must still stay in the radius covered by the room scan.
         let clear = i128::from(to.x - at.x).pow(2) + i128::from(to.z - at.z).pow(2)
             <= i128::from(limit).pow(2)
-            && about().all(|&(_, t, apart)| len(t, to) >= apart)
-            && world.legal(node, to);
-        if clear { on(to) } else { On::No }
+            && about().all(|&(_, t, apart)| len(t, to) >= apart);
+        match clear {
+            true if world.legal(node, to) => on(to),
+            true if legal => On::Shut,
+            _ => On::No,
+        }
     };
     // A way that passes somebody too near, or meets a wall, does so however much farther it goes.
     let mut shut = vec![false; BACK_TURNS.len() * turns.len()];
@@ -705,22 +736,20 @@ fn back_out_within(
 
 /// The point `who` steps straight out of the rooms in `taken` to ([`back_out`]), away from `goal` first, of those `may`
 /// allows: on its own walkable surface all the way, and where a walk may end ([`rests_at`]), in one of the directions
-/// `turns` gives. Of one asked to step for another the first on the ground where a link's queue stands is kept in
-/// `queue`, and its way leaves legal ground nowhere, as a step aside ([`legal_way`]).
+/// `how` gives. The first on the ground where a link's queue stands is kept in `queue`, if asked for.
 fn way_out(
     runner: &Runner,
     town: &Town,
     who: Id,
     goal: Vec3,
     taken: &[(Vec3, Size)],
-    (turns, queue): (&[(i64, i64)], Option<&Cell<Option<Vec3>>>),
+    (how, queue): (How, Option<&Cell<Option<Vec3>>>),
     may: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let body = *runner.controller.body(who)?;
     let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
-    let how = (BACK_MAX, turns);
     back_out_within(town, node, (at, size), goal, taken, how, |to| {
-        if (queue.is_some() && !legal_way(town, node, at, to)) || !town.walks_straight(&body, to) {
+        if (how.legal && !legal_way(town, node, at, to)) || !town.walks_straight(&body, to) {
             return On::Shut;
         }
         if !(may(to) && town.may_walk_to(&body, to)) {
@@ -1780,7 +1809,7 @@ impl Ladder {
         taken: &[(Vec3, Size)],
         may: impl Fn(Vec3) -> bool,
     ) -> Option<Vec3> {
-        let to = way_out(runner, town, who, goal, taken, (AS_THEY_ARE, None), may)?;
+        let to = way_out(runner, town, who, goal, taken, (BACK, None), may)?;
         self.carry_out(runner, (who, order, speed), vec![to])
     }
 
@@ -1824,7 +1853,7 @@ impl Ladder {
         for (_, id) in inside {
             let taken = self.rooms_about(runner, id, None, BACK_MAX);
             let queue = Cell::new(None);
-            let how = (EVERY_FIVE, Some(&queue));
+            let how = (FOR_ANOTHER, Some(&queue));
             let out = way_out(runner, town, id, at, &taken, how, |_| true);
             let Some(to) = out.or(queue.get()) else {
                 continue;
@@ -2265,7 +2294,7 @@ impl Ladder {
                 (at, size),
                 goal.unwrap_or(at),
                 &taken,
-                (limit, AS_THEY_ARE),
+                How { limit, ..BACK },
                 |to| {
                     On::of(
                         town.may_walk_to(&body, to)
@@ -3406,7 +3435,7 @@ mod tests {
                     (Vec3::ZERO, Size::Standard),
                     Vec3::new(1_000_000, 0, 1_000_000),
                     &standard(taken),
-                    (max, AS_THEY_ARE),
+                    How { limit: max, ..BACK },
                     |p| On::of(len(exit, p) < 50_000),
                 )
             };
