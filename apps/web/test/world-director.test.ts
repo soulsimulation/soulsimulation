@@ -840,7 +840,7 @@ test('#12035: who is at an act the camera has no name for is somebody who does s
   }
 });
 
-test('#12035: an act that goes on with nothing new is on screen as long as a still scene, one that is new as long as an eventful one', () => {
+test('#12035: of several at acts with nothing new each is on screen as long as a still scene, one that is new as long as an eventful one', () => {
   for (const does of ['eat', 'idle']) for (const seed of [1, 2, 3]) {
     const d = new WorldDirector(seed, { cast: true }), runs: [string, number, number][] = [], turn = (t: number) => t >= 400;
     // three at a table each, for ever; from 400 s on each begins something else every 20 s
@@ -850,5 +850,21 @@ test('#12035: an act that goes on with nothing new is on screen as long as a sti
     }
     const longest = (from: number, to: number) => Math.max(...runs.filter(r => r[2] >= from && r[2] + r[1] <= to).map(r => r[1])), say = `${does} ${seed}: ${runs.map(r => `${r[0]} ${r[1]}`).join(', ')}`;
     assert.ok(longest(60, 400) <= LANDMARK_HOLD + .5, say); assert.ok(longest(400, 800) >= 20, say);
+  }
+});
+
+test('#12035: the only one at an act stays on screen, from other sides, with a short look elsewhere now and then; who begins something is gone to at once', () => {
+  const views: Landmark[] = Array.from({ length: 6 }, (_, i) => ({ id: 'v' + i, label: 'v' + i, p: [i * 60 - 150, 20, 80], target: [i * 60 - 150, 0, 0] }));
+  for (const [does, night] of [['stargaze', true], ['stargaze', false], ['eat', false], ['play-music', false], ['idle', false]] as const) for (const seed of [1, 2, 3, 4, 5]) {
+    const d = new WorldDirector(seed, { cast: true }), from = 700 + 3 * seed, runs: [string, number, number][] = [], others = ['s', 't'].map((id, i) => body(id, 60 + 30 * i, 0, night ? 'sleep' : 'idle')); let to = -1;
+    for (let t = 0; t < 900; t += .25) {
+      const w = body('w', 80, 20, t >= from && t < from + 60 ? 'operate' : night ? 'sleep' : 'idle');
+      const c = d.choose({ bodies: [{ ...body('one', 0, 0, does), acts: true }, ...others, w], speaking: new Map(), now: t, landmarks: views, daylight: night ? 0 : .8, asleep: new Set(night ? ['s', 't', ...(t < 690 ? ['w'] : [])] : []) });
+      const k = c?.kind !== 'subjects' ? 'view' : c.focus === 'one' ? 'one ' + d.turns : c.focus; if (runs.at(-1)?.[0] !== k) runs.push([k, 0, t]); runs.at(-1)![1] += .25; if (k === 'w' && to < 0) to = t - from;
+    }
+    const lone = runs.filter(r => r[2] + r[1] <= 700), share = lone.filter(r => r[0].startsWith('one')).reduce((a, r) => a + r[1], 0) / 700, say = `${does} ${seed}: ${runs.map(r => `${r[0]} ${r[1]}`).join(', ')}`;
+    assert.ok(share >= .7, say); assert.ok(Math.max(...lone.map(r => r[1])) <= MAX_HOLD + .5, say); assert.ok(Math.max(...lone.filter(r => r[2] >= 60).map(r => r[1])) <= STILL_HOLD + .5, say);
+    lone.forEach((r, i) => { if (r[0] === 'view' && r[2] > 60) { assert.ok(r[1] <= MIN_CUT + .5, say); assert.ok(lone[i - 1][0] !== 'view' && lone[i - 2][0] !== 'view', say); } });
+    assert.ok(lone.some(r => r[0] === 'view'), say); assert.ok(to >= 0 && to <= MIN_CUT, `${to} s, ${say}`);
   }
 });

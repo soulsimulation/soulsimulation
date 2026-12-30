@@ -200,7 +200,8 @@ const TIER2: Record<string, { label: string; why: string; phase: string }> = {
  *  them counted in. */
 const AT_LENGTH = /^(clip:.+|own-loop:\d+|row|lift-weights)$/, HANDS = /^(operate|touch|reach|climb-up|climb-down|keys:.+|own-once:\d+)$/;
 export const HANDS_LINGER = 5;
-/** #12035: an act that has gone on so long with nothing new to it is on screen as long as a still scene (LANDMARK_HOLD), s. */
+/** #12035: an act that has gone on so long with nothing new to it, s, is shown as a still scene is: STILL_HOLD s from one side; then somebody else who is at
+ *  something, or another side (`lookDue`: and a short look elsewhere now and then). */
 export const NEWS = 60;
 /** #10945: after somebody awake did something, so long no Soul asleep alone and no view without one of those near it is a scene, s:
  *  as long as builders wait between two parts. One who carries is not left in the middle of it, for up to CARRY_HOLD s of one carry. */
@@ -646,11 +647,14 @@ export class WorldDirector {
     { const on = this.current, p = (id: string) => input.bodies.find(b => b.id === id)?.p;
       if (this.cast && !this.stories && !this.breath && on?.kind === 'subjects' && on.tier == null && settled?.kind === 'subjects' && this.refusedUntil(on) <= now && this.lookDue(now) && now - Math.max(this.lastCut, this.screenCut, this.turnedAt, this.since) >= MIN_HOLD && on.members.some(id => this.atItAt.has(id))
         && (settled.key === on.key || flat(p(settled.focus) ?? [Infinity, 0, 0], p(on.focus) ?? [0, 0, 0]) <= GROUP)) this.breath = { from: on.key, of: on.members, view: null, look: true }; }
-    const over = this.stoodLong(input, settled) ? this.goesOver(input, offered, settled as SubjectChoice) : null, choice = over ?? this.breathe({ ...input, landmarks: input.landmarks.length || this.breath?.look ? input.landmarks : views }, offered) ?? settled;
+    const long = this.stoodLong(input, settled) || this.newer(input, settled, offered), over = long ? this.goesOver(input, offered, settled as SubjectChoice) : null, same = long && !over && !this.breath && this.sameFor(settled as SubjectChoice, input) > 0;
+    // (#12035: nobody else is at anything: from another side, which begins its time on screen anew; the short look that is due now and then stays)
+    if (same) { this.turns++; this.turnedAt = this.since = this.lastCut = now; }
+    const choice = over ?? this.breathe({ ...input, landmarks: input.landmarks.length || this.breath?.look ? input.landmarks : views }, offered) ?? settled;
     if (choice) this.soulFirst = false;
     // (#10945: any town view whoever is at work is left for, with only silence besides, is a short one)
     if (this.quietThere && !this.breath && choice?.kind === 'landmark' && this.current?.kind === 'subjects' && this.atItAt.has(this.current.focus)) this.breath = { from: this.current.key, of: this.current.members, view: choice.key };
-    if (!over && this.stoodLong(input, choice) && !this.silent(input, choice as SubjectChoice)) { this.turns++; this.turnedAt = now; }
+    if (!over && !same && this.stoodLong(input, choice) && !this.silent(input, choice as SubjectChoice)) { this.turns++; this.turnedAt = now; }
     if (busy && choice?.kind === 'landmark' && choice !== this.current) choice.near = true; // (#12020: also one that comes after CARRY_HOLD s)
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
@@ -963,13 +967,18 @@ export class WorldDirector {
       if (dt >= .2) { m.speed = Math.min(5, Math.hypot(b.p[0] - m.p[0], b.p[2] - m.p[2]) / dt); m.p = b.p; m.at = now; }
     }
   }
-  /** #12035: whether all of them have been at the same act for NEWS s, and nothing new came to it: nobody began, spoke, moved off or has a load. */
-  private old(c: SubjectChoice, input: DirectorInput): boolean {
-    const now = input.now;
-    return this.cast && c.phase === 'working' && !EVENT.test(c.key) && c.members.every(id => {
-      const b = input.bodies.find(x => x.id === id), m = this.motion.get(id), s = input.speaking.get(id);
-      return !!b?.acts && !b.carries && !!m && now - Math.max(m.seen, m.changed) >= NEWS && !(s && now - s.at < NEWS);
-    });
+  /** #12035: for how long all of them have been at the same act with nothing new to it: nobody began, spoke or has a load; 0: they are at none. */
+  private sameFor(c: SubjectChoice, input: DirectorInput): number {
+    if (!this.cast || this.stories || c.tier != null || c.phase !== 'working' || EVENT.test(c.key)) return 0;
+    return Math.min(...c.members.map(id => {
+      const b = input.bodies.find(x => x.id === id), m = this.motion.get(id);
+      return b?.acts && !b.carries && m ? input.now - Math.max(m.seen, m.changed, input.speaking.get(id)?.at ?? -Infinity) : 0;
+    }));
+  }
+  /** Whether somebody has just begun something while nothing new comes to the act on screen: the camera goes to them as soon as it may cut. */
+  private newer(input: DirectorInput, c: DirectorChoice | null, offered: readonly SubjectChoice[]): boolean {
+    const now = input.now, began = (id: string) => now - (this.motion.get(id)?.changed ?? -Infinity) < FRESH && !(c?.kind === 'subjects' && c.members.includes(id));
+    return c?.kind === 'subjects' && c.key === this.current?.key && now - Math.max(this.lastCut, this.screenCut) >= MIN_CUT && this.sameFor(c, input) >= NEWS && offered.some(o => this.atItAt.has(o.focus) && this.refusedUntil(o) <= now && began(o.focus));
   }
   /** #2202: what is on screen now counts as shown (subject members, the focus's place, the shot type). */
   private mark(c: DirectorChoice, input: DirectorInput) {
@@ -1118,17 +1127,20 @@ export class WorldDirector {
     if (c.story) return c.story.base + freshness(c.story, now) - Math.min(SHOWN_MOST, Math.floor(this.aired(c.key, now - SHOWN_WINDOW) / SHOWN_STEP)) - cooling + BUSY_LEAN * Math.max(0, c.members.length - 1);
     return c.score - cooling + (this.fresh(c, now) ? 4 : 0);
   }
-  /** Whether the shot on screen is of one who only stands there, or of several who are silent together, and has been from this side for STILL_HOLD s. */
+  /** Whether the shot on screen is of one who only stands there, of several who are silent together, or of an act with nothing new to it (#12035), and
+   *  has been from this side for STILL_HOLD s (MAX_HOLD while the act itself is new). */
   private stoodLong(input: DirectorInput, c: DirectorChoice | null): boolean {
-    return c?.kind === 'subjects' && c.key === this.current?.key && input.now - Math.max(this.turnedAt, this.lastCut, this.screenCut, this.since) >= STILL_HOLD && (this.stands(input, c) || this.silent(input, c));
+    if (c?.kind !== 'subjects' || c.key !== this.current?.key) return false;
+    const held = input.now - Math.max(this.turnedAt, this.lastCut, this.screenCut, this.since), same = this.sameFor(c, input);
+    return held >= STILL_HOLD && (this.stands(input, c) || this.silent(input, c) || same >= NEWS) || held >= MAX_HOLD && same > 0;
   }
   /** Whom the camera goes over to from one who only stands there: of those who do something the one not shown for longest,
    *  of several never shown the nearest; null: nobody does. From several who are silent together only to who really does something, and not back to
    *  their silence for COOLDOWN s (a talk or a game of theirs is another choice). */
   private goesOver(input: DirectorInput, offered: readonly SubjectChoice[], from: SubjectChoice): SubjectChoice | null {
     const now = input.now, at = (id: string) => input.bodies.find((b) => b.id === id)?.p ?? [Infinity, 0, Infinity], here = at(from.focus);
-    const silent = this.silent(input, from);
-    const to = offered.filter((c) => (c.score >= LANDMARK_SCORE || silent && this.atItAt.has(c.focus)) && !c.members.includes(from.focus) && !(silent && (this.silent(input, c) || c.members.some((m) => from.members.includes(m)))) && this.refusedUntil(c) <= now && !(this.away && c.tier === 1)) // (#7704: not back to those the floor has just turned away from)
+    const silent = this.silent(input, from), same = this.sameFor(from, input) > 0;
+    const to = offered.filter((c) => (c.score >= LANDMARK_SCORE && (!same || this.atItAt.has(c.focus)) || silent && this.atItAt.has(c.focus)) && !c.members.includes(from.focus) && !(silent && (this.silent(input, c) || c.members.some((m) => from.members.includes(m)))) && this.refusedUntil(c) <= now && !(this.away && c.tier === 1)) // (#7704: not back to those the floor has just turned away from)
       .map((c) => ({ c, shown: this.shown.focus.get(c.focus) ?? -Infinity, far: flat(at(c.focus), here) }))
       .sort((a, b) => (a.shown === b.shown ? 0 : a.shown - b.shown) || a.far - b.far || a.c.key.localeCompare(b.c.key))[0]?.c;
     if (!to) return null;
@@ -1207,7 +1219,7 @@ export class WorldDirector {
       if (up && up.key !== cur?.key) return up;
       if (up) this.turn = null; // (the sleeper itself: it stays on screen, its turn is over)
     }
-    const held = now - this.since, longest = this.turn === 'idle' || (curNow && this.old(curNow, input)) ? LANDMARK_HOLD : MAX_HOLD;
+    const held = now - this.since, longest = this.turn === 'idle' ? LANDMARK_HOLD : MAX_HOLD;
     const effective = (c: SubjectChoice) => this.effective(c, now);
     // Something happening: an event (conversation, game, paired gesture, arrival, ride) or a talk; one Soul busy alone is not.
     const happening = (c: SubjectChoice) => EVENT.test(c.key) || c.key.startsWith('talk:') || c.score >= 9;
