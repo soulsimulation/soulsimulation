@@ -716,9 +716,9 @@ fn slot_narrowed(was: &Json, now: &Json) -> Vec<(String, Unfit)> {
 /// get another hash and its history names the one it has (#10234), each with why. That is so only where a start could
 /// not go on: it takes a kind it pins, and this build does not make, from the kinds text the fork keeps
 /// ([`serve::kept_pins`]), and reads it as this build reads its entry (#9078), so an entry whose kind's pin is there
-/// goes (#12025), but with `keep`. Those whose kind gets another hash are in `rehashed`, going or not. The world is
-/// built from its facts with its own entries (`was`, built once) and with the release's; one that does not build, or that
-/// moves another kind's hash than its own, is no matter here: the plan's last build says so and refuses it.
+/// goes (#12025), but with `keep`. Beside them all whose kind gets another hash, going or not. The world is built from
+/// its facts with its own entries (`was`, built once) and with the release's; one that does not build, or that moves
+/// another kind's hash than its own, is no matter here: the plan's last build says so and refuses it.
 fn repinned(
     dir: &Path,
     header: Option<&replica::effects::Header>,
@@ -727,10 +727,9 @@ fn repinned(
     goes: &BTreeMap<&str, &Json>,
     was: &std::cell::OnceCell<R<Vec<Name>>>,
     keep: bool,
-    rehashed: &std::cell::RefCell<BTreeSet<String>>,
-) -> R<Vec<(String, Vec<String>)>> {
+) -> R<(Vec<(String, Vec<String>)>, BTreeSet<String>)> {
     if goes.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Default::default());
     }
     let own = || world.iter().map(|(k, (_, e))| (k.clone(), e.clone()));
     let was = was.get_or_init(|| serve::pins(facts, &own().collect::<Vec<_>>()));
@@ -742,7 +741,7 @@ fn repinned(
         })
         .collect();
     let Ok(now) = serve::pins(facts, &next) else {
-        return Ok(Vec::new());
+        return Ok(Default::default());
     };
     let of_kind = |p: &Name, kind: &str| {
         let p = plain(p.as_str());
@@ -758,7 +757,7 @@ fn repinned(
         .copied()
         .filter(|k| moved.iter().any(|p| of_kind(p, k)))
         .collect();
-    *rehashed.borrow_mut() = kinds.iter().map(|k| (*k).to_owned()).collect();
+    let rehashed: BTreeSet<String> = kinds.iter().map(|k| (*k).to_owned()).collect();
     if keep {
         let why = "its kind would get another hash, and the world is to keep those it has";
         let held = |k: &str| {
@@ -767,27 +766,28 @@ fn repinned(
                 vec![format!("entries.pin-changed: {k}: {why}")],
             )
         };
-        return Ok(kinds.into_iter().map(held).collect());
+        return Ok((kinds.into_iter().map(held).collect(), rehashed));
     }
     let (Some(header), false) = (header, kinds.is_empty()) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), rehashed));
     };
     let Ok(mut built) = serve::build_with(None, facts, &next) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), rehashed));
     };
     // The pins of the header a start would neither make nor take from the fork's kept kinds text.
     let kept = serve::kept_pins(dir, header, &mut built);
     let has = |k: &Name| now.contains(k) || kept.contains(k);
     let lost: Vec<&Name> = header.kinds.iter().filter(|k| !has(k)).collect();
     let why = "its kind would get another hash, and the world's history names the one it has";
-    Ok(kinds
+    let kept = kinds
         .into_iter()
         .filter(|k| lost.iter().any(|p| of_kind(p, k)))
         .map(|k| {
             let why = format!("entries.pin-changed: {k}: {why}");
             (k.to_owned(), vec![why])
         })
-        .collect())
+        .collect();
+    Ok((kept, rehashed))
 }
 
 /// What else holds some of the entries that would change, each kind with the release's entry: which, and why.
@@ -915,11 +915,13 @@ fn plan_keeping(dir: &Path, kinds: &Path, by: By, hashes: bool) -> R<Plan> {
             Err(e) => return Err(io(&dir.join("header"))(e)),
         };
     let was = std::cell::OnceCell::new();
-    let rehashed = std::cell::RefCell::default();
+    let rehashed = std::cell::RefCell::new(BTreeSet::new());
     let more: &More = &|goes| match fork {
         true => {
             let header = header.as_ref();
-            repinned(dir, header, &facts, &world, goes, &was, hashes, &rehashed)
+            let (kept, all) = repinned(dir, header, &facts, &world, goes, &was, hashes)?;
+            *rehashed.borrow_mut() = all;
+            Ok(kept)
         }
         false => Ok(Vec::new()),
     };

@@ -207,8 +207,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    release put there. A change may give a kind another hash (its places' numbers and what they admit, what it may hold,
    its roles; not its sizes, points, forms, words or looks): its line then ends `; its kind gets another hash` (#12025).
    The log goes on naming the old one, which each start takes from the world's `world.kinds` (an activity, whose hash is
-   its roles', by the pin that text names it by) and reads by the entry the world has, so the log before replays unchanged. A world whose `world.kinds` lacks it keeps its entry,
-   `entries.pin-changed`. Where a world's rehearsal fails and such entries were staged, the move stages it again with
+   its roles', by the pin that text names it by) and reads by the entry the world has, so the log before replays
+   unchanged. A world whose `world.kinds` lacks it keeps its entry, `entries.pin-changed`. Where a world's rehearsal fails and such entries were staged, the move stages it again with
    `--keep-hashes`, on its own entries of these and the release's others, says so (`once more on its own entries of ...`)
    and deploys it once more. The stage first keeps each entry the world was made with in `<world>/entries.made/` and
    lists there (`changes`) the hash of what it puts in its place; a start takes a file by `boot`'s hash or by that
