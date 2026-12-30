@@ -19,6 +19,7 @@ import { fitOutline, type OnOutline } from './on-outline.ts';
 import { declaredState, isTimed, looks as tableLooks, TIME_OF_DAY, type LookRow, type Placement } from '../../../../packages/form-rules/src/looks.ts';
 import { glowOut } from './light-on.ts';
 import { throwRole } from './thrown.ts';
+import { HOUSE_PARTS } from './building-buffers.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const declared = (ctx: MeshCtx, k: string) => Object.hasOwn(ctx.def.params ?? {}, k);
@@ -221,10 +222,11 @@ function beatRoles(root: THREE.Object3D, ctx: MeshCtx) {
   const roleOf = (o: THREE.Object3D | null): THREE.Object3D | null => { for (let x = o; x; x = x === root ? null : x.parent) if (x.userData.role === 'wheel' || x.userData.role === 'light') return x; return null; };
   // each moving mesh keeps its own part in time as it is drawn (a mesh out of view needs nothing)
   const hook = (mesh: THREE.Mesh, step: () => void) => { const before = mesh.onBeforeRender; mesh.onBeforeRender = function (...a) { before.apply(this, a); step(); }; step(); };
+  const rests = new Map<THREE.Object3D, number>(); // a part's own, read before its first mesh turns it (#12100: it may have two)
   root.traverse((o) => {
     const mesh = o as THREE.Mesh, part = mesh.isMesh ? roleOf(mesh) : null; if (!part) return;
     // animates: a turning part's thing never freezes its matrices (WorldEntityLayer.freeze), or the turn would never show
-    if (part.userData.role === 'wheel') { const rest = part.rotation.y; part.userData.animates = true; hook(mesh, () => { part.rotation.y = rest + beatAt(beatSeconds()).turn; }); }
+    if (part.userData.role === 'wheel') { const rest = rests.get(part) ?? part.rotation.y; rests.set(part, rest); part.userData.animates = true; hook(mesh, () => { part.rotation.y = rest + beatAt(beatSeconds()).turn; }); }
     else if (!Array.isArray(mesh.material)) {
       // a level is a shared variant of the light's own material (material-variants.ts), BEAT_LEVELS of them at most
       const base = mesh.material as THREE.MeshStandardMaterial;
@@ -253,6 +255,8 @@ function paintSubtree(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   if (look.recolour?.all) mul.multiply(new THREE.Color(look.recolour.all));
   // a part named by a palette key was coloured exactly by the layer's tint (paletteTint): never multiplied again here
   const palette = new Set(Object.keys(ctx.def.palette ?? {}).map((k) => k.toLowerCase()));
+  // nor one of a house its builder has coloured (building-buffers.ts, #12090)
+  if (ctx.def.make?.kind === 'gen' && ctx.def.make.gen === 'building/1') for (const part of HOUSE_PARTS) palette.add(part);
   const parts = Object.fromEntries(Object.entries(look.recolour?.parts ?? {}).filter(([k]) => !palette.has(k))), partNames = Object.keys(parts);
   // a named part's colour: the nearest object at or above the mesh, inside the picture, whose role or name is the part
   const partOf = (o: THREE.Object3D | null): string | null => {
@@ -263,17 +267,19 @@ function paintSubtree(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
     }
     return null;
   };
-  if (look.condition === 'worn') mul.multiply(new THREE.Color(0.86, 0.83, 0.78));
-  if (look.condition === 'damaged') mul.multiply(new THREE.Color(0.64, 0.6, 0.56));
-  if (look.condition === 'construction') mul.multiply(new THREE.Color(0.93, 0.9, 0.86));
+  // `rest`: without its creator's colours, for a house whose builder laid them round the parts named (building-buffers.ts `over`, #12090)
+  const rest = new THREE.Color(look.tint ?? '#ffffff'), both = (red: number, g: number, b: number) => { for (const c of [mul, rest]) c.multiply(new THREE.Color(red, g, b)); };
+  if (look.condition === 'worn') both(0.86, 0.83, 0.78);
+  if (look.condition === 'damaged') both(0.64, 0.6, 0.56);
+  if (look.condition === 'construction') both(0.93, 0.9, 0.86);
   const dh = look.vary ? (r - 0.5) * 0.08 * look.vary : 0, dl = look.vary ? (hashSeed(String(seed) + 'l') - 0.5) * 0.24 * look.vary : 0;
   const glowOff = glowOut(look.state) && !ctx.def.components.light;
   const key = `${mul.getHexString()}|${dh.toFixed(3)}|${dl.toFixed(3)}|${look.condition}|${glowOff}`;
   if (key === `ffffff|0.000|0.000|new|false` && !partNames.length) return;
   root.traverse((o) => {
     const mesh = o as THREE.Mesh; if (!mesh.isMesh || mesh.name === 'asset frame hook' || mesh.userData.shadowProxy) return;   // (a shadow proxy draws no colour)
-    const part = partNames.length ? partOf(mesh) : null, own = part ? mul.clone().multiply(new THREE.Color(part)) : mul;
-    const meshKey = part ? `${key}|${own.getHexString()}` : key;
+    const mixed = mesh.userData.partsMixed === true, part = partNames.length && !mixed ? partOf(mesh) : null, own = mixed ? rest : part ? mul.clone().multiply(new THREE.Color(part)) : mul;
+    const meshKey = mixed ? key.replace(/^[^|]*/, rest.getHexString()) : part ? `${key}|${own.getHexString()}` : key;
     if (mesh.userData.vocabPainted === meshKey || meshKey === `ffffff|0.000|0.000|new|false`) return;
     const edit = (m: THREE.MeshStandardMaterial) => {
       if (m.color) { m.color.multiply(own); if (dh || dl) m.color.offsetHSL(dh, 0, dl); }

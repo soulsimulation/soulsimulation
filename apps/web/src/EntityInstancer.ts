@@ -124,6 +124,19 @@ export class EntityInstancer {
     pool.meshes[0].getMatrixAt(at(pool, 0, i), out); out.multiply(tmp.copy(pool.parts[0].local).invert());
     return true;
   }
+  /** The box round all parts of the copy that draws thing `id`, or null. */
+  boxOf(id: string): THREE.Box3 | null {
+    for (const pool of this.pools.values()) { const slot = pool.slots.get(id); if (slot !== undefined) return this.boxAt(pool, slot); }
+    return null;
+  }
+  private boxAt(pool: Pool, slot: number): THREE.Box3 {
+    const box = new THREE.Box3(), part = new THREE.Box3();
+    pool.meshes.forEach((m, i) => {
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      m.getMatrixAt(at(pool, i, slot), tmp); box.union(part.copy(m.geometry.boundingBox!).applyMatrix4(tmp.premultiply(m.matrixWorld)));
+    });
+    return box;
+  }
   /** The thing drawn as copy `place` of one of these meshes (what a ray's hit on it names) and the box round all its parts,
    *  or null. */
   copyAt(mesh: THREE.Object3D, place: number): { id: string; box: THREE.Box3 } | null {
@@ -132,12 +145,7 @@ export class EntityInstancer {
       if (k < 0) { k = pool.orders?.findIndex((o) => o?.round === mesh) ?? -1; if (k >= 0) place += pool.meshes[k].count; } // the nearest, in the rounder shape: the order's last
       if (k < 0) continue;
       for (const [id, slot] of pool.slots) if (at(pool, k, slot) === place) {
-        const box = new THREE.Box3(), part = new THREE.Box3();
-        pool.meshes.forEach((m, i) => {
-          if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
-          m.getMatrixAt(at(pool, i, slot), tmp); box.union(part.copy(m.geometry.boundingBox!).applyMatrix4(tmp.premultiply(m.matrixWorld)));
-        });
-        return { id, box };
+        return { id, box: this.boxAt(pool, slot) };
       }
       return null;
     }

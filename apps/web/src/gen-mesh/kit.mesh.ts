@@ -218,11 +218,16 @@ export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'
     const pivot = new THREE.Group(); pivot.name = `role:${role}`; pivot.position.copy(pv); pivot.userData.role = role; pivot.userData.rest = pivot.quaternion.clone(); if (explicit) pivot.userData.pivoted = true;
     if (role === 'flame') pivot.userData.flames = flameClusters(shapes, pv); // W2: where the animated fires go
     if (args.v !== 2) {
-      const geos = shapes.map((sh) => { color.set(ctx.tint(sh.tint, sh.color ?? ctx.materials.colorOf(sh.material))); return placed(sh, args.round, args.v, color, pv); });
       // W2: a flame glows in its own tint (vertex colour); the plain emissive class glows cream-white whatever the tint.
       // #2281: so does a screen, or every TV channel is the same cream-white panel at night
-      const mesh = new THREE.Mesh(merge(geos), shapes.some((s) => s.glow) ? ctx.materials.get('emissive', undefined, { vertexColors: true, glow: 0.8, ...(role === 'flame' || role === 'screen' ? { vertexGlow: true } : {}) }) : ctx.materials.get('paint', undefined, { vertexColors: true }));
-      mesh.castShadow = true; pivot.add(mesh);
+      // #12100: where only some of its shapes glow, those glow in their own colours and the others stay paint, or a whale
+      // with two lit eyes shines white all over
+      const own = role === 'flame' || role === 'screen', mixed = !own && shapes.some((s) => s.glow) && shapes.some((s) => !s.glow);
+      for (const part of mixed ? [shapes.filter((s) => s.glow), shapes.filter((s) => !s.glow)] : [shapes]) {
+        const geos = part.map((sh) => { color.set(ctx.tint(sh.tint, sh.color ?? ctx.materials.colorOf(sh.material))); return placed(sh, args.round, args.v, color, pv); });
+        const mesh = new THREE.Mesh(merge(geos), part.some((s) => s.glow) ? ctx.materials.get('emissive', undefined, { vertexColors: true, glow: 0.8, ...(own || mixed ? { vertexGlow: true } : {}) }) : ctx.materials.get('paint', undefined, { vertexColors: true }));
+        mesh.castShadow = true; pivot.add(mesh);
+      }
     } else {
       const classes = new Map<string, THREE.BufferGeometry[]>();
       for (const sh of shapes) { color.set(ctx.tint(sh.tint, sh.color ?? ctx.materials.colorOf(sh.material))); const k = classOf(sh, 2, surfaces) + (isSprayShape(sh) ? ' spray' : ''), list = classes.get(k) ?? []; list.push(placed(sh, args.round, 2, color, pv, !!kitClassSurface(k, surfaces))); classes.set(k, list); }

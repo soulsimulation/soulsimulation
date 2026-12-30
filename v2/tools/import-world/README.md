@@ -48,7 +48,7 @@ node v2/tools/import-world/import-world.ts <backup.db>… [--world <id>] [--map 
   against the ladder's timers there, and it goes on past a tick it refuses where the check ends the walk; 0 one-way
   here is not a claim about a busy served world. `node v2/tools/import-world/import-world.ts` passes `--ways`,
   `--arrival` and `--entries` on. Measured on Saturn (26 Nov): the Mars template from `-6,-30` 0 one-way of 101 (10
-  reached elsewhere, all back; 8 not reached) in 3 s; Eden 2026 from the quad 0 of 3245 (237 reached elsewhere, all
+  reached elsewhere, all back; 8 not reached) in 3 s; Eden from the quad 0 of 3245 (237 reached elsewhere, all
   back; 97 not reached, refused a standing spot) in 17 min.
 
 A world whose own backup is not at hand imports from its template's kept outputs on the asset CDN (#4281); the

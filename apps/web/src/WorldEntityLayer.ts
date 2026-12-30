@@ -130,7 +130,7 @@ const _box = new THREE.Box3(), _projScreen = new THREE.Matrix4(), _sphere = new 
 type Figure = { holder: THREE.Object3D; wrists: [THREE.Object3D, THREE.Object3D]; knuckles: [THREE.Object3D | null, THREE.Object3D | null] } | { missingAt: number };
 /** PERF-EVENTLOOP: which building (if any) holds a thing and on which storey, resolved when it is first looked at and again
  *  when any ancestor it walked through (`on`) is drawn, redrawn or removed (`stale`), never per frame. */
-type Interior = { host: Drawn | null; slot: string; floor: number; on: string[]; stale?: boolean };
+type Interior = { host: Drawn | null; slot: string; floor: number; on: string[]; stale?: boolean; outside?: boolean };
 type Drawn = { cut?: boolean; opening?: OpeningMotion; interior?: Interior; inst?: string;
   /** PERF-EVENTLOOP: its entity id and a stable phase for the frame-spread checks (set when the record is adopted, DrawnMap). */
   id?: string; k?: number;
@@ -1850,8 +1850,8 @@ export class WorldEntityLayer {
   private culled: THREE.Object3D[] = [];
   private frustum = new THREE.Frustum();
   private readonly drawnAt = new THREE.Vector3();
-  /** P1 phones: when set (the phone tier), things inside a building further than `interiorRange` metres from this point
-   *  are not drawn (a phone shows a building's furniture through its windows as a few pixels; ~1,300 meshes on Eden 2026). */
+  /** P1 phones: when set (the phone tier), things in the rooms of a building further than `interiorRange` metres from this
+   *  point are not drawn; what is on its roof or its front is (a phone shows a building's furniture through its windows as a few pixels; ~1,300 meshes on Eden 2026). */
   interiorFrom: THREE.Vector3 | null = null;
   /** P1 phones: a settled still thing's subtree leaves scene.updateMatrixWorld (Eden 2026: ~8,700 objects re-multiplied
    *  every frame, ~13% of a phone frame). Anything that moves it first takes it out of `settled`. */
@@ -1934,7 +1934,7 @@ export class WorldEntityLayer {
       this.hostState.set(c.host, hs);
     }
     if (hs === null) return true;
-    return !hs.far && c.floor <= hs.cut;
+    return (!hs.far || !!c.outside) && c.floor <= hs.cut;
   }
   /** PERF-EVENTLOOP: walk a thing's parent chain (up to 6) to the nearest drawn ancestor with an interior; every ancestor id walked
    *  through is remembered (dependents), so the walk repeats only when one of them changes. */
@@ -1946,7 +1946,7 @@ export class WorldEntityLayer {
       const pid = e.in.parent; c.on.push(pid);
       let set = this.dependents.get(pid); if (!set) { set = new Set(); this.dependents.set(pid, set); } set.add(id);
       const h = this.drawn.get(pid);
-      if (h?.obj.userData.interior) { c.host = h; c.slot = slot ?? ''; c.floor = (h.obj.userData.interior as { floorOf: Record<string, number> }).floorOf[c.slot] ?? 0; break; }
+      if (h?.obj.userData.interior) { c.host = h; c.slot = slot ?? ''; const it = h.obj.userData.interior as { floorOf: Record<string, number>; outside?: (slot: string) => boolean }; c.floor = it.floorOf[c.slot] ?? 0; c.outside = it.outside?.(c.slot); break; }
       e = this.model!.entities.get(pid); slot = e?.in.slot;
     }
     d.interior = c;

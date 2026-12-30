@@ -1,14 +1,14 @@
 {
   "hidden": true,
   "schema": "genesis/1",
-  "name": "Eden 2026",
-  "description": "A shared commons between a pond and a colourful village: furnished courtyard homes, libraries, a cafe and campus, market gardens, a park, canals and hills, with paths to lakes and the harbour. A new Eden world; the original Eden remains independent.",
+  "name": "Eden",
+  "description": "A shared commons between a pond and a colourful village: furnished courtyard homes, libraries, a cafe and campus, market gardens, a park, canals and hills, with paths to lakes and the harbour.",
   "constants": {
     "extent": 1000,
     "ground": "land"
   },
   "state": {
-    "constitution": "# Eden 2026\nA welcoming shared landscape for rest, study, play, making, conversation and exploration. The commons lies between a pond and a neighbourhood of furnished houses. Paths connect the campus and library annex, cafe, market, gardens, park, canal quarter, hills and harbour.\nOriginal Eden remains preserved independently.",
+    "constitution": "# Eden\nA welcoming shared landscape for rest, study, play, making, conversation and exploration. The commons lies between a pond and a neighbourhood of furnished houses. Paths connect the campus and library annex, cafe, market, gardens, park, canal quarter, hills and harbour.",
     "sky": {
       "palette": "eden-summer",
       "sun": 0.8
@@ -34,7 +34,7 @@
         {
           "op": "world",
           "state": {
-            "constitution": "# Eden 2026\nA welcoming shared landscape for rest, study, play, making, conversation and exploration. The commons lies between a pond and a neighbourhood of furnished houses. Paths connect the campus and library annex, cafe, market, gardens, park, canal quarter, hills and harbour.\nOriginal Eden remains preserved independently.",
+            "constitution": "# Eden\nA welcoming shared landscape for rest, study, play, making, conversation and exploration. The commons lies between a pond and a neighbourhood of furnished houses. Paths connect the campus and library annex, cafe, market, gardens, park, canal quarter, hills and harbour.",
             "sky": {
               "palette": "eden-summer",
               "sun": 0.8
