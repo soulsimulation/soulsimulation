@@ -35,7 +35,8 @@
 //!   [`CLEAR`] from it, onto legal ground and clear of every other body, the nearer side first, at walking speed and
 //!   in a straight line, as the last rung walks (nothing teleports); where no straight way keeps two bodies' room (a
 //!   body in a ring's gap), in two legs, first out along the walker's line, then across it ([`way_aside`], #6196).
-//!   None found (a body in a doorway, whose every way aside is through a wall): it is not moved. Each tick of that
+//!   None found (a body in a doorway, whose every way aside is through a wall): it is not moved. One that sat or lay
+//!   on the ground gets up for it, and stands where it went (#12167); one that sleeps is not asked. Each tick of that
 //!   step is guarded as a walk's step is (#4215, #6178): one that would close on a body near it on its level ends the
 //!   step where the body stands (`Ladder::guard_steps`), and the step's record is written again where it stops; so does
 //!   one that has not moved its body for a second, whatever refused it (#9409: material in somebody's hands, say), which
