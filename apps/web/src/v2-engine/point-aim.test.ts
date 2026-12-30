@@ -111,9 +111,9 @@ test('point bearing yields to existing hand/held/paired/press owners',async()=>{
   try {
     const nativeHands={body:'native-owner',kindHash:'ab'.repeat(32),resources:[['souls:hand-left',2,7]] as const};
     const presentHeld={observedAt:T0,entries:[{id:'owned-cup',kind:'eden:cup@aa',parent:'native-owner',slot:7,pos:[0,0,0] as const,rot:[Q,0,0,0] as const}]};
-    const base=r.show(1.6),controls:Partial<SampledHuman>[]=[{hands:{left:[.2,1.2,4.1]}},{prop:'cup'},{grip:'held'},
+    const base=r.show(1.6),controls:Partial<SampledHuman>[]=[{hands:{left:[.2,1.2,4.1]}},{prop:'cup'},
       {prop:'cup',nativeHands,heldEntries:presentHeld},
-      {handHold:{with:'peer',hand:'left',since:0},handGameTick:30,handGameDt:.05},{rps:{start:0,shoot:20,shape:'rock'},handGameTick:30,handGameDt:.05},
+      {handHold:{with:'peer',hand:'left',since:0},handGameTick:30,handGameDt:.05},
       {activity:'handshake',partner:'peer'},{formPress:[{hand:'left',start:T0+1_000_000,contact:T0+1_300_000,end:T0+1_800_000}]}];
     // A bare partner id on idle is not a paired-contact owner. Keep the actual handshake above, and exercise
     // genuine held/native owners during the recorded return after the point ends, not a fabricated early idle.

@@ -315,6 +315,9 @@ pub(crate) fn placed_near(
     placed(tree, now, body, thing, &Place::Here(Some(within)))
 }
 
+/// What a thing stands in, this much higher or lower than the body, is on another storey, µm.
+const A_STOREY: i64 = 2_500_000;
+
 /// Whether `body` stands in the role's place on `thing`: in one of its slots, or near it in its place (the place the
 /// thing stands in, or the one what it stands on stands in).
 fn placed(
@@ -347,24 +350,41 @@ fn placed(
             // The body (or the thing it sits in) and the thing (or the thing it stands on, #7241: a thing on a table)
             // walked up to their one place: the nearest pair under the same parent.
             let things = up(thing);
-            let Some((n, t)) = up(body).into_iter().find_map(|(n, parent)| {
-                let (t, _) = things
+            let Some((n, k)) = up(body).into_iter().find_map(|(n, parent)| {
+                let k = things
                     .iter()
-                    .find(|(_, p)| parent.is_some() && *p == parent)?;
-                Some((node(n)?, node(*t)?))
+                    .position(|(_, p)| parent.is_some() && *p == parent)?;
+                Some((node(n)?, k))
             }) else {
                 return false;
             };
+            // In the thing itself (a seat of it), or it in the body's hands: wherever on it, that is near it.
+            if things[k].0 == n.id() {
+                return true;
+            }
             let stands = now.filter(|_| n.id() == body).map(|(_, p)| p);
-            let (Some(a), Some(b)) = (stands.or(n.place().map(|p| p.position)), t.place()) else {
+            // #11807: the thing where it is itself, not where the room or the table it stands in has its own middle:
+            // its point carried out through each of them to the place both share. And how high what it stands in lies.
+            let out = |from: usize| {
+                let mut at = node(things[from].0)?.place()?.position;
+                for (id, _) in &things[from + 1..=k] {
+                    let of = node(*id)?.place()?;
+                    at = of.position.plus(of.orientation.rotate(at).ok()?).ok()?;
+                }
+                Some(at)
+            };
+            let (Some(a), Some(b), Some(floor)) = (
+                stands.or(n.place().map(|p| p.position)),
+                out(0),
+                out(k.min(1)),
+            ) else {
                 return within.is_none();
             };
             within.is_none_or(|w| {
-                let (dx, dz) = (
-                    i128::from(a.x - b.position.x),
-                    i128::from(a.z - b.position.z),
-                );
-                dx * dx + dz * dz <= i128::from(w) * i128::from(w)
+                let (dx, dz) = (i128::from(a.x - b.x), i128::from(a.z - b.z));
+                // on another storey it is not near, however little lies between them on the plan
+                (k == 0 || (a.y - floor.y).abs() < A_STOREY)
+                    && dx * dx + dz * dz <= i128::from(w) * i128::from(w)
             })
         }
     }
@@ -608,6 +628,29 @@ mod tests {
             link(id(10), "test:member", id(2)),
             link(id(11), "test:member", id(4)),
             link(id(12), "test:lead", id(3)),
+            // #11807: a room 20 m east, a quarter turn round, a thing 9 m into it; the same room a storey up.
+            Change::Create {
+                node: id(20),
+                kind: n(&stage_k),
+                pose: Pose {
+                    orientation: Quat::from_yaw_mdeg(90_000).unwrap(),
+                    ..pose(root, 20_000_000)
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+            create(id(21), &stage_k, id(20), 9_000_000, BTreeMap::new()),
+            Change::Create {
+                node: id(22),
+                kind: n(&stage_k),
+                pose: Pose {
+                    position: Vec3::new(20_000_000, 3_000_000, 0),
+                    ..pose(root, 0)
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+            create(id(23), &stage_k, id(22), 0, BTreeMap::new()),
         ];
         let e = Effect {
             envelope: Envelope {
@@ -683,6 +726,31 @@ mod tests {
             &Place::Here(Some(6_000_000))
         ));
         assert!(placed(&t, None, id(4), id(1), &Place::Here(None)));
+    }
+
+    /// #11807: a body on the floor by a thing that stands in a room of that floor: near the thing itself, however far the
+    /// room's own middle is; by the middle, not near; under a thing a storey up, not near.
+    #[test]
+    fn a_thing_in_a_room_is_as_far_as_it_is_itself() {
+        let t = tree(true);
+        let room = t.node(t.handle(id(20)).unwrap()).unwrap().place().unwrap();
+        let turned = (room.orientation.rotate(Vec3::new(9_000_000, 0, 0))).unwrap();
+        let by = room.position.plus(turned).unwrap();
+        assert!(by.x.abs_diff(20_000_000) < 10_000, "turned aside: {by:?}");
+        let near = |at: Vec3, thing: u64| {
+            let beside = Vec3::new(at.x + 600_000, at.y, at.z);
+            placed_near(&t, Some((id(0), beside)), id(4), id(thing), 3_000_000)
+        };
+        assert!(near(by, 21), "beside it");
+        assert!(
+            !near(room.position, 21),
+            "by the room's middle, 9 m from it"
+        );
+        assert!(near(room.position, 20), "the room itself is there");
+        let under = Vec3::new(20_000_000, 0, 0);
+        assert!(!near(under, 23), "a storey under it");
+        let up = Vec3::new(20_000_000, 3_000_000, 0);
+        assert!(near(up, 23), "beside it upstairs");
     }
 
     #[test]

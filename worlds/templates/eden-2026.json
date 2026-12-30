@@ -1,14 +1,14 @@
 {
   "hidden": true,
   "schema": "genesis/1",
-  "name": "Eden 2026",
-  "description": "A shared commons between a pond and a colourful village: furnished courtyard homes, libraries, a cafe and campus, market gardens, a park, canals and hills, with paths to lakes and the harbour. A new Eden world; the original Eden remains independent.",
+  "name": "Eden",
+  "description": "A shared commons between a pond and a colourful village: furnished courtyard homes, libraries, a cafe and campus, market gardens, a park, canals and hills, with paths to lakes and the harbour.",
   "constants": {
     "extent": 1000,
     "ground": "land"
   },
   "state": {
-    "constitution": "# Eden 2026\nA welcoming shared landscape for rest, study, play, making, conversation and exploration. The commons lies between a pond and a neighbourhood of furnished houses. Paths connect the campus and library annex, cafe, market, gardens, park, canal quarter, hills and harbour.\nOriginal Eden remains preserved independently.",
+    "constitution": "# Eden\nA welcoming shared landscape for rest, study, play, making, conversation and exploration. The commons lies between a pond and a neighbourhood of furnished houses. Paths connect the campus and library annex, cafe, market, gardens, park, canal quarter, hills and harbour.",
     "sky": {
       "palette": "eden-summer",
       "sun": 0.8
@@ -34,7 +34,7 @@
         {
           "op": "world",
           "state": {
-            "constitution": "# Eden 2026\nA welcoming shared landscape for rest, study, play, making, conversation and exploration. The commons lies between a pond and a neighbourhood of furnished houses. Paths connect the campus and library annex, cafe, market, gardens, park, canal quarter, hills and harbour.\nOriginal Eden remains preserved independently.",
+            "constitution": "# Eden\nA welcoming shared landscape for rest, study, play, making, conversation and exploration. The commons lies between a pond and a neighbourhood of furnished houses. Paths connect the campus and library annex, cafe, market, gardens, park, canal quarter, hills and harbour.",
             "sky": {
               "palette": "eden-summer",
               "sun": 0.8
@@ -19496,7 +19496,7 @@
         },
         {
           "op": "place",
-          "def": "core/drinking-fountain@1",
+          "def": "core/drinking-fountain@2",
           "name": "park-drinking-water",
           "p": [
             19,
@@ -67817,8 +67817,44 @@
                 26
               ],
               [
+                23.9,
+                27
+              ],
+              [
+                21.8,
+                28.9
+              ],
+              [
+                21.4,
+                30.3
+              ],
+              [
+                21.8,
+                31.7
+              ],
+              [
+                23.4,
+                33.5
+              ],
+              [
+                24.5,
+                35
+              ],
+              [
+                25,
+                36.8
+              ],
+              [
                 25,
                 40
+              ],
+              [
+                25,
+                46
+              ],
+              [
+                25,
+                58
               ],
               [
                 25,
@@ -71961,7 +71997,7 @@
             "path": [
               [
                 124,
-                140
+                142.7
               ],
               [
                 124,
@@ -71982,7 +72018,7 @@
             "path": [
               [
                 136,
-                140
+                142.7
               ],
               [
                 136,
@@ -75624,6 +75660,62 @@
           "shape": {
             "path": [
               [
+                -14.288,
+                104.233
+              ],
+              [
+                -12.401,
+                103.446
+              ],
+              [
+                -10.357,
+                102.87
+              ],
+              [
+                -8.206,
+                102.518
+              ],
+              [
+                -6,
+                102.4
+              ],
+              [
+                -3.794,
+                102.518
+              ],
+              [
+                -1.643,
+                102.87
+              ],
+              [
+                0.401,
+                103.446
+              ],
+              [
+                2.288,
+                104.233
+              ],
+              [
+                3.97,
+                105.212
+              ],
+              [
+                5.407,
+                106.357
+              ],
+              [
+                6.563,
+                107.642
+              ],
+              [
+                7.41,
+                109.033
+              ],
+              [
+                7.926,
+                110.498
+              ],
+              [
                 8.1,
                 112
               ],
@@ -75730,62 +75822,6 @@
               [
                 -14.288,
                 104.233
-              ],
-              [
-                -12.401,
-                103.446
-              ],
-              [
-                -10.357,
-                102.87
-              ],
-              [
-                -8.206,
-                102.518
-              ],
-              [
-                -6,
-                102.4
-              ],
-              [
-                -3.794,
-                102.518
-              ],
-              [
-                -1.643,
-                102.87
-              ],
-              [
-                0.401,
-                103.446
-              ],
-              [
-                2.288,
-                104.233
-              ],
-              [
-                3.97,
-                105.212
-              ],
-              [
-                5.407,
-                106.357
-              ],
-              [
-                6.563,
-                107.642
-              ],
-              [
-                7.41,
-                109.033
-              ],
-              [
-                7.926,
-                110.498
-              ],
-              [
-                8.1,
-                112
               ]
             ]
           },
@@ -75797,29 +75833,22 @@
             "cap": true,
             "gates": [
               {
-                "at": 0.6,
+                "at": 8.557,
+                "width": 1.8,
+                "state": "open",
+                "leaf": false
+              },
+              {
+                "at": 27.32,
                 "width": 3,
-                "state": "open"
+                "state": "open",
+                "leaf": false
               },
               {
-                "at": 18.763,
+                "at": 46.082,
                 "width": 1.8,
-                "state": "open"
-              },
-              {
-                "at": 37.526,
-                "width": 1.8,
-                "state": "open"
-              },
-              {
-                "at": 56.288,
-                "width": 1.8,
-                "state": "open"
-              },
-              {
-                "at": 74.451,
-                "width": 3,
-                "state": "open"
+                "state": "open",
+                "leaf": false
               }
             ]
           }
@@ -78152,7 +78181,7 @@
           "name": "trees-set-126",
           "p": [
             145.7,
-            28.2
+            25
           ],
           "s": 0.53
         },
@@ -86324,8 +86353,8 @@
           "def": "core/banner@1",
           "name": "street-banner-4",
           "p": [
-            60.35,
-            36.25
+            57.95,
+            36.5
           ]
         }
       ]
@@ -88464,10 +88493,10 @@
           "def": "eden-petanque-piste@1",
           "name": "park-petanque-piste",
           "p": [
-            -4,
-            124.5
+            -14.1,
+            133.45
           ],
-          "r": 0
+          "r": -1.44862328
         },
         {
           "op": "place",
@@ -88541,7 +88570,7 @@
         },
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-1",
           "p": [
             32.75,
@@ -88551,7 +88580,7 @@
         },
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-2",
           "p": [
             48.9,
@@ -88567,27 +88596,27 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-3",
           "p": [
             37.4,
             36.3
           ],
-          "r": 3.1416
+          "r": 0
         },
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-4",
           "p": [
             57.4,
             36.3
           ],
-          "r": 3.1416
+          "r": 0
         },
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-5",
           "p": [
             84.98,
@@ -88597,17 +88626,17 @@
         },
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-6",
           "p": [
             64,
             -12.8
           ],
-          "r": 3.1416
+          "r": 0
         },
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-7",
           "p": [
             80.5,
@@ -88617,7 +88646,7 @@
         },
         {
           "op": "place",
-          "def": "core/postbox@1",
+          "def": "core/postbox@2",
           "name": "eden-postbox-8",
           "p": [
             72.6,
@@ -110668,12 +110697,60 @@
           "shape": {
             "path": [
               [
-                201,
-                -54
+                213,
+                -65.6
               ],
               [
-                201,
+                217,
+                -62.6
+              ],
+              [
+                222,
+                -61.8
+              ],
+              [
+                228,
+                -61.8
+              ],
+              [
+                231.6,
+                -60
+              ],
+              [
+                233,
                 -56
+              ],
+              [
+                233.2,
+                -49.5
+              ],
+              [
+                234.6,
+                -45.6
+              ],
+              [
+                236.2,
+                -43
+              ],
+              [
+                237.2,
+                -40
+              ],
+              [
+                237.6,
+                -36.5
+              ],
+              [
+                237.6,
+                -32
+              ],
+              [
+                237.4,
+                -29
+              ],
+              [
+                237,
+                -25.9
               ]
             ]
           },
@@ -111248,8 +111325,8 @@
           "shape": {
             "path": [
               [
-                111,
-                -125
+                112,
+                -124
               ],
               [
                 109,
@@ -113520,12 +113597,20 @@
           "shape": {
             "path": [
               [
-                124,
-                134
+                120,
+                127
+              ],
+              [
+                120,
+                131
               ],
               [
                 124,
-                140
+                136
+              ],
+              [
+                124,
+                139.4
               ]
             ]
           },
@@ -113544,12 +113629,20 @@
           "shape": {
             "path": [
               [
-                136,
-                134
+                134.5,
+                127
+              ],
+              [
+                134.5,
+                131
               ],
               [
                 136,
-                140
+                135
+              ],
+              [
+                136,
+                139.4
               ]
             ]
           },
@@ -113572,7 +113665,7 @@
           "shape": {
             "path": [
               [
-                -31,
+                -12,
                 -111
               ],
               [
@@ -113613,6 +113706,18 @@
               ],
               [
                 -31,
+                -109
+              ],
+              [
+                -31,
+                -111
+              ],
+              [
+                -29,
+                -111
+              ],
+              [
+                -12,
                 -111
               ]
             ]
@@ -113624,7 +113729,19 @@
           "shape": {
             "path": [
               [
-                146.5,
+                143.6,
+                29.95
+              ],
+              [
+                146.3,
+                29.95
+              ],
+              [
+                148,
+                29.3
+              ],
+              [
+                150,
                 29
               ],
               [
@@ -113632,15 +113749,15 @@
                 29
               ],
               [
-                173.8,
+                174,
                 29
               ],
               [
-                173.8,
+                174,
                 31
               ],
               [
-                173.8,
+                174,
                 111
               ]
             ]
@@ -114016,7 +114133,7 @@
                 53
               ],
               [
-                250,
+                246.5,
                 53
               ]
             ]
@@ -114269,7 +114386,7 @@
           "shape": {
             "path": [
               [
-                146.5,
+                143.6,
                 1
               ],
               [
@@ -114309,176 +114426,112 @@
                 -9.9
               ],
               [
-                178.2,
-                -13.1
+                178,
+                -12.2
               ],
               [
-                180,
-                -14
+                183,
+                -12
               ],
               [
-                181.1,
-                -15.7
+                187,
+                -11
               ],
               [
-                186.9,
-                -24.3
+                190,
+                -9
               ],
               [
-                188,
-                -26
+                193,
+                -6.6
               ],
               [
-                188.5,
-                -27.9
-              ],
-              [
-                191.5,
-                -38.1
-              ],
-              [
-                192,
-                -40
-              ],
-              [
-                193.1,
-                -41.7
-              ],
-              [
-                198.9,
-                -50.3
+                196,
+                -5.8
               ],
               [
                 200,
-                -52
+                -6.6
               ],
               [
-                201.9,
-                -52.5
+                203,
+                -6.8
               ],
               [
-                210.1,
-                -54.5
+                206,
+                -5
               ],
               [
-                212,
-                -55
-              ],
-              [
-                213.3,
-                -53.5
-              ],
-              [
-                218.7,
-                -47.5
-              ],
-              [
-                220,
-                -46
-              ],
-              [
-                219.1,
-                -44.2
-              ],
-              [
-                214.9,
-                -35.8
-              ],
-              [
-                214,
-                -34
-              ],
-              [
-                212.4,
-                -32.8
-              ],
-              [
-                205.6,
-                -27.2
-              ],
-              [
-                204,
-                -26
-              ],
-              [
-                203.7,
-                -24
-              ],
-              [
-                202.3,
-                -16
-              ],
-              [
-                202,
-                -14
-              ],
-              [
-                203.2,
-                -12.4
-              ],
-              [
-                208.8,
-                -5.6
-              ],
-              [
-                210,
-                -4
+                209,
+                -2.6
               ],
               [
                 212,
-                -3.7
+                -1
               ],
               [
-                220,
-                -2.3
+                215,
+                0
+              ],
+              [
+                218,
+                0
               ],
               [
                 222,
-                -2
+                -1.6
               ],
               [
-                223.8,
-                -2.9
-              ],
-              [
-                232.2,
-                -7.1
+                228,
+                -4.8
               ],
               [
                 234,
-                -8
+                -6.2
               ],
               [
-                234.6,
-                -9.9
+                238.3,
+                -5.8
               ],
               [
-                237.4,
-                -18.1
+                241.4,
+                -5.8
               ],
               [
-                238,
-                -20
+                243.8,
+                -6.4
               ],
               [
-                236.8,
-                -21.6
+                244.4,
+                -8.4
               ],
               [
-                233.2,
-                -26.4
+                242.8,
+                -10.9
               ],
               [
-                232,
-                -28
+                240.6,
+                -13
               ],
               [
-                231.4,
-                -27.6
+                240.2,
+                -16.6
               ],
               [
-                230.2,
-                -26.8
+                238.2,
+                -22.7
+              ],
+              [
+                237,
+                -25.9
+              ],
+              [
+                233.6,
+                -27.7
+              ],
+              [
+                229.9,
+                -26.6
               ]
             ]
           }
@@ -114801,24 +114854,32 @@
                 68.2
               ],
               [
+                -127,
+                69.2
+              ],
+              [
+                -134,
+                70.2
+              ],
+              [
                 -136,
-                70.7
+                70.9
               ],
               [
                 -138,
-                71
-              ],
-              [
-                -140,
-                71.1
-              ],
-              [
-                -148,
                 71.4
               ],
               [
-                -150,
+                -140,
                 71.5
+              ],
+              [
+                -148,
+                71.6
+              ],
+              [
+                -150,
+                71.6
               ],
               [
                 -151.2,
@@ -114965,12 +115026,20 @@
                 38.7
               ],
               [
-                86,
+                75,
                 38.7
               ],
               [
+                80,
+                38.57
+              ],
+              [
+                86,
+                38.57
+              ],
+              [
                 88,
-                38.7
+                38.57
               ],
               [
                 89.3,
@@ -114978,19 +115047,31 @@
               ],
               [
                 90.7,
-                41.4
+                41.1
               ],
               [
                 92,
-                42.7
+                42.2
               ],
               [
                 94,
-                42.7
+                42.5
               ],
               [
-                99,
-                42.7
+                96,
+                43.3
+              ],
+              [
+                102.5,
+                43.3
+              ],
+              [
+                104.5,
+                42.6
+              ],
+              [
+                106.3,
+                42.2
               ]
             ]
           }
@@ -115082,7 +115163,7 @@
               ],
               [
                 246.5,
-                51.6
+                53
               ]
             ]
           }
@@ -115110,7 +115191,7 @@
               ],
               [
                 246.5,
-                54.4
+                53
               ]
             ]
           }
@@ -115149,12 +115230,32 @@
           "shape": {
             "path": [
               [
-                215.4,
-                -34
+                168,
+                -49.7
               ],
               [
-                218,
-                -33
+                168,
+                -46
+              ],
+              [
+                170,
+                -40
+              ],
+              [
+                173,
+                -31
+              ],
+              [
+                176,
+                -22
+              ],
+              [
+                178.6,
+                -16
+              ],
+              [
+                180,
+                -12.2
               ]
             ]
           }
@@ -115968,9 +116069,9 @@
           "op": "move",
           "id": "street-compost-heap-compost-1",
           "p": [
-            34.5,
+            25.5,
             0,
-            29.2
+            17
           ]
         },
         {
@@ -115983,20 +116084,60 @@
                 -69.65
               ],
               [
-                107.9,
-                -69.7
-              ],
-              [
-                109.9,
+                -50,
                 -69.65
               ],
               [
-                109.9,
-                -67.7
+                0,
+                -69.65
               ],
               [
-                109.9,
-                -50
+                30,
+                -69.65
+              ],
+              [
+                60,
+                -69.65
+              ],
+              [
+                75,
+                -69.92
+              ],
+              [
+                92,
+                -69.92
+              ],
+              [
+                106,
+                -69.92
+              ],
+              [
+                108,
+                -69.92
+              ],
+              [
+                109.3,
+                -69.57
+              ],
+              [
+                110.25,
+                -68.62
+              ],
+              [
+                110.6,
+                -67.3
+              ],
+              [
+                110.6,
+                -65.3
+              ],
+              [
+                110.6,
+                -58
+              ],
+              [
+                110.4,
+                -51
               ],
               [
                 108.6,
@@ -116019,8 +116160,8 @@
           "shape": {
             "path": [
               [
-                110.6,
-                -69.5
+                110.1,
+                -68.7
               ],
               [
                 111.5,
@@ -116028,7 +116169,15 @@
               ],
               [
                 112,
-                -80
+                -81
+              ],
+              [
+                112,
+                -92
+              ],
+              [
+                112,
+                -107
               ],
               [
                 112,
@@ -117010,19 +117159,19 @@
           "shape": {
             "path": [
               [
-                146.5,
+                143.6,
                 -33
               ],
               [
-                146.5,
+                143.6,
                 2
               ],
               [
-                146.5,
+                143.6,
                 29
               ],
               [
-                146.5,
+                143.6,
                 49.6
               ]
             ]
@@ -117052,6 +117201,696 @@
               [
                 127.5,
                 48.8
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "note": "Keep paths outside the tennis courts, playground, gardens and crossroads buildings. Leave the gates, doors and bridge approaches clear.",
+      "ops": [
+        {
+          "op": "move",
+          "id": "land-east-promenade",
+          "shape": {
+            "path": [
+              [
+                105,
+                -40
+              ],
+              [
+                105,
+                -12
+              ],
+              [
+                105,
+                -2
+              ],
+              [
+                107,
+                8
+              ],
+              [
+                107,
+                29
+              ],
+              [
+                106.3,
+                42
+              ],
+              [
+                106.3,
+                63
+              ],
+              [
+                105,
+                73
+              ],
+              [
+                105,
+                78
+              ],
+              [
+                108,
+                90.5
+              ],
+              [
+                108,
+                94.2
+              ],
+              [
+                108,
+                115
+              ],
+              [
+                108,
+                134
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "land-commons-east-gate",
+          "shape": {
+            "path": [
+              [
+                28,
+                5
+              ],
+              [
+                74,
+                5
+              ],
+              [
+                80,
+                5
+              ],
+              [
+                84,
+                3.2
+              ],
+              [
+                88.4,
+                0.5
+              ],
+              [
+                96.6,
+                0.5
+              ],
+              [
+                99.5,
+                4.1
+              ],
+              [
+                106,
+                3.95
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "land-south-avenue",
+          "shape": {
+            "path": [
+              [
+                -96,
+                90.5
+              ],
+              [
+                108,
+                90.5
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "land-harbour-approach",
+          "shape": {
+            "path": [
+              [
+                108,
+                134
+              ],
+              [
+                99,
+                139
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "land-resort-promenade",
+          "shape": {
+            "path": [
+              [
+                108,
+                134
+              ],
+              [
+                109.5,
+                135.2
+              ],
+              [
+                112.4,
+                139.8
+              ],
+              [
+                114.6,
+                141
+              ],
+              [
+                131,
+                141
+              ],
+              [
+                137.5,
+                141
+              ],
+              [
+                140,
+                139.8
+              ],
+              [
+                142,
+                136.4
+              ],
+              [
+                145,
+                133.3
+              ],
+              [
+                154.4,
+                133.9
+              ],
+              [
+                158,
+                128.5
+              ],
+              [
+                171,
+                128.5
+              ],
+              [
+                175,
+                133
+              ],
+              [
+                198,
+                133
+              ],
+              [
+                252,
+                130.4
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "east-lamp-109-2",
+          "p": [
+            110.3,
+            -0.2,
+            5
+          ]
+        },
+        {
+          "op": "move",
+          "id": "east-lamp-109-3",
+          "p": [
+            110.3,
+            -0.2,
+            20
+          ]
+        },
+        {
+          "op": "move",
+          "id": "east-lamp-109-7",
+          "p": [
+            111,
+            -0.2,
+            92
+          ]
+        },
+        {
+          "op": "move",
+          "id": "east-lamp-109-8",
+          "p": [
+            111,
+            -0.2,
+            111.2
+          ]
+        },
+        {
+          "op": "move",
+          "id": "lamp-district-45",
+          "p": [
+            96.75,
+            -0.2,
+            93.6
+          ]
+        },
+        {
+          "op": "move",
+          "id": "east-lamp-101-8",
+          "p": [
+            101.2,
+            -0.2,
+            132.6
+          ]
+        },
+        {
+          "op": "move",
+          "id": "place-region-park-playground",
+          "shape": {
+            "area": [
+              [
+                15,
+                97
+              ],
+              [
+                31,
+                97
+              ],
+              [
+                31,
+                109
+              ],
+              [
+                15,
+                109
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "park-playground-sand",
+          "shape": {
+            "area": [
+              [
+                14,
+                96.5
+              ],
+              [
+                30,
+                96.5
+              ],
+              [
+                30,
+                109
+              ],
+              [
+                14,
+                109
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "park-playground-fence",
+          "shape": {
+            "path": [
+              [
+                13,
+                95.5
+              ],
+              [
+                31,
+                95.5
+              ],
+              [
+                31,
+                110
+              ],
+              [
+                13,
+                110
+              ],
+              [
+                13,
+                95.5
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "park-climbing-frame",
+          "p": [
+            28,
+            0,
+            105
+          ]
+        },
+        {
+          "op": "move",
+          "id": "promenade-bench-2",
+          "p": [
+            25,
+            0,
+            106
+          ]
+        },
+        {
+          "op": "move",
+          "id": "park-slide",
+          "p": [
+            24,
+            0,
+            99.5
+          ]
+        },
+        {
+          "op": "move",
+          "id": "park-drinking-water",
+          "p": [
+            23,
+            0,
+            99
+          ]
+        },
+        {
+          "op": "move",
+          "id": "park-see-saw",
+          "p": [
+            19,
+            0,
+            106
+          ]
+        },
+        {
+          "op": "move",
+          "id": "park-swings",
+          "p": [
+            18,
+            0,
+            99
+          ]
+        },
+        {
+          "op": "move",
+          "id": "park-sandpit",
+          "p": [
+            16,
+            0,
+            107
+          ]
+        },
+        {
+          "op": "move",
+          "id": "land-farm-coast-lane",
+          "shape": {
+            "path": [
+              [
+                -96,
+                90.5
+              ],
+              [
+                -100,
+                90.5
+              ],
+              [
+                -103,
+                93
+              ],
+              [
+                -104,
+                101
+              ],
+              [
+                -104,
+                113
+              ],
+              [
+                -104,
+                132
+              ],
+              [
+                -97,
+                139
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "land-farm-wheat",
+          "shape": {
+            "area": [
+              [
+                -101,
+                95
+              ],
+              [
+                -85,
+                95
+              ],
+              [
+                -85,
+                110
+              ],
+              [
+                -90.5,
+                110
+              ],
+              [
+                -90.5,
+                100.5
+              ],
+              [
+                -97.5,
+                100.5
+              ],
+              [
+                -97.5,
+                110
+              ],
+              [
+                -101,
+                110
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "land-abbey-kitchen-garden",
+          "shape": {
+            "area": [
+              [
+                -180,
+                82
+              ],
+              [
+                -161.6,
+                82
+              ],
+              [
+                -161.6,
+                92
+              ],
+              [
+                -180,
+                92
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "land-canal-allotments-north",
+          "shape": {
+            "area": [
+              [
+                111.7,
+                -31
+              ],
+              [
+                115,
+                -31
+              ],
+              [
+                115,
+                0
+              ],
+              [
+                111.7,
+                0
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "land-canal-allotments-south",
+          "shape": {
+            "area": [
+              [
+                111.7,
+                31
+              ],
+              [
+                115,
+                31
+              ],
+              [
+                115,
+                51
+              ],
+              [
+                111.7,
+                51
+              ]
+            ]
+          }
+        },
+        {
+          "op": "place",
+          "name": "land-canal-allotments-middle",
+          "def": "core/garden-bed@1",
+          "shape": {
+            "area": [
+              [
+                111.7,
+                4
+              ],
+              [
+                115,
+                4
+              ],
+              [
+                115,
+                27
+              ],
+              [
+                111.7,
+                27
+              ]
+            ]
+          },
+          "params": {
+            "crop": "mixed",
+            "rows": 0.9
+          }
+        },
+        {
+          "op": "move",
+          "id": "lamp-street-36",
+          "p": [
+            35.25,
+            -0.2,
+            61.53
+          ]
+        },
+        {
+          "op": "move",
+          "id": "street-notice-board-noticeboard-3",
+          "p": [
+            59.25,
+            0,
+            44.6
+          ]
+        },
+        {
+          "op": "move",
+          "id": "street-bench-10",
+          "p": [
+            59.1,
+            0,
+            53.1
+          ]
+        },
+        {
+          "op": "move",
+          "id": "street-bench-12",
+          "p": [
+            59.15,
+            0,
+            47.7
+          ]
+        },
+        {
+          "op": "move",
+          "id": "street-birdbath-birdbath-2",
+          "p": [
+            70.15,
+            0,
+            63.5
+          ]
+        },
+        {
+          "op": "move",
+          "id": "street-wheelbarrow-4",
+          "p": [
+            62.8,
+            0,
+            52.6
+          ]
+        },
+        {
+          "op": "move",
+          "id": "street-watering-can-wateringcan-2",
+          "p": [
+            63.1,
+            0,
+            49.66
+          ]
+        },
+        {
+          "op": "move",
+          "id": "land-crossroads-link",
+          "shape": {
+            "path": [
+              [
+                238,
+                -20
+              ],
+              [
+                242,
+                -25
+              ],
+              [
+                246,
+                -25.6
+              ],
+              [
+                249.5,
+                -25.3
+              ],
+              [
+                253,
+                -26
+              ],
+              [
+                260,
+                -31
+              ],
+              [
+                267,
+                -29
+              ],
+              [
+                277,
+                -20
+              ],
+              [
+                283,
+                -11
+              ],
+              [
+                284,
+                -3
+              ],
+              [
+                285,
+                23
               ]
             ]
           }

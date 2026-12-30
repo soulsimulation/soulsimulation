@@ -24,6 +24,7 @@ import { pageWorldId } from '../inline-config.ts';
 import { captureTexturePreparation, compileModel, fitTextures, uploadTextures } from './texture-budget.ts';
 import { decodedImagesOf, fetchInWorker, warmAssetWorker } from './asset-fetch.ts';
 import { early } from './lazy-assets.ts';
+import { modelLoads } from './model-loads.ts';
 import { levelSource, placeModel, type PlacedModel } from './placed-models.ts';
 
 /** Whose loader reads the files: the one LiveWorld hands over, or the page's own, whose code comes with the first model (gltf-loader.ts). `key`: what a
@@ -68,12 +69,13 @@ function load(sha: string, prepare: (g: GLTF) => void, ready?: Promise<unknown>)
   // A download/resize may outlive its view. It may populate the shared asset cache, but must not prepare GPU work in
   // whichever unrelated world happens to be current when it finishes.
   const preparation = captureTexturePreparation();
-  const entry: { p: Promise<GLTF>; by: object | null; settled: boolean } = { p: download(r, assetUrl(sha), ready).then(async (g) => { stage('fit'); await fitTextures(g); stage('prepare'); prepare(g); stage('compile'); await compileModel(g, preparation); stage('upload'); await uploadTextures(g, preparation); stage('done'); return g; }), by: r.key, settled: false };
+  const entry: { p: Promise<GLTF>; by: object | null; settled: boolean } = { p: modelLoads.take(() => download(r, assetUrl(sha), ready).then(async (g) => { stage('fit'); await fitTextures(g); stage('prepare'); prepare(g); stage('compile'); await compileModel(g, preparation); stage('upload'); await uploadTextures(g, preparation); stage('done'); return g; })), by: r.key, settled: false };
   cache.set(sha, entry);
   // Only pending requests need their loader identity. A settled cache entry must not retain the old view through
   // GLTFLoader.manager's progress callbacks; the shared parsed asset itself remains reusable.
   entry.p.then(() => { entry.settled = true; entry.by = null; }, (e: unknown) => {
     if (cache.get(sha) !== entry) return;
+    stage('failed');
     if ((e as { name?: string })?.name === 'AbortError' || entry.by !== reader().key) { cache.delete(sha); return; }
     entry.settled = true; entry.by = null; failed.add(sha); setTimeout(() => { if (cache.get(sha) === entry) cache.delete(sha); failed.delete(sha); }, 30_000);
   });

@@ -2078,7 +2078,7 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
         },
     )]);
     let limits = super::amounts::Limits::default();
-    let made = |node: Id, kind: &str| {
+    let made_with = |stocks: &crate::forms::Stocks, node: Id, kind: &str| {
         let reserved: Vec<Id> = Vec::new();
         let out = super::amounts::Cx {
             view: View {
@@ -2096,7 +2096,7 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
             reserved: &reserved,
             used: &[],
             now: 0,
-            stocks: &stocks,
+            stocks,
             timed: &Default::default(),
             within_reach: &|_| None,
             pushed: &|_, _| None,
@@ -2125,6 +2125,7 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
             })
             .expect("a create")
     };
+    let made = |node: Id, kind: &str| made_with(&stocks, node, kind);
     // The pile's start is 3: its top is row 3 - 1 of the pile, the pool's row 4 + 2.
     assert_eq!(made(id(100), "t:book"), row(6));
     assert_eq!(
@@ -2139,6 +2140,17 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
     );
     assert!(made(id(101), "t:book").is_empty(), "no stock there");
     assert!(made(id(100), "t:mug").is_empty(), "not the stock's kind");
+    // #11584: with a pile given by the entry, the container no row names has one too, from where its own id says (its top
+    // the third row from there), and the one with a row keeps the row's.
+    let mut by_entry = stocks.clone();
+    let pile = by_entry[&id(100)].clone();
+    by_entry.by_entry.insert("e5:linen".into(), pile);
+    let from = by_entry.pile(id(101), "e5:linen").unwrap().offset;
+    assert_eq!(
+        made_with(&by_entry, id(101), "t:book"),
+        row((from + 2) % 10)
+    );
+    assert_eq!(made_with(&by_entry, id(100), "t:book"), row(6));
 }
 
 /// #6371 (A2, A4): a thing a form's `create` makes at world day 30 has each timed field of its kind written at that
@@ -3555,7 +3567,7 @@ fn a_refusal_for_no_room_says_the_amount_the_act_names_alone() {
     assert_eq!((b.things()[&pitcher], b.things()[&id(101)]), (400, 950));
 }
 
-/// #9728: every leave content ships (a dancer's, a drummer's, a chess player's), its thing gone since it started: each
+/// #9728: every leave content ships (a dancer's, a drummer's, a pianist's), its thing gone since it started: each
 /// effect is written at the body, or on what the body holds, or falls away; none is refused. Every other form that
 /// writes on its thing is refused `thing-missing`, one that takes a link down on its way too.
 #[test]
@@ -3643,7 +3655,7 @@ fn i9728_every_shipped_leave_goes_through_with_its_thing_gone() {
         mixed.len()
     );
     for what in [
-        "chess_table leave_white",
+        "piano stop",
         "drum_kit stop",
         "dance_floor stop_playing",
         "wardrobe step_out",

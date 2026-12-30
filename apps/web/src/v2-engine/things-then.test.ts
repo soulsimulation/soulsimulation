@@ -5,9 +5,11 @@ import { WorldModel } from '@souls/world-compiler';
 import { CreatorKinds, entityId } from './creator-kinds.ts';
 import { groundTime } from './ground-time.ts';
 import { nodeRec } from './history-nodes.ts';
+import { setKindEntries } from './kind-entries.ts';
 import type { NodeRec } from './source/source.ts';
+import { CarriedParts } from './take-parts.ts';
 import { setKindFields } from './world-state.ts';
-import { changesIn, picturesOf, ThingsPast, thingsThen, type PastWindow, type Picture, type ThenHost } from './things-then.ts';
+import { changesIn, fieldsSet, picturesOf, slowestKind, ThingsPast, thingsThen, type PastWindow, type Picture, type ThenHost } from './things-then.ts';
 
 const Q = 2 ** 30, bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
 const node = (id: string, kind: string, pos: number[] = [0, 0, 0], extra = {}) => ({ id, kind, parent: 'root', pos: pos.map((v) => v * 1e6), rot: [Q, 0, 0, 0], slot: null, ...extra }) as unknown as NodeRec;
@@ -72,6 +74,24 @@ test('a thing that is gone today is drawn by its kind, a thing of the world\'s o
   const made = p.get(entityId('a.1'))!, own = p.get('e_abcd1234')!;
   assert.deepEqual([made.e.p, made.defs.length, made.defs[0].ref === made.e.def], [[2, 0, -1], 1, true]);
   assert.deepEqual([own.e.p, own.defs[0].ref === own.e.def], [[3, 0, 0], true]);
+});
+
+test('#11865: a thing that is gone is drawn also when no thing of its kind is left today: a part by its own entry, another by the build\'s look of it', () => {
+  const entry = (kind: string, part: boolean) => bytes({ format: 'souls-entry/1', kind, owner: 'thing', geometry: { bounds_mm: [100, 2000, 100] }, ...(part ? { points: { grip: { role: 'grip', at_mm: [0, 300, 0] } }, loose: { mass_g: 9000 } } : {}), looks: { shape: { shapes: [{ kind: 'box', at: [0, 1000, 0], size: [100, 2000, 100], tint: 'wood' }], palette: { wood: '#9a6044' } } } });
+  const then = world(node('p.1', 'x:upstand@aa', [2, 0, -1]), node('p.2', 'x:wigwag@bb', [3, 0, 0])), now = world(node('a.9', 'x:house', [5, 0, 5]));
+  const parts = new CarriedParts({ apply: () => assert.fail('today\'s page is told nothing') }, new Map([['x:upstand', entry('x:upstand', true)], ['x:wigwag', entry('x:wigwag', false)]])).fork();
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), of = (shape?: (kind: string) => unknown) => picturesOf(new Set(['p.1', 'p.2']), then, now, model as never, undefined, shape);
+  assert.deepEqual([...of().values()].filter((p) => p.defs.length).length, 0, 'nobody says what they looked like');
+  const drawn = of((kind) => parts.shapeOf(kind)), post = drawn.get(entityId('p.1'))!, stool = drawn.get(entityId('p.2'))!;
+  assert.deepEqual([post.e.p, post.defs[0]?.ref === post.e.def, stool.e.p, stool.defs[0]?.ref === stool.e.def], [[2, 0, -1], true, [3, 0, 0], true]);
+  // the world's own record of a kind of the build is its name alone, with nothing in it
+  const named = [then, now].map((w) => new Map([...w, ...['x:upstand@aa', 'x:wigwag@bb'].map((k, i) => [`k.${i}`, { ...node(`k.${i}`, 'souls:kind', [0, 0, 0]), parent: null, defines: k, entry: new Uint8Array(0) }] as const)])), again = picturesOf(new Set(['p.1', 'p.2']), named[0] as never, named[1] as never, model as never, undefined, (kind) => parts.shapeOf(kind));
+  assert.deepEqual([again.get(entityId('p.1'))?.defs.length, again.get(entityId('p.2'))?.defs.length], [1, 1], 'a name alone says nothing of its looks');
+  // and so on the page: both stand where they stood
+  const from = { changes: [], parts: { recorded: { *nodesAt() { yield* then.values(); }, hasSamples: () => false }, shapeOf: (kind: string) => parts.shapeOf(kind) } } as unknown as PastWindow, asked: Picture[] = [];
+  const host: ThenHost = { worldNow: () => model as never, draws: () => false, near: () => true, pictureThen: (p) => { asked.push(p); return { object: { userData: {} } as never, dispose: () => {} }; } };
+  const out = new ThingsPast(() => now).at(1e6, host, from, {}, {}, () => 0);
+  assert.deepEqual([out[`${entityId('p.1')}@then`]?.pose!.p, out[`${entityId('p.2')}@then`]?.pose!.p, asked.length], [[2, 0, -1], [3, 0, 0], 2]);
 });
 
 /** A window with the bath there until 5 s, when it was moved; today it is gone and a house stands. */
@@ -259,4 +279,90 @@ test('a thing of a creator’s own kind that had a size of its own is, in the pa
   const then = world(node('k', 'souls:kind', [0, 0, 0], { defines: kind, entry }), node('l', kind, [3, 0, 0], { origin: 'e_abcd1234', scale: 1_500_000 })), now = world(node('k', 'souls:kind', [0, 0, 0], { defines: kind, entry }));
   const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), p = picturesOf(new Set(['l']), then, now, model as never).get('e_abcd1234')!;
   assert.match(p.e.def, /^v2-mine-lantern-/); assert.ok(p.defs.some((d) => d.ref === p.e.def)); assert.equal(p.e.s, 1.5);
+});
+
+/** A gate that takes 4 s to rise, looked back on; field 40 is one its picture does not show. */
+function gateHouse() {
+  const { host, own, eid } = house(), def = { ref: 'gate', state: { open: { type: 'bool' } }, make: { kind: 'gen', args: { looks_table: [{ part: 'bars', field: 'open', do: 'slide', axis: 'y', at: { true: 3000, false: 0 }, over_us: 4e6 }] } } };
+  const id = eid('p.1'), entities = new Map([[id, { id, def: 'gate', in: { parent: 'world' }, p: [1, 0, 1], state: { open: true } }]]), made: Picture[] = [], placed: number[] = [];
+  const h = { ...host, worldNow: () => ({ entities, defs: { has: () => true }, resolvedDef: () => def }), pictureThen: (p: Picture) => { made.push(p); return { object: { userData: {} }, dispose() {}, at: (us: number) => placed.push(us) }; } } as unknown as ThenHost;
+  const rec = (open: number, count = 0) => own('p.1', 'gate', { 6: open, 40: count }), kinds = { stateOf: (n: { fields?: Record<number, number> }) => ({ open: !!n.fields?.[6] }) };
+  const window = (steps: [number, NodeRec][]) => {
+    const at = (us: number) => [...steps].reverse().find(([t]) => t <= us)![1], bundle = { start: 0, nodes: [steps[0][1]], timeline: { from: 0, transitions: steps.slice(1).map(([t, n]) => ({ at: t, nodes: [n], removed: [], samples: [] })) } } as never;
+    return { changes: changesIn(bundle), sets: fieldsSet(bundle, new Map(), false), parts: { recorded: { *nodesAt(us: number) { yield root; yield at(us); }, nodeAt: (_: string, us: number) => at(us), hasSamples: () => false } } } as unknown as PastWindow;
+  };
+  return { h, id, rec, kinds, window, made, placed };
+}
+test('#11563: a gate that was rising is a picture of its own until it is up, though it is open today; it is told each moment shown', () => {
+  const { h, id, rec, kinds, window, made, placed } = gateHouse(), past = new ThingsPast(() => world(rec(1)), () => kinds as never), from = window([[0, rec(0)], [10e6, rec(1)]]);
+  let ms = 0; const show = (us: number) => past.at(us, h, from, {}, {}, () => (ms += 0.01))[`${id}@then`];
+  assert.ok(show(9e6)); assert.deepEqual([made[0].e.state!.open, made[0].before], [false, undefined], 'shut, and nothing before it is known');
+  assert.ok(show(11e6)); assert.deepEqual([made[1].e.state!.open, made[1].before], [true, { state: { open: false }, since: 10e6 }], 'today\'s stands open at once: not it');
+  show(12e6); show(12e6); show(10.5e6);
+  assert.deepEqual([made.length, placed.slice(-4)], [2, [11e6, 12e6, 12e6, 10.5e6]], 'paused and backwards with the one picture');
+  ms += 600; assert.equal(show(15e6), undefined, 'it is up: today\'s picture is the same again');
+});
+test('#11563: a field its picture does not show, set while the gate rises, begins nothing', () => {
+  const { h, rec, kinds, window, made } = gateHouse(), past = new ThingsPast(() => world(rec(1)), () => kinds as never), from = window([[0, rec(0)], [10e6, rec(1)], [11e6, rec(1, 7)]]);
+  past.at(12e6, h, from, {}, {}, () => 0); assert.equal(made[0].before!.since, 10e6);
+});
+test('#11563: a creator\'s gate that is gone today rises as it did', () => {
+  const entry = { format: 'souls-entry/1', kind: 'x:gate', owner: 'thing', geometry: { bounds_mm: [2000, 3000, 200] }, state: { open: { n: 40, type: 'bool', default: false } },
+    looks: { shape: { shapes: [{ kind: 'box', at: [0, 1500, 0], size: [2000, 3000, 100], role: 'gate' }] }, table: [{ part: 'gate', field: 'open', do: 'slide', axis: 'y', at: { true: 3000, false: 0 }, over_us: 4e6 }] } };
+  const kind = node('k', 'souls:kind', [0, 0, 0], { defines: 'x:gate@aa', entry: bytes(entry) }), rec = (open: number) => node('g.7', 'x:gate@aa', [2, 0, -1], { fields: { 40: open } }), made: Picture[] = [];
+  const kinds = new CreatorKinds(); kinds.apply([kind], []);
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), h = { worldNow: () => model, draws: () => false, near: () => true, pictureThen: (p: Picture) => { made.push(p); return { object: { userData: {} }, dispose() {} }; } } as unknown as ThenHost;
+  const from = { changes: [10e6], sets: [{ id: 'g.7', at: 10e6, was: rec(0) }], parts: { recorded: { *nodesAt() { yield root; yield rec(1); }, nodeAt: () => rec(1), hasSamples: () => false } } } as unknown as PastWindow;
+  new ThingsPast(() => world(kind), () => kinds).at(12e6, h, from, {}, {}, () => 0);
+  assert.deepEqual([made.length, made[0]?.e.state?.open, made[0]?.before?.since, made[0]?.before?.state.open], [1, true, 10e6, false]);
+});
+test('#11563: what a bundle leaves is what the next is read against, but for hours that are kept in part; how long the slowest kind takes is read from the kinds', () => {
+  const b = (start: number, open: number) => ({ start, nodes: [node('p', 'x:gate', [0, 0, 0], { fields: { 6: open } }), node('s', 'x:body', [0, 0, 0], { soul: 's', fields: { 6: open } })] }) as never, known = new Map<string, NodeRec>();
+  assert.deepEqual(fieldsSet(b(0, 0), known, false), []);
+  assert.deepEqual(fieldsSet(b(60e6, 1), known, true).map((f) => [f.id, f.at, f.was.fields]), [['p', 60e6, { 6: 0 }]]);
+  assert.deepEqual(fieldsSet(b(120e6, 0), known, false), [], 'nobody knows when');
+  const kind = (over_us: number) => node('k', 'souls:kind', [0, 0, 0], { defines: 'x:gate@a', entry: bytes({ looks: { table: [{ part: 'bars', over_us }] } }) });
+  assert.deepEqual([slowestKind([kind(4e6), kind(24e6), root]), slowestKind([root]), slowestKind([kind(600e6)])], [24e6, 0, 60e6]);
+  setKindEntries(new Map([['eden:car_lift', bytes({ looks: { table: [{ part: 'deck', over_us: 8e6 }] } })]]));
+  try { assert.deepEqual([slowestKind([node('l', 'eden:car_lift@3', [0, 0, 0]), kind(4e6)]), slowestKind([node('l', 'eden:car_lift@3', [0, 0, 0]), kind(24e6)]), slowestKind([root])], [8e6, 24e6, 0], 'the library\'s kinds too'); } finally { setKindEntries(new Map()); }
+});
+
+test('#11518: a pier laid, taken away and another laid: each moment has the planks of then', () => {
+  const planks = (half: number): [number, number[][]][] => Array.from({ length: 3 }, (_, i) => [i * 50, [[half, i * 1500], [-half, i * 1500], [-half, i * 1500 + 1500], [half, i * 1500 + 1500]]]);
+  const pier = (id: string, x: number, half: number) => [
+    node(`${id}.1`, 'eden:pier', [0, 0, 0], { line: [[x * 1000, 0], [x * 1000, 4500]], lineWidth: half * 2 }),
+    node(`${id}.2`, 'eden:floor', [x, 0.15, 0], { parent: `${id}.1`, fields: { 173: 1 }, surfaces: planks(half) })];
+  const first = pier('a', 10, 4500), second = pier('b', 20, 1000), now = world(...second), eid = (id: string) => entityId(`${id}.1`);
+  const window = { changes: [5e6, 8e6], parts: { recorded: { *nodesAt(us: number) { yield root; if (us < 5e6) yield* first; if (us >= 8e6) yield* second; }, hasSamples: () => false } } } as unknown as PastWindow;
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), pictures: Picture[] = [];
+  const host: ThenHost = { worldNow: () => model as never, draws: (id) => id === eid('b'), near: () => true, pictureThen: (p) => { pictures.push(p); return { object: { userData: { laid: true } } as never, dispose() {} }; } };
+  const past = new ThingsPast(() => now), at = (us: number) => past.at(us, host, window, {}, {}, () => 0);
+  const one = at(1e6);
+  assert.equal(one[eid('b')].pose, null, 'today\'s pier did not stand yet');
+  const laid = one[`${eid('a')}@then`].e!.params?.planks as unknown as { y: number; ring: number[][] }[];
+  assert.deepEqual(laid?.map((k) => k.y), [0.15, 0.2, 0.25], 'as the world had laid it');
+  assert.deepEqual(laid[0].ring, [[14.5, 0], [5.5, 0], [5.5, 1.5], [14.5, 1.5]], '9 m wide');
+  assert.deepEqual(at(6e6), { [eid('b')]: { pose: null } }, 'between the two: none');
+  assert.deepEqual([at(9e6), past.at(null, host, null), pictures.length], [{}, {}, 1], 'then today\'s own');
+});
+
+test('#12178: a thing a creator placed is drawn like the world\'s own of its kind only where that one stood then; one taken away and back since does not lend its look', () => {
+  const placed = node('new', 'eden:carousel@1', [0, 0, 0]), own = node('old', 'eden:carousel@1', [0, 0, 0], { origin: 'round' });
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' });
+  model.entities.set('round', { id: 'round', def: 'mine-round@1', in: { parent: 'world' }, p: [0, 0], r: 0 } as never);
+  const def = (then: ReturnType<typeof world>) => picturesOf(new Set(['new']), then, world(own), model as never).get(entityId('new'))?.e.def;
+  assert.equal(def(world(placed, own)), 'mine-round@1', 'both stood there');
+  assert.equal(def(world(placed)), 'core-carousel@1', 'the world\'s own was away then: as the library has it');
+  assert.equal(def(world(placed, { ...own, gone: true } as never)), 'core-carousel@1', 'or out of the world for that time');
+});
+
+test('#11518: the ground is raised under a pier that is gone today: each moment has the planks laid then', () => {
+  const pier = (up: number) => [node('a.1', 'eden:pier', [0, 0, 0], { line: [[10_000, 0], [10_000, 1500]], lineWidth: 2_000 }),
+    node('a.2', 'eden:floor', [10, 0.15, 0], { parent: 'a.1', fields: { 173: 1 }, surfaces: [[up, [[1000, 0], [-1000, 0], [-1000, 1500], [1000, 1500]]]] })];
+  const window = { changes: [5e6], parts: { recorded: { *nodesAt(us: number) { yield root; yield* pier(us < 5e6 ? 0 : 700); }, hasSamples: () => false } } } as unknown as PastWindow;
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), pictures: Picture[] = [];
+  const host: ThenHost = { worldNow: () => model as never, draws: () => false, near: () => true, pictureThen: (p) => { pictures.push(p); return { object: { userData: { laid: true } } as never, dispose() {} }; } };
+  const past = new ThingsPast(() => world()), height = (us: number) => (past.at(us, host, window, {}, {}, () => 0)[`${entityId('a.1')}@then`].e!.params?.planks as unknown as { y: number }[])[0].y;
+  assert.deepEqual([height(1e6), height(6e6), height(2e6)], [0.15, 0.85, 0.15]);
+  assert.equal(pictures.length, 2, 'and each is made once');
 });

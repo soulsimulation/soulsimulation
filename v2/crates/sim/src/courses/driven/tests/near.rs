@@ -174,7 +174,7 @@ fn with_no_way_to_any_place_there_it_is_named_one_it_can_come_to() {
         };
         assert!(named[0].abs() > 9 * M || (named[1] - 19 * M).abs() > 9 * M);
         let end = end_of(comes(&ground, &car(), from, named, &kept), what);
-        assert!(off(end.at, named) <= SQUARE / 2, "{what}: {end:?}");
+        assert!(off(end.at, named) <= M, "{what}: {end:?}");
         outside = Some(named);
     }
     let ground = cut_square(40 * M, &yard, None);
@@ -234,4 +234,38 @@ fn on_a_road_they_stand_one_behind_the_other() {
     there.push(parked(&car(), other));
     let third = comes(&ground, &car(), east(-80), to, &there);
     assert!(matches!(third, Found::Taken(Some(_))), "{third:?}");
+}
+
+/// Where it comes close to its place and would only turn about there to come to the very point, it ends there, a metre off
+/// at most: it comes wherever it comes so to the point itself.
+#[test]
+fn close_to_its_place_it_does_not_turn_about() {
+    let (mut ways, mut beside) = (0, 0);
+    for n in 0..6 {
+        for make in [car(), sofa()] {
+            let Some((ground, from, what)) = super::parked(n, &make) else {
+                continue;
+            };
+            let mut d = Dice(n + 5);
+            for _ in 0..3 {
+                let to = [0, 1].map(|_| d.roll(-20_000, 20_000) * 1_000);
+                let new = || {
+                    let s = Search::new(ground.clone(), make.clone(), from, to);
+                    s.near(NEAR, Arc::default())
+                };
+                let (point, found) = (ends(new().exact()), ends(new()));
+                let what = format!("{n} ({what}) to {to:?}");
+                let Found::Way(way) = &found else {
+                    assert_eq!(point, found, "{what}");
+                    continue;
+                };
+                assert!(off(way[way.len() - 1].at, to) <= NEAR, "{what}");
+                drives(&ground, &make, way);
+                ways += 1;
+                beside += usize::from(point != found);
+            }
+        }
+    }
+    println!("driven: {ways} ways, {beside} of them end beside the point");
+    assert!(ways > 10 && beside > 0);
 }

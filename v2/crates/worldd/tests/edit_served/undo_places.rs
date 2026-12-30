@@ -67,7 +67,7 @@ impl Seats {
         member_bay::edit_from(&self.w, &self.socket, self.author, self.seq(), ops, true)
     }
 
-    fn asks(&self, asked: &Asked) -> Got {
+    pub(super) fn asks(&self, asked: &Asked) -> Got {
         member_bay::asks_from(&self.w, &self.socket, self.author, self.seq(), asked)
     }
 
@@ -80,7 +80,7 @@ impl Seats {
     }
 
     /// An undo or a redo that is done.
-    fn does(&self, what: &str, asked: &Asked) {
+    pub(super) fn does(&self, what: &str, asked: &Asked) {
         let got = self.asks(asked);
         assert_eq!(got.kind, 1, "{what}: {got:?}");
     }
@@ -101,7 +101,7 @@ impl Seats {
         )
     }
 
-    fn spot(&self, [x, z]: [i64; 2]) -> Spot {
+    pub(super) fn spot(&self, [x, z]: [i64; 2]) -> Spot {
         Spot {
             slot: None,
             position: v3((self.at.0 + x) * M, 0, (self.at.1 + z) * M),
@@ -345,7 +345,7 @@ impl Seats {
     }
 
     /// `ops` as an edit, or with `check` as one that is checked only.
-    fn sends_it(&self, ops: Vec<Op>, check: bool) -> UnixStream {
+    pub(super) fn sends_it(&self, ops: Vec<Op>, check: bool) -> UnixStream {
         let planned = served_copy(&self.w).0.version();
         let bytes = edit_batch_intent(&self.w, self.author.1, self.seq(), planned, ops);
         let mut i = Intent::read(&bytes).unwrap();

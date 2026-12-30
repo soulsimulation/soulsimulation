@@ -66,16 +66,75 @@ test('start refused twice, then good: exactly one alert, then one recovery', asy
   assert.equal(sent.length, 2, sent.join('\n'));
   assert.match(sent[0], /^Souls alert: the canary Soul cannot act on production \(2 runs in a row; the last failed at start: token\.refused\)/);
   assert.match(sent[1], /^Souls recovered: the canary Soul acts on production again \(signed in in 2\.1 s, receipt in 1\.6 s\)/);
-  assert.deepEqual(state, { failed: 0, told: false });
+  assert.deepEqual(state, { failed: 0, told: false, at: null });
   // The detail's words are never in a line or a message.
   assert.ok(!JSON.stringify(lines).includes('refused this Soul'));
 });
 
-test('a long failure sends nothing after its first message', () => {
-  let state = {}, n = 0;
-  for (let i = 0; i < 10; i++) { const d = decide(state, { ok: false, step: 'act', refusal: 'timeout' }); n += d.message ? 1 : 0; state = d.state; }
-  assert.equal(n, 1);
-  assert.deepEqual(state, { failed: 10, told: true });
+test('a long failure is told once, then once more each day it lasts, and its end once', () => {
+  const t0 = Date.parse('2026-12-07T12:00:00Z'), at = (i) => new Date(t0 + i * 300_000).toISOString();
+  let state = {};
+  const sent = [];
+  for (let i = 0; i < 3 * 288; i++) { const d = decide(state, { at: at(i), ok: false, step: 'act', refusal: 'intent.stale-seq' }); if (d.message) sent.push([i, d.message]); state = d.state; }
+  assert.deepEqual(sent.map(([i]) => i), [1, 289, 577]);
+  assert.match(sent[0][1], /the canary Soul cannot act on production \(2 runs in a row; the last failed at act: intent\.stale-seq\)/);
+  assert.match(sent[1][1], /the canary Soul still cannot act on production \(290 runs in a row; the last failed at act: intent\.stale-seq\)/);
+  assert.deepEqual(state, { failed: 864, told: true, at: at(577) });
+  const good = decide(state, { at: at(864), ok: true, signin_s: 4, receipt_s: 2 });
+  assert.match(good.message, /^Souls recovered/);
+  assert.deepEqual(good.state, { failed: 0, told: false, at: null });
+});
+
+test('a failure told before its time was kept is told again at once', () => {
+  const d = decide({ failed: 2700, told: true }, { at: '2026-12-29T12:00:00.000Z', ok: false, step: 'act', refusal: 'intent.stale-seq' });
+  assert.match(d.message, /still cannot act on production \(2701 runs in a row/);
+  assert.equal(d.state.at, '2026-12-29T12:00:00.000Z');
+  assert.equal(d.kept.at, null, 'not delivered: due again on the next run');
+});
+
+test('--last ends with 1 and names the refusal when the newest run failed, with 0 when it was good or there is none', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'canary-')), out = join(dir, 'canary.jsonl');
+  const last = () => spawnSync(process.execPath, [CANARY, '--last', '--out', out], { encoding: 'utf8' });
+  assert.equal(last().status, 0);
+  const now = new Date().toISOString(), bad = JSON.stringify({ at: now, ok: false, step: 'act', refusal: 'intent.stale-seq' }), good = JSON.stringify({ at: now, ok: true });
+  writeFileSync(out, `${good}\n${bad}\n`);
+  const r = last();
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /^::error title=[^:]+::the last run failed at act: intent\.stale-seq/);
+  writeFileSync(out, `${bad}\n${good}\n`);
+  assert.equal(last().status, 0);
+  // Taken only at the second try: the Soul acts, and the job is red under its own words.
+  writeFileSync(out, `${good}\n${JSON.stringify({ at: now, ok: true, first: 'intent.stale-seq' })}\n`);
+  const second = last();
+  assert.equal(second.status, 1);
+  assert.match(second.stdout, /^::error title=[^:]+::first act refused \(intent\.stale-seq\), second taken/);
+});
+
+const TOO_LOW = { ok: false, phase: 'refused', reason: 'intent.stale-seq', code: 'intent.stale-seq' };
+const acts = (c) => c.calls.filter((x) => x.startsWith('act '));
+
+test('the first act refused as numbered too low, the second taken: the Soul acts, and the line keeps the first refusal', async () => {
+  let n = 0;
+  const c = client({ act: () => (++n === 1 ? TOO_LOW : { ok: true, phase: 'done' }) });
+  const line = await once(c);
+  assert.deepEqual([line.ok, line.step, line.refusal, line.first, line.receipt_s], [true, null, null, 'intent.stale-seq', 1.6]);
+  assert.equal(acts(c).length, 2);
+  assert.equal(c.calls.at(-1), 'quit');
+  const at = '2026-12-07T11:00:00.000Z';
+  assert.match(decide({ failed: 9, told: true, at }, line).message, /^Souls recovered: .*, but only at the second try: its first act was refused \(intent\.stale-seq\)\.$/);
+  assert.equal(decide({}, line).message, null);
+});
+
+test('refused as numbered too low twice: failed, and never a third act', async () => {
+  const c = client({ act: TOO_LOW }), line = await once(c);
+  assert.deepEqual([line.ok, line.step, line.refusal, line.first, acts(c).length], [false, 'act', 'intent.stale-seq', 'intent.stale-seq', 2]);
+});
+
+test('any other refusal, and an act with no end, are never sent again', async () => {
+  for (const act of [{ ok: false, phase: 'refused', code: 'intent.expired' }, { ok: false, phase: 'refused', code: 'agent.replaced' }, { ok: true, phase: 'running', stillRunning: true }, 'hang']) {
+    const c = client({ act }), line = await once(c);
+    assert.deepEqual([line.ok, line.first, acts(c).length], [false, undefined, 1], JSON.stringify(act));
+  }
 });
 
 test('one failure alone sends no message, and neither does the good run after it', async () => {
@@ -119,7 +178,7 @@ test('a sink that fails: the message goes on the next run', async () => {
   const good = sink(`file:${join(dir, 'sent.jsonl')}`);
   const failing = async () => false;
   let state = {};
-  const bad = { ok: false, step: 'start', refusal: 'http-502' };
+  const bad = { at: '2026-12-07T12:00:00.000Z', ok: false, step: 'start', refusal: 'http-502' };
   for (const [line, send] of [[bad, good], [bad, failing], [bad, good], [bad, good]]) {
     const d = decide(state, line);
     const delivered = d.message ? await send(d.message) : true;
@@ -144,8 +203,8 @@ test('daySummary over a day of lines', () => {
     lines.push({ at, ok, step: ok ? null : 'act', refusal: ok ? null : 'timeout', signin_s: 2, receipt_s: ok ? 1 + (i % 4) : null, ...(i % 24 === 0 ? { woke: true } : {}) });
   }
   lines.push({ at: '2026-12-08T00:00:10.000Z', ok: true, receipt_s: 99 });
-  assert.deepEqual(daySummary(lines, '2026-12-07'), { day: '2026-12-07', runs: 288, failures: 6, receipt_median_s: 2, receipt_worst_s: 4, woke_share: 0.04 });
-  assert.deepEqual(daySummary(lines, '2026-12-01'), { day: '2026-12-01', runs: 0, failures: 0, receipt_median_s: null, receipt_worst_s: null, woke_share: null });
+  assert.deepEqual(daySummary(lines, '2026-12-07'), { day: '2026-12-07', runs: 288, failures: 6, first_acts_refused: 0, receipt_median_s: 2, receipt_worst_s: 4, woke_share: 0.04 });
+  assert.deepEqual(daySummary(lines, '2026-12-01'), { day: '2026-12-01', runs: 0, failures: 0, first_acts_refused: 0, receipt_median_s: null, receipt_worst_s: null, woke_share: null });
 });
 
 test('--day prints the day\'s summary from canary.jsonl; lines older than eight days are dropped on reading', () => {
@@ -155,11 +214,11 @@ test('--day prints the day\'s summary from canary.jsonl; lines older than eight 
     { at: '2026-11-20T10:00:00.000Z', ok: true, receipt_s: 9 },
     { at: '2026-12-06T10:00:00.000Z', ok: true, receipt_s: 1.5 },
     { at: '2026-12-06T10:05:00.000Z', ok: false, step: 'status', refusal: 'not-connected', receipt_s: null },
-    { at: '2026-12-06T10:10:00.000Z', ok: true, receipt_s: 2.5, woke: true },
+    { at: '2026-12-06T10:10:00.000Z', ok: true, first: 'intent.stale-seq', receipt_s: 2.5, woke: true },
   ].map((l) => JSON.stringify(l)).join('\n') + '\nnot json\n');
   const r = spawnSync(process.execPath, [CANARY, '--day', '2026-12-06', '--out', out], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(JSON.parse(r.stdout), { day: '2026-12-06', runs: 3, failures: 1, receipt_median_s: 2, receipt_worst_s: 2.5, woke_share: 0.33 });
+  assert.deepEqual(JSON.parse(r.stdout), { day: '2026-12-06', runs: 3, failures: 1, first_acts_refused: 1, receipt_median_s: 2, receipt_worst_s: 2.5, woke_share: 0.33 });
   assert.equal(readLines(out, Date.parse('2026-12-07T00:00:00Z')).length, 3);
 });
 

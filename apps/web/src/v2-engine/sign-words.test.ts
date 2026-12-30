@@ -169,10 +169,20 @@ function borrower(kind: string, borrows: string, def: typeof LIB[number]) {
     return entities.get(eid)!.state as Json | undefined;
   };
 }
+test('#11612: a thing with a part that hangs is drawn by its own shape where the older model has none that does, and by that model where it has', () => {
+  type Shapes = { args: { shapes: { role?: string }[] } };
+  const swinging = (d: { make?: unknown }) => (d.make as Shapes).args.shapes.some((s) => s.role === 'hang');
+  // a town's swing of boxes that stand still (the world's own def), and one a creator puts down there beside it
+  const boxes = { ...newest('eden:swings'), ref: 'sea-swing@1', name: 'sea-swing', make: { kind: 'gen', gen: 'kit/2', args: { v: 2, shapes: [{ kind: 'box', at: [0, 1.5, 0], size: [3, 3, 1], tint: 'pole' }] } } } as typeof LIB[number];
+  const town = page('sea_swing', 'e_0badcafe', boxes); town.feed({});
+  assert.notEqual(town.def().ref, boxes.ref); assert.ok(swinging(town.def())); assert.equal(town.feed({}), undefined, 'and it stays so');
+  const put = page('sea_swing', undefined, boxes); put.feed({}); assert.ok(swinging(put.def()));
+  for (const origin of ['e_0badcafe', undefined]) { const lib = newest('eden:swings'), p = page('swings', origin, lib); p.feed({}); assert.ok(swinging(lib)); assert.equal(p.def().ref, lib.ref, 'the library\'s swings go to and fro themselves'); }
+});
 test('a thing that borrows another kind\'s entry shows the words an act writes there; its own words always win', () => {
   const easel = LIB.find((d) => d.ref === 'core-easel@2') ?? LIB.find((d) => d.name === 'core-easel')!, f = entry('mural_panel').state!;
-  assert.equal(ENTRIES.has('eden:easel'), false, 'it has no entry of its own');
-  const says = borrower('eden:easel', 'eden:mural_panel', easel), work = '🟦　🟦\n　🟥';
+  assert.equal(ENTRIES.has('eden:garden_bed'), false, 'it has no entry of its own');
+  const says = borrower('eden:garden_bed', 'eden:mural_panel', easel), work = '🟦　🟦\n　🟥';
   assert.deepEqual(says({}), { media: '', text: '', blank: true, title: '' }, 'empty until somebody paints on it');
   assert.deepEqual(says({ [f.picture.n]: work, [f.title.n]: 'Signal' }), { media: '', text: work, blank: false, title: 'Signal' });
   assert.deepEqual(says({ [f.picture.n]: null, [f.title.n]: null }), { media: '', text: work, blank: false, title: 'Signal' }, 'words not here yet leave what is drawn');
@@ -183,6 +193,18 @@ test('a thing that borrows another kind\'s entry shows the words an act writes t
   // and one that borrows an entry no act writes in keeps the pictures it came with
   const wall = borrower('eden:gallery_wall', 'eden:screen', easel);
   assert.equal(wall({}), undefined);
+});
+
+test('#11766: the easel shows what is painted on it by its own entry, and what was painted while it borrowed the wall panel\'s', () => {
+  const easel = newest('eden:easel'), own = entry('easel').state!, was = entry('mural_panel').state!, work = '🟦　🟦\n　🟥';
+  assert.deepEqual([own.picture.n, own.title.n], [was.picture.n, was.title.n], 'a painting is kept under the numbers it was saved by');
+  for (const [goes, f] of [['eden:easel', own], ['eden:mural_panel', was]] as const) {
+    const says = borrower('eden:easel', goes, easel);
+    assert.deepEqual(says({}), { media: '', text: '', blank: true, title: '' }, `${goes}: empty until somebody paints on it`);
+    assert.deepEqual(says({ [f.picture.n]: work, [f.title.n]: 'Signal' }), { media: '', text: work, blank: false, title: 'Signal' }, goes);
+    assert.deepEqual(says({ [f.picture.n]: null, [f.title.n]: null }), { media: '', text: work, blank: false, title: 'Signal' }, `${goes}: words not here yet leave what is drawn`);
+    assert.equal(says({ [f.picture.n]: '🟩\n🟩' })!.text, '🟩\n🟩', `${goes}: painted over`);
+  }
 });
 
 /** Kinds whose entry has words for everyone and no face, with no library sign either: nothing on the page can show them

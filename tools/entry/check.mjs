@@ -27,6 +27,12 @@ export const KINDS_DIR = join(ROOT, 'content/kinds');
 const GRIPLESS = JSON.parse(readFileSync(new URL('./cases/no-crew-grips.json', import.meta.url), 'utf8'));
 export const NO_CREW_GRIPS = Object.freeze(Object.values(GRIPLESS).filter(Array.isArray).flat());
 
+/** Acts of the library in which a Soul stands still (`kind form`): where that is right, and where its own moves are still to be written.
+ *  The second list only gets shorter (its ceiling: stands-still.test.mjs). */
+export const STANDS_STILL = Object.freeze(JSON.parse(readFileSync(new URL('./cases/stands-still.json', import.meta.url), 'utf8')));
+const STILL_LISTED = new Set([...Object.keys(STANDS_STILL.right), ...Object.keys(STANDS_STILL.still_to_write)]);
+const STILL_US = 10_000_000;
+
 export const RULES = Object.freeze({
   exact: 'needs are plain data and exact: no float, nothing in ticks',
   targets: 'the act names every thing: a named argument, a ranked fallback or a described target from the closed list',
@@ -52,6 +58,7 @@ export const WARNINGS = Object.freeze({
   'seat-holds-thing': 'an act that seats a Soul and also changes its thing keeps every other act off the whole thing from the walk to it on',
   'part-any-place': 'an act\'s "part" that lists no choices offers every place of the thing: its seats, points and areas alike',
   'place-names-larger': 'a place names a kind larger than the room it states: it takes that kind all the same',
+  'stands-still': 'an act that keeps a Soul standing for ten seconds or more with no move of its own: it is seen to do nothing',
   'slot-renumbered': 'a release gave a slot of this kind another number, so worlds made before it keep the kind\'s old entry',
 });
 
@@ -200,7 +207,8 @@ function rules(entry) {
 
 /** Every chain of needs has a way out. A form is reachable when the state its needs ask for can be reached from the
  *  defaults through reachable forms (a timer form also needs a reachable form to arm it). A field something outside
- *  must set (no form sets it, or a declared value no form of this kind sets) is open: any value can come. */
+ *  must set (no form sets it, or a declared value no form of this kind sets) is open: any value can come. What the kind
+ *  begins by itself (`reactions`) counts as a timer form that is armed. */
 function wayOut(entry, add) {
   const state = entry.state ?? {}, forms = entry.forms ?? {}, links = entry.links ?? {};
   const setters = {}, linkers = {};
@@ -208,7 +216,9 @@ function wayOut(entry, add) {
   const choices = (f, v) => isArg(v) && Array.isArray(f.takes?.[v.arg]?.of) ? f.takes[v.arg].of : null;
   const fieldsOf = (f, v) => choices(f, v) ?? [v];
   const valuesOf = (f, v) => choices(f, v)?.map(x => JSON.stringify(x)) ?? [isArg(v) ? '*' : JSON.stringify(v)];
-  for (const f of Object.values(forms)) for (const e of f.effects ?? []) {
+  const reactions = Object.entries(entry.reactions ?? {}).map(([n, r]) => [n, {who: 'world', starts: 'timer', needs: r?.needs, effects: r?.do}]);
+  const acts = {...forms, ...Object.fromEntries(reactions)};
+  for (const f of Object.values(acts)) for (const e of f.effects ?? []) {
     if (e.change === 'set') for (const x of fieldsOf(f, e.field)) for (const v of valuesOf(f, e.to)) (setters[x] ??= new Set()).add(v);
     if (e.change === 'link') linkers[e.link] = true;
   }
@@ -219,7 +229,7 @@ function wayOut(entry, add) {
     if (!s || s.has('*') || (fd.type === 'enum' && fd.values.some(v => !s.has(JSON.stringify(v)) && v !== fd.default))) open.add(n);
   }
   const linked = new Set(Object.keys(links).filter(l => !linkers[l]));
-  const armed = new Set(), on = new Set();
+  const armed = new Set(reactions.map(([n]) => n)), on = new Set();
   const ok = (n, f) => {
     if (n.need === 'state' && (n.link || n.of)) return true; // another node's field (its place, a named thing) is set from outside
     if (n.need === 'state') return fieldsOf(f, n.field).some(field => {
@@ -235,7 +245,7 @@ function wayOut(entry, add) {
   };
   for (let changed = true; changed;) {
     changed = false;
-    for (const [fn, f] of Object.entries(forms)) {
+    for (const [fn, f] of Object.entries(acts)) {
       if (on.has(fn) || (f.starts === 'timer' && !armed.has(fn)) || (isObj(f.who) && !linked.has(f.who.link)) || !(f.needs ?? []).every(n => ok(n, f))) continue;
       on.add(fn); changed = true;
       for (const e of f.effects ?? []) {
@@ -276,6 +286,14 @@ function stateBytes(entry) {
   return n;
 }
 
+const looks = s => s?.step === 'move' && s.move === 'look';
+/** Whether over the wait `steps[i]` the Soul has in its hand what it chose from the thing's stock: it looked at the place where that is
+ *  kept, its hand went there, and goes there again after the wait (#11938: the page draws a book taken out, read and put back so). */
+const hasOut = (entry, steps, i) => {
+  const [look, out, back] = [steps[i - 2], steps[i - 1], steps[i + 1]], there = s => s?.step === 'move' && !looks(s) && s.at === look.at;
+  return Object.keys(entry.stock ?? {}).length > 0 && looks(look) && there(out) && there(back);
+};
+
 /**
  * #9210: the acts that give the body a place on the thing and do more to it than that. The world holds only the place
  * for an act that takes a place and nothing else, so several Souls come to one thing at once; for one that does more
@@ -294,6 +312,13 @@ export function warnings(entry) {
       fix: 'list the places that fit in "of"',
     });
     const steps = f.steps ?? [], effects = f.effects ?? [];
+    // standing still is meant where the Soul sits or lies, where it looks at something first, and where it has out what it chose
+    const still = steps.findIndex((s, i) => s.step === 'wait' && s.us >= STILL_US && !steps.slice(0, i).some(b => b.step === 'settle' || b.step === 'sit') && !looks(steps[i - 1]) && !hasOut(entry, steps, i));
+    if ((f.starts ?? 'act') === 'act' && still >= 0 && !STILL_LISTED.has(`${entry.kind} ${fn}`)) out.push({
+      rule: 'stands-still', form: fn, field: 'steps', path: `forms.${fn}.steps[${still}]`,
+      reason: `a Soul stands still for ${steps[still].us / 1_000_000} s here: nothing shows that it does "${fn}"`,
+      fix: `give the time to a move: {"step": "move", "move": "craft", "at": "<a contact point>", "for_s": ${Math.floor(steps[still].us / 1_050_000)}} and a short wait after it, so that the effects still come at the end; where standing still is right, let it look first: {"step": "move", "move": "look", "at": "<a point>"}`,
+    });
     const placed = e => e.change === 'reparent' && e.what === 'actor' && (isArg(e.into) || Object.hasOwn(entry.slots ?? {}, e.into));
     if ((f.starts ?? 'act') !== 'act' || f.stages || !(steps.some(s => s.step === 'sit') || effects.some(placed))) continue;
     // moves made where the body stands, once it has walked to a standing place, are the body's own (a dancer's)

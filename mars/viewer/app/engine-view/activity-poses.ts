@@ -1,10 +1,13 @@
 import type { Hug } from './hug-pose.ts';
+import type { Work } from './at-work.ts';
 import type { Alongside } from './hanging.ts';
+import type { PlayedHands } from './played-hands.ts';
 import * as THREE from 'three';
 import { FLUTE_FADE, PIANO_FADE, PIANO_STEP, drumHands, pianoHands, pianoLanes, voiceAt, type Accompanist } from './piano-score.ts';
 import {gameContact,type RecordedGame} from './recorded-games.ts';
 import {rowingStroke} from './rowing-motion.ts';
 import {swingAngle} from './play-motion.ts';
+import { DRINK_AT, drinkAt } from './at-a-thing.ts';
 import {storytellingPose} from './storytelling-pose.ts';
 import {WORLD_BEAT} from './clip-library.ts';
 import {DRAWS} from '../../../../apps/web/src/v2-engine/draws.generated.ts';
@@ -24,7 +27,7 @@ const keyedIds = (wholeBody: boolean) => [...KEYED].filter(([, d]) => d.whole_bo
 export const CLIPPED: ReadonlySet<string> = new Set(Object.values(DRAWS).flatMap((d) => d.clip && d.activity ? [d.activity] : []));
 /** Overlay ids drawn on top of their base posture (sit / idle / sit-ground). #10933: a world's own movements are, all of
  *  them: a body makes them where it stands or sits. */
-const OVERLAY_POSES: readonly string[] = ['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'fist-bump', 'give', 'take', 'shrug', 'look-around', 'slump', 'look', 'touch', 'reach'];
+const OVERLAY_POSES: readonly string[] = ['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'handwork', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'fist-bump', 'give', 'take', 'shrug', 'look-around', DRINK_AT, 'slump', 'look', 'touch', 'reach'];
 export const ACTIVITY_OVERLAYS: ReadonlySet<string> = new Set([...OVERLAY_POSES, ...keyedIds(false), ...CLIPPED, ...OWN_ONCE, ...OWN_LOOPS]);
 /** Whole-body ids: the body point stays put and the viewer lays the body out from it along pose.yaw. */
 export const LYING: ReadonlySet<string> = new Set(['lie', 'nap', 'situps', 'bench-press', 'hammock', 'stargaze']);
@@ -68,7 +71,9 @@ export type FormPress = { hand: 'left' | 'right'; start: number; contact: number
   /** #11213: the hand goes along with that point of whoever is in a hanging place, as far as the arm goes. */
   along?: Alongside;
   /** #11060: a creator's own movement: the hand rests on the point until `second`, and there is no press without a point. */
-  rests?: boolean };
+  rests?: boolean;
+  /** #11938: from when to when, world µs, the hand has one of the thing's own books in it, on its way out of the thing or back into it. */
+  brings?: readonly [number, number] };
 export function formPresses(value: unknown): readonly FormPress[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const valid = value.filter((p): p is FormPress => !!p && (p.hand === 'left' || p.hand === 'right') && [p.start,p.contact,p.end,p.cut ?? p.end].every(Number.isFinite) && p.start < p.contact && p.contact < p.end && (p.second === undefined || Number.isFinite(p.second) && p.contact < p.second && p.second < p.end) && (p.cut === undefined || p.cut >= p.start && p.cut <= p.end));
@@ -110,8 +115,8 @@ export type FrameOpts = { /** #11292: how this body holds the one it hugs (hug-p
   meetUp?: number; shHalf?: number;
   /** #11263: two who greet each other by the world's own times, seconds from the act's start: their hands touch at `contact`, begin to
    *  let go at `leaves` and are back at `end`; `at`: where they meet, world metres. Undefined: the library's times (GREETS). */
-  meets?: { contact: number; leaves: number; end: number; at?: readonly [number, number, number] };
-instrument?:string;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:string;
+  meets?: { contact: number; leaves: number; end: number; at?: readonly [number, number, number]; /** #11938: how high `at` is over the feet, in heights of this body's own shoulders. */ up?: number };
+instrument?:string;/** #12026 */ playedAt?:PlayedAt;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:string;
   /** Entry 36: whom a singer sings along with (her voice and the head/breath motion follow its sung notes), and, after
    *  her singing ended, the seconds since (the hand lets go of the mic and the pose eases out). */
   accompanist?: Accompanist | null; released?: number; priorAge?:number;
@@ -153,8 +158,20 @@ export const carriedProp = (kind: PropKind, activity: string): PropKind => (kind
 const SH = 1.34, HALF = 0.19;
 /** core/piano@1 highest keys: black centre .795 m + half thickness .01 m. */
 export const PIANO_KEY_HEIGHT = .805;
+/** #12026: the middle of the keys whoever plays has before it, m from its ground point (how far ahead, how high, how far to its right, looked at
+ *  square to the keys), how many times its kind's size the thing is, and how far square is to the right of the way the body faces, radians: as the
+ *  world says it (takes.ts `playedAt`), else the usual ones, from their bench. */
+export type PlayedAt=readonly [number,number,number,number,number,/** #12041: or where each hand goes, where the thing's entry says that */PlayedHands?];
+const USUAL:PlayedAt=[.55,.78,0,1,0];
+/** Who stands at keys lower than this, m, bends to them: from there down the arms alone are too short. */
+const STANDS_TO=.8;
+/** Of such keys at their own size: the highest over that middle; how far a palm is short of it; and how far to a side a hand goes, all m. */
+const KEYS_OVER=PIANO_KEY_HEIGHT-USUAL[1],PALM_SHORT=.13,KEYS_ASIDE=.6;
 /** Ease free piano arms in/out on recorded activity age; explicit engine hand targets still win. */
 export { PIANO_FADE };
+/** #12041: the hands on a thing whose entry says where they go (played-hands.ts), fetched as somebody plays one. */
+let playedFrame:typeof import('./played-hands.ts').playedFrame|undefined,playedAsked:Promise<void>|undefined;
+export const playedReady=():Promise<void>=>playedAsked??=import('./played-hands.ts').then((m)=>{playedFrame=m.playedFrame;},()=>{});
 
 /** One hand goal relative to that arm's shoulder: [forward, outward (+ away from the body midline), up] metres. */
 export type HandGoal = readonly [number, number, number];
@@ -165,10 +182,15 @@ export type ActivityFrame = {
   /** [left, right]; null = that arm is left to the base posture (dangling / hand on thigh). */
   handWeights?:[number,number];
   /** Piano contact plane and per-hand lift above it, from the shared audible score. */
-  piano?:{height:number;lift:[number,number];weight:number};
+  piano?:{height:number;lift:[number,number];weight:number;at:PlayedAt};
   flute?:{weight:number};
+  /** #12041: whether the left and the right hand has a stick; and where the neck and the strings of what lies across the body are, m from its ground
+   *  point (ahead, to its right, up), and how many times its usual size that is. */
+  sticks?:readonly [boolean,boolean];across?:{neck:HandGoal;body:HandGoal;size:number};
   /** #2197: 0–1, how far the right hand has brought the food up to this rig's own mouth (humans.ts places it from the head). */
   mouth?: number;
+  /** Where the hands of one at work are about the point the world names (at-work.ts); without a point they are where `hands` has them. */
+  work?: Work;
   /** #8364: 0–1, how far the reaching hand is at the point the world names (a take's thing, a put's rest: humans.ts). */
   reach?: number;
   hands: [HandGoal | null, HandGoal | null] | null;
@@ -215,7 +237,7 @@ const SING_REACH = 1.1;
 export const SING_LET_GO = 1.0;
 /** One-off gestures whose pose is still out when their move ends (a greeting's bow and point are 1.15 s, their arcs
  *  2.5 s), and the seconds such a gesture takes to come back after it ends (`released`), from where it was at `priorAge`. */
-export const RETURNS: ReadonlySet<string> = new Set(['bow', 'point', 'handshake', 'high-five', 'fist-bump', 'hug']);
+export const RETURNS: ReadonlySet<string> = new Set(['bow', DRINK_AT, 'point', 'handshake', 'high-five', 'fist-bump', 'hug']);
 export const GESTURE_RETURN = 0.5;
 /** #11263: the library's times of what two do to each other (content/moves), s: they touch, begin to let go, are back. Used where the
  *  take brings none (an old recording). */
@@ -232,7 +254,7 @@ export function onRecordedHand(f: ActivityFrame | null, hand: 'left' | 'right' |
   if (!f || hand !== 'left' || !f.hands || (f.hands[0] && !f.rest?.[0]) || !f.hands[1]) return f;
   const swap = <T>(pair: [T, T]): [T, T] => [pair[1], pair[0]];
   return { ...f, hands: swap(f.hands), ...(f.handW ? { handW: swap(f.handW) } : {}), ...(f.handWeights ? { handWeights: swap(f.handWeights) } : {}), ...(f.rest ? { rest: swap(f.rest) } : {}), ...(f.places ? { places: swap(f.places) } : {}),
-    ...(f.curl ? { curl: swap(f.curl) } : {}), ...(f.rootHands ? { rootHands: swap(f.rootHands) } : {}), ...(f.meet ? { meet: swap(f.meet) } : {}), ...(f.fist ? { fist: swap(f.fist) } : {}) };
+    ...(f.curl ? { curl: swap(f.curl) } : {}), ...(f.rootHands ? { rootHands: swap(f.rootHands) } : {}), ...(f.meet ? { meet: swap(f.meet) } : {}), ...(f.fist ? { fist: swap(f.fist) } : {}), ...(f.work ? { work: { ...f.work, off: swap(f.work.off) } } : {}) };
 }
 /** Singing at a mic stand: the right hand eases onto the mic and holds it there; the left hangs easy and moves a little
  *  with the beat; she sways with the beat (one sway over two beats, eased in), leans a little toward the mic, her head
@@ -333,6 +355,7 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
   if (keys) return keyed(f, keys, since);
   if (own || CLIPPED.has(activity)) return f;
   const down = seated ? -0.36 : -0.34;
+  if(opts.playedAt?.[5]&&(activity==='play-music'||activity==='play-piano')){if(playedFrame)return playedFrame(f,opts.playedAt[5],opts.playedAt[3],{seated,seconds,t,id:opts.actorId??id,since:opts.since,released:opts.released,priorAge:opts.priorAge});void playedReady();opts={...opts,playedAt:undefined};}
   if(opts.game&&['play-frisbee','play-petanque','play-volleyball'].includes(activity)){
     const g=opts.game,shownTick=opts.gameTick??0,tick=g.releaseFrameTick??shownTick,dt=opts.gameDt??.05;
     f.feetOut=g.flightPolicy==='clear-v1'?.12*gameArmBlend(g,shownTick,dt):.12;
@@ -392,7 +415,7 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
     case 'picnic': { const k = S(Math.max(0, Math.sin(t * 0.7)));
       f.hands = [[0.3, -0.1, down - 0.04], [0.32 - 0.14 * k, -0.08 - 0.08 * k, down + 0.48 * k]]; f.look = 0.25 * (1 - k); return f; }
     case 'hammock': f.lying = { face: 'back', raise: 0.22 }; f.hands = [[0.28, -0.1, 0.04], [0.3, -0.06, 0.04]]; f.look = 0.1; return f;
-    case 'stargaze': f.lying = { face: 'back', raise: 0 }; f.hands = [[-0.04, 0.02, 0.3], [-0.04, 0.02, 0.3]]; f.look = -0.2; return f;
+    case 'stargaze': f.lying = { face: 'back', raise: 0 }; f.hands = [[0.42, 0.1, -0.3], [0.42, 0.1, -0.3]]; f.look = -0.2; return f;
     case 'read': { const turn = Math.max(0, Math.sin(t * 0.21) - 0.96) * 6; // now and then a page turns
       // The open pages extend below the palms. Lift seated hands together so the whole book clears the lap,
       // including the shorter woman's shoulders; its prop still follows the actual palms after reach-honest IK.
@@ -405,17 +428,19 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
     // Entry 14: the hands strike the keys at the score's own onsets (the same notes the visitor hears), moving along the
     // keys with pitch; between notes they lift a little. Clocked by world seconds, not the per-person phase.
     case 'play-piano': { const [l, r] = pianoHands(opts.actorId ?? id, seconds);
-      // Standing keyboards retain their shoulder-relative layout; this contact plane belongs to the piano bench.
-      if(!seated){f.hands=[[.42,-.02+l.along,-.36+.028*(1-l.press)],[.42,-.02-r.along,-.36+.028*(1-r.press)]];f.lean=.1;f.look=.3;return f;}
+      // Standing where the world says no place for the hands: about the shoulders.
+      if(!seated&&!opts.playedAt){f.hands=[[.42,-.02+l.along,-.36+.028*(1-l.press)],[.42,-.02-r.along,-.36+.028*(1-r.press)]];f.lean=.1;f.look=.3;return f;}
       const lift:[number,number]=[.028*(1-l.press),.028*(1-r.press)],[laneL,laneR]=pianoLanes(opts.actorId??id,seconds);
-      f.hands = [[.42,0,0],[.42,0,0]];f.rootHands=[[.42,.17+laneL,PIANO_KEY_HEIGHT+.04],[.42,.17-laneR,PIANO_KEY_HEIGHT+.04]];
+      const at=opts.playedAt??USUAL,height=at[1]+KEYS_OVER*at[3],on=(x:number)=>Math.max(at[2]-KEYS_ASIDE*at[3],Math.min(at[2]+KEYS_ASIDE*at[3],x)),palm=at[0]-PALM_SHORT,c=Math.cos(at[4]),n=Math.sin(at[4]);
+      f.hands = [[palm,0,0],[palm,0,0]];const hand=(x:number,side:number):HandGoal=>[palm*c-x*n,side*(palm*n+x*c),height+.04];f.rootHands=[hand(on(-.17-laneL),-1),hand(on(.17-laneR),1)];
       f.curl=[0,0];const age=opts.released??opts.since??PIANO_FADE,k=Math.max(0,Math.min(1,age/PIANO_FADE));
-      f.piano={height:PIANO_KEY_HEIGHT,lift,weight:opts.released===undefined?S(k):S(Math.max(0,Math.min(1,(opts.priorAge??PIANO_FADE)/PIANO_FADE)))*(1-S(k))};f.lean=.1;f.look=.3;return f; }
+      f.piano={height,at,lift,weight:opts.released===undefined?S(k):S(Math.max(0,Math.min(1,(opts.priorAge??PIANO_FADE)/PIANO_FADE)))*(1-S(k))};f.lean=seated?.1:.1+Math.max(0,Math.min(.6,5*(STANDS_TO-at[1])));f.look=.3;return f; }
     case 'play-music': { const s = Math.sin(t * 6) * 0.06;
       // Entry 26: the sticks meet the drums at the drum part's own hits (the sound the visitor hears), lifting between them
       if(opts.instrument==='drums'){const [l,r]=drumHands(opts.actorId ?? id,seconds);f.hands=[[.38,.05,-.26+l.lift*.16],[.38+r.reach*.06,.05+r.reach*.1,-.26+r.lift*.16+r.reach*.04]];f.look=.18;}
       else if(opts.instrument==='keyboard'||opts.instrument==='piano')return activityFrame('play-piano',base,seconds,id,opts);
-      else if(['violin','viola'].includes(opts.instrument??'')){f.hands=[[.24,.1,.12],[.25,.2+s*2,-.05]];f.look=.14;}
+      // #11931: the violin lies from under the chin out to the left hand, and the right hand draws the bow across it (placeProp)
+      else if(['violin','viola'].includes(opts.instrument??'')){f.hands=[[.36,.19,.01],[.42+s*1.6,-.15+s*1.3,.11]];f.look=.14;}
       else if(opts.instrument==='cello'){f.hands=[[.3,-.02,-.14],[.38,.12+s*2,-.4]];f.look=.2;}
       else if(opts.instrument==='flute'){
         const k=S(Math.max(0,Math.min(1,(opts.released??opts.since??FLUTE_FADE)/FLUTE_FADE))),weight=opts.released===undefined?k:S(Math.max(0,Math.min(1,(opts.priorAge??FLUTE_FADE)/FLUTE_FADE)))*(1-k);
@@ -436,6 +461,10 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
       f.hands = [[0.3, -0.1, down + 0.02], [0.3 + 0.12 * k, -0.08, down + 0.02 - 0.06 * k]]; f.look = 0.35; return f; }
     case 'craft': { const s = Math.abs(Math.sin(t * 3)) * 0.08;
       f.hands = [[0.44, -0.08, -0.44], [0.46, 0.02, -0.36 + s]]; f.lean = 0.18; f.look = 0.45; return f; }
+    // work that goes on for a while: one hand makes small strokes where the world has the work, its palm a hand's breadth short of it,
+    // so that the fingers are there and not in it; the other lies by the work
+    case 'handwork': { const s = 0.5 - 0.5 * Math.cos(t * 5), far = Math.sin(t * 0.7) * 0.05;
+      f.hands = [[0.42, -0.08, -0.42], [0.44, 0.02 + far, -0.38 + 0.07 * s]]; f.work = { off: [null, [-0.1, far, 0.05 + 0.07 * s]], k: 1 }; f.rest = [true, false]; f.lean = 0.16; f.look = 0.4; return f; }
     case 'post-letter': { const k = S(tri(t * 0.5));
       f.hands = [null, [0.32 + 0.2 * k, 0.02, -0.25 + 0.05 * k]]; f.look = 0.1; return f; }
     case 'use-computer': { const ty = Math.sin(t * 11) * 0.012, mouse = S(Math.max(0, Math.sin(t * 0.37) - 0.55) * 2.2);
@@ -466,6 +495,7 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
     case 'clap': { const c = Math.abs(Math.sin(t * Math.PI * 2.2)), k = S(Math.min(1, since / 0.4));
       f.hands = [[0.32 * k + 0.02, (-HALF + 0.02 + 0.07 * c) * k + 0.08 * (1 - k), -0.18 * k - 0.5 * (1 - k)], [0.32 * k + 0.02, (-HALF + 0.02 + 0.07 * c) * k + 0.08 * (1 - k), -0.2 * k - 0.5 * (1 - k)]];
       f.look = 0.05; return f; }
+    case DRINK_AT: return drinkAt(f, since, opts.meets);
     case 'bow': { const k = Math.sin(Math.PI * Math.min(1, since / 2.5));
       f.lean = 0.55 * S(k); f.look = 0.2 * k; f.hands = [[0.05, 0.02, -0.6], [0.05, 0.02, -0.6]]; return f; }
     case 'point': { const k = env(0.5, 2.6);
@@ -621,7 +651,7 @@ export function makeProp(kind: PropKind): THREE.Group {
       g.add(part(k.sphere,M.wood,.03*scale,.09*scale,.07*scale,0,.12*scale));
       g.add(part(k.box,M.cover,.025,.28*scale,.03,0,.24*scale));
       g.add(part(k.sphere,M.wood,.024,.04,.025,0,.4*scale));
-      g.add(part(k.cyl,M.wood,.005,.55*scale,.005,.055,0,0,Math.PI/2));
+      const bow=part(k.cyl,M.wood,.005,.55*scale,.005,.055,0,0,Math.PI/2);bow.name='bow';g.add(bow);
       if(kind==='cello')g.add(part(k.cyl,M.metal,.005,.18,.005,0,-.47));break;
     }
     case 'flute': g.add(part(k.cyl,M.metal,.012,.58,.012,0,0,0,Math.PI/2));for(let i=0;i<7;i++)g.add(part(k.sphere,M.cover,.014,.005,.014,i*.055-.16,.012));break;
@@ -640,6 +670,17 @@ export function placeProp(obj: THREE.Object3D, kind: PropKind, left: THREE.Vecto
   }
   const two = kind === 'book' || kind === 'cards', at = two && left && right ? _a.copy(left).add(right).multiplyScalar(0.5) : kind === 'plate' ? (left ?? right) : (right ?? left);
   if (!at) { obj.visible = false; return; }
+  if((kind==='violin'||kind==='viola')&&left&&right){
+    // the neck's far end in the left hand, the broad end back under the chin, the strings up; the bow from the right hand over them
+    const size=kind==='viola'?1.15:1,side=new THREE.Vector3().crossVectors(_up,fwd).normalize(),neck=fwd.clone().multiplyScalar(.65).addScaledVector(side,.75).addScaledVector(_up,-.08).normalize();
+    const over=_up.clone().addScaledVector(neck,-neck.y).normalize();_rgt.crossVectors(over,neck).normalize();
+    _m.makeBasis(over,neck,_rgt).setPosition(_a.copy(left).addScaledVector(neck,-.3*size).addScaledVector(over,.03));
+    obj.matrixAutoUpdate=false;obj.matrix.copy(_m);obj.matrixWorldNeedsUpdate=true;obj.visible=true;
+    const bow=obj.getObjectByName('bow');
+    if(bow){const hand=right.clone().applyMatrix4(_m.invert()),way=new THREE.Vector3(.05,.06,0).sub(hand).normalize();
+      bow.quaternion.setFromUnitVectors(_up,way);bow.position.copy(hand).addScaledVector(way,.25*size);bow.updateMatrix();}
+    return;
+  }
   if(ACROSS.has(kind)&&left&&right){
     const neck=new THREE.Vector3().subVectors(left,right).normalize();
     const face=fwd.clone().addScaledVector(neck,-fwd.dot(neck)).normalize();

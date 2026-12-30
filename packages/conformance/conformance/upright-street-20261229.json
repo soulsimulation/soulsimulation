@@ -1,0 +1,38 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-29 (#11386): core-drinking-fountain@2 and core-postbox@2 are their @1 with a walk box on the turned body and the standing place at 0.70 m, so that nobody walks through them; no shape changes. A new revision has a new hash, so the known overruns are named again. In the K=2 sweep, old and new: the fountain under construction 410 > 400 triangles and 6 > 4 draws, both as @1; the postbox under construction 9 > 4 draws, as @1. The fountain's random[0] sample is another point than @1's (there 458 triangles and 10 draws) and comes out as the one under construction, 410 and 6; the postbox's random[0], 9 draws in @1, has no finding any more. No budget, sample or gap check is relaxed.",
+  "findings": [
+    {
+      "def": "core-drinking-fountain@2",
+      "hash": "5d8dc2ed3496bcc44d3087814ac7ff16f41f63b36b2f9689550a644e4bea3021",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "410 > 400",
+      "fields": [
+        "params.condition=construction",
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-drinking-fountain@2",
+      "hash": "5d8dc2ed3496bcc44d3087814ac7ff16f41f63b36b2f9689550a644e4bea3021",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "6 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-postbox@2",
+      "hash": "425ff71685a792197b34eea32eafb668e825cdc2869bfe0af980463e82414995",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "9 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    }
+  ]
+}

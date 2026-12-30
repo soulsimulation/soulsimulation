@@ -684,6 +684,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         let e = &mut *self.e;
         // #4932: a thing on its way brakes or goes on by where the bodies stand now, before they step.
         e.drive_on(self.live, c, at);
+        e.steps_back(c, controls, at);
         // A catch-up can include several movement samples before the
         // engine tick. Do not revive contacts if either body walks back.
         e.offset_contacts.retain(|_, pair| pair.still_here(c));
@@ -3712,6 +3713,43 @@ pub(crate) fn join_place(c: &Controller, slots: &Slots, body: Id) -> Option<(Id,
     })
 }
 
+/// How `body` rests in a place it has to get up from before it plays `role` of `kind` (#11933), "sitting" or "lying down";
+/// None for one on its feet, and where the role is played from there. A move of the role takes the legs that place holds
+/// (it would be refused when it begins, `sim::moves::legs_left`), or the kind pairs its members, who reach each other
+/// only from the places they walk to.
+fn gets_up_for(
+    (c, slots): (&Controller, &Slots),
+    (library, tree): (&[Move], &Tree),
+    (kind, role): (&ActivityKind, &replica::activity::Role),
+    body: Id,
+) -> Option<&'static str> {
+    use sim::controller::Stance;
+    let rests = c.body(body)?.pose.support == replica::pose::Support::Slot;
+    let stance = slots.stance(body).filter(|_| rests);
+    let how = match stance? {
+        Stance::Sit => "sitting",
+        Stance::Lie => "lying down",
+        Stance::Stand => return None,
+    };
+    let held = |mv: &Name| {
+        sim::moves::named(library, tree, mv).is_some_and(|m| {
+            sim::moves::takes_legs(&m) && !sim::moves::legs_left(&m, rests, stance)
+        })
+    };
+    (kind.paired().is_some() || role.moves().any(held)).then_some(how)
+}
+
+/// The refusal of who has to get up first ([`gets_up_for`]): said to the one who rests, or (`other`) of the one who does.
+fn not_standing(how: &str, other: bool) -> Refusal {
+    refusal(
+        "together.not-standing",
+        match other {
+            true => format!("they are {how}; ask them to stand up first"),
+            false => format!("you are {how}; stand up first; next: stand"),
+        },
+    )
+}
+
 /// How far apart two points of one floor are on the plan (x, z µm).
 fn plan_gap(a: [i64; 2], b: [i64; 2]) -> i128 {
     let (dx, dz) = (
@@ -4232,6 +4270,93 @@ fn stands_on(tree: &Tree, c: &Controller, ground: Id, body: Id) -> R<Vec3> {
         .ok_or_else(|| refusal("body-unknown", show(body)))
 }
 
+/// How far a member of `kind` steps to its place, µm: as far as its moves at another member reach (0.134 T1), the
+/// shortest of them; none where it makes none, or moves on the beat.
+fn step_of(library: &[Move], kind: &ActivityKind) -> Option<i64> {
+    let roles = kind.roles.iter().filter(|_| !kind.beat);
+    roles
+        .flat_map(|r| r.moves().map(|m| (m, r.listed())))
+        .filter_map(|(mv, listed)| {
+            (library.iter()).find(|m| m.name == *mv && sim::moves::at_other(m, listed))
+        })
+        .map(|m| m.reach)
+        .min()
+}
+
+/// Where the two of `pair` (each with its role, in the order the activity will hold them) will stand once they have
+/// taken their places (`places::ahead`), on free ground (#11932, `places::lay`, as `pending_places` lays them).
+/// Refused where a thing stands on a place or between the two and there is no free ground as near as `kind` allows: it
+/// is named; ground not yet asked about after [`AT_ONCE`](sim::activity::places::AT_ONCE) refuses nothing. Nor does what
+/// is no thing (water, a slope): they stay where they stand. With no `town` they are not
+/// laid: those of an activity that has begun, or whose kind doesn't say they stand across from each other.
+fn laid_ahead(
+    c: &Controller,
+    town: Option<&sim::walk::town::Town>,
+    kind: &ActivityKind,
+    step: Option<i64>,
+    pair: [(Id, &replica::activity::Role); 2],
+) -> R<Vec<Option<Vec3>>> {
+    use sim::activity::places::{AT_ONCE, Laid, Lay, Search, ahead, lay};
+    let at = |b: Id| (c.body(b)).map(|m| (sim::index::place_of(m).0, m.pose.position));
+    let size = |b: Id| (c.build(b)).map_or(replica::kinds::sizes::Size::Standard, |x| x.size);
+    let members = pair.map(|(b, r)| (r, at(b)));
+    let mut places = ahead(&members, &pair.map(|(b, _)| size(b)));
+    let (Some(town), [(_, Some((_, p0))), (_, Some((_, p1)))], [Some(a0), Some(a1)]) =
+        (town, members, &places[..])
+    else {
+        return Ok(places);
+    };
+    let middle = Vec3::new((p0.x + p1.x) / 2, p0.y, (p0.z + p1.z) / 2);
+    let of = |k: usize, place: Vec3, stands: Vec3| Laid {
+        body: pair[k].0,
+        size: size(pair[k].0),
+        place,
+        stands,
+        within: pair[k].1.within,
+        step,
+    };
+    let laid = [of(0, *a0, p0), of(1, *a1, p1)];
+    let by = |p: Vec3, (dx, dz): (i64, i64)| Vec3::new(p.x + dx, p.y, p.z + dz);
+    let (mut search, mut asks) = (Search::default(), AT_ONCE);
+    let v = lay(
+        &laid,
+        middle,
+        &[],
+        None,
+        &mut search,
+        &mut asks,
+        |m, v, _| {
+            c.body(m.body)
+                .is_some_and(|b| town.leads_from(b, by(m.place, v), by(middle, v)))
+        },
+    );
+    match v {
+        Lay::At(v) => {
+            for p in places.iter_mut().flatten() {
+                *p = by(*p, v);
+            }
+            return Ok(places);
+        }
+        // `pending_places` looks on, from tick to tick.
+        Lay::GoesOn => return Ok(places),
+        Lay::Nowhere => {}
+    }
+    let met = |m: &Laid| town.between(c.body(m.body)?, m.place, middle);
+    match laid.iter().find_map(met) {
+        Some(thing) => Err(refusal(
+            "together.no-room",
+            format!(
+                "{}: {} stands between you and {}, and there is no free ground for you both as near as this allows; next: \
+                 walk to open ground, both of you, then accept again",
+                plain(kind.name.as_str()),
+                show(thing),
+                show(pair[0].0),
+            ),
+        )),
+        None => Ok(places),
+    }
+}
+
 /// #5434: whether `body` stands on a floor, so that it can hold: not in a slot (seated, lying) and not crossing a
 /// link (a ladder, a stair's run). A body the world itself walks beside a part or steps aside, on a track or a glide
 /// that is no link's, stands and holds as it goes.
@@ -4587,9 +4712,13 @@ impl Engine {
             });
             let Some(rest) = rest else { continue };
             let mut sets = Vec::new();
+            // #12015: one that a start left without boxes, since they would shut something in, stays so where it stands
+            // while the world runs. Taken away from there it gets them, and is marked no more.
+            let held_back = !start && sim::borders::held_back(fields);
             // #7101: as a placement reads it: a thing walked by its own stair (its entry's, or the one its facts
             // seeded), shaped, or holding parts rests with no box from its entry.
             if !has_solids
+                && (!held_back || self.in_hands(tree, *h))
                 && let Some(solids) = rest
                     .solids
                     .as_ref()
@@ -4602,6 +4731,9 @@ impl Engine {
                 && !crate::buildsafe::walked_by_own_stair(tree, *h, &rest.entry)
             {
                 sets.push((F_SOLIDS, solids.clone()));
+                if held_back {
+                    sets.push((sim::decks::F_LAID, Value::Uint(0)));
+                }
             }
             if !has_slots
                 && let Some(rows) = &rest.slots
@@ -4669,6 +4801,17 @@ impl Engine {
             effects.extend(self.seated_apart(tree, &given, now)?);
         }
         Ok(effects)
+    }
+
+    /// Whether a body holds the node `h`, itself or in what it holds.
+    fn in_hands(&self, tree: &Tree, h: Handle) -> bool {
+        let up = |h: &Handle| tree.node(*h)?.parent().and_then(|p| tree.handle(p));
+        std::iter::successors(up(&h), up).any(|h| {
+            let kind = tree
+                .node(h)
+                .and_then(|n| self.rules.kinds.get(n.kind().as_str()));
+            kind.is_some_and(|k| k.owner == "family")
+        })
     }
 
     /// #7748: what a slot of several holds at its one point (seeded so, or held before the slot named its places)
@@ -5967,6 +6110,13 @@ impl Engine {
                         return Err(t.refusal);
                     }
                 }
+                // #11933: one who rests where the activity's moves need its legs gets up first, as for an accept below.
+                if let Some(part) = e.join_role(activity, &role, now).filter(|_| !resent)
+                    && let Some(how) =
+                        gets_up_for((&*c, &*slots), (&self.library, &tree), part, a.body)
+                {
+                    return Err(not_standing(how, false));
+                }
                 let joined = e.join(
                     &mut tree,
                     &mut self.mint,
@@ -6021,20 +6171,18 @@ impl Engine {
                 // A dance (T3) touches nobody: its moves are at each member's own body. But its members take their
                 // places together, within their role's `within` of the places' middle (0.135 G3), and one farther off
                 // is left where it is: one who accepts from farther than twice that from the asker, or from another
-                // floor (a seat), would be counted dancing while it stood 80 m off at a piano (trial of 25 Nov). It is
-                // refused here, before anyone moves; it walks over and accepts again.
+                // floor, would be counted dancing while it stood 80 m off at a piano (trial of 25 Nov). It is
+                // refused here, before anyone moves; it walks over and accepts again. One in a seat is on the floor its
+                // seat stands on, as for a join (#11933).
                 if let Some((kind, asker)) = e.offered(offer).filter(|(k, _)| k.beat)
                     && let Some(within) = e
                         .offered_roles(offer)
                         .and_then(|[_, other]| kind.role(other))
                         .and_then(|r| r.within)
                 {
-                    let at = |b: Id| c.body(b).map(sim::index::place_of);
+                    let at = |b: Id| join_place(&*c, &*slots, b);
                     let apart = match (at(asker), at(a.body)) {
-                        (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => {
-                            let (dx, dz) = (i128::from(p1[0] - p0[0]), i128::from(p1[1] - p0[1]));
-                            Some((dx * dx + dz * dz).isqrt())
-                        }
+                        (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => Some(plan_gap(p0, p1)),
                         _ => None,
                     };
                     let most = i128::from(within) * 2;
@@ -6050,40 +6198,35 @@ impl Engine {
                         ));
                     }
                 }
+                // #11932: the places the two will take, on free ground; refused here, before anyone moves, where a thing
+                // stands between them and there is none.
+                let ahead = match (e.offered(offer), e.offered_roles(offer)) {
+                    (Some((kind, asker)), Some(names)) => {
+                        let step = step_of(&self.library, kind);
+                        match names.map(|n| kind.role(n)) {
+                            [Some(r0), Some(r1)] => {
+                                let to_lay = (kind.across && e.lays_places(offer)).then_some(town);
+                                laid_ahead(c, to_lay, kind, step, [(asker, r0), (a.body, r1)])?
+                            }
+                            _ => Vec::new(),
+                        }
+                    }
+                    _ => Vec::new(),
+                };
                 if let Some((kind, asker)) = e.offered(offer).filter(|(k, _)| !k.beat) {
                     let mut feet = Feet::of(c, &tree, &self.entries, [asker, a.body], now);
                     let pair = [asker, a.body];
-                    let roles = e
-                        .offered_roles(offer)
-                        .map(|r| r.map(|n| kind.role(n)))
-                        .unwrap_or_default();
                     let mut steps = Vec::new();
-                    if let [Some(r0), Some(r1)] = roles {
-                        let at = |b: Id| {
-                            c.body(b)
-                                .map(|m| (sim::index::place_of(m).0, m.pose.position))
-                        };
-                        let size = |b: Id| {
-                            c.build(b)
-                                .map_or(replica::kinds::sizes::Size::Standard, |x| x.size)
-                        };
-                        let ahead = sim::activity::places::ahead(
-                            &[(r0, at(pair[0])), (r1, at(pair[1]))],
-                            &[size(pair[0]), size(pair[1])],
-                        );
-                        for (b, p) in pair.into_iter().zip(ahead) {
-                            // A seated member is placed where it sits (`Bodies::take_places`).
-                            let seated = c.body(b).is_none_or(|m| m.pose.frame.slot.is_some());
-                            if let (Some(p), false, Some((_, now))) =
-                                (p, seated, feet.0.get_mut(&b))
-                            {
-                                let (dx, dz) = (i128::from(now[0] - p.x), i128::from(now[1] - p.z));
-                                steps.push((
-                                    b,
-                                    i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX),
-                                ));
-                                *now = [p.x, p.z];
-                            }
+                    for (b, p) in pair.into_iter().zip(ahead) {
+                        // A seated member is placed where it sits (`Bodies::take_places`).
+                        let seated = c.body(b).is_none_or(|m| m.pose.frame.slot.is_some());
+                        if let (Some(p), false, Some((_, now))) = (p, seated, feet.0.get_mut(&b)) {
+                            let (dx, dz) = (i128::from(now[0] - p.x), i128::from(now[1] - p.z));
+                            steps.push((
+                                b,
+                                i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX),
+                            ));
+                            *now = [p.x, p.z];
                         }
                     }
                     let all = kind.roles.iter();
@@ -6117,6 +6260,20 @@ impl Engine {
                                     ),
                                 ));
                             }
+                        }
+                    }
+                }
+                // #11933: near enough, but one of the two rests where the activity's moves need its legs: said as it is,
+                // to the one who answers first.
+                if let (Some((kind, asker)), Some(names)) =
+                    (e.offered(offer), e.offered_roles(offer))
+                {
+                    for (b, role) in [(a.body, names[1]), (asker, names[0])] {
+                        if let Some(role) = kind.role(role)
+                            && let Some(how) =
+                                gets_up_for((&*c, &*slots), (&self.library, &tree), (kind, role), b)
+                        {
+                            return Err(not_standing(how, b != a.body));
                         }
                     }
                 }
@@ -10484,6 +10641,7 @@ impl Engine {
         let mut tree = None;
         self.count_in_the_air(live, &mut tree, now);
         self.let_down(live, c, now);
+        self.activities.walk_up_again(now);
         self.start_member_moves(live, c, now, &mut tree);
         while let Some(t) = self.due.fire(now) {
             let tr = tree.get_or_insert_with(|| live.frozen());
@@ -12954,6 +13112,18 @@ impl Engine {
                 )
             }
             _ => {
+                // #12181: what one alone may carry too is carried one way at a time.
+                if let Some(one) = sim::slots::hands::holder_of(c, tree, board) {
+                    let (it, one) = (show(board), show(one));
+                    return Err(refusal(
+                        "carry-held-by-one",
+                        format!(
+                            "{one} has {it} in hand alone; next: {one} sets it down first (set-down {it} here), then \
+                             both lift it"
+                        ),
+                    )
+                    .into());
+                }
                 return Err(refusal(
                     "carry-grip-out-of-reach",
                     format!("{} is not on the floor its carriers stand on", show(board)),
@@ -16442,6 +16612,11 @@ impl Engine {
         done
     }
 
+    /// `body`'s own agent has begun something that is no word ([`Activities::begins_itself`], #12188).
+    pub fn begins_itself(&mut self, body: Id) {
+        self.activities.begins_itself(body);
+    }
+
     /// A move `body` started for `intent` (a walk, a sit) at `now` (0.134 T2): if `body` holds hands, or dances on the
     /// beat (T3), it leaves that activity as `activity:leave` does, and both hands come free. Its entries wait in [`Engine::out`].
     /// The walk of a hold's leader (0.135 R1: the first of the two to walk) leads instead: the other walks beside it.
@@ -16552,6 +16727,7 @@ impl Engine {
             c.build(b)
                 .map_or(replica::kinds::sizes::Size::Standard, |x| x.size)
         };
+        let (town, library) = (std::cell::RefCell::new(town), &self.library);
         self.activities.pending_places(
             |b| {
                 c.body(b)
@@ -16575,9 +16751,16 @@ impl Engine {
                 else {
                     return false;
                 };
-                town.view_for(body)
+                town.borrow_mut()
+                    .view_for(body)
                     .is_ok_and(|v| v.stand_reached(node, p, from).is_some())
             },
+            // #11932: the frame's node is the one every member stands on.
+            |body, _, p, middle| {
+                c.body(body)
+                    .is_some_and(|m| town.borrow().leads_from(m, p, middle))
+            },
+            |kind| step_of(library, kind),
         )
     }
 
@@ -17342,6 +17525,11 @@ impl Engine {
     /// Whoever is `acting` is not turned to the other (#11243).
     pub fn gives_written(&mut self, acting: impl Fn(Id) -> bool) {
         self.activities.gives_written(acting);
+    }
+
+    /// The first of `both` said a line to the second by name: who is free for it turns to who speaks (#12088).
+    pub fn spoken_to(&mut self, live: &Tree, c: &Controller, both: (Id, Id)) {
+        (self.activities).spoken_to(live, c, both, sim::speech::LEAVE);
     }
 
     /// The give accepted by `intent` was refused where it is written (#8867): its offer stands as it was.

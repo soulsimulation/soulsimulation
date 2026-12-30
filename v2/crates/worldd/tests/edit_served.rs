@@ -524,6 +524,8 @@ fn serve_by(
     if NO_MINUTE.get() {
         command.env("WORLDD_TEST_NO_MINUTE", "1");
     }
+    // The logs here are replayed and held against the state of their last tick, on either clock (#11928).
+    command.env("WORLDD_STATE_EVERY_TICK", "1");
     command.envs(envs.iter().copied());
     command
         .args(["serve", "--dir"])
@@ -793,8 +795,9 @@ fn served_copy_by(
     }
     let prefix = import_eden::header(w.root, &rules).unwrap();
     // The served world writes its log first and its views (the header file) a moment later, on its own thread, so
-    // under load a copy asked for right after an answer can find a log with no view yet. Wait for what the copy
-    // needs to exist, the log's first part and the header file it names, rather than for a time.
+    // under load a copy asked for right after an answer can find a log with no view yet, and a world stopped by then
+    // never writes one. The header the log names stands in the world's own folder too: take it from either, and wait
+    // for the log's first part and that header to exist rather than for a time.
     let end = Instant::now() + Duration::from_secs(300);
     let (records, first, path, header) = loop {
         let records = sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
@@ -809,8 +812,11 @@ fn served_copy_by(
             .and_then(|first| {
                 let path = PathBuf::from(replica::stream::header_path(&prefix))
                     .with_file_name(replica::encode::to_hex(&first.header));
-                let bytes = std::fs::read(w.dir.join("views").join(&path)).ok()?;
-                let header = replica::effects::Header::read(&bytes).ok()?;
+                let header = [w.dir.join("views").join(&path), w.dir.join("header")]
+                    .iter()
+                    .filter_map(|at| std::fs::read(at).ok())
+                    .filter_map(|bytes| replica::effects::Header::read(&bytes).ok())
+                    .find(|header| header.hash().to_bytes() == first.header)?;
                 Some((first, path, header))
             });
         if let Some((first, path, header)) = found {
@@ -818,7 +824,7 @@ fn served_copy_by(
         }
         assert!(
             Instant::now() < end,
-            "the served log has a part, and its served header arrives"
+            "the served log has a part, and the header it names stands"
         );
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -3838,6 +3844,13 @@ async fn g1f_a1_committed_seat_is_usable_and_occupied_removal_is_refused() {
     )
     .await;
     assert_eq!((blocked.kind, blocked.reason.as_str()), (2, "edit.in-use"));
+    // #11555: it names the Soul, the chair and what to do instead.
+    println!("#11555: {}", blocked.detail);
+    let show = replica::world_model::show;
+    let sitter = format!("Soul {} ", show(body_of(&w, w.souls[0])));
+    for said in [&sitter, &show(chair), "; fix: "] {
+        assert!(blocked.detail.contains(said), "{}", blocked.detail);
+    }
     let rose = send_ended(&mut soul, ask(2, "eden:rise", None)).await;
     assert_eq!(rose.kind, 1, "the Soul rises: {rose:?}");
     // P4d: the rise's move ends 0.3 s before its step off lands (`sim::slots::STEP_OFF`, 0.6 s from contact), and a
@@ -4324,6 +4337,8 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     assert_eq!(rose.kind, 1, "still seated, so it rises: {rose:?}");
 }
 
+#[path = "edit_served/across_a_table.rs"]
+mod across_a_table;
 #[path = "edit_served/added_kind_made.rs"]
 mod added_kind_made;
 #[path = "edit_served/added_place.rs"]
@@ -4354,6 +4369,8 @@ mod creator_timed;
 mod follows;
 #[path = "edit_served/fork_start.rs"]
 mod fork_start;
+#[path = "edit_served/free_ground.rs"]
+mod free_ground;
 #[path = "edit_served/ground_palette.rs"]
 mod ground_palette;
 #[path = "edit_served/hand_up.rs"]
@@ -4372,12 +4389,18 @@ mod named_things;
 mod offered_build;
 #[path = "edit_served/one_place.rs"]
 mod one_place;
+#[path = "edit_served/openings.rs"]
+mod openings;
 #[path = "edit_served/operator.rs"]
 mod operator;
+#[path = "edit_served/overturned.rs"]
+mod overturned;
 #[path = "edit_served/room_in_a_place.rs"]
 mod room_in_a_place;
 #[path = "edit_served/tied_to_hidden.rs"]
 mod tied_to_hidden;
+#[path = "edit_served/to_a_floor.rs"]
+mod to_a_floor;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;
@@ -4461,6 +4484,8 @@ mod lines;
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]
 mod live_ground;
+#[path = "edit_served/made_anew.rs"]
+mod made_anew;
 #[path = "edit_served/member_bay.rs"]
 mod member_bay;
 #[path = "edit_served/member_choice.rs"]
@@ -4511,6 +4536,8 @@ mod roams;
 mod set_clear;
 #[path = "edit_served/sleepers.rs"]
 mod sleepers;
+#[path = "edit_served/stand_beside.rs"]
+mod stand_beside;
 #[path = "edit_served/stands_back.rs"]
 mod stands_back;
 #[path = "edit_served/stands_still.rs"]
@@ -4525,6 +4552,8 @@ mod storeys_down;
 mod take_apart;
 #[path = "edit_served/take_entry.rs"]
 mod take_entry;
+#[path = "edit_served/tryout.rs"]
+mod tryout;
 #[path = "edit_served/turned.rs"]
 mod turned;
 #[path = "edit_served/two_bays.rs"]

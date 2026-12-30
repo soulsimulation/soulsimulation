@@ -127,12 +127,13 @@ pub fn stood(before: &Tree, ground: Id, part: &Part) -> Stood {
                     .any(|n| n != top_of_it && changed.contains(n));
             // A pair of its own is met twice.
             let once = mover.is_none() || *thing < other;
-            if once
-                && !along
-                && meets(mb, &bb)
-                && cross((&mine.0, mine.1.as_ref()), (boxes, top))
-                && !holds(before, *thing, other)
-            {
+            let (it, them) = ((&mine.0[..], mine.1.as_ref()), (boxes, top));
+            // What is in the other is a pair only where the rule takes it for one (#11587).
+            let a_pair = || {
+                !holds(before, *thing, other)
+                    || walls::in_a_wall(before, ground, (*thing, it), (other, them))
+            };
+            if once && !along && meets(mb, &bb) && cross(it, them) && a_pair() {
                 let pair = [other.min(*thing), other.max(*thing)];
                 out.0.entry(pair).or_default().extend(poses(before, pair));
             }

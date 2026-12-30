@@ -21,6 +21,16 @@ test('VF5 tour: varied, eased, never repeats a view back to back, opens on the p
   assert.ok(maxStep<1.5,`continuous moves are smooth (max ${maxStep.toFixed(2)} m per 1/30 s)`);
 });
 
+test('#11980: the tour comes to a dull view seldom and stays 8 s, also when it is the one preferred', () => {
+  const some=views.slice(0,5).map((v,i)=>i===2?{...v,dull:true as const}:v),time:Record<string,number>={},longest:Record<string,number>={};
+  for(let seed=1;seed<9;seed++){const tour=new WorldTour(some,seed);let on='',from=0;
+    for(let t=0;t<600;t+=.1){const id=tour.pose(t,{daylight:.9,prefer:some[2]}).id;if(id!==on){on=id;from=t;}
+      const v=id.split(':')[1];time[v]=(time[v]??0)+.1;longest[v]=Math.max(longest[v]??0,t-from);}}
+  const others=(time.commons+time.overview+time.harbour+time.park)/4;
+  assert.ok(time.market>0&&time.market<others*.4,`${time.market.toFixed()} s of the dull one, ${others.toFixed()} s of another`);
+  assert.ok(longest.market<=8.1,`${longest.market} s`);assert.ok(longest.commons>13,`${longest.commons} s`);
+});
+
 test('VF5 tour: night prefers lit streets and town views; unsafe moves are replaced', () => {
   const night=new WorldTour(views,3),ids:string[]=[];
   for(let t=0;t<900;t+=1){const p=night.pose(t,{daylight:.05});if(ids.at(-1)!==p.id)ids.push(p.id);}

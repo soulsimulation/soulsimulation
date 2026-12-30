@@ -16,22 +16,24 @@ gateway: [gateway-upgrade.md](runbook/gateway-upgrade.md) (O16); the machine's l
 
 `release-v2.yml` refuses a head where any of these has no successful run, one line per check by name
 (`refused: release.missing-check: <name> has not passed at <sha>`). The list is read from between the markers below;
-change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the eight v2 legs (0.133 R13): a
+change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the v2 legs (0.133 R13): a
 pull request enters the queue only with `ci-ok` green at its own head, which needs every v2 leg its paths select, the
 queue's run checks that the combined code compiles, and the queued commit lands on main as itself. Main's own push run
 is often cancelled by the next merge and runs no leg its paths do not select, so a merged fix needs no re-run. Plainly:
 the v2 legs' tests ran on each pull request's own head, not on the tree that ships; the merge queue only compiled
 that tree (`cargo check`).
+The check says so itself and names the legs it only counted; a full `ci` run on that commit is what runs their tests.
 `scrub-guard` and `gitleaks` must still pass at the head (the queue runs them).
 
 <!-- release-checks -->
-- `v2-rust`: one of the nine CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
+- `v2-rust`: one of the ten CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
 - `v2-sim`: another of those legs
 - `v2-worldd`: another of those legs
 - `v2-worldd-long`: another of those legs (worldd's long test files, ci.sh `WORLDD_LONG`)
 - `v2-worldd-slow`: another of those legs (worldd's slow test files, ci.sh `WORLDD_SLOW`)
-- `v2-worldd-edit-0`: another of those legs (one half of worldd's tests/edit_served.rs)
-- `v2-worldd-edit-1`: another of those legs (the other half)
+- `v2-worldd-edit-0`: another of those legs (one of the three parts of worldd's tests/edit_served.rs)
+- `v2-worldd-edit-1`: another of those legs (the second part)
+- `v2-worldd-edit-2`: another of those legs (the third part)
 - `v2-wasm`: another of those legs
 - `v2-client`: another of those legs
 - `ci-ok`: the light set of every change (build and types, bundle, smoke, affected tests)

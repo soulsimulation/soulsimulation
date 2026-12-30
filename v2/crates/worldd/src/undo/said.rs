@@ -8,7 +8,7 @@ use replica::edit::claims::{F_CLAIMS, F_DISTRICTS};
 use replica::effects::Actor;
 use replica::encode::{Name, Value};
 use replica::ids::Id;
-use replica::intents::{STAYED_MOST, Stayed, answer_detail};
+use replica::intents::{NextStep, STAYED_MOST, Stayed, WentWith, answer_detail};
 use replica::kinds::defined;
 use replica::rules::json::Value as Json;
 use replica::sky;
@@ -52,11 +52,14 @@ const STILL_UNDONE: &str =
 /// How many of the facts left the words name; the rest are counted.
 const NAMED_MOST: usize = 3;
 
-/// What a receipt says of what was left.
+/// What a receipt says of what was left, of what went with the things an edit took away ([`crate::went_with`]), and what
+/// can be sent next.
 pub struct Said {
     pub left: Vec<Name>,
     pub words: String,
     pub stays: Vec<Stayed>,
+    pub went: Option<WentWith>,
+    pub next: Option<NextStep>,
 }
 
 impl Said {
@@ -106,6 +109,8 @@ pub fn and(said: Option<Said>, more: Option<(&'static str, String)>) -> Option<S
             left: vec![name(n)],
             words,
             stays: Vec::new(),
+            went: None,
+            next: None,
         });
     };
     all.left.push(name(n));
@@ -129,6 +134,8 @@ pub fn said(
         left: Vec::new(),
         words: String::new(),
         stays: Vec::new(),
+        went: None,
+        next: None,
     };
     if r.weather_stays {
         out.left.push(name(WEATHER));
@@ -402,6 +409,9 @@ fn words(tree: &Tree, entries: &Json, hidden: Hidden<'_>, s: &Stays) -> String {
         Why::InUse => "things are still of it".to_owned(),
         Why::Gone => "it is gone".to_owned(),
         Why::Nowhere if s.fact == Fact::Join => "its other end is gone".to_owned(),
+        Why::Nowhere if s.fact == Fact::Field(defined::F_SHOWN_AS) => {
+            "the kind it was shown as is gone".to_owned()
+        }
         Why::Nowhere => "what it was in is gone".to_owned(),
         Why::With(other) if other == s.thing => "it goes with what stays of it".to_owned(),
         Why::With(other) if hidden(tree, other) => "it goes with something that stays".to_owned(),
@@ -458,6 +468,7 @@ fn field_words(tree: &Tree, entries: &Json, s: &Stays, field: u64) -> String {
         F_BORROWS => "use".to_owned(),
         replica::tint::F_TINT => "colour".to_owned(),
         replica::weathered::F_WORN => "how worn and overgrown it is".to_owned(),
+        defined::F_SHOWN_AS => "look".to_owned(),
         replica::mood::F_MOOD => "sky, light and haze".to_owned(),
         replica::mood::F_GROUND_COLOURS => "ground's colours".to_owned(),
         replica::road::F_ROAD => "how it is driven".to_owned(),

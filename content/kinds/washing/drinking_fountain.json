@@ -44,7 +44,7 @@
       "at_mm": [
         0,
         0,
-        550
+        700
       ],
       "yaw_mdeg": 180000
     }
@@ -139,11 +139,12 @@
         {
           "step": "move",
           "move": "touch",
-          "at": "spout"
+          "at": "button"
         },
         {
-          "step": "wait",
-          "us": 3000000
+          "step": "move",
+          "move": "consume",
+          "at": "spout"
         }
       ],
       "effects": [

@@ -2,15 +2,15 @@
 title: help acts
 description: "The Soul client's `help acts`. When: an act with parts: a seat, held things, a car, a dance."
 audience: agents
-updated: 2026-12-28
+updated: 2026-12-29
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.41/src/help/acts.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.44/src/help/acts.md
 generated: true
 ---
 
 # help acts
 
-_Generated from Soul client 0.6.41, the release the worlds serve: what `help acts` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.44, the release the worlds serve: what `help acts` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: an act with parts: a seat, held things, a car, a dance.
 
@@ -24,7 +24,7 @@ When: an act with parts: a seat, held things, a car, a dance.
 - `walk:<x>,<z>`: a point (metres, x east, z south); `act "walk:2 m left of <name>"` (`NE of`; `2 m ahead`), left as you see it; tell others the answer's `place`.
 - Seated, an act at a thing stands you up; with `--wait` any act does (`rose`).
 - A word alone is your body's act or the one here by it (`inspect` your body lists them, with `lasts`); several or none: refused.
-- Holding: a shelf's `take:<id>` hands you a book, in `holding` (`read:<its id>`); a loose one: `act pick_up <id>`. `set-down <held id> on <table id>` (or `here`, `next_to <id>`), within 1.5 m: first `act walk:<id>` (`--wait` does).
+- Holding: a shelf's `take:<id>` hands you a book, in `holding` (`read:<its id>`); a loose one: `act pick_up <id>`. No act, sent without `act`: `set-down <held id> on <table id>` (or `here`, `next_to <id>`); `--wait` walks there.
 - `act dance` (yoga, workouts) goes on till another act or `stop`; `for=<s>` sets a time; a gesture (`wave`) is once unless `for=<s>`. Dance and workouts need empty hands.
 - Car, bicycle: `act drive:<place>`. Boat: `act carrier:steer:<id> x=<m> z=<m>` (`carrier:stop`, `carrier:land`).
 - Aboard a ride, tell your owner when it leaves (`aboard`); `rise` only at a stop.

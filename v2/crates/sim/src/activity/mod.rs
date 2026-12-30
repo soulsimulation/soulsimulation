@@ -263,6 +263,7 @@ fn stand_in(kind: &Name, roles: &BTreeSet<Name>) -> ActivityKind {
         most: usize::MAX,
         beat: false,
         follows: None,
+        across: false,
     }
 }
 
@@ -323,6 +324,11 @@ fn on_beat(line: &Timeline, t: Micros) -> Micros {
 
 /// How far ahead a dance's first beat may be, µs (0.134 T3).
 const BEAT_AHEAD: Micros = 2_000_000;
+
+/// How long after a member was refused for standing too far from its partner the two walk up to each other again, µs
+/// (#12188), and the longest between two such times.
+const WALK_UP_AFTER: Micros = 4_000_000;
+const WALK_UP_MOST: Micros = 30_000_000;
 
 /// Whether move `n` is live and has a phase that holds until released (0.134 T2): its record ends it never.
 fn held(moves: &Moves, n: Instance) -> bool {
@@ -581,6 +587,12 @@ pub struct Activities {
     /// again.
     beats: BTreeMap<Id, Micros>,
     stalled: BTreeSet<(Id, Id)>,
+    /// #12188: of those, the ones who stood too far from their partner: when they walk up to each other again, and how
+    /// many times in a row that has not been enough ([`Activities::walk_up_again`]).
+    far: BTreeMap<(Id, Id), (Micros, u32)>,
+    /// #12188: the members whose own agent has begun something since they dance with their partner: the two are not
+    /// walked up to each other again ([`Activities::begins_itself`]). After a restart all of them: nobody knows any more.
+    own: BTreeSet<(Id, Id)>,
     /// A restart brought back an activity whose moves go on the beat (#11349), read once ([`Activities::resumed`]).
     resumed: bool,
     /// Touches that end when their moves end (0.134 T1: a handshake, a hug, a high-five), by activity.
@@ -595,6 +607,9 @@ pub struct Activities {
     /// them; they are given the new one.
     again: BTreeSet<(Id, Id)>,
     frames: BTreeMap<Id, Option<(Id, places::Frame)>>,
+    /// The activities whose places are being laid on free ground (#11932, [`places::lay`]), each with how far its search
+    /// has come.
+    laying: BTreeMap<Id, places::Search>,
     stands: BTreeMap<Id, BTreeMap<Id, usize>>,
     /// Shapes that closed up after a leave and are still to be laid clear of bodies at rest that are not their members
     /// (#7111, [`places::clear_of`]); and how far each activity's frame has moved since it was set, µm: a member is
@@ -800,12 +815,15 @@ impl Activities {
             begun: Vec::new(),
             beats: BTreeMap::new(),
             stalled: BTreeSet::new(),
+            far: BTreeMap::new(),
+            own: BTreeSet::new(),
             resumed: false,
             ending: BTreeSet::new(),
             step: BTreeMap::new(),
             placing: BTreeMap::new(),
             again: BTreeSet::new(),
             frames: BTreeMap::new(),
+            laying: BTreeMap::new(),
             closing: BTreeSet::new(),
             shifted: BTreeMap::new(),
             stands: BTreeMap::new(),
@@ -1620,7 +1638,7 @@ impl Activities {
         let k = &self.kinds[&kind];
         let only = (!k.shaped() || k.paired().is_some()).then_some(body);
         if let Some(p) = self.live.get(&activity).and_then(|l| l.node.partner(body)) {
-            self.stalled.remove(&(activity, p));
+            self.unstall(activity, p);
         }
         self.mark_places(activity, only);
         self.to_face.push(activity);
@@ -1702,18 +1720,29 @@ impl Activities {
     /// when that role states none: a lecture's speaker), as a dance's accept is checked. None when it has no member
     /// yet, its kind states no `within`, or the join is refused anyway (a proposal past its expiry at `now` too).
     pub fn join_reach(&self, activity: Id, place: &Name, now: Micros) -> Option<(Id, i64)> {
+        let (kind, role) = self.join_role(activity, place, now)?;
+        let opener = self.live.get(&activity)?.node.members.first()?.body;
+        let within = role
+            .within
+            .or_else(|| kind.roles.iter().filter_map(|r| r.within).max())?;
+        Some((opener, within.saturating_mul(2)))
+    }
+
+    /// The kind of `activity` and the role a join naming `place` would take in it at `now`. None when the join is refused
+    /// anyway (a proposal past its expiry too).
+    pub fn join_role(
+        &self,
+        activity: Id,
+        place: &Name,
+        now: Micros,
+    ) -> Option<(&ActivityKind, &replica::activity::Role)> {
         let l = self
             .live
             .get(&activity)
             .filter(|l| !self.past_expiry(activity, l, now))?;
         let kind = self.kinds.get(&l.kind)?;
-        let opener = l.node.members.first()?.body;
         let role = Self::place_in(kind, &self.by_name_only(&l.kind), activity, l, place).ok()?;
-        let within = kind
-            .role(&role)?
-            .within
-            .or_else(|| kind.roles.iter().filter_map(|r| r.within).max())?;
-        Some((opener, within.saturating_mul(2)))
+        Some((kind, kind.role(&role)?))
     }
 
     /// Starts `activity` at a member's ask: every role filled, and every role's claims taken on its member's body
@@ -1869,6 +1898,12 @@ impl Activities {
         self.to_face.push(activity);
         self.mark_places(activity, None);
         Ok(())
+    }
+
+    /// Whether the places of `activity`'s members are still to be laid, on free ground (#11932): not once it has
+    /// started, nor those of one bound to its thing (B10), which is played there.
+    pub fn lays_places(&self, activity: Id) -> bool {
+        !self.started(activity) && self.live.get(&activity).is_some_and(|l| !l.bound)
     }
 
     /// Whether a bound activity's thing is gone from `tree` (B10: a creator's edit removed it, and the activity's node
@@ -2308,9 +2343,12 @@ impl Activities {
         self.holding.retain(|_, a| *a != activity);
         self.talking.retain(|_, a| *a != activity);
         self.stalled.retain(|(a, _)| *a != activity);
+        self.far.retain(|(a, _), _| *a != activity);
+        self.own.retain(|(a, _)| *a != activity);
         self.placing.remove(&activity);
         self.again.retain(|(a, _)| *a != activity);
         self.frames.remove(&activity);
+        self.laying.remove(&activity);
         self.stands.remove(&activity);
         self.closing.remove(&activity);
         self.shifted.remove(&activity);
@@ -2758,6 +2796,7 @@ impl Activities {
     /// where it stands ([`Activities::pending_places`]) faces the activity's middle. Members given places face as their
     /// stands say (0.135 G3). A member whose role says `turns: false` (#6373: hands on a load) is never turned.
     /// The two of a give turn to each other once it is written (#11243), but one at something else.
+    /// Who is spoken to by name turns to who speaks (#12088, [`Activities::spoken_to`]).
     pub fn turns(&mut self) -> Vec<Turn> {
         let to_face = std::mem::take(&mut self.to_face);
         let unplaced = std::mem::take(&mut self.unplaced);
@@ -2989,14 +3028,26 @@ impl Activities {
                     }
                     None => refuse("move-unknown", mv.as_str()),
                 };
+                let key = (activity, m.body);
                 let n = match aimed {
                     Ok(n) => n,
                     Err(r) => {
-                        self.stalled.insert((activity, m.body));
+                        self.stalled.insert(key);
+                        let own = |b: Id| self.own.contains(&(activity, b));
+                        if r.name == "out-of-reach"
+                            && target != m.body
+                            && !own(m.body)
+                            && !own(target)
+                        {
+                            let times = self.far.get(&key).map_or(0, |(_, n)| n.saturating_add(1));
+                            let wait = (WALK_UP_AFTER << times.min(3)).min(WALK_UP_MOST);
+                            self.far.insert(key, (at.saturating_add(wait), times));
+                        }
                         refused.push((m.body, r));
                         continue;
                     }
                 };
+                self.far.remove(&key);
                 let Some(r) = moves.record(n) else {
                     continue;
                 };
@@ -3074,6 +3125,73 @@ impl Activities {
         refused
     }
 
+    /// `body`'s move in `activity`, refused before, is tried again with the next [`Activities::begin_moves`], as with a
+    /// new partner.
+    fn unstall(&mut self, activity: Id, body: Id) {
+        self.stalled.remove(&(activity, body));
+        self.far.remove(&(activity, body));
+        self.own.remove(&(activity, body));
+    }
+
+    /// #12188: `body`'s own agent has begun something. In a dance the two of its pair are from now on not walked up to
+    /// each other again ([`Activities::walk_up_again`]), and a walk that does so already ends: whoever sits, lies, does
+    /// an exercise or has gone elsewhere is left to it, and so is its partner.
+    pub fn begins_itself(&mut self, body: Id) {
+        let Some(&activity) = self.holding.get(&body) else {
+            return;
+        };
+        let Some(l) = (self.live.get(&activity)).filter(|l| self.kinds[&l.kind].beat) else {
+            return;
+        };
+        self.own.insert((activity, body));
+        let pair: Vec<Id> = std::iter::once(body).chain(l.node.partner(body)).collect();
+        if !(pair.iter()).any(|b| self.far.contains_key(&(activity, *b))) {
+            return;
+        }
+        let free = pair.iter().filter(|b| !l.moves.contains_key(b));
+        self.stalled.extend(free.map(|b| (activity, *b)));
+        for b in pair {
+            self.far.remove(&(activity, b));
+            self.again.remove(&(activity, b));
+            if let Some(p) = self.placing.get_mut(&activity) {
+                p.remove(&b);
+            }
+        }
+    }
+
+    /// #12188: who was too far from its partner for its move takes its place again, and so does the partner, once
+    /// [`WALK_UP_AFTER`] has gone by, then after twice as long each time, at most [`WALK_UP_MOST`]: whoever stood in
+    /// their way may have left. The move is tried again when both have, as after any walk to a place. While the two are
+    /// alone in it and neither's move runs, the places are laid anew from where they stand, clear of whoever stands
+    /// there now (#11932). It ends when either begins something of its own ([`Activities::begins_itself`]).
+    pub fn walk_up_again(&mut self, now: Micros) {
+        let mut up = BTreeSet::new();
+        for (&(activity, body), _) in self.far.iter().filter(|(_, (when, _))| *when <= now) {
+            if !self.stalled.remove(&(activity, body)) {
+                continue;
+            }
+            let Some(l) = self.live.get(&activity) else {
+                continue;
+            };
+            let placing = self.placing.get(&activity);
+            up.extend(
+                std::iter::once(body)
+                    .chain(l.node.partner(body))
+                    .filter(|b| !l.moves.contains_key(b))
+                    .filter(|b| placing.is_none_or(|p| !p.contains(b)))
+                    .map(|b| (activity, b)),
+            );
+        }
+        for (activity, body) in up {
+            let alone = |l: &Live| l.moves.is_empty() && l.node.members.len() == 2;
+            if self.live.get(&activity).is_some_and(alone) {
+                self.frames.remove(&activity);
+                self.shifted.remove(&activity);
+            }
+            self.mark_places(activity, Some(body));
+        }
+    }
+
     /// Whether an activity whose roles name several movements is to begin its next one (#10932).
     pub fn goes_on(&self) -> bool {
         self.begun.iter().any(|a| self.step.contains_key(a))
@@ -3126,17 +3244,30 @@ impl Activities {
     /// and its size: a shape that closes up after a leave moves its frame off those that are not its members (#7111,
     /// [`places::clear_of`]), and only where `stand_at` says no fewer of its members could stand on their places (a
     /// body, a node and a point: whether the body may stand there and reach it).
+    ///
+    /// #11932: as the frame is set, the places are laid on free ground ([`places::lay`]): `open` says whether a body may
+    /// stand on a place of a node with nothing solid between it and another point (of two whose kind says they
+    /// stand across from each other, their middle; around each of a dance, [`places::SPARE`] where there is such ground),
+    /// `step` how far
+    /// a member of a kind may step to its place where its moves say (a touch). They are laid clear of bodies at rest that
+    /// are not members too, where there is such ground; with no free ground at all they stay where the members stand. The
+    /// search asks the ground [`places::ASKS`] times a tick, and its members' places are given once it has ended. An
+    /// activity bound to its thing is played at that thing, and is not moved off it; all others stay round what stands in
+    /// their middle.
     pub fn pending_places(
         &mut self,
         at: impl Fn(Id) -> Option<(Id, Vec3)>,
         size: impl Fn(Id) -> Size,
         still: impl Fn(Id, Id) -> Vec<(Id, Vec3, Size)>,
         mut stand_at: impl FnMut(Id, Id, Vec3) -> bool,
+        mut open: impl FnMut(Id, Id, Vec3, Vec3) -> bool,
+        step: impl Fn(&ActivityKind) -> Option<i64>,
     ) -> Vec<(Id, Id, Id, Id, Vec3, Quat)> {
         let live = &self.live;
         self.placing.retain(|a, _| live.contains_key(a));
         let mut out = Vec::new();
         let mut none = Vec::new();
+        let mut asks = places::ASKS;
         for (activity, bodies) in &self.placing {
             if bodies.is_empty() {
                 continue;
@@ -3201,6 +3332,7 @@ impl Activities {
                 };
                 stands.push((m.clone(), k.and_then(|k| role.get(k).copied()), 0));
             }
+            let first_laid = !self.frames.contains_key(activity);
             let mut frame = *self.frames.entry(*activity).or_insert_with(|| {
                 let pos: Option<Vec<(Id, Vec3)>> =
                     l.node.members.iter().map(|m| at(m.body)).collect();
@@ -3216,6 +3348,68 @@ impl Activities {
                 let pts: Vec<Vec3> = pos.iter().map(|p| p.1).collect();
                 places::Frame::of(&pts, first).ok().map(|f| (node, f))
             });
+            // #11932: laid for the first time, the places move off what stands on them, and two who stand across from each
+            // other off what is between them. All others stay round what stands in their middle. The search goes on from
+            // tick to tick, and they wait for it.
+            if first_laid && !l.bound && frame.is_some() {
+                self.laying.insert(*activity, places::Search::default());
+            }
+            if let (Some(search), Some((node, f))) = (self.laying.get_mut(activity), frame) {
+                let (step, o) = (step(kind), f.origin);
+                let laid: Vec<places::Laid> = stands
+                    .iter()
+                    .filter_map(|(m, s, reach)| {
+                        let (p, yaw) = (*s)?;
+                        let within = kind.role(&m.role).and_then(|r| r.within);
+                        Some(places::Laid {
+                            body: m.body,
+                            size: size(m.body),
+                            place: f.place(p, yaw).ok()?.0,
+                            stands: at(m.body)?.1,
+                            within: within.map(|w| w.saturating_add(*reach)),
+                            step,
+                        })
+                    })
+                    .collect();
+                let two = kind.across && l.node.members.len() == 2;
+                let round = !two && laid.first().is_some_and(|m| !open(m.body, node, o, o));
+                let others: Vec<(Vec3, Size)> = still(*activity, node)
+                    .into_iter()
+                    .filter(|(b, _, _)| !l.node.members.iter().any(|m| m.body == *b))
+                    .map(|(_, p, s)| (p, s))
+                    .collect();
+                let by = |p: Vec3, (dx, dz): (i64, i64)| Vec3::new(p.x + dx, p.y, p.z + dz);
+                let v = match round {
+                    true => places::Lay::At((0, 0)),
+                    false => {
+                        // A dance has room around each member too: they move there, beat after beat.
+                        let spare = (kind.across && kind.beat).then_some(places::SPARE);
+                        places::lay(&laid, o, &others, spare, search, &mut asks, |m, v, way| {
+                            let p = by(m.place, v);
+                            let to = match way {
+                                Some(w) => by(p, w),
+                                None if two => by(o, v),
+                                None => p,
+                            };
+                            open(m.body, node, p, to)
+                        })
+                    }
+                };
+                if v == places::Lay::GoesOn {
+                    continue;
+                }
+                self.laying.remove(activity);
+                if let places::Lay::At(v) = v
+                    && v != (0, 0)
+                {
+                    let moved = places::Frame {
+                        origin: by(o, v),
+                        yaw: f.yaw,
+                    };
+                    frame = Some((node, moved));
+                    self.frames.insert(*activity, frame);
+                }
+            }
             // #6481: the members of a shape on the beat take their places together, once every move among them has
             // ended (a move may hold its legs; the next waits until they have): one left standing at rest while the
             // others walk holds the spot it stands on from their places (the spot tables, #5617).
@@ -3436,7 +3630,7 @@ impl Activities {
         if let Some(out) = self.unclaimed.get_mut(&activity) {
             out.remove(&body);
         }
-        self.stalled.remove(&(activity, body));
+        self.unstall(activity, body);
         self.again.remove(&(activity, body));
         if let Some(p) = self.placing.get_mut(&activity) {
             p.remove(&body);
@@ -3451,6 +3645,7 @@ impl Activities {
             self.placing.remove(&activity);
             self.again.retain(|(a, _)| *a != activity);
             self.frames.remove(&activity);
+            self.laying.remove(&activity);
             self.stands.remove(&activity);
             self.closing.remove(&activity);
             self.shifted.remove(&activity);
@@ -3470,7 +3665,7 @@ impl Activities {
             for b in closed {
                 let partner = self.live.get(&activity).and_then(|l| l.node.partner(b));
                 for x in std::iter::once(b).chain(partner) {
-                    self.stalled.remove(&(activity, x));
+                    self.unstall(activity, x);
                 }
                 self.mark_places(activity, Some(b));
             }
@@ -4028,7 +4223,12 @@ impl Activities {
                 },
             );
         }
-        a.resumed = !a.dancing().is_empty();
+        let dancing = a.dancing();
+        a.resumed = !dancing.is_empty();
+        // #12188: what their members have begun since they dance is not in the log, so none is walked up to its partner.
+        a.own = (dancing.iter())
+            .flat_map(|d| a.live[d].node.members.iter().map(|m| (*d, m.body)))
+            .collect();
         Ok(a)
     }
 

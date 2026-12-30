@@ -22,12 +22,12 @@
   "engine": ["lie", "rise", "sit"],
   "places": ["brow", "heart", "hip", "mouth"],
   "common": [
-    "bow", "cheer", "clap", "consume", "craft", "dance", "dine", "fill", "fist_bump", "handshake", "high_five", "hold_hand", "hug",
+    "bow", "cheer", "clap", "consume", "craft", "dance", "dance_hand_in_hand", "dine", "fill", "fist_bump", "handshake", "high_five", "hold_hand", "hug",
     "juggle", "jump", "jumping_jacks", "knock", "listen", "lock", "look", "look_around", "nod", "pass", "play_card", "play_music",
     "point", "pour", "press", "pump", "push_along", "push_ups", "raise_glass", "serve", "shake_head", "shrug", "sing", "sit_ups", "slide", "slump",
     "stargaze", "steer", "stretch", "strike", "stroke", "swing", "swing_round", "tell_story", "touch", "tug", "turn", "wave", "yoga"
   ],
-  "holds": ["hold_hand", "swing_round"],
+  "holds": ["dance_hand_in_hand", "hold_hand", "swing_round"],
   "clips": [
     "Crouch_Idle_Loop", "Dance_Loop", "Fixing_Kneeling", "Idle_FoldArms_Loop", "Idle_LookAround_Loop", "Idle_No_Loop",
     "Idle_Tired_Loop", "Wave", "Yes"

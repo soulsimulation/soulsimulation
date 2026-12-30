@@ -12,6 +12,7 @@ import type { NativePose } from './recorded-carry.ts';
 import { entityId } from './entity-id.ts';
 import { layerDraws } from './layer-draws.ts';
 import { TICK_US } from './tick.ts';
+import type { SeatTurn } from './seat-turns.ts';
 import { ROW, STEP_US, type MovedRows } from './source/moving.ts';
 import { TICKS, type RecordedChunk } from './takes.ts';
 import { isBody, weatherOf, type OldWeather } from './world-state.ts';
@@ -182,7 +183,8 @@ export type PastThings = Record<string, { entry?: HeldEntry; pose: Pick<NativePo
    *  spot (it is hidden with the storey that one is on). */
   e?: Entity; inPlaceOf?: string }>;
 /** A picture made of a thing of the past; `step`: its glow and flame at page time (s), each frame it is drawn. */
-export type Made = Pick<HeldPicture, 'object' | 'dispose'> & { step?(t: number): void };
+export type Made = Pick<HeldPicture, 'object' | 'dispose'> & { step?(t: number): void; /** #11563: its slow parts as they were at world µs `us`. */ at?(us: number): void;
+  /** #12178: how far its ring of seats is round (null: the world moves none of them): what turns with it does so from the next `step`. */ ring?(t: SeatTurn | null): void };
 
 /** #9849: the things that are in a hand at any time in a past window, and where each is at a moment of it. Whether one is in
  *  a hand is read from what the bodies are drawn with (`entities`), so it is never in a hand and at a place at once. */

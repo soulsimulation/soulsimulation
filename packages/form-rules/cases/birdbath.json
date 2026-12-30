@@ -203,6 +203,51 @@
     "need": 1,
     "reason": "no_free_hand"
    }
+  },
+  {
+   "name": "top_up_from_an_empty_can",
+   "act": {
+    "this": "p1",
+    "form": "top_up"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": "c1"
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "p1": {
+      "kind": "eden:birdbath",
+      "fields": {
+       "water": 2000
+      }
+     },
+     "c1": {
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 0
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 2,
+    "says": "can_empty"
+   }
   }
  ]
 }

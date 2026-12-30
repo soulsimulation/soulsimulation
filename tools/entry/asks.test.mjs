@@ -32,9 +32,9 @@ test('a given sets the state the words presume before the chain runs, and is che
 
 test('a request names a copy by its kind name; where that is no entry, it is the entry the world map runs (#7202)', () => {
   const named = withMapNames(kinds);
-  assert.equal(kinds['eden:easel'], undefined, 'Eden\'s easels have no entry of their own');
-  assert.equal(named['eden:easel'].kind, 'eden:mural_panel', 'core/easel@2 runs eden:mural_panel');
+  assert.equal(kinds['eden:rain_barrel'], undefined, 'Eden\'s rain barrels have no entry of their own');
+  assert.equal(named['eden:rain_barrel'].kind, 'eden:rain_collector', 'core/rain-barrel runs eden:rain_collector');
   assert.equal(named['eden:bench'], kinds['eden:bench'], 'an entry keeps its own name');
-  const r = judge({n: 1, group: 'object', things: {e: 'eden:easel'}, chain: [{this: 'e', form: 'paint'}]}, named, {});
+  const r = judge({n: 1, group: 'object', things: {e: 'eden:rain_barrel'}, chain: [{this: 'e', form: 'uncover'}]}, named, {});
   assert.equal(r.ok, true, JSON.stringify(r));
 });

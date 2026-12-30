@@ -89,3 +89,54 @@ fn i8139_a_player_off_its_place_and_one_at_an_instrument_play_the_next_tune() {
     assert!(seated(&r, member(2)), "it keeps its seat");
     g.world.stop();
 }
+
+/// #12088: a player in its place, spoken to by name from behind, stays turned as the place has it, and so does one who
+/// sits and listens; once the player has left the band and its place, a word turns it.
+#[test]
+fn i12088_a_word_turns_no_player_in_its_place_and_no_listener_in_a_seat() {
+    let b = band_at();
+    let from = |x: i64, z: i64| Vec3::new(b.x + x, 0, b.z + z);
+    let mut g = Game::band(vec![
+        from(0, 3_000_000),
+        from(4_000_000, 0),
+        from(-3_000_000, 0),
+    ]);
+    let way = |g: &Game, k: usize| {
+        let r = g.now();
+        let t = r.tree();
+        let n = t.handle(member(k)).and_then(|h| t.node(h)).expect("a body");
+        n.place().expect("a place").orientation
+    };
+    // The speaker walks close by `k`, and says a word to it.
+    let says = |g: &mut Game, to: usize| {
+        let p = at(&g.now(), member(to));
+        for (x, z) in [(900_000, 900_000), (-900_000, -900_000)] {
+            let near = point(Vec3::new(p.x + x, 0, p.z + z));
+            let a = g.all(vec![(2, "eden:walk", Some(ground()), near)], 1_000);
+            println!("#12088 the speaker walks: {a:?}");
+            let word = Value::Map(BTreeMap::from([(23, Value::Bytes(b"hello".to_vec()))]));
+            let named = BTreeMap::from([(1, word), (worldd::words::TO, member(to).to_value())]);
+            let a = g.all(vec![(2, "test:say", None, named)], 20);
+            assert!(a[0].is_ok(), "said: {a:?}");
+        }
+    };
+    let a = g.all(vec![on(0, "test:join_player")], 1_000);
+    assert!(a[0].is_ok(), "a player: {a:?}");
+    let a = g.all(vec![on(1, "test:join_listener")], 1_000);
+    assert!(a[0].is_ok(), "a listener: {a:?}");
+    assert!(place_of(&g.now(), member(0)).is_some(), "in its place");
+    assert!(seated(&g.now(), member(1)), "in a seat");
+    for k in [0, 1] {
+        let before = way(&g, k);
+        says(&mut g, k);
+        assert_eq!(way(&g, k), before, "{k} stays as it was turned");
+    }
+    let a = g.all(vec![on(0, "test:leave_player")], 1_000);
+    assert!(a[0].is_ok(), "it leaves: {a:?}");
+    let a = g.all(vec![(0, "eden:rise", None, BTreeMap::new())], 200);
+    assert!(a[0].is_ok(), "it steps out of its place: {a:?}");
+    let before = way(&g, 0);
+    says(&mut g, 0);
+    assert_ne!(way(&g, 0), before, "free, it turns");
+    g.world.stop();
+}

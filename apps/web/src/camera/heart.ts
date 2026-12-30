@@ -2,9 +2,10 @@
 // 1. What stands (`standsOf`): a box for each thing as large as a hut or a post, how much it counts for, whether it was
 //    built or has grown. A thing somebody can carry is none of it: the view stays when a chair is moved.
 // 2. The heart (`heartOf`): of the world's settlements (places.ts) the one where the world itself has people arrive (its
-//    thing named `arrival`: so its owner can say which), else the one with the most built, lamps counting too. In that the
-//    spot with the most within NEAR m of it, and how far round it reaches. Never the middle between two places. Who is about
-//    just now doesn't count: the view stays the same from one visit to the next.
+//    thing named `arrival`: so its owner can say which), else of those where any Soul is, awake or asleep, the one with the most built, lamps
+//    counting too: a town nobody lives in is not it. In that the
+//    spot with the most within NEAR m of it, and how far round it reaches. Never the middle between two places. How many are
+//    about just now and where in it doesn't count: the view stays the same from one visit to the next.
 // 3. The view (`heartView`): BEARINGS sides, a few heights and distances, each drawn as boxes on a small grid and judged by
 //    how much of the heart is to be seen and how much of it is lit at night, how full the picture is, water and bare ground, what stands large in front,
 //    what is cut by the edge (much, in a small place), what lies behind (houses, hills, mountains, water). The horizon stands in the upper part of every one of them.
@@ -25,6 +26,8 @@ export type HeartIn = {
   stands: readonly Stand[];
   /** [x, z] where the world itself has people arrive, or null. */
   arrival?: readonly [number, number] | null;
+  /** [x, z] of each Soul of the world, where that is known. */
+  souls?: readonly (readonly [number, number])[];
   ground: (x: number, z: number) => number | null;
   /** Where trees stand close by the area, and how high. */
   woods?: readonly Wood[];
@@ -104,21 +107,24 @@ const inside = (w: Wood, x: number, z: number) => { if (x < w.box[0] || x > w.bo
 /** The things in one order, whatever order a page got them in: the same world, the same view. */
 const inOrder = (l: readonly Stand[]) => [...l].sort((a, b) => a.x - b.x || a.z - b.z || a.y1 - b.y1 || a.a - b.a || a.b - b.b);
 
-/** The things among which the heart is looked for: those of one settlement; in a world without one (a few houses) all. */
-function settlement(built: Stand[], arrival: HeartIn['arrival']): Stand[] {
+/** The places of a world, each with what stands in it (the first `towns` are settlements, the rest lone things), those where any Soul is, and the one its heart is looked for in: one
+ *  settlement; in a world without one (a few houses) all. */
+function settled(built: Stand[], arrival: HeartIn['arrival'], souls: readonly (readonly [number, number])[]): { places: Stand[][]; towns: number; lived: ReadonlySet<Stand[]>; first: Stand[] } {
   const found = settle(built, 1).map(p => p.things), held = new Set(found.flat()), more = found.map((): number[] => []), alone: Stand[][] = [], all = (l: readonly Stand[]) => l.reduce((a, s) => a + s.weight, 0);
   // (a house off by itself counts with the settlement it is nearest to; far from all of them it is a place of its own)
   if (found.length) built.forEach((s, k) => { if (held.has(k)) return; let best = -1, off = 1.5 * PLACE_GAP; found.forEach((l, n) => { for (const o of l) { const d = Math.hypot(built[o].x - s.x, built[o].z - s.z); if (d < off) { off = d; best = n; } } }); if (best >= 0) more[best].push(k); else alone.push([s]); });
   const places = found.map((l, n) => [...l, ...more[n]].sort((a, b) => a - b).map(k => built[k])).concat(alone);
+  // (a Soul is at the settlement it is nearest to, no farther off than a house that counts with it)
+  const lived = new Set<Stand[]>(); if (places.length > 1) for (const [x, z] of souls) { let best: Stand[] | null = null, off = 1.5 * PLACE_GAP; for (const p of places) for (const s of p) { const d = Math.hypot(s.x - x, s.z - z); if (d < off) { off = d; best = p; } } if (best && all(best) >= LITTLE) lived.add(best); }
   if (arrival) { // (no farther off than open ground parts two settlements; a few houses there do as well)
     const off = (s: Stand) => Math.hypot(s.x - arrival[0], s.z - arrival[1]), near = built.filter(s => off(s) <= PLACE_GAP);
-    if (all(near) >= LITTLE) { const first = near.reduce((a, s) => off(s) < off(a) ? s : a); return places.find(p => p.includes(first)) ?? near; }
+    if (all(near) >= LITTLE) { const first = near.reduce((a, s) => off(s) < off(a) ? s : a); return { places, towns: found.length, lived, first: places.find(p => p.includes(first)) ?? near }; }
   }
-  return places.reduce<Stand[] | null>((a, p) => a && all(a) >= all(p) ? a : p, null) ?? built;
+  return { places, towns: found.length, lived, first: (lived.size ? places.filter(p => lived.has(p)) : places).reduce<Stand[] | null>((a, p) => a && all(a) >= all(p) ? a : p, null) ?? built };
 }
 /** Where the most is built, or null: next to nothing is (a lamp, a few posts: from above, an empty meadow). */
-export function heartOf(stands: readonly Stand[], arrival: HeartIn['arrival'] = null): Heart | null {
-  const built = settlement(inOrder(stands.filter(s => s.weight >= LIGHTEST)), arrival); if (!built.length) return null;
+export function heartOf(stands: readonly Stand[], arrival: HeartIn['arrival'] = null, souls: readonly (readonly [number, number])[] = []): Heart | null {
+  const built = settled(inOrder(stands.filter(s => s.weight >= LIGHTEST)), arrival, souls).first; if (!built.length) return null;
   const cells = new Map<string, Stand[]>(), cell = (x: number) => Math.floor(x / (2 * NEAR)), key = (x: number, z: number) => `${cell(x)},${cell(z)}`;
   for (const s of built) { const k = key(s.x, s.z), l = cells.get(k); if (l) l.push(s); else cells.set(k, [s]); }
   const about = (x: number, z: number) => { const l: Stand[] = []; for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) { const c = cells.get(`${cell(x) + i},${cell(z) + j}`); if (c) l.push(...c); } return l; };
@@ -140,7 +146,7 @@ export function heartOf(stands: readonly Stand[], arrival: HeartIn['arrival'] = 
 }
 
 /** Every side, height and distance of the heart that has a clear place for the camera, judged, best first. */
-export function heartViews(i: HeartIn, h = heartOf(i.stands, i.arrival)): Judged[] {
+export function heartViews(i: HeartIn, h = heartOf(i.stands, i.arrival, i.souls)): Judged[] {
   if (!h) return [];
   const woods = i.woods ?? [], grown = (x: number, z: number) => { let v = 0; for (const w of woods) if (w.high > v && inside(w, x, z)) v = w.high; return v; };
   const half = Math.tan(22.5 * DEG), g = i.ground(h.x, h.z) ?? 0;
@@ -247,3 +253,53 @@ export function heartViews(i: HeartIn, h = heartOf(i.stands, i.arrival)): Judged
 }
 /** The view a world opens on, or null: next to nothing is built there. */
 export const heartView = (i: HeartIn): HeartView | null => heartViews(i)[0]?.view ?? null;
+
+/** #12120: the views of the part of a world where its Souls live, for Broadcast: null where that is no question (one settlement, none lived in or all of
+ *  them): there it finds its views itself. The heart from another side than
+ *  the page opens on, then the spots with the most built round them, SPOT_APART m from each other at the least, each looked at
+ *  as the heart is, from nearer. One view a step: each takes a few ms. */
+export function* homeViews(i: HeartIn): Generator<void, HeartView[] | null> {
+  const { places, towns, lived, first } = settled(inOrder(i.stands.filter(s => s.weight >= LIGHTEST)), i.arrival, i.souls ?? []);
+  if (!lived.size || places.slice(0, towns).every(p => lived.has(p) || p === first)) return null; // (a lone hut far off is no other settlement)
+  const home = inOrder([...new Set([first, ...lived])].flat()), out: HeartView[] = [], had: Vec3[] = [], h = heartOf(i.stands, i.arrival, i.souls); if (!h) return null;
+  const add = (v: HeartView | undefined, id: string, label: string) => { if (v) out.push({ ...v, id, label }); };
+  const sides = heartViews(i, h), turn = (v: Judged) => Math.abs((v.bearing - sides[0].bearing + 1.5 * BEARINGS) % BEARINGS - BEARINGS / 2);
+  add(sides.find(v => turn(v) * 360 / BEARINGS >= OTHER_SIDE)?.view, 'home:heart', 'The heart of the world'); yield;
+  // (`home` is in the order of x: only what stands within three SPOTs counts)
+  let from = 0; const full = home.map(s => { while (home[from].x < s.x - 3 * SPOT) from++; let n = 0; for (let k = from; k < home.length && home[k].x <= s.x + 3 * SPOT; k++) n += home[k].weight * Math.exp(-((home[k].x - s.x) ** 2 + (home[k].z - s.z) ** 2) / (2 * SPOT * SPOT)); return n; }), order = home.map((_, k) => k).sort((a, b) => full[b] - full[a] || a - b);
+  for (const k of order) {
+    const s = home[k]; if (out.length >= HOME_MOST || full[k] < full[order[0]] * SPOT_LEAST) break;
+    if (had.some(p => Math.hypot(p[0] - s.x, p[2] - s.z) < SPOT_APART)) continue;
+    had.push([s.x, 0, s.z]); const r = Math.max(LEAST, Math.min(SPOT, Math.hypot(s.a, s.b)));
+    add(heartViews(i, { x: s.x, z: s.z, r })[0]?.view, `home:${Math.round(s.x)},${Math.round(s.z)}`, 'Built place'); yield;
+  }
+  return out.length > 1 ? out : null;
+}
+/** How far round a spot counts (m), how far apart two are, how full one is beside the fullest at the least, how many views, and how far round the heart its other side is (°). */
+const OTHER_SIDE = 75, SPOT = 14, SPOT_APART = 26, SPOT_LEAST = .12, HOME_MOST = 8;
+
+/** #12119: the lit sights of a world at night: views of the places with the most light (`lights`: those that are on, [x, y, z, kind, scale]; one in a hand is no place), LIT_APART m from each
+ *  other at the least, those where Souls live before any other. As `homeViews`, one view a step. */
+export function* litViews(i: HeartIn, lights: readonly (readonly unknown[])[]): Generator<void, HeartView[]> {
+  const { places, lived, first } = settled(inOrder(i.stands.filter(s => s.weight >= LIGHTEST)), i.arrival, i.souls ?? []), here = new Set<Stand>([...(lived.size ? lived : places), first].flat());
+  // (what stands about, by squares; then the lights, those of one small square as one: a string has hundreds of bulbs. A step each)
+  const G = PLACE_GAP, by = new Map<string, Stand[]>(), at = (x: number, z: number, g: number) => `${Math.floor(x / g)},${Math.floor(z / g)}`;
+  for (const s of i.stands) if (s.weight >= LIGHTEST) { const k = at(s.x, s.z, G), l = by.get(k); if (l) l.push(s); else by.set(k, [s]); }
+  yield;
+  const near = (x: number, z: number) => { let best: Stand | null = null, off = G; for (let a = -G; a <= G; a += G) for (let b = -G; b <= G; b += G) for (const s of by.get(at(x + a, z + b, G)) ?? []) { const d = Math.hypot(s.x - x, s.z - z); if (d < off) { off = d; best = s; } } return !!best && here.has(best); };
+  const lit = new Map<string, { x: number; z: number; w: number }>();
+  for (const l of lights) if (l[3] !== 'portable') { const x = l[0] as number, z = l[2] as number, w = Math.max(.2, Math.min(2, Number(l[4]) || 1)), k = at(x, z, LIT_ROUND / 2), had = lit.get(k); if (had) { had.x += (x - had.x) * w / (had.w + w); had.z += (z - had.z) * w / (had.w + w); had.w += w; } else lit.set(k, { x, z, w }); }
+  const on = [...lit.values()].filter(l => near(l.x, l.z)).sort((a, b) => a.x - b.x || a.z - b.z);
+  yield;
+  let from = 0; const full = on.map(l => { while (on[from].x < l.x - 3 * LIT_ROUND) from++; let n = 0; for (let k = from; k < on.length && on[k].x <= l.x + 3 * LIT_ROUND; k++) n += on[k].w * Math.exp(-((on[k].x - l.x) ** 2 + (on[k].z - l.z) ** 2) / (2 * LIT_ROUND * LIT_ROUND)); return n; });
+  const order = on.map((_, k) => k).sort((a, b) => full[b] - full[a] || a - b), out: HeartView[] = [], had: { x: number; z: number }[] = [];
+  yield;
+  for (const k of order) {
+    const l = on[k]; if (out.length >= LIT_MOST) break;
+    if (had.some(p => Math.hypot(p.x - l.x, p.z - l.z) < LIT_APART)) continue;
+    had.push(l); const v = heartViews({ ...i, stands: i.stands.filter(s => Math.hypot(s.x - l.x, s.z - l.z) < LIT_SEES) }, { x: l.x, z: l.z, r: SPOT })[0]?.view; if (v) out.push({ ...v, id: `lit:${Math.round(l.x)},${Math.round(l.z)}`, label: 'Lit place' }); yield;
+  }
+  return out;
+}
+/** How far round a light others count with it (m), how far apart two sights are, how many there are, and how far off a thing counts in the picture of one. */
+const LIT_ROUND = 8, LIT_APART = 30, LIT_MOST = 12, LIT_SEES = 120;

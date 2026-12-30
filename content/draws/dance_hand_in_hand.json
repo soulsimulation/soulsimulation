@@ -1,0 +1,8 @@
+{
+  "pose": "dance",
+  "hold": true,
+  "whole_body": true,
+  "loop": true,
+  "seated_ok": false,
+  "pair": true
+}

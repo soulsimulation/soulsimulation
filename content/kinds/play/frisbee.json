@@ -15,6 +15,34 @@
    "audience": {
     "rule": "everyone"
    }
+  },
+  "thrown_by": {
+   "n": 29,
+   "type": "enum",
+   "values": [
+    "end_a",
+    "end_b",
+    "corner"
+   ],
+   "default": "end_a",
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "since_throw": {
+   "n": 30,
+   "type": "timed",
+   "unit": "us",
+   "default": {
+    "value": 2000000,
+    "per_s": 0,
+    "set_us": 0
+   },
+   "min": 0,
+   "max": 2000000,
+   "audience": {
+    "rule": "everyone"
+   }
   }
  },
  "links": {
@@ -50,7 +78,8 @@
     -12000,
     0,
     0
-   ]
+   ],
+   "yaw_mdeg": 90000
   },
   "by_end_b": {
    "role": "stand",
@@ -58,7 +87,8 @@
     12000,
     0,
     0
-   ]
+   ],
+   "yaw_mdeg": 270000
   },
   "by_corner": {
    "role": "stand",
@@ -66,7 +96,8 @@
     0,
     0,
     10400
-   ]
+   ],
+   "yaw_mdeg": 180000
   }
  },
  "slots": {
@@ -78,6 +109,7 @@
     0,
     0
    ],
+   "yaw_mdeg": 90000,
    "stand": "by_end_a"
   },
   "end_b": {
@@ -88,6 +120,7 @@
     0,
     0
    ],
+   "yaw_mdeg": 270000,
    "stand": "by_end_b"
   },
   "corner": {
@@ -98,6 +131,7 @@
     0,
     10400
    ],
+   "yaw_mdeg": 180000,
    "stand": "by_corner"
   }
  },
@@ -120,6 +154,18 @@
     {
      "need": "slot_free",
      "slot": "end_a"
+    },
+    {
+     "need": "unlinked",
+     "link": "end_b",
+     "end": "actor",
+     "says": "you_play_end_b"
+    },
+    {
+     "need": "unlinked",
+     "link": "corner",
+     "end": "actor",
+     "says": "you_play_corner"
     }
    ],
    "steps": [
@@ -154,6 +200,18 @@
     {
      "need": "slot_free",
      "slot": "end_b"
+    },
+    {
+     "need": "unlinked",
+     "link": "end_a",
+     "end": "actor",
+     "says": "you_play_end_a"
+    },
+    {
+     "need": "unlinked",
+     "link": "corner",
+     "end": "actor",
+     "says": "you_play_corner"
     }
    ],
    "steps": [
@@ -188,6 +246,18 @@
     {
      "need": "slot_free",
      "slot": "corner"
+    },
+    {
+     "need": "unlinked",
+     "link": "end_a",
+     "end": "actor",
+     "says": "you_play_end_a"
+    },
+    {
+     "need": "unlinked",
+     "link": "end_b",
+     "end": "actor",
+     "says": "you_play_end_b"
     }
    ],
    "steps": [
@@ -225,6 +295,12 @@
     {
      "need": "linked",
      "link": "end_b"
+    },
+    {
+     "need": "state",
+     "field": "since_throw",
+     "at_least": 2000000,
+     "says": "in_the_air"
     }
    ],
    "steps": [
@@ -238,6 +314,19 @@
      "change": "set",
      "field": "disc",
      "to": "end_b",
+     "event": "threw_the_frisbee"
+    },
+    {
+     "change": "set",
+     "field": "thrown_by",
+     "to": "end_a",
+     "event": "threw_the_frisbee"
+    },
+    {
+     "change": "set",
+     "field": "since_throw",
+     "to": 0,
+     "rate": 1000000,
      "event": "threw_the_frisbee"
     }
    ]
@@ -256,6 +345,12 @@
     {
      "need": "linked",
      "link": "corner"
+    },
+    {
+     "need": "state",
+     "field": "since_throw",
+     "at_least": 2000000,
+     "says": "in_the_air"
     }
    ],
    "steps": [
@@ -269,6 +364,19 @@
      "change": "set",
      "field": "disc",
      "to": "corner",
+     "event": "threw_the_frisbee"
+    },
+    {
+     "change": "set",
+     "field": "thrown_by",
+     "to": "end_a",
+     "event": "threw_the_frisbee"
+    },
+    {
+     "change": "set",
+     "field": "since_throw",
+     "to": 0,
+     "rate": 1000000,
      "event": "threw_the_frisbee"
     }
    ]
@@ -287,6 +395,12 @@
     {
      "need": "linked",
      "link": "end_a"
+    },
+    {
+     "need": "state",
+     "field": "since_throw",
+     "at_least": 2000000,
+     "says": "in_the_air"
     }
    ],
    "steps": [
@@ -300,6 +414,19 @@
      "change": "set",
      "field": "disc",
      "to": "end_a",
+     "event": "threw_the_frisbee"
+    },
+    {
+     "change": "set",
+     "field": "thrown_by",
+     "to": "end_b",
+     "event": "threw_the_frisbee"
+    },
+    {
+     "change": "set",
+     "field": "since_throw",
+     "to": 0,
+     "rate": 1000000,
      "event": "threw_the_frisbee"
     }
    ]
@@ -318,6 +445,12 @@
     {
      "need": "linked",
      "link": "corner"
+    },
+    {
+     "need": "state",
+     "field": "since_throw",
+     "at_least": 2000000,
+     "says": "in_the_air"
     }
    ],
    "steps": [
@@ -331,6 +464,19 @@
      "change": "set",
      "field": "disc",
      "to": "corner",
+     "event": "threw_the_frisbee"
+    },
+    {
+     "change": "set",
+     "field": "thrown_by",
+     "to": "end_b",
+     "event": "threw_the_frisbee"
+    },
+    {
+     "change": "set",
+     "field": "since_throw",
+     "to": 0,
+     "rate": 1000000,
      "event": "threw_the_frisbee"
     }
    ]
@@ -349,6 +495,12 @@
     {
      "need": "linked",
      "link": "end_a"
+    },
+    {
+     "need": "state",
+     "field": "since_throw",
+     "at_least": 2000000,
+     "says": "in_the_air"
     }
    ],
    "steps": [
@@ -362,6 +514,19 @@
      "change": "set",
      "field": "disc",
      "to": "end_a",
+     "event": "threw_the_frisbee"
+    },
+    {
+     "change": "set",
+     "field": "thrown_by",
+     "to": "corner",
+     "event": "threw_the_frisbee"
+    },
+    {
+     "change": "set",
+     "field": "since_throw",
+     "to": 0,
+     "rate": 1000000,
      "event": "threw_the_frisbee"
     }
    ]
@@ -380,6 +545,12 @@
     {
      "need": "linked",
      "link": "end_b"
+    },
+    {
+     "need": "state",
+     "field": "since_throw",
+     "at_least": 2000000,
+     "says": "in_the_air"
     }
    ],
    "steps": [
@@ -393,6 +564,19 @@
      "change": "set",
      "field": "disc",
      "to": "end_b",
+     "event": "threw_the_frisbee"
+    },
+    {
+     "change": "set",
+     "field": "thrown_by",
+     "to": "corner",
+     "event": "threw_the_frisbee"
+    },
+    {
+     "change": "set",
+     "field": "since_throw",
+     "to": 0,
+     "rate": 1000000,
      "event": "threw_the_frisbee"
     }
    ]
@@ -411,6 +595,12 @@
     {
      "need": "unlinked",
      "link": "end_b"
+    },
+    {
+     "need": "state",
+     "field": "since_throw",
+     "at_least": 2000000,
+     "says": "in_the_air"
     }
    ],
    "steps": [],
@@ -437,6 +627,12 @@
     {
      "need": "unlinked",
      "link": "corner"
+    },
+    {
+     "need": "state",
+     "field": "since_throw",
+     "at_least": 2000000,
+     "says": "in_the_air"
     }
    ],
    "steps": [],
@@ -463,6 +659,12 @@
     {
      "need": "unlinked",
      "link": "end_a"
+    },
+    {
+     "need": "state",
+     "field": "since_throw",
+     "at_least": 2000000,
+     "says": "in_the_air"
     }
    ],
    "steps": [],
@@ -489,6 +691,12 @@
     {
      "need": "unlinked",
      "link": "corner"
+    },
+    {
+     "need": "state",
+     "field": "since_throw",
+     "at_least": 2000000,
+     "says": "in_the_air"
     }
    ],
    "steps": [],
@@ -515,6 +723,12 @@
     {
      "need": "unlinked",
      "link": "end_a"
+    },
+    {
+     "need": "state",
+     "field": "since_throw",
+     "at_least": 2000000,
+     "says": "in_the_air"
     }
    ],
    "steps": [],
@@ -541,6 +755,12 @@
     {
      "need": "unlinked",
      "link": "end_b"
+    },
+    {
+     "need": "state",
+     "field": "since_throw",
+     "at_least": 2000000,
+     "says": "in_the_air"
     }
    ],
    "steps": [],
@@ -710,42 +930,21 @@
     },
     {
      "kind": "cyl",
+     "role": "slide",
+     "pivot": [
+      0,
+      0,
+      0
+     ],
      "at": [
-      -11500,
-      30,
+      0,
+      0,
       0
      ],
      "r": 135,
      "h": 25,
-     "segments": 16,
-     "tint": "disc",
-     "when": "@disc=end_a"
-    },
-    {
-     "kind": "cyl",
-     "at": [
-      12500,
-      30,
-      0
-     ],
-     "r": 135,
-     "h": 25,
-     "segments": 16,
-     "tint": "disc",
-     "when": "@disc=end_b"
-    },
-    {
-     "kind": "cyl",
-     "at": [
-      500,
-      30,
-      9900
-     ],
-     "r": 135,
-     "h": 25,
-     "segments": 16,
-     "tint": "disc",
-     "when": "@disc=corner"
+     "segments": 24,
+     "tint": "disc"
     }
    ],
    "palette": {
@@ -758,14 +957,49 @@
     "sport",
     "place"
    ]
-  }
+  },
+  "table": [
+   {
+    "part": "slide",
+    "do": "throw",
+    "field": "since_throw",
+    "range": [
+     500000,
+     2000000
+    ],
+    "thrown_by": "thrown_by",
+    "held_by": "disc",
+    "lies_mm": {
+     "end_a": [
+      -11500,
+      30,
+      0
+     ],
+     "end_b": [
+      11500,
+      30,
+      0
+     ],
+     "corner": [
+      0,
+      30,
+      9900
+     ]
+    },
+    "arc_mm": 600
+   }
+  ]
  },
  "text": {
   "card": "A frisbee game for up to three: take an end, throw to a player, catch.",
   "game": "game",
   "sport": "sport",
   "disc": "disc",
-  "howto_play": "Take an end; whoever has the frisbee throws it to another player; if its end is empty, fetch it."
+  "howto_play": "Take an end; whoever has the frisbee throws it to another player; if its end is empty, fetch it.",
+  "in_the_air": "The frisbee is still in the air: wait until it has come down.",
+  "you_play_end_a": "You play at end A: leave that place first.",
+  "you_play_end_b": "You play at end B: leave that place first.",
+  "you_play_corner": "You play at the corner: leave that place first."
  },
  "card": {
   "text": "card",

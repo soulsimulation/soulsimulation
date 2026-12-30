@@ -52,6 +52,9 @@ concurrency:
 # and not only when the lockfile next changes.
 env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # A fetch that gets under 1,000 bytes/s for a minute is ended by git, and the checkout tries again (three tries in all).
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 60
 jobs:
   # scope, repo and ci-ok (and the required security, fragment and merge_group proof jobs) run on
   # CI_LIGHT_RUNNER when set (a label, or a JSON label list), else GitHub-hosted. Unset it to go back to hosted runners.
@@ -156,6 +159,7 @@ jobs:
           .github/scripts/ci-main.test.mjs
           .github/scripts/gate-renames.test.mjs
           .github/scripts/guards.test.mjs
+          v2/addons/check.test.mjs
           .github/scripts/client-copy-gone.test.mjs
           .github/scripts/old-server-gone.test.mjs
           tools/test-harness/browser-channel.test.mjs
@@ -304,7 +308,7 @@ jobs:
       # of, and its 9 GB took them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
         id: cargo-cache
-        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'speed-bars' && matrix.leg != 'crowd-gate' && matrix.leg != 'walk' && matrix.leg != 'eden-uses') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
+        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'speed-bars' && matrix.leg != 'crowd-gate' && matrix.leg != 'walk') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -378,8 +382,8 @@ jobs:
           TEST_LEG: ${{ matrix.shard }}
           TESTS: ${{ matrix.tests }}
           # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
-          # too; the daily run sets them by its event.
-          V2_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.pr == '' && '1' || '' }}
+          # too; the daily run sets them by its event. The facts legs are nothing without them, whichever run has them.
+          V2_FULL: ${{ (github.event_name == 'workflow_dispatch' && inputs.pr == '' || startsWith(matrix.leg, 'facts-')) && '1' || '' }}
           # The rust leg, on the run that saves the cargo cache below, also builds what the other legs find in it (ci.sh).
           V2_SAVES_CACHE: ${{ matrix.kind == 'v2' && matrix.leg == 'rust' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && '1' || '' }}
           # The pick-up's and the v2-client leg's download of a `soul` release (v2/client/pin.mjs; the served set's A2
@@ -521,14 +525,14 @@ jobs:
             playtest)
               # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
               # slow ones are playtest-nightly's, and the files left out, with why, are in .github/scripts/playtest-tests.mjs.
-              # The story and shot tests make JPEGs with ImageMagick or ffmpeg (tools/playtest/lib/platform.mjs imageTool);
-              # the hosted image has neither.
-              if ! command -v magick >/dev/null && ! command -v convert >/dev/null && ! command -v ffmpeg >/dev/null; then
-                sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends imagemagick >/dev/null
-              fi
-              # ffmpeg and ffprobe for the recordings' tests, tools/playtest's and the media tools' (playtest-tests.mjs MEDIA), which skip without them (#7684).
+              # The story and shot tests make JPEGs with ImageMagick or ffmpeg (tools/playtest/lib/platform.mjs imageTool), and the
+              # recordings' tests, tools/playtest's and the media tools' (playtest-tests.mjs MEDIA), skip without ffmpeg and ffprobe
+              # (#7684); the hosted image has none of them. One install for both, and the downloads apart from it with a limit of
+              # their own and one more try: a second install once hung until the job's end, before any test (#12128).
               if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-                sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+                fetch() { sudo timeout -k 5 90 bash -c 'apt-get -qq "$@" update && apt-get -qq -y --no-install-recommends --download-only "$@" install imagemagick ffmpeg >/dev/null' _ -o Acquire::Retries=2 -o Acquire::http::Timeout=20; }
+                fetch || { echo "the packages did not come within 90 s: once more"; fetch; }
+                sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -qq -y --no-install-recommends --no-download install imagemagick ffmpeg >/dev/null
               fi
               ffmpeg -version | head -1 && ffprobe -version | head -1
               # Playwright's Chromium for the proof tools' tests that read a real page (playtest-tests.mjs BROWSER, #6497).
@@ -641,6 +645,7 @@ jobs:
           path: |
             .local/crowd-gate/crowd-gate.json
             .local/crowd-gate/crowd-gate.log
+            .local/crowd-gate/part-*
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 90

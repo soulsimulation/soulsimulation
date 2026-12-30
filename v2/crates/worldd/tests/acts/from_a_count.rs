@@ -2,7 +2,8 @@
 //! place while it walks up, on a served world (lockstep, 50 ms a tick). The count is asked again as its walk ends and in
 //! the tick it takes: nobody is kept from the thing by one still on its way, and nobody takes one that is not there. At
 //! the shared meal (content's own) the diners sit down while the cook walks to its place and ladle; at a counter of eight
-//! seats that hands each who sits down one thing, six come at once.
+//! seats that hands each who sits down one thing, six come at once. #12207: so do those who take no place there but join
+//! something, and get one of a count with it.
 //! `cargo test -p worldd --test acts from_a_count -- --nocapture`.
 use super::table_leave::{Game, One, band, band_at, member};
 use super::*;
@@ -23,6 +24,14 @@ const MEAL: One = One {
     ],
 };
 
+/// Eden's toast, whose guests are walked to the tray and stand round it, each with a glass off it: it has no places.
+const TOAST: One = One {
+    entry: include_str!("../../../../../content/kinds/celebration/toast.json"),
+    kind: "eden:toast",
+    swaps: &[],
+    places: &[],
+};
+
 /// The counter's count, and what it is built with.
 const LEFT: u64 = 28;
 const FULL: i64 = 6;
@@ -34,7 +43,7 @@ fn along(k: i64) -> i64 {
     k * APART - 2_450
 }
 
-/// The counter: eight seats in a row, and `left` things to hand out, one to each who sits down.
+/// The counter: eight seats in a row, and `left` things to hand out, one to each who sits down or joins the round before it.
 fn counter(left: i64) -> One {
     counter_that_asks(left, true)
 }
@@ -42,7 +51,7 @@ fn counter(left: i64) -> One {
 /// The counter, its `sit` with or without its need of one that is left.
 fn counter_that_asks(left: i64, asks: bool) -> One {
     let need = match asks {
-        true => r#"{ "need": "state", "field": "left", "at_least": 1, "says": "none_left" }, "#,
+        true => r#"{ "need": "state", "field": "ladles", "at_least": 1, "says": "none_left" }, "#,
         false => "",
     };
     let each = |f: &dyn Fn(i64) -> String| (0..8).map(f).collect::<Vec<_>>().join(", ");
@@ -60,18 +69,30 @@ fn counter_that_asks(left: i64, asks: bool) -> One {
     });
     let entry = format!(
         r#"{{ "format": "souls-entry/1", "kind": "eden:counter", "owner": "thing",
-      "state": {{ "left": {{ "n": {LEFT}, "type": "int", "unit": "count", "default": {left}, "min": 0, "max": {FULL}, "audience": {{ "rule": "everyone" }} }} }},
+      "state": {{ "ladles": {{ "n": {LEFT}, "type": "int", "unit": "count", "default": {left}, "min": 0, "max": {FULL}, "audience": {{ "rule": "everyone" }} }} }},
       "points": {{ {points} }}, "slots": {{ {slots} }}, "geometry": {{ "bounds_mm": [5600, 900, 600] }},
-      "forms": {{ "sit": {{ "who": "anyone", "starts": "act",
+      "links": {{ "in_round": {{ "n": 1, "from": "body", "most": 20, "audience": {{ "rule": "everyone" }} }} }},
+      "roles": {{ "in_round": {{ "need": "optional", "open": true, "places": {{ "in": "here", "within_mm": 2000 }} }} }},
+      "forms": {{ "join": {{ "who": "anyone", "starts": "act", "needs": [{need}{{ "need": "hand", "free": true }}], "steps": [],
+        "effects": [
+          {{ "change": "link", "link": "in_round", "from": "actor", "event": "joined" }},
+          {{ "change": "set", "field": "ladles", "by": -1, "event": "handed_out" }},
+          {{ "change": "create", "kind": "eden:ladle", "into": "actor_hand", "event": "handed_out" }}] }},
+        "leave": {{ "who": {{ "link": "in_round" }}, "starts": "act", "needs": [], "steps": [],
+        "effects": [
+          {{ "change": "unlink", "link": "in_round", "from": "actor", "event": "left_the_round" }},
+          {{ "change": "transfer", "field": "ladles", "from": {{ "held": "eden:ladle" }}, "into": "this", "amount": "room", "event": "gave_back" }},
+          {{ "change": "remove", "what": {{ "held": "eden:ladle" }}, "event": "gave_back" }}] }},
+        "sit": {{ "who": "anyone", "starts": "act",
         "takes": {{ "seat": {{ "type": "slot", "select": {{ "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
         "needs": [{need}{{ "need": "slot_free", "slot": {{ "arg": "seat" }} }}],
         "steps": [{{ "step": "walk_to", "point": {{ "arg": "seat" }} }}, {{ "step": "sit", "slot": {{ "arg": "seat" }} }}],
         "effects": [
           {{ "change": "reparent", "what": "actor", "into": {{ "arg": "seat" }}, "event": "sat_down" }},
-          {{ "change": "set", "field": "left", "by": -1, "event": "handed_out" }},
+          {{ "change": "set", "field": "ladles", "by": -1, "event": "handed_out" }},
           {{ "change": "create", "kind": "eden:ladle", "into": "actor_hand", "event": "handed_out" }}] }},
         "fill": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
-          "effects": [{{ "change": "set", "field": "left", "by": 3, "event": "filled" }}] }} }},
+          "effects": [{{ "change": "set", "field": "ladles", "by": 3, "event": "filled" }}] }} }},
       "text": {{ "none_left": "none is left to hand out" }} }}"#
     );
     let places: Vec<_> = (0..8)
@@ -92,9 +113,14 @@ fn before(k: i64, z: i64) -> Vec3 {
 }
 
 fn left(r: &Replica) -> Option<Value> {
+    count(r, LEFT)
+}
+
+/// Field `n` of the thing.
+fn count(r: &Replica, n: u64) -> Option<Value> {
     let t = r.tree();
     let node = t.handle(band()).and_then(|h| t.node(h))?;
-    node.fields().get(&LEFT).cloned()
+    node.fields().get(&n).cloned()
 }
 
 /// How many things of the kind the counter hands out `k` holds.
@@ -247,4 +273,80 @@ fn one_is_told(a: &[Said], ok: usize) -> String {
     assert_eq!(no.len(), 1, "{a:?}");
     assert!(no[0].contains("none is left to hand out; next: "), "{no:?}");
     no[0].clone()
+}
+
+/// #12207: seven join the round in one tick, from 6 m off, and there are six to hand out: nobody's way there keeps another
+/// from joining, six are in it with one each, and the seventh is told why, is not in it and holds nothing.
+#[test]
+fn i12207_of_seven_who_join_at_once_six_get_one_of_six_and_the_seventh_is_told() {
+    let mut g = Game::with_one(counter(6), (0..7).map(|k| before(k, 6)).collect());
+    let (a, r) = at_once(&mut g, 0..7, "test:join");
+    one_is_told(&a, 6);
+    let is_in = |k: usize| link_of(&r, band(), "in_round", member(k)).is_some();
+    assert_eq!((0..7).filter(|k| is_in(*k)).count(), 6, "six in the round");
+    assert!(
+        (0..7).all(|k| is_in(k) == (holds(&r, k) == 1)),
+        "one thing in the hand of each who is in it"
+    );
+    assert_eq!(left(&r), Some(Value::Uint(0)), "and none left");
+    g.world.stop();
+}
+
+/// The same where the act asks nothing of the count: nobody could be told that none is left, so one goes at a time.
+#[test]
+fn i12207_where_the_count_is_not_asked_one_joins_at_a_time() {
+    let one = counter_that_asks(1, false);
+    let mut g = Game::with_one(one, vec![before(0, 6), before(7, 6)]);
+    let (a, r) = at_once(&mut g, 0..2, "test:join");
+    assert_eq!(a.iter().filter(|x| x.is_ok()).count(), 1, "{a:?}");
+    let no: Vec<_> = a.iter().filter_map(|x| x.as_ref().err()).collect();
+    assert!(no[0].starts_with("thing-reserved"), "{no:?}");
+    assert_eq!(holds(&r, 0) + holds(&r, 1), 1, "one thing made");
+    g.world.stop();
+}
+
+/// One leaves the round while another is on its way to it: the leave is done at once, and what the leaver held is back in
+/// the thing's count (`stock`: its field, and what it began with) before the walker is there, who still gets its own.
+fn one_leaves_while_another_walks_up(
+    one: One,
+    [join, leave]: [&str; 2],
+    (lent, link): (&str, &str),
+    (field, stock): (u64, u64),
+) {
+    let mut g = Game::with_one(one, vec![before(3, 2), before(4, 9)]);
+    let (first, r) = at_once(&mut g, 0..1, join);
+    assert!(first[0].is_ok() && held_of(&r, 0, lent) == 1, "{first:?}");
+    assert_eq!(count(&r, field), Some(Value::Uint(stock - 1)), "one lent");
+    let walker = g.sent_to(1, join, Some(band()), BTreeMap::new(), 20);
+    let sent = vec![(0, leave, Some(band()), BTreeMap::new())];
+    let (said, r) = (g.all_said(sent, 10), g.now());
+    println!("#12207 {leave} while another walks up: {said:?}");
+    assert!(said.len() == 1 && said[0].is_ok(), "out at once: {said:?}");
+    let is_in = |r: &Replica, k: usize| link_of(r, band(), link, member(k)).is_some();
+    assert!(
+        !is_in(&r, 0) && held_of(&r, 0, lent) == 0,
+        "and holds nothing"
+    );
+    assert_eq!(count(&r, field), Some(Value::Uint(stock)), "it is back");
+    assert!(
+        walker().is_empty() && !is_in(&r, 1),
+        "the other still walks"
+    );
+    g.all_said(Vec::new(), 500);
+    let r = g.now();
+    assert!(
+        is_in(&r, 1) && held_of(&r, 1, lent) == 1,
+        "and gets its own"
+    );
+    g.world.stop();
+}
+
+/// #12207: a leave is always accepted, also of a role with no place: from a counter's round, and from Eden's toast.
+#[test]
+fn i12207_one_leaves_while_another_is_on_its_way_to_the_count() {
+    let verbs = ["test:join", "test:leave"];
+    let lent = ("eden:ladle", ":in_round");
+    one_leaves_while_another_walks_up(counter(2), verbs, lent, (LEFT, 2));
+    let verbs = ["test:join_guest", "test:leave_guest"];
+    one_leaves_while_another_walks_up(TOAST, verbs, ("eden:glass", ":guest"), (29, 30));
 }

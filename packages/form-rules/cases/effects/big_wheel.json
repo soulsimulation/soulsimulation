@@ -1,9 +1,9 @@
 {
  "format": "souls-effect-cases/1",
- "about": "eden:big_wheel (eden-big-wheel@1, 1 placed): sixteen gondolas, two to a gondola, so two Souls ride together; boarding only while it stands still.",
+ "about": "eden:big_wheel (eden-big-wheel@1, 1 placed): sixteen gondolas, two to a gondola, so two Souls ride together; others get on while they ride (#11813).",
  "cases": [
   {
-   "name": "big_wheel_board_then_set_off_then_nobody_gets_on",
+   "name": "big_wheel_board_then_set_off_then_another_gets_on",
    "state": {
     "actor": "b1",
     "now_us": 0,
@@ -12,7 +12,8 @@
       "loose": [
        "b1",
        "t1",
-       "b2"
+       "b2",
+       "b3"
       ]
      },
      "t1": {
@@ -34,6 +35,13 @@
       ]
      },
      "b2": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
       "kind": "eden:humanoid",
       "hands": {
        "left": null,
@@ -140,10 +148,28 @@
      },
      "receipt": "rbig_wheel_bo2",
      "expect": {
-      "verdict": "no",
-      "reason": "field_differs",
-      "need": 0
-     }
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "b3",
+        "to": {
+         "node": "t1",
+         "slot": "gondola_2"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:boarded",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     },
+     "actor": "b3"
     }
    ],
    "after": {
@@ -154,7 +180,8 @@
      },
      "slots": {
       "gondola_2": [
-       "b2"
+       "b2",
+       "b3"
       ],
       "gondola_1": [
        "b1"

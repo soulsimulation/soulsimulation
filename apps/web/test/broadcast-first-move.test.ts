@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { afterEach, beforeEach, test } from 'node:test';
+import * as THREE from 'three';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { arrivalMark } from '../src/arrival-marks.ts';
 import { BOWS, FIRST_MOVE, FirstMove, measure, Opener, OPENS, Search, wayBy, type Look, type Drawn } from '../src/camera/first-move.ts';
 import { Lens, NEAR, Sequences, SEQUENCES, type Beat } from '../src/camera/broadcast-sequences.ts';
 import { onScreen, SHARES, type MoveIn } from '../src/camera/broadcast-moves.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
+import { loadIndoors } from '../src/camera/interior-load.ts';
+
+// (as on a page whose indoor camera has come)
+await loadIndoors();
 
 // #11377: once an opening the camera travels from the overview to the first scene, then only cuts.
+// The page looks for a way for a few milliseconds a picture. Here each look at the clock is 0.05 ms later, so every picture does the same share of the search on a fast machine and on a busy one.
+const machine = performance.now; let ms = 0;
+beforeEach(() => { ms = 0; performance.now = () => ms += .05; }); afterEach(() => { performance.now = machine; });
 type V3 = [number, number, number];
 const apart = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const turned = (a: Look, b: Look) => { const d = (p: Look) => { const v = p.target.map((x, i) => x - p.position[i]), l = Math.hypot(...v); return v.map(x => x / l); }, [u, v] = [d(a), d(b)]; return Math.acos(Math.min(1, u[0] * v[0] + u[1] * v[1] + u[2] * v[2])) * 180 / Math.PI; };
@@ -332,11 +340,17 @@ test('a first scene too far from the overview: no travel over the land, a cut to
     const f = await film(await page({ a: { p: [x, 0, 0], activity: 'dance' } }), 0, 24), c = cuts(f);
     assert.ok(apart(f.at(-1)!.pose.target, [x, 1, 0]) < 3, `${x}: it is filmed`);
     assert.equal(f.some(q => q.shot === 'first-move'), goes, `${x} m`);
-    if (goes) assert.deepEqual(c, []); else { assert.equal(c.length, 1, `${x}: ${c}`); assert.ok(c[0] >= OPENS.stands && c[0] < OPENS.stands + 1, `${x}: cut at ${c[0]}`); }
+    if (goes) assert.deepEqual(c, []); else { assert.equal(c.length, 1, `${x}: ${c}`); assert.ok(c[0] >= OPENS.far && c[0] < OPENS.far + 1, `${x}: cut at ${c[0]}`); }
   }
   // (carried off while the camera is on its way)
   const souls: Record<string, { p: V3; activity?: string }> = { a: { p: [0, 0, 0], activity: 'dance' } }, f = await film(await page(souls), 0, 16, t => { if (t > 6) souls.a.p = [900, 0, 0]; });
   assert.ok(f.some(q => q.shot === 'first-move')); assert.equal(cuts(f).length, 1); assert.ok(apart(f.at(-1)!.pose.target, [900, 1, 0]) < 3);
+});
+
+test('whoever is awake dances under a roof, where no move goes: the overview stands three seconds, then one cut to them', async () => {
+  const p = await page({ a: { p: [120, 0, 20], activity: 'dance' }, b: { p: [122, 0, 20], activity: 'dance' }, c: { p: [-20, 0, 5] } }, { sleep: ['c'] }), b = p.b as unknown as { unfit(b: { id: string }, asleep?: ReadonlySet<string>): boolean }; b.unfit = () => true;
+  const f = await film(p, 0, 12), c = cuts(f.filter(q => q.t < 9)); assert.equal(c.length, 1, `${c}`); assert.ok(c[0] >= OPENS.far && c[0] < OPENS.far + .5, `cut at ${c[0]}`);
+  assert.ok(!f.some(q => q.shot === 'first-move')); assert.ok(apart(f.find(q => q.t > c[0] + .1)!.pose.target, [121, 1, 20]) < 4, 'to the dancers');
 });
 
 test('the planner is told that it only prepares an arrival from the first picture it films, and until the camera is there', async () => {
@@ -357,4 +371,24 @@ test('the way is looked for against what the world says stands there, drawn yet 
   assert.ok(blind.way.length > 200 && blind.through, 'the posts stand in the way that is taken without the world\'s word');
   assert.ok(knows.asked > 0 && knows.way.length > 200 && !knows.through, 'round them'); assert.deepEqual(cuts(knows.f), []);
   assert.equal((globalThis as unknown as { __soulsFirstMove: { rounds: number } }).__soulsFirstMove.rounds, 0, 'known from the start, so not gone round late');
+});
+
+// #12235: the director's own row passed while on the page, which runs it without stories and with its memory filled, one view stood 56 s.
+test('#12235: by day with nobody awake the page goes round all views, none for more than 20 s, none back within 60 s', async () => {
+  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  for (const n of [5, 9]) {
+    const stage = fakeStage(), page = new WorldBroadcast(stage, 9), ground = new THREE.Mesh(new THREE.BoxGeometry(1200, .2, 400), mat), root = new THREE.Group(); ground.position.y = -.1; root.add(ground); root.updateMatrixWorld(true);
+    const views = Array.from({ length: n }, (_, k) => ({ id: 'n' + k, label: 'N' + k, type: 'panorama', p: [k * 80, 6, 30] as const, target: [k * 80, 1, 0] as const }));
+    const frame = { a: { p: [400, 0, 60], yaw: 0, pitch: 0, roll: 0, activity: 'sleep', state: {} } } as never, records = { a: { kind: 'human' } } as never;
+    page.hints = () => ({ soulEntity: () => null, views, daylight: .8, sleep: () => new Map([['a', true]]) }) as never; await loaded();
+    const left = new Map<string, number>(), seen = new Set<string>(); let was = '', at = 0;
+    for (let t = 0; t < 400; t += .25) {
+      const shot = page.sample(frame, records, { bounds: [-22, -22, 600, 60], levels: [], surfaces: [], obstacles: [], links: [] } as never, 100 + t * 20, .05, 16 / 9, t, .25, [root])?.shot ?? '';
+      const now = shot.startsWith('tour') ? shot.split(':').pop()! : ''; if (now === was) continue;
+      if (was) { assert.ok(t - at <= 20, `${n} views: ${was} for ${t - at} s`); left.set(was, t); }
+      if (now) { seen.add(now); const l = left.get(now); assert.ok(l === undefined || t - l >= 60, `${n} views: ${now} back after ${t - l!} s`); }
+      was = now; at = t;
+    }
+    assert.equal(seen.size, n);
+  }
 });
