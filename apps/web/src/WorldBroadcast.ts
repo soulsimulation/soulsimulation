@@ -3,6 +3,7 @@ import {WorldRenderedVisibility} from './WorldRenderedVisibility.ts';
 import { arrivalOver, cardGone, whenMarked } from './arrival-marks.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
+import { floaterBody } from '../../../mars/viewer/engine/bodies/body.ts';
 import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
 import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
 import type { RideSide } from './scene-hold.ts';
@@ -349,7 +350,7 @@ export class WorldBroadcast {
   /** #6511: the found views' module once loaded; what was drawn at the last pick (its Souls, scene, roots and clock); and
    *  the found views made from it (remade once a second), with the tour that films them where nothing is named. */
   private viewsModule: ViewsModule | null = null;
-  private drawn: { bodies: { p: readonly number[] }[]; scene: SpatialScene; roots: readonly THREE.Object3D[]; now: number } | null = null;
+  private drawn: { bodies: { p: readonly number[]; tall?: number }[]; scene: SpatialScene; roots: readonly THREE.Object3D[]; now: number } | null = null;
   private found: { at: number; base: string; merged: Views | null } | null = null;
   private foundTour: WorldTour | null = null;
   private readonly lookMs: number;
@@ -357,7 +358,7 @@ export class WorldBroadcast {
   private back = false;
   /** #10665: the found views being looked for: when it began and last went on, what it began from, the views to check (null: not listed yet), how
    *  many of them are done with, which passed, and whether the scene was listed for the checks. */
-  private search: { at: number; last: number; base: string; bodies: { p: readonly number[] }[]; changes: number; all: readonly FoundView[] | null; done: number; step: number; ok: FoundView[]; ready?: boolean } | null = null;
+  private search: { at: number; last: number; base: string; bodies: { p: readonly number[]; tall?: number }[]; changes: number; all: readonly FoundView[] | null; done: number; step: number; ok: FoundView[]; ready?: boolean } | null = null;
   /** #6511: a bridge films its one view (the tour would draw its own two times in three). */
   /** #6511: a tour of each view the director chose, kept, so a view shown again opens on another move (the tour never
    *  makes the same move type twice running) from a side drawn again; remade, between shots only, when the view has
@@ -493,13 +494,15 @@ export class WorldBroadcast {
     if (!this.viewsModule || !d) return named;
     const base = named ? named.views.map(v => v.id).join('|') : '', kept = this.found?.base === base ? this.found : null;
     if (kept && d.now - kept.at < 1 && d.now >= kept.at) return kept.merged;
-    if (this.search?.base !== base || d.now < this.search.at) this.search = { at: d.now, last: d.now, base, bodies: d.bodies.map(b => ({ p: [...b.p] })), changes: this.space?.stats?.changes ?? 0, all: null, done: 0, step: 0, ok: [] };
+    if (this.search?.base !== base || d.now < this.search.at) this.search = { at: d.now, last: d.now, base, bodies: d.bodies.map(b => ({ ...b, p: [...b.p] })), changes: this.space?.stats?.changes ?? 0, all: null, done: 0, step: 0, ok: [] };
     // (nothing to show yet, no named view and none found: at once, or the camera would wait at its arrival picture)
     if (this.lookMs === Infinity || this.back || !named && !this.found) { this.back = false; this.look(hints, named, Infinity); }
     return this.found?.base === base ? this.found.merged : named;
   }
   /** The planner's map of open space, once it has one. */
   private get space() { return (this.stage?.follow as { world?: { space?: { map?: { tiles?: Map<number, MapTile>; roomAt?(x: number, y: number, z: number): number }; stats?: { changes: number } } } } | undefined)?.world?.space; }
+  /** #12020: how high a floating body is, m (a person's height is taken for everybody else). */
+  private readonly small = new Map<string, number>();
   /** #10665: goes on with the search for up to `lookMs`: lists what is built and the views, then checks one view after the
    *  other against the scene as it is drawn now. The map of open space changed meanwhile: from the start again (for up to
    *  a second), so no view is offered into something just built. */
@@ -684,8 +687,9 @@ export class WorldBroadcast {
     const tall = (b: SampledEntity) => b.activity === 'sit' ? 1.35 : 1.75;
     const body = (x: string, b: SampledEntity, short = 0) => ({ [x]: { p: [b.p[0], b.p[1], b.p[2]] as [number, number, number], yaw: 0, points: bodyPoints(b.p, tall(b), pose.position, short) } });
     const sighted = (x: string, b: SampledEntity, short = 0) => this.rendered.seen(pose, [x], body(x, b, short)) >= EMPTY.clear;
+    // (#12020: in a view a floating body counts for as big as it is)
     // (#7964: the Souls a viewer can make out on the frame, the largest first; the first few are looked for on the scene)
-    const framed = this.people.flatMap(x => { const b = frame[x], s = b ? spanInFrame(pose, aspect, b.p, tall(b)) : 0; return b && s >= EMPTY.least ? [{ x, b, s }] : []; }).sort((a, b) => b.s - a.s);
+    const framed = this.people.flatMap(x => { const b = frame[x], s = b ? spanInFrame(pose, aspect, b.p, tall(b)) * (of.length ? 1 : Math.min(1, (this.small.get(x) ?? tall(b)) / tall(b))) : 0; return b && s >= EMPTY.least ? [{ x, b, s }] : []; }).sort((a, b) => b.s - a.s);
     const id = of[0] ?? null, e = id ? frame[id] : undefined;
     const head = e ? [e.p[0], e.p[1] + tall(e) * .92, e.p[2]] as [number, number, number] : null;
     // (#7980: what stands between the lens and the subject is measured against the subject's own distance; a shot of
@@ -725,7 +729,8 @@ export class WorldBroadcast {
     //  where a second picture's programs would hold the first one up)
     const first = this.over = asked ? null : this.overviewShot(wallSeconds, tick, dt, people, frame, records); if (first && (this.overview?.view.id === FIRST || this.uncovered(wallSeconds) === null)) return first;
     if (first) this.shown ??= first.pose;
-    this.drawn = { bodies: people.map(id => ({ p: frame[id].p })), scene, roots: renderRoots, now: wallSeconds };
+    this.small.clear(); for (const id of people) { const b = records[id]?.body; if (b?.family === 'floater') this.small.set(id, 2 * floaterBody(b).radius); }
+    this.drawn = { bodies: people.map(id => ({ p: frame[id].p, ...(this.small.has(id) && { tall: this.small.get(id) }) })), scene, roots: renderRoots, now: wallSeconds };
     if (this.search) { const hints = this.hints?.(); if (hints) this.look(hints, this.namedOf(hints)); }
     if (!people.length) { this.want = []; this.stirs = false; // nobody here at all: the town tour (Eden), else nothing to direct
       const hints = this.hints?.(), v = this.viewsOf(hints);this.lastTick = tick;
@@ -786,7 +791,8 @@ export class WorldBroadcast {
       const hints = this.hints?.();
       const v = this.viewsOf(hints);
       if (!v) { this.choice = null; return null; }
-      const prefer = v.views.find(x => x.id === choice.landmark.id) ?? null;
+      // (#12020: a view on screen is filmed to its end, also when its Souls have moved and it is offered no more: the tour would go somewhere else)
+      const prefer = v.views.find(x => x.id === choice.landmark.id) ?? (this.viewOn === choice.since ? choice.landmark : null);
       // #6511: a bridge, and with the director's stories on any view, films the director's view (the tour's moves of it),
       // not one the tour draws instead: the director keeps the views' rhythm and that none repeats in the quiet world. #10945: so does a
       // view while somebody does something: the tour would draw an empty place
