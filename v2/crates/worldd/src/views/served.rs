@@ -29,8 +29,8 @@ use replica::encode::{Name, Value, decode, encode};
 use replica::ids::Id;
 
 use super::placed::PlacesAt;
-use crate::round::Round;
 use super::subscription::{Hub, Request};
+use crate::round::Round;
 
 type R<T> = Result<T, Refusal>;
 

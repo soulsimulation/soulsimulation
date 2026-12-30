@@ -344,7 +344,7 @@ fn i12145_a_back_to_the_fire_is_not_round_it() {
     scene.seats[3].yaw = 90;
     let [a, b, c, d] = scene.round([south, north, west, east]);
     assert!(a.contains(&north) && b.contains(&south), "{a:?} {b:?}");
-    assert!(!a.contains(&east) && !b.contains(&east) && !c.contains(&east));
+    assert!([a, b, c].iter().all(|hear| !hear.contains(&east)));
     assert!(d.is_empty(), "{d:?}");
 }
 
@@ -441,6 +441,13 @@ fn i12145_cost() {
         scene.others.push(Other {
             at: [x, z],
             rows: FIRE[..6].to_vec(),
+        });
+    }
+    // And five thousand posts far off, more than twice what stands on Eden's ground: each look passes over them all.
+    for n in 0..5_000_i64 {
+        scene.others.push(Other {
+            at: [60_000 + (n % 100) * 2_000, (n / 100) * 2_000],
+            rows: vec![[0, 0, 100, 100, 0, 0, 1_000]],
         });
     }
     let b = scene.bodies().unwrap();

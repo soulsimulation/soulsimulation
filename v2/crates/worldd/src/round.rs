@@ -19,7 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use replica::effects::Effect;
+use replica::effects::{Effect, Event};
 use replica::ids::Id;
 use replica::speech::{SAID, Said};
 use replica::world_model::Audience;
@@ -71,7 +71,8 @@ fn ahead(ring: &[[i64; 2]; 4], at: [i64; 2], front: [i64; 2], half: i64) -> Opti
     let half = i128::from(half);
     // Each corner as far ahead and as far to the side.
     let c = ring.map(|[x, z]| {
-        let (dx, dz) = (i128::from(x) - i128::from(at[0]), i128::from(z) - i128::from(at[1]));
+        let from = |v: i64, i: usize| i128::from(v) - i128::from(at[i]);
+        let (dx, dz) = (from(x, 0), from(z, 1));
         let a_metre = |v: i128| v / 1_000_000;
         (a_metre(dx * fx + dz * fz), a_metre(dx * fz - dz * fx))
     });
@@ -238,14 +239,17 @@ impl Bodies {
 
     /// [`Bodies::round`] of each whose ordinary talk to everyone is among `effects`, a tick's.
     pub fn rounds(&self, effects: &[Effect]) -> Round {
-        let say = |e: &&Effect| {
-            let everyone = e.envelope.audience;
-            everyone == Audience::Everyone
-                && (e.events.iter().flatten().filter(|v| v.name.as_str() == SAID)).any(|v| {
-                    Said::read(&v.to_value(), everyone).is_ok_and(|s| s.reach_mm == SAY_REACH_MM)
-                })
+        let says = |e: &&Effect| {
+            let to = e.envelope.audience;
+            let ordinary = |v: &Event| {
+                v.name.as_str() == SAID
+                    && Said::read(&v.to_value(), to).is_ok_and(|s| s.reach_mm == SAY_REACH_MM)
+            };
+            to == Audience::Everyone && e.events.iter().flatten().any(ordinary)
         };
-        let speakers: BTreeSet<Id> = effects.iter().filter(say).map(|e| e.envelope.node).collect();
+        let speakers: BTreeSet<Id> = (effects.iter().filter(says))
+            .map(|e| e.envelope.node)
+            .collect();
         (speakers.into_iter())
             .map(|s| (s, self.round(s)))
             .filter(|(_, hear)| !hear.is_empty())
