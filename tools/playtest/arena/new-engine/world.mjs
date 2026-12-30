@@ -63,11 +63,11 @@ export function exportFacts(template, out, map = null, { checkout = REPO_ROOT, o
 
 /** Whether `template` is the repository's `<file>.json`, or a copy with things added, under any name, which keeps the
  *  name the template gives itself (#10339: such a copy of Eden got no map, and the cups in its cafe could not be taken). */
-const isTemplate = (template, checkout, file, name) => {
+const isTemplate = (template, checkout, file, ...names) => {
   if (basename(String(template ?? '')) === `${file}.json`) return true;
-  try { return JSON.parse(readFileSync(resolve(checkout, String(template)), 'utf8')).name === name; } catch { return false; }
+  try { return names.includes(JSON.parse(readFileSync(resolve(checkout, String(template)), 'utf8')).name); } catch { return false; }
 };
-const isEden = (template, checkout) => isTemplate(template, checkout, 'eden-2026', 'Eden 2026');
+const isEden = (template, checkout) => isTemplate(template, checkout, 'eden-2026', 'Eden', 'Eden 2026'); // a copy made before 30 Dec 2026 has the old name
 
 /** The world map this template's things name their entries from (`content/worlds/<world>/map.json`), or null: Eden's
  *  names a cafe's `cup_of_coffee`, not a nameless `cup_of_coffee_pack`, whose offers no client knows; the Camp's, the

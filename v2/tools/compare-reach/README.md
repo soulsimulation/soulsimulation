@@ -1,6 +1,6 @@
 # compare-reach
 
-Engine v2 N18 (#2658): for every place in today's catalog of a world built from the Eden 2026 template, whether the
+Engine v2 N18 (#2658): for every place in today's catalog of a world built from the Eden template, whether the
 new ground (N3's patches, N4's links, N5's map) and today's engine agree that it can be reached from the arrival point.
 N15's walkers drew their places from the places both reach; since the old engine left (#7135) they take them from the
 facts alone, and step 2 below can no longer be run.
