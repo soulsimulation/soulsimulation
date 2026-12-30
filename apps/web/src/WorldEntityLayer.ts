@@ -2518,7 +2518,7 @@ export class WorldEntityLayer {
   private heldKind(entry:HeldEntry){return heldKindOf(entry,ref=>this.model?.resolvedDef(ref));}
   /** Where hands hold it, where it is touched and its measures: `own` is its kind's own, a larger or smaller one's go with it (#11544). */
   private holdOf(kind:HeldKind,own:NonNullable<HeldPicture['bounds']>,entry:HeldEntry){const k=timesOf(entry),at=([x,y,z]:readonly [number,number,number])=>[x*k,y*k,z*k] as const,size={min:at(own.min),max:at(own.max)};
-    const contacts=Object.entries(kind.points).filter(([,p])=>p.role==='contact').map(([name,p])=>[name,at(p.at)] as const);return {bounds:size,...holdOf(Object.values(kind.points).filter(p=>p.role==='grip').map(p=>at(p.at)),size),...(contacts.length?{contacts:Object.fromEntries(contacts)}:{})};}
+    const contacts=Object.entries(kind.points).filter(([,p])=>p.role==='contact').map(([name,p])=>[name,at(p.at)] as const);return {bounds:size,...holdOf(Object.values(kind.points).filter(p=>p.role==='grip').map(p=>at(p.at)),size,k),...(contacts.length?{contacts:Object.fromEntries(contacts)}:{})};}
   /** The sizes of the things drawn in hands, by what they were drawn as: a probe of one that is not a kit's recipe needs no more. */
   private readonly heldSizes=new Map<string,NonNullable<HeldPicture['bounds']>>();
   private heldLook(entry:HeldEntry,kind:HeldKind){return JSON.stringify([kind.def.hash,kind.state,entry.params??null]);}
