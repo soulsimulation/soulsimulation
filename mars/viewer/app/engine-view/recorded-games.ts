@@ -2,6 +2,7 @@ import type {SampledEntity} from '../../engine/take/replay.ts';
 import {FEET_ON} from './foot-points.ts';
 import {crankTurn,drawnWays,goneAt} from './way-gone.ts';
 import {STEERING_HANDS,type Round} from './round-thing.ts';
+import {thrownHands} from './thrown-hands.ts';
 import {juggleBalls,juggleHand,type JuggleV1} from '../../engine/items/juggle-pattern.ts';
 export type RecordedGame={kind:'frisbee'|'petanque'|'volleyball';group:string;players:string[];flightPolicy?:'clear-v1';since?:number;joinedAt?:number;releaseTick?:number;releaseFrameTick?:number;releaseFrom?:number;waiting?:boolean;from?:string;to?:string|null;throwTick?:number;landTick?:number;turn?:number;end?:number;jack?:[number,number];at?:[number,number];boules?:{by:string;at:[number,number]}[]};
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -41,9 +42,9 @@ const HANDS_ON=.4;
 /** #4932: the two hand targets (world m) of a body that steers a thing, on the grip the world's entry declares (`steersBy`: how
  *  far ahead of the body's ground point, how high, how far to its right), and how far they have come to it. #11076: where its entry draws a round thing there (`rounds`, left and
  *  right, in the same axes: a wheel's rim, a handlebar), each hand is on that, and which way it runs and how thick it is goes along. */
-export function steeringHands(state:Readonly<Record<string,unknown>>,timeUs:number,p:readonly number[],yaw:number):{hands:{left:[number,number,number];right:[number,number,number]};carryWeight:number;rounds?:{left:Round|null;right:Round|null}}|null{
+export function steeringHands(state:Readonly<Record<string,unknown>>,timeUs:number,p:readonly number[],yaw:number):{hands:{left?:[number,number,number];right:[number,number,number]};carryWeight:number;rounds?:{left:Round|null;right:Round|null}}|null{
  const s=state.steersBy as {at?:unknown;since?:unknown;rounds?:unknown}|null|undefined;
- if(!s||!Array.isArray(s.at)||s.at.length!==3||!s.at.every(finite)||!finite(s.since))return null;
+ if(!s||!Array.isArray(s.at)||s.at.length!==3||!s.at.every(finite)||!finite(s.since))return thrownHands(state,timeUs,p,yaw); // #12206
  const [ahead,up,right]=s.at as [number,number,number],[c,n]=[Math.cos(yaw),Math.sin(yaw)];
  const at=(side:number):[number,number,number]=>{const r=right+side*STEERING_HANDS/2;return [p[0]+c*ahead-n*r,p[1]+up,p[2]+n*ahead+c*r];};
  const k=Math.min(1,Math.max(0,(timeUs/1e6-s.since/1e6)/HANDS_ON));

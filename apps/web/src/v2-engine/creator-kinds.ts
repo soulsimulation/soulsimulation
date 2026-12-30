@@ -247,7 +247,8 @@ export function kindDef(full: string, bytes: Uint8Array, ours = false): KindDef 
 }
 type KindDef = { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; border?: Border; points?: Record<string, { role: string; at: [number, number, number] }> ; cover?: CoverFact; /** The parts whose glow is the kind's own light (own-lights.ts). */ shine?: (string | null)[];
   /** #11731: the library thing its record says it was made like, whose doings it has (does-as.ts). */ like?: StoredDef;
-  /** Its picture follows its values that change with time: a creator's kind does; the library's are drawn by the default. */ goes?: true };
+  /** Its picture follows its values that change with time: a creator's kind does, and one with a part that is thrown (#12206); the library's others are drawn by the default. */ goes?: true };
+const throws = (entry: Json) => { const t = obj(entry.looks)?.table; return Array.isArray(t) && t.some((r) => obj(r)?.do === 'throw'); };
 /** The library's definition of the kind a record names, if it is one. */
 const likeOf = (kind: unknown): StoredDef | undefined => (typeof kind === 'string' && LIBRARY.has(kind.split(':')[0]) ? libraryDef(kind) : undefined);
 function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null {
@@ -262,7 +263,7 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   const palette = Object.fromEntries(Object.entries(obj(g.palette) ?? {}).filter(([, v]) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)));
   const shapes = (Array.isArray(g.parts) ? g.parts : []).map((p) => (obj(p) ? kitShape(p as Json) : null)).filter((s): s is Json => !!s);
   const upload = UPLOAD.exec(String(obj(entry.looks)?.model ?? ''));
-  const goes = !ours && !LIBRARY.has(m[1]);
+  const goes = (!ours && !LIBRARY.has(m[1])) || throws(entry);
   const own = upload || shapes.length ? null : shapeLook(entry, goes), boxed = !upload && !shapes.length && !own;
   const make = upload ? { kind: 'mesh' as const, asset: upload[2] } : own ? own.make
     : { kind: 'gen' as const, gen: 'kit/2', args: { shapes: shapes.length ? shapes : [{ kind: 'box', at: [0, box[1] / 2, 0], size: box, color: '#b8a58a' }] } };

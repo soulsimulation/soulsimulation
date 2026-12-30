@@ -2130,6 +2130,18 @@ cases are `packages/form-rules/cases/looks/`. Collision shapes never follow look
 one state and not in another is said in `geometry.while` (above). How far a row moves or stretches a
 part has no limit in the format: the page draws it, and the page's own grids are cut at the world's extent.
 
+A `throw` row says that a part goes from hand to hand (#12206): a frisbee, a ball. The state says it all: `field` is a `timed`
+field, the time since the throw; `thrown_by` and `held_by` name two enum fields whose values are places, the one it was thrown
+from and the one it goes to and stays at. `range` is `[leaves, arrives]`: at which values of the field it leaves the hand and is in
+the other's. `lies_mm` gives, for every such place, where it lies while nobody stands there, `[x, y, z]`, within 1.2 m of where a
+player stands; `arc_mm` how high it rises over the straight way (0 when left out). The act that throws sets all three fields: the
+two places, and the time `to` 0 with a `rate` (a `unit` of `us` with 1000000 is real time); it needs the time to have come to the
+end of `range`, or it could be thrown on before it arrives. An act that only takes it up
+from where it lies sets `held_by` alone, once that time has come. The page draws it in the hand of whoever stands at the
+place, in the air between, or on the ground, and moves the arms of those two; it is the same for whoever looks at that
+moment later. The part is built about `[0, 0, 0]`, its shapes' `pivot` too: the page puts it where it is.
+`content/kinds/play/frisbee.json` is one.
+
 A `sound` row says what is heard (SA-D7). `sound` is one of the page's own synthesised set (`sound-plan.ts`: water, bell, hum,
 chime, kettle and the rest) or `tune`; there are no audio files. `mode` is `loop` (default) or `once`. `reach_mm`, how far it
 carries, is required on every sound row. It is driven by a `field` (`at` or `range` + `to` give the loudness in permille, 0 is
