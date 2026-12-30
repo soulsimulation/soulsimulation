@@ -1778,6 +1778,52 @@ impl Ladder {
             })
             .collect();
         inside.sort_unstable();
+        if std::env::var_os("L5_STEP").is_some() {
+            println!("L5WHO of {who:?} at {at:?}, thing {thing:?}: {inside:?}");
+            for b in runner.controller.bodies() {
+                let d = len(b.pose.position, at);
+                if b.id != who && node_of(b) == node && d < 600_000 {
+                    println!(
+                        "L5WHO {:?} {d} still {} holds {} crew {} running {} support {:?} staying {} in place {} out {} carried {}",
+                        b.id,
+                        stands_still(runner, &running, &self.outs, b),
+                        holds(runner, b.id),
+                        runner.in_crew(b.id),
+                        running.contains(&b.id),
+                        b.pose.support,
+                        runner.staying.contains(&b.id),
+                        runner.in_place.contains(&b.id),
+                        self.outs.contains(&b.id),
+                        runner.controller.carried(b.id)
+                    );
+                    let taken = self.rooms_about(runner, b.id, None, BACK_MAX);
+                    let from = b.pose.position;
+                    let n = d.max(1);
+                    for k in 1..=10i64 {
+                        let far = k * 100_000;
+                        let to = Vec3::new(
+                            from.x + (from.x - at.x) * (far / 1000) / (n / 1000).max(1),
+                            from.y,
+                            from.z + (from.z - at.z) * (far / 1000) / (n / 1000).max(1),
+                        );
+                        let room = |&(t, s): &(Vec3, Size)| {
+                            len(t, to) >= size_of(runner, b.id).apart_mm(s) * 1000
+                        };
+                        println!(
+                            "L5TO {far} {to:?}: room {} squeeze {} legal {} may {} spot {} rests {} straight {}",
+                            taken.iter().all(room),
+                            taken.iter().all(|&(t, _)| to_segment(from, to, t)
+                                >= len(t, from).min(BACK_SQUEEZE)),
+                            town.legal(node, to),
+                            town.may_walk_to(b, to),
+                            town.walk_spot(b, node, to).is_some(),
+                            rests_at(town, b, (node, to), Some(at)),
+                            town.walks_straight(b, to)
+                        );
+                    }
+                }
+            }
+        }
         let mut moved = Vec::new();
         for (_, id) in inside {
             let taken = self.rooms_about(runner, id, None, BACK_MAX);
