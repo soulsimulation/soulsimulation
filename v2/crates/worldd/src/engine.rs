@@ -4429,6 +4429,19 @@ impl Engine {
         self.activities.place_partner(activity, body, &self.library)
     }
 
+    /// What an act of `body` ended for says when a shared act that moves it on the beat took the body back (#12053): what
+    /// the Soul is still in, and the leave that frees it. None for a body in no such act.
+    pub(crate) fn dances_on(&self, tree: &Tree, body: Id) -> Option<String> {
+        let activity = self.activities.dances_in(body)?;
+        let node = tree.node(tree.handle(activity)?)?;
+        let plain = node.kind().as_str().split('@').next()?.rsplit(':').next()?;
+        let word = plain.trim_end_matches("_activity").replace('_', "-");
+        let id = replica::world_model::show(activity);
+        Some(format!(
+            "you are still in {word}, which moves your body; next: leave {id} first, then ask again"
+        ))
+    }
+
     /// Current shared activities, including the started parent that joins working crews and waiting holders.
     pub fn activity_groups(&self) -> Vec<(Id, Vec<Id>)> {
         self.activities

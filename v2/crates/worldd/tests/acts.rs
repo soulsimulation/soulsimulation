@@ -2227,6 +2227,8 @@ mod sloped_ground;
 mod spoken_as_one_rises;
 #[path = "acts/stand_covered.rs"]
 mod stand_covered;
+#[path = "acts/still_in_a_dance.rs"]
+mod still_in_a_dance;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
 #[path = "acts/turns_to_the_giver.rs"]

@@ -1603,7 +1603,8 @@ fn t3_four_souls_dance_on_one_beat_in_20_runs() {
                 "the next whole beat after the first dance: {again:?}"
             );
         }
-        for (k, cl) in c.iter_mut().enumerate() {
+        // #12053: when the third leaves, it is over for the fourth too.
+        for (k, cl) in c[..3].iter_mut().enumerate() {
             cl.act("activity:leave", Some(dance), &[])
                 .unwrap_or_else(|x| panic!("run {r}: Soul {} leaves: {x}", k + 1));
         }
@@ -3943,6 +3944,53 @@ fn two_dance_on_after_a_restart_without_an_order() {
         run.lefts()
     );
     assert_eq!(who, BTreeSet::from([soul(1), soul(2)]), "both dance on");
+    run.stop();
+}
+
+/// #12053: a dance that two began by an offer is over for both when one leaves: nobody is held in it alone, and another
+/// begins at once. Of three that dance, one leaves and the other two go on; the next leave ends it for the last.
+#[test]
+fn i12053_a_dance_is_over_for_the_last_one() {
+    let run = serve("last-dancer");
+    let mut c: Vec<Client> = (1..=3).map(|n| run.client(n)).collect();
+    let dance = run.created(&c[0].offer(DANCE, 2).expect("offered"));
+    c[1].act("activity:accept", Some(dance), &[])
+        .expect("accepted");
+    std::thread::sleep(Duration::from_millis(2_500));
+    let lefts = run.lefts();
+    c[1].act("activity:leave", Some(dance), &[])
+        .expect("Soul 2 leaves");
+    assert_eq!(run.lefts(), lefts + 2, "it is over for both");
+    std::thread::sleep(Duration::from_millis(600));
+
+    let asked = Value::Array((2..=3).map(|n| soul(n).to_value()).collect());
+    let offered = c[0].act(
+        "activity:offer",
+        Some(ground()),
+        &[
+            (1, Value::Text(name(&full(DANCE)))),
+            (2, Value::Text(name(GIVER))),
+            (3, asked),
+        ],
+    );
+    let dance = run.created(&offered.expect("the one who was left offers again, to two"));
+    for n in [1, 2] {
+        c[n].act("activity:accept", Some(dance), &[])
+            .expect("accepted");
+    }
+    std::thread::sleep(Duration::from_millis(2_500));
+    let lefts = run.lefts();
+    c[1].act("activity:leave", Some(dance), &[])
+        .expect("Soul 2 leaves");
+    assert_eq!(run.lefts(), lefts + 1, "the other two go on");
+    let from = run.starts(dance).len();
+    std::thread::sleep(Duration::from_millis(12_000));
+    let on: BTreeSet<Id> = run.starts(dance)[from..].iter().map(|s| s.0).collect();
+    println!("i12053: after one of three left, these dance on: {on:?}");
+    assert_eq!(on, BTreeSet::from([soul(1), soul(3)]));
+    c[2].act("activity:leave", Some(dance), &[])
+        .expect("Soul 3 leaves");
+    assert_eq!(run.lefts(), lefts + 3, "over for the last one too");
     run.stop();
 }
 

@@ -12066,6 +12066,13 @@ impl Clock {
         self.parts_out(assembled, now);
         for (id, mut how, mut why) in self.forms.ended(self.replica.tree(), now) {
             self.role_parts.2.ended(id, how == "done", now);
+            // #12053: an act begun while a dance goes on loses the body to the dance's next move: said with the way out.
+            if how == "claim-taken" && why.is_none() {
+                why = self.open.get(&id).and_then(|o| {
+                    let e = self.engine.as_ref()?;
+                    e.dances_on(self.replica.tree(), o.body)
+                });
+            }
             if self.next_listed(id, &mut why, &mut how) {
                 continue;
             }

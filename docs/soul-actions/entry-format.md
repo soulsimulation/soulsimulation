@@ -627,7 +627,8 @@ goes on after it. Movements in order are made off the beat: no role says `on_bea
 move. The world says each role's movements, in order and which of them touch, in its list of activities
 (`activities.json`, `moves`), so whoever is asked knows them before it says yes; a changed list is another activity.
 `"on_beat": true` (0.134 T3) puts the move on the world's beat: each member's begins on one beat, at its own body, and
-again on the next beat after it ends, until the member leaves. The role's link `most` is how many take it, so a dance
+again on the next beat after it ends, until the member leaves. One begun by an offer (a dance, a round of applause, a story
+circle) goes on while two are in it: when one of the last two leaves, it is over for the other too (#12053). The role's link `most` is how many take it, so a dance
 (`dance_together`) offered to several takes up to thirty, standing in a ring sized by who joined (#7534).
 An activity whose moves take the legs (a dance, a bow), or that stands its members in pairs, is not taken up from a chair
 or a bed (#11933): the yes, or the join, is refused `together.not-standing`, which says who has to stand up first, and is
@@ -637,7 +638,7 @@ they join (0 and 1, 2 and 3), and the activity's node says who is whose partner 
 two places, partners facing across `row_mm` (else `apart_mm`; within the held move's reach) and each pair `apart_mm`
 from the next, filled from the middle outward;
 on the beat each member's move is aimed at its partner instead of its own body. A held move then lasts while both stay:
-when one leaves, only its partner's hold is let go, the partner keeps its place and waits, and the next to join takes
+when one leaves, only its partner's hold is let go, the partner keeps its place and waits while others dance, and the next to join takes
 the free place facing it (`together/partner_dance.json`).
 `"follows": true` (0.135 G2) marks the role whose member follows the other's: once the offer is accepted, the follower's
 own `souls:follow` order (`v2/docs/intents.md` rule 5) walks it along the leader's trail, 1.2 to 2.5 m behind (through a doorway by a planned walk), until either

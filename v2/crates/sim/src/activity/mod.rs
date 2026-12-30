@@ -58,7 +58,8 @@
 //!   beat is fixed when it starts: the last whole beat of the world's clock at most 2 s ahead (`v2/docs/time.md`
 //!   rule 7), so accepts that arrive within about 1.5 s of the first all begin on it. Each member's move is aimed at
 //!   its own body and starts on that beat, or, for a member who joins after it, on the next whole beat; when it ends
-//!   it begins again on the next whole beat, until the member leaves. A leave is always accepted, as any leave.
+//!   it begins again on the next whole beat, until the member leaves. A leave is always accepted, as any leave. When
+//!   one of the last two leaves, it is over for the other too (#12053): nobody is held in it alone.
 //! - **A leave completes within the time the kind states.** Membership ends at once, in the log. A body with no move
 //!   in progress is let go at once; a body in a move is let go at the move's next phase end, or at the kind's
 //!   `leave_within`, whichever is first, by a timer in K9's due list ([`Activities::fire`]).
@@ -1038,6 +1039,12 @@ impl Activities {
     /// The started activity holding `body`, a conversation left out.
     pub fn works_in(&self, body: Id) -> Option<Id> {
         self.holding.get(&body).copied()
+    }
+
+    /// The started activity that makes `body`'s moves on the beat, a dance for example, if any (#12053).
+    pub fn dances_in(&self, body: Id) -> Option<Id> {
+        let a = self.works_in(body)?;
+        (self.kinds.get(&self.live.get(&a)?.kind)?.beat).then_some(a)
     }
 
     /// The started activities of `kind`'s sort (a conversation, or any other) holding each body.
@@ -3432,6 +3439,9 @@ impl Activities {
         // #6491: in pairs, a hold is the pair's own: the partner's is let go and the partner stays, waiting for another.
         // #10932: nobody goes on alone with movements in order that two began; before they begin, whoever stays waits.
         // #11409: a touch of two is over for both while its moves run: the other's hand would be out to nobody.
+        // #12053: what goes on with the beat and began by an offer (a dance, a story circle) is over for the last one,
+        // too: its body would be held for nobody. Not what is joined at a thing of its own (a dance floor, a band), nor
+        // an offer that nobody has taken up yet.
         let touching = self.touching(moves, activity);
         let holds = self.live.get(&activity).is_some_and(|l| {
             let kind = &self.kinds[&l.kind];
@@ -3439,7 +3449,7 @@ impl Activities {
                 && (kind.follows.is_some()
                     || l.node.state == State::Started
                         && l.node.members.len() == 2
-                        && kind.roles.iter().any(|r| r.listed())
+                        && (kind.beat && !l.bound || kind.roles.iter().any(|r| r.listed()))
                     || touching
                     || kind.paired().is_none() && l.moves.values().any(|n| held(moves, *n)))
         });
