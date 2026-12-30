@@ -6,9 +6,11 @@
 //! root's ground (x, z) and millidegrees.
 //!
 //! - **District plans** ([`F_DISTRICTS`]): `[[id, title, plots, roads, chapters], ...]`; a plot is
-//!   `[id, x, z, width, depth, yaw]` with an optional use name, a road `[id, width, [x, z, x, z, ...]]`, a chapter a
-//!   list of plot ids. Ids, titles and uses are names as every text in an effect is (`namespace:name`, lowercase:
-//!   `d:market`, `title:market-quarter`, `p:a`, `use:bakery`, `road:main`); the creator's command adds the prefixes. At most [`DISTRICTS_MOST`] plans, [`PLOTS_MOST`] plots and
+//!   `[id, x, z, width, depth, yaw]` with an optional use name, a road `[id, width, x, z, x, z, ...]`, a chapter a
+//!   list of plot ids. A road's points may also be one list, `[id, width, [x, z, ...]]`, the only form before #12248;
+//!   no intent carries that one, it is nine levels deep there. Ids, titles and uses are names as every text in an
+//!   effect is (`namespace:name`, lowercase: `d:market`, `title:market-quarter`, `p:a`, `use:bakery`, `road:main`);
+//!   the creator's command adds the prefixes. At most [`DISTRICTS_MOST`] plans, [`PLOTS_MOST`] plots and
 //!   [`ROADS_MOST`] roads a plan, [`ROAD_POINTS_MOST`] points a road (today's limits). A malformed plan is refused
 //!   `edit.district-malformed`.
 //! - **Zones** ([`F_ZONES`], #3700): today's land-use areas, `[[zone:<name>, use:<use>, [x, z, ...]], ...]`, else
@@ -281,16 +283,26 @@ pub fn read_districts(v: &Value) -> Result<(), String> {
         }
         for r in list(roads, "roads", ROADS_MOST)? {
             let Value::Array(r) = r else {
-                return Err("a road is [id, width, [x, z, ...]]".into());
+                return Err("a road is [id, width, x, z, x, z, ...]".into());
             };
-            let [rid, w, path] = r.as_slice() else {
-                return Err("a road is [id, width, [x, z, ...]]".into());
+            let [rid, w, path @ ..] = r.as_slice() else {
+                return Err("a road is [id, width, x, z, x, z, ...]".into());
             };
             name(rid, "a road's id")?;
             if near(w).map_or(true, |n| n <= 0) {
                 return Err("a road's width is positive mm".into());
             }
-            let pts = list(path, "road coordinates", ROAD_POINTS_MOST * 2)?;
+            let pts: &[Value] = match path {
+                [Value::Array(before)] => before,
+                own => own,
+            };
+            if pts.len() > ROAD_POINTS_MOST * 2 {
+                return Err(format!(
+                    "{} road coordinates, over {}",
+                    pts.len(),
+                    ROAD_POINTS_MOST * 2
+                ));
+            }
             if pts.len() < 4 || pts.len() % 2 != 0 {
                 return Err("a road's path is at least two x, z points".into());
             }

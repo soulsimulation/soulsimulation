@@ -396,6 +396,44 @@ fn link_wire_roundtrip_keeps_its_row_owner_and_door_under_strict_i2() {
     assert_eq!(read(&decoded.parameters).unwrap(), bare);
 }
 
+/// #12248: a district plan's road travels with its points in its own row; in a list of their own they are one level too
+/// deep for any intent.
+#[test]
+fn i12248_a_plan_with_a_road_fits_an_intent() {
+    use replica::edit::claims::F_DISTRICTS;
+    use replica::edit::wire::{parameters, read};
+    use replica::edit::{Op, Ref};
+    use replica::ids::{Id, Scope};
+    let text = |t: &str| Value::Text(replica::encode::Name::new(t).unwrap());
+    let points = vec![Value::Uint(5_000); 4];
+    let plan = |own: Vec<Value>| {
+        let mut road = vec![text("road:main"), Value::Uint(6_000)];
+        road.extend(own);
+        let mut plot = vec![text("p:a")];
+        plot.extend(vec![Value::Uint(2_000); 5]);
+        vec![Op::Set {
+            node: Ref::Node(Id::new(Scope([0xdd; 16]), 1).unwrap()),
+            field: F_DISTRICTS,
+            to: Value::Array(vec![Value::Array(vec![
+                text("d:market"),
+                text("title:market"),
+                Value::Array(vec![Value::Array(plot)]),
+                Value::Array(vec![Value::Array(road)]),
+                Value::Array(vec![Value::Array(vec![text("p:a")])]),
+            ])]),
+        }]
+    };
+    let sent = |ops: &[Op]| {
+        let (_, mut i) = intent("edit");
+        i.parameters = parameters(ops);
+        replica::intent_decode::decode(&encode(&i.to_value()).unwrap())
+    };
+    let ops = plan(points.clone());
+    assert_eq!(read(&sent(&ops).unwrap().parameters).unwrap(), ops);
+    let before = sent(&plan(vec![Value::Array(points)])).unwrap_err();
+    assert_eq!(before.name, "intent.too-deep", "{}", before.detail);
+}
+
 /// #3728: a rows operation (a land edit's changed tiles) keeps its node, field and rows on the wire, and merges each
 /// row over the one with its first two values, adding the rest after.
 #[test]
