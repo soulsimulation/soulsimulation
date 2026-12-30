@@ -275,7 +275,7 @@ fn i11875_who_stands_on_the_way_on_inside_clears_that_too() {
         );
         assert_eq!(how, Ok(()), "side {side}");
         assert!(
-            least >= two,
+            least >= sim::unstick::APART,
             "side {side}: they came to {} mm",
             least / 1000
         );
