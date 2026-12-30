@@ -1549,6 +1549,47 @@ impl Ladder {
         self.step_out(runner, town, (who, order, speed), goal, &taken, |_| true)
     }
 
+    /// Trial, never lands: whether it is being stepped.
+    pub fn led(&self, who: Id) -> bool {
+        self.stepping.contains_key(&who)
+    }
+
+    /// Trial, never lands: the ground about `who`, 100 mm a sign: # no place, x in a room, q a queue's ground, o free
+    /// and straight there, s free and straight but past somebody nearer than allowed, O free with a bend.
+    pub fn l5_places(&self, runner: &Runner, town: &Town, who: Id) {
+        let Some(body) = runner.controller.body(who).copied() else {
+            return;
+        };
+        let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
+        let taken = self.rooms_about(runner, who, None, 2_600_000);
+        for z in -25..=25i64 {
+            let mut row = String::new();
+            for x in -25..=25i64 {
+                let to = Vec3::new(at.x + x * 100_000, at.y, at.z + z * 100_000);
+                let apart = |s: Size| size.apart_mm(s) * 1000;
+                row.push(if (x, z) == (0, 0) {
+                    '@'
+                } else if town.walk_spot(&body, node, to).is_none() {
+                    '#'
+                } else if taken.iter().any(|&(t, s)| len(t, to) < apart(s)) {
+                    'x'
+                } else if !rests_at(town, &body, (node, to), None) {
+                    'q'
+                } else if !town.walks_straight(&body, to) {
+                    'O'
+                } else if taken
+                    .iter()
+                    .any(|&(t, _)| to_segment(at, to, t) < len(t, at).min(BACK_SQUEEZE))
+                {
+                    's'
+                } else {
+                    'o'
+                });
+            }
+            println!("L5MAP {row}");
+        }
+    }
+
     /// Whether `who` stands in the room of anybody [`Ladder::step_back`] would step it out of.
     pub fn in_a_room(&self, runner: &Runner, who: Id) -> bool {
         let Some(at) = runner.controller.body(who).map(|b| b.pose.position) else {
