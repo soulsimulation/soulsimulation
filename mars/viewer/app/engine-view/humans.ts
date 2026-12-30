@@ -101,7 +101,6 @@ import {recordedGame,type RecordedGame} from './recorded-games.ts';
 import {runningGaitAt} from './running-gait.ts';
 import { chooseGait, type GaitChoice } from './gait-choice.ts';
 import {PLAY_MOTION, playSeatAt, rideSeat} from './play-motion.ts';
-import {poseStroke, strokeProp} from './stroke.ts';
 import {BIKE_SADDLE, crankAngle, makeBicycle, pedalLocal, poseBicycle} from './bicycle.ts';
 
 /** #11292: how two hug is reckoned in a file of its own (hug-pose.ts), fetched once two bodies are here, so no page
@@ -112,6 +111,10 @@ export const hugReady = (): Promise<void> => hugsAsked ??= import('./hug-pose.ts
 /** #12026: so is the hand on the keys (piano-hands.ts), fetched as somebody begins to play: until it is here the arms are at rest. */
 let keysHand: typeof import('./piano-hands.ts').posePianoHand | undefined, keysAsked: Promise<void> | undefined;
 export const keysReady = (): Promise<void> => keysAsked ??= import('./piano-hands.ts').then((m) => { keysHand = m.posePianoHand; }, () => {});
+
+/** #11834: so is the stroke of a rally (stroke.ts), fetched as somebody stands ready for the ball: until it is here they stand at rest. */
+let strokes: typeof import('./stroke.ts') | undefined, strokesAsked: Promise<void> | undefined;
+export const strokeReady = (): Promise<void> => strokesAsked ??= import('./stroke.ts').then((m) => { strokes = m; }, () => {});
 
 /** #11483: how a held guitar or bass is played (held-strum.ts). take-replay.ts fetches it once a body has one in its hand, before
  *  it plays, so no page waits for it to show its first picture. Until it is here the instrument is only held. */
@@ -1445,7 +1448,7 @@ export class HumanViews {
       v.base = base;
       v.grip = f.grip;
       v.gripSlot = f.gripSlot;
-      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals; v.rounds = f.rounds; v.under = f.under; v.stroke = f.stroke;
+      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals; v.rounds = f.rounds; v.under = f.under; if (v.stroke = f.stroke) void strokeReady();
       v.on = f.on;
       v.frame = frameCtx(f.on, act, (id) => parts[id], this.climbs);
       v.holdLine = f.holdLine; v.holdTime = f.holdTime;
@@ -1977,15 +1980,8 @@ export class HumanViews {
     v.layered = true;
     const faces = () => { _fwd.set(Math.cos(yaw), 0, Math.sin(yaw)); _right.set(-Math.sin(yaw), 0, Math.cos(yaw)); }; // engine yaw 0 faces +x; holder.rotation.y = -yaw
     faces(); // #9684: and again after each pose worked out apart (below), which is of a body that may have faced elsewhere
-    if (v.stroke && freeStandingContacts && !canonicalHeld && !v.pedals && !v.game && !act?.hands && !waveActive && !v.heldArmOwner
-        && !v.handActuator && !v.pointAim && !v.prevReach?.length && v.spine && v.arms.length === 2 && v.legs.length === 2) {
-      h.updateMatrixWorld(true);
-      if (!v.strokeProp) h.add(v.strokeProp = strokeProp());
-      const treads = v.legs.map((_, i) => treadOf(v, i));
-      const { targets, drop } = poseStroke({ holder: h, spine: v.spine, arms: v.arms, legs: v.legs, ankle: v.ankle, treads }, v.strokeProp, v.stroke.seconds);
-      v.diag = diagOf(v, null, '', { ...pz, drop, bend: .21 }, targets, 'stroke', null);
-      return;
-    }
+    const struck = v.stroke && freeStandingContacts && !canonicalHeld && !act?.hands && !waveActive ? strokes?.drawStroke(v, h, treadOf) : undefined;
+    if (struck) { v.diag = diagOf(v, null, '', { ...pz, ...struck.bent }, struck.targets, 'stroke', null); return; }
     const seatClip = this.libraryBody(v, lib, curW, prevW, talkW, yaw, libShare > 0 && lib.fade < 1 && lib.cur?.pick.body === 'seat');
     const seatHands = seatClip || !!v.seatSample && (lib.cur?.pick.body === 'seat' || lib.prev?.pick.body === 'seat');
     h.updateMatrixWorld(true);

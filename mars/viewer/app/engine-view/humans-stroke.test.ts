@@ -6,9 +6,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CHARACTER_WIRE, CHARACTER_CLIPS } from './character-wire.ts';
 import { templateFromGltf, type Template } from './people.ts';
-import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
+import { HumanViews, setHumanGround, strokeReady, type SampledHuman } from './humans.ts';
 
-import { STROKE_CONTACT } from './stroke.ts';
+import { STROKE_CONTACT } from './stroke-contact.ts';
 
 const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
 /** One of the page's own bodies, as tall as a composed look says (people.ts bodyScaleOf). */
@@ -19,6 +19,7 @@ async function template(name: 'casual' | 'punk' | 'woman', height: number): Prom
   return templateFromGltf(name, mesh);
 }
 
+await strokeReady();
 test('stroke: the strings cross the contact at the recorded time with both feet planted', async t => {
   setHumanGround(() => 0);
   try {

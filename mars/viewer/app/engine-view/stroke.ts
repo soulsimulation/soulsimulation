@@ -1,14 +1,13 @@
 import * as THREE from 'three';
+import { STROKE_CONTACT } from './stroke-contact.ts';
 import { UP, armTo, curlHand, legTo, palm, place, restHand, smooth, turn, type Arm, type Leg, type Spine } from './rig.ts';
 
-/** Cosmetic stand-in for an observed exchange, in metres from the stance [ahead, up, right].
- * The sampler owns the contact time. An absent time means ready, never an automatic swing. */
-export const STROKE_CONTACT = [0.43, 1.03, 0.90] as const;
+// Cosmetic stand-in for an observed exchange. The sampler owns the contact time. An absent time means ready, never an automatic swing.
 const REACH = 0.45; // palm to centre of the strings
 
 // Split throat, wrapped handle, contrasting rim and a string bed. Geometry and materials shared across players.
 let model: THREE.Group | undefined;
-export function strokeProp() {
+function strokeProp() {
   if (model) return model.clone();
   const group = new THREE.Group();
   const rim = new THREE.MeshStandardMaterial({ color: 0xf24121, roughness: .45 });
@@ -55,7 +54,7 @@ type StrokeRig = {
 
 /** Load over the back foot, drive through impact, then wrap up over the opposite shoulder.
  * The two halves of the drive meet with nonzero speed. No root motion or prior-frame state. */
-export function poseStroke(rig: StrokeRig, prop: THREE.Object3D, seconds?: number) {
+function poseStroke(rig: StrokeRig, prop: THREE.Object3D, seconds?: number) {
   const { spine, holder, arms, legs, ankle, treads } = rig;
   const t = seconds !== undefined && Number.isFinite(seconds) ? seconds : -.55;
   const load = smooth((t + .55) / .32), drive = smooth((t + .23) / .46);
@@ -97,5 +96,18 @@ export function poseStroke(rig: StrokeRig, prop: THREE.Object3D, seconds?: numbe
     }
     return target;
   });
-  return { targets, drop };
+  return { targets, bent: { drop, bend: .21 } };
+}
+
+type Player = {
+  stroke?: { seconds?: number }; strokeProp?: THREE.Group; spine?: Spine; arms: Arm[]; legs: Leg[]; ankle: THREE.Vector3[];
+  pedals?: unknown; game?: unknown; heldArmOwner?: unknown; handActuator?: unknown; pointAim?: unknown; prevReach?: { length: number };
+};
+
+/** Whoever stands ready for the ball or strikes it, drawn (humans.ts); undefined where something else has the arms. */
+export function drawStroke<V extends Player>(v: V, holder: THREE.Object3D, treadOf: (v: V, leg: number) => { sole: number; level: THREE.Quaternion }) {
+  if (v.pedals || v.game || v.heldArmOwner || v.handActuator || v.pointAim || v.prevReach?.length || !v.spine || v.arms.length !== 2 || v.legs.length !== 2) return undefined;
+  holder.updateMatrixWorld(true);
+  if (!v.strokeProp) holder.add(v.strokeProp = strokeProp());
+  return poseStroke({ holder, spine: v.spine, arms: v.arms, legs: v.legs, ankle: v.ankle, treads: v.legs.map((_, i) => treadOf(v, i)) }, v.strokeProp, v.stroke!.seconds);
 }

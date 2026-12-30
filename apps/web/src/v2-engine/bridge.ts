@@ -205,7 +205,7 @@ type Mat = { p: [number, number, number]; q: [number, number, number, number] };
 /** The ways onto a seat and from it (seat-ways.ts), fetched when somebody first sits down or gets up. */
 let ways: typeof import('./seat-ways.ts') | undefined, waysAsked: Promise<void> | undefined;
 export const waysReady = (): Promise<void> => waysAsked ??= loadAlone(() => import('./seat-ways.ts')).then((m) => { ways = m; }, () => { waysAsked = undefined; });
-/** #11834: the turns of a rally (rally-turns.ts), fetched when a world tells of a thing with places for one. */
+/** #11834: the turns of a rally (rally-turns.ts), fetched when a world tells of a kind that counts its strokes. */
 let rallies: typeof import('./rally-turns.ts') | undefined, ralliesAsked: Promise<void> | undefined;
 export const ralliesReady = (): Promise<void> => ralliesAsked ??= loadAlone(() => import('./rally-turns.ts')).then((m) => { rallies = m; }, () => { ralliesAsked = undefined; });
 const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot === b.slot && a.pos.every((v, i) => v === b.pos[i]);
@@ -550,7 +550,7 @@ export class V2Bridge {
       if (n.defines && n.entry) {
         try {
           const entry = JSON.parse(new TextDecoder().decode(n.entry)), bounds = entry?.geometry?.bounds_mm;
-          const places = bodySlotsOf(entry); this.kindSlots.set(n.defines, places); if (places.some((x) => x.exchange)) void ralliesReady();
+          this.kindSlots.set(n.defines, bodySlotsOf(entry)); if (entry?.state?.strokes) void ralliesReady();
           if (Array.isArray(bounds)) this.kindBounds.set(n.defines, bounds);
           this.players.learn(n.defines, entry?.state);
           learnOwn(n.defines, entry?.moves); // #10933: its own movements, before a record names one, now or looking back
@@ -608,7 +608,7 @@ export class V2Bridge {
       const as = own && groundPosture(n.slot, own.placed === undefined ? says : undefined);
       if (own && as !== undefined && own.onGround?.at(-1)?.as !== as) inTime(own.onGround ??= [], { at: observedAt, as });
     }
-    rallies?.observeExchanges({ nodes: this.nodes, kindSlots: this.kindSlots, tracks: this.tracks, world: (id) => this.world(id) }, observedAt);
+    rallies?.observeExchanges({ nodes: this.nodes, entries: this.kindEntryBytes, tracks: this.tracks, world: (id) => this.world(id) }, observedAt);
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
     if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, hands.filter((h) => !removed.includes(h.node)));

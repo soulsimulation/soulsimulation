@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { STROKE_CONTACT } from '../../../mars/viewer/app/engine-view/stroke.ts';
+import { STROKE_CONTACT } from '../../../mars/viewer/app/engine-view/stroke-contact.ts';
 import { DT } from './v2-engine/tick.ts';
 import {recordedGameObjects,recordedJuggles} from '../../../mars/viewer/app/engine-view/recorded-games.ts';
 import type {SampledEntity} from '../../../mars/viewer/engine/take/replay.ts';
