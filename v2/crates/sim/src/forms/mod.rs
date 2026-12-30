@@ -4897,7 +4897,7 @@ impl Forms {
                     return self.wake(w, run, Woke::Moved(name("place-unknown")), now);
                 };
                 // (of one that moves with its cabin, at the stop the body was walked to: #12107)
-                let stands = places.slots.from_of(w.controller, body, node);
+                let stands = places.slots.asks_by(w.controller, body, node);
                 let place = places.slots.place_by(node, slot, stands);
                 if place.is_none() {
                     return self.wake(w, run, Woke::Moved(name("place-unknown")), now);

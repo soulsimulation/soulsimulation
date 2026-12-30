@@ -1349,7 +1349,7 @@ impl Bodies {
     /// [`sim::slots::Slots::place_by`]: the stop of a ride nearest to it (#12107). None for a thing with no place.
     pub fn stands_by(&self, body: Id, thing: Id) -> Option<Vec3> {
         let c = &self.runner.controller;
-        self.slots.from_of(c, body, thing).or_else(|| {
+        self.slots.asks_by(c, body, thing).or_else(|| {
             let floor = self.slots.place(thing)?.floor;
             let (frame, at) = self.pose(body)?;
             let t = &self.town.tree;
@@ -2228,7 +2228,7 @@ impl Bodies {
                 // A body the world glides onto its seat is measured from where it stood (P4d).
                 _ => self.slots.sit_from(body).unwrap_or(p.position),
             };
-            let from = self.slots.from_of(c, body, thing);
+            let from = self.slots.asks_by(c, body, thing);
             for s in self.slots.places_of(thing) {
                 // (of one that moves with its cabin, at the stop the body is by: #12107)
                 let s = self.slots.place_by(thing, s.place.slot, from).unwrap_or(s);

@@ -2445,7 +2445,7 @@ impl Slots {
 
     /// Where `body` stands, for [`Slots::place_by`] of `thing`: `None` off the floor its places are on, where a caller
     /// that knows the world's frames says it.
-    pub fn from_of(&self, c: &Controller, body: Id, thing: Id) -> Option<Vec3> {
+    pub fn asks_by(&self, c: &Controller, body: Id, thing: Id) -> Option<Vec3> {
         let (b, floor) = (c.body(body)?, self.place(thing)?.floor);
         (crate::walk::node_of(b) == floor).then_some(b.pose.position)
     }
@@ -2525,7 +2525,7 @@ impl Slots {
         now: Micros,
     ) -> Option<Micros> {
         let from = c.body(body)?.pose.position;
-        let stand = self.place_by(at.0, at.1, self.from_of(c, body, at.0))?;
+        let stand = self.place_by(at.0, at.1, self.asks_by(c, body, at.0))?;
         let stand = stand.stand().ok()?;
         let d = [stand.x - from.x, stand.z - from.z].map(i128::from);
         let far = (d[0] * d[0] + d[1] * d[1]).isqrt();
@@ -2544,7 +2544,7 @@ impl Slots {
         now: Micros,
     ) -> bool {
         (self.by_its_stand(c, body, (thing, slot), pace, now)).is_some_and(|there| {
-            self.cabin_comes(thing, slot, self.from_of(c, body, thing), there)
+            self.cabin_comes(thing, slot, self.asks_by(c, body, thing), there)
                 .is_some()
         })
     }
@@ -2562,7 +2562,7 @@ impl Slots {
         now: Micros,
         taken: &dyn Fn(u64) -> bool,
     ) -> Option<u64> {
-        let from = self.from_of(c, body, thing);
+        let from = self.asks_by(c, body, thing);
         (self.runs.range((thing, 0)..=(thing, u64::MAX)))
             .filter(|(key, _)| self.free_spot(**key).is_some() && !taken(key.1))
             .filter(|(key, _)| !self.by_name.contains_key(*key))
@@ -3778,7 +3778,7 @@ impl Slots {
     ) -> R<Instance> {
         self.at_home(r.thing, now, crate::links::boarding::CROSSING)?;
         self.at_rest(r.thing)?;
-        let stands = self.from_of(c, r.body, r.thing);
+        let stands = self.asks_by(c, r.body, r.thing);
         let slot = match r.slot {
             Some(s) => s,
             // A slot whose cabin is not where the body gets on is not free to take now (N14).
