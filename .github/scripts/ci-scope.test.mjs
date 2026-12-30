@@ -332,7 +332,7 @@ test('#8771: every file of tools/floaters is checked by the floaters job, which 
   assert.match(leg, /node --test tools\/floaters\/floaters\.test\.mjs/);
 });
 
-const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-slow', 'v2-worldd-edit-0', 'v2-worldd-edit-1', 'v2-wasm', 'v2-client', 'v2-optimised'];
+const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-slow', 'v2-worldd-edit-0', 'v2-worldd-edit-1', 'v2-worldd-edit-2', 'v2-wasm', 'v2-client', 'v2-optimised'];
 test('a v2/-only change runs the v2 legs alone, scope none; v2 runs on nothing else (K15, #2637)', () => {
   // the lockfile also selects the decoder tests (#5744), which build the replica package it pins
   for (const [files, also] of [[['v2/x.rs'], []], [['v2/crates/seed/src/lib.rs', 'v2/docs/TRUNK.md', 'v2/Cargo.lock'], ['decoder']]]) {
@@ -346,16 +346,17 @@ test('a v2/-only change runs the v2 legs alone, scope none; v2 runs on nothing e
   assert.ok(!('paths' in jobsFor(['v2/x.rs']).include[0]));
 });
 
-test('#9266: the two halves of worldd\'s edit_served hold every test once, and near as many each', () => {
+test('#9266: the three parts of worldd\'s edit_served hold every test once, and near as many each', () => {
   const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
-  const half = /^half_of\(\) \{.*\}$/m.exec(ci)?.[0];
-  for (const n of [1, 2, 7, 330]) {
+  const part = /^edit_part\(\) \{.*\}$/m.exec(ci)?.[0];
+  for (const n of [1, 2, 3, 7, 1014]) {
     const all = Array.from({ length: n }, (_, i) => `a_module::test_${i}`);
-    const halves = [0, 1].map(k => execFileSync('bash', ['-c', `${half}; half_of ${k}`], { input: `${all.join('\n')}\n`, encoding: 'utf8' }).split('\n').filter(Boolean));
-    assert.deepEqual(halves.flat().sort(), [...all].sort());
-    assert.ok(Math.abs(halves[0].length - halves[1].length) <= 1);
+    const parts = [0, 1, 2].map(k => execFileSync('bash', ['-c', `${part}; edit_part ${k}`], { input: `${all.join('\n')}\n`, encoding: 'utf8' }).split('\n').filter(Boolean));
+    assert.deepEqual(parts.flat().sort(), [...all].sort());
+    const sizes = parts.map(p => p.length);
+    assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, sizes.join());
   }
-  assert.match(ci, /for k in 0 1; do if on "worldd-edit-\$k"; then tests_worldd_edit "\$k"; fi; done/);
+  assert.match(ci, /for k in 0 1 2; do if on "worldd-edit-\$k"; then tests_worldd_edit "\$k"; fi; done/);
 });
 
 // The affected-paths split (21 Nov): each v2 leg runs on its own inputs (V2_PATHS), in pull_request and merge_group runs

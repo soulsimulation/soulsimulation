@@ -43,11 +43,11 @@ import { TEST_LEGS, legDurations, legTestFiles } from './test-legs.mjs';
 /** v2/tools/ci.sh's legs: every package's tests but sim's and worldd's; Clippy and sim's tests; worldd's tests but
  * tests/edit_served.rs and the long and slow files (ci.sh WORLDD_LONG, WORLDD_SLOW); those long files (about 16 minutes
  * on 7 Dec: with them the worldd leg's tests took 30, #6793); the slow files (about 19 minutes on 20 Dec: with them the
- * worldd job took 42 to 44 of its 45, #8947); tests/edit_served.rs in two halves (31 to 39 minutes in one job on 21 Dec,
- * and past the v2 jobs' 45-minute limit on a slow runner, #9266); the WASM build against the native answers; the client and page
+ * worldd job took 42 to 44 of its 45, #8947); tests/edit_served.rs in three parts (31 to 39 minutes in one job on 21 Dec,
+ * #9266; in two, 33 to 44 on 29 Dec, and past the v2 jobs' 45-minute limit on a slow runner, #12154); the WASM build against the native answers; the client and page
  * tests against the built binaries; the steps that build in release, on one build (#9490: the body presets, the Eden
  * showcase plans and the entries runner, which took the client and rust legs to 22 and 21 minutes). */
-export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', 'worldd-edit-0', 'worldd-edit-1', 'wasm', 'client', 'optimised'];
+export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', 'worldd-edit-0', 'worldd-edit-1', 'worldd-edit-2', 'wasm', 'client', 'optimised'];
 
 /** What each v2 leg reads, so a change runs only the legs it can affect (when in doubt, a path runs the leg); KNOWN_READERS
  * below narrows three folders of it.
@@ -77,6 +77,7 @@ export const V2_PATHS = {
   'worldd-slow': v2Paths(''),
   'worldd-edit-0': v2Paths(''),
   'worldd-edit-1': v2Paths(''),
+  'worldd-edit-2': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/test/compat/pinned/source\.mjs$`),
   // client also exports Eden from its template and reads its showcase plans (ci.sh together-clear, standing-sweep-plans)
   client: v2Paths(String.raw`v2/(?:client/|web/)|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
@@ -188,7 +189,7 @@ export const JOBS = [
   { name: 'decoder', kind: 'decoder', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(v2\/crates\/replica\/|v2\/Cargo\.lock$|tools\/world-launcher\/canonical-appearance|apps\/web\/src\/v2-engine\/creator-build)/ },
   // worldd's nightly tests (`ci.sh worldd-nightly` and `worldd-nightly-storeys`, about 28 minutes each: one leg with them
   // all was cut at the limit on 27 Dec), on their own runners so neither they nor tests/edit_served.rs
-  // (v2-worldd-edit-0 and -1) runs into the v2 jobs' 45-minute limit. `fullOnly`: no diff selects it, and only the daily and manual full runs (FULL_EVENTS) run it, the
+  // (v2-worldd-edit-0 to -2) runs into the v2 jobs' 45-minute limit. `fullOnly`: no diff selects it, and only the daily and manual full runs (FULL_EVENTS) run it, the
   // runs where ci.sh runs those tests.
   { name: 'v2-worldd-nightly', kind: 'v2', leg: 'worldd-nightly', assets: false, steps: [], fullOnly: true },
   { name: 'v2-worldd-nightly-storeys', kind: 'v2', leg: 'worldd-nightly-storeys', assets: false, steps: [], fullOnly: true },
