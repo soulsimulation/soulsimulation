@@ -136,6 +136,7 @@ impl World {
 
 /// Every part is fed, and the run ends in order. The open minute was published when all was taken, under its hash, and
 /// that copy goes once the finished one is named, as in a world that is served.
+#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
 fn ends(a: &mut Archiver<&Served>) {
     assert!(a.caught_up().unwrap());
     a.flush().unwrap();
