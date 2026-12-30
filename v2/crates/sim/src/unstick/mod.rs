@@ -1877,7 +1877,9 @@ impl Ladder {
             (self.for_others.iter()).map(|(&pair, &(order, speed))| (pair, (order, speed, None)));
         let going = (self.stepping.iter())
             .filter(|&(id, s)| s.walker == *id || self.gone_for.contains(id))
-            .filter(|&(id, s)| (runner.controller.track_line(*id)).is_some_and(|l| l.last() == Some(&s.to)))
+            .filter(|&(id, s)| {
+                (runner.controller.track_line(*id)).is_some_and(|l| l.last() == Some(&s.to))
+            })
             .map(|(&id, s)| ((id, s.walker), (s.order, s.speed, Some(s.to))));
         waiting
             .chain(going)

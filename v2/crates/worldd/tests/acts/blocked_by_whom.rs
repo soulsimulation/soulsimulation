@@ -498,7 +498,10 @@ fn i12038_who_was_still_asked_when_the_world_stopped_steps_after_its_next_start(
     run.stop();
     println!("#12038 asked or on their way, by tick: {asks:?}");
     let (last, open) = asks.iter().next_back().expect("somebody is asked");
-    assert!(*open == 0 && *last >= 20, "over many ticks, and all are done");
+    assert!(
+        *open == 0 && *last >= 20,
+        "over many ticks, and all are done"
+    );
     let moved = (crowd().into_iter()).filter(|(b, p)| stands.get(b).is_some_and(|at| at != p));
     assert!(moved.count() >= 24, "those round the edge step");
     let stops = [0, 1, 4, 9, 14, 21];
@@ -532,7 +535,10 @@ fn i12038_who_was_still_asked_when_the_world_stopped_steps_after_its_next_start(
             other.len()
         );
         assert!(waiting.is_some_and(|n| n > 0), "somebody still is");
-        assert!(other.is_empty(), "stopped in tick {stop}, checkpoints {kept}");
+        assert!(
+            other.is_empty(),
+            "stopped in tick {stop}, checkpoints {kept}"
+        );
     }
 }
 
