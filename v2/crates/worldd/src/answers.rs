@@ -2509,8 +2509,6 @@ struct Clock {
     defined_seen: Vec<String>,
     /// Where the places bodies are held in are, as last told the view tier (#9150).
     placed: crate::views::placed::Placed,
-    /// The boxes about those who lately spoke from a seat, for who sits round one thing with them (#12145).
-    about: crate::round::Kept,
     /// The definitions and activity kinds to serve at the next tick, once their pins are defined.
     serve_again: Option<(Entries, Vec<replica::activity::ActivityKind>)>,
     /// #7320: the activity kinds the definitions at the root make, every revision's: one no longer made after an edit
@@ -14522,8 +14520,7 @@ impl Clock {
                 points.as_deref(),
                 now,
             );
-            let bodies = self.bodies.as_ref();
-            let round = bodies.map(|b| b.rounds(&mut self.about, &self.effects));
+            let round = self.bodies.as_ref().map(|b| b.rounds(&self.effects));
             (at, round.unwrap_or_default())
         });
         let states = self.stated.is_none_or(|at| n - at >= self.state_every);
@@ -16642,7 +16639,6 @@ pub fn start<S: Storage + 'static>(
         served_from: String::new(),
         defined_seen,
         placed: Default::default(),
-        about: Default::default(),
         serve_again: None,
         defined_kinds,
         family_put: false,

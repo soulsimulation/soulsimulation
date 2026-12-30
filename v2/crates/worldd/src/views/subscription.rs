@@ -40,7 +40,7 @@
 //!    kind's role links on its thing (B10: a lecture's speaker and listeners, written by its forms, [`Hub::roles`]);
 //!    whoever the world recorded near it at write (the sim's `speech::said_by` Talk rule, by distance, which stays the
 //!    entry's public record). One in no such activity (a hail, an asker alone in its pending offer) is heard by the
-//!    hearers recorded, or within the say's reach when none are, and by those who sit round one thing with it (#12145,
+//!    hearers recorded, or within the say's reach when none are, and by those who sit facing it (#12145,
 //!    [`Hub::round`]). A turn into an activity (recorded hearers, the say's
 //!    reach) is heard by those of its hearers within the circle's reach of the speaker's floor node, so a member on
 //!    another floor or farther hears it no more. Shouts and whispers keep their reach. The record itself stays public:
@@ -1094,8 +1094,8 @@ impl Hub {
         self.places.placed(at);
     }
 
-    /// Who hears each who says something in the next tick while it sits, besides those within its reach: they sit round
-    /// one thing with it (#12145, [`crate::round`]), as the world tells it with the tick.
+    /// Who hears each who says something in the next tick while it sits, besides those within its reach: they sit
+    /// facing it (#12145, [`crate::round`]), as the world tells it with the tick.
     pub fn round(&mut self, round: Round) {
         self.round = round;
     }

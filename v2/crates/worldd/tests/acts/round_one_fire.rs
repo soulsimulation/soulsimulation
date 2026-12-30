@@ -1,13 +1,12 @@
-//! #12145: who sits round one thing hears the others. Four benches stand about a fire as Eden's do, 6 and 7 m from the
-//! one across, and ordinary talk carries 5 m: a line said on one never reached the bench across the fire. The world's
-//! own bodies on their benches, and once the whole way, from a Soul's say to what each of the others is sent.
+//! #12145: who sits facing whom hears them. Four benches stand about a fire as Eden's do, 6 and 7 m from the one across,
+//! and ordinary talk carries 5 m: a line said on one never reached the bench across the fire. The world's own bodies on
+//! their benches, and once the whole way, from a Soul's say to what each of the others is sent.
 use super::seated_hearing::Served;
 use super::*;
 use replica::moves::Place;
 use sim::controller::Stance;
 use sim::slots::PlaceAt;
 use worldd::bodies::Placed;
-use worldd::round::Kept;
 
 /// One box of a thing: its middle, half sizes, turn, foot and top, as a thing's record lists them, mm.
 type Row = [i64; 7];
@@ -28,14 +27,7 @@ const TABLE: [Row; 4] = [
     [-520, 320, 30, 30, 0, 0, 700],
     [520, 320, 30, 30, 0, 0, 700],
 ];
-/// Eden's festival stage: its deck, the two posts at the back and the wall between them.
-const STAGE: [Row; 4] = [
-    [0, 0, 3_970, 2_470, 0, 30, 870],
-    [-3_900, -2_300, 120, 120, 0, 900, 4_900],
-    [3_900, -2_300, 120, 120, 0, 900, 4_900],
-    [0, -2_400, 3_800, 20, 0, 1_000, 4_800],
-];
-/// Eden's campfire: its sticks and the three logs laid round it.
+/// Eden's campfire: its sticks and the three logs laid round it, each with a place on it.
 const FIRE: [Row; 9] = [
     [0, 300, 60, 219, 180_023, 23, 272],
     [0, -100, 60, 219, 180_023, 158, 407],
@@ -253,16 +245,11 @@ impl Scene {
         Ok(b)
     }
 
-    /// Who hears each of `speakers` for sitting round one thing with it.
+    /// Who hears each of `speakers` for sitting facing it.
     fn round<const N: usize>(&self, speakers: [Id; N]) -> [BTreeSet<Id>; N] {
         let b = self.bodies().unwrap();
-        speakers.map(|s| round(&b, s))
+        speakers.map(|s| b.round(s))
     }
-}
-
-/// Who hears `speaker` for sitting round one thing with it, asked once by itself.
-fn round(b: &Bodies, speaker: Id) -> BTreeSet<Id> {
-    b.round(&mut Kept::default(), speaker)
 }
 
 /// Those on the south, north, west and east bench.
@@ -324,43 +311,44 @@ fn i12145_four_round_one_fire_hear_every_line() {
     assert!(!heard.contains(&west), "nor does it hear: {heard:?}");
 }
 
-/// Both seats of each bench, and what lies between a bench and the fire: a rug and a bag somebody put down.
+/// Both places of each bench, and the log across the fire from the west one: whoever of them ordinary talk does not
+/// reach is heard, and hears.
 #[test]
-fn i12145_a_rug_and_a_bag_before_a_bench_are_looked_past() {
+fn i12145_every_place_round_the_fire_hears_the_others() {
     let mut scene = round_the_fire();
     let more = [id(111), id(112), id(113), id(114)];
     for (s, who) in scene.seats.iter_mut().zip(more) {
         s.who[1] = Some(who);
     }
-    scene.others.push(Other {
-        at: [0, -2_400],
-        rows: vec![[0, 0, 800, 200, 0, 0, 40]],
+    let log = id(115);
+    scene.seats.push(Seats {
+        at: [1_683, 1_081],
+        yaw: 237,
+        rows: vec![[0, 0, 700, 200, 0, 0, 400]],
+        places: [(0, 0), (300, 0)],
+        who: [Some(log), None],
     });
-    scene.others.push(Other {
-        at: [400, -2_000],
-        rows: vec![[0, 0, 150, 150, 0, 0, 350]],
-    });
-    let all: Vec<Id> = four().into_iter().chain(more).collect();
+    let all: Vec<Id> = four().into_iter().chain(more).chain([log]).collect();
     let b = scene.bodies().unwrap();
+    let mut far = 0;
     for who in &all {
-        let far = |o: &&Id| {
-            let at = |b: &Bodies, id: Id| b.slots.held_place(id).unwrap().point;
-            let (p, q) = (at(&b, *who), at(&b, **o));
-            sim::spots::flat(p, q) > sim::speech::LEAVE
-        };
-        let must: BTreeSet<Id> = all.iter().filter(far).copied().collect();
-        let hear = round(&b, *who);
-        assert!(
-            !must.is_empty() && must.is_subset(&hear),
-            "{who:?}: {hear:?} of {must:?}"
-        );
+        let hear = b.round(*who);
+        for other in &all {
+            let at = |id: Id| b.slots.held_place(id).unwrap().point;
+            if sim::spots::flat(at(*who), at(*other)) > sim::speech::LEAVE {
+                far += 1;
+                assert!(hear.contains(other), "{who:?}: {hear:?}, not {other:?}");
+            }
+        }
         assert!(!hear.contains(who));
     }
+    assert!(b.round(log).contains(&four()[2]), "the log and the bench");
+    assert!(far > 20, "{far} pairs that talk does not reach");
 }
 
-/// One who sits by the fire with their back to it is not round it: heard, and hearing, as far as talk carries.
+/// One who sits by the fire with their back to it: heard, and hearing, as far as talk carries.
 #[test]
-fn i12145_a_back_to_the_fire_is_not_round_it() {
+fn i12145_a_back_to_the_fire_hears_no_farther() {
     let mut scene = round_the_fire();
     let [south, north, west, east] = four();
     scene.seats[3].yaw = 90;
@@ -370,137 +358,48 @@ fn i12145_a_back_to_the_fire_is_not_round_it() {
     assert!(d.is_empty(), "{d:?}");
 }
 
-/// A long table with four benches: heard up to 8 m along it and across it, and no farther.
-#[test]
-fn i12145_a_long_table_is_heard_along_up_to_8_m() {
-    let who: Vec<Id> = (120..128).map(id).collect();
-    let pair = |n: usize| [Some(who[2 * n]), Some(who[2 * n + 1])];
-    // Seats at -4.4 and -3.6, at -0.3 and 0.5 and at 3.0 and 3.8 m on one side, at 4.4 and 3.6 m on the other.
+/// Whether two on benches hear each other, the second's place `to` mm from the first's: which way each faces, in
+/// degrees, and what else stands there.
+fn two(to: [i64; 2], [one, other]: [i64; 2], others: Vec<Other>) -> bool {
+    let single = |at, yaw, who| Seats {
+        places: [(0, 0), (400, 0)],
+        ..bench(at, yaw, [Some(who), None])
+    };
     let scene = Scene {
-        seats: vec![
-            bench([-4_000, -1_000], 0, pair(0)),
-            bench([100, -1_000], 0, pair(1)),
-            bench([3_400, -1_000], 0, pair(2)),
-            bench([4_000, 1_000], 180, pair(3)),
-        ],
-        others: vec![Other {
-            at: [0, 0],
-            rows: vec![[0, 0, 5_000, 450, 0, 700, 750]],
-        }],
+        seats: vec![single([0, 0], one, w1()), single(to, other, w2())],
+        others,
         standing: Vec::new(),
     };
-    let [first, second] = scene.round([who[0], who[1]]);
-    // From -4.4 m: 4.1, 4.9 and 7.4 m along; 8.2 m along and 8.2 and 9.0 m across are too far.
-    assert_eq!(first, BTreeSet::from([who[2], who[3], who[4]]));
-    // From -3.6 m: 4.1, 6.6 and 7.4 m along, 7.5 m across; 8.2 m across is too far.
-    assert_eq!(second, BTreeSet::from([who[3], who[4], who[5], who[7]]));
+    let [a, b] = scene.round([w1(), w2()]);
+    assert_eq!(a.contains(&w2()), b.contains(&w1()), "both or neither");
+    a.contains(&w2())
 }
 
-/// A table with places of its own at its ends: they face it, so it is what they sit round.
+/// Each has the other in front, up to 65 degrees to a side; beside each other, before one stage or on one side of a long
+/// table, neither has. And no farther than 8 m.
 #[test]
-fn i12145_places_of_the_thing_itself_count() {
-    let table = |turns: [i64; 2]| Scene {
-        seats: vec![Seats {
-            at: [0, 0],
-            yaw: 0,
-            rows: vec![[0, 0, 2_000, 400, 0, 0, 750]],
-            places: [(-3_000, turns[0]), (3_000, turns[1])],
-            who: [Some(w1()), Some(w2())],
-        }],
-        ..Scene::default()
-    };
-    let [a, b] = table([90, 270]).round([w1(), w2()]);
-    assert_eq!((a, b), (BTreeSet::from([w2()]), BTreeSet::from([w1()])));
-    // Side by side on it, facing away over open ground: 6 m apart, as far as two on one long bench are.
-    let [a, b] = table([0, 0]).round([w1(), w2()]);
-    assert!(a.is_empty() && b.is_empty(), "{a:?} {b:?}");
+fn i12145_two_hear_each_other_when_each_has_the_other_in_front() {
+    let across = |z| two([0, z], [0, 180], Vec::new());
+    assert!(across(6_000) && across(8_000) && !across(8_010));
+    let turned = |one, other: i64| two([0, 6_000], [one, 180 + other], Vec::new());
+    assert!(turned(64, 0) && turned(-64, 64) && turned(0, -64));
+    assert!(!turned(66, 0) && !turned(0, 66) && !turned(-66, 66));
+    assert!(!two([6_000, 0], [0, 0], Vec::new()), "side by side");
+    assert!(!two([0, 6_000], [0, 0], Vec::new()), "one behind the other");
 }
 
-/// Nothing between two benches, two things of their own, or a wall nobody sees over: nobody is heard farther than talk
-/// carries. The last with a low box in place of the wall, to show that it is the wall that ends it.
+/// What stands between them is not asked, Eden's table or a high cupboard: only a building has walls.
 #[test]
-fn i12145_nothing_a_thing_each_and_a_wall_join_nobody() {
-    let two = |others: Vec<Other>| {
-        let scene = Scene {
-            seats: vec![
-                bench([0, -3_000], 0, [Some(w1()), None]),
-                bench([0, 3_000], 180, [None, Some(w2())]),
-            ],
-            others,
-            standing: Vec::new(),
+fn i12145_a_table_or_a_cupboard_between_two_is_no_wall() {
+    let between = |rows: &[Row]| {
+        let it = Other {
+            at: [0, 3_000],
+            rows: rows.to_vec(),
         };
-        let [a, b] = scene.round([w1(), w2()]);
-        assert_eq!(a.contains(&w2()), b.contains(&w1()), "both or neither");
-        a.contains(&w2())
+        two([0, 6_000], [0, 180], vec![it])
     };
-    let boxed = |z: i64, top: i64| Other {
-        at: [0, z],
-        rows: vec![[0, 0, 2_000, 100, 0, 0, top]],
-    };
-    assert!(!two(Vec::new()), "nothing between them");
-    assert!(
-        !two(vec![boxed(-1_500, 700), boxed(1_500, 700)]),
-        "a thing each"
-    );
-    assert!(!two(vec![boxed(0, 2_400)]), "a wall");
-    assert!(two(vec![boxed(0, 700)]), "one low thing");
-    let table = Other {
-        at: [0, 0],
-        rows: TABLE.to_vec(),
-    };
-    assert!(two(vec![table]), "Eden's table");
-}
-
-/// The boxes about a speaker are kept from line to line, and read anew once their floor was cut again: a table set down
-/// between two is sat round from the next line on.
-#[test]
-fn i12145_what_stands_about_is_read_anew_when_the_floor_changes() {
-    let world = |others: Vec<Other>| {
-        let scene = Scene {
-            seats: vec![
-                bench([0, -3_000], 0, [Some(w1()), None]),
-                bench([0, 3_000], 180, [None, Some(w2())]),
-            ],
-            others,
-            standing: Vec::new(),
-        };
-        scene.bodies().unwrap()
-    };
-    let table = Other {
-        at: [0, 0],
-        rows: TABLE.to_vec(),
-    };
-    let (bare, mut set) = (world(Vec::new()), world(vec![table]));
-    let mut kept = Kept::default();
-    assert!(bare.round(&mut kept, w1()).is_empty());
-    // As the change that sets it down leaves the floor.
-    set.town.versions.bump([&ground()]);
-    assert_eq!(set.round(&mut kept, w1()), BTreeSet::from([w2()]));
-}
-
-/// Two benches side by side before Eden's stage, 6 m from one sitter to the other: both have the stage in front, and hear
-/// each other. One who sits on a bench behind them has that one in front, and is heard as far as talk carries.
-#[test]
-fn i12145_two_before_one_stage_hear_each_other() {
-    let (left, right, behind) = (w1(), w2(), id(131));
-    let scene = Scene {
-        seats: vec![
-            bench([-2_600, 0], 0, [Some(left), None]),
-            bench([2_600, 0], 0, [None, Some(right)]),
-            bench([2_600, -1_500], 0, [None, Some(behind)]),
-        ],
-        // Its front is toward them.
-        others: vec![Other {
-            at: [0, 4_800],
-            rows: (STAGE.iter())
-                .map(|[x, z, hx, hz, yaw, y0, y1]| [*x, -z, *hx, *hz, *yaw, *y0, *y1])
-                .collect(),
-        }],
-        standing: Vec::new(),
-    };
-    let [a, b, c] = scene.round([left, right, behind]);
-    assert_eq!((a, b), (BTreeSet::from([right]), BTreeSet::from([left])));
-    assert!(c.is_empty(), "{c:?}");
+    assert!(between(&TABLE));
+    assert!(between(&[[0, 0, 1_000, 300, 0, 0, 2_100]]));
 }
 
 /// A thing of the test world's facts: under `under` (the facts' own words for what holds it), at `at` in its frame
@@ -538,7 +437,6 @@ fn fact(id: &str, under: &str, [x, z]: [i64; 2], yaw: i64, boxes: &[Row]) -> Str
 }
 
 const ON_THE_GROUND: &str = r#""parent": null"#;
-const IN_THE_PAVILION: &str = r#""parent": "pavilion""#;
 
 /// One who sits in the test world: who, on which thing, where on which floor (mm) and which way it faces (degrees).
 struct Sits<'a> {
@@ -620,147 +518,131 @@ fn among(things: &[String], sits: &[Sits]) -> Bodies {
     b
 }
 
-/// Two benches that are parts of one pavilion, 5.6 m apart: that the pavilion is the same joins nobody, whether they
-/// look out over its rails or at each other over its bare floor. A table between them does, one of the pavilion's own or
-/// one that stands there.
-#[test]
-fn i12145_a_larger_thing_that_holds_the_seats_is_not_sat_round() {
-    let rails = [
-        [0, -3_900, 3_500, 50, 0, 0, 900],
-        [0, 3_900, 3_500, 50, 0, 0, 900],
-        [-3_900, -3_900, 100, 100, 0, 0, 2_500],
-        [3_900, -3_900, 100, 100, 0, 0, 2_500],
-        [-3_900, 3_900, 100, 100, 0, 0, 2_500],
-        [3_900, 3_900, 100, 100, 0, 0, 2_500],
-    ];
-    let (x, z) = (-40_000, 20_000);
-    let heard = |out: bool, more: Option<String>| {
-        let (south, north) = if out { (180, 0) } else { (0, 180) };
-        let mut things = vec![
-            fact("pavilion", ON_THE_GROUND, [x, z], 0, &rails),
-            fact("one", IN_THE_PAVILION, [0, -2_800], south, &BENCH),
-            fact("two", IN_THE_PAVILION, [0, 2_800], north, &BENCH),
-        ];
-        things.extend(more);
-        let sits = |who, on, dz, yaw| Sits {
-            who,
-            on,
-            floor: "ground",
-            at: [x, z + dz],
-            yaw,
-        };
-        let b = among(
-            &things,
-            &[
-                sits(w1(), "one", -2_800, south),
-                sits(w2(), "two", 2_800, north),
-            ],
-        );
-        let (a, c) = (round(&b, w1()), round(&b, w2()));
-        assert_eq!(a.contains(&w2()), c.contains(&w1()), "both or neither");
-        a.contains(&w2())
-    };
-    assert!(!heard(true, None), "each looks out over a rail");
-    assert!(!heard(false, None), "nothing between them but the floor");
-    let own = fact("table", IN_THE_PAVILION, [0, 0], 0, &TABLE);
-    assert!(heard(false, Some(own)), "round the pavilion's own table");
-    let stands = fact("table", ON_THE_GROUND, [x, z], 0, &TABLE);
-    assert!(
-        heard(false, Some(stands)),
-        "round a table that stands in it"
-    );
+/// A house at (-40, 20) m on the open ground, 11.8 by 5.8 m, with one room and `boxes` for walls.
+fn house(boxes: &[Row]) -> String {
+    let floor = "[[-5890, -2890], [5890, -2890], [5890, 2890], [-5890, 2890]]";
+    let house = fact("house", ON_THE_GROUND, [-40_000, 20_000], 0, boxes);
+    let house = house.strip_suffix('}').unwrap();
+    format!(
+        r#"{house}, "floors": [{{"level": 0, "y": 100, "polygon": {floor}}}],
+            "rooms": [{{"id": "room", "name": "Room", "floor": 0, "pose": [0, 100, 0, 0], "height": 3020,
+                "polygon": {floor}}}]}}"#
+    )
 }
 
-/// Two on Eden's benches in Eden's market pavilion, 5.6 m apart, which has a floor of its own: over that floor they hear
-/// each other as far as talk carries, round Eden's table in it both hear every line.
-#[test]
-fn i12145_a_table_in_edens_pavilion_is_sat_round_and_its_floor_is_not() {
+/// Eden's market pavilion: ten posts and no wall.
+fn posts() -> Vec<Row> {
     let post = |n: i64| {
         let (x, z) = (-5_850 + (n % 5) * 2_925, if n < 5 { -2_850 } else { 2_850 });
-        format!("[{x}, {z}, 120, 120, 0, 0, 3200, 4, 0]")
+        [x, z, 120, 120, 0, 0, 3_200]
     };
-    let posts: Vec<String> = (0..10).map(post).collect();
-    let floor = "[[-5890, -2890], [5890, -2890], [5890, 2890], [-5890, 2890]]";
-    let pavilion = format!(
-        r#"{{"id": "pavilion", "def": "core-table@1", "ref": "core-table@1", "parent": null,
-            "pose": [-40000, 0, 20000, 0], "world": [-40000, 0, 20000, 0], "scale_ppm": 1000000, "name": "pavilion",
-            "solids": [{}], "floors": [{{"level": 0, "y": 100, "polygon": {floor}}}],
-            "rooms": [{{"id": "pavilion", "name": "Pavilion", "floor": 0, "pose": [0, 100, 0, 0], "height": 3020,
-                "polygon": {floor}}}]}}"#,
-        posts.join(", ")
-    );
-    let inside = r#""parent": "pavilion", "slot": {"room": "pavilion"}"#;
-    let heard = |table: bool| {
-        let mut things = vec![
-            pavilion.clone(),
-            fact("one", inside, [-2_800, 0], 90, &BENCH),
-            fact("two", inside, [2_800, 0], 270, &BENCH),
-        ];
-        if table {
-            things.push(fact("table", inside, [0, 0], 0, &TABLE));
-        }
-        let sits = |who, on, x, yaw| Sits {
-            who,
-            on,
-            floor: "pavilion/floor-0",
-            at: [x, 0],
-            yaw,
-        };
-        let b = among(
-            &things,
-            &[sits(w1(), "one", -2_800, 90), sits(w2(), "two", 2_800, 270)],
-        );
-        let (a, c) = (round(&b, w1()), round(&b, w2()));
-        assert_eq!(a.contains(&w2()), c.contains(&w1()), "both or neither");
-        a.contains(&w2())
-    };
-    assert!(!heard(false), "nothing between them but the floor");
-    assert!(heard(true), "round the table");
+    (0..10).map(post).collect()
 }
 
-/// Two in one house. In one room, a table between them: they hear each other 6 m apart. The table in the next room, the
-/// wall between the rooms before one of them: that wall ends it, though the table is the first thing on the floor before
-/// both.
+/// Whether two on Eden's benches hear each other, in a world with `more` in it: each on `floor`, under what holds it
+/// there, at a point of that floor (mm), facing a way (degrees).
+fn on_benches(more: Vec<String>, floor: &str, two: [(&str, [i64; 2], [i64; 2], i64); 2]) -> bool {
+    let mut things = more;
+    let mut sits = Vec::new();
+    for ((under, pose, at, yaw), (who, on)) in two.into_iter().zip([(w1(), "one"), (w2(), "two")]) {
+        things.push(fact(on, under, pose, yaw, &BENCH));
+        sits.push(Sits {
+            who,
+            on,
+            floor,
+            at,
+            yaw,
+        });
+    }
+    let b = among(&things, &sits);
+    let (a, c) = (b.round(w1()), b.round(w2()));
+    assert_eq!(a.contains(&w2()), c.contains(&w1()), "both or neither");
+    a.contains(&w2())
+}
+
+/// In Eden's market pavilion, 5.6 m apart: facing each other over its floor they hear each other, with Eden's table
+/// between them or none; looking out of it, back to back, they don't.
+#[test]
+fn i12145_two_facing_in_edens_pavilion_hear_each_other() {
+    let inside = r#""parent": "house", "slot": {"room": "room"}"#;
+    let heard = |out: bool, table: bool| {
+        let mut more = vec![house(&posts())];
+        if table {
+            more.push(fact("table", inside, [0, 0], 0, &TABLE));
+        }
+        let (west, east) = if out { (270, 90) } else { (90, 270) };
+        let at = |x: i64, yaw| (inside, [x, 0], [x, 0], yaw);
+        on_benches(more, "house/floor-0", [at(-2_800, west), at(2_800, east)])
+    };
+    assert!(heard(false, false) && heard(false, true));
+    assert!(!heard(true, false), "each looks out");
+}
+
+/// Two on the open ground, one on each side of a house, 7.8 m apart: they hear each other through a pavilion, which has
+/// posts alone, and over a parapet, and not once it has a wall across.
+#[test]
+fn i12145_a_house_between_two_outside_ends_it() {
+    let heard = |more: Option<Row>| {
+        let mut boxes = posts();
+        boxes.extend(more);
+        // Between two of its posts.
+        let at = |z: i64, yaw| (ON_THE_GROUND, [-38_600, z], [-38_600, z], yaw);
+        on_benches(
+            vec![house(&boxes)],
+            "ground",
+            [at(16_100, 0), at(23_900, 180)],
+        )
+    };
+    assert!(heard(None), "between its posts");
+    let wall = |top| [0, 0, 5_800, 60, 0, 0, top];
+    assert!(heard(Some(wall(1_000))), "over a parapet");
+    assert!(!heard(Some(wall(3_000))), "through a wall");
+}
+
+/// Two in one house, 5.3 m apart: in one room they hear each other, in two not through the wall between them, but
+/// through the doorway in it.
 #[test]
 fn i12145_a_wall_between_two_rooms_ends_it() {
     // The building's own frame, mm; the north room's middle is at (500, 3000) in it, the east room's at (5500, 0).
     let north = r#""parent": "building", "slot": {"room": "r0c"}"#;
     let east = r#""parent": "building", "slot": {"room": "r0d"}"#;
-    let in_north = |[x, z]: [i64; 2]| (north, [x - 500, z - 3_000]);
-    let in_east = |[x, z]: [i64; 2]| (east, [x - 5_500, z]);
-    let heard = |table_at: [i64; 2], one: ([i64; 2], i64), two: ([i64; 2], i64)| {
-        let room = |at: [i64; 2]| {
-            if at[0] < 3_000 {
-                in_north(at)
-            } else {
-                in_east(at)
-            }
-        };
-        let put = |id: &str, at: [i64; 2], yaw: i64, rows: &[Row]| {
-            let (under, at) = room(at);
-            fact(id, under, at, yaw, rows)
-        };
-        let things = [
-            put("table", table_at, 0, &TABLE),
-            put("one", one.0, one.1, &BENCH),
-            put("two", two.0, two.1, &BENCH),
-        ];
-        let sits = |who, on, (at, yaw)| Sits {
-            who,
-            on,
-            floor: "building/floor-0",
-            at,
-            yaw,
-        };
-        let b = among(&things, &[sits(w1(), "one", one), sits(w2(), "two", two)]);
-        let (a, c) = (round(&b, w1()), round(&b, w2()));
-        assert_eq!(a.contains(&w2()), c.contains(&w1()), "both or neither");
-        a.contains(&w2())
+    let in_north = |[x, z]: [i64; 2], yaw| (north, [x - 500, z - 3_000], [x, z], yaw);
+    let in_east = |[x, z]: [i64; 2], yaw| (east, [x - 5_500, z], [x, z], yaw);
+    let heard = |two| on_benches(Vec::new(), "building/floor-0", two);
+    let one_room = [in_east([5_500, -2_650], 0), in_east([5_500, 2_650], 180)];
+    assert!(heard(one_room), "in one room");
+    let across = |z| [in_north([1_500, z], 90), in_east([6_800, z], 270)];
+    assert!(!heard(across(5_000)), "the wall between them");
+    assert!(heard(across(3_000)), "through the doorway");
+}
+
+/// Two small tables of a café side by side, two guests at each across from each other: the two outer ones face each
+/// other 6 m apart, over both tables, and hear each other. Nobody else hears farther than talk carries.
+#[test]
+fn i12145_two_tables_side_by_side_join_the_two_who_face_each_other() {
+    let [outer, inner, next, last] = four();
+    let at = |x, yaw, who| Seats {
+        places: [(0, 0), (400, 0)],
+        ..bench([x, 0], yaw, [Some(who), None])
     };
-    let one_room = heard([5_500, 0], ([5_500, -3_000], 0), ([5_500, 3_000], 180));
-    assert!(one_room, "a table between them in one room");
-    let two_rooms = heard([4_600, 5_000], ([1_500, 5_000], 90), ([6_800, 5_000], 270));
-    assert!(!two_rooms, "the wall between the rooms is before the table");
+    let scene = Scene {
+        seats: vec![
+            at(-3_000, 90, outer),
+            at(-1_200, 270, inner),
+            at(1_200, 90, next),
+            at(3_000, 270, last),
+        ],
+        others: [-2_100, 2_100]
+            .map(|x| Other {
+                at: [x, 0],
+                rows: TABLE.to_vec(),
+            })
+            .into(),
+        standing: Vec::new(),
+    };
+    let [a, b, c, d] = scene.round(four());
+    assert_eq!((a, d), (BTreeSet::from([last]), BTreeSet::from([outer])));
+    assert!(b.is_empty() && c.is_empty(), "{b:?} {c:?}");
 }
 
 /// `n` fires 5.5 m apart in two rows, three benches with six Souls round each: more boxes near each than Eden's commons
@@ -788,63 +670,42 @@ fn fires(n: i64) -> Scene {
     scene
 }
 
-/// Eighteen round three fires, and forty-two before one stage in three rows, on mats a sitter looks over: all of them
-/// have the stage first in front, so each line of theirs asks about all who sit there.
-fn one_stage() -> Scene {
-    let mut scene = fires(3);
-    for n in 0..21_i64 {
-        let who = |k: i64| Some(id(u64::try_from(20_018 + 2 * n + k).unwrap()));
-        let at = [-6_000 + (n % 7) * 2_000, 6_000 + (n / 7) * 1_100];
-        scene.seats.push(Seats {
-            rows: vec![MAT],
-            ..bench(at, 0, [who(0), who(1)])
+/// Forty Souls in one hall as large as Eden's market with two hundred boxes for walls, as many as Eden's largest house
+/// has, in four rows of ten: all of them facing its stage, or two rows facing the other two over 5 m of floor.
+fn one_hall(facing: bool) -> Bodies {
+    let inside = r#""parent": "house", "slot": {"room": "room"}"#;
+    let mut boxes = posts();
+    boxes.extend((0..190).map(|n: i64| {
+        let (x, z) = (-5_700 + (n % 95) * 120, if n < 95 { -2_870 } else { 2_870 });
+        [x, z, 60, 20, 0, 0, 3_000]
+    }));
+    let mut things = vec![house(&boxes)];
+    let names: Vec<String> = (0..40).map(|n| format!("sits-{n}")).collect();
+    let mut sits = Vec::new();
+    for (n, on) in (0_i64..).zip(&names) {
+        let (z, x) = (-2_250 + (n % 10) * 500, n / 10);
+        let ([x, z], yaw) = match (facing, x) {
+            (true, 0) => ([-3_900, z], 90),
+            (true, 1) => ([-2_500, z], 90),
+            (true, 2) => ([2_500, z], 270),
+            (true, _) => ([3_900, z], 270),
+            (false, x) => ([-3_600 + x * 1_600, z], 90),
+        };
+        things.push(fact(on, inside, [x, z], yaw, &[CHAIR]));
+        let who = id(u64::try_from(20_000 + n).unwrap());
+        sits.push(Sits {
+            who,
+            on,
+            floor: "house/floor-0",
+            at: [x, z],
+            yaw,
         });
     }
-    scene.others.push(Other {
-        at: [0, 10_600],
-        rows: vec![[0, 0, 7_000, 1_000, 0, 30, 870]],
-    });
-    scene
-}
-
-/// A mat for two.
-const MAT: Row = [0, 0, 750, 200, 0, 0, 80];
-/// A chair: its four legs' ends as two boxes, and its back.
-const CHAIR: [Row; 3] = [
-    [-200, 0, 20, 200, 0, 15, 425],
-    [200, 0, 20, 200, 0, 15, 425],
-    [0, -218, 220, 30, 0, 425, 871],
-];
-
-/// Forty Souls in one hall, four rows of ten, `step` mm from one to the next, all facing its stage, each on a thing of
-/// its own with `rows` for boxes; and a hundred more things that stand about in the hall.
-fn one_hall(rows: &[Row], step: i64) -> Bodies {
-    let on_the_floor = r#""parent": "hall", "slot": {"room": "hall"}"#;
-    let names: Vec<String> = (0..40).map(|n| format!("sits-{n}")).collect();
-    let stage = [[0, 0, 3_970, 2_470, 0, 30, 870]];
-    let mut things = vec![fact("stage", on_the_floor, [0, 14_470], 180, &stage)];
-    let at = |n: usize| {
-        let n = i64::try_from(n).unwrap();
-        [-3_150 + (n % 10) * 700, 10_800 - (n / 10) * step]
-    };
-    for (n, name) in names.iter().enumerate() {
-        things.push(fact(name, on_the_floor, at(n), 0, rows));
-    }
-    for n in 0..100_i64 {
-        let at = [-13_000 + (n % 20) * 1_300, -18_000 + (n / 20) * 1_500];
-        things.push(fact(&format!("stands-{n}"), on_the_floor, at, 0, &TABLE));
-    }
-    let sits: Vec<Sits> = (names.iter().enumerate())
-        .map(|(n, on)| Sits {
-            who: id(20_000 + n as u64),
-            on,
-            floor: "hall/floor-0",
-            at: at(n),
-            yaw: 0,
-        })
-        .collect();
     among(&things, &sits)
 }
+
+/// A chair without a back.
+const CHAIR: Row = [0, 0, 180, 180, 0, 15, 425];
 
 /// What it costs to work out for one line, each of those who sit asked in turn. A step of the world is 50 ms, and at two
 /// lines a second one step in ten has a line.
@@ -856,31 +717,44 @@ fn one_hall(rows: &[Row], step: i64) -> Bodies {
 fn i12145_cost() {
     for (what, b, n) in [
         ("ten fires", fires(10).bodies().unwrap(), 60),
-        ("one stage in the open", one_stage().bodies().unwrap(), 60),
-        ("a hall with chairs", one_hall(&CHAIR, 1_600), 40),
-        ("a hall with mats", one_hall(&[MAT], 700), 40),
+        ("a hall before its stage", one_hall(false), 40),
+        ("a hall face to face", one_hall(true), 40),
     ] {
-        let mut kept = Kept::default();
-        // What the first line after a change of the floor costs: the boxes are read anew for it.
-        let from = std::time::Instant::now();
-        std::hint::black_box(b.round(&mut kept, id(20_000)));
-        let first = from.elapsed().as_nanos();
         let (mut sum, mut most, mut heard) = (0, 0, 0);
         for s in (20_000..20_000 + n).map(id) {
             assert!(b.slots.spot_of(s).is_some(), "{s:?} sits");
-            heard += b.round(&mut kept, s).len();
+            heard += b.round(s).len();
             let from = std::time::Instant::now();
             for _ in 0..200 {
-                std::hint::black_box(b.round(&mut kept, s));
+                std::hint::black_box(b.round(s));
             }
             let ns = from.elapsed().as_nanos() / 200;
             (sum, most) = (sum + ns, ns.max(most));
         }
         let each = sum / u128::from(n);
         println!(
-            "{what}: {n} sit, {each} ns a line, the dearest {most} ns, the first {first} ns, {heard} hearers in all"
+            "{what}: {n} sit, {each} ns a line, the dearest {most} ns, {heard} hearers in all"
         );
     }
+}
+
+/// Sixty in six rows of ten, three of them facing the other three over 5 m of open ground: whoever says something, up to
+/// thirty have it in front and are asked about.
+fn face_to_face() -> Scene {
+    let mut scene = fires(10);
+    let who = |n: i64| Some(id(u64::try_from(20_000 + n).unwrap()));
+    for (n, s) in (0_i64..).zip(&mut scene.seats) {
+        let (row, x) = (n / 5, -3_000 + (n % 5) * 1_500);
+        let (z, yaw) = if row < 3 {
+            (-2_500 - row * 1_400, 0)
+        } else {
+            (2_500 + (row - 3) * 1_400, 180)
+        };
+        *s = bench([x, z], yaw, [who(2 * n), who(2 * n + 1)]);
+        s.rows = vec![CHAIR];
+    }
+    scene.others.retain(|o| o.rows.len() == 1);
+    scene
 }
 
 /// The world's own clock while sixty who sit talk, two lines a second for ten minutes of its time: what a step takes,
@@ -888,7 +762,7 @@ fn i12145_cost() {
 #[test]
 #[ignore = "prints times"]
 fn i12145_clock() {
-    for (what, scene) in [("ten fires", fires(10)), ("one stage", one_stage())] {
+    for (what, scene) in [("ten fires", fires(10)), ("face to face", face_to_face())] {
         let entry = seats_entry(scene.seats[0].places);
         let (replica, kinds) = (scene.replica(), vec![(BAR, entry)]);
         let all: Vec<Id> = (20_000..20_060).map(id).collect();

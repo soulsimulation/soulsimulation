@@ -96,9 +96,10 @@ removal end to end (W7) and who may act (F6) are not here.
    the speaker's activity, not distance (#5880): a member of an activity with another member is heard by its
    activities' members within 30 m (`CIRCLE_REACH_MM`) and by nobody else, however near (a member links to the
    activity, or holds one of its kind's role links on its thing, as a lecture's speaker and listeners do); one in
-   no activity hails, heard within the say's 5 m, and, while it sits, by each who sits with the same thing first in
-   front of them, a fire or a long table, up to 8 m from it (#12145). A turn into an activity reaches its members within the same 30 m
-   on the speaker's floor. Shouts and whispers keep their reach. The speaker's own copy counts the others who heard it.
+   no activity hails, heard within the say's 5 m, and, while it sits, by each who sits up to 8 m from it when
+   the two have each other in front and no wall of a building between them (#12145). A turn into an activity reaches
+   its members within the same 30 m on the speaker's floor. Shouts and whispers keep their reach. The speaker's own
+   copy counts the others who heard it.
    A line said aloud to a named Soul records that Soul's body (field 5 of the event) and reaches it too when it is
    within the say's 5 m, member or not, and no other outsider (#8719); a shout to a named Soul keeps the shout's own
    reach, 12 m. The speaker's own copy says whether that Soul heard: the line reached it, in reach; not that its agent
