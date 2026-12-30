@@ -28,7 +28,8 @@ import { takeCameraStream } from './stream-tap.ts';
 import { WorldFacts } from './world-facts.ts';
 import { setLinkEnds } from '../gen-mesh/link-ends.ts';
 import { safeArea } from './executor.ts';
-import { Interior } from './interior.ts';
+import type { Interior } from './interior.ts';
+import { indoors } from './interior-load.ts';
 import { FollowPlanner, type Pose } from './planner/planner.ts';
 import type { MemberIn, SubjectIn, ThingIn, Vec3 } from './planner/subject.ts';
 import type { GroupActivity, GroupIn } from './planner/subject-group.ts';
@@ -209,14 +210,14 @@ export class NewFollow {
   /** The planner's own time: ms in all, frames, and the worst frame. */
   private spent = 0; private frames = 0; private worst = 0;
 
-  /** Rooms and their vantages (interior.ts); told each frame where the followed Soul is headed. */
-  readonly interior: Interior;
+  /** Rooms and their vantages (interior.ts); told each frame where the followed Soul is headed. Null until its code has come. */
+  interior: Interior | null = null;
+  private readonly toldIndoors: ((it: Interior) => void)[] = [];
+  /** Calls `then` with it: now, or when it has come, before the planner asks it anything. */
+  indoors(then: (it: Interior) => void): void { if (this.interior) then(this.interior); else this.toldIndoors.push(then); }
 
   constructor() {
     this.space = new OwnSpace(this.world.space.map, new ViewRoses(this.world.space.map));
-    this.interior = new Interior(this.world.space.map);
-    // C16: the small-room fallbacks' order, for the reel (`?camera-small=high` puts the high view first)
-    if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-small') === 'high') this.interior.small = ['high', 'doorway'];
     // ties are broken by a seed (C15): the world's address, or `?camera-seed=` to film another way
     const seed = seedOf(new URLSearchParams(location.search).get('camera-seed') ?? location.pathname);
     // the drawn scene's list of meshes is gathered at most once a second (it walks the whole scene)
@@ -227,7 +228,12 @@ export class NewFollow {
         // the ride itself never blocks (rides.ts): all of it, or at rest what is at the rider's own place and what is thin
         return rideSight((a, b) => this.visibility.reach(a, b), this.own, this.through, [ax, ay, az], [bx, by, bz]);
       } catch { return true; }
-    }, { together: <T>(run: () => T): T => { try { gather(); } catch { return run(); } return this.visibility.drawn(run); } }), this.interior, seed);
+    }, { together: <T>(run: () => T): T => { try { gather(); } catch { return run(); } return this.visibility.drawn(run); } }), null, seed);
+    indoors(this.world.space.map, (it) => {
+      // C16: the small-room fallbacks' order, for the reel (`?camera-small=high` puts the high view first)
+      if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-small') === 'high') it.small = ['high', 'doorway'];
+      this.interior = it; for (const then of this.toldIndoors.splice(0)) then(it); this.planner.goesIn(it);
+    });
     // (C21: Broadcast makes a second one; the readout stays Follow's)
     const g = window as unknown as { __soulsNewFollow?: unknown };
     g.__soulsNewFollow ??= this;
@@ -256,7 +262,7 @@ export class NewFollow {
     const w = this.world, node = nodeFor(w, f.id), facts = node && !f.past ? w.facts.of(node) : null;
     let kind: SubjectIn['kind'] = 'soul', carrier: SubjectIn['carrier'], rider: SubjectIn['rider'];
     this.own = []; this.through = [];
-    this.interior.goal = facts?.reserved?.pose?.p ?? null;
+    if (this.interior) this.interior.goal = facts?.reserved?.pose?.p ?? null;
     if (node && facts) {
       for (const other of w.facts.partners(node)) {
         const id = entityFor(f.entities, other), e = id ? f.entities[id] : null;
@@ -332,7 +338,7 @@ export class NewFollow {
   avoiding(places: readonly Vec3[]): void { this.planner.avoiding(places); }
 
   /** C21: a scene's turn (Broadcast) has no ride bounds and no room goal (`subject` sets both as a side effect). */
-  asScene(): void { this.space.own = []; this.interior.goal = null; }
+  asScene(): void { this.space.own = []; if (this.interior) this.interior.goal = null; }
 
   /** The planner's answer for this frame from the camera at `eye`, looking at `look`; nothing is set on the page. */
   plan(f: PlanFrame, input: SubjectIn, eye: Vec3, look: Vec3): Pose {

@@ -40,7 +40,7 @@ const LATE: Record<string, readonly [alone: number, reloads: number, why?: strin
   'rendering/look/first-load.ts': [0, 1, PICTURE], 'rendering/look/sky/moons.ts': [0, 1, PICTURE], 'v2-engine/take-bodies.ts': [0, 1, PICTURE],
   'fx/given-off-late.ts': [1, 0], 'WorldEntityLayer.ts': [2, 1, WORLD], 'WorldMovedBodies.ts': [1, 0], 'moved-looks.ts': [1, 0],
   'gen-mesh/music.ts': [6, 0], 'gen-mesh/sound-start.ts': [1, 0], 'gen-mesh/sound.ts': [1, 0], 'gen-mesh/struck-swing.ts': [2, 0],
-  'scenes-load.ts': [0, 1, 'none: it is loaded alone too, by the name `from`'],
+  'scenes-load.ts': [0, 1, 'none: it is loaded alone too, by the name `from`'], 'camera/interior-load.ts': [0, 1, 'none: it is loaded alone too, by the name `from`'],
   'score/playlist/engine.mjs': [0, 45, 'none: each piece is loaded alone, by gen-mesh/music.ts fetchPiece'],
   'WorldGeometry.ts': [0, 1, PICTURE], 'WorldAtmosphere.ts': [1, 0],
   'early-entry.ts': [0, 1, WORLD], 'god-ui/god-api.ts': [0, 1, ASKED], 'god-ui/edit-preview-part.ts': [0, 1, 'none: it is loaded alone too, by the name `load`'], 'god-ui/join-api.ts': [0, 2, ASKED], 'humanoid/lab.ts': [0, 1, TOOL],
