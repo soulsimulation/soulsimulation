@@ -27,10 +27,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const FORMAT = 'souls-crowd-gate-limits/1';
 export const BARS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 /** Short names for the row's head; the report holds each bar's full text. */
-const NAMES = ['no answer', 'stall s', 'stuck %', 'rest < 540 mm', 'walk < 300 mm', 'way p99 / max', 'off ground', 'same digest', 'stay < 540 mm'];
+const NAMES = ['no answer / late s / latest s / not away', 'stall s', 'stuck %', 'rest < 540 mm', 'walk < 300 mm', 'way p99 / max', 'off ground', 'same digest', 'stay < 540 mm'];
 
-/** How a night's figure comes from its seeds': counts add up, a share is the mean, the rest is the worst seed's. */
-const OVER_SEEDS = { 1: 'sum', 2: 'worst', 3: 'mean', 4: 'sum', 5: 'sum', 6: 'worst', 7: 'sum', 8: 'sum', 9: 'sum' };
+/** How a night's figure comes from its seeds': counts add up, a share is the mean, the rest is the worst seed's. Bar 1's
+ * third is the latest walk alone. */
+const OVER_SEEDS = { 1: ['sum', 'sum', 'worst', 'sum'], 2: 'worst', 3: 'mean', 4: 'sum', 5: 'sum', 6: 'worst', 7: 'sum', 8: 'sum', 9: 'sum' };
+
+const how = (bar, i) => (Array.isArray(OVER_SEEDS[bar]) ? OVER_SEEDS[bar][i] ?? 'sum' : OVER_SEEDS[bar]);
 
 const round = (n) => Math.round(n * 100) / 100;
 const figures = (bar) => bar.figures.map(round);
@@ -47,9 +50,9 @@ export function record(reports, commit) {
       const main = figures(b);
       bars[b.bar] = { main, limit: main.map((_, i) => {
         const worst = each.map((e) => e.figures[b.bar - 1][i]).sort((x, y) => y - x).slice(0, s.seeds);
-        const sum = worst.reduce((x, y) => x + y, 0), how = OVER_SEEDS[b.bar];
+        const sum = worst.reduce((x, y) => x + y, 0), over = how(b.bar, i);
         const bar = Number(b.limit.split(' / ')[i]) || 0; // bar 8's is a word: no digest may differ
-        return Math.max(bar, round(how === 'sum' ? sum : how === 'mean' ? sum / worst.length : worst[0]));
+        return Math.max(bar, round(over === 'sum' ? sum : over === 'mean' ? sum / worst.length : worst[0]));
       }) };
     }
     scenes[s.scene] = { seeds: s.seeds, recorded: each.length, bars };
@@ -62,7 +65,7 @@ function counted(reports, scene, n, want) {
   const each = reports.flatMap((r) => r?.scenes?.find((s) => s.scene === scene)?.by_seed ?? []);
   if (each.length !== want || new Set(each.map((e) => e.seed)).size !== want) return null;
   const first = each[0].figures[n - 1];
-  return first.map((_, i) => round(each.reduce((sum, e) => sum + e.figures[n - 1][i], 0)));
+  return first.map((_, i) => round(each.reduce((all, e) => (how(n, i) === 'worst' ? Math.max(all, e.figures[n - 1][i]) : all + e.figures[n - 1][i]), 0)));
 }
 
 /** How long bar 4's pairs stood so, by scene: reported, judged by nothing yet. */

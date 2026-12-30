@@ -1163,8 +1163,9 @@ fn none_takes_refusal(key: &str, thing: Id, on: Id) -> Refusal {
     )
 }
 
-/// A walker's ask for its way (C21): the node it stands on, where it stands, the corner it aims at and its leg's end.
-type Way = (Id, [i64; 2], [i64; 2], [i64; 2]);
+/// A walker's ask for its way (C21): the node it stands on, where it stands, the corner it aims at and its leg's end,
+/// and how much of its whole way is left, µm, where it keeps a line there.
+type Way = (Id, [i64; 2], [i64; 2], [i64; 2], Option<i64>);
 
 /// One way a form asked for: its cursor, and which of its questions.
 pub(crate) type WayAsked = (FormKey, u64);
@@ -2531,6 +2532,7 @@ impl Geometry for Sight<'_> {
             Ask::Toward { to, .. } => {
                 let me = self.bodies.get(&body)?;
                 let waiting = std::cell::Cell::new(false);
+                let left = std::cell::Cell::new(None);
                 let [x, z] = match &self.split {
                     Some(_) => self.with_view(body, |v| {
                         let step = self.context.get(&body)?.2;
@@ -2566,6 +2568,7 @@ impl Geometry for Sight<'_> {
                             waiting.set(true);
                             return Some([me.pose.position.x, me.pose.position.z]);
                         }
+                        left.set(v.way_left(me, *to));
                         Some(corner)
                     })??,
                     None => [to.x, to.z],
@@ -2574,9 +2577,14 @@ impl Geometry for Sight<'_> {
                 let here = [me.pose.position.x, me.pose.position.z];
                 // A tick spent waiting for the planner is no tick of walking: the stall watch starts again (C21).
                 if !waiting.get() {
-                    self.asked
-                        .borrow_mut()
-                        .insert(body, (sim::walk::node_of(me), here, [x, z], [to.x, to.z]));
+                    let way = (
+                        sim::walk::node_of(me),
+                        here,
+                        [x, z],
+                        [to.x, to.z],
+                        left.get(),
+                    );
+                    self.asked.borrow_mut().insert(body, way);
                 }
                 Some(Answer::Point(Vec3::new(x, y, z)))
             }
@@ -10380,7 +10388,7 @@ impl Acts {
             let mut asked = std::mem::take(&mut *w.geometry.asked.borrow_mut());
             asked.retain(|body, _| !stands(*body));
             watch.keep(&asked.keys().copied().collect(), now);
-            for (body, (node, here, aim, to)) in asked {
+            for (body, (node, here, aim, to, left)) in asked {
                 // Its walk, by run and step: legs set aside resume only within it (#7686).
                 let step = forms.at(body).unwrap_or(0);
                 let approaching = forms.approaching(body);
@@ -10388,6 +10396,9 @@ impl Acts {
                 watch.walk(body, [run, step as u64]);
                 trodden(&mut came, body, run, node, here);
                 lines.insert(body, (node, aim, to));
+                if let Some(left) = left {
+                    watch.way(body, to, left, now);
+                }
                 if !watch.seen(body, here, aim, to, now) {
                     continue;
                 }

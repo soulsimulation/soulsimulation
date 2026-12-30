@@ -1264,3 +1264,80 @@ fn i9344_a_body_closes_the_way_only_of_a_walk_that_stands_still_before_it() {
         "nobody behind a wall is blamed"
     );
 }
+
+/// Flat open ground from -32 m to 32 m both ways (squares of 16 m) with walls 0.3 m thick on it, 1.8 m high, each from
+/// (x, z) to (x, z), mm.
+fn walled(walls: &[[i64; 4]]) -> (Town, BTreeMap<String, Id>) {
+    let flat = |bytes: usize| format!("{}AA==", "A".repeat(bytes / 3 * 4)); // zeros, one over a multiple of 3
+    let (heights, classes) = (flat(17 * 17 * 4), flat(16 * 16));
+    let tiles: Vec<String> = (0..16)
+        .map(|k| (k % 4 - 2, k / 4 - 2))
+        .map(|(x, z)| {
+            format!(r#"{{"tx": {x}, "tz": {z}, "heights": "{heights}", "classes": "{classes}"}}"#)
+        })
+        .collect();
+    let solids: Vec<String> = walls
+        .iter()
+        .map(|&[a, b, c, d]| {
+            let (x, z, half, deep) = ((a + c) / 2, (b + d) / 2, (c - a) / 2, (d - b) / 2);
+            format!("[{x}, {z}, {half}, {deep}, 0, 0, 1800, 1, 0]")
+        })
+        .collect();
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1",
+          "kinds": [{{"ref": "core-fence@1", "hash": "ff", "name": "core:fence", "form": "point"}}],
+          "things": [{{"id": "e_fence", "def": "core-fence@1", "ref": "core-fence@1", "parent": null, "pose": [0, 0, 0, 0],
+            "world": [0, 0, 0, 0], "scale_ppm": 1000000, "solids": [{}]}}],
+          "doors": [], "places": [], "bake": {{}}, "byRef": {{}}, "ground": {{"tileM": 16, "tiles": [{}]}}}}"#,
+        solids.join(", "),
+        tiles.join(", ")
+    );
+    let im = import_eden::load(&text).expect("the walled ground loads");
+    common::town_of(im, b"souls/unstick-walled/1")
+}
+
+/// One who stands at the closed end of a winding lane, 36 m long, and is sent to the other side of its end wall walks
+/// the whole way, though no corner of the lane is nearer that place than the first: its order used to end
+/// `goal-unreachable` after 45 s, at full walking speed.
+#[test]
+fn a_walk_a_long_way_round_is_walked_to_its_end() {
+    let (west, east, end, far) = (-24_000, -20_000, 12_000, -24_000);
+    let mut walls = vec![
+        [west - 300, end, east + 300, end + 300],
+        [west - 300, far, west, end],
+        [east, far, east + 300, end],
+    ];
+    // Across the lane every 3 m, open 1.2 m wide at its one side and its other in turn.
+    walls.extend((1..12).map(|k| {
+        let (a, b) = [(west + 1_200, east), (west, east - 1_200)][(k % 2) as usize];
+        [a, end - k * 3_000, b, end - k * 3_000 + 300]
+    }));
+    let (t, n) = walled(&walls);
+    let mut s = Scene {
+        name: "a long way round",
+        t,
+        c: Runner::new(TICK),
+        l: Ladder::new(),
+        walkers: Vec::new(),
+        refused: Vec::new(),
+    };
+    let g = n["ground"];
+    let to = v(-22_000_000, 13_500_000);
+    s.walker(950, g, v(-22_000_000, 10_500_000), g, to);
+    assert_eq!(s.refused, Vec::new());
+    let (mut walked, mut was) = (0, body_of(&s, id(950)).pose.position);
+    while !s.l.done(&s.c) && s.c.now < 120_000_000 {
+        s.l.step(&mut s.c, &mut s.t).expect("a tick");
+        let p = body_of(&s, id(950)).pose.position;
+        (walked, was) = (walked + dist(was, p), p);
+    }
+    let log = &s.l.log;
+    println!(
+        "walked {} mm in {} ms: {log:?}",
+        walked / 1000,
+        s.c.now / 1000
+    );
+    assert!(arrived(&s.c, id(950)).is_some(), "it arrives");
+    assert!(log.is_empty(), "never taken for one who is stuck");
+    assert!(walked > 70_000_000, "a long way round: {walked} µm");
+}

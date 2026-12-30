@@ -118,7 +118,11 @@ as another seed does. Bodies too close at rest in `event-60` are rare, about one
 little of them: that bar is counted over twenty, and its limit is set by hand with its reason beside it, not from the
 three worst. How long such pairs stood so is reported, with no limit yet. Most of them are a pause in passing. Those
 where neither has an order left stay so until the next one, so they have a bar of their own from the same runs, and none
-is allowed. The leg's runs go side by side, four at a time.
+is allowed. The first bar in `event-60` is
+counted over the same twenty. It has four figures, for they are not equally bad: walks that never got an answer (none is
+allowed, in any scene; a walk whose time is not up when the run ends is not counted), how many seconds too late the late ones
+came, all together, how late the latest one alone was, and Souls who were told but did not get 5 m away at the end. Its
+limits are set by hand, but in `indoors-12`, where nobody is late. The leg's runs go side by side, four at a time.
 A limit is never under the bar itself, so a bar main meets fails the leg only when it is missed.
 A change that makes a figure better records new limits in the same pull request (`check.mjs --record`). Every bar is
 read in world time from the log, so the machine's speed moves none of them; the tick's wall time (`tick p99`) does
