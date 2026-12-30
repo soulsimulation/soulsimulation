@@ -15,7 +15,6 @@ import { hanging } from './parts-that-hang.ts';
 
 const BELONGS: Record<string, string> = {
   'rides/cable_car.json': 'its towers, cable and upper station follow the hill the ride is laid on, and stand on it there; here the ground is flat',
-  'celebration/toast.json': 'the cork flies from the bottle as it is opened',
 };
 /** Library drawings with a part in the air that are not mended yet, and one this measure takes for that. A name leaves the list
  *  with its mend; none is added. */
