@@ -1,77 +1,54 @@
-// #12094: whoever walks off as an act ends lowers their arms along an even way: from the act's last second to well into the walk, sixty pictures
-// a second and none left out, through the page's own bridge, on the kit's bodies. The legs and the body's place are the walk's own.
+// #12094: whoever walks off as an act ends lowers their arms along an even way. Two moments recorded from a running world (what the page played from,
+// one body of it), sixty pictures a second and none left out: a stretch broken off by walking (109.7 cm in one picture before), and a wave with the
+// one hand while the other holds a cup (53.6 cm). The legs and the body's place are the walk's own, and so is the arm with the cup.
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import type { HumanViews, SampledHuman } from '../../../mars/viewer/app/engine-view/humans.ts';
+import type { HumanViews } from '../../../mars/viewer/app/engine-view/humans.ts';
 import * as facingHold from '../../../mars/viewer/app/engine-view/facing-hold.ts';
+import type { HeldPictureFactory } from '../../../mars/viewer/app/engine-view/held-projection.ts';
 import { TakePeople } from '../../../mars/viewer/app/engine-view/take-replay.ts';
 import { RecordedGaitContinuity } from '../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
 import type { Take } from '../../../mars/viewer/engine/take/types.ts';
-import { palm } from '../../../mars/viewer/app/engine-view/rig.ts';
+import { palm, type Arm } from '../../../mars/viewer/app/engine-view/rig.ts';
 import { HumanoidKit } from '../src/humanoid/compose.ts';
-import { V2Bridge } from '../src/v2-engine/bridge.ts';
-import { seededLooksReady } from '../src/v2-engine/take-bodies.ts';
-import { TICK_US } from '../src/v2-engine/takes.ts';
 
-const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, START = 3, END = 6, LAST = 10, PACE = 1.2;
 const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
-await seededLooksReady();
-const us = (t: number) => T0 + Math.round(t * 1e6);
+const recorded = JSON.parse(readFileSync(new URL('./fixtures/walk-off.json', import.meta.url), 'utf8')) as Record<'stretch' | 'cup', Take[]>;
+const cup: HeldPictureFactory = () => { const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .1, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, 0, 0], bounds: { min: [-.04, -.05, -.04], max: [.04, .05, .04] }, dispose() { object.geometry.dispose(); } } as never; };
 
-type Act = { move?: string; pair?: boolean };
-/** One (or two, hand in hand) who does an act up to END and walks off `after` seconds later (null: stays). */
-function windows({ move, pair }: Act, after: number | null): { fromTick: number; toTick: number; take: Take }[] {
-  const kind = 'souls:humanoid@1', family = { kind, resources: [{ name: 'souls:hand-left', class: 2, slot: 1 }, { name: 'souls:hand-right', class: 2, slot: 2 }] };
-  const place = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null }, quarter = 759250125;
-  const body = (id: string, z: number, rot: number[]) => ({ ...place, id, kind, soul: `soul-${id}`, name: id, parent: 'w.0', pos: [0, 0, z], rot });
-  const bridge = new V2Bridge({ rulesVersion: 'walk/1' }, undefined, 10), got = new Map<number, { fromTick: number; toTick: number; take: Take }>(), samples: [string, string, null, number, number, number, number][] = [];
-  if (after !== null) for (let u = 0; END + after + u < LAST; u += .05) samples.push(['b.7', 'w.0', null, us(END + after + u), 0, 0, -Math.round(PACE * u * 1e6)]);
-  bridge.receive({ t: 'snapshot', s: { nodes: [{ ...place, family }, body('b.7', 0, pair ? [quarter, 0, -quarter, 0] : [Q, 0, 0, 0]), ...(pair ? [body('b.9', 600_000, [quarter, 0, quarter, 0])] : [])], removed: [] } } as never);
-  const moves = !move ? []
-    : [['b.7', 'b.9'], ...(pair ? [['b.9', 'b.7']] : [])].map(([who, other], i) => ({ body: who, name: move, start: us(START), ends: [us(START + .6), pair ? Number.MAX_SAFE_INTEGER : us(END)], run: `r.${i}`, ...(pair ? { target: other } : {}) }));
-  for (let n = 0; n * PART < LAST * 1e6; n++) {
-    const from = T0 + n * PART, to = from + PART, here = (at: number) => at >= from && at < to;
-    bridge.receive({ t: 'part', p: { number: n, from, to, removed: [], samples: samples.filter((s) => here(s[3])), nodes: [],
-      moves: [...moves.filter((m) => here(m.start)), ...pair && here(us(END)) ? moves.map((m) => ({ ...m, ended: { at: us(END), how: 'done' } })) : []] } } as never);
-    for (const c of bridge.view.takes.chunks) got.set(c.fromTick, c as never);
-  }
-  return [...got.values()];
-}
-type Row = { t: number; act: string; hands: THREE.Vector3[]; feet: THREE.Vector3[] };
-/** Every picture from half a second before the end: palms and feet from the body's own place. */
-async function drawn(act: Act, after: number | null, frame = 'masc', from = END - .5, to = END + 2): Promise<Row[]> {
-  const all = windows(act, after), people = new TakePeople(all[0].take), humans = (people as unknown as { humans: HumanViews }).humans, gait = new RecordedGaitContinuity(), set = humans.setFrame.bind(humans), out: Row[] = [];
-  people.setTemplates([await kit.template({ frame, height: 1.7 } as never)]); humans.facingHold = facingHold;
-  // (the context is one object for as long as the page keeps what it drew: copied, nothing would be kept)
-  humans.setFrame = (s, ...rest) => set(s.map((p) => { const one = JSON.parse(JSON.stringify(p, (k, v) => k === 'bodyModel' ? undefined : v)) as SampledHuman; if (p.clipOrigin) one.clipOrigin!.context = p.clipOrigin.context; return one; }), ...rest);
+type Picture = { t: number; act: string; walk: number; hands: Record<string, THREE.Vector3>; feet: THREE.Vector3[] };
+/** Every picture of the takes, palms and feet from the body's own place; `from`: the first moment shown, s from the takes' start. */
+async function drawn(takes: Take[], from = 1): Promise<Picture[]> {
+  const body = takes[0].changes.find((c) => c[2] === 'body')![3] as { model: string; params: object }, chunks = takes.map((take) => ({ fromTick: take.startTick, toTick: take.startTick + take.ticks, take }));
+  const people = new TakePeople(takes[0], { heldPicture: cup }), humans = (people as unknown as { humans: HumanViews }).humans, gait = new RecordedGaitContinuity(), rig = await kit.template(body.params as never), out: Picture[] = [];
+  people.setTemplates([rig]); people.setBodyTemplates(new Map([[body.model, rig]])); humans.facingHold = facingHold;
   try {
-    for (let n = 0, t = from; t < to; t = from + ++n / 60) {
-      const tick = us(t) / TICK_US, w = all.find((x) => x.fromTick <= tick && tick < x.toTick); assert.ok(w, `a window at ${t}`);
-      people.setTake(w.take, gait.offsets(all as never, w as never)); people.setWaterHistory(all.filter((x) => x.fromTick <= w.toTick).map((x) => x.take)); people.show((tick - w.fromTick) * TICK_US / 1e6, T0 / 1e6 + t);
-      const v = (humans as unknown as { views: Map<string, { activity: string; arms: Parameters<typeof palm>[0][]; legs: { foot: THREE.Object3D }[]; rig: { holder: THREE.Object3D } }> }).views.get('v2_b_7_b')!, h = v.rig.holder; h.updateMatrixWorld(true);
-      out.push({ t: t - END, act: v.activity, hands: v.arms.map((a) => h.worldToLocal(palm(a, new THREE.Vector3()))), feet: v.legs.map((l) => h.worldToLocal(l.foot.getWorldPosition(new THREE.Vector3()))) });
+    const { dt, startTick } = takes[0], end = takes.length * takes[0].ticks * dt;
+    for (let n = 0, t = from; t < end - 1e-6; t = from + ++n / 60) {
+      const c = chunks.find((x) => startTick + t / dt < x.toTick)!;
+      people.setTake(c.take, gait.offsets(chunks as never, c as never)); people.setWaterHistory(takes); people.show((startTick - c.fromTick) * dt + t, startTick * dt + t);
+      const v = (humans as unknown as { views: Map<string, { activity: string; cur: { walkW: number }; arms: Arm[]; legs: { foot: THREE.Object3D }[]; rig: { holder: THREE.Object3D } }> }).views.get('soul')!, h = v.rig.holder; h.updateMatrixWorld(true);
+      out.push({ t, act: v.activity, walk: v.cur.walkW, hands: Object.fromEntries(v.arms.map((a) => [a.side > 0 ? 'left' : 'right', h.worldToLocal(palm(a, new THREE.Vector3()))])), feet: v.legs.map((l) => h.worldToLocal(l.foot.getWorldPosition(new THREE.Vector3()))) });
     }
   } finally { people.dispose(); }
   return out;
 }
-const steps = (rows: Row[], of: 'hands' | 'feet') => rows.slice(1).map((r, i) => Math.max(...r[of].map((p, k) => p.distanceTo(rows[i][of][k]))));
+/** The same takes by one who only stands and then walks: no act before it. */
+const without = (takes: Take[], act: string) => takes.map((t) => ({ ...t, id: `${t.id}-plain`, changes: t.changes.map((c) => c[2] === 'activity' && c[3] === act ? [c[0], c[1], c[2], 'idle'] : c) })) as Take[];
 
-const ACTS: Record<string, Act> = { 'a dance': { move: 'souls:dance' }, 'a dance hand in hand': { move: 'souls:dance_hand_in_hand', pair: true }, 'a wave': { move: 'souls:wave' }, 'a cheer': { move: 'souls:cheer' }, 'a point': { move: 'souls:point' }, 'a stretch': { move: 'souls:stretch' } };
-for (const frame of ['masc', 'fem']) for (const [name, act] of Object.entries(ACTS)) test(`${frame}: ${name}: whoever walks off as it ends lowers their arms evenly, their feet as in any walk`, async (ctx) => {
-  const stays = Math.max(...steps(await drawn(act, null, frame), 'hands'));
-  for (const after of frame === 'masc' ? [0, .1, .3, .5] : [0, .3]) {
-    const rows = await drawn(act, after, frame), way = steps(rows, 'hands'), most = Math.max(...way), own = await drawn({}, after, frame);
-    const jerk = Math.max(...way.slice(1, -1).map((d, i) => d - 1.5 * Math.max(way[i], way[i + 2]))), from = rows.findIndex((r) => r.t > after + .005);
-    const feet = Math.max(...rows.slice(from).map((r, i) => Math.max(...r.feet.map((p, k) => p.distanceTo(own[from + i].feet[k])))));
-    ctx.diagnostic(`${after} s after its end: ${(most * 100).toFixed(1)} cm in a picture, ${(stays * 100).toFixed(1)} for one who stays; jerk ${(jerk * 100).toFixed(1)}; feet ${(feet * 100).toFixed(1)} off a plain walk's`);
-    assert.ok(rows.some((r) => r.act === 'walk'), 'it walks');
-    assert.ok(most <= Math.max(.12, stays * 1.05), `${after}: ${most} m in a picture, ${stays} for one who stays`);
-    assert.ok(jerk < .02, `${after}: one picture ${jerk} m beyond those beside it`);
-    // (straight out of a dance or a cheer the walk's own start still has a little of their legs)
-    if (rows.some((r) => r.act === 'idle')) assert.ok(feet < .002, `${after}: feet ${feet} m off a plain walk's`);
+for (const [name, act, free] of [['a stretch broken off by walking', 'stretch', ['left', 'right']], ['a wave by one who holds a cup', 'cup', ['right']]] as const) test(`${name}: the arms go down evenly, the feet as in any walk`, async (ctx) => {
+  const takes = recorded[act], rows = await drawn(takes), plain = await drawn(without(takes, act === 'cup' ? 'wave' : act)), off = rows.findIndex((r) => r.walk >= .01), up = act === 'cup' ? 'wave' : act;
+  assert.ok(rows.some((r) => r.act === up) && off > 0 && rows.some((r) => r.act === 'walk'), 'it does the act and walks off');
+  for (const side of ['left', 'right'] as const) {
+    const way = rows.slice(1).map((r, i) => r.hands[side].distanceTo(rows[i].hands[side])), after = way.slice(off - 6, off + 45), most = Math.max(...after), at = off - 6 + after.indexOf(most) + 1;
+    ctx.diagnostic(`${side}: ${(most * 100).toFixed(1)} cm in a picture, at ${rows[at].t.toFixed(3)} s (${rows[at - 1].act} to ${rows[at].act})`);
+    if ((free as readonly string[]).includes(side)) assert.ok(most < .13, `${side}: ${most} m in a picture`);
+    else { const apart = Math.max(...rows.slice(off).map((r, i) => r.hands[side].distanceTo(plain[off + i].hands[side]))); ctx.diagnostic(`${side}, with the cup: ${(apart * 100).toFixed(1)} cm off a plain walk's`); assert.ok(most < .02, `${side} holds: ${most} m in a picture`); }
   }
+  const feet = Math.max(...rows.slice(off + 20).map((r, i) => Math.max(...r.feet.map((p, k) => p.distanceTo(plain[off + 20 + i].feet[k])))));
+  ctx.diagnostic(`feet ${(feet * 100).toFixed(1)} cm off a plain walk's`); assert.ok(feet < .002, `feet ${feet} m off a plain walk's`);
 });

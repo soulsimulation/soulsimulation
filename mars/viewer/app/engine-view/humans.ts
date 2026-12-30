@@ -1,5 +1,5 @@
 import type { Strum } from './held-strum.ts';
-import {HELD_ARM_EASE,bothHandsFree,heldArmBinding,type HeldArmOrigin} from './held-arm-origin.ts';
+import {HELD_ARM_EASE,bothHandsFree,heldArmBinding,heldArmHands,type HeldArmOrigin} from './held-arm-origin.ts';
 import { clipsAnew } from './clips-anew.ts';
 import { firstRigs } from './rig-order.ts';
 import { heldProjections, soleHeldHand, asHeld, heldBackExtent, HELD_HANDLE, heldBeside, heldGripBounds, heldHandle, inHand, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
@@ -2092,12 +2092,14 @@ export class HumanViews {
     // #11203: a hand that is up, in a wave or while one stands about, goes over into any standing act, also one with a partner or a hop; two hands meet with nothing of it left (#11275: not on the way to the ground: by way of hanging it goes 13 cm in one picture there)
     const outOfFree = !!origin && origin.sample.activity !== v.activity && !originFrame?.pairedContact && ['wave', 'idle'].includes(origin.sample.activity ?? 'idle') && !ONCE_DOWN.has(v.activity), originFade = act?.pairedContact ? Math.min(CLIP_FADE, meets?.meets?.contact ?? CLIP_FADE) : CLIP_FADE;
     const walksOff = w >= .01; // #12094: then only what is above the legs comes out of that pose; hips, legs and place are the walk's own
-    const clipBoundary = !!origin && origin.age >= 0 && origin.age < originFade && freeBody && !nativeHandOwner && !engineHands && (!v.handHold || v.handHold.moves) && !v.propWanted && !v.prop?.obj.visible && !v.instrument && !talkedAt(v, tSec - origin.age) && !v.formPress?.length && !v.shore && !waterFrom && sitW === 0
+    // (with a thing in one hand, only the other arm does: the hand that holds goes on as it is)
+    const holding = walksOff && canonicalHeld ? heldArmHands(v) : [], alone = holding.length === 1 && ![...this.heldPictures.get(h.name)?.values() ?? []].some((x) => x.picture.pair) ? v.arms.findIndex((_, i) => armSide(v, i) !== holding[0]) : -1;
+    const clipBoundary = !!origin && origin.age >= 0 && origin.age < originFade && freeBody && !nativeHandOwner && !engineHands && (!v.handHold || v.handHold.moves) && (alone >= 0 || !v.propWanted) && !v.prop?.obj.visible && !v.instrument && !talkedAt(v, tSec - origin.age) && !v.formPress?.length && !v.shore && !waterFrom && sitW === 0
       && (outOfFree || !act?.pairedContact && (!leaps(act) || ACTIVITY_OVERLAYS.has(v.activity))) && !originFrame?.pairedContact && (!leaps(originFrame) || ACTIVITY_OVERLAYS.has(origin.sample.activity ?? 'idle')) && !act?.ride && !originFrame?.ride && !lib.posture && !lib.still
       && postureKind(v.activity, v.base) === 'stand' && postureKind(origin.sample.activity ?? 'idle', origin.sample.baseActivity) === 'stand'
       && (walksOff || origin.sample.walk < .01) && !origin.sample.instrument;
     if (clipBoundary) {
-      this.blendClipOrigin(v, origin!, tSec, sourcePose, originFade, outOfFree || walksOff, meetings, walksOff); faces();
+      this.blendClipOrigin(v, origin!, tSec, sourcePose, originFade, outOfFree || walksOff, meetings, walksOff, alone); faces();
     }
     if (v.seatSample && freeBody && !nativeHandOwner && !engineHands && !v.handHold && !v.propWanted && !v.formPress?.length && !v.instrument && (outOfFree || !act?.pairedContact)) { this.blendSeat(v, tSec, sourcePose, originFade); faces(); }
     if (v.seatGlide && freeBody && !v.handHold) this.plantSeatFeet(v, tSec, sourcePose);
@@ -2325,7 +2327,7 @@ export class HumanViews {
     h.updateMatrixWorld(true);return come;
   }
 
-  private blendClipOrigin(v: View, c: ClipOrigin, time: number, sourcePose: boolean, fade = CLIP_FADE, free = false, meetings: readonly (THREE.Vector3 | undefined)[] = [], aboveLegs = false) {
+  private blendClipOrigin(v: View, c: ClipOrigin, time: number, sourcePose: boolean, fade = CLIP_FADE, free = false, meetings: readonly (THREE.Vector3 | undefined)[] = [], aboveLegs = false, alone = -1) {
     const h=v.rig.holder, root=new THREE.Vector3(...v.cur.p), nativeQ=new THREE.Quaternion().setFromAxisAngle(UP,-v.cur.yaw);
     const localPalm=(arm:Arm)=>palm(arm,V()).sub(root).applyQuaternion(nativeQ.clone().invert());
     const palms=v.seatSample?undefined:v.arms.map(localPalm);
@@ -2362,14 +2364,15 @@ export class HumanViews {
     }
     if(!origin)return;
     // a hand that waves, or that is above its shoulder
-    const k=smooth(c.age/fade), isUp=(i:number)=>free&&(armSide(v,i)===raisedIn(c.sample)||!!origin?.palms&&!!v.dims&&origin.palms[i].y>v.dims.pivotH+v.dims.sh.up-.1);
+    const k=smooth(c.age/fade), isUp=(i:number)=>free&&(alone<0||i===alone)&&(armSide(v,i)===raisedIn(c.sample)||!!origin?.palms&&!!v.dims&&origin.palms[i].y>v.dims.pivotH+v.dims.sh.up-.1);
     if(v.seatSample)blendSeatDrawn(v,joints,target,origin,k,root,nativeQ);else{
-      if(aboveLegs){const above=new Set<THREE.Object3D>(),{bones}=origin;v.spine?.abdomen.traverse(o=>above.add(o));joints.forEach((o,i)=>{if(above.has(o)){o.position.lerpVectors(bones[i].p,target.bones[i].p,k);o.quaternion.slerpQuaternions(bones[i].q,target.bones[i].q,k);}});h.updateMatrixWorld(true);}
+      if(aboveLegs){const above=new Set<THREE.Object3D>(),{bones}=origin;(alone<0?v.spine?.abdomen:v.arms[alone].upper)?.traverse(o=>above.add(o));joints.forEach((o,i)=>{if(above.has(o)){o.position.lerpVectors(bones[i].p,target.bones[i].p,k);o.quaternion.slerpQuaternions(bones[i].q,target.bones[i].q,k);}});h.updateMatrixWorld(true);}
       else blendDrawn(h,joints,target,origin,k,root,nativeQ);
       for(const [i,up] of v.arms.entries()){if(!isUp(i))continue;const from=origin.bones;joints.forEach((o,n)=>{const way=byHanging(v,up,o,from[n].q,target.bones[n].q,k);if(way)o.quaternion.copy(way);});h.updateMatrixWorld(true);}
       // Bone slerp can bow a free hand into nearby scenery even when both endpoint poses clear it.
       // Keep the immutable palm chord; the existing fixed-length solver retains its bend/reach policy.
       if(palms&&origin.palms?.length===v.arms.length)v.arms.forEach((arm,i)=>{
+        if(alone>=0&&i!==alone)return;
         if(isUp(i)&&meetings[i])palms[i].lerp(meetings[i]!.clone().sub(root).applyQuaternion(nativeQ.clone().invert()),1-k); // (straight to where two hands meet, not down first)
         const toLocal=nativeQ.clone().invert(), shoulder=arm.upper.getWorldPosition(V()).sub(root).applyQuaternion(toLocal);
         const goal=palmWay(origin.palms![i],palms[i],shoulder,V().set(0,0,armSide(v,i)==='left'?-1:1),armLen(arm),k).applyQuaternion(nativeQ).add(root);

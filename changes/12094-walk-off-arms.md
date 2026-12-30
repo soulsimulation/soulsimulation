@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-Whoever walks off as a dance, a wave or another standing act ends lowers their arms in a third of a second, instead of having them down in one picture.
+Whoever walks off out of a stretch, or waves with a cup in the other hand and walks off, lowers the arms evenly instead of having them down in one picture.

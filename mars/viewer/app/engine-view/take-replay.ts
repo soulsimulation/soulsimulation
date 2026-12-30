@@ -783,9 +783,11 @@ export class TakePeople {
 
   private clipOrigin(id: string, tick: number, current: SampledHuman): SampledHuman['clipOrigin'] {
     const seatPlan=seatTransition(current.postureChange,current.activity??'idle',current.baseActivity), seatOwned=postureKind(current.activity??'idle',current.baseActivity)==='seat'||!!seatPlan&&current.postureChange!.age<seatPlan.end+ACT_BLEND;
-    if(current.on||!seatOwned&&(current.prop||current.hands?.left||current.hands?.right)||current.instrument||current.handHold&&!current.handHold.moves||!seatOwned&&current.formPress?.length)return undefined;
+    // #12094: one who walks off with a thing in one hand still has the other to lower (humans.ts: that arm alone)
+    const walks=current.walk>=.01&&postureKind(current.activity??'idle',current.baseActivity)!=='seat',oneHand=(s:SampledHuman)=>walks&&heldArmHands(s).length===1;
+    if(current.on||!seatOwned&&(current.prop&&!oneHand(current)||current.hands?.left||current.hands?.right)||current.instrument||current.handHold&&!current.handHold.moves||!seatOwned&&current.formPress?.length)return undefined;
     // #12094: one who walks off as a standing act ends still has the act's pose above the legs to leave (from rest, the idle turn fades by itself: `restAge`)
-    const walks=current.walk>=.01&&postureKind(current.activity??'idle',current.baseActivity)!=='seat',rests=(s:SampledHuman)=>GAIT_ACTS.has(s.activity??'idle')||s.activity==='idle'||s.activity==='reach',
+    const rests=(s:SampledHuman)=>GAIT_ACTS.has(s.activity??'idle')||s.activity==='idle'||s.activity==='reach',
       none=(of:readonly{sample:SampledHuman}[])=>walks&&(of.every(s=>rests(s.sample))||of.some(s=>postureKind(s.sample.activity??'idle',s.sample.baseActivity)!=='stand'));
     const a=this.acts.get(id);if(!a)return undefined;
     const index=this.runAt(a,tick),newest=a.t[index],boundary=(this.take.startTick+newest)*this.take.dt;
@@ -810,11 +812,12 @@ export class TakePeople {
       const take=before>=0?this.take:this.history.find(t=>{const offset=t.startTick-this.take.startTick;return before>=offset&&before<offset+t.ticks;});
       if(!take)break;
       const e=sampleOne(take,id,(before+this.take.startTick-take.startTick)*take.dt);
-      if(!e||!seatOwned&&(e.hands?.left||e.hands?.right||e.state.prop)||e.state.on||holdsStill(e.state.handHold)||!seatOwned&&Array.isArray(e.state.formPress)&&e.state.formPress.length)break;
+      if(!e||!seatOwned&&(e.hands?.left||e.hands?.right)||e.state.on||holdsStill(e.state.handHold)||!seatOwned&&Array.isArray(e.state.formPress)&&e.state.formPress.length)break;
       const track=this.walks.get(id),steps=track?this.gaitSteps(id):null,walk=steps?walkWeightAt(steps,before,this.take.dt):0;
       const pointAim=pointAimOf(e.state.pointAim);
       const body=recordedBody(recordOf(take,id)?.body,e.state),nativeHands=nativeHandsOf(body);
       const heldEntries=recordedHeldSet(e.state.heldEntries),consumeMove=recordedConsumeMove(e.state.consumeMove);
+      if(!seatOwned&&(e.state.prop||current.prop)&&!(oneHand(current)&&heldArmBinding({heldEntries,nativeHands})===heldArmBinding(current)))break; // (the same thing in the same hand all along)
       // Every historical context field comes from this boundary's record/history, never the newer frame.
       // Only the native anchor is deliberately current: cosmetic origins cannot own another movement path.
       const sample:SampledHuman={id,p:current.p,yaw:current.yaw,walk,hands:e.hands,...(Array.isArray(e.state.formPress)?{formPress:e.state.formPress as SampledHuman['formPress']}:{}),...(heldEntries?.entries.length!==0&&typeof e.state.prop==='string'?{prop:e.state.prop}:{}),walkDist:this.distanceAt(id,before)??(track?this.walked(track,before):0)+(this.walkOffsets[id]??0),activity,
