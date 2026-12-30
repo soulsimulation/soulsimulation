@@ -2146,7 +2146,9 @@ An entry that passes may also have `warnings`, of the same shape: true of a corr
 **`stands-still`** names an act that leaves a Soul standing for ten seconds or more with no move of its own: everybody
 sees it do nothing. Give the time to a move that lasts (`craft` with `for_s`, at a contact point), and end with a short
 `wait`, so that the effects still come at the end. Where standing still is what the act is, let the Soul look at
-something first (a `move` `look` before the `wait`); one that sits or lies is not named. The library's own acts that
+something first (a `move` `look` before the `wait`); one that sits or lies is not named. Nor is one that reads: it looks
+at the point where the thing keeps its `stock`, a hand goes there, the `wait`, a hand goes there again. The page draws a
+book taken out, read and put back (of a stock of books; of another it draws the hands alone). The library's own acts that
 still stand are listed in `tools/entry/cases/stands-still.json`; an act that gets its moves leaves the list.
 **`seat-holds-thing`** (#9210): an act that gives the body a place on the thing and also changes the thing (an amount
 moved, a thing made or taken away, a timer, a link passed on) holds the whole thing from the walk to it until it ends,
