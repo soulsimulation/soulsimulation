@@ -24,8 +24,8 @@ const CURL = [0.1, 1.0, 1.15, 0.7], THUMB = [0.15, 0.35, 0.45];
  *  index and middle fingers (a fist's thumb, never left hanging below it). */
 type Shape = { fingers: [number, number, number, number]; thumb: number; wrap?: number };
 const FIST: Shape = { fingers: [1.45, 1.45, 1.45, 1.45], thumb: 0.6, wrap: 1 };
-const GRIP: Shape = { fingers: [0.8, 0.78, 0.76, 0.74], thumb: 0.7 };
-const OPEN: Shape = { fingers: [0.12, 0.12, 0.14, 0.16], thumb: 0.2 };
+export const GRIP: Shape = { fingers: [0.8, 0.78, 0.76, 0.74], thumb: 0.7 };
+export const OPEN: Shape = { fingers: [0.12, 0.12, 0.14, 0.16], thumb: 0.2 };
 
 export type HandGameView = {
   handHold?: HandHoldState;
@@ -47,7 +47,7 @@ export type HandGameDiag = { kind: 'hold' | 'offer'; w: number; side: 'left' | '
 
 const S = (x: number) => smooth(clamp01(x));
 const V = () => new THREE.Vector3();
-const holdWeight = (hh: HandHoldState, tick: number, dt: number) => {
+export const holdWeight = (hh: HandHoldState, tick: number, dt: number) => {
   const at = (k: number) => {
     const offer = hh.offered !== undefined ? S((k - hh.offered) * dt / OFFER_SECONDS) : 0;
     if (hh.since === undefined || k < hh.since) return { w: offer, mix: 0, grip: 0 };
@@ -100,17 +100,17 @@ function palmFrame(arm: Arm) {
   return { fl, nl, bl: V().crossVectors(fl, nl) };
 }
 /** The wrist's world rotation that points the fingers along F and the palm along N (F ⟂ N assumed after Gram-Schmidt). */
-function handQuat(arm: Arm, F: THREE.Vector3, N: THREE.Vector3) {
+export function handQuat(arm: Arm, F: THREE.Vector3, N: THREE.Vector3) {
   const f = V().copy(F).normalize(), n = V().copy(N).addScaledVector(f, -N.dot(f)).normalize(), b = V().crossVectors(f, n);
   const { fl, nl, bl } = palmFrame(arm);
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(f, n, b).multiply(new THREE.Matrix4().makeBasis(fl, nl, bl).transpose()));
 }
 /** IK the palm onto `goal`, turn the wrist to `q`, and again (the palm centre moves as the wrist turns). */
-function placeHand(arm: Arm, holder: THREE.Object3D, goal: THREE.Vector3, q: THREE.Quaternion, pole: THREE.Vector3) {
+export function placeHand(arm: Arm, holder: THREE.Object3D, goal: THREE.Vector3, q: THREE.Quaternion, pole: THREE.Vector3) {
   for (let it = 0; it < 3; it++) { armTo(arm, goal, 1, BODY_MODEL.maxExtension, holder, pole); setWorldQuat(arm.hand, q); }
 }
 /** Shape the fingers on the rig's bones: each finger curls about the hand's own curl axis. */
-function shapeFingers(arm: Arm, s: Shape) {
+export function shapeFingers(arm: Arm, s: Shape) {
   if (arm.fingers.length < 16) return;
   const n = handGeom(arm).n;
   // each finger curls about its own axis, square to the finger and to the palm normal (tips toward the palm)
@@ -135,9 +135,9 @@ export function closeFist(arm: Arm, w: number) {
   if (w < 1) for (const { o, q } of from) o.quaternion.copy(q.slerp(o.quaternion, w));
   arm.hand.updateMatrixWorld(true);
 }
-const mixShape = (a: Shape, b: Shape, k: number): Shape => ({ fingers: a.fingers.map((x, i) => x + (b.fingers[i] - x) * k) as Shape['fingers'], thumb: a.thumb + (b.thumb - a.thumb) * k, wrap: (a.wrap ?? 0) + ((b.wrap ?? 0) - (a.wrap ?? 0)) * k });
+export const mixShape = (a: Shape, b: Shape, k: number): Shape => ({ fingers: a.fingers.map((x, i) => x + (b.fingers[i] - x) * k) as Shape['fingers'], thumb: a.thumb + (b.thumb - a.thumb) * k, wrap: (a.wrap ?? 0) + ((b.wrap ?? 0) - (a.wrap ?? 0)) * k });
 /** Total bend (rad) of each finger chain and the thumb, as drawn (diagnostics and the acceptance read-out). */
-function facing(arm: Arm) {
+export function facing(arm: Arm) {
   const n = V().copy(palmFrame(arm).nl).applyQuaternion(arm.hand.getWorldQuaternion(new THREE.Quaternion())), side = arm.fingers.length >= 16 ? V().subVectors(arm.fingers[3].getWorldPosition(V()), arm.fingers[1].getWorldPosition(V())).dot(n) : 0;
   const knuckles = arm.fingers.length < 16 ? [] : [0, 1, 2, 3].map((f) => { const p = arm.fingers.slice(f * 4, f * 4 + 3).map(P); return +V().subVectors(p[1], p[0]).normalize().angleTo(V().subVectors(p[2], p[1]).normalize()).toFixed(3); });
   const thumbGap = arm.fingers.length >= 16 && arm.thumb.length === 3 ? +P(arm.thumb[2]).distanceTo(P(arm.fingers[2]).add(P(arm.fingers[6])).multiplyScalar(0.5)).toFixed(4) : -1;
@@ -148,11 +148,11 @@ export function fingerCurls(arm: Arm): number[] {
   return arm.fingers.length < 16 ? [] : [0, 1, 2, 3].map((f) => bend(arm.fingers.slice(f * 4, f * 4 + 4))).concat(arm.thumb.length === 3 ? [bend(arm.thumb)] : []);
 }
 /** Blend one arm's bones (and its fingers) from `from` (the pose before this layer) to their pose now by w. */
-function blendArm(arm: Arm, from: { o: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3 }[], w: number, holder: THREE.Object3D) {
+export function blendArm(arm: Arm, from: { o: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3 }[], w: number, holder: THREE.Object3D) {
   for (const b of from) { b.o.quaternion.copy(b.q.clone().slerp(b.o.quaternion.clone(), w)); b.o.position.copy(b.p.clone().lerp(b.o.position.clone(), w)); }
   holder.updateMatrixWorld(true);
 }
-const bonesOf = (arm: Arm) => [...(arm.shoulder ? [arm.shoulder] : []), arm.upper, arm.lower, arm.hand, ...arm.fingers, ...arm.thumb].map((o) => ({ o, q: o.quaternion.clone(), p: o.position.clone() }));
+export const bonesOf = (arm: Arm) => [...(arm.shoulder ? [arm.shoulder] : []), arm.upper, arm.lower, arm.hand, ...arm.fingers, ...arm.thumb].map((o) => ({ o, q: o.quaternion.clone(), p: o.position.clone() }));
 
 /**
  * Draw this body's hand game over its arms (after every other arm layer). `side(i)` names arm i; `fwd` is the
@@ -162,7 +162,7 @@ export function poseHandGames(v: HandGameView, arms: Arm[], side: (i: number) =>
   const tick = v.hgTick, dt = v.hgDt ?? 0.05; if (tick === undefined) return null;
   const P = holder.position;
   // ---- holding hands (and an offered hand)
-  if (v.handHold && v.holdP) {
+  if (v.handHold && v.holdP && !v.handHold.facing) {   // face to face: facing-hold.ts
     const hh = v.handHold, i = arms.findIndex((_, k) => side(k) === hh.hand), arm = arms[i]; if (!arm || arm.fingers.length < 16) return null;
     const { w, mix, grip } = holdWeight(hh, tick, dt); if (w <= 1e-4) return null;
     const Q = v.holdP, u = V().set(Q.x - P.x, 0, Q.z - P.z); if (u.lengthSq() < 1e-6) return null; u.normalize();

@@ -109,6 +109,8 @@ const onBeatOf=(state:Record<string,unknown>):Pick<SampledHuman,'onBeat'>=>typeo
 const gestureSpanOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHuman,'gestureSpan'|'gestureSpanTime'>=>{const g=state.gestureSpan as SampledHuman['gestureSpan']|null|undefined;return g&&typeof g.activity==='string'&&Number.isFinite(g.start)&&Number.isFinite(g.end)?{gestureSpan:g,gestureSpanTime:timeUs}:{};};
 /** What it plays, and (#12026) where on its thing. */
 const playedOf=(s:Readonly<Record<string,unknown>>):Pick<SampledHuman,'instrument'|'playedAt'>=>({...(typeof s.instrument==='string'?{instrument:s.instrument}:{}),...(Array.isArray(s.playedAt)?{playedAt:s.playedAt as unknown as SampledHuman['playedAt']}:{})});
+/** A hand hold that keeps the body as it is. In one whose body moves (a dance hand in hand) the body goes from pose to pose like any other. */
+const holdsStill=(hold:unknown):boolean=>!!hold&&!(hold as HandHoldState).moves;
 /** Shared hand owners suppress both cosmetic origins and native carry; walk and seated/paired exclusions stay at their own call sites. */
 const hasHandOwner=(p:SampledHuman):boolean=>!!(p.on||p.prop||p.instrument||p.handHold||p.hands?.left||p.hands?.right||p.formPress?.length);
 
@@ -328,6 +330,9 @@ export class TakePeople {
   private waterTransition:(id:string,seconds:number)=>WaterTransition=()=>({weight:1,from:null,origins:[]});
   private waterHistoryKey='';
   private nativeBoat?:NativeBoatViews;
+  private facingHoldAsked=false;
+  /** #12068: how two who face each other hold hands is fetched once a record names such a hold, before it is drawn. */
+  private fetchFacingHold(){if(this.facingHoldAsked)return;this.facingHoldAsked=true;void import('./facing-hold.ts').then(m=>{this.humans.facingHold=m;},()=>{});}
   frame: TakeFrame | null = null;
   /** Wall ms of the last show()'s `sampleTake` (the rest of show() is posing the three.js views). */
   sampleMs = 0;
@@ -780,7 +785,7 @@ export class TakePeople {
 
   private clipOrigin(id: string, tick: number, current: SampledHuman): SampledHuman['clipOrigin'] {
     const seatPlan=seatTransition(current.postureChange,current.activity??'idle',current.baseActivity), seatOwned=postureKind(current.activity??'idle',current.baseActivity)==='seat'||!!seatPlan&&current.postureChange!.age<seatPlan.end+ACT_BLEND;
-    if(current.on||!seatOwned&&(current.prop||current.hands?.left||current.hands?.right)||current.instrument||current.handHold||!seatOwned&&current.formPress?.length||current.walk>=.01&&postureKind(current.activity??'idle',current.baseActivity)!=='seat')return undefined;
+    if(current.on||!seatOwned&&(current.prop||current.hands?.left||current.hands?.right)||current.instrument||current.handHold&&!current.handHold.moves||!seatOwned&&current.formPress?.length||current.walk>=.01&&postureKind(current.activity??'idle',current.baseActivity)!=='seat')return undefined;
     const a=this.acts.get(id);if(!a)return undefined;
     const index=this.runAt(a,tick),newest=a.t[index],boundary=(this.take.startTick+newest)*this.take.dt;
     const age=(tick-newest)*this.take.dt;
@@ -804,7 +809,7 @@ export class TakePeople {
       const take=before>=0?this.take:this.history.find(t=>{const offset=t.startTick-this.take.startTick;return before>=offset&&before<offset+t.ticks;});
       if(!take)break;
       const e=sampleOne(take,id,(before+this.take.startTick-take.startTick)*take.dt);
-      if(!e||!seatOwned&&(e.hands?.left||e.hands?.right||e.state.prop)||e.state.on||e.state.handHold||!seatOwned&&Array.isArray(e.state.formPress)&&e.state.formPress.length)break;
+      if(!e||!seatOwned&&(e.hands?.left||e.hands?.right||e.state.prop)||e.state.on||holdsStill(e.state.handHold)||!seatOwned&&Array.isArray(e.state.formPress)&&e.state.formPress.length)break;
       const track=this.walks.get(id),steps=track?this.gaitSteps(id):null,walk=steps?walkWeightAt(steps,before,this.take.dt):0;
       const pointAim=pointAimOf(e.state.pointAim);
       const body=recordedBody(recordOf(take,id)?.body,e.state),nativeHands=nativeHandsOf(body);
@@ -939,7 +944,8 @@ export class TakePeople {
         owners={ticks:new Map(),first:[],last:new Map()};
         const fields=new Set(['hands','on','prop','instrument','handHold','formPress']);
         for(const [tick,id,field,value]of take.changes)if(fields.has(field)){
-          const owned=value&&(typeof value!=='object'||Object.keys(value).length),key=id+'|'+field,text=owned?JSON.stringify(value):'';
+          if(field==='handHold'&&(value as HandHoldState|null)?.facing)this.fetchFacingHold();
+          const owned=value&&(field!=='handHold'||holdsStill(value))&&(typeof value!=='object'||Object.keys(value).length),key=id+'|'+field,text=owned?JSON.stringify(value):'';
           owners.last.set(key,text);if(!owned)continue;
           if(tick===0){owners.first.push([id,key,text]);continue;}
           let ticks=owners.ticks.get(id);if(!ticks)owners.ticks.set(id,(ticks=[]));ticks.push(tick);
