@@ -562,6 +562,9 @@ pub trait ClassGround {
     fn in_passage_itself(&self, size: Size, node: Id, p: Vec3) -> bool {
         self.passage(size, node, p)
     }
+    fn mouth(&self, _size: Size, _node: Id, _p: Vec3) -> bool {
+        false
+    }
     fn walk(&mut self, size: Size, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64>;
     fn may_reach(&self, _size: Size, _an: Id, _a: Vec3, _bn: Id, _b: Vec3) -> bool {
         true
@@ -593,6 +596,9 @@ impl Ground for Selected<'_> {
     }
     fn in_passage_itself(&self, node: Id, p: Vec3) -> bool {
         self.ground.in_passage_itself(self.size, node, p)
+    }
+    fn mouth(&self, node: Id, p: Vec3) -> bool {
+        self.ground.mouth(self.size, node, p)
     }
     fn walk(&mut self, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64> {
         self.ground.walk(self.size, an, a, bn, b)
@@ -636,6 +642,9 @@ impl ClassGround for Standard<'_> {
     }
     fn in_passage_itself(&self, _size: Size, node: Id, p: Vec3) -> bool {
         self.0.in_passage_itself(node, p)
+    }
+    fn mouth(&self, _size: Size, node: Id, p: Vec3) -> bool {
+        self.0.mouth(node, p)
     }
     fn walk(&mut self, size: Size, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64> {
         (size == Size::Standard)

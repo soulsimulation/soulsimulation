@@ -1,7 +1,7 @@
 //! #12085: whoever is sent into a room gets in where a body can stand in it at all. The library's shed (2.56 m by
-//! 2.16 m) with a workbench, a stool, a crate and a toolbox in it has floor to stand on only within a step of its
-//! doorway, where nobody is stopped as long as there is another place; a walk to the room was refused
-//! `spot-none-near`, though a walk to a point of that floor got in.
+//! 2.16 m) with a workbench, a stool, a crate and a toolbox in it has one strip of free floor clear of its doorway,
+//! narrower than its places lie apart; a walk to the room was refused `spot-none-near`, though a walk to a point of
+//! that strip got in. With one thing more on the strip, what is left is the step just inside the doorway.
 //! `cargo test -p worldd --test acts i12085 -- --nocapture`.
 
 use super::*;
@@ -19,6 +19,9 @@ const FURNITURE: [[i64; 5]; 4] = [
     [1_005, 755, 235, 285, 570],
     [1_130, 79, 110, 250, 362],
 ];
+
+/// One thing more, on the last floor clear of the doorway.
+const MORE: [i64; 5] = [-830, 100, 300, 250, 500];
 
 /// The shed alone on an open square, with `furniture` on its floor.
 fn shed(furniture: &[[i64; 5]]) -> (Town, BTreeMap<String, Id>) {
@@ -56,66 +59,70 @@ fn shed(furniture: &[[i64; 5]]) -> (Town, BTreeMap<String, Id>) {
     ))
 }
 
-/// Walks to the room of the shed with `furniture`, one after the other from before its door: how each walk ended, and
-/// the floor each then stands on and where on it, mm.
-fn enter(furniture: &[[i64; 5]], many: u64) -> Vec<(Result<(), String>, bool, [i64; 2])> {
+/// How a walk to the room ended, whether the body then stands on the shed's floor, whether in the doorway's clearance, and
+/// where, mm.
+#[derive(Debug)]
+struct Ended {
+    how: Result<(), String>,
+    inside: bool,
+    by_the_door: bool,
+    at: [i64; 2],
+}
+
+/// Walks to the room of the shed with `furniture` from before its door.
+fn enter(furniture: &[[i64; 5]]) -> Ended {
     let (town, nodes) = shed(furniture);
     let (ground, room, floor) = (nodes["ground"], nodes["shed/shed"], nodes["shed/floor-0"]);
     let frame = Frame {
         node: ground,
         slot: None,
     };
-    let placed: Vec<_> = (0..many)
-        .map(|k| {
-            let at = Vec3::new(k as i64 * 1_500_000, 0, 6_000_000);
-            town.surfaces[&ground]
-                .place(id(100 + k), frame, at, Quat::IDENTITY)
-                .expect("it stands")
-        })
-        .collect();
+    let start = Vec3::new(0, 0, 6_000_000);
+    let placed = town.surfaces[&ground]
+        .place(id(100), frame, start, Quat::IDENTITY)
+        .expect("it stands");
+    let buildings = town.buildings.clone();
     let mut b = Bodies::new(town, TICK).expect("the bodies");
-    for p in placed {
-        b.add_body(humanoid(), p).expect("a body");
-    }
-    let mut out = Vec::new();
-    for k in 0..many {
-        let (walk, who) = (id(1 + k), id(100 + k));
-        let begun = b.start(vec![(
-            walk,
-            Asked {
-                body: who,
-                actor: Actor::Soul(who),
-                ask: Ask::Walk {
-                    node: room,
-                    point: None,
-                    gait: None,
-                },
-                fallbacks: Vec::new(),
+    b.add_body(humanoid(), placed).expect("a body");
+    let begun = b.start(vec![(
+        id(1),
+        Asked {
+            body: id(100),
+            actor: Actor::Soul(id(100)),
+            ask: Ask::Walk {
+                node: room,
+                point: None,
+                gait: None,
             },
-        )]);
-        let from = b.runner.now;
-        let how = match begun.into_iter().find(|(i, _)| *i == walk) {
-            Some((_, Err(r))) => Err(r.name.to_owned()),
-            _ => loop {
-                let ended = b.step(b.runner.now + TICK);
-                b.start(Vec::new());
-                if let Some((_, how)) = ended.into_iter().find(|(i, _)| *i == walk) {
-                    break how;
-                }
-                assert!(b.runner.now - from < LONG, "the walk ends");
-            },
-        };
-        let pose = b.runner.controller.body(who).expect("it is there").pose;
-        let at = [pose.position.x / 1000, pose.position.z / 1000];
-        println!(
-            "#12085 | {} things, Soul {k}: {how:?} after {} ms, in {}, at {at:?} mm",
-            furniture.len(),
-            (b.runner.now - from) / 1000,
-            pose.frame.node == floor
-        );
-        out.push((how, pose.frame.node == floor, at));
-    }
-    out
+            fallbacks: Vec::new(),
+        },
+    )]);
+    let from = b.runner.now;
+    let how = match begun.into_iter().find(|(i, _)| *i == id(1)) {
+        Some((_, Err(r))) => Err(r.name.to_owned()),
+        _ => loop {
+            let ended = b.step(b.runner.now + TICK);
+            b.start(Vec::new());
+            if let Some((_, how)) = ended.into_iter().find(|(i, _)| *i == id(1)) {
+                break how;
+            }
+            assert!(b.runner.now - from < LONG, "the walk ends");
+        },
+    };
+    let pose = b.runner.controller.body(id(100)).expect("it is there").pose;
+    let (node, p) = (pose.frame.node, pose.position);
+    let ended = Ended {
+        how,
+        inside: node == floor,
+        by_the_door: sim::walk::town::in_passage(&buildings, &[], ground, node, p),
+        at: [p.x / 1000, p.z / 1000],
+    };
+    let took = (b.runner.now - from) / 1000;
+    println!(
+        "#12085 | {} things: {ended:?} after {took} ms",
+        furniture.len()
+    );
+    ended
 }
 
 fn in_room([x, z]: [i64; 2]) -> bool {
@@ -123,23 +130,32 @@ fn in_room([x, z]: [i64; 2]) -> bool {
 }
 
 #[test]
-fn i12085_a_room_with_floor_only_by_its_doorway_is_walked_into() {
+fn i12085_a_small_room_full_of_furniture_is_walked_into() {
     // With the stool, and without it.
     let bare: Vec<_> = (FURNITURE.iter().copied())
         .filter(|f| f[..2] != [-1_060, 860])
         .collect();
     for furniture in [&FURNITURE[..], &bare] {
-        let (how, inside, at) = enter(furniture, 1).remove(0);
-        assert_eq!(how, Ok(()), "{at:?}");
-        assert!(inside && in_room(at), "in the shed: {at:?}");
+        let e = enter(furniture);
+        assert_eq!(e.how, Ok(()), "{e:?}");
+        assert!(e.inside && in_room(e.at) && !e.by_the_door, "{e:?}");
     }
+}
+
+#[test]
+fn i12085_a_room_with_floor_only_by_its_doorway_is_walked_into() {
+    let mut full = FURNITURE.to_vec();
+    full.push(MORE);
+    let e = enter(&full);
+    assert_eq!(e.how, Ok(()), "{e:?}");
+    assert!(e.inside && in_room(e.at) && e.by_the_door, "{e:?}");
 }
 
 /// With nothing in it one stands at its middle, as before.
 #[test]
-fn i12085_a_room_with_a_place_clear_of_its_doorway_keeps_it_clear() {
-    let (how, inside, at) = enter(&[], 1).remove(0);
-    assert_eq!(how, Ok(()), "{at:?}");
-    let off = at[0].abs().max(at[1].abs());
-    assert!(inside && off <= 100, "at its middle: {at:?}");
+fn i12085_an_empty_room_is_stood_in_at_its_middle() {
+    let e = enter(&[]);
+    assert_eq!(e.how, Ok(()), "{e:?}");
+    let off = e.at[0].abs().max(e.at[1].abs());
+    assert!(e.inside && off <= 100, "{e:?}");
 }
