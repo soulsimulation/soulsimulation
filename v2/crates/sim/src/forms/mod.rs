@@ -1266,10 +1266,18 @@ fn on_its_way(fr: &FormRun) -> bool {
 /// (#9214: a band's player that stays where it is with its instrument): it uses nothing of the thing, so it holds the
 /// thing shared, as a seat's form does, and two take such a role at once. A body seated elsewhere stands up before that
 /// walk (a drummer at drums across the town), which is nothing of the thing's either. How many may hold a link is asked
-/// as it is written, and before the walk while others are on theirs ([`Forms::last_place`]).
-fn own_links_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
+/// as it is written, and before the walk while others are on theirs ([`Forms::last_place`]). Whoever takes such a role
+/// may also be given something of a count of the thing's, made into its own hand (#12207: a glass off a tray), with the
+/// count and its timer kept true as where a place is taken ([`slots_taken`], #10388).
+fn own_links_only(
+    steps: &[Step],
+    effects: &[form_runner::Effect],
+    long: bool,
+    touch: Option<&touch::Touch>,
+) -> bool {
     use form_runner::Effect as E;
     let walks = steps.iter().any(|s| matches!(s, Step::WalkTo { .. }));
+    let links = effects.iter().any(|e| matches!(e, E::Link { .. }));
     !long
         && !effects.is_empty()
         && steps.iter().all(|s| match s {
@@ -1277,8 +1285,14 @@ fn own_links_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -
             Step::Rise => walks,
             _ => false,
         })
-        && effects.iter().all(|e| {
-            matches!(
+        && effects.iter().all(|e| match e {
+            E::Add { field, by } => links && *by < 0 && touch.is_some_and(|t| t.keeps(*field)),
+            E::Make {
+                into: form_runner::Place::Hand,
+                ..
+            }
+            | E::Timer { keep: true, .. } => links,
+            _ => matches!(
                 e,
                 E::Link { next: None, .. }
                     | E::Unlink {
@@ -1286,7 +1300,7 @@ fn own_links_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -
                         to: None,
                         ..
                     }
-            )
+            ),
         })
 }
 
@@ -3244,7 +3258,7 @@ impl Forms {
         // #11315: one that only moves there holds its spots.
         let moves = reserves && taken.is_empty() && moves_there(there, &effects, long.is_some());
         let goes_to = spots(node, there);
-        let links_only = own_links_only(&steps, &effects, long.is_some());
+        let links_only = own_links_only(&steps, &effects, long.is_some(), touch);
         let shares = !taken.is_empty() || links_only;
         // #8941: a run that waits on a still body in its way holds its thing at most to that wait's end
         // ([`WAY_WAIT`]); the words say for how many seconds more, at most.

@@ -836,10 +836,152 @@ fn a_toast_raises_two_and_twenty_close_and_spread_and_moves_nobody() {
     }
 }
 
-fn toast_with(n: usize, spread: bool) {
+/// One who drinks the toast in the two rows here.
+fn toaster(k: usize) -> Id {
+    id(700 + k as u64)
+}
+
+/// A world with a counter at `counter_at`, the library's toast on it and `n` who may drink it, each standing where `at`
+/// says; with it how it began, and its log.
+fn toast_world(
+    n: usize,
+    counter_at: Vec3,
+    at: impl Fn(usize) -> Vec3 + Send + 'static,
+) -> (answers::World, Replica, Mem) {
     const TOAST: &str = include_str!("../../../../../content/kinds/celebration/toast.json");
+    let toast = parse(&TOAST.replace("\"eden:toast\"", "\"test:circle\"")).unwrap();
+    let walker = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:walker", "owner": "thing",
+      "forms": { "toast": { "who": "anyone", "starts": "act", "steps": [{ "step": "wait", "us": 2000000 }], "effects": [] } } }"#,
+    )
+    .unwrap();
+    let Json::Obj(mut rules) = entries() else {
+        unreachable!()
+    };
+    for (kind, entry) in &mut rules {
+        if kind == CIRCLE {
+            *entry = toast.clone();
+        } else if kind == WALKER {
+            *entry = walker.clone();
+        }
+    }
+    // The glass each member takes with its role.
+    const GLASS: &str = include_str!("../../../../../content/kinds/kitchen/glass.json");
+    rules.push((fullname("eden:glass"), parse(GLASS).unwrap()));
+    let (g, counter) = (ground(), bar());
+    let mut built = vec![
+        create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+        create(counter, BAR, g, counter_at),
+        create(sofa(), SOFA, g, sofa_at()),
+        // On the counter, 1 m up, in its frame.
+        create(circle(), CIRCLE, counter, Vec3::new(0, 1_000_000, 0)),
+    ];
+    for k in 0..n {
+        built.push(create(toaster(k), WALKER, g, at(k)));
+    }
+    let initial = world_of(zone_place(), built);
+    let store = Mem::with(Vec::new());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (town, ground) = town();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let mut placed = Vec::new();
+        for k in 0..n {
+            placed.push(town.surfaces[&ground].place(toaster(k), frame, at(k), Quat::IDENTITY)?);
+        }
+        let mut b = Bodies::new(town, 50_000)?;
+        for p in placed {
+            b.add_body(humanoid(), p)?;
+        }
+        for p in sofa_places(ground) {
+            b.add_place(p)?;
+        }
+        Ok(b)
+    }));
+    cfg.engine = Some((tree_rules(), Vec::new()));
+    let world = answers::start(
+        initial.frozen(),
+        Rules {
+            kinds: Json::Obj(rules).into(),
+            moves: Json::Obj(Vec::new()),
+        },
+        store.clone(),
+        cfg,
+    )
+    .expect("the world starts");
+    (world, initial, store)
+}
+
+/// #12207: three who stand 5 to 11 m off are asked to the toast at once and all say yes in the same tick: nobody's walk to
+/// the tray keeps another from joining, each has a glass of its own, and the count is three less.
+#[test]
+fn guests_who_walk_up_to_a_toast_at_once_each_get_a_glass() {
+    let counter_at = Vec3::new(sofa_at().x, 0, sofa_at().z + 4_000_000);
+    let from = [
+        (-5_000_000, 0),
+        (6_000_000, 3_000_000),
+        (-9_000_000, 6_000_000),
+    ];
+    let at = move |k: usize| Vec3::new(counter_at.x + from[k].0, 0, counter_at.z + from[k].1);
+    let (world, initial, store) = toast_world(3, counter_at, at);
+    let (tx, rx) = std::sync::mpsc::channel();
+    for k in 0..3 {
+        let bytes = intent_bytes(
+            toaster(k),
+            1,
+            "test:join_guest",
+            Some(circle()),
+            BTreeMap::new(),
+        );
+        let reply = tx.clone();
+        let sent = answers::Event::ArrivalAt {
+            tick: 1,
+            bytes,
+            reply,
+        };
+        world.events.send(sent).unwrap();
+    }
+    let _ = ran(&world, 15 * SECOND);
+    let out: Vec<_> = rx
+        .try_iter()
+        .filter(|f| answers::progress_of(f).is_none())
+        .map(|f| answer_in(&f).1)
+        .collect();
+    assert_eq!(out.len(), 3, "each is answered: {out:?}");
+    assert!(out.iter().all(Result::is_ok), "all three join: {out:?}");
+    let r = replay(&initial, &store);
+    for k in 0..3 {
+        assert!(
+            link_of(&r, circle(), "guest", toaster(k)).is_some(),
+            "guest {k} has its role"
+        );
+    }
+    let t = r.tree();
+    let fields = |node: Id| {
+        t.handle(node)
+            .and_then(|h| t.node(h))
+            .map(|n| n.fields().clone())
+    };
+    let left = fields(circle()).and_then(|f| f.get(&29).cloned());
+    assert_eq!(
+        left,
+        Some(Value::Uint(27)),
+        "three glasses fewer on the tray"
+    );
+    for k in 0..3 {
+        let held = t.children(t.handle(toaster(k)).unwrap());
+        assert_eq!(held.map_or(0, <[_]>::len), 1, "guest {k} has one glass");
+    }
+    world.stop();
+}
+
+fn toast_with(n: usize, spread: bool) {
     let label = format!("{n} {}", if spread { "spread" } else { "close" });
-    let member = |k: usize| id(700 + k as u64);
+    let member = toaster;
     let counter_at = Vec3::new(sofa_at().x, 0, sofa_at().z + 4_000_000);
     // Members 1 and 2 of twenty sit (member 1 of two); the rest stand, the proposer (member 0) within reach of the tray.
     let seated = if n == 2 { 1 } else { 2 };
@@ -878,70 +1020,7 @@ fn toast_with(n: usize, spread: bool) {
         k if k <= seated => fronts[k - 1],
         k => standing[k - 1 - seated],
     };
-    let toast = parse(&TOAST.replace("\"eden:toast\"", "\"test:circle\"")).unwrap();
-    let walker = parse(
-        r#"{ "format": "souls-entry/1", "kind": "test:walker", "owner": "thing",
-      "forms": { "toast": { "who": "anyone", "starts": "act", "steps": [{ "step": "wait", "us": 2000000 }], "effects": [] } } }"#,
-    )
-    .unwrap();
-    let Json::Obj(mut rules) = entries() else {
-        unreachable!()
-    };
-    for (kind, entry) in &mut rules {
-        if kind == CIRCLE {
-            *entry = toast.clone();
-        } else if kind == WALKER {
-            *entry = walker.clone();
-        }
-    }
-    // The glass each member takes with its role.
-    const GLASS: &str = include_str!("../../../../../content/kinds/kitchen/glass.json");
-    rules.push((fullname("eden:glass"), parse(GLASS).unwrap()));
-    let (g, counter) = (ground(), bar());
-    let mut built = vec![
-        create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
-        create(counter, BAR, g, counter_at),
-        create(sofa(), SOFA, g, sofa_at()),
-        // On the counter, 1 m up, in its frame.
-        create(circle(), CIRCLE, counter, Vec3::new(0, 1_000_000, 0)),
-    ];
-    for k in 0..n {
-        built.push(create(member(k), WALKER, g, at(k)));
-    }
-    let initial = world_of(zone_place(), built);
-    let store = Mem::with(Vec::new());
-    let mut cfg = Config::new(LINEAGE, 1);
-    cfg.lockstep = true;
-    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
-        let (town, ground) = town();
-        let frame = Frame {
-            node: ground,
-            slot: None,
-        };
-        let mut placed = Vec::new();
-        for k in 0..n {
-            placed.push(town.surfaces[&ground].place(member(k), frame, at(k), Quat::IDENTITY)?);
-        }
-        let mut b = Bodies::new(town, 50_000)?;
-        for p in placed {
-            b.add_body(humanoid(), p)?;
-        }
-        for p in sofa_places(ground) {
-            b.add_place(p)?;
-        }
-        Ok(b)
-    }));
-    cfg.engine = Some((tree_rules(), Vec::new()));
-    let world = answers::start(
-        initial.frozen(),
-        Rules {
-            kinds: Json::Obj(rules).into(),
-            moves: Json::Obj(Vec::new()),
-        },
-        store.clone(),
-        cfg,
-    )
-    .expect("the world starts");
+    let (world, initial, store) = toast_world(n, counter_at, at);
     // Each intent arrives at `tick`; the world runs to `to`; the final answers, in arrival order of their Souls.
     let all = |sent: Vec<Vec<u8>>, tick: i64, to: i64| {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -988,11 +1067,7 @@ fn toast_with(n: usize, spread: bool) {
     let r = replay(&initial, &store);
     let links: Vec<Id> = (0..n)
         .map(|k| {
-            let role = if k == 0 {
-                "proposer"
-            } else {
-                "seated_guest"
-            };
+            let role = if k == 0 { "proposer" } else { "seated_guest" };
             link_of(&r, circle(), role, member(k)).expect("the member's role link")
         })
         .collect();
