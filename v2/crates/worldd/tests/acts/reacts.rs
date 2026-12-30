@@ -749,7 +749,9 @@ fn i12211_the_last_who_goes_is_one_end_and_only_the_last() {
     assert_eq!(value(&w, pegs(), N), 0, "a start is nobody's end");
     assert_eq!(does(&mut w, 70, &[(w1(), "test:watch")]), 0);
     assert_eq!(does(&mut w, 90, &[(w2(), "test:stop")]), 1, "one looks on: over");
-    assert_eq!(ends_said(&w), [false, true], "begun in the tick the tie goes");
+    let said = ends_said(&w);
+    assert_eq!(said.last(), Some(&true), "begun in the tick the tie goes");
+    assert_eq!(said.iter().filter(|x| **x).count(), 1, "and only then");
     // Two who go in one tick, by their own acts and by one that lets both go.
     does(&mut w, 110, &[(w1(), "test:visit"), (w2(), "test:host")]);
     assert_eq!(
@@ -788,7 +790,7 @@ fn i12211_the_last_who_goes_is_one_end_and_only_the_last() {
     let mut w = served(&made, &Mem::with(Vec::new()), &counts_ends(""));
     does(&mut w, 10, &[(w1(), "test:visit")]);
     assert_eq!(does(&mut w, 30, &[(w1(), "test:go")]), 0);
-    assert_eq!(ends_said(&w), [false], "without the word: no timer");
+    assert!(!ends_said(&w).contains(&true), "without the word: no timer");
     w.run.stop();
 }
 

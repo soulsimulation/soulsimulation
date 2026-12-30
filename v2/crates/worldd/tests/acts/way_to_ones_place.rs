@@ -918,7 +918,7 @@ fn a_free_place_is_come_to_from_its_other_side_when_one_stands_on_the_way() {
     assert!(late.is_empty(), "{late:?}");
 }
 
-/// #12211: two come to a piste, some points are made, and they go one by one, by the leave and by walking off: the count
+/// #12211: two come to a piste, some points are made, and they go one by one, by the leave and by stepping off its place: the count
 /// stands while one of them is there and is nil after the last. The next one plays a game of its own.
 #[test]
 fn i12211_a_piste_is_new_again_once_the_last_player_has_gone() {
@@ -970,8 +970,10 @@ fn i12211_a_piste_is_new_again_once_the_last_player_has_gone() {
     assert_eq!((on.0, on.1), (2, 1), "a game is on");
     does(act(0, 4, "test:leave_side_a"), 100);
     assert_eq!(count(), on, "side B is there");
-    let off = point(about([6_000, -9_000]));
-    does(intent_bytes(dancer(1), 3, "test:walk", Some(ground()), off), 400);
+    does(
+        intent_bytes(dancer(1), 3, "test:rise", None, BTreeMap::new()),
+        400,
+    );
     let (a, b, turn) = count();
     println!("#12211: after the last: {a} to {b}, {turn:?}");
     assert_eq!((a, b), (0, 0), "nobody is left");
