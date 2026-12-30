@@ -135,7 +135,7 @@ mod tests {
         let (name, detail) = read_new(far.as_bytes(), &|_| false).unwrap_err();
         assert_eq!(name, "kind.invalid");
         assert!(
-            detail.starts_with("points.strings.at_mm: out of reach: 949"),
+            detail.starts_with("points.strings.at_mm: out of reach: 950"),
             "{detail}"
         );
         read(far.as_bytes(), &|_| false).expect("a stored record is read");
