@@ -30,6 +30,13 @@
 //!   asker is in it (joined without an accept, #11433): then only the invitation ends. A pair that waited past its own
 //!   expiry lapses the same way and goes, its lapse naming each who accepted it (a crew's later joiners too), so none is
 //!   left in it.
+//! - **Two who offer each other something at once** (#12146). The same activity offered back at the same place, to the
+//!   one whose offer of it is open and to nobody else, is a yes to that offer ([`Activities::offered_back`]): the engine
+//!   runs it as an accept, so there is one activity and not two. It is none where the yes would give the one who offers
+//!   back other movements than it asked for, nor for a follow. Of two different ones both stand; a yes to one that goes
+//!   on until somebody leaves it ends the yes-sayer's own offer to that one alone ([`Activities::ends_with_yes`]), in the
+//!   same part, named by `souls:activity-joined` (field 3), and a yes to that one after it is answered with
+//!   [`ALREADY`] while the two are together.
 //! - **Standing consent is not here.** A Soul that accepts some offers with no model turn does so by a reflex rule in
 //!   its own client (R9, soul's `src/reflex/consent.mjs`), which sends the same accept. With that client stopped
 //!   nothing answers, and the offer lapses. The engine holds no setting that fires when an offer arrives (TRUNK T10).
@@ -56,7 +63,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use replica::activity::{
-    ActivityKind, F_EXPIRES, MEMBER, Member, Node, OFFER, OFFER_DECLINED, OFFER_LAPSED, State,
+    ALREADY, ActivityKind, F_EXPIRES, MEMBER, Member, Node, OFFER, OFFER_DECLINED, OFFER_LAPSED,
+    State,
 };
 use replica::effects::{Actor, Cause, Change, Refusal};
 use replica::encode::{Name, Value};
@@ -175,6 +183,9 @@ pub(super) struct Offers {
     /// is not there, as one that never was. Each is kept until the offer's lapse time and dropped then (#8991): its
     /// lapse timer is kept for that, so the memory never outgrows the offers still within their time.
     pub(super) withdrawn: BTreeMap<Id, BTreeSet<Id>>,
+    /// #12146: the offers that ended with their asker's yes to something else ([`Activities::ends_with_yes`]): the
+    /// activity it joined instead, and whom the offer asked. Kept until the offer's lapse time, as the withdrawn are.
+    instead: BTreeMap<Id, (Id, BTreeSet<Id>)>,
     /// #8867: each give accepted and not yet written, by the accept's intent: its offer as it was, and its node's
     /// activity, put back if the give is refused where it is written ([`Activities::give_unwritten`]); and who turns
     /// once it is written (#11243).
@@ -462,6 +473,65 @@ impl Activities {
         Some([&o.role, &o.other])
     }
 
+    /// #12146: the open offer that `body` says yes to by offering the same back: one of `kind` at `place` that asks it,
+    /// made by `to`, whose yes gives `body` the movements of the `role` it asks for itself; the newest of several. None
+    /// for a follow, in which each asks to go behind the other, and for a conversation, which their clients join.
+    pub fn offered_back(
+        &self,
+        (kind, role, place): (&Name, &Name, Id),
+        body: Id,
+        to: Id,
+        now: Micros,
+    ) -> Option<Id> {
+        let k = self.kinds.get(kind);
+        let k = k.filter(|k| k.follows.is_none() && !super::talk(kind))?;
+        let does = |r: &Name| k.role(r).map(|r| r.moves().collect::<Vec<_>>());
+        let same = |o: &Open| {
+            let at = o.kind == *kind && o.asker == to && o.place == place;
+            at && o.given.is_none() && does(&o.other) == does(role)
+        };
+        let mut open = self.offers.open.iter().rev();
+        open.find(|(id, o)| same(o) && self.answerable(**id, body, now).is_ok())
+            .map(|(id, _)| *id)
+    }
+
+    /// #12146: the offers of `body` that end with its yes to `offer`, when what it then joins goes on until somebody
+    /// leaves it: those that ask the same one alone and that nobody has joined. No give and no conversation, which go on
+    /// beside it, and none for a yes to one of these.
+    pub fn ends_with_yes(&self, offer: Id, body: Id) -> Vec<Id> {
+        let beside = |o: &Open| o.given.is_some() || super::talk(&o.kind);
+        let Some(to) = self.offers.open.get(&offer).filter(|o| !beside(o)) else {
+            return Vec::new();
+        };
+        let alone = |o: &Open| o.asker == body && o.asked.iter().eq([&to.asker]);
+        (self.offers.open.iter())
+            .filter(|(id, o)| alone(o) && !beside(o) && !o.taken && self.only_offered(**id, o))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// #12146: what `body` is in already with the asker of `offer`, asked by its yes: the offer's own activity, or the
+    /// one the asker joined instead of waiting for it ([`Activities::ends_with_yes`]).
+    pub fn together_already(&self, offer: Id, body: Id) -> Option<Id> {
+        let (on, asked) = match self.offers.instead.get(&offer) {
+            Some((on, asked)) => (*on, asked),
+            None => (offer, &self.offers.open.get(&offer)?.asked),
+        };
+        let all = &self.live.get(&on)?.node.members;
+        let is_in = all.iter().any(|m| m.body == body);
+        (asked.contains(&body) && is_in && all.len() > 1).then_some(on)
+    }
+
+    /// Writes that `ask.soul` is in `activity` already, as to its yes to `offer` ([`ALREADY`]).
+    pub fn say_already(&mut self, tree: &mut Tree, ask: Ask, activity: Id, offer: Id) -> R<()> {
+        let Some(audience) = self.live.get(&activity).map(|l| l.audience) else {
+            return refuse("activity-missing", show(activity));
+        };
+        let fields = BTreeMap::from([(1, activity.to_value()), (2, offer.to_value())]);
+        let by = (ask.at, Actor::Soul(ask.soul), Cause::Intent(ask.intent));
+        self.emit(tree, activity, audience, by, ALREADY, fields, Vec::new())
+    }
+
     /// The kind a give is made of and its giver's role (#10932): what a step of an activity offers by.
     pub fn give_kind(&self) -> Option<(Name, Name)> {
         let k = (self.kinds.values()).find(|k| plain(k.name.as_str()) == GIVE)?;
@@ -516,6 +586,16 @@ impl Activities {
                 ),
             );
         }
+        let instead = self.offers.instead.get(&offer);
+        if instead.is_some_and(|(_, asked)| asked.contains(&body)) {
+            return refuse(
+                "offer-withdrawn",
+                format!(
+                    "{}: its asker said yes to something else instead",
+                    show(offer)
+                ),
+            );
+        }
         let Some(o) = self.offers.open.get(&offer) else {
             return refuse("offer-missing", show(offer));
         };
@@ -560,6 +640,23 @@ impl Activities {
         body: Id,
         offer: Id,
     ) -> R<Id> {
+        self.accept_instead(tree, mint, c, due, ask, body, offer, &[])
+    }
+
+    /// [`Activities::accept`], with which the offers `over` of `body` end ([`Activities::ends_with_yes`]): in the same
+    /// part, and named by its event.
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_instead(
+        &mut self,
+        tree: &mut Tree,
+        mint: &mut Minter,
+        c: &mut Controller,
+        due: &mut DueList,
+        ask: Ask,
+        body: Id,
+        offer: Id,
+        over: &[Id],
+    ) -> R<Id> {
         let o = self.answerable(offer, body, ask.at)?;
         if let Some(thing) = o.given {
             return self.give(tree, mint, c, due, ask, body, offer, &o, thing);
@@ -573,7 +670,7 @@ impl Activities {
         let worked = self.works_on(&o.kind, super::kind_of(tree, o.place).as_ref());
         let own = self.first_role(offer, &o);
         if own.is_none() && (worked || super::crew_most(k, &self.apart) > 2) {
-            return self.join_offer(tree, mint, c, due, ask, body, offer, &o);
+            return self.join_offer(tree, mint, c, due, ask, body, offer, &o, over);
         }
         let expires = ask.at.saturating_add(k.proposal_lasts);
         let revision = k.revision;
@@ -648,6 +745,7 @@ impl Activities {
         if let Some(to) = renewed {
             fields.insert(2, at(to));
         }
+        bound.extend(self.ended_too(tree, over, &mut fields));
         let sequence = self.next;
         let by = (ask.at, Actor::Soul(ask.soul), Cause::Intent(ask.intent));
         self.emit_with(
@@ -660,6 +758,7 @@ impl Activities {
             changes,
             bound,
         )?;
+        self.joined_instead(over, pair);
         let bound = self.binds(tree, &o.kind, o.place);
         let under_kind = super::kind_of(tree, o.place);
         self.live
@@ -756,6 +855,7 @@ impl Activities {
         body: Id,
         offer: Id,
         o: &Open,
+        over: &[Id],
     ) -> R<Id> {
         let k = &self.kinds[&o.kind];
         let Some(l) = self.live.get(&offer) else {
@@ -788,7 +888,7 @@ impl Activities {
             intent: ask.intent,
         };
         // B10: its role link on the activity's thing, refused (`role-taken`) before anything is claimed.
-        let bound: Vec<Bound> = self
+        let mut bound: Vec<Bound> = self
             .role_link(tree, mint, &o.kind, o.place, &me)?
             .into_iter()
             .collect();
@@ -818,6 +918,7 @@ impl Activities {
             }
             fields.insert(2, at(to));
         }
+        bound.extend(self.ended_too(tree, over, &mut fields));
         let by = (ask.at, Actor::Soul(ask.soul), Cause::Intent(ask.intent));
         if let Err(r) = self.emit_with(
             tree,
@@ -834,6 +935,7 @@ impl Activities {
             }
             return Err(r);
         }
+        self.joined_instead(over, offer);
         if let Some(l) = self.live.get_mut(&offer) {
             l.node = node;
         }
@@ -870,6 +972,38 @@ impl Activities {
             self.advance(tree, c, due, body, ask.at);
         }
         Ok(offer)
+    }
+
+    /// The ends of the offers `over`, each at its own node, for the entry of the yes they end with, whose `fields` name
+    /// them (3).
+    fn ended_too(
+        &self,
+        tree: &Tree,
+        over: &[Id],
+        fields: &mut BTreeMap<u64, Value>,
+    ) -> Vec<Bound> {
+        if over.is_empty() {
+            return Vec::new();
+        }
+        fields.insert(3, ids(over));
+        let mut out: Vec<Bound> = Vec::new();
+        for offer in over {
+            if let Some(l) = self.live.get(offer) {
+                out.push((*offer, l.audience, self.withdraw(*offer)));
+                out.extend(self.role_unlinks(tree, *offer));
+            }
+        }
+        out
+    }
+
+    /// The offers `over` have ended with their asker's joining `activity` instead. Their timers stay, to forget them.
+    fn joined_instead(&mut self, over: &[Id], activity: Id) {
+        for offer in over {
+            self.live.remove(offer);
+            if let Some(o) = self.offers.open.remove(offer) {
+                self.offers.instead.insert(*offer, (activity, o.asked));
+            }
+        }
     }
 
     /// The lapse an accept by `body` at `now` renews `offer` (open as `o`) to, when its kind takes more than two, the
@@ -1246,6 +1380,7 @@ impl Activities {
         let Some(o) = self.offers.open.remove(&offer) else {
             // #8991: one ended with its withdrawn kind is forgotten at its lapse time, as one that never was.
             self.offers.withdrawn.remove(&offer);
+            self.offers.instead.remove(&offer);
             return Ok(());
         };
         let unanswered: Vec<&Id> = o.asked.difference(&o.answered).collect();
