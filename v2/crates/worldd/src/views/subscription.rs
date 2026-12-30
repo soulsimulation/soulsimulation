@@ -40,7 +40,8 @@
 //!    kind's role links on its thing (B10: a lecture's speaker and listeners, written by its forms, [`Hub::roles`]);
 //!    whoever the world recorded near it at write (the sim's `speech::said_by` Talk rule, by distance, which stays the
 //!    entry's public record). One in no such activity (a hail, an asker alone in its pending offer) is heard by the
-//!    hearers recorded, or within the say's reach when none are. A turn into an activity (recorded hearers, the say's
+//!    hearers recorded, or within the say's reach when none are, and by those who sit facing it (#12145,
+//!    [`Hub::round`]). A turn into an activity (recorded hearers, the say's
 //!    reach) is heard by those of its hearers within the circle's reach of the speaker's floor node, so a member on
 //!    another floor or farther hears it no more. Shouts and whispers keep their reach. The record itself stays public:
 //!    its entry is in the log whoever heard it. The speaker's own copy always comes back to it, even off any floor, and
@@ -92,6 +93,7 @@ use sim::text::Store;
 
 use super::edited::{self, Edits, Private};
 use super::interest::{Interest, Places, Table};
+use crate::round::Round;
 use crate::words::{CIRCLE_REACH_MM, SAY_REACH_MM};
 
 type R<T> = Result<T, Refusal>;
@@ -754,6 +756,8 @@ pub struct Hub {
     /// one to those its audience lets see inside (#8937).
     inside: crate::closed::Inside,
     places: Places,
+    /// As the world last told it ([`Hub::round`]).
+    round: Round,
     subs: Vec<Option<Sub>>,
     second: Option<i64>,
     /// The newest world second any tick reached. The log's order is not its times' order: speech is written at the
@@ -1102,6 +1106,12 @@ impl Hub {
     /// body in one from there.
     pub fn placed(&mut self, at: Arc<super::placed::PlacesAt>) {
         self.places.placed(at);
+    }
+
+    /// Who hears each who says something in the next tick while it sits, besides those within its reach: they sit
+    /// facing it (#12145, [`crate::round`]), as the world tells it with the tick.
+    pub fn round(&mut self, round: Round) {
+        self.round = round;
     }
 
     /// Subscribes to the public entries alone; the subscription's number. A budget below the least for its scopes is
@@ -1461,7 +1471,11 @@ impl Hub {
                     let hearers = if say && s.audience == Audience::Everyone {
                         let mut h = match self.circle_of(speaker) {
                             Some(circle) => circle,
-                            None if s.hearers.is_empty() => self.within_reach(speaker, s.reach_mm),
+                            None if s.hearers.is_empty() => {
+                                let mut near = self.within_reach(speaker, s.reach_mm);
+                                near.extend(self.round.get(&speaker).into_iter().flatten());
+                                near
+                            }
                             None => s.hearers,
                         };
                         if let Some(t) = to.as_mut()
