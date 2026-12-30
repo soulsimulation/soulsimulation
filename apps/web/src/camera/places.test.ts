@@ -56,6 +56,15 @@ test('one settlement: the views are those of before, to the last digit', () => {
   }
 });
 
+test('#12243: where only things far off are named, the place where most is built is shown too; where one of them stands in it, or many are named, as before', () => {
+  const w = world('littlemartians-two'), alone = viewsFor(look(w)), named = (id: string, x: number, z: number) => ({ id, label: id, p: [x + 12, 6, z + 12], target: [x, 1, z] }), out = w.all[2] + 200;
+  const far = [named('mast', out, 0), named('hut', out + 40, 0)], ids = (n: typeof far) => viewsFor(look(w, { named: n })).map(v => v.id);
+  assert.ok(alone.length >= 2); assert.deepEqual(ids(far), ['mast', 'hut', ...alone.map(v => v.id)]);
+  assert.deepEqual(viewsFor(look(w, { named: far })).slice(2), alone, 'the same views as where nothing is named');
+  const s = w.spots[40]; assert.deepEqual(ids([...far, named('tower', s.x, s.z)]), ['mast', 'hut', 'tower']);
+  assert.deepEqual(ids([0, 1, 2, 3].map(k => named(`far${k}`, out + 40 * k, 0))), ['far0', 'far1', 'far2', 'far3']);
+});
+
 test('Souls who stand apart on open ground are no view; those of them who are together are', () => {
   const apart = [at(0, 0), at(45, 20), at(0, 55)], sand = { bounds: null, built: 0, things: [] };
   assert.equal(clusters(apart).length, 1, 'one cluster of the grid'); assert.ok(astray(apart));
