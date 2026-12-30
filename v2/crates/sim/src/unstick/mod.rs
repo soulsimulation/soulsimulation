@@ -632,6 +632,26 @@ fn back_out_within(
     None
 }
 
+/// The point `who` steps straight out of the rooms in `taken` to ([`back_out`]), away from `goal` first, of those `may`
+/// allows: on its own walkable surface all the way, and where a walk may end.
+fn way_out(
+    runner: &Runner,
+    town: &Town,
+    who: Id,
+    goal: Vec3,
+    taken: &[(Vec3, Size)],
+    may: impl Fn(Vec3) -> bool,
+) -> Option<Vec3> {
+    let body = *runner.controller.body(who)?;
+    let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
+    back_out(town, node, (at, size), goal, taken, |to| {
+        may(to)
+            && town.may_walk_to(&body, to)
+            && rests_at(town, &body, (node, to), Some(goal))
+            && town.walks_straight(&body, to)
+    })
+}
+
 /// Whether `body`, on its way to `goal`, may be stepped to `to` on `node` to stay (#9248): where a walk may end
 /// ([`Town::walk_spot`]), and off the ground where a link's queue stands ([`skills::route::QUEUE_GROUND`], #9251) unless
 /// `goal` is on it, as a walk ends.
@@ -1712,15 +1732,65 @@ impl Ladder {
         taken: &[(Vec3, Size)],
         may: impl Fn(Vec3) -> bool,
     ) -> Option<Vec3> {
-        let body = *runner.controller.body(who)?;
-        let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
-        let to = back_out(town, node, (at, size), goal, taken, |to| {
-            may(to)
-                && town.may_walk_to(&body, to)
-                && rests_at(town, &body, (node, to), Some(goal))
-                && town.walks_straight(&body, to)
-        })?;
+        let to = way_out(runner, town, who, goal, taken, may)?;
         self.carry_out(runner, (who, order, speed), vec![to])
+    }
+
+    /// `who` stopped inside others' room and has no way out of it ([`Ladder::step_back`]: at the blind end of a lane, say,
+    /// or in an aisle between rows of seats where somebody got up behind it): whoever it stands inside of and can steps
+    /// out instead, by the same rule, away from it. Asked of those a make-way moves ([`Ladder::make_way`]): still, no order
+    /// to stay, nothing in their hands, in no crew, and none at a place of the same `thing`; the nearest first. Each is
+    /// recorded on `who`, as a make-way's step. Returns who steps, from where to where.
+    pub fn others_step_back(
+        &mut self,
+        runner: &mut Runner,
+        town: &Town,
+        (who, order, speed): (Id, Id, i64),
+        thing: Option<Id>,
+    ) -> Vec<(Id, Vec3, Vec3)> {
+        let Some(body) = runner.controller.body(who).copied() else {
+            return Vec::new();
+        };
+        let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
+        if runner.in_crew(who) {
+            return Vec::new();
+        }
+        let running = runner.running_bodies();
+        let mut inside: Vec<(i64, Id)> = (runner.controller.bodies())
+            .filter(|b| b.id != who && node_of(b) == node)
+            .map(|b| (len(b.pose.position, at), b.id))
+            .filter(|&(d, id)| d < size.apart_mm(size_of(runner, id)) * 1000)
+            .filter(|&(_, id)| {
+                let b = runner.controller.body(id);
+                b.is_some_and(|b| stands_still(runner, &running, &self.outs, b))
+                    && !holds(runner, id)
+                    && !runner.in_crew(id)
+                    && (thing.is_none() || runner.thing_of(id) != thing)
+            })
+            .collect();
+        inside.sort_unstable();
+        let mut moved = Vec::new();
+        for (_, id) in inside {
+            let taken = self.rooms_about(runner, id, None, BACK_MAX);
+            let Some(to) = way_out(runner, town, id, at, &taken, |_| true) else {
+                continue;
+            };
+            let Some((node, from, to)) =
+                self.led_along(runner, (who, order, speed), id, vec![to])
+            else {
+                continue;
+            };
+            self.guard_step(runner, town, id);
+            let rung = Rung::StepAside {
+                body: id,
+                node,
+                from,
+                to,
+            };
+            self.record(runner.now, who, order, rung);
+            moved.push((id, from, to));
+        }
+        moved
     }
 
     /// `who`, whose walk ended inside another body's room with no straight way out ([`Ladder::step_back`]), goes back
@@ -2352,7 +2422,11 @@ impl Ladder {
                     continue;
                 }
                 // It stops with the room a walk answered done keeps (#5605): stepped back out of any body's room.
-                self.step_back(runner, town, who, order, speed, leg.to, thing);
+                // With no way out of it, whoever it stands inside of and can steps out instead.
+                let goal = leg.to;
+                if (self.step_back(runner, town, who, order, speed, goal, thing)).is_none() {
+                    self.others_step_back(runner, town, (who, order, speed), thing);
+                }
                 continue;
             }
             let was = c.rung;

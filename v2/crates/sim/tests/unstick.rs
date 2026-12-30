@@ -909,6 +909,47 @@ fn i9248_a_step_back_keeps_off_the_ground_where_a_stairs_queue_stands() {
     assert!(dist(to, head(z + 325_000)) >= 560_000 - 1_000, "{to:?}");
 }
 
+/// #12038: one refused at the blind end of the 0.9 m corridor upstairs, another in its room on the only way out: it has
+/// no step back, and the other steps out instead, by the same rule. Not one with an order to stay, nor a crew's member,
+/// nor one at a place of the same thing.
+#[test]
+fn i12038_who_stands_on_the_only_way_out_steps_out_instead() {
+    // The corridor ends at x 4.1 m.
+    let (w, other) = (id(300), id(301));
+    let (end, near) = (v(3_740_000, 0), v(3_440_000, 0));
+    let thing = id(9_000);
+    let order = (w, id(10_300), SPEED);
+    for case in ["still", "stays", "crew", "one thing"] {
+        let (mut s, f1) = step_back_scene("building/floor-1", &[(300, end), (301, near)]);
+        let mut same = None;
+        match case {
+            "stays" => drop(s.c.staying.insert(other)),
+            "crew" => s.c.crews([other].into()),
+            "one thing" => {
+                let ask = (sim::spots::Target::new(f1, near), id(10_301));
+                s.c.asks.insert(other, ask);
+                s.c.places_of([(id(10_301), thing)]);
+                same = Some(thing);
+            }
+            _ => {}
+        }
+        let goal = v(6_000_000, 0);
+        let own = s.l.step_back(&mut s.c, &s.t, w, id(10_300), SPEED, goal, same);
+        assert_eq!(own, None, "{case}: no way out for it");
+        let moved = s.l.others_step_back(&mut s.c, &s.t, order, same);
+        let at = landed(&mut s, &[w, other]);
+        println!("#12038 {case}: {moved:?}, they stand at {at:?}");
+        assert_eq!(at[0], end, "{case}");
+        if case != "still" {
+            assert!(moved.is_empty() && at[1] == near, "{case}: {moved:?}");
+            continue;
+        }
+        assert!(matches!(moved[..], [(who, from, _)] if who == other && from == near));
+        assert!(dist(at[0], at[1]) >= 560_000 - 1_000, "apart: {at:?}");
+        assert!(at[1].x < near.x && at[1].z.abs() < 450_000, "along it");
+    }
+}
+
 /// #6376: the ladder's step back reads each body's class from the controller. A medium walker refused 325 mm short
 /// of a medium body, its goal beyond it, steps straight back to both medium radii from it (780 mm; two standard bodies'
 /// 560 mm left it inside), and stands there.

@@ -4687,8 +4687,12 @@ impl Bodies {
             .step_back(&mut self.runner, &self.town, body, body, WALK, goal, None)
             .or_else(|| {
                 ladder.step_back_along(&mut self.runner, &self.town, (body, body, WALK), goal, way)
-            })?;
-        Some((from, to))
+            });
+        // No way out for it: whoever it stands inside of and can steps out instead.
+        if to.is_none() {
+            ladder.others_step_back(&mut self.runner, &self.town, (body, body, WALK), None);
+        }
+        Some((from, to?))
     }
 
     /// #12038: `body`, whose walk `id` just ended as `how`, steps back out of every body's room it stopped in when the

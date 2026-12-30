@@ -390,6 +390,37 @@ fn i9248_a_walk_ended_round_a_corner_goes_back_the_way_it_came() {
     assert!(least >= ROOM - 1_000, "{least} um");
 }
 
+/// #12038: in a blind lane 0.84 m wide between two walls on open ground, one Soul stopped at its end inside the room of
+/// another that came in behind it. It has no way out, straight or back. The other has, and steps out instead; with an
+/// order of its own to stay it does not, and both stay.
+#[test]
+fn i12038_who_shuts_another_in_at_a_blind_end_steps_out_instead() {
+    let lane = [
+        [2_000, 470, 2_500, 50],
+        [2_000, -470, 2_500, 50],
+        [-470, 0, 50, 520],
+    ];
+    let who = [(w1(), off(0, 0)), (w2(), off(300, 0))];
+    for stays in [false, true] {
+        let staying: &[Id] = if stays { &[w2()] } else { &[] };
+        let town = town_walled(corner(), &lane);
+        let mut b = standing(town, &who, staying).expect("they stand");
+        let way = [off(4_000, 0), off(1_000, 0), off(0, 0)];
+        assert_eq!(b.step_out_blocked(w1(), off(-1_000, 0), &way), None);
+        walk_out(&mut b);
+        assert!(!b.runner.controller.carried(w2()), "it stands");
+        let (p, q) = (place(&b, w1()), place(&b, w2()));
+        println!("#12038 stays {stays}: {} um apart, the other at {q:?}", apart(p, q));
+        assert_eq!(p, off(0, 0), "the one shut in stays");
+        if stays {
+            assert_eq!(q, off(300, 0));
+            continue;
+        }
+        assert!(apart(p, q) >= ROOM - 1_000, "{} um", apart(p, q));
+        assert!(q.x > p.x && (q.z - p.z).abs() < 80_000, "along the lane");
+    }
+}
+
 #[test]
 fn i9248_a_walk_that_arrived_steps_apart_and_where_no_place_is_free_says_who_is_there() {
     // In the open, by one other: apart, and still within its role's reach of the thing.
