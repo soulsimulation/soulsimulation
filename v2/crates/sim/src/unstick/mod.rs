@@ -1292,7 +1292,8 @@ struct WayOn {
 }
 
 /// One asked to step out of another's room ([`Ladder::ask_others`]), as a world keeps it for its next start
-/// ([`Ladder::asks`]): that one's order and speed, and where to, once it has looked and steps.
+/// ([`Ladder::asks`]): that one's order and speed, and where to, once it has looked and steps. One who steps back out of a
+/// room itself is its own asker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Asked {
     pub order: Id,
@@ -1300,7 +1301,7 @@ pub struct Asked {
     pub to: Option<Vec3>,
 }
 
-/// Who is asked, and out of whose room.
+/// Who is asked, and for whom.
 pub type Asks = BTreeMap<(Id, Id), Asked>;
 
 /// The ladder over one runner's walkers.
@@ -1869,13 +1870,15 @@ impl Ladder {
         self.for_others.extend(asks);
     }
 
-    /// Those asked to step out of somebody's room who have not looked yet, and those on their way.
-    pub fn asks(&self) -> Asks {
+    /// Those asked to step out of somebody's room who have not looked yet, and those on their way out of one: asked so,
+    /// or stepping back themselves ([`Ladder::step_back`]).
+    pub fn asks(&self, runner: &Runner) -> Asks {
         let waiting =
             (self.for_others.iter()).map(|(&pair, &(order, speed))| (pair, (order, speed, None)));
-        let going = (self.gone_for.iter())
-            .filter_map(|id| Some((*id, self.stepping.get(id)?)))
-            .map(|(id, s)| ((id, s.walker), (s.order, s.speed, Some(s.to))));
+        let going = (self.stepping.iter())
+            .filter(|&(id, s)| s.walker == *id || self.gone_for.contains(id))
+            .filter(|&(id, s)| (runner.controller.track_line(*id)).is_some_and(|l| l.last() == Some(&s.to)))
+            .map(|(&id, s)| ((id, s.walker), (s.order, s.speed, Some(s.to))));
         waiting
             .chain(going)
             .map(|(pair, (order, speed, to))| (pair, Asked { order, speed, to }))
@@ -1883,7 +1886,7 @@ impl Ladder {
     }
 
     /// The asks a world had when it stopped, at its next start: each who had not looked yet looks when its turn comes, and
-    /// each who was on its way goes on to where it was going.
+    /// each who was on its way goes on to where it was going, if it still stands free.
     pub fn asked_before(&mut self, runner: &mut Runner, asks: &Asks) {
         let running = runner.running_bodies();
         for (&(id, who), &Asked { order, speed, to }) in asks {
@@ -1891,10 +1894,12 @@ impl Ladder {
                 self.for_others.insert((id, who), (order, speed));
                 continue;
             };
-            let at = runner.controller.body(id).map(|b| b.pose.position);
-            if at.is_some_and(|at| at != to)
-                && self.may_step(runner, &running, id)
+            let on_its_way = runner.controller.body(id).is_some_and(|b| {
+                b.pose.position != to && stands_still(runner, &running, &self.outs, b)
+            });
+            if on_its_way
                 && (self.led_along(runner, (who, order, speed), id, vec![to])).is_some()
+                && id != who
             {
                 self.gone_for.insert(id);
             }

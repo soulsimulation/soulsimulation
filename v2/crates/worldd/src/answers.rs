@@ -403,8 +403,8 @@ const PENDING_SETDOWNS: u64 = 7;
 /// does is logged in a part, which lists the act first. A row in [`ANSWERED`] with its key and sequence retires one.
 /// An act a restart finds still open was never answered: sent again, it is taken under the id it had ([`Reopened`]).
 const OPENED: u64 = 8;
-/// The field of a tick's part saying who was asked to step out of whose room in it, who set off and who is done
-/// ([`crate::unstick::asks_changed`]): they look over the following ticks, and a restart between them asks the rest again.
+/// The field of a tick's part saying who was asked to step out of whose room in it, who set off out of one and who is
+/// done ([`crate::unstick::asks_changed`]): those asked look over the following ticks, and a restart takes up the rest.
 const ASKS: u64 = 9;
 
 pub enum Event {
@@ -14526,7 +14526,7 @@ impl Clock {
             )
         });
         let states = self.stated.is_none_or(|at| n - at >= self.state_every);
-        let asks = (self.bodies.as_ref()).map(|b| b.unstuck.ladder.asks());
+        let asks = (self.bodies.as_ref()).map(|b| b.unstuck.ladder.asks(&b.runner));
         let asks = asks.unwrap_or_default();
         let asked = crate::unstick::asks_changed(&self.asks, &asks);
         self.asks = asks;
@@ -16809,9 +16809,6 @@ pub fn start<S: Storage + 'static>(
                                     .map(|q| (p.name.clone(), q.build.size))
                             })
                         }));
-                        // Who was asked to step out of another's room and had not yet looks in turn, and who was on its
-                        // way goes on.
-                        (b.unstuck.ladder).asked_before(&mut b.runner, &c.asks);
                         c.bodies = Some(b);
                         if let Some(e) = c.engine.as_mut() {
                             c.turns.install(e);
@@ -16827,6 +16824,11 @@ pub fn start<S: Storage + 'static>(
                         if let (Some(e), Some(b)) = (c.engine.as_mut(), c.bodies.as_mut()) {
                             let on = &b.runner.controller;
                             e.drives_restored(c.replica.tree(), on, &mut b.slots, &b.town, at);
+                        }
+                        // Who was asked to step out of another's room and had not yet looks in turn, and who was on its
+                        // way goes on.
+                        if let Some(b) = c.bodies.as_mut() {
+                            (b.unstuck.ladder).asked_before(&mut b.runner, &c.asks);
                         }
                         c.send_drives();
                     }

@@ -436,18 +436,6 @@ fn crowd() -> Vec<(Id, Vec3)> {
         .collect()
 }
 
-/// A point walled in all round, 8 m from the crowd: every walk there is refused.
-fn shut_in() -> Vec3 {
-    let p = circle_at();
-    Vec3::new(p.x + 12_000_000, 0, p.z + 8_000_000)
-}
-const ALL_ROUND: [[i64; 4]; 4] = [
-    [-2_000, 0, 50, 2_050],
-    [2_000, 0, 50, 2_050],
-    [0, -2_000, 2_050, 50],
-    [0, 2_000, 2_050, 50],
-];
-
 /// The crowd's world on `store`: a new one, or the one its log and `checkpoints` hold, each body where they had it.
 fn crowd_on(store: Mem, checkpoints: Option<std::path::PathBuf>) -> Run {
     let mut built = vec![create(ground(), OPEN_GROUND, zone_place(), Vec3::ZERO)];
@@ -457,11 +445,14 @@ fn crowd_on(store: Mem, checkpoints: Option<std::path::PathBuf>) -> Run {
     cfg.checkpoints = checkpoints.map(|d| (d, 1));
     cfg.bodies = Some(Box::new(|placed: &worldd::bodies::Placed| {
         let at = |(b, p)| (b, placed.get(&b).map_or(p, |(pose, _)| pose.position));
-        standing(
-            town_walled(shut_in(), &ALL_ROUND),
-            &crowd().into_iter().map(at).collect::<Vec<_>>(),
-            &[],
-        )
+        let who: Vec<_> = crowd().into_iter().map(at).collect();
+        let mut b = standing(town(), &who, &[])?;
+        if placed.is_empty() {
+            for (body, p) in who {
+                let _ = b.step_out_blocked(body, Vec3::new(p.x + 6_000_000, 0, p.z), &[]);
+            }
+        }
+        Ok(b)
     }));
     let rules = Rules {
         kinds: entries().into(),
@@ -496,49 +487,26 @@ fn asks_by_tick(store: &Mem) -> BTreeMap<u64, usize> {
     by
 }
 
-/// #12038: the walks of forty-nine who stand crowded are all refused in one tick, and those asked to step out of a
+/// #12038: the walks of forty-nine who stand crowded are all refused at once, and those asked to step out of a
 /// neighbour's room look over the ticks after. The world stops in the middle of that, by a kill (nothing but its log) and
-/// with checkpoints: after its next start each still steps, and all stand where they stand when it never stopped.
+/// with checkpoints: after its next start all come to stand exactly where they do when it never stops.
 #[test]
 fn i12038_who_was_still_asked_when_the_world_stopped_steps_after_its_next_start() {
-    let begin = |checkpoints| {
-        let run = crowd_on(Mem::with(Vec::new()), checkpoints);
-        let walks: Vec<_> = (crowd().into_iter())
-            .map(|(b, _)| {
-                arrive(
-                    &run,
-                    1,
-                    intent_bytes(b, 1, "eden:walk", Some(ground()), point(shut_in())),
-                )
-            })
-            .collect();
-        (run, walks)
-    };
-    let (run, walks) = begin(None);
+    let run = crowd_on(Mem::with(Vec::new()), None);
     run_to(&run, 400);
-    let how: Vec<_> = walks.iter().map(|walk| ended(walk).1).collect();
-    println!("#12038 the walks: {:?}", how[0]);
-    assert!(how.iter().all(|h| h.is_err() && *h == how[0]), "{how:?}");
     let (asks, stands) = (asks_by_tick(&run.store), stood(&run.store));
     run.stop();
-    println!("#12038 asked, by tick: {asks:?}");
-    let first = *asks.keys().next().expect("somebody is asked");
+    println!("#12038 asked or on their way, by tick: {asks:?}");
     let (last, open) = asks.iter().next_back().expect("somebody is asked");
-    assert!(
-        *open == 0 && *last >= first + 10,
-        "over many ticks, and all are done"
-    );
+    assert!(*open == 0 && *last >= 20, "over many ticks, and all are done");
     let moved = (crowd().into_iter()).filter(|(b, p)| stands.get(b).is_some_and(|at| at != p));
     assert!(moved.count() >= 24, "those round the edge step");
-    for (after, kept) in [0, 1, 2, 5, 9, 14]
-        .into_iter()
-        .flat_map(|k| [(k, false), (k, true)])
-    {
-        let dir = std::env::temp_dir().join(format!("i12038-{after}-{}", std::process::id()));
+    let stops = [0, 1, 4, 9, 14, 21];
+    for (stop, kept) in stops.into_iter().flat_map(|k| [(k, false), (k, true)]) {
+        let dir = std::env::temp_dir().join(format!("i12038-{stop}-{}", std::process::id()));
         let checkpoints = kept.then(|| dir.clone());
-        let (run, _walks) = begin(checkpoints.clone());
-        let stop = first + after;
-        run_to(&run, i64::try_from(stop).unwrap());
+        let run = crowd_on(Mem::with(Vec::new()), checkpoints.clone());
+        run_to(&run, stop);
         // A kill leaves what the log had by then; a stop also the last checkpoint.
         let bytes = run.store.0.lock().unwrap().bytes.clone();
         let store = if kept {
@@ -546,6 +514,7 @@ fn i12038_who_was_still_asked_when_the_world_stopped_steps_after_its_next_start(
         } else {
             Mem::with(bytes)
         };
+        let waiting = asks_by_tick(&store).into_values().next_back();
         run.stop();
         let again = crowd_on(store, checkpoints);
         let from = again.world.restart.clone();
@@ -559,13 +528,11 @@ fn i12038_who_was_still_asked_when_the_world_stopped_steps_after_its_next_start(
             .map(|(b, p)| (b.counter(), *p, at.get(b).copied()))
             .collect();
         println!(
-            "#12038 stopped in tick {stop}, {from:?}: {} stand elsewhere {other:?}",
+            "#12038 stopped in tick {stop} with {waiting:?} asked or on their way, {from:?}: {} stand elsewhere {other:?}",
             other.len()
         );
-        assert!(
-            other.is_empty(),
-            "stopped in tick {stop}, checkpoints {kept}"
-        );
+        assert!(waiting.is_some_and(|n| n > 0), "somebody still is");
+        assert!(other.is_empty(), "stopped in tick {stop}, checkpoints {kept}");
     }
 }
 

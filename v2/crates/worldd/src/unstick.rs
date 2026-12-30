@@ -171,8 +171,8 @@ fn read_point(v: &Value) -> Option<Vec3> {
 const ASKS: &str = "souls:asks";
 
 /// How the asks changed from `was` to `now` ([`Ladder::asks`]), as a tick's part keeps it (`answers::ASKS`):
-/// `[[[asked, out of whose room, that one's order, speed µm/s, where to µm (once it steps)], ...], [[asked, out of whose
-/// room], ...]]`, those new or changed and those over; `None` for no change.
+/// `[[[asked, for whom, that one's order, speed µm/s, where to µm (once it steps)], ...], [[asked, for whom], ...]]`,
+/// those new or changed and those over; `None` for no change.
 pub fn asks_changed(was: &Asks, now: &Asks) -> Option<Value> {
     let row = |(&(id, who), a): (&(Id, Id), &Asked)| {
         let speed = Value::Uint(u64::try_from(a.speed).unwrap_or(0));
