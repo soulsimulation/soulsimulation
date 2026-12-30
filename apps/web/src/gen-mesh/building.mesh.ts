@@ -70,6 +70,13 @@ registerMesh({
 // finished soups (takeBuilt). Same code, same data, same floats. No Worker (tests), a failed worker or
 // `?buildingWorker=0`: built in place, as before.
 const made = new Map<string, BuildingBuffers>(), waiting = new Map<string, Promise<void>>();
+/** #12105: the bytes of what is made and not taken yet: a page that keeps to a budget counts them with what it holds. */
+let madeBytes = 0;
+export const builtWaiting = (): number => madeBytes;
+const bytesOf = (b: BuildingBuffers): number => { let n = 0; for (const r of b.raw as unknown as Record<string, unknown>[]) for (const v of Object.values(r)) if (ArrayBuffer.isView(v)) n += v.byteLength; return n; };
+function keepMade(key: string, out: BuildingBuffers) { letGoMade(key); made.set(key, out); madeBytes += bytesOf(out); }
+function letGoMade(key: string): BuildingBuffers | null { const m = made.get(key) ?? null; if (m) { made.delete(key); madeBytes -= bytesOf(m); } return m; }
+function letGoAll() { made.clear(); madeBytes = 0; }
 let workers: Worker[] | null | undefined, nextJob = 0;
 const replies = new Map<number, (m: BuildingBuffers | null) => void>();
 let releaseWhenIdle = false;
@@ -77,7 +84,7 @@ function releaseIdleBuildingWorkers() {
   if (!releaseWhenIdle || replies.size) return;
   for (const w of workers ?? []) w.terminate();
   workers = undefined;
-  made.clear();
+  letGoAll();
   releaseWhenIdle = false;
 }
 function buildingReply(id: number, out: BuildingBuffers | null) {
@@ -99,7 +106,9 @@ function buildingWorkers(): Worker[] | null {
   }
   return workers;
 }
-function takeBuilt(key: string): BuildingBuffers | null { const m = made.get(key) ?? null; if (m) made.delete(key); return m; }
+const takeBuilt = letGoMade;
+/** #12105: what was made for a building nobody waits for any more. */
+export function dropBuilt(ctx: Pick<MeshCtx, 'def' | 'entity' | 'params' | 'args'>): void { letGoMade(templateKey(ctx, paintOf(ctx))); }
 /** Start this building's geometry in a worker; the promise settles when build() can take it (or must make it itself).
  *  null: nothing to wait for (already built, not a worker page, or the same building is already on its way). */
 export function prefetchBuilding(ctx: Pick<MeshCtx, 'def' | 'entity' | 'params' | 'args'>): Promise<void> | null {
@@ -112,14 +121,14 @@ export function prefetchBuilding(ctx: Pick<MeshCtx, 'def' | 'entity' | 'params' 
   const pending = waiting.get(key); if (pending) return pending;
   const id = ++nextJob, job = buildingJob(ctx, L, paint);
   const p = new Promise<void>((done) => {
-    replies.set(id, (out) => { if (out) made.set(key, out); waiting.delete(key); done(); });
+    replies.set(id, (out) => { if (out) keepMade(key, out); waiting.delete(key); done(); });
   });
   waiting.set(key, p);
   try { ws[id % ws.length].postMessage({ id, job }); } catch { buildingReply(id, null); }
   return p;
 }
 /** Drop geometry that was made but never taken (a world's first build is over). */
-export function clearBuildingPrefetch() { made.clear(); }
+export function clearBuildingPrefetch() { letGoAll(); }
 /** For an isolated context page after layer.start/fill, and a phone (#8120: two workers' memory), whose later builds start a fresh pool: retire the
  * geometry pool when all replies have arrived. Timed-out jobs may still finish, so do
  * not terminate them or delay capture. Built template geometry stays intact; a later

@@ -36,7 +36,7 @@ import { makeRoom } from './gen-mesh/ecology.mesh.ts';
 import { letGoFaces } from './gen-mesh/kits/slide.ts';
 import { keepFewSignPictures, letGoPictures } from './gen-mesh/kits/sign.mesh.ts';
 import { keepFewFacePictures } from './gen-mesh/faces.ts';
-import { clearBuildingPrefetch, keepFewBuildings, prefetchBuilding, releaseBuildingWorkersWhenIdle } from './gen-mesh/building.mesh.ts';
+import { builtWaiting, clearBuildingPrefetch, dropBuilt, keepFewBuildings, prefetchBuilding, releaseBuildingWorkersWhenIdle } from './gen-mesh/building.mesh.ts';
 import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { roll, type Rolled } from './gen-mesh/rolling.ts';
@@ -299,7 +299,22 @@ export class WorldEntityLayer {
   private heldShapes = 0; private readonly shapeSizes = new Map<THREE.BufferGeometry, number>();
   private keepToBudget() {
     const b = this.budget, phone = this.streaming?.phone; if (!b || !phone || !this.ring) return;
-    this.ring.reachTo(b.step(this.heldShapes, !this.unloadQueue.length && (this.heldShapes > b.bytes || !this.streamQueue.length && !this.filling), this.streamEye.x, this.streamEye.z, performance.now()), phone.minM);
+    const held = this.heldShapes + builtWaiting();   // what the workers have made and nobody has drawn yet is held too
+    this.ring.reachTo(b.step(held, !this.unloadQueue.length && (held > b.bytes || !this.streamQueue.length && !this.filling), this.streamEye.x, this.streamEye.z, performance.now()), phone.minM);
+  }
+  /** #12105: the buildings asked of the workers and not drawn yet, and those of the queue looked at for it. */
+  private readonly askedAhead = new Set<string>(); private readonly lookedAhead = new Set<string>(); private workersBusy = false;
+  /** On a phone a few buildings ahead of the one drawn, never all that came into reach: what is made waits in memory for its turn. What was
+   *  made for one no longer wanted goes, and once nothing is left to draw the workers go too. */
+  private askAhead(m: WorldModel) {
+    for (const id of this.askedAhead) if (!this.streamPending.has(id) && !(this.streamQueued.has(id) && this.ring!.isWanted(id))) { this.askedAhead.delete(id); const e = m.entities.get(id), c = e && this.buildingOf(m, e); if (c) dropBuilt(c); }
+    for (const id of this.streamQueue) {
+      if (this.askedAhead.size >= BUILDINGS_AHEAD) break;
+      if (this.lookedAhead.has(id) || !this.ring!.isWanted(id)) continue;
+      this.lookedAhead.add(id); const e = m.entities.get(id); if (!e) continue;
+      this.prefetchBuildings(m, [e], this.streamPending); if (this.streamPending.has(id)) { this.askedAhead.add(id); this.workersBusy = true; }
+    }
+    if (this.workersBusy && !this.streamQueue.length && !this.askedAhead.size && !this.filling) { this.workersBusy = false; this.lookedAhead.clear(); releaseBuildingWorkersWhenIdle(); }
   }
   /** Per frame under streaming: re-evaluate the ring when the camera moved, unload what left and draw what entered (nearest
    *  first), within STREAM_SLICE_MS so no frame grows a long task. */
@@ -312,27 +327,28 @@ export class WorldEntityLayer {
       this.streamStats.updates++;
       for (const id of leave) this.unloadQueue.push(id);
       const fresh: Entity[] = [];
-      for (const id of enter) if (!this.streamQueued.has(id)) { this.streamQueued.add(id); this.streamQueue.push(id); const e = m.entities.get(id); if (e) fresh.push(e); }
-      this.prefetchBuildings(m, fresh, this.streamPending);   // their geometry starts in the building workers now
+      for (const id of enter) if (!this.streamQueued.has(id)) { this.streamQueued.add(id); this.lookedAhead.delete(id); this.streamQueue.push(id); const e = m.entities.get(id); if (e) fresh.push(e); }
+      if (!this.budget) this.prefetchBuildings(m, fresh, this.streamPending);   // their geometry starts in the building workers now
     }
+    if (this.budget) this.askAhead(m);
     // unloads first (they free what the builds need), then builds to their own budget
     let k = 0;
     while (k < this.unloadQueue.length && performance.now() < until) { const id = this.unloadQueue[k++]; if (!ring.isWanted(id)) this.unload(id); }
     if (k) this.unloadQueue.splice(0, k);
     if (this.streamQueue.length) {
       const until = performance.now() + STREAM_SLICE_MS;
-      let i = 0, deferred = 0; const n = this.streamQueue.length;
+      let i = 0, deferred = 0; const n = this.streamQueue.length, first: string[] = [];
       m.readPass(() => {
         while (i < n && performance.now() < until) {
           const id = this.streamQueue[i++];
           if (!ring.isWanted(id)) { this.streamQueued.delete(id); continue; }
           const e = m.entities.get(id); if (!e) { this.streamQueued.delete(id); continue; }
-          if (this.streamPending.has(id)) { this.streamQueue.push(id); if (++deferred >= n) break; continue; }   // its workers are not done: later
+          if (this.streamPending.has(id)) { (this.budget ? first : this.streamQueue).push(id); if (++deferred >= n) break; continue; }   // its workers are not done: later
           if (!this.groundReady(e, until) || !this.partsReady(e, until, 'streamParts')) { i--; break; }   // goes on with it in the next frame
           this.streamQueued.delete(id); this.draw(e, false); this.dropParts('streamParts'); this.streamStats.built++;
         }
       });
-      if (i) this.streamQueue.splice(0, i);
+      if (i) this.streamQueue.splice(0, i, ...first);   // on a phone it keeps its place: the largest in the picture first
     }
     this.streamStats.queued = this.streamQueue.length; if (this.budget) { this.streamStats.held = this.heldShapes; this.streamStats.reach = this.budget.reach; }
     const ms = performance.now() - t0; this.streamStats.stepMs = ms; if (ms > this.streamStats.maxStepMs) this.streamStats.maxStepMs = ms;
@@ -707,7 +723,8 @@ export class WorldEntityLayer {
   redrawTagged(tag:string){const m=this.model;if(!m)return;for(const id of [...this.drawn.keys()]){   // a copy: draw() deletes and re-adds the key (a live Map iterator would visit it again, forever)
     const e=m.entities.get(id),def=e&&m.resolvedDef(e.def);if(e&&def?.tags.includes(tag))this.draw(e,false,true);}}
   /** Does this placed thing publish a lamp pool or a lighthouse beam (world-env's scan)? */
-  private lit(id:string){const e=this.model?.entities.get(id);return !!e&&this.shines(e);}
+  private lit(id:string){const e=this.model?.entities.get(id);return !!e&&(this.budget?this.lampOf(e):this.shines(e));}
+  private lampOf(e:Entity){return this.shines(e)||isStrand(e.def,this.model?.resolvedDef(e.def)?.tags);}
   private shines(e:Entity){const def=this.model?.resolvedDef(e.def);return !!def&&(defLights(def.components).length>0||!!def.tags?.includes('lighthouse'));}
   /** M01: bumped only by a diff, or a moment of the past (`pastThings`), that can change a lamp pool (world-env's immediate repaint); other diffs keep its 2 Hz gate. */
   lightSeq = 0;
@@ -990,10 +1007,12 @@ export class WorldEntityLayer {
     }
     } finally { this.building = false; if (!this.filling) clearBuildingPrefetch(); }
   }
+  /** What a building is made from; null for anything else. */
+  private buildingOf(m: WorldModel, e: Entity) { const def = m.resolvedDef(e.def); return !def || def.make.kind !== 'gen' || meshFor(def)?.gen !== 'building/1' ? null : { def, entity: e, params: paramsOf(e, def), args: (def.make.args ?? {}) as Record<string, unknown> }; }
   private prefetchBuildings(m: WorldModel, entities: readonly Entity[], pending: Map<string, Promise<void>>) {
     for (const e of entities) {
-      const def = m.resolvedDef(e.def); if (!def || def.make.kind !== 'gen' || meshFor(def)?.gen !== 'building/1') continue;
-      try { const p = prefetchBuilding({ def, entity: e, params: paramsOf(e, def), args: (def.make.args ?? {}) as Record<string, unknown> }); if (p) { pending.set(e.id, p); void p.then(() => pending.delete(e.id)); } } catch { /* built in place */ }
+      const c = this.buildingOf(m, e); if (!c) continue;
+      try { const p = prefetchBuilding(c); if (p) { pending.set(e.id, p); void p.then(() => pending.delete(e.id)); } } catch { /* built in place */ }
     }
   }
   /** The fill after a progressive first build (resolves when it is done or given up). */
@@ -1018,7 +1037,7 @@ export class WorldEntityLayer {
       const askAhead = (i: number) => {
         if (!workersNow || !this.streaming?.phone) return;
         while (ahead.length && ahead[0]! < i) ahead.shift();
-        for (ask = Math.max(ask, i); ask < all.length && ahead.length < BUILDINGS_AHEAD; ask++) { this.prefetchBuildings(m, [all[ask]!], pending); if (pending.has(all[ask]!.id)) ahead.push(ask); }
+        for (ask = Math.max(ask, i); ask < all.length && ahead.length < BUILDINGS_AHEAD; ask++) { if (this.budget && !this.ring!.isWanted(all[ask]!.id)) continue; this.prefetchBuildings(m, [all[ask]!], pending); if (pending.has(all[ask]!.id)) ahead.push(ask); }
       };
       const arrival = this.coarse.size ? this.arrivalAt() : null;
       for (let i = from; i < all.length || this.coarse.size;) {
@@ -1032,6 +1051,7 @@ export class WorldEntityLayer {
         m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) {
           const { id } = all[i], e = left.has(id) && (!this.budget || this.ring!.isWanted(id)) ? m.entities.get(id) : undefined;   // as the world has it by now: gone, or drawn already, or past the budget
           if (e) { if (!this.groundReady(e, until) || !this.partsReady(e, until)) break; this.tryDraw(e, false); this.dropParts(); }
+          else if (this.budget) { const c = this.buildingOf(m, all[i]); if (c) dropBuilt(c); }
           left.delete(id); i++; if (performance.now() >= until) break;
         } });
         const wait = i < all.length ? pending.get(all[i].id) : undefined;
@@ -1376,7 +1396,7 @@ export class WorldEntityLayer {
   /** #12105: every lamp of the world, drawn or not: on a phone a town far off keeps its light where its lamp posts are left out. Listed anew when a lamp changes. */
   private allLamps(): Entity[] {
     const m = this.model!, l = this.lamps; if (l && l.model === m && l.seq === this.lightSeq) return l.ids.flatMap((id) => m.entities.get(id) ?? []);
-    const all = [...m.entities.values()].filter((e) => this.shines(e) || isStrand(e.def, m.resolvedDef(e.def)?.tags)); this.lamps = { model: m, seq: this.lightSeq, ids: all.map((e) => e.id) }; return all;
+    const all = [...m.entities.values()].filter((e) => this.lampOf(e)); this.lamps = { model: m, seq: this.lightSeq, ids: all.map((e) => e.id) }; return all;
   }
   private lamps: { model: WorldModel; seq: number; ids: string[] } | null = null;
   /** PERF-STREAM: the records a scan of the world's lights should visit: under streaming only the drawn things (a lamp beyond
@@ -2073,7 +2093,7 @@ export class WorldEntityLayer {
     for (const owner of this.geometryOwners.keys()) this.releaseGeometry(owner);
     for(const p of this.past.values())this.noPast(p);this.past.clear();
     this.drawn.clear();this.lain.clear();this.tugged.clear();this.live.clear();this.visDirty.clear();this.openings.clear();this.dependents.clear();this.interiors.clear();this.hostState.clear();this.glowSteady.clear();this.glowAnim.clear();
-    this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.dropFar(); this.landFrom(null);
+    this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.askedAhead.clear(); this.lookedAhead.clear(); this.dropFar(); this.landFrom(null);
     this.recordedItems.clear();this.missingItemAt.clear();this.lightMoves.clear();this.keptIn.clear();this.movingBoxes.clear();
     for (const m of this.materials.values()) m.dispose();
     this.materials.clear();
