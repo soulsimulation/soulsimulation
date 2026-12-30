@@ -1,4 +1,4 @@
 ---
-type: fix
+type: internal
 ---
-Broadcast no longer films somebody in a dome or an angled room through its wall from outside. (#12075)
+When Broadcast films people in a room, it does so from inside the room or through its door. (#12075)
