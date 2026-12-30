@@ -713,7 +713,10 @@ names, its world's map's included): it waits a minute at its stop each lap, a ri
 form asked while it is away is refused `boarding-frame-away` saying in how many seconds it is back, and its trip ends
 when it is home again (below). A ride whose stops differ moves its seats, never the thing (N14, `sim::courses::rides::seat_runs`):
 across and back (`returns` true, a cable car) each seat waits at the stop its `stand` names, then runs to each other stop
-keeping its offset from the stop's stand point and its height over the floor there; round a ring (`returns` false, three
+keeping its offset from the stop's stand point and its height over the floor there. Where the way between two stops is not
+straight, `way_mm` names the points it passes, `[x, y, z]` each, from the first stop to the last (a cable car's rope, a
+rope ferry's bend): where one would stand if it stopped there. It passes them without a stop, as far from each as from its
+stop's stand point and never lower than over the ground there (#11661). Round a ring (`returns` false, three
 or more seats) the seats of an upright one (a big wheel) turn one step at a time between their declared points; a level
 one (a carousel) stands for 30 seconds with every seat where it is declared, then goes twice round without a stop
 (#11280). Every other seat waits

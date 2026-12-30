@@ -2585,7 +2585,7 @@ mod tests {
                     height: 450_000,
                     stand: [1_793_000, 1_300_000],
                 },
-                point: Vec3::new(at.x - 6_793_000, 450_000, at.z + 58_500_000),
+                point: Vec3::new(at.x - 1_293_000, 450_000, at.z - 5_500_000),
                 facing: Quat::IDENTITY,
                 floor: ground,
                 more: Vec::new(),
@@ -2635,7 +2635,7 @@ mod tests {
         assert!(slots.boardable_seat(lift, away).is_err());
         // Its trip still ends at the next stop: never stuck under way.
         assert!(slots.trip_ended(away).is_empty());
-        let far = sim::courses::rides::SEAT_STOP + 25_000_000;
+        let far = sim::courses::rides::SEAT_STOP + 40_000_000;
         assert_eq!(
             slots.trip_ended(far).len(),
             1,
