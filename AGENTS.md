@@ -134,12 +134,9 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
 
 ## How work is done
 
-- **A task is one issue:** what is wrong or wanted, what is decided, how we will know it is done, its part, its
-  horizon and release, and a ceiling in agent-hours. One lane works one task, does what it asks and stops. The ceiling is the
-  hour at which the task stops and reports on its issue, finished or not; the work usually takes about half.
-- **Stay in scope.** A small repair within acceptance (about 30 minutes, same area and proof tier) may
-  accompany the patch. Report other discoveries with evidence, impact and cost. A new issue does not
-  inherit priority. The coordinator triages it. Changed outcomes and spend go to the project owner.
+- **A lane owns one feature:** an issue that names its zone, one scene that proves it works, and a limit in agent-hours. The lane
+  mends everything in the zone that the scene needs, in one go, and notes each find in that issue. Outside the zone it leaves a note,
+  or mends it when that takes under 30 minutes and nobody holds the file. At the limit it stops and reports, finished or not.
 - **One branch `agent/<issue>-<slug>` and one worktree per task.** Small pull requests. Unfinished work sits behind
   a flag. No status, brief or report files in the tree.
 - **Pull requests.** Link the task, summarize the change and give evidence against acceptance. For a
@@ -151,26 +148,21 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
   of outside contributions remain with the project owner. Respect all required checks and sign-offs.
 - **Completion.** A qualified implementation lands at merge. Deployment and live proof are separate.
   Tick a proof only with evidence for the criterion on the intended build. Keep missing checks visible.
+  A feature is finished when somebody who did not build it has seen its scene work in main, and its lane has cleaned up.
 - Never commit secrets or bypass the secret scanner. Never publish device details (see above).
 - Repo skills in `.claude/skills/`: `first-day`, `e2e`, `souls-director`, `entry`, `activity`, `coordinator-handoff`. Agent definitions in
   `.claude/agents/`: `coordinator`, `lane`, `reviewer`.
 
 ## Development coordinator
 
-- **One coordinator.** Follow the [coordinator contract](docs/process/development-coordinator.md).
-  Read the current plan, board messages and latest handback. Reconcile both repositories and received
-  approvals before dispatch. Preserve a pause. No minimum lane count. Give each worker one bounded task.
-  Serialize shared writers and allocate independent review within the approved limits.
-- **Each wave.** Only the coordinator writes the board. Update tasks, areas, checks, effort, releases and
-  decisions. Report changes against the original promise and what new discoveries displaced. Before a
-  wider journey or after repeated lack of progress, seek an independent review of direction.
-- **Decisions.** The owner controls high-level priorities, adoption, reserved policy, spend, production
-  and releases. Ask through the private inbox with a recommendation and the effect of waiting. Handle
-  engineering choices within scope and report them. Continue independent authorized work.
+- **One coordinator** follows the [contract](docs/process/development-coordinator.md). The owner sets the priorities; the coordinator decides
+  the route, changes it when it does not work, and says so in one line.
+- **Finished work never waits.** Read and green lands. Main does not close for a release or an unanswered question.
+- **The owner decides** priorities, new clients, production, spend, accounts, adoption of outside work, and releases outside a standing approval.
 
 ## Release and operations
 
-- Each release requires direct owner approval in the active session. A release is main at the moment
+- A release needs the owner's approval, given for it or as a standing approval whose conditions all hold. A release is main at the moment
   it is cut. A real release run on a nightly that is not green or is over 36 hours
   old asks for its input `nightly_red_reason`: give the reason in one line and go on. It is built by the release run
   (the engine in `release-v2.yml`'s job `release`, the page in `release.yml`'s job `ship`), deployed, then looked at in a real
@@ -181,9 +173,9 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
   instruct, approved on the page. Judge by the screen, never by a client's or another agent's report.
 - No freeze and no required gate receipt: a release pins a commit. How a release runs, job by job:
   [docs/release.md](docs/release.md).
-- **When to release.** Batch changes under #6385. At most two releases a day. A broken live core path
+- **When to release.** Batch changes under #6385. At most one release a day, plus an urgent mend. A broken live core path
   warrants an urgent release decision after proof. Switch back a broken release and fix it the same hour.
-  [Release cadence](docs/process/development-coordinator.md#release-cadence)
+  [Release cadence](docs/process/development-coordinator.md#release)
 - Never touch services, users, DNS or proxies on the host that aren't Soul's. [docs/operations.md](docs/operations.md)
 
 ## Visitor analytics
