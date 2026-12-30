@@ -791,10 +791,11 @@ export class Interior {
         if (P.of(want)?.size === 'hall' && (!D || !other && !tight && !this.leftPlaces.some((a) => a.until > t))) { this.released = want; this.set(null); return null; }
         const front = s.moving ? null : s.front;
         const corner = D ? null : P.choose(want, feet, null, front);
-        const again = D ? other : (corner && (!hidden || shown(corner.shot.anchor! as Vec3)) ? corner : null) ?? (!s.moving ? P.nearView(want, feet, s.front, uses, e) : null) ?? P.small(want, feet, null, s.front, this.small, false, feet);
+        // (#12237: a Soul at rest that something hides: the close view from another side at once)
+        const again = D ? other : (hidden && still && !small ? closeView(m, want, feet, s.front, P.of(want)?.doors, shown) : null) ?? (corner && (!hidden || shown(corner.shot.anchor! as Vec3)) ? corner : null) ?? (!s.moving ? P.nearView(want, feet, s.front, uses, e) : null) ?? P.small(want, feet, null, s.front, this.small, false, feet);
         if (again && Math.hypot(again.shot.anchor![0] - e[0], again.shot.anchor![2] - e[2]) > (D && hidden ? I.direct.aside - 0.01 : small ? 0.4 : 1) && (hidden || flat >= I.near || near || off(again.shot.anchor!) >= flat + I.step)) {
           if (D && hidden) { if (this.shown) this.blockedAt = t; this.leftPlaces = this.leftPlaces.filter((a) => a.until > t); this.leftPlaces.push({ x: e[0], y: e[1], z: e[2], r: I.direct.apart, until: t + I.direct.stay }); }
-          this.set(again, true); this.at = t; this.settled = !s.moving && (!!D || again.kind === 'near');
+          this.set(again, true); this.at = t; this.settled = !s.moving && (!!D || again.kind === 'near' || again.kind === 'close');
         }
       }
       return this.held;
