@@ -6,7 +6,7 @@ import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { ralliesReady, V2Bridge } from './bridge.ts';
 import { TICK_US, chunkOf, type Body } from './takes.ts';
 import { DT } from './tick.ts';
-import { WorldGames, flightAt } from '../WorldGames.ts';
+import { SLOW, WorldGames, flightAt } from '../WorldGames.ts';
 
 const CONTACT = 1_000_000_000;
 const side = (x: number, yaw: number, exchange: object | undefined) => ({ p: [x, 0, 0], yaw, activity: 'idle', state: exchange ? { exchange } : {} }) as unknown as SampledEntity;
@@ -25,14 +25,34 @@ test('the turns of a rally are fetched when the world tells of a court: until th
   assert.ok([1.5, 2, 2.5, 3, 3.5].some((t) => later(t).objects.length === 1), 'a ball flies');
 });
 
-test('one ball crosses the middle above the net, comes down on the other side and is gone', () => {
-  const [[x, y]] = ballAt(0.875);
-  assert.ok(Math.abs(x) < 0.5 && y > 1, `at the net: ${x}, ${y}`);
-  assert.equal(ballAt(1.9).length, 0, 'nobody answers: the flight is not drawn twice');
-  const a = side(-6, 0, undefined), b = side(6, Math.PI, undefined);
-  assert.ok(Math.abs(flightAt(a, b, 1.04)![1] - 0.075) < 1e-3, 'it bounces once');
+const ends = () => [side(-6.25, 0, undefined), side(6.25, Math.PI, undefined)] as const;
+
+test('one ball crosses the middle above the net, bounces on the other side, and with no answer rolls out', () => {
+  const [[x, y]] = ballAt(1.2);
+  assert.ok(Math.abs(x) < 0.8 && y > 1, `at the net: ${x}, ${y}`);
+  const [a, b] = ends();
+  assert.ok(Math.abs(flightAt(a, b, 1.5)![1] - 0.075) < 1e-3, 'it bounces');
   assert.equal(flightAt(a, b, -0.01), null);
-  assert.equal(flightAt(a, b, 1.51), null);
+  assert.ok(ballAt(3.7)[0][0] > 5, 'nobody answers: it rolls on');
+  assert.deepEqual(flightAt(a, b, 4.5), flightAt(a, b, 5.9), 'and lies there');
+  assert.equal(ballAt(6.1).length, 0, 'then it is gone');
+});
+
+// #12279: it hung in the air during the next backswing at 2.3 s from hit to hit, and there was none at 2.5 s.
+for (const gap of [1.75, 2.1, 2.3, 2.5, 3.5]) test(`${gap} s from hit to hit: the ball never stands still, never jumps, never goes away, and meets the strings`, () => {
+  const [a, b] = ends(), step = 1 / 60, at = (s: number) => flightAt(a, b, s, gap)!;
+  let least = Infinity, most = 0, low = Infinity;
+  for (let s = 0; s + step <= gap; s += step) {
+    const p = at(s), q = at(s + step);
+    assert.ok(p && q, `a ball ${s} s after the hit`);
+    least = Math.min(least, Math.hypot(q[0] - p[0], q[2] - p[2]) / step); most = Math.max(most, Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2])); low = Math.min(low, p[1]);
+  }
+  assert.ok(least > SLOW - 1e-6, `${least} m/s at its slowest`);
+  assert.ok(most < 0.3, `${most} m between two pictures`);
+  assert.ok(low > 0.07, `not under the ground: ${low}`);
+  const over = Array.from({ length: 200 }, (_, i) => at(gap * i / 200)).find((p) => p[0] >= 0)!;
+  assert.ok(over[1] > 1, `over the net: ${over[1]}`);
+  const next = flightAt(b, a, 0)!; at(gap).forEach((x, i) => assert.ok(Math.abs(x - next[i]) < 1e-9, 'where it is hit back'));
 });
 
 test('no ball before the hit, between two courts, over a missed count, or for people with no rally on record', () => {
@@ -88,14 +108,11 @@ for (const borrowed of [true, false]) test('a recorded exchange has one flight t
   const middle = at(2.925);
   assert.equal(middle.objects.length,1);
   assert.ok(middle.objects[0].y>1);
-  assert.ok(Math.abs(middle.objects[0].x)<.1);
+  assert.ok(middle.objects[0].x<0 && at(3.3).objects[0].x>0,'it crosses the middle');
+  for(let t=2.1;t<3.5;t+=.05) assert.equal(at(t).objects.length,1,`a ball at ${t} s`);
   assert.equal(at(3.45).objects.length,1);
   assert.equal(at(3.65).objects.length,1);
   assert.equal(at(4.5).objects.length,0);
-  const [a,b] = middle.entities;
-  assert.equal(flightAt(a,b,-.01),null);
-  assert.equal(flightAt(a,b,1.51),null);
-  assert.ok(Math.abs(flightAt(a,b,1.04)![1]-.075)<.001);
 });
 
 test('seeking to a prior score or skipping counts cannot create a hit', () => {
