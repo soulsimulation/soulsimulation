@@ -33,7 +33,8 @@
 // for a while.
 import { clearlyUnlike, MOTION, Rig, visibleLens, type Safe } from '../executor.ts';
 import { HORIZON, SAMPLES, STEP, SubjectModel, type Prefer, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
-import { INTERIOR, lensFor, spanLens, type Interior } from '../interior.ts';
+import type { Interior } from '../interior.ts';
+import { INTERIOR, lensFor, spanLens } from '../interior-numbers.ts';
 import { onScreen } from '../broadcast-moves.ts';
 import { BLOCKED } from '../space-map/space-map.ts';
 import { aimHeight, arriving, BAND, BEAT, candidates, CLOSE, DEG, eyeOf, inFront, judge, kindOf, nearHand, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
@@ -266,13 +267,15 @@ export class FollowPlanner {
   private first: string | null = null; private readonly known = new Set<string>();
 
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
-  private readonly interior: Interior | null;
+  private interior: Interior | null = null;
   private room: Shot | null = null;
   private lens = 45;
 
   /** `seed`: any number; the same seed breaks ties the same way (the owner's note on in front or behind: seeded, so a
    *  scene filmed twice is filmed alike). The interior is handed the probe: the drawn scene's word on a vantage (C16). */
-  constructor(space: Space, probe: Probe | null = null, interior: Interior | null = null, seed = 0) { this.space = space; this.probe = probe; this.interior = interior; this.seed = seed | 0; if (interior && probe) interior.plans.look = probe; }
+  constructor(space: Space, probe: Probe | null = null, interior: Interior | null = null, seed = 0) { this.space = space; this.probe = probe; this.seed = seed | 0; if (interior) this.goesIn(interior); }
+  /** The indoor camera, when its code comes later than the planner (interior-load.ts). */
+  goesIn(interior: Interior): void { this.interior = interior; if (this.probe) interior.plans.look = this.probe; }
 
   reset(): void {
     this.shot = this.next = null; this.pending = null; this.room = null; this.interior?.reset(); this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
