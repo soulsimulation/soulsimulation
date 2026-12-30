@@ -164,10 +164,8 @@ async function toldBy(res: Response): Promise<StreamPointer | null> {
 const SAID = 'souls:said';
 const SAID_PRIVATELY = 'souls:said-privately'; // #3775: who spoke in a private conversation, and when; no words
 /** A node as the live stream has it: its record, whose it is, and whom it is linked to. */
-/** #8120: on a phone (reader.ts) a world of at least so many records is read a few hundred at a time, and its file is not built whole beside it. */
-let few = Infinity, batched = false;
-const everyIn = (copy: StreamPlayer): NodeRec[] => batched ? everyNode((which, arg) => decode(copy.query(encode(new Map<number, unknown>([[1, which], [2, arg]])))), () => decode(copy.snapshot()) as Map<number, unknown>[], nodeRec)
-  : (decode(copy.snapshot()) as Map<number, unknown>[]).map(nodeRec);
+/** The whole world in the replica's copy, a few hundred records at a time (changed.ts). */
+const everyIn = (copy: StreamPlayer): NodeRec[] => everyNode((which, arg) => decode(copy.query(encode(new Map<number, unknown>([[1, which], [2, arg]])))), () => decode(copy.snapshot()) as Map<number, unknown>[], nodeRec);
 function nodeRec(v: Map<number, unknown>): NodeRec {
   const rec = nodeRecord(v), links = publicLinks(v.get(9), key); // C05 (#5345): membership and reservations, for the camera
   rec.soul = publicSoul(v.get(9));
@@ -551,10 +549,8 @@ async function run(stream: URL) {
     if ((globalThis.crypto?.subtle ? hex(new Uint8Array(await crypto.subtle.digest('SHA-256', baseline as BufferSource))) : sha256Hex(baseline)) !== p.baseline) throw new Error('stream-baseline-hash');
     refuseFormat(p, baseline);
     coverTo ??= performance.now() + COVER_MS;
-    let records = few < Infinity ? countAt(baseline, 3, 2) ?? 0 : 0, nextVersion: number; batched = records >= few;
-    if (batched) nextVersion = num(valueAt(baseline, 3, 1));
-    else { const state = (decode(baseline) as Map<number, unknown>).get(3) as Map<number, unknown>; nextVersion = num(state.get(1)); records = (state.get(2) as unknown[] | undefined)?.length ?? 0; }
-    if (!player) takeRoom(started, roomFor(baseline.length, records, batched));   // once: before the first world is read
+    const nextVersion = num(valueAt(baseline, 3, 1));   // read where they stand: the file as Maps is some 60 MB in a big world
+    if (!player) takeRoom(started, roomFor(baseline.length, countAt(baseline, 3, 2) ?? 0));   // once: before the first world is read
     const nextPlayer = StreamPlayer.fromBaseline(header, baseline);
     let nodes: NodeRec[];
     try {
@@ -1025,8 +1021,7 @@ async function run(stream: URL) {
   setInterval(tick, POLL_MS);
 }
 
-scope.onmessage = (e: MessageEvent<{ few: number } | { stream: string } | { hidden: boolean } | { want: [number, number][] } | { edited: number }>) => {
-  if ('few' in e.data) { few = e.data.few; return; }
+scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean } | { want: [number, number][] } | { edited: number }>) => {
   if ('edited' in e.data) { edited?.(e.data.edited); return; }
   if ('want' in e.data) { land?.want(e.data.want); return; }
   if ('hidden' in e.data) { hidden = e.data.hidden; if (!hidden) wake?.(); return; }

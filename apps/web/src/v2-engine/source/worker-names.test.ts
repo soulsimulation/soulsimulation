@@ -58,6 +58,7 @@ test('a creator\'s name, aliases and description reach the page, and a new name 
   // Part 0 renames the place: it is the one node the part changed.
   g.__query = (q: Uint8Array) => {
     const m = decode(q, { useMaps: true }) as Map<number, unknown>;
+    if (m.get(1) === 8) throw new Error('an older replica');   // the world is its snapshot
     if (m.get(1) === 5) return encode([[PLACE, 0]]);
     if (m.get(1) === 7) return encode([place(RENAMED)]);
     return encode(place(RENAMED));

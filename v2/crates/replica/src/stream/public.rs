@@ -535,11 +535,16 @@ fn flight_shown(f: &Flight, v: Value, audience: &dyn Fn(&Id) -> Option<Audience>
 /// The kinds a world's creator defined that a public observation can check (#3697): each named by a public
 /// `souls:kind` node at the zone's root among `nodes`.
 fn defined_kinds<'a>(zone: Id, nodes: impl Iterator<Item = &'a NodeState>) -> BTreeSet<String> {
+    nodes.filter_map(|n| defined_kind(zone, n)).collect()
+}
+
+/// The kind `n` defines, if it is a definition of its world.
+fn defined_kind(zone: Id, n: &NodeState) -> Option<String> {
     use crate::kinds::defined::{is_definition, named};
-    nodes
-        .filter(|n| n.parent == Some(zone) && public(n.audience) && is_definition(n.kind.as_str()))
-        .filter_map(|n| named(&n.fields).map(str::to_owned))
-        .collect()
+    if n.parent != Some(zone) || !public(n.audience) || !is_definition(n.kind.as_str()) {
+        return None;
+    }
+    named(&n.fields).map(str::to_owned)
 }
 
 /// Whether a node's kind is pinned: by the header, as `souls:kind` itself, or by a `souls:kind` node in `defined`.
@@ -623,39 +628,43 @@ fn validate(header: &Header, value: &Value) -> R<()> {
     if !nodes.contains_key(&header.zone) {
         return bad("public root missing");
     }
-    let mut all = BTreeMap::new();
+    // Each node with its parent. A read node is a copy of its record: held one at a time, never all at once, which was the
+    // whole world a second time and, in a page's reader, memory that never went back (#12166).
+    let mut all: BTreeMap<Id, Option<Id>> = BTreeMap::new();
+    let mut defined = BTreeSet::new();
     for (id, v) in &nodes {
-        all.insert(*id, NodeState::read(v)?);
+        let n = NodeState::read(v)?;
+        defined.extend(defined_kind(header.zone, &n));
+        all.insert(*id, n.parent);
     }
-    let defined = defined_kinds(header.zone, all.values());
-    for (id, n) in &all {
-        validate_node(header, &defined, *id, n)?;
+    for (id, v) in &nodes {
+        validate_node(header, &defined, *id, &NodeState::read(v)?)?;
     }
     let opaque = pair_refs(field(m, 8)?)?;
     for (id, v) in &opaque {
         let n = NodeState::read(v)?;
         validate_node(header, &defined, *id, &n)?;
-        if all.insert(*id, n).is_some() {
+        if all.insert(*id, n.parent).is_some() {
             return bad("duplicate live/flying node");
         }
     }
     for (_, v) in pair_refs(field(m, 4)?)? {
         validate_flight(header, &defined, v, &mut |id, n| {
-            if all.insert(id, n).is_some() {
+            if all.insert(id, n.parent).is_some() {
                 return bad("duplicate flight node");
             }
             Ok(())
         })?;
     }
-    for n in all.values() {
-        let mut parent = n.parent;
+    for parent in all.values() {
+        let mut parent = *parent;
         let mut visited = BTreeSet::new();
         for _ in 0..=DEPTH_LIMIT {
             let Some(id) = parent else { break };
             if !visited.insert(id) {
                 return bad("public frame cycle");
             };
-            parent = all.get(&id).and_then(|n| n.parent);
+            parent = all.get(&id).copied().flatten();
             if parent.is_none() {
                 break;
             }
@@ -3631,7 +3640,18 @@ impl PublicPlayer {
                 }
                 Value::Array(out)
             }
-            _ => return bad("query is 1 through 7"),
+            // The ids of all live public nodes in id order (#12166): the page's reader takes a whole world out by them, a few
+            // hundred nodes at a time by query 7, and never as one [`Self::snapshot`]. Refused where the rows are not in id
+            // order (query 7 would not find them all). The argument says nothing.
+            8 => {
+                let rows = arr(field(map(&self.state)?, 2)?)?;
+                if !in_id_order(rows) {
+                    return refuse("nodes-out-of-order", "take the world out as one snapshot");
+                }
+                let id = |row| Ok(id_value(row)?.0.to_value());
+                Value::Array(rows.iter().map(id).collect::<R<_>>()?)
+            }
+            _ => return bad("query is 1 through 8"),
         };
         encoded(&out)
     }
@@ -4009,6 +4029,204 @@ mod gone_in_place_tests {
                 .unwrap()
                 .is_none(),
             "no definition: the whole path"
+        );
+    }
+
+    /// [`validate`] as it was before #12166: every node read once and kept until the end.
+    fn validate_kept(header: &Header, value: &Value) -> R<()> {
+        let m = map(value)?;
+        if m.keys().any(|k| ![1, 2, 3, 4, 6, 7, 8, 9].contains(k)) || m.len() != 8 {
+            return bad("public projection fields");
+        }
+        uint(field(m, 1)?)?;
+        let nodes = pair_refs(field(m, 2)?)?;
+        if !nodes.contains_key(&header.zone) {
+            return bad("public root missing");
+        }
+        let mut all = BTreeMap::new();
+        for (id, v) in &nodes {
+            all.insert(*id, NodeState::read(v)?);
+        }
+        let defined = defined_kinds(header.zone, all.values());
+        for (id, n) in &all {
+            validate_node(header, &defined, *id, n)?;
+        }
+        for n in all.values() {
+            let mut parent = n.parent;
+            let mut visited = BTreeSet::new();
+            for _ in 0..=DEPTH_LIMIT {
+                let Some(id) = parent else { break };
+                if !visited.insert(id) {
+                    return bad("public frame cycle");
+                };
+                parent = all.get(&id).and_then(|n| n.parent);
+                if parent.is_none() {
+                    break;
+                }
+            }
+            if parent.is_some() {
+                return bad("public frame depth");
+            }
+        }
+        for (_, v) in pair_refs(field(m, 3)?)? {
+            let l = LinkState::read(v)?;
+            let owner = &l.ends[usize::from(l.owner == End::Second)];
+            if !public(l.audience) || !nodes.contains_key(owner) {
+                return bad("private link or missing live owner");
+            }
+        }
+        for (_, v) in pair_refs(field(m, 6)?)? {
+            if !all.contains_key(&read_id(field(map(v)?, 1)?)?) {
+                return bad("timer owner");
+            }
+        }
+        Ok(())
+    }
+
+    /// #12166: a world's nodes are read one at a time and not kept, and each damaged world is refused as when they were,
+    /// also one with two faults, by the same one.
+    #[test]
+    fn a_damaged_world_is_refused_as_when_every_node_was_kept() {
+        use crate::kinds::defined::{ENTRY, NAME, kind};
+        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let pin = Name::new(&format!("eden:wave@1220{}", "ab".repeat(32))).unwrap();
+        let mut state = world(&header);
+        let mut definition = state.nodes[&id(1)].clone();
+        definition.kind = Name::new(&kind().0).unwrap();
+        definition.fields = BTreeMap::from([
+            (NAME, Value::Text(pin.clone())),
+            (ENTRY, Value::Bytes(Vec::new())),
+        ]);
+        // The definition comes after a node of the kind it defines.
+        state.nodes.insert(id(90), definition);
+        let mut made = state.nodes[&id(1)].clone();
+        made.kind = pin;
+        state.nodes.insert(id(80), made);
+        let good = project(&header, &state).unwrap();
+        assert!(validate(&header, &good).is_ok() && validate_kept(&header, &good).is_ok());
+        type Damage<'a> = (&'a str, Box<dyn Fn(&mut Value)>);
+        fn rows(s: &mut Value, k: u64) -> &mut Vec<Value> {
+            let Value::Map(m) = s else { unreachable!() };
+            let Value::Array(rows) = m.get_mut(&k).unwrap() else {
+                unreachable!()
+            };
+            rows
+        }
+        fn node(s: &mut Value, n: u64) -> &mut BTreeMap<u64, Value> {
+            let at = id(n).to_value();
+            let row = rows(s, 2).iter_mut().find(|r| arr(r).unwrap()[0] == at);
+            let Some(Value::Array(row)) = row else {
+                unreachable!()
+            };
+            let Value::Map(m) = &mut row[1] else {
+                unreachable!()
+            };
+            m
+        }
+        let root = header.zone.to_value();
+        let damages: Vec<Damage> = vec![
+            ("a node without its kind", Box::new(|s| {
+                node(s, 1).remove(&1);
+            })),
+            ("a field no node has", Box::new(|s| {
+                node(s, 1).insert(99, Value::Uint(1));
+            })),
+            ("a kind nobody pins", Box::new(|s| {
+                let k = Name::new(&format!("eden:none@1220{}", "cd".repeat(32))).unwrap();
+                node(s, 1).insert(1, Value::Text(k));
+            })),
+            ("the definition gone", Box::new(|s| {
+                rows(s, 2).retain(|r| arr(r).unwrap()[0] != id(90).to_value());
+            })),
+            ("the definition not at the root", Box::new(|s| {
+                node(s, 90).insert(2, id(1).to_value());
+            })),
+            ("no parent", Box::new(|s| {
+                node(s, 1).remove(&2);
+            })),
+            ("no place", Box::new(|s| {
+                node(s, 1).remove(&6);
+            })),
+            ("a place that is none", Box::new(|s| {
+                node(s, 1).insert(6, Value::Map(BTreeMap::new()));
+            })),
+            ("a motion that is none", Box::new(|s| {
+                node(s, 1).insert(7, Value::Map(BTreeMap::new()));
+            })),
+            ("its own parent", Box::new(|s| {
+                node(s, 1).insert(2, id(1).to_value());
+            })),
+            ("two under each other", Box::new(|s| {
+                node(s, 80).insert(2, id(1).to_value());
+                node(s, 1).insert(2, id(80).to_value());
+            })),
+            ("the same node twice", Box::new(|s| {
+                let r = rows(s, 2).last().unwrap().clone();
+                rows(s, 2).push(r);
+            })),
+            ("the root gone", Box::new(move |s| {
+                rows(s, 2).retain(|r| arr(r).unwrap()[0] != root);
+            })),
+            ("a timer of nobody", Box::new(|s| {
+                rows(s, 6).push(Value::Array(vec![
+                    id(70).to_value(),
+                    Value::Map(BTreeMap::from([
+                        (1, id(71).to_value()),
+                        (2, Value::Uint(1)),
+                        (3, Value::Text(Name::new("x").unwrap())),
+                    ])),
+                ]));
+            })),
+        ];
+        let refusal = |s: &Value| {
+            let (old, new) = (validate_kept(&header, s), validate(&header, s));
+            let said = |r: R<()>| r.err().map(|e| (e.name, e.detail));
+            let (old, new) = (said(old), said(new));
+            assert_eq!(new, old);
+            new
+        };
+        for (what, damage) in &damages {
+            let mut s = good.clone();
+            damage(&mut s);
+            assert!(refusal(&s).is_some(), "{what}: refused");
+        }
+        // Two faults at once, where the second still finds what it damages.
+        for (i, (_, a)) in damages.iter().enumerate() {
+            for (j, (_, b)) in damages.iter().enumerate() {
+                if i == j || [3, 12].contains(&i) {
+                    continue;
+                }
+                let mut s = good.clone();
+                a(&mut s);
+                b(&mut s);
+                assert!(refusal(&s).is_some());
+            }
+        }
+    }
+
+    /// #12166: a world taken out by its ids (query 8) and a few nodes at a time (query 7) is its snapshot, node by node.
+    #[test]
+    fn a_world_taken_out_a_few_nodes_at_a_time_is_its_snapshot() {
+        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let state = world(&header);
+        let p =
+            PublicPlayer::start(header.stored(), &baseline(&header, &state, 0).unwrap()).unwrap();
+        let ask = |which, arg| {
+            let q = Value::Map(BTreeMap::from([(1, Value::Uint(which)), (2, arg)]));
+            let out = p.query(&encoded(&q).unwrap()).unwrap();
+            arr(&crate::encode::decode(&out).unwrap().value)
+                .unwrap()
+                .to_vec()
+        };
+        let ids = ask(8, Value::Uint(0));
+        assert!(ids.len() > 3);
+        let nodes: Vec<Value> = ids
+            .chunks(2)
+            .flat_map(|few| ask(7, Value::Array(few.to_vec())))
+            .collect();
+        assert_eq!(
+            encoded(&Value::Array(nodes)).unwrap(),
+            p.snapshot().unwrap()
         );
     }
 
@@ -4414,6 +4632,14 @@ mod deferred_effect_tests {
         let mut ordered = PublicPlayer::start(header.stored(), &base).unwrap();
         let mut player = PublicPlayer::start(header.stored(), &out_of_order).unwrap();
         assert!(!player.ordered && ordered.ordered);
+        // #12166: the page takes such a world out as one snapshot; one in order by its ids.
+        let ids = Value::Map(BTreeMap::from([(1, Value::Uint(8)), (2, Value::Uint(0))]));
+        let ids = encoded(&ids).unwrap();
+        assert!(ordered.query(&ids).is_ok());
+        assert_eq!(
+            player.query(&ids).unwrap_err().name,
+            "nodes-out-of-order"
+        );
         assert_ne!(
             player.digest(),
             ordered.digest(),

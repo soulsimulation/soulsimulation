@@ -79,7 +79,6 @@ async function firstLoad(name: string, edge: Edge, o: { baseline?: Uint8Array; u
     (globalThis as { setInterval: unknown }).setInterval = (fn: unknown) => (polls.push(fn), 1);
     (globalThis as { self?: unknown }).self = { onmessage: null, postMessage: (m: { t: string }) => posted.push(m) };
     await import(new URL(`./worker.ts?first-load-${name}`, import.meta.url).href);
-    if (o.few) (globalThis as unknown as { self: { onmessage: (e: unknown) => void } }).self.onmessage({ data: { few: o.few } });
     (globalThis as unknown as { self: { onmessage: (e: unknown) => void } }).self.onmessage({ data: { stream: BASE } });
     const until = Date.now() + (o.untilMs ?? 20_000);
     while (!(polls.length && posted.some((m) => m.t === 'snapshot')) && Date.now() < until) await new Promise((r) => setTimeout(r, 5));
@@ -112,16 +111,14 @@ test('#11962: the room for the first world is asked for once, by its size and re
   assert.deepEqual(g.__rooms, [[roomFor(baseline.length, 3), read]]); assert.equal(g.__every!.length, read + 1);
 });
 
-test('#8120: a phone reads a world of so many records in batches, and one record fewer as every page does: the same picture', async () => {
+test('#8120, #12166: a world is read in batches on every device: the same picture as one snapshot, which only an older replica is asked for', async () => {
   const g = globalThis as { __whole?: number; __answer?: (q: Uint8Array) => Uint8Array; __snapshot?: Uint8Array };
-  const world = decode(g.__snapshot!) as Map<number, unknown>[], baseline = encode(new Map([[3, new Map<number, unknown>([[1, 0], [2, [[1], [2], [3]]]])]]));
-  g.__answer = (q) => { const which = (decode(q) as Map<number, unknown>).get(1); return encode(which === 5 ? world.map((v) => [v.get(1), 1]) : which === 7 ? world : []); };
+  const world = decode(g.__snapshot!) as Map<number, unknown>[];
+  const picture = async (name: string) => { g.__whole = 0; const r = await firstLoad(name, (_read, _n, plain) => plain()); return [(r.posted.find((m) => m.t === 'snapshot') as unknown as { s: { nodes: unknown[] } }).s.nodes, g.__whole] as const; };
   try {
-    const picture = async (name: string, few?: number) => { g.__whole = 0; const r = await firstLoad(name, (_read, _n, plain) => plain(), { baseline, few }); return [r.posted.find((m) => m.t === 'snapshot'), g.__whole] as const; };
-    const [today, once] = await picture('few-off'), [fewer, still] = await picture('few-above', 4), [batched, none] = await picture('few-at', 3);
-    const nodes = (m: unknown) => (m as { s: { nodes: unknown[] } }).s.nodes;
-    assert.equal(nodes(today).length, 1); assert.deepEqual(nodes(fewer), nodes(today)); assert.deepEqual(nodes(batched), nodes(today));
-    assert.ok(once > 0 && still === once, 'under the limit the world is one snapshot, as today'); assert.equal(none, 0, 'from the limit on no snapshot is taken');
+    g.__answer = () => { throw new Error('query is 1 through 7'); }; const [older, once] = await picture('older-replica');
+    g.__answer = (q) => { const which = (decode(q) as Map<number, unknown>).get(1); return encode(which === 8 ? world.map((v) => v.get(1)) : which === 7 ? world : []); }; const [batched, none] = await picture('batches');
+    assert.equal(older.length, 1); assert.ok(once > 0); assert.deepEqual(batched, older); assert.equal(none, 0, 'no snapshot is taken');
   } finally { delete g.__answer; }
 });
 
