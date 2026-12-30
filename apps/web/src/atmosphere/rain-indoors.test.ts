@@ -12,6 +12,8 @@ import { meshFor, type MeshCtx } from '../gen-mesh/registry.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
 import '../gen-mesh/building.mesh.ts';
 import { CoverProbe } from '../world-env.ts';
+import { LEAVES, MOTES, RAIN_DROPS, RAIN_FAR, Rain } from './rain.ts';
+import { COVER_A, COVER_B, COVER_MAP } from './rain-cover.ts';
 
 // eden-classroom-1's params in worlds/templates/eden-2026.json, with its roof as given
 function classroom(roof: string) {
@@ -99,4 +101,12 @@ test('#9934 a mesh changed after its cells were made is met as it is now, by a n
 test('#9934 a roof that was never drawn, so without its sphere, is a roof', () => {
   const root = new THREE.Group(), big = dome(18, THREE.DoubleSide); root.add(big); root.updateMatrixWorld(true);
   assert.equal(big.geometry.boundingSphere, null); assert.equal(covered(root, 2, 1, 1), true);
+});
+
+test('#11832 the rain further off has its own drops and is told what roofs shelter; leaves and motes keep their places in the draw', () => {
+  const rain = new Rain(), kind = rain.lines.geometry.getAttribute('aKind'), count = (k: number) => { let n = 0; for (let i = 0; i < kind.count; i += 6) if (kind.getX(i) === k) n++; return n; };
+  assert.deepEqual([count(-1), count(0), count(1), count(2)], [RAIN_FAR, RAIN_DROPS - RAIN_FAR, LEAVES, MOTES]);
+  assert.ok(rain.uniforms.uEdenCoverMap === COVER_MAP && rain.uniforms.uEdenCoverA === COVER_A && rain.uniforms.uEdenCoverB === COVER_B);
+  rain.update2(50, 1, 0, 1, new THREE.PerspectiveCamera(), 1, 0, 0); assert.deepEqual({ ...rain.lines.geometry.drawRange }, { start: 0, count: RAIN_DROPS * 6 });
+  rain.dispose();
 });
