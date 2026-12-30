@@ -94,7 +94,7 @@ import { ASLEEP, GETS_DOWN, GETS_UP, LIES, LIES_DOWN, LIES_UP, LAYS, ONCE_DOWN, 
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import { alongside } from './hanging.ts';
 import type { Hug, Hugger, Trunk } from './hug-pose.ts';
-import { closeFist, danceTurn, handGameActive, handGameGestureClock, handGameSuppress, poseHandGames, type HandGameDiag } from './hand-games.ts';
+import { closeFist, handGameActive, handGameGestureClock, handGameSuppress, poseHandGames, type HandGameDiag } from './hand-games.ts';
 import type { HandHoldState } from '../../engine/social/hand-hold.ts';
 import type { RpsState } from '../../engine/social/rps.ts';
 import {recordedGame,type RecordedGame} from './recorded-games.ts';
@@ -916,6 +916,8 @@ export class HumanViews {
    *  this frame nor in the view is held: three's matrix walk and bone upload skip its rig (holdable), so its drawn pose
    *  and its shadow stay exactly what they were. */
   viewer: HumanViewer | null = null;
+  /** #12068: how two who face each other hold hands: take-replay.ts fetches it for the first such pair. */
+  facingHold?: typeof import('./facing-hold.ts');
   private poseFrame = 0;
   /** Last render(): bodies posed / skipped by the pose-rate throttle, in the view, come into view, held (diagnostics). */
   readonly poseStats = { posed: 0, skipped: 0, shown: 0, entered: 0, held: 0, /** Posed by catchUp() besides. */ late: 0 };
@@ -1578,7 +1580,7 @@ export class HumanViews {
       clipsAnew(v.rig.mixer,v.rig.idle,v.rig.walk,v.clipReference??[]);v.layered=false;v.mixOrder=undefined;
     }
     h.position.set(a.p[0] + (b.p[0] - a.p[0]) * alpha, a.p[1] + (b.p[1] - a.p[1]) * alpha, a.p[2] + (b.p[2] - a.p[2]) * alpha);
-    let yaw = lerpAngle(a.yaw, b.yaw, alpha) + danceTurn(v);
+    let yaw = lerpAngle(a.yaw, b.yaw, alpha) + (this.facingHold?.danceTurn(v) ?? 0);
     const engineYaw = yaw;
     // prone receiver (prone.ts): the lying / rising body may be turned about S toward the hands
     const pr = lerpProne(a.pr, b.pr, alpha);
@@ -2522,7 +2524,7 @@ export class HumanViews {
       }
     }
     // entry 35: hand games over whatever the arms do now (holding hands, an offered hand, a rock-paper-scissors count)
-    const hgDiag = handGame ? poseHandGames(v, v.arms, (i) => armSide(v, i), h, _fwd, _right, h.position.y, v.spine?.head) : null;
+    const hgDiag = handGame ? (v.handHold?.facing ? this.facingHold?.poseFacingHold : poseHandGames)?.(v, v.arms, (i) => armSide(v, i), h, _fwd, _right, h.position.y, v.spine?.head) ?? null : null;
     if (warmW > 0 && v.fire && !gripping && !hasHands) warmHands(v, warmW, h.position);
     if (v.sleepPose && pr && v.spine?.head && !lib.sleep) {
       turn(v.spine.head, _right, sleepHeadPitch(pr));

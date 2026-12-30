@@ -5,7 +5,7 @@
 // (Index/Middle/Ring/Pinky 1–4, Thumb 1–3), then blends every arm, hand and finger bone from the pose the arm had
 // (clip, idle, walk) by the layer's weight, so the arm travels in and back out without a pop.
 import * as THREE from 'three';
-import { BODY_MODEL, UP, armTo, clamp01, palm, restHand, setWorldQuat, smooth, swing, turn, type Arm } from './rig.ts';
+import { BODY_MODEL, UP, armTo, clamp01, palm, setWorldQuat, smooth, swing, turn, type Arm } from './rig.ts';
 import { RPS, type RpsState, type RpsShape } from '../../engine/social/rps.ts';
 import { JOIN_SECONDS, OFFER_SECONDS, RELEASE_SECONDS, type HandHoldState } from '../../engine/social/hand-hold.ts';
 
@@ -19,15 +19,6 @@ const HOLD_OFF = 1.0;
 export const PALM_HALF = 0.02;
 /** Joined hands: palm height above the feet, and how far ahead of the pair's shoulders they hang. */
 const HOLD_Y = 0.9, HOLD_AHEAD = 0.07;
-/** Two who stand face to face: their joined hands' height, how far to the side of the line between them, and what they go up and down and
- *  to the side on the beat (s a cycle: one beat, and two) while the two dance. */
-const FACE_Y = 1.12, FACE_ASIDE = 0.27, BOB = 0.035, SWAY = 0.06, BEAT = 0.5;
-/** How far short of the middle between them the free hand of one who dances stays, m. */
-const OWN_HALF = 0.06;
-/** How far the fingers close there (1: round a hand held side by side): the two palms lie flat on each other, their fingers the other way round. */
-const FACE_CURL = 0.15;
-/** Two who dance hand in hand open towards their joined hands and close again, each by this much either way (rad), eight beats a turn there and back. */
-const OPENS = 0.6;
 /** RPS fist: ahead of the shoulder, below it (ready, at the top of a pump), and the pump's height. */
 const FIST_AHEAD = 0.27, FIST_DOWN = 0.34, PUMP = 0.13, FIST_IN = 0.05;
 /** Finger joint curls per unit (rig.ts CURL / THUMB), the per-finger shapes and their thumb. */
@@ -42,8 +33,8 @@ const SHAPES: Record<RpsShape, Shape> = {
   paper: { fingers: [-1, -1, -1, -1], thumb: 0.15, spread: 0 },
   scissors: { fingers: [-1, -1, 1.45, 1.45], thumb: 0.6, spread: 0.2, wrap: 1 },
 };
-const GRIP: Shape = { fingers: [0.8, 0.78, 0.76, 0.74], thumb: 0.7, spread: 0 };
-const OPEN: Shape = { fingers: [0.12, 0.12, 0.14, 0.16], thumb: 0.2, spread: 0 };
+export const GRIP: Shape = { fingers: [0.8, 0.78, 0.76, 0.74], thumb: 0.7, spread: 0 };
+export const OPEN: Shape = { fingers: [0.12, 0.12, 0.14, 0.16], thumb: 0.2, spread: 0 };
 
 export type HandGameView = {
   handHold?: HandHoldState; rps?: RpsState;
@@ -67,7 +58,7 @@ export type HandGameDiag = { kind: 'hold' | 'offer' | 'rps'; w: number; side: 'l
 
 const S = (x: number) => smooth(clamp01(x));
 const V = () => new THREE.Vector3();
-const holdWeight = (hh: HandHoldState, tick: number, dt: number) => {
+export const holdWeight = (hh: HandHoldState, tick: number, dt: number) => {
   const at = (k: number) => {
     const offer = hh.offered !== undefined ? S((k - hh.offered) * dt / OFFER_SECONDS) : 0;
     if (hh.since === undefined || k < hh.since) return { w: offer, mix: 0, grip: 0 };
@@ -131,17 +122,17 @@ function palmFrame(arm: Arm) {
   return { fl, nl, bl: V().crossVectors(fl, nl) };
 }
 /** The wrist's world rotation that points the fingers along F and the palm along N (F ⟂ N assumed after Gram-Schmidt). */
-function handQuat(arm: Arm, F: THREE.Vector3, N: THREE.Vector3) {
+export function handQuat(arm: Arm, F: THREE.Vector3, N: THREE.Vector3) {
   const f = V().copy(F).normalize(), n = V().copy(N).addScaledVector(f, -N.dot(f)).normalize(), b = V().crossVectors(f, n);
   const { fl, nl, bl } = palmFrame(arm);
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(f, n, b).multiply(new THREE.Matrix4().makeBasis(fl, nl, bl).transpose()));
 }
 /** IK the palm onto `goal`, turn the wrist to `q`, and again (the palm centre moves as the wrist turns). */
-function placeHand(arm: Arm, holder: THREE.Object3D, goal: THREE.Vector3, q: THREE.Quaternion, pole: THREE.Vector3) {
+export function placeHand(arm: Arm, holder: THREE.Object3D, goal: THREE.Vector3, q: THREE.Quaternion, pole: THREE.Vector3) {
   for (let it = 0; it < 3; it++) { armTo(arm, goal, 1, BODY_MODEL.maxExtension, holder, pole); setWorldQuat(arm.hand, q); }
 }
 /** Shape the fingers on the rig's bones: each finger curls about the hand's own curl axis; scissors spread two apart. */
-function shapeFingers(arm: Arm, s: Shape) {
+export function shapeFingers(arm: Arm, s: Shape) {
   if (arm.fingers.length < 16) return;
   const hq = arm.hand.getWorldQuaternion(new THREE.Quaternion()), n = handGeom(arm).n;
   // each finger curls about its own axis, square to the finger and to the palm normal (tips toward the palm)
@@ -180,9 +171,9 @@ export function closeFist(arm: Arm, w: number) {
   if (w < 1) for (const { o, q } of from) o.quaternion.copy(q.slerp(o.quaternion, w));
   arm.hand.updateMatrixWorld(true);
 }
-const mixShape = (a: Shape, b: Shape, k: number): Shape => ({ fingers: a.fingers.map((x, i) => x + (b.fingers[i] - x) * k) as Shape['fingers'], thumb: a.thumb + (b.thumb - a.thumb) * k, spread: a.spread + (b.spread - a.spread) * k, wrap: (a.wrap ?? 0) + ((b.wrap ?? 0) - (a.wrap ?? 0)) * k });
+export const mixShape = (a: Shape, b: Shape, k: number): Shape => ({ fingers: a.fingers.map((x, i) => x + (b.fingers[i] - x) * k) as Shape['fingers'], thumb: a.thumb + (b.thumb - a.thumb) * k, spread: a.spread + (b.spread - a.spread) * k, wrap: (a.wrap ?? 0) + ((b.wrap ?? 0) - (a.wrap ?? 0)) * k });
 /** Total bend (rad) of each finger chain and the thumb, as drawn (diagnostics and the acceptance read-out). */
-function facing(arm: Arm) {
+export function facing(arm: Arm) {
   const n = V().copy(palmFrame(arm).nl).applyQuaternion(arm.hand.getWorldQuaternion(new THREE.Quaternion())), side = arm.fingers.length >= 16 ? V().subVectors(arm.fingers[3].getWorldPosition(V()), arm.fingers[1].getWorldPosition(V())).dot(n) : 0;
   const knuckles = arm.fingers.length < 16 ? [] : [0, 1, 2, 3].map((f) => { const p = arm.fingers.slice(f * 4, f * 4 + 3).map(P); return +V().subVectors(p[1], p[0]).normalize().angleTo(V().subVectors(p[2], p[1]).normalize()).toFixed(3); });
   const thumbGap = arm.fingers.length >= 16 && arm.thumb.length === 3 ? +P(arm.thumb[2]).distanceTo(P(arm.fingers[2]).add(P(arm.fingers[6])).multiplyScalar(0.5)).toFixed(4) : -1;
@@ -193,18 +184,12 @@ export function fingerCurls(arm: Arm): number[] {
   return arm.fingers.length < 16 ? [] : [0, 1, 2, 3].map((f) => bend(arm.fingers.slice(f * 4, f * 4 + 4))).concat(arm.thumb.length === 3 ? [bend(arm.thumb)] : []);
 }
 /** Blend one arm's bones (and its fingers) from `from` (the pose before this layer) to their pose now by w. */
-function blendArm(arm: Arm, from: { o: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3 }[], w: number, holder: THREE.Object3D) {
+export function blendArm(arm: Arm, from: { o: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3 }[], w: number, holder: THREE.Object3D) {
   for (const b of from) { b.o.quaternion.copy(b.q.clone().slerp(b.o.quaternion.clone(), w)); b.o.position.copy(b.p.clone().lerp(b.o.position.clone(), w)); }
   holder.updateMatrixWorld(true);
 }
-const bonesOf = (arm: Arm) => [...(arm.shoulder ? [arm.shoulder] : []), arm.upper, arm.lower, arm.hand, ...arm.fingers, ...arm.thumb].map((o) => ({ o, q: o.quaternion.clone(), p: o.position.clone() }));
+export const bonesOf = (arm: Arm) => [...(arm.shoulder ? [arm.shoulder] : []), arm.upper, arm.lower, arm.hand, ...arm.fingers, ...arm.thumb].map((o) => ({ o, q: o.quaternion.clone(), p: o.position.clone() }));
 
-/** How far (rad) a body that dances hand in hand, face to face, is turned about its own place now, from the clock alone: both turn to the
- *  side their hands are joined on, and back past each other. 0 for any other body. */
-export function danceTurn(v: HandGameView): number {
-  const hh = v.handHold, tick = v.hgTick, dt = v.hgDt ?? 0.05; if (!hh?.facing || !hh.moves || tick === undefined) return 0;
-  return (hh.hand === 'left' ? -1 : 1) * OPENS * holdWeight(hh, tick, dt).w * Math.sin(2 * Math.PI * tick * dt / (8 * BEAT));
-}
 /**
  * Draw this body's hand game over its arms (after every other arm layer). `side(i)` names arm i; `fwd`/`right` are the
  * body's drawn forward and right; `floor` its feet. Returns a read-out, or null when nothing is drawn.
@@ -219,32 +204,20 @@ export function poseHandGames(v: HandGameView, arms: Arm[], side: (i: number) =>
     const Q = v.holdP, u = V().set(Q.x - P.x, 0, Q.z - P.z); if (u.lengthSq() < 1e-6) return null; u.normalize();
     // the pair's forward: mine, square to the line between us (both bodies face the same way when holding hands)
     const fp = V().copy(fwd).addScaledVector(u, -fwd.dot(u)); if (fp.lengthSq() < 1e-6) fp.set(-u.z, 0, u.x); fp.normalize();
-    // face to face: the side the hands are joined on, the same for both; the palms lie on each other, the left hand's under the right's
-    const face = !!hh.facing; if (face) fp.set(u.z, 0, -u.x).multiplyScalar(hh.hand === 'left' ? 1 : -1);
     const front = hh.hand === 'right';   // the body on the left holds in front, palm back; the other behind, palm forward
-    // (between the two feet in height too: one of them may stand a step up)
-    const s = tick * dt * Math.PI / BEAT, bob = hh.moves ? BOB * Math.sin(2 * s) : 0, sway = hh.moves ? SWAY * Math.sin(s) : 0;
-    const Nh = face ? V().copy(UP).multiplyScalar(front ? -1 : 1) : V().copy(fp).multiplyScalar(front ? -1 : 1);
-    const M = V().set((P.x + Q.x) / 2, floor + (Q.y - P.y) / 2 + (face ? FACE_Y + bob : HOLD_Y), (P.z + Q.z) / 2).addScaledVector(fp, face ? FACE_ASIDE + sway : HOLD_AHEAD);
-    const holdGoal = V().copy(M).addScaledVector(Nh, -PALM_HALF), holdF = face ? V().copy(u).addScaledVector(fp, 0.35) : V().copy(UP).multiplyScalar(-0.8).addScaledVector(u, 0.55);
+    const Nh = V().copy(fp).multiplyScalar(front ? -1 : 1), M = V().set((P.x + Q.x) / 2, floor + HOLD_Y, (P.z + Q.z) / 2).addScaledVector(fp, HOLD_AHEAD);
+    const holdGoal = V().copy(M).addScaledVector(Nh, -PALM_HALF), holdF = V().copy(UP).multiplyScalar(-0.8).addScaledVector(u, 0.55);
     // an offered hand: out in front, a little toward them (never into their side: take 5 reached her hip), palm up and
     // a little toward them, fingers forward and toward them
     const offerGoal = V().copy(P).addScaledVector(u, 0.2).addScaledVector(fwd, 0.32).setY(floor + 0.96), offerN = V().copy(UP).multiplyScalar(0.85).addScaledVector(u, 0.5), offerF = V().copy(fwd).multiplyScalar(0.75).addScaledVector(u, 0.6);
-    const from = bonesOf(arm);
-    if (hh.moves) restHand(arm, 1);   // the hand it holds is open first, whatever its pose does with it (a dance closes both)
     const goal = V().copy(offerGoal).lerp(holdGoal, mix), held = handQuat(arm, holdF, Nh);
     // (a hand that nobody was offered turns straight to how it is held: by way of an offer, the shorter way round changes sides)
     const q = hh.offered === undefined ? held : handQuat(arm, offerF, offerN).slerp(held, mix);
-    const pole = face ? V().copy(fp).multiplyScalar(0.5).addScaledVector(UP, -0.8) : V().copy(fp).multiplyScalar(-0.7).addScaledVector(UP, -0.5).addScaledVector(u, -0.15);
+    const pole = V().copy(fp).multiplyScalar(-0.7).addScaledVector(UP, -0.5).addScaledVector(u, -0.15);
+    const from = bonesOf(arm);
     placeHand(arm, holder, goal, q, pole);
-    shapeFingers(arm, mixShape(OPEN, GRIP, face ? grip * FACE_CURL : grip));
+    shapeFingers(arm, mixShape(OPEN, GRIP, grip));
     blendArm(arm, from, w, holder);
-    // face to face the other hand keeps to its own half: a dance's free arm went into the partner's chest
-    const other = face && hh.moves ? arms[1 - i] : undefined;
-    if (other) {
-      const at = palm(other, V()), over = V().subVectors(at, P).dot(u) - (Math.hypot(Q.x - P.x, Q.z - P.z) / 2 - OWN_HALF);
-      if (over > 0) { const q = other.hand.getWorldQuaternion(new THREE.Quaternion()); placeHand(other, holder, at.addScaledVector(u, -over * w), q, V().copy(fp).multiplyScalar(-0.7).addScaledVector(UP, -0.6)); }
-    }
     return { kind: hh.since === undefined ? 'offer' : 'hold', w: +w.toFixed(3), side: hh.hand, curl: fingerCurls(arm), palm: palm(arm, V()).toArray().map((x) => +x.toFixed(4)), ...facing(arm) };
   }
   // ---- rock-paper-scissors (the right hand)

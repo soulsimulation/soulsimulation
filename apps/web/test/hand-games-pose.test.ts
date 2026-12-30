@@ -8,6 +8,7 @@ import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {HumanViews,type SampledHuman} from '../../../mars/viewer/app/engine-view/humans.ts';
+import * as facingHold from '../../../mars/viewer/app/engine-view/facing-hold.ts';
 import {templateFromGltf,type Template} from '../../../mars/viewer/app/engine-view/people.ts';
 import {HAND_GAP,JOIN_SECONDS,RELEASE_SECONDS,HAND_STATE_TAIL,type HandHoldState} from '../../../mars/viewer/engine/social/hand-hold.ts';
 import {RPS,RPS_STATE_TAIL,type RpsShape} from '../../../mars/viewer/engine/social/rps.ts';
@@ -34,7 +35,7 @@ async function views(name='casual'){
   else if(name.startsWith('wire-')){const w=CHARACTER_WIRE[name.slice(5) as keyof typeof CHARACTER_WIRE],g=await glb(w.mesh);g.animations=(await glb(w.clips)).animations.map(c=>c.clone());tpls[name]=templateFromGltf('hg-'+name,g);}
   else tpls[name]=templateFromGltf('hg-'+name,await glb(`animated-${name}.glb`));
  }
- const v=new HumanViews();v.setTemplates([tpls[name]]);return v;
+ const v=new HumanViews();v.facingHold=facingHold;v.setTemplates([tpls[name]]);return v;
 }
 type Bones={arms:{side:string;palm:number[];shoulder:number[];len:number}[];hipY:number;handGame?:{kind:string;w:number;curl:number[];shape?:string}};
 const draw=(v:HumanViews,fs:SampledHuman[],k:number)=>{v.setFrame(fs,k*DT);v.render(1);return v.bones() as unknown as Record<string,Bones>;};

@@ -340,6 +340,7 @@ export class TakePeople {
   private waterTransition:(id:string,seconds:number)=>WaterTransition=()=>({weight:1,from:null,origins:[]});
   private waterHistoryKey='';
   private nativeBoat?:NativeBoatViews;
+  private facingHoldAsked=false;
   frame: TakeFrame | null = null;
   /** Wall ms of the last show()'s `sampleTake` (the rest of show() is posing the three.js views). */
   sampleMs = 0;
@@ -1215,6 +1216,8 @@ export class TakePeople {
     this.comps.render(1);
     this.fixtures.onTick({ entities: Object.fromEntries(Object.entries(fixtures).filter(([, e]) => !e.tags?.includes('entity-world'))) });
     this.fixtures.render(clock);
+    // #12068: how two who face each other hold hands comes when the first such pair is drawn; not again if it did not come
+    if(!this.facingHoldAsked&&people.some(p=>p.handHold?.facing)){this.facingHoldAsked=true;void import('./facing-hold.ts').then(m=>{this.humans.facingHold=m;},()=>{});}
     this.humans.setStationBeat(stationBeat);
     this.humans.setFrame(people, clock, { ...comps, ...fixtures },this.humans.viewer?rigBudget:undefined); // seats / fires come from the fixtures; shots/eyes keep immediate random-access creation
     this.humans.setAttention(Object.fromEntries(Object.entries(frame.entities).filter(([,e]) => Array.isArray(e.state.attention)).map(([id,e]) => [id, e.state.attention as [number,number]])));

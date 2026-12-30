@@ -1,0 +1,49 @@
+// #12068: two who stand face to face and hold a hand: the hands meet beside the line between them, palm on palm, and while the
+// two dance they go with the beat and both bodies turn. hand-games.ts draws a pair side by side. A file of its own,
+// fetched when the first such pair is drawn (take-replay.ts); until it is here their arms do what their pose does.
+import * as THREE from 'three';
+import { UP, palm, restHand, type Arm } from './rig.ts';
+import { GRIP, OPEN, PALM_HALF, bonesOf, blendArm, facing, fingerCurls, handQuat, holdWeight, mixShape, placeHand, shapeFingers, type HandGameDiag, type HandGameView } from './hand-games.ts';
+
+/** The joined hands' height over the feet, how far to the side of the line between the two, and what they go up and down and
+ *  to the side on the beat (s a cycle: one beat, and two) while the two dance. */
+const FACE_Y = 1.12, FACE_ASIDE = 0.27, BOB = 0.035, SWAY = 0.06, BEAT = 0.5;
+/** How far short of the middle between them the free hand of one who dances stays, m. */
+const OWN_HALF = 0.06;
+/** How far the fingers close there (1: round a hand held side by side): the two palms lie flat on each other, their fingers the other way round. */
+const FACE_CURL = 0.15;
+/** Two who dance hand in hand open towards their joined hands and close again, each by this much either way (rad), eight beats a turn there and back. */
+const OPENS = 0.6;
+const V = () => new THREE.Vector3();
+
+/** How far (rad) a body that dances hand in hand, face to face, is turned about its own place now, from the clock alone: both turn to the
+ *  side their hands are joined on, and back past each other. 0 for any other body. */
+export function danceTurn(v: HandGameView): number {
+  const hh = v.handHold, tick = v.hgTick, dt = v.hgDt ?? 0.05; if (!hh?.facing || !hh.moves || tick === undefined) return 0;
+  return (hh.hand === 'left' ? -1 : 1) * OPENS * holdWeight(hh, tick, dt).w * Math.sin(2 * Math.PI * tick * dt / (8 * BEAT));
+}
+
+/** Draws such a body's held hand over its arms, as `poseHandGames` draws one side by side, with the same arguments and read-out. */
+export function poseFacingHold(v: HandGameView, arms: Arm[], side: (i: number) => 'left' | 'right', holder: THREE.Object3D, _fwd: THREE.Vector3, _right: THREE.Vector3, floor: number): HandGameDiag | null {
+  const tick = v.hgTick, dt = v.hgDt ?? 0.05, P = holder.position, hh = v.handHold, Q = v.holdP; if (tick === undefined || !hh || !Q) return null;
+  const i = arms.findIndex((_, k) => side(k) === hh.hand), arm = arms[i]; if (!arm || arm.fingers.length < 16) return null;
+  const { w, grip } = holdWeight(hh, tick, dt); if (w <= 1e-4) return null;
+  const u = V().set(Q.x - P.x, 0, Q.z - P.z); if (u.lengthSq() < 1e-6) return null; u.normalize();
+  // the side the hands are joined on, the same for both; the palms lie on each other, the left hand's under the right's
+  const fp = V().set(u.z, 0, -u.x).multiplyScalar(hh.hand === 'left' ? 1 : -1), N = V().copy(UP).multiplyScalar(hh.hand === 'right' ? -1 : 1);
+  const s = tick * dt * Math.PI / BEAT, bob = hh.moves ? BOB * Math.sin(2 * s) : 0, sway = hh.moves ? SWAY * Math.sin(s) : 0;
+  // (between the two feet in height too: one of them may stand a step up)
+  const goal = V().set((P.x + Q.x) / 2, floor + (Q.y - P.y) / 2 + FACE_Y + bob, (P.z + Q.z) / 2).addScaledVector(fp, FACE_ASIDE + sway).addScaledVector(N, -PALM_HALF);
+  const from = bonesOf(arm);
+  if (hh.moves) restHand(arm, 1);   // the hand it holds is open first, whatever its pose does with it (a dance closes both)
+  placeHand(arm, holder, goal, handQuat(arm, V().copy(u).addScaledVector(fp, 0.35), N), V().copy(fp).multiplyScalar(0.5).addScaledVector(UP, -0.8));
+  shapeFingers(arm, mixShape(OPEN, GRIP, grip * FACE_CURL));
+  blendArm(arm, from, w, holder);
+  // the other hand keeps to its own half: a dance's free arm went into the partner's chest
+  const other = hh.moves ? arms[1 - i] : undefined;
+  if (other) {
+    const at = palm(other, V()), over = V().subVectors(at, P).dot(u) - (Math.hypot(Q.x - P.x, Q.z - P.z) / 2 - OWN_HALF);
+    if (over > 0) { const q = other.hand.getWorldQuaternion(new THREE.Quaternion()); placeHand(other, holder, at.addScaledVector(u, -over * w), q, V().copy(fp).multiplyScalar(-0.7).addScaledVector(UP, -0.6)); }
+  }
+  return { kind: 'hold', w: +w.toFixed(3), side: hh.hand, curl: fingerCurls(arm), palm: palm(arm, V()).toArray().map((x) => +x.toFixed(4)), ...facing(arm) };
+}
