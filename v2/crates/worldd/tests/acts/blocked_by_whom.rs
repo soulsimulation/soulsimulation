@@ -588,11 +588,7 @@ fn i12038_who_was_still_asked_when_the_world_stopped_steps_after_its_next_start(
 }
 
 /// The listener in its corner, refused at the world's first start and on its way back round it, on the ground `stand` has.
-fn corner_on(
-    store: Mem,
-    checkpoints: Option<std::path::PathBuf>,
-    stand: Stand,
-) -> Run {
+fn corner_on(store: Mem, checkpoints: Option<std::path::PathBuf>, stand: Stand) -> Run {
     let scene = Scene {
         who: in_corner().to_vec(),
         stand,
